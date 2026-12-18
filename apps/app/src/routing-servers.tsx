@@ -140,28 +140,37 @@ export function verifiedText(endpoint: Endpoint, now = Date.now()) {
 export const reviewReady = (endpoint: Endpoint) =>
 	!!(endpoint.revision && endpoint.verified?.tools && endpoint.verified.usage && endpoint.verified.structured);
 
-/** The servers this host connects to, each tested by the host before it is saved. */
-export function Servers({ view, onView, disabled, adding, onAdding }: {
+/**
+ * The one server action open in Settings: a new server, an edit of a saved one, or a removal asked
+ * on a version, so a change made meanwhile is never overwritten.
+ */
+export type ServerEdit = { kind: "new" } | { kind: "edit"; id: string } | { kind: "remove"; id: string; version: string };
+
+/** Whether an open server action still applies: the host is not managed and its server still exists. */
+export function serverEditApplies(view: RoutingView, edit: ServerEdit) {
+	return !view.managed && (edit.kind === "new" || view.config.endpoints.some((endpoint) => endpoint.id === edit.id));
+}
+
+/**
+ * The servers this host connects to, each tested by the host before it is saved. While a form or a
+ * removal is open, every other server action waits until it is done or cancelled.
+ */
+export function Servers({ view, onView, disabled, edit, onEdit }: {
 	view: RoutingView;
 	onView: (view: RoutingView) => void;
 	disabled: boolean;
-	adding: boolean;
-	onAdding: (adding: boolean) => void;
+	edit: ServerEdit | undefined;
+	onEdit: (edit?: ServerEdit) => void;
 }) {
-	const [editing, setEditing] = useState<string>();
-	// A removal carries the version it was asked on, so a change made meanwhile is never overwritten.
-	const [removing, setRemoving] = useState<{ id: string; version: string }>();
 	const [action, setAction] = useState<{ busy?: boolean; error?: string; message?: string }>({});
 	const endpoints = view.config.endpoints;
-	// An open form survives a lost connection with its draft and version; only a managed host closes it.
-	const forms = !view.managed;
 
 	async function remove({ id, version }: { id: string; version: string }) {
 		if (disabled) return;
 		setAction({ busy: true });
 		try {
 			onView(await host.request<RoutingView>({ op: "routing-remove", endpointId: id, version }));
-			setRemoving(undefined);
+			onEdit();
 			setAction({ message: `Removed ${id}.` });
 		} catch (error) {
 			setAction({ error: (error as Error).message });
@@ -172,23 +181,20 @@ export function Servers({ view, onView, disabled, adding, onAdding }: {
 		<div className="flex flex-col gap-6">
 			<Group
 				title="Servers"
-				action={!adding && !disabled && endpoints.length > 0 && (
-					<Button variant="outline" size="sm" onClick={() => {
-						setEditing(undefined);
-						onAdding(true);
-					}}>
+				action={edit?.kind !== "new" && !disabled && endpoints.length > 0 && (
+					<Button variant="outline" size="sm" disabled={!!edit} onClick={() => onEdit({ kind: "new" })}>
 						Connect a server
 					</Button>
 				)}
 			>
-				{!endpoints.length && !(adding && forms) && (
+				{!endpoints.length && edit?.kind !== "new" && (
 					<div className="flex flex-col items-start gap-3 py-4">
 						<p className="text-xs/relaxed text-muted-foreground">No servers connected.</p>
-						{!disabled && <Button onClick={() => onAdding(true)}>Connect a server</Button>}
+						{!disabled && <Button onClick={() => onEdit({ kind: "new" })}>Connect a server</Button>}
 					</div>
 				)}
 				{endpoints.map((endpoint) =>
-					forms && editing === endpoint.id
+					edit?.kind === "edit" && edit.id === endpoint.id
 						? (
 							<ServerForm
 								key={endpoint.id}
@@ -197,7 +203,7 @@ export function Servers({ view, onView, disabled, adding, onAdding }: {
 								offline={disabled}
 								onDone={(next) => {
 									if (next) onView(next);
-									setEditing(undefined);
+									onEdit();
 								}}
 							/>
 						)
@@ -223,22 +229,22 @@ export function Servers({ view, onView, disabled, adding, onAdding }: {
 										</span>
 									</>
 								}
-								footer={!disabled && removing?.id === endpoint.id && (
-									removing.version === view.version
+								footer={edit?.kind === "remove" && edit.id === endpoint.id && (
+									edit.version === view.version
 										? (
 											<Confirm
 												action="Remove server"
-												busy={action.busy}
-												onConfirm={() => void remove(removing)}
-												onCancel={() => setRemoving(undefined)}
+												busy={action.busy || disabled}
+												onConfirm={() => void remove(edit)}
+												onCancel={() => onEdit()}
 											>
 												Remove {endpoint.id}? Clear it from the default, Automatic and rules first.
 											</Confirm>
 										)
 										: (
 											<Stale
-												onReload={() => setRemoving({ id: endpoint.id, version: view.version })}
-												onCancel={() => setRemoving(undefined)}
+												onReload={() => onEdit({ ...edit, version: view.version })}
+												onCancel={() => onEdit()}
 											/>
 										)
 								)}
@@ -246,20 +252,17 @@ export function Servers({ view, onView, disabled, adding, onAdding }: {
 								<Button
 									variant="outline"
 									aria-label={`Edit ${endpoint.id}`}
-									disabled={disabled || action.busy}
-									onClick={() => {
-										onAdding(false);
-										setEditing(endpoint.id);
-									}}
+									disabled={disabled || action.busy || !!edit}
+									onClick={() => onEdit({ kind: "edit", id: endpoint.id })}
 								>
 									Edit
 								</Button>
-								{removing?.id !== endpoint.id && (
+								{!(edit?.kind === "remove" && edit.id === endpoint.id) && (
 									<Button
 										variant="ghost"
 										aria-label={`Remove ${endpoint.id}…`}
-										disabled={disabled || action.busy}
-										onClick={() => setRemoving({ id: endpoint.id, version: view.version })}
+										disabled={disabled || action.busy || !!edit}
+										onClick={() => onEdit({ kind: "remove", id: endpoint.id, version: view.version })}
 									>
 										Remove…
 									</Button>
@@ -267,13 +270,13 @@ export function Servers({ view, onView, disabled, adding, onAdding }: {
 							</Row>
 						)
 				)}
-				{adding && forms && (
+				{edit?.kind === "new" && (
 					<ServerForm
 						view={view}
 						offline={disabled}
 						onDone={(next) => {
 							if (next) onView(next);
-							onAdding(false);
+							onEdit();
 						}}
 					/>
 				)}

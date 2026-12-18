@@ -972,6 +972,64 @@ async function reset() {
 	document.body.replaceChildren();
 }
 
+test("a server removal keeps its confirmation exclusive until the owner cancels", async () => {
+	await page();
+	await click("Servers");
+	await click("Remove studio…");
+	expect(button("Edit studio").disabled).toBe(true);
+	await publish({ status: "connecting" });
+	expect(button("Remove server").disabled).toBe(true);
+	await publish({ status: "open" });
+	expect(button("Remove server").disabled).toBe(false);
+	await click("Cancel");
+	await click("Edit studio");
+	expect(field("Name").value).toBe("studio");
+	expect(sentOps("routing-remove")).toHaveLength(0);
+});
+
+test("a removed server cannot leave a pending action on a later server with the same name", async () => {
+	await page();
+	await click("Servers");
+	await click("Remove studio…");
+	await publish({ status: "connecting" });
+	current = view({ version: "v2", config: { version: 1, endpoints: [], policy } });
+	await publish({ status: "open" });
+	await publish({ status: "connecting" });
+	current = view({ version: "v3" });
+	await publish({ status: "open" });
+	expect(button("Edit studio").disabled).toBe(false);
+	expect(button("Remove studio…").disabled).toBe(false);
+	expect(sentOps("routing-remove")).toHaveLength(0);
+});
+
+test("another server action cannot discard an unsubmitted price or open a second form", async () => {
+	await serverWithPrices(["0.625", "8", "0.125", "2.25"]);
+	await click("Edit studio");
+	expect(field("Name").value).toBe("box");
+	expect(field("Input").value).toBe("0.625");
+	await click("Cancel");
+	await click("Edit studio");
+	await click("Review and pricing");
+	await type(field("Input"), "2.995");
+	const servers = document.querySelector("section[aria-label='Servers']")!;
+	const startAnother = () => act(async () => {
+		[...document.querySelectorAll("button")].find(button =>
+			!button.closest("[hidden]") && button.textContent === "Connect a server"
+		)?.click();
+	});
+	await startAnother();
+	expect(field("Input").value).toBe("2.995");
+	await click("Usage");
+	await startAnother();
+	await click("Servers");
+	expect(servers.querySelectorAll("form")).toHaveLength(1);
+	expect(field("Input").value).toBe("2.995");
+	expect(sentOps("routing-endpoint")).toHaveLength(0);
+	await click("Cancel");
+	await click("Connect a server");
+	expect(field("Name").value).toBe("");
+});
+
 test("an unsaved server survives a disconnect and sends neither prices nor a key until confirmed online", async () => {
 	await serverWithPrices(["1e-3", "0", ".5", "2"]);
 	await click("API key");
@@ -1033,6 +1091,11 @@ test("a managed policy received on reconnect drops the draft key and disables se
 	expect(button("Remove studio…").disabled).toBe(true);
 	expect(sentOps("routing-discover")).toHaveLength(0);
 	expect(sentOps("routing-endpoint")).toHaveLength(0);
+	await publish({ status: "connecting" });
+	current = view({ version: "v3" });
+	await publish({ status: "open" });
+	expect(element.querySelectorAll("form[aria-label='Edit studio']").length).toBe(0);
+	expect(button("Edit studio").disabled).toBe(false);
 });
 
 test("prices keep what was typed, save decimal and exponent forms and refuse anything else", async () => {

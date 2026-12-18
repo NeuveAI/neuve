@@ -6,7 +6,7 @@ import type { ModelRef, RoutingUsage, RoutingView } from "@ace/host/protocol";
 import { host } from "./host";
 import { Limits } from "./routing-limits";
 import { PolicyEditor } from "./routing-policy";
-import { Servers } from "./routing-servers";
+import { type ServerEdit, serverEditApplies, Servers } from "./routing-servers";
 import { UsageView } from "./routing-usage";
 import { Page, Problem, Segmented, Status } from "./settings-layout";
 
@@ -76,14 +76,16 @@ export function RoutingSettings({ active, override }: { active: boolean; overrid
 	const report = useUsage(active && shown === "usage");
 	// Views stay mounted after their first visit so an unsaved policy or server form survives a switch.
 	const [visited, setVisited] = useState(() => new Set<View>(["usage"]));
-	const [adding, setAdding] = useState(false);
+	const [edit, setEdit] = useState<ServerEdit>();
+	// A managed policy or a vanished server cancels the action, so it can neither return nor block the others.
+	if (view && edit && !serverEditApplies(view, edit)) setEdit(undefined);
 	const show = (next: View) => {
 		setShown(next);
 		setVisited((seen) => seen.has(next) ? seen : new Set(seen).add(next));
 	};
 	const connect = () => {
 		show("servers");
-		setAdding(true);
+		setEdit({ kind: "new" });
 	};
 	return (
 		<Page>
@@ -110,7 +112,7 @@ export function RoutingSettings({ active, override }: { active: boolean; overrid
 						<UsageView
 							{...report}
 							models={view?.models ?? []}
-							onConnect={view && !view.managed && !offline ? connect : undefined}
+							onConnect={view && !view.managed && !offline && !edit ? connect : undefined}
 						/>
 					</div>
 				</div>
@@ -136,8 +138,8 @@ export function RoutingSettings({ active, override }: { active: boolean; overrid
 									view={view}
 									onView={setView}
 									disabled={offline || view.managed}
-									adding={adding}
-									onAdding={setAdding}
+									edit={edit}
+									onEdit={setEdit}
 								/>
 							</div>
 						)}
