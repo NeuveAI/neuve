@@ -577,7 +577,7 @@ export function PolicyEditor({ view, onView, disabled, override, live }: {
 											const [item] = next.splice(from, 1);
 											next.splice(to, 0, item!);
 											rules(next);
-											if (open === from) setOpen(to);
+											if (open !== undefined) setOpen(next.indexOf(policy.rules[open]!));
 										}}
 										onRemove={() => {
 											rules(policy.rules.filter((_, at) => at !== index));

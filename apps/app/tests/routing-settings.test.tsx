@@ -1329,6 +1329,31 @@ test("typed rule text moves with its rule and Discard restores the saved number"
 	expect(element.textContent).toContain("Prefer qualified local inference");
 });
 
+test("an open rule stays open when another rule moves past it, in either direction", async () => {
+	const element = await page();
+	await click("Routing");
+	await settle();
+	const expanded = (name: string) =>
+		[...document.querySelectorAll("ol[aria-label='Rules, first match wins'] button[aria-expanded]")]
+			.find((value) => value.textContent?.startsWith(name))!.getAttribute("aria-expanded");
+	await openRule("Big plans");
+	await type(field("Input of at least (tokens)"), "1.5");
+	await click("Move Local recaps down");
+	expect(expanded("Big plans")).toBe("true");
+	expect(expanded("Local recaps")).toBe("false");
+	expect(field("Input of at least (tokens)").value).toBe("1.5");
+	expect(element.textContent).toContain("Enter the input size in “Big plans” as whole tokens, or leave it blank.");
+	expect(button("Save").disabled).toBe(true);
+	await type(field("Input of at least (tokens)"), "50000");
+	await click("Save");
+	await settle();
+	expect((sentOps("routing-policy").at(-1)!.policy as RoutingPolicy).rules).toEqual([policy.rules[1]!, policy.rules[0]!]);
+	await click("Move Local recaps up");
+	expect(expanded("Big plans")).toBe("true");
+	expect(expanded("Local recaps")).toBe("false");
+	expect(field("Input of at least (tokens)").value).toBe("50000");
+});
+
 test("preview token estimates are asked only as whole numbers, with zero input and positive output", async () => {
 	const element = await page();
 	await click("Routing");
