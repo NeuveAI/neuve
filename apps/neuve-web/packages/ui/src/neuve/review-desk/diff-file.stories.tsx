@@ -160,6 +160,55 @@ export const OwnedRanges: Story = {
   },
 }
 
+/**
+ * Gap rows span their host's code column in every frame drawn: when the
+ * host's width changes, the rows take it before that frame paints, so no
+ * label is drawn squeezed and then moves aside.
+ */
+export const GapRowsFollowTheirHost: Story = {
+  args: { files: [ownedRangesFile] },
+  render: (args) => (
+    <div data-width-frame="" style={{ width: 860 }}>
+      <UnitColumnFrame {...args} />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    await fileRoot(canvasElement, ownedRangesFile.path)
+    const fileCard = card(canvasElement, ownedRangesFile.path)
+    const host = fileCard.querySelector<HTMLElement>("diffs-container")!
+    const rows = () => [
+      ...fileCard.querySelectorAll<HTMLElement>("[data-gap-row]"),
+    ]
+    const hostWidth = () => `${Math.floor(host.clientWidth)}px`
+    await waitFor(() =>
+      expect(rows().map((row) => row.style.width)).toEqual(
+        Array(3).fill(hostWidth())
+      )
+    )
+    const before = hostWidth()
+    // Made after the surface's own observer, so it hears of each resize
+    // after the surface does, before the frame paints.
+    const drawn: Array<string> = []
+    const watch = new ResizeObserver(([entry]) => {
+      const width = `${Math.floor(entry!.contentRect.width)}px`
+      for (const row of rows())
+        if (row.style.width !== width)
+          drawn.push(`a ${row.style.width} row in a ${width} host`)
+    })
+    watch.observe(host)
+    const frame =
+      canvasElement.querySelector<HTMLElement>("[data-width-frame]")!
+    frame.style.width = "700px"
+    await frames(3)
+    watch.disconnect()
+    await expect(hostWidth()).not.toBe(before)
+    await expect(
+      drawn,
+      `Rows drawn at a stale width: ${drawn.join("; ")}`
+    ).toEqual([])
+  },
+}
+
 /** A gap row opens 20 lines in place; the rest stays behind the row. */
 export const GapOpens: Story = {
   args: { files: [ownedRangesFile] },
