@@ -26,7 +26,7 @@ import { atom, useAtomValue, useSetAtom } from "jotai"
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react"
 
 import { cn } from "@workspace/ui/lib/utils"
-import { codeWidthAtom } from "@workspace/ui/neuve/review-desk/diff-atoms"
+import { useCodeWidth } from "@workspace/ui/neuve/review-desk/diff-atoms"
 import { sectionSlotName } from "@workspace/ui/neuve/review-desk/diff-model"
 import type { RangedSection } from "@workspace/ui/neuve/review-desk/diff-model"
 import {
@@ -228,7 +228,7 @@ export function SectionRows({
   split: boolean
 }) {
   const step = useStep(target, sections)
-  const hostWidth = useAtomValue(codeWidthAtom)[target.fileKeyValue] ?? 0
+  const hostWidth = useCodeWidth(target.fileKeyValue)
   const width = split ? Math.floor(hostWidth / 2) : hostWidth
   const rowWidth: React.CSSProperties = { width, marginRight: -width }
   return (

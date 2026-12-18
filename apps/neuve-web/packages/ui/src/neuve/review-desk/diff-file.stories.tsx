@@ -1,7 +1,8 @@
+import * as React from "react"
 import type { ReactNode } from "react"
 import type { Meta, StoryObj } from "@storybook/react-vite"
 import { useHydrateAtoms } from "jotai/utils"
-import { useAtomValue, useSetAtom } from "jotai"
+import { useAtomValue, useSetAtom, useStore } from "jotai"
 import { expect, userEvent, waitFor } from "storybook/test"
 
 import {
@@ -206,6 +207,83 @@ export const GapRowsFollowTheirHost: Story = {
       drawn,
       `Rows drawn at a stale width: ${drawn.join("; ")}`
     ).toEqual([])
+  },
+}
+
+/** Store notifications, counted from the first render of the story's tree. */
+const notified = { count: 0 }
+
+/** Counts every store notification its subscribers receive from now on. */
+function CountNotifications() {
+  const store = useStore()
+  React.useState(() => {
+    const subscribe = store.sub.bind(store)
+    store.sub = (anAtom, listener) =>
+      subscribe(anAtom, () => {
+        notified.count += 1
+        listener()
+      })
+  })
+  return null
+}
+
+const manyRangedFiles = Array.from({ length: 24 }, (_, index) => ({
+  ...ownedRangesFile,
+  path: ownedRangesFile.path.replace(/\.(\w+)$/, `-${index + 1}.$1`),
+}))
+
+/**
+ * With many files, a file's width reaches only its own gap rows: resizing
+ * one file wakes that file's rows and no other's, and resizing them all
+ * wakes each file's rows once.
+ */
+export const ManyFilesResize: Story = {
+  args: { files: manyRangedFiles },
+  render: (args) => (
+    <div data-width-frame="" style={{ width: 860 }}>
+      <CountNotifications />
+      <UnitColumnFrame {...args} />
+    </div>
+  ),
+  play: async ({ canvasElement, args }) => {
+    for (const { path } of args.files) await fileRoot(canvasElement, path)
+    const cards = args.files.map(({ path }) => card(canvasElement, path))
+    await waitFor(() =>
+      expect(
+        cards.every((fileCard) => {
+          const host = fileCard.querySelector("diffs-container")!
+          const rows = [
+            ...fileCard.querySelectorAll<HTMLElement>("[data-gap-row]"),
+          ]
+          return (
+            rows.length === 3 &&
+            rows.every(
+              (row) => row.style.width === `${Math.floor(host.clientWidth)}px`
+            )
+          )
+        })
+      ).toBe(true)
+    )
+    await frames(3)
+    const resize = async (apply: () => void) => {
+      const before = notified.count
+      apply()
+      await frames(3)
+      return notified.count - before
+    }
+    const one = await resize(() => {
+      cards[0]!.style.width = "600px"
+    })
+    await expect(one, "Resizing one file wakes only its gap rows").toBe(1)
+    const frame =
+      canvasElement.querySelector<HTMLElement>("[data-width-frame]")!
+    const all = await resize(() => {
+      cards[0]!.style.width = ""
+      frame.style.width = "700px"
+    })
+    await expect(all, "Resizing every file wakes each file's rows once").toBe(
+      cards.length
+    )
   },
 }
 
