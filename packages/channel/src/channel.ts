@@ -1347,6 +1347,9 @@ export class Channel {
 
 	coordinates(chat: number) { return this.#builds.coordinates(chat); }
 
+	/** The same command policy for the runtime hook and the isolate's execution server. */
+	commandPermissions(chat: number, lane: string) { return this.#approvals.commands(chat as ConversationId, lane); }
+
 	/** The implementers whose proof this chat may list as their build's reviewer. */
 	reviewed(chat: number) { return this.#builds.reviewed(chat); }
 

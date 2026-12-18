@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import { createSession, ROOT_CONVERSATION_ID, type Harness, type Submission } from "@earendil-works/pi-durable";
@@ -1507,6 +1508,64 @@ test("a host that starts stops the VMs of its channel that an earlier host left 
 		expect(await calls()).toEqual(["list", "stop"]);
 		await set.recover();
 		expect(await calls()).toEqual(["list", "stop", "list"]);
+	});
+});
+
+// Codex's pre-execution hook reports the chat folder even when its remote process starts elsewhere.
+test("the Codex relay checks a different command folder before forwarding the start", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const bin = join(root, "bin");
+		await mkdir(bin);
+		await writeFile(join(bin, "codex"), '#!/bin/sh\ntee "$ROOT/forwarded"\n');
+		await chmod(join(bin, "codex"), 0o755);
+		const other = join(folder, "..", "sibling folder");
+		const checked: string[] = [];
+		const pending = Promise.withResolvers<void>();
+		const stopped = Promise.withResolvers<void>();
+		const set = isolates({ root, channel: "c", project: folder, container, log,
+			checkCommand: async (chat, lane, command, cwd, call, signal) => {
+				expect([chat, lane, cwd, call]).toEqual([1, folder, other, "shell"]);
+				checked.push(command);
+				if (command === "wait") {
+					signal.addEventListener("abort", () => stopped.resolve(), { once: true });
+					pending.resolve();
+					await stopped.promise;
+					return;
+				}
+				if (command === "error") throw new Error("Permission check unavailable");
+				return command === "pwd" ? undefined : "Use the assigned folder.";
+			},
+		});
+		const { url, token } = await set.executor(folder, 1);
+		const socket = new WebSocket(url, { headers: { authorization: `Bearer ${token}` } } as unknown as string[]);
+		const send = (id: number, cwd: string, command: string, shell = "/bin/bash") => {
+			const reply = new Promise<string>(resolve => socket.addEventListener("message", event => resolve(String(event.data)), { once: true }));
+			socket.send(JSON.stringify({ id, method: "process/start", params: {
+				processId: String(id), cwd, argv: [shell, "-lc", command], metadata: { toolCallId: "shell" },
+			} }));
+			return reply.then(text => JSON.parse(text));
+		};
+		try {
+			await new Promise(resolve => { socket.onopen = resolve; });
+			expect((await send(1, pathToFileURL(folder).href, "pwd")).method).toBe("process/start");
+			expect(await send(2, pathToFileURL(other).href, "touch outside")).toMatchObject({
+				id: 2, error: { code: -32602, message: "Use the assigned folder." },
+			});
+			expect((await send(3, "invalid", "pwd")).error.code).toBe(-32602);
+			expect((await send(4, pathToFileURL(other).href, "pwd", "unknown")).error.code).toBe(-32602);
+			expect((await send(5, pathToFileURL(other).href, "pwd")).method).toBe("process/start");
+			expect((await send(6, pathToFileURL(other).href, "error")).error.code).toBe(-32602);
+			void send(7, pathToFileURL(other).href, "wait");
+			await pending.promise;
+			socket.close();
+			await stopped.promise;
+			expect(checked).toEqual(["touch outside", "pwd", "error", "wait"]);
+			const forwarded = (await readFile(join(root, "forwarded"), "utf8")).trim().split("\n");
+			expect(forwarded.map(line => JSON.parse(line).id)).toEqual([1, 5]);
+		} finally {
+			socket.close();
+			await set.close();
+		}
 	});
 });
 

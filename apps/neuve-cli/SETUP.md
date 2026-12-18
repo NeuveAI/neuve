@@ -107,6 +107,8 @@ On GitHub, routine reads such as `gh pr view` can proceed. Merging a pull reques
 
 In an attended chat you can allow or deny that call. Without a person, the agent skips it and can keep working. A runtime may separately require permission to leave its sandbox.
 
+When Codex runs a command in a different folder in the VM, Ace checks that folder before starting the command. You may see a second request showing the actual folder. If Ace cannot verify the request, run from the work lane and include any change of folder in the command.
+
 ### Custom rules
 
 Give each shell pattern its own line. For example, put `git status *` and `bun test *` in **Allow**, `git push *` in **Ask** and `git push origin main` in **Deny**. The first two can run automatically. A push to a feature branch asks, and the exact push to `origin main` is blocked even in Full access. In Default, other commands still use the built-in policy.

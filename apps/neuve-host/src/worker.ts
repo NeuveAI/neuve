@@ -100,6 +100,8 @@ const isolated = isolatesRoot ? isolates({
 	root: isolatesRoot,
 	channel: id,
 	project: record.project,
+	checkCommand: (chat, lane, command, folder, call, signal) =>
+		channel.commandPermissions(chat, lane).check(command, folder, call, signal),
 	...(isolationLanes ? { lanes: isolationLanes } : {}),
 	...(neuve ? { admit: neuve.admit(id), neuve: {
 		command: neuve.command,
