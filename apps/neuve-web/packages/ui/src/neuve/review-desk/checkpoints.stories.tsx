@@ -125,9 +125,12 @@ export const CardOpen: Story = {
  * comments into Dismiss all, and nothing on the page moves. The toggle is
  * measured as well: it starts disabled, and Chrome reports no layout shift
  * for an element that becomes enabled as it changes, so the shift check
- * alone would miss the toolbar moving on this first open.
+ * alone would miss the toolbar moving on this first open. The frame is tall
+ * enough for the checkpoint's lines above the decision dock; on a shorter
+ * one the desk scrolls them into view on purpose.
  */
 export const CardOpenMovesNothing: Story = {
+  globals: { viewport: { value: "wide1500", isRotated: false } },
   play: async ({ canvas, canvasElement }) => {
     const pin = await canvas.findByRole(
       "button",

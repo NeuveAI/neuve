@@ -9,6 +9,8 @@ const config: StorybookConfig = {
   stories: ["../src/**/*.stories.@(ts|tsx)"],
   addons: ["@storybook/addon-themes", "@storybook/addon-a11y"],
   core: { disableTelemetry: true },
+  // A built Storybook keeps React's act, which its interaction checks rely on.
+  features: { developmentModeForBuild: true },
   viteFinal(viteConfig) {
     viteConfig.plugins = [...(viteConfig.plugins ?? []), tailwindcss()]
     viteConfig.resolve = {

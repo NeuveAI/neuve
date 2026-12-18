@@ -105,7 +105,7 @@ Each row is a behaviour whose "Shows it broken" field reads "None today". These 
 | The waiting mark lifts when the person answers | [Ace](ace/ace.md#chats-questions-and-permission-requests) |
 | A waiting agent of a plan marks the channel's row in the sidebar | [Ace](ace/ace.md#chats-questions-and-permission-requests) |
 
-Some tests that do exist run only where the built Graph engine is present, or where a Unix socket can be bound, and pass silently otherwise. A row that rests on one of them is checked in CI and not in a lane's worktree. Many of the review desk's controls have Storybook stories and no test; no CI job runs the stories.
+Some tests that do exist run only where the built Graph engine is present, or where a Unix socket can be bound, and pass silently otherwise. A row that rests on one of them is checked in CI and not in a lane's worktree. Many of the review desk's controls have Storybook stories and no other test; CI plays every story that has a play function, in Chrome, on every code change.
 
 ## Open for the owner
 
