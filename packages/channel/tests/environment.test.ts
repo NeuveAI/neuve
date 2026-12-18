@@ -131,6 +131,7 @@ test("main chat reports host facts on its lane and on the project checkout witho
 		expect(prompt).toContain("Git branch: one/work");
 		expect(prompt).toContain("Work lane: work. Load the Neuve skill.");
 		expect(prompt).toContain("Runtime shell: available (Ace's bash tool)");
+		expect(prompt).toContain("Channel permissions: Default.");
 		return fauxAssistantMessage("observed");
 	});
 	await ask();

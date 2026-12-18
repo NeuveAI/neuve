@@ -69,8 +69,8 @@ export function environment(
 				`Role: ${role(conversationId)}. Working folder: ${folder ?? "unknown"}. Git branch: ${branch ?? "unknown"}.`,
 				`Model: ${modelName ?? "unknown"}. Effort: ${agent.thinkingLevel ?? "default"}. Context used: ${contextUsage}.`,
 				`Work lane: ${lane?.[0] ?? "none recorded for this folder"}.${lane ? " Load the Neuve skill." : ""} Runtime shell: ${hasShell ? `available (${shell})` : "unavailable"}.`,
-				...(rules && (rules.mode !== "default" || rules.ask.length || rules.allow.length || rules.deny.length)
-					? [`Channel permissions: ${mode}. Ace checks shell commands and handles permission requests. Run permitted work directly. Respect a refusal and continue other allowed work.`]
+				...(rules
+					? [`Channel permissions: ${mode}. Ace checks shell commands and handles permission requests. Run routine work directly. Respect a refusal and continue other allowed work.`]
 					: []),
 				"Ace serves the channel, threads, work log, plan and tools. Neuve is the neuve command, its skill, reviews and the desk.",
 			].join("\n");

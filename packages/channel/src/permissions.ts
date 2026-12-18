@@ -1,4 +1,4 @@
-import { parse, type Assignment, type DeclClause, type SimpleCommand, type TimeClause, type Word, type WordPart } from "@aliou/sh";
+import { parse, type Assignment, type DeclClause, type Redirect, type SimpleCommand, type TimeClause, type Word, type WordPart } from "@aliou/sh";
 import { homedir } from "node:os";
 import { basename, isAbsolute, normalize, relative, resolve, sep } from "node:path";
 import type { ChannelPermissions } from "./protocol";
@@ -27,21 +27,26 @@ const roots = new Set([
 	"/System", "/Library", "/Applications", "/Volumes", "/usr", "/etc", "/var", "/bin", "/sbin", "/boot",
 ].map(path => path.toLowerCase()));
 
-type Workspace = { folder: string; project: string };
+type Workspace = { folder: string; project: string; planBranch?: string };
+
+function expandHome(path: string) {
+	return path.replace(/^(?:~|\$HOME)(?=\/|$)/, homedir);
+}
+
+function outside(path: string) {
+	return path === ".." || path.startsWith(".." + sep) || isAbsolute(path);
+}
 
 function protectedFolder(arg: string, workspace?: Workspace) {
 	// shellWords renders both quoted and braced HOME expansions as $HOME.
-	const expanded = arg.replace(/^(?:~|\$HOME)(?=\/|$)/, homedir);
+	const expanded = expandHome(arg);
 	const written = normalize(expanded.replace(/\/\*+$/, "/")).replace(/(.)\/$/, "$1");
 	if (["*", "~", "$HOME", "$PWD"].includes(written)) return true;
 	// The checker cannot determine whether the target volume distinguishes case.
 	const target = (workspace ? resolve(workspace.folder, written) : written).toLowerCase();
 	if (roots.has(target) || basename(target) === ".git" || /^\/(?:users|home)\/[^/]+$/.test(target)) return true;
 	if (!workspace) return false;
-	return [workspace.folder, workspace.project].some(root => {
-		const path = relative(target, root.toLowerCase());
-		return path !== ".." && !path.startsWith(".." + sep) && !isAbsolute(path);
-	});
+	return [workspace.folder, workspace.project].some(root => !outside(relative(target, root.toLowerCase())));
 }
 
 const forceOptions = ["--force", "--force-with-lease", "--force-if-includes"];
@@ -54,6 +59,10 @@ function longOption(arg: string, names: string[]) {
 	if (name.length > 2) return names.find(option => option.startsWith(name));
 }
 
+function recursive(arg: string) {
+	return longOption(arg, ["--recursive"]) || /^-[^-]*[rR]/.test(arg);
+}
+
 function destructive([program, ...args]: string[], coordinator: boolean, unresolved: boolean, workspace?: Workspace): string | undefined {
 	if (program === "git" && args[0] === "push") {
 		if (args.some(arg => /^(?:-[^-]*d|:)/.test(arg) || longOption(arg, deleteOptions)))
@@ -61,8 +70,8 @@ function destructive([program, ...args]: string[], coordinator: boolean, unresol
 		if (!coordinator && args.some(arg => /^(?:-[^-]*f|\+)/.test(arg) || longOption(arg, forceOptions)))
 			return "Only the coordinator of an approved plan can force-push. Integrate the remote changes and push normally.";
 	}
-	if (program === "rm" && args.some(arg => longOption(arg, ["--recursive"]) || /^-[^-]*[rR]/.test(arg))) {
-		if (unresolved) return "Write recursive removal targets literally so the channel can check them.";
+	if (program === "rm" && args.some(recursive)) {
+		if (unresolved || args.some(arg => /^~[^/]/.test(arg))) return "Write recursive removal targets literally so the channel can check them.";
 		if (args.some(arg => protectedFolder(arg, workspace)))
 			return "Recursive removal of a whole checkout, home or system folder is blocked. Name a specific subfolder.";
 	}
@@ -70,6 +79,45 @@ function destructive([program, ...args]: string[], coordinator: boolean, unresol
 		(program === "diskutil" && /^(eraseDisk|partitionDisk|eraseVolume)$/i.test(args[0] ?? "")) ||
 		(program === "dd" && args.some(arg => /^of=\/dev\/(?:r?disk|sd|nvme|vd)/.test(arg))))
 		return "Overwriting a disk is blocked. Use a file in your work lane.";
+}
+
+function outsideFolder(target: string, workspace?: Workspace) {
+	if (/^~[^/]/.test(target)) return true;
+	const path = expandHome(target);
+	return workspace ? outside(relative(workspace.folder, resolve(workspace.folder, path))) : outside(normalize(path));
+}
+
+function unknownExpansion(expanded: Map<number, "home" | "other">, args: string[], first: number) {
+	for (const [i, kind] of expanded)
+		if (i >= first && (kind !== "home" || !/^\$HOME(?:\/|$)/.test(args[i]!))) return true;
+	return false;
+}
+
+/** Default can require a person, never grant permission to leave the runtime sandbox. */
+function askByDefault([program, ...args]: string[], source: string, unresolved: boolean, workspace?: Workspace): boolean {
+	if (!program) return false;
+	if (["doas", "su", "runuser", "pkexec", "ssh", "scp", "sftp", "curl", "wget"].includes(program)) return true;
+	if (program === "rm" && args.some(recursive)) return true;
+	if (["cd", "pushd", "rm", "mv", "cp", "ln", "mkdir", "rmdir", "touch", "tee", "truncate", "chmod", "chown"].includes(program))
+		return unresolved || args.some(arg => outsideFolder(arg.replace(/^(?:--target-directory=|-t)/, ""), workspace));
+	if (["npm", "pnpm", "yarn", "bun", "cargo"].includes(program))
+		return args[0] === "publish" || ((args[0] === "npm" || args[0]?.startsWith("-")) && args.includes("publish"));
+	if (program === "docker") return args[0] === "push";
+	if (program === "gh") return (args[0] === "pr" && args[1] === "merge") || (args[0] === "release" && args[1] === "create");
+	if (program !== "git") return false;
+	switch (args[0]) {
+		case "push":
+			// The plan brief asks for this exact push. A different directory, ref or remote needs a decision.
+			return !workspace?.planBranch || source.trim() !== `git push -u origin ${workspace.planBranch}`;
+		case "reset": return unresolved || args.some(arg => longOption(arg, ["--hard"]));
+		case "clean": return args[1] !== "--dry-run" && !/^-[dfiqxX]*n[dfinqxX]*$/.test(args[1] ?? "");
+		case "restore": return true;
+		case "checkout":
+		case "switch": return args.some(arg => arg === "--" || /^-[^-]*[fB]/.test(arg) || longOption(arg, ["--force", "--discard-changes"]));
+		case "branch": return args.some(arg => /^-[^-]*[dD]/.test(arg) || longOption(arg, ["--delete"]));
+		case "stash": return args[1] === "drop" || args[1] === "clear";
+		default: return false;
+	}
 }
 
 /** Only required values can consume the next word. Optional values must be attached. */
@@ -253,6 +301,7 @@ function shellScript(args: string[], first: number, computed: Map<number, number
 /** Parse shell structure without expanding variables or executing any part of the command. */
 export function commandDecision(source: string, rules: ChannelPermissions, coordinator: boolean, workspace?: Workspace): CommandDecision {
 	let ask = false;
+	let fallbackAsk = false;
 	let allowed = true;
 	let calls = 0;
 	// Assignments and commands can be visited in either order, including across nested shells.
@@ -269,6 +318,15 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 			for (const value of Object.values(node)) if (value && typeof value === "object") pending.push(value);
 			if (!("type" in node)) continue;
 			if (node.type === "Redirect" || node.type === "Assignment") allowed = false;
+			if (node.type === "Redirect" && rules.mode === "default") {
+				const { op, target } = node as Redirect;
+				if (op.includes(">")) {
+					const { args, expanded } = shellWords([target], 0);
+					const path = args[0]!;
+					fallbackAsk ||= unknownExpansion(expanded, args, 0) ||
+						(!["/dev/null", "/dev/stdout", "/dev/stderr"].includes(path) && outsideFolder(path, workspace));
+				}
+			}
 			if (node.type === "Assignment") gitConfig ||= configVariable((node as Assignment).name);
 			if (node.type === "DeclClause") gitConfig ||= shellWords((node as DeclClause).args ?? [], 0).args.some(configVariable);
 			if (node.type === "TimeClause") {
@@ -292,6 +350,7 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 				// The rules can only check a program whose name the shell does not compute.
 				if ((computed.get(first) ?? -1) > args[first]!.lastIndexOf("/"))
 					return "Write the program name literally so the channel can check it. Quote any variable in its folder.";
+				if (basename(args[first]!) === "sudo") fallbackAsk = true;
 				const next = wrappedCommand(args, first);
 				if (next === undefined) break;
 				if (typeof next === "string") return next;
@@ -310,9 +369,10 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 				? gitCommand(args, first + 1, computed, forms)
 				: [program, ...args.slice(first + 1)];
 			if (!command) return "Use a literal Git subcommand and literal git push arguments so the channel can check the remote update.";
-			const unresolved = [...expanded].some(([i, kind]) => i > first && (kind !== "home" || !/^\$HOME(?:\/|$)/.test(args[i]!)));
+			const unresolved = unknownExpansion(expanded, args, first + 1);
 			const block = destructive(command, coordinator, unresolved, workspace);
 			if (block) return block;
+			if (rules.mode === "default") fallbackAsk ||= askByDefault(command, source, unresolved, workspace);
 			forms.add(command.join(" "));
 			for (const form of forms) {
 				if (rules.deny.some(pattern => matches(form, pattern))) return "A channel permission blocks this command. Choose a permitted operation.";
@@ -351,5 +411,5 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 	if (usesGit && gitConfig) return { deny: "Run Git without environment configuration so the channel can check the command." };
 	if (ask) return "ask";
 	if (rules.mode === "full-access" || (calls > 0 && allowed)) return "allow";
-	return rules.mode === "ask" ? "ask" : "default";
+	return rules.mode === "ask" || fallbackAsk ? "ask" : "default";
 }

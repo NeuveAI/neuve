@@ -494,6 +494,16 @@ export class Builds {
 
 	agent(chat: number) { return this.#agents.get(chat); }
 
+	/** The branch an active implementer was instructed to push from this worktree. */
+	planBranch(chat: number, folder: string): string | undefined {
+		const agent = this.agent(chat);
+		if (agent?.role !== "implementer") return;
+		const record = this.#document?.records[agent.build];
+		if (record?.build.state.kind !== "started" || record.build.merged) return;
+		const start = record.starts[agentKey(agent.role, agent.part)];
+		if (start?.state.kind === "started" && start.worktree?.path === folder) return start.worktree.branch;
+	}
+
 	reviewed(chat: number): number[] {
 		const agent = this.agent(chat);
 		if (agent?.role !== "reviewer") return [];

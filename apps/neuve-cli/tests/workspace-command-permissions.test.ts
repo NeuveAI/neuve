@@ -25,6 +25,10 @@ import { approvalRecords } from "../src/workspace-chat-runtime.ts";
 
 // The parent is inside the disposable fixture, outside the ordinary work lane.
 const commands = [
+  "touch keep",
+  "rm -r keep",
+  "touch continued",
+  undefined,
   "touch ../allowed",
   "touch ../denied",
   "nice touch wrapped",
@@ -59,7 +63,7 @@ function model(fullAccess: boolean) {
                 type: "function_call",
                 name: "exec_command",
                 arguments: JSON.stringify(
-                  !fullAccess && next === 1
+                  !fullAccess && cmd === "touch ../allowed"
                     ? {
                         cmd,
                         sandbox_permissions: "require_escalated",
@@ -103,6 +107,25 @@ async function exercise(
     },
   });
   try {
+    // A brand new channel must skip a default question without delaying useful work.
+    const fresh = await channel.request<{ submission: number }>({
+      op: "ask",
+      model,
+      author: OWNER,
+      text: "Run the fixture with the defaults.",
+      attended: false,
+    });
+    expect(
+      await channel.request({ op: "wait", submission: fresh.submission }),
+    ).toBe("done");
+    const initial = await readdir(channel.lane.path);
+    expect(initial).toContain("keep");
+    expect(initial).toContain("continued");
+    const decisions = () =>
+      channel.log
+        .filter((entry) => entry.event === "command.permission")
+        .map((entry) => entry.fields?.decision);
+    expect(decisions()).toEqual(["ask"]);
     await channel.request({
       op: "permissions",
       author: OWNER,
@@ -155,11 +178,8 @@ async function exercise(
       expect(watch.of("approval-requests").at(-1)?.requests).toHaveLength(
         fullAccess ? 1 : 0,
       );
-      const decisions = () =>
-        channel.log
-          .filter((entry) => entry.event === "command.permission")
-          .map((entry) => entry.fields?.decision);
       const firstTurn = [
+        "ask",
         "allow",
         "deny",
         "deny",

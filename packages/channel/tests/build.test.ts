@@ -160,6 +160,30 @@ test("moving an isolated channel to the host keeps restrictions but requires fre
 	await expect(fixture.request({ ...save, previous: { ...previous, permissions } })).rejects.toThrow("access changed");
 });
 
+// The assigned push is part of the approved work. A different destination is a separate decision.
+test("the default policy lets a plan push its own work lane and skips another branch", async () => {
+	const { fixture, watch, draft, approve, worktrees } = await setup();
+	const origin = join(fixture.root, "scratch origin");
+	git(fixture.project, "clone", "--bare", "-q", fixture.project, origin);
+	git(fixture.project, "remote", "add", "origin", origin);
+	const plan = await draft(planText);
+	fixture.script(
+		tool("bash", { command: "git push origin HEAD:unassigned" }, "other"),
+		() => tool("bash", { command: "git push -u origin " + worktrees[0]!.branch }, "own"),
+		fauxAssistantMessage("Done."),
+	);
+	await approve(plan);
+	const chat = (await buildAt(watch, 0, "started")).agents[0]!.chat;
+	const agent = await fixture.watch({ op: "watch", chat, approvals: true });
+	try {
+		expect(await agent.until("result", event => event.call === "own")).toMatchObject({ error: false });
+		expect(await agent.until("result", event => event.call === "other")).toMatchObject({ error: true });
+		expect(git(origin, "branch", "--list", "unassigned").trim()).toBe("");
+		expect(git(origin, "rev-parse", worktrees[0]!.branch).trim()).toBe(git(worktrees[0]!.path, "rev-parse", "HEAD").trim());
+		expect(agent.of("approval-requests").at(-1)?.requests).toEqual([]);
+	} finally { await agent.stop(); }
+});
+
 test("the approved plan's implementer inherits channel rules without inheriting coordinator authority", async () => {
 	const { fixture, watch, draft, approve, worktrees } = await setup();
 	await fixture.request({ op: "permissions", author: OWNER,

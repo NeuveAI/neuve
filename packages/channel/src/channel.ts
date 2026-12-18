@@ -353,7 +353,8 @@ export class Channel {
 		const questions = new Questions(waits);
 		const approvals = new Approvals(waits, error => log("warn", "approval.dismiss.failed", failure(error)),
 			() => ({ harness: channel.#harness, permissions: channel.#accessSettings().permissions,
-				coordinates: chat => channel.coordinates(chat), project: options.project, log }),
+				coordinates: chat => channel.coordinates(chat), planBranch: (chat, folder) => channel.#builds.planBranch(chat, folder),
+				project: options.project, log }),
 			(chat, work) => channel.#admitted(chat, work));
 		registry.install(questions.extension);
 		const execute = options.desktop;

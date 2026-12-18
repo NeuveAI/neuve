@@ -143,7 +143,7 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 							value="default"
 							checked={mode === "default"}
 							title="Default"
-							detail="Use each runtime's usual permissions."
+							detail="Run routine work within each runtime's usual limits. Ask before actions like discarding changes."
 							disabled={!owner || saving}
 							onChange={() => setMode("default")}
 						/>

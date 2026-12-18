@@ -15,6 +15,50 @@ const none: ChannelPermissions = { mode: "full-access", allow: [], ask: [], deny
 const previous = { permissions: { mode: "default", allow: [], ask: [], deny: [] } as ChannelPermissions, shared: false, isolated: false };
 const save = (permissions = full, author = OWNER) => ({ op: "permissions", author, permissions, previous } as const);
 
+// Routine work must neither wait on a person nor grant a native request to leave the workspace.
+test("empty lists use the shared defaults, even after adding an unrelated rule", () => {
+	const workspace = { folder: "/work/lane", project: "/work/project" };
+	for (const policy of [previous.permissions, { ...previous.permissions, allow: ["echo hello"], deny: ["touch denied"] }]) {
+		for (const command of ["pwd", "ls -la", "git status --short", "git diff --stat", "bun test", "npm run build",
+			"touch src/file", "echo ok > result", "git add src && git commit -m work", "git clean -nd", "git clean --dry-run",
+			"git log --oneline", "echo 'sudo rm -rf /'", "git status >/dev/null"])
+			expect(commandDecision(command, policy, false, workspace), command).toBe("default");
+		for (const command of ["sudo make install", "env TEST=1 sudo -n true", "git -C . reset --hard HEAD~1", "git clean -fd",
+			"git restore file", "git checkout -- file", "git checkout -f", "git stash drop", "git branch -D old", "git branch -df old",
+			"git clean -eindex -f", "git push origin main", "npm publish", "npm --tag next publish",
+			"gh pr merge", "curl https://example.test", "true && rm -r dist", "bash -lc 'git clean -f'", "echo $(git reset --hard)",
+			"touch ../outside", "cp src /etc/example", "printf ok > ../out", "tee ~/outside", "mkdir -p /opt/tool",
+			'echo ok > "$OUT"', 'rm "$FILE"', "cd ../other && touch file", "git clean -f -- -n", "rm /dev/null"])
+			expect(commandDecision(command, policy, false, workspace), command).toBe("ask");
+	}
+});
+
+test("an owner can narrow or authorize a default question without lifting a hard block", () => {
+	const policy = { ...previous.permissions, allow: ["rm -r cache", "git push *", "git status"] };
+	expect(commandDecision("rm -r cache", policy, false)).toBe("allow");
+	expect(commandDecision("git status && rm -r cache", policy, false)).toBe("allow");
+	expect(commandDecision("git status && rm -r other", policy, false)).toBe("ask");
+	expect(commandDecision("rm -r cache", { ...policy, ask: ["rm *"] }, false)).toBe("ask");
+	expect(commandDecision("rm -r cache", { ...policy, deny: ["rm *"] }, false)).toHaveProperty("deny");
+	expect(commandDecision("git push --force origin main", policy, false)).toHaveProperty("deny");
+	expect(commandDecision("sudo true", none, false)).toBe("allow");
+	expect(commandDecision("git reset --hard", none, false)).toBe("allow");
+	expect(commandDecision("sudo rm -r ~+", none, false)).toHaveProperty("deny");
+});
+
+// An approved plan's host implementer is already instructed to push its own work lane.
+test("only the plan's ordinary lane push keeps the runtime defaults", () => {
+	const workspace = { folder: "/work/lane", project: "/work/project", planBranch: "neuve/work" };
+	const command = "git push -u origin neuve/work";
+	expect(commandDecision(command, previous.permissions, false, workspace)).toBe("default");
+	expect(commandDecision(command, previous.permissions, false)).toBe("ask");
+	for (const other of ["git push -u origin main", "git push -u other neuve/work", "git push -u origin neuve/work main",
+		"git -C ../other push -u origin neuve/work", "cd ../other && " + command])
+		expect(commandDecision(other, previous.permissions, false, workspace), other).toBe("ask");
+	expect(commandDecision(command, { ...previous.permissions, ask: ["git push *"] }, false, workspace)).toBe("ask");
+	expect(commandDecision(command, { ...previous.permissions, deny: ["git push *"] }, false, workspace)).toHaveProperty("deny");
+});
+
 test("only complete, understood commands receive an automatic grant", () => {
 	for (const command of ["git status", "bun test", "git status && bun test a.ts", "/bin/zsh -lc 'git status'"])
 		expect(commandDecision(command, rules, false)).toBe("allow");

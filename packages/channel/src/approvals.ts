@@ -96,7 +96,11 @@ export class Approvals {
 	constructor(
 		private readonly waits: PersonWaits,
 		private readonly report: (error: unknown) => void,
-		private readonly channel: () => { harness: Harness; permissions: ChannelPermissions; project: string; coordinates(chat: number): boolean; log: Log },
+		private readonly channel: () => {
+			harness: Harness; permissions: ChannelPermissions; project: string; log: Log;
+			coordinates(chat: number): boolean;
+			planBranch(chat: number, folder: string): string | undefined;
+		},
 		private readonly serialize: (chat: ConversationId, work: () => Promise<void>) => Promise<void>,
 	) {}
 
@@ -119,9 +123,9 @@ export class Approvals {
 	}
 
 	commands(chat: ConversationId): NonNullable<SessionPolicy["commands"]> {
-		const { harness, permissions, coordinates, project, log } = this.channel();
+		const { harness, permissions, coordinates, planBranch, project, log } = this.channel();
 		const decide = (command: string, folder: string) =>
-			commandDecision(command, this.channel().permissions, coordinates(chat), { folder, project });
+			commandDecision(command, this.channel().permissions, coordinates(chat), { folder, project, planBranch: planBranch(chat, folder) });
 		return {
 			fullAccess: permissions.mode === "full-access",
 			hasAllow: permissions.allow.length > 0,

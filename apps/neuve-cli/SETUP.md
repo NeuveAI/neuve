@@ -89,11 +89,19 @@ Open the lock in the Ace channel header. The owner can save **Permissions** only
 
 | Mode | When no shell rule matches |
 | --- | --- |
-| Default | The runtime keeps its usual permissions. |
+| Default | Routine work runs within the runtime's usual limits. Ace asks before higher-impact commands. |
 | Ask before running unmatched commands | An attended chat asks for this command. An unattended chat skips it and can continue. |
 | Full access | Commands and file changes can proceed without a workspace prompt. Check the location shown before confirming. |
 
-Give each shell pattern its own line. For example, put `git status *` and `bun test *` in **Allow**, `git push *` in **Ask** and `git push origin main` in **Deny**. The first two can run automatically. A push to a feature branch asks, and the exact push to `origin main` is blocked even in Full access. An unattended chat skips commands that match Ask.
+### With no rules
+
+Leave the lists empty for everyday work. In **Default**, Ace lets agents inspect files, edit, build, test and commit within the runtime's existing permissions. It never uses a built-in default to give Codex extra access. An implementer on an approved plan can make the exact `git push -u origin <branch>` its brief calls for from its own work lane, subject to the same runtime limits.
+
+Ace asks before direct commands such as `sudo`, `curl`, `rm -r`, `git reset --hard`, other Git pushes and `npm publish`. It also asks about common commands that write outside their working folder, such as `touch ../file`. In an attended chat you can allow or deny that call. Without a person, the agent skips it and can keep working. A runtime may separately require permission to leave its sandbox.
+
+### Custom rules
+
+Give each shell pattern its own line. For example, put `git status *` and `bun test *` in **Allow**, `git push *` in **Ask** and `git push origin main` in **Deny**. The first two can run automatically. A push to a feature branch asks, and the exact push to `origin main` is blocked even in Full access. In Default, other commands still use the built-in policy.
 
 - `*` matches any text. A trailing ` *` also matches no arguments. Matching is case-sensitive. An exact Allow rule for `echo red blue` won't approve `echo "red blue"` because the quotes turn two arguments into one. Each list accepts up to 100 patterns of up to 512 characters.
 - Built-in blocks and Deny win over Ask, and Ask wins over Allow. An Allow covers one command at a time, so each command in a chain must match on its own. A redirect, assignment or variable expansion gets no automatic grant from an Allow rule. Ace checks Ask and Deny inside common wrappers such as `timeout`, `nice` and `xargs`, and in literal `eval` commands.
@@ -103,7 +111,7 @@ Give each shell pattern its own line. For example, put `git status *` and `bun t
 - Rules check the command an agent runs. Deny `curl *` won’t stop `bash fetch.sh` from calling curl. Ace cannot see inside scripts read from a file or pipe (`cat s.sh | sh`, `sh < s.sh`), including program names held in variables there.
 - Ace can miss commands in `trap`, shell aliases, interpreters such as `python3 -c`, other shells such as `csh -c` and `tcsh -c`, and wrappers such as `xcrun git` and `su -c`.
 - The push check misses other commands that update a remote, such as `git send-pack`. Ace doesn't read saved Git aliases or remote push settings. `--git-dir`, `GIT_DIR`, `HOME` and `XDG_CONFIG_HOME` can change which settings Git reads. Saving `core.hooksPath` or `core.sshCommand` with `git config` can make Git run other programs.
-- For recursive `rm`, write the target directly. Ace recognizes a leading `~` or `$HOME` and refuses targets built from other variables or command output. The path check can miss removals through `find / -delete`, a glob (`rm -rf /U*`) or a change of folder (`cd / && rm -rf Users`).
+- For recursive `rm`, write the target directly. Ace recognizes a plain home prefix (`~/` or `$HOME/`) and refuses variables and command substitutions in other targets. The path check can miss input piped to `xargs`, options held in variables, globs, a change of folder or deletion through another tool.
 - Shell rules apply during tasks and work on approved plans. Plan mode keeps its separate read-only session. These settings never answer a question, approve a plan or decide a human-required review. Desktop tools have their own switch.
 
 ## Review settings

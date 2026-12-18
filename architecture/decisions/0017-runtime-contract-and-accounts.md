@@ -99,7 +99,17 @@ Running the stage policy above a runtime that owns whole turns avoids all of tha
 - forks happen at the last block;
 - a handoff to a new session happens only at a runtime or account switch the person chose. A failed resume forks once at the head; if that fails, the turn ends with an error and never falls back to a handoff on its own.
 
-The scoped mode follows T3 Code’s per-thread choice, applied here to a channel. [Claude Code’s permission rules](https://code.claude.com/docs/en/permissions) informed the Allow, Ask and Deny lists and the checks inside common command wrappers. Git’s [remote push and mirror settings](https://git-scm.com/docs/git-config#Documentation/git-config.txt-remoteltnamegtpush) explain which inline defaults affect a push. [Codex’s strictest-rule precedence](https://developers.openai.com/codex/rules/) and [pre-execution hook](https://developers.openai.com/codex/hooks/) let the channel check commands even in Full access. Following OpenCode’s shell tool, the channel reads shell syntax with a [parser](https://github.com/aliou/sh) so a grant for one command cannot cover an unchecked second command.
+### Channel defaults and their limits
+
+The [shell command check](../../packages/channel/src/permissions.ts) guards against an agent accidentally discarding work, changing files outside the working folder, using elevated privileges or publishing. The channel stores only the owner's choices. It applies the same built-in checks to new and existing channels, including agents implementing an approved plan.
+
+1. Check the entire command before running any part. A built-in refusal or a matching Deny stops the call in every mode. A matching Ask requires an answer even in Full access.
+2. Full access or a complete Allow can authorize the call. Only an explicit grant can lift a runtime restriction. Asking on every unmatched command remains an option.
+3. Otherwise Default asks about recognized higher-impact operations and leaves routine work within the runtime's normal permissions. The [approved plan](../../packages/channel/src/build.ts) supplies the worktree and branch for its implementer's ordinary push. An unattended request needing an answer is skipped.
+
+This protects against mistakes in visible commands. A program can perform other operations internally. Shell rules cannot confine a hostile program or replace VM isolation. The [channel guide](../../apps/neuve-cli/SETUP.md#channel-permissions) gives examples and limitations.
+
+[T3 Code’s permission modes](https://github.com/pingdotgg/t3code/blob/main/docs/user/permission-modes.md) inform the per-channel choice. [Codex's separation of sandbox and approval](https://developers.openai.com/codex/agent-approvals-security/) informs the distinction between ordinary work and an explicit grant. Its [pre-execution hook](https://developers.openai.com/codex/hooks/) lets Ace check commands even in Full access. [Claude Code’s permission rules](https://code.claude.com/docs/en/permissions) inform rule precedence and wrapper checks. Following [OpenCode’s checks across actions](https://opencode.ai/docs/permissions), Ace uses a [shell parser](https://github.com/aliou/sh) to consider each command in a chain. Git’s [remote push and mirror settings](https://git-scm.com/docs/git-config#Documentation/git-config.txt-remoteltnamegtpush) explain which inline defaults affect a push.
 
 **Sessions** are bounded by today's per-account provider grant, keyed by continuation identity, plus the run's own slots. A stage closes its session whenever the step ends, is held or aborts.
 
