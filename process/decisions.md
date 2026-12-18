@@ -1066,6 +1066,12 @@ The owner ruled on the design for recording disagreements between an implementer
 | --- | --- | --- |
 | 17.226 | Connect local and external models, choose a default or route by task and available usage, support custom rules and show token usage in Ace (owner, 16 December 2026). For Usage, the owner requested Fable through Neuve Ace with Interface Craft, a design in Figma and validation in Storybook against Neuve’s design system (18 December 2026). The owner asked for a distinct colour for each model and provider in the chart and authorised Codex to continue with Claude using Opus. | **The maintainers' reading.** Keep Automatic opt-in. The [route and budget record](../architecture/decisions/0008-model-routes-and-budgets.md#choose-a-deployment) replaces the universal output cap for compatible servers with the deployment's own cap. Built-in routes retain their limits. With routing enabled a stored choice that loses access holds the work. Recovery must preserve the destination and tool state. Keep the Figma draft separate from approved components and exercise the same view in Storybook and Ace. |
 
+### Figma holds design work, not records, 18 December 2026
+
+| # | Decision | Consequence for the code and the work |
+| --- | --- | --- |
+| 17.228 | Figma is the central home for UI work, the design system and UX work, and nothing else (owner, 18 December 2026, asked whether a design's Storybook captures could go to Figma: "I don't want figma as a vault for validation or history. Figma is purely a central repo for UI work, design system and UX work. Not for a system of records for UI work.") | Narrows the [rule that every visual change lands in Figma](#area-10-harness-m3-18-october-2026) (10.105): what lands there is the design itself, as components, styles and screens, still only after the owner approves it. Nothing made to validate or prove a change goes to Figma: no Storybook captures, screenshots, recordings or before-and-after history. That evidence stays in proof records and with the lane that made it |
+
 ### Still open for the owner
 
 - Rows 9.23 and 10.2 set at least 4,000 tokens of context per hunk, while readings carry a bounded relation slice instead. The rows need the owner's amendment.
