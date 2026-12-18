@@ -98,6 +98,7 @@ export function UsageView({ usage, error, busy, offline, reload, models, onConne
 	const [measure, setMeasure] = useState<Measure>("tokens");
 	const [focus, setFocus] = useState<string>();
 	const [open, setOpen] = useState<string>();
+	const [all, setAll] = useState(false);
 	const id = useId();
 	const rows = usage?.rows ?? NO_ROWS;
 	const today = new Date(now ?? Date.now()).setHours(0, 0, 0, 0);
@@ -108,6 +109,9 @@ export function UsageView({ usage, error, busy, offline, reload, models, onConne
 	const sum = useMemo(() => totals(shown), [shown]);
 	const lines = useMemo(() => ledger(shown, measure), [shown, measure]);
 	const bars = useMemo(() => daily(shown, measure, filter.period, today), [shown, measure, filter.period, today]);
+	// The chart highlights only a model whose row is on screen.
+	const visible = all ? lines : lines.slice(0, 5);
+	const highlight = [focus, open].find((key) => visible.some((line) => line.key === key));
 	const reset = () => setFilter({ ...EMPTY, period: filter.period });
 	const filters = [
 		{ key: "work", label: "Work", all: "All work", values: options.work.map((key) => [key, WORK[key]]) },
@@ -224,10 +228,13 @@ export function UsageView({ usage, error, busy, offline, reload, models, onConne
 									</span>
 								)}
 							</div>
-							<Chart bars={bars} lines={lines} series={series} measure={measure} highlight={focus ?? open} />
+							<Chart bars={bars} lines={lines} series={series} measure={measure} highlight={highlight} />
 						</div>
 						<Ledgers
-							lines={lines}
+							lines={visible}
+							count={lines.length}
+							all={all}
+							setAll={setAll}
 							series={series}
 							measure={measure}
 							open={open}
@@ -342,15 +349,18 @@ function Summary({ sum, gaps }: { sum: Totals; gaps: readonly Gap[] }) {
 
 const COLUMNS = "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 @md:grid-cols-[minmax(0,1fr)_3.5rem_4rem_6rem]";
 
-function Ledgers({ lines, series, measure, open, setOpen, setFocus }: {
+/** The visible model rows, `lines`, out of `count`, with the control that shows all or the first five. */
+function Ledgers({ lines, count, all, setAll, series, measure, open, setOpen, setFocus }: {
 	lines: Ledger[];
+	count: number;
+	all: boolean;
+	setAll: (all: boolean) => void;
 	series: Series;
 	measure: Measure;
 	open?: string;
 	setOpen: (key?: string) => void;
 	setFocus: (key?: string) => void;
 }) {
-	const [all, setAll] = useState(false);
 	const value = (sum: Totals) => measure === "tokens" ? sum.tokens : sum.cost;
 	const largest = value(lines[0]!.totals);
 	return (
@@ -361,7 +371,7 @@ function Ledgers({ lines, series, measure, open, setOpen, setFocus }: {
 				<span className="text-right">Tokens<span className="@md:hidden"> / Cost</span></span>
 				<span className="hidden text-right @md:block">Cost</span>
 			</div>
-			{(all ? lines : lines.slice(0, 5)).map(({ key, rows, accounts, totals: sum }) => {
+			{lines.map(({ key, rows, accounts, totals: sum }) => {
 				const expanded = open === key;
 				const { name, color } = series.get(key)!;
 				const price = totalCost(sum, dollars);
@@ -416,9 +426,9 @@ function Ledgers({ lines, series, measure, open, setOpen, setFocus }: {
 					</div>
 				);
 			})}
-			{lines.length > 5 && (
+			{count > 5 && (
 				<Button variant="ghost" className="mt-2 self-start" onClick={() => setAll(!all)}>
-					{all ? "Show fewer models" : `Show all ${lines.length} models`}
+					{all ? "Show fewer models" : `Show all ${count} models`}
 				</Button>
 			)}
 		</section>

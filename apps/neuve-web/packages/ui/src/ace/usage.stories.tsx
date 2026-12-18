@@ -300,16 +300,66 @@ export const Providers: Story = {
   },
 }
 
-/** Exercise the extended palette with the same model on sixteen servers. */
+/**
+ * Exercise the extended palette with the same model on sixteen servers. Only a model whose row
+ * is on screen dims the others in the chart.
+ */
 export const ManyProviders: Story = {
   args: { sample: "many" },
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(
       canvas.getByRole("button", { name: "Show all 16 models" })
     )
-    const keys = colours(canvas.getByRole("region", { name: "Usage by model" }))
+    const region = canvas.getByRole("region", { name: "Usage by model" })
+    const chart = canvas.getByRole("slider")
+    const keys = colours(region)
     await expect(keys.size).toBe(16)
-    await expect(colours(canvas.getByRole("slider"))).toEqual(keys)
+    await expect(colours(chart)).toEqual(keys)
+    const rows = (expanded: boolean) =>
+      within(region).queryAllByRole("button", { expanded })
+    const series = (row: HTMLElement) =>
+      row.querySelector<HTMLElement>("[data-series]")!.dataset.series
+    // Every chart segment at full strength, or only the named model's.
+    const lit = (key?: string) =>
+      waitFor(() =>
+        expect(
+          Array.from(
+            chart.querySelectorAll<HTMLElement>("[data-series]")
+          ).filter(
+            (mark) =>
+              getComputedStyle(mark).opacity !==
+              (!key || mark.dataset.series === key ? "1" : "0.2")
+          ).length
+        ).toBe(0)
+      )
+    const fewer = () =>
+      userEvent.click(canvas.getByRole("button", { name: "Show fewer models" }))
+    const more = () =>
+      userEvent.click(
+        canvas.getByRole("button", { name: "Show all 16 models" })
+      )
+
+    const hidden = rows(false).at(-1)!
+    await userEvent.click(hidden)
+    await expect(hidden).toHaveAttribute("aria-expanded", "true")
+    await lit(series(hidden))
+    await fewer()
+    await expect(rows(false)).toHaveLength(5)
+    await expect(rows(true)).toHaveLength(0)
+    await lit()
+
+    const shown = rows(false)[0]!
+    await userEvent.click(shown)
+    await more()
+    await lit(series(shown))
+    await fewer()
+    await lit(series(shown))
+    await userEvent.click(shown)
+    await expect(rows(true)).toHaveLength(0)
+    await more()
+    await expect(rows(false)).toHaveLength(16)
+    await expect(rows(true)).toHaveLength(0)
+    await lit()
     // Reject swatches within one sixteenth of the sRGB range on all three channels.
     const pen = document.createElement("canvas").getContext("2d")!
     const inks = Array.from(keys.values(), (colour) => {
