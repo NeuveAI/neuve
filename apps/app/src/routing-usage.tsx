@@ -53,13 +53,18 @@ const INKS = [
 	"color-mix(in oklch, var(--nv-warn), var(--nv-agt))",
 ];
 
+/** Start the golden-angle sequence after the theme colours. Alternating lightness keeps
+ * similar hues apart while maintaining contrast against both Settings backgrounds. */
+function overflowInk(index: number) {
+	return `oklch(from var(--nv-syn-fn) ${index % 2 ? 0.58 : 0.64} c ${(index * 137.508) % 360})`;
+}
+
 /** Assign colours by first use across the whole report before sorting or filtering it. */
 function seriesFor(options: ReturnType<typeof choices>, models: readonly RoutingModel[]) {
 	const labels = options.models.map(([key, model]) => [key, modelName(model, models), model.provider] as const);
 	return new Map(labels.map(([key, label, provider], i) => {
 		const name = labels.some(([other, title]) => key !== other && label === title) ? `${label} · ${provider}` : label;
-		// Beyond the palette, step around the colour wheel by the golden angle.
-		const color = INKS[i] ?? `oklch(from var(--nv-syn-fn) l c ${(i * 137.508) % 360})`;
+		const color = INKS[i] ?? overflowInk(i - INKS.length);
 		return [key, { name, color }];
 	}));
 }

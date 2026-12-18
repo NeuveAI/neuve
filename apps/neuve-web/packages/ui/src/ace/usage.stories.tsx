@@ -26,6 +26,19 @@ const samples = {
       })),
     ],
   },
+  many: {
+    gaps: [],
+    rows: report.rows
+      .filter((row) => row.model.modelId === "Coder")
+      .map((row, i) => ({
+        ...row,
+        model: {
+          ...row.model,
+          provider: `endpoint:server-${(i % 16) + 1}:demo`,
+        },
+        decision: undefined,
+      })),
+  },
   empty: { rows: [], gaps: [] },
   missing: {
     rows: [{ ...report.rows[1], partial: true }, report.rows[4]],
@@ -221,6 +234,36 @@ export const Providers: Story = {
     })
     await userEvent.unhover(coder)
   },
+}
+
+/** Exercise the extended palette with the same model on sixteen servers. */
+export const ManyProviders: Story = {
+  args: { sample: "many" },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Show all 16 models" })
+    )
+    const keys = colours(canvas.getByRole("region", { name: "Usage by model" }))
+    await expect(keys.size).toBe(16)
+    await expect(colours(canvas.getByRole("slider"))).toEqual(keys)
+    // Reject swatches within one sixteenth of the sRGB range on all three channels.
+    const pen = document.createElement("canvas").getContext("2d")!
+    const inks = Array.from(keys.values(), (colour) => {
+      pen.fillStyle = colour
+      pen.fillRect(0, 0, 1, 1)
+      return Array.from(pen.getImageData(0, 0, 1, 1).data.slice(0, 3))
+    })
+    for (const [i, a] of inks.entries())
+      for (const b of inks.slice(i + 1))
+        await expect(
+          Math.max(...a.map((value, k) => Math.abs(value - b[k])))
+        ).toBeGreaterThanOrEqual(16)
+  },
+}
+
+export const ManyProvidersDark: Story = {
+  ...ManyProviders,
+  globals: { theme: "dark" },
 }
 
 export const Breakdown: Story = {
