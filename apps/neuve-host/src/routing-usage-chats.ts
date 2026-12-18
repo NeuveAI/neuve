@@ -97,10 +97,10 @@ export function chatUsage(
 			emit(report, row);
 		}
 	}
-	for (const { rows, mixed, partial } of turns.reports()) {
-		if (mixed) report.gaps.add("Some turns reported both request and turn counts. Only the turn counts are shown.");
-		if (partial) report.gaps.add("Some turns have only per-message usage. Internal retries may be missing.");
-		for (const row of rows) emit(report, partial ? { ...row, partial: true } : row);
+	for (const { rows, gap } of turns.reports()) {
+		if (gap === "mixed") report.gaps.add("Some turns reported both request and turn counts. Only turn totals are shown. Usage for other models may be missing.");
+		if (gap === "messages") report.gaps.add("Some turns have only per-message usage. Internal retries may be missing.");
+		for (const row of rows) emit(report, gap ? { ...row, partial: true } : row);
 	}
 
 	for (const { chat, kind, content } of database.prepare(ledgers).iterate()) {

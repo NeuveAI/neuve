@@ -198,6 +198,7 @@ test("latest runtime total per turn and model replaces overlapping messages, req
 			for (const [turnId, scope, model, input] of [
 				["a", "turn", "sonnet", 2], ["a", "turn", "sonnet", 11], ["a", "turn", "haiku", 7],
 				["b", "request", "sonnet", 3], ["b", "request", "sonnet", 4],
+				["c", "turn", "sonnet", 8], ["c", "request", "sonnet", 8], ["c", "request", "haiku", 5],
 			] as const) {
 				const message: AssistantMessage = {
 					...plain, api: "neuve-runtime", model: "sonnet", provider: "account:team",
@@ -211,10 +212,14 @@ test("latest runtime total per turn and model replaces overlapping messages, req
 				await tx.appendEntry(AssistantEntry, chat, { model: [message] });
 			}
 		}, context);
-		const { rows } = await routingUsage();
-		expect(rows.map(row => row.input)).toEqual([11, 7, 3, 4]);
-		expect(rows.map(row => row.model.modelId)).toEqual(["sonnet", "haiku", "sonnet", "sonnet"]);
-		expect(rows.map(row => row.calls)).toEqual([null, null, 1, 1]);
+		const { rows, gaps } = await routingUsage();
+		expect(rows.map(row => row.input)).toEqual([11, 7, 3, 4, 8]);
+		expect(rows.map(row => row.model.modelId)).toEqual(["sonnet", "haiku", "sonnet", "sonnet", "sonnet"]);
+		expect(rows.map(row => row.calls)).toEqual([null, null, 1, 1, null]);
+		expect(rows.filter(row => row.partial).map(row => row.input)).toEqual([8]);
+		expect(gaps.map(gap => gap.message)).toEqual([
+			"Some turns reported both request and turn counts. Only turn totals are shown. Usage for other models may be missing.",
+		]);
 		expect(rows.every(row => row.output === 12 && row.cacheWrite === 7 && row.cacheRead === 10)).toBe(true);
 		expect(rows.every(row => row.costUsd === null && row.pricing === "subscription" && row.account === "team")).toBe(true);
 		expect(rows[1]?.actualModel).toBe("haiku");

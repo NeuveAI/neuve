@@ -146,8 +146,8 @@ export function chatUsage(
 		const receipt = usageReceipt(entry, chat);
 		if (receipt) include(receipt);
 	}
-	for (const { rows, partial } of turns.reports()) for (const row of rows) {
-		if (partial || !total(row)) sum.partial = true;
+	for (const { rows, gap } of turns.reports()) for (const row of rows) {
+		if (gap || !total(row)) sum.partial = true;
 		add(row);
 	}
 	if (state) for (const bucket of ["models", "tools"] as const) {

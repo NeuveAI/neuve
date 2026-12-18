@@ -353,9 +353,9 @@ test.each([
 
 test("native turn totals replace overlapping messages and include auxiliary requests once across a reset", async () => {
 	const chat = { provider: "subscription", modelId: "native" };
-	const notice = (turnId: string, scope: "request" | "turn", input: number) => ({
+	const notice = (turnId: string, scope: "request" | "turn", input: number, model = chat.modelId) => ({
 		type: "neuve.usage", timestamp: Date.now(),
-		details: { turnId, scope, model: chat.modelId, costUsd: null,
+		details: { turnId, scope, model, costUsd: null,
 			usage: { input, output: 4, thinking: 1, cacheRead: 2, cacheWrite5m: 1, cacheWrite1h: 2 } },
 	});
 	let input = 12;
@@ -390,8 +390,14 @@ test("native turn totals replace overlapping messages and include auxiliary requ
 	expect(await used()).toEqual(expected);
 	await (await harness.root(context)).reset(undefined, context);
 	expect(await used()).toEqual(expected);
+	// A runtime must use only one scope per turn. Its overlapping request counts cannot be added safely.
+	await harness.commit(tx => recordAuxiliary(tx, ROOT_CONVERSATION_ID, {
+		at: Date.now(), work: "recap", model: chat, api: "neuve-runtime", usage: { ...fauxAssistantMessage("").usage },
+		diagnostics: [notice("work", "request", 40), notice("work", "request", 8, "other")],
+	}), context);
+	expect(await used()).toEqual({ ...expected, partial: true });
 	await run.restart();
-	expect(await used()).toEqual(expected);
+	expect(await used()).toEqual({ ...expected, partial: true });
 });
 
 test("an account policy cannot authorize a same-named API provider", async () => {

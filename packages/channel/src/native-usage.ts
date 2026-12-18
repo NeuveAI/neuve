@@ -86,11 +86,10 @@ export class NativeTurns<Row> {
 
 	*reports() {
 		for (const { cumulative, requests, messages } of this.#turns.values()) {
-			yield {
-				rows: cumulative.size ? cumulative.values() : requests.length ? requests : messages,
-				mixed: cumulative.size > 0 && requests.length > 0,
-				partial: !cumulative.size && !requests.length,
-			};
+			// The runtime contract forbids combining request and turn counts, even across models.
+			if (cumulative.size) yield { rows: cumulative.values(), gap: requests.length ? "mixed" : undefined } as const;
+			else if (requests.length) yield { rows: requests, gap: undefined } as const;
+			else yield { rows: messages, gap: "messages" } as const;
 		}
 	}
 }

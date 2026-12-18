@@ -126,7 +126,9 @@ neuve ace routing usage
 neuve ace routing limits
 ```
 
-The report reads the owner's channel entries and review receipts, including captions and recaps. It flags gaps and undated totals. For each native turn, Ace uses the latest running total for each model or sums individual requests. A turn total replaces overlapping message counts. A review receipt replaces its stage totals. Account limits can include activity outside Ace. Other chat histories stay private.
+The report reads the owner's channel entries and review receipts, including captions and recaps. It flags gaps and undated totals. A review receipt replaces its stage totals. Account limits can include activity outside Ace. Other chat histories stay private.
+
+For each native turn, Ace uses the latest running total for each model or sums individual requests. These counts replace overlapping message counts. If the provider sends both totals and requests, Ace keeps the running totals and marks the turn incomplete. The [runtime contract](../packages/runtime/src/contract.ts) keeps these counts separate because they can cover the same work.
 
 Add **Input**, **Cache read**, **Cache write** and **Output** to get total tokens. Reasoning is already part of output. [OpenAI's prompt accounting](https://developers.openai.com/api/docs/guides/prompt-caching#monitor-cache-performance) includes cache hits and writes in the prompt. Ace subtracts both before showing input. [Anthropic's usage fields](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) already separate them. If a server omits cache detail, Ace treats the prompt as ordinary input for estimates. With vLLM, enable [per-request cache counts](https://docs.vllm.ai/en/stable/features/automatic_prefix_caching/) with `--enable-prompt-tokens-details` to distinguish reads. If the reported counts conflict, the chat keeps the answer and flags missing usage. Final reviews require consistent counts.
 
