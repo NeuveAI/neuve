@@ -72,6 +72,10 @@ export class CallTelemetry {
     this.sentAt = new Date().toISOString();
     this.write("model.call.progress");
   }
+  /** Whether the request was handed to the transport; a call that never was cannot have reached the provider. */
+  get dispatched() {
+    return this.sentAt !== undefined;
+  }
   headers() {
     this.headersAt = new Date().toISOString();
     this.write("model.call.progress");

@@ -279,22 +279,13 @@ const waitOutPause = async (
   await slot?.takeBack(signal);
 };
 
-/** The call is still wanted and its route still allowed; a call refused here gives its slot back unused. */
-const admitToRoute = (
-  ref: RouteRef,
-  signal: AbortSignal | undefined,
-  slot: CallSlot | undefined,
-) => {
+/** The call is still wanted and its route still allowed; a withdrawn route is a binding failure. */
+const admitToRoute = (ref: RouteRef, signal: AbortSignal | undefined) => {
+  signal?.throwIfAborted();
   try {
-    signal?.throwIfAborted();
-    try {
-      enforceRoute(ref);
-    } catch (error) {
-      throw new RouteBindingError(messageOf(error));
-    }
+    enforceRoute(ref);
   } catch (error) {
-    slot?.giveBack();
-    throw error;
+    throw new RouteBindingError(messageOf(error));
   }
 };
 
@@ -315,7 +306,7 @@ const endpointAdmission = (
         until = pausedUntil(ref)
       )
         await waitOutPause(ref, until, log, signal, slot);
-      admitToRoute(ref, signal, slot);
+      admitToRoute(ref, signal);
     },
     observe: (header, receivedAt, status) =>
       inner?.observe(header, receivedAt, status),
@@ -352,7 +343,7 @@ const endpointWire = (
         await waitOutPause(ref, until, log, signal, slot);
         touch("headers");
       }
-      admitToRoute(ref, signal, slot);
+      admitToRoute(ref, signal);
       call.telemetry.sent();
       return fetch(input, init);
     },
@@ -719,9 +710,19 @@ const observedFetch = (
     const headers = new Headers(init?.headers);
     const signal =
       init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    // The SDK reports anything a fetch throws as a network failure, which pi retries.
+    const keepBinding = async <T>(work: Promise<T>) => {
+      try {
+        return await work;
+      } catch (cause) {
+        if (cause instanceof RouteBindingError)
+          call.invalid ??= { kind: "binding", detail: cause.message };
+        throw cause;
+      }
+    };
     if (admission !== undefined) {
       touch?.("admission");
-      await admission.wait(signal);
+      await keepBinding(admission.wait(signal));
       await authorize?.(headers, signal);
       touch?.("headers");
     }
@@ -793,11 +794,15 @@ const observedFetch = (
         name: "model.request",
         bodyRedactions: requestEvidence.bodyRedactions,
       });
-    signal?.throwIfAborted();
-    enforceRoute(reviewRouteRef(target.route));
-    // A compatible endpoint's own last step before the wire marks its calls sent (`endpointWire`).
-    if (target.route.provider !== "compatible") call.telemetry.sent();
-    let response = await base(input, { ...init, redirect: "error" });
+    // A compatible endpoint checks and marks its calls sent at its own last step (`endpointWire`).
+    if (target.route.provider !== "compatible") {
+      signal?.throwIfAborted();
+      enforceRoute(reviewRouteRef(target.route));
+      call.telemetry.sent();
+    }
+    let response = await keepBinding(
+      base(input, { ...init, redirect: "error" }),
+    );
     call.telemetry.headers();
     const receivedAt = Date.now();
     try {
@@ -1011,6 +1016,8 @@ const runCall = (input: {
   readonly signal: AbortSignal | undefined;
   readonly limits: StallLimits | undefined;
   readonly credentialInspection: CredentialCapture;
+  /** The call's model-call slot, given back without a measurement when the call ends unsent. */
+  readonly slot?: CallSlot | undefined;
   readonly prepare: (telemetry: CallTelemetry) => Promise<{
     readonly scope: CaptureScope;
     readonly open: Open;
@@ -1037,6 +1044,8 @@ const runCall = (input: {
   ) => {
     if (over) return;
     over = true;
+    // Before the terminal event, so the next call can take the slot and the budget learns no latency.
+    if (!telemetry.dispatched) input.slot?.giveBack();
     let failed = call?.captureFailure ?? reportedFailure;
     if (
       failed?.failure.kind === "stream" &&
@@ -1708,6 +1717,7 @@ const compatibleProvider = (
       capture: options.capture,
       retry: options.retry,
       credentialInspection: options.credentialInspection,
+      slot,
       signal: streamOptions?.signal,
       limits: options.stallLimits ?? {
         quietMs: STREAM_STALL_MS,

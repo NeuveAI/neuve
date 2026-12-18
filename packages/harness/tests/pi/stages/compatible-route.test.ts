@@ -4,6 +4,7 @@ import { z } from "zod";
 import { storedOutput } from "../../../src/pipeline.ts";
 import {
   createModels,
+  isRetryableAssistantError,
   type Context,
   type Provider,
 } from "@earendil-works/pi-ai";
@@ -621,6 +622,36 @@ test("a hold published while a compatible request is recorded stops it at the wi
   }));
 
 // A pause that starts once a call already holds its slot must not keep the run's other work waiting.
+/** The run's single model-call slot over a real scheduler, keeping how each slot went back. */
+const oneSlot = (onGrant?: () => Promise<void>) => {
+  const scheduler = new Scheduler(1, 1, 1);
+  const releases: Array<Observation | undefined> = [];
+  const admit = scheduler.admit.bind(scheduler);
+  scheduler.admit = async (request, signal, onWaiting) => {
+    const grant = await admit(request, signal, onWaiting);
+    await onGrant?.();
+    return {
+      ...grant,
+      release: (observation) => {
+        releases.push(observation);
+        return grant.release(observation);
+      },
+    };
+  };
+  const slots = callSlots(
+    1,
+    (effect, signal) =>
+      Effect.runPromise(effect, signal === undefined ? undefined : { signal }),
+    {
+      budget: scheduler,
+      account: "0".repeat(64),
+      owner: "run",
+      priority: () => ({ class: "interactive", position: "new", stage: 0 }),
+    },
+  );
+  return { slots, releases };
+};
+
 for (const late of [
   { at: "grant", ms: 2_000, cancel: true },
   { at: "capture", ms: 500, cancel: false },
@@ -642,38 +673,8 @@ for (const late of [
         publishing = undefined;
         if (next !== undefined) until = await next();
       };
-      // The run's budget, keeping how each slot went back.
-      const scheduler = new Scheduler(1, 1, 1);
-      const releases: Array<Observation | undefined> = [];
-      const admit = scheduler.admit.bind(scheduler);
-      scheduler.admit = async (request, signal, onWaiting) => {
-        const grant = await admit(request, signal, onWaiting);
-        if (late.at === "grant") await publish();
-        return {
-          ...grant,
-          release: (observation) => {
-            releases.push(observation);
-            return grant.release(observation);
-          },
-        };
-      };
-      const slots = callSlots(
-        1,
-        (effect, signal) =>
-          Effect.runPromise(
-            effect,
-            signal === undefined ? undefined : { signal },
-          ),
-        {
-          budget: scheduler,
-          account: "0".repeat(64),
-          owner: "run",
-          priority: () => ({
-            class: "interactive",
-            position: "new",
-            stage: 0,
-          }),
-        },
+      const { slots, releases } = oneSlot(
+        late.at === "grant" ? publish : undefined,
       );
       const submit = tools("submit_frame", { answer: 7 });
       const records: RunLogRecord[] = [];
@@ -752,6 +753,109 @@ for (const late of [
         late.cancel ? 2 : 3,
       );
     }));
+
+// A deployment withdrawn before the wire is a local refusal: never retried, sent or measured.
+for (const withdrawn of ["capture", "pause"] as const)
+  test(`a compatible call whose deployment is withdrawn ${withdrawn === "capture" ? "while its request is recorded" : "during a pause published while its request is recorded"} fails its binding without a retry, a send or a measurement`, () =>
+    withReviewRouting(async (config, save) => {
+      save();
+      const { slots, releases } = oneSlot();
+      const records: RunLogRecord[] = [];
+      const submit = tools("submit_frame", { answer: 7 });
+      const server = served(response("restored", submit, "tool_calls"));
+      const withdraw = () => {
+        config.endpoints = [];
+        save();
+      };
+      const pausing = () =>
+        records.filter(
+          (record) =>
+            record.type === "span.start" &&
+            record.name === "harness.route.retry-after.wait",
+        ).length;
+      // Only the first call is interfered with: in its capture, or once its pause has begun.
+      let step: "capture" | "pause" | "done" = "capture";
+      const write = records.push.bind(records);
+      records.push = (...items) => {
+        const length = write(...items);
+        if (step === "pause" && pausing() === 1) {
+          step = "done";
+          withdraw();
+        }
+        return length;
+      };
+      const review = bound(
+        reviewEndpoint,
+        records,
+        [],
+        { fetch: server.fetch },
+        async (event) => {
+          if (event.type !== "model.request" || step !== "capture") return;
+          if (withdrawn === "capture") {
+            step = "done";
+            withdraw();
+          } else {
+            step = "pause";
+            await publishHold(reviewEndpoint, 300);
+          }
+        },
+        slots,
+      );
+
+      const refused = await review("Review");
+      expect(refused.stopReason).toBe("error");
+      expect(routeFailureOf(refused)?.kind).toBe("binding");
+      expect(isRetryableAssistantError(refused)).toBe(false);
+      expect(server.received).toHaveLength(0);
+      expect(pausing()).toBe(withdrawn === "pause" ? 1 : 0);
+      const [call] = records.filter((record) => record.type === "model.call");
+      expect(call?.["sentAt"]).toBeUndefined();
+      expect(call?.["failureKind"]).toBe("binding");
+      // Each slot the call took went back once, and the budget heard nothing of a call never sent.
+      const taken = withdrawn === "pause" ? 2 : 1;
+      expect(releases).toHaveLength(taken);
+      expect(releases.every((release) => release === undefined)).toBe(true);
+
+      // Nothing was left holding the only slot: the restored deployment answers the next call.
+      config.endpoints = [reviewEndpoint];
+      save();
+      expect((await review("Review")).stopReason).toBe("toolUse");
+      expect(server.received).toHaveLength(1);
+      expect(releases).toHaveLength(taken + 1);
+      expect(releases[taken]).toBeDefined();
+    }));
+
+// Only local refusals change: a request that went out and failed on the network stays retryable.
+test("a compatible request lost on the network after sending stays a retryable stream failure the budget hears of", () =>
+  withReviewRouting(async (_config, save) => {
+    save();
+    const { slots, releases } = oneSlot();
+    const records: RunLogRecord[] = [];
+    let attempts = 0;
+    const fetch = Object.assign(
+      async () => {
+        attempts++;
+        throw new TypeError("fetch failed");
+      },
+      { preconnect: globalThis.fetch.preconnect },
+    );
+    const lost = await bound(
+      reviewEndpoint,
+      records,
+      [],
+      { fetch },
+      undefined,
+      slots,
+    )("Review");
+    expect(attempts).toBe(1);
+    expect(lost.stopReason).toBe("error");
+    expect(routeFailureOf(lost)?.kind).toBe("stream");
+    expect(isRetryableAssistantError(lost)).toBe(true);
+    const [call] = records.filter((record) => record.type === "model.call");
+    expect(call?.["sentAt"]).toBeDefined();
+    expect(releases).toHaveLength(1);
+    expect(releases[0]).toBeDefined();
+  }));
 
 // The budget's reply must not delay the deadline other workers read.
 test("a compatible review publishes the server's Retry-After before awaiting the budget, which hears of it once", () =>
