@@ -327,7 +327,20 @@ test("stopping one workspace through the command boundary deletes only its exact
 			{ configuration: { id: "unrelated", labels: {} } },
 		];
 		await writeFile(containers, JSON.stringify([...owned, ...sentinels]));
-		await writeFile(join(bin, "container"), `#!${process.execPath}\nconst file = ${JSON.stringify(containers)};\nconst entries = await Bun.file(file).json();\nconst args = process.argv.slice(2);\nif (args[0] === "list") console.log(JSON.stringify(entries));\nelse if (args[0] === "delete" && args[1] === "--force") await Bun.write(file, JSON.stringify(entries.filter(e => e.configuration.id !== args[2])));\nelse process.exit(1);\n`, { mode: 0o700 });
+		await writeFile(join(bin, process.platform === "linux" ? "docker" : "container"), `#!${process.execPath}
+const file = ${JSON.stringify(containers)};
+const entries = await Bun.file(file).json();
+const args = process.argv.slice(2);
+if (args[0] === "--host=unix:///var/run/docker.sock") args.shift();
+if (args[0] === "list") console.log(JSON.stringify(entries.map(e => ({ status: { state: "running" }, ...e }))));
+else if (args[0] === "ps") for (const e of entries) console.log(e.configuration.id);
+else if (args[0] === "container" && args[1] === "inspect") {
+	for (const { configuration: { id, labels }, status } of entries) {
+		if (args.includes(id)) console.log(JSON.stringify({ name: "/" + id, labels, state: status?.state ?? "running", runtime: "kata" }));
+	}
+} else if (["delete", "rm"].includes(args[0]) && args[1] === "--force") await Bun.write(file, JSON.stringify(entries.filter(e => e.configuration.id !== args[2])));
+else process.exit(1);
+`, { mode: 0o700 });
 		try {
 			process.env.PATH = bin;
 			expect(await stopLaneWorkspace(root, scratches[0]!, { read: () => undefined, terminate() {} }, undefined, undefined, noKeychainEntries)).toBe(true);

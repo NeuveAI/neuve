@@ -1,0 +1,165 @@
+import { expect, onTestFinished, test } from "bun:test";
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+
+import { bringIn } from "../src/arrivals";
+import { isolateName, isolates, teardownChannel } from "../src/isolate";
+import { isolateRuntime } from "../src/isolate-runtime";
+
+// A Docker name is shared with every other workload on the machine. Only the matching Kata VM may be resumed.
+test("Docker inspection distinguishes an absent isolate from a failed lookup and refuses an unrelated container", async () => {
+	const runtime = isolateRuntime("docker");
+	const name = isolateName("channel", 1);
+	const labels = { "neuve.channel": "channel", "neuve.chat": "1" };
+	const state = (runtimeName: string, owner = labels, stderr = "") => runtime.state(name, "channel", 1, async argv => {
+		expect(argv.slice(0, 4)).toEqual(["docker", "--host=unix:///var/run/docker.sock", "container", "inspect"]);
+		return { code: stderr ? 1 : 0, stdout: JSON.stringify({ name: "/" + name, runtime: runtimeName, labels: owner, state: "exited" }), stderr };
+	});
+	expect(await state("kata")).toBe("exited");
+	expect(await state("", labels, "Error response from daemon: No such container: " + name)).toBe("missing");
+	await expect(state("", labels, "socket not found")).rejects.toThrow("socket not found");
+	await expect(state("runc")).rejects.toThrow("Kata");
+	await expect(state("kata", { ...labels, "neuve.chat": "2" })).rejects.toThrow("labels");
+});
+
+test("a disappearing Docker guest doesn't hide its peers or mask another lookup failure", async () => {
+	const runtime = isolateRuntime("docker");
+	const name = isolateName("channel", 1);
+	const gone = isolateName("other", 2);
+	const list = (failure: string) => runtime.list(async args => {
+		if (args[0] === "ps") return [name, gone].join("\n");
+		if (args.includes(gone)) throw new Error(failure);
+		expect(args.at(-1)).toBe(name);
+		return JSON.stringify({ name: "/" + name, runtime: "kata", labels: { "neuve.channel": "channel", "neuve.chat": "1" }, state: "exited" });
+	});
+	const missing = "Error response from daemon: No such container: ";
+	const remaining = await list(missing + gone);
+	expect(remaining.map(vm => vm.configuration.id)).toEqual([name]);
+	expect(await list(missing + gone + "\n" + missing + name)).toEqual([]);
+	await expect(list(missing + gone + "\npermission denied")).rejects.toThrow("permission denied");
+	await expect(list("No such container: unknown")).rejects.toThrow("unknown");
+	await expect(list("permission denied")).rejects.toThrow("permission denied");
+});
+
+test("Apple inspection refuses a matching name owned by a different channel", async () => {
+	const name = isolateName("channel", 1);
+	const other = { id: name, labels: { "neuve.channel": "other", "neuve.chat": "1" } };
+	await expect(isolateRuntime("container").state(name, "channel", 1, async () => ({
+		code: 0, stdout: JSON.stringify([{ configuration: other, status: { state: "running" } }]), stderr: "",
+	}))).rejects.toThrow("labels");
+});
+
+test("a failed Kata start removes only its newly created guest and a name collision removes nothing", async () => {
+	const runtime = isolateRuntime("docker");
+	const id = "b".repeat(64);
+	const calls: string[][] = [];
+	const create = (collision: boolean) => runtime.create("/isolates", ["--name", "chat"], async args => {
+		calls.push(args);
+		if (args.includes("create")) {
+			if (collision) throw new Error("name in use");
+			return id;
+		}
+		if (args[0] === "start") throw new Error("boot failed");
+		return "";
+	});
+	await expect(create(false)).rejects.toThrow("boot failed");
+	expect(calls[0]!.slice(0, 4)).toEqual(["--config", "/isolates/docker", "create", "--runtime=kata"]);
+	expect(calls[0]).toContain("--pull=never");
+	expect(calls.slice(1)).toEqual([["start", id], ["rm", "--force", id]]);
+	calls.length = 0;
+	await expect(create(true)).rejects.toThrow("name in use");
+	expect(calls).toHaveLength(1);
+});
+
+test.skipIf(process.platform !== "linux")("a new guest with a shared or missing kernel boot ID is rejected and removed", async () => {
+	const runtime = isolateRuntime("docker");
+	const id = "c".repeat(64);
+	const host = await readFile("/proc/sys/kernel/random/boot_id", "utf8");
+	for (const boot of [host, ""]) {
+		const calls: string[][] = [];
+		const create = runtime.create("/isolates", ["--name", "chat"], async args => {
+			calls.push(args);
+			if (args.includes("create")) return id;
+			return args[0] === "exec" ? boot : "";
+		});
+		await expect(create).rejects.toThrow("separate guest kernel");
+		expect(calls.at(-1)).toEqual(["rm", "--force", id]);
+	}
+});
+
+// A stand-in cannot prove a separate kernel, read-only host mounts or a clone surviving a cold boot.
+test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate clones, deliver commits and preserve project and submodule drafts", async () => {
+	const root = await realpath(await mkdtemp(join(tmpdir(), "neuve-vm-")));
+	const project = join(root, "project with spaces");
+	const channel = randomUUID();
+	const runtime = isolateRuntime();
+	const git = (...args: string[]) => {
+		const result = Bun.spawnSync(["git", "-C", project, ...args]);
+		if (!result.success) throw new Error(result.stderr.toString());
+		return result.stdout.toString().trim();
+	};
+	const options = { root, project, channel, log: console.info, door: {
+		async arrived(arrival: Parameters<typeof bringIn>[2]) { await bringIn(project, channel, arrival); },
+	} };
+	const set = isolates(options);
+	const exec = async (chat: number, shell: string) => {
+		let output = "";
+		const result = await set.env(project, chat).exec(shell, { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+		expect(result).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		return output.trim();
+	};
+	const state = (chat: number) => runtime.state(isolateName(channel, chat), channel, chat, async argv => {
+		const result = Bun.spawnSync(argv);
+		return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
+	});
+	// Bun skips a timed-out test's finally block. Leave no guest running even if the last boot stalls.
+	onTestFinished(async () => {
+		await set.close();
+		try {
+			for (const chat of [1, 2]) {
+				if (await state(chat) === "missing") continue;
+				const removed = Bun.spawnSync([...runtime.cli, ...runtime.remove(isolateName(channel, chat))]);
+				if (!removed.success) throw new Error(removed.stderr.toString());
+			}
+		} finally { await rm(root, { recursive: true, force: true }); }
+	}, 120_000);
+	await mkdir(project);
+	git("init", "-q", "-b", "main");
+	git("config", "user.name", "Agent");
+	git("config", "user.email", "agent@isolate.invalid");
+	// Linux bind mounts retain the host uid, so a real guest must trust the nested submodule mirror too.
+	const upstream = join(root, "upstream");
+	git("init", "-q", "-b", "main", upstream);
+	git("-C", upstream, "-c", "user.name=Agent", "-c", "user.email=agent@isolate.invalid", "commit", "-q", "--allow-empty", "-m", "library");
+	git("-c", "protocol.file.allow=always", "submodule", "add", "-q", upstream, "deps/lib");
+	git("commit", "-qm", "base");
+	const boot = "cat /proc/sys/kernel/random/boot_id";
+	const [first, linked] = (await exec(1, boot + " && git -C deps/lib rev-parse HEAD")).split("\n");
+	expect(first).toMatch(/^[a-f0-9-]{36}$/);
+	expect(linked).toBe(git("rev-parse", "HEAD:deps/lib"));
+	await exec(1, "test ! -w /neuve/mirror && test ! -w /neuve/server && echo saved > note && git add note && git commit -qm saved && echo draft > next && echo inner > deps/lib/work");
+	expect(git("show", set.ref(1, project) + ":note")).toBe("saved");
+	expect(git("status", "--porcelain", "--ignore-submodules=none")).toBe("");
+	await set.idle(1);
+	const second = await exec(2, "test ! -e note && test ! -e next && test ! -e deps/lib/work && " + boot);
+	expect(second).toMatch(/^[a-f0-9-]{36}$/);
+	expect(second).not.toBe(first);
+	await set.idle(2);
+	const [resumed, draft, inner] = (await exec(1, boot + " && cat next deps/lib/work")).split("\n");
+	expect(resumed).toMatch(/^[a-f0-9-]{36}$/);
+	expect(resumed).not.toBe(first);
+	expect(draft).toBe("draft");
+	expect(inner).toBe("inner");
+	await set.idle(1);
+	expect(await teardownChannel(options)).toEqual(new Map());
+	const snapshots = git("for-each-ref", "--format=%(refname)", "refs/neuve/snapshots/").split("\n");
+	expect(snapshots).toHaveLength(1);
+	expect(git("show", snapshots[0] + ":next")).toBe("draft");
+	const saved = git("rev-parse", snapshots[0] + ":deps/lib");
+	expect(git("-C", "deps/lib", "show", saved + ":work")).toBe("inner");
+	for (const chat of [1, 2]) expect(await state(chat)).toBe("missing");
+	// Two new guests, one resume and two snapshot boots can take over ten minutes under nested KVM.
+}, 15 * 60_000);

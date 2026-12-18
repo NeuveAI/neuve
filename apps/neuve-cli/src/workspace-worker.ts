@@ -205,6 +205,11 @@ export function codingWorkerSetup(
   return {
     neuve: {
       command: thisBuild(),
+      admit: (channel) => (input) => {
+        const runtime = chatRuntimes.get(channel);
+        if (!runtime) throw new Error("The channel runtime is unavailable.");
+        return runtime.askAgent(input);
+      },
       holdsAgent: (channel, chat) =>
         chatRuntimes.get(channel)?.holdsAgent(chat) ?? false,
     },

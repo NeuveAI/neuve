@@ -100,7 +100,7 @@ neuve workspace --repo /path/to/your/repository
 
 `neuve workspace` prints the app's address in the `web` field of its JSON output. Opening that address alone doesn't sign you in. See the CLI guide's [Linux release checks](apps/neuve-cli/SETUP.md#linux-release-checks) for browser sign-in instructions.
 
-On Linux, Ace runs chat commands in Git worktrees on the host with your user account's permissions. A worktree separates file changes. It provides no VM isolation.
+Ace can run each chat in its own Linux micro-VM using Apple's container on macOS or [Kata Containers with local Docker Engine and KVM on Linux](apps/neuve-cli/SETUP.md#isolates). Without the runtime, chat commands and file edits run in host worktrees with your user permissions. Worktrees separate file changes and provide no VM isolation.
 
 Use [model routing in Ace](docs/model-routing.md) to test a server, set a default, preview rules and compare token usage with account limits.
 

@@ -72,6 +72,21 @@ export const scratch = async (parent = tmpdir()) => {
     await writeFile(join(stubs, name), "#!/bin/sh\nexit 1\n");
     await chmod(join(stubs, name), 0o755);
   }
+  // Setup must never start the Mac's container service or query the runner's Docker daemon.
+  const kernels = join(
+    home,
+    "Library/Application Support/com.apple.container/kernels",
+  );
+  await mkdir(kernels, { recursive: true });
+  await writeFile(join(kernels, "default.kernel-arm64"), "");
+  await writeFile(
+    join(stubs, "container"),
+    '#!/bin/sh\n[ "$*" = "system status" ]\n',
+    { mode: 0o755 },
+  );
+  await writeFile(join(stubs, "docker"), "#!/bin/sh\necho null\n", {
+    mode: 0o755,
+  });
   // From source, setup records the neuve it is told; this one only has to answer.
   const copy = join(root, "neuve");
   await writeFile(copy, "#!/bin/sh\necho 'neuve 0.1.0'\n");

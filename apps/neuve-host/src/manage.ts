@@ -19,6 +19,7 @@ import { frozen } from "./compute";
 import { config } from "./config";
 import { config as host, settleIsolates } from "./host-config";
 import { chatRefs, clonedFolders, teardownChannel } from "./isolate";
+import { acquireAgent } from "../../../packages/harness/src/budget/pool.ts";
 import { forkLane } from "./fork-origin";
 import { refusal } from "./http";
 import { models as providers } from "./keys";
@@ -222,7 +223,7 @@ export async function archive(
 }
 
 /**
- * Moves an isolated channel whose Apple's container is gone onto the Mac's folders, for good. Only
+ * Moves an isolated channel whose VM runtime is gone onto host folders, for good. Only
  * a lane the host made moves, known by its folder and its branch, as archiving knows it: it takes
  * the commits its chat's clone last sent, then that clone's working tree when it was last sent on
  * those commits. A plan's lane, only a branch while isolated, is checked out first. Every other
@@ -267,8 +268,8 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 }
 
 /**
- * Finds whether Apple's container runs before a channel's lanes and isolates are cleaned up, and
- * moves a channel still isolated without it onto the Mac's folders first, so its chats' work is in
+ * Finds whether the local VM runtime runs before a channel's lanes and isolates are cleaned up, and
+ * moves a channel still isolated without it onto host folders first, so its chats' work is in
  * its lanes when they are saved.
  */
 async function settled(record: catalog.Listing): Promise<catalog.Listing> {
@@ -279,7 +280,7 @@ async function settled(record: catalog.Listing): Promise<catalog.Listing> {
 
 /**
  * Tears down the channel's isolates; why each one kept was kept, logged too, or nothing when none
- * was. Without Apple's container each chat's sent work is saved and its refs go; then an archive
+ * was. Without the VM runtime each chat's sent work is saved and its refs go; then an archive
  * keeps every isolate for the container's return, and a delete, with `abandon`, leaves the VMs to
  * the container's own tooling and keeps only an isolate whose work could not be saved.
  */
@@ -287,6 +288,7 @@ async function disposeIsolates(record: catalog.Listing, abandon = false): Promis
 	try {
 		const lanes = catalog.paths(record.id).lanes;
 		const kept = await teardownChannel({
+			admit: acquireAgent,
 			root: host.isolates ?? join(config.home, "isolates"), absent: !host.isolates, abandon, left: !record.isolated, channel: record.id, project: record.project, log,
 			// As the channel's worker names them, so a lane's snapshot is keyed by its branch.
 			...(host.lanes && lanes ? { lanes: { lanes, name: record.prefix || record.name } } : {}),

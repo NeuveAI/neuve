@@ -90,7 +90,8 @@ test("an isolated chat sees the Linux shell and the commands the host answers", 
 		expect(prompt).toContain("Linux micro-VM");
 		expect(prompt).toContain("after each shell call");
 		expect(prompt).toContain("proof record");
-		expect(prompt).toContain("Mac");
+		expect(prompt).toContain("VM runtime");
+		expect(prompt).not.toContain("Mac");
 		expect(prompt).not.toContain("fixture-host");
 		expect(prompt).not.toContain("/host/bin/neuve");
 		return fauxAssistantMessage("observed");

@@ -3,6 +3,7 @@ import { access, chmod, mkdir, rename, stat, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path";
 
 import preReceive from "./door-hooks/pre-receive" with { type: "text" };
+import { containerCommand, localContainer } from "./isolate-runtime";
 import { tail } from "./tail";
 
 /** The ends of a byte stream to the pushing Git, as a spawned process's stdout and stdin give them. */
@@ -101,14 +102,14 @@ export async function receivePush({ repository, chat, stream, signal }: DoorPush
 export type IsolatePush = DoorResult & { refused?: string };
 
 /**
- * Runs the push of `revision` in `isolate`'s clone at `clone` with Apple's container tool and
+ * Runs the push of `revision` in `isolate`'s clone at `clone` through the local runtime and
  * receives it. When receiving fails, the pushing process is killed and reaped before the error is
  * thrown. A stop kills the pushing process, so the receiving Git ends and keeps none of its objects.
  */
 export async function receiveFromIsolate(
-	{ isolate, clone, container = "container", revision, ...push }: Omit<DoorPush, "stream"> & { isolate: string; clone: string; container?: string; revision?: string },
+	{ isolate, clone, container = localContainer, revision, ...push }: Omit<DoorPush, "stream"> & { isolate: string; clone: string; container?: string; revision?: string },
 ): Promise<IsolatePush> {
-	const pusher = Bun.spawn([container, "exec", "-i", "-w", clone, isolate, ...pushCommand(push.chat, revision)], {
+	const pusher = Bun.spawn([...containerCommand(container), "exec", "-i", "-w", clone, isolate, ...pushCommand(push.chat, revision)], {
 		stdin: "pipe", stdout: "pipe", stderr: "pipe",
 		...(push.signal ? { signal: push.signal, killSignal: "SIGKILL" as const } : {}),
 	});

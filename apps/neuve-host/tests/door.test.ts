@@ -144,7 +144,7 @@ test("when receiving fails, the isolate's push process is stopped and reaped bef
 		const script = `
 			const { receiveFromIsolate } = await import(${JSON.stringify(join(import.meta.dir, "../src/door.ts"))});
 			const fs = await import("node:fs");
-			const message = await receiveFromIsolate({ isolate: "isolate-1", clone: ${JSON.stringify(clone)}, repository: ${JSON.stringify(door)}, chat: "chat-1" })
+			const message = await receiveFromIsolate({ isolate: "isolate-1", clone: ${JSON.stringify(clone)}, repository: ${JSON.stringify(door)}, chat: "chat-1", container: "container" })
 				.then(() => "received", (error) => error.message);
 			const pusher = Number(fs.readFileSync(${JSON.stringify(pid)}, "utf8"));
 			let running = true;
