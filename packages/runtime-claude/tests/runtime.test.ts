@@ -481,9 +481,18 @@ test("environment: stray keys and parent sessions cannot replace the folder subs
   });
 });
 
-test("usage reflects the child login, even if an external key overrides the configured account", async () => {
+test("usage requires plan evidence from the running child even for the account's own login", async () => {
   for (const [info, subscription] of [
     [{ tokenSource: "claude.ai" }, true],
+    [{ apiKeySource: "oauth", tokenSource: "none" }, true],
+    [{ tokenSource: "CLAUDE_CODE_OAUTH_TOKEN" }, true],
+    [{ tokenSource: "credentials", subscriptionType: "max" }, true],
+    [{ apiKeySource: "/login managed key", tokenSource: "none" }, false],
+    [{ tokenSource: "none", email: "work@example.test" }, false],
+    [{ tokenSource: "keychain" }, false],
+    [{ tokenSource: "none", subscriptionType: "unknown" }, false],
+    [{ apiProvider: "gateway", tokenSource: "claude.ai" }, false],
+    [{ apiKeySource: "ANTHROPIC_API_KEY", subscriptionType: "max" }, false],
     [{ apiKeySource: "ANTHROPIC_API_KEY", tokenSource: "none" }, false],
   ] as const) {
     await sessionTest(

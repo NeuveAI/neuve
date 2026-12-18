@@ -45,9 +45,9 @@ import {
   modelUsage,
   modelLimits,
   outcomeFromResult,
-  probeSignIn,
   runtimeModels,
   selectionEffort,
+  subscriptionLogin,
   usageBlocked,
   zeroUsage,
   type TurnObservations,
@@ -1318,10 +1318,7 @@ export const openClaudeSession = (
                 )
                   return undefined;
                 models = initializedModels;
-                const signIn = probeSignIn(account, init.account);
-                subscription =
-                  signIn.state === "signed-in" &&
-                  signIn.sourceMatchesAccount === true;
+                subscription = subscriptionLogin(init.account);
                 const selection = selectionEffort(selectedModel, models);
                 return !selection.refused && selection.effort !== options.effort
                   ? { effortLevel: selection.effort ?? null }
