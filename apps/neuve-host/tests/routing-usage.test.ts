@@ -47,6 +47,7 @@ const usage = (input: number, output: number, cost = 0) => ({
 	input, output, cacheRead: 2, cacheWrite: 1, totalTokens: input + output + 3, reasoning: output,
 	cost: { total: cost, input: cost, output: 0, cacheRead: 0, cacheWrite: 0 },
 });
+const outputOnly = (output: number) => ({ ...usage(0, output), cacheRead: 0, cacheWrite: 0, totalTokens: output });
 const reply = {
 	role: "assistant" as const, model: selected.modelId, provider: selected.provider,
 	api: "openai-completions" as const, usage: usage(3, 5, 0.1), content: [{ type: "text" as const, text: "private answer" }],
@@ -170,7 +171,8 @@ test("live and closed channels project each response, recaption and recap once a
 		await session.commit(async tx => {
 			const { id: chat } = await tx.createConversation({ ownership: { kind: "ownerless" } });
 			await tx.appendEntry(UserEntry, chat, { model: [{ role: "user", content: "private prompt", timestamp: stamp }] });
-			for (const message of [reply, reply, { ...reply, responseId: "retry", usage: usage(2, 0), stopReason: "error" as const, errorMessage: "private error" }])
+			const retry = { ...reply, responseId: "retry", content: [], usage: usage(2, 0), stopReason: "error" as const, errorMessage: "private error" };
+			for (const message of [reply, reply, retry, { ...reply, responseId: "missing-prompt", usage: outputOnly(2) }])
 				await tx.appendEntry(AssistantEntry, chat, { model: [message] });
 			for (const work of ["caption", "caption", "recap"]) {
 				const data = { model: selected, work, at: stamp, usage: usage(0, 3) };
@@ -178,7 +180,7 @@ test("live and closed channels project each response, recaption and recap once a
 			}
 			const ledger = await tx.doc(UsageDoc, chat);
 			ledger.models[selected.provider + "/" + selected.modelId] = {
-				...usage(8, 10, 0.2), cacheRead: 6, cacheWrite: 3, totalTokens: 27,
+				...usage(8, 12, 0.2), cacheRead: 6, cacheWrite: 3, totalTokens: 29,
 			};
 			ledger.tools.caption = { ...usage(0, 9), cacheRead: 6, cacheWrite: 3, totalTokens: 18 };
 			ledger.models["local/compact"] = usage(12, 4);
@@ -186,7 +188,7 @@ test("live and closed channels project each response, recaption and recap once a
 		catalog.write({ ...channel, archived: true });
 		const [result, another] = await Promise.all([routingUsage(), routingUsage()]);
 		expect(another).toEqual(result);
-		expect(result.rows).toHaveLength(6);
+		expect(result.rows).toHaveLength(7);
 		expect(result.rows.find(row => row.pricing === "estimated")).toEqual({
 			workspace: "demo", label: "main", work: "chat", at: new Date(stamp).toISOString(),
 			model: selected, decision, actualModel: "real-model", account: "lab",
@@ -194,15 +196,15 @@ test("live and closed channels project each response, recaption and recap once a
 		});
 		expect(result.rows.filter(row => row.work === "caption")).toHaveLength(2);
 		expect(result.rows.find(row => row.work === "recap")).toMatchObject({ input: 0, cacheRead: 2, pricing: "unknown", costUsd: null });
-		expect(result.rows.filter(row => row.partial).map(row => row.input)).toEqual([2, 12]);
-		expect(result.rows.filter(row => row.partial).map(row => row.calls)).toEqual([1, null]);
+		expect(result.rows.filter(row => row.partial).map(row => [row.input, row.output, row.calls])).toEqual([[0, 2, 1], [12, 4, null]]);
+		expect(result.rows.find(row => row.input === 2)).toMatchObject({ output: 0, calls: 1, pricing: "unknown", costUsd: null });
 		expect(result.rows.filter(row => row.work !== "chat").map(row => row.calls)).toEqual([1, 1, 1]);
 		expect(result.gaps.map(gap => gap.message).join()).toContain("Undated");
 		expect(JSON.stringify(result)).not.toContain("private");
 		expect(JSON.stringify(result)).not.toContain(home);
 	} finally { await session.close(context); }
 	const closed = await routingUsage();
-	expect(closed.rows).toHaveLength(6);
+	expect(closed.rows).toHaveLength(7);
 	expect(closed.gaps).toContainEqual({ workspace: "demo", message: "Some stores have no write-ahead log. Their latest changes could be missing." });
 });
 
@@ -373,12 +375,12 @@ test("usage keeps like-named workspaces separate in both totals and warnings", a
 		try {
 			await session.commit(async tx => {
 				const { id: chat } = await tx.createConversation({ ownership: { kind: "ownerless" } });
-				await tx.appendEntry(AssistantEntry, chat, { model: [{ ...reply, usage: usage(index + 1, 0) }] });
+				await tx.appendEntry(AssistantEntry, chat, { model: [{ ...reply, usage: outputOnly(index + 1) }] });
 			}, context);
 		} finally { await session.close(context); }
 	}
 	const { rows, gaps } = await routingUsage();
-	expect(rows.map(row => row.input).sort()).toEqual([1, 2, 3, 4]);
+	expect(rows.map(row => row.output).sort()).toEqual([1, 2, 3, 4]);
 	const titles = new Set(rows.map(row => row.workspace));
 	expect(titles.size).toBe(4);
 	expect(titles).toContain("demo · aux");
