@@ -14,6 +14,20 @@ export const NEUVE_SERVER = "neuve";
 export const NEUVE_PLUGINS_SERVER = "neuve_plugins";
 // A year: a call ends when its handler does, or the turn or the session ends.
 const TOOL_TIMEOUT_SECONDS = 31_536_000;
+
+/** The trust pin covers this exact session hook only. A changed or disabled hook refuses the turn. */
+export const COMMAND_HOOK = {
+  key: "/<session-flags>/config.toml:pre_tool_use:0:0",
+  hash: "sha256:36bf5084ace773fe9ce02b4f5fe89959118f08c69163c1758a81c0aa0a13388e",
+  tool: "command_permission",
+} as const;
+
+const commandHook = [
+  'hooks.PreToolUse=[{matcher="Bash",hooks=[{type="mcp_tool",server="neuve",tool="command_permission",input={command="${tool_input.command}",cwd="${cwd}",call="${tool_use_id}"},timeout=' +
+    TOOL_TIMEOUT_SECONDS +
+    ',onFailure="block"}]}]',
+  `hooks.state={"${COMMAND_HOOK.key}"={trusted_hash="${COMMAND_HOOK.hash}"}}`,
+];
 export type ToolServers = Readonly<
   Partial<Record<typeof NEUVE_SERVER | typeof NEUVE_PLUGINS_SERVER, string>>
 >;
@@ -117,6 +131,7 @@ export const launchArguments = (
    * this machine's apps are off, since they would run here, outside it. Their connectors stay.
    */
   isolated = false,
+  guardCommands = false,
 ): ReadonlyArray<string> => {
   const variables = Object.entries(environment ?? {});
   const includeOnly = own.includeOnly ?? [];
@@ -163,6 +178,7 @@ export const launchArguments = (
         `shell_environment_policy.set.${name}=${JSON.stringify(value)}`,
     ),
     ...pluginServers,
+    ...(configuration === "own" && guardCommands ? commandHook : []),
     ...(variables.length === 0 || includeOnly.length === 0
       ? []
       : [
@@ -277,20 +293,21 @@ const worktreeWriteRoots = (git: GitWorktree | undefined): string[] => {
 };
 
 /**
- * Read-only turns run clean and ask nothing. Write turns can write in the chat's folder and,
+ * Read-only turns run clean and ask nothing. By default write turns can write in the chat's folder and,
  * in a work lane, the Git paths needed to commit and merge on the channel's branch. The sandbox
  * protects hooks, Git settings, packed-refs, branches outside the channel, and the lane's HEAD,
  * commondir, gitdir, and config.worktree. In an isolate the folder is the agent's own clone, whose
  * work leaves only through the host's checks, so its whole Git folder is writable. The VM is the
  * network sandbox for both access modes. Codex needs network access there to reach the Unix
- * socket through which the host answers neuve. Attended write turns ask on request. Unattended
- * turns ask nothing.
+ * socket through which the host answers neuve. Full access removes the workspace restriction.
+ * The command hook still runs. Unattended requests reach only the channel's grant check.
  */
 export const turnSettings = (
   workspace: TurnWorkspace,
   approvals: SessionPolicy["approvalPolicy"],
   git?: GitWorktree,
   isolated = false,
+  commands?: SessionPolicy["commands"],
 ): TurnSettings =>
   workspace.access === "read-only"
     ? {
@@ -300,19 +317,26 @@ export const turnSettings = (
       }
     : {
         configuration: "own",
-        approvalPolicy: approvals === "ask" ? "on-request" : UNATTENDED,
-        sandboxPolicy: {
-          type: "workspaceWrite",
-          writableRoots: [
-            workspace.folder,
-            ...(isolated
-              ? [join(workspace.folder, ".git")]
-              : worktreeWriteRoots(git)),
-          ],
-          networkAccess: isolated,
-          excludeTmpdirEnvVar: true,
-          excludeSlashTmp: true,
-        },
+        approvalPolicy:
+          !commands?.fullAccess && (approvals === "ask" || commands?.hasAllow)
+            ? "on-request"
+            : UNATTENDED,
+        sandboxPolicy: commands?.fullAccess
+          ? isolated
+            ? { type: "externalSandbox", networkAccess: "enabled" }
+            : { type: "dangerFullAccess" }
+          : {
+              type: "workspaceWrite",
+              writableRoots: [
+                workspace.folder,
+                ...(isolated
+                  ? [join(workspace.folder, ".git")]
+                  : worktreeWriteRoots(git)),
+              ],
+              networkAccess: isolated,
+              excludeTmpdirEnvVar: true,
+              excludeSlashTmp: true,
+            },
       };
 
 /** The person's environment for Codex, as T3 Code gives it, with the account's Codex home. */

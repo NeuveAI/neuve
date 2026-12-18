@@ -83,6 +83,48 @@ Run `neuve doctor` to check registration, then restart the workspace and create 
 
 On a Mac with Apple silicon and macOS 26 or later, setup and `neuve setup upgrade` offer, once per machine, to install Apple's `container` with Homebrew and start it (`container system start --enable-kernel-install`), or only to start it when it is installed. Without Homebrew, setup names its signed package at <https://github.com/apple/container/releases>. When the container answers as `neuve workspace` starts (started first when it is installed but stopped), each chat's commands and file edits run in its own isolate, a micro-VM with its own clone of the chat's folder. Declined, missing, or on a Mac that can't run it, chats work in the Mac's folders. `neuve doctor` lists the step while it waits for an answer.
 
+## Channel permissions
+
+Open the lock in the Ace channel header. The owner can save **Permissions** only while the channel is idle. Everyone who can run agents in that channel shares the setting, including agents working on approved plans. Other channels keep their own settings. When Full access is on, use **Agent access** in the header to confirm what teammates can use. If the rules or execution location change, reopen the dialog to check them.
+
+| Mode | When no shell rule matches |
+| --- | --- |
+| Default | Routine work runs within the runtime's usual limits. Ace asks before higher-impact commands. |
+| Ask before running unmatched commands | An attended chat asks for this command. An unattended chat skips it and can continue. |
+| Full access | Commands and file changes can proceed without a workspace prompt. Check the location shown before confirming. |
+
+### With no rules
+
+Leave the lists empty for everyday work. In **Default**, Ace lets agents inspect files, edit, build, test and commit within the runtime's existing permissions. It never uses a built-in default to give Codex extra access.
+
+An implementer whose approved plan calls for a push can run `git push -u origin <branch>` from its assigned work lane, subject to the same runtime limits. If the runtime blocks network access, an unattended push still needs an explicit grant. An implementer instructed to use `agent_land` should use that tool instead.
+
+For ordinary branch changes, use `git switch <branch>`. Ace asks about `git checkout <name>` because Git can interpret the name as a file and discard edits. Creating a branch with `git checkout -b <branch>` can proceed.
+
+Ace asks before direct commands such as `sudo`, `curl`, `rsync`, `rm -r`, `git rm -f`, `git reset --hard`, `git worktree remove`, other Git pushes and `npm publish`. It also asks about common commands that write outside their working folder or the assigned work lane, such as `touch ../file`. Choosing a different working folder for a command keeps the original lane protected.
+
+On GitHub, routine reads such as `gh pr view` can proceed. Merging a pull request, deleting a repository or changing a release needs an answer. For `gh api`, Ace asks about explicit request methods, input files and fields because the [GitHub CLI can turn a read into a write](https://cli.github.com/manual/gh_api).
+
+In an attended chat you can allow or deny that call. Without a person, the agent skips it and can keep working. A runtime may separately require permission to leave its sandbox.
+
+When Codex runs a command in a different folder in the VM, Ace checks that folder before starting the command. You may see a second request showing the actual folder. If Ace cannot verify the request, run from the work lane and include any change of folder in the command.
+
+### Custom rules
+
+Give each shell pattern its own line. For example, put `git status *` and `bun test *` in **Allow**, `git push *` in **Ask** and `git push origin main` in **Deny**. The first two can run automatically. A push to a feature branch asks, and the exact push to `origin main` is blocked even in Full access. In Default, other commands still use the built-in policy.
+
+- `*` matches any text. A trailing ` *` also matches no arguments. Matching is case-sensitive. An exact Allow rule for `echo red blue` won't approve `echo "red blue"` because the quotes turn two arguments into one. Each list accepts up to 100 patterns of up to 512 characters.
+- Built-in blocks and Deny win over Ask, and Ask wins over Allow. An Allow covers one command at a time, so each command in a chain must match on its own. A redirect, assignment or variable expansion gets no automatic grant from an Allow rule. Ace checks Ask and Deny inside common wrappers such as `timeout`, `nice` and `xargs`, and in literal `eval` commands.
+- Write the program name and Git subcommand literally so Ace can check them before the shell runs. If a folder in the program's path comes from a variable, quote the path, as in `"$HOME/.bun/bin/bun" test`. Use literal arguments for `git push` so Ace can check the remote update.
+- The harness checks for direct destructive commands such as recursive removal of the project, work lane or home folder, disk erasure and deleting remote branches. Only an approved plan’s coordinator can force-push. A rule can restrict that chat further.
+- On the host, these rules are not a security boundary. Full access runs with your files, credentials and network. A matching Allow can let Codex run that command outside its work lane. Use the [isolate setup](#isolates) for a VM boundary. When a channel leaves its VM, Ace drops Full access and Allow grants on the host. Ask and Deny still apply.
+- Rules check the command an agent runs. Deny `curl *` won’t stop `bash fetch.sh` from calling curl. Ace cannot see inside scripts read from a file or pipe (`cat s.sh | sh`, `sh < s.sh`), including program names held in variables there.
+- Ace can miss commands in `trap`, shell aliases, interpreters such as `python3 -c`, other shells such as `csh -c` and `tcsh -c`, and wrappers such as `xcrun git` and `su -c`.
+- The push check misses other commands that update a remote, such as `git send-pack`. Ace doesn't read saved Git aliases or remote push settings. `--git-dir`, `GIT_DIR`, `HOME` and `XDG_CONFIG_HOME` can change which settings Git reads. Saving `core.hooksPath` or `core.sshCommand` with `git config` can make Git run other programs.
+- For recursive `rm`, write the target directly. Ace recognizes a plain home prefix (`~/` or `$HOME/`) and refuses variables and command substitutions in other targets. If the command also changes folders, use an absolute path or name the subfolder from the original directory without changing folders.
+- Ace checks the folder before the first shell pattern. A pattern in the home folder or the work lane root is blocked even in Full access. Name hidden folders explicitly, since a pattern starting with a dot can match `..` or `.git`. Both `build/*` and `build/.cache/*` can proceed under the channel rules. The check can miss input piped to `xargs`, options held in variables, indirect paths or deletion through another tool.
+- Shell rules apply during tasks and work on approved plans. Plan mode keeps its separate read-only session. These settings never answer a question, approve a plan or decide a human-required review. Desktop tools have their own switch.
+
 ## Review settings
 
 Your own [review settings](../../packages/harness/src/settings.ts) choose the model a review runs on. They live outside every repository, at `~/Library/Application Support/Neuve/settings.json` on macOS and `~/.config/neuve/settings.json` elsewhere. Without the file, reviews run on the Anthropic route.

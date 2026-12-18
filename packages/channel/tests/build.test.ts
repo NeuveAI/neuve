@@ -144,6 +144,77 @@ async function buildAt(watch: Watch, index: number, kind: Build["state"]["kind"]
 	return event.builds[index]!;
 }
 
+test("moving an isolated channel to the host keeps restrictions but requires fresh grants", async () => {
+	const { fixture } = await setup({ isolates: door().isolates });
+	const previous = { shared: false, isolated: true, permissions: { mode: "default" as const, deny: [], ask: [], allow: [] } };
+	const permissions = { mode: "full-access" as const, deny: ["git push *"], ask: ["bun run *"], allow: ["git *"] };
+	const save = { op: "permissions" as const, author: OWNER, previous, permissions };
+	await fixture.request(save);
+	await fixture.restart();
+	expect(await fixture.channel.info()).toMatchObject({ isolated: true, permissions });
+	delete fixture.options.build!.isolates;
+	await fixture.restart();
+	expect(await fixture.channel.info()).toMatchObject({
+		isolated: false, permissions: { mode: "default", allow: [], ask: permissions.ask, deny: permissions.deny },
+	});
+	await expect(fixture.request({ ...save, previous: { ...previous, permissions } })).rejects.toThrow("access changed");
+});
+
+// The assigned push is part of the approved work. A different destination is a separate decision.
+test("the default policy lets a plan push its own work lane and skips another branch", async () => {
+	const { fixture, watch, draft, approve, worktrees } = await setup();
+	const origin = join(fixture.root, "scratch origin");
+	git(fixture.project, "clone", "--bare", "-q", fixture.project, origin);
+	git(fixture.project, "remote", "add", "origin", origin);
+	const plan = await draft(planText);
+	fixture.script(
+		tool("bash", { command: "printf draft > README.md" }, "draft"),
+		tool("bash", { command: "git checkout ." }, "discard"),
+		tool("bash", { command: "git push origin HEAD:unassigned" }, "other"),
+		() => tool("bash", { command: "git push -u origin " + worktrees[0]!.branch }, "own"),
+		fauxAssistantMessage("Done."),
+	);
+	await approve(plan);
+	const chat = (await buildAt(watch, 0, "started")).agents[0]!.chat;
+	const agent = await fixture.watch({ op: "watch", chat, approvals: true });
+	try {
+		expect(await agent.until("result", event => event.call === "own")).toMatchObject({ error: false });
+		expect(await agent.until("result", event => event.call === "other")).toMatchObject({ error: true });
+		expect(await agent.until("result", event => event.call === "discard")).toMatchObject({ error: true });
+		expect(await readFile(join(worktrees[0]!.path, "README.md"), "utf8")).toBe("draft");
+		expect(git(origin, "branch", "--list", "unassigned").trim()).toBe("");
+		expect(git(origin, "rev-parse", worktrees[0]!.branch).trim()).toBe(git(worktrees[0]!.path, "rev-parse", "HEAD").trim());
+		expect(agent.of("approval-requests").at(-1)?.requests).toEqual([]);
+	} finally { await agent.stop(); }
+});
+
+test("the approved plan's implementer inherits channel rules without inheriting coordinator authority", async () => {
+	const { fixture, watch, draft, approve, worktrees } = await setup();
+	await fixture.request({ op: "permissions", author: OWNER,
+		previous: { shared: false, isolated: false, permissions: { mode: "default", deny: [], ask: [], allow: [] } }, permissions: {
+		mode: "full-access", deny: ["touch denied"], ask: ["touch ask"], allow: ["touch *"],
+	} });
+	const plan = await draft(planText);
+	expect(fixture.channel.coordinates(ROOT_CONVERSATION_ID)).toBe(false);
+	fixture.script(tool("bash", { command: "touch denied" }, "denied"), tool("bash", { command: "touch ask" }, "ask"),
+		tool("bash", { command: "touch allowed" }, "allowed"), fauxAssistantMessage("Done."));
+	await approve(plan);
+	const build = await buildAt(watch, 0, "started");
+	const chat = build.agents[0]!.chat;
+	expect(fixture.channel.coordinates(ROOT_CONVERSATION_ID)).toBe(true);
+	expect(fixture.channel.coordinates(chat)).toBe(false);
+	const agent = await fixture.watch({ op: "watch", chat, approvals: true });
+	try {
+		expect(await agent.until("result", event => event.call === "allowed")).toMatchObject({ error: false });
+		for (const name of ["denied", "ask"]) {
+			expect(await agent.until("result", event => event.call === name)).toMatchObject({ error: true });
+			expect(await Bun.file(join(worktrees[0]!.path, name)).exists()).toBe(false);
+		}
+		expect(await Bun.file(join(worktrees[0]!.path, "allowed")).exists()).toBe(true);
+		expect(agent.of("approval-requests").at(-1)?.requests).toEqual([]);
+	} finally { await agent.stop(); }
+});
+
 // Approval can succeed while the brief, role, inherited settings, or write access silently fail.
 test("approval starts one ownerless implementer with the marked brief and write access", async () => {
 	const run = await setup();

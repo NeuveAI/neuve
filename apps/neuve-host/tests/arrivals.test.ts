@@ -151,6 +151,7 @@ async function pushFixture(run: (fixture: {
 	arrive(): Promise<string>; send(ref?: string, force?: boolean): void;
 	forward(entries?: string, beforeMove?: () => void): Promise<string[]>;
 	hold(chat: number | undefined | "unreadable"): void;
+	coordinate(value: boolean): void;
 }) => Promise<void>, name = "chat-1") {
 	await fixture(async ({ project, mirror, clone }) => {
 		const root = dirname(project);
@@ -175,6 +176,7 @@ async function pushFixture(run: (fixture: {
 		const send = (target = laneRef, force = false) => git(clone, "push", "-q", ...(force ? ["--force"] : []), outbox, `HEAD:${target}`);
 		const shell = (script: string, ...args: string[]) =>
 			Bun.spawnSync(["sh", "-c", script, "sh", clone, ...args], { env, stdout: "pipe", stderr: "pipe" });
+		let coordinator = true;
 		let holder: number | undefined | "unreadable" = 1;
 		const hold = (chat: typeof holder) => { holder = chat; };
 		const forward = async (entries?: string, beforeMove?: () => void) => {
@@ -182,6 +184,7 @@ async function pushFixture(run: (fixture: {
 			if (!scanned.success) throw new Error(scanned.stderr.toString());
 			return forwardOutbox({
 				project, channel: "c", lanes, chat: 1, cwd, lines: entries ?? scanned.stdout.toString(), log: () => {},
+				coordinates: chat => coordinator && chat === 1,
 				async holder(path) {
 					if (holder === "unreadable") throw new Error("The lanes could not be read.");
 					return path === cwd ? holder : undefined;
@@ -195,7 +198,7 @@ async function pushFixture(run: (fixture: {
 				},
 			});
 		};
-		await run({ project, clone, remote, outbox, branch, laneRef, arrive, send, forward, hold });
+		await run({ project, clone, remote, outbox, branch, laneRef, arrive, send, forward, hold, coordinate: value => { coordinator = value; } });
 	});
 }
 
@@ -349,6 +352,25 @@ test("a plain push rolls back after the remote rejects it and does not recreate 
 		expect(await forward()).toEqual([]);
 		expect(git(remote, "for-each-ref", "--format=%(refname)", laneRef)).toBe("");
 		expect(git(outbox, "rev-parse", laneRef)).toBe(accepted);
+	});
+});
+
+test("only the coordinator may replace a pushed commit, and a refusal rolls the outbox back", async () => {
+	await pushFixture(async ({ clone, remote, outbox, laneRef, arrive, send, forward, coordinate }) => {
+		coordinate(false);
+		const first = await arrive();
+		send();
+		await forward();
+		git(clone, "commit", "-q", "--amend", "--allow-empty", "-m", "rewritten");
+		const next = await arrive();
+		send(laneRef, true);
+		expect(await forward()).toEqual([expect.stringContaining("Only the coordinator")]);
+		expect(git(remote, "rev-parse", laneRef)).toBe(first);
+		expect(git(outbox, "rev-parse", laneRef)).toBe(first);
+		coordinate(true);
+		send(laneRef, true);
+		expect(await forward()).toEqual([expect.stringMatching(/pushed/)]);
+		expect(git(remote, "rev-parse", laneRef)).toBe(next);
 	});
 });
 

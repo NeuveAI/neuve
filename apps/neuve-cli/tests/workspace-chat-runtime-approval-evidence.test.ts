@@ -64,7 +64,7 @@ async function approvalChannel(beforeReply: () => Promise<void>) {
           program: "/test/codex",
           cwd: policy.folder ?? folder,
           environment: {},
-          // The fake only uses Codex's native command tool and needs no local tool server.
+          // Keep the command hook, with no model-facing tools on its server.
           policy: { ...policy, tools: [] },
           start: start ?? { kind: "new" },
           stopWait: "10 millis",
@@ -205,6 +205,12 @@ test("Allow and Deny reach Codex before appearing in full approval snapshots", a
     expect(run.snapshot()).toEqual([]);
     const submission = await run.startTurn();
     const process = fake.current();
+    expect(
+      process.args.some((arg) => arg.startsWith("hooks.PreToolUse=")),
+    ).toBe(true);
+    expect(process.io.written.map((line) => line.method)).toContain(
+      "hooks/list",
+    );
     const start = fake.processes
       .flatMap(({ io }) => io.written)
       .find((line) => line.method === "thread/start");

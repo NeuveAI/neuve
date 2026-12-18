@@ -4,6 +4,7 @@ import type {
 	ApprovalRequest,
 	Build,
 	BuildNotice,
+	ChannelPermissions,
 	ChatId,
 	ChatMode,
 	HistoryPage,
@@ -149,6 +150,9 @@ export type Transcript = {
 	/** Whether teammates may invoke agents, from the newest metadata event that reported it. */
 	shared?: boolean;
 	desktop?: boolean;
+	permissions?: ChannelPermissions;
+	/** Whether the channel's tools run inside its sandbox rather than on its host. */
+	isolated?: boolean;
 };
 
 const EMPTY: Transcript = {
@@ -385,11 +389,24 @@ export function apply(state: Transcript, event: Event): Transcript {
 		case "metadata": {
 			const shared = event.shared ?? state.shared;
 			const desktop = event.desktop ?? state.desktop;
+			// Every rename re-sends the settings; keeping an equal value's reference keeps its views still.
+			const permissions = event.permissions && !samePermissions(event.permissions, state.permissions)
+				? event.permissions
+				: state.permissions;
+			const isolated = event.isolated ?? state.isolated;
 			return shared === state.shared && desktop === state.desktop
+					&& permissions === state.permissions && isolated === state.isolated
 				? state
-				: { ...state, shared, desktop };
+				: { ...state, shared, desktop, permissions, isolated };
 		}
 	}
+}
+
+export function samePermissions(a: ChannelPermissions, b: ChannelPermissions | undefined): boolean {
+	return !!b && a.mode === b.mode
+		&& (["allow", "ask", "deny"] as const).every((list) =>
+			a[list].length === b[list].length && a[list].every((pattern, i) => pattern === b[list][i])
+		);
 }
 
 /** The chat's model and effort as an `agent` event reports them; one without `pending` clears it. */
@@ -708,6 +725,10 @@ export function useTranscript(
 		sharedLive,
 		desktop: state.desktop ?? info?.desktop,
 		desktopLive: state.desktop !== undefined,
+		// Older hosts have no permissions to report, and those that do send them in every metadata event.
+		permissions: state.permissions ?? info?.permissions,
+		permissionsLive: state.permissions !== undefined,
+		isolated: state.isolated ?? info?.isolated,
 		info,
 		error,
 		restarting,

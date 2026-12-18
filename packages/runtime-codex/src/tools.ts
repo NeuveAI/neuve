@@ -14,12 +14,47 @@ import {
   type CallToolResult,
 } from "@modelcontextprotocol/sdk/types.js";
 import { mcpTool, unknownTool, type ToolDefinition } from "@neuve/runtime";
+import { z } from "zod";
 import { Effect, type Scope } from "effect";
 import {
+  COMMAND_HOOK,
   NEUVE_PLUGINS_SERVER,
   NEUVE_SERVER,
   type ToolServers,
 } from "./launch.ts";
+
+type CheckCommand = (
+  command: string,
+  cwd: string,
+  call: string,
+  signal: AbortSignal,
+) => Promise<string | undefined>;
+const hookInput = z.strictObject({
+  command: z.string().min(1),
+  cwd: z.string().min(1),
+  call: z.string().min(1),
+});
+
+/** Codex calls this from its synchronous PreToolUse hook. It is never offered to the model. */
+async function permission(
+  check: CheckCommand,
+  input: unknown,
+  signal: AbortSignal,
+): Promise<CallToolResult> {
+  const { command, cwd, call } = hookInput.parse(input);
+  const reason = await check(command, cwd, call, signal);
+  const output =
+    reason === undefined
+      ? {}
+      : {
+          hookSpecificOutput: {
+            hookEventName: "PreToolUse",
+            permissionDecision: "deny",
+            permissionDecisionReason: reason,
+          },
+        };
+  return { content: [{ type: "text", text: JSON.stringify(output) }] };
+}
 
 const CORE_PATH = "/mcp";
 const PLUGINS_PATH = "/plugins/mcp";
@@ -42,6 +77,7 @@ export const toolHandler = (
   definitions: ReadonlyArray<ToolDefinition>,
   token: string,
   run: RunTool,
+  check?: CheckCommand,
 ) => {
   const expected = Buffer.from(`Bearer ${token}`);
   const endpoints = new Map([
@@ -51,6 +87,7 @@ export const toolHandler = (
         NEUVE_SERVER,
         definitions.filter((tool) => !pluginTool(tool)),
         run,
+        check,
       ),
     ],
     [
@@ -71,6 +108,7 @@ const mcpEndpoint = (
   name: string,
   definitions: ReadonlyArray<ToolDefinition>,
   run: RunTool,
+  check?: CheckCommand,
 ) => {
   const tools = definitions.map((definition) => ({
     ...mcpTool(definition),
@@ -83,6 +121,8 @@ const mcpEndpoint = (
     );
     server.setRequestHandler(ListToolsRequestSchema, () => ({ tools }));
     server.setRequestHandler(CallToolRequestSchema, (call, extra) => {
+      if (check && call.params.name === COMMAND_HOOK.tool)
+        return permission(check, call.params.arguments, extra.signal);
       const definition = definitions.find(
         (tool) => tool.name === call.params.name,
       );
@@ -112,6 +152,7 @@ export const serveTools = (
   definitions: ReadonlyArray<ToolDefinition>,
   token: string,
   run: RunTool,
+  check?: CheckCommand,
 ) =>
   Effect.acquireRelease(
     Effect.sync(() =>
@@ -120,7 +161,7 @@ export const serveTools = (
         port: 0,
         // A call lasts as long as its handler; the scope's end stops the server.
         idleTimeout: 0,
-        fetch: toolHandler(definitions, token, run),
+        fetch: toolHandler(definitions, token, run, check),
       }),
     ),
     (server) => Effect.promise(() => server.stop(true)),
@@ -129,7 +170,7 @@ export const serveTools = (
     Effect.map((server): ToolServers => {
       const origin = `http://${server.hostname}:${server.port}`;
       return {
-        ...(definitions.some((tool) => !pluginTool(tool))
+        ...(check || definitions.some((tool) => !pluginTool(tool))
           ? { [NEUVE_SERVER]: origin + CORE_PATH }
           : {}),
         ...(definitions.some(pluginTool)

@@ -4,6 +4,7 @@
  * and sends notifications to the process that is running.
  */
 import { Effect, Layer } from "effect";
+import { COMMAND_HOOK } from "../src/launch.ts";
 import { CodexProcess } from "../src/services.ts";
 import { fake, type Fake } from "./replay.ts";
 
@@ -46,6 +47,39 @@ export const OWN = {
   plugins: { "own-plugin": {} },
   apps: { "own-app": {}, _default: {} },
 };
+
+function hooks(args: readonly string[]) {
+  if (args.includes("features.hooks=false")) return [];
+  const own = { event: "SessionStart" };
+  if (
+    !args.some(
+      (arg) =>
+        arg.startsWith("hooks.PreToolUse=") && arg.includes(COMMAND_HOOK.tool),
+    )
+  )
+    return [own];
+  const trusted = args.some(
+    (arg) =>
+      arg.startsWith("hooks.state=") &&
+      arg.includes(COMMAND_HOOK.key) &&
+      arg.includes(COMMAND_HOOK.hash),
+  );
+  return [
+    own,
+    {
+      eventName: "preToolUse",
+      source: "sessionFlags",
+      key: COMMAND_HOOK.key,
+      currentHash: COMMAND_HOOK.hash,
+      trustStatus: trusted ? "trusted" : "untrusted",
+      enabled: true,
+      handlerType: "mcpTool",
+      matcher: "Bash",
+      server: "neuve",
+      tool: COMMAND_HOOK.tool,
+    },
+  ];
+}
 
 /** The default answers: a signed-in Codex with one thread, whose turns start and run until told. */
 const answers: Record<string, (params: any, process: Process) => unknown> = {
@@ -92,9 +126,7 @@ const answers: Record<string, (params: any, process: Process) => unknown> = {
     data: [
       {
         cwd: "/work",
-        hooks: process.args.includes("features.hooks=false")
-          ? []
-          : [{ event: "SessionStart" }],
+        hooks: hooks(process.args),
         warnings: [],
         errors: [],
       },

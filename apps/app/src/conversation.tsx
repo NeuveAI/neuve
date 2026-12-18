@@ -407,8 +407,19 @@ export function Conversation(
 	const items = transcript.live ? transcript.items : undefined;
 	useEffect(() => {
 		if (beside) return;
-		const { info, shared, sharedLive, desktop, desktopLive } = transcript;
-		publish(channel.id, { info, items, shared, sharedLive, desktop, desktopLive });
+		const { info, shared, sharedLive, desktop, desktopLive, permissions, permissionsLive, isolated } =
+			transcript;
+		publish(channel.id, {
+			info,
+			items,
+			shared,
+			sharedLive,
+			desktop,
+			desktopLive,
+			permissions,
+			permissionsLive,
+			isolated,
+		});
 	}, [
 		beside,
 		channel.id,
@@ -418,6 +429,9 @@ export function Conversation(
 		transcript.sharedLive,
 		transcript.desktop,
 		transcript.desktopLive,
+		transcript.permissions,
+		transcript.permissionsLive,
+		transcript.isolated,
 	]);
 
 	useEffect(() => {

@@ -258,6 +258,8 @@
 
 @source "../**/*.tsx";
 @source "./ui/popup.ts";
+/* The small icon button's size, which only lib/button-variants.ts names and the .tsx scan misses. */
+@source inline("size-6.5");
 
 :root {
 	--r-sm: 0.25rem;

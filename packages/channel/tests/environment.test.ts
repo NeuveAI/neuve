@@ -83,6 +83,23 @@ test("desktop dispatch still checks settings after the model's offer", async () 
 	expect(dispatched).toBe(0);
 });
 
+test("a task sees its mode without turning rule text into instructions, and Plan mode omits the grant", async () => {
+	fixture = await Fixture.create({ hostEnvironment, ownTools: provider => provider === MODEL.provider });
+	await fixture.request({ op: "permissions", author: OWNER,
+		previous: { shared: false, isolated: false, permissions: { mode: "default", allow: [], ask: [], deny: [] } },
+		permissions: { mode: "full-access", allow: [], ask: [], deny: ["private-pattern *"] },
+	});
+	for (const mode of ["ace", "plan"] as const) {
+		fixture.script(request => {
+			const prompt = getCurrentSystemPrompt(request.messages);
+			expect(prompt.includes("Channel permissions: Full access")).toBe(mode === "ace");
+			expect(prompt).not.toContain("private-pattern");
+			return fauxAssistantMessage("observed");
+		});
+		await ask(mode);
+	}
+});
+
 test("an isolated chat sees the Linux shell and the commands the host answers", async () => {
 	fixture = await Fixture.create({ hostEnvironment: { ...hostEnvironment, isolated: true } });
 	fixture.script(request => {
@@ -114,6 +131,7 @@ test("main chat reports host facts on its lane and on the project checkout witho
 		expect(prompt).toContain("Git branch: one/work");
 		expect(prompt).toContain("Work lane: work. Load the Neuve skill.");
 		expect(prompt).toContain("Runtime shell: available (Ace's bash tool)");
+		expect(prompt).toContain("Channel permissions: Default.");
 		return fauxAssistantMessage("observed");
 	});
 	await ask();

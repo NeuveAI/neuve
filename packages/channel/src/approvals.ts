@@ -1,9 +1,12 @@
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { Context } from "@earendil-works/chord";
 import type { SystemMessage } from "@earendil-works/pi-ai";
-import { defineDoc, defineExtension, GenerationTask, hook, type ConversationId, type Harness } from "@earendil-works/pi-durable";
-import { ApprovalRequestsDefinition, ChannelRefusal, type ApprovalRequest, type ApprovalRequestsState, type Event, type Request } from "./protocol";
+import type { SessionPolicy } from "@neuve/runtime";
+import { AgentDoc, ToolTask, defineDoc, defineExtension, GenerationTask, hook, type ConversationId, type Harness } from "@earendil-works/pi-durable";
+import { ApprovalRequestsDefinition, ChannelRefusal, type ApprovalRequest, type ApprovalRequestsState, type ChannelPermissions, type Event, type Request } from "./protocol";
 import type { PersonWaits } from "./questions";
+import { commandDecision } from "./permissions";
+import type { Log } from "./log";
 import { isAgent } from "./room";
 
 export const ATTENDED_SECTION = "neuve.chat.request-attended";
@@ -15,6 +18,7 @@ export type ApprovalAdmission = {
 	requestAttendance?(owns: (provider: string) => boolean): void;
 	/** The runtime calls record only after delivering the answer. */
 	onApprovalAnswer?(send: SendApprovalAnswer): void;
+	commandPermissions?(chat: ConversationId, folder: string | undefined): NonNullable<SessionPolicy["commands"]>;
 	agentAdmission?(chat: ConversationId): {
 		queued(): Promise<void>;
 		admitted(): Promise<void>;
@@ -83,6 +87,7 @@ export class Approvals {
 	#waiting = new Map<ConversationId, { ids: ReadonlySet<string>; wait: ReturnType<PersonWaits["listen"]>; dismiss: (author: string) => void }>();
 	#pending = new Set<Promise<void>>();
 	#admitting = new Map<ConversationId, Promise<unknown>>();
+	#commands = new Map<string, { chat: ConversationId; resolve(allowed: boolean): void }>();
 	#closing = false;
 	#stop?: (chat: ConversationId) => Promise<void>;
 	#send?: SendApprovalAnswer;
@@ -91,6 +96,11 @@ export class Approvals {
 	constructor(
 		private readonly waits: PersonWaits,
 		private readonly report: (error: unknown) => void,
+		private readonly channel: () => {
+			harness: Harness; permissions: ChannelPermissions; project: string; log: Log;
+			coordinates(chat: number): boolean;
+			planBranch(chat: number, folder: string): string | undefined;
+		},
 		private readonly serialize: (chat: ConversationId, work: () => Promise<void>) => Promise<void>,
 	) {}
 
@@ -99,8 +109,9 @@ export class Approvals {
 	}
 
 	async answer(harness: Harness, chat: ConversationId, answer: ApprovalAnswer) {
-		await openApproval(harness, chat, answer);
 		const { requestId, decision } = answer;
+		if (this.#commands.get(requestId)?.chat === chat) return openApproval(harness, chat, answer, true);
+		await openApproval(harness, chat, answer);
 		if (await this.#send?.(chat, { requestId, decision }, () => openApproval(harness, chat, answer, true))) return;
 		await openApproval(harness, chat, answer);
 		throw new Error("This answer could not be delivered, so it was not applied.");
@@ -109,6 +120,57 @@ export class Approvals {
 	async attended(read: Pick<Harness, "snapshot">, chat: ConversationId, context: Context) {
 		await this.#admitting.get(chat)?.catch(() => {});
 		return (await read.snapshot(AttendanceDoc, chat, context))?.attended ?? false;
+	}
+
+	commands(chat: ConversationId, lane: string | undefined): NonNullable<SessionPolicy["commands"]> {
+		const { harness, permissions, coordinates, planBranch, project, log } = this.channel();
+		const decide = (command: string, folder: string) =>
+			commandDecision(command, this.channel().permissions, coordinates(chat), {
+				folder, lane: lane ?? project, project, planBranch: planBranch(chat, folder),
+			});
+		return {
+			fullAccess: permissions.mode === "full-access",
+			hasAllow: permissions.allow.length > 0,
+			allows: (command, folder) => decide(command, folder) === "allow",
+			check: async (command, folder, call, signal) => {
+				const decision = decide(command, folder);
+				if (decision === "default") return;
+				log("info", "command.permission", { chat, call, decision: typeof decision === "string" ? decision : "deny" });
+				if (typeof decision !== "string") return decision.deny;
+				if (decision === "allow") return;
+				if (!await this.attended(harness, chat, context))
+					return "This command needs a person’s permission. Continue without it or ask the owner to run it in an attended chat.";
+				return await this.#request(harness, chat, command, folder, call, signal)
+					? undefined : "The command was not allowed. Continue without it.";
+			},
+		};
+	}
+
+	/** A local tool and a runtime hook wait on the same recorded answer as a runtime request. */
+	async #request(harness: Harness, chat: ConversationId, command: string, folder: string, callId: string, signal?: AbortSignal) {
+		const requestId = crypto.randomUUID();
+		const { promise, resolve } = Promise.withResolvers<boolean>();
+		const abort = () => resolve(false);
+		if (signal?.aborted || this.#closing) return false;
+		this.#commands.set(requestId, { chat, resolve });
+		signal?.addEventListener("abort", abort, { once: true });
+		try {
+			await harness.commit(async tx => {
+				const doc = await tx.doc(ApprovalRequestsDoc, chat);
+				doc.requests.push({
+					requestId, callId, work: "command", input: { command, folder },
+					asked: { kind: "command", command, folder }, openedAt: Date.now(), state: { kind: "open" },
+				});
+			}, context);
+			return await promise;
+		} finally {
+			signal?.removeEventListener("abort", abort);
+			this.#commands.delete(requestId);
+			if (signal?.aborted || this.#closing) await harness.commit(async tx => {
+				const request = (await tx.doc(ApprovalRequestsDoc, chat)).requests.find(r => r.requestId === requestId);
+				if (request?.state.kind === "open") request.state = { kind: "closed", reason: "stopped" };
+			}, context);
+		}
 	}
 
 	readonly extension = defineExtension({
@@ -121,6 +183,14 @@ export class Approvals {
 					sections: { [ATTENDED_SECTION]: String(attended) },
 				};
 				return { messages: [...messages, marker] };
+			},
+		}), hook(ToolTask, {
+			beforeTool: async (call, api, scope) => {
+				if (call.name !== "bash" || typeof call.arguments.command !== "string") return;
+				const chat = api.conversationId;
+				const folder = (await api.snapshot(AgentDoc, chat, scope))?.cwd || this.channel().project;
+				const block = await this.commands(chat, folder).check(call.arguments.command, folder, call.id, scope.abortSignal);
+				if (block) return { block };
 			},
 		})],
 	});
@@ -170,6 +240,10 @@ export class Approvals {
 
 	changed(harness: Harness, chat: ConversationId, value: ApprovalRequestsState | null) {
 		if (this.#closing) return;
+		for (const { requestId, state } of value?.requests ?? []) {
+			const pending = this.#commands.get(requestId);
+			if (pending?.chat === chat && state.kind !== "open") pending.resolve(state.kind === "answered" && state.decision === "allow");
+		}
 		const ids = new Set(value?.requests.filter(request => request.state.kind === "open").map(request => request.requestId));
 		const previous = this.#waiting.get(chat);
 		if (!ids.size) {
@@ -204,6 +278,7 @@ export class Approvals {
 
 	async close() {
 		this.#closing = true;
+		for (const pending of this.#commands.values()) pending.resolve(false);
 		for (const { wait } of this.#waiting.values()) wait.stop();
 		this.#waiting.clear();
 		await Promise.allSettled(this.#pending);

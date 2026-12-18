@@ -15,6 +15,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Context } from "@earendil-works/chord";
@@ -97,6 +98,8 @@ export type IsolateOptions = {
 	shared?: { source: string; target: string }[];
 	/** Reserve this chat's place before boot, sharing it with a native agent when present. */
 	admit?: AdmitIsolate;
+	/** Recheck a remote command when it starts outside the folder Codex reported to its hook. */
+	checkCommand?(chat: number, lane: string, command: string, folder: string, call: string, signal: AbortSignal): Promise<string | undefined>;
 	neuve?: NeuveHost;
 	/** The local container command. */
 	container?: string;
@@ -264,7 +267,7 @@ type Relayed = {
 	held: string[];
 	closed: boolean;
 	started: boolean;
-	pipe?: { child: Bun.Subprocess<"pipe", "pipe", "pipe">; write: (line: string) => void };
+	pipe?: { write(line: string): void; close(): void };
 };
 
 async function run(argv: string[], cwd?: string, signal?: AbortSignal): Promise<Run> {
@@ -823,7 +826,7 @@ async function channelChats(channel: string, container: string, running: boolean
 	});
 }
 
-export function isolates({ root, channel, project, lanes, shared = [], container = localContainer, ping = PING_INTERVAL, door, admit, neuve, log }: IsolateOptions): Isolates {
+export function isolates({ root, channel, project, lanes, shared = [], container = localContainer, ping = PING_INTERVAL, door, admit, checkCommand, neuve, log }: IsolateOptions): Isolates {
 	const runtime = isolateRuntime(container);
 	const { cli } = runtime;
 	const unavailable = "This chat's isolate could not start, so nothing ran. " + (container === "docker"
@@ -1276,7 +1279,12 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			const requestId = z.union([z.number(), z.string()]);
 			const startRequest = z.object({
 				method: z.enum(["process/start", "process/terminate"]),
-				params: z.object({ processId: z.string() }),
+				id: requestId,
+				params: z.looseObject({ processId: z.string() }),
+			});
+			const shellCommand = z.object({
+				argv: z.tuple([z.string().regex(/(?:^|\/)(?:bash|sh|dash|zsh|ksh)$/), z.enum(["-lc", "-c"]), z.string().min(1)]),
+				metadata: z.object({ toolCallId: z.string().min(1) }),
 			});
 			const readRequest = z.looseObject({
 				method: z.literal("process/read"), id: requestId,
@@ -1309,6 +1317,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					events: Map<number, () => void>;
 					replies: Array<() => void>;
 					started?: number;
+					checking?: AbortController;
 					terminated?: true;
 					notice?: Notice;
 				};
@@ -1339,16 +1348,52 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					process.events.clear();
 					for (const release of process.replies.splice(0)) release();
 				};
-				const write = (line: string) => {
-					if (door && (line.includes('"process/start"') || line.includes('"process/terminate"'))) {
-						const request = startRequest.safeParse(parse(line));
-						if (request.success) {
-							const process = processFor(request.data.params.processId);
-							if (request.data.method === "process/start") process.started = performance.now();
-							else process.terminated = true;
+				const send = (line: string) => {
+					child.stdin.write(`${line}\n`);
+					void child.stdin.flush();
+				};
+				/** The remote hook knows the session folder. Only the execution server sees the requested folder. */
+				const startProcess = async (line: string, { id, params }: z.infer<typeof startRequest>) => {
+					const process = processFor(params.processId);
+					const refuse = (reason = "Run from the assigned work lane and put any change of folder in the command.") => {
+						if (!ws.data.closed) ws.send(JSON.stringify({ id, error: { code: -32602, message: reason } }));
+					};
+					if (checkCommand) {
+						if (process.checking || process.terminated || typeof params.cwd !== "string") return refuse();
+						try {
+							const folder = fileURLToPath(params.cwd);
+							if (folder !== cwd) {
+								const shell = shellCommand.safeParse(params);
+								if (!shell.success) return refuse();
+								const check = process.checking = new AbortController();
+								const reason = await checkCommand(this.chat, cwd, shell.data.argv[2], folder, shell.data.metadata.toolCallId, check.signal);
+								if (ws.data.closed) return;
+								if (reason || check.signal.aborted) return refuse(reason);
+							}
+						} catch {
+							return refuse();
+						} finally {
+							delete process.checking;
 						}
-					} else if (door && line.includes('"process/read"')) {
-						const request = readRequest.safeParse(parse(line));
+					}
+					process.started = performance.now();
+					send(line);
+				};
+				const write = (line: string) => {
+					const message = parse(line);
+					const method = message && typeof message === "object" && "method" in message && message.method;
+					if (method === "process/start" || method === "process/terminate") {
+						const request = startRequest.safeParse(message);
+						if (request.success) {
+							if (method === "process/start") return void startProcess(line, request.data).catch(readFailed);
+							const process = processFor(request.data.params.processId);
+							process.terminated = true;
+							process.checking?.abort();
+						} else if (checkCommand && method === "process/start") {
+							return ws.close(1008, "Invalid command request");
+						}
+					} else if (door && method === "process/read") {
+						const request = readRequest.safeParse(message);
 						if (request.success) {
 							const { id, params } = request.data;
 							const afterSeq = params.afterSeq ?? 0;
@@ -1359,11 +1404,13 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 							}
 						}
 					}
-					child.stdin.write(`${line}\n`);
+					send(line);
 				};
-				ws.data.pipe = { child, write };
+				ws.data.pipe = { write, close() {
+					for (const process of processes.values()) process.checking?.abort();
+					child.kill("SIGKILL");
+				} };
 				for (const message of ws.data.held.splice(0)) write(message);
-				void child.stdin.flush();
 
 				const forward = (line: string) => {
 					if (!door) return ws.send(line);
@@ -1533,12 +1580,11 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 						const pipe = ws.data.pipe;
 						if (!pipe) return void ws.data.held.push(text);
 						pipe.write(text);
-						void pipe.child.stdin.flush();
 					},
 					close: (ws) => {
 						this.#sockets.delete(ws);
 						ws.data.closed = true;
-						ws.data.pipe?.child.kill("SIGKILL");
+						ws.data.pipe?.close();
 					},
 				},
 			});
