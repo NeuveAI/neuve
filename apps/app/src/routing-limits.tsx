@@ -91,7 +91,8 @@ export function Limits({ accounts, loading, now = Date.now() }: {
 
 function Window({ window, now }: { window: LimitWindow; now: number }) {
 	const facts = windowFacts(window, now);
-	const used = window.status === "rejected" ? 100 : facts.left === undefined ? 0 : 100 - facts.left;
+	const used = window.status === "rejected" ? 100 : facts.left === undefined ? undefined : 100 - facts.left;
+	const track = "col-span-2 h-1.5 overflow-hidden rounded-full bg-muted @md:col-span-1";
 	return (
 		<div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 text-xs @md:grid-cols-[9rem_minmax(0,1fr)_6rem]">
 			<span>{facts.label}</span>
@@ -100,25 +101,27 @@ function Window({ window, now }: { window: LimitWindow; now: number }) {
 			>
 				{facts.amount}
 			</span>
-			<span
-				role="meter"
-				aria-label={`${facts.label} used`}
-				aria-valuemin={0}
-				aria-valuemax={100}
-				aria-valuenow={used}
-				className="col-span-2 h-1.5 overflow-hidden rounded-full bg-muted @md:col-span-1"
-			>
+			{used === undefined ? <span aria-hidden className={track} /> : (
 				<span
-					className={`block h-full rounded-full ${
-						window.status === "rejected" || used >= 90
-							? "bg-destructive"
-							: window.status === "warning" || used >= 75
-							? "bg-warning"
-							: "bg-foreground/70"
-					}`}
-					style={{ width: `${used}%` }}
-				/>
-			</span>
+					role="meter"
+					aria-label={`${facts.label} used`}
+					aria-valuemin={0}
+					aria-valuemax={100}
+					aria-valuenow={used}
+					className={track}
+				>
+					<span
+						className={`block h-full rounded-full ${
+							window.status === "rejected" || used >= 90
+								? "bg-destructive"
+								: window.status === "warning" || used >= 75
+								? "bg-warning"
+								: "bg-foreground/70"
+						}`}
+						style={{ width: `${used}%` }}
+					/>
+				</span>
+			)}
 			<span className="col-span-2 text-muted-foreground @md:col-start-2 @md:col-end-4">
 				{window.resetsAt && (
 					<>

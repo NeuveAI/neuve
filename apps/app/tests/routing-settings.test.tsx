@@ -1199,6 +1199,9 @@ test("limits show each current window's amount with its meter, and drop a window
 			limit({ window: "weekly", utilization: 0.9999999 }),
 			limit({ window: "overage", status: "rejected", utilization: 1 }),
 			limit({ window: "other", utilization: 0.2, resetsAt: iso(-1) }),
+			limit({ window: "weekly-model", model: "Opus" }),
+			limit({ window: "other", utilization: 0 }),
+			limit({ window: "weekly-model", model: "Sonnet", status: "rejected" }),
 		],
 	};
 	const element = document.body.appendChild(document.createElement("div"));
@@ -1209,9 +1212,15 @@ test("limits show each current window's amount with its meter, and drop a window
 		["5-hour limit used", "87.501"],
 		["Weekly limit used", "99.99999"],
 		["Extra usage used", "100"],
+		["Limit used", "0"],
+		["Weekly limit (Sonnet) used", "100"],
 	]);
 	expect((meters[0]!.firstElementChild as HTMLElement).style.width).toBe("87.501%");
 	expect(element.textContent).toContain("12.499% left");
 	expect(element.textContent).toContain("<0.001% left");
-	expect(element.textContent).toContain("Limit reached");
+	expect(element.textContent).toContain("Weekly limit (Opus)");
+	expect(element.textContent).toContain("No amount reported");
+	expect(element.textContent).toContain("100% left");
+	expect(element.textContent?.match(/Limit reached/g)).toHaveLength(2);
+	expect(element.textContent).not.toContain("80% left");
 });
