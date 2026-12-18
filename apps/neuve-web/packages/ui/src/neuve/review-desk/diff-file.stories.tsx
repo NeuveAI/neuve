@@ -1397,8 +1397,8 @@ export const ScrolledInPinClick: Story = {
 /**
  * Layout written just before the interaction but not yet painted (as a
  * renderer's first rows are) is not the click's: a block grows above the
- * cards in the same task that scrolls the second card in and clicks its
- * pin, and nothing the click touches moves.
+ * cards just before the check begins, the check then scrolls the second
+ * card in and clicks its pin, and nothing the click touches moves.
  */
 export const LateLayoutBeforePinClick: Story = {
   args: { files: [startOperationFile, ownedRangesFile, liveReviewFile] },
