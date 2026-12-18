@@ -1611,6 +1611,45 @@ export class ChatRuntimeBridge {
           partial: gen.message,
         });
     }
+    // A runtime turn can span several pi generations. Its usage includes requests with no
+    // visible message and must replace, never augment, their per-message context counters.
+    if (
+      gen &&
+      (event.type === "message.finished" || event.type === "work.started")
+    )
+      (gen.message.diagnostics ??= []).push({
+        type: "neuve.turn",
+        timestamp: gen.message.timestamp,
+        details: { turnId: event.turnId },
+      });
+    if (gen && event.type === "usage") {
+      const { thinking: _includedInOutput, ...counts } = event.usage;
+      const diagnostics = (gen.message.diagnostics ??= []);
+      const index =
+        event.scope === "turn"
+          ? diagnostics.findIndex(
+              (item) =>
+                item.type === "neuve.usage" &&
+                item.details?.["scope"] === "turn" &&
+                item.details["turnId"] === event.turnId &&
+                item.details["model"] === event.model,
+            )
+          : -1;
+      diagnostics[index < 0 ? diagnostics.length : index] = {
+        type: "neuve.usage",
+        timestamp: Date.parse(event.at),
+        details: {
+          turnId: event.turnId,
+          scope: event.scope,
+          ...(event.model === undefined ? {} : { model: event.model }),
+          usage: counts,
+          ...(event.subscription === undefined
+            ? {}
+            : { subscription: event.subscription }),
+          costUsd: event.costUsd,
+        },
+      };
+    }
     if (event.type === "message.finished" && gen) {
       // Only a runtime that resumes inside a turn can resume at a message.
       const resumePoint = live.route.capabilities.resumeInTurn

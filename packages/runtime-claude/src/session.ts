@@ -47,6 +47,7 @@ import {
   outcomeFromResult,
   runtimeModels,
   selectionEffort,
+  subscriptionLogin,
   usageBlocked,
   zeroUsage,
   type TurnObservations,
@@ -320,6 +321,7 @@ export const openClaudeSession = (
     let resumeUsage =
       "resume" in identity && config.usageBaseline === undefined;
     let selectedModel = policy.model;
+    let subscription = false;
     let models: ReadonlyArray<RuntimeModel> | undefined;
     const limits = new Map<string, ReturnType<typeof modelLimits>>();
     let modelSwitch: Fiber.Fiber<void, TurnFailed> | undefined;
@@ -1151,6 +1153,7 @@ export const openClaudeSession = (
             model,
             ...limits.get(model),
             usage: total,
+            subscription,
             costUsd: null,
           });
         }
@@ -1315,6 +1318,7 @@ export const openClaudeSession = (
                 )
                   return undefined;
                 models = initializedModels;
+                subscription = subscriptionLogin(init.account);
                 const selection = selectionEffort(selectedModel, models);
                 return !selection.refused && selection.effort !== options.effort
                   ? { effortLevel: selection.effort ?? null }
@@ -1680,6 +1684,7 @@ export const openClaudeSession = (
                             model,
                             ...limits.get(model),
                             usage: total,
+                            subscription,
                             costUsd: null,
                           });
                         }

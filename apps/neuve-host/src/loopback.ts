@@ -5,12 +5,12 @@ import { health } from "./health";
 import { CliFailure } from "@neuve/runtime/failure";
 import type { HostRequest } from "./protocol";
 
-export function within<T>(promise: Promise<T>): Promise<T> {
+export function within<T>(promise: Promise<T>, seconds = 10): Promise<T> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const timeout = new Promise<never>((_, reject) => {
 		timer = setTimeout(
-			() => reject(new Error("The host did not answer within 10 seconds")),
-			10_000,
+			() => reject(new Error(`The host did not answer within ${seconds} seconds`)),
+			seconds * 1000,
 		);
 	});
 	return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
@@ -54,7 +54,7 @@ export async function local<T>(request: HostRequest, port?: number): Promise<T> 
 	try {
 		const reply = client.request<T>(request);
 		const cleanup = request.op === "delete" || (request.op === "archive" && request.archived);
-		if (!cleanup) return await within(reply);
+		if (!cleanup) return await within(reply, request.op === "routing-endpoint" ? 120 : 10);
 
 		// Saving each guest can take longer than a short request. The gateway checks for silence while we wait.
 		const stalled = Promise.withResolvers<never>();

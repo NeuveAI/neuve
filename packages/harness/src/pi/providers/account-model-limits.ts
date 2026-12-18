@@ -34,6 +34,7 @@ async function readAccountModel(
   route: DirectRouteConfig,
   transport: CatalogTransport,
 ) {
+  if (route.provider === "compatible") return;
   // Codex's best-effort catalog refresh deadline includes credential resolution.
   // https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/models-manager/src/manager.rs#L572-L598
   const signal = AbortSignal.timeout(5_000);

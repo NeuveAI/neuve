@@ -56,6 +56,7 @@ import {
 	Link,
 	List,
 	ListChecks,
+	ListFilter,
 	ListOrdered,
 	ListTodo,
 	ListTree,
@@ -178,6 +179,7 @@ export const IconInfo = outline(Info);
 export const IconIssue = outline(CircleDot);
 export const IconKey = outline(KeyRound);
 export const IconLaptop = outline(Laptop);
+export const IconListFilter = outline(ListFilter);
 export const IconListTree = outline(ListTree);
 export const IconLoader = outline(Loader);
 export const IconLock = outline(Lock);

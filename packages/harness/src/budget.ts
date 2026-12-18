@@ -1,4 +1,5 @@
 import { FINALIZATION_MARGIN_MS } from "./run-schedule.ts";
+import { reviewInputLimit } from "@neuve/runtime/routing";
 import { Duration } from "effect";
 import { z } from "zod";
 import type { RouteConfig } from "./route.ts";
@@ -29,7 +30,10 @@ export const CALLS_IN_FLIGHT = 8;
 
 /** Any one context's input ceiling: half the route's window. */
 export const contextCeiling = (route: RouteConfig) =>
-  Math.floor(route.window / 2);
+  reviewInputLimit(
+    route.window,
+    route.provider === "compatible" ? route.maxOutputTokens : undefined,
+  );
 
 /** A tool result is capped at this many tokens; larger content is paged. */
 export const TOOL_RESULT_TOKENS = 3_000;

@@ -481,6 +481,43 @@ test("environment: stray keys and parent sessions cannot replace the folder subs
   });
 });
 
+test("usage requires plan evidence from the running child even for the account's own login", async () => {
+  for (const [info, subscription] of [
+    [{ tokenSource: "claude.ai" }, true],
+    [{ apiKeySource: "oauth", tokenSource: "none" }, true],
+    [{ tokenSource: "CLAUDE_CODE_OAUTH_TOKEN" }, true],
+    [{ tokenSource: "credentials", subscriptionType: "max" }, true],
+    [{ apiKeySource: "/login managed key", tokenSource: "none" }, false],
+    [{ tokenSource: "none", email: "work@example.test" }, false],
+    [{ tokenSource: "keychain" }, false],
+    [{ tokenSource: "none", subscriptionType: "unknown" }, false],
+    [{ apiProvider: "gateway", tokenSource: "claude.ai" }, false],
+    [{ apiKeySource: "ANTHROPIC_API_KEY", subscriptionType: "max" }, false],
+    [{ apiKeySource: "ANTHROPIC_API_KEY", tokenSource: "none" }, false],
+  ] as const) {
+    await sessionTest(
+      [
+        out({ type: "query.open", account: info }),
+        offer,
+        inbound(result({ modelUsage: { a: usage(10) } })),
+        close,
+      ],
+      (session, reader) =>
+        Effect.gen(function* () {
+          yield* session.startTurn(normal);
+          yield* reader.until("turn.finished");
+          expect(
+            reader.seen.find((event) => event.type === "usage"),
+          ).toMatchObject({
+            subscription,
+            costUsd: null,
+            usage: { input: 10 },
+          });
+        }),
+    );
+  }
+});
+
 test("usage: cumulative ledgers become per-model turn totals and absorb a steering abort", async () => {
   await sessionTest(
     [

@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { enforceRoute } from "@neuve/runtime/routing-store";
 import { AnthropicClient } from "@effect/ai-anthropic";
 import { Data, Effect, Layer, Redacted } from "effect";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import {
   requireDirectRoute,
+  reviewRouteRef,
   routeCredentialVariable,
   type AnyRouteConfig,
 } from "../../route.ts";
@@ -101,6 +103,7 @@ export const createCountTokens = (options: CountTokensOptions) => {
     signal?: AbortSignal,
   ): Promise<number | null> => {
     if (route.provider !== "anthropic") return null;
+    enforceRoute(reviewRouteRef(route));
     const variable = routeCredentialVariable(route);
     const key = process.env[variable];
     if (isClaudeSubscriptionToken(key))
@@ -238,6 +241,7 @@ export const createCountTokens = (options: CountTokensOptions) => {
       }
       let response: Response;
       try {
+        enforceRoute(reviewRouteRef(route));
         response = await base(input, { ...init, redirect: "error" });
       } catch (cause) {
         try {

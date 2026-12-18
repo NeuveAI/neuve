@@ -13,6 +13,7 @@ import {
 } from "../../../packages/harness/src/budget/local.ts";
 import { acquireAgent } from "../../../packages/harness/src/budget/pool.ts";
 import { type Models, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+import { routeCandidate } from "@neuve/runtime/routing";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   defineDoc,
@@ -507,37 +508,46 @@ export async function workspaceChatModels(
   native: Models = nativeCatalogue,
   sources?: ChatRuntimeSources,
 ) {
-  if (!sources) return { current: () => [], close: async () => {} };
+  if (!sources)
+    return { current: () => [], candidates: () => [], close: async () => {} };
   const bridge = new ChatRuntimeBridge({
     registry: sources.registry,
     heads: await NativeHeads.open(),
   });
   const layer = await accountModels(native, { ...sources, bridge });
+  const signedIn = () =>
+    layer.models
+      .getModels()
+      .filter(
+        (model) =>
+          layer.owns(model.provider) &&
+          sources.statuses
+            .current()
+            .some(
+              (status) =>
+                status.name ===
+                  (accountForProvider(model.provider) ?? model.provider) &&
+                status.signIn.state === "signed-in",
+            ),
+      );
   return {
-    current: () =>
-      layer.models
-        .getModels()
-        .filter(
-          (model) =>
-            layer.owns(model.provider) &&
-            sources.statuses
-              .current()
-              .some(
-                (status) =>
-                  status.name ===
-                    (accountForProvider(model.provider) ?? model.provider) &&
-                  status.signIn.state === "signed-in",
-              ),
-        )
-        .map((model) => {
-          const account = accountForProvider(model.provider);
-          return {
-            provider: model.provider,
-            modelId: model.id,
-            efforts: model.reasoning ? getSupportedThinkingLevels(model) : [],
-            ...(account === undefined ? {} : { account }),
-          };
+    candidates: () =>
+      signedIn().map((model) =>
+        routeCandidate(model, {
+          account: accountForProvider(model.provider) ?? model.provider,
+          efforts: getSupportedThinkingLevels(model),
         }),
+      ),
+    current: () =>
+      signedIn().map((model) => {
+        const account = accountForProvider(model.provider);
+        return {
+          provider: model.provider,
+          modelId: model.id,
+          efforts: model.reasoning ? getSupportedThinkingLevels(model) : [],
+          ...(account === undefined ? {} : { account }),
+        };
+      }),
     close: () => layer.close(),
   };
 }

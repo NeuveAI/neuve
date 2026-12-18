@@ -403,8 +403,8 @@ const ENTRIES = {
   both: { assess: "high", "lane-review": "high" },
 } as const;
 const routeOf = (
-  base: AnyRouteConfig,
-  effort: RouteEffort,
+  base: Exclude<AnyRouteConfig, { provider: "compatible" }>,
+  effort: Exclude<RouteEffort, "off">,
   entries: keyof typeof ENTRIES,
 ): AnyRouteConfig => ({
   ...base,
@@ -418,7 +418,12 @@ test("without effort by risk, a reading runs at its kind's entry, else at the lo
   // [route effort, entries] -> [Assess, Lane review]; the claim check sets none and runs at the
   // route's, as no `verify` entry is named here.
   const table: ReadonlyArray<
-    readonly [RouteEffort, keyof typeof ENTRIES, RouteEffort, RouteEffort]
+    readonly [
+      Exclude<RouteEffort, "off">,
+      keyof typeof ENTRIES,
+      RouteEffort,
+      RouteEffort,
+    ]
   > = [
     ["high", "none", "medium", "medium"],
     ["high", "assess", "high", "medium"],

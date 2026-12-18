@@ -1,4 +1,14 @@
 import { logTimed } from "../../log-span.ts";
+import { contextCeiling, estimateTokens } from "../../budget.ts";
+import {
+  endpointFetch,
+  endpointHeaders,
+  endpointRetryAt,
+  endpointSchema,
+  endpointTools,
+  enforceRoute,
+  resolveEndpointKey,
+} from "@neuve/runtime/routing-store";
 import {
   ClaudeSubscriptionTokenRefused,
   isClaudeSubscriptionToken,
@@ -18,7 +28,13 @@ import {
   type CredentialCapture,
 } from "./credential-evidence.ts";
 import { routeModel } from "./route-model.ts";
-import { retryAfterAt } from "./retry-admission.ts";
+import {
+  endpointRef,
+  retryAfterAt,
+  type RouteRef,
+} from "@neuve/runtime/routing";
+import { callSlotOf, type CallSlot } from "../call-slots.ts";
+import { waitForRetry } from "./retry-admission.ts";
 import type { RouteAdmission } from "./route-admission.ts";
 export { routeModel } from "./route-model.ts";
 import { observeResponse, readRefusal } from "./response-observer.ts";
@@ -47,6 +63,10 @@ import {
 } from "@earendil-works/pi-ai/api/anthropic-messages";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import {
+  stream as openAiCompletions,
+  type OpenAICompletionsOptions,
+} from "@earendil-works/pi-ai/api/openai-completions";
+import {
   stream as openAiResponses,
   type OpenAIResponsesOptions,
 } from "@earendil-works/pi-ai/api/openai-responses";
@@ -57,12 +77,16 @@ import {
   signInProblem,
   type AuthOptions,
 } from "../../openai-auth.ts";
-import { requireDirectRoute, routeCredentialVariable } from "../../route.ts";
+import {
+  requireDirectRoute,
+  reviewRouteRef,
+  routeCredentialVariable,
+} from "../../route.ts";
 import type {
   AnthropicRouteConfig,
   AnyRouteConfig,
+  CompatibleRouteConfig,
   OpenAiRouteConfig,
-  RouteEffort,
 } from "../../route.ts";
 import {
   CaptureFailed,
@@ -157,6 +181,9 @@ export interface RouteTransportOptions {
   /** The OpenAI route's stall limits; tests shorten them. */
   readonly stallLimits?: StallLimits | undefined;
   readonly admission?: RouteAdmission | undefined;
+  /** Observe the reply only after the deployment and this call have recorded its retry deadline. */
+  readonly observeEndpoint?:
+    ((fetch: typeof globalThis.fetch) => typeof globalThis.fetch) | undefined;
 }
 
 export interface AgentRouteProviderOptions extends RouteTransportOptions {
@@ -221,9 +248,107 @@ const routeProvider = (
   dispatchOf: DispatchOf,
 ): Provider => {
   const route = requireDirectRoute(options.route);
+  if (route.provider === "compatible")
+    return compatibleProvider(route, options, id, dispatchOf);
   return route.provider === "openai"
     ? openAiProvider(route, options, id, dispatchOf)
     : anthropicProvider(route, options, id, dispatchOf);
+};
+
+/** When the deployment's shared pause ends, as any worker published it. */
+const pausedUntil = (ref: RouteRef) => endpointRetryAt(ref) ?? 0;
+
+/**
+ * One wait for the deployment's shared pause, with the call's model-call slot given back, then a
+ * slot taken again. Callers loop on `pausedUntil`, so their last check runs just before they go on.
+ */
+const waitOutPause = async (
+  ref: RouteRef,
+  until: number,
+  log: RunLog | undefined,
+  signal: AbortSignal | undefined,
+  slot: CallSlot | undefined,
+) => {
+  slot?.giveBack();
+  await logTimed(
+    log,
+    "harness.route.retry-after.wait",
+    { "harness.retry_at": new Date(until).toISOString() },
+    () => waitForRetry(until, signal, () => pausedUntil(ref)),
+  );
+  await slot?.takeBack(signal);
+};
+
+/** The call is still wanted and its route still allowed; a withdrawn route is a binding failure. */
+const admitToRoute = (ref: RouteRef, signal: AbortSignal | undefined) => {
+  signal?.throwIfAborted();
+  try {
+    enforceRoute(ref);
+  } catch (error) {
+    throw new RouteBindingError(messageOf(error));
+  }
+};
+
+/** Both coding and review requests honor the deployment's shared pause before binding and again before capture. */
+const endpointAdmission = (
+  route: CompatibleRouteConfig,
+  log: RunLog | undefined,
+  inner: RouteAdmission | undefined,
+  slot: CallSlot | undefined,
+): RouteAdmission => {
+  const ref = endpointRef(route.endpoint);
+  return {
+    async wait(signal) {
+      await inner?.wait(signal);
+      for (
+        let until = pausedUntil(ref);
+        until > Date.now();
+        until = pausedUntil(ref)
+      )
+        await waitOutPause(ref, until, log, signal, slot);
+      admitToRoute(ref, signal);
+    },
+    observe: (header, receivedAt, status) =>
+      inner?.observe(header, receivedAt, status),
+  };
+};
+
+/**
+ * A compatible call's last step to the wire, after its body is read and its request recorded. It
+ * waits out the deployment's shared pause without holding a model-call slot, then checks the pause,
+ * the cancellation and the route's policy, marks the call sent and hands it to `fetch` with no
+ * await in between.
+ */
+const endpointWire = (
+  route: CompatibleRouteConfig,
+  call: Call,
+  log: RunLog | undefined,
+  touch: (next: StallPhase) => void,
+  slot: CallSlot | undefined,
+  fetch: typeof globalThis.fetch = globalThis.fetch,
+): typeof globalThis.fetch => {
+  const ref = endpointRef(route.endpoint);
+  return Object.assign(
+    async (
+      input: Parameters<typeof globalThis.fetch>[0],
+      init?: RequestInit,
+    ) => {
+      const signal = init?.signal ?? undefined;
+      for (
+        let until = pausedUntil(ref);
+        until > Date.now();
+        until = pausedUntil(ref)
+      ) {
+        touch("admission");
+        await waitOutPause(ref, until, log, signal, slot);
+        touch("headers");
+      }
+      admitToRoute(ref, signal);
+      call.telemetry.sent();
+      return fetch(input, init);
+    },
+    { preconnect: fetch.preconnect },
+  );
 };
 
 /** The provider to register with `Models.setProvider` for one agent conversation. */
@@ -367,6 +492,8 @@ interface Call {
   captureFailure?: Failed;
   credentialGuard?: boolean;
   failure?: Failure;
+  invalid?: Failed["failure"];
+  validate?: (message: AssistantMessage) => Failed["failure"] | undefined;
   requestId?: string;
 }
 
@@ -392,7 +519,7 @@ const record = async (call: Call, event: ModelCaptureEvent) => {
             });
         },
         call.signal,
-        call.captureWrites.lostRegistration,
+        call.captureWrites.lostRegistration || call.credentialGuard === false,
       );
       data = historical.data;
     }
@@ -485,7 +612,7 @@ const inspectNativeCredentials = async (
           });
       },
       call.signal,
-      call.captureWrites.lostRegistration,
+      call.captureWrites.lostRegistration || call.credentialGuard === false,
     );
   }
   const evidence = eventEvidence(
@@ -583,9 +710,19 @@ const observedFetch = (
     const headers = new Headers(init?.headers);
     const signal =
       init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    // The SDK reports anything a fetch throws as a network failure, which pi retries.
+    const keepBinding = async <T>(work: Promise<T>) => {
+      try {
+        return await work;
+      } catch (cause) {
+        if (cause instanceof RouteBindingError)
+          call.invalid ??= { kind: "binding", detail: cause.message };
+        throw cause;
+      }
+    };
     if (admission !== undefined) {
       touch?.("admission");
-      await admission.wait(signal);
+      await keepBinding(admission.wait(signal));
       await authorize?.(headers, signal);
       touch?.("headers");
     }
@@ -597,6 +734,7 @@ const observedFetch = (
       ([name, value]) =>
         /authorization|api[-_]?key|cookie/i.test(name) && value !== "",
     );
+    call.credentialGuard = authenticated;
     if (authenticated && call.credentialInspection !== "ephemeral") {
       try {
         await call.captureWrites.register(
@@ -627,21 +765,12 @@ const observedFetch = (
       api: target.model.api,
       path: url.pathname,
       headerNames: [...new Headers(init?.headers).keys()].sort(),
-      credentialCoverage: [...headers].some(
-        ([name, value]) =>
-          /authorization|api[-_]?key|cookie/i.test(name) && value !== "",
-      )
-        ? "required"
-        : "none",
+      credentialCoverage: authenticated ? "required" : "none",
       body: RequestBody.parse(
         eventEvidence(Json.parse(requestBody(init?.body)), headers).data,
       ),
     });
     call.requested = true;
-    call.credentialGuard = [...headers].some(
-      ([name, value]) =>
-        /authorization|api[-_]?key|cookie/i.test(name) && value !== "",
-    );
     if (call.credentialGuard) {
       if (call.credentialInspection === "ephemeral")
         try {
@@ -665,9 +794,15 @@ const observedFetch = (
         name: "model.request",
         bodyRedactions: requestEvidence.bodyRedactions,
       });
-    signal?.throwIfAborted();
-    call.telemetry.sent();
-    let response = await base(input, { ...init, redirect: "error" });
+    // A compatible endpoint checks and marks its calls sent at its own last step (`endpointWire`).
+    if (target.route.provider !== "compatible") {
+      signal?.throwIfAborted();
+      enforceRoute(reviewRouteRef(target.route));
+      call.telemetry.sent();
+    }
+    let response = await keepBinding(
+      base(input, { ...init, redirect: "error" }),
+    );
     call.telemetry.headers();
     const receivedAt = Date.now();
     try {
@@ -810,10 +945,10 @@ class RouteBindingError extends Error {}
 class RouteEffortError extends Error {}
 
 const effortOf = (
-  route: AnyRouteConfig,
+  route: AnthropicRouteConfig | OpenAiRouteConfig,
   dispatch: Dispatch,
   requested: string | undefined,
-): RouteEffort => {
+): AnthropicRouteConfig["effort"] => {
   if (dispatch.effortPolicy === "fixed" || requested === undefined)
     return route.effort;
   if (requested === "low" || requested === "medium" || requested === "high")
@@ -881,6 +1016,8 @@ const runCall = (input: {
   readonly signal: AbortSignal | undefined;
   readonly limits: StallLimits | undefined;
   readonly credentialInspection: CredentialCapture;
+  /** The call's model-call slot, given back without a measurement when the call ends unsent. */
+  readonly slot?: CallSlot | undefined;
   readonly prepare: (telemetry: CallTelemetry) => Promise<{
     readonly scope: CaptureScope;
     readonly open: Open;
@@ -907,6 +1044,8 @@ const runCall = (input: {
   ) => {
     if (over) return;
     over = true;
+    // Before the terminal event, so the next call can take the slot and the budget learns no latency.
+    if (!telemetry.dispatched) input.slot?.giveBack();
     let failed = call?.captureFailure ?? reportedFailure;
     if (
       failed?.failure.kind === "stream" &&
@@ -944,6 +1083,12 @@ const runCall = (input: {
       };
     let message =
       failed === undefined ? reported : failedWith(reported, failed);
+    if (
+      failed &&
+      input.route.provider === "compatible" &&
+      !telemetry.reconcileCompletion(message.usage)
+    )
+      message = { ...message, usage: failedMessage(model).usage };
     telemetry.endStream();
     if (call?.requested === true) {
       call.signal = AbortSignal.timeout(30_000);
@@ -993,6 +1138,11 @@ const runCall = (input: {
         ],
       };
     telemetry.finish(message, failed?.failure.kind, parent.reason);
+    if (failed && input.route.provider === "compatible")
+      message = {
+        ...message,
+        content: message.content.filter((part) => part.type !== "toolCall"),
+      };
     outer.push(
       outcomeOf(message) === "completed"
         ? {
@@ -1013,6 +1163,19 @@ const runCall = (input: {
   const settle = async (
     event: Extract<AssistantMessageEvent, { type: "done" | "error" }>,
   ) => {
+    if (
+      event.type === "done" &&
+      call?.validate !== undefined &&
+      call.invalid === undefined
+    ) {
+      const invalid = call.validate(event.message);
+      if (invalid) call.invalid = invalid;
+    }
+    if (call?.invalid !== undefined)
+      return finish(event.type === "done" ? event.message : event.error, {
+        type: call.invalid.kind,
+        failure: call.invalid,
+      });
     if (event.type === "done") return finish(event.message);
     const message = event.error;
     const own = message.errorMessage ?? message.stopReason;
@@ -1060,6 +1223,11 @@ const runCall = (input: {
   void (async () => {
     let prepared: Awaited<ReturnType<typeof input.prepare>>;
     try {
+      try {
+        enforceRoute(reviewRouteRef(input.route));
+      } catch (error) {
+        throw new RouteBindingError(messageOf(error));
+      }
       prepared = await input.prepare(telemetry);
     } catch (error) {
       if (error instanceof CaptureFailed)
@@ -1515,6 +1683,217 @@ const openAiProvider = (
     },
     models: [model],
     api: streams,
+  });
+};
+
+/** A verified Chat Completions deployment through pi's own review loop. */
+const compatibleProvider = (
+  route: CompatibleRouteConfig,
+  options: RouteTransportOptions,
+  id: string,
+  dispatchOf: DispatchOf,
+) => {
+  const { endpoint } = route;
+  const model = { ...routeModel(route), provider: id };
+  const stream = (
+    target: Model<Api>,
+    context: TranscriptContext,
+    streamOptions?: OpenAICompletionsOptions,
+  ) => {
+    // Held by `limitProvider` when the run limits model calls; given back while a pause is waited out.
+    const slot = callSlotOf(streamOptions);
+    const admission = endpointAdmission(
+      route,
+      options.log,
+      options.admission,
+      slot,
+    );
+    return runCall({
+      log: options.log,
+      route,
+      model: target,
+      messages: context.messages,
+      label: "Chat Completions",
+      capture: options.capture,
+      retry: options.retry,
+      credentialInspection: options.credentialInspection,
+      slot,
+      signal: streamOptions?.signal,
+      limits: options.stallLimits ?? {
+        quietMs: STREAM_STALL_MS,
+        reasoningMs: REASONING_STALL_MS,
+      },
+      prepare: async (telemetry) => {
+        // Wait outside the SDK timeout and before reading the session binding or key.
+        await admission.wait(streamOptions?.signal);
+        const dispatch = await dispatchOf(target);
+        const final = finalSchemaOf(dispatch);
+        telemetry.bind(dispatch.telemetry, final !== undefined);
+        const key = await resolveEndpointKey(endpoint);
+        if (endpoint.auth === "key" && !key)
+          throw new Error("Missing endpoint key");
+        const open: Open = (call, signal, touch) => {
+          let observed = false;
+          const tools = endpointTools();
+          call.validate = (message) => {
+            if (
+              !observed ||
+              (message.responseModel ?? message.model) !==
+                endpoint.verified?.modelId
+            )
+              return {
+                kind: "binding",
+                detail: "The server did not confirm the verified model.",
+              };
+            if (!telemetry.reconcileCompletion(message.usage))
+              return {
+                kind: "invalid_request",
+                detail: "Review requires per-message token usage.",
+              };
+            const { input, output, cacheRead, cacheWrite } = message.usage;
+            if (!output)
+              return {
+                kind: "invalid_request",
+                detail: "The review response reported no output tokens.",
+              };
+            if (
+              input + cacheRead + cacheWrite > contextCeiling(route) ||
+              output > route.maxOutputTokens ||
+              message.stopReason === "length"
+            )
+              return {
+                kind: "context_overflow",
+                detail:
+                  "The review exceeded its verified input or output limit.",
+              };
+            if (
+              final &&
+              message.content.some((part) => part.type === "toolCall")
+            )
+              return {
+                kind: "invalid_request",
+                detail: "The final generation must not invoke tools.",
+              };
+            const problem = tools.problem(message);
+            if (problem) return { kind: "invalid_request", detail: problem };
+          };
+          const captured = observedFetch(
+            endpointFetch(
+              endpoint,
+              endpointWire(
+                route,
+                call,
+                options.log,
+                touch,
+                slot,
+                options.fetch,
+              ),
+            ),
+            call,
+            { route, model: target, dispatch },
+            openAiRequestId,
+            () => touch("event"),
+            async (_name, event) => {
+              touch("event");
+              tools.observe(event);
+              if (isObject(event)) {
+                if (typeof event.model === "string" && event.model) {
+                  observed = true;
+                  if (event.model !== endpoint.verified?.modelId)
+                    call.invalid = {
+                      kind: "binding",
+                      detail: "The server changed the verified model.",
+                    };
+                }
+              }
+              await respond(
+                call,
+                isObject(event) && typeof event.id === "string"
+                  ? event.id
+                  : undefined,
+              );
+              await recordEvent(call, "chat.completion.chunk", event);
+            },
+            admission,
+            touch,
+          );
+          return openAiCompletions(
+            target as Model<"openai-completions">,
+            context,
+            {
+              signal,
+              maxTokens: route.maxOutputTokens,
+              maxRetries: 0,
+              cacheRetention: "none",
+              apiKey: key ?? "keyless",
+              headers: endpointHeaders(endpoint),
+              fetch: options.observeEndpoint?.(captured) ?? captured,
+              onPayload: (payload) => {
+                if (!isObject(payload))
+                  throw new Error("Invalid Chat Completions payload");
+                const body = { ...payload };
+                if (endpoint.verified?.reasoningEffort)
+                  body.reasoning_effort = endpoint.verified.reasoningEffort;
+                if (final) {
+                  delete body.tools;
+                  delete body.tool_choice;
+                  delete body.parallel_tool_calls;
+                  body.response_format = {
+                    type: "json_schema",
+                    json_schema: {
+                      name: "review",
+                      strict: true,
+                      schema: endpointSchema(toStrictSchema(final)),
+                    },
+                  };
+                } else if (Array.isArray(body.tools)) {
+                  body.tools = body.tools.map((tool: unknown) =>
+                    isObject(tool) && isObject(tool.function)
+                      ? {
+                          ...tool,
+                          function: {
+                            ...tool.function,
+                            parameters: endpointSchema(
+                              tool.function.parameters,
+                            ),
+                          },
+                        }
+                      : tool,
+                  );
+                }
+                if (
+                  estimateTokens(Buffer.byteLength(JSON.stringify(body))) >
+                  contextCeiling(route)
+                ) {
+                  call.invalid = {
+                    kind: "context_overflow",
+                    detail:
+                      "The review prompt, tools and output allowance exceed the deployment's verified context.",
+                  };
+                  throw new Error(call.invalid.detail);
+                }
+                return body;
+              },
+            },
+          );
+        };
+        return { scope: dispatch.scope, open };
+      },
+    });
+  };
+  const streams: ProviderStreams = { stream, streamSimple: stream };
+  return createProvider({
+    id,
+    name: endpoint.id,
+    models: [model],
+    api: streams,
+    auth: {
+      apiKey: {
+        name: endpoint.id,
+        check: async () => ({ source: endpoint.auth, type: "api_key" }),
+        resolve: async () => ({ source: endpoint.auth, auth: {} }),
+      },
+    },
   });
 };
 

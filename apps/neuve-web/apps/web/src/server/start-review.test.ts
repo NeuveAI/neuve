@@ -9,7 +9,9 @@
 import { afterAll, beforeAll, expect, test } from "bun:test"
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
+import { AccountStore } from "@neuve/runtime"
+import { emptyRouting } from "@neuve/runtime/routing"
 
 import type { branchPreview } from "./start-review.server"
 
@@ -46,13 +48,19 @@ const git = async (at: string, ...args: Array<string>) => {
 
 /** The preview of the branch checked out in `at`, from the BFF's own code in a process of its own. */
 const branchPreviewIn = async (
-  at = repository
+  at = repository,
+  profile = home
 ): Promise<Awaited<ReturnType<typeof branchPreview>>> => {
   const script = `const { branchPreview } = await import(${JSON.stringify(PREVIEW)});
 console.log(JSON.stringify(await branchPreview()));`
   const child = Bun.spawn([process.execPath, "--no-env-file", "-e", script], {
     cwd: WEB,
-    env: { ...environment(), NEUVE_REPOSITORY: at },
+    env: {
+      ...environment(),
+      HOME: profile,
+      XDG_CONFIG_HOME: join(profile, ".config"),
+      NEUVE_REPOSITORY: at,
+    },
     stdout: "pipe",
     stderr: "pipe",
   })
@@ -147,6 +155,116 @@ test(
     expect(preview.status === "ready" && preview.preview.route).toMatch(
       /^\w+\//
     )
+  },
+  TEST_MS
+)
+
+test(
+  "a saved sign-in failure gates only opted-in reviews, while destination restrictions always apply",
+  async () => {
+    // The host can lack a key that the review worker gets from its shell.
+    await git(repository, "checkout", "-q", "feature")
+    const profile = join(directory, "checked-home")
+    const save = async (path: string, value: unknown) => {
+      await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+      await writeFile(path, JSON.stringify(value), { mode: 0o600 })
+    }
+    await save(AccountStore.statusesPath(profile), {
+      version: 1,
+      accounts: [
+        {
+          name: "anthropic",
+          identity: "anthropic",
+          kind: "anthropic-api-key",
+          signIn: {
+            state: "not-signed-in",
+            hint: { kind: "settings", entry: "accounts" },
+          },
+          limits: [],
+          checkedAt: new Date().toISOString(),
+        },
+      ],
+    })
+    const preview = () => branchPreviewIn(repository, profile)
+    const ready = {
+      status: "ready",
+      preview: { route: expect.stringMatching(/^anthropic\//) },
+    }
+    expect(await preview()).toMatchObject(ready)
+    const file = join(
+      AccountStore.neuveFolder(profile),
+      "routing",
+      "policy.json"
+    )
+    const config = emptyRouting()
+    config.policy.enabled = true
+    await save(file, config)
+    expect(await preview()).toMatchObject(ready)
+    config.policy.reviews = true
+    await save(file, config)
+    expect(await preview()).toMatchObject({
+      status: "refused",
+      message: expect.stringContaining("not signed in"),
+    })
+    config.policy.enabled = false
+    config.policy.localOnly = true
+    await save(file, config)
+    expect(await preview()).toMatchObject({
+      status: "refused",
+      message: expect.stringContaining("Only local"),
+    })
+  },
+  TEST_MS
+)
+
+test(
+  "the desk previews the bound review when the server asks new work to wait",
+  async () => {
+    const at = join(directory, "shared")
+    const profile = join(directory, "shared-home")
+    await initRepository(at)
+    await commit(at, "base.ts")
+    await git(at, "checkout", "-q", "-b", "feature")
+    await commit(at, "head.ts")
+    const run = join(import.meta.dir, "review-request.server.ts")
+    const script = `
+      const { requestFromWeb } = await import(${JSON.stringify(run)})
+      const { emptyRouting, endpointRef } = await import("@neuve/runtime/routing")
+      const { endpointFetch, writeRouting } = await import("@neuve/runtime/routing-store")
+      const endpoint = {
+        id: "local", baseUrl: "http://127.0.0.1:8081/v1", auth: "none", location: "local",
+        modelId: "review", revision: "fixed", contextWindow: 65536, maxOutputTokens: 4096,
+        verified: { at: new Date().toISOString(), modelId: "review", tools: true, usage: true, structured: true }
+      }
+      const config = emptyRouting()
+      config.endpoints = [endpoint]
+      config.policy = { ...config.policy, enabled: true, localOnly: true, reviews: true, automatic: [endpointRef(endpoint)] }
+      writeRouting(config)
+      await requestFromWeb("main..HEAD")
+      await endpointFetch(endpoint,async () => new Response(null, {status:429,headers:{"retry-after":"300"}}))(endpoint.baseUrl+"/chat/completions",{method:"POST"})
+    `
+    const child = Bun.spawn([process.execPath, "--no-env-file", "-e", script], {
+      cwd: WEB,
+      env: {
+        ...environment(),
+        HOME: profile,
+        XDG_CONFIG_HOME: join(profile, ".config"),
+        NEUVE_REPOSITORY: at,
+      },
+      stdout: "ignore",
+      stderr: "pipe",
+    })
+    const [err, code] = await Promise.all([
+      new Response(child.stderr).text(),
+      child.exited,
+    ])
+    if (code !== 0) throw new Error(err)
+    expect(await branchPreviewIn(at, profile)).toMatchObject({
+      status: "ready",
+      preview: { route: "local/review" },
+    })
+    await commit(at, "more.ts")
+    expect((await branchPreviewIn(at, profile)).status).toBe("refused")
   },
   TEST_MS
 )

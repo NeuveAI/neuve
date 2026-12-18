@@ -24,6 +24,10 @@
 			"types": "./.types/src/models.d.ts",
 			"default": "./src/models.ts"
 		},
+		"./native-usage": {
+			"types": "./.types/src/native-usage.d.ts",
+			"default": "./src/native-usage.ts"
+		},
 		"./protocol": {
 			"types": "./.types/src/protocol.d.ts",
 			"default": "./src/protocol.ts"

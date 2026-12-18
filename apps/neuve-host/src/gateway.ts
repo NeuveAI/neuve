@@ -1,6 +1,7 @@
 import { isAgent } from "@ace/channel";
 import { errorFrame } from "@ace/channel/frame";
 import * as accounts from "./accounts";
+import { routingRequest } from "./routing";
 import { ReviewRefusalError, ReviewRefusalSchema } from "@ace/channel/review-protocol";
 import { runtimeHooks } from "./runtime-hooks";
 import { parseHostEnvelope, Refused } from "./parse";
@@ -813,6 +814,15 @@ async function handle(
 			client.pulls.get(request.subscription)?.();
 			client.pulls.delete(request.subscription);
 			return;
+		case "routing":
+		case "routing-limits":
+		case "routing-usage":
+		case "routing-preview":
+		case "routing-policy":
+		case "routing-discover":
+		case "routing-endpoint":
+		case "routing-remove":
+			return routingRequest(request, settingsChanged, client.disconnected.signal);
 		case "settings":
 			if (request.fresh) {
 				void Promise.resolve().then(() => runtimeHooks().checkAccounts?.())

@@ -9,7 +9,7 @@ import {
 } from "react";
 
 import type { Build, Change, Changes } from "@ace/channel/protocol";
-import type { ChannelInfo, Listing, TerminalShell } from "@ace/host/protocol";
+import type { ChannelInfo, Listing, RouteDecision, TerminalShell } from "@ace/host/protocol";
 import {
 	AgentModelProvider,
 	Badge,
@@ -42,7 +42,9 @@ import { Terminal } from "./panels/terminal";
 import { WorkLog } from "./panels/work-log";
 import { placement } from "./placement";
 import { readAgain, usePull, usePulls } from "./pull";
+import { decisionSource, routeLabel } from "./route-label";
 import { openReview } from "./review-destination";
+import { channelUsage, chatCost, NO_COUNT } from "./routing-data";
 import type { Item } from "./transcript";
 
 export type ChannelDraft = { channel: string; text: string };
@@ -64,7 +66,6 @@ type Props = {
 const LINK = /https?:\/\/[^\s<>()[\]{}"'`]+/g;
 const GITHUB = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/(issues|pull)\/(\d+)\/?$/;
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
-const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 /** Links people and agents wrote in the chat, newest mention first; tool output is left out. */
@@ -137,6 +138,15 @@ function where(channel: Listing): DetailsFact[] {
 	}];
 }
 
+/** Why the chat runs where it does, or why it waits, as the host decided it. */
+function routeFact(decision: RouteDecision): DetailsFact {
+	return {
+		label: decision.model ? "Routing" : "On hold",
+		value: decision.reason,
+		title: decisionSource(decision),
+	};
+}
+
 function facts(channel: Listing, info: ChannelInfo | undefined, chat: number): DetailsFact[] {
 	const root = info?.chats.find((value) => value.id === chat);
 	const chosen = root?.model || channel.model;
@@ -144,14 +154,7 @@ function facts(channel: Listing, info: ChannelInfo | undefined, chat: number): D
 	const model = chosen || info?.automatic;
 	// "off" also stands for an always-thinking provider's default, so it isn't shown as a level.
 	const effort = root?.model && root.effort !== "off" ? root.effort : undefined;
-	const usage = info?.chats.reduce<{ cost: number | undefined; tokens: number }>(
-		(sum, value) => ({
-			cost: sum.cost === undefined || (value.usage?.totalTokens && value.usage.cost === undefined)
-				? undefined : sum.cost + (value.usage?.cost ?? 0),
-			tokens: sum.tokens + (value.usage?.totalTokens || 0),
-		}),
-		{ cost: 0, tokens: 0 },
-	);
+	const usage = channelUsage(info?.chats.map((value) => value.usage) ?? []);
 	return [
 		{
 			label: "Project",
@@ -164,17 +167,24 @@ function facts(channel: Listing, info: ChannelInfo | undefined, chat: number): D
 			? [{
 				label: "Model",
 				value: effort
-					? `${model.modelId} · ${EFFORTS[effort]}`
+					? `${routeLabel(model)} · ${EFFORTS[effort]}`
 					: chosen
-					? model.modelId
-					: `${model.modelId} (Automatic)`,
-				title: `${model.provider}/${model.modelId}${effort ? `, ${EFFORTS[effort]} effort` : ""}`,
+					? routeLabel(model)
+					: `${routeLabel(model)} (Automatic)`,
+				title: `${routeLabel(model)}${effort ? `, ${EFFORTS[effort]} effort` : ""}`,
 			}]
 			: []),
-		...(usage?.tokens
+		...(root?.decision ? [routeFact(root.decision)] : []),
+		...(usage
 			? [
-				{ label: "Tokens", value: compact.format(usage.tokens) },
-				{ label: "Estimated cost", value: usage.cost === undefined ? "No price for this model" : dollars.format(usage.cost) },
+				{
+					label: "Tokens",
+					value: usage.partial && !usage.tokens
+						? NO_COUNT
+						: `${compact.format(usage.tokens)}${usage.partial ? " · incomplete" : ""}`,
+					...(usage.partial && { title: "Some token counts are missing" }),
+				},
+				{ label: "Cost", value: chatCost(usage.cost) },
 			]
 			: []),
 		{ label: "Created", value: date.format(channel.created) },

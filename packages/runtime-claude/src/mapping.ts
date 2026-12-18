@@ -97,6 +97,21 @@ export function modelLimits(
   };
 }
 
+/** Account ownership alone cannot distinguish a /login-managed Console key from a plan. */
+export function subscriptionLogin(info: AccountInfo): boolean {
+  if (info.apiProvider && info.apiProvider !== "firstParty") return false;
+  if (info.apiKeySource && info.apiKeySource !== "none")
+    return info.apiKeySource === "oauth";
+  return (
+    info.tokenSource === "claude.ai" ||
+    info.tokenSource === "oauth" ||
+    info.tokenSource === "CLAUDE_CODE_OAUTH_TOKEN" ||
+    /^(?:claude )?(?:free|pro|max|ultra|team|enterprise)$/i.test(
+      info.subscriptionType?.trim() ?? "",
+    )
+  );
+}
+
 export function probeSignIn(
   account: ClaudeAccount,
   info: AccountInfo,

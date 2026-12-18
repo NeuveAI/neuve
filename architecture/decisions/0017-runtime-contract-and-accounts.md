@@ -12,6 +12,8 @@ Routes are frozen in stored review requests and contribute to run keys. Account 
 
 An account has a name, kind, runtime and credential reference. Callers pass an account name and read capabilities. The registry resolves the account and is the only runtime branch point. The [account schemas](../../packages/runtime/src/account.ts) encode the four permitted kinds and their credential references, so callers cannot pair a subscription with an API-key reference.
 
+A [compatible server](0008-model-routes-and-budgets.md#choose-a-deployment) uses pi's existing Chat Completions transport. It can accept a key scoped to the endpoint name and destination or require no credentials. It has no subscription account. A gateway running on the host can still send requests elsewhere, so destination policy applies to the place where inference runs.
+
 | Account kind           | Runtime               | Credential reference                                                |
 | ---------------------- | --------------------- | ------------------------------------------------------------------- |
 | `claude-subscription`  | `claude-code`         | Claude Code's own configuration folder, written only by Claude Code |

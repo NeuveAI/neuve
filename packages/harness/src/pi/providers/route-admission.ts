@@ -23,7 +23,7 @@ import {
   routeCredentialVariable,
   type AnyRouteConfig,
 } from "../../route.ts";
-import { retryAfterAt } from "./retry-admission.ts";
+import { retryAfterAt } from "@neuve/runtime/routing";
 import { routeModel } from "./route-model.ts";
 
 const Deadline = z.strictObject({
@@ -51,6 +51,12 @@ export interface RouteAdmissionInput {
 
 const routeIdentity = (input: Omit<RouteAdmissionInput, "path">) => {
   const route = requireDirectRoute(input.route);
+  if (route.provider === "compatible")
+    return {
+      provider: route.provider,
+      baseUrl: route.endpoint.baseUrl,
+      source: [route.endpoint.id, route.endpoint.auth],
+    };
   const auth = input.auth ?? {};
   const command =
     auth.tokenCommand === null ||

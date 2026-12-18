@@ -1,4 +1,9 @@
 import type { AccountStatus } from "@neuve/runtime/status";
+import type { Endpoint, RouteRef, RoutingConfig, RoutingPolicy, RoutingTask } from "@neuve/runtime/routing";
+export type {
+	Complexity, Endpoint, Rates, RouteDecision, RoutePurpose, RouteRef, RouteRule,
+	RoutingConfig, RoutingPolicy, RoutingTask, RoutingUsage, RoutingUsageRow,
+} from "@neuve/runtime/routing";
 /** The host gateway's wire contract: JSON messages over one WebSocket per client. */
 import type {
 	ChannelInfo,
@@ -325,14 +330,40 @@ export type Settings = {
 	model: ModelRef | null;
 	modelOverride?: ModelRef;
 	models: ModelRef[];
-	/** What a new chat on Automatic runs: `modelOverride`, a usable `model`, or Ace's pick. */
+	/** Routing has its own new-chat default or pool, so the saved preference has no effect. */
+	routingDefault?: true;
+	/** Omitted when routing needs the task or the selected server is missing. */
 	automatic?: ModelRef;
 	/** Some keychain reads behind `models` are still under way; `models` uses their last finished reads. */
 	waiting?: string;
 	error?: string;
 };
 
+export type RoutingModel = RouteRef & {
+	name: string;
+	account?: string;
+	local: boolean;
+	available: boolean;
+	review: boolean;
+};
+export type RoutingView = {
+	config: RoutingConfig;
+	models: RoutingModel[];
+	managed: boolean;
+	warnings: string[];
+	version: string;
+};
+export type RoutingRequest = Extract<HostRequest, { op: "routing" | `routing-${string}` }>;
+
 export type HostRequest =
+	| { op: "routing" }
+	| { op: "routing-limits" }
+	| { op: "routing-discover"; baseUrl: string; endpointId: string; auth: "key" | "none"; key?: string }
+	| { op: "routing-endpoint"; endpoint: Endpoint; key?: string; version: string }
+	| { op: "routing-remove"; endpointId: string; version: string }
+	| { op: "routing-policy"; policy: RoutingPolicy; version: string }
+	| { op: "routing-preview"; task: RoutingTask; policy?: RoutingPolicy }
+	| { op: "routing-usage" }
 	| { op: "hello" }
 	/** Publish this local client's current channel layout, or unregister it. */
 	| { op: "window"; value: WindowState | null }

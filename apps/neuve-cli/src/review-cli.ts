@@ -170,9 +170,11 @@ its receipt. They are refused unless NEUVE_DEV_STUBS=1 is set:
 
 --route picks the run's route: anthropic (${Route.OPUS_ROUTE.model}, the key from ${Route.routeCredentialVariable(Route.OPUS_ROUTE)} in
 the worker's environment), openai (${Route.SOL_ROUTE.model} on your ChatGPT plan, after neuve auth login openai),
-or the name of a Claude subscription account (Opus through its Claude Code sign-in).
-Without it, the route is the "review.route" in your Neuve settings, else anthropic. Every route
-runs at the "review.effort" in your Neuve settings (low, medium or high), else medium. A kind of
+the name of a Claude subscription account (Opus through its Claude Code sign-in), or
+endpoint:<name> for a verified Chat Completions deployment with a pinned revision.
+Without it, Automatic applies when enabled for reviews. Otherwise "review.route" applies,
+defaulting to anthropic. Compatible endpoints require no explicit reasoning effort.
+Other routes use "review.effort" (low, medium or high), defaulting to medium. A kind of
 step named in "review.stepEffort" (frame, map, verify, assess, lane-review or brief) runs at the
 effort given there instead. Assess and Lane review that
 "review.stepEffort" does not name run at the lower of the route's effort and medium; with
@@ -266,7 +268,7 @@ const recordedReceipt = (repository: string, runId: string) =>
         const { event } = stored.value;
         if (event.kind !== "run.completed@1") return undefined;
         const blobs = yield* Blobs.BlobStore;
-        return yield* Receipt.receiptFromEvent(event, (hash) =>
+        const receipt = yield* Receipt.receiptFromEvent(event, (hash) =>
           Effect.flatMap(blobs.get(hash), (read) =>
             read._tag === "Pruned"
               ? Effect.die(new Error(`receipt lists ${hash} were pruned`))
@@ -278,6 +280,7 @@ const recordedReceipt = (repository: string, runId: string) =>
                 ),
           ),
         );
+        return yield* Receipt.withAttemptCounts(receipt);
       }).pipe(Effect.provide(Blobs.layer(location))),
     ),
   );
@@ -951,7 +954,7 @@ export type RangeReviewOptions = {
   readonly branchHeadRef?: string | undefined;
   readonly requester?: Request.Requester | undefined;
   readonly requestId?: string | undefined;
-  readonly frozenConfig?: Config.PipelineConfig | undefined;
+  readonly frozenConfig?: Request.ReviewHandoff | undefined;
   readonly origin?: ReviewOrigin | undefined;
   readonly externalSources?: readonly ExternalReviewSource[] | undefined;
   readonly route?: string | undefined;
@@ -999,11 +1002,10 @@ export const requestRangeReview = async (
         };
       }),
     );
-    const route = values.frozenConfig
-      ? values.frozenConfig.route
-      : values.route === undefined
-        ? Request.settingsRoute()
-        : await execute(Request.resolveNamedRoute(values.route, directory));
+    const pin =
+      !values.frozenConfig && values.route !== undefined
+        ? await execute(Request.resolveNamedRoute(values.route, directory))
+        : undefined;
     const location = await execute(resolveStoreLocation(repository));
     const admitted = await execute(
       withStore(repository, "create", (store) =>
@@ -1027,7 +1029,7 @@ export const requestRangeReview = async (
             requester:
               values.requester ?? (yield* cliRequester(store, repository)),
             stub,
-            route,
+            route: pin,
             ...(values["hybrid-search"] ? { hybridSearch: true } : {}),
           }).pipe(
             Effect.catchIf(
@@ -1068,6 +1070,7 @@ export const requestRangeReview = async (
         ),
       ),
     );
+    const route = admitted.request.config.route;
     if (admitted.newer) return { ...admitted, location, route };
     const { request } = admitted;
     const { job, pending } = admitted;
@@ -1075,7 +1078,9 @@ export const requestRangeReview = async (
     const started =
       job.state === "completed" || job.state === "failed"
         ? undefined
-        : route.provider === "claude" || RouteProvider.credentialPresent(route)
+        : route.provider === "claude" ||
+            route.provider === "compatible" ||
+            RouteProvider.credentialPresent(route)
           ? await Effect.runPromise(
               Effect.result(
                 Starter.ensureWorker({
@@ -1151,6 +1156,14 @@ const runRequest = async (
   await write(
     `Review of ${request.range.baseRef} ${request.range.baseOid.slice(0, 12)}..${request.range.headOid.slice(0, 12)}: ${request.openedCycle ? "opened" : "joined"} cycle ${request.cycleId}; job ${job.seq} review.run (${job.state}), run ${runId}, generation ${request.generation}.`,
   );
+  const { decision } = request.config;
+  if (decision) {
+    const provider =
+      route.provider === "compatible"
+        ? route.endpoint.id
+        : (route.account?.name ?? route.provider);
+    await write(`Review model ${provider}/${route.model}. ${decision.reason}`);
+  }
   const search = request.config.hybridSearch;
   if (search !== undefined)
     await write(

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { endpointUsage } from "@neuve/runtime/routing-store";
 import { enqueueTelemetry, type RunLog } from "./run-log.ts";
 import {
   costOf,
@@ -50,11 +51,13 @@ export class CallTelemetry {
     toolArguments: { deltas: 0, characters: 0 },
   };
   private readonly route: DirectRouteConfig;
+  private readonly completion?: ReturnType<typeof endpointUsage>;
   constructor(
     private readonly log: RunLog | undefined,
     route: AnyRouteConfig,
   ) {
     this.route = requireDirectRoute(route);
+    if (this.route.provider === "compatible") this.completion = endpointUsage();
     this.write("model.call.start");
   }
   bind(
@@ -69,6 +72,10 @@ export class CallTelemetry {
     this.sentAt = new Date().toISOString();
     this.write("model.call.progress");
   }
+  /** Whether the request was handed to the transport; a call that never was cannot have reached the provider. */
+  get dispatched() {
+    return this.sentAt !== undefined;
+  }
   headers() {
     this.headersAt = new Date().toISOString();
     this.write("model.call.progress");
@@ -81,7 +88,12 @@ export class CallTelemetry {
         : "message" in value
           ? value.message
           : value;
-    if (
+    if (this.completion) {
+      if (this.completion.observe(value)) {
+        this.providerUsage = this.completion.report;
+        if (this.providerUsage) this.write("model.call.progress");
+      }
+    } else if (
       typeof response === "object" &&
       response !== null &&
       "usage" in response
@@ -124,6 +136,13 @@ export class CallTelemetry {
       this.write("model.call.progress");
     }
   }
+  reconcileCompletion(usage: AssistantMessage["usage"]) {
+    return (
+      this.route.provider === "compatible" &&
+      !!this.completion?.report?.input_tokens &&
+      this.completion.reconcile(usage, this.route.price)
+    );
+  }
   endStream() {
     this.streamEndAt = new Date().toISOString();
     this.write("model.call.progress");
@@ -150,6 +169,7 @@ export class CallTelemetry {
             cacheWrite1h: raw.cache_creation?.ephemeral_1h_input_tokens ?? 0,
             cacheRead: raw.cache_read_input_tokens ?? 0,
           };
+        case "compatible":
         case "openai":
           return {
             input: Math.max(
@@ -174,7 +194,12 @@ export class CallTelemetry {
       message.usage.totalTokens > 0 ||
       failureKind === undefined ||
       (raw !== undefined && Object.keys(raw).length > 0);
+    const partial = this.completion && !this.completion.complete;
     this.write("model.call", {
+      // Keep local stops in the run log without charging an interrupted wait as a provider attempt.
+      ...(this.completion &&
+        !this.sentAt &&
+        !reported && { dispatched: false }),
       streamEndAt: this.streamEndAt,
       settledAt: new Date().toISOString(),
       latencyMs: Math.max(0, Date.now() - Date.parse(this.startedAt)),
@@ -183,6 +208,9 @@ export class CallTelemetry {
       refused: isRefusal(message),
       messageTimestamp: message.timestamp,
       responseId: message.responseId,
+      ...(this.route.provider === "compatible" && failureKind === undefined
+        ? { actualModel: message.responseModel ?? message.model }
+        : {}),
       abortReason:
         message.stopReason === "aborted" || failureKind === "aborted"
           ? typeof reason === "string" &&
@@ -192,7 +220,8 @@ export class CallTelemetry {
           : undefined,
       failureKind,
       usage: reported ? usage : undefined,
-      costUsd: reported ? costOf(this.route, usage) : null,
+      ...(partial && { partialUsage: true }),
+      costUsd: reported && !partial ? costOf(this.route, usage) : null,
     });
   }
   private write(type: string, fields = {}) {

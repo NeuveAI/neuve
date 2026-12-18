@@ -29,7 +29,12 @@ import {
   type Conversation,
 } from "@earendil-works/pi-durable";
 import { Effect, Metric, Tracer } from "effect";
-import { callSlots, limitProvider } from "../src/pi/call-slots.ts";
+import {
+  callSlotOf,
+  callSlots,
+  limitProvider,
+  type CallSlot,
+} from "../src/pi/call-slots.ts";
 import { REVIEW_SETTINGS } from "../src/pi/host.ts";
 import {
   nativeRetryAdmission,
@@ -450,6 +455,60 @@ const outcome = (message: AssistantMessage | "hung") =>
 const plainRun = callSlots(1, (effect, signal) =>
   Effect.runPromise(effect, signal === undefined ? undefined : { signal }),
 );
+
+test("a resumed call observes only its current grant's cancellation", async () => {
+  const first = new AbortController();
+  const next = new AbortController();
+  const grants = [first, next];
+  const released: AbortController[] = [];
+  const returned = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const opened = Promise.withResolvers<{
+    slot: CallSlot;
+    signal: AbortSignal;
+  }>();
+  const inner = fake("held", [], finish.promise);
+  const provider = limitProvider(
+    {
+      ...inner,
+      streamSimple(model, context, options) {
+        opened.resolve({
+          slot: callSlotOf(options)!,
+          signal: options!.signal!,
+        });
+        return inner.streamSimple(model, context, options);
+      },
+    },
+    {
+      async acquire() {
+        const owner = grants.shift()!;
+        return Object.assign(
+          () => {
+            released.push(owner);
+            if (owner === next) returned.resolve();
+          },
+          { signal: owner.signal },
+        );
+      },
+    },
+    { provider: "compatible", model: MODEL.id },
+  );
+  const result = provider.streamSimple(MODEL, EMPTY).result();
+  try {
+    const { slot, signal } = await opened.promise;
+    slot.giveBack();
+    await slot.takeBack(signal);
+    first.abort("previous");
+    expect(signal.aborted).toBe(false);
+    next.abort("current");
+    expect(signal.reason).toBe("current");
+  } finally {
+    finish.resolve();
+    await result;
+  }
+  await within(returned.promise);
+  expect(released).toEqual([first, next]);
+});
 
 test("every way a provider's stream can fail settles as an error and gives its slot back", async () => {
   const calls: Array<Behaviour> = [];

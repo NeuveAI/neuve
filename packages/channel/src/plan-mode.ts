@@ -14,6 +14,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { AGENT_MESSAGE_TOOL, AGENT_MODEL_TOOL, PLAN_COMMENT_TOOL, PLAN_ENTER_TOOL, PLAN_REQUEST_PREFIX, PLAN_TOOL, type ChatMode } from "./protocol";
 import { ATTENDED_SECTION } from "./approvals";
+import type { ModelSettings } from "./model-settings";
 
 export type PlanExit = { plan: string; hash: string };
 export type ModeTransition = { chat: ConversationId; previous: ChatMode; mode: ChatMode; approval: PlanExit };
@@ -43,6 +44,10 @@ export const planTools: ReadonlySet<string> = new Set([
 	AGENT_MODEL_TOOL,
 	"runtime_work",
 ]);
+
+export function aceTool(name: string, canEnter: boolean) {
+	return name !== PLAN_COMMENT_TOOL && name !== PLAN_TOOL && (canEnter || name !== PLAN_ENTER_TOOL);
+}
 
 export type IsPlanning = (chat: ConversationId, context: Context) => Promise<boolean>;
 
@@ -161,6 +166,7 @@ export type PluginOffers = {
 export function planModeModels(
 	models: Models, receivesAttendance: (provider: string) => boolean,
 	plugins?: PluginOffers,
+	verify?: ModelSettings["verify"],
 ): Models {
 	const streamSimple: Models["streamSimple"] = (model, request, options) => {
 		const decision = request.messages.findLast((message): message is SystemMessage =>
@@ -176,8 +182,7 @@ export function planModeModels(
 			keepAttendance || message.role !== "system" || !Object.hasOwn(message.sections ?? {}, ATTENDED_SECTION)
 		)).map(message =>
 			mode === "ace" && message.role === "system" && message.toolsAdded
-				? { ...message, toolsAdded: message.toolsAdded.filter(tool =>
-					tool.name !== PLAN_COMMENT_TOOL && tool.name !== PLAN_TOOL && (canEnter || tool.name !== PLAN_ENTER_TOOL)) }
+				? { ...message, toolsAdded: message.toolsAdded.filter(tool => aceTool(tool.name, canEnter)) }
 				: message);
 		if (mode === "plan" || ((attended || keepAttendance) && plugins?.nativeTool)) {
 			// Add the marker after all request hooks, which may copy the transcript.
@@ -202,7 +207,14 @@ export function planModeModels(
 				[nativePluginServers]: keepAttendance ? plugins.nativeServers : undefined,
 			}
 			: options;
-		const stream = models.streamSimple(model, { ...request, messages }, streamOptions);
+		verify?.(model, messages, streamOptions, true);
+		const outgoing = messages.map(message => {
+			if (message.role !== "assistant" || !("neuveRoute" in message || "neuveAccount" in message)) return message;
+			const { neuveRoute, neuveAccount, neuveSubscription, ...plain } = message as typeof message
+				& { neuveRoute?: unknown; neuveAccount?: string; neuveSubscription?: true };
+			return plain;
+		});
+		const stream = models.streamSimple(model, { ...request, messages: outgoing }, streamOptions);
 		return new Proxy(stream, {
 			get(target, property) {
 				if (property === Symbol.asyncIterator) return async function* () {
@@ -217,9 +229,15 @@ export function planModeModels(
 			},
 		});
 	};
+	const completeSimple: Models["completeSimple"] = (model, request, options) => {
+		// Pi compacts history outside the generation hooks.
+		verify?.(model, request.messages, options, false);
+		return models.completeSimple(model, request, options);
+	};
 	return new Proxy(models, {
 		get(target, property) {
 			if (property === "streamSimple") return streamSimple;
+			if (property === "completeSimple") return completeSimple;
 			const value: unknown = Reflect.get(target, property);
 			return typeof value === "function" ? value.bind(target) : value;
 		},

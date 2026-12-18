@@ -4,6 +4,7 @@ import type { JSONType } from "zod";
 import type { ReviewCard } from "./review-cards";
 export type { ReviewCard } from "./review-cards";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
+import type { RouteDecision } from "@neuve/runtime/routing";
 import type { CommentThreadState } from "@neuve/review-rules/comment-thread";
 import type { FileLine, FileLinesAnchor, FileLinesPlacement } from "@neuve/review-rules/file-lines-anchor";
 export type { CommentThreadState } from "@neuve/review-rules/comment-thread";
@@ -24,7 +25,9 @@ export type Usage = {
 	cacheRead: number;
 	cacheWrite: number;
 	totalTokens: number;
-	/** Estimated USD at the model catalog's prices. */
+	/** Some responses had incomplete or unavailable token counts. */
+	partial?: boolean;
+	/** Reported or estimated USD when prices cover the whole chat, including auxiliary calls. */
 	cost?: number;
 };
 
@@ -477,6 +480,8 @@ export type Chat = {
 	/** Set by the host on a chat it started for an approved plan: the build's `id`, and the agent's role and part in it. */
 	build?: AgentName & { id: string };
 	model?: ModelRef;
+	/** How the current model was selected. A pending change has not run yet. */
+	decision?: RouteDecision;
 	effort?: Effort;
 	pending?: PendingModel;
 	lane?: string;
@@ -940,9 +945,10 @@ export type Event =
 	/**
 	 * Channel-wide metadata, sent initially and whenever its name, summary, or settings change.
 	 * `revision` covers only the name and summary. Older hosts omit `shared` and `desktop`;
-	 * missing settings do not establish support for changing them.
+	 * missing settings do not establish support for changing them. On watches with captions,
+	 * `usageChanged` asks clients to refresh the channel totals when work settles after a run.
 	 */
-	| ({ kind: "metadata"; chat: ChatId; shared?: boolean; desktop?: boolean; permissions?: ChannelPermissions; isolated?: boolean } & Metadata)
+	| ({ kind: "metadata"; chat: ChatId; shared?: boolean; desktop?: boolean; permissions?: ChannelPermissions; isolated?: boolean; usageChanged?: true } & Metadata)
 	/** The replayed transcript has been sent; later events are live. */
 	| {
 		kind: "live";
@@ -962,7 +968,7 @@ export type Event =
 	/** `author` is writing in the chat; live only, and stale once a few seconds pass without another. */
 	| { kind: "typing"; chat: ChatId; author: string };
 
-export const CHANNEL_REFUSAL_REASONS = ["person_required", "agent_access_off", "entry_not_found", "owner_required"] as const;
+export const CHANNEL_REFUSAL_REASONS = ["person_required", "agent_access_off", "entry_not_found", "owner_required", "routing_hold"] as const;
 type ChannelRefusalReason = typeof CHANNEL_REFUSAL_REASONS[number];
 
 export class ChannelRefusal extends Error {

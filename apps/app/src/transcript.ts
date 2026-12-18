@@ -675,7 +675,9 @@ export function useTranscript(
 						? event.builds.flatMap((build) => build.agents).filter((agent) => !known.has(agent.chat))
 						: [];
 					for (const { chat } of fresh) known.add(chat);
-					if (event.kind === "run" || (event.kind === "agent" && event.mode !== undefined) || fresh.length) {
+					// Captions and recaps landing after a run change its usage, which only info totals.
+					const usage = event.kind === "metadata" && event.usageChanged === true;
+					if (event.kind === "run" || (event.kind === "agent" && event.mode !== undefined) || fresh.length || usage) {
 						void read();
 					}
 				},

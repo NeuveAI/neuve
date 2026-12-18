@@ -92,6 +92,7 @@ import {
   stageTelemetry,
   legacyStageTelemetry,
   callAttemptTelemetry,
+  hasAttemptCounts,
 } from "./receipt.ts";
 import type { RunLog } from "./run-log.ts";
 import { RECORDS, defineTool, type ToolSpec } from "./toolkit.ts";
@@ -277,7 +278,7 @@ export const recordStage = (ctx: RunContext["Service"], record: StageRecord) =>
       yield* appendTelemetry(ctx.log, [
         ...disclosed,
         ...cutShort,
-        ...(telemetry.failedModelCalls || telemetry.abortedModelCalls
+        ...(hasAttemptCounts(telemetry)
           ? [
               {
                 id: mintUlid(),

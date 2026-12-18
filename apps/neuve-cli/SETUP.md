@@ -127,7 +127,9 @@ Give each shell pattern its own line. For example, put `git status *` and `bun t
 
 ## Review settings
 
-Your own [review settings](../../packages/harness/src/settings.ts) choose the model a review runs on. They live outside every repository, at `~/Library/Application Support/Neuve/settings.json` on macOS and `~/.config/neuve/settings.json` elsewhere. Without the file, reviews run on the Anthropic route.
+Your own [review settings](../../packages/harness/src/settings.ts) choose the built-in route for reviews. They live outside every repository, at `~/Library/Application Support/Neuve/settings.json` on macOS and `~/.config/neuve/settings.json` elsewhere. The built-in default is Anthropic.
+
+To review with a server, [test its capabilities and pin its deployment](../../docs/model-routing.md#review-a-change) before passing `--route endpoint:<name>`. Automatic can choose for new reviews when enabled for that purpose. A stored review keeps its chosen model on resume.
 
 Run `neuve settings <key>` to read a setting. Add a value to set it. Values take JSON or plain text. Reads hide telemetry header values.
 The CLI reads numbers, `true`, and `false` as JSON. To keep them as text, use quotes as in `neuve settings telemetry.otlp.headers.x-api-key '"123456"'`.

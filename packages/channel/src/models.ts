@@ -1,6 +1,7 @@
-import { type CreateModelsOptions, getSupportedThinkingLevels, type Models, type MutableModels } from "@earendil-works/pi-ai";
+import { type Api, type CreateModelsOptions, getSupportedThinkingLevels, type Model, type Models, type MutableModels } from "@earendil-works/pi-ai";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import { accountForProvider } from "@neuve/runtime/account";
+import { isEndpoint, type RouteCandidate } from "@neuve/runtime/routing";
 
 import type { ModelOption, ModelRef } from "./protocol";
 
@@ -22,8 +23,7 @@ export async function available(models: Models, routeModel?: Omit<ModelOption, "
 	const failed = results.find((result) => result.status === "rejected");
 	if (!found.length && failed?.status === "rejected") throw failed.reason;
 	return found.map((model) => {
-		const account = accountForProvider(model.provider)
-			?? (routeModel?.provider === model.provider && routeModel.modelId === model.id ? routeModel.account : undefined);
+		const account = accountForModel(model, routeModel);
 		return {
 			provider: model.provider,
 			modelId: model.id,
@@ -31,6 +31,11 @@ export async function available(models: Models, routeModel?: Omit<ModelOption, "
 			...(account === undefined ? {} : { account }),
 		};
 	});
+}
+
+export function accountForModel(model: Model<Api>, routeModel?: Omit<ModelOption, "efforts">) {
+	return accountForProvider(model.provider)
+		?? (routeModel?.provider === model.provider && routeModel.modelId === model.id ? routeModel.account : undefined);
 }
 
 export async function usable(models: Models, model: ModelRef): Promise<boolean> {
@@ -42,9 +47,20 @@ export function sameModel(left: ModelRef | undefined, right: ModelRef | undefine
 	return left?.provider === right?.provider && left?.modelId === right?.modelId;
 }
 
+/** Translate a picker's provider only when its native account actually offers this model. */
+export function routingRef(ref: ModelRef, candidates: Iterable<RouteCandidate>): ModelRef {
+	for (const candidate of candidates) {
+		if (candidate.chatProvider === ref.provider && candidate.modelId === ref.modelId) {
+			return { provider: candidate.provider, modelId: ref.modelId };
+		}
+	}
+	return ref;
+}
+
 /** Resolve an automatic choice only when admitting an agent invocation. */
 export async function choose(models: Models): Promise<ModelRef> {
-	const [selected] = await available(models);
+	// Registering a server never opts it into Automatic.
+	const selected = (await available(models)).find(model => !isEndpoint(model.provider));
 	if (!selected) {
 		throw new Error(
 			"Add a provider key for this channel before invoking an agent. Chat is still available.",

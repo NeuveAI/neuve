@@ -249,6 +249,7 @@ export const EventSchema = z.discriminatedUnion("kind", [
 		desktop: z.boolean().optional(),
 		permissions: ChannelPermissionsSchema.optional(),
 		isolated: z.boolean().optional(),
+		usageChanged: z.literal(true).optional(),
 		name: text,
 		summary: text,
 		revision: id,

@@ -10,6 +10,8 @@ import type { Models } from "@earendil-works/pi-ai";
 import type { GitCommand } from "@ace/channel/git";
 import type { Changes, ChannelInfo, ModelRef } from "@ace/channel/protocol";
 import { available, choose, usable } from "@ace/channel/models";
+import { endpointRef, isEndpoint } from "@neuve/runtime/routing";
+import { readRouting } from "@neuve/runtime/routing-store";
 
 import * as catalog from "./catalog";
 import { Connection, hostedAuth, request } from "./client";
@@ -29,8 +31,17 @@ import { stopLaneWorkspaces } from "./lane-workspace";
 
 export function parseModel(value: string): ModelRef {
 	const split = value.indexOf("/");
+	if (split < 0 && isEndpoint(value)) {
+		const endpoint = readRouting().endpoints.find(e => "endpoint:" + e.id === value);
+		if (!endpoint?.verified) throw new Error("Choose a tested endpoint from the models list.");
+		return endpointRef(endpoint);
+	}
 	if (split < 1) throw new Error("A model is written provider/id, such as openai/gpt-6-astra");
 	return { provider: value.slice(0, split), modelId: value.slice(split + 1) };
+}
+
+export function modelName({ provider, modelId }: ModelRef) {
+	return isEndpoint(provider) ? provider.split(":", 2).join(":") : provider + "/" + modelId;
 }
 
 /** Models with credentials on this machine. */
@@ -38,13 +49,22 @@ export async function models(): Promise<ModelRef[]> {
 	return extendModels(available(providers()));
 }
 
-/** `models` lets Settings resolve it without waiting on a keychain prompt. */
-export async function defaultModel(models: Models = providers()): Promise<ModelRef> {
-	const configured = config.model && parseModel(config.model);
-	if (configured && await usable(models, configured).catch(() => false)) return configured;
-	const saved = preference();
-	if (saved && await usable(models, saved).catch(() => false)) return saved;
-	return choose(models);
+export function modelOverride() {
+	return config.model ? parseModel(config.model) : undefined;
+}
+
+/** Keep a missing server's identity so admission holds instead of sending its work to another account. */
+export async function defaultModel(
+	models: Models = providers(),
+	workspace?: () => ModelRef | undefined | Promise<ModelRef | undefined>,
+	listed?: (ref: ModelRef) => boolean,
+): Promise<ModelRef> {
+	for (const read of [modelOverride, preference]) {
+		const ref = read();
+		if (!ref) continue;
+		if (isEndpoint(ref.provider) || (listed ? listed(ref) : await usable(models, ref).catch(() => false))) return ref;
+	}
+	return await workspace?.() ?? choose(models);
 }
 
 /** The Git top level containing `dir`, which needs a commit for lanes to start from. */

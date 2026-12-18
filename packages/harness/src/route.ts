@@ -1,6 +1,16 @@
 import { Data } from "effect";
 import { z } from "zod";
 import {
+  Endpoint,
+  Rates,
+  endpointCostUsd,
+  endpointRef,
+  reviewReady,
+  routingVersion,
+  tokenCostUsd,
+  type RouteRef,
+} from "@neuve/runtime/routing";
+import {
   AccountKind,
   AccountName,
   RuntimeCapability,
@@ -108,10 +118,49 @@ export const OpenAiRouteConfig = z.strictObject({
 });
 export type OpenAiRouteConfig = z.infer<typeof OpenAiRouteConfig>;
 
+/** A qualified Chat Completions deployment. No sign-in or API key is serialized. */
+export const CompatibleRouteConfig = z
+  .strictObject({
+    provider: z.literal("compatible"),
+    endpoint: Endpoint.refine(
+      reviewReady,
+      "Test tools, usage and structured output, and pin the deployment revision before reviewing.",
+    ),
+    model: z.string().min(1),
+    effort: z.literal("off"),
+    window: z.int().positive(),
+    maxOutputTokens: z.int().positive(),
+    price: Rates.nullable(),
+    account: z.never().optional(),
+    stepEffort: z.never().optional(),
+  })
+  .refine(
+    (route) =>
+      route.model === route.endpoint.modelId &&
+      route.window === route.endpoint.contextWindow &&
+      route.maxOutputTokens === route.endpoint.maxOutputTokens &&
+      JSON.stringify(route.price) ===
+        JSON.stringify(route.endpoint.rates ?? null),
+    "The review must use the verified deployment's model, limits and pricing.",
+  );
+export type CompatibleRouteConfig = z.infer<typeof CompatibleRouteConfig>;
+
+export const compatibleRoute = (endpoint: Endpoint): CompatibleRouteConfig =>
+  CompatibleRouteConfig.parse({
+    provider: "compatible",
+    model: endpoint.modelId,
+    endpoint,
+    effort: "off",
+    window: endpoint.contextWindow,
+    maxOutputTokens: endpoint.maxOutputTokens,
+    price: endpoint.rates ?? null,
+  });
+
 /** Routes executed by pi through a direct provider transport. */
 export const DirectRouteConfig = z.discriminatedUnion("provider", [
   AnthropicRouteConfig,
   OpenAiRouteConfig,
+  CompatibleRouteConfig,
 ]);
 export type DirectRouteConfig = z.infer<typeof DirectRouteConfig>;
 
@@ -133,6 +182,7 @@ export type ClaudeRouteConfig = z.infer<typeof ClaudeRouteConfig>;
 export const AnyRouteConfig = z.discriminatedUnion("provider", [
   AnthropicRouteConfig,
   OpenAiRouteConfig,
+  CompatibleRouteConfig,
   ClaudeRouteConfig,
 ]);
 export type AnyRouteConfig = z.infer<typeof AnyRouteConfig>;
@@ -259,10 +309,10 @@ export type RouteEffort = AnyRouteConfig["effort"];
  */
 export const routeByName = (
   name: RouteName | undefined,
-  effort?: RouteEffort | undefined,
+  effort?: AnthropicRouteConfig["effort"] | undefined,
   reasoningSummaries?: boolean | undefined,
   stepEffort?: StepEffort | undefined,
-): DirectRouteConfig => {
+): AnthropicRouteConfig | OpenAiRouteConfig => {
   const route = ROUTES[name ?? "anthropic"];
   const atEffort = effort === undefined ? route : { ...route, effort };
   const withSteps =
@@ -306,15 +356,36 @@ export const stepEffortOf = (
 export const routeAtEffort = <R extends AnyRouteConfig>(
   route: R,
   effort: RouteEffort,
-): R => (effort === route.effort ? route : { ...route, effort });
+): R => {
+  if (effort === route.effort) return route;
+  if (route.provider === "compatible" || effort === "off")
+    throw new Error("This route cannot run at the requested effort.");
+  return { ...route, effort };
+};
+
+/** Match Ace's catalog without converting native subscriptions into API accounts. */
+export const reviewRouteRef = (route: AnyRouteConfig): RouteRef =>
+  route.provider === "compatible"
+    ? endpointRef(route.endpoint)
+    : {
+        provider:
+          route.provider === "claude"
+            ? "account:" + route.account.name
+            : route.provider,
+        modelId: route.model,
+      };
 
 /** Where the route's credential comes from, as receipts and status lines name it (never its value). */
 export const credentialName = (route: AnyRouteConfig) =>
-  route.provider === "anthropic"
-    ? route.credentialVariable
-    : route.provider === "claude"
-      ? `the Claude Code sign-in of account ${route.account.name}`
-      : "the Neuve sign-in (neuve auth login openai)";
+  route.provider === "compatible"
+    ? route.endpoint.auth === "none"
+      ? "no API key"
+      : "the key for endpoint " + route.endpoint.id
+    : route.provider === "anthropic"
+      ? route.credentialVariable
+      : route.provider === "claude"
+        ? `the Claude Code sign-in of account ${route.account.name}`
+        : "the Neuve sign-in (neuve auth login openai)";
 
 export class SubscriptionRouteRequiresRuntime extends Data.TaggedError(
   "SubscriptionRouteRequiresRuntime",
@@ -355,8 +426,14 @@ export function routeCredentialVariable(
  * Stage keys omit the account and credential so the same computation is reused across accounts.
  */
 export const computationRoute = (route: AnyRouteConfig) => ({
-  provider: route.provider,
-  model: route.model,
+  provider:
+    route.provider === "compatible"
+      ? "openai-completions:" + routingVersion(endpointRef(route.endpoint))
+      : route.provider,
+  model:
+    route.provider === "compatible" && route.model.length > 128
+      ? routingVersion(route.model)
+      : route.model,
   reasoning: route.effort,
   // Only a run that asks for summaries keys apart, so a measured run's keys stay as they were.
   ...(route.provider === "openai" && route.reasoningSummary !== undefined
@@ -402,15 +479,20 @@ export const addUsage = (a: CallUsage, b: CallUsage): CallUsage => ({
 export function costOf(route: AnthropicRouteConfig, usage: CallUsage): number;
 export function costOf(route: AnyRouteConfig, usage: CallUsage): number | null;
 export function costOf(route: AnyRouteConfig, usage: CallUsage): number | null {
-  const perToken = (usd: number) => usd / 1_000_000;
+  if (route.price === null) return null;
+  if (route.provider === "compatible") {
+    return endpointCostUsd(route.price, {
+      ...usage,
+      cacheWrite: usage.cacheWrite5m + usage.cacheWrite1h,
+    });
+  }
   const { price } = route;
-  if (price === null) return null;
-  return (
-    usage.input * perToken(price.input) +
-    usage.cacheWrite5m * perToken(price.input * price.cacheWrite5m) +
-    usage.cacheWrite1h * perToken(price.input * price.cacheWrite1h) +
-    usage.cacheRead * perToken(price.input * price.cacheRead) +
-    usage.output * perToken(price.output)
+  return tokenCostUsd(
+    [usage.input, price.input],
+    [usage.cacheWrite5m, price.input, price.cacheWrite5m],
+    [usage.cacheWrite1h, price.input, price.cacheWrite1h],
+    [usage.cacheRead, price.input, price.cacheRead],
+    [usage.output, price.output],
   );
 }
 

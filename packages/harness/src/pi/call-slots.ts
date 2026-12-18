@@ -222,29 +222,57 @@ export const callSlots = (
 };
 
 /**
- * `start`'s events while the slot is held; the slot goes back however the stream ends. Time to
- * answer runs from the call's start under its slot to its first event that is not an error (a
- * provider's `start` comes with the response headers; a first delta would wait out the reasoning).
+ * The slot `limitProvider` holds for one call, handed to its provider with each request. A provider
+ * that must wait before sending gives the slot back and takes one again before it sends.
+ */
+export interface CallSlot {
+  /** Gives the slot back unused: the budget hears nothing of how the call went. */
+  readonly giveBack: () => void;
+  /** Takes a slot again at the call's priority; rejects when `signal` ends the wait. */
+  readonly takeBack: (signal: AbortSignal | undefined) => Promise<void>;
+}
+
+const providerSlot = Symbol("model call slot");
+
+/** A provider may return its active slot during admission. This handle is never part of a request payload. */
+export const callSlotOf = (options: object | undefined): CallSlot | undefined =>
+  (options as { readonly [providerSlot]?: CallSlot } | undefined)?.[
+    providerSlot
+  ];
+
+/** The slot a call holds now, when it took it, and whether its stream has ended. */
+interface Held {
+  release: SlotRelease | undefined;
+  started: number;
+  over: boolean;
+}
+
+/**
+ * `start`'s events while the slot is held; a slot still held goes back however the stream ends.
+ * Time to answer runs from when the call last took its slot to its first event that is not an error
+ * (a provider's `start` comes with the response headers; a first delta would wait out the reasoning).
  */
 async function* holding(
   start: () => AsyncIterable<AssistantMessageEvent>,
-  release: (observation?: Observation) => void,
+  held: Held,
 ): AsyncGenerator<AssistantMessageEvent> {
-  const started = performance.now();
   let answerMs: number | undefined;
   try {
     let terminal = false;
     for await (const event of start()) {
       if (answerMs === undefined && event.type !== "error")
-        answerMs = performance.now() - started;
+        answerMs = performance.now() - held.started;
       if (event.type === "done" || event.type === "error") terminal = true;
       yield event;
     }
     if (!terminal)
       throw new Error("the provider's stream ended without a terminal event");
   } finally {
-    release({
-      durationMs: performance.now() - started,
+    held.over = true;
+    const release = held.release;
+    held.release = undefined;
+    release?.({
+      durationMs: performance.now() - held.started,
       throttled: false,
       retryAfter: false,
       ...(answerMs === undefined ? {} : { firstTokenMs: answerMs }),
@@ -257,16 +285,47 @@ const limited = (
   attributes: Record<string, string>,
   model: Model<Api>,
   signal: AbortSignal | undefined,
-  start: (signal: AbortSignal) => AssistantMessageEventStream,
+  start: (signal: AbortSignal, slot: CallSlot) => AssistantMessageEventStream,
   priority?: () => Priority,
 ): AssistantMessageEventStream =>
   lazyStream(model, async () => {
-    const release = await slots.acquire(attributes, signal, priority?.());
-    const combined = AbortSignal.any([
-      ...(signal ? [signal] : []),
-      ...(release.signal ? [release.signal] : []),
-    ]);
-    return holding(() => start(combined), release);
+    const held: Held = { release: undefined, started: 0, over: false };
+    const revoked = new AbortController();
+    const combined = signal
+      ? AbortSignal.any([signal, revoked.signal])
+      : revoked.signal;
+    const slot: CallSlot = {
+      giveBack() {
+        const release = held.release;
+        held.release = undefined;
+        release?.();
+      },
+      async takeBack(waitSignal) {
+        if (held.release) return;
+        const waiting =
+          waitSignal && waitSignal !== combined
+            ? AbortSignal.any([combined, waitSignal])
+            : combined;
+        waiting.throwIfAborted();
+        const grant = await slots.acquire(attributes, waiting, priority?.());
+        const revoke = () => revoked.abort(grant.signal?.reason);
+        if (grant.signal?.aborted) revoke();
+        // A cancellation after admission belongs to the provider, which must emit its aborted terminal.
+        if (held.over) {
+          grant();
+          throw new DOMException("The model call ended", "AbortError");
+        }
+        // A returned grant cannot cancel this call after another grant takes its place.
+        grant.signal?.addEventListener("abort", revoke, { once: true });
+        held.release = (observation) => {
+          grant.signal?.removeEventListener("abort", revoke);
+          grant(observation);
+        };
+        held.started = performance.now();
+      },
+    };
+    await slot.takeBack(combined);
+    return holding(() => start(combined, slot), held);
   });
 
 /** `provider`, with each of its requests streamed under one of the run's slots. */
@@ -301,11 +360,14 @@ export const limitProvider = (
         attributes(),
         model,
         options?.signal,
-        (signal) =>
+        (signal, callSlot) =>
           provider.stream(
             model,
             context,
-            Object.assign(Object.assign({ signal }, options), { signal }),
+            Object.assign(Object.assign({ signal }, options), {
+              signal,
+              [providerSlot]: callSlot,
+            }),
           ),
         priority === undefined ? undefined : () => priority(context),
       ),
@@ -315,11 +377,14 @@ export const limitProvider = (
         attributes(),
         model,
         options?.signal,
-        (signal) =>
+        (signal, callSlot) =>
           provider.streamSimple(
             model,
             context,
-            Object.assign(Object.assign({ signal }, options), { signal }),
+            Object.assign(Object.assign({ signal }, options), {
+              signal,
+              [providerSlot]: callSlot,
+            }),
           ),
         priority === undefined ? undefined : () => priority(context),
       ),

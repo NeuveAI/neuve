@@ -13,6 +13,7 @@ import type { WorktreeSource } from "./external-lanes";
 import { forkPoint, type GitCommand } from "./git";
 import { LanesDoc } from "./lanes";
 import { failure, type Log } from "./log";
+import { PendingModelDoc } from "./model-settings";
 import { checkedPlanText, findPlan, PlansDoc, type StoredPlan } from "./plan";
 import { AGENT_LAND_TOOL, AGENT_MESSAGE_TOOL, AGENT_START_TOOL, buildId, ChannelRefusal, failureCaption, type AgentFailure, type AgentMessage, type AgentMessageArgs, type AgentRole, type AgentStartArgs, type Build, type BuildAgent, type BuildReview, type Effort, type ModelRef, type PlanSummary, type Request, type WorkMessage } from "./protocol";
 import { ReviewCardsDoc } from "./review-cards";
@@ -1835,6 +1836,7 @@ export class Builds {
 						model: start.model, thinkingLevel: start.effort, cwd: path,
 						...(host.query ? { extensions: { add: [scopeReadExtension] } } : {}),
 					});
+					if (start.model) (await tx.doc(PendingModelDoc, chat)).inherited = true;
 					(await tx.doc(LanesDoc)).lanes[lane] = { chat, path, base };
 					build.agents.push({
 						chat, role, state: "running", started: Date.now(),

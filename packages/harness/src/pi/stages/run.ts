@@ -68,7 +68,7 @@ export type RunSetup = z.infer<typeof RunSetup>;
  * (`readings/effort.ts`); absent from a claim check that runs at its stage's, and from a step a
  * build before it created.
  */
-const ReadingStepEffort = z.enum(["low", "medium", "high"]).optional();
+const ReadingStepEffort = z.enum(["off", "low", "medium", "high"]).optional();
 
 /**
  * The stored relation evidence its group was shown (`readings/evidence.ts`), decided once by the

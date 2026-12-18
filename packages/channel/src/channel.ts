@@ -2,13 +2,13 @@ import { isDeepStrictEqual } from "node:util";
 import { watchTurnRecovery } from "./turn-recovery";
 import { ReviewCardsDoc } from "./review-cards";
 import { type ApprovalAdmission, ApprovalRequestsDoc, Approvals, requirePerson, watchApprovals } from "./approvals";
-import type { Context } from "@earendil-works/chord";
-import { type ChannelExtension, install, observe, price } from "./extensions";
+import { copyJson, type Context } from "@earendil-works/chord";
+import { type ChannelExtension, install, observe, chatUsage, usageReceipt, type UsageReceipt } from "./extensions";
 import { admitted, claim, digest } from "./requests";
 import {
 	type AssistantMessage,
+	type Message,
 	isContextOverflow,
-	type Models,
 } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT as context, withCancel } from "@earendil-works/chord/context";
 import {
@@ -32,6 +32,7 @@ import {
 	type EntryRecord,
 	GenerationTask,
 	Harness,
+	type HarnessOptions,
 	InboxDoc,
 	type InboxState,
 	type InputSubmissionDraft,
@@ -45,25 +46,25 @@ import {
 	type Tx,
 	ToolResultEntry,
 	UsageDoc,
-	type UsageState,
 	watchEvents,
 } from "@earendil-works/pi-durable";
 import { type ExecutionEnv, FileError, getOrThrow } from "@earendil-works/pi-durable/env";
 import { FileReadError, readThrough } from "./workspace";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
-import type { AccountStatus } from "@neuve/runtime/status";
 
 import { type Directory, messaging, subagent } from "./agents";
 import { type Browser, browser } from "./browser";
 import { Builds, BuildsDoc, buildSummary, buildTools, isMentionSubmission, isWorkMessageSubmission, MentionStopping, waitForBrief, workLog, type BuildHost, type BuildsState, type Mention } from "./build";
 import {
+	AuxiliaryUsageEntry,
 	caption,
 	CaptionsDoc,
 	isStale,
-	pick,
+	type AuxiliaryPicker,
 	recap,
 	segments,
-	spend,
+	recordAuxiliary,
+	summaryForAttempt,
 } from "./captions";
 import { instructions } from "./context";
 import { environment, type HostEnvironment } from "./environment";
@@ -84,8 +85,8 @@ import {
 	remove,
 } from "./messages";
 import { metadata, MetadataDoc, validateName } from "./metadata";
-import { sameModel, usable } from "./models";
-import { ModelSettings, OwnerInputDoc, PendingModelDoc, type ModelSelection } from "./model-settings";
+import { sameModel } from "./models";
+import { measuredContext, ModelSettings, OwnerInputDoc, PendingModelDoc, type ModelSelection, type ModelSettingsOptions } from "./model-settings";
 import { modelNamedByOwner, modelTool } from "./model-tool";
 import { Plans, PlansDoc, type PlanCommentReceipt, type PlanFiles, type PlansState } from "./plan";
 import {
@@ -110,7 +111,6 @@ import type {
 	HistoryPage,
 	MessagePosted,
 	Metadata,
-	ModelOption,
 	ModelRef,
 	PendingModel,
 	PlanNotice,
@@ -122,7 +122,6 @@ import type {
 	ReviewNotice,
 	QueuedMessage,
 	Said,
-	Usage,
 } from "./protocol";
 import { buildId, ChannelRefusal, MENTION, reservedBuildRequestId, reservedPlanRequestId, reservedReviewRequestId, ReviewFeedDefinition } from "./protocol";
 import { queue, withdrawn } from "./queue";
@@ -152,7 +151,7 @@ const LEGACY: Settings = { shared: true, desktop: true };
 /** Inactivity is measured in hours, so activity is published at most this often. */
 const ACTIVITY_INTERVAL = 5 * 60_000;
 
-export type Options = {
+export type Options = ModelSettingsOptions & {
 	id: string;
 	name: string;
 	/** Existing and explicitly named channels keep their name until a requested rename. */
@@ -173,17 +172,11 @@ export type Options = {
 	 * original's lanes, which are worktrees of the original project, are forgotten before work resumes.
 	 */
 	relocate?: boolean;
-	/** The host's current preference, consulted only for a chat's first agent invocation. */
-	defaultModel?(): Promise<ModelRef>;
-	routeModel?: Omit<ModelOption, "efforts"> | undefined;
-	accountStatuses?(): readonly AccountStatus[];
 	/** Administrative opens leave durable work for the configured worker. Defaults to true. */
 	resume?: boolean;
 	storage: Storage;
-	models: Models;
 	/** Resolve model limits before work starts. History and model display use the current limits. */
 	prepareModels?(): Promise<void>;
-	ownTools?(provider: string): boolean;
 	env(cwd: string, chat?: ChatId, existingOnly?: true): ExecutionEnv;
 	/** The canonical path of a file under the chat folder or project on this host. */
 	localChatFile?(cwd: string, path: string): Promise<string>;
@@ -264,6 +257,7 @@ export class Channel {
 	#options: Options;
 	#modelSettings: ModelSettings;
 	#harness: Harness;
+	#earlierUsage = new Map<ConversationId, { before: EntryId; receipts: UsageReceipt[] }>();
 	#log: Log;
 	#refreshPlugins?: (signal?: AbortSignal) => Promise<void> | undefined;
 	#metadata: Metadata;
@@ -337,8 +331,20 @@ export class Channel {
 		}, context);
 		const registry = createRegistry();
 		const { plugins } = options;
-		const modelSettings = new ModelSettings(options.models, options.defaultModel, options.extension?.thinkingLevel,
-			options.routeModel, options.accountStatuses);
+		const environmentFor: HarnessOptions["env"] = async ({ cwd, conversationId }, context) => {
+			const folder = cwd || options.project;
+			const { planFileAccess } = options;
+			const chatPlanning = (context: Context) => planning(conversationId, context);
+			if (options.extension?.environment?.(folder) === false) {
+				if (!planFileAccess || !await chatPlanning(context).catch(() => false)) return;
+				// An environment granted by plan mode stays confined for its lifetime.
+				return planFileAccess(options.env(folder, conversationId), async () => true);
+			}
+			const env = options.env(folder, conversationId);
+			return planFileAccess?.(env, chatPlanning) ?? env;
+		};
+		const modelSettings = new ModelSettings(options, chat => channel.#builds.agent(chat)?.role, options.extension?.thinkingLevel, environmentFor);
+		if (options.routing) registry.install(modelSettings.extension);
 		registry.install(logging(log, plugins && (name => name === PLUGIN_SEARCH || plugins.ownsTool(name))));
 		registry.install(CodingTools);
 		const handoffs = new Handoffs(options.directory);
@@ -397,7 +403,7 @@ export class Channel {
 					chat => role(chat) ?? (chat === ROOT_CONVERSATION_ID ? "main chat" : "thread chat"),
 					planning,
 					options.ownTools,
-					{ models: options.models, used: (id, scope) => channel.#used(id, scope) },
+					{ models: options.models, used: async (id, scope) => contextTokens((await channel.#activeContext(id, scope))?.messages) },
 					() => channel.#accessSettings().permissions,
 				),
 				instructions(options.models, options.skills),
@@ -490,22 +496,11 @@ export class Channel {
 					const codexApp = "codexApp" in tool && typeof tool.codexApp === "string" ? tool.codexApp : undefined;
 					return [[tool.name, codexApp]];
 				})),
-			}),
+			}, modelSettings.verify),
 			registry: visible,
 			settings: { get extensions() { return registry.snapshot().installed().filter(extension => extension.name !== query.name); } },
 			conversationCreated: clearInheritedQuery,
-			env: async ({ cwd, conversationId }, context) => {
-				const folder = cwd || options.project;
-				const { planFileAccess } = options;
-				const chatPlanning = (context: Context) => planning(conversationId, context);
-				if (options.extension?.environment?.(folder) === false) {
-					if (!planFileAccess || !await chatPlanning(context).catch(() => false)) return;
-					// An environment granted by plan mode stays confined for its lifetime.
-					return planFileAccess(options.env(folder, conversationId), async () => true);
-				}
-				const env = options.env(folder, conversationId);
-				return planFileAccess?.(env, chatPlanning) ?? env;
-			},
+			env: environmentFor,
 			onReport: (error) => log("error", "harness.report", failure(error)),
 		}, context);
 		ownedHarness = harness;
@@ -667,6 +662,11 @@ export class Channel {
 				.catch(error => channel.#log("warn", "agent.selection.failed", failure(error)));
 			// Publish once per atomic commit, not once per chat or streaming delta.
 			channel.#publishBusy();
+			// A run's end refreshes usage. A later receipt can still change it, even with no caption text.
+			if (changes.some(change => change.type === "entry" && AuxiliaryUsageEntry.is(change.value)
+				&& !channel.#runs.has(change.value.conversationId))) {
+				channel.#broadcast({ usageChanged: true });
+			}
 			if (changes.some((change) => change.type === "entry")) channel.#activity();
 		});
 		await channel.#builds.refreshReviews();
@@ -991,19 +991,26 @@ export class Channel {
 			]);
 			const cwd = agent?.cwd;
 			const lane = cwd && byPath.get(cwd);
-			const chat: Chat = { id: record.id, busy: !!live?.run, usage: price(usage(spent), [...Object.keys(spent?.models || {}), ...Object.keys(spent?.tools || {})], this.#options.extension?.priced) };
+			const window = agent?.model
+				&& this.#options.models.getModel(agent.model.provider, agent.model.modelId)?.contextWindow;
+			const history = window || (spent && (Object.keys(spent.models).length || spent.tools.caption))
+				? await this.#activeContext(record.id) : undefined;
+			const earlier = history?.head?.head && await this.#priorUsage(record.id, history.head.head);
+			const chat: Chat = {
+				id: record.id, busy: !!live?.run,
+				usage: chatUsage(spent, record.id, history?.entries, this.#options.extension?.priced, earlier),
+			};
 			chat.mode = modes[record.id] ?? "ace";
 			const membership = this.#builds.agent(record.id);
 			if (membership) {
 				const { build, role, part } = membership;
 				chat.build = { id: build, role, ...(part === undefined ? {} : { part }) };
 			}
-			const window = agent?.model
-				&& this.#options.models.getModel(agent.model.provider, agent.model.modelId)?.contextWindow;
-			const used = window && await this.#used(record.id);
+			const used = contextTokens(history?.messages);
 			if (window && used) chat.context = { used, window };
 			if (record.owner) chat.parent = record.owner.conversationId;
 			if (agent?.model) chat.model = agent.model;
+			if (modelChange?.decision) chat.decision = modelChange.decision;
 			if (modelChange?.pending) chat.pending = modelChange.pending;
 			chat.effort = agent?.thinkingLevel || "off";
 			if (lane) Object.assign(chat, { lane, cwd });
@@ -1024,21 +1031,30 @@ export class Channel {
 		};
 	}
 
-	/** The newest response's own token count; providers report what that request carried. */
-	async #used(id: ConversationId, scope = context): Promise<number | undefined> {
+	/** Resets and compaction hide earlier calls. Entries before the active head are immutable. */
+	async #priorUsage(chat: ConversationId, before: EntryId) {
+		const cached = this.#earlierUsage.get(chat);
+		if (cached?.before === before) return cached.receipts;
+		const prefix = cached && cached.before < before ? cached : undefined;
+		const query = { conversationId: chat, maxEntryId: (before - 1) as EntryId, ...(prefix && { minEntryId: prefix.before }) };
+		const added: UsageReceipt[] = [];
+		let cursor: Cursor | undefined;
+		do {
+			const page = await this.#harness.commit(tx => tx.scanEntries(query, 256, cursor), context);
+			for (const entry of page.items) {
+				const receipt = usageReceipt(entry, chat);
+				if (receipt) added.push(receipt);
+			}
+			cursor = page.next;
+		} while (cursor);
+		const receipts = (prefix?.receipts ?? []).concat(added.reverse());
+		this.#earlierUsage.set(chat, { before, receipts });
+		return receipts;
+	}
+
+	async #activeContext(id: ConversationId, scope = context) {
 		const conversation = await this.#harness.conversation(id, scope);
-		if (!conversation) return;
-		const { messages } = await conversation.context(scope);
-		for (let index = messages.length - 1; index >= 0; index--) {
-			const message = messages[index]!;
-			if (message.role !== "assistant") continue;
-			const measured = message.diagnostics?.findLast(item => item.type === "neuve.context-usage")?.details?.["tokens"];
-			if (typeof measured === "number" && measured > 0) return measured;
-			const { input, output, cacheRead, cacheWrite } = message.usage;
-			const total = input + output + cacheRead + cacheWrite;
-			// A failed or aborted request reports nothing; the context is what the last real one carried.
-			if (total) return total;
-		}
+		return conversation?.context(scope);
 	}
 
 	get busy(): boolean {
@@ -1588,15 +1604,20 @@ export class Channel {
 
 	async #submitInput(handle: Pick<ConversationHandle, "id" | "submit">, input: InputSubmissionDraft, callContext: Context, canSubmit?: () => boolean) {
 		if (canSubmit?.() === false) return;
+		const { requestId } = input;
+		if (requestId && await this.#harness.commit(tx => tx.submissionByRequest(handle.id, requestId), callContext)) {
+			// A recovered tool can collect its existing submission even if the account is now exhausted.
+			return handle.submit(input, callContext);
+		}
 		await this.#options.prepareModels?.();
-		await this.#modelSettings.check(this.#harness, handle.id, {}, callContext);
+		const selection = await this.#modelSettings.check(this.#harness, handle.id, {}, callContext, input);
 		if (canSubmit?.() === false) return;
 		await this.#placeChatLane(handle.id, callContext);
 		if (canSubmit?.() === false) return;
 		const mention = isMentionSubmission(input);
 		const { author, text } = room.input(input.content);
 		const ownerText = mention && author === this.#options.owner ? text : undefined;
-		return this.#submit(handle, input, {}, ownerText, callContext);
+		return this.#submit(handle, input, selection, ownerText, callContext);
 	}
 
 	async #submit(handle: Pick<ConversationHandle, "id" | "submit">, input: InputSubmissionDraft, selection: ModelSelection, ownerText: string | undefined, callContext: Context): Promise<Submission> {
@@ -1611,10 +1632,7 @@ export class Channel {
 				model: agent.model ? { ...agent.model } : null,
 				thinkingLevel: agent.thinkingLevel ?? null,
 			};
-			const pending = change.pending && {
-				...(change.pending.model ? { model: { ...change.pending.model } } : {}),
-				...(change.pending.effort === undefined ? {} : { effort: change.pending.effort }),
-			};
+			const priorChange = copyJson(change) as typeof change;
 			const priorInput = owner.input && { ...owner.input };
 			await this.#modelSettings.select(tx, chat, selection, true);
 			const configured = !sameModel(previous.model ?? undefined, agent.model)
@@ -1636,7 +1654,10 @@ export class Channel {
 				}
 				const change = await tx.doc(PendingModelDoc, chat);
 				if (sameModel(change.pending?.model, applied.model) && change.pending?.effort === applied.effort) {
-					change.pending = pending;
+					change.pending = priorChange.pending;
+					change.decision = priorChange.decision;
+					change.automatic = priorChange.automatic;
+					change.inherited = priorChange.inherited;
 				}
 			};
 		}, callContext);
@@ -1699,6 +1720,7 @@ export class Channel {
 		if (agent && !await this.#harness.commit(tx => tx.submissionByRequest(conversation.id, agent.requestId), context)) {
 			throw new Error(waitForBrief);
 		}
+		if (this.#options.routing) await this.#options.prepareModels?.();
 		return this.#harness.commit(tx => this.#modelSettings.select(tx, conversation.id, request), context);
 	}
 
@@ -1812,7 +1834,7 @@ export class Channel {
 		let submission: SubmissionId;
 		try {
 			await this.#options.prepareModels?.();
-			await this.#modelSettings.check(this.#harness, chat, selection ?? {}, callContext);
+			selection = await this.#modelSettings.check(this.#harness, chat, selection ?? {}, callContext, input, mode);
 			if (mode !== undefined) this.#changingModes.set(chat, settled);
 			if (mode !== undefined || bound) {
 				modeChange = await this.#harness.commit(async tx => {
@@ -1907,7 +1929,7 @@ export class Channel {
 			this.#harness.snapshot(AgentDoc, chat, context),
 			this.#harness.snapshot(PendingModelDoc, chat, context),
 		]);
-		const model = agent?.model ?? (mode && await this.#modelSettings.automatic().catch(() => undefined));
+		const model = agent?.model ?? (mode && await this.#modelSettings.automatic(mode).catch(() => undefined));
 		if (model) this.#agentChanged(chat, model, agent?.thinkingLevel ?? "off", change?.pending, mode);
 	}
 
@@ -1934,7 +1956,10 @@ export class Channel {
 
 	async #chat(request: Extract<Request, { op: "chat" }>) {
 		this.#author(request.author);
-		if (request.model !== undefined) this.#maySelect(request.author);
+		if (request.model !== undefined) {
+			this.#maySelect(request.author);
+			await this.#modelSettings.checkPin(request.model);
+		}
 		const conversation = await this.#harness.createConversation({
 			ownership: { kind: "ownerless" },
 			agent: { model: request.model || this.#options.model, cwd: this.#options.project, ...(this.#options.extension?.thinkingLevel ? {thinkingLevel: this.#options.extension.thinkingLevel} : {}) },
@@ -2025,17 +2050,18 @@ export class Channel {
 	}
 
 	/** Every metadata event carries the whole current state, so the newest one a client saw wins. */
-	#broadcast(): void {
+	#broadcast(hint?: { usageChanged: true }): void {
 		for (const listener of this.#listeners) {
+			if (hint?.usageChanged && !listener.captions) continue;
 			try {
-				listener.send(this.#event(listener.chat));
+				listener.send({ ...this.#event(listener.chat), ...hint });
 			} catch {
 				this.#listeners.delete(listener);
 			}
 		}
 	}
 
-	#event(chat: ChatId): Event {
+	#event(chat: ChatId): Extract<Event, { kind: "metadata" }> {
 		return { kind: "metadata", chat, ...this.#metadata, ...this.#accessSettings() };
 	}
 
@@ -2096,60 +2122,47 @@ export class Channel {
 		]);
 		const captions = { ...stored?.groups };
 		const recaps = { ...stored?.recaps };
-		const { models } = this.#options;
 		const signal = this.#closing.signal;
-		const pickFor = async (kind: "caption" | "recap") => {
+		const pickFor: AuxiliaryPicker = async (kind, inputTokens, outputTokens) => {
 			await this.#options.prepareModels?.();
 			const captured = this.#options.extension?.nonTurnModels?.(kind, id);
-			if (captured) {
-				const model = await pick(captured);
-				if (model && await usable(models, { provider: model.provider, modelId: model.id }).catch(() => false)) {
-					return { transport: captured, model };
-				}
-			}
-			const model = await pick(models, agent?.model);
-			if (model) return { transport: models, model };
+			return this.#modelSettings.auxiliary(kind, inputTokens, outputTokens, captured, agent?.model);
 		};
-		let captionsModel: Awaited<ReturnType<typeof pickFor>>;
-		let recapModel: Awaited<ReturnType<typeof pickFor>>;
 		for (const segment of segments(view.messages, !!live?.run)) {
 			for (const [index, group] of segment.groups.entries()) {
 				const key = group.calls[0]!.id;
 				if (!isStale(group, captions[key])) continue;
-				captionsModel ??= await pickFor("caption");
-				if (!captionsModel) return;
 				const previous = segment.groups.slice(Math.max(0, index - 3), index)
 					.flatMap((earlier) => captions[earlier.calls[0]!.id]?.text || []);
-				const { text, usage } = await caption(
-					captionsModel.transport,
-					captionsModel.model,
-					segment.request,
-					group,
-					previous,
-					signal,
-				);
-				const value = { calls: group.calls.map((call) => call.id), text, done: group.closed };
+				const result = await caption(pickFor, group, previous, signal);
+				if (!result) continue;
+				const { text, receipt } = result;
+				const calls = group.calls.map(call => call.id);
+				const value = { ...summaryForAttempt(captions[key], calls, text), done: group.closed };
 				await this.#harness.commit(async (tx) => {
+					await recordAuxiliary(tx, id, receipt);
 					(await tx.doc(CaptionsDoc, id)).groups[key] = value;
-					await this.#builds.updateAgent(tx, id, { caption: text });
-					spend(await tx.doc(UsageDoc, id), usage);
+					if (text) await this.#builds.updateAgent(tx, id, { caption: text });
 				}, context);
 				captions[key] = value;
-				this.#sendCaption(id, { kind: "caption", chat: id, calls: value.calls, text });
+				if (text) this.#sendCaption(id, { kind: "caption", chat: id, calls, text });
 			}
 			if (!segment.closed || !segment.groups.length) continue;
 			const calls = segment.groups.flatMap((group) => group.calls.map((call) => call.id));
 			const key = calls[0]!;
-			if (recaps[key]?.calls.length === calls.length) continue;
-			recapModel ??= await pickFor("recap");
-			if (!recapModel) return;
-			const { text, usage } = await recap(recapModel.transport, recapModel.model, segment, captions, signal);
+			const previous = recaps[key];
+			const attempted = previous?.attemptedCalls ?? previous?.calls;
+			if (attempted?.length === calls.length && attempted.every((call, index) => call === calls[index])) continue;
+			const result = await recap(pickFor, segment, captions, signal);
+			if (!result) continue;
+			const { text, receipt } = result;
+			const value = summaryForAttempt(previous, calls, text);
 			await this.#harness.commit(async (tx) => {
-				(await tx.doc(CaptionsDoc, id)).recaps[key] = { calls, text };
-				spend(await tx.doc(UsageDoc, id), usage);
+				await recordAuxiliary(tx, id, receipt);
+				(await tx.doc(CaptionsDoc, id)).recaps[key] = value;
 			}, context);
-			recaps[key] = { calls, text };
-			this.#sendCaption(id, { kind: "recap", chat: id, calls, text });
+			recaps[key] = value;
+			if (text) this.#sendCaption(id, { kind: "recap", chat: id, calls, text });
 		}
 	}
 
@@ -2290,10 +2303,12 @@ export class Channel {
 	async #replayCaptions(chat: ConversationId, replayedCalls: ReadonlySet<string> | undefined, send: Send) {
 		const captions = await this.#harness.snapshot(CaptionsDoc, chat, context);
 		for (const { calls, text } of Object.values(captions?.groups || {})) {
+			if (!text) continue;
 			if (replayedCalls && !calls.some(call => replayedCalls.has(call))) continue;
 			send({ kind: "caption", chat, calls, text });
 		}
 		for (const { calls, text } of Object.values(captions?.recaps || {})) {
+			if (!text) continue;
 			if (replayedCalls && !calls.some(call => replayedCalls.has(call))) continue;
 			send({ kind: "recap", chat, calls, text });
 		}
@@ -2614,27 +2629,18 @@ function replayStart(entries: readonly EntryRecord[], turns: number): number {
 	return start;
 }
 
-function usage(state: Readonly<UsageState> | undefined): Usage {
-	const total: Usage = {
-		input: 0,
-		output: 0,
-		cacheRead: 0,
-		cacheWrite: 0,
-		totalTokens: 0,
-		cost: 0,
-	};
-	if (!state) return total;
-	for (const bucket of [state.models, state.tools]) {
-		for (const value of Object.values(bucket)) {
-			total.input += value.input;
-			total.output += value.output;
-			total.cacheRead += value.cacheRead;
-			total.cacheWrite += value.cacheWrite;
-			total.totalTokens += value.totalTokens;
-			if (total.cost !== undefined) total.cost += value.cost.total;
-		}
+/** The newest response's own token count; providers report what that request carried. */
+function contextTokens(messages: readonly Message[] = []): number | undefined {
+	for (let index = messages.length - 1; index >= 0; index--) {
+		const message = messages[index]!;
+		if (message.role !== "assistant") continue;
+		const measured = measuredContext(message);
+		if (measured) return measured;
+		const { input, output, cacheRead, cacheWrite } = message.usage;
+		const total = input + output + cacheRead + cacheWrite;
+		// A failed or aborted request reports nothing; the context is what the last real one carried.
+		if (total) return total;
 	}
-	return total;
 }
 
 /** Submission and chat ids a request produced, so later lines can be traced back to it. */

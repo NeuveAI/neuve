@@ -12,11 +12,13 @@ import {
 } from "./budget.ts";
 import { Duration, Effect } from "effect";
 import type { RuntimeRegistryShape } from "@neuve/runtime";
+import { RouteDecision } from "@neuve/runtime/routing";
 import { ManifestSettings, defaultManifestSettings } from "./manifest.ts";
 import {
   OPUS_ROUTE,
   RouteConfig,
   computationRoute,
+  reviewRouteRef,
   activeStepEffort,
   routeAccount,
   routeRuntimeError,
@@ -93,13 +95,17 @@ export const sectionsConfig = (
     : undefined;
 
 /** The configuration frozen with a review request (`review.requested@1` payload `pipeline.config`). */
-export const PipelineConfig = z.strictObject({
+const FrozenConfig = z.strictObject({
   externalContext: z
     .string()
     .regex(/^[a-f0-9]{64}$/)
     .optional(),
   localPlan: Sha256.optional(),
   route: RouteConfig,
+  /** Admission facts belong to the request, never the computation identity. */
+  decision: RouteDecision.optional(),
+  /** Stable review preferences before looking at account limits or server availability. */
+  routingIntent: Sha256.optional(),
   budgets: z.strictObject({
     turnLimits: z.strictObject({
       frame: z.int().min(1).optional(),
@@ -166,6 +172,13 @@ export const PipelineConfig = z.strictObject({
     })
     .optional(),
 });
+export const PipelineConfig = FrozenConfig.refine(
+  (config) =>
+    config.route.provider !== "compatible" ||
+    (config.budgets.contextCeiling === contextCeiling(config.route) &&
+      config.readings?.effort === undefined),
+  "Compatible reviews require the deployment's input ceiling and no explicit reasoning effort.",
+);
 export type PipelineConfig = z.infer<typeof PipelineConfig>;
 
 /** Refuse a frozen route whose account would run it through a different provider loop. */
@@ -226,18 +239,22 @@ export const defaultConfig = (
   /** Optional settings for the section readings. */
   readings?: ReadingsConfig,
 ): PipelineConfig => {
-  const { stepEffort, ...routePolicy } = route;
-  const effort = activeStepEffort(stepEffort);
+  const activeRoute = () => {
+    if (route.provider === "compatible") return route;
+    const { stepEffort, ...routePolicy } = route;
+    const effort = activeStepEffort(stepEffort);
+    return {
+      ...routePolicy,
+      ...(effort === undefined ? {} : { stepEffort: effort }),
+    };
+  };
   const { hold, ...stubSettings } = stub ?? {};
   const activeStub = {
     ...stubSettings,
     ...(hold === undefined || hold.stage === "find" ? {} : { hold }),
   };
   return {
-    route: {
-      ...routePolicy,
-      ...(effort === undefined ? {} : { stepEffort: effort }),
-    },
+    route: activeRoute(),
     budgets: {
       turnLimits: { ...turnLimits },
       callsInFlight: CALLS_IN_FLIGHT,
@@ -266,6 +283,15 @@ export const precomputeSettings = (config: PipelineConfig) =>
 // Naming the account its credential already implies must preserve completed runs' keys.
 const keyedRoute = (route: AnyRouteConfig) => {
   if (route.provider === "claude") return route;
+  if (route.provider === "compatible") {
+    const { endpoint, ...frozen } = route;
+    return {
+      ...frozen,
+      deployment: reviewRouteRef(route).provider,
+      revision: endpoint.revision,
+      actualModel: endpoint.verified?.modelId,
+    };
+  }
   const { account, ...legacy } = route;
   const implied = routeAccount(legacy);
   return account?.name === implied?.name && account?.kind === implied?.kind
@@ -277,7 +303,11 @@ const keyedRoute = (route: AnyRouteConfig) => {
  * The run configuration a published manifest stores, with the route keyed as the run key keys it:
  * a route naming only the account its credential implies publishes the bytes an earlier build wrote.
  */
-export const publishedConfig = (config: PipelineConfig): unknown =>
+export const publishedConfig = ({
+  decision: _decision,
+  routingIntent: _routingIntent,
+  ...config
+}: PipelineConfig): unknown =>
   JSON.parse(JSON.stringify({ ...config, route: keyedRoute(config.route) }));
 
 /**

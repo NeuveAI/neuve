@@ -1,7 +1,10 @@
 import {extendModels} from "./model-availability";
 import { ClaudeSubscriptionTokenRefused, isClaudeSubscriptionToken } from "../../../packages/harness/src/subscription-token.ts";
 import type { ModelRef } from "@ace/channel/protocol";
-import { available } from "@ace/channel/models";
+import { available, sameModel } from "@ace/channel/models";
+import { isEndpoint, routingActive } from "@neuve/runtime/routing";
+import { readRouting } from "@neuve/runtime/routing-store";
+import { runtimeHooks } from "./runtime-hooks";
 import { isBranchPrefix } from "@ace/channel/git";
 import { homedir } from "node:os";
 
@@ -69,7 +72,7 @@ export async function settings(fresh?: boolean): Promise<Settings> {
 	} catch {
 		log("warn", "plugin.preferences.failed");
 	}
-	const [statuses, plugins, usable, automatic] = await Promise.all([
+	const [statuses, plugins, usable] = await Promise.all([
 		Promise.all(
 			[...providers].map(async ([id, { name, key }]) =>
 				Object.assign(
@@ -81,16 +84,22 @@ export async function settings(fresh?: boolean): Promise<Settings> {
 		),
 		Promise.all(carriedPlugins.map(plugin => pluginSettings(plugin, pluginEnabled(plugin, enabled), fresh))),
 		extendModels(available(catalog.models)).catch((error: Error) => error),
-		defaultModel(catalog.models).catch(() => undefined),
 	]);
+	const models = usable instanceof Error ? [] : usable;
+	const listed = (ref: ModelRef) => models.some(model => sameModel(model, ref));
+	const {policy} = readRouting();
+	const automatic = routingActive(policy) ? undefined : await defaultModel(
+		catalog.models, () => runtimeHooks().host?.routing?.defaultModel(), listed,
+	).catch(() => undefined);
 	return {
 		providers: statuses,
 		plugins,
 		...lanePreferences(),
 		model: preference(),
 		modelOverride: config.model ? parseModel(config.model) : undefined,
-		models: usable instanceof Error ? [] : usable,
-		...(automatic ? { automatic } : {}),
+		models,
+		...(policy.enabled && (policy.defaultModel || policy.automatic.length) ? {routingDefault: true} : {}),
+		...(automatic && (!isEndpoint(automatic.provider) || listed(automatic)) ? { automatic } : {}),
 		waiting: catalog.waiting() ? KEYCHAIN_WAITING : undefined,
 		error: usable instanceof Error ? usable.message : undefined,
 	};

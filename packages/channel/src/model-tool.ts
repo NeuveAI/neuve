@@ -100,6 +100,7 @@ export async function modelNamedByOwner(
 	if (text === undefined) return { refusal: refused };
 	const named = await namedSettings(tx, chat, text, settings);
 	const model = servingModel(named.groups, requested);
+	if (model) await settings.checkPin(model, (await tx.doc(AgentDoc, chat)).model);
 	return model ? { model } : { refusal: unmatched(named) };
 }
 

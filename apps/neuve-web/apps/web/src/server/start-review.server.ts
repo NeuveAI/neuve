@@ -2,7 +2,7 @@ import { Effect, Option } from "effect"
 import { JobQueue, Log, ReviewProgress, Worker } from "@neuve/records-core"
 import type { StoreLocation } from "@neuve/records-core"
 import { heldForAccount, readHeldReviews } from "@neuve/harness/held-reviews"
-import { settingsRoute } from "@neuve/harness/request"
+import { boundReviewDecision, previewReviewRoute } from "@neuve/harness/request"
 import { REVIEW_STAGES } from "@workspace/ui/neuve/states/review-start"
 import type {
   ReviewStage,
@@ -35,12 +35,6 @@ const git = async (at: string, args: ReadonlyArray<string>) => {
 const exists = async (at: string, ref: string) =>
   (await git(at, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])) !==
   undefined
-
-/** The route the request freezes (the user's settings), as `provider/model`. */
-const routeName = () => {
-  const route = settingsRoute()
-  return `${route.provider}/${route.model}`
-}
 
 /**
  * What the checked-out branch is reviewed against. The branch the repository
@@ -124,9 +118,29 @@ export async function branchPreview(): Promise<Preview> {
       status: "refused",
       message: `${branch} has nothing ahead of ${base}. Commit to it or check out another branch.`,
     }
+  const bound = await readRecords("web.start.route", () =>
+    boundReviewDecision(
+      { baseRef: mergeBase, baseOid: mergeBase, headOid },
+      branch
+    )
+  ).catch((error: unknown) => {
+    if (!(error instanceof NoStore)) throw error
+  })
+  const { model, reason } = bound ?? previewReviewRoute()
+  if (!model) return { status: "refused", message: reason }
+  const provider = model.provider.startsWith("endpoint:")
+    ? model.provider.split(":")[1]
+    : model.provider.replace(/^account:/, "")
   return {
     status: "ready",
-    preview: { branch, base, headOid, mergeBase, ahead, route: routeName() },
+    preview: {
+      branch,
+      base,
+      headOid,
+      mergeBase,
+      ahead,
+      route: `${provider}/${model.modelId}`,
+    },
   }
 }
 

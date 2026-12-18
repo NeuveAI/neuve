@@ -42,7 +42,7 @@ curl -fsSL https://neuve.ai/install.sh | sh
 
 Native Linux builds target x64 and arm64 and require glibc 2.34 or later. Installation requires a release that includes a Linux archive for your architecture. Windows through WSL remains unverified, so support is deferred.
 
-Reviews run on your own model account. Choose one of three:
+Setup offers three built-in routes. With Ace you can also [connect a local model or a gateway](docs/model-routing.md) and choose where new work runs.
 
 - **An Anthropic API key**, the default. Put it in the shell you run `neuve review` in:
 
@@ -101,6 +101,8 @@ neuve workspace --repo /path/to/your/repository
 `neuve workspace` prints the app's address in the `web` field of its JSON output. Opening that address alone doesn't sign you in. See the CLI guide's [Linux release checks](apps/neuve-cli/SETUP.md#linux-release-checks) for browser sign-in instructions.
 
 Ace can run each chat in its own Linux micro-VM using Apple's container on macOS or [Kata Containers with local Docker Engine and KVM on Linux](apps/neuve-cli/SETUP.md#isolates). Without the runtime, chat commands and file edits run in host worktrees with your user permissions. Worktrees separate file changes and provide no VM isolation.
+
+Use [model routing in Ace](docs/model-routing.md) to test a server, set a default, preview rules and compare token usage with account limits.
 
 Run the install line with `--with ace` again to add the app to an existing install. `neuve upgrade` keeps it, and `--uninstall` removes it with Neuve. `neuve ace --help` lists Ace's own commands.
 

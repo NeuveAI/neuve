@@ -421,6 +421,43 @@ test("a 401 reply to turn/start rejects the account without renewing", async () 
   );
 });
 
+test("the session's actual Codex login distinguishes plan tokens from unpriced calls", async () => {
+  for (const type of ["chatgpt", "apiKey", "amazonBedrock"]) {
+    const fake = codex((message) =>
+      message.method === "account/read"
+        ? { account: { type, email: null }, requiresOpenaiAuth: true }
+        : undefined,
+    );
+    await run(fake, (session, read) =>
+      Effect.gen(function* () {
+        yield* startOn(fake, session);
+        const last = {
+          totalTokens: 10,
+          inputTokens: 7,
+          cachedInputTokens: 2,
+          cacheWriteInputTokens: 0,
+          outputTokens: 3,
+          reasoningOutputTokens: 1,
+        };
+        fake.send("thread/tokenUsage/updated", {
+          threadId: "thread-1",
+          turnId: "codex-turn",
+          tokenUsage: { total: last, last, modelContextWindow: 400000 },
+        });
+        fake.send("turn/completed", completed("completed"));
+        yield* read.next("turn.finished");
+        expect(
+          read.events.find((event) => event.type === "usage"),
+        ).toMatchObject({
+          subscription: type === "chatgpt",
+          costUsd: null,
+          usage: { input: 5, cacheRead: 2, output: 3 },
+        });
+      }),
+    );
+  }
+});
+
 // Why: the contract's central promise is one terminal event per started turn. Each row is one way
 // a Codex turn ends, from the turn-endings table in PROTOCOL.md, with the outcome it must give and
 // whether the session goes on.

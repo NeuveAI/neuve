@@ -13,9 +13,16 @@ import {
   inMemoryAccountDirectoryLayer,
 } from "@neuve/runtime";
 import { Starter } from "@neuve/records-core";
+import { endpointRef } from "@neuve/runtime/routing";
+import { nativeReviewCallbacks } from "../src/workspace-native-review.ts";
 import { Route, Settings } from "@neuve/harness";
 import * as runtimes from "@neuve/harness/runtimes";
 import { requestRangeReview } from "../src/review-cli.ts";
+import {
+  delayReview,
+  reviewEndpoint,
+  withReviewRouting,
+} from "../../../packages/harness/tests/fixtures/review-routing.ts";
 import {
   fakeRuntime,
   route as claude,
@@ -33,14 +40,21 @@ for (const choice of [
   "anthropic",
   "openai",
   "mismatch",
+  "compatible",
+  "shared",
 ] as const) {
-  test(`--route ${choice} freezes or refuses before storage`, async () => {
+  const name =
+    choice === "shared"
+      ? "Ace joins a CLI review and recovers its own request after a server delay"
+      : `--route ${choice} freezes or refuses before storage`;
+  test(name, async () => {
     const root = mkdtempSync(join(tmpdir(), "review-account-"));
     cleanups.push(() => rmSync(root, { recursive: true, force: true }));
     const repository = join(root, "repo");
     const git = (...args: string[]) => {
       const result = Bun.spawnSync(["git", ...args]);
       if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+      return result.stdout.toString().trim();
     };
     git("init", "-q", repository);
     git(
@@ -128,7 +142,116 @@ for (const choice of [
     ).mockReturnValue(false);
     cleanups.push(() => presence.mockRestore());
     const selected = choice === "mismatch" ? "fake-claude" : choice;
-    if (["missing", "chatgpt", "mismatch"].includes(choice)) {
+    if (choice === "shared") {
+      settings.mockReturnValue(Option.none());
+      const base = git("-C", repository, "rev-parse", "HEAD");
+      git(
+        "-C",
+        repository,
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.com",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "next",
+      );
+      const head = git("-C", repository, "rev-parse", "HEAD");
+      await withReviewRouting(async (config, save) => {
+        config.policy = {
+          ...config.policy,
+          enabled: true,
+          reviews: true,
+          automatic: [endpointRef(reviewEndpoint)],
+        };
+        save();
+        const scheduled: number[] = [];
+        const callbacks = nativeReviewCallbacks(
+          async (_project, reference) =>
+            "http://127.0.0.1:4040/?cycle=" + reference,
+          async (project) => project,
+          async ({ job }) => scheduled.push(job),
+        );
+        const channel = "review-fixture";
+        const handoff = {
+          project: repository,
+          cwd: repository,
+          base,
+          head,
+          channel,
+          chat: 0,
+          externalSources: [],
+          origin: {
+            kind: "channel" as const,
+            host: "fixture",
+            channel,
+            chat: 0,
+            items: [],
+          },
+        };
+        const intent = {
+          ...(await callbacks.reviewPrepare(handoff)),
+          handoff,
+          target: { kind: "project-branch" as const, against: base },
+          notify: false,
+        };
+        const cli = await requestRangeReview(
+          repository,
+          base + ".." + head,
+          {},
+        );
+        expect(cli.request.config.decision?.source).toBe("automatic");
+        if (cli.newer) throw new Error("Unexpected newer job");
+        await delayReview(reviewEndpoint);
+        for (const first of [true, false]) {
+          expect(
+            await callbacks.reviewSubmit(intent, async (current) => {
+              expect(current).toBe(first);
+            }),
+          ).toMatchObject({
+            kind: "review",
+            request: intent.requestId,
+            job: cli.job.seq,
+            run: cli.job.eventId,
+            reference: cli.request.cycleId,
+            state: "queued",
+          });
+        }
+        expect(scheduled).toEqual([cli.job.seq, cli.job.seq]);
+        expect(checked).toEqual([]);
+      });
+    } else if (choice === "compatible") {
+      await withReviewRouting(async (_config, save) => {
+        save();
+        await expect(
+          requestRangeReview(repository, "HEAD..HEAD", {
+            route: "endpoint:" + reviewEndpoint.id,
+          }),
+        ).rejects.toThrow("effort");
+        settings.mockReturnValue(Option.none());
+        // A missing account status cannot redirect a bare account name to a server.
+        await expect(
+          requestRangeReview(repository, "HEAD..HEAD", {
+            route: reviewEndpoint.id,
+          }),
+        ).rejects.toThrow("endpoint:<name>");
+        await expect(
+          requestRangeReview(repository, "HEAD..HEAD", {
+            route: "endpoint:missing",
+          }),
+        ).rejects.toThrow("No such endpoint");
+        const result = await requestRangeReview(repository, "HEAD..HEAD", {
+          route: "endpoint:" + reviewEndpoint.id,
+        });
+        expect(result.request.config.route).toEqual(
+          Route.compatibleRoute(reviewEndpoint),
+        );
+        expect(result.route).toEqual(result.request.config.route);
+        expect(checked).toEqual([]);
+        expect(starter).toHaveBeenCalledTimes(1);
+      });
+    } else if (["missing", "chatgpt", "mismatch"].includes(choice)) {
       const rejected = requestRangeReview(repository, "HEAD..HEAD", {
         route: selected,
       });
@@ -138,7 +261,7 @@ for (const choice of [
       if (choice !== "mismatch") {
         await expect(rejected).rejects.toMatchObject({
           message:
-            "--route must name anthropic, openai or a Claude subscription account.",
+            "--route must name anthropic, openai or a Claude subscription account. Use endpoint:<name> for a verified compatible server.",
         });
         // Reason: a refusal never prints the value the person supplied.
         await expect(rejected).rejects.not.toThrow(selected);

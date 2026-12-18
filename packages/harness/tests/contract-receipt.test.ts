@@ -4,18 +4,37 @@ import { expect, test } from "bun:test";
 import { RunReceipt } from "@neuve/records-schema";
 import {
   buildReceipt,
+  callAttemptTelemetry,
+  hasAttemptCounts,
   formatReceipt,
   legacyStageTelemetry,
 } from "../src/receipt.ts";
 import { setup, submit, usage } from "./pi/stages/contract-fixture.ts";
 
-for (const scope of ["turn", "request"] as const) {
-  test(`a contract receipt uses the ${scope} ledger, with unknown subscription cost`, async () => {
+for (const [scope, signIn] of [
+  ["turn", true],
+  ["request", true],
+  ["turn", false],
+  ["turn", undefined],
+] as const) {
+  test(`a contract receipt uses the ${scope} ledger, with sign-in evidence ${signIn}`, async () => {
     const w = await setup(`receipt-${scope}`, [
       async (turn) => {
-        await turn.charge({ ...usage, input: 10 }, scope, "model-a");
-        await turn.charge({ ...usage, input: 20 }, scope, "model-a");
-        await turn.charge({ ...usage, input: 5 }, scope, "model-b");
+        for (const [input, model] of [
+          [10, "model-a"],
+          [20, "model-a"],
+          [5, "model-b"],
+        ] as const)
+          await turn.send({
+            type: "usage",
+            scope,
+            model,
+            at: new Date().toISOString(),
+            turnId: turn.turnId,
+            usage: { ...usage, input },
+            costUsd: null,
+            ...(signIn !== undefined && { subscription: signIn }),
+          });
         const answer = submit("receipt-submit", 1);
         await turn.message([answer], { usage: { ...usage, input: 1000 } });
         await turn.invoke(answer);
@@ -62,6 +81,7 @@ for (const scope of ["turn", "request"] as const) {
         ...payload
       } = receipt;
       const {
+        subscription: _subscription,
         failedModelCalls: _failed,
         abortedModelCalls: _aborted,
         ...totals
@@ -75,10 +95,13 @@ for (const scope of ["turn", "request"] as const) {
       expect(formatReceipt(receipt)).toContain(
         "the Claude Code sign-in of account fake-claude",
       );
-      // A Claude subscription is unpriced, and its receipt names Claude's plan, never ChatGPT's.
-      expect(formatReceipt(receipt)).toContain(
-        "USD unknown (Claude plan usage)",
-      );
+      // A configured account also runs with API credentials. Only the child can confirm coverage.
+      const plan = signIn ? { calls: 1, usage: expected } : undefined;
+      for (const value of [receipt.totals, receipt.stages[0]!]) {
+        expect(hasAttemptCounts(value)).toBe(!!signIn);
+        expect(callAttemptTelemetry(value).subscription).toEqual(plan);
+      }
+      expect(formatReceipt(receipt).includes("Claude plan")).toBe(!!signIn);
       expect(formatReceipt(receipt)).not.toContain("ChatGPT plan usage");
     } finally {
       await w.close();

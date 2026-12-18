@@ -46,7 +46,12 @@ export const CLAIM_EFFORT: ReadingEffort = "high";
  */
 export const READING_EFFORT: RouteEffort = "medium";
 
-const EFFORT_ORDER: ReadonlyArray<RouteEffort> = ["low", "medium", "high"];
+const EFFORT_ORDER: ReadonlyArray<RouteEffort> = [
+  "off",
+  "low",
+  "medium",
+  "high",
+];
 const lowerOf = (a: RouteEffort, b: RouteEffort): RouteEffort =>
   EFFORT_ORDER.indexOf(a) <= EFFORT_ORDER.indexOf(b) ? a : b;
 

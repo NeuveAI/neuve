@@ -8,19 +8,10 @@ import {
 } from "@ace/ui";
 import type { Usage as Totals } from "@ace/channel/protocol";
 
+import { chatCost, NO_COUNT, recordedUsage } from "./routing-data";
+
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 const exact = new Intl.NumberFormat("en-US");
-const dollars = new Intl.NumberFormat("en-US", {
-	style: "currency",
-	currency: "USD",
-	minimumFractionDigits: 2,
-	maximumFractionDigits: 4,
-});
-
-function cost(value: number | undefined): string {
-	if (value === undefined) return "No price for this model";
-	return value > 0 && value < 0.0001 ? "<$0.0001" : dollars.format(value);
-}
 
 /** A ring for how full the context window is, like other coding agents show. */
 function Ring({ fraction }: { fraction: number }) {
@@ -84,26 +75,29 @@ export function Usage({ value, context }: {
 								? `${percent}% · ${compact.format(context.used)} of ${
 									compact.format(context.window)
 								} tokens`
-								: "No responses yet"}
+								: recordedUsage(value) ? "Unavailable" : "No responses yet"}
 						</p>
-						<h3 className="mb-2 text-sm font-medium">Billed in this chat</h3>
+						<h3 className="mb-2 text-sm font-medium">Used in this chat</h3>
+						{value.partial && (
+							<p className="mb-2 text-muted-foreground">{value.totalTokens ? "Some token counts are missing" : NO_COUNT}</p>
+						)}
 						<dl className="space-y-2">
-							{rows.map(([label, count]) => (
+							{!(value.partial && !value.totalTokens) && rows.map(([label, count]) => (
 								<div key={label} className="flex justify-between gap-4">
 									<dt className="text-muted-foreground">{label}</dt>
 									<dd className="tabular-nums">{exact.format(count)}</dd>
 								</div>
 							))}
-							{/* "No price for this model" doesn't fit beside the label, so it wraps to its own line. */}
 							<div className="flex flex-wrap justify-between gap-x-4 gap-y-1 border-t pt-2">
-								<dt className="text-muted-foreground">Estimated cost (USD)</dt>
-								<dd className="ml-auto tabular-nums">{cost(value.cost)}</dd>
+								<dt className="text-muted-foreground">Cost (USD)</dt>
+								<dd className="ml-auto tabular-nums">{chatCost(value.cost)}</dd>
 							</div>
 						</dl>
 						<p className="mt-3 leading-relaxed text-muted-foreground">
-							Token counts are what each provider reported. Every request re-sends the conversation,
-							mostly as cache reads, so billed tokens grow faster than the context. Cost uses list
-							prices.
+							Token counts are what each provider reported. A request can re-send the conversation, so
+							tokens can grow faster than the context. Cost adds what providers reported and estimates
+							from rates, so it can differ from a bill. It is unavailable when any work here has no
+							price, such as a local server or subscription without one.
 						</p>
 					</PopoverPopup>
 				</PopoverPositioner>

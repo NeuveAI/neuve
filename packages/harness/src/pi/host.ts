@@ -152,6 +152,8 @@ export interface OpenReviewHostOptions<Receipt> {
   readonly ownership: SourceOwnership;
   readonly models: MutableModels;
   readonly createRouteProvider: CreateRouteProvider;
+  /** The route's retry deadline shared with other workers, waited out before a call takes a slot. */
+  readonly routeRetryAt?: (() => number | undefined) | undefined;
   /** The run's model-call slots, shared by every agent conversation's routed provider. */
   readonly slots: CallSlots;
   /** Every other extension the run needs; the host installs the stages' and the review task's. */
@@ -415,6 +417,7 @@ export const openReviewHost = async <Receipt>(
             conversationId: binding.conversationId,
             onReport: options.onReport,
             log: options.log,
+            routeRetryAt: options.routeRetryAt,
           },
         ),
     });

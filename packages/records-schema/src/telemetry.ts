@@ -28,14 +28,122 @@ export const CallTokenUsage = z.strictObject({
   thinking: count.optional(),
 });
 
-/** Failed and aborted billing is separate from the established completed-call totals. */
+/** Thinking is already included in output. */
+export function countTokens(usage: CallTokenUsage): number {
+  return (
+    usage.input +
+    usage.output +
+    usage.cacheRead +
+    usage.cacheWrite5m +
+    usage.cacheWrite1h
+  );
+}
+
+export function hasTokenCounts(usage: CallTokenUsage): boolean {
+  return countTokens(usage) > 0;
+}
+
+/** A subset needs its own counters only when the other calls supplied partial counts. */
+const measured = z
+  .strictObject({
+    calls: count,
+    costUsd: z.number().nonnegative().nullable(),
+    usage: CallTokenUsage.optional(),
+  })
+  .refine((part) =>
+    part.usage
+      ? hasTokenCounts(part.usage) === part.calls > 0 &&
+        (part.calls > 0 || part.costUsd === null)
+      : part.calls > 0,
+  );
+
+function matchesUsage(
+  total: CallTokenUsage,
+  part: CallTokenUsage | undefined,
+  requireRemainder = true,
+) {
+  if (!part) return hasTokenCounts(total);
+  const fields = [
+    "input",
+    "cacheRead",
+    "cacheWrite5m",
+    "cacheWrite1h",
+    "output",
+  ] as const;
+  const thinking = part.thinking ?? 0;
+  const otherThinking = (total.thinking ?? 0) - thinking;
+  return (
+    fields.every((key) => part[key] <= total[key]) &&
+    (!requireRemainder || fields.some((key) => part[key] < total[key])) &&
+    thinking <= part.output &&
+    otherThinking >= 0 &&
+    otherThinking <= total.output - part.output
+  );
+}
+
+/** Completed billing lives on the receipt. An optional subset accounts for mixed coverage. */
 export const ModelCallAttempts = ModelCallCounts.extend({
+  /** Confirmed Claude plan turns, including retries already in the receipt's usage. */
+  subscription: z
+    .strictObject({ calls: count, usage: CallTokenUsage })
+    .optional(),
+  completedMeasured: measured.optional(),
   failedUsage: CallTokenUsage,
   failedCostUsd: z.number().min(0).nullable(),
+  failedMeasured: measured.optional(),
   abortedUsage: CallTokenUsage,
   abortedCostUsd: z.number().min(0).nullable(),
-});
+  abortedMeasured: measured.optional(),
+})
+  .refine(
+    (attempts) =>
+      (!attempts.completedMeasured ||
+        attempts.completedMeasured.calls < attempts.modelCalls) &&
+      (["failed", "aborted"] as const).every((kind) => {
+        const subset = attempts[`${kind}Measured`];
+        return (
+          !subset ||
+          (subset.calls < attempts[`${kind}ModelCalls`] &&
+            attempts[`${kind}CostUsd`] === null &&
+            matchesUsage(attempts[`${kind}Usage`], subset.usage))
+        );
+      }),
+    "a measured subset must leave incomplete calls and no full cost",
+  )
+  .refine(
+    (attempts) =>
+      !attempts.subscription ||
+      (hasTokenCounts(attempts.subscription.usage) &&
+        attempts.subscription.calls <=
+          attempts.modelCalls +
+            attempts.failedModelCalls +
+            attempts.abortedModelCalls &&
+        !attempts.completedMeasured &&
+        (["failed", "aborted"] as const).every(
+          (kind) =>
+            !attempts[`${kind}Measured`] &&
+            attempts[`${kind}CostUsd`] === null &&
+            !hasTokenCounts(attempts[`${kind}Usage`]),
+        )),
+    "plan calls share turn usage and cannot also have separate attempt charges",
+  );
 export type ModelCallAttempts = z.infer<typeof ModelCallAttempts>;
+
+/** Separate counters must describe the same completed calls and never price them twice. */
+export function matchesCompletedCalls(
+  attempts: ModelCallAttempts,
+  completed: Pick<StageTelemetry, "modelCalls" | "usage" | "costUsd">,
+) {
+  return (
+    attempts.modelCalls === completed.modelCalls &&
+    (!attempts.subscription ||
+      (completed.costUsd === null &&
+        matchesUsage(completed.usage, attempts.subscription.usage, false))) &&
+    (!attempts.completedMeasured ||
+      (completed.costUsd === null &&
+        matchesUsage(completed.usage, attempts.completedMeasured.usage)))
+  );
+}
 
 /** A stage's outcome: its output was computed, found stored, cut off at 9:45, never started, or a stub. */
 export const StageStatus = z.enum([
@@ -78,7 +186,7 @@ export const StageTelemetry = z.strictObject({
   turns: AgentTurns.optional(),
   modelCalls: count,
   usage: CallTokenUsage,
-  /** Null when the route has no per-token price, such as the ChatGPT plan: unknown, never 0. */
+  /** Null when the route has no per-token price or the token totals are incomplete. */
   costUsd: z.number().min(0).nullable(),
   note: note.optional(),
 });
@@ -129,8 +237,12 @@ export const RunReceipt = z.strictObject({
         .string()
         .regex(/^[A-Z][A-Z0-9_]{0,127}$/)
         .optional(),
-      /** Or the Neuve sign-in the route's token came from, never its value. */
-      credentialSource: z.literal("neuve-sign-in").optional(),
+      /** A sign-in, a deployment-bound key, or explicitly keyless. */
+      credentialSource: z
+        .enum(["neuve-sign-in", "endpoint-key", "none"])
+        .optional(),
+      deployment: shortText.optional(),
+      actualModel: shortText.optional(),
       account: z
         .strictObject({
           name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
@@ -147,13 +259,23 @@ export const RunReceipt = z.strictObject({
     })
     .refine(
       (route) =>
-        (route.provider === "claude" &&
-          route.account?.kind === "claude-subscription" &&
-          route.credentialVariable === undefined &&
-          route.credentialSource === undefined) ||
-        (route.credentialVariable === undefined) !==
-          (route.credentialSource === undefined),
-      "a route names exactly one credential or its Claude subscription account",
+        route.provider === "compatible"
+          ? route.deployment !== undefined &&
+            route.credentialVariable === undefined &&
+            route.account === undefined &&
+            (route.credentialSource === "none" ||
+              route.credentialSource === "endpoint-key")
+          : route.deployment === undefined &&
+            route.actualModel === undefined &&
+            (route.credentialSource === undefined ||
+              route.credentialSource === "neuve-sign-in") &&
+            ((route.provider === "claude" &&
+              route.account?.kind === "claude-subscription" &&
+              route.credentialVariable === undefined &&
+              route.credentialSource === undefined) ||
+              (route.credentialVariable === undefined) !==
+                (route.credentialSource === undefined)),
+      "A route identifies its credential, keyless deployment or Claude subscription account.",
     ),
   outcome: z.enum(["completed", "timed-out"]),
   timeout: z.strictObject({
@@ -184,7 +306,7 @@ export const RunReceipt = z.strictObject({
     modelCalls: count,
     retries: count,
     usage: CallTokenUsage,
-    /** Null when the route has no per-token price, such as the ChatGPT plan. */
+    /** Null when the route has no per-token price or the token totals are incomplete. */
     costUsd: z.number().min(0).nullable(),
   }),
   gaps: z.array(ReceiptGap).max(256),

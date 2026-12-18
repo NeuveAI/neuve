@@ -13,6 +13,7 @@ import type {
   ProviderRequestOptions,
 } from "@earendil-works/pi-ai";
 import { normalizeContext } from "@earendil-works/pi-ai";
+import { observeTransport } from "@neuve/runtime/routing-store";
 import { sdkContextSnapshot } from "../capture/retained-context.ts";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import type {
@@ -145,6 +146,10 @@ export const captureNativeModels = (
       throw error;
     };
     const capture = options.capture;
+    // A first keyless HTTP request creates no credential epoch. Any earlier epochs still apply.
+    const mayHaveNoEpoch = () =>
+      current?.writes.lostRegistration === true ||
+      (current?.actualHttp === true && !current.guarded);
     const checkedWrite = async (event: ModelCaptureEvent) => {
       const evidence = eventEvidence(
         jsonCopy(event),
@@ -166,7 +171,7 @@ export const captureNativeModels = (
                 });
             },
             undefined,
-            current?.writes.lostRegistration,
+            mayHaveNoEpoch(),
           )
         ).data;
       }
@@ -344,31 +349,34 @@ export const captureNativeModels = (
       });
       current = undefined;
     };
-    const base = request.fetch ?? options.fetch ?? globalThis.fetch;
-    const fetch = Object.assign(
-      async (input: RequestInfo | URL, init?: RequestInit) => {
-        const assembled = new Request(input, init);
-        const text = await assembled.clone().text();
-        let body: RequestBody;
-        try {
-          body = { status: "sent", json: Json.parse(JSON.parse(text)) };
-        } catch {
-          body = {
-            status: "missing",
-            reason: "Native HTTP request body is not JSON",
-          };
-        }
-        await begin(
-          body,
-          assembled.headers,
-          new URL(assembled.url).pathname,
-        ).catch(failCapture);
-        request.signal?.throwIfAborted();
-        const result = await base(input, init);
-        await response(result.status, result.headers);
-        return result;
-      },
-      { preconnect: base.preconnect },
+    const fetch = observeTransport(
+      request.fetch ?? options.fetch ?? globalThis.fetch,
+      (base) =>
+        Object.assign(
+          async (input: RequestInfo | URL, init?: RequestInit) => {
+            const assembled = new Request(input, init);
+            const text = await assembled.clone().text();
+            let body: RequestBody;
+            try {
+              body = { status: "sent", json: Json.parse(JSON.parse(text)) };
+            } catch {
+              body = {
+                status: "missing",
+                reason: "Native HTTP request body is not JSON",
+              };
+            }
+            await begin(
+              body,
+              assembled.headers,
+              new URL(assembled.url).pathname,
+            ).catch(failCapture);
+            request.signal?.throwIfAborted();
+            const result = await base(input, init);
+            await response(result.status, result.headers);
+            return result;
+          },
+          { preconnect: base.preconnect },
+        ),
     );
     return {
       signal:
@@ -429,7 +437,7 @@ export const captureNativeModels = (
                 });
             },
             undefined,
-            current.writes.lostRegistration,
+            mayHaveNoEpoch(),
           );
         if (exposed) {
           if (current.guarded)
@@ -457,7 +465,7 @@ export const captureNativeModels = (
               options.credentialInspection,
               () => {},
               undefined,
-              current.writes.lostRegistration,
+              mayHaveNoEpoch(),
             )
           ).data;
         return typeof data === "string"

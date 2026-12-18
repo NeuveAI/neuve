@@ -19,6 +19,7 @@ import { z } from "zod";
 import type { Delivery, ModelRef } from "./protocol";
 import type { Channel } from "./channel";
 import { channelNameFromPrefix, MetadataExtension } from "./metadata";
+import { PendingModelDoc } from "./model-settings";
 import * as room from "./room";
 import { toolArguments, toolRefusal } from "./tool-arguments";
 
@@ -29,11 +30,11 @@ async function answer(api: ToolExecutionApi, id: EntryId, context: Context): Pro
 }
 
 const SubagentModel = z.string().regex(/^(?:[^/\s]+\/\S+)?$/)
-	.describe("A model in provider/model-id form. Supply it only when the owner's latest message names it. Omit to inherit the parent chat's model.");
+	.describe("A model in provider/model-id form. Supply it only when the owner's latest message names it. Omit to use the parent model or the owner's routing policy.");
 const subagentArguments = toolArguments("subagent", z.strictObject({
 	task: z.string().describe("What the subagent should do"),
 	model: SubagentModel.optional(),
-}), { model: "a model in provider/model-id form named by the owner's latest message, or omit model to inherit the parent chat's model" }, { coerce: true });
+}), { model: "a model in provider/model-id form named by the owner's latest message, or omit model to use the channel's selection" }, { coerce: true });
 
 /**
  * A subagent works in a child chat owned by this tool call's task, so stopping or killing the parent
@@ -71,6 +72,7 @@ export const subagent = (
 							extensions: { remove: [{ name: "ace-subagent" }, MetadataExtension, ...without] },
 							...selection,
 						});
+						if (!selection) (await tx.doc(PendingModelDoc, created.id)).inherited = true;
 						return { chat: created.id };
 					}, context);
 					if ("refusal" in result) return { content: [{ type: "text", text: result.refusal }], isError: true };

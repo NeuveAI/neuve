@@ -29,6 +29,7 @@ const MODELS: ModelOption[] = [
 	{ provider: "work", modelId: "m", efforts: ["low", "high"] },
 	{ provider: "home", modelId: "m", efforts: ["low", "high"] },
 	{ provider: "work", modelId: "solo", efforts: [] },
+	{ provider: "endpoint:busy:58055a906fb394760b19", modelId: "router-test", efforts: [] },
 ];
 mock.module("../src/host", () => ({
 	host: {
@@ -103,4 +104,23 @@ test("a pending change shows the running value and the pending one", async () =>
 	});
 	expect(text).toContain("m · work· High→");
 	expect(buttons).toEqual(["m · home", "Reasoning effort: High"]);
+});
+
+// Why: a compiled chat showed a server route's fingerprint as its name. A server's model reads as
+// model and server, and a chat kept on an earlier setup of that server shows it, never Automatic.
+test("a connected server's model is named by its server, without the fingerprint", async () => {
+	const { text, buttons } = await line("me", {
+		model: { provider: "endpoint:busy:58055a906fb394760b19", modelId: "router-test" },
+		effort: "off",
+	});
+	expect(buttons).toEqual(["router-test · busy"]);
+	expect(text).not.toContain("58055a906fb394760b19");
+});
+
+test("a chat on an earlier setup of a server keeps showing that server", async () => {
+	const { buttons } = await line("me", {
+		model: { provider: "endpoint:busy:0000000000aaaaaaaaaa", modelId: "router-test" },
+		effort: "off",
+	});
+	expect(buttons).toEqual(["router-test · busy (earlier setup)"]);
 });

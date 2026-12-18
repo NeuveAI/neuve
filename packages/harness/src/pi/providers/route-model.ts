@@ -1,4 +1,5 @@
 import { OPENAI_BASE_URL } from "../../provider-urls.ts";
+import { endpointModel } from "@neuve/runtime/routing-store";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { requireDirectRoute, type DirectRouteConfig } from "../../route.ts";
 
@@ -9,6 +10,7 @@ import { requireDirectRoute, type DirectRouteConfig } from "../../route.ts";
  */
 export const routeModel = (configured: DirectRouteConfig): Model<Api> => {
   const route = requireDirectRoute(configured);
+  if (route.provider === "compatible") return endpointModel(route.endpoint);
   const common = {
     id: route.model,
     name: route.model,

@@ -37,6 +37,7 @@ import {
 	type Person,
 	type Project,
 	type ProjectAccess,
+	type RouteDecision,
 	projectId,
 	TEAM,
 	type TerminalShell,
@@ -49,6 +50,7 @@ import {
 	fork,
 	isRunning,
 	kill,
+	modelName,
 	models,
 	parseModel,
 	project,
@@ -99,8 +101,13 @@ const USAGE = `ace — channels on this host
   ace project share|unshare <project> team|<github login>
                                                 give the team or one person every channel in it
   ace desktop <channel> on|off                   let the channel's agents use native desktop tools
-  ace models
-  ace model [provider/id|auto]                   show or set the model for a chat's first agent run
+  ace models                                     list choices for --model, including endpoint:<name>
+  ace routing [usage|limits]                    show routes, usage or account limits as JSON
+  ace routing preview|policy|discover            read JSON from stdin
+  ace routing connect                            test and save a server from stdin JSON, including
+                                                 any key. Synthetic generation may incur charges.
+  ace routing remove <name>                     remove an unused server
+  ace model [provider/id|endpoint:<name>|auto]   show or set the host preference for new chats
   ace key set <NAME>                             store a key in the OS keychain, read from stdin;
                                                  a running host saves it so it can read it unprompted
   ace key rm <NAME>
@@ -592,7 +599,7 @@ async function main(args: string[]) {
 	if (command !== "serve") process.on("SIGINT", () => process.exit(130));
 	if (command !== "serve" && command !== "logs") {
 		openLog("cli");
-		log("info", "cli.command", { command, ...(ref && command !== "open" ? { ref } : {}) });
+		log("info", "cli.command", { command, ...(ref && command !== "open" && command !== "routing" ? { ref } : {}) });
 	}
 	switch (command) {
 		case "tabs":
@@ -655,7 +662,7 @@ async function main(args: string[]) {
 						record.name,
 						record.id,
 						state,
-						record.model ? `${record.model.provider}/${record.model.modelId}` : "automatic",
+						record.model ? modelName(record.model) : "automatic",
 						record.project,
 					].join("\t"),
 				);
@@ -680,8 +687,14 @@ async function main(args: string[]) {
 			});
 			return console.log(`${record.name}\t${record.id}`);
 		}
+		case "routing": {
+			if (inheritedAceChat !== undefined) throw new CliFailure("refused", "routing_owner", "Only the host owner can use routing and usage outside a channel.");
+			const { routingCommand } = await import("./routing-cli");
+			const value = await routingCommand(positionals.slice(1), local, () => Bun.stdin.text());
+			return console.log(JSON.stringify(value, null, flags.json ? undefined : 2));
+		}
 		case "models": {
-			for (const m of (await hostModels()) ?? (await models())) console.log(`${m.provider}/${m.modelId}`);
+			for (const m of (await hostModels()) ?? (await models())) console.log(modelName(m));
 			return;
 		}
 		case "project": {
@@ -748,13 +761,20 @@ async function main(args: string[]) {
 			return console.log(web.app() ?? "No web app");
 		}
 		case "model": {
-			if (ref) await setModel(ref === "auto" ? null : parseModel(ref), await hostModels());
+			const running = await isHostRunning();
+			if (ref) {
+				const model = ref === "auto" ? null : parseModel(ref);
+				if (running) await local({ op: "preferences", model });
+				else await setModel(model);
+			}
 			const saved = preference();
-			if (saved) console.log(`${saved.provider}/${saved.modelId}`);
+			if (saved) console.log(modelName(saved));
 			else {
-				// Without a usable key Automatic has nothing to pick yet.
-				const picked = await defaultModel().catch(() => undefined);
-				console.log(picked ? `Automatic (${picked.provider}/${picked.modelId})` : "Automatic");
+				// The host owns the live account list and the keys. Resetting a preference needs no local credential read.
+				const picked = running
+					? (await local<RouteDecision>({ op: "routing-preview", task: { purpose: "chat" } })).model
+					: ref ? undefined : await defaultModel().catch(() => undefined);
+				console.log(picked ? `Automatic (${modelName(picked)})` : "Automatic");
 			}
 			if (config.model) console.log(`Overridden by ACE_MODEL=${config.model}`);
 			return;

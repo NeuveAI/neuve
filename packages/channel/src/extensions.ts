@@ -1,7 +1,11 @@
 import type { Context } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
-import type { ConversationId, Cursor, Extension, Harness, Registry, ToolRegistration } from "@earendil-works/pi-durable";
+import { AssistantEntry, type ConversationId, type Cursor, type EntryRecord, type Extension,
+	type Harness, type Registry, type ToolRegistration, type UsageState } from "@earendil-works/pi-durable";
+import { recordedCost, sumUsd } from "@neuve/runtime/routing";
+import { AuxiliaryUsageEntry } from "./captions";
+import { amounts, fields, incomplete, NativeDiagnostic, NativeTurns, responseKey, total, unsent, UsageOverlap, type Tokens } from "./native-usage";
 import type { Effort, ModelRef, Usage } from "./protocol";
 import type { Log } from "./log";
 import { type IsPlanning, planTools } from "./plan-mode";
@@ -79,11 +83,83 @@ export async function observe(harness: Harness, extension?: Omit<ChannelExtensio
 	}
 }
 
-export function price(usage: Usage, keys: readonly string[], priced?: ChannelExtension["priced"]): Usage {
-	if (!priced) return usage;
-	if (!keys.length || keys.some((key) => {
-		const separator = key.indexOf("/");
-		return separator < 1 || !priced({provider: key.slice(0, separator), modelId: key.slice(separator + 1)});
-	})) delete usage.cost;
-	return usage;
+/** Retain only the accounting facts needed when a reset or compaction hides earlier entries. */
+export function usageReceipt(entry: EntryRecord, chat: ConversationId) {
+	if (entry.conversationId !== chat) return;
+	const aux = AuxiliaryUsageEntry.is(entry) ? entry.data : undefined;
+	const reply = AssistantEntry.is(entry) ? entry.model?.[0] : undefined;
+	const message = reply?.role === "assistant" ? reply : undefined;
+	const source = aux ?? message;
+	const model = aux?.model ?? (message && { provider: message.provider, modelId: message.model });
+	if (!source?.usage || !model || unsent(model.provider, source.usage)) return;
+	const native = source.api === "neuve-runtime";
+	const account = message && "neuveAccount" in message && typeof message.neuveAccount === "string" ? message.neuveAccount : undefined;
+	const { input, output, cacheRead, cacheWrite, cost } = source.usage;
+	const subscription = native || source.api === "openai-codex-responses" || aux?.subscription ||
+		(message && "neuveSubscription" in message && message.neuveSubscription);
+	return {
+		key: aux ? "tools/caption" : "models/" + model.provider + "/" + model.modelId,
+		model, native, counters: { input, output, cacheRead, cacheWrite }, missing: incomplete(model.provider, source.usage),
+		response: message && responseKey(model.provider, model.modelId, account, message.responseId, new Date(message.timestamp).toISOString(), native),
+		ledgerCost: cost.total, ...(subscription ? { costUsd: null, reported: false } : recordedCost(cost)),
+		diagnostics: !native || !Array.isArray(source.diagnostics) ? [] : source.diagnostics.flatMap(item => {
+			if (item?.type !== "neuve.turn" && item?.type !== "neuve.usage") return [];
+			const parsed = NativeDiagnostic.safeParse(item);
+			return parsed.success ? [parsed.data] : [];
+		}),
+	};
+}
+export type UsageReceipt = NonNullable<ReturnType<typeof usageReceipt>>;
+
+/** Use individual receipts for both channels and Settings. A ledger remainder has no proof of full price coverage. */
+export function chatUsage(
+	state: Readonly<UsageState> | undefined,
+	chat: ConversationId,
+	entries: readonly EntryRecord[] = [],
+	priced?: ChannelExtension["priced"],
+	earlier: readonly UsageReceipt[] = [],
+): Usage {
+	const sum: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 };
+	const turns = new NativeTurns<Tokens>((_, event) => amounts(event.details.usage));
+	const overlap = new UsageOverlap();
+	const seen = new Set<string>();
+	const prices: number[] = [];
+	let covered = true;
+	const add = (value: Tokens) => {
+		for (const field of fields) sum[field] += value[field];
+	};
+	const include = ({ key, counters, response, diagnostics, model, native, costUsd, ledgerCost, reported, missing }: UsageReceipt) => {
+		overlap.include(key, counters, ledgerCost);
+		if (response && seen.has(response)) return;
+		if (response) seen.add(response);
+		if (diagnostics.length) turns.add(chat, counters, diagnostics);
+		else {
+			add(counters);
+			if (native || missing) sum.partial = true;
+		}
+		if (costUsd === null || (!reported && missing) || (priced && !priced(model))) covered = false;
+		else prices.push(costUsd);
+	};
+	for (const receipt of earlier) include(receipt);
+	for (const entry of entries) {
+		const receipt = usageReceipt(entry, chat);
+		if (receipt) include(receipt);
+	}
+	for (const { rows, gap } of turns.reports()) for (const row of rows) {
+		if (gap || !total(row)) sum.partial = true;
+		add(row);
+	}
+	if (state) for (const bucket of ["models", "tools"] as const) {
+		for (const [key, value] of Object.entries(state[bucket])) {
+			const rest = overlap.remaining(bucket + "/" + key, value, value.cost.total);
+			if (!rest || total(rest)) {
+				covered = false;
+				sum.partial = true;
+			}
+			if (rest) add(rest);
+		}
+	}
+	sum.totalTokens = total(sum);
+	if (covered && prices.length) sum.cost = sumUsd(prices);
+	return sum;
 }

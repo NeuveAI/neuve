@@ -35,7 +35,7 @@ async function delayed(request: HostRequest, host: "responsive" | "silent" | "di
 				vi.advanceTimersByTime(15_000);
 				socket.send(JSON.stringify(op === "delete"
 					? { id, ok: false, error: "Unsaved work" }
-					: { id, ok: true, value: "One guest kept" }));
+					: { id, ok: true, value: op === "routing-endpoint" ? "Connected" : "One guest kept" }));
 			},
 		},
 	});
@@ -68,4 +68,16 @@ test("losing the connection ends the original cleanup request", async () => {
 
 test("unarchive keeps the short command deadline", async () => {
 	await expect(delayed({ ...archive, archived: false })).rejects.toThrow("within 10 seconds");
+});
+
+test("connecting a server allows time for the inference probes", async () => {
+	const result = await delayed({
+		op: "routing-endpoint",
+		version: "current",
+		endpoint: {
+			id: "studio", baseUrl: "http://127.0.0.1:8080/v1", modelId: "local", location: "local",
+			auth: "none", contextWindow: 32768, maxOutputTokens: 2048,
+		},
+	});
+	expect(result).toBe("Connected");
 });
