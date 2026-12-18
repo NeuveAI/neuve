@@ -123,7 +123,8 @@ async function qualify(endpoint: Endpoint, key: string | undefined, transport: t
 		if (!seen.modelId || modelId && modelId !== seen.modelId) throw new Error("The server did not consistently identify its model.");
 		modelId = seen.modelId;
 		limited ||= message.stopReason === "length" && message.content.some(c => c.type === "thinking");
-		measured &&= seen.usage.complete && seen.usage.matches(message.usage);
+		// Each successful probe asks for generated text or a tool call.
+		measured &&= seen.usage.complete && message.usage.output > 0 && seen.usage.matches(message.usage);
 		if (!seen.problem(message)) return message;
 	}
 	const text = await run({messages: [question("Reply with just the word OK.")]});

@@ -60,6 +60,7 @@ const response =
     options: {
       model?: string;
       missing?: boolean;
+      inputOnly?: boolean;
       cached?: number;
       written?: number;
     } = {},
@@ -90,13 +91,15 @@ const response =
               choices: [],
               usage: {
                 prompt_tokens: 120,
-                completion_tokens: 10,
-                total_tokens: 130,
+                completion_tokens: options.inputOnly ? 0 : 10,
+                total_tokens: options.inputOnly ? 120 : 130,
                 prompt_tokens_details: {
                   cached_tokens: options.cached ?? 30,
                   cache_creation_tokens: options.written,
                 },
-                completion_tokens_details: { reasoning_tokens: 3 },
+                completion_tokens_details: {
+                  reasoning_tokens: options.inputOnly ? 0 : 3,
+                },
               },
             },
           ]),
@@ -225,6 +228,13 @@ test(
 // Incomplete or untrusted submissions must never reach the tool handler, even after a retry.
 test("a compatible review refuses truncation, missing usage, changed models, oversized turns and revoked deployments", () =>
   compatible(async (profile, server, save) => {
+    profile.rates = {
+      input: 1.75,
+      output: 8,
+      cacheRead: 0.25,
+      cacheWrite: 2.25,
+    };
+    save(profile);
     const route = compatibleRoute(profile);
     const models = createModels();
     const logicalProvider = "review.stage";
@@ -259,6 +269,8 @@ test("a compatible review refuses truncation, missing usage, changed models, ove
       response("absent", submit, "tool_calls", { missing: true }),
       response("remap", submit, "tool_calls", { model: "other" }),
       response("bad-cache", submit, "tool_calls", { cached: 121 }),
+      response("empty", {}, "stop", { inputOnly: true, written: 8 }),
+      response("unmetered-tool", submit, "tool_calls", { inputOnly: true }),
       response(
         "repeated",
         {
@@ -276,6 +288,20 @@ test("a compatible review refuses truncation, missing usage, changed models, ove
     const malformed = await ask("Review");
     expect(malformed.stopReason).toBe("error");
     expect(malformed.usage.totalTokens).toBe(0);
+    const empty = await ask("Review");
+    expect(empty.stopReason).toBe("error");
+    expect(empty.usage).toMatchObject({
+      input: 82,
+      cacheRead: 30,
+      cacheWrite: 8,
+      output: 0,
+      totalTokens: 120,
+      cost: { total: 0.000169 },
+    });
+    const unmetered = await ask("Review");
+    expect(unmetered.stopReason).toBe("error");
+    expect(unmetered.content).toHaveLength(0);
+    expect(unmetered.usage.totalTokens).toBe(120);
     const repeated = await ask("Review");
     expect(repeated.stopReason).toBe("error");
     expect(repeated.usage.totalTokens).toBe(130);
@@ -284,7 +310,7 @@ test("a compatible review refuses truncation, missing usage, changed models, ove
     expect((await ask("x".repeat(90_000))).stopReason).toBe("error");
     save({ ...profile, revision: "updated" });
     expect((await ask("Review")).stopReason).toBe("error");
-    expect(server.received).toHaveLength(6);
+    expect(server.received).toHaveLength(8);
   }));
 
 // An explicit local smoke test exercises the server's own chat template, tool parser and schema support.

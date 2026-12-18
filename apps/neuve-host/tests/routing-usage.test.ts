@@ -98,6 +98,24 @@ test("a saved zero price remains distinguishable from missing prices after the e
 	} finally { await session.close(context); }
 });
 
+test("a prompt with no output is measured even when all its tokens are cache reads or writes", async () => {
+	const { storage } = setup();
+	const session = createSession(await openNodeSqliteStorage(storage));
+	try {
+		await session.commit(async tx => {
+			const { id: chat } = await tx.createConversation({ ownership: { kind: "ownerless" } });
+			await tx.appendEntry(AssistantEntry, chat, { model: [{
+				...reply, content: [], usage: usage(0, 0, 0.000003),
+			}] });
+		}, context);
+		const { rows, gaps } = await routingUsage();
+		expect(gaps).toEqual([]);
+		expect(rows).toHaveLength(1);
+		expect(rows[0]).toMatchObject({ input: 0, cacheRead: 2, cacheWrite: 1, output: 0, calls: 1, costUsd: 0.000003 });
+		expect(rows[0]).not.toHaveProperty("partial");
+	} finally { await session.close(context); }
+});
+
 test("a ledger charge with no additional counters raises a gap and leaves the recorded call intact", async () => {
 	const { storage } = setup();
 	const session = createSession(await openNodeSqliteStorage(storage));

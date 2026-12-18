@@ -219,6 +219,19 @@ test("a gateway price remains visible without counters, while an additional unkn
 	expect(incomplete).not.toHaveProperty("cost");
 });
 
+test("a recap with a fully cached prompt and zero output keeps its input charge after restart", async () => {
+	const { run, harness } = await setup({ priced: () => true });
+	await harness.commit(tx => recordAuxiliary(tx, ROOT_CONVERSATION_ID, {
+		at: Date.now(), work: "recap", model: route, api: "openai-completions",
+		usage: { input: 0, output: 0, totalTokens: 16, cacheRead: 16, cacheWrite: 0,
+			cost: { input: 0, output: 0, total: 0.000004, cacheRead: 0.000004, cacheWrite: 0 } },
+	}), context);
+	await run.restart();
+	expect((await run.channel.info()).chats[0]?.usage).toEqual({
+		input: 0, output: 0, cacheRead: 16, cacheWrite: 0, totalTokens: 16, cost: 0.000004,
+	});
+});
+
 test("matching token totals do not conceal an additional charge in the chat ledger", async () => {
 	const { run, harness } = await setup({ priced: () => true });
 	await harness.commit(async tx => {

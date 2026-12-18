@@ -117,7 +117,7 @@ In **Settings → Usage & routing → Usage**, choose a period and use **Filter*
 
 Point to a day or tap it to see its totals. With the chart focused, use the arrow keys to move between days, Home or End to jump to either end, and Escape to dismiss the details. The average includes every calendar day in the period, including today. Cost includes provider reports and estimates. A model total with `est.` includes an estimate. A `+` marks incomplete coverage. **Breakdown** shows the exact token counts, plan and unpriced usage, and gaps in the source data.
 
-**No token count** means none of the selected records supplied a count. When only some records have counts, Ace adds the known tokens and shows how many records are incomplete. A provider can still report a price for a call without counts. An explicit $0.00 price counts as priced.
+**No token count** means none of the selected records supplied a count. When only some records have counts, Ace adds the known tokens and shows how many records are incomplete. A server that reports a measured prompt and zero output can still incur input and cache charges. A provider can also report a price for a call without counts. An explicit $0.00 price counts as priced.
 
 The CLI reports the same usage and the separate account limits.
 

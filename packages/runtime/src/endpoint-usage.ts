@@ -113,9 +113,9 @@ export function endpointUsage() {
     get report() {
       return parsed?.report;
     },
+    /** Both counters are required on the wire. An empty answer can still incur prompt charges. */
     get complete() {
-      const report = parsed?.report;
-      return !!report && report.input_tokens > 0 && report.output_tokens > 0;
+      return (parsed?.report.input_tokens ?? 0) > 0;
     },
     /** Only LiteLLM identifies the units of its optional stream cost here. Headers can precede billing. */
     get liteLlmCostUsd() {

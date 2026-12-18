@@ -10,7 +10,7 @@ export const amounts = (usage: CallTokenUsage): Tokens => ({
 
 export const total = (u: Tokens) => u.input + u.output + u.cacheRead + u.cacheWrite;
 export const incomplete = (provider: string, value: Tokens) =>
-	!total(value) || (isEndpoint(provider) && (!value.output || !value.input && !value.cacheRead && !value.cacheWrite));
+	isEndpoint(provider) ? !value.input && !value.cacheRead && !value.cacheWrite : !total(value);
 
 /** Count all entries against pi's ledger, even replays. Only the remainder belongs to the ledger alone. */
 export class UsageOverlap {

@@ -1615,6 +1615,11 @@ const compatibleProvider = (
                 detail: "Review requires per-message token usage.",
               };
             const { input, output, cacheRead, cacheWrite } = message.usage;
+            if (!output)
+              return {
+                kind: "invalid_request",
+                detail: "The review response reported no output tokens.",
+              };
             if (
               input + cacheRead + cacheWrite > contextCeiling(route) ||
               output > route.maxOutputTokens ||

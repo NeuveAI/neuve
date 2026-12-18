@@ -52,6 +52,8 @@ const server = Bun.serve({
 			const id = behavior === "collision" ? "one" : "two";
 			const args = behavior === "repeat" ? '{"n":1, "value":"blue"}' : behavior === "partial" ? '{"value":"red"' : '{"value":"red"}';
 			events += emit({tool_calls:[{index:1,id,type:"function",function:{name:"echo",arguments:args}}]}, "tool_calls");
+		} else if (behavior === "input-only") {
+			events += emit({}, "stop");
 		} else if (behavior === "reasoning" && !body.reasoning_effort && call) {
 			events += emit({reasoning: "test"}, "length");
 		} else if (call) {
@@ -67,6 +69,8 @@ const server = Bun.serve({
 				cache_creation_input_tokens:behavior === "conflict" ? 9 : 8,
 				completion_tokens_details: {reasoning_tokens:3}, cost:0.0054321,
 			}});
+		} else if (behavior === "input-only" || behavior === "unmetered-output") {
+			events += chunk({choices:[],usage:{prompt_tokens:12, completion_tokens:0, total_tokens:12}});
 		} else if (behavior !== "no-usage") events += chunk({choices:[], usage:{
 			prompt_tokens:12, completion_tokens:3, total_tokens:behavior === "wrong-total" ? 16 : 15,
 			...(behavior === "bad-cache" ? {prompt_tokens_details:{cached_tokens:9, cache_write_tokens:4}} : {}),
@@ -245,6 +249,11 @@ try {
 		[82,10,30,8,3,130]);
 	assert.equal(estimated.cost.total,0.0001528);
 	assert(!("neuveReportedUsd" in estimated.cost));
+	behavior = "input-only";
+	const empty = (await ask()).usage;
+	assert.equal(empty.totalTokens,12);
+	assert.equal(empty.cost.total,0.0000144);
+	assert("neuvePriced" in empty.cost && empty.cost.neuvePriced);
 	behavior = "metered";
 	const reported = (await ask()).usage;
 	assert("neuveReportedUsd" in reported.cost && reported.cost.neuveReportedUsd === 0.0054321);
@@ -335,7 +344,7 @@ try {
 	assert((await probe(larger)).tools);
 	behavior = "no-usage";
 	assert.equal((await probe(keyless)).usage,false);
-	for (behavior of ["bad-cache", "wrong-total"]) {
+	for (behavior of ["bad-cache", "wrong-total", "unmetered-output"]) {
 		const checked = await probe(keyless);
 		assert(checked.tools && checked.structured);
 		assert.equal(checked.usage, false, behavior);
@@ -356,6 +365,10 @@ try {
 	const free = await catalog.completeSimple(selected,{messages:[{role:"user",content:"test",timestamp:Date.now()}]});
 	assert("neuvePriced" in free.usage.cost && free.usage.cost.neuvePriced && free.usage.cost.total === 0);
 	assert.equal(attempts.at(-1)?.effort, "none");
+	behavior = "input-only";
+	const freePrompt = (await catalog.completeSimple(selected,{messages:[{role:"user",content:"test",timestamp:Date.now()}]})).usage;
+	assert.equal(freePrompt.totalTokens, 12);
+	assert("neuvePriced" in freePrompt.cost && freePrompt.cost.neuvePriced && freePrompt.cost.total === 0);
 	behavior = "bad-cache";
 	const badCounts = await catalog.completeSimple(selected,{messages:[{role:"user",content:"test",timestamp:Date.now()}]});
 	assert.equal(badCounts.stopReason, "stop");

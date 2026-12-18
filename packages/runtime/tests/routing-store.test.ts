@@ -162,6 +162,27 @@ test("the last completion report must agree on cache reads, writes and reasoning
   expect(seen.report).toBeUndefined();
 });
 
+test("a measured prompt can have zero completion tokens, but the count must be present and consistent", () => {
+  const seen = endpointUsage();
+  const prompt = { prompt_tokens: 18, total_tokens: 18 };
+  seen.observe({ usage: { ...prompt, completion_tokens: 0 } });
+  expect(seen.complete).toBe(true);
+  for (const usage of [
+    prompt,
+    { ...prompt, completion_tokens: null },
+    { ...prompt, completion_tokens: 0, total_tokens: 19 },
+    {
+      ...prompt,
+      completion_tokens: 0,
+      completion_tokens_details: { reasoning_tokens: 1 },
+    },
+    { prompt_tokens: 0, completion_tokens: 0 },
+  ]) {
+    seen.observe({ usage });
+    expect(seen.complete).toBe(false);
+  }
+});
+
 test("LiteLLM cache creation is part of the prompt and duplicate fields must agree", () => {
   const seen = endpointUsage();
   const raw = {
