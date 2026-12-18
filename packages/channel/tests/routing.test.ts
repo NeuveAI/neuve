@@ -7,7 +7,7 @@ import { CompactionTask, defineExtension, GenerationTask, hook, ROOT_CONVERSATIO
 import { emptyRouting, endpointRef, type Endpoint, type RoutingConfig } from "@neuve/runtime/routing";
 import { AccountStatus } from "@neuve/runtime/status";
 
-import { AuxiliaryUsageEntry, caption, CaptionsDoc, recordAuxiliary } from "../src/captions";
+import { AuxiliaryUsageEntry, caption, CaptionsDoc, isStale, recordAuxiliary } from "../src/captions";
 import type { Channel } from "../src/channel";
 import { parseFrame } from "../src/frame";
 import { ModelSettings } from "../src/model-settings";
@@ -693,6 +693,50 @@ test("a model that cannot fit mandatory reasoning leaves the caption to the next
 		receipt: { model: first, decision: { task: { outputTokens: 2060, effort: "minimal" } } },
 	});
 	expect(sent).toEqual([2060]);
+});
+
+test("a failed running caption still counts toward the next doubling and the group gets one final attempt", () => {
+	const call = (id: string) => ({ id, name: "read", args: {}, status: "completed" as const });
+	const group = { calls: [call("a"), call("b")], closed: false, narration: "" };
+	const previous = { calls: ["a"], text: "Reading the introduction", done: false, attemptedCalls: ["a", "b"] };
+	expect(isStale(group, previous)).toBe(false);
+	group.calls.push(call("c"));
+	expect(isStale(group, previous)).toBe(false);
+	expect(isStale({ ...group, closed: true }, previous)).toBe(true);
+	expect(isStale({ ...group, closed: true }, { ...previous, done: true })).toBe(false);
+	group.calls.push(call("d"));
+	expect(isStale(group, previous)).toBe(true);
+});
+
+test("a billed but truncated caption cannot attach the previous label to a new tool call on replay", async () => {
+	const { run, harness, config, server, entries, wait } = await setup();
+	const other = { ...local, id: "summary" };
+	config.endpoints.push(other);
+	const recaps = offer(run, other);
+	config.policy.rules = [
+		{ name: "Labels", purpose: "caption", prefer: [route], fallback: "hold" },
+		{ name: "Summaries", purpose: "recap", prefer: [endpointRef(other)], fallback: "hold" },
+	];
+	await writeFile(join(run.lane.path, "package.json"), "{}");
+	const first = fauxToolCall("read", { path: "README.md" });
+	const second = fauxToolCall("read", { path: "package.json" });
+	const original = { calls: [first.id], text: "Reading the introduction" };
+	await harness.commit(async tx => {
+		(await tx.doc(CaptionsDoc, ROOT_CONVERSATION_ID)).groups[first.id] = { ...original, done: false };
+	}, context);
+	const watch = await run.watch();
+	server.setResponses(Array.from({ length: 5 }, () => fauxAssistantMessage("partial", { stopReason: "length" })));
+	recaps.setResponses([fauxAssistantMessage("Checked both files")]);
+	run.script(fauxAssistantMessage([first, second], { stopReason: "toolUse" }), fauxAssistantMessage("Done"));
+	expect(await wait(await run.request(ask))).toBe("done");
+	await watch.until("recap");
+	expect(server.state.callCount).toBeGreaterThan(0);
+	expect(watch.of("caption").some(event => event.calls.includes(second.id))).toBe(false);
+	const receipts = (await entries()).filter(entry => AuxiliaryUsageEntry.is(entry) && entry.data.work === "caption");
+	expect(receipts).toHaveLength(server.state.callCount);
+	await run.restart();
+	const replay = await run.watch();
+	expect(replay.of("caption")).toMatchObject([original]);
 });
 
 test("a truncated recap preserves the original text and coverage on replay without billing another attempt", async () => {

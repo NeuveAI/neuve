@@ -16,15 +16,20 @@ import type { StoredDecision } from "./model-settings";
 
 import type { ModelRef } from "./protocol";
 
+type Summary = { calls: string[]; text: string; attemptedCalls?: string[] };
+
+/** Preserve the calls described by the last usable text while remembering a failed, billed refresh. */
+export function summaryForAttempt(previous: Summary | undefined, calls: string[], text: string): Summary {
+	return !text && previous?.text ? { calls: previous.calls, text: previous.text, attemptedCalls: calls } : { calls, text };
+}
+
 /**
- * Captions describe groups of consecutive tool calls, keyed by each group's first call; `done`
- * marks a finished group's final, past-tense caption. Recaps describe all the work since a human
- * message, keyed by its first call. `calls` lists every call the text describes. If a replacement
- * fails, `attemptedCalls` records the billed attempt separately from the last usable recap.
+ * Captions describe groups of consecutive tool calls. `done` means the last attempt was for the
+ * closed group. Recaps describe the work since a human message. Each is keyed by its first call.
  */
 export const CaptionsDoc = defineDoc<{
-	groups: Record<string, { calls: string[]; text: string; done: boolean }>;
-	recaps: Record<string, { calls: string[]; text: string; attemptedCalls?: string[] }>;
+	groups: Record<string, Summary & { done: boolean }>;
+	recaps: Record<string, Summary>;
 }>({
 	kind: "ace.captions",
 	version: 1,
@@ -127,10 +132,10 @@ export function segments(messages: readonly Message[], running: boolean): Segmen
 }
 
 /** Recaption a growing group when it doubles, and once more in the past tense when it closes. */
-export function isStale(group: Group, stored?: { calls: string[]; done: boolean }): boolean {
+export function isStale(group: Group, stored?: Summary & { done: boolean }): boolean {
 	if (!stored) return true;
 	if (group.closed) return !stored.done;
-	return group.calls.length >= stored.calls.length * 2;
+	return group.calls.length >= (stored.attemptedCalls ?? stored.calls).length * 2;
 }
 
 const CAPTION =

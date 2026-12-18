@@ -63,6 +63,7 @@ import {
 	recap,
 	segments,
 	recordAuxiliary,
+	summaryForAttempt,
 } from "./captions";
 import { instructions } from "./context";
 import { environment, type HostEnvironment } from "./environment";
@@ -2093,16 +2094,15 @@ export class Channel {
 				const result = await caption(pickFor, group, previous, signal);
 				if (!result) continue;
 				const { text, receipt } = result;
-				// Remember a billed attempt even when it yielded no replacement text.
-				const value = { calls: group.calls.map((call) => call.id), text: text || captions[key]?.text || "", done: group.closed };
+				const calls = group.calls.map(call => call.id);
+				const value = { ...summaryForAttempt(captions[key], calls, text), done: group.closed };
 				await this.#harness.commit(async (tx) => {
 					await recordAuxiliary(tx, id, receipt);
 					(await tx.doc(CaptionsDoc, id)).groups[key] = value;
 					if (text) await this.#builds.updateAgent(tx, id, { caption: text });
 				}, context);
-				if (!text) continue;
 				captions[key] = value;
-				this.#sendCaption(id, { kind: "caption", chat: id, calls: value.calls, text });
+				if (text) this.#sendCaption(id, { kind: "caption", chat: id, calls, text });
 			}
 			if (!segment.closed || !segment.groups.length) continue;
 			const calls = segment.groups.flatMap((group) => group.calls.map((call) => call.id));
@@ -2113,14 +2113,13 @@ export class Channel {
 			const result = await recap(pickFor, segment, captions, signal);
 			if (!result) continue;
 			const { text, receipt } = result;
-			const value = !text && previous?.text ? { ...previous, attemptedCalls: calls } : { calls, text };
+			const value = summaryForAttempt(previous, calls, text);
 			await this.#harness.commit(async (tx) => {
 				await recordAuxiliary(tx, id, receipt);
 				(await tx.doc(CaptionsDoc, id)).recaps[key] = value;
 			}, context);
 			recaps[key] = value;
-			if (!text) continue;
-			this.#sendCaption(id, { kind: "recap", chat: id, calls, text });
+			if (text) this.#sendCaption(id, { kind: "recap", chat: id, calls, text });
 		}
 	}
 
