@@ -357,6 +357,9 @@ export function endpointRetryAt(
   return Math.max(previous ?? 0, ...deadlines(home, folder)) || undefined;
 }
 
+/** A bad server clock or a duration in the wrong unit must not disable a deployment indefinitely. */
+const MAX_SERVER_WAIT_MS = 24 * 60 * 60 * 1_000;
+
 /** Keep the SDK and the capture transport on the approved path. Redirects require a new explicit destination. */
 export function endpointFetch(
   endpoint: Endpoint,
@@ -396,7 +399,14 @@ export function endpointFetch(
       if (!result.ok) {
         const received = Date.now();
         void result.body?.cancel().catch(() => {});
-        const until = retryAfterAt(result.headers.get("retry-after"), received);
+        const requested = retryAfterAt(
+          result.headers.get("retry-after"),
+          received,
+        );
+        const until =
+          requested === undefined
+            ? undefined
+            : Math.min(requested, received + MAX_SERVER_WAIT_MS);
         const delay =
           until && until > received ? Math.ceil((until - received) / 1000) : 0;
         if (

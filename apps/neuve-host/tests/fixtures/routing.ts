@@ -300,8 +300,12 @@ try {
 	assert.match(limited.reason, /retry after/i);
 	assert.equal(limited.policyVersion,active.version);
 	assert.equal(attempts.length,beforePreview);
-	// A second host can publish a policy while the first is waiting for its keychain.
 	behavior = "good";
+	const held = await ask();
+	assert.equal(held.stopReason, "error");
+	assert.match(held.errorMessage ?? "", /retry after/i);
+	assert.equal(attempts.length, beforePreview);
+	// A second host can publish a policy while the first is waiting for its keychain.
 	const set = Bun.secrets.set;
 	try {
 		Bun.secrets.set = async options => {

@@ -162,6 +162,8 @@ function provider(endpoint: Endpoint, available: EndpointAvailable) {
 	const ref = endpointRef(endpoint);
 	const run: ProviderStreams["stream"] = (target, context, options = {}) => {
 		enforceRoute(ref);
+		const pause = retryNotice(endpointRetryAt(ref), Date.now());
+		if (pause) throw new Error(pause);
 		if (target.id !== model.id) throw new Error("This endpoint does not offer that model.");
 		const seen = observation();
 		const stream = createAssistantMessageEventStream();

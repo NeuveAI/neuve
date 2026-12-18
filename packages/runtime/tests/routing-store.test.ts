@@ -347,6 +347,38 @@ test("a refusal publishes its retry deadline while the private body is still bei
   expect(await result.text()).toBe("");
 });
 
+test("an extreme server wait is bounded once at receipt for this call and future workers", async () => {
+  for (const header of [
+    "4000000000",
+    "9".repeat(400),
+    "Fri, 01 Jan 2100 00:00:00 GMT",
+  ]) {
+    const { root } = storage();
+    const send = endpointFetch(
+      server,
+      Object.assign(
+        async () =>
+          new Response(null, {
+            status: 503,
+            headers: { "retry-after": header },
+          }),
+        { preconnect: fetch.preconnect },
+      ),
+      root,
+    );
+    const start = Date.now();
+    const response = await send(server.baseUrl + "/chat/completions", {
+      method: "POST",
+      headers: { authorization: "Bearer synthetic" },
+    });
+    expect(response.headers.get("retry-after")).toBe("86400");
+    const deadline = endpointRetryAt(endpointRef(server), root);
+    expect(deadline).toBeGreaterThanOrEqual(start + 86_400_000);
+    expect(deadline).toBeLessThanOrEqual(Date.now() + 86_400_000);
+    expect(endpointRetryAt(endpointRef(server), root)).toBe(deadline);
+  }
+});
+
 test("overlapping workers keep the latest server deadline, even when the shorter wait publishes last", async () => {
   const first = storage();
   const second = storage();
