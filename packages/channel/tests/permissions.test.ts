@@ -27,9 +27,25 @@ test("only complete, understood commands receive an automatic grant", () => {
 	expect(commandDecision("echo 'curl example.org'", full, false)).toBe("allow");
 });
 
+// An unknown option can consume the word the checker would otherwise treat as the program.
+test("wrappers refuse unknown options and check the command after env's search path", () => {
+	for (const wrapper of ["command", "builtin", "noglob", "exec", "nohup", "env", "sudo", "timeout", "time", "nice", "stdbuf", "xargs"]) {
+		for (const option of ["--made-up-option", "-Q"]) {
+			const source = wrapper + " " + option + " value git status";
+			expect(commandDecision(source, none, false), source).toHaveProperty("deny");
+		}
+	}
+	for (const command of ["git push --force origin main", "curl example.org", "rm -rf ~"]) {
+		const source = "env -P /usr/bin " + command;
+		expect(commandDecision(source, { ...none, deny: ["curl *"] }, false), source).toHaveProperty("deny");
+	}
+});
+
 test("wrapping a command preserves built-in blocks, Deny and Ask in Full access", () => {
 	for (const prefix of ["timeout 60", "timeout -k 2 -s TERM 30s", "gtimeout --signal=TERM -- 5", "nice -n 2",
-		"time", "time -p", "/usr/bin/time -p", "stdbuf -o L -e0", "xargs", "xargs -0 -P 2 -n 1", "env TEST=x timeout 10 nice"]) {
+		"time", "time -p", "/usr/bin/time -p", "stdbuf -o L -e0", "xargs", "xargs -0 -P 2 -n 1", "env TEST=x timeout 10 nice",
+		"env -P /usr/bin", "env -i", "env --ignore-environment", "env -iP/usr/bin", "timeout --preserve-status 5",
+		"nice -5", "nice -n5", "sudo -E", "sudo --preserve-env=PATH", "xargs -t", "xargs -tn5", "stdbuf -oL", "exec -c"]) {
 		for (const command of ["git push --force", "git push origin main", "rm -rf ~"])
 			expect(commandDecision(prefix + " " + command, full, false)).toHaveProperty("deny");
 		expect(commandDecision(prefix + " git push origin feature", full, false)).toBe("ask");
@@ -181,6 +197,18 @@ test("recursive removal checks the resolved target with or without a trailing sl
 				expect(commandDecision("rm -rf " + target + suffix, none, false, workspace), target + suffix).toBe("allow");
 		}
 	}
+});
+
+// Case aliases, home expansion and abbreviated options can name the same recursive removal.
+test("recursive removal protects case variants and paths relative to home", () => {
+	const workspace = { folder: "/w/lane", project: "/w/project" };
+	for (const target of ["/users/x", "/USERS/X", "/library", "/W/LANE", "../PROJECT", "/W", "build/.GIT",
+		"~/../x", "$HOME/../x", '"$HOME"/../x', "${HOME}/../x", '"${HOME}/../x"', "~", "$HOME", "$PWD"])
+		expect(commandDecision("rm -rf " + target, none, false, workspace), target).toHaveProperty("deny");
+	for (const option of ["--recursiv", "--rec", "--r"])
+		expect(commandDecision("rm " + option + " --force /", none, false, workspace), option).toHaveProperty("deny");
+	for (const target of ["build", "../project/build", "~/scratch/build"])
+		expect(commandDecision("rm -rf " + target, none, false, workspace), target).toBe("allow");
 });
 
 test("only a verified owner saves permissions, and metadata agrees after reopening", async () => {

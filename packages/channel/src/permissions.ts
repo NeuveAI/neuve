@@ -25,19 +25,21 @@ function matches(command: string, pattern: string): boolean {
 const roots = new Set([
 	"/", ".", "..", homedir(), "/root", "/Users", "/home",
 	"/System", "/Library", "/Applications", "/Volumes", "/usr", "/etc", "/var", "/bin", "/sbin", "/boot",
-]);
+].map(path => path.toLowerCase()));
 
 type Workspace = { folder: string; project: string };
 
 function protectedFolder(arg: string, workspace?: Workspace) {
-	const written = normalize(arg.replace(/\/\*+$/, "/")).replace(/(.)\/$/, "$1");
-	// The parser leaves shell expansions literal, so they cannot be resolved as folder names.
+	// shellWords renders both quoted and braced HOME expansions as $HOME.
+	const expanded = arg.replace(/^(?:~|\$HOME)(?=\/|$)/, homedir);
+	const written = normalize(expanded.replace(/\/\*+$/, "/")).replace(/(.)\/$/, "$1");
 	if (["*", "~", "$HOME", "$PWD"].includes(written)) return true;
-	const target = workspace ? resolve(workspace.folder, written) : written;
-	if (roots.has(target) || basename(target) === ".git" || /^\/(?:Users|home)\/[^/]+$/.test(target)) return true;
+	// The checker cannot determine whether the target volume distinguishes case.
+	const target = (workspace ? resolve(workspace.folder, written) : written).toLowerCase();
+	if (roots.has(target) || basename(target) === ".git" || /^\/(?:users|home)\/[^/]+$/.test(target)) return true;
 	if (!workspace) return false;
 	return [workspace.folder, workspace.project].some(root => {
-		const path = relative(target, root);
+		const path = relative(target, root.toLowerCase());
 		return path !== ".." && !path.startsWith(".." + sep) && !isAbsolute(path);
 	});
 }
@@ -45,8 +47,8 @@ function protectedFolder(arg: string, workspace?: Workspace) {
 const forceOptions = ["--force", "--force-with-lease", "--force-if-includes"];
 const deleteOptions = ["--mirror", "--delete", "--prune"];
 
-/** Git accepts abbreviated long options. Count ambiguous prefixes too, but leave the -- separator alone. */
-function pushOption(arg: string, names: string[]) {
+/** Git and GNU utilities accept abbreviated long options. Count ambiguous prefixes too, but leave -- alone. */
+function longOption(arg: string, names: string[]) {
 	if (!arg.startsWith("--")) return;
 	const name = arg.split("=", 1)[0]!;
 	if (name.length > 2) return names.find(option => option.startsWith(name));
@@ -54,12 +56,12 @@ function pushOption(arg: string, names: string[]) {
 
 function destructive([program, ...args]: string[], coordinator: boolean, workspace?: Workspace): string | undefined {
 	if (program === "git" && args[0] === "push") {
-		if (args.some(arg => /^(?:-[^-]*d|:)/.test(arg) || pushOption(arg, deleteOptions)))
+		if (args.some(arg => /^(?:-[^-]*d|:)/.test(arg) || longOption(arg, deleteOptions)))
 			return "Deleting remote branches is blocked. Push only your lane branch.";
-		if (!coordinator && args.some(arg => /^(?:-[^-]*f|\+)/.test(arg) || pushOption(arg, forceOptions)))
+		if (!coordinator && args.some(arg => /^(?:-[^-]*f|\+)/.test(arg) || longOption(arg, forceOptions)))
 			return "Only the coordinator of an approved plan can force-push. Integrate the remote changes and push normally.";
 	}
-	if (program === "rm" && args.some(arg => arg === "--recursive" || /^-[^-]*[rR]/.test(arg))) {
+	if (program === "rm" && args.some(arg => longOption(arg, ["--recursive"]) || /^-[^-]*[rR]/.test(arg))) {
 		if (args.some(arg => protectedFolder(arg, workspace)))
 			return "Recursive removal of a whole checkout, home or system folder is blocked. Name a specific subfolder.";
 	}
@@ -69,32 +71,72 @@ function destructive([program, ...args]: string[], coordinator: boolean, workspa
 		return "Overwriting a disk is blocked. Use a file in your work lane.";
 }
 
-// Options whose next word belongs to the wrapper, not the command it runs.
-const wrapperOptions = new Map<string, string[]>([
-	["command", []], ["builtin", []], ["noglob", []], ["exec", ["-a"]], ["nohup", []],
-	["env", ["-u", "-C", "--chdir", "--unset"]],
-	["sudo", ["-u", "-g", "-C", "-D", "-h", "-p", "-R", "-T", "--user", "--group", "--chdir", "--prompt", "--chroot"]],
-	["timeout", ["-k", "-s", "--kill-after", "--signal"]],
-	["time", ["-f", "-o", "--format", "--output"]],
-	["nice", ["-n", "--adjustment"]],
-	["stdbuf", ["-i", "-o", "-e", "--input", "--output", "--error"]],
-	["xargs", ["-a", "-d", "-E", "-I", "-J", "-L", "-n", "-P", "-R", "-S", "-s",
-		"--arg-file", "--delimiter", "--max-lines", "--max-args", "--max-procs", "--max-chars", "--process-slot-var"]],
+/** Only required values can consume the next word. Optional values must be attached. */
+type WrapperOptions = { flags: string[]; required?: string[]; optional?: string[] };
+const utilityFlags = ["--help", "--version"];
+const wrapperOptions = new Map<string, WrapperOptions>([
+	["command", { flags: ["-p", "-v", "-V"] }],
+	["builtin", { flags: [] }],
+	["noglob", { flags: [] }],
+	["exec", { flags: ["-c", "-l"], required: ["-a"] }],
+	["nohup", { flags: utilityFlags }],
+	["env", {
+		flags: [...utilityFlags, "-0", "-i", "-v", "--null", "--ignore-environment", "--debug", "--list-signal-handling"],
+		required: ["-u", "-C", "-P", "-a", "--chdir", "--unset", "--argv0"],
+		optional: ["--block-signal", "--default-signal", "--ignore-signal"],
+	}],
+	["sudo", {
+		flags: [...utilityFlags, "-A", "-B", "-b", "-E", "-e", "-H", "-i", "-K", "-k", "-l", "-N", "-n", "-P", "-S", "-s", "-V", "-v",
+			"--askpass", "--bell", "--background", "--edit", "--set-home", "--login", "--remove-timestamp", "--reset-timestamp",
+			"--list", "--no-update", "--non-interactive", "--preserve-groups", "--stdin", "--shell", "--validate"],
+		required: ["-u", "-g", "-C", "-D", "-h", "-p", "-R", "-T", "-U", "--user", "--group", "--close-from", "--chdir",
+			"--host", "--prompt", "--chroot", "--command-timeout", "--other-user"],
+		optional: ["--preserve-env"],
+	}],
+	["timeout", { flags: [...utilityFlags, "-f", "-p", "-v", "--foreground", "--preserve-status", "--verbose"],
+		required: ["-k", "-s", "--kill-after", "--signal"] }],
+	["time", { flags: [...utilityFlags, "-a", "-h", "-l", "-p", "-q", "-v", "-V", "--append", "--portability", "--quiet", "--verbose"],
+		required: ["-f", "-o", "--format", "--output"] }],
+	["nice", { flags: utilityFlags, required: ["-n", "--adjustment"] }],
+	["stdbuf", { flags: utilityFlags, required: ["-i", "-o", "-e", "--input", "--output", "--error"] }],
+	["xargs", {
+		flags: [...utilityFlags, "-0", "-o", "-p", "-r", "-t", "-x", "--null", "--open-tty", "--interactive", "--no-run-if-empty",
+			"--verbose", "--exit", "--show-limits"],
+		required: ["-a", "-d", "-E", "-I", "-J", "-L", "-n", "-P", "-R", "-S", "-s",
+			"--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars", "--process-slot-var"],
+		optional: ["-e", "-i", "-l", "--eof", "--replace", "--max-lines"],
+	}],
 ]);
 
 function wrappedCommand(args: string[], at: number) {
 	const name = basename(args[at]!).replace(/^g(timeout|nice|stdbuf|time|xargs)$/, "$1");
 	const options = wrapperOptions.get(name);
 	if (!options) return;
+	const refusal = "The channel cannot read these " + name + " options. Run the inner command directly.";
+	let lookup = false;
 	let i = at + 1;
 	while (args[i]?.startsWith("-")) {
 		const flag = args[i++]!;
 		if (flag === "--") break;
-		if (name === "command" && /^-p*[vV]/.test(flag)) return;
-		if (name === "env" && /^(-[^-]*S|--split-string(?:=|$))/.test(flag))
-			return "Write the command directly without env -S so the channel can check it.";
-		if (options.includes(flag)) i++;
+		if (name === "nice" && /^-[+-]?\d+$/.test(flag)) continue;
+		if (flag === "-" && name !== "env") return refusal;
+		const long = flag.startsWith("--");
+		for (let j = 1; j < flag.length; j++) {
+			const option = long ? flag.split("=", 1)[0]! : "-" + flag[j]!;
+			if (name === "env" && (option === "-S" || option === "--split-string"))
+				return "Write the command directly without env -S so the channel can check it.";
+			if (options.required?.includes(option)) {
+				if (long ? flag === option : j + 1 === flag.length) i++;
+				if (i > args.length) return refusal;
+				break;
+			}
+			if (options.optional?.includes(option)) break;
+			if (!options.flags.includes(option) || (long && flag !== option)) return refusal;
+			if (name === "command" && (option === "-v" || option === "-V")) lookup = true;
+			if (long) break;
+		}
 	}
+	if (lookup) return;
 	if (name === "timeout") i++; // duration
 	if (name === "env" || name === "sudo") while (/^\w+=/.test(args[i] ?? "")) i++;
 	return i < args.length ? i : undefined;
@@ -176,7 +218,7 @@ function gitCommand(args: string[], index: number, computed: Map<number, number>
 	const literal = command.concat(defaults);
 	forms.add(literal.join(" "));
 	return literal.map(arg => {
-		const option = pushOption(arg, forceOptions);
+		const option = longOption(arg, forceOptions);
 		return option ? arg.replace(/^[^=]+/, option) : arg;
 	});
 }
