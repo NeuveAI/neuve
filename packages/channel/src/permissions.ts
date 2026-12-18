@@ -83,22 +83,39 @@ function wrappedCommand(args: string[], at: number) {
 	return i < args.length ? i : undefined;
 }
 
+/**
+ * Render each word as written, with every expansion still unexpanded. `expanded` holds the words with an
+ * expansion. `computed` gives, per word, where the text the shell computes ends: the end of a quoted
+ * expansion, or Infinity when an unquoted expansion, glob or brace may change the whole word.
+ */
 function shellWords(words: Word[], offset: number) {
 	const expanded = new Set<number>();
-	function word(parts: WordPart[], index: number): string {
-		return parts.map(part => {
-			if (part.type === "Literal" || part.type === "SglQuoted") return part.value;
-			if (part.type === "DblQuoted") return word(part.parts, index);
-			expanded.add(index + offset);
-			return part.type === "ParamExp" ? "$" + part.param.value : "?";
-		}).join("");
-	}
-	const args = words.map((w, index) => word(w.parts, index));
-	return { args, expanded };
+	const computed = new Map<number, number>();
+	const args = words.map((w, index) => {
+		const at = index + offset;
+		let text = "";
+		const add = (parts: WordPart[], quoted: boolean) => {
+			for (const part of parts) {
+				if (part.type === "DblQuoted") add(part.parts, true);
+				else if (part.type === "Literal" || part.type === "SglQuoted") {
+					text += part.value;
+					if (!quoted && part.type === "Literal" && /[*?]|\[.*\]|\{.*(?:,|\.\.).*\}/.test(part.value)) computed.set(at, Infinity);
+				} else {
+					expanded.add(at);
+					// A nested shell reparses this text, so every expansion must still read as one.
+					text += part.type === "ParamExp" ? "$" + part.param.value : "$?";
+					computed.set(at, quoted ? Math.max(computed.get(at) ?? 0, text.length) : Infinity);
+				}
+			}
+		};
+		add(w.parts, false);
+		return text;
+	});
+	return { args, expanded, computed };
 }
 
 /** Keep global Git options out of the matched subcommand, but check push defaults they supply. */
-function gitCommand(args: string[], index: number, expanded: Set<number>, forms: Set<string>) {
+function gitCommand(args: string[], index: number, expanded: Set<number>, computed: Map<number, number>, forms: Set<string>) {
 	const defaults: string[] = [];
 	let dynamic = false;
 	while (args[index]?.startsWith("-")) {
@@ -112,6 +129,7 @@ function gitCommand(args: string[], index: number, expanded: Set<number>, forms:
 		if (/^remote\..+\.mirror(?:=(?:true|yes|on|1))?$/i.test(config)) defaults.push("--mirror");
 		if (/^remote\..+\.(push|mirror)=/i.test(config) && expanded.has(index - 1)) dynamic = true;
 	}
+	if (computed.has(index)) return;
 	const command = ["git", ...args.slice(index)];
 	if (command[1] !== "push") return command;
 	if (dynamic || [...expanded].some(arg => arg > index)) return;
@@ -144,7 +162,7 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 			if (!words?.length) continue;
 			const time = pos && timed.get(pos.offset);
 			const offset = time === undefined ? 0 : 1;
-			const { args, expanded } = shellWords(words, offset);
+			const { args, expanded, computed } = shellWords(words, offset);
 			if (expanded.size) allowed = false;
 			if (offset) args.unshift("time");
 			const original = args.join(" ");
@@ -152,6 +170,9 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 			const forms = new Set([written, original]);
 			let first = 0;
 			for (let wrappers = 0; ; wrappers++) {
+				// The rules can only check a program whose name the shell does not compute.
+				if ((computed.get(first) ?? -1) > args[first]!.lastIndexOf("/"))
+					return "Write the program name literally so the channel can check it. Quote any variable in its folder.";
 				const next = wrappedCommand(args, first);
 				if (next === undefined) break;
 				if (wrappers >= 8) return "Too many nested commands. Run the inner command directly.";
@@ -163,9 +184,9 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 			}
 			const program = basename(args[first]!);
 			const command = program === "git"
-				? gitCommand(args, first + 1, expanded, forms)
+				? gitCommand(args, first + 1, expanded, computed, forms)
 				: [program, ...args.slice(first + 1)];
-			if (!command) return "Use literal git push arguments so the channel can check the remote update.";
+			if (!command) return "Use a literal Git subcommand and literal git push arguments so the channel can check the remote update.";
 			const block = destructive(command, coordinator, workspace);
 			if (block) return block;
 			forms.add(command.join(" "));
@@ -192,7 +213,9 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 				}
 			}
 			calls++;
-			allowed &&= rules.allow.some(pattern => matches(written, pattern) || matches(original, pattern));
+			// The joined words stand for the command only when no word holds a space, a quote or a backslash, or is empty.
+			const plain = args.every(arg => /^[^\s"'\\]+$/.test(arg));
+			allowed &&= rules.allow.some(pattern => matches(written, pattern) || (plain && matches(original, pattern)));
 		}
 	}
 	try {

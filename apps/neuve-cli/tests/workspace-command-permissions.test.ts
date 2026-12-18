@@ -29,6 +29,8 @@ const commands = [
   "touch ../denied",
   "nice touch wrapped",
   "touch ask",
+  "touch red blue",
+  'touch "red blue"',
   "touch after",
   undefined,
   "touch revoked",
@@ -103,7 +105,7 @@ async function exercise(
       author: OWNER,
       permissions: {
         mode: fullAccess ? "full-access" : "ask",
-        allow: ["touch ../allowed", "touch after"],
+        allow: ["touch ../allowed", "touch red blue", "touch after"],
         deny: ["touch ../denied", "touch wrapped"],
         ask: ["touch ask"],
       },
@@ -149,10 +151,22 @@ async function exercise(
         channel.log
           .filter((entry) => entry.event === "command.permission")
           .map((entry) => entry.fields?.decision);
-      expect(decisions()).toEqual(["allow", "deny", "deny", "ask", "allow"]);
+      const firstTurn = [
+        "allow",
+        "deny",
+        "deny",
+        "ask",
+        "allow",
+        fullAccess ? "allow" : "ask",
+        "allow",
+      ];
+      expect(decisions()).toEqual(firstTurn);
       const files = await readdir(channel.lane.path);
       const parent = await readdir(join(channel.lane.path, ".."));
       expect(parent).toContain("allowed");
+      expect(files).toContain("red");
+      expect(files).toContain("blue");
+      expect(files.includes("red blue")).toBe(fullAccess);
       expect(files).toContain("after");
       expect(files).not.toContain("wrapped");
       expect(files.includes("ask")).toBe(fullAccess);
@@ -170,14 +184,7 @@ async function exercise(
       expect(
         await channel.request({ op: "wait", submission: next.submission }),
       ).toBe("done");
-      expect(decisions()).toEqual([
-        "allow",
-        "deny",
-        "deny",
-        "ask",
-        "allow",
-        "deny",
-      ]);
+      expect(decisions()).toEqual([...firstTurn, "deny"]);
       expect(await readdir(channel.lane.path)).not.toContain("revoked");
     } finally {
       await watch.stop();

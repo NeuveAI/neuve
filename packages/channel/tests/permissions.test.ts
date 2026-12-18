@@ -77,6 +77,38 @@ test("a pasted command keeps its quotes, and a grant still covers only that comm
 	expect(commandDecision('echo "a b" && echo "never"', quoted, false)).toHaveProperty("deny");
 });
 
+test("an exact Allow keeps word boundaries, while Ask, Deny and wildcards still see every form", () => {
+	const split = { ...rules, allow: ["echo red blue", "echo red", "printf *"] };
+	for (const command of ['echo "red blue"', "echo 'red blue'", "echo red\\ blue", 'echo red ""', 'echo "" red', "echo '\"red' 'blue\"'"])
+		expect(commandDecision(command, split, false)).toBe("default");
+	for (const command of ["echo red blue", 'echo "red" blue', "echo 'red'", 'printf "red blue"', "printf red\\ blue"])
+		expect(commandDecision(command, split, false)).toBe("allow");
+	const quoted = { ...rules, allow: ['echo "red blue"', "echo red\\ blue"] };
+	for (const command of ['echo "red blue"', "echo red\\ blue"]) expect(commandDecision(command, quoted, false)).toBe("allow");
+	for (const command of ["echo red blue", "echo '\"red' 'blue\"'"]) expect(commandDecision(command, quoted, false)).toBe("default");
+	for (const command of ['echo "red blue"', "echo 'red blue'"]) {
+		expect(commandDecision(command, { ...split, ask: ["echo red blue"] }, false)).toBe("ask");
+		expect(commandDecision(command, { ...split, deny: ["echo red blue"] }, false)).toHaveProperty("deny");
+	}
+});
+
+test("a program or Git subcommand the shell computes is refused until it is written literally", () => {
+	for (const command of ["$TOOL status", "${TOOL} status", "$(echo git) status", "`echo git` status", "/usr/bin/$TOOL status", '/usr/bin/"$TOOL" status',
+		"$DIR/git status", "/usr/bin/gi? status", "/usr/bin/{git,echo} status", "timeout 5 $TOOL status", "env TEST=x $TOOL status", "$DIR/timeout 5 git status",
+		"eval '$TOOL status'", 'eval "$(cat script)"', "bash -c '$TOOL status'",
+		"git $SUB origin feature", 'git "$SUB" origin feature', "git -C repo $SUB origin feature", "git $(echo push) origin feature", "git pu?h origin feature"]) {
+		expect(commandDecision(command, full, false)).toHaveProperty("deny");
+		expect(commandDecision(command, rules, false)).toHaveProperty("deny");
+	}
+	for (const command of ['"$HOME/.bun/bin/bun" test a.ts', '"$(git rev-parse --show-toplevel)"/bin/tool --check', "./scripts/check.sh $TARGET",
+		'git -C "$PWD" status', "git show $target", 'echo "$TOOL" *.ts', "command -v $TOOL", "[ -f x ]", "timeout 5 git status"])
+		expect(commandDecision(command, full, false)).toBe("allow");
+	expect(commandDecision("git show $target", rules, false)).toBe("default");
+	expect(commandDecision('"$HOME/bin/git" push --force', full, false)).toHaveProperty("deny");
+	expect(commandDecision('"$HOME/bin/git" push origin feature', full, false)).toBe("ask");
+	expect(commandDecision('git -C "$PWD" push origin feature', full, false)).toBe("ask");
+});
+
 test("a command cannot remove the work lane or the project by naming their paths", () => {
 	const workspace = { folder: "/work/lanes/my lane", project: "/work/checkout" };
 	for (const target of ['"/work/lanes/my lane"', '"$PWD"', "/work/checkout/*", "../../checkout", "/work"])
