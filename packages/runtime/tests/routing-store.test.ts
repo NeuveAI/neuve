@@ -302,12 +302,23 @@ test("a keyless POST strips ambient credentials, rejects redirects and refuses a
   expect(endpointHeaders(endpoint).authorization).toBeNull();
 });
 
-test("a failed request preserves retry delay without echoing provider content or response headers", async () => {
+test("a refusal publishes its retry deadline while the private body is still being discarded", async () => {
   const { root, config } = storage();
   const before = Date.now();
+  const discarding = Promise.withResolvers<void>();
+  const discarded = Promise.withResolvers<void>();
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode("private"));
+    },
+    cancel() {
+      discarding.resolve();
+      return discarded.promise;
+    },
+  });
   const transport = Object.assign(
     async () =>
-      new Response("private", {
+      new Response(body, {
         status: 429,
         headers: { "retry-after": "20", "x-detail": "private" },
       }),
@@ -316,15 +327,18 @@ test("a failed request preserves retry delay without echoing provider content or
   const send = endpointFetch(server, transport, root);
   const url = server.baseUrl + "/chat/completions";
   await expect(send(url, { method: "POST" })).rejects.toThrow("key");
-  const result = await send(url, {
+  const pending = send(url, {
     method: "POST",
     headers: { authorization: "Bearer synthetic" },
   });
+  await discarding.promise;
+  const deadline = endpointRetryAt(endpointRef(server), root);
+  discarded.resolve();
+  const result = await pending;
   expect(result.status).toBe(429);
   expect(result.headers.get("retry-after")).toBe("20");
-  expect(endpointRetryAt(endpointRef(server), root)).toBeGreaterThanOrEqual(
-    before + 20_000,
-  );
+  expect(deadline).toBe(endpointRetryAt(endpointRef(server), root));
+  expect(deadline).toBeGreaterThanOrEqual(before + 20_000);
   expect(
     endpointRetryAt(endpointRef({ ...server, revision: "other" }), root),
   ).toBeUndefined();

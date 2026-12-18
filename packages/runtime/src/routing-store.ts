@@ -394,8 +394,8 @@ export function endpointFetch(
         credentials: "omit",
       });
       if (!result.ok) {
-        await result.body?.cancel().catch(() => {});
         const received = Date.now();
+        void result.body?.cancel().catch(() => {});
         const until = retryAfterAt(result.headers.get("retry-after"), received);
         const delay =
           until && until > received ? Math.ceil((until - received) / 1000) : 0;
