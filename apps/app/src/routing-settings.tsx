@@ -50,6 +50,10 @@ function useRouting(active: boolean) {
 	};
 }
 
+/**
+ * The usage report, asked again on Refresh and once each time the host reconnects. A request cut off
+ * by a lost connection is ignored, and nothing reads as refreshing while none can run.
+ */
 function useUsage(active: boolean) {
 	const status = useSyncExternalStore(host.subscribe, () => host.status);
 	const [state, setState] = useState<{ usage?: RoutingUsage; error?: string; busy?: boolean }>({});
@@ -66,7 +70,8 @@ function useUsage(active: boolean) {
 			live = false;
 		};
 	}, [active, status, again]);
-	return { ...state, reload: () => setAgain((value) => value + 1) };
+	const offline = status !== "open";
+	return { ...state, busy: !!state.busy && active && !offline, offline, reload: () => setAgain((value) => value + 1) };
 }
 
 /** Settings' Usage & routing, showing what ran and what it cost, account limits, routing policy and servers. */

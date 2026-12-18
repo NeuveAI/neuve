@@ -79,11 +79,15 @@ function seriesFor(options: ReturnType<typeof choices>, models: readonly Routing
 	}));
 }
 
-/** The host owns the report. Filtering, display and drill-down use the same local selection. */
-export function UsageView({ usage, error, busy, reload, models, onConnect, now, initialPeriod = 7 }: {
+/**
+ * The host owns the report. Filtering, display and drill-down use the same local selection.
+ * While `offline`, the last report and filters stay and nothing can be asked again.
+ */
+export function UsageView({ usage, error, busy, offline, reload, models, onConnect, now, initialPeriod = 7 }: {
 	usage?: RoutingUsage;
 	error?: string;
 	busy?: boolean;
+	offline?: boolean;
 	reload: () => void;
 	models: readonly RoutingModel[];
 	onConnect?: () => void;
@@ -119,7 +123,7 @@ export function UsageView({ usage, error, busy, reload, models, onConnect, now, 
 			<div className="flex w-full flex-col items-start gap-2">
 				{busy && <Status>Loading…</Status>}
 				{error && <Problem>{error}</Problem>}
-				{error && <Button variant="outline" onClick={reload}>Try again</Button>}
+				{error && <Button variant="outline" disabled={busy || offline} onClick={reload}>Try again</Button>}
 			</div>
 		);
 	}
@@ -130,7 +134,7 @@ export function UsageView({ usage, error, busy, reload, models, onConnect, now, 
 				<h3 className="text-sm font-medium">No usage recorded yet</h3>
 				<div className="flex flex-wrap gap-2">
 					{onConnect && <Button onClick={onConnect}>Connect a server</Button>}
-					<Button variant="ghost" disabled={busy} onClick={reload}>{refresh}</Button>
+					<Button variant="ghost" disabled={busy || offline} onClick={reload}>{refresh}</Button>
 				</div>
 				{error && <Problem>{error}</Problem>}
 				<Gaps gaps={usage.gaps} />
@@ -180,7 +184,7 @@ export function UsageView({ usage, error, busy, reload, models, onConnect, now, 
 						</PopoverPositioner>
 					</PopoverPortal>
 				</Popover>
-				<Button variant="ghost" size="icon" className="@max-md:size-8" aria-label={refresh} title={refresh} disabled={busy} onClick={reload}>
+				<Button variant="ghost" size="icon" className="@max-md:size-8" aria-label={refresh} title={refresh} disabled={busy || offline} onClick={reload}>
 					<IconRotate aria-hidden className={busy ? "motion-safe:animate-spin" : ""} />
 				</Button>
 			</div>

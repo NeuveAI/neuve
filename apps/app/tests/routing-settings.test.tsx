@@ -72,8 +72,9 @@ let current = view();
 let usage: RoutingUsage = { rows: [], gaps: [] };
 let usageFailure: string | undefined;
 let preview: RouteDecision = decision;
-// While set, a preview reply waits for it, carrying the answer the host had when asked.
+// While set, a preview or usage reply waits for it, carrying the answer the host had when asked.
 let previewHeld: Promise<void> | undefined;
+let usageHeld: Promise<void> | undefined;
 const sent: { op: string; [key: string]: unknown }[] = [];
 const listeners = new Set<() => void>();
 mock.module("../src/host", () => ({
@@ -90,9 +91,12 @@ mock.module("../src/host", () => ({
 			switch (request.op) {
 				case "routing":
 					return current;
-				case "routing-usage":
+				case "routing-usage": {
+					const answer = usage;
+					await usageHeld;
 					if (usageFailure) throw new Error(usageFailure);
-					return usage;
+					return answer;
+				}
 				case "routing-preview": {
 					const answer = preview;
 					await previewHeld;
@@ -140,6 +144,7 @@ afterEach(async () => {
 	usageFailure = undefined;
 	preview = decision;
 	previewHeld = undefined;
+	usageHeld = undefined;
 	Object.assign(fakeHost, { status: "open", accounts: [] });
 });
 
@@ -487,6 +492,43 @@ test("a failed refresh after an empty load shows its error and keeps Refresh and
 	expect(element.querySelector("[role=alert]")?.textContent).toBe("The host could not read usage.");
 	expect(element.textContent).toContain("One review receipt had no token counts.");
 	expect(button("Refresh").disabled).toBe(false);
+});
+
+test("a refresh cut off by a lost connection stops refreshing, keeps the report and filters, and reloads once on reconnect", async () => {
+	usage = { rows: [call({ input: 1000 })], gaps: [] };
+	const element = await page();
+	const period = element.querySelector<HTMLSelectElement>("select[aria-label=Period]")!;
+	const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value")!.set!;
+	await act(async () => {
+		setter.call(period, "30");
+		period.dispatchEvent(new window.Event("change", { bubbles: true }));
+	});
+	let release!: () => void;
+	usageHeld = new Promise((resolve) => (release = resolve));
+	usage = { rows: [call({ input: 5000 })], gaps: [] };
+	await click("Refresh");
+	expect(button("Refreshing…").disabled).toBe(true);
+
+	await publish({ status: "connecting" });
+	expect(element.textContent).toContain("Waiting for Neuve Helper…");
+	expect(element.textContent).toContain("1,000");
+	expect(period.value).toBe("30");
+	expect(element.querySelectorAll("[aria-label='Refreshing…']").length).toBe(0);
+	expect(element.querySelectorAll(".motion-safe\\:animate-spin").length).toBe(0);
+	expect(button("Refresh").disabled).toBe(true);
+
+	usageHeld = undefined;
+	usage = { rows: [call({ input: 7000 })], gaps: [] };
+	await publish({ status: "open" });
+	await settle();
+	expect(element.textContent).toContain("7,000");
+	release();
+	await settle();
+	expect(element.textContent).toContain("7,000");
+	expect(element.textContent).not.toContain("5,000");
+	expect(period.value).toBe("30");
+	expect(button("Refresh").disabled).toBe(false);
+	expect(sentOps("routing-usage")).toHaveLength(3);
 });
 
 test("a workspace filter keeps that workspace's gaps and report-wide ones, never a neighbour's", async () => {
