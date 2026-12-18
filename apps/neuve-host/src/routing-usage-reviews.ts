@@ -56,34 +56,39 @@ export function reviewUsage(database: DatabaseSync, report: Projection, channels
 			report.gaps.add(missing);
 			continue;
 		}
-		const subscription = signed === 1 || provider === "claude" || kind === "claude-subscription" || kind === "chatgpt-subscription";
+		const bundled = provider === "claude" || kind === "claude-subscription";
+		const signedIn = !bundled && (signed === 1 || kind === "chatgpt-subscription");
 		const base = {
-			...route, at, subscription, work: "review" as const,
+			...route, at, work: "review" as const,
 			decision: typeof decision === "string" ? JSON.parse(decision) : undefined,
 		};
-		const add = (label: string, calls: number, usage: typeof complete.usage, costUsd: number | null, part?: ModelCallAttempts["completedMeasured"]) => {
+		const add = (
+			label: string, calls: number, usage: typeof complete.usage, costUsd: number | null,
+			part?: ModelCallAttempts["completedMeasured"] | ModelCallAttempts["subscription"], subscription = signedIn,
+		) => {
 			const measured = amounts(usage);
 			if (part) {
 				const covered = part.usage ?? usage;
-				if (part.calls) add(label, part.calls, covered, part.costUsd);
+				if (!("costUsd" in part)) add(label, part.calls, covered, null, undefined, true);
+				else if (part.calls) add(label, part.calls, covered, part.costUsd);
 				const included = amounts(covered);
 				for (const key of fields) measured[key] -= included[key];
 				calls -= part.calls;
 				costUsd = null;
 			}
 			if (!calls && !total(measured)) return;
-			const incomplete = !!part || !total(measured) || (complete.costUsd !== null && !subscription && costUsd === null);
+			const incomplete = (!!part && "costUsd" in part) || !total(measured) || (complete.costUsd !== null && !subscription && costUsd === null);
 			if (incomplete) report.gaps.add("Some review attempts have incomplete usage.");
 			if (source.partial) report.gaps.add("Reviews without a receipt include only recorded stages.");
-			report.add({ ...base, label, ...measured, calls: calls || null, costUsd, partial: !!source.partial || incomplete });
+			report.add({ ...base, label, subscription, ...measured, calls: calls || null, costUsd, partial: !!source.partial || incomplete });
 		};
 		const counters = typeof source.attempts === "string" && failures.safeParse(JSON.parse(source.attempts)).data;
-		const more = counters && matchesCompletedCalls(counters, complete) ? counters : undefined;
+		const more = counters && (bundled || !counters.subscription) && matchesCompletedCalls(counters, complete) ? counters : undefined;
 		if (source.attempts && !more) report.gaps.add(missing);
 		// Claude counts completed calls separately but its usage already covers all attempts in the turn.
-		const bundled = provider === "claude" || kind === "claude-subscription";
 		const extra = bundled && more ? more.failedModelCalls + more.abortedModelCalls : 0;
-		add("Review", complete.modelCalls + extra, complete.usage, complete.costUsd, !bundled ? more?.completedMeasured : undefined);
+		add("Review", complete.modelCalls + extra, complete.usage, bundled ? null : complete.costUsd,
+			bundled ? more?.subscription : more?.completedMeasured);
 		if (!more || bundled) continue;
 		add("Failed review calls", more.failedModelCalls, more.failedUsage, more.failedCostUsd, more.failedMeasured);
 		add("Interrupted review calls", more.abortedModelCalls, more.abortedUsage, more.abortedCostUsd, more.abortedMeasured);

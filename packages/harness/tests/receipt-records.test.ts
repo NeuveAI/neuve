@@ -19,6 +19,7 @@ import {
   storeLocationIn,
 } from "@neuve/records-core";
 import {
+  matchesCompletedCalls,
   ModelCallAttempts,
   PAYLOAD_MAX_BYTES,
   ReceiptLists,
@@ -36,6 +37,7 @@ import {
   stageTelemetry,
 } from "../src/receipt.ts";
 import { SOL_ROUTE } from "../src/route.ts";
+import { route as claudeRoute } from "./pi/stages/contract-fixture.ts";
 
 import { type RunLogRecord, openRunLog } from "../src/run-log.ts";
 
@@ -237,6 +239,89 @@ test("an OpenAI-route receipt records the sign-in and an unknown cost, never 0 U
     false,
   );
   expect(RunReceipt.safeParse(payload).success).toBe(true);
+});
+
+// A review can resume under another sign-in. Equal turn IDs in two contexts must stay separate.
+test("Claude billing evidence follows each turn through the run receipt and attempt counters", async () => {
+  const plan = {
+    input: 12,
+    output: 4,
+    cacheRead: 11,
+    cacheWrite5m: 7,
+    cacheWrite1h: 2,
+    thinking: 2,
+  };
+  const records = (["plan", "key", "legacy"] as const).flatMap((contextKey) => {
+    const meta = {
+      contextKey,
+      turnId: "turn",
+      stage: "find",
+      agent: "investigate.p1",
+      at: new Date().toISOString(),
+    };
+    return [
+      { ...meta, type: "model.call", finishReason: "stop" },
+      { ...meta, type: "model.call", finishReason: "aborted" },
+      ...[2, 1].map((revision) => ({
+        ...meta,
+        type: "runtime.usage",
+        model: "model",
+        scope: "turn",
+        revision,
+        usage: { ...plan, input: revision === 1 ? 1 : plan.input },
+        ...(contextKey !== "legacy" && { subscription: contextKey === "plan" }),
+      })),
+    ];
+  });
+  const receipt = receiptFor(
+    mintUlid(),
+    1,
+    60_000,
+    defaultConfig(undefined, claudeRoute),
+    records,
+  );
+  const shown = await run(
+    Effect.gen(function* () {
+      yield* recordReceipt(openRunLog(location, receipt.runId), receipt);
+      const { receipt: read } = yield* readBack(receipt.runId);
+      expect(read.totals).not.toHaveProperty("subscription");
+      return yield* withAttemptCounts(read);
+    }),
+  );
+  const subscription = { calls: 2, usage: plan };
+  expect(shown.totals).toMatchObject({
+    modelCalls: 3,
+    abortedModelCalls: 3,
+    subscription,
+    costUsd: null,
+    usage: { input: 36, output: 12, cacheRead: 33, thinking: 6 },
+  });
+  expect(receipt.stages[0]?.subscription).toEqual(subscription);
+  expect(formatReceipt(shown)).toContain("36 tokens on Claude plan");
+  const counters = callAttemptTelemetry(shown.totals);
+  expect(
+    ModelCallAttempts.safeParse({
+      ...counters,
+      subscription: { ...subscription, calls: 7 },
+    }).success,
+  ).toBe(false);
+  expect(
+    ModelCallAttempts.safeParse({ ...counters, abortedUsage: plan }).success,
+  ).toBe(false);
+  expect(matchesCompletedCalls(counters, { ...shown.totals, costUsd: 0 })).toBe(
+    false,
+  );
+  for (const usage of [
+    { ...plan, cacheRead: 34 },
+    { ...plan, thinking: 5 },
+    { ...plan, output: 12 },
+  ])
+    expect(
+      matchesCompletedCalls(
+        { ...counters, subscription: { ...subscription, usage } },
+        shown.totals,
+      ),
+    ).toBe(false);
 });
 
 test("cached tokens retain sub-microdollar estimates through attempt and receipt storage", async () => {

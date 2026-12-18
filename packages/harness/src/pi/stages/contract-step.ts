@@ -168,6 +168,8 @@ function emitContractEvent(
     log.write({
       type: "model.call",
       telemetryId: id(["message", event.messageId]),
+      contextKey: state.contextKey,
+      turnId: event.turnId,
       stage: state.stage,
       agent: state.agent,
       call: `${state.contextKey}:${event.messageId}`,
@@ -206,6 +208,9 @@ function emitContractEvent(
       agent: state.agent,
       turnId: event.turnId,
       scope: event.scope,
+      ...(event.subscription !== undefined && {
+        subscription: event.subscription,
+      }),
       model: event.model ?? route.model,
       revision: ordinal,
       usage: event.usage,

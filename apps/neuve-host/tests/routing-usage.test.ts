@@ -404,27 +404,53 @@ test("a failed review with unmetered output only prices the fully measured calls
 	expect(result.gaps.map(gap => gap.message)).toEqual(["Some review attempts have incomplete usage."]);
 });
 
-test("Claude review attempts share the turn's usage but keep their separate call counts", async () => {
+for (const coverage of ["none", "some", "all"] as const) test(`Claude review attempts share turn counts with ${coverage} confirmed plan coverage`, async () => {
 	const { project } = setup();
 	git(project, "init", "-q");
 	const data = receipt("e".repeat(64), 1);
-	const { credentialVariable, ...route } = data.route;
-	const run = {
-		runId: mintUlid(), cycleId: mintUlid(), range: { baseRef: "main", baseOid: "a".repeat(40), headOid: "b".repeat(40) },
+	const { credentialVariable, ...details } = data.route;
+	const route = { ...details, price: {}, provider: "claude", account: { name: "work", kind: "claude-subscription" } };
+	const cycle = {
+		cycleId: mintUlid(), range: { baseRef: "main", baseOid: "a".repeat(40), headOid: "b".repeat(40) },
 	};
+	const request = envelope("review.requested@1", "request", agent, cycle, {
+		runKey: data.runKey, generation: 0, pipeline: { version: 1, config: { route } },
+	});
+	const run = { ...cycle, runId: request.id };
+	const stage = { ...run, stage: "investigate" };
 	const empty = { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0 };
-	const result = await runOn(storeLocationIn(join(project, ".git")), Log.append([
-		envelope("model.calls-counted@2", "review:" + run.runId + ":calls:v2:run", agent, run, {
-			modelCalls: data.totals.modelCalls, failedModelCalls: 2, abortedModelCalls: 1,
-			failedUsage: empty, failedCostUsd: null, abortedUsage: empty, abortedCostUsd: null,
-		}),
-		envelope("run.completed@1", "review", agent, run, {
-			...data, route: { ...route, provider: "claude", account: { name: "work", kind: "claude-subscription" } },
-		}),
+	const subscription = coverage === "all" ? { calls: 7, usage: data.totals.usage }
+		: coverage === "some" ? { calls: 3, usage: { ...empty, input: 300, cacheRead: 220, cacheWrite5m: 40, output: 100 } } : undefined;
+	const attempts = {
+		...(subscription && { subscription }),
+		modelCalls: data.totals.modelCalls, failedModelCalls: 2, abortedModelCalls: 1,
+		failedUsage: empty, failedCostUsd: null, abortedUsage: empty, abortedCostUsd: null,
+	};
+	const key = "review:" + run.runId + ":calls:v2:";
+	const location = storeLocationIn(join(project, ".git"));
+	const pending = await runOn(location, Log.append([
+		request,
+		envelope("model.calls-counted@2", key + "investigate.p1", agent, stage, { ...attempts, agent: "investigate.p1" }),
+		envelope("stage.completed@1", "stage", agent, stage, { ...data.stages[0], costUsd: null }),
 	]).pipe(Effect.andThen(Effect.promise(routingUsage))));
+	const result = await runOn(location, Log.append([
+		envelope("model.calls-counted@2", key + "run", agent, run, attempts),
+		envelope("run.completed@1", "review", agent, run, { ...data, totals: { ...data.totals, costUsd: null }, route }),
+	]).pipe(Effect.andThen(Effect.promise(routingUsage))));
+	expect(pending.rows.every(row => row.partial)).toBe(true);
+	expect(result.rows.some(row => row.partial)).toBe(false);
+	expect(pending.rows).toMatchObject(result.rows.map(({ pricing, input, output, cacheRead, cacheWrite, calls }) =>
+		({ pricing, input, output, cacheRead, cacheWrite, calls })));
 	expect(result.gaps).toEqual([]);
-	expect(result.rows).toHaveLength(1);
-	expect(result.rows[0]).toMatchObject({ calls: 7, input: data.totals.usage.input, pricing: "subscription", costUsd: null });
+	expect(result.rows).toHaveLength(coverage === "some" ? 2 : 1);
+	if (subscription) expect(result.rows.find(row => row.pricing === "subscription")).toMatchObject({
+		calls: subscription.calls, input: subscription.usage.input, output: subscription.usage.output,
+		cacheRead: subscription.usage.cacheRead, cacheWrite: subscription.usage.cacheWrite5m, costUsd: null,
+	});
+	if (coverage !== "all") expect(result.rows.find(row => row.pricing === "unknown")).toMatchObject({
+		calls: subscription ? 4 : 7, input: subscription ? 900 : 1200, output: subscription ? 300 : 400,
+		cacheRead: subscription ? 680 : 900, cacheWrite: subscription ? 260 : 300, costUsd: null,
+	});
 });
 
 test("usage keeps like-named workspaces separate in both totals and warnings", async () => {

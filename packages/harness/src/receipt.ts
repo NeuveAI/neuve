@@ -19,6 +19,7 @@ import {
   sha256Hex,
 } from "@neuve/records-core";
 import {
+  countTokens,
   hasTokenCounts,
   matchesCompletedCalls,
   PAYLOAD_MAX_BYTES,
@@ -135,7 +136,7 @@ const callFields = (
   const { counts, completed, failed, aborted } = groupCalls(records);
   // Claude's running totals already include retries.
   if (config.route.provider === "claude") {
-    return { ...counts, usage: tokenUsage(turnUsage(records)), costUsd: null };
+    return { ...counts, ...turnUsage(records), costUsd: null };
   }
   const amounts = (group: readonly RunLogRecord[]) => {
     let calls = 0;
@@ -191,6 +192,7 @@ const callFields = (
 
 export const hasAttemptCounts = (value: CallAttemptCounts) =>
   !!(
+    value.subscription ||
     value.completedMeasured ||
     value.failedModelCalls ||
     value.abortedModelCalls
@@ -200,6 +202,7 @@ export const callAttemptTelemetry = (
   value: { readonly modelCalls: number } & CallAttemptCounts,
 ): ModelCallAttempts => ({
   modelCalls: value.modelCalls,
+  ...(value.subscription && { subscription: value.subscription }),
   ...(value.completedMeasured && {
     completedMeasured: value.completedMeasured,
   }),
@@ -214,6 +217,7 @@ export const callAttemptTelemetry = (
 });
 /** Attempt fields live only on the separate counters event, keeping stage and run payloads stable. */
 const completedFields = <T extends CallAttemptCounts>({
+  subscription: _subscription,
   completedMeasured: _completedMeasured,
   failedModelCalls: _failed,
   abortedModelCalls: _aborted,
@@ -239,33 +243,45 @@ const turnUsage = (records: ReadonlyArray<RunLogRecord>) => {
     scope: z.enum(["request", "turn"]),
     revision: z.int().nonnegative(),
     usage: RuntimeCallUsage,
+    subscription: z.boolean().optional(),
   });
-  const contexts = new Map<
-    string,
-    { revision: number; event: RuntimeEvent }[]
-  >();
+  const key = (record: RunLogRecord) =>
+    JSON.stringify([record["contextKey"], record["turnId"]]);
+  const turns = new Map<string, z.infer<typeof ledger>[]>();
   for (const record of records) {
     if (record.type !== "runtime.usage") continue;
-    const { contextKey, revision, ...usage } = ledger.parse(record);
-    const entries = contexts.get(contextKey) ?? [];
-    entries.push({
-      revision,
-      event: { type: "usage", costUsd: null, ...usage },
-    });
-    contexts.set(contextKey, entries);
+    const id = key(record);
+    const entries = turns.get(id) ?? [];
+    entries.push(ledger.parse(record));
+    turns.set(id, entries);
   }
-  return [...contexts.values()].reduce(
-    (sum, entries) =>
-      addUsage(
-        sum,
-        contractUsage({
-          events: entries
-            .sort((a, b) => a.revision - b.revision)
-            .map(({ event }) => event),
-        }),
-      ),
-    zeroUsage,
-  );
+  let total = zeroUsage;
+  let plan = zeroUsage;
+  const confirmed = new Set<string>();
+  for (const [id, entries] of turns) {
+    const events = entries
+      .sort((a, b) => a.revision - b.revision)
+      .map(
+        ({
+          contextKey: _context,
+          revision: _revision,
+          ...usage
+        }): RuntimeEvent => ({ type: "usage", costUsd: null, ...usage }),
+      );
+    const amount = contractUsage({ events });
+    total = addUsage(total, amount);
+    // A snapshot can cover earlier requests. Never assign a mixed or unconfirmed turn to a plan.
+    if (entries.every((entry) => entry.subscription === true)) {
+      confirmed.add(id);
+      plan = addUsage(plan, amount);
+    }
+  }
+  const usage = tokenUsage(total);
+  if (!hasTokenCounts(plan)) return { usage };
+  const calls = records.filter(
+    (record) => providerCall(record) && confirmed.has(key(record)),
+  ).length;
+  return { usage, subscription: { calls, usage: tokenUsage(plan) } };
 };
 
 /** Usage as Records stores it: thinking only when the provider reported it. */
@@ -871,7 +887,7 @@ const fmtMeasured = (
 const fmtCost = (
   fields: Pick<
     StageCallTelemetry,
-    "costUsd" | "usage" | "modelCalls" | "completedMeasured"
+    "costUsd" | "usage" | "modelCalls" | "completedMeasured" | "subscription"
   >,
   route: Receipt["route"],
 ) => {
@@ -882,9 +898,11 @@ const fmtCost = (
   if (costUsd !== null) return fmtUsd(costUsd);
   if (Object.keys(route.price).length) return "USD unknown (incomplete counts)";
   if (route.provider === "compatible") return "USD unknown (no endpoint price)";
-  return route.provider === "claude"
-    ? "USD unknown (Claude plan usage)"
-    : "USD unknown (ChatGPT plan usage)";
+  if (route.provider === "claude")
+    return fields.subscription
+      ? `USD unknown (${countTokens(fields.subscription.usage)} tokens on Claude plan)`
+      : "USD unknown";
+  return "USD unknown (ChatGPT plan usage)";
 };
 const fmtMs = (ms: number | null | undefined) =>
   ms === null || ms === undefined

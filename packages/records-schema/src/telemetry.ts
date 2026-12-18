@@ -28,15 +28,19 @@ export const CallTokenUsage = z.strictObject({
   thinking: count.optional(),
 });
 
-export function hasTokenCounts(usage: CallTokenUsage): boolean {
+/** Thinking is already included in output. */
+export function countTokens(usage: CallTokenUsage): number {
   return (
     usage.input +
-      usage.output +
-      usage.cacheRead +
-      usage.cacheWrite5m +
-      usage.cacheWrite1h >
-    0
+    usage.output +
+    usage.cacheRead +
+    usage.cacheWrite5m +
+    usage.cacheWrite1h
   );
+}
+
+export function hasTokenCounts(usage: CallTokenUsage): boolean {
+  return countTokens(usage) > 0;
 }
 
 /** A subset needs its own counters only when the other calls supplied partial counts. */
@@ -53,8 +57,11 @@ const measured = z
       : part.calls > 0,
   );
 
-function matchesUsage(total: CallTokenUsage, subset: z.infer<typeof measured>) {
-  const part = subset.usage;
+function matchesUsage(
+  total: CallTokenUsage,
+  part: CallTokenUsage | undefined,
+  requireRemainder = true,
+) {
   if (!part) return hasTokenCounts(total);
   const fields = [
     "input",
@@ -67,7 +74,7 @@ function matchesUsage(total: CallTokenUsage, subset: z.infer<typeof measured>) {
   const otherThinking = (total.thinking ?? 0) - thinking;
   return (
     fields.every((key) => part[key] <= total[key]) &&
-    fields.some((key) => part[key] < total[key]) &&
+    (!requireRemainder || fields.some((key) => part[key] < total[key])) &&
     thinking <= part.output &&
     otherThinking >= 0 &&
     otherThinking <= total.output - part.output
@@ -76,6 +83,10 @@ function matchesUsage(total: CallTokenUsage, subset: z.infer<typeof measured>) {
 
 /** Completed billing lives on the receipt. An optional subset accounts for mixed coverage. */
 export const ModelCallAttempts = ModelCallCounts.extend({
+  /** Confirmed Claude plan turns, including retries already in the receipt's usage. */
+  subscription: z
+    .strictObject({ calls: count, usage: CallTokenUsage })
+    .optional(),
   completedMeasured: measured.optional(),
   failedUsage: CallTokenUsage,
   failedCostUsd: z.number().min(0).nullable(),
@@ -83,21 +94,39 @@ export const ModelCallAttempts = ModelCallCounts.extend({
   abortedUsage: CallTokenUsage,
   abortedCostUsd: z.number().min(0).nullable(),
   abortedMeasured: measured.optional(),
-}).refine(
-  (attempts) =>
-    (!attempts.completedMeasured ||
-      attempts.completedMeasured.calls < attempts.modelCalls) &&
-    (["failed", "aborted"] as const).every((kind) => {
-      const subset = attempts[`${kind}Measured`];
-      return (
-        !subset ||
-        (subset.calls < attempts[`${kind}ModelCalls`] &&
-          attempts[`${kind}CostUsd`] === null &&
-          matchesUsage(attempts[`${kind}Usage`], subset))
-      );
-    }),
-  "a measured subset must leave incomplete calls and no full cost",
-);
+})
+  .refine(
+    (attempts) =>
+      (!attempts.completedMeasured ||
+        attempts.completedMeasured.calls < attempts.modelCalls) &&
+      (["failed", "aborted"] as const).every((kind) => {
+        const subset = attempts[`${kind}Measured`];
+        return (
+          !subset ||
+          (subset.calls < attempts[`${kind}ModelCalls`] &&
+            attempts[`${kind}CostUsd`] === null &&
+            matchesUsage(attempts[`${kind}Usage`], subset.usage))
+        );
+      }),
+    "a measured subset must leave incomplete calls and no full cost",
+  )
+  .refine(
+    (attempts) =>
+      !attempts.subscription ||
+      (hasTokenCounts(attempts.subscription.usage) &&
+        attempts.subscription.calls <=
+          attempts.modelCalls +
+            attempts.failedModelCalls +
+            attempts.abortedModelCalls &&
+        !attempts.completedMeasured &&
+        (["failed", "aborted"] as const).every(
+          (kind) =>
+            !attempts[`${kind}Measured`] &&
+            attempts[`${kind}CostUsd`] === null &&
+            !hasTokenCounts(attempts[`${kind}Usage`]),
+        )),
+    "plan calls share turn usage and cannot also have separate attempt charges",
+  );
 export type ModelCallAttempts = z.infer<typeof ModelCallAttempts>;
 
 /** Separate counters must describe the same completed calls and never price them twice. */
@@ -107,9 +136,12 @@ export function matchesCompletedCalls(
 ) {
   return (
     attempts.modelCalls === completed.modelCalls &&
+    (!attempts.subscription ||
+      (completed.costUsd === null &&
+        matchesUsage(completed.usage, attempts.subscription.usage, false))) &&
     (!attempts.completedMeasured ||
       (completed.costUsd === null &&
-        matchesUsage(completed.usage, attempts.completedMeasured)))
+        matchesUsage(completed.usage, attempts.completedMeasured.usage)))
   );
 }
 
