@@ -366,6 +366,10 @@ test("relaxing a server grammar cannot exclude valid tool arguments", () => {
   };
   const original = {
     $defs: { reserved: pattern },
+    dependencies: {
+      name: { properties: { target: { not: { $ref: "#/$defs/reserved" } } } },
+      target: ["name"],
+    },
     properties: {
       name: { type: "string", not: pattern },
       target: { not: { $ref: "#/$defs/reserved" } },
@@ -382,6 +386,10 @@ test("relaxing a server grammar cannot exclude valid tool arguments", () => {
   };
   expect(endpointSchema(original)).toEqual({
     $defs: { reserved: { type: "string" } },
+    dependencies: {
+      name: { properties: { target: {} } },
+      target: ["name"],
+    },
     properties: {
       name: { type: "string" },
       target: {},

@@ -214,6 +214,7 @@ const schemaMaps = new Set([
   "patternProperties",
   "definitions",
   "$defs",
+  "dependencies",
   "dependentSchemas",
 ]);
 const subschemas = new Set([
