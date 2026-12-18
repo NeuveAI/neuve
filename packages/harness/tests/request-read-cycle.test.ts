@@ -425,6 +425,48 @@ test(
   15000,
 );
 
+test(
+  "a request saved before Automatic rejoins its original review and still checks access",
+  () =>
+    withReviewRouting(async (config, save) => {
+      const repo = fixture();
+      config.policy.localOnly = false;
+      save();
+      const request = { requestId: mintUlid(), frozenConfig: undefined };
+      const first = await repo.run(repo.request(repo.head, request));
+      expect(first.config.decision).toBeUndefined();
+      expect(first.config.routingIntent).toBeUndefined();
+
+      config.policy.enabled = true;
+      config.policy.reviews = true;
+      config.policy.automatic = [endpointRef(reviewEndpoint)];
+      save();
+      expect(previewReviewRoute().model).toEqual(endpointRef(reviewEndpoint));
+      const replay = await repo.run(repo.request(repo.head, request));
+      expect(replay.config).toEqual(first.config);
+      expect(replay.dedupeKey).toBe(first.dedupeKey);
+      expect(replay.events.map((event) => event.id)).toEqual([
+        request.requestId,
+      ]);
+      await expect(
+        repo.run(
+          repo.request(repo.head, {
+            ...request,
+            route: compatibleRoute(reviewEndpoint),
+          }),
+        ),
+      ).rejects.toThrow("identity was reused");
+
+      config.policy.localOnly = true;
+      save();
+      await expect(repo.run(repo.request(repo.head, request))).rejects.toThrow(
+        "local",
+      );
+      expect(await repo.run(reviewJobs)).toHaveLength(1);
+    }),
+  15_000,
+);
+
 // An earlier route survives changed policy preferences. A revoked destination cannot resume.
 test(
   "Automatic freezes one deployment per request and keeps original work through replay",

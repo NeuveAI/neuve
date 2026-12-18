@@ -380,7 +380,8 @@ function selectReviewRoute(
   pin?: RouteConfig,
   recorded?: PipelineConfig,
 ) {
-  if (recorded?.decision) {
+  // A recorded request owns its route even when it predates routing decisions.
+  if (recorded) {
     // Resolving a repeated CLI pin starts with the built-in limits again.
     const saved = recorded.route;
     const route =
@@ -666,9 +667,7 @@ const resolveReviewConfig = (
           options.route,
           recorded,
         );
-        const binding = recorded?.decision
-          ? recorded.routingIntent
-          : routingIntent;
+        const binding = recorded ? recorded.routingIntent : routingIntent;
         return PipelineConfig.parse({
           ...make(route),
           ...(decision ? { decision } : {}),
