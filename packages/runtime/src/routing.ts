@@ -401,7 +401,11 @@ export type RoutingUsageRow = {
   partial?: boolean;
   decision?: RouteDecision;
 };
-export type RoutingUsage = { rows: RoutingUsageRow[]; gaps: string[] };
+export type RoutingUsage = {
+  rows: RoutingUsageRow[];
+  /** A missing workspace means the warning applies to the whole report. */
+  gaps: { workspace?: string; message: string }[];
+};
 
 /** Pi records zero for both an unknown price and a free call. Only a price recorded at dispatch can confirm the latter. */
 export function recordedCost(

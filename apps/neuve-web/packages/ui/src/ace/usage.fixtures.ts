@@ -120,9 +120,10 @@ export function month(now = NOW): RoutingUsage {
       }
   return {
     rows,
-    gaps: WORKSPACES.map(
-      (name) =>
-        `${name} · Some stores have no write-ahead log. Their latest changes could be missing.`
-    ),
+    gaps: WORKSPACES.map((workspace) => ({
+      workspace,
+      message:
+        "Some stores have no write-ahead log. Their latest changes could be missing.",
+    })),
   }
 }

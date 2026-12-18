@@ -123,7 +123,7 @@ test("the gateway's reported amount supersedes estimates once, including zero an
 		expect(result.rows.map(row => [row.pricing, row.costUsd, row.partial ?? false])).toEqual([
 			["reported", 0.025, false], ["reported", 0, false], ["reported", 0.025, true],
 		]);
-		expect(result.gaps.join()).toContain("complete token counts");
+		expect(result.gaps.map(gap => gap.message).join()).toContain("complete token counts");
 		expect(await routingUsage()).toEqual(result);
 	} finally { await session.close(context); }
 });
@@ -162,13 +162,13 @@ test("live and closed channels project each response, recaption and recap once a
 		expect(result.rows.filter(row => row.partial).map(row => row.input)).toEqual([2, 12]);
 		expect(result.rows.filter(row => row.partial).map(row => row.calls)).toEqual([1, null]);
 		expect(result.rows.filter(row => row.work !== "chat").map(row => row.calls)).toEqual([1, 1, 1]);
-		expect(result.gaps.join()).toContain("Undated");
+		expect(result.gaps.map(gap => gap.message).join()).toContain("Undated");
 		expect(JSON.stringify(result)).not.toContain("private");
 		expect(JSON.stringify(result)).not.toContain(home);
 	} finally { await session.close(context); }
 	const closed = await routingUsage();
 	expect(closed.rows).toHaveLength(6);
-	expect(closed.gaps).toContain("demo · Some stores have no write-ahead log. Their latest changes could be missing.");
+	expect(closed.gaps).toContainEqual({ workspace: "demo", message: "Some stores have no write-ahead log. Their latest changes could be missing." });
 });
 
 test("latest runtime total per turn and model replaces overlapping messages, request counters sum and reasoning stays inside output", async () => {
@@ -275,6 +275,35 @@ test("Claude review attempts share the turn's usage but keep their separate call
 	expect(result.rows[0]).toMatchObject({ calls: 7, input: data.totals.usage.input, pricing: "subscription", costUsd: null });
 });
 
+test("usage keeps like-named workspaces separate in both totals and warnings", async () => {
+	const { home, storage } = setup();
+	const stores = [storage];
+	for (const [index, name] of ["demo", "demo (2)", "demo · aux"].entries()) {
+		const project = join(home, String(index), name);
+		mkdirSync(project, { recursive: true });
+		const channel = catalog.create(project, undefined, "other-" + index);
+		stores.push(catalog.paths(channel).storage);
+	}
+	for (const [index, file] of stores.entries()) {
+		const session = createSession(await openNodeSqliteStorage(file));
+		try {
+			await session.commit(async tx => {
+				const { id: chat } = await tx.createConversation({ ownership: { kind: "ownerless" } });
+				await tx.appendEntry(AssistantEntry, chat, { model: [{ ...reply, usage: usage(index + 1, 0) }] });
+			}, context);
+		} finally { await session.close(context); }
+	}
+	const { rows, gaps } = await routingUsage();
+	expect(rows.map(row => row.input).sort()).toEqual([1, 2, 3, 4]);
+	const titles = new Set(rows.map(row => row.workspace));
+	expect(titles.size).toBe(4);
+	expect(titles).toContain("demo · aux");
+	const warnings = gaps.filter(gap => gap.message.includes("complete token counts"));
+	expect(warnings).toHaveLength(4);
+	expect(new Set(warnings.map(gap => gap.workspace))).toEqual(titles);
+	expect(JSON.stringify(gaps)).not.toContain(home);
+});
+
 test("reports stay inside the owner workspace and tolerate missing, inaccessible and invalid stores", async () => {
 	const { channel, project, storage } = setup();
 	const other = catalog.create(project, undefined, "someone");
@@ -283,7 +312,7 @@ test("reports stay inside the owner workspace and tolerate missing, inaccessible
 	writeFileSync(storage, "private broken database");
 	const report = await routingUsage();
 	expect(report.rows).toEqual([]);
-	expect(report.gaps).toEqual(["demo · Some chat usage is unavailable."]);
+	expect(report.gaps).toEqual([{ workspace: "demo", message: "Some chat usage is unavailable." }]);
 	rmSync(storage);
 	expect((await routingUsage()).gaps).toEqual([]);
 	git(project, "init", "-q");
@@ -340,8 +369,8 @@ test("missing counters are explicit, subscription charges stay unknown and corru
 		expect(result.rows[0]).toMatchObject({ partial: true, pricing: "unknown", costUsd: null });
 		expect(result.rows[1]).toMatchObject({ pricing: "subscription", costUsd: null });
 		expect(result.rows[2]).toMatchObject({ work: "recap", input: 99, pricing: "subscription", costUsd: null });
-		expect(result.gaps.join()).toContain("decisions");
-		expect(result.gaps.join()).toContain("complete token counts");
+		expect(result.gaps.map(gap => gap.message).join()).toContain("decisions");
+		expect(result.gaps.map(gap => gap.message).join()).toContain("complete token counts");
 		expect(JSON.stringify(result)).not.toContain("private");
 	} finally { await session.close(context); }
 });

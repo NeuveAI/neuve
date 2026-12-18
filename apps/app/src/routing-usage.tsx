@@ -40,6 +40,13 @@ const MEASURES: { value: Measure; label: string }[] = [
 ];
 const EMPTY: UsageFilter = { period: 7, work: "", workspace: "", model: "", account: "" };
 const NO_ROWS: RoutingUsageRow[] = [];
+const NO_GAPS: Gap[] = [];
+
+type Gap = RoutingUsage["gaps"][number];
+
+/** A workspace's own warnings and every report-wide one, or all of them when no workspace is chosen. */
+const gapsFor = (gaps: readonly Gap[], workspace: string) =>
+	workspace ? gaps.filter((gap) => gap.workspace === undefined || gap.workspace === workspace) : gaps;
 
 // Use the theme colours first, then fill the gaps between their hues for larger reports.
 const INKS = [
@@ -90,6 +97,7 @@ export function UsageView({ usage, error, busy, reload, models, onConnect, now, 
 	const options = useMemo(() => choices(rows), [rows]);
 	const series = useMemo(() => seriesFor(options, models), [options, models]);
 	const shown = useMemo(() => filterRows(rows, filter, today), [rows, filter, today]);
+	const gaps = useMemo(() => gapsFor(usage?.gaps ?? NO_GAPS, filter.workspace), [usage?.gaps, filter.workspace]);
 	const sum = useMemo(() => totals(shown), [shown]);
 	const lines = useMemo(() => ledger(shown, measure), [shown, measure]);
 	const bars = useMemo(() => daily(shown, measure, filter.period, today), [shown, measure, filter.period, today]);
@@ -196,7 +204,7 @@ export function UsageView({ usage, error, busy, reload, models, onConnect, now, 
 				{error && <Problem>{error}</Problem>}
 				{shown.length ? (
 					<>
-						<Summary sum={sum} gaps={usage.gaps} />
+						<Summary sum={sum} gaps={gaps} />
 						<div className="my-4">
 							<div className="mb-3 flex flex-wrap items-center justify-between gap-2">
 								<Segmented aria-labelledby={id} value={measure} options={MEASURES} onChange={setMeasure} />
@@ -228,7 +236,7 @@ export function UsageView({ usage, error, busy, reload, models, onConnect, now, 
 						{applied.length
 							? <Button variant="ghost" size="sm" onClick={reset}>Clear filters</Button>
 							: filter.period < 90 && <Button variant="ghost" size="sm" onClick={() => setFilter({ ...filter, period: 90 })}>Show 90 days</Button>}
-						<Gaps gaps={usage.gaps} />
+						<Gaps gaps={gaps} />
 					</div>
 				)}
 			</div>
@@ -255,7 +263,7 @@ function TokenCounts({ sum }: { sum: Totals }) {
 }
 
 /** Show what the dollar figure prices, including failures without tokens and records without counts. */
-function Summary({ sum, gaps }: { sum: Totals; gaps: readonly string[] }) {
+function Summary({ sum, gaps }: { sum: Totals; gaps: readonly Gap[] }) {
 	const [expanded, setExpanded] = useState(false);
 	const headline = costHeadline(sum);
 	const covered = sum.tokens - sum.subscription - sum.unpriced;
@@ -457,13 +465,16 @@ function DecisionLine({ decision }: { decision: RouteDecision }) {
 	);
 }
 
-function Gaps({ gaps }: { gaps: readonly string[] }) {
+/** Each warning with the workspace that reported it, when it has one. */
+function Gaps({ gaps }: { gaps: readonly Gap[] }) {
 	if (!gaps.length) return null;
 	return (
 		<section aria-label="Coverage gaps" className="flex flex-col gap-1">
 			<h4 className="text-xs font-medium">Coverage gaps</h4>
 			<ul className="flex flex-col gap-0.5 text-xs/relaxed text-muted-foreground">
-				{gaps.map((gap) => <li key={gap}>{gap}</li>)}
+				{gaps.map((gap, index) => (
+					<li key={index}>{gap.workspace === undefined ? gap.message : `${gap.workspace} · ${gap.message}`}</li>
+				))}
 			</ul>
 		</section>
 	);

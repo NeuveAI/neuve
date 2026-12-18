@@ -41,8 +41,18 @@ const samples = {
   },
   empty: { rows: [], gaps: [] },
   missing: {
-    rows: [{ ...report.rows[1], partial: true }, report.rows[4]],
-    gaps: ["One review receipt had no token counts."],
+    rows: [
+      { ...report.rows[1], partial: true, workspace: "demo" },
+      { ...report.rows[4], workspace: "demo · aux" },
+    ],
+    gaps: [
+      { workspace: "demo", message: "Some stores have no write-ahead log." },
+      {
+        workspace: "demo · aux",
+        message: "One review receipt had no token counts.",
+      },
+      { message: "Some routing decisions could not be displayed." },
+    ],
   },
 }
 
@@ -392,16 +402,34 @@ export const Gaps: Story = {
   args: { sample: "missing" },
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(
-      canvas.getByRole("button", { name: /1 coverage gap/ })
+      canvas.getByRole("button", { name: /3 coverage gaps/ })
     )
     await expect(
-      canvas.getByText("One review receipt had no token counts.")
+      canvas.getByText("demo · aux · One review receipt had no token counts.")
     ).toBeVisible()
     await userEvent.click(canvas.getByRole("radio", { name: "Cost" }))
     await expect(
       canvas.getByText("No call in this selection has a price.")
     ).toBeVisible()
     await expect(canvas.queryByText(/\$0\.00/)).toBeNull()
+    await userEvent.click(canvas.getByRole("button", { name: "Filter" }))
+    const panel = within(
+      await within(document.body).findByRole("dialog", {
+        name: "Usage filters",
+      })
+    )
+    await userEvent.selectOptions(panel.getByLabelText("Workspace"), "demo")
+    await userEvent.keyboard("{Escape}")
+    const gaps = within(canvas.getByRole("region", { name: "Coverage gaps" }))
+    await expect(
+      gaps.getAllByRole("listitem").map((item) => item.textContent)
+    ).toEqual([
+      "demo · Some stores have no write-ahead log.",
+      "Some routing decisions could not be displayed.",
+    ])
+    await expect(
+      canvas.getByRole("button", { name: /2 coverage gaps/ })
+    ).toBeVisible()
   },
 }
 

@@ -128,6 +128,8 @@ The report reads the owner's channel entries and review receipts, including capt
 
 Add **Input**, **Cache read**, **Cache write** and **Output** to get total tokens. Reasoning is already part of output. [OpenAI's prompt accounting](https://developers.openai.com/api/docs/guides/prompt-caching#monitor-cache-performance) includes cache hits and writes in the prompt. Ace subtracts both before showing input. [Anthropic's usage fields](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) already separate them. If a server omits cache detail, Ace treats the prompt as ordinary input for estimates. With vLLM, enable [per-request cache counts](https://docs.vllm.ai/en/stable/features/automatic_prefix_caching/) with `--enable-prompt-tokens-details` to distinguish reads. If the reported counts conflict, the chat keeps the answer and flags missing usage. Final reviews require consistent counts.
 
+The `gaps` list contains warnings with a `message` and, when known, a `workspace` matching the usage rows. Selecting a workspace keeps its warnings and any that apply to the whole report. A missing store may have no dates, models or accounts to filter by.
+
 Each row contains the tokens and cost for all the calls it covers. A review receipt can combine several calls. Failed and interrupted attempts have separate totals when recorded separately. In JSON, `calls` is the recorded count or `null` when a turn or an older total has no count. Sum each row's tokens and cost once.
 
 Enter all four prices in `endpoint.rates` in USD per million tokens for `input`, `output`, `cacheRead` and `cacheWrite`. If any price is unknown, omit `rates` entirely. Use zero only for a known free rate. Subscriptions have no API price.

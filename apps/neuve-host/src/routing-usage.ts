@@ -22,7 +22,7 @@ export async function routingUsage(): Promise<RoutingUsage> {
 	const { outcome } = await reports.run({
 		scope: "routing-usage", key,
 		run: async () => {
-			const value = await collectUsage().catch(() => ({ rows: [], gaps: ["The workspace catalog could not be read."] }));
+			const value = await collectUsage().catch(() => ({ rows: [], gaps: [{ message: "The workspace catalog could not be read." }] }));
 			return { kind: "succeeded", value };
 		},
 	});
@@ -43,7 +43,7 @@ async function read<A>(path: string, report: Projection, collect: (database: Dat
 
 async function collectUsage(): Promise<RoutingUsage> {
 	const rows: RoutingUsage["rows"] = [];
-	const gaps = new Set<string>();
+	const gaps: RoutingUsage["gaps"] = [];
 	const { home, user } = catalog;
 	const own = catalog.list().filter(channel => channel.owner === user && !channel.hosted && !channel.moving &&
 		isAbsolute(channel.project) && catalog.owns(channel.id));
@@ -57,22 +57,23 @@ async function collectUsage(): Promise<RoutingUsage> {
 	}
 	if (home === config.home) {
 		const opened = await projects.list([]).catch(() => {
-			gaps.add("Some open projects could not be read.");
+			gaps.push({ message: "Some open projects could not be read." });
 			return [];
 		});
 		for (const { path } of opened) if (!roots.has(path)) roots.set(path, []);
 	}
-	const names = new Map<string, number>();
+	const names = new Set<string>();
 	const stores = new Set<string>();
 	for (const [path, channels] of roots) {
 		const seen = new Set<string>();
 		const workspace = display(basename(path), "Project");
-		const disambiguate = (names.get(workspace) ?? 0) + 1;
-		names.set(workspace, disambiguate);
-		const title = disambiguate > 1 ? workspace + " (" + disambiguate + ")" : workspace;
+		let title = workspace;
+		for (let suffix = 2; names.has(title); suffix++) title = workspace + " (" + suffix + ")";
+		names.add(title);
+		const warnings = new Set<string>();
 		const append = (report: Projection) => {
 			for (const row of report.rows) rows.push(row);
-			for (const gap of report.gaps) gaps.add(title + " · " + gap);
+			for (const gap of report.gaps) warnings.add(gap);
 		};
 		for (const channel of channels) {
 			await setImmediate();
@@ -80,7 +81,7 @@ async function collectUsage(): Promise<RoutingUsage> {
 				if (catalog.home !== home || catalog.user !== user || !catalog.owns(channel.id)) continue;
 				const { storage } = catalog.paths(channel);
 				if (!existsSync(storage)) {
-					if (channel.active) gaps.add(title + " · Some chat usage is unavailable.");
+					if (channel.active) warnings.add("Some chat usage is unavailable.");
 					continue;
 				}
 				if (realpathSync(storage) !== join(realpathSync(home), "channels", channel.id, "channel.sqlite"))
@@ -91,12 +92,12 @@ async function collectUsage(): Promise<RoutingUsage> {
 				for (const response of responses) seen.add(response);
 				append(report);
 			} catch {
-				gaps.add(title + " · Some chat usage is unavailable.");
+				warnings.add("Some chat usage is unavailable.");
 			}
 		}
 
-		if (!isAbsolute(path) || !existsSync(join(path, ".git"))) continue;
 		try {
+			if (!isAbsolute(path) || !existsSync(join(path, ".git"))) continue;
 			const { database, directory } = await Effect.runPromise(resolveStoreLocation(path));
 			if (!existsSync(database)) continue;
 			const canonical = realpathSync(database);
@@ -109,10 +110,12 @@ async function collectUsage(): Promise<RoutingUsage> {
 			await read(database, report, db => reviewUsage(db, report, channels.map(c => c.id)));
 			append(report);
 		} catch {
-			gaps.add(title + " · Review usage is unavailable.");
+			warnings.add("Review usage is unavailable.");
+		} finally {
+			for (const message of warnings) gaps.push({ workspace: title, message });
 		}
 	}
 	if (catalog.home !== home || catalog.user !== user) throw new Error("The workspace changed during the read.");
 	rows.sort((left, right) => right.at.localeCompare(left.at));
-	return { rows, gaps: [...gaps] };
+	return { rows, gaps };
 }

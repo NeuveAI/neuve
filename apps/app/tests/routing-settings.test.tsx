@@ -444,7 +444,7 @@ test("usage drills from a route into each call's decision", async () => {
 			pricing: "estimated",
 			decision: { ...decision, source: "rule", rule: "Local recaps", reason: "Matched Local recaps." },
 		}],
-		gaps: ["One review receipt had no token counts."],
+		gaps: [{ message: "One review receipt had no token counts." }],
 	};
 	const element = await page();
 	expect(element.textContent).toContain("1,500");
@@ -478,14 +478,64 @@ test("a cost total with unpriced calls names what it covers without repeating it
 });
 
 test("a failed refresh after an empty load shows its error and keeps Refresh and the gaps", async () => {
-	usage = { rows: [], gaps: ["One review receipt had no token counts."] };
+	usage = { rows: [], gaps: [{ message: "One review receipt had no token counts." }, { workspace: "demo", message: "Some stores have no write-ahead log." }] };
 	const element = await page();
+	expect(element.textContent).toContain("demo · Some stores have no write-ahead log.");
 	usageFailure = "The host could not read usage.";
 	await click("Refresh");
 	await settle();
 	expect(element.querySelector("[role=alert]")?.textContent).toBe("The host could not read usage.");
 	expect(element.textContent).toContain("One review receipt had no token counts.");
 	expect(button("Refresh").disabled).toBe(false);
+});
+
+test("a workspace filter keeps that workspace's gaps and report-wide ones, never a neighbour's", async () => {
+	usage = {
+		rows: [
+			call({ workspace: "demo" }),
+			call({ workspace: "demo · aux" }),
+			call({ workspace: "project" }),
+			call({ workspace: "old", at: new Date(Date.now() - 10 * 86_400_000).toISOString() }),
+		],
+		gaps: [
+			{ workspace: "demo", message: "Demo store has no log." },
+			{ workspace: "demo · aux", message: "Aux store has no log." },
+			{ workspace: "project", message: "Project store has no log." },
+			{ message: "Records could not be read." },
+			{ workspace: "old", message: "Old store has no log." },
+		],
+	};
+	const element = await page();
+	const listed = () => [...element.querySelectorAll('[aria-label="Coverage gaps"] li')].map((value) => value.textContent);
+	const choose = async (workspace: string) => {
+		if (!document.querySelector("select[aria-label=Workspace]")) await click("Filter");
+		const select = document.querySelector<HTMLSelectElement>("select[aria-label=Workspace]")!;
+		const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value")!.set!;
+		await act(async () => {
+			setter.call(select, workspace);
+			select.dispatchEvent(new window.Event("change", { bubbles: true }));
+		});
+	};
+	await click("Breakdown5 coverage gaps");
+	expect(listed()).toEqual([
+		"demo · Demo store has no log.",
+		"demo · aux · Aux store has no log.",
+		"project · Project store has no log.",
+		"Records could not be read.",
+		"old · Old store has no log.",
+	]);
+	await choose("demo");
+	expect(button("Breakdown2 coverage gaps").getAttribute("aria-expanded")).toBe("true");
+	expect(listed()).toEqual(["demo · Demo store has no log.", "Records could not be read."]);
+	await choose("demo · aux");
+	expect(listed()).toEqual(["demo · aux · Aux store has no log.", "Records could not be read."]);
+	await act(async () => button("Remove Workspace filter, demo · aux").click());
+	expect(listed()).toHaveLength(5);
+	await choose("project");
+	expect(listed()).toEqual(["project · Project store has no log.", "Records could not be read."]);
+	await choose("old");
+	expect(element.textContent).toContain("Nothing matches these filters.");
+	expect(listed()).toEqual(["Records could not be read.", "old · Old store has no log."]);
 });
 
 const line = (text: string) =>
