@@ -248,7 +248,9 @@ test("turning on agent access under Full access names the access that was confir
 	publish(CHANNEL, { permissions: full });
 	await render("me");
 	await click(agentAccess());
-	expect(document.body.textContent).toContain("Full access is on");
+	expect(dialogs().at(-1)!.textContent).toContain(
+		"Full access is on. Commands and file changes run automatically, with your files, credentials and network.",
+	);
 	await click(named("Turn on")!);
 	expect(sent).toEqual([{
 		op: "share",

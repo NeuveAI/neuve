@@ -183,7 +183,7 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 									placeholder={owner ? example : "None"}
 									aria-invalid={!!problems[key] || undefined}
 									aria-describedby={problems[key] && `${id}-${key}-problem`}
-									className="min-h-10 w-full resize-y rounded-md squircle border border-input bg-input/20 px-2 py-1 font-mono text-xs/relaxed outline-none placeholder:text-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 read-only:bg-transparent aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20 dark:bg-input/30 dark:read-only:bg-transparent"
+									className="min-h-10 w-full resize-y rounded-md squircle border border-input bg-input/20 px-2 py-1 font-mono text-xs/relaxed outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 read-only:bg-transparent aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20 dark:bg-input/30 dark:read-only:bg-transparent"
 									onChange={(event) => setText({ ...text, [key]: event.target.value })}
 								/>
 								{problems[key] && (
