@@ -93,7 +93,7 @@ Existing sessions keep their model or stop if it loses access. Start a new chat 
 
 A provider rejection holds the model until the reported reset or a newer allowance report. Without a reset time, the rejection expires after 15 minutes. Capacity then counts as unknown, and the provider may still reject a new request. Retry held work explicitly.
 
-If a server sends `Retry-After` with a rate limit or service outage, Automatic skips that deployment for the requested interval. A chat bound to it stays on hold. Try again after the wait shown in routing.
+If a server sends `Retry-After` with a rate limit or service outage, Automatic skips that deployment for the requested interval. If multiple workers receive different deadlines, the latest deadline applies, even after a restart. A chat bound to that deployment stays on hold. Try again after the wait shown in routing.
 
 If a server sends incomplete tool arguments or repeats the same tool and arguments in one response, Ace and Neuve run none of those calls. A model can issue distinct calls together and repeat a call after seeing the result.
 

@@ -1,8 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import {
   chmodSync,
+  cpSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -10,7 +12,12 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Endpoint, emptyRouting, endpointRef } from "../src/routing.ts";
+import {
+  type Endpoint,
+  emptyRouting,
+  endpointRef,
+  routingVersion,
+} from "../src/routing.ts";
 import {
   checkEndpointKey,
   endpointFetch,
@@ -267,6 +274,51 @@ test("a failed request preserves retry delay without echoing provider content or
   expect(readRouting(root)).toEqual(config);
   expect(result.headers.has("x-detail")).toBe(false);
   expect(await result.text()).toBe("");
+});
+
+test("overlapping workers keep the latest server deadline, even when the shorter wait publishes last", async () => {
+  const first = storage();
+  const second = storage();
+  const later = Math.floor(Date.now() / 1000) * 1000 + 300_000;
+  const reject = async (home: string, deadline: number) => {
+    const send = endpointFetch(
+      server,
+      Object.assign(
+        async () =>
+          new Response(null, {
+            status: 503,
+            headers: { "retry-after": new Date(deadline).toUTCString() },
+          }),
+        { preconnect: fetch.preconnect },
+      ),
+      home,
+    );
+    await send(server.baseUrl + "/chat/completions", {
+      method: "POST",
+      headers: { authorization: "Bearer synthetic" },
+    });
+  };
+  // Stage both publications from the same empty state so neither can observe the other.
+  await reject(first.root, later);
+  await reject(second.root, later - 60_000);
+  const retry = (root: string) => join(neuveFolder(root), "routing", "retry");
+  cpSync(retry(second.root), retry(first.root), { recursive: true });
+  const ref = endpointRef(server);
+  expect(endpointRetryAt(ref, first.root)).toBe(later);
+  await reject(first.root, later);
+  await reject(first.root, later - 30_000);
+  expect(endpointRetryAt(ref, first.root)).toBe(later);
+  await reject(first.root, later + 60_000);
+  expect(endpointRetryAt(ref, first.root)).toBe(later + 60_000);
+  const folder = join(
+    retry(first.root),
+    routingVersion([ref.provider, ref.modelId]),
+  );
+  expect(readdirSync(folder)).toHaveLength(1);
+  // An upgrade must also honor a longer hold already in the single snapshot.
+  writeFileSync(folder + ".json", String(later + 120_000), { mode: 0o600 });
+  expect(endpointRetryAt(ref, first.root)).toBe(later + 120_000);
+  expect(readRouting(first.root)).toEqual(first.config);
 });
 
 test("the wire grammar omits unsupported patterns and oversized repetitions without changing the source schema", () => {

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
@@ -18,10 +18,12 @@ import {
 import {
   neuveFolder,
   missing,
+  privateDirectory,
   privateParents,
   privatePath,
   readStoredJson,
   refuseCredentials,
+  unlinkIfPresent,
   writeJson,
 } from "./store/files.ts";
 export { endpointTools } from "./endpoint-tools.ts";
@@ -262,21 +264,62 @@ export function endpointSchema(schema: unknown): unknown {
   );
 }
 
-const retryPath = (home: string, model: RouteRef) =>
+const retryFolder = (home: string, model: RouteRef) =>
   join(
     neuveFolder(home),
     "routing",
     "retry",
-    routingVersion([model.provider, model.modelId]) + ".json",
+    routingVersion([model.provider, model.modelId]),
   );
 
-/** Workers share the server's deadline for this deployment. A transient observation never changes the policy version. */
+function deadlines(home: string, folder: string) {
+  privateParents(home, folder);
+  try {
+    return readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
+      const time = Number(entry.name);
+      return entry.isFile() &&
+        Number.isSafeInteger(time) &&
+        time > 0 &&
+        String(time) === entry.name
+        ? [time]
+        : [];
+    });
+  } catch (error) {
+    if (missing(error)) return [];
+    throw error;
+  }
+}
+
+/** Publish each distinct deadline before retiring shorter waits. Concurrent workers cannot shorten one another's hold. */
+function rememberRetry(home: string, model: RouteRef, until: number) {
+  const folder = retryFolder(home, model);
+  privateDirectory(home, folder);
+  try {
+    writeFileSync(join(folder, String(until)), "", { flag: "wx", mode: 0o600 });
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "EEXIST"))
+      throw error;
+  }
+  const times = deadlines(home, folder);
+  const latest = Math.max(...times);
+  for (const time of times) {
+    if (time < latest) unlinkIfPresent(join(folder, String(time)));
+  }
+}
+
+/** The server's wait belongs to the deployment, independent of the version of the routing policy. */
 export function endpointRetryAt(
   model: RouteRef,
   home = isolatedSettings() ?? homedir(),
 ) {
   if (!isEndpoint(model.provider)) return;
-  return readStoredJson(home, retryPath(home, model), z.int().positive())?.data;
+  const folder = retryFolder(home, model);
+  const previous = readStoredJson(
+    home,
+    folder + ".json",
+    z.int().positive(),
+  )?.data;
+  return Math.max(previous ?? 0, ...deadlines(home, folder)) || undefined;
 }
 
 /** Keep the SDK and the capture transport on the approved path. Redirects require a new explicit destination. */
@@ -327,9 +370,7 @@ export function endpointFetch(
           endpoint.verified &&
           (result.status === 429 || result.status === 503)
         ) {
-          const model = endpointRef(endpoint);
-          if (until > (endpointRetryAt(model, home) ?? 0))
-            writeJson(home, retryPath(home, model), Math.ceil(until));
+          rememberRetry(home, endpointRef(endpoint), Math.ceil(until));
         }
         return new Response(null, {
           status: result.status,
