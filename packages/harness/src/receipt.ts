@@ -91,9 +91,13 @@ export interface ReceiptInput {
   readonly records: ReadonlyArray<RunLogRecord>;
 }
 
+/** Older calls have no dispatch marker. Only a confirmed local stop can be excluded. */
+const providerCall = (record: RunLogRecord) =>
+  record.type === "model.call" && record["dispatched"] !== false;
+
 /** Refusals consume completed turns; older logs kept only the raw provider stop reason. */
 export const isCompletedModelCall = (record: RunLogRecord) =>
-  record.type === "model.call" &&
+  providerCall(record) &&
   record["finishReason"] !== "aborted" &&
   (record["finishReason"] !== "error" ||
     record["refused"] === true ||
@@ -106,7 +110,7 @@ function groupCalls(records: readonly RunLogRecord[]) {
   const aborted: RunLogRecord[] = [];
   const completed: RunLogRecord[] = [];
   for (const record of records) {
-    if (record.type !== "model.call") continue;
+    if (!providerCall(record)) continue;
     if (isCompletedModelCall(record)) completed.push(record);
     else if (record["finishReason"] === "aborted") aborted.push(record);
     else failed.push(record);
@@ -471,7 +475,7 @@ export const buildReceipt = (input: ReceiptInput): Receipt => {
   const usedFloor =
     observed.some((r) => r.floor === 1) ||
     records.some((r) => r.type === "budget.floor" && r.floor === 1);
-  const calls = records.filter((record) => record.type === "model.call");
+  const calls = records.filter(providerCall);
   const attempts = records.filter((record) => record.type === "run.started");
   const preflight = [...records]
     .reverse()

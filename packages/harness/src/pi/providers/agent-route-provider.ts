@@ -28,7 +28,12 @@ import {
   type CredentialCapture,
 } from "./credential-evidence.ts";
 import { routeModel } from "./route-model.ts";
-import { endpointRef, retryAfterAt } from "@neuve/runtime/routing";
+import {
+  endpointRef,
+  retryAfterAt,
+  type RouteRef,
+} from "@neuve/runtime/routing";
+import { callSlotOf, type CallSlot } from "../call-slots.ts";
 import { waitForRetry } from "./retry-admission.ts";
 import type { RouteAdmission } from "./route-admission.ts";
 export { routeModel } from "./route-model.ts";
@@ -250,33 +255,109 @@ const routeProvider = (
     : anthropicProvider(route, options, id, dispatchOf);
 };
 
+/** When the deployment's shared pause ends, as any worker published it. */
+const pausedUntil = (ref: RouteRef) => endpointRetryAt(ref) ?? 0;
+
+/**
+ * One wait for the deployment's shared pause, with the call's model-call slot given back, then a
+ * slot taken again. Callers loop on `pausedUntil`, so their last check runs just before they go on.
+ */
+const waitOutPause = async (
+  ref: RouteRef,
+  until: number,
+  log: RunLog | undefined,
+  signal: AbortSignal | undefined,
+  slot: CallSlot | undefined,
+) => {
+  slot?.giveBack();
+  await logTimed(
+    log,
+    "harness.route.retry-after.wait",
+    { "harness.retry_at": new Date(until).toISOString() },
+    () => waitForRetry(until, signal, () => pausedUntil(ref)),
+  );
+  await slot?.takeBack(signal);
+};
+
+/** The call is still wanted and its route still allowed; a call refused here gives its slot back unused. */
+const admitToRoute = (
+  ref: RouteRef,
+  signal: AbortSignal | undefined,
+  slot: CallSlot | undefined,
+) => {
+  try {
+    signal?.throwIfAborted();
+    try {
+      enforceRoute(ref);
+    } catch (error) {
+      throw new RouteBindingError(messageOf(error));
+    }
+  } catch (error) {
+    slot?.giveBack();
+    throw error;
+  }
+};
+
 /** Both coding and review requests honor the deployment's shared pause before binding and again before capture. */
 const endpointAdmission = (
   route: CompatibleRouteConfig,
   log: RunLog | undefined,
   inner: RouteAdmission | undefined,
+  slot: CallSlot | undefined,
 ): RouteAdmission => {
   const ref = endpointRef(route.endpoint);
   return {
     async wait(signal) {
       await inner?.wait(signal);
-      const until = endpointRetryAt(ref) ?? 0;
-      if (until > Date.now())
-        await logTimed(
-          log,
-          "harness.route.retry-after.wait",
-          { "harness.retry_at": new Date(until).toISOString() },
-          () => waitForRetry(until, signal, () => endpointRetryAt(ref) ?? 0),
-        );
-      try {
-        enforceRoute(ref);
-      } catch (error) {
-        throw new RouteBindingError(messageOf(error));
-      }
+      for (
+        let until = pausedUntil(ref);
+        until > Date.now();
+        until = pausedUntil(ref)
+      )
+        await waitOutPause(ref, until, log, signal, slot);
+      admitToRoute(ref, signal, slot);
     },
     observe: (header, receivedAt, status) =>
       inner?.observe(header, receivedAt, status),
   };
+};
+
+/**
+ * A compatible call's last step to the wire, after its body is read and its request recorded. It
+ * waits out the deployment's shared pause without holding a model-call slot, then checks the pause,
+ * the cancellation and the route's policy, marks the call sent and hands it to `fetch` with no
+ * await in between.
+ */
+const endpointWire = (
+  route: CompatibleRouteConfig,
+  call: Call,
+  log: RunLog | undefined,
+  touch: (next: StallPhase) => void,
+  slot: CallSlot | undefined,
+  fetch: typeof globalThis.fetch = globalThis.fetch,
+): typeof globalThis.fetch => {
+  const ref = endpointRef(route.endpoint);
+  return Object.assign(
+    async (
+      input: Parameters<typeof globalThis.fetch>[0],
+      init?: RequestInit,
+    ) => {
+      const signal = init?.signal ?? undefined;
+      for (
+        let until = pausedUntil(ref);
+        until > Date.now();
+        until = pausedUntil(ref)
+      ) {
+        touch("admission");
+        await waitOutPause(ref, until, log, signal, slot);
+        touch("headers");
+      }
+      admitToRoute(ref, signal, slot);
+      call.telemetry.sent();
+      return fetch(input, init);
+    },
+    { preconnect: fetch.preconnect },
+  );
 };
 
 /** The provider to register with `Models.setProvider` for one agent conversation. */
@@ -714,7 +795,8 @@ const observedFetch = (
       });
     signal?.throwIfAborted();
     enforceRoute(reviewRouteRef(target.route));
-    call.telemetry.sent();
+    // A compatible endpoint's own last step before the wire marks its calls sent (`endpointWire`).
+    if (target.route.provider !== "compatible") call.telemetry.sent();
     let response = await base(input, { ...init, redirect: "error" });
     call.telemetry.headers();
     const receivedAt = Date.now();
@@ -1603,14 +1685,21 @@ const compatibleProvider = (
   dispatchOf: DispatchOf,
 ) => {
   const { endpoint } = route;
-  const admission = endpointAdmission(route, options.log, options.admission);
   const model = { ...routeModel(route), provider: id };
   const stream = (
     target: Model<Api>,
     context: TranscriptContext,
     streamOptions?: OpenAICompletionsOptions,
-  ) =>
-    runCall({
+  ) => {
+    // Held by `limitProvider` when the run limits model calls; given back while a pause is waited out.
+    const slot = callSlotOf(streamOptions);
+    const admission = endpointAdmission(
+      route,
+      options.log,
+      options.admission,
+      slot,
+    );
+    return runCall({
       log: options.log,
       route,
       model: target,
@@ -1679,7 +1768,17 @@ const compatibleProvider = (
             if (problem) return { kind: "invalid_request", detail: problem };
           };
           const captured = observedFetch(
-            endpointFetch(endpoint, options.fetch),
+            endpointFetch(
+              endpoint,
+              endpointWire(
+                route,
+                call,
+                options.log,
+                touch,
+                slot,
+                options.fetch,
+              ),
+            ),
             call,
             { route, model: target, dispatch },
             openAiRequestId,
@@ -1771,6 +1870,7 @@ const compatibleProvider = (
         return { scope: dispatch.scope, open };
       },
     });
+  };
   const streams: ProviderStreams = { stream, streamSimple: stream };
   return createProvider({
     id,

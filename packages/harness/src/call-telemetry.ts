@@ -192,6 +192,10 @@ export class CallTelemetry {
       (raw !== undefined && Object.keys(raw).length > 0);
     const partial = this.completion && !this.completion.complete;
     this.write("model.call", {
+      // Keep local stops in the run log without charging an interrupted wait as a provider attempt.
+      ...(this.completion &&
+        !this.sentAt &&
+        !reported && { dispatched: false }),
       streamEndAt: this.streamEndAt,
       settledAt: new Date().toISOString(),
       latencyMs: Math.max(0, Date.now() - Date.parse(this.startedAt)),
