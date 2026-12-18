@@ -1,4 +1,5 @@
 import { clientBudget } from "./local.ts";
+import { repositoryOwner } from "./owner.ts";
 import { POOL_JOB_TEXT_MAX, type Grant, type Pool } from "./scheduler.ts";
 
 export class LanePoolAlreadyHeld extends Error {}
@@ -49,6 +50,24 @@ export async function acquirePool(input: {
       else input.onWaiting?.("Waiting for a current runtime engine.");
     },
   );
+}
+
+/** Native agents and their guests draw from the same pool and inherit an enclosing agent or lane. */
+export function acquireAgent(input: {
+  folder: string;
+  command: string;
+  signal: AbortSignal;
+  onQueued?: () => void;
+}) {
+  return acquirePool({
+    pool: "agent",
+    owner: repositoryOwner(input.folder),
+    command: [input.command],
+    cwd: input.folder,
+    held: process.env.NEUVE_POOLS_HELD,
+    signal: input.signal,
+    ...(input.onQueued && { onQueued: input.onQueued }),
+  });
 }
 
 export function poolsHeld(pool: Pool, held: string | undefined) {

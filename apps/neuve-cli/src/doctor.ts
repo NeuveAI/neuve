@@ -1,4 +1,4 @@
-import { containerStep } from "./apple-container.ts";
+import { isolateSteps, kataState, linuxIsolation } from "./isolate-runtime.ts";
 import {
   assessLocalGitEnvironment,
   describeGitReadAssessment,
@@ -55,7 +55,7 @@ import { gitAvailability, xcodeToolsPath } from "./git-available.ts";
  * request is made of its own, and a credential is named but its value never printed. The programs it starts
  * are named: Git and the Graph engine for their versions, `claude --version`, and the Codex the
  * codex account runs (the stored path, else the PATH's `codex`), once as its app server for its
- * version, which sends no model request.
+ * version, which sends no model request. On Linux, Ace also reads the local Docker runtime list.
  */
 export type DoctorCheck = Readonly<{
   check: string;
@@ -481,7 +481,17 @@ export const inspectDoctor = async (input: {
 
   if (prefix !== undefined) {
     const ace = await inspectInstalledAce(prefix, input.version);
-    if (ace.kind === "ready") checks.push(ok("Ace's coding app", ace.app));
+    if (ace.kind === "ready") {
+      checks.push(ok("Ace's coding app", ace.app));
+      if (process.platform === "linux") {
+        const state = kataState(process.env.PATH ?? "");
+        checks.push({
+          check: "Ace isolation",
+          status: state === "ready" ? "ok" : "warning",
+          detail: linuxIsolation(state),
+        });
+      }
+    }
     if (ace.kind === "incomplete")
       checks.push({
         check: "Ace's coding app",
@@ -607,7 +617,8 @@ export const DOCTOR_HELP = `Usage: neuve doctor [--repo <path>] [--json]
   sign-in, the background worker, the agent programs setup looks for, and whether the
   installed Neuve skill is older than this neuve. Each problem comes with its fix. It only
   reads, makes no network request of its own, and names credentials without printing them.
-  The programs it starts, only to ask their versions: Git, the Graph engine, claude --version,
+  On Linux with Ace it also checks local Docker runtime registration for Kata Containers.
+  The programs it starts to ask their versions: Git, the Graph engine, claude --version,
   and the Codex the codex account runs (the stored path, else the codex on PATH), once as its
   app server, with no model request. Exits 1 when something is missing.
 `;
@@ -677,7 +688,7 @@ const stepsCheck = async (
     await pendingSteps(
       machineSteps(
         async () => "checked",
-        containerStep(plainScreen(async () => {})),
+        ...isolateSteps(plainScreen(async () => {})),
       ),
       machineStepsRecord(home),
     ),

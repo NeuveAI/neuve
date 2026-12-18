@@ -52,7 +52,16 @@ export function hostNotRunning(port: number, message: string): CliFailure {
 export async function local<T>(request: HostRequest, port?: number): Promise<T> {
 	const client = await gateway(port);
 	try {
-		return await within(client.request<T>(request));
+		const reply = client.request<T>(request);
+		const cleanup = request.op === "delete" || (request.op === "archive" && request.archived);
+		if (!cleanup) return await within(reply);
+
+		// Saving each guest can take longer than a short request. The gateway checks for silence while we wait.
+		const stalled = Promise.withResolvers<never>();
+		const unsubscribe = client.subscribe(() => {
+			if (client.stalled) stalled.reject(new Error("The host stopped responding. Channel cleanup may still be running."));
+		});
+		return await Promise.race([reply, stalled.promise]).finally(unsubscribe);
 	} finally {
 		client.close();
 	}

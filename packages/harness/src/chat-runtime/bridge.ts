@@ -176,7 +176,6 @@ type AgentAdmission = (
 type Live = {
   owner: string;
   chat?: ConversationId;
-  holdsAgent?: boolean;
   approvals: Map<string, LiveApproval>;
   approvalWatch?: () => Promise<void>;
   approvalEnd?: "stopped";
@@ -228,10 +227,11 @@ type Live = {
 export interface BridgeOptions {
   registry: RuntimeRegistryShape;
   askAgent?(input: {
+    chat: number;
     folder: string;
     command: string;
     signal: AbortSignal;
-    onQueued: () => void;
+    onQueued?: () => void;
   }): Promise<Pick<Grant, "release"> | undefined>;
   channel?: string | undefined;
   /**
@@ -317,11 +317,6 @@ export class ChatRuntimeBridge {
   }
   attachAgentAdmission(admission: AgentAdmission) {
     this.agentAdmission = admission;
-  }
-  holdsAgent(chat: number): boolean {
-    for (const live of this.sessions)
-      if (live.chat === chat && live.holdsAgent) return true;
-    return false;
   }
   identify(
     messages:
@@ -1049,11 +1044,12 @@ export class ChatRuntimeBridge {
           gen.chat !== undefined && runtime !== "pi"
             ? this.agentAdmission?.(gen.chat)
             : undefined;
-        if (askAgent && admission) {
+        if (askAgent && admission && gen.chat !== undefined) {
           if (folder === undefined)
             throw new Error("The agent has no working folder.");
           let queued: Promise<void> | undefined;
           const held = await askAgent({
+            chat: gen.chat,
             folder,
             command: runtime === "claude-code" ? "claude" : runtime,
             signal,
@@ -1061,18 +1057,13 @@ export class ChatRuntimeBridge {
               queued ??= admission.queued();
             },
           });
-          if (held) {
-            live.holdsAgent = true;
+          if (held)
             await Effect.runPromise(
               Scope.addFinalizer(
                 scope,
-                Effect.promise(async () => {
-                  live.holdsAgent = false;
-                  await held.release();
-                }),
+                Effect.promise(async () => held.release()),
               ),
             );
-          }
           await queued;
           signal.throwIfAborted();
           await admission.admitted();

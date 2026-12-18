@@ -14,6 +14,7 @@ import {
   StoreMissing,
 } from "@neuve/records-core";
 import { budgetDirectory } from "@neuve/records-core/budget-directory";
+import { CliFailure } from "@neuve/runtime/failure";
 import type { QueryRecorded } from "@neuve/records-schema";
 import { requesterAttribution, type Requester } from "@neuve/harness/request";
 import { resolveCommit } from "../../../packages/harness/src/git.ts";
@@ -34,7 +35,8 @@ import {
   type RunLogRecord,
 } from "@neuve/harness/run-log";
 import { discoverSearchGraphBinary } from "@neuve/harness/search-config";
-import { describeFailure, withStore } from "./records-cli.ts";
+import { describeFailure } from "./records-cli.ts";
+import { withProjectStore } from "./setup-status.ts";
 import type { QueryInvocation } from "./boundary.ts";
 import {
   openQueryCycle,
@@ -703,7 +705,7 @@ const recordQuery = async (
 ): Promise<RecordedQuery> => {
   const scopeWriteFailures: RunLogRecord[] = [];
   const result = await Effect.runPromiseExit(
-    withStore(request.repository, "write", (location) => {
+    withProjectStore(request.repository, "write", (location) => {
       diagnostics.location = location;
       return Effect.gen(function* () {
         const requester =
@@ -799,7 +801,10 @@ const recordQuery = async (
     writeDiagnostic(diagnostics, failure);
   if (result._tag === "Success") return result.value;
   const error = Option.getOrUndefined(Cause.findErrorOption(result.cause));
-  if (error instanceof StoreMissing) {
+  if (
+    error instanceof StoreMissing ||
+    (error instanceof CliFailure && error.reason === "setup_required")
+  ) {
     delete diagnostics.location;
     return { reason: "no Records store was found" };
   }

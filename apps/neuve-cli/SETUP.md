@@ -20,7 +20,9 @@ Install with `--with ace` and start `neuve workspace --loopback --repo "$PWD"`. 
 
 If there is no graphical opener or the browser doesn't open, run `neuve ace open link` in a private terminal. Paste the entire link into a browser on the same machine. It grants owner access. Keep it out of logs, chat and screenshots. The command refuses redirected input or output and `--json`.
 
-Commands and edits run in Git worktrees with your Linux user permissions. There is no VM boundary. Only give trusted people access. Use `neuve auth list` to check accounts. Saving keys in the desktop keyring requires libsecret and an unlocked Secret Service on the session bus.
+For a separate micro-VM per chat, [configure Kata Containers](#isolates) before creating the channel. Without it commands and edits run in host worktrees with your Linux user permissions. Only give trusted people access.
+
+Use `neuve auth list` to check accounts. Run `neuve ace models` while the workspace is running to include its signed-in accounts. On a headless server the standalone command can fail if it cannot read the desktop keyring. Reading or saving keys there requires libsecret and an unlocked Secret Service on the session bus.
 
 With a reachable systemd user manager the installer registers `dev.neuve.worker.timer`. Check it with `systemctl --user status dev.neuve.worker.timer`. Use `--no-agent` to skip registration. Without a user manager you can still start work on demand. Run `neuve worker start` in the repository to pick up pending jobs. The worker exits when idle.
 
@@ -61,6 +63,23 @@ Setup changes only `review.route`: every other setting stays as it was. It refus
 An earlier setup wrote `config.json`, `initial-index.json` and the links `bin/neuve` and `bin/neuve-graph` to `neuve/` in the working tree and added `/neuve/` to the local Git exclude file. Neuve's own record there still counts, so such a repository stays set up. The next `neuve setup` removes that folder only when every part is provably Neuve's: real folders, its own record naming those links and this repository, links where it names them, an index it wrote, and nothing Git tracks. Otherwise it leaves the folder as it is and says so in one line; a project's own `neuve/` folder never stops setup. The exclude line stays; it is harmless. Files from the removed review stack (`neuve/backend.env`, `neuve/acp-initialize.json`, `neuve/ledger.sqlite`, `neuve/cache/graph/`) are not read, and you may delete them.
 
 ## Isolates
+
+On Linux x64 and arm64, Ace can run each chat in a separate Linux micro-VM with its own clone. Each running chat requests 8 GiB of memory and up to two CPUs. The VM stops when the turn ends and its calls finish. The next turn can resume the same clone.
+
+A VM and its agent share one place in the [agent pool](../../architecture/decisions/0019-agent-control-plane.md#the-engine). When the pool is full the guest waits before booting. Run `neuve jobs` on the workspace host to see running and waiting jobs. The default cap is based on CPU threads. If memory is tight, export `NEUVE_AGENT_POOL` with a smaller positive integer in every shell that starts Neuve or Ace. The first command to start the engine sets the cap for its lifetime.
+
+Setup and upgrade check for the optional runtime. They do not install privileged software, restart Docker or grant access to its socket. [Docker daemon access carries root privileges](https://docs.docker.com/engine/install/linux-postinstall/), so only use a trusted local Engine.
+
+- Check that the Linux host has `/dev/kvm`. Inside a VM this requires nested virtualization.
+- Have the administrator install [Kata Containers and register the QEMU shim as `kata` with Docker Engine](https://github.com/kata-containers/kata-containers/blob/main/docs/installation.md#use-kata-containers-with-docker). Ace uses Docker 26 or later at `unix:///var/run/docker.sock`, regardless of the current Docker context. Install Docker Buildx for the first image build. Ace uses the default local builder and creates guests without copying Docker's client proxy settings.
+- From the account running Ace, compare the two boot IDs below. They must differ. The second command downloads the guest base image if needed and removes the test VM when it exits.
+
+```sh
+cat /proc/sys/kernel/random/boot_id
+docker --host=unix:///var/run/docker.sock run --rm --runtime=kata oven/bun:1.4.4 cat /proc/sys/kernel/random/boot_id
+```
+
+Run `neuve doctor` to check registration, then restart the workspace and create a new channel. Existing host channels stay in their worktrees. If the runtime is unavailable at workspace startup, chats use host worktrees with your permissions, including previously isolated channels when their workers start. Only work already sent to the host can move. An isolated chat whose VM fails to boot or shares the host's kernel runs no command. Check the workspace log for `isolate.unavailable` and correct the runtime before retrying.
 
 On a Mac with Apple silicon and macOS 26 or later, setup and `neuve setup upgrade` offer, once per machine, to install Apple's `container` with Homebrew and start it (`container system start --enable-kernel-install`), or only to start it when it is installed. Without Homebrew, setup names its signed package at <https://github.com/apple/container/releases>. When the container answers as `neuve workspace` starts (started first when it is installed but stopped), each chat's commands and file edits run in its own isolate, a micro-VM with its own clone of the chat's folder. Declined, missing, or on a Mac that can't run it, chats work in the Mac's folders. `neuve doctor` lists the step while it waits for an answer.
 

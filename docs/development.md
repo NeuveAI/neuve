@@ -76,7 +76,7 @@ Run the [signed-in Linux check](#signed-in-linux-check) on both architectures be
 
 ### Signed-in Linux check
 
-The [live check](../tests/release/linux-live.ts) spends model usage for one Ace turn and one Neuve review. Run it only with authorization, outside CI, on each native Linux host with the verified release pair first on `PATH`. Use a dedicated test user with an existing [Neuve ChatGPT sign-in and OpenAI review route](../apps/neuve-cli/SETUP.md#review-settings). Check `neuve auth status openai` locally. The check never signs in or changes the review route. Linux chats have the user's host permissions.
+The [live check](../tests/release/linux-live.ts) spends model usage for one Ace turn and one Neuve review. Run it only with authorization, outside CI, on each native Linux host with the verified release pair first on `PATH`. Use a dedicated test user with an existing [Neuve ChatGPT sign-in and OpenAI review route](../apps/neuve-cli/SETUP.md#review-settings). Check `neuve auth status openai` locally. The check never signs in or changes the review route. Without [Kata and KVM](../apps/neuve-cli/SETUP.md#isolates), chats run with the user's host permissions.
 
 From the prepared release checkout with the pinned Bun and dependencies installed, run the following command. Bun drives the check. The installed binary runs the workspace, chat and review.
 
@@ -149,6 +149,30 @@ The [review settings](../packages/harness/src/settings.ts) supply the coding pro
 The installed `neuve` remains separate. `bun run dev` continues to start only the web app.
 
 The [pi implementation map](../architecture/decisions/0014-ace-style-pi-harness.md#implementation-entrypoints) links the runtime and capture contract. The transition scope in the maintainers' Linear (NEU-50) holds acceptance and current status. The owner counted the port's regression validation as passed on 23 November 2026 ([decisions record](../process/decisions.md#area-17-the-owners-rulings-on-returning-23-november-2026)).
+
+## Exercise the local micro-VM runtime
+
+With the [optional VM runtime configured](../apps/neuve-cli/SETUP.md#isolates), run the [registration check](../apps/neuve-cli/tests/ace-isolation.test.ts) and [live isolate test](../apps/neuve-host/tests/isolate-runtime.test.ts) from the root. The test builds the guest image if missing, checks distinct kernels, separate clones and read-only mounts, pushes a commit, resumes a draft after a cold boot and reads it back from the host snapshot after teardown. The two disposable chats use no model account. By default these tests start no VM.
+
+```sh
+NEUVE_TEST_MICROVM=1 NEUVE_MODE=check bun scripts/test-budget.ts apps/neuve-cli/tests/ace-isolation.test.ts apps/neuve-host/tests/isolate-runtime.test.ts
+```
+
+A Linux VM needs nested KVM to host Kata. Check the [two boot IDs](../apps/neuve-cli/SETUP.md#isolates) there first. The [x64 CI job](../.github/workflows/isolates.yml) uses Kata's stock QEMU configuration. On an arm64 Linux VM inside Apple Virtualization, QEMU could not set the host CPU's PMU property and the guest was slow to start through UEFI. The disposable test host used `cpu_features = ""`, direct kernel boot (`firmware = ""`) and `reconnect_timeout_ms = 120000` in Kata's QEMU configuration.
+
+If even a simple command takes seconds on [nested Apple silicon](https://github.com/openai/tart/issues/1340), check the QEMU guest memory mapping in `/proc/<pid>/smaps` on the Linux host. A nonzero `ShmemPmdMapped` shows that Linux mapped shared guest memory in large pages. If it stays at zero with guest RAM backed by `/dev/shm`, check both the [tmpfs huge page policy](https://docs.kernel.org/admin-guide/mm/transhuge.html#tmpfs-mounts) and [QEMU's `memory-backend-file` alignment](https://www.qemu.org/docs/master/system/invocation.html). The disposable host used `huge=within_size` and `align=2M` together. Ace leaves host tuning to the administrator.
+
+### Check the plan and review across guests
+
+This check uses a model account. Use an installed Linux build with Ace, a disposable Git project and a bare local `origin` so all pushes stay on the test machine. Start `neuve workspace --loopback --repo "$PWD"` after [checking the guest kernel](../apps/neuve-cli/SETUP.md#isolates). In a new channel, ask for a small change with a failing example and a test command. Leave an untracked file in the planning chat and approve the test plan.
+
+Have the planning agent, implementer and reviewer each report `cat /proc/sys/kernel/random/boot_id`, `git rev-parse HEAD` and `git status --short`. Compare the boots with the host and the [work lane handoff](../architecture/decisions/0018-work-lanes.md). Each agent should have its own kernel and only the planner should see the draft. Check that the implementer commits, lands the change and starts a fresh reviewer. The reviewer should inspect the landed commit and run the test independently. After a correction, fetch the plan branch again before reviewing it.
+
+On the workspace host, `neuve jobs --json` lists the places in use. A native agent and its VM share one place. In a separate test account, run `export NEUVE_AGENT_POOL=1` in the workspace and CLI shells before the engine starts. Keep the first chat busy and ask a second to run a command. Check that the second waits before boot and then runs when the first stops. The [production runtime test](../apps/neuve-cli/tests/workspace-chat-runtime-production.test.ts) checks both orders of arrival.
+
+In a project that has just run `neuve setup`, check that the implementer's first `neuve_query` returns the approved plan and opens a cycle. After the commit, [record the test output](../apps/neuve-cli/skills/neuve/references/proof.md) against the condition the query returned. Check that the reviewer can list that proof for the same range.
+
+Match the review's head to the commit in the bare remote. Check `neuve ace logs --channel <name> --json` for guest starts and stops and `neuve ace logs --grep build.agent.landed --json` for landings. Archive the channel, check that its guests are gone and reopen it to read the planning draft. The [Linux release check](#signed-in-linux-check) tests a separate chat and review. It does not exercise this handoff.
 
 ## Validate Ace in a second workspace
 

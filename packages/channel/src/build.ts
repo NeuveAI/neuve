@@ -1123,7 +1123,7 @@ export class Builds {
 			const { path, branch, base } = start.worktree!;
 			const plans = (await api.snapshot(PlansDoc, context))?.chats[build.chat];
 			const plan = await approvedPlan(plans);
-			// An isolated lane has no folder on the host; its commits are read from the host's repository by id.
+			// An isolated lane has no host checkout. Omitting its branch would record the plan against the host's HEAD.
 			const repository = host.isolates?.repository ?? path;
 			const revision = await forkPoint(async args => {
 				const { status, stdout, stderr } = await host.git(repository, args);
@@ -1137,7 +1137,7 @@ export class Builds {
 					: question,
 				previousPlans: plans!.flatMap(({ file, plan }) =>
 					plan.state === "replaced" ? [{ file, title: plan.title, hash: plan.hash }] : []),
-				...(start.role === "reviewer" ? { branch: start.source.branch } : {}),
+				...(start.role === "reviewer" ? { branch: start.source.branch } : host.isolates ? { branch } : {}),
 				requester: { _tag: "Agent", harness: "neuve-pi", sessionId: query.sessionId, subagentId: String(chat) },
 			});
 			return api.memo("neuve-query-result", value, context);

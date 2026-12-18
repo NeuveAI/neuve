@@ -296,6 +296,18 @@ test("the upgrade's look that stores nothing is recorded as checked, and setup's
   expect((await written(record))["look"]).not.toHaveProperty("outcome");
 });
 
+test("repeated setup starts a service again only when it has stopped", async () => {
+  const record = join(await scratch(), "setup-steps.json");
+  const ran: string[] = [];
+  const setup = (running: boolean) =>
+    runner(record, [step("start", ran, { done: running })], { mode: "setup" });
+  await setup(false);
+  await setup(true);
+  expect(ran).toEqual(["start"]);
+  await setup(false);
+  expect(ran).toEqual(["start", "start"]);
+});
+
 test("a run stopped midway keeps what it applied, and the next run finishes", async () => {
   const record = join(await scratch(), "setup-steps.json");
   const ran: string[] = [];

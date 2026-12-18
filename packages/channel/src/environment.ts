@@ -64,7 +64,7 @@ export function environment(
 				`Running Ace build: version ${host?.version ?? "unknown"}${buildKind}, commit ${host?.commit ?? "unknown"}.`,
 				...(host?.isolated ? [
 					"The host answers neuve for your lane. Use query, proof record or list, review or review show, vent, --version and --help.",
-					"Leave Apple's container, the compiled build and other Mac tools to the host or the person. Say what needs the Mac and keep going without asking.",
+					"Leave the VM runtime, the compiled build and other host tools to the host or the person. Say what needs the host and keep going without asking.",
 				] : [`Installed neuve and its version: ${neuve}.`]),
 				`Role: ${role(conversationId)}. Working folder: ${folder ?? "unknown"}. Git branch: ${branch ?? "unknown"}.`,
 				`Model: ${modelName ?? "unknown"}. Effort: ${agent.thinkingLevel ?? "default"}. Context used: ${contextUsage}.`,

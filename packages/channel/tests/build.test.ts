@@ -917,10 +917,11 @@ test("the brief and the sandbox bridge omit scope reads when the host cannot run
 	expect(text).not.toContain(run.plans);
 });
 
-// All three roles call the same tool but only the reviewer reads its implementer's branch.
-test("scope reads reach the host with the worktree, base, plan first and calling agent", async () => {
+// A host checkout has no way to tell which guest asked for the plan.
+test.each(["worktrees", "isolates"] as const)("scope reads with %s reach the host on the right branch with the base, plan first and calling agent", async mode => {
+	const isolated = mode === "isolates";
 	const requests: Parameters<Parameters<typeof planScopeRead>[2]>[0][] = [];
-	const run = await setup({ query: async request => {
+	const run = await setup({ ...(isolated && { isolates: door().isolates }), query: async request => {
 		requests.push(request);
 		return { query: request.question };
 	} });
@@ -936,20 +937,27 @@ test("scope reads reach the host with the worktree, base, plan first and calling
 	}
 	const { builds } = await run.watch.until("builds", event => event.builds[0]?.agents.length === 3);
 	const [primary, reviewer, second] = builds[0]!.agents;
+	const { chats } = await run.fixture.channel.info();
+	const lane = (id: number) => {
+		const path = chats.find(chat => chat.id === id)!.cwd;
+		return run.worktrees.find(tree => tree.path === path)!;
+	};
 	for (const [index, { chat: caller }] of [primary!, reviewer!, second!].entries()) {
 		const question = `Read ${index}.`;
 		const expectedQuestion = index === 2 ? 'For path scope "parser": Read 2.' : question;
 		const followUp = caller === second!.chat ? [fauxAssistantMessage("Planning heard the notice.")] : [];
 		const result = await askScope(run, caller, question, ["README.md"], ...followUp);
 		expect(result).toMatchObject({ error: false, text: JSON.stringify({ query: expectedQuestion }) });
-		const worktree = run.worktrees[index]!;
+		const worktree = lane(caller);
+		const repository = isolated ? run.fixture.project : worktree.path;
+		const reviewing = caller === reviewer!.chat;
 		const planPath = requests[index]!.scope[0]!;
 		expect(dirname(planPath)).toBe(run.plans);
 		expect(await readFile(planPath, "utf8")).toBe(planText);
 		expect(requests[index]).toEqual({
-			repository: worktree.path, revision: git(worktree.path, "rev-parse", `${worktree.base}^{commit}`).trim(), question: expectedQuestion,
-			...(index === 1 ? { branch: run.worktrees[0]!.branch } : {}),
-			scope: [planPath, join(worktree.path, "README.md")],
+			repository, revision: git(repository, "rev-parse", `${worktree.base}^{commit}`).trim(), question: expectedQuestion,
+			...(isolated || reviewing ? { branch: reviewing ? lane(primary!.chat).branch : worktree.branch } : {}),
+			scope: [planPath, join(repository, "README.md")],
 			plan: { path: planPath, sha256: plan.hash },
 			requester: { _tag: "Agent", harness: "neuve-pi", sessionId: "one", subagentId: String(caller) },
 		});

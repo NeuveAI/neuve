@@ -27,7 +27,7 @@
  *   never applied                       runs it; one that asks       the same
  *                                       waits for a terminal
  *   never applied, its work there       recorded, not run            the same
- *   applied                             runs again unless it asks    nothing
+ *   applied                             runs unless asking or done   nothing
  *   checked or considered               runs again                   nothing
  *   dropped by this version, recorded   undone if it says how, else  the same
  *                                       reported; taken out of the
@@ -79,7 +79,7 @@ interface StepBase {
   readonly asks: boolean;
   /** Left out of this run by the person's own flag, named here: recorded as considered for it. */
   readonly leftOut?: string;
-  /** Whether its work is already there, for a machine or repository set up before steps were recorded. */
+  /** Whether the work is already in place, including a service that is still running. */
   readonly done?: () => Promise<boolean>;
   /** Undoes it, removing only what Neuve wrote and still recognises as its own; says what it did and left. */
   readonly undo?: () => Promise<string>;
@@ -283,10 +283,7 @@ export const runSteps = async (run: StepsRun): Promise<StepsOutcome> => {
     // Work already there counts before the person's flag: a repository offered the skill before
     // steps were recorded has it applied, whatever this run leaves out, and so does one whose
     // offer was considered and whose skill was installed since.
-    if (
-      (earlier === undefined || outcomeOf(earlier) !== "applied") &&
-      (await step.done?.()) === true
-    ) {
+    if ((await step.done?.()) === true) {
       await keep(step.id, "applied");
       continue;
     }
@@ -364,8 +361,7 @@ export const pendingSteps = async (
  */
 export const machineSteps = (
   look: () => Promise<"applied" | "checked" | "skipped">,
-  /** The offer of Apple's container, which runs each chat's work in its own isolate. */
-  container?: SetupStep,
+  ...isolates: SetupStep[]
 ): ReadonlyArray<SetupStep> => [
   {
     id: "agent-programs",
@@ -375,7 +371,7 @@ export const machineSteps = (
     asks: false,
     run: look,
   },
-  ...(container === undefined ? [] : [container]),
+  ...isolates,
 ];
 
 /**
