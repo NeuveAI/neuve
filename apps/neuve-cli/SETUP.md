@@ -66,7 +66,7 @@ On a Mac with Apple silicon and macOS 26 or later, setup and `neuve setup upgrad
 
 ## Channel permissions
 
-Open the lock in the Ace channel header. The owner can change **Permissions** while the channel is idle. Everyone who can run agents in that channel shares the setting, including agents working on approved plans. Other channels keep their own settings. When Full access is on, use **Agent access** in the header to confirm what teammates can use. If the rules or execution location change, reopen the dialog to check them.
+Open the lock in the Ace channel header. The owner can save **Permissions** only while the channel is idle. Everyone who can run agents in that channel shares the setting, including agents working on approved plans. Other channels keep their own settings. When Full access is on, use **Agent access** in the header to confirm what teammates can use. If the rules or execution location change, reopen the dialog to check them.
 
 | Mode | When no shell rule matches |
 | --- | --- |
@@ -74,15 +74,15 @@ Open the lock in the Ace channel header. The owner can change **Permissions** wh
 | Ask before running unmatched commands | An attended chat asks for this command. An unattended chat skips it and can continue. |
 | Full access | Commands and file changes can proceed without a workspace prompt. Check the location shown before confirming. |
 
-Give each shell pattern its own line. For example, put `git status *` and `bun test *` in **Allow**, `git push *` in **Ask** and `git push origin main` in **Deny**. The first two can run automatically. A push to a feature branch asks, and the exact push to `origin main` is blocked even in Full access. An unattended chat skips any command that needs an answer.
+Give each shell pattern its own line. For example, put `git status *` and `bun test *` in **Allow**, `git push *` in **Ask** and `git push origin main` in **Deny**. The first two can run automatically. A push to a feature branch asks, and the exact push to `origin main` is blocked even in Full access. An unattended chat skips commands that match Ask.
 
 - `*` matches any text. A trailing ` *` also matches no arguments. Matching is case-sensitive. An exact Allow rule for `echo red blue` won't approve `echo "red blue"` because the quotes turn two arguments into one. Each list accepts up to 100 patterns of up to 512 characters.
-- Built-in blocks and Deny win over Ask. Ask wins over Allow. Every command in a chain must match Allow for the rule to approve the whole call. A redirect, assignment or variable expansion gets no automatic grant from an Allow rule. Ace checks Ask and Deny inside common wrappers such as `timeout`, `nice` and `xargs`, and in literal `eval` commands.
+- Built-in blocks and Deny win over Ask, and Ask wins over Allow. An Allow covers one command at a time, so each command in a chain must match on its own. A redirect, assignment or variable expansion gets no automatic grant from an Allow rule. Ace checks Ask and Deny inside common wrappers such as `timeout`, `nice` and `xargs`, and in literal `eval` commands.
 - Write the program name and Git subcommand literally so Ace can check them before the shell runs. If a folder in the program's path comes from a variable, quote the path, as in `"$HOME/.bun/bin/bun" test`. Use literal arguments for `git push` so Ace can check the remote update.
-- The harness checks for direct destructive commands such as recursive removal of the project, work lane or home folder, disk erasure and deleting remote branches. Only an approved plan’s coordinator can force-push. A rule can restrict that chat further.
+- The harness checks for direct destructive commands such as recursive removal of the project, work lane or home folder, disk erasure and deleting remote branches. It can miss removals such as `find / -delete`. Only an approved plan’s coordinator can force-push. A rule can restrict that chat further.
 - On the host, these rules are not a security boundary. Full access runs with your files, credentials and network. A matching Allow can let Codex run that command outside its work lane. Use the [isolate setup](#isolates) for a VM boundary. When a channel leaves its VM, Ace drops Full access and Allow grants on the host. Ask and Deny still apply.
-- Ace cannot see inside a script read from a file or pipe (`bash script.sh`, `cat s.sh | sh`, `sh < s.sh`), including a program name held in a variable there. It can miss interpreter code such as `python3 -c …` and commands inside wrappers it doesn't recognize.
-- Ace doesn't read Git aliases or remote push settings saved in Git config files. The path check can miss removals such as `find / -delete` or a relative path that climbs to a protected folder.
+- Rules check the command an agent runs. Deny `curl *` won’t stop `bash fetch.sh` from calling curl. Ace cannot see inside scripts read from a file or pipe (`cat s.sh | sh`, `sh < s.sh`), including program names held in variables there. It can miss interpreter code such as `python3 -c …` and commands inside wrappers it doesn't recognize.
+- Ace doesn't read saved Git aliases or remote push settings. `--git-dir` or `GIT_DIR` can select another repository’s settings and change a push. Saving `core.hooksPath` or `core.sshCommand` with `git config` can make Git run other programs.
 - Shell rules apply during tasks and work on approved plans. Plan mode keeps its separate read-only session. These settings never answer a question, approve a plan or decide a human-required review. Desktop tools have their own switch.
 
 ## Review settings

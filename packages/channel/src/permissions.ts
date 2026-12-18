@@ -1,6 +1,6 @@
 import { parse, type Assignment, type DeclClause, type SimpleCommand, type TimeClause, type Word, type WordPart } from "@aliou/sh";
 import { homedir } from "node:os";
-import { basename, normalize, resolve } from "node:path";
+import { basename, isAbsolute, normalize, relative, resolve, sep } from "node:path";
 import type { ChannelPermissions } from "./protocol";
 
 export type CommandDecision = "allow" | "ask" | "default" | { deny: string };
@@ -23,18 +23,23 @@ function matches(command: string, pattern: string): boolean {
 }
 
 const roots = new Set([
-	"/", ".", "..", "*", "~", "$HOME", "$PWD", homedir(), "/root", "/Users", "/home",
+	"/", ".", "..", homedir(), "/root", "/Users", "/home",
 	"/System", "/Library", "/Applications", "/Volumes", "/usr", "/etc", "/var", "/bin", "/sbin", "/boot",
 ]);
 
 type Workspace = { folder: string; project: string };
 
 function protectedFolder(arg: string, workspace?: Workspace) {
-	const path = normalize(arg.replace(/\/\*+$/, "/")).replace(/(.)\/$/, "$1");
-	if (roots.has(path) || basename(path) === ".git" || /^\/(?:Users|home)\/[^/]+$/.test(path)) return true;
+	const written = normalize(arg.replace(/\/\*+$/, "/")).replace(/(.)\/$/, "$1");
+	// The parser leaves shell expansions literal, so they cannot be resolved as folder names.
+	if (["*", "~", "$HOME", "$PWD"].includes(written)) return true;
+	const target = workspace ? resolve(workspace.folder, written) : written;
+	if (roots.has(target) || basename(target) === ".git" || /^\/(?:Users|home)\/[^/]+$/.test(target)) return true;
 	if (!workspace) return false;
-	const target = resolve(workspace.folder, path);
-	return [workspace.folder, workspace.project].some(root => root === target || root.startsWith(target + "/"));
+	return [workspace.folder, workspace.project].some(root => {
+		const path = relative(target, root);
+		return path !== ".." && !path.startsWith(".." + sep) && !isAbsolute(path);
+	});
 }
 
 const forceOptions = ["--force", "--force-with-lease", "--force-if-includes"];

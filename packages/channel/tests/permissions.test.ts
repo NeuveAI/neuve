@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { join, relative } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { commandDecision } from "../src/permissions";
 import { parseRequest } from "../src/parse";
@@ -10,6 +11,7 @@ import { Fixture, isolateClaudeConfig, MODEL, OWNER } from "./helpers";
 isolateClaudeConfig();
 const rules: ChannelPermissions = { mode: "default", allow: ["git *", "bun test *"], ask: ["git push *"], deny: ["git push origin main", "curl *"] };
 const full: ChannelPermissions = { ...rules, mode: "full-access" };
+const none: ChannelPermissions = { mode: "full-access", allow: [], ask: [], deny: [] };
 const previous = { permissions: { mode: "default", allow: [], ask: [], deny: [] } as ChannelPermissions, shared: false, isolated: false };
 const save = (permissions = full, author = OWNER) => ({ op: "permissions", author, permissions, previous } as const);
 
@@ -71,7 +73,6 @@ test("the channel also checks the push options supplied by Git configuration", (
 
 // Only this checker stops an agent from forcing a push or bypassing Deny with spellings Git and shells accept.
 test("Git options, configuration and shell wrappers preserve the decision across permission modes", () => {
-	const none: ChannelPermissions = { mode: "full-access", allow: [], ask: [], deny: [] };
 	const guide: ChannelPermissions = { ...rules, allow: ["git status *", "bun test *"], deny: ["git push origin main"] };
 	const policies: ChannelPermissions[] = [
 		none, { ...guide, mode: "full-access" }, guide, { ...guide, allow: ["git *"], ask: [] }, { ...none, deny: ["curl *"] },
@@ -164,6 +165,22 @@ test("a command cannot remove the work lane or the project by naming their paths
 	for (const target of ['"/work/lanes/my lane"', '"$PWD"', "/work/checkout/*", "../../checkout", "/work"])
 		expect(commandDecision("rm -rf " + target, full, false, workspace)).toHaveProperty("deny");
 	expect(commandDecision("rm -rf /work/checkout/build", full, false, workspace)).toBe("allow");
+});
+
+// A relative removal can reach a protected folder outside the work lane even in Full access.
+test("recursive removal checks the resolved target with or without a trailing slash", () => {
+	for (const base of ["/w", join(homedir(), "w")]) {
+		const workspace = { folder: join(base, "lane"), project: join(base, "project") };
+		const protectedPaths = ["/", homedir(), "/Users", "/home", "/Users/other", "/home/other", "/usr", "/root"];
+		const climbs = ["../..", "./../..", "a/../../..", "../../..", "../../../..", "../../../../..",
+			...protectedPaths.map(path => relative(workspace.folder, path))];
+		for (const suffix of ["", "/"]) {
+			for (const target of [...climbs, "../project/.git", "~", "$HOME", "$PWD", "*"])
+				expect(commandDecision("rm -rf " + target + suffix, none, false, workspace), target + suffix).toHaveProperty("deny");
+			for (const target of ["build", "../project/build"])
+				expect(commandDecision("rm -rf " + target + suffix, none, false, workspace), target + suffix).toBe("allow");
+		}
+	}
 });
 
 test("only a verified owner saves permissions, and metadata agrees after reopening", async () => {
