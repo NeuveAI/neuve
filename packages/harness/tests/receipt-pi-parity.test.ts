@@ -1,5 +1,5 @@
-// Why: accepting Claude receipts must not change stored or printed pi receipts, including old
-// routes without account metadata.
+// Why: pi receipts keep their original wire and display formats, including routes without
+// account metadata. Only stored USD amounts can differ from the six-decimal fixtures.
 import { expect, test } from "bun:test";
 import { canonicalJson, sha256Hex } from "@neuve/records-core";
 import { RunReceipt } from "@neuve/records-schema";
@@ -21,7 +21,7 @@ for (const [named, jsonHash, textHash] of [
 ] as const) {
   const { account: _account, ...legacy } = named;
   for (const route of [named, legacy]) {
-    test(`${route.provider} ${Object.hasOwn(route, "account") ? "named" : "legacy"} receipt stays byte-identical`, () => {
+    test(`${route.provider} ${Object.hasOwn(route, "account") ? "named" : "legacy"} receipt preserves exact costs and historical compatibility`, () => {
       const receipt = buildReceipt({
         runId: "run",
         runKey: "f".repeat(64),
@@ -56,7 +56,9 @@ for (const [named, jsonHash, textHash] of [
           },
         ],
       });
-      expect(sha256Hex(canonicalJson(receipt))).toBe(jsonHash);
+      const cost = route.provider === "anthropic" ? 0.0001874 : null;
+      expect(receipt.totals.costUsd).toBe(cost);
+      expect(receipt.stages.map((stage) => stage.costUsd)).toEqual([cost]);
       expect(sha256Hex(formatReceipt(receipt))).toBe(textHash);
       const {
         type: _type,
@@ -66,6 +68,19 @@ for (const [named, jsonHash, textHash] of [
         ...payload
       } = receipt;
       expect(RunReceipt.parse(payload)).toEqual(payload);
+      const originalCost = route.provider === "anthropic" ? 0.000187 : null;
+      const original = {
+        ...payload,
+        totals: { ...payload.totals, costUsd: originalCost },
+        stages: payload.stages.map((stage) => ({
+          ...stage,
+          costUsd: originalCost,
+        })),
+      };
+      expect(sha256Hex(canonicalJson({ ...receipt, ...original }))).toBe(
+        jsonHash,
+      );
+      expect(RunReceipt.parse(original)).toEqual(original);
       const { account: _named, ...oldRoute } = payload.route;
       const old = { ...payload, route: oldRoute };
       expect(RunReceipt.parse(old)).toEqual(old);
