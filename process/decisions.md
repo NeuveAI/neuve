@@ -1060,6 +1060,12 @@ The owner ruled on the design for recording disagreements between an implementer
 | --- | --- | --- |
 | 17.225 | A long branch name shortens with "…" in the header, and its full name shows on hover (owner, 17 December 2026: "fix the leftover folder and shorten long branch names") | **The maintainers' reading, beyond the words:** on the batch overview, the review desk and the lineage, a branch name never adds a row to the header that a 20-character name would not. It takes the room its row has left and shortens with "…" only past it, with no fixed character limit; the commit, the batch menu, "Newer review", the live status and the controls keep their size. The full name stays in the page for screen readers and shows on hover as the browser's own tooltip. A long name keeps the loading header's height wherever a 20-character name does |
 
+### Figma holds design work, not records, 18 December 2026
+
+| # | Decision | Consequence for the code and the work |
+| --- | --- | --- |
+| 17.228 | Figma is the central home for UI work, the design system and UX work, and nothing else (owner, 18 December 2026, asked whether a design's Storybook captures could go to Figma: "I don't want figma as a vault for validation or history. Figma is purely a central repo for UI work, design system and UX work. Not for a system of records for UI work.") | Narrows the [rule that every visual change lands in Figma](#area-10-harness-m3-18-october-2026) (10.105): what lands there is the design itself, as components, styles and screens, still only after the owner approves it. Nothing made to validate or prove a change goes to Figma: no Storybook captures, screenshots, recordings or before-and-after history. That evidence stays in proof records and with the lane that made it |
+
 ### Still open for the owner
 
 - Rows 9.23 and 10.2 set at least 4,000 tokens of context per hunk, while readings carry a bounded relation slice instead. The rows need the owner's amendment.
