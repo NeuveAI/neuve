@@ -27,7 +27,7 @@ const roots = new Set([
 	"/System", "/Library", "/Applications", "/Volumes", "/usr", "/etc", "/var", "/bin", "/sbin", "/boot",
 ].map(path => path.toLowerCase()));
 
-type Workspace = { folder: string; project: string; planBranch?: string };
+type Workspace = { folder: string; project: string; planBranch?: string | undefined };
 
 function expandHome(path: string) {
 	return path.replace(/^(?:~|\$HOME)(?=\/|$)/, homedir);
@@ -101,7 +101,7 @@ function askByDefault([program, ...args]: string[], source: string, unresolved: 
 	if (["cd", "pushd", "rm", "mv", "cp", "ln", "mkdir", "rmdir", "touch", "tee", "truncate", "chmod", "chown"].includes(program))
 		return unresolved || args.some(arg => outsideFolder(arg.replace(/^(?:--target-directory=|-t)/, ""), workspace));
 	if (["npm", "pnpm", "yarn", "bun", "cargo"].includes(program))
-		return args[0] === "publish" || ((args[0] === "npm" || args[0]?.startsWith("-")) && args.includes("publish"));
+		return args[0] === "publish" || ((args[0] === "npm" || args[0]?.startsWith("-") === true) && args.includes("publish"));
 	if (program === "docker") return args[0] === "push";
 	if (program === "gh") return (args[0] === "pr" && args[1] === "merge") || (args[0] === "release" && args[1] === "create");
 	if (program !== "git") return false;
