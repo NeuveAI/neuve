@@ -270,6 +270,20 @@ test("recursive removal requires a target the channel can check before expansion
 		expect(commandDecision(command, none, false), command).toBe("allow");
 });
 
+test("recursive cleanup checks the folder before the first shell pattern", () => {
+	const workspace = { folder: "/work/lane", project: "/work/project" };
+	for (const target of ["~/.*", '"$HOME"/.??*', "/Volume?", "/{Users,tmp}", '/{Users,"tmp"}', "/[Uu]sers", "../proj*", "../project/.*",
+		"build/../?*", "build/{..,cache}", "build/*/../..", "build/*/.git", ".g?t", "*/cache"]) {
+		for (const mode of ["default", "ask", "full-access"] as const)
+			expect(commandDecision("rm -rf " + target, { ...none, mode, allow: ["*"] }, false, workspace), target).toHaveProperty("deny");
+	}
+	for (const target of ["build/*", "build/*.js", "build/chunk-?", '"build"/*', "'literal[abc]'", "~/scratch/build/*"]) {
+		expect(commandDecision("rm -r " + target, none, false, workspace), target).toBe("allow");
+		expect(commandDecision("rm -r " + target, previous.permissions, false, workspace), target).toBe("ask");
+	}
+	expect(commandDecision("rm -r build/*", { ...rules, allow: ["rm -r build/*"] }, false, workspace)).toBe("allow");
+});
+
 test("only a verified owner saves permissions, and metadata agrees after reopening", async () => {
 	const fixture = await Fixture.create();
 	try {

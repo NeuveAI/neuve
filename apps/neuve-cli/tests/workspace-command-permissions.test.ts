@@ -36,6 +36,7 @@ const commands = [
   "touch red blue",
   'touch "red blue"',
   'rm -r "$(printf red)"',
+  "rm -r r?d",
   "git -c alias.summary=status summary",
   "git -c color.ui=false status --short",
   "touch after",
@@ -134,6 +135,7 @@ async function exercise(
         allow: [
           "touch ../allowed",
           "touch red blue",
+          "rm -r r?d",
           "git -c *",
           "touch after",
         ],
@@ -186,6 +188,7 @@ async function exercise(
         "ask",
         "allow",
         fullAccess ? "allow" : "ask",
+        "deny",
         "deny",
         "deny",
         "allow",

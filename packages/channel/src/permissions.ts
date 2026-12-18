@@ -49,6 +49,18 @@ function protectedFolder(arg: string, workspace?: Workspace) {
 	return [workspace.folder, workspace.project].some(root => !outside(relative(target, root.toLowerCase())));
 }
 
+const shellPattern = /[*?]|\[.*\]|\{.*(?:,|\.\.).*\}/;
+
+/** A recursive pattern needs a known parent folder and must not climb out of it. */
+function protectedRemoval(arg: string, computed: boolean, workspace?: Workspace) {
+	if (protectedFolder(arg, workspace)) return true;
+	if (!computed) return false;
+	const pattern = arg.search(shellPattern);
+	if (pattern < 0) return false;
+	const folder = arg.slice(0, arg.lastIndexOf("/", pattern) + 1) || ".";
+	return protectedFolder(folder, workspace) || /[/,{]\.\.(?:[/,}]|$)/.test(arg.slice(pattern));
+}
+
 const forceOptions = ["--force", "--force-with-lease", "--force-if-includes"];
 const deleteOptions = ["--mirror", "--delete", "--prune"];
 
@@ -63,17 +75,12 @@ function recursive(arg: string) {
 	return longOption(arg, ["--recursive"]) || /^-[^-]*[rR]/.test(arg);
 }
 
-function destructive([program, ...args]: string[], coordinator: boolean, unresolved: boolean, workspace?: Workspace): string | undefined {
+function destructive([program, ...args]: string[], coordinator: boolean): string | undefined {
 	if (program === "git" && args[0] === "push") {
 		if (args.some(arg => /^(?:-[^-]*d|:)/.test(arg) || longOption(arg, deleteOptions)))
 			return "Deleting remote branches is blocked. Push only your lane branch.";
 		if (!coordinator && args.some(arg => /^(?:-[^-]*f|\+)/.test(arg) || longOption(arg, forceOptions)))
 			return "Only the coordinator of an approved plan can force-push. Integrate the remote changes and push normally.";
-	}
-	if (program === "rm" && args.some(recursive)) {
-		if (unresolved || args.some(arg => /^~[^/]/.test(arg))) return "Write recursive removal targets literally so the channel can check them.";
-		if (args.some(arg => protectedFolder(arg, workspace)))
-			return "Recursive removal of a whole checkout, home or system folder is blocked. Name a specific subfolder.";
 	}
 	if (program?.startsWith("mkfs.") || program === "mkfs" ||
 		(program === "diskutil" && /^(eraseDisk|partitionDisk|eraseVolume)$/i.test(args[0] ?? "")) ||
@@ -210,7 +217,9 @@ function shellWords(words: Word[], offset: number) {
 				if (part.type === "DblQuoted") add(part.parts, true);
 				else if (part.type === "Literal" || part.type === "SglQuoted") {
 					text += part.value;
-					if (!quoted && part.type === "Literal" && /[*?]|\[.*\]|\{.*(?:,|\.\.).*\}/.test(part.value)) computed.set(at, Infinity);
+					// A bracket or brace can close in a later part of the same word.
+					if (!quoted && part.type === "Literal" && (shellPattern.test(part.value) ||
+						(w.parts.length > 1 && /[\[{]/.test(part.value)))) computed.set(at, Infinity);
 				} else {
 					const home = !text && part.type === "ParamExp" && part.param.value === "HOME" &&
 						!part.excl && !part.length && !part.index && !part.slice && !part.replace && !part.exp;
@@ -373,8 +382,13 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 				: [program, ...args.slice(first + 1)];
 			if (!command) return "Use a literal Git subcommand and literal git push arguments so the channel can check the remote update.";
 			const unresolved = unknownExpansion(expanded, args, first + 1);
-			const block = destructive(command, coordinator, unresolved, workspace);
+			const block = destructive(command, coordinator);
 			if (block) return block;
+			if (program === "rm" && command.some(recursive)) {
+				if (unresolved || command.some(arg => /^~[^/]/.test(arg))) return "Write recursive removal targets literally so the channel can check them.";
+				if (command.some((arg, i) => protectedRemoval(arg, computed.get(first + i) === Infinity, workspace)))
+					return "Recursive removal of a whole checkout, home or system folder is blocked. Name a specific subfolder.";
+			}
 			if (rules.mode === "default") fallbackAsk ||= askByDefault(command, source, unresolved, workspace);
 			forms.add(command.join(" "));
 			for (const form of forms) {
