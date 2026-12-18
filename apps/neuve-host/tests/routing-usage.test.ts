@@ -98,6 +98,23 @@ test("a saved zero price remains distinguishable from missing prices after the e
 	} finally { await session.close(context); }
 });
 
+test("a ledger charge with no additional counters raises a gap and leaves the recorded call intact", async () => {
+	const { storage } = setup();
+	const session = createSession(await openNodeSqliteStorage(storage));
+	try {
+		await session.commit(async tx => {
+			const { id: chat } = await tx.createConversation({ ownership: { kind: "ownerless" } });
+			await tx.appendEntry(AssistantEntry, chat, { model: [reply] });
+			const ledger = await tx.doc(UsageDoc, chat);
+			ledger.models[selected.provider + "/" + selected.modelId] = usage(3, 5, 0.12);
+		}, context);
+		const result = await routingUsage();
+		expect(result.rows).toHaveLength(1);
+		expect(result.rows[0]).toMatchObject({ input: 3, output: 5, cacheRead: 2, cacheWrite: 1, costUsd: 0.1 });
+		expect(result.gaps.map(gap => gap.message)).toContain("Some chat totals disagree with recorded calls. The calls are shown.");
+	} finally { await session.close(context); }
+});
+
 test("the gateway's reported amount supersedes estimates once, including zero and costs with missing counts", async () => {
 	const { storage } = setup();
 	const session = createSession(await openNodeSqliteStorage(storage));

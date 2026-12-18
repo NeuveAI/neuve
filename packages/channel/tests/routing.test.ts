@@ -3,11 +3,11 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentTools } from "@earendil-works/pi-ai";
-import { CompactionTask, defineExtension, GenerationTask, hook, ROOT_CONVERSATION_ID, type Harness } from "@earendil-works/pi-durable";
+import { CompactionTask, defineExtension, GenerationTask, hook, ROOT_CONVERSATION_ID, UsageDoc, type Harness } from "@earendil-works/pi-durable";
 import { emptyRouting, endpointRef, type Endpoint, type RoutingConfig } from "@neuve/runtime/routing";
 import { AccountStatus } from "@neuve/runtime/status";
 
-import { caption, recordAuxiliary } from "../src/captions";
+import { AuxiliaryUsageEntry, caption, CaptionsDoc, recordAuxiliary } from "../src/captions";
 import type { Channel } from "../src/channel";
 import { parseFrame } from "../src/frame";
 import { ModelSettings } from "../src/model-settings";
@@ -189,6 +189,23 @@ test("a gateway price remains visible without counters, while an additional unkn
 	const incomplete = await send();
 	expect(incomplete).toMatchObject({ totalTokens: 0, partial: true });
 	expect(incomplete).not.toHaveProperty("cost");
+});
+
+test("matching token totals do not conceal an additional charge in the chat ledger", async () => {
+	const { run, harness } = await setup({ priced: () => true });
+	await harness.commit(async tx => {
+		await recordAuxiliary(tx, ROOT_CONVERSATION_ID, {
+			at: Date.now(), work: "recap", model: route, api: "openai-completions",
+			usage: { input: 4, output: 1, totalTokens: 5, cacheRead: 0, cacheWrite: 0,
+				cost: { input: 0.01, output: 0.01, total: 0.02, cacheRead: 0, cacheWrite: 0 } },
+		});
+		const ledger = await tx.doc(UsageDoc, ROOT_CONVERSATION_ID);
+		ledger.tools.caption!.cost.total += 0.01;
+	}, context);
+	await run.restart();
+	const usage = (await run.channel.info()).chats[0]?.usage;
+	expect(usage).toMatchObject({ input: 4, output: 1, totalTokens: 5, partial: true });
+	expect(usage).not.toHaveProperty("cost");
 });
 
 test("the chat uses individual price receipts through a reset and restart, including small amounts", async () => {
@@ -676,6 +693,34 @@ test("a model that cannot fit mandatory reasoning leaves the caption to the next
 		receipt: { model: first, decision: { task: { outputTokens: 2060, effort: "minimal" } } },
 	});
 	expect(sent).toEqual([2060]);
+});
+
+test("a truncated recap preserves the original text and coverage on replay without billing another attempt", async () => {
+	const { run, harness, config, server, entries, wait } = await setup();
+	config.policy.rules = [{ name: "Summaries", purpose: "recap", prefer: [route], fallback: "hold" }];
+	const read = () => fauxToolCall("read", { path: "README.md" });
+	const first = read();
+	const original = { calls: [first.id], text: "Read the introduction" };
+	await harness.commit(async tx => {
+		(await tx.doc(CaptionsDoc, ROOT_CONVERSATION_ID)).recaps[first.id] = original;
+	}, context);
+	const watch = await run.watch();
+	server.setResponses([
+		fauxAssistantMessage("partial", { stopReason: "length" }),
+		...Array.from({ length: 5 }, () => request =>
+			fauxAssistantMessage(JSON.stringify(request.messages).includes("Next turn") ? "Second recap" : "Repeated recap")),
+	]);
+	for (const [text, calls] of [["First turn", [first, read()]], ["Next turn", [read()]]] as const) {
+		run.script(fauxAssistantMessage([...calls], { stopReason: "toolUse" }), fauxAssistantMessage("Done"));
+		expect(await wait(await run.request({ ...ask, text }))).toBe("done");
+	}
+	await watch.until("recap", event => event.text === "Second recap");
+	await run.restart();
+	const replay = await run.watch();
+	expect(replay.of("recap").find(event => event.calls.includes(first.id))).toMatchObject(original);
+	expect(server.state.callCount).toBe(2);
+	const receipts = (await entries()).filter(entry => AuxiliaryUsageEntry.is(entry) && entry.data.work === "recap");
+	expect(receipts).toHaveLength(2);
 });
 
 // A billed caption or recap can fail without producing any text worth showing.

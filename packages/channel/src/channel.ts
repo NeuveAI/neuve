@@ -2107,16 +2107,19 @@ export class Channel {
 			if (!segment.closed || !segment.groups.length) continue;
 			const calls = segment.groups.flatMap((group) => group.calls.map((call) => call.id));
 			const key = calls[0]!;
-			if (recaps[key]?.calls.length === calls.length) continue;
+			const previous = recaps[key];
+			const attempted = previous?.attemptedCalls ?? previous?.calls;
+			if (attempted?.length === calls.length && attempted.every((call, index) => call === calls[index])) continue;
 			const result = await recap(pickFor, segment, captions, signal);
 			if (!result) continue;
 			const { text, receipt } = result;
+			const value = !text && previous?.text ? { ...previous, attemptedCalls: calls } : { calls, text };
 			await this.#harness.commit(async (tx) => {
 				await recordAuxiliary(tx, id, receipt);
-				(await tx.doc(CaptionsDoc, id)).recaps[key] = { calls, text };
+				(await tx.doc(CaptionsDoc, id)).recaps[key] = value;
 			}, context);
+			recaps[key] = value;
 			if (!text) continue;
-			recaps[key] = { calls, text };
 			this.#sendCaption(id, { kind: "recap", chat: id, calls, text });
 		}
 	}

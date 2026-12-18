@@ -32,6 +32,8 @@ export class UsageOverlap {
 			rest[field] -= held?.[field] ?? 0;
 			if (rest[field] < 0) return;
 		}
+		// With no remaining counters, a price difference cannot be attributed to an extra call.
+		if (!total(rest) && rest.costUsd !== 0) return;
 		return rest;
 	}
 }

@@ -19,11 +19,12 @@ import type { ModelRef } from "./protocol";
 /**
  * Captions describe groups of consecutive tool calls, keyed by each group's first call; `done`
  * marks a finished group's final, past-tense caption. Recaps describe all the work since a human
- * message, keyed by its first call. `calls` lists every call the text describes.
+ * message, keyed by its first call. `calls` lists every call the text describes. If a replacement
+ * fails, `attemptedCalls` records the billed attempt separately from the last usable recap.
  */
 export const CaptionsDoc = defineDoc<{
 	groups: Record<string, { calls: string[]; text: string; done: boolean }>;
-	recaps: Record<string, { calls: string[]; text: string }>;
+	recaps: Record<string, { calls: string[]; text: string; attemptedCalls?: string[] }>;
 }>({
 	kind: "ace.captions",
 	version: 1,
