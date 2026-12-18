@@ -1,5 +1,6 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
+import * as Decimal from "effect/BigDecimal";
 import { z } from "zod";
 import { ACCOUNT_PROVIDER_PREFIX, accountForProvider } from "./account.ts";
 import { freshReport, remainingPercent } from "./allowance.ts";
@@ -45,6 +46,45 @@ export const Rates = z.strictObject({
   cacheWrite: rate,
 });
 export type Rates = z.infer<typeof Rates>;
+
+/** Add the recorded decimal amounts before converting back to a JSON number for display. */
+export function sumUsd(amounts: readonly number[]) {
+  if (amounts.length < 2) return amounts[0] ?? 0;
+  return Decimal.toNumberUnsafe(
+    Decimal.sumAll(amounts.map(Decimal.fromNumberUnsafe)),
+  );
+}
+
+/** Rates are USD per million tokens. A multiplier applies only to the category it prices. */
+export function tokenCostUsd(
+  ...lines: [tokens: number, rate: number, multiplier?: number][]
+) {
+  return Decimal.toNumberUnsafe(
+    Decimal.sumAll(
+      lines.map(([tokens, rate, multiplier = 1]) =>
+        Decimal.multiplyAll([
+          Decimal.make(BigInt(tokens), 6),
+          Decimal.fromNumberUnsafe(rate),
+          Decimal.fromNumberUnsafe(multiplier),
+        ]),
+      ),
+    ),
+  );
+}
+
+/** Input excludes cache reads and writes. Output already includes reasoning. */
+export function endpointCostUsd(
+  rates: Rates,
+  usage: Record<keyof Rates, number>,
+) {
+  return tokenCostUsd(
+    [usage.input, rates.input],
+    [usage.output, rates.output],
+    [usage.cacheRead, rates.cacheRead],
+    [usage.cacheWrite, rates.cacheWrite],
+  );
+}
+
 export const EndpointName = z.string().regex(/^[a-z][a-z0-9-]{0,47}$/);
 export const loopback = (url: URL) =>
   ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
@@ -365,9 +405,21 @@ export type RoutingUsage = { rows: RoutingUsageRow[]; gaps: string[] };
 
 /** Pi records zero for both an unknown price and a free call. Only a price recorded at dispatch can confirm the latter. */
 export function recordedCost(
-  cost: { total: number; neuvePriced?: boolean | undefined } | undefined,
-): number | null {
-  return cost?.total || (cost?.neuvePriced ? 0 : null);
+  cost:
+    | {
+        total: number;
+        neuvePriced?: boolean | undefined;
+        neuveReportedUsd?: number | undefined;
+      }
+    | undefined,
+) {
+  const reported = cost?.neuveReportedUsd;
+  if (reported !== undefined && Number.isFinite(reported) && reported >= 0)
+    return { costUsd: reported, reported: true };
+  return {
+    costUsd: cost?.total || (cost?.neuvePriced ? 0 : null),
+    reported: false,
+  };
 }
 
 export function classifyTask(task: RoutingTask): Complexity {
@@ -681,7 +733,10 @@ export function chooseRoute(input: RoutingInput): RouteDecision {
       const outputTokens = requiredOutput(task, candidate);
       const price =
         rates && task.inputTokens !== undefined && outputTokens !== undefined
-          ? rates.input * task.inputTokens + rates.output * outputTokens
+          ? tokenCostUsd(
+              [task.inputTokens, rates.input],
+              [outputTokens, rates.output],
+            )
           : undefined;
       return {
         ref,

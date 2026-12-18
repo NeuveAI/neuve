@@ -57,7 +57,12 @@ const response =
     id: string,
     delta: Record<string, unknown>,
     reason: string,
-    options: { model?: string; missing?: boolean; cached?: number } = {},
+    options: {
+      model?: string;
+      missing?: boolean;
+      cached?: number;
+      written?: number;
+    } = {},
   ) =>
   () => {
     const base = {
@@ -87,7 +92,10 @@ const response =
                 prompt_tokens: 120,
                 completion_tokens: 10,
                 total_tokens: 130,
-                prompt_tokens_details: { cached_tokens: options.cached ?? 30 },
+                prompt_tokens_details: {
+                  cached_tokens: options.cached ?? 30,
+                  cache_creation_tokens: options.written,
+                },
                 completion_tokens_details: { reasoning_tokens: 3 },
               },
             },
@@ -117,7 +125,9 @@ test(
         { route },
       );
       server.respond(
-        response("first", tools("probe", { n: 3 }), "tool_calls"),
+        response("first", tools("probe", { n: 3 }), "tool_calls", {
+          written: 8,
+        }),
         response("last", { content: '{"answer":7}' }, "stop"),
       );
       const paused = Promise.withResolvers<void>();
@@ -185,7 +195,13 @@ test(
         expect(built.totals).toMatchObject({
           modelCalls: 2,
           costUsd: null,
-          usage: { input: 180, cacheRead: 60, output: 20, thinking: 6 },
+          usage: {
+            input: 172,
+            cacheRead: 60,
+            cacheWrite5m: 8,
+            output: 20,
+            thinking: 6,
+          },
         });
         expect(formatReceipt(built)).not.toContain("ChatGPT");
         const {

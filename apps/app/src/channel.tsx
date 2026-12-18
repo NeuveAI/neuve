@@ -44,7 +44,7 @@ import { placement } from "./placement";
 import { readAgain, usePull, usePulls } from "./pull";
 import { decisionSource, routeLabel } from "./route-label";
 import { openReview } from "./review-destination";
-import { chatCost } from "./routing-data";
+import { channelUsage, chatCost } from "./routing-data";
 import type { Item } from "./transcript";
 
 export type ChannelDraft = { channel: string; text: string };
@@ -154,14 +154,7 @@ function facts(channel: Listing, info: ChannelInfo | undefined, chat: number): D
 	const model = chosen || info?.automatic;
 	// "off" also stands for an always-thinking provider's default, so it isn't shown as a level.
 	const effort = root?.model && root.effort !== "off" ? root.effort : undefined;
-	const usage = info?.chats.reduce<{ cost: number | undefined; tokens: number }>(
-		(sum, value) => ({
-			cost: sum.cost === undefined || (value.usage?.totalTokens && value.usage.cost === undefined)
-				? undefined : sum.cost + (value.usage?.cost ?? 0),
-			tokens: sum.tokens + (value.usage?.totalTokens || 0),
-		}),
-		{ cost: 0, tokens: 0 },
-	);
+	const usage = channelUsage(info?.chats.map((value) => value.usage) ?? []);
 	return [
 		{
 			label: "Project",
@@ -182,10 +175,14 @@ function facts(channel: Listing, info: ChannelInfo | undefined, chat: number): D
 			}]
 			: []),
 		...(root?.decision ? [routeFact(root.decision)] : []),
-		...(usage?.tokens
+		...(usage
 			? [
-				{ label: "Tokens", value: compact.format(usage.tokens) },
-				{ label: "Estimated cost", value: chatCost(usage.cost) },
+				{
+					label: "Tokens",
+					value: `${compact.format(usage.tokens)}${usage.partial ? " · incomplete" : ""}`,
+					...(usage.partial && { title: "Some token counts are missing" }),
+				},
+				{ label: "Cost", value: chatCost(usage.cost) },
 			]
 			: []),
 		{ label: "Created", value: date.format(channel.created) },

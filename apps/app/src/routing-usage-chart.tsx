@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { compact, type daily, dollars, exact, type Ledger, type Measure, priceExclusions } from "./routing-data";
+import { added, compact, type daily, dollars, exact, type Ledger, type Measure, priceExclusions } from "./routing-data";
 import { Status } from "./settings-layout";
 
 const short = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
@@ -68,7 +68,7 @@ export function Chart({ bars, lines, series, measure, highlight }: {
 	const peak = Math.max(...bars.map((bar) => bar.total));
 	const visible = !!cursor && peak > 0;
 	const max = ceiling(peak || 1);
-	const average = bars.reduce((sum, bar) => sum + bar.total, 0) / bars.length;
+	const average = added(bars.map((bar) => bar.total), measure) / bars.length;
 	const format = (v: number) => cost ? dollars(v) : compact.format(v);
 	const value = (v: number) => cost ? dollars(v) : `${exact.format(v)} tokens`;
 	const axis = (v: number) => cost && v < 1 && v > 0 ? dollars(v) : `${cost ? "$" : ""}${compact.format(v)}`;
@@ -113,7 +113,7 @@ export function Chart({ bars, lines, series, measure, highlight }: {
 		return amount ? [{ ...series.get(key)!, key, amount }] : [];
 	});
 	const shown = details.slice(0, 5);
-	const rest = details.slice(5).reduce((sum, item) => sum + item.amount, 0);
+	const rest = added(details.slice(5).map((item) => item.amount), measure);
 	const date = dateLabel(bar.date);
 	const position = (i: number) => `${100 * (i + 0.5) / bars.length}%`;
 	const width = bars.length === 7 ? "w-1/2 max-w-7" : bars.length === 30 ? "w-1/2 max-w-3" : "w-2/3 max-w-1";

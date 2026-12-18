@@ -205,7 +205,7 @@ export function UsageView({ usage, error, busy, reload, models, onConnect, now, 
 									<span className="text-muted-foreground">
 										{measure === "tokens"
 											? compact.format(sum.tokens / filter.period)
-											: dollars((sum.reported + sum.estimated) / filter.period)} daily average
+											: dollars(sum.cost / filter.period)} daily average
 									</span>
 								)}
 							</div>
@@ -263,7 +263,7 @@ function Summary({ sum, gaps }: { sum: Totals; gaps: readonly string[] }) {
 	const coverage = sum.tokens ? (100 * covered) / sum.tokens : 0;
 	const percent = coverage > 0 && coverage < 1 ? "<1" : coverage > 99 && coverage < 100 ? ">99" : Math.round(coverage);
 	const kind = sum.estimatedRecords
-		? sum.reportedRecords ? "Charged and estimated" : "Estimated from your rates"
+		? sum.reportedRecords ? "Reported and estimated" : "Estimated from rates"
 		: "Reported by providers";
 	const { planLabel, unknownLabel, text: excluded } = priceExclusions(sum);
 	return (
@@ -308,7 +308,7 @@ function Summary({ sum, gaps }: { sum: Totals; gaps: readonly string[] }) {
 					<TokenCounts sum={sum} />
 					<dl className="flex flex-col gap-1.5 border-t border-border pt-3">
 						{!!sum.reportedRecords && <div className="flex justify-between gap-2"><dt>Reported by providers</dt><dd>{dollars(sum.reported)}</dd></div>}
-						{!!sum.estimatedRecords && <div className="flex justify-between gap-2"><dt>Estimated from your rates</dt><dd>{dollars(sum.estimated)}</dd></div>}
+						{!!sum.estimatedRecords && <div className="flex justify-between gap-2"><dt>Estimated from rates</dt><dd>{dollars(sum.estimated)}</dd></div>}
 						{!!sum.subscriptionRecords && <div className="flex justify-between gap-2"><dt>{planLabel}</dt><dd>{exact.format(sum.subscription)} tokens</dd></div>}
 						{!!sum.unpricedRecords && <div className="flex justify-between gap-2"><dt>{unknownLabel}</dt><dd>{exact.format(sum.unpriced)} tokens</dd></div>}
 					</dl>
@@ -331,7 +331,7 @@ function Ledgers({ lines, series, measure, open, setOpen, setFocus }: {
 	setFocus: (key?: string) => void;
 }) {
 	const [all, setAll] = useState(false);
-	const value = (sum: Totals) => measure === "tokens" ? sum.tokens : sum.estimated + sum.reported;
+	const value = (sum: Totals) => measure === "tokens" ? sum.tokens : sum.cost;
 	const largest = value(lines[0]!.totals);
 	return (
 		<section aria-label="Usage by model" className="flex flex-col">
@@ -345,6 +345,10 @@ function Ledgers({ lines, series, measure, open, setOpen, setFocus }: {
 				const expanded = open === key;
 				const { name, color } = series.get(key)!;
 				const price = totalCost(sum, dollars);
+				const priceNote = [
+					sum.estimatedRecords && (sum.reportedRecords ? "Reported and estimated" : "Estimated from rates"),
+					price.endsWith("+") && "Some records are incomplete or have no price",
+				].filter(Boolean).join(" · ");
 				const amount = value(sum);
 				const stats = [counted(sum).text, sum.partial && `${sum.partial} incomplete`].filter(Boolean).join(" · ");
 				return (
@@ -375,7 +379,7 @@ function Ledgers({ lines, series, measure, open, setOpen, setFocus }: {
 							<span className="text-right" title={exact.format(sum.tokens)}>{compact.format(sum.tokens)}</span>
 							<span
 								className={`text-right ${sum.reportedRecords || sum.estimatedRecords ? "" : "text-muted-foreground"}`}
-								title={price.endsWith("+") ? "Some records are incomplete or have no price" : undefined}
+								title={priceNote || undefined}
 							>
 								{price}
 							</span>
@@ -457,7 +461,7 @@ function Gaps({ gaps }: { gaps: readonly string[] }) {
 	if (!gaps.length) return null;
 	return (
 		<section aria-label="Coverage gaps" className="flex flex-col gap-1">
-			<h4 className="text-xs font-medium">Not counted</h4>
+			<h4 className="text-xs font-medium">Coverage gaps</h4>
 			<ul className="flex flex-col gap-0.5 text-xs/relaxed text-muted-foreground">
 				{gaps.map((gap) => <li key={gap}>{gap}</li>)}
 			</ul>

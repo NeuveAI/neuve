@@ -4,15 +4,32 @@ import {
   chooseRoute,
   emptyRouting,
   Endpoint,
+  endpointCostUsd,
   endpointRef,
   policyModels,
   reviewReady,
   RouteDecision,
   ruleWarnings,
+  sumUsd,
   type RoutingInput,
   type RouteCandidate,
   type RouteRule,
 } from "../src/routing.ts";
+
+test("one price per token category, aggregated as decimal dollars before presentation", () => {
+  const rates = { input: 0.1, output: 1.2, cacheRead: 0.02, cacheWrite: 0.125 };
+  expect(
+    endpointCostUsd(rates, {
+      input: 55,
+      output: 50,
+      cacheRead: 100,
+      cacheWrite: 4,
+    }),
+  ).toBe(0.000068);
+  expect(sumUsd(Array(15_000).fill(0.000001))).toBe(0.015);
+  expect(sumUsd([0.3, -0.1, -0.2])).toBe(0);
+  expect(sumUsd([])).toBe(0);
+});
 
 const now = Date.parse("2026-07-12T10:00:00Z");
 const at = (age = 0) => new Date(now - age * 60_000).toISOString();

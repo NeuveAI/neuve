@@ -3,9 +3,11 @@ import { z } from "zod";
 import {
   Endpoint,
   Rates,
+  endpointCostUsd,
   endpointRef,
   reviewReady,
   routingVersion,
+  tokenCostUsd,
   type RouteRef,
 } from "@neuve/runtime/routing";
 import {
@@ -477,26 +479,20 @@ export const addUsage = (a: CallUsage, b: CallUsage): CallUsage => ({
 export function costOf(route: AnthropicRouteConfig, usage: CallUsage): number;
 export function costOf(route: AnyRouteConfig, usage: CallUsage): number | null;
 export function costOf(route: AnyRouteConfig, usage: CallUsage): number | null {
-  const perToken = (usd: number) => usd / 1_000_000;
+  if (route.price === null) return null;
   if (route.provider === "compatible") {
-    const rates = route.price;
-    return rates === null
-      ? null
-      : perToken(
-          usage.input * rates.input +
-            usage.output * rates.output +
-            (usage.cacheWrite5m + usage.cacheWrite1h) * rates.cacheWrite +
-            usage.cacheRead * rates.cacheRead,
-        );
+    return endpointCostUsd(route.price, {
+      ...usage,
+      cacheWrite: usage.cacheWrite5m + usage.cacheWrite1h,
+    });
   }
   const { price } = route;
-  if (price === null) return null;
-  return (
-    usage.input * perToken(price.input) +
-    usage.cacheWrite5m * perToken(price.input * price.cacheWrite5m) +
-    usage.cacheWrite1h * perToken(price.input * price.cacheWrite1h) +
-    usage.cacheRead * perToken(price.input * price.cacheRead) +
-    usage.output * perToken(price.output)
+  return tokenCostUsd(
+    [usage.input, price.input],
+    [usage.cacheWrite5m, price.input, price.cacheWrite5m],
+    [usage.cacheWrite1h, price.input, price.cacheWrite1h],
+    [usage.cacheRead, price.input, price.cacheRead],
+    [usage.output, price.output],
   );
 }
 

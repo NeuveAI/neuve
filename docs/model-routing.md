@@ -115,7 +115,7 @@ Input must fit half the deployment's window and leave room for the output cap. N
 
 In **Settings → Usage & routing → Usage**, choose a period and use **Filter** to narrow the report by work, workspace, model or account. Ace assigns colours in order of first use across the full history. Each model and provider pair keeps its colour when you filter, switch between tokens and cost, or start using another provider. The daily bars follow the order of the model rows, with the largest contributor at the bottom. Hover over a row or focus it to follow that model across days. Open the row to see its calls and routing decisions.
 
-Point to a day or tap it to see its totals. With the chart focused, use the arrow keys to move between days, Home or End to jump to either end, and Escape to dismiss the details. The average includes every calendar day in the period, including today. Cost includes only reported charges and estimates. **Breakdown** shows the exact token counts, plan and unpriced usage, and gaps in the source data.
+Point to a day or tap it to see its totals. With the chart focused, use the arrow keys to move between days, Home or End to jump to either end, and Escape to dismiss the details. The average includes every calendar day in the period, including today. Cost includes provider reports and estimates. A model total with `est.` includes an estimate. A `+` marks incomplete coverage. **Breakdown** shows the exact token counts, plan and unpriced usage, and gaps in the source data.
 
 The CLI reports the same usage and the separate account limits.
 
@@ -124,13 +124,17 @@ neuve ace routing usage
 neuve ace routing limits
 ```
 
-The report uses the owner's channel entries and review receipts, including auxiliary calls. It flags gaps and undated totals. Output includes reasoning. Input excludes cache reads and writes. When a server's counts disagree, the chat keeps the answer and flags missing usage. Final reviews require consistent counts. Account windows can include activity outside Ace. Other chat histories stay private.
+The report reads the owner's channel entries and review receipts, including captions and recaps. It flags gaps and undated totals. For each native turn, Ace uses the latest running total for each model or sums individual requests. A turn total replaces overlapping message counts. A review receipt replaces its stage totals. Account limits can include activity outside Ace. Other chat histories stay private.
+
+Add **Input**, **Cache read**, **Cache write** and **Output** to get total tokens. Reasoning is already part of output. [OpenAI's prompt accounting](https://developers.openai.com/api/docs/guides/prompt-caching#monitor-cache-performance) includes cache hits and writes in the prompt. Ace subtracts both before showing input. [Anthropic's usage fields](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) already separate them. If a server omits cache detail, Ace treats the prompt as ordinary input for estimates. With vLLM, enable [per-request cache counts](https://docs.vllm.ai/en/stable/features/automatic_prefix_caching/) with `--enable-prompt-tokens-details` to distinguish reads. If the reported counts conflict, the chat keeps the answer and flags missing usage. Final reviews require consistent counts.
 
 Each row contains the tokens and cost for all the calls it covers. A review receipt can combine several calls. Failed and interrupted attempts have separate totals when recorded separately. In JSON, `calls` is the recorded count or `null` when a turn or an older total has no count. Sum each row's tokens and cost once.
 
 Enter all four prices in `endpoint.rates` in USD per million tokens for `input`, `output`, `cacheRead` and `cacheWrite`. If any price is unknown, omit `rates` entirely. Use zero only for a known free rate. Subscriptions have no API price.
 
-Changing rates leaves earlier calls at the price recorded when they ran. Chat details show an estimate only when it covers the whole total, including captions and recaps. After a reset or compaction, the total can include calls outside the active context. Open Usage to see which calls have a price.
+For chats, captions and recaps, a LiteLLM gateway identified by `x-litellm-call-id` can include a USD amount in the last stream usage object. When the [gateway includes the cost](https://github.com/BerriAI/litellm/blob/v1.113.5/litellm/litellm_core_utils/streaming_handler.py#L132-L152), Ace uses it once, even if it is zero. A generic server's `cost` field has no guaranteed currency. Otherwise Ace estimates with the rates used for that call. Reviews use the rates frozen when the run started. Cost figures can differ from invoices. Server qualification requests are outside workspace usage.
+
+Changing rates leaves earlier calls at the price recorded when they ran. Ace adds dollar amounts before rounding for display. A chat shows a cost only when every call has a price, including captions and recaps. After a reset or compaction, the total can include calls outside the active context. Open Usage to see which calls have a price.
 
 ## Manage a deployment
 

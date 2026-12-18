@@ -25,7 +25,9 @@ export type Usage = {
 	cacheRead: number;
 	cacheWrite: number;
 	totalTokens: number;
-	/** Estimated USD when prices cover the whole chat, including auxiliary calls. */
+	/** Some responses had incomplete or unavailable token counts. */
+	partial?: boolean;
+	/** Reported or estimated USD when prices cover the whole chat, including auxiliary calls. */
 	cost?: number;
 };
 

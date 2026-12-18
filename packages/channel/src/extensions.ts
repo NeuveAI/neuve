@@ -3,9 +3,9 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
 import { AssistantEntry, type ConversationId, type Cursor, type EntryRecord, type Extension,
 	type Harness, type Registry, type ToolRegistration, type UsageState } from "@earendil-works/pi-durable";
-import { isEndpoint, recordedCost } from "@neuve/runtime/routing";
+import { recordedCost, sumUsd } from "@neuve/runtime/routing";
 import { AuxiliaryUsageEntry } from "./captions";
-import { amounts, fields, NativeDiagnostic, nativeResponse, NativeTurns, type Tokens } from "./native-usage";
+import { amounts, fields, incomplete, NativeDiagnostic, NativeTurns, responseKey, total, UsageOverlap, type Tokens } from "./native-usage";
 import type { Effort, ModelRef, Usage } from "./protocol";
 import type { Log } from "./log";
 import { type IsPlanning, planTools } from "./plan-mode";
@@ -83,101 +83,84 @@ export async function observe(harness: Harness, extension?: Omit<ChannelExtensio
 	}
 }
 
-/** Keep only the counters and identifiers needed to reconcile calls outside the visible context. */
-export function nativeReceipt(entry: EntryRecord, chat: ConversationId) {
+/** Retain only the accounting facts needed when a reset or compaction hides earlier entries. */
+export function usageReceipt(entry: EntryRecord, chat: ConversationId) {
 	if (entry.conversationId !== chat) return;
 	const aux = AuxiliaryUsageEntry.is(entry) ? entry.data : undefined;
 	const reply = AssistantEntry.is(entry) ? entry.model?.[0] : undefined;
 	const message = reply?.role === "assistant" ? reply : undefined;
 	const source = aux ?? message;
-	if (source?.api !== "neuve-runtime" || !source.usage) return;
+	const model = aux?.model ?? (message && { provider: message.provider, modelId: message.model });
+	if (!source?.usage || !model) return;
+	const native = source.api === "neuve-runtime";
 	const account = message && "neuveAccount" in message && typeof message.neuveAccount === "string" ? message.neuveAccount : undefined;
-	const { input, output, cacheRead, cacheWrite } = source.usage;
+	const { input, output, cacheRead, cacheWrite, cost } = source.usage;
+	const subscription = native || source.api === "openai-codex-responses" || aux?.subscription ||
+		(message && "neuveSubscription" in message && message.neuveSubscription);
 	return {
-		key: message ? message.provider + "/" + message.model : "caption",
-		response: message && nativeResponse(message.provider, message.model, account, message.responseId),
-		counters: { input, output, cacheRead, cacheWrite },
-		diagnostics: Array.isArray(source.diagnostics) ? source.diagnostics.flatMap(item => {
+		key: aux ? "tools/caption" : "models/" + model.provider + "/" + model.modelId,
+		model, native, counters: { input, output, cacheRead, cacheWrite },
+		response: message && responseKey(model.provider, model.modelId, account, message.responseId, new Date(message.timestamp).toISOString(), native),
+		ledgerCost: cost.total, ...(subscription ? { costUsd: null, reported: false } : recordedCost(cost)),
+		diagnostics: !native || !Array.isArray(source.diagnostics) ? [] : source.diagnostics.flatMap(item => {
 			if (item?.type !== "neuve.turn" && item?.type !== "neuve.usage") return [];
 			const parsed = NativeDiagnostic.safeParse(item);
 			return parsed.success ? [parsed.data] : [];
-		}) : [],
+		}),
 	};
 }
-export type NativeReceipt = NonNullable<ReturnType<typeof nativeReceipt>>;
+export type UsageReceipt = NonNullable<ReturnType<typeof usageReceipt>>;
 
-/** Pi's ledger totals survive resets and compaction. Only quote a price when all of it is accounted for. */
+/** Use individual receipts for both channels and Settings. A ledger remainder has no proof of full price coverage. */
 export function chatUsage(
 	state: Readonly<UsageState> | undefined,
 	chat: ConversationId,
 	entries: readonly EntryRecord[] = [],
 	priced?: ChannelExtension["priced"],
-	earlier: readonly NativeReceipt[] = [],
+	earlier: readonly UsageReceipt[] = [],
 ): Usage {
-	const total: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 };
-	if (!state) return total;
+	const sum: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 };
 	const turns = new NativeTurns<Tokens>((_, event) => amounts(event.details.usage));
-	const replaced = new Map<string, Tokens>();
+	const overlap = new UsageOverlap();
 	const seen = new Set<string>();
-	const add = (value: Tokens & { totalTokens?: number }, previous?: Tokens) => {
-		let sum = 0;
-		for (const field of fields) {
-			const amount = Math.max(0, value[field] - (previous?.[field] ?? 0));
-			total[field] += amount;
-			sum += amount;
-		}
-		total.totalTokens += previous ? sum : value.totalTokens ?? sum;
+	const prices: number[] = [];
+	let covered = true;
+	const add = (value: Tokens) => {
+		for (const field of fields) sum[field] += value[field];
 	};
-	const include = ({ key, counters, response, diagnostics }: NativeReceipt) => {
-		const previous = replaced.get(key) ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-		for (const field of fields) previous[field] += counters[field];
-		replaced.set(key, previous);
+	const include = ({ key, counters, response, diagnostics, model, native, costUsd, ledgerCost, reported }: UsageReceipt) => {
+		overlap.include(key, counters, ledgerCost);
 		if (response && seen.has(response)) return;
 		if (response) seen.add(response);
+		const missing = incomplete(model.provider, counters);
 		if (diagnostics.length) turns.add(chat, counters, diagnostics);
-		else add(counters);
+		else {
+			add(counters);
+			if (native || missing) sum.partial = true;
+		}
+		if (costUsd === null || (!reported && missing) || (priced && !priced(model))) covered = false;
+		else prices.push(costUsd);
 	};
 	for (const receipt of earlier) include(receipt);
 	for (const entry of entries) {
-		const receipt = nativeReceipt(entry, chat);
+		const receipt = usageReceipt(entry, chat);
 		if (receipt) include(receipt);
 	}
-	for (const { rows } of turns.reports()) for (const row of rows) add(row);
-	let cost = 0;
-	let covered = !replaced.size;
-	let outstanding: number | undefined;
-	for (const bucket of [state.models, state.tools]) {
-		for (const [key, value] of Object.entries(bucket)) {
-			// Turn reports cover retries and work with no visible reply. Remove just their per-message overlap.
-			add(value, replaced.get(key));
-			cost += value.cost.total;
-			if (bucket === state.tools && key === "caption") {
-				outstanding = (outstanding ?? 0) + value.totalTokens;
-				continue;
+	for (const { rows, partial } of turns.reports()) for (const row of rows) {
+		if (partial || !total(row)) sum.partial = true;
+		add(row);
+	}
+	if (state) for (const bucket of ["models", "tools"] as const) {
+		for (const [key, value] of Object.entries(state[bucket])) {
+			const rest = overlap.remaining(bucket + "/" + key, value, value.cost.total);
+			if (!rest || total(rest)) {
+				covered = false;
+				sum.partial = true;
 			}
-			const slash = key.indexOf("/");
-			const model = { provider: key.slice(0, slash), modelId: key.slice(slash + 1) };
-			if (priced && (slash < 1 || !priced(model))) covered = false;
-			if (isEndpoint(model.provider)) outstanding = (outstanding ?? 0) + value.totalTokens;
+			if (rest) add(rest);
 		}
 	}
-	// A rate change preserves the chat. The aggregate can't distinguish a free call from one without rates.
-	if (covered && outstanding !== undefined) {
-		for (const entry of entries) {
-			if (entry.conversationId !== chat) continue;
-			const aux = AuxiliaryUsageEntry.is(entry) ? entry.data : undefined;
-			if (aux) {
-				if (aux.subscription || aux.api === "neuve-runtime" || priced && !priced(aux.model)) return total;
-				if (recordedCost(aux.usage.cost) === null) return total;
-				outstanding -= aux.usage.totalTokens;
-				continue;
-			}
-			const reply = entry.model?.[0];
-			if (!AssistantEntry.is(entry) || reply?.role !== "assistant" || !isEndpoint(reply.provider)) continue;
-			if (recordedCost(reply.usage.cost) === null) return total;
-			outstanding -= reply.usage.totalTokens;
-		}
-	}
-	if (covered && !outstanding && total.totalTokens) total.cost = cost;
-	return total;
+	sum.totalTokens = total(sum);
+	if (covered && prices.length) sum.cost = sumUsd(prices);
+	return sum;
 }

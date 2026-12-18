@@ -132,8 +132,12 @@ export class CallTelemetry {
       this.write("model.call.progress");
     }
   }
-  matchesCompletion(usage: AssistantMessage["usage"]) {
-    return this.completion?.complete && this.completion.matches(usage);
+  reconcileCompletion(usage: AssistantMessage["usage"]) {
+    return (
+      this.route.provider === "compatible" &&
+      this.completion?.complete &&
+      this.completion.reconcile(usage, this.route.price)
+    );
   }
   endStream() {
     this.streamEndAt = new Date().toISOString();

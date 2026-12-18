@@ -1,6 +1,10 @@
 import { z } from "zod";
+import { endpointCostUsd, tokenCostUsd, type Rates } from "./routing.ts";
 
 const count = z.int().nonnegative();
+const agree = (...values: (number | null | undefined)[]) =>
+  new Set(values.filter((v) => v != null)).size <= 1;
+
 const completion = z
   .object({
     prompt_tokens: count,
@@ -10,6 +14,7 @@ const completion = z
       .object({
         cached_tokens: count.nullish(),
         cache_write_tokens: count.nullish(),
+        cache_creation_tokens: count.nullish(),
       })
       .nullish(),
     completion_tokens_details: z
@@ -17,34 +22,64 @@ const completion = z
       .nullish(),
     prompt_cache_hit_tokens: count.nullish(),
     cached_tokens: count.nullish(),
+    cache_read_input_tokens: count.nullish(),
+    cache_creation_input_tokens: count.nullish(),
+  })
+  .refine((value) => {
+    const details = value.prompt_tokens_details;
+    const total = value.prompt_tokens + value.completion_tokens;
+    return (
+      Number.isSafeInteger(total) &&
+      agree(total, value.total_tokens) &&
+      agree(
+        details?.cached_tokens,
+        value.prompt_cache_hit_tokens,
+        value.cached_tokens,
+        value.cache_read_input_tokens,
+      ) &&
+      agree(
+        details?.cache_write_tokens,
+        details?.cache_creation_tokens,
+        value.cache_creation_input_tokens,
+      )
+    );
+  })
+  .transform((value) => {
+    const details = value.prompt_tokens_details;
+    // Pi subtracts only its recognized cache fields. LiteLLM also supplies cache creation
+    // under Anthropic names, still inside prompt_tokens on the Chat Completions wire.
+    const sdkRead =
+      details?.cached_tokens ??
+      value.prompt_cache_hit_tokens ??
+      value.cached_tokens;
+    const sdkWrite = details?.cache_write_tokens;
+    return {
+      sdkRead: sdkRead ?? 0,
+      sdkWrite: sdkWrite ?? 0,
+      report: {
+        input_tokens: value.prompt_tokens,
+        output_tokens: value.completion_tokens,
+        input_tokens_details: {
+          cached_tokens: sdkRead ?? value.cache_read_input_tokens ?? 0,
+          cache_write_tokens:
+            sdkWrite ??
+            details?.cache_creation_tokens ??
+            value.cache_creation_input_tokens ??
+            0,
+        },
+        output_tokens_details: {
+          reasoning_tokens:
+            value.completion_tokens_details?.reasoning_tokens ?? 0,
+        },
+      },
+    };
   })
   .refine(
-    (value) =>
-      Number.isSafeInteger(value.prompt_tokens + value.completion_tokens) &&
-      (value.total_tokens == null ||
-        value.total_tokens === value.prompt_tokens + value.completion_tokens),
-  )
-  .transform((value) => ({
-    input_tokens: value.prompt_tokens,
-    output_tokens: value.completion_tokens,
-    input_tokens_details: {
-      cached_tokens:
-        value.prompt_tokens_details?.cached_tokens ??
-        value.prompt_cache_hit_tokens ??
-        value.cached_tokens ??
-        0,
-      cache_write_tokens: value.prompt_tokens_details?.cache_write_tokens ?? 0,
-    },
-    output_tokens_details: {
-      reasoning_tokens: value.completion_tokens_details?.reasoning_tokens ?? 0,
-    },
-  }))
-  .refine(
-    (value) =>
-      value.input_tokens_details.cached_tokens +
-        value.input_tokens_details.cache_write_tokens <=
-        value.input_tokens &&
-      value.output_tokens_details.reasoning_tokens <= value.output_tokens,
+    ({ report }) =>
+      report.input_tokens_details.cached_tokens +
+        report.input_tokens_details.cache_write_tokens <=
+        report.input_tokens &&
+      report.output_tokens_details.reasoning_tokens <= report.output_tokens,
   );
 
 type Usage = {
@@ -56,9 +91,12 @@ type Usage = {
   totalTokens: number;
 };
 
-/** Match pi's last usage event, including its alternate cache fields and per-choice reports. */
+const reported = z.object({ cost: z.number().nonnegative() });
+
+/** The last non-null usage describes the whole call, even on a stream with running totals. */
 export function endpointUsage() {
-  let report: z.output<typeof completion> | undefined;
+  let parsed: z.output<typeof completion> | undefined;
+  let gatewayCost: number | undefined;
   return {
     observe(event: unknown) {
       if (!event || typeof event !== "object") return false;
@@ -68,20 +106,29 @@ export function endpointUsage() {
           ? event.choices[0]?.usage
           : undefined);
       if (usage == null) return false;
-      report = completion.safeParse(usage).data;
+      parsed = completion.safeParse(usage).data;
+      gatewayCost = reported.safeParse(usage).data?.cost;
       return true;
     },
     get report() {
-      return report;
+      return parsed?.report;
     },
     get complete() {
+      const report = parsed?.report;
       return !!report && report.input_tokens > 0 && report.output_tokens > 0;
     },
+    /** Only LiteLLM identifies the units of its optional stream cost here. Headers can precede billing. */
+    get liteLlmCostUsd() {
+      return gatewayCost;
+    },
     matches(usage: Usage) {
+      if (!parsed) return false;
+      const { report, sdkRead, sdkWrite } = parsed;
+      const details = report.input_tokens_details;
       return (
-        !!report &&
-        usage.cacheRead === report.input_tokens_details.cached_tokens &&
-        usage.cacheWrite === report.input_tokens_details.cache_write_tokens &&
+        ((usage.cacheRead === sdkRead && usage.cacheWrite === sdkWrite) ||
+          (usage.cacheRead === details.cached_tokens &&
+            usage.cacheWrite === details.cache_write_tokens)) &&
         usage.input ===
           report.input_tokens - usage.cacheRead - usage.cacheWrite &&
         usage.output === report.output_tokens &&
@@ -89,6 +136,27 @@ export function endpointUsage() {
           report.output_tokens_details.reasoning_tokens &&
         usage.totalTokens === report.input_tokens + report.output_tokens
       );
+    },
+    /** Reconcile pi's counters with the validated wire report before storage. Leave the raw event intact. */
+    reconcile(
+      usage: Usage & { cost: Rates & { total: number } },
+      rates?: Rates | null,
+    ) {
+      if (!parsed || !this.matches(usage)) return false;
+      const { input_tokens, input_tokens_details } = parsed.report;
+      usage.cacheRead = input_tokens_details.cached_tokens;
+      usage.cacheWrite = input_tokens_details.cache_write_tokens;
+      usage.input = input_tokens - usage.cacheRead - usage.cacheWrite;
+      if (rates) {
+        usage.cost = {
+          input: tokenCostUsd([usage.input, rates.input]),
+          output: tokenCostUsd([usage.output, rates.output]),
+          cacheRead: tokenCostUsd([usage.cacheRead, rates.cacheRead]),
+          cacheWrite: tokenCostUsd([usage.cacheWrite, rates.cacheWrite]),
+          total: endpointCostUsd(rates, usage),
+        };
+      }
+      return true;
     },
   };
 }

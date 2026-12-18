@@ -1,12 +1,13 @@
-// Why: the usage view must not blur what a total stands for. A reported charge, an estimate from
-// entered rates (an explicit zero included), plan usage and unpriced work stay apart, incomplete
-// records are counted, and filters and days select exactly the calls they name. Typed numbers are
+// Why: the usage view must not blur what a total stands for. A reported cost, an estimate from
+// rates (an explicit zero included), plan usage and unpriced work stay apart, incomplete
+// records are counted, and filters and days select exactly the calls they name. Many sub-cent
+// amounts add exactly and round once when shown, so a total never loses a cent. Typed numbers are
 // read exactly as written or not at all, since a reread price or token count changes billing.
 import { expect, test } from "bun:test";
 
 import type { RoutingUsageRow } from "@ace/host/protocol";
 
-import { chatCost, costHeadline, daily, day, decimalNumber, decisionLines, dollars, filterRows, ledger, totalCost, totals, type UsageFilter, wholeNumber } from "../src/routing-data";
+import { channelUsage, chatCost, costHeadline, daily, day, decimalNumber, decisionLines, dollars, filterRows, ledger, totalCost, totals, type UsageFilter, wholeNumber } from "../src/routing-data";
 
 const NOW = Date.parse("2026-12-16T12:00:00");
 const at = (daysAgo: number) => new Date(NOW - daysAgo * 86_400_000).toISOString();
@@ -65,7 +66,7 @@ test("an explicit zero estimate reads as an estimate, and no price never reads a
 	expect(totalCost(totals([rows[1]!]), dollars)).toBe("$0.00 est.");
 	expect(totalCost(totals([rows[3]!]), dollars)).toBe("Unpriced");
 	expect(totalCost(totals([rows[2]!]), dollars)).toBe("Plan");
-	expect(totalCost(totals(rows), dollars)).toBe("$0.50+");
+	expect(totalCost(totals(rows), dollars)).toBe("$0.50 est.+");
 });
 
 test("filters select by period, work, workspace, model and account", () => {
@@ -113,7 +114,7 @@ test("the cost headline says what its amount covers", () => {
 		value: "$0.004",
 	});
 	expect(costHeadline(totals([row({ pricing: "estimated", costUsd: 4.54 }), row({})])).label).toBe("Cost of priced calls, USD");
-	expect(costHeadline(totals([row({ pricing: "reported", costUsd: 1 })])).label).toBe("Charged, USD");
+	expect(costHeadline(totals([row({ pricing: "reported", costUsd: 1 })])).label).toBe("Reported cost, USD");
 	expect(costHeadline(totals([row({})]))).toEqual({ label: "Cost, USD", value: "Unpriced" });
 });
 
@@ -134,7 +135,7 @@ test("calls with no recorded tokens still count toward what a total leaves out",
 test("a priced total with incomplete records never reads as complete billing", () => {
 	const dollars = (value: number) => `$${value.toFixed(2)}`;
 	const partial = totals([row({ pricing: "reported", costUsd: 0.5, partial: true })]);
-	expect(costHeadline(partial).label).not.toBe("Charged, USD");
+	expect(costHeadline(partial).label).not.toBe("Reported cost, USD");
 	expect(totalCost(partial, dollars)).toBe("$0.50+");
 	const unknown = totals([row({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, partial: true })]);
 	expect(totalCost(unknown, dollars)).toBe("Unpriced");
@@ -146,6 +147,68 @@ test("a small positive cost never reads as zero", () => {
 	expect(dollars(0.00001)).toBe("<$0.0001");
 	expect(dollars(0)).toBe("$0.00");
 	expect(totalCost(totals([row({ pricing: "reported", costUsd: 0.003 })]), dollars)).toBe("$0.003");
+});
+
+const many = (count: number, fields: Partial<RoutingUsageRow>) => Array.from({ length: count }, () => row(fields));
+
+test("many sub-cent amounts add exactly and round once when shown", () => {
+	const reported = totals(many(150, { pricing: "reported", costUsd: 0.0001 }));
+	expect([reported.reported, reported.cost]).toEqual([0.015, 0.015]);
+	expect(costHeadline(reported)).toEqual({ label: "Reported cost, USD", value: "$0.02" });
+	const estimated = totals(many(15_000, { pricing: "estimated", costUsd: 0.000001 }));
+	expect([estimated.estimated, estimated.cost]).toEqual([0.015, 0.015]);
+	expect(costHeadline(estimated)).toEqual({ label: "Estimated cost, USD", value: "$0.02" });
+	expect(totalCost(estimated, dollars)).toBe("$0.02 est.");
+	expect(dollars(totals(many(3, { pricing: "reported", costUsd: 0.0001 })).cost)).toBe("$0.0003");
+});
+
+test("reported and estimated amounts add exactly beside plans and unpriced work", () => {
+	const both = [...many(75, { pricing: "reported", costUsd: 0.0001 }), ...many(75, { pricing: "estimated", costUsd: 0.0001 })];
+	const exactBoth = totals(both);
+	expect([exactBoth.reported, exactBoth.estimated, exactBoth.cost]).toEqual([0.0075, 0.0075, 0.015]);
+	expect(costHeadline(exactBoth)).toEqual({ label: "Reported and estimated, USD", value: "$0.02" });
+	expect(totalCost(exactBoth, dollars)).toBe("$0.02 est.");
+	const mixed = totals([...both, row({ model: plan, pricing: "subscription" }), row({})]);
+	expect(mixed.cost).toBe(0.015);
+	expect(costHeadline(mixed)).toEqual({ label: "Cost of priced calls, USD", value: "$0.02" });
+	expect(totalCost(mixed, dollars)).toBe("$0.02 est.+");
+});
+
+test("a total marks an estimate whenever it holds one, and `+` only for missing or incomplete prices", () => {
+	const dollars = (value: number) => `$${value.toFixed(2)}`;
+	const reported = row({ pricing: "reported", costUsd: 1 });
+	const estimated = row({ pricing: "estimated", costUsd: 0.5 });
+	expect(totalCost(totals([reported]), dollars)).toBe("$1.00");
+	expect(totalCost(totals([reported, estimated]), dollars)).toBe("$1.50 est.");
+	expect(totalCost(totals([reported, { ...estimated, partial: true }]), dollars)).toBe("$1.50 est.+");
+	expect(totalCost(totals([reported, row({})]), dollars)).toBe("$1.00+");
+});
+
+test("a day's model stack and a model's line add the same sub-cent amounts exactly", () => {
+	const tiny = many(150, { pricing: "reported", costUsd: 0.0001 });
+	const today = daily([...tiny, row({ model: plan, pricing: "subscription" })], "cost", 7, NOW).at(-1)!;
+	expect(today.values.get("anthropic/claude-x")).toBe(0.015);
+	expect(today.total).toBe(0.015);
+	const [line] = ledger(tiny, "cost");
+	expect(line!.totals.cost).toBe(0.015);
+	expect(totalCost(line!.totals, dollars)).toBe("$0.02");
+});
+
+test("a channel's usage adds chat costs exactly and never prices a chat that has none", () => {
+	const empty = { totalTokens: 0 };
+	expect(channelUsage([])).toBeUndefined();
+	expect(channelUsage([undefined, empty])).toBeUndefined();
+	const tiny = Array.from({ length: 150 }, () => ({ totalTokens: 10, cost: 0.0001 }));
+	expect(channelUsage([...tiny, empty])).toEqual({ tokens: 1500, cost: 0.015, partial: false });
+	expect(chatCost(channelUsage(tiny)!.cost)).toBe("$0.015");
+	// Counts missing but the provider reported an amount: the amount counts and the tokens say incomplete.
+	expect(channelUsage([{ totalTokens: 0, cost: 0.5, partial: true }, { totalTokens: 100, cost: 0.25 }]))
+		.toEqual({ tokens: 100, cost: 0.75, partial: true });
+	// A partial chat without its cost, or a chat with tokens and no price, leaves the total unpriced.
+	expect(channelUsage([{ totalTokens: 0, partial: true }, { totalTokens: 100, cost: 0.25 }]))
+		.toEqual({ tokens: 100, cost: undefined, partial: true });
+	expect(channelUsage([{ totalTokens: 100 }, { totalTokens: 100, cost: 0.25 }])!.cost).toBeUndefined();
+	expect(channelUsage([{ totalTokens: 0, cost: 0 }])).toEqual({ tokens: 0, cost: 0, partial: false });
 });
 
 test("a chat's cost is unavailable without a price, zero when free and never rounds a small charge away", () => {
@@ -203,7 +266,7 @@ test("a missing or zero call count never changes what a cost covers", () => {
 	const dollars = (value: number) => `$${value.toFixed(2)}`;
 	for (const calls of [null, 0, 5]) {
 		const sum = totals([row({ calls, pricing: "reported", costUsd: 0.5 })]);
-		expect(costHeadline(sum)).toEqual({ label: "Charged, USD", value: "$0.50" });
+		expect(costHeadline(sum)).toEqual({ label: "Reported cost, USD", value: "$0.50" });
 		expect(totalCost(sum, dollars)).toBe("$0.50");
 		expect(totalCost(totals([row({ calls, pricing: "subscription" })]), dollars)).toBe("Plan");
 	}

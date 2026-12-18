@@ -2,7 +2,7 @@ import { watchTurnRecovery } from "./turn-recovery";
 import { ReviewCardsDoc } from "./review-cards";
 import { type ApprovalAdmission, ApprovalRequestsDoc, Approvals, requirePerson, watchApprovals } from "./approvals";
 import { copyJson, type Context } from "@earendil-works/chord";
-import { type ChannelExtension, install, observe, chatUsage, nativeReceipt, type NativeReceipt } from "./extensions";
+import { type ChannelExtension, install, observe, chatUsage, usageReceipt, type UsageReceipt } from "./extensions";
 import { admitted, claim, digest } from "./requests";
 import {
 	type AssistantMessage,
@@ -253,7 +253,7 @@ export class Channel {
 	#options: Options;
 	#modelSettings: ModelSettings;
 	#harness: Harness;
-	#earlierNative = new Map<ConversationId, { before: EntryId; receipts: NativeReceipt[] }>();
+	#earlierUsage = new Map<ConversationId, { before: EntryId; receipts: UsageReceipt[] }>();
 	#log: Log;
 	#refreshPlugins?: (signal?: AbortSignal) => Promise<void> | undefined;
 	#metadata: Metadata;
@@ -1023,22 +1023,22 @@ export class Channel {
 
 	/** Resets and compaction hide earlier calls. Entries before the active head are immutable. */
 	async #priorUsage(chat: ConversationId, before: EntryId) {
-		const cached = this.#earlierNative.get(chat);
+		const cached = this.#earlierUsage.get(chat);
 		if (cached?.before === before) return cached.receipts;
 		const prefix = cached && cached.before < before ? cached : undefined;
 		const query = { conversationId: chat, maxEntryId: (before - 1) as EntryId, ...(prefix && { minEntryId: prefix.before }) };
-		const added: NativeReceipt[] = [];
+		const added: UsageReceipt[] = [];
 		let cursor: Cursor | undefined;
 		do {
 			const page = await this.#harness.commit(tx => tx.scanEntries(query, 256, cursor), context);
 			for (const entry of page.items) {
-				const receipt = nativeReceipt(entry, chat);
+				const receipt = usageReceipt(entry, chat);
 				if (receipt) added.push(receipt);
 			}
 			cursor = page.next;
 		} while (cursor);
 		const receipts = (prefix?.receipts ?? []).concat(added.reverse());
-		this.#earlierNative.set(chat, { before, receipts });
+		this.#earlierUsage.set(chat, { before, receipts });
 		return receipts;
 	}
 

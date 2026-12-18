@@ -1,4 +1,5 @@
 import { CallTokenUsage } from "@neuve/records-schema";
+import { isEndpoint } from "@neuve/runtime/routing";
 import { z } from "zod";
 
 export const fields = ["input", "output", "cacheRead", "cacheWrite"] as const;
@@ -6,6 +7,34 @@ export type Tokens = Record<(typeof fields)[number], number>;
 export const amounts = (usage: CallTokenUsage): Tokens => ({
 	input: usage.input, output: usage.output, cacheRead: usage.cacheRead, cacheWrite: usage.cacheWrite5m + usage.cacheWrite1h,
 });
+
+export const total = (u: Tokens) => u.input + u.output + u.cacheRead + u.cacheWrite;
+export const incomplete = (provider: string, value: Tokens) =>
+	!total(value) || (isEndpoint(provider) && (!value.output || !value.input && !value.cacheRead && !value.cacheWrite));
+
+/** Count all entries against pi's ledger, even replays. Only the remainder belongs to the ledger alone. */
+export class UsageOverlap {
+	#known = new Map<string, Tokens & { cost: number }>();
+
+	include(key: string, counters: Tokens, cost: number) {
+		const held = this.#known.get(key) ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+		for (const field of fields) held[field] += counters[field];
+		// Match pi's addition order so a ledger made from the same calls cancels exactly.
+		held.cost += cost;
+		this.#known.set(key, held);
+	}
+
+	remaining(key: string, counters: Tokens, cost: number) {
+		const held = this.#known.get(key);
+		const { input, output, cacheRead, cacheWrite } = counters;
+		const rest = { input, output, cacheRead, cacheWrite, costUsd: cost - (held?.cost ?? 0) };
+		for (const field of fields) {
+			rest[field] -= held?.[field] ?? 0;
+			if (rest[field] < 0) return;
+		}
+		return rest;
+	}
+}
 
 const turn = z.object({ turnId: z.string().min(1) });
 export const NativeDiagnostic = z.discriminatedUnion("type", [
@@ -22,8 +51,12 @@ type NativeDiagnostic = z.infer<typeof NativeDiagnostic>;
 type Turn<Row> = { messages: Row[]; requests: Row[]; cumulative: Map<string, Row> };
 
 /** A session pointer alone can name many rounds. Only a resume point identifies one response. */
-export function nativeResponse(provider: string, model: string, account: string | null | undefined, response?: string | null) {
-	return response && /^native:[^:]+:.+/.test(response) ? JSON.stringify([provider, model, account, response, null]) : undefined;
+export function responseKey(
+	provider: string, model: string, account: string | null | undefined, response: string | null | undefined,
+	at: string, native: boolean,
+) {
+	if (!response || (native && !/^native:[^:]+:.+/.test(response))) return;
+	return JSON.stringify([provider, model, account, response, native ? null : at]);
 }
 
 /** Fold receipts in entry order. A turn's latest totals per model supersede its individual calls and visible replies. */

@@ -225,11 +225,7 @@ const tokenUsage = (usage: CallUsage): CallTokenUsage => ({
 });
 
 const usd = (config: PipelineConfig, usage: CallUsage) =>
-  nullableUsd(costOf(config.route, usage));
-
-/** Rounded to the micro-dollar; null stays null (a route with no per-token price). */
-const nullableUsd = (usd: number | null) =>
-  usd === null ? null : Number(usd.toFixed(6));
+  costOf(config.route, usage);
 
 /**
  * One stage's telemetry from its record and the run log's model calls for its agent: what
@@ -810,7 +806,8 @@ export const receiptFromEvent = <E, R>(
     return receipt;
   });
 
-const fmtUsd = (usd: number) => `$${usd.toFixed(4)}`;
+const fmtUsd = (usd: number) =>
+  usd > 0 && usd < 0.0001 ? "<$0.0001" : `$${usd.toFixed(4)}`;
 const fmtCost = (usd: number | null, route: Receipt["route"]) =>
   usd !== null
     ? fmtUsd(usd)

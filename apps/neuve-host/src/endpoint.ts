@@ -164,9 +164,15 @@ function provider(endpoint: Endpoint, available: EndpointAvailable) {
 		if (target.id !== model.id) throw new Error("This endpoint does not offer that model.");
 		const seen = observation();
 		const stream = createAssistantMessageEventStream();
+		let liteLlm = false;
 		const opts = optionsFor(endpoint, options, endpoint.auth === "key" ? options.apiKey : undefined);
 		const source = completions.stream(model, context, {
-			...opts, onProviderStreamEvent: async (data, current) => {
+			...opts,
+			onResponse: async (response, current) => {
+				liteLlm = !!response.headers["x-litellm-call-id"];
+				await options.onResponse?.(response, current);
+			},
+			onProviderStreamEvent: async (data, current) => {
 				seen.observe(data);
 				await options.onProviderStreamEvent?.(data, current);
 			},
@@ -175,7 +181,7 @@ function provider(endpoint: Endpoint, available: EndpointAvailable) {
 			for await (const event of source) {
 				if (event.type === "done" || event.type === "error") {
 					const message = event.type === "done" ? event.message : event.error;
-					if (!seen.usage.matches(message.usage)) {
+					if (!seen.usage.reconcile(message.usage, endpoint.rates)) {
 						// Pi records missing usage as empty. The report flags it and excludes it from price estimates.
 						message.usage = {
 							input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
@@ -185,6 +191,9 @@ function provider(endpoint: Endpoint, available: EndpointAvailable) {
 						// Pi represents missing rates and an explicit zero price with the same numeric total.
 						Object.assign(message.usage.cost, {neuvePriced: true});
 					}
+					// Keep the gateway's USD amount separate from pi's per-category estimate.
+					if (liteLlm && seen.usage.liteLlmCostUsd !== undefined)
+						Object.assign(message.usage.cost, {neuveReportedUsd: seen.usage.liteLlmCostUsd});
 				}
 				if (event.type === "done") {
 					const errorMessage = seen.modelId !== endpoint.verified?.modelId

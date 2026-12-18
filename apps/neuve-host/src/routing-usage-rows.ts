@@ -1,9 +1,9 @@
 import { z } from "zod";
-import type { Tokens } from "@ace/channel/native-usage";
+import { total, type Tokens } from "@ace/channel/native-usage";
 import { AccountName } from "@neuve/runtime/account";
 import { RouteDecision, RouteRef, type RoutingUsageRow } from "@neuve/runtime/routing";
 
-export { amounts, fields, type Tokens } from "@ace/channel/native-usage";
+export { amounts, total } from "@ace/channel/native-usage";
 
 const printable = z.string().trim().min(1).max(256)
 	.regex(/^(?![/~\\]|[a-z]:[/\\])(?!.*(?:[\p{Cc}\p{Cf}]|:\/\/|\b(?:Bearer\s+|sk-[\w-]{8,}))).+$/iu);
@@ -32,7 +32,6 @@ export function display(value: string, fallback: string) {
 
 export const count = z.int().nonnegative();
 export const tokens = z.object({ input: count, output: count, cacheRead: count, cacheWrite: count });
-export const total = (u: Tokens) => u.input + u.output + u.cacheRead + u.cacheWrite;
 
 type Usage = z.infer<typeof attribution> & Tokens & {
 	work: RoutingUsageRow["work"];
@@ -41,6 +40,7 @@ type Usage = z.infer<typeof attribution> & Tokens & {
 	label: string;
 	decision?: unknown;
 	costUsd?: number | null;
+	reported?: boolean;
 	subscription?: boolean;
 	partial?: boolean;
 };
@@ -55,13 +55,13 @@ export class Projection {
 		const { work, label, at, model, account, actualModel, input, output, cacheRead, cacheWrite } = value;
 		const route = value.decision == null ? undefined : decision.safeParse(value.decision).data;
 		if (value.decision != null && !route) this.gaps.add("Some routing decisions could not be displayed.");
-		const costUsd = value.subscription || !total(value) ? null : value.costUsd ?? null;
+		const costUsd = value.subscription || (!value.reported && !total(value)) ? null : value.costUsd ?? null;
 		this.rows.push({
 			workspace: this.workspace, work, label, at, calls: value.calls, model: displayModel(model),
 			...(account && { account }),
 			...(actualModel && { actualModel }),
 			input, output, cacheRead, cacheWrite, costUsd,
-			pricing: value.subscription ? "subscription" : costUsd === null ? "unknown" : "estimated",
+			pricing: value.subscription ? "subscription" : costUsd === null ? "unknown" : value.reported ? "reported" : "estimated",
 			...(value.partial && { partial: true }),
 			...(route && { decision: route }),
 		});

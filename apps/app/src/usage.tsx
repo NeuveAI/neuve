@@ -8,7 +8,7 @@ import {
 } from "@ace/ui";
 import type { Usage as Totals } from "@ace/channel/protocol";
 
-import { chatCost } from "./routing-data";
+import { chatCost, recordedUsage } from "./routing-data";
 
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 const exact = new Intl.NumberFormat("en-US");
@@ -75,9 +75,10 @@ export function Usage({ value, context }: {
 								? `${percent}% · ${compact.format(context.used)} of ${
 									compact.format(context.window)
 								} tokens`
-								: "No responses yet"}
+								: recordedUsage(value) ? "Unavailable" : "No responses yet"}
 						</p>
 						<h3 className="mb-2 text-sm font-medium">Used in this chat</h3>
+						{value.partial && <p className="mb-2 text-muted-foreground">Some token counts are missing</p>}
 						<dl className="space-y-2">
 							{rows.map(([label, count]) => (
 								<div key={label} className="flex justify-between gap-4">
@@ -86,13 +87,14 @@ export function Usage({ value, context }: {
 								</div>
 							))}
 							<div className="flex flex-wrap justify-between gap-x-4 gap-y-1 border-t pt-2">
-								<dt className="text-muted-foreground">Estimated cost (USD)</dt>
+								<dt className="text-muted-foreground">Cost (USD)</dt>
 								<dd className="ml-auto tabular-nums">{chatCost(value.cost)}</dd>
 							</div>
 						</dl>
 						<p className="mt-3 leading-relaxed text-muted-foreground">
 							Token counts are what each provider reported. A request can re-send the conversation, so
-							tokens can grow faster than the context. Cost is unavailable when any work here has no
+							tokens can grow faster than the context. Cost adds what providers reported and estimates
+							from rates, so it can differ from a bill. It is unavailable when any work here has no
 							price, such as a local server or subscription without one.
 						</p>
 					</PopoverPopup>

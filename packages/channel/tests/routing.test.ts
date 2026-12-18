@@ -174,7 +174,43 @@ test("a late receipt invalidates the channel total once, without replay or a new
 	expect((await run.channel.info()).chats.find(value => value.id === ROOT_CONVERSATION_ID)?.usage?.totalTokens).toBe(5);
 });
 
-test("captions contribute their recorded cost only while the whole estimate can be verified", async () => {
+test("a gateway price remains visible without counters, while an additional unknown call makes the cost unavailable", async () => {
+	const { run, harness } = await setup({ priced: () => true });
+	const send = async (amount?: number) => {
+		const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0,
+			...(amount !== undefined && { neuveReportedUsd: amount }) };
+		await harness.commit(tx => recordAuxiliary(tx, ROOT_CONVERSATION_ID, {
+			at: Date.now(), work: "recap", model: route, api: "openai-completions",
+			usage: { input: 0, output: 0, totalTokens: 0, cacheRead: 0, cacheWrite: 0, cost },
+		}), context);
+		return (await run.channel.info()).chats[0]?.usage;
+	};
+	expect(await send(0.0042)).toMatchObject({ totalTokens: 0, partial: true, cost: 0.0042 });
+	const incomplete = await send();
+	expect(incomplete).toMatchObject({ totalTokens: 0, partial: true });
+	expect(incomplete).not.toHaveProperty("cost");
+});
+
+test("the chat uses individual price receipts through a reset and restart, including small amounts", async () => {
+	const { run, harness } = await setup({ priced: () => true });
+	await harness.commit(async tx => {
+		for (let i = 0; i < 150; i++) await recordAuxiliary(tx, ROOT_CONVERSATION_ID, {
+			at: Date.now() + i, work: i % 2 ? "recap" : "caption", model: route, api: "openai-completions",
+			usage: { input: 20, output: 2, totalTokens: 25, cacheRead: 2, cacheWrite: 1,
+				cost: { input: 0.00006, output: 0.00004, total: 0.0001, cacheRead: 0, cacheWrite: 0 } },
+		});
+	}, context);
+	const current = async () => (await run.channel.info()).chats[0]?.usage;
+	const expected = { input: 3000, output: 300, cacheRead: 300, cacheWrite: 150, totalTokens: 3750, cost: 0.015 };
+	expect(await current()).toEqual(expected);
+	const main = (await harness.conversation(ROOT_CONVERSATION_ID, context))!;
+	await main.reset(undefined, context);
+	expect(await current()).toEqual(expected);
+	await run.restart();
+	expect(await current()).toEqual(expected);
+});
+
+test("a priced caption cannot make an unpriced chat look fully covered", async () => {
 	const { run, harness, server, config, wait } = await setup({ priced: () => true });
 	config.policy.enabled = false;
 	run.script(fauxAssistantMessage("Checked"));
@@ -186,13 +222,38 @@ test("captions contribute their recorded cost only while the whole estimate can 
 			cost: { input: 0.01, output: 0.01, total: 0.02, cacheRead: 0, cacheWrite: 0 } },
 	}), context);
 	const totalTokens = before.totalTokens + 5;
-	expect((await run.channel.info()).chats[0]?.usage).toMatchObject({ totalTokens, cost: 0.02 });
+	const current = (await run.channel.info()).chats[0]?.usage;
+	expect(current?.totalTokens).toBe(totalTokens);
+	expect(current).not.toHaveProperty("cost");
 	const main = (await harness.conversation(ROOT_CONVERSATION_ID, context))!;
 	await main.reset(undefined, context);
 	const reset = (await run.channel.info()).chats[0]?.usage;
 	expect(reset?.totalTokens).toBe(totalTokens);
 	expect(reset).not.toHaveProperty("cost");
 	expect(server.state.callCount).toBe(0);
+});
+
+test("an explicitly free response and a metered caption retain their combined price through a reset", async () => {
+	const prices = defineExtension({
+		name: "free-main-reply",
+		hooks: [hook(GenerationTask, { afterResponse(message) {
+			Object.assign(message.usage.cost, { neuvePriced: true });
+		} })],
+	});
+	const { run, harness, server, wait } = await setup({ priced: () => true, extension: { extensions: [prices] } });
+	server.setResponses([fauxAssistantMessage("Checked")]);
+	expect(await wait(await run.request({ ...ask, model: route }))).toBe("done");
+	const before = (await run.channel.info()).chats[0]!.usage!;
+	expect(before.cost).toBe(0);
+	await harness.commit(tx => recordAuxiliary(tx, ROOT_CONVERSATION_ID, {
+		at: Date.now(), work: "caption", model: route, api: "openai-completions",
+		usage: { input: 4, output: 1, totalTokens: 5, cacheRead: 0, cacheWrite: 0,
+			cost: { input: 0.01, output: 0.01, total: 0.02, cacheRead: 0, cacheWrite: 0 } },
+	}), context);
+	const full = (await run.channel.info()).chats[0]?.usage;
+	expect(full).toMatchObject({ totalTokens: before.totalTokens + 5, cost: 0.02 });
+	await (await harness.conversation(ROOT_CONVERSATION_ID, context))!.reset(undefined, context);
+	expect((await run.channel.info()).chats[0]?.usage).toEqual(full);
 });
 
 test("an allowed endpoint cannot replace a runtime that controls its own tools", async () => {

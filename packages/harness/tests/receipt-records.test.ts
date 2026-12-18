@@ -236,6 +236,39 @@ test("an OpenAI-route receipt records the sign-in and an unknown cost, never 0 U
   expect(RunReceipt.safeParse(payload).success).toBe(true);
 });
 
+test("cached tokens retain sub-microdollar estimates through attempt and receipt storage", async () => {
+  const records = ["toolUse", "error", "aborted"].map((finishReason) => ({
+    type: "model.call",
+    call: finishReason,
+    agent: "investigate.p1",
+    stage: "find",
+    finishReason,
+    usage: {
+      input: 0,
+      output: 0,
+      cacheRead: 2,
+      cacheWrite5m: 0,
+      cacheWrite1h: 0,
+    },
+  }));
+  const receipt = receiptFor(mintUlid(), 1, 60000, defaultConfig(), records);
+  const prices = {
+    costUsd: 0.0000004,
+    failedCostUsd: 0.0000004,
+    abortedCostUsd: 0.0000004,
+  };
+  expect(receipt.totals).toMatchObject(prices);
+  expect(receipt.stages[0]).toMatchObject(prices);
+  expect(formatReceipt(receipt)).toContain("<$0.0001");
+  const stored = await run(
+    Effect.gen(function* () {
+      yield* recordReceipt(openRunLog(location, receipt.runId), receipt);
+      return yield* readBack(receipt.runId);
+    }),
+  );
+  expect(stored.receipt.totals.costUsd).toBe(prices.costUsd);
+});
+
 // Failure attempts must not change the established completed-call field.
 test("receipts keep completed calls separate from failed and aborted attempts", async () => {
   const records = ["toolUse", "error", "aborted"].map(

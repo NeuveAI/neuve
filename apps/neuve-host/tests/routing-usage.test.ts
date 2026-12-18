@@ -98,6 +98,36 @@ test("a saved zero price remains distinguishable from missing prices after the e
 	} finally { await session.close(context); }
 });
 
+test("the gateway's reported amount supersedes estimates once, including zero and costs with missing counts", async () => {
+	const { storage } = setup();
+	const session = createSession(await openNodeSqliteStorage(storage));
+	try {
+		await session.commit(async tx => {
+			const { id: chat } = await tx.createConversation({ ownership: { kind: "ownerless" } });
+			const metered = { ...usage(3, 5, 0.1), cost: { ...reply.usage.cost, neuveReportedUsd: 0.025 } };
+			const call = { ...reply, usage: metered };
+			await tx.appendEntry(AssistantEntry, chat, { model: [call] });
+			await tx.appendEntry(AssistantEntry, chat, { model: [call] });
+			await tx.appendEntry(AssistantEntry, chat, { model: [{
+				...reply, responseId: "free", usage: { ...metered, cost: { ...metered.cost, neuveReportedUsd: 0 } },
+			}] });
+			await tx.appendEntry(AssistantEntry, chat, { model: [{
+				...reply, responseId: "partial", usage: { ...metered, input: 0, output: 0, totalTokens: 0, cacheRead: 0, cacheWrite: 0 },
+			}] });
+			const ledger = await tx.doc(UsageDoc, chat);
+			ledger.models[selected.provider + "/" + selected.modelId] = {
+				...usage(9, 15, 0.4), totalTokens: 33, cacheRead: 6, cacheWrite: 3,
+			};
+		}, context);
+		const result = await routingUsage();
+		expect(result.rows.map(row => [row.pricing, row.costUsd, row.partial ?? false])).toEqual([
+			["reported", 0.025, false], ["reported", 0, false], ["reported", 0.025, true],
+		]);
+		expect(result.gaps.join()).toContain("complete token counts");
+		expect(await routingUsage()).toEqual(result);
+	} finally { await session.close(context); }
+});
+
 test("live and closed channels project each response, recaption and recap once and keep only unattributed usage from pi's ledger", async () => {
 	const { home, channel, storage } = setup();
 	const session = createSession(await openNodeSqliteStorage(storage));
@@ -166,6 +196,7 @@ test("latest runtime total per turn and model replaces overlapping messages, req
 		}, context);
 		const { rows } = await routingUsage();
 		expect(rows.map(row => row.input)).toEqual([11, 7, 3, 4]);
+		expect(rows.map(row => row.model.modelId)).toEqual(["sonnet", "haiku", "sonnet", "sonnet"]);
 		expect(rows.map(row => row.calls)).toEqual([null, null, 1, 1]);
 		expect(rows.every(row => row.output === 12 && row.cacheWrite === 7 && row.cacheRead === 10)).toBe(true);
 		expect(rows.every(row => row.costUsd === null && row.pricing === "subscription" && row.account === "team")).toBe(true);

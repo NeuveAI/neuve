@@ -155,6 +155,41 @@ test("the last completion report must agree on cache reads, writes and reasoning
   expect(seen.report).toBeUndefined();
 });
 
+test("LiteLLM cache creation is part of the prompt and duplicate fields must agree", () => {
+  const seen = endpointUsage();
+  const raw = {
+    prompt_tokens: 120,
+    completion_tokens: 10,
+    total_tokens: 130,
+    prompt_tokens_details: { cached_tokens: 30, cache_creation_tokens: 8 },
+    completion_tokens_details: { reasoning_tokens: 3 },
+    cache_creation_input_tokens: 8,
+    cache_read_input_tokens: 30,
+  };
+  seen.observe({ usage: raw });
+  expect(seen.report?.input_tokens_details).toEqual({
+    cached_tokens: 30,
+    cache_write_tokens: 8,
+  });
+  for (const invalid of [
+    { cache_creation_input_tokens: 7 },
+    { cache_read_input_tokens: 31 },
+    { prompt_cache_hit_tokens: 29 },
+    { cached_tokens: 28 },
+    { prompt_tokens_details: { cache_write_tokens: 7 } },
+    {
+      prompt_tokens_details: { cache_creation_tokens: 92 },
+      cache_creation_input_tokens: 92,
+    },
+    { prompt_tokens: 120.5 },
+    { completion_tokens: -1 },
+    { total_tokens: 129 },
+  ]) {
+    seen.observe({ usage: { ...raw, ...invalid } });
+    expect(seen.report).toBeUndefined();
+  }
+});
+
 test("credentials cannot move between servers or carry subscription tokens", () => {
   expect(endpointKeyName(server)).not.toEqual(
     endpointKeyName({ ...server, baseUrl: "https://another.test/v1" }),

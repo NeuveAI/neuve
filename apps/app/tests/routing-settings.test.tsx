@@ -448,7 +448,7 @@ test("usage drills from a route into each call's decision", async () => {
 	};
 	const element = await page();
 	expect(element.textContent).toContain("1,500");
-	summary("Estimated cost, USD", "$0.00", "Estimated from your rates", "1 coverage gap");
+	summary("Estimated cost, USD", "$0.00", "Estimated from rates", "1 coverage gap");
 	expect(element.textContent).not.toContain("One review receipt had no token counts.");
 	await click("Breakdown1 coverage gap");
 	expect(element.textContent).toContain("One review receipt had no token counts.");
@@ -469,11 +469,11 @@ test("a cost total with unpriced calls names what it covers without repeating it
 	const element = await page();
 	await measure("Cost");
 	expect(element.textContent).toContain("Cost of priced calls, USD$4.54");
-	expect(element.textContent).toContain("Estimated from your rates");
+	expect(element.textContent).toContain("Estimated from rates");
 	summary("50% of tokens priced", "1K unpriced");
 	await click("Breakdown");
 	summary("1 unpriced call", "1,000 tokens");
-	expect(element.textContent).not.toContain("$4.54 estimated from your rates");
+	expect(element.textContent).not.toContain("$4.54 estimated from rates");
 	expect(element.textContent).not.toContain("est.+");
 });
 
@@ -566,7 +566,7 @@ test("review receipts count every call they hold, with tokens and cost counted o
 		gaps: [],
 	};
 	const element = await page();
-	summary("Tokens", "5,750", "14 calls", "$2.05", "Estimated from your rates · 4.5K tokens", "1.3K on plans");
+	summary("Tokens", "5,750", "14 calls", "$2.05", "Estimated from rates · 4.5K tokens", "1.3K on plans");
 	await click("Breakdown");
 	summary("7 calls on plans", "1,250 tokens");
 	expect(line("llama · studio")).toContain("7 calls");
@@ -580,7 +580,60 @@ test("review receipts count every call they hold, with tokens and cost counted o
 	expect(details.filter((value) => value?.includes("2 calls"))).toHaveLength(1);
 	expect(details.some((value) => value?.includes("1 call"))).toBe(false);
 	await measure("Cost");
-	summary("Cost of priced calls, USD", "$2.05", "14 calls", "Estimated from your rates", "7 calls on plans");
+	summary("Cost of priced calls, USD", "$2.05", "14 calls", "Estimated from rates", "7 calls on plans");
+});
+
+const slider = () => document.querySelector("[role=slider]")!.getAttribute("aria-valuetext");
+
+test("many sub-cent calls add to the cent they make in the headline, model line and day detail", async () => {
+	usage = {
+		rows: [
+			...Array.from({ length: 15_000 }, () => call({ pricing: "reported", costUsd: 0.000001 })),
+			call({ model: opus, pricing: "subscription", account: "work" }),
+			call({ model: { provider: "openai", modelId: "free" } }),
+		],
+		gaps: [],
+	};
+	await page();
+	await measure("Cost");
+	summary("Cost of priced calls, USD", "$0.02", "Reported by providers · 15M tokens", "1K on plans · 1K unpriced");
+	expect(line("llama · studio")).toMatch(/\$0\.02$/);
+	expect(slider()).toContain("llama · studio $0.02");
+});
+
+test("other models in a day's detail add their sub-cent amounts exactly", async () => {
+	const top = ["one", "two", "three", "four", "five"].map((modelId) => call({ model: { provider: "openai", modelId }, pricing: "reported", costUsd: 1 }));
+	const tiny = Array.from({ length: 150 }, () => call({ model: { provider: "openai", modelId: "six" }, pricing: "estimated", costUsd: 0.0001 }));
+	usage = { rows: [...top, ...tiny], gaps: [] };
+	await page();
+	await measure("Cost");
+	expect(slider()).toContain("Other models $0.02");
+	await click("Show all 6 models");
+	expect(line("six")).toContain("$0.02 est.");
+	summary("Reported and estimated, USD", "$5.02", "Reported and estimated");
+	await click("Breakdown");
+	summary("Reported by providers", "$5.00", "Estimated from rates", "$0.02");
+});
+
+const costCell = (text: string) => [...document.querySelectorAll("button[aria-expanded]")]
+	.find((value) => value.textContent?.includes(text))!.lastElementChild!;
+
+test("a model's cost marks an estimate it holds, apart from missing prices", async () => {
+	usage = {
+		rows: [
+			call({ pricing: "reported", costUsd: 1 }),
+			call({ pricing: "estimated", costUsd: 0.5 }),
+			call({ model: opus, pricing: "reported", costUsd: 2 }),
+			call({ model: opus }),
+		],
+		gaps: [],
+	};
+	await page();
+	await measure("Cost");
+	expect(costCell("llama · studio").textContent).toBe("$1.50 est.");
+	expect(costCell("llama · studio").getAttribute("title")).toBe("Reported and estimated");
+	expect(costCell("Opus").textContent).toBe("$2.00+");
+	expect(costCell("Opus").getAttribute("title")).toBe("Some records are incomplete or have no price");
 });
 
 test("failed calls on records with no tokens count as unpriced calls", async () => {

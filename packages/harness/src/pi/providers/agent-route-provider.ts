@@ -961,7 +961,7 @@ const runCall = (input: {
     if (
       failed &&
       input.route.provider === "compatible" &&
-      !telemetry.matchesCompletion(message.usage)
+      !telemetry.reconcileCompletion(message.usage)
     )
       message = { ...message, usage: failedMessage(model).usage };
     telemetry.endStream();
@@ -1609,12 +1609,12 @@ const compatibleProvider = (
                 kind: "binding",
                 detail: "The server did not confirm the verified model.",
               };
-            const { input, output, cacheRead, cacheWrite } = message.usage;
-            if (!telemetry.matchesCompletion(message.usage))
+            if (!telemetry.reconcileCompletion(message.usage))
               return {
                 kind: "invalid_request",
                 detail: "Review requires per-message token usage.",
               };
+            const { input, output, cacheRead, cacheWrite } = message.usage;
             if (
               input + cacheRead + cacheWrite > contextCeiling(route) ||
               output > route.maxOutputTokens ||

@@ -60,16 +60,25 @@ const server = Bun.serve({
 		} else {
 			events += emit({content:body.response_format ? '{"ok":true}' : "blue"}, behavior === "truncated" ? null : "stop");
 		}
-		if (behavior !== "no-usage") events += chunk({choices:[], usage:{
+		if (behavior === "metered" || behavior === "unitless" || behavior === "conflict") {
+			events += chunk({choices:[], usage:{
+				prompt_tokens: 120, completion_tokens: 10, total_tokens: 130,
+				prompt_tokens_details: {cached_tokens:30, cache_creation_tokens:8},
+				cache_creation_input_tokens:behavior === "conflict" ? 9 : 8,
+				completion_tokens_details: {reasoning_tokens:3}, cost:0.0054321,
+			}});
+		} else if (behavior !== "no-usage") events += chunk({choices:[], usage:{
 			prompt_tokens:12, completion_tokens:3, total_tokens:behavior === "wrong-total" ? 16 : 15,
 			...(behavior === "bad-cache" ? {prompt_tokens_details:{cached_tokens:9, cache_write_tokens:4}} : {}),
 		}});
-		return new Response(events + "data: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream"}});
+		return new Response(events + "data: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream",
+			...(behavior === "metered" ? {"x-litellm-call-id":"gateway", "x-litellm-response-cost":"0"} : {})}});
 	},
 });
 const endpoint: Endpoint = {
 	id:"llama", modelId:"team/model", baseUrl: server.url.origin + "/tenant/v1",
 	auth:"key",location:"remote", contextWindow:32000,maxOutputTokens:2048, revision:"release",
+	rates:{input:1.2,output:4,cacheRead:0.08,cacheWrite:1.5},
 };
 const key = "test-endpoint-credential";
 const workspace = {provider:"account:workspace",modelId:"workspace-default"};
@@ -230,6 +239,17 @@ try {
 	assert.equal(message.responseModel,"fixed");
 	assert.equal(message.usage.output,3);
 	assert.equal(attempts.at(-1)?.max,2048);
+	behavior = "unitless";
+	const estimated = (await ask()).usage;
+	assert.deepEqual([estimated.input,estimated.output,estimated.cacheRead,estimated.cacheWrite,estimated.reasoning,estimated.totalTokens],
+		[82,10,30,8,3,130]);
+	assert.equal(estimated.cost.total,0.0001528);
+	assert(!("neuveReportedUsd" in estimated.cost));
+	behavior = "metered";
+	const reported = (await ask()).usage;
+	assert("neuveReportedUsd" in reported.cost && reported.cost.neuveReportedUsd === 0.0054321);
+	behavior = "conflict";
+	assert.equal((await ask()).usage.totalTokens,0);
 	behavior = "remapped";
 	assert.equal((await ask()).stopReason,"error");
 	behavior = "denied";

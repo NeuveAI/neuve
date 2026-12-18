@@ -1,9 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { NativeDiagnostic, nativeResponse, NativeTurns } from "@ace/channel/native-usage";
+import { incomplete, NativeDiagnostic, NativeTurns, responseKey, UsageOverlap } from "@ace/channel/native-usage";
 import { AccountName, accountForProvider } from "@neuve/runtime/account";
-import { isEndpoint, recordedCost } from "@neuve/runtime/routing";
-import { amounts, attribution, count, fields, model, Projection, tokens, total, type Tokens } from "./routing-usage-rows";
+import { recordedCost } from "@neuve/runtime/routing";
+import { amounts, attribution, count, model, Projection, tokens, total } from "./routing-usage-rows";
 
 // pi keeps one assistant entry per response. Select the accounting fields, never message or tool content.
 const entries = `SELECT conversation_id AS chat,
@@ -28,7 +28,9 @@ const ledgers = `SELECT d.owner_id AS chat, r.kind, r.content
 	AND r.seq = (SELECT max(seq) FROM document_revisions WHERE document_id = d.id)`;
 
 const at = count.max(8_640_000_000_000_000).transform(stamp => new Date(stamp).toISOString());
-const piUsage = tokens.extend({ cost: z.object({ total: z.number().nonnegative(), neuvePriced: z.boolean().optional() }).optional() });
+const piUsage = tokens.extend({ cost: z.object({
+	total: z.number().nonnegative(), neuvePriced: z.boolean().optional(), neuveReportedUsd: z.number().nonnegative().optional(),
+}).optional() });
 const entry = attribution.extend({
 	at, work: z.enum(["chat", "caption", "recap"]),
 	api: z.string().nullish(), response: z.string().nullish(), subscription: z.boolean().nullish(),
@@ -40,7 +42,7 @@ type Row = Parameters<Projection["add"]>[0];
 const missing = "Some chat usage could not be read.";
 
 function emit(report: Projection, row: Row) {
-	if (total(row) === 0 || (isEndpoint(row.model.provider) && (!row.output || !row.input && !row.cacheRead && !row.cacheWrite))) {
+	if (incomplete(row.model.provider, row)) {
 		report.gaps.add("Some calls did not report complete token counts.");
 		row.partial = true;
 	}
@@ -50,13 +52,18 @@ function emit(report: Projection, row: Row) {
 export function chatUsage(
 	database: DatabaseSync, report: Projection, label: string, lastActivity: number, seen: ReadonlySet<string>,
 ) {
-	const accounted = new Map<string, Tokens & { costUsd: number }>();
+	const accounted = new UsageOverlap();
 	const responses = new Set<string>();
-	const turns = new NativeTurns<Row>((row, event) => ({
-		...row, ...amounts(event.details.usage), calls: event.details.scope === "request" ? 1 : null,
-		at: new Date(event.timestamp).toISOString(), costUsd: event.details.costUsd,
-		actualModel: attribution.shape.actualModel.parse(event.details.model) ?? row.actualModel,
-	}));
+	const turns = new NativeTurns<Row>((row, event) => {
+		// Native turns can use more than the selected model. Keep the selection on the decision.
+		const actualModel = attribution.shape.actualModel.parse(event.details.model);
+		return {
+			...row, ...amounts(event.details.usage), calls: event.details.scope === "request" ? 1 : null,
+			at: new Date(event.timestamp).toISOString(), costUsd: event.details.costUsd,
+			model: actualModel ? { ...row.model, modelId: actualModel } : row.model,
+			actualModel: actualModel ?? row.actualModel,
+		};
+	});
 	const last = new Map<number, string>();
 	for (const { chat, data } of database.prepare(entries).iterate()) {
 		const call = typeof data === "string" && entry.safeParse(JSON.parse(data)).data;
@@ -67,14 +74,9 @@ export function chatUsage(
 		last.set(chat, call.at);
 		const { provider, modelId } = call.model;
 		const key = call.work === "chat" ? chat + "/models/" + provider + "/" + modelId : chat + "/tools/caption";
-		const held = accounted.get(key) ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0 };
-		for (const field of fields) held[field] += call.usage[field];
-		held.costUsd += call.usage.cost?.total ?? 0;
-		accounted.set(key, held);
-
+		accounted.include(key, call.usage, call.usage.cost?.total ?? 0);
 		const native = call.api === "neuve-runtime";
-		const response = native ? nativeResponse(provider, modelId, call.account, call.response)
-			: call.response && JSON.stringify([provider, modelId, call.account, call.response, call.at]);
+		const response = responseKey(provider, modelId, call.account, call.response, call.at, native);
 		if (response) {
 			if (seen.has(response) || responses.has(response)) continue;
 			responses.add(response);
@@ -83,7 +85,7 @@ export function chatUsage(
 			work: call.work, at: call.at, model: call.model, actualModel: call.actualModel, decision: call.decision,
 			...call.usage, label, calls: native ? null : 1,
 			account: call.account ?? AccountName.safeParse(accountForProvider(provider) ?? (native ? provider : undefined)).data,
-			costUsd: recordedCost(call.usage.cost),
+			...recordedCost(call.usage.cost),
 			subscription: native || call.subscription || call.api === "openai-codex-responses",
 		};
 		if (native && call.diagnostics.length) turns.add(chat, row, call.diagnostics);
@@ -109,13 +111,12 @@ export function chatUsage(
 		}
 		for (const bucket of ["models", "tools"] as const) {
 			for (const [key, usage] of Object.entries(state[bucket])) {
-				const previous = accounted.get(chat + "/" + bucket + "/" + key);
-				for (const field of fields) usage[field] -= previous?.[field] ?? 0;
-				if (fields.some(field => usage[field] < 0)) {
+				const rest = accounted.remaining(chat + "/" + bucket + "/" + key, usage, usage.cost?.total ?? 0);
+				if (!rest) {
 					report.gaps.add("Some chat totals disagree with recorded calls. The calls are shown.");
 					continue;
 				}
-				if (!total(usage)) continue;
+				if (!total(rest)) continue;
 				const auxiliary = bucket === "tools";
 				const slash = key.indexOf("/");
 				const ref = auxiliary ? { provider: "unknown", modelId: "unknown" }
@@ -125,10 +126,9 @@ export function chatUsage(
 					report.gaps.add(missing);
 					continue;
 				}
-				const cost = (usage.cost?.total ?? 0) - (previous?.costUsd ?? 0);
 				report.add({
 					label, model: ref, work: auxiliary ? "caption" : "chat",
-					at: stamp, ...usage, calls: null, costUsd: cost > 0 ? cost : null, partial: true,
+					at: stamp, ...rest, calls: null, costUsd: rest.costUsd > 0 ? rest.costUsd : null, partial: true,
 				});
 				report.gaps.add("Undated compaction and earlier caption or recap totals are included on the chat’s last known day.");
 			}
