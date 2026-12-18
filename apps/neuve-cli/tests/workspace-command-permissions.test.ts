@@ -31,6 +31,8 @@ const commands = [
   "touch ask",
   "touch red blue",
   'touch "red blue"',
+  "git -c alias.summary=status summary",
+  "git -c color.ui=false status --short",
   "touch after",
   undefined,
   "touch revoked",
@@ -105,7 +107,12 @@ async function exercise(
       author: OWNER,
       permissions: {
         mode: fullAccess ? "full-access" : "ask",
-        allow: ["touch ../allowed", "touch red blue", "touch after"],
+        allow: [
+          "touch ../allowed",
+          "touch red blue",
+          "git -c *",
+          "touch after",
+        ],
         deny: ["touch ../denied", "touch wrapped"],
         ask: ["touch ask"],
       },
@@ -158,6 +165,8 @@ async function exercise(
         "ask",
         "allow",
         fullAccess ? "allow" : "ask",
+        "deny",
+        "allow",
         "allow",
       ];
       expect(decisions()).toEqual(firstTurn);
