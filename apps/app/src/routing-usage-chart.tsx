@@ -41,7 +41,7 @@ function placeDetails(detail: HTMLDivElement | null, pinned: boolean) {
 		detail.style.top = `${y - bar.top}px`;
 		detail.style.bottom = "auto";
 		detail.style.pointerEvents = y + height > bar.top && y < bar.bottom && detail.scrollHeight <= room ? "none" : "";
-		detail.style.visibility = bar.bottom <= bounds.top || bar.top >= bounds.bottom ? "hidden" : "";
+		detail.style.visibility = !kept && (bar.bottom <= bounds.top || bar.top >= bounds.bottom) ? "hidden" : "";
 		return kept;
 	};
 	if (place()) detail.scrollIntoView({ block: "nearest" });
@@ -49,19 +49,22 @@ function placeDetails(detail: HTMLDivElement | null, pinned: boolean) {
 	sizes.observe(frame);
 	sizes.observe(detail);
 	frame.addEventListener("scroll", place);
+	const ends = ["pointerup", "pointercancel"] as const;
 	let pressed = false;
-	const press = (event: PointerEvent) => { pressed = event.type === "pointerdown"; };
-	document.addEventListener("pointerdown", press, true);
-	document.addEventListener("pointerup", press, true);
+	const press = (event: Event) => { pressed = event.type === "pointerdown"; };
+	for (const type of ["pointerdown", ...ends]) document.addEventListener(type, press, true);
 	return () => {
 		sizes.disconnect();
 		frame.removeEventListener("scroll", place);
-		document.removeEventListener("pointerdown", press, true);
-		document.removeEventListener("pointerup", press, true);
+		for (const type of ["pointerdown", ...ends]) document.removeEventListener(type, press, true);
 		if (!pinned) return;
-		// A press elsewhere closes the detail. Its space stays until the press ends, so the pressed control stays under the pointer.
-		const release = () => { figure.style.marginBottom = ""; };
-		if (pressed) document.addEventListener("pointerup", release, { once: true });
+		// A press elsewhere closes the detail. Its space stays until the press ends, so the pressed control
+		// stays under the pointer. A detail shown again by then keeps the space as it places itself.
+		const release = () => {
+			for (const type of ends) document.removeEventListener(type, release);
+			if (!plot.querySelector("time")) figure.style.marginBottom = "";
+		};
+		if (pressed) for (const type of ends) document.addEventListener(type, release);
 		else requestAnimationFrame(release);
 	};
 }

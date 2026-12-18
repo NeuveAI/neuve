@@ -362,10 +362,17 @@ export const Narrow: Story = {
 /**
  * A day pinned by pointer or keyboard on a phone leaves the measure switch reachable and covers no
  * model row. Hit testing proves what a person can press; visibility checks pass under an overlay.
+ * A pane-high run of Settings below the report lets the plot scroll out of view on any window.
  */
 export const NarrowPinned: Story = {
   globals: { viewport: { value: "mobile1" } },
-  play: async ({ canvas, userEvent }) => {
+  render: (args) => (
+    <>
+      <Usage {...args} />
+      <div className="h-svh" />
+    </>
+  ),
+  play: async ({ canvas, canvasElement, userEvent }) => {
     const centre = (element: Element) => {
       const box = element.getBoundingClientRect()
       return document.elementFromPoint(
@@ -373,12 +380,13 @@ export const NarrowPinned: Story = {
         box.y + box.height / 2
       )
     }
+    const pane = canvasElement.firstElementChild!
     const chart = canvas.getByRole("slider")
-    const measures = canvas.getByRole("radiogroup")
+    const measures = canvas.getByRole("radiogroup", { name: "Measure" })
     const models = canvas.getByRole("region", { name: "Usage by model" })
+    const tip = () => chart.querySelector("time")!.parentElement!.parentElement!
     const reachable = () => {
-      const tip = chart.querySelector("time")!.parentElement!.parentElement!
-      const box = tip.getBoundingClientRect()
+      const box = tip().getBoundingClientRect()
       const switcher = measures.getBoundingClientRect()
       const apart = box.top >= switcher.bottom || box.bottom <= switcher.top
       expect(apart).toBe(true)
@@ -386,6 +394,11 @@ export const NarrowPinned: Story = {
       for (const radio of within(measures).getAllByRole("radio"))
         expect(radio.contains(centre(radio))).toBe(true)
     }
+    // The model list's distance below the chart, which a pinned detail widens while it shows.
+    const gap = () =>
+      models.getBoundingClientRect().top -
+      canvas.getByRole("slider").getBoundingClientRect().bottom
+    const rest = gap()
     chart.scrollIntoView({ block: "center" })
     await userEvent.click(centre(chart)!)
     await userEvent.keyboard("{Home}")
@@ -393,8 +406,47 @@ export const NarrowPinned: Story = {
     await userEvent.keyboard("{Escape}")
     await expect(chart.querySelector("time")).toBeNull()
     await userEvent.keyboard("{ArrowRight}")
+    await new Promise(requestAnimationFrame)
     await waitFor(reachable)
+    // Scrolled past the plot toward the models, the detail under the dates stays shown.
+    const past = chart.getBoundingClientRect().bottom + 1
+    pane.scrollBy(0, past - pane.getBoundingClientRect().top)
+    await new Promise(requestAnimationFrame)
+    await expect(chart.getBoundingClientRect().bottom).toBeLessThan(
+      pane.getBoundingClientRect().top
+    )
+    await expect(getComputedStyle(tip()).visibility).toBe("visible")
+    // Scrolled to a model row, pressing it closes the detail; the row stays under the press and opens on release.
+    const row = within(models).getAllByRole("button", { expanded: false })[0]!
+    row.scrollIntoView({ block: "center" })
+    await new Promise(requestAnimationFrame)
+    await expect(chart.querySelector("time")).not.toBeNull()
+    const top = row.getBoundingClientRect().top
+    await userEvent.pointer({ keys: "[MouseLeft>]", target: row })
+    await expect(chart.querySelector("time")).toBeNull()
+    await expect(row.getBoundingClientRect().top).toBe(top)
+    await userEvent.pointer({ keys: "[/MouseLeft]", target: row })
+    await expect(row).toHaveAttribute("aria-expanded", "true")
+    await expect(gap()).toBe(rest)
+    // Keys pin a day; a click on a day that focus already pinned would unpin it.
+    const pin = async () => {
+      chart.focus()
+      await userEvent.keyboard("{End}")
+      await waitFor(() => expect(gap()).toBeGreaterThan(rest))
+    }
+    // A press the browser cancels, such as a touch that turns into a scroll, frees the space too.
+    await pin()
+    const pointer = (type: string) =>
+      document.body.dispatchEvent(new PointerEvent(type, { bubbles: true }))
+    pointer("pointerdown")
+    await userEvent.keyboard("{Escape}")
+    await expect(chart.querySelector("time")).toBeNull()
+    await expect(gap()).toBeGreaterThan(rest)
+    pointer("pointercancel")
+    await expect(gap()).toBe(rest)
+    await pin()
     await userEvent.click(canvas.getByRole("radio", { name: "Cost" }))
+    await waitFor(() => expect(gap()).toBe(rest))
     await expect(
       canvas.getByRole("slider", { name: "Priced cost per day" })
     ).toBeInTheDocument()
