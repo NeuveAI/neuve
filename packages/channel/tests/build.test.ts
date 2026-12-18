@@ -168,6 +168,8 @@ test("the default policy lets a plan push its own work lane and skips another br
 	git(fixture.project, "remote", "add", "origin", origin);
 	const plan = await draft(planText);
 	fixture.script(
+		tool("bash", { command: "printf draft > README.md" }, "draft"),
+		tool("bash", { command: "git checkout ." }, "discard"),
 		tool("bash", { command: "git push origin HEAD:unassigned" }, "other"),
 		() => tool("bash", { command: "git push -u origin " + worktrees[0]!.branch }, "own"),
 		fauxAssistantMessage("Done."),
@@ -178,6 +180,8 @@ test("the default policy lets a plan push its own work lane and skips another br
 	try {
 		expect(await agent.until("result", event => event.call === "own")).toMatchObject({ error: false });
 		expect(await agent.until("result", event => event.call === "other")).toMatchObject({ error: true });
+		expect(await agent.until("result", event => event.call === "discard")).toMatchObject({ error: true });
+		expect(await readFile(join(worktrees[0]!.path, "README.md"), "utf8")).toBe("draft");
 		expect(git(origin, "branch", "--list", "unassigned").trim()).toBe("");
 		expect(git(origin, "rev-parse", worktrees[0]!.branch).trim()).toBe(git(worktrees[0]!.path, "rev-parse", "HEAD").trim());
 		expect(agent.of("approval-requests").at(-1)?.requests).toEqual([]);

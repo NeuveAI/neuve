@@ -497,7 +497,7 @@ export class Builds {
 	/** The branch an active implementer was instructed to push from this worktree. */
 	planBranch(chat: number, folder: string): string | undefined {
 		const agent = this.agent(chat);
-		if (agent?.role !== "implementer") return;
+		if (agent?.role !== "implementer" || agent.part !== undefined || this.options.host?.isolates) return;
 		const record = this.#document?.records[agent.build];
 		if (record?.build.state.kind !== "started" || record.build.merged) return;
 		const start = record.starts[agentKey(agent.role, agent.part)];

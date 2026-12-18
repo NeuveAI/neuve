@@ -95,7 +95,11 @@ Open the lock in the Ace channel header. The owner can save **Permissions** only
 
 ### With no rules
 
-Leave the lists empty for everyday work. In **Default**, Ace lets agents inspect files, edit, build, test and commit within the runtime's existing permissions. It never uses a built-in default to give Codex extra access. An implementer on an approved plan can make the exact `git push -u origin <branch>` its brief calls for from its own work lane, subject to the same runtime limits.
+Leave the lists empty for everyday work. In **Default**, Ace lets agents inspect files, edit, build, test and commit within the runtime's existing permissions. It never uses a built-in default to give Codex extra access.
+
+An implementer whose approved plan calls for a push can run `git push -u origin <branch>` from its assigned work lane, subject to the same runtime limits. If the runtime blocks network access, an unattended push still needs an explicit grant. An implementer instructed to use `agent_land` should use that tool instead.
+
+For ordinary branch changes, use `git switch <branch>`. Ace asks about `git checkout <name>` because Git can interpret the name as a file and discard edits. Creating a branch with `git checkout -b <branch>` can proceed.
 
 Ace asks before direct commands such as `sudo`, `curl`, `rm -r`, `git reset --hard`, other Git pushes and `npm publish`. It also asks about common commands that write outside their working folder, such as `touch ../file`. In an attended chat you can allow or deny that call. Without a person, the agent skips it and can keep working. A runtime may separately require permission to leave its sandbox.
 

@@ -21,14 +21,16 @@ test("empty lists use the shared defaults, even after adding an unrelated rule",
 	for (const policy of [previous.permissions, { ...previous.permissions, allow: ["echo hello"], deny: ["touch denied"] }]) {
 		for (const command of ["pwd", "ls -la", "git status --short", "git diff --stat", "bun test", "npm run build",
 			"touch src/file", "echo ok > result", "git add src && git commit -m work", "git clean -nd", "git clean --dry-run",
-			"git log --oneline", "echo 'sudo rm -rf /'", "git status >/dev/null"])
+			"git log --oneline", "echo 'sudo rm -rf /'", "git status >/dev/null", "git switch main", "git switch -c topic",
+			"git checkout -b topic", "git reset --soft HEAD~1"])
 			expect(commandDecision(command, policy, false, workspace), command).toBe("default");
 		for (const command of ["sudo make install", "env TEST=1 sudo -n true", "git -C . reset --hard HEAD~1", "git clean -fd",
-			"git restore file", "git checkout -- file", "git checkout -f", "git stash drop", "git branch -D old", "git branch -df old",
+			"git restore file", "git checkout -- file", "git checkout -f", "git checkout .", "git checkout :/", "git checkout README.md",
+			"git switch -C topic", "git reset --merge", "git reset --keep", "git stash drop", "git branch -D old", "git branch -df old",
 			"git clean -eindex -f", "git push origin main", "npm publish", "npm --tag next publish",
 			"gh pr merge", "curl https://example.test", "true && rm -r dist", "bash -lc 'git clean -f'", "echo $(git reset --hard)",
 			"touch ../outside", "cp src /etc/example", "printf ok > ../out", "tee ~/outside", "mkdir -p /opt/tool",
-			'echo ok > "$OUT"', 'rm "$FILE"', "cd ../other && touch file", "git clean -f -- -n", "rm /dev/null"])
+			'echo ok > "$OUT"', 'rm "$FILE"', "cd ../other && touch file", "cd && touch file", "git clean -f -- -n", "rm /dev/null"])
 			expect(commandDecision(command, policy, false, workspace), command).toBe("ask");
 	}
 });

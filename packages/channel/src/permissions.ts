@@ -98,6 +98,7 @@ function askByDefault([program, ...args]: string[], source: string, unresolved: 
 	if (!program) return false;
 	if (["doas", "su", "runuser", "pkexec", "ssh", "scp", "sftp", "curl", "wget"].includes(program)) return true;
 	if (program === "rm" && args.some(recursive)) return true;
+	if (program === "cd" && (args.length === 0 || args[0] === "-")) return true;
 	if (["cd", "pushd", "rm", "mv", "cp", "ln", "mkdir", "rmdir", "touch", "tee", "truncate", "chmod", "chown"].includes(program))
 		return unresolved || args.some(arg => outsideFolder(arg.replace(/^(?:--target-directory=|-t)/, ""), workspace));
 	if (["npm", "pnpm", "yarn", "bun", "cargo"].includes(program))
@@ -109,11 +110,13 @@ function askByDefault([program, ...args]: string[], source: string, unresolved: 
 		case "push":
 			// The plan brief asks for this exact push. A different directory, ref or remote needs a decision.
 			return !workspace?.planBranch || source.trim() !== `git push -u origin ${workspace.planBranch}`;
-		case "reset": return unresolved || args.some(arg => longOption(arg, ["--hard"]));
+		case "reset": return unresolved || args.some(arg => longOption(arg, ["--hard", "--merge", "--keep"]));
 		case "clean": return args[1] !== "--dry-run" && !/^-[dfiqxX]*n[dfinqxX]*$/.test(args[1] ?? "");
 		case "restore": return true;
 		case "checkout":
-		case "switch": return args.some(arg => arg === "--" || /^-[^-]*[fB]/.test(arg) || longOption(arg, ["--force", "--discard-changes"]));
+			// Even a single name can restore a file. Use switch for an unambiguous change of branch.
+			return args.length > 1 && !(args[1] === "-b" && args.length === 3 && !unresolved);
+		case "switch": return unresolved || args.some(arg => /^-[^-]*[fC]/.test(arg) || longOption(arg, ["--force", "--force-create", "--discard-changes"]));
 		case "branch": return args.some(arg => /^-[^-]*[dD]/.test(arg) || longOption(arg, ["--delete"]));
 		case "stash": return args[1] === "drop" || args[1] === "clear";
 		default: return false;
