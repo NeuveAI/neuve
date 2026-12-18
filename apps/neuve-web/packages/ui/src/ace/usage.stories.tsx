@@ -4,6 +4,11 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 
 import aceCss from "../../../../../app/src/styles.css?inline"
 import { UsageView } from "../../../../../app/src/routing-usage"
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+} from "../../../../../../packages/ui/src/index"
 import { NOW, month } from "./usage.fixtures"
 
 const report = month()
@@ -242,6 +247,86 @@ export const Narrow: Story = {
     await expect(pane.scrollWidth).toBeLessThanOrEqual(pane.clientWidth)
     await userEvent.selectOptions(canvas.getByLabelText("Period"), "30")
     await expect(canvas.getByText("Small · local")).toBeVisible()
+  },
+}
+
+/**
+ * Settings' own dialog and scroll pane, cut short so the day detail fits neither above nor below
+ * the chart. Hit testing proves what a person can reach; visibility checks pass behind the dialog.
+ */
+export const InSettings: Story = {
+  render: () => (
+    <Dialog open>
+      <DialogContent
+        className="grid h-[min(40rem,var(--dialog-max))] w-[min(56rem,calc(100vw-2rem))] max-w-none grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden p-0 sm:max-w-none sm:grid-cols-[11.5rem_minmax(0,1fr)] sm:grid-rows-1"
+        style={{ height: "min(22rem, var(--dialog-max))" }}
+      >
+        <div className="flex min-w-0 flex-col gap-3 border-b border-border/60 bg-muted/40 p-3 sm:border-r sm:border-b-0">
+          <DialogTitle className="px-2 pt-1">Settings</DialogTitle>
+        </div>
+        <div className="grid min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)]">
+          <header className="py-4 pr-12 pl-6">
+            <h2 className="text-lg font-semibold">Usage & routing</h2>
+          </header>
+          <div className="@container min-h-0 overflow-y-auto overscroll-contain px-6 pb-6">
+            <Usage />
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  ),
+  play: async ({ userEvent }) => {
+    const page = within(document.body)
+    const settings = await page.findByRole("dialog", { name: "Settings" })
+    const pane = settings.querySelector<HTMLElement>(".overflow-y-auto")!
+    const centre = (element: Element) => {
+      const box = element.getBoundingClientRect()
+      return document.elementFromPoint(
+        box.x + box.width / 2,
+        box.y + box.height / 2
+      )
+    }
+
+    await userEvent.click(
+      within(settings).getByRole("button", { name: "Filter" })
+    )
+    const panel = await page.findByRole("dialog", { name: "Usage filters" })
+    const model = within(panel).getByLabelText("Model")
+    await waitFor(() => expect(centre(model)).toBe(model))
+    await expect(panel.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      window.innerHeight
+    )
+    await userEvent.keyboard("{Escape}")
+    await waitFor(() =>
+      expect(page.queryByRole("dialog", { name: "Usage filters" })).toBeNull()
+    )
+    await expect(settings).toBeInTheDocument()
+
+    const chart = within(settings).getByRole("slider")
+    chart.scrollIntoView({ block: "center" })
+    const day = centre(chart)!
+    await expect(chart.contains(day)).toBe(true)
+    await userEvent.click(day)
+    await userEvent.keyboard("{Home}")
+    const tip = () => chart.querySelector("time")!.parentElement!.parentElement!
+    const inside = () => {
+      const view = pane.getBoundingClientRect()
+      const plot = chart.getBoundingClientRect()
+      expect(tip().scrollHeight).toBeGreaterThan(plot.top - view.top)
+      expect(tip().scrollHeight).toBeGreaterThan(view.bottom - plot.bottom)
+      expect(tip().querySelectorAll("[data-series]")).toHaveLength(5)
+      for (const part of [tip(), ...tip().children]) {
+        const box = part.getBoundingClientRect()
+        expect(box.top).toBeGreaterThanOrEqual(view.top)
+        expect(box.bottom).toBeLessThanOrEqual(view.bottom)
+      }
+    }
+    await waitFor(inside)
+    pane.scrollBy(0, chart.offsetHeight / 2)
+    await new Promise(requestAnimationFrame)
+    await waitFor(inside)
+    await userEvent.keyboard("{Escape}")
+    await expect(chart.querySelector("time")).toBeNull()
   },
 }
 

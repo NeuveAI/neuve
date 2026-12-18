@@ -132,8 +132,8 @@ export function UsageView({ usage, error, busy, reload, models, onConnect, now, 
 						Filter{applied.length > 0 && ` · ${applied.length}`}
 					</PopoverTrigger>
 					<PopoverPortal>
-						<PopoverPositioner align="end" sideOffset={6} collisionPadding={12}>
-							<PopoverPopup className="flex w-64 max-w-[calc(100vw-24px)] flex-col gap-3 p-3" aria-label="Usage filters">
+						<PopoverPositioner className="isolate z-50" align="end" sideOffset={6} collisionPadding={12}>
+							<PopoverPopup className="flex max-h-(--available-height) w-64 max-w-[calc(100vw-24px)] flex-col gap-3 overflow-y-auto overscroll-contain p-3" aria-label="Usage filters">
 								{filters.map(({ key, label, all, values }) => {
 									const value = filter[key];
 									if (!value && (key === "workspace" ? values.length < 2 : !values.length)) return null;

@@ -14,7 +14,11 @@ function ceiling(max: number) {
 	return [1, 2, 2.5, 5, 10].find((n) => n * unit >= max)! * unit;
 }
 
-/** Keep the day detail inside the scrollable Settings panel, even when the chart is pinned. */
+/**
+ * Keep the day detail inside the scrollable Settings panel, even when the chart is pinned.
+ * It sits above or below the plot when one side has room, otherwise it overlaps the plot and lets
+ * the pointer through to the days beneath. A detail taller than the panel scrolls.
+ */
 function placeDetails(detail: HTMLDivElement | null) {
 	const plot = detail?.parentElement;
 	if (!detail || !plot) return;
@@ -23,11 +27,18 @@ function placeDetails(detail: HTMLDivElement | null) {
 	const place = () => {
 		const bounds = frame.getBoundingClientRect();
 		const bar = plot.getBoundingClientRect();
-		const above = bar.top - Math.max(0, bounds.top);
-		const below = Math.min(window.innerHeight, bounds.bottom) - bar.bottom;
-		const flip = above < detail.offsetHeight && below > above;
-		detail.style.top = flip ? "100%" : "auto";
-		detail.style.bottom = flip ? "auto" : "100%";
+		const top = Math.max(0, bounds.top);
+		const bottom = Math.min(window.innerHeight, bounds.bottom);
+		const room = Math.max(0, bottom - top);
+		const height = Math.min(detail.scrollHeight, room);
+		const above = bar.top - top;
+		const below = bottom - bar.bottom;
+		const wanted = height <= above || (height > below && above >= below) ? bar.top - height : bar.bottom;
+		const y = Math.min(Math.max(wanted, top), bottom - height);
+		detail.style.maxHeight = `${room}px`;
+		detail.style.top = `${y - bar.top}px`;
+		detail.style.bottom = "auto";
+		detail.style.pointerEvents = y + height > bar.top && y < bar.bottom && detail.scrollHeight <= room ? "none" : "";
 		detail.style.visibility = bar.bottom <= bounds.top || bar.top >= bounds.bottom ? "hidden" : "";
 	};
 	place();
@@ -193,7 +204,7 @@ export function Chart({ bars, lines, series, measure, highlight }: {
 					<div
 						aria-hidden
 						ref={placeDetails}
-						className="absolute bottom-full z-10 flex w-56 max-w-full -translate-x-1/2 cursor-default flex-col gap-1.5 rounded-lg bg-popover p-3 text-xs text-popover-foreground shadow-popover"
+						className="absolute bottom-full z-10 flex w-56 max-w-full -translate-x-1/2 cursor-default flex-col gap-1.5 overflow-y-auto overscroll-contain rounded-lg bg-popover p-3 text-xs text-popover-foreground shadow-popover"
 						style={{ left: `clamp(min(7rem, 50%), ${position(index)}, max(100% - 7rem, 50%))` }}
 					>
 						<div className="flex flex-wrap justify-between gap-1 font-medium">
