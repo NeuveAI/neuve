@@ -1366,8 +1366,9 @@ export const ScrolledInPinClick: Story = {
       <UnitColumnFrame {...args} />
     </div>
   ),
-  play: async ({ canvasElement, canvas }) => {
-    await fileRoot(canvasElement, ownedRangesFile.path)
+  play: async ({ canvasElement, canvas, args }) => {
+    // Every file drawn: a card above still growing would move the one read.
+    for (const { path } of args.files) await fileRoot(canvasElement, path)
     const box = scroller(canvasElement)
     const fileCard = card(canvasElement, ownedRangesFile.path)
     const header = fileCard.querySelector<HTMLElement>("[data-file-header]")!
@@ -1390,5 +1391,37 @@ export const ScrolledInPinClick: Story = {
       await waitFor(() => expect(pin).toHaveAttribute("aria-expanded", "true"))
     })
     await expect(headerLayout(header)).toEqual(drawn)
+  },
+}
+
+/**
+ * Layout written just before the interaction but not yet painted (as a
+ * renderer's first rows are) is not the click's: a block grows above the
+ * cards in the same task that scrolls the second card in and clicks its
+ * pin, and nothing the click touches moves.
+ */
+export const LateLayoutBeforePinClick: Story = {
+  args: { files: [startOperationFile, ownedRangesFile, liveReviewFile] },
+  render: (args) => (
+    <div style={{ width: 860 }}>
+      <UnitColumnFrame {...args} />
+    </div>
+  ),
+  play: async ({ canvasElement, canvas, args }) => {
+    for (const { path } of args.files) await fileRoot(canvasElement, path)
+    const box = scroller(canvasElement)
+    const fileCard = card(canvasElement, ownedRangesFile.path)
+    const pin = canvas.getByRole("button", { name: /^Doc on line 21\b/ })
+    const late = document.createElement("div")
+    late.style.height = "600px"
+    box.prepend(late)
+    await expectNoLayoutShift(async () => {
+      box.scrollTop +=
+        fileCard.getBoundingClientRect().top -
+        box.getBoundingClientRect().top -
+        20
+      await userEvent.click(pin)
+      await waitFor(() => expect(pin).toHaveAttribute("aria-expanded", "true"))
+    })
   },
 }

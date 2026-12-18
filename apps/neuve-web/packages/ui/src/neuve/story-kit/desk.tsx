@@ -214,6 +214,11 @@ export const DESK_VIEWPORTS = {
     styles: { width: "320px", height: "568px" },
     type: "mobile",
   },
+  narrow860: {
+    name: "Narrow 860×800",
+    styles: { width: "860px", height: "800px" },
+    type: "desktop",
+  },
   short: {
     name: "Short 1100×520",
     styles: { width: "1100px", height: "520px" },
