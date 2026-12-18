@@ -22,6 +22,8 @@ export const WORK: Record<Work, string> = {
 	recap: "Recaps",
 };
 
+export const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
+export const exact = new Intl.NumberFormat("en-US");
 const usd = new Intl.NumberFormat("en-US", {
 	style: "currency",
 	currency: "USD",
@@ -228,50 +230,44 @@ export function totals(rows: readonly RoutingUsageRow[]): Totals {
  * its count, records otherwise, so a missing count never reads as zero or one call.
  */
 export function counted(sum: Totals, kind?: "unpriced" | "subscription") {
-	const exact = !sum.uncounted;
+	const hasCounts = !sum.uncounted;
 	const count = !kind
-		? exact ? sum.calls : sum.records
-		: exact ? sum[`${kind}Calls`] : sum[`${kind}Records`];
-	const noun = exact ? count === 1 ? "call" : "calls" : count === 1 ? "record" : "records";
-	return { count, noun, text: `${count} ${noun}` };
+		? hasCounts ? sum.calls : sum.records
+		: hasCounts ? sum[`${kind}Calls`] : sum[`${kind}Records`];
+	const noun = hasCounts ? count === 1 ? "call" : "calls" : count === 1 ? "record" : "records";
+	return { count, noun, text: `${exact.format(count)} ${noun}` };
 }
 
-export const measured = (row: RoutingUsageRow, measure: Measure) =>
+/** A zero-token failure still needs a count when explaining what the price leaves out. */
+export function priceExclusions(sum: Totals) {
+	const plans = counted(sum, "subscription");
+	const unknown = counted(sum, "unpriced");
+	const planLabel = `${plans.text} on ${plans.count === 1 ? "a plan" : "plans"}`;
+	const unknownLabel = `${exact.format(unknown.count)} unpriced ${unknown.noun}`;
+	const text = [
+		sum.subscriptionRecords && (sum.subscription ? `${compact.format(sum.subscription)} on plans` : planLabel),
+		sum.unpricedRecords && (sum.unpriced ? `${compact.format(sum.unpriced)} unpriced` : unknownLabel),
+	].filter(Boolean).join(" · ");
+	return { planLabel, unknownLabel, text };
+}
+
+const measured = (row: RoutingUsageRow, measure: Measure) =>
 	measure === "tokens" ? tokens(row) : priced(row) ?? 0;
 
-export type Series = { key: string; model?: RouteRef };
-
-/** The `limit` routes that weigh most, then one series for the rest. */
-export function series(rows: readonly RoutingUsageRow[], measure: Measure, limit = 5): Series[] {
-	const weight = new Map<string, { model: RouteRef; value: number }>();
-	for (const row of rows) {
-		const key = usageKey(row.model);
-		const entry = weight.get(key) ?? { model: row.model, value: 0 };
-		entry.value += measured(row, measure);
-		weight.set(key, entry);
-	}
-	const ranked = [...weight.entries()]
-		.filter(([, entry]) => entry.value > 0)
-		.sort((a, b) => b[1].value - a[1].value);
-	const top = ranked.slice(0, limit).map(([key, entry]) => ({ key, model: entry.model }));
-	return ranked.length > limit ? [...top, { key: "" }] : top;
-}
-
-/** Each day's value per series. A route outside the series counts toward the last, unnamed one. */
-export function daily(rows: readonly RoutingUsageRow[], shown: readonly Series[], measure: Measure, period: Period, now = Date.now()) {
-	const keys = new Set(shown.map((entry) => entry.key));
-	const buckets = new Map(days(period, now).map((date) => [date, new Map<string, number>()]));
-	for (const row of rows) {
-		const bucket = buckets.get(day(row.at));
-		if (!bucket) continue;
-		const key = keys.has(usageKey(row.model)) ? usageKey(row.model) : "";
-		bucket.set(key, (bucket.get(key) ?? 0) + measured(row, measure));
-	}
-	return [...buckets.entries()].map(([date, values]) => ({
-		date,
-		values,
-		total: [...values.values()].reduce((sum, value) => sum + value, 0),
-	}));
+/** Keep the same model keys as the filters and ledger, even for the smallest slice of a day. */
+export function daily(rows: readonly RoutingUsageRow[], measure: Measure, period: Period, now = Date.now()) {
+	const buckets = new Map(days(period, now).map((date) => [date, [] as RoutingUsageRow[]]));
+	for (const row of rows) buckets.get(day(row.at))?.push(row);
+	return [...buckets].map(([date, entries]) => {
+		const values = new Map<string, number>();
+		for (const row of entries) {
+			const key = usageKey(row.model);
+			const value = measured(row, measure);
+			if (value) values.set(key, (values.get(key) ?? 0) + value);
+		}
+		const sum = totals(entries);
+		return { date, values, sum, total: measure === "tokens" ? sum.tokens : sum.estimated + sum.reported };
+	});
 }
 
 export type Ledger = { key: string; model: RouteRef; accounts: string[]; rows: RoutingUsageRow[]; totals: Totals };

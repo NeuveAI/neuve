@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { Button } from "@ace/ui";
-import type { ModelRef, RoutingView } from "@ace/host/protocol";
+import type { ModelRef, RoutingUsage, RoutingView } from "@ace/host/protocol";
 
 import { host } from "./host";
 import { LimitsView } from "./routing-limits";
@@ -43,10 +43,30 @@ function useRouting(active: boolean) {
 	};
 }
 
+function useUsage(active: boolean) {
+	const status = useSyncExternalStore(host.subscribe, () => host.status);
+	const [state, setState] = useState<{ usage?: RoutingUsage; error?: string; busy?: boolean }>({});
+	const [again, setAgain] = useState(0);
+	useEffect(() => {
+		if (!active || status !== "open") return;
+		let live = true;
+		setState((last) => ({ ...last, busy: true }));
+		host.request<RoutingUsage>({ op: "routing-usage" }).then(
+			(usage) => live && setState({ usage }),
+			(error: Error) => live && setState((last) => ({ usage: last.usage, error: error.message })),
+		);
+		return () => {
+			live = false;
+		};
+	}, [active, status, again]);
+	return { ...state, reload: () => setAgain((value) => value + 1) };
+}
+
 /** Settings' Usage & routing, showing what ran and what it cost, account limits, routing policy and servers. */
 export function RoutingSettings({ active, override }: { active: boolean; override?: ModelRef }) {
 	const { view, error, setView, reload, offline } = useRouting(active);
 	const [shown, setShown] = useState<View>("usage");
+	const report = useUsage(active && shown === "usage");
 	// Views stay mounted after their first visit so an unsaved policy or server form survives a switch.
 	const [visited, setVisited] = useState(() => new Set<View>(["usage"]));
 	const [adding, setAdding] = useState(false);
@@ -61,8 +81,6 @@ export function RoutingSettings({ active, override }: { active: boolean; overrid
 	return (
 		<Page>
 			<div className="flex flex-col gap-3">
-				<Segmented aria-labelledby="routing-views" value={shown} options={VIEWS} onChange={show} />
-				<span id="routing-views" hidden>Usage and routing views</span>
 				{offline && <Status>Waiting for Neuve Helper…</Status>}
 				{error && (
 					<div className="flex items-center gap-3">
@@ -78,13 +96,17 @@ export function RoutingSettings({ active, override }: { active: boolean; overrid
 						))}
 					</ul>
 				)}
-			</div>
-			<div hidden={shown !== "usage"}>
-				<UsageView
-					active={active && shown === "usage"}
-					models={view?.models ?? []}
-					onConnect={view && !view.managed && !offline ? connect : undefined}
-				/>
+				<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-3">
+					<Segmented aria-labelledby="routing-views" value={shown} options={VIEWS} onChange={show} />
+					<span id="routing-views" hidden>Usage and routing views</span>
+					<div className={shown === "usage" ? "contents" : "hidden"}>
+						<UsageView
+							{...report}
+							models={view?.models ?? []}
+							onConnect={view && !view.managed && !offline ? connect : undefined}
+						/>
+					</div>
+				</div>
 			</div>
 			{shown === "limits" && <LimitsView />}
 			{view

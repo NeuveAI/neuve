@@ -7,7 +7,7 @@
   "scripts": {
     "lint": "eslint",
     "format": "prettier --write \"**/*.{ts,tsx}\"",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p test",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p test && tsc --noEmit -p src/ace",
     "storybook": "bun --bun x storybook dev -p 6006 --host 127.0.0.1 --no-open",
     "build-storybook": "bun --bun x storybook build",
     "test": "bun ../../../../scripts/test-budget.ts test",

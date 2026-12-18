@@ -1,127 +1,113 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useId, useMemo, useState } from "react";
 
-import { Button } from "@ace/ui";
+import { Button, Popover, PopoverPopup, PopoverPortal, PopoverPositioner, PopoverTrigger } from "@ace/ui";
+import { IconChevronRight, IconListFilter, IconRotate, IconX } from "@ace/ui/icons";
 import type { RouteDecision, RoutingModel, RoutingUsage, RoutingUsageRow } from "@ace/host/protocol";
 
-import { host } from "./host";
 import {
 	choices,
+	compact,
 	costHeadline,
 	costText,
 	counted,
 	daily,
 	decisionLines,
 	dollars,
+	exact,
 	filterRows,
 	ledger,
 	type Ledger,
 	type Measure,
 	modelName,
 	type Period,
-	series,
+	priceExclusions,
 	tokens,
 	totalCost,
 	type Totals,
 	totals,
 	type UsageFilter,
 	WORK,
-	type Work,
 } from "./routing-data";
+import { Chart, type Series } from "./routing-usage-chart";
 import { Problem, Segmented, Select, Status } from "./settings-layout";
 
-const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
-const exact = new Intl.NumberFormat("en-US");
 const stamp = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-const short = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 
-/** Chart colours from the theme's own inks, the heaviest route first. The rest share the last. */
-const COLORS = [
-	"var(--nv-syn-fn)",
-	"var(--nv-agt)",
-	"var(--nv-accent)",
-	"var(--nv-syn-kw)",
-	"var(--nv-syn-nu)",
-];
-const REST = "var(--nv-faint)";
-
-const PERIODS: { value: `${Period}`; label: string }[] = [
-	{ value: "7", label: "Last 7 days" },
-	{ value: "30", label: "Last 30 days" },
-	{ value: "90", label: "Last 90 days" },
-];
+const PERIODS: Period[] = [7, 30, 90];
 const MEASURES: { value: Measure; label: string }[] = [
 	{ value: "tokens", label: "Tokens" },
 	{ value: "cost", label: "Cost" },
 ];
 const EMPTY: UsageFilter = { period: 7, work: "", workspace: "", model: "", account: "" };
+const NO_ROWS: RoutingUsageRow[] = [];
 
-function useUsage(active: boolean) {
-	const status = useSyncExternalStore(host.subscribe, () => host.status);
-	const [state, setState] = useState<{ usage?: RoutingUsage; error?: string; busy?: boolean }>({});
-	const [again, setAgain] = useState(0);
-	useEffect(() => {
-		if (!active || status !== "open") return;
-		let live = true;
-		setState((last) => ({ ...last, busy: true }));
-		host.request<RoutingUsage>({ op: "routing-usage" }).then(
-			(usage) => live && setState({ usage }),
-			(error: Error) => live && setState((last) => ({ usage: last.usage, error: error.message })),
-		);
-		return () => {
-			live = false;
-		};
-	}, [active, status, again]);
-	return { ...state, reload: () => setAgain((value) => value + 1) };
+// Assign the theme inks before filtering, by route identity. Sorting the ledger never swaps colours.
+const INKS = ["agt", "syn-fn", "warn", "del-fg", "syn-kw"];
+function seriesFor(options: ReturnType<typeof choices>, models: readonly RoutingModel[]) {
+	const labels = options.models.map(([key, model]) => [key, modelName(model, models), model.provider] as const);
+	const sorted = labels.sort(([a], [b]) => a.localeCompare(b));
+	return new Map(sorted.map(([key, label, provider], i) => {
+		const name = labels.some(([other, title]) => key !== other && label === title) ? `${label} · ${provider}` : label;
+		const ink = INKS[i];
+		// Extra routes step around the colour wheel by the golden angle, at the theme blue's lightness.
+		const color = ink
+			? `var(--nv-${ink})`
+			: `oklch(from var(--nv-syn-fn) l c ${(i * 137.508) % 360})`;
+		return [key, { name, color }];
+	}));
 }
 
-/** Recorded tokens and their cost, by day and route, with each call's routing decision a click away. */
-export function UsageView({ active, models, onConnect }: {
-	active: boolean;
+/** The host owns the report. Filtering, display and drill-down use the same local selection. */
+export function UsageView({ usage, error, busy, reload, models, onConnect, now, initialPeriod = 7 }: {
+	usage?: RoutingUsage;
+	error?: string;
+	busy?: boolean;
+	reload: () => void;
 	models: readonly RoutingModel[];
-	/** Absent where this person cannot connect servers, such as under a managed policy. */
 	onConnect?: () => void;
+	now?: number;
+	initialPeriod?: Period;
 }) {
-	const { usage, error, busy, reload } = useUsage(active);
-	const [filter, setFilter] = useState<UsageFilter>(EMPTY);
+	const [filter, setFilter] = useState<UsageFilter>({ ...EMPTY, period: initialPeriod });
 	const [measure, setMeasure] = useState<Measure>("tokens");
-	const rows = usage?.rows ?? [];
+	const [focus, setFocus] = useState<string>();
+	const [open, setOpen] = useState<string>();
+	const id = useId();
+	const rows = usage?.rows ?? NO_ROWS;
+	const today = new Date(now ?? Date.now()).setHours(0, 0, 0, 0);
 	const options = useMemo(() => choices(rows), [rows]);
-	const shown = useMemo(() => filterRows(rows, filter), [rows, filter]);
-	const sum = totals(shown);
-	const lines = series(shown, measure);
-	const bars = daily(shown, lines, measure, filter.period);
-	const set = <K extends keyof UsageFilter>(key: K, value: UsageFilter[K]) =>
-		setFilter((last) => ({ ...last, [key]: value }));
-	const names = useMemo(() => {
-		const base = options.models.map(([key, model]) => [key, modelName(model, models), model.provider] as const);
-		// Two routes that read alike, such as one model through two runtimes, add their provider.
-		return new Map(base.map(([key, label, provider]) => [
-			key,
-			base.filter((other) => other[1] === label).length > 1 ? `${label} · ${provider}` : label,
-		]));
-	}, [options, models]);
-	const name = (key: string) => names.get(key) ?? "Other models";
-	const filtered = filter.work || filter.workspace || filter.model || filter.account;
-	const priced = sum.reportedRecords + sum.estimatedRecords > 0;
-	const headline = costHeadline(sum);
+	const series = useMemo(() => seriesFor(options, models), [options, models]);
+	const shown = useMemo(() => filterRows(rows, filter, today), [rows, filter, today]);
+	const sum = useMemo(() => totals(shown), [shown]);
+	const lines = useMemo(() => ledger(shown, measure), [shown, measure]);
+	const bars = useMemo(() => daily(shown, measure, filter.period, today), [shown, measure, filter.period, today]);
+	const reset = () => setFilter({ ...EMPTY, period: filter.period });
+	const filters = [
+		{ key: "work", label: "Work", all: "All work", values: options.work.map((key) => [key, WORK[key]]) },
+		{ key: "workspace", label: "Workspace", all: "All workspaces", values: options.workspaces.map((key) => [key, key]) },
+		{ key: "model", label: "Model", all: "All models", values: [...series].map(([key, item]) => [key, item.name]) },
+		{ key: "account", label: "Account", all: "All accounts", values: options.accounts.map((key) => [key, key]) },
+	] as const;
+	const applied = filters.filter(({ key }) => filter[key]);
+	const refresh = busy ? "Refreshing…" : "Refresh";
 
 	if (!usage) {
 		return (
-			<div className="flex flex-col gap-2">
+			<div className="flex w-full flex-col items-start gap-2">
 				{busy && <Status>Loading…</Status>}
 				{error && <Problem>{error}</Problem>}
-				{error && <div><Button variant="outline" onClick={reload}>Try again</Button></div>}
+				{error && <Button variant="outline" onClick={reload}>Try again</Button>}
 			</div>
 		);
 	}
 
 	if (!rows.length) {
 		return (
-			<div className="flex flex-col items-start gap-3 rounded-lg border border-dashed border-border p-5">
+			<div className="flex w-full flex-col items-start gap-3 rounded-lg border border-dashed border-border p-5">
 				<h3 className="text-sm font-medium">No usage recorded yet</h3>
-				<div className="flex gap-2">
+				<div className="flex flex-wrap gap-2">
 					{onConnect && <Button onClick={onConnect}>Connect a server</Button>}
-					<Button variant="ghost" disabled={busy} onClick={reload}>{busy ? "Refreshing…" : "Refresh"}</Button>
+					<Button variant="ghost" disabled={busy} onClick={reload}>{refresh}</Button>
 				</div>
 				{error && <Problem>{error}</Problem>}
 				<Gaps gaps={usage.gaps} />
@@ -130,247 +116,273 @@ export function UsageView({ active, models, onConnect }: {
 	}
 
 	return (
-		<div className="flex flex-col gap-5">
-			<div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter usage">
+		<>
+			<div className="flex max-w-full items-center gap-1.5 @max-md:w-full" role="group" aria-label="Filter usage">
 				<Select
 					aria-label="Period"
-					value={String(filter.period)}
-					onChange={(event) => set("period", Number(event.target.value) as Period)}
+					value={filter.period}
+					className="min-w-0 @max-md:h-8 @max-md:flex-1"
+					onChange={(event) => setFilter({ ...filter, period: Number(event.target.value) as Period })}
 				>
-					{PERIODS.map((period) => <option key={period.value} value={period.value}>{period.label}</option>)}
+					{PERIODS.map((period) => <option key={period} value={period}>Last {period} days</option>)}
 				</Select>
-				<Select aria-label="Work" value={filter.work} onChange={(event) => set("work", event.target.value as Work | "")}>
-					<option value="">All work</option>
-					{options.work.map((work) => <option key={work} value={work}>{WORK[work]}</option>)}
-				</Select>
-				{options.workspaces.length > 1 && (
-					<Select aria-label="Workspace" value={filter.workspace} onChange={(event) => set("workspace", event.target.value)}>
-						<option value="">All workspaces</option>
-						{options.workspaces.map((value) => <option key={value} value={value}>{value}</option>)}
-					</Select>
-				)}
-				<Select aria-label="Model" className="max-w-48" value={filter.model} onChange={(event) => set("model", event.target.value)}>
-					<option value="">All models</option>
-					{options.models.map(([key]) => <option key={key} value={key}>{name(key)}</option>)}
-				</Select>
-				{options.accounts.length > 0 && (
-					<Select aria-label="Account" value={filter.account} onChange={(event) => set("account", event.target.value)}>
-						<option value="">All accounts</option>
-						{options.accounts.map((value) => <option key={value} value={value}>{value}</option>)}
-					</Select>
-				)}
-				{filtered && (
-					<Button variant="ghost" size="sm" onClick={() => setFilter({ ...EMPTY, period: filter.period })}>
-						Clear
-					</Button>
-				)}
-				<div className="ml-auto flex items-center gap-1">
-					<Button variant="ghost" size="sm" disabled={busy} onClick={reload}>
-						{busy ? "Refreshing…" : "Refresh"}
-					</Button>
-					<Segmented aria-labelledby="usage-measure" value={measure} options={MEASURES} onChange={setMeasure} />
-					<span id="usage-measure" hidden>Measure</span>
-				</div>
-			</div>
-
-			<div className="grid gap-4 @xl:grid-cols-[minmax(0,1fr)_auto] @xl:items-end" aria-live="polite">
-				<div className="flex min-w-0 flex-col gap-0.5">
-					<p className="text-xs text-muted-foreground">{measure === "tokens" ? "Tokens" : headline.label}</p>
-					<p className="text-2xl font-semibold tracking-tight tabular-nums">
-						{measure === "tokens" ? exact.format(sum.tokens) : headline.value}
-					</p>
-					<Coverage sum={sum} measure={measure} />
-				</div>
-				<dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs @md:grid-cols-4">
-					{([
-						["Input", sum.input],
-						["Cache read", sum.cacheRead],
-						["Cache write", sum.cacheWrite],
-						["Output", sum.output],
-					] as const).map(([label, value]) => (
-						<div key={label} className="flex flex-col">
-							<dt className="text-muted-foreground">{label}</dt>
-							<dd className="tabular-nums" title={exact.format(value)}>{compact.format(value)}</dd>
-						</div>
-					))}
-				</dl>
-			</div>
-
-			{shown.length
-				? (
-					<>
-						{measure === "cost" && !priced
-							? <Status>No call in this selection has a price.</Status>
-							: <Chart bars={bars} lines={lines} measure={measure} name={name} />}
-						<Ledgers lines={ledger(shown, measure)} name={name} />
-					</>
-				)
-				: (
-					<div className="flex items-center gap-3">
-						<Status>
-							{filtered ? "Nothing matches these filters." : `Nothing ran in the last ${filter.period} days.`}
-						</Status>
-						{filtered
-							? <Button variant="ghost" size="sm" onClick={() => setFilter({ ...EMPTY, period: filter.period })}>Clear filters</Button>
-							: filter.period < 90 && <Button variant="ghost" size="sm" onClick={() => set("period", 90)}>Show 90 days</Button>}
-					</div>
-				)}
-			{error && <Problem>{error}</Problem>}
-			<Gaps gaps={usage.gaps} />
-		</div>
-	);
-}
-
-/**
- * What the total covers and leaves out: records without a call count, charges, estimates, usage on
- * plans and unpriced usage with their tokens when any were recorded, and incomplete records.
- */
-function Coverage({ sum, measure }: { sum: Totals; measure: Measure }) {
-	// In cost, a single priced kind is already the headline's amount, so only mixed kinds repeat amounts.
-	const amounts = measure === "tokens" || (sum.reportedRecords > 0 && sum.estimatedRecords > 0);
-	const mixed = sum.unpricedRecords > 0 || sum.subscriptionRecords > 0 || sum.partial > 0;
-	const withTokens = (text: string, value: number) => value ? `${text} (${compact.format(value)} tokens)` : text;
-	const all = counted(sum);
-	const plan = counted(sum, "subscription");
-	const free = counted(sum, "unpriced");
-	// A kind that covers every record is named without counting again.
-	const plans = sum.subscriptionRecords === sum.records
-		? all.count === 1 ? "on a plan" : "on plans"
-		: `${plan.text} on ${plan.count === 1 ? "a plan" : "plans"}`;
-	const unpriced = sum.unpricedRecords === sum.records ? "unpriced" : `${free.count} unpriced ${free.noun}`;
-	const parts = [
-		sum.uncounted > 0 && (sum.uncounted === sum.records ? "without call counts" : `${sum.uncounted} without a call count`),
-		sum.reportedRecords > 0 && (amounts ? `${dollars(sum.reported)} reported` : mixed && "Reported by providers"),
-		sum.estimatedRecords > 0 && (amounts ? `${dollars(sum.estimated)} estimated from your rates` : mixed && "Estimated from your rates"),
-		sum.subscriptionRecords > 0 && withTokens(plans, sum.subscription),
-		sum.unpricedRecords > 0 && withTokens(unpriced, sum.unpriced),
-		sum.partial > 0 && `${sum.partial} incomplete ${sum.partial === 1 ? "record" : "records"}`,
-	].filter(Boolean);
-	return (
-		<p className="text-xs/relaxed text-muted-foreground">
-			{all.text}
-			{parts.length > 0 && ` · ${parts.join(" · ")}`}
-		</p>
-	);
-}
-
-function Chart({ bars, lines, measure, name }: {
-	bars: ReturnType<typeof daily>;
-	lines: ReturnType<typeof series>;
-	measure: Measure;
-	name: (key: string) => string;
-}) {
-	const max = Math.max(...bars.map((bar) => bar.total), 0);
-	const format = (value: number) => measure === "tokens" ? compact.format(value) : dollars(value);
-	const color = (key: string) => key ? COLORS[lines.findIndex((line) => line.key === key)] ?? REST : REST;
-	const step = bars.length > 7 ? Math.ceil(bars.length / 6) : 1;
-	// Ninety bars need narrower gaps to keep a visible bar on a phone.
-	const gap = bars.length > 30 ? "gap-px" : "gap-[3px]";
-	if (!max) {
-		return (
-			<Status>
-				{measure === "tokens" ? "No call in this selection recorded tokens." : `Every priced call in this selection cost ${dollars(0)}.`}
-			</Status>
-		);
-	}
-	return (
-		<figure className="flex flex-col gap-2">
-			<div
-				role="img"
-				aria-label={`${measure === "tokens" ? "Tokens" : "Cost"} per day, highest ${format(max)}`}
-				className={`flex h-32 items-end ${gap} border-b border-border/60`}
-			>
-				{bars.map((bar) => {
-					const date = new Date(`${bar.date}T00:00`);
-					const detail = lines
-						.filter((line) => bar.values.get(line.key))
-						.map((line) => `${name(line.key)} ${format(bar.values.get(line.key)!)}`)
-						.join("\n");
-					return (
-						<div
-							key={bar.date}
-							title={`${short.format(date)}: ${format(bar.total)}${detail ? `\n${detail}` : ""}`}
-							className="flex h-full min-w-0 flex-1 flex-col justify-end"
-						>
-							<div
-								className="flex w-full flex-col-reverse overflow-hidden rounded-t-[3px] transition-[height] duration-300 ease-out motion-reduce:transition-none"
-								style={{ height: `${(bar.total / max) * 100}%` }}
-							>
-								{lines.map((line) => {
-									const value = bar.values.get(line.key);
-									if (!value) return null;
+				<Popover>
+					<PopoverTrigger render={<Button variant="outline" className="gap-1.5 border border-input bg-background font-normal shadow-none @max-md:h-8" />}>
+						<IconListFilter aria-hidden />
+						Filter{applied.length > 0 && ` · ${applied.length}`}
+					</PopoverTrigger>
+					<PopoverPortal>
+						<PopoverPositioner align="end" sideOffset={6} collisionPadding={12}>
+							<PopoverPopup className="flex w-64 max-w-[calc(100vw-24px)] flex-col gap-3 p-3" aria-label="Usage filters">
+								{filters.map(({ key, label, all, values }) => {
+									const value = filter[key];
+									if (!value && (key === "workspace" ? values.length < 2 : !values.length)) return null;
 									return (
-										<span
-											key={line.key || "rest"}
-											className="block w-full"
-											style={{ height: `${(value / bar.total) * 100}%`, background: color(line.key) }}
-										/>
+										<label key={key} className="flex flex-col gap-1 text-xs text-muted-foreground">
+											{label}
+											<Select
+												aria-label={label}
+												value={value}
+												onChange={(e) => setFilter({ ...filter, [key]: e.target.value })}
+											>
+												<option value="">{all}</option>
+												{value && !values.some(([id]) => id === value) && <option value={value}>{value}</option>}
+												{values.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+											</Select>
+										</label>
 									);
 								})}
+								<Button variant="ghost" size="sm" disabled={!applied.length} onClick={reset}>Clear filters</Button>
+							</PopoverPopup>
+						</PopoverPositioner>
+					</PopoverPortal>
+				</Popover>
+				<Button variant="ghost" size="icon" className="@max-md:size-8" aria-label={refresh} title={refresh} disabled={busy} onClick={reload}>
+					<IconRotate aria-hidden className={busy ? "motion-safe:animate-spin" : ""} />
+				</Button>
+			</div>
+			<div className="w-full min-w-0 text-xs tabular-nums">
+				{applied.length > 0 && (
+					<div className="mb-4 flex flex-wrap gap-1.5">
+						{applied.map(({ key, label, values }) => {
+							const value = values.find(([id]) => id === filter[key])?.[1] ?? filter[key];
+							return (
+								<Button
+									key={key}
+									size="sm"
+									variant="ghost"
+									aria-label={`Remove ${label} filter, ${value}`}
+									className="max-w-full gap-1.5 bg-muted"
+									onClick={() => setFilter({ ...filter, [key]: "" })}
+								>
+									<span className="truncate">{value}</span><IconX aria-hidden />
+								</Button>
+							);
+						})}
+					</div>
+				)}
+				{error && <Problem>{error}</Problem>}
+				{shown.length ? (
+					<>
+						<Summary sum={sum} gaps={usage.gaps} />
+						<div className="my-4">
+							<div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+								<Segmented aria-labelledby={id} value={measure} options={MEASURES} onChange={setMeasure} />
+								<span id={id} hidden>Measure</span>
+								{(measure === "tokens" || !!(sum.reportedRecords + sum.estimatedRecords)) && (
+									<span className="text-muted-foreground">
+										{measure === "tokens"
+											? compact.format(sum.tokens / filter.period)
+											: dollars((sum.reported + sum.estimated) / filter.period)} daily average
+									</span>
+								)}
 							</div>
+							<Chart bars={bars} lines={lines} series={series} measure={measure} highlight={focus ?? open} />
 						</div>
-					);
-				})}
+						<Ledgers
+							lines={lines}
+							series={series}
+							measure={measure}
+							open={open}
+							setOpen={setOpen}
+							setFocus={setFocus}
+						/>
+					</>
+				) : (
+					<div className="flex flex-wrap items-center gap-3">
+						<Status>
+							{applied.length ? "Nothing matches these filters." : `Nothing ran in the last ${filter.period} days.`}
+						</Status>
+						{applied.length
+							? <Button variant="ghost" size="sm" onClick={reset}>Clear filters</Button>
+							: filter.period < 90 && <Button variant="ghost" size="sm" onClick={() => setFilter({ ...filter, period: 90 })}>Show 90 days</Button>}
+						<Gaps gaps={usage.gaps} />
+					</div>
+				)}
 			</div>
-			<div className={`flex ${gap} text-[11px] text-muted-foreground tabular-nums`} aria-hidden>
-				{bars.map((bar, index) => (
-					<span key={bar.date} className="min-w-0 flex-1 overflow-visible whitespace-nowrap">
-						{index % step === 0 ? short.format(new Date(`${bar.date}T00:00`)) : ""}
-					</span>
-				))}
-			</div>
-			<figcaption className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-				{lines.map((line) => (
-					<span key={line.key || "rest"} className="flex min-w-0 items-center gap-1.5">
-						<span aria-hidden className="size-2 shrink-0 rounded-[2px]" style={{ background: color(line.key) }} />
-						<span className="truncate">{name(line.key)}</span>
-					</span>
-				))}
-			</figcaption>
-		</figure>
+		</>
 	);
 }
 
-function Ledgers({ lines, name }: { lines: Ledger[]; name: (key: string) => string }) {
-	const [open, setOpen] = useState<string>();
+function TokenCounts({ sum }: { sum: Totals }) {
+	return (
+		<dl className="grid grid-cols-2 gap-3 @md:grid-cols-4">
+			{([
+				["Input", sum.input],
+				["Cache read", sum.cacheRead],
+				["Cache write", sum.cacheWrite],
+				["Output", sum.output],
+			] as const).map(([label, value]) => (
+				<div key={label}>
+					<dt className="text-muted-foreground">{label}</dt>
+					<dd className="mt-1 font-medium">{exact.format(value)}</dd>
+				</div>
+			))}
+		</dl>
+	);
+}
+
+/** Show what the dollar figure prices, including failures without tokens and records without counts. */
+function Summary({ sum, gaps }: { sum: Totals; gaps: readonly string[] }) {
+	const [expanded, setExpanded] = useState(false);
+	const headline = costHeadline(sum);
+	const covered = sum.tokens - sum.subscription - sum.unpriced;
+	const priced = sum.reportedRecords + sum.estimatedRecords;
+	const coverage = sum.tokens ? (100 * covered) / sum.tokens : 0;
+	const percent = coverage > 0 && coverage < 1 ? "<1" : coverage > 99 && coverage < 100 ? ">99" : Math.round(coverage);
+	const kind = sum.estimatedRecords
+		? sum.reportedRecords ? "Charged and estimated" : "Estimated from your rates"
+		: "Reported by providers";
+	const { planLabel, unknownLabel, text: excluded } = priceExclusions(sum);
+	return (
+		<section aria-label="Usage summary">
+			<div className="grid gap-x-4 gap-y-3 text-muted-foreground @md:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]" aria-live="polite">
+				<div className="flex flex-col gap-1">
+					<p>Tokens</p>
+					<p className="text-2xl font-semibold tracking-tight text-foreground" title={exact.format(sum.tokens)}>
+						{sum.tokens >= 1_000_000 ? compact.format(sum.tokens) : exact.format(sum.tokens)}
+					</p>
+					<p>{counted(sum).text}</p>
+					{!!sum.partial && <p className="text-warning-strong">{exact.format(sum.partial)} incomplete {sum.partial === 1 ? "record" : "records"}</p>}
+				</div>
+				<div className="flex min-w-0 flex-col gap-1 @md:col-start-2 @md:row-span-2 @md:row-start-1">
+					<p>{headline.label}</p>
+					<div className="flex flex-wrap items-baseline gap-x-2">
+						<p className="text-2xl font-semibold tracking-tight break-all text-foreground">{headline.value}</p>
+						{!!priced && !!sum.tokens && coverage < 100 && <span>{percent}% of tokens priced</span>}
+					</div>
+					{!!priced && <p>{kind}{!!covered && !!excluded && ` · ${compact.format(covered)} tokens`}</p>}
+					{excluded && <p>{excluded}</p>}
+				</div>
+				<button
+					type="button"
+					aria-expanded={expanded}
+					onClick={() => setExpanded(!expanded)}
+					className="flex min-h-6 w-fit flex-wrap items-center gap-x-1.5 rounded text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring @md:col-start-1 @md:row-start-2 @md:-mt-3"
+				>
+					Breakdown
+					{gaps.length > 0 && (
+						<span className="flex items-center gap-1.5 text-muted-foreground">
+							<span className="size-1.5 rounded-full bg-(--nv-warn)" aria-hidden />
+							{gaps.length} coverage {gaps.length === 1 ? "gap" : "gaps"}
+						</span>
+					)}
+					<IconChevronRight aria-hidden className={`size-3 ${expanded ? "rotate-90" : ""}`} />
+				</button>
+			</div>
+			{expanded && (
+				<div className="mt-2 flex flex-col gap-3 rounded-lg bg-muted/50 p-3">
+					<p className="font-medium">{exact.format(sum.tokens)} tokens</p>
+					<TokenCounts sum={sum} />
+					<dl className="flex flex-col gap-1.5 border-t border-border pt-3">
+						{!!sum.reportedRecords && <div className="flex justify-between gap-2"><dt>Reported by providers</dt><dd>{dollars(sum.reported)}</dd></div>}
+						{!!sum.estimatedRecords && <div className="flex justify-between gap-2"><dt>Estimated from your rates</dt><dd>{dollars(sum.estimated)}</dd></div>}
+						{!!sum.subscriptionRecords && <div className="flex justify-between gap-2"><dt>{planLabel}</dt><dd>{exact.format(sum.subscription)} tokens</dd></div>}
+						{!!sum.unpricedRecords && <div className="flex justify-between gap-2"><dt>{unknownLabel}</dt><dd>{exact.format(sum.unpriced)} tokens</dd></div>}
+					</dl>
+					{!!sum.uncounted && <p>{exact.format(sum.uncounted)} {sum.uncounted === 1 ? "record" : "records"} without a call count</p>}
+					<Gaps gaps={gaps} />
+				</div>
+			)}
+		</section>
+	);
+}
+
+const COLUMNS = "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 @md:grid-cols-[minmax(0,1fr)_3.5rem_4rem_6rem]";
+
+function Ledgers({ lines, series, measure, open, setOpen, setFocus }: {
+	lines: Ledger[];
+	series: Series;
+	measure: Measure;
+	open?: string;
+	setOpen: (key?: string) => void;
+	setFocus: (key?: string) => void;
+}) {
+	const [all, setAll] = useState(false);
+	const value = (sum: Totals) => measure === "tokens" ? sum.tokens : sum.estimated + sum.reported;
+	const largest = value(lines[0]!.totals);
 	return (
 		<section aria-label="Usage by model" className="flex flex-col">
-			<div className="grid grid-cols-[minmax(0,1fr)_5rem_5rem] gap-3 border-b border-border/60 pb-1.5 text-xs text-muted-foreground @md:grid-cols-[minmax(0,1fr)_5rem_5rem_6rem]">
-				<span>Model</span>
-				<span className="text-right">Tokens</span>
-				<span className="hidden text-right @md:block">Output</span>
-				<span className="text-right">Cost</span>
+			<div className={`${COLUMNS} border-b border-border pb-1.5 text-[11px] text-muted-foreground`}>
+				<span className="pl-5">Model</span>
+				<span className="hidden @md:block" />
+				<span className="text-right">Tokens<span className="@md:hidden"> / Cost</span></span>
+				<span className="hidden text-right @md:block">Cost</span>
 			</div>
-			{lines.map((line) => {
-				const expanded = open === line.key;
+			{(all ? lines : lines.slice(0, 5)).map(({ key, rows, accounts, totals: sum }) => {
+				const expanded = open === key;
+				const { name, color } = series.get(key)!;
+				const price = totalCost(sum, dollars);
+				const amount = value(sum);
+				const stats = [counted(sum).text, sum.partial && `${sum.partial} incomplete`].filter(Boolean).join(" · ");
 				return (
-					<div key={line.key} className="border-b border-border/60 last:border-b-0">
+					<div key={key} className="border-b border-border/70">
 						<button
 							type="button"
 							aria-expanded={expanded}
-							onClick={() => setOpen(expanded ? undefined : line.key)}
-							className="grid w-full grid-cols-[minmax(0,1fr)_5rem_5rem] items-center gap-3 py-2 text-left text-xs outline-none hover:bg-foreground/[0.03] focus-visible:ring-2 focus-visible:ring-ring/50 @md:grid-cols-[minmax(0,1fr)_5rem_5rem_6rem]"
+							onClick={() => setOpen(expanded ? undefined : key)}
+							onPointerEnter={(event) => { if (event.pointerType !== "touch") setFocus(key); }}
+							onPointerLeave={() => setFocus()}
+							onFocus={(event) => { if (event.target.matches(":focus-visible")) setFocus(key); }}
+							onBlur={() => setFocus()}
+							className={`${COLUMNS} group min-h-11 w-full py-1 text-left outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50 @md:min-h-[35px]`}
 						>
-							<span className="flex min-w-0 flex-col">
-								<span className="truncate text-sm text-foreground">{name(line.key)}</span>
-								<span className="truncate text-muted-foreground">
-									{[
-										...line.accounts,
-										counted(line.totals).text,
-										...line.totals.partial ? [`${line.totals.partial} incomplete`] : [],
-									].join(" · ")}
+							<span className="row-span-2 flex min-w-0 items-center gap-2 @md:row-span-1">
+								<IconChevronRight aria-hidden className={`size-3 shrink-0 text-muted-foreground group-hover:text-foreground ${expanded ? "rotate-90" : ""}`} />
+								<span aria-hidden data-series={key} className="size-2 shrink-0 rounded-[2px]" style={{ backgroundColor: color }} />
+								<span className="flex min-w-0 flex-col gap-x-2 @lg:flex-row @lg:items-baseline">
+									<span className="truncate text-[13px] font-medium" title={name}>{name}</span>
+									<span className="shrink-0 text-muted-foreground">{stats}</span>
 								</span>
 							</span>
-							<span className="text-right tabular-nums">{compact.format(line.totals.tokens)}</span>
-							<span className="hidden text-right tabular-nums @md:block">{compact.format(line.totals.output)}</span>
-							<span className="text-right tabular-nums">
-								{totalCost(line.totals, dollars)}
+							<span aria-hidden className="hidden @md:block">
+								{!!amount && (
+									<span className="ml-auto block h-[3px] min-w-px rounded-full" style={{ backgroundColor: color, width: `${100 * amount / largest}%` }} />
+								)}
+							</span>
+							<span className="text-right" title={exact.format(sum.tokens)}>{compact.format(sum.tokens)}</span>
+							<span
+								className={`text-right ${sum.reportedRecords || sum.estimatedRecords ? "" : "text-muted-foreground"}`}
+								title={price.endsWith("+") ? "Some records are incomplete or have no price" : undefined}
+							>
+								{price}
 							</span>
 						</button>
-						{expanded && <Calls rows={line.rows} />}
+						{expanded && (
+							<div className="mb-2 flex flex-col gap-3 rounded-md bg-muted/50 p-3 [overflow-wrap:anywhere]">
+								<p>{[name, ...accounts].join(" · ")}</p>
+								<TokenCounts sum={sum} />
+								<Calls rows={rows} />
+							</div>
+						)}
 					</div>
 				);
 			})}
+			{lines.length > 5 && (
+				<Button variant="ghost" className="mt-2 self-start" onClick={() => setAll(!all)}>
+					{all ? "Show fewer models" : `Show all ${lines.length} models`}
+				</Button>
+			)}
 		</section>
 	);
 }
@@ -381,12 +393,12 @@ const PAGE = 12;
 function Calls({ rows }: { rows: RoutingUsageRow[] }) {
 	const [count, setCount] = useState(PAGE);
 	return (
-		<ul className="mb-2 flex flex-col gap-1 rounded-md bg-muted/40 p-2 text-xs">
+		<ul className="flex flex-col divide-y divide-border/60 border-t border-border">
 			{rows.slice(0, count).map((row, index) => (
-				<li key={`${row.at}-${index}`} className="flex flex-col gap-0.5 rounded px-1.5 py-1">
+				<li key={`${row.at}-${index}`} className="flex flex-col gap-1 py-2">
 					<div className="flex flex-wrap items-baseline gap-x-2">
 						<time dateTime={row.at} className="tabular-nums text-muted-foreground">{stamp.format(new Date(row.at))}</time>
-						<span className="min-w-0 truncate text-foreground">{row.label}</span>
+						<span className="min-w-0 text-foreground">{row.label}</span>
 						<span className="text-muted-foreground">{WORK[row.work]} · {row.workspace}</span>
 						<span className="ml-auto tabular-nums">
 							{exact.format(tokens(row))} · {costText(row, dollars)}
@@ -395,7 +407,7 @@ function Calls({ rows }: { rows: RoutingUsageRow[] }) {
 					{(row.partial || row.actualModel || (row.calls !== null && row.calls !== 1)) && (
 						<p className="text-muted-foreground">
 							{[
-								row.calls !== null && row.calls !== 1 && `${row.calls} calls`,
+								row.calls !== null && row.calls !== 1 && `${exact.format(row.calls)} calls`,
 								row.partial && "Incomplete record",
 								row.actualModel && `Served as ${row.actualModel}`,
 							]
@@ -409,7 +421,7 @@ function Calls({ rows }: { rows: RoutingUsageRow[] }) {
 			{rows.length > count && (
 				<li>
 					<Button variant="ghost" size="sm" onClick={() => setCount((value) => value + PAGE * 4)}>
-						Show more ({rows.length - count})
+						Show more ({exact.format(rows.length - count)})
 					</Button>
 				</li>
 			)}

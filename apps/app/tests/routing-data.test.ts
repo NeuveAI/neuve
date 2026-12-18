@@ -6,7 +6,7 @@ import { expect, test } from "bun:test";
 
 import type { RoutingUsageRow } from "@ace/host/protocol";
 
-import { chatCost, costHeadline, daily, day, decimalNumber, decisionLines, dollars, filterRows, ledger, series, totalCost, totals, type UsageFilter, wholeNumber } from "../src/routing-data";
+import { chatCost, costHeadline, daily, day, decimalNumber, decisionLines, dollars, filterRows, ledger, totalCost, totals, type UsageFilter, wholeNumber } from "../src/routing-data";
 
 const NOW = Date.parse("2026-12-16T12:00:00");
 const at = (daysAgo: number) => new Date(NOW - daysAgo * 86_400_000).toISOString();
@@ -76,18 +76,25 @@ test("filters select by period, work, workspace, model and account", () => {
 	expect(filterRows(rows, { ...all, account: "work" }, NOW)).toEqual([rows[2]!]);
 });
 
-test("each day holds its own calls, and the lightest routes fold into one series", () => {
-	const lines = series(rows, "tokens", 1);
-	expect(lines).toEqual([{ key: "endpoint:studio/llama", model: local }, { key: "" }]);
-	const bars = daily(rows, lines, "tokens", 7, NOW);
+test("daily stacks keep each model and provider separate, including the smallest segment", () => {
+	const bars = daily([...rows, row({ model: { ...api, provider: "gateway" }, input: 1 })], "tokens", 7, NOW);
 	expect(bars).toHaveLength(7);
-	expect(bars.at(-1)).toMatchObject({ date: day(NOW), total: 400 });
-	expect(bars.at(-1)!.values.get("")).toBe(200);
+	expect(bars.at(-1)).toMatchObject({ date: day(NOW), total: 501 });
+	expect([...bars.at(-1)!.values]).toEqual([
+		["anthropic/claude-x", 200],
+		["endpoint:studio/llama", 200],
+		["gateway/claude-x", 101],
+	]);
 	expect(bars.at(-3)!.total).toBe(200);
 });
 
-test("cost series leave out routes with no price", () => {
-	expect(series(rows, "cost").map((line) => line.key)).toEqual(["anthropic/claude-x"]);
+test("cost stacks omit unpriced work while distinguishing zero estimates, plans and empty days", () => {
+	const bars = daily(rows, "cost", 7, NOW);
+	expect([...bars.at(-1)!.values]).toEqual([["anthropic/claude-x", 0.5]]);
+	expect(bars.at(-1)!.sum.estimatedRecords).toBe(1);
+	expect(bars.at(-2)!.sum.records).toBe(0);
+	expect(bars.at(-3)!.sum.subscription).toBe(200);
+	expect(bars.at(-3)!.total).toBe(0);
 });
 
 test("a decision says each fact once", () => {
