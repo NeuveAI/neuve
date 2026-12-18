@@ -190,6 +190,7 @@ describe("detached public CLI build", () => {
     for (const path of [
       "package.json",
       "bun.lock",
+      "patches",
       "tsconfig.base.json",
       "scripts",
       ...(await buildWorkspaces(source)),
