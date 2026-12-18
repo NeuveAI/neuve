@@ -153,9 +153,11 @@ export function Servers({ view, onView, disabled, adding, onAdding }: {
 	const [removing, setRemoving] = useState<{ id: string; version: string }>();
 	const [action, setAction] = useState<{ busy?: boolean; error?: string; message?: string }>({});
 	const endpoints = view.config.endpoints;
-	const forms = !disabled;
+	// An open form survives a lost connection with its draft and version; only a managed host closes it.
+	const forms = !view.managed;
 
 	async function remove({ id, version }: { id: string; version: string }) {
+		if (disabled) return;
 		setAction({ busy: true });
 		try {
 			onView(await host.request<RoutingView>({ op: "routing-remove", endpointId: id, version }));
@@ -170,7 +172,7 @@ export function Servers({ view, onView, disabled, adding, onAdding }: {
 		<div className="flex flex-col gap-6">
 			<Group
 				title="Servers"
-				action={!adding && forms && endpoints.length > 0 && (
+				action={!adding && !disabled && endpoints.length > 0 && (
 					<Button variant="outline" size="sm" onClick={() => {
 						setEditing(undefined);
 						onAdding(true);
@@ -182,7 +184,7 @@ export function Servers({ view, onView, disabled, adding, onAdding }: {
 				{!endpoints.length && !(adding && forms) && (
 					<div className="flex flex-col items-start gap-3 py-4">
 						<p className="text-xs/relaxed text-muted-foreground">No servers connected.</p>
-						{forms && <Button onClick={() => onAdding(true)}>Connect a server</Button>}
+						{!disabled && <Button onClick={() => onAdding(true)}>Connect a server</Button>}
 					</div>
 				)}
 				{endpoints.map((endpoint) =>
@@ -192,6 +194,7 @@ export function Servers({ view, onView, disabled, adding, onAdding }: {
 								key={endpoint.id}
 								view={view}
 								initial={endpoint}
+								offline={disabled}
 								onDone={(next) => {
 									if (next) onView(next);
 									setEditing(undefined);
@@ -220,7 +223,7 @@ export function Servers({ view, onView, disabled, adding, onAdding }: {
 										</span>
 									</>
 								}
-								footer={forms && removing?.id === endpoint.id && (
+								footer={!disabled && removing?.id === endpoint.id && (
 									removing.version === view.version
 										? (
 											<Confirm
@@ -267,6 +270,7 @@ export function Servers({ view, onView, disabled, adding, onAdding }: {
 				{adding && forms && (
 					<ServerForm
 						view={view}
+						offline={disabled}
 						onDone={(next) => {
 							if (next) onView(next);
 							onAdding(false);
@@ -312,10 +316,14 @@ const AUTHS = [
 	{ value: "key" as const, label: "API key" },
 ];
 
-/** Connects or changes one server. The host tests it with short synthetic calls, then saves it. */
-export function ServerForm({ view, initial, onDone }: {
+/**
+ * Connects or changes one server. The host tests it with short synthetic calls, then saves it.
+ * While `offline`, the draft stays editable and nothing is sent to the host.
+ */
+export function ServerForm({ view, initial, offline, onDone }: {
 	view: RoutingView;
 	initial?: Endpoint;
+	offline: boolean;
 	onDone: (view?: RoutingView) => void;
 }) {
 	const id = useId();
@@ -344,6 +352,7 @@ export function ServerForm({ view, initial, onDone }: {
 	const local = loopback(draft.baseUrl);
 
 	async function list() {
+		if (offline) return;
 		setAction({ busy: "list" });
 		try {
 			const models = await host.request<string[]>({
@@ -361,7 +370,7 @@ export function ServerForm({ view, initial, onDone }: {
 	}
 
 	async function save() {
-		if (stale) return;
+		if (stale || offline || action.busy) return;
 		const checked = endpointOf(draft);
 		if ("problem" in checked) return setAction({ error: checked.problem });
 		if (draft.auth === "key" && !draft.key && !keeps) return setAction({ error: "Enter the API key." });
@@ -489,7 +498,7 @@ export function ServerForm({ view, initial, onDone }: {
 					<Button
 						type="button"
 						variant="outline"
-						disabled={busy || !draft.baseUrl.trim() || !NAME.test(draft.id.trim())}
+						disabled={busy || offline || !draft.baseUrl.trim() || !NAME.test(draft.id.trim())}
 						onClick={() => void list()}
 					>
 						{action.busy === "list" ? "Listing…" : "List models"}
@@ -594,7 +603,7 @@ export function ServerForm({ view, initial, onDone }: {
 					repeat once with reasoning off.
 				</p>
 				<div className="flex shrink-0 gap-2">
-					<Button type="submit" disabled={busy || stale}>
+					<Button type="submit" disabled={busy || stale || offline}>
 						{action.busy === "test" ? "Testing…" : "Test and save"}
 					</Button>
 					<Button type="button" variant="ghost" disabled={busy} onClick={() => onDone()}>Cancel</Button>

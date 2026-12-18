@@ -972,6 +972,69 @@ async function reset() {
 	document.body.replaceChildren();
 }
 
+test("an unsaved server survives a disconnect and sends neither prices nor a key until confirmed online", async () => {
+	await serverWithPrices(["1e-3", "0", ".5", "2"]);
+	await click("API key");
+	await type(field("API key"), "temporary-key");
+	await publish({ status: "connecting" });
+	expect(button("List models").disabled).toBe(true);
+	expect(button("Test and save").disabled).toBe(true);
+	expect(button("Cancel").disabled).toBe(false);
+	await act(async () => {
+		field("Model").form!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+	});
+	await publish({ status: "open" });
+	expect(sentOps("routing-discover")).toHaveLength(0);
+	expect(sentOps("routing-endpoint")).toHaveLength(0);
+	expect(field("Input").value).toBe("1e-3");
+	expect(field("API key").value).toBe("temporary-key");
+	expect(button("List models").disabled).toBe(false);
+	await click("Test and save");
+	expect(sentOps("routing-endpoint")).toMatchObject([{
+		version: "v1", key: "temporary-key",
+		endpoint: {
+			id: "box", baseUrl: "http://127.0.0.1:9000/v1", modelId: "qwen", contextWindow: 8192, maxOutputTokens: 1024,
+			rates: { input: 0.001, output: 0, cacheRead: 0.5, cacheWrite: 2 },
+		},
+	}]);
+	expect(document.querySelector("input[type=password]")).toBeNull();
+});
+
+test("reconnecting with a newer policy keeps a server edit stale until the owner reloads", async () => {
+	await page();
+	await click("Servers");
+	await click("Edit studio");
+	await type(field("Model"), "local-draft");
+	await publish({ status: "connecting" });
+	expect(field("Model").value).toBe("local-draft");
+	expect(button("Test and save").disabled).toBe(true);
+	current = view({ version: "v2" });
+	await publish({ status: "open" });
+	expect(field("Model").value).toBe("local-draft");
+	expect(button("Test and save").disabled).toBe(true);
+	expect(sentOps("routing-endpoint")).toHaveLength(0);
+	await click("Load latest");
+	expect(field("Model").value).toBe("llama");
+	expect(button("Test and save").disabled).toBe(false);
+});
+
+test("a managed policy received on reconnect drops the draft key and disables server changes", async () => {
+	const element = await page();
+	await click("Servers");
+	await click("Edit studio");
+	await click("API key");
+	await type(field("API key"), "temporary-key");
+	await publish({ status: "connecting" });
+	current = view({ managed: true, version: "v2" });
+	await publish({ status: "open" });
+	expect(element.querySelector("form[aria-label='Edit studio']")).toBeNull();
+	expect(element.querySelector("input[type=password]")).toBeNull();
+	expect(button("Edit studio").disabled).toBe(true);
+	expect(button("Remove studio…").disabled).toBe(true);
+	expect(sentOps("routing-discover")).toHaveLength(0);
+	expect(sentOps("routing-endpoint")).toHaveLength(0);
+});
+
 test("prices keep what was typed, save decimal and exponent forms and refuse anything else", async () => {
 	for (const bad of ["-0.5", "0,25", "0x10", "1000001", "1e"]) {
 		await serverWithPrices([bad, "0", "0", "0"]);
