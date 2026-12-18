@@ -209,59 +209,86 @@ const repetitionBounds = new Set([
   "maxItems",
 ]);
 
-/** Leave patterns and oversized repetitions to the caller's full local validator. */
+const schemaMaps = new Set([
+  "properties",
+  "patternProperties",
+  "definitions",
+  "$defs",
+  "dependentSchemas",
+]);
+const subschemas = new Set([
+  "allOf",
+  "anyOf",
+  "oneOf",
+  "not",
+  "items",
+  "prefixItems",
+  "contains",
+  "if",
+  "then",
+  "else",
+  "additionalItems",
+  "additionalProperties",
+  "propertyNames",
+  "unevaluatedItems",
+  "unevaluatedProperties",
+]);
+
+/** The server may accept more than the local validator, but must never reject a valid argument by relaxing a constraint. */
 export function endpointSchema(schema: unknown): unknown {
-  if (Array.isArray(schema)) return schema.map(endpointSchema);
-  if (!schema || typeof schema !== "object") return schema;
-  return Object.fromEntries(
-    Object.entries(schema).flatMap(([name, value]) => {
+  let stripped = false;
+  function visit(node: unknown, widen: () => void): unknown {
+    if (Array.isArray(node)) return node.map((item) => visit(item, widen));
+    if (!node || typeof node !== "object") return node;
+
+    const wire: Record<string, unknown> = Object.create(null);
+    const changed = new Set<string>();
+    for (const [key, value] of Object.entries(node)) {
       if (
-        name === "pattern" ||
+        key === "pattern" ||
         (typeof value === "number" &&
           value >= 2000 &&
-          repetitionBounds.has(name))
-      )
-        return [];
-      if (
-        ["properties", "definitions", "$defs", "dependentSchemas"].includes(
-          name,
-        ) &&
-        value &&
-        typeof value === "object"
+          repetitionBounds.has(key))
       ) {
-        return [
-          [
-            name,
-            Object.fromEntries(
-              Object.entries(value).map(([field, child]) => [
-                field,
-                endpointSchema(child),
-              ]),
-            ),
-          ],
-        ];
+        stripped = true;
+        widen();
+        continue;
       }
-      if (
-        [
-          "allOf",
-          "anyOf",
-          "oneOf",
-          "not",
-          "items",
-          "prefixItems",
-          "contains",
-          "if",
-          "then",
-          "else",
-          "additionalProperties",
-          "propertyNames",
-        ].includes(name)
-      ) {
-        return [[name, endpointSchema(value)]];
+      // A reference can point to a relaxed definition elsewhere in this schema.
+      if (key === "$ref" || key === "$dynamicRef" || key === "$recursiveRef")
+        widen();
+      const child = (item: unknown) => visit(item, () => changed.add(key));
+      if (schemaMaps.has(key) && value && typeof value === "object") {
+        wire[key] = Object.fromEntries(
+          Object.entries(value).map(([field, sub]) => [field, child(sub)]),
+        );
+      } else {
+        wire[key] = subschemas.has(key) ? child(value) : value;
       }
-      return [[name, value]];
-    }),
-  );
+    }
+
+    if (changed.size) {
+      // Removed branches can no longer mark their properties and items as evaluated.
+      delete wire.unevaluatedProperties;
+      delete wire.unevaluatedItems;
+      widen();
+    }
+    // More matches can invalidate a negation, change branches or exceed a match count.
+    if (changed.has("not")) delete wire.not;
+    if (changed.has("if")) {
+      delete wire.if;
+      delete wire.then;
+      delete wire.else;
+    }
+    if (changed.has("oneOf")) {
+      wire.anyOf ??= wire.oneOf;
+      delete wire.oneOf;
+    }
+    if (changed.has("contains")) delete wire.maxContains;
+    return wire;
+  }
+  const wire = visit(schema, () => {});
+  return stripped ? wire : schema;
 }
 
 const retryFolder = (home: string, model: RouteRef) =>

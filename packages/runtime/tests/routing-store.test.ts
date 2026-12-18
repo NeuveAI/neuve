@@ -356,3 +356,62 @@ test("the wire grammar omits unsupported patterns and oversized repetitions with
   expect(original.properties.url.maxLength).toBe(4096);
   expect(original.properties.items.maxItems).toBe(2000);
 });
+
+test("relaxing a server grammar cannot exclude valid tool arguments", () => {
+  const pattern = { type: "string", pattern: "^reserved$" };
+  const safe = {
+    not: { const: "blocked" },
+    if: { const: "a" },
+    then: { type: "string" },
+  };
+  const original = {
+    $defs: { reserved: pattern },
+    properties: {
+      name: { type: "string", not: pattern },
+      target: { not: { $ref: "#/$defs/reserved" } },
+      count: { type: "array", not: { minItems: 2000 } },
+      choice: { oneOf: [pattern, { const: "other" }] },
+      tag: {
+        if: { allOf: [pattern] },
+        then: { const: "reserved" },
+        else: { const: "ok" },
+      },
+      labels: { contains: pattern, maxContains: 1 },
+      safe,
+    },
+  };
+  expect(endpointSchema(original)).toEqual({
+    $defs: { reserved: { type: "string" } },
+    properties: {
+      name: { type: "string" },
+      target: {},
+      count: { type: "array" },
+      choice: { anyOf: [{ type: "string" }, { const: "other" }] },
+      tag: {},
+      labels: { contains: { type: "string" } },
+      safe,
+    },
+  });
+  expect(original.properties.name.not.pattern).toBe("^reserved$");
+  expect(original.properties.tag.else.const).toBe("ok");
+  const supported = {
+    $defs: { op: { const: "a" } },
+    not: { $ref: "#/$defs/op" },
+  };
+  expect(endpointSchema(supported)).toEqual(supported);
+});
+
+test("a removed branch cannot make a permitted field look unevaluated to the server", () => {
+  const guarded = {
+    if: { properties: { type: { pattern: "^file$" } } },
+    then: { properties: { path: true } },
+    else: { properties: { name: true } },
+  };
+  expect(
+    endpointSchema({
+      type: "object",
+      allOf: [guarded],
+      unevaluatedProperties: false,
+    }),
+  ).toEqual({ type: "object", allOf: [{}] });
+});
