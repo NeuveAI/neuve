@@ -44,7 +44,7 @@ import { placement } from "./placement";
 import { readAgain, usePull, usePulls } from "./pull";
 import { decisionSource, routeLabel } from "./route-label";
 import { openReview } from "./review-destination";
-import { channelUsage, chatCost } from "./routing-data";
+import { channelUsage, chatCost, NO_COUNT } from "./routing-data";
 import type { Item } from "./transcript";
 
 export type ChannelDraft = { channel: string; text: string };
@@ -179,7 +179,9 @@ function facts(channel: Listing, info: ChannelInfo | undefined, chat: number): D
 			? [
 				{
 					label: "Tokens",
-					value: `${compact.format(usage.tokens)}${usage.partial ? " · incomplete" : ""}`,
+					value: usage.partial && !usage.tokens
+						? NO_COUNT
+						: `${compact.format(usage.tokens)}${usage.partial ? " · incomplete" : ""}`,
 					...(usage.partial && { title: "Some token counts are missing" }),
 				},
 				{ label: "Cost", value: chatCost(usage.cost) },

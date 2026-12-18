@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { added, compact, type daily, dollars, exact, type Ledger, type Measure, priceExclusions } from "./routing-data";
+import { added, compact, type daily, dollars, exact, type Ledger, type Measure, NO_COUNT, noCount, priceExclusions } from "./routing-data";
 import { Status } from "./settings-layout";
 
 const short = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
@@ -103,6 +103,7 @@ export function Chart({ bars, lines, series, measure, highlight }: {
 	const { sum } = bar;
 	const total = !sum.records ? "No activity"
 		: cost && !sum.reportedRecords && !sum.estimatedRecords ? (sum.unpricedRecords ? "Unpriced" : "Plan")
+		: !cost && noCount(sum.records, sum.unmeasured) ? NO_COUNT
 		: value(bar.total);
 	const notes = [
 		priceExclusions(sum).text,

@@ -19,9 +19,12 @@ import {
 	type Ledger,
 	type Measure,
 	modelName,
+	NO_COUNT,
+	noCount,
 	type Period,
 	priceExclusions,
 	tokens,
+	unmeasured,
 	totalCost,
 	type Totals,
 	totals,
@@ -209,7 +212,7 @@ export function UsageView({ usage, error, busy, reload, models, onConnect, now, 
 							<div className="mb-3 flex flex-wrap items-center justify-between gap-2">
 								<Segmented aria-labelledby={id} value={measure} options={MEASURES} onChange={setMeasure} />
 								<span id={id} hidden>Measure</span>
-								{(measure === "tokens" || !!(sum.reportedRecords + sum.estimatedRecords)) && (
+								{(measure === "tokens" ? !noCount(sum.records, sum.unmeasured) : !!(sum.reportedRecords + sum.estimatedRecords)) && (
 									<span className="text-muted-foreground">
 										{measure === "tokens"
 											? compact.format(sum.tokens / filter.period)
@@ -244,7 +247,9 @@ export function UsageView({ usage, error, busy, reload, models, onConnect, now, 
 	);
 }
 
+/** Each kind of token, shown only when some record reported a count. */
 function TokenCounts({ sum }: { sum: Totals }) {
+	if (noCount(sum.records, sum.unmeasured)) return null;
 	return (
 		<dl className="grid grid-cols-2 gap-3 @md:grid-cols-4">
 			{([
@@ -274,13 +279,16 @@ function Summary({ sum, gaps }: { sum: Totals; gaps: readonly Gap[] }) {
 		? sum.reportedRecords ? "Reported and estimated" : "Estimated from rates"
 		: "Reported by providers";
 	const { planLabel, unknownLabel, text: excluded } = priceExclusions(sum);
+	const unknown = noCount(sum.records, sum.unmeasured);
+	const counts = (value: number, records: number, missing: number) =>
+		noCount(records, missing) ? NO_COUNT : `${exact.format(value)} tokens`;
 	return (
 		<section aria-label="Usage summary">
 			<div className="grid gap-x-4 gap-y-3 text-muted-foreground @md:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]" aria-live="polite">
 				<div className="flex flex-col gap-1">
 					<p>Tokens</p>
-					<p className="text-2xl font-semibold tracking-tight text-foreground" title={exact.format(sum.tokens)}>
-						{sum.tokens >= 1_000_000 ? compact.format(sum.tokens) : exact.format(sum.tokens)}
+					<p className="text-2xl font-semibold tracking-tight text-foreground" title={unknown ? undefined : exact.format(sum.tokens)}>
+						{unknown ? NO_COUNT : sum.tokens >= 1_000_000 ? compact.format(sum.tokens) : exact.format(sum.tokens)}
 					</p>
 					<p>{counted(sum).text}</p>
 					{!!sum.partial && <p className="text-warning-strong">{exact.format(sum.partial)} incomplete {sum.partial === 1 ? "record" : "records"}</p>}
@@ -312,13 +320,13 @@ function Summary({ sum, gaps }: { sum: Totals; gaps: readonly Gap[] }) {
 			</div>
 			{expanded && (
 				<div className="mt-2 flex flex-col gap-3 rounded-lg bg-muted/50 p-3">
-					<p className="font-medium">{exact.format(sum.tokens)} tokens</p>
+					{!unknown && <p className="font-medium">{exact.format(sum.tokens)} tokens</p>}
 					<TokenCounts sum={sum} />
 					<dl className="flex flex-col gap-1.5 border-t border-border pt-3">
 						{!!sum.reportedRecords && <div className="flex justify-between gap-2"><dt>Reported by providers</dt><dd>{dollars(sum.reported)}</dd></div>}
 						{!!sum.estimatedRecords && <div className="flex justify-between gap-2"><dt>Estimated from rates</dt><dd>{dollars(sum.estimated)}</dd></div>}
-						{!!sum.subscriptionRecords && <div className="flex justify-between gap-2"><dt>{planLabel}</dt><dd>{exact.format(sum.subscription)} tokens</dd></div>}
-						{!!sum.unpricedRecords && <div className="flex justify-between gap-2"><dt>{unknownLabel}</dt><dd>{exact.format(sum.unpriced)} tokens</dd></div>}
+						{!!sum.subscriptionRecords && <div className="flex justify-between gap-2"><dt>{planLabel}</dt><dd>{counts(sum.subscription, sum.subscriptionRecords, sum.subscriptionUnmeasured)}</dd></div>}
+						{!!sum.unpricedRecords && <div className="flex justify-between gap-2"><dt>{unknownLabel}</dt><dd>{counts(sum.unpriced, sum.unpricedRecords, sum.unpricedUnmeasured)}</dd></div>}
 					</dl>
 					{!!sum.uncounted && <p>{exact.format(sum.uncounted)} {sum.uncounted === 1 ? "record" : "records"} without a call count</p>}
 					<Gaps gaps={gaps} />
@@ -384,7 +392,9 @@ function Ledgers({ lines, series, measure, open, setOpen, setFocus }: {
 									<span className="ml-auto block h-[3px] min-w-px rounded-full" style={{ backgroundColor: color, width: `${100 * amount / largest}%` }} />
 								)}
 							</span>
-							<span className="text-right" title={exact.format(sum.tokens)}>{compact.format(sum.tokens)}</span>
+							{noCount(sum.records, sum.unmeasured)
+								? <span className="text-right" title={NO_COUNT}><span aria-hidden>—</span><span className="sr-only">{NO_COUNT}</span></span>
+								: <span className="text-right" title={exact.format(sum.tokens)}>{compact.format(sum.tokens)}</span>}
 							<span
 								className={`text-right ${sum.reportedRecords || sum.estimatedRecords ? "" : "text-muted-foreground"}`}
 								title={priceNote || undefined}
@@ -425,7 +435,7 @@ function Calls({ rows }: { rows: RoutingUsageRow[] }) {
 						<span className="min-w-0 text-foreground">{row.label}</span>
 						<span className="text-muted-foreground">{WORK[row.work]} · {row.workspace}</span>
 						<span className="ml-auto tabular-nums">
-							{exact.format(tokens(row))} · {costText(row, dollars)}
+							{unmeasured(row) ? NO_COUNT : exact.format(tokens(row))} · {costText(row, dollars)}
 						</span>
 					</div>
 					{(row.partial || row.actualModel || (row.calls !== null && row.calls !== 1)) && (

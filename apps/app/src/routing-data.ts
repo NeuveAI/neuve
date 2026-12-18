@@ -161,6 +161,14 @@ export function filterRows(rows: readonly RoutingUsageRow[], filter: UsageFilter
 export const tokens = (row: Pick<RoutingUsageRow, "input" | "output" | "cacheRead" | "cacheWrite">) =>
 	row.input + row.output + row.cacheRead + row.cacheWrite;
 
+/** An incomplete record with no token counter reported, unlike a complete record of zero tokens. */
+export const unmeasured = (row: RoutingUsageRow) => !!row.partial && !tokens(row);
+
+export const NO_COUNT = "No token count";
+
+/** Whether every one of some records reported no token count, so their total is unknown rather than zero. */
+export const noCount = (records: number, missing: number) => records > 0 && missing === records;
+
 /** A row's dollars. Only a reported cost or an estimate from rates counts, an explicit zero included. */
 export const priced = (row: RoutingUsageRow) =>
 	(row.pricing === "reported" || row.pricing === "estimated") && row.costUsd !== null ? row.costUsd : undefined;
@@ -196,6 +204,10 @@ export type Totals = {
 	subscriptionCalls: number;
 	/** Rows whose totals the source marked incomplete. */
 	partial: number;
+	/** Incomplete records with no token count, in all and among the unpriced and plan records. */
+	unmeasured: number;
+	unpricedUnmeasured: number;
+	subscriptionUnmeasured: number;
 };
 
 export function totals(rows: readonly RoutingUsageRow[]): Totals {
@@ -220,6 +232,9 @@ export function totals(rows: readonly RoutingUsageRow[]): Totals {
 		unpricedCalls: 0,
 		subscriptionCalls: 0,
 		partial: 0,
+		unmeasured: 0,
+		unpricedUnmeasured: 0,
+		subscriptionUnmeasured: 0,
 	};
 	const reported: number[] = [];
 	const estimated: number[] = [];
@@ -234,6 +249,8 @@ export function totals(rows: readonly RoutingUsageRow[]): Totals {
 		const calls = row.calls ?? 0;
 		sum.calls += calls;
 		if (row.partial) sum.partial++;
+		const missing = unmeasured(row) ? 1 : 0;
+		sum.unmeasured += missing;
 		const cost = priced(row);
 		if (cost !== undefined && row.pricing === "reported") {
 			reported.push(cost);
@@ -246,10 +263,12 @@ export function totals(rows: readonly RoutingUsageRow[]): Totals {
 			sum.subscription += tokens(row);
 			sum.subscriptionRecords++;
 			sum.subscriptionCalls += calls;
+			sum.subscriptionUnmeasured += missing;
 		} else {
 			sum.unpriced += tokens(row);
 			sum.unpricedRecords++;
 			sum.unpricedCalls += calls;
+			sum.unpricedUnmeasured += missing;
 		}
 	}
 	sum.reported = sumUsd(reported);

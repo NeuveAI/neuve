@@ -8,7 +8,7 @@ import {
 } from "@ace/ui";
 import type { Usage as Totals } from "@ace/channel/protocol";
 
-import { chatCost, recordedUsage } from "./routing-data";
+import { chatCost, NO_COUNT, recordedUsage } from "./routing-data";
 
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 const exact = new Intl.NumberFormat("en-US");
@@ -78,9 +78,11 @@ export function Usage({ value, context }: {
 								: recordedUsage(value) ? "Unavailable" : "No responses yet"}
 						</p>
 						<h3 className="mb-2 text-sm font-medium">Used in this chat</h3>
-						{value.partial && <p className="mb-2 text-muted-foreground">Some token counts are missing</p>}
+						{value.partial && (
+							<p className="mb-2 text-muted-foreground">{value.totalTokens ? "Some token counts are missing" : NO_COUNT}</p>
+						)}
 						<dl className="space-y-2">
-							{rows.map(([label, count]) => (
+							{!(value.partial && !value.totalTokens) && rows.map(([label, count]) => (
 								<div key={label} className="flex justify-between gap-4">
 									<dt className="text-muted-foreground">{label}</dt>
 									<dd className="tabular-nums">{exact.format(count)}</dd>

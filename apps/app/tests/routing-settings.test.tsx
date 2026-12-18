@@ -542,6 +542,44 @@ const line = (text: string) =>
 	[...document.querySelectorAll("button[aria-expanded]")].find((value) => value.textContent?.includes(text))!.textContent!;
 const none = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
+test("a missing token report does not turn into a measured zero in the breakdown", async () => {
+	usage = { rows: [call({ pricing: "reported", costUsd: 0, output: 13 }), call({ ...none, partial: true })], gaps: [] };
+	const element = await page();
+	await click("Breakdown");
+	summary("1,013", "1 unpriced call", "1 incomplete record", "$0.00");
+	const missing = [...element.querySelectorAll("dt")].find((item) => item.textContent === "1 unpriced call")!;
+	expect(missing.nextElementSibling!.textContent).toBe("No token count");
+	await click(line("llama · studio"));
+	expect(element.textContent).toContain("No token count · Unpriced");
+});
+
+test("incomplete records without counters keep an unknown total and a reported zero price", async () => {
+	usage = { rows: [call({ ...none, partial: true, pricing: "reported", costUsd: 0 })], gaps: [] };
+	const element = await page();
+	await click("Breakdown");
+	summary("1 incomplete record", "Known cost, USD", "$0.00", "No token count");
+	expect(line("llama · studio")).toContain("No token count");
+	expect(element.textContent).not.toContain("0 tokens");
+});
+
+test("a day with missing counts reads differently from an empty day or a known zero", async () => {
+	const prior = new Date();
+	prior.setDate(prior.getDate() - 1);
+	const counted = call({ at: prior.toISOString() });
+	usage = { rows: [counted, call({ ...none, partial: true })], gaps: [] };
+	await page();
+	expect(slider()).toContain("No token count");
+	expect(slider()).toContain("1 incomplete");
+	usage = { rows: [counted, call(none)], gaps: [] };
+	await click("Refresh");
+	await settle();
+	expect(slider()).toContain("0 tokens");
+	usage = { rows: [counted], gaps: [] };
+	await click("Refresh");
+	await settle();
+	expect(slider()).toContain("No activity");
+});
+
 test("calls with no recorded tokens say so in Tokens, never a price", async () => {
 	usage = { rows: [call({ ...none, pricing: "estimated", costUsd: 0 })], gaps: [] };
 	const element = await page();

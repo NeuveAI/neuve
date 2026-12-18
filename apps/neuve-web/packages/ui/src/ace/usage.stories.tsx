@@ -56,6 +56,39 @@ const samples = {
       { message: "Some routing decisions could not be displayed." },
     ],
   },
+  // One counted call, then two rejected retries on another server that reported no tokens.
+  counts: {
+    gaps: [],
+    rows: [
+      {
+        input: 101,
+        output: 13,
+        cacheRead: 16,
+        cacheWrite: 7,
+        costUsd: 0.0003005,
+        pricing: "estimated" as const,
+        partial: false,
+        server: "primary",
+      },
+      ...Array.from({ length: 2 }, () => ({
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        costUsd: null,
+        pricing: "unknown" as const,
+        partial: true,
+        server: "backup",
+      })),
+    ].map(({ server, ...row }) => ({
+      ...report.rows[1],
+      ...row,
+      calls: 1,
+      model: { provider: `endpoint:${server}:demo`, modelId: "Coder" },
+      at: new Date(NOW - 3_600_000).toISOString(),
+      decision: undefined,
+    })),
+  },
 }
 
 type Sample = keyof typeof samples
@@ -431,6 +464,52 @@ export const Gaps: Story = {
     ])
     await expect(
       canvas.getByRole("button", { name: /2 coverage gaps/ })
+    ).toBeVisible()
+  },
+}
+
+/** Calls that reported no tokens read as no count, never as zero, beside a counted one and alone. */
+export const MissingCounts: Story = {
+  args: { sample: "counts" },
+  play: async ({ canvas, userEvent }) => {
+    const summary = within(
+      canvas.getByRole("region", { name: "Usage summary" })
+    )
+    const tokens = () => summary.getByText("Tokens").nextElementSibling
+    const unpriced = () =>
+      summary.getByText("2 unpriced calls", { selector: "dt" })
+        .nextElementSibling!
+    await expect(tokens()).toHaveTextContent("137")
+    await userEvent.click(canvas.getByRole("button", { name: /Breakdown/ }))
+    await expect(summary.getByText("137 tokens")).toBeVisible()
+    await expect(unpriced()).toHaveTextContent("No token count")
+    await expect(
+      canvas.getByRole("button", { name: /Coder · backup/ })
+    ).toHaveAccessibleName(/No token count/)
+    await expect(canvas.getByRole("slider")).toHaveAttribute(
+      "aria-valuetext",
+      expect.not.stringContaining("backup")
+    )
+    await userEvent.click(canvas.getByRole("button", { name: "Filter" }))
+    const panel = within(
+      await within(document.body).findByRole("dialog", {
+        name: "Usage filters",
+      })
+    )
+    await userEvent.selectOptions(
+      panel.getByLabelText("Model"),
+      panel.getByRole("option", { name: "Coder · backup" })
+    )
+    await userEvent.keyboard("{Escape}")
+    await expect(tokens()).toHaveTextContent("No token count")
+    await expect(summary.getByText("Unpriced")).toBeVisible()
+    // With no count anywhere, the breakdown opens on what is priced, not on a repeated heading.
+    const prices = unpriced().closest("dl")!
+    await expect(unpriced()).toHaveTextContent("No token count")
+    await expect(prices.parentElement!.firstElementChild).toBe(prices)
+    await expect(canvas.queryByText(/daily average/)).toBeNull()
+    await expect(
+      canvas.getByText("No call in this selection recorded tokens.")
     ).toBeVisible()
   },
 }
