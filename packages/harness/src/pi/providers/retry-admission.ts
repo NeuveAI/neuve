@@ -53,6 +53,8 @@ type AdmissionTarget = {
   readonly harness: Harness;
   readonly conversationId: ConversationId;
   readonly onReport?: ((error: unknown) => void) | undefined;
+  /** The route's deadline other workers share, waited out before the attempt takes a call slot. */
+  readonly routeRetryAt?: (() => number | undefined) | undefined;
 };
 
 /** Keep the native attempt policy and its provider admission together; neither adds another retry loop. */
@@ -65,13 +67,18 @@ export const nativeRetryAdmission = (settings: HarnessSettings) => ({
     retryAdmissionProvider(provider, { ...target, policy: settings.retry }),
 });
 
-const waitUntil = async (until: number, signal: AbortSignal | undefined) => {
+/** Re-read only when a wait ends. A concurrent worker may have extended the same hold. */
+export const waitForRetry = async (
+  until: number,
+  signal: AbortSignal | undefined,
+  deadline: () => number | Promise<number>,
+) => {
   let remaining = until - Date.now();
   while (remaining > 0) {
     await Effect.runPromise(Effect.sleep(Math.min(remaining, 2_147_483_647)), {
       ...(signal === undefined ? {} : { signal }),
     });
-    remaining = until - Date.now();
+    remaining = (await deadline()) - Date.now();
   }
 };
 
@@ -121,7 +128,12 @@ const retryAdmissionProvider = (
       const deadline = await required(() =>
         input.harness.snapshot(RetryAdmissionDoc, taskId, context),
       );
-      if ((deadline?.until ?? 0) > Date.now())
+      const heldUntil = () =>
+        required(async () =>
+          Math.max(deadline?.until ?? 0, input.routeRetryAt?.() ?? 0),
+        );
+      const until = await heldUntil();
+      if (until > Date.now())
         await logTimed(
           input.log,
           "harness.retry-after.wait",
@@ -129,7 +141,7 @@ const retryAdmissionProvider = (
             "harness.conversation_id": input.conversationId,
             "harness.task_id": taskId,
           },
-          () => waitUntil(deadline?.until ?? 0, signal),
+          () => waitForRetry(until, signal, heldUntil),
         );
       signal?.throwIfAborted();
       await required(() =>

@@ -3,6 +3,7 @@ import { contextCeiling, estimateTokens } from "../../budget.ts";
 import {
   endpointFetch,
   endpointHeaders,
+  endpointRetryAt,
   endpointSchema,
   endpointTools,
   enforceRoute,
@@ -27,7 +28,8 @@ import {
   type CredentialCapture,
 } from "./credential-evidence.ts";
 import { routeModel } from "./route-model.ts";
-import { retryAfterAt } from "@neuve/runtime/routing";
+import { endpointRef, retryAfterAt } from "@neuve/runtime/routing";
+import { waitForRetry } from "./retry-admission.ts";
 import type { RouteAdmission } from "./route-admission.ts";
 export { routeModel } from "./route-model.ts";
 import { observeResponse, readRefusal } from "./response-observer.ts";
@@ -174,6 +176,9 @@ export interface RouteTransportOptions {
   /** The OpenAI route's stall limits; tests shorten them. */
   readonly stallLimits?: StallLimits | undefined;
   readonly admission?: RouteAdmission | undefined;
+  /** Observe the reply only after the deployment and this call have recorded its retry deadline. */
+  readonly observeEndpoint?:
+    ((fetch: typeof globalThis.fetch) => typeof globalThis.fetch) | undefined;
 }
 
 export interface AgentRouteProviderOptions extends RouteTransportOptions {
@@ -243,6 +248,35 @@ const routeProvider = (
   return route.provider === "openai"
     ? openAiProvider(route, options, id, dispatchOf)
     : anthropicProvider(route, options, id, dispatchOf);
+};
+
+/** Both coding and review requests honor the deployment's shared pause before binding and again before capture. */
+const endpointAdmission = (
+  route: CompatibleRouteConfig,
+  log: RunLog | undefined,
+  inner: RouteAdmission | undefined,
+): RouteAdmission => {
+  const ref = endpointRef(route.endpoint);
+  return {
+    async wait(signal) {
+      await inner?.wait(signal);
+      const until = endpointRetryAt(ref) ?? 0;
+      if (until > Date.now())
+        await logTimed(
+          log,
+          "harness.route.retry-after.wait",
+          { "harness.retry_at": new Date(until).toISOString() },
+          () => waitForRetry(until, signal, () => endpointRetryAt(ref) ?? 0),
+        );
+      try {
+        enforceRoute(ref);
+      } catch (error) {
+        throw new RouteBindingError(messageOf(error));
+      }
+    },
+    observe: (header, receivedAt, status) =>
+      inner?.observe(header, receivedAt, status),
+  };
 };
 
 /** The provider to register with `Models.setProvider` for one agent conversation. */
@@ -1569,6 +1603,7 @@ const compatibleProvider = (
   dispatchOf: DispatchOf,
 ) => {
   const { endpoint } = route;
+  const admission = endpointAdmission(route, options.log, options.admission);
   const model = { ...routeModel(route), provider: id };
   const stream = (
     target: Model<Api>,
@@ -1590,6 +1625,8 @@ const compatibleProvider = (
         reasoningMs: REASONING_STALL_MS,
       },
       prepare: async (telemetry) => {
+        // Wait outside the SDK timeout and before reading the session binding or key.
+        await admission.wait(streamOptions?.signal);
         const dispatch = await dispatchOf(target);
         const final = finalSchemaOf(dispatch);
         telemetry.bind(dispatch.telemetry, final !== undefined);
@@ -1641,6 +1678,36 @@ const compatibleProvider = (
             const problem = tools.problem(message);
             if (problem) return { kind: "invalid_request", detail: problem };
           };
+          const captured = observedFetch(
+            endpointFetch(endpoint, options.fetch),
+            call,
+            { route, model: target, dispatch },
+            openAiRequestId,
+            () => touch("event"),
+            async (_name, event) => {
+              touch("event");
+              tools.observe(event);
+              if (isObject(event)) {
+                if (typeof event.model === "string" && event.model) {
+                  observed = true;
+                  if (event.model !== endpoint.verified?.modelId)
+                    call.invalid = {
+                      kind: "binding",
+                      detail: "The server changed the verified model.",
+                    };
+                }
+              }
+              await respond(
+                call,
+                isObject(event) && typeof event.id === "string"
+                  ? event.id
+                  : undefined,
+              );
+              await recordEvent(call, "chat.completion.chunk", event);
+            },
+            admission,
+            touch,
+          );
           return openAiCompletions(
             target as Model<"openai-completions">,
             context,
@@ -1651,36 +1718,7 @@ const compatibleProvider = (
               cacheRetention: "none",
               apiKey: key ?? "keyless",
               headers: endpointHeaders(endpoint),
-              fetch: observedFetch(
-                endpointFetch(endpoint, options.fetch),
-                call,
-                { route, model: target, dispatch },
-                openAiRequestId,
-                () => touch("event"),
-                async (_name, event) => {
-                  touch("event");
-                  tools.observe(event);
-                  if (isObject(event)) {
-                    if (typeof event.model === "string" && event.model) {
-                      observed = true;
-                      if (event.model !== endpoint.verified?.modelId)
-                        call.invalid = {
-                          kind: "binding",
-                          detail: "The server changed the verified model.",
-                        };
-                    }
-                  }
-                  await respond(
-                    call,
-                    isObject(event) && typeof event.id === "string"
-                      ? event.id
-                      : undefined,
-                  );
-                  await recordEvent(call, "chat.completion.chunk", event);
-                },
-                options.admission,
-                touch,
-              ),
+              fetch: options.observeEndpoint?.(captured) ?? captured,
               onPayload: (payload) => {
                 if (!isObject(payload))
                   throw new Error("Invalid Chat Completions payload");

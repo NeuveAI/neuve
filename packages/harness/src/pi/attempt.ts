@@ -1,4 +1,6 @@
 import { budgetFetch } from "../budget/fetch.ts";
+import { endpointRef } from "@neuve/runtime/routing";
+import { endpointRetryAt } from "@neuve/runtime/routing-store";
 import { logTimed } from "../log-span.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai";
@@ -76,6 +78,20 @@ export const bindingProvider =
       logicalProvider: binding.logicalProvider,
       readBinding,
     });
+
+/** Report a throttle once. Compatible endpoints record the retry deadline before reporting it. */
+export const budgetTransport = (
+  route: RouteConfig,
+  fetch: typeof globalThis.fetch | undefined,
+  budget: Budget,
+  account: string,
+): Pick<RouteTransportOptions, "fetch" | "observeEndpoint"> =>
+  route.provider === "compatible"
+    ? {
+        fetch,
+        observeEndpoint: (guarded) => budgetFetch(guarded, budget, account),
+      }
+    : { fetch: budgetFetch(fetch ?? globalThis.fetch, budget, account) };
 
 export interface OpenedAttempt {
   readonly host: ReviewHost<CloseReceipt>;
@@ -195,8 +211,11 @@ export const openAttempt = async (input: {
               capture: captured.capture,
               retry: REVIEW_SETTINGS.retry,
               credentialInspection: inspection,
-              fetch: admittedFetch,
+              ...budgetTransport(route, input.fetch, budget, account),
             }),
+        ...(route.provider === "compatible"
+          ? { routeRetryAt: () => endpointRetryAt(endpointRef(route.endpoint)) }
+          : {}),
         registry,
         slots: callSlots(ctx.config.budgets.callsInFlight, input.runSlot, {
           budget,

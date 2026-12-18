@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, setSystemTime, test } from "bun:test";
 import { Effect, Exit, Scope } from "effect";
 import { z } from "zod";
 import { storedOutput } from "../../../src/pipeline.ts";
@@ -6,14 +6,27 @@ import { createModels, type Context } from "@earendil-works/pi-ai";
 import type { ConversationId } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { endpointRef, Endpoint } from "@neuve/runtime/routing";
+import { endpointRetryAt } from "@neuve/runtime/routing-store";
 import {
+  delayReview,
   reviewEndpoint,
   withReviewRouting,
 } from "../../fixtures/review-routing.ts";
 import type { RunLogRecord } from "../../../src/run-log.ts";
 import { compatibleRoute } from "../../../src/route.ts";
-import { createAgentRouteProvider } from "../../../src/pi/providers/agent-route-provider.ts";
-import { buildReceipt, formatReceipt } from "../../../src/receipt.ts";
+import type { Budget } from "../../../src/budget/scheduler.ts";
+import { budgetTransport } from "../../../src/pi/attempt.ts";
+import { routeFailureOf } from "../../../src/pi/providers/failure.ts";
+import type { ModelCaptureEvent } from "../../../src/pi/capture/types.ts";
+import {
+  createAgentRouteProvider,
+  type RouteTransportOptions,
+} from "../../../src/pi/providers/agent-route-provider.ts";
+import {
+  buildReceipt,
+  formatReceipt,
+  modelCallCounts,
+} from "../../../src/receipt.ts";
 import { RunReceipt } from "@neuve/records-schema";
 import { openEndpoint } from "../providers/fixture.ts";
 import { world, settled } from "./fixture.ts";
@@ -328,6 +341,194 @@ test("a compatible review refuses truncation, missing usage, changed models, ove
     save({ ...profile, revision: "updated" });
     expect((await ask("Review")).stopReason).toBe("error");
     expect(server.received).toHaveLength(8);
+  }));
+
+/** A review conversation already bound to the deployment, as each worker process opens it again. */
+const bound = (
+  profile: Endpoint,
+  records: RunLogRecord[],
+  captured: ModelCaptureEvent[],
+  transport: Pick<RouteTransportOptions, "fetch" | "observeEndpoint"> = {},
+) => {
+  const route = compatibleRoute(profile);
+  const logicalProvider = "review.stage";
+  const models = createModels();
+  models.setProvider(
+    createAgentRouteProvider({
+      route,
+      logicalProvider,
+      credentialInspection: "ephemeral",
+      log: {
+        path: "",
+        read: () => records,
+        write: (record) => records.push(record),
+      },
+      capture: (event) => captured.push(event),
+      ...transport,
+      readBinding: async () => ({
+        runId: "test",
+        stage: "frame",
+        agent: "frame",
+        conversationId: 7 as ConversationId,
+        logicalProvider,
+        physicalProvider: route.provider,
+        physicalModel: route.model,
+        mode: { kind: "normal" },
+      }),
+    }),
+  );
+  const model = models.getModel(logicalProvider, route.model)!;
+  return (content: string, signal?: AbortSignal) =>
+    models.complete(
+      model,
+      { messages: [{ role: "user", timestamp: 1, content }] },
+      signal === undefined ? {} : { signal },
+    );
+};
+
+/** The deployment answering in process: each request is kept with when it arrived, then answered in order. */
+const served = (...answers: Array<() => Response>) => {
+  const received: Array<{ at: number; body: Record<string, unknown> }> = [];
+  const fetch = Object.assign(
+    async (
+      _input: Parameters<typeof globalThis.fetch>[0],
+      init?: RequestInit,
+    ) => {
+      received.push({ at: Date.now(), body: JSON.parse(String(init?.body)) });
+      return (
+        answers.shift()?.() ?? new Response("no responder", { status: 500 })
+      );
+    },
+    { preconnect: globalThis.fetch.preconnect },
+  );
+  return { received, fetch };
+};
+
+// A deadline another worker publishes binds every later dispatch of a review already pinned to the deployment.
+test("a bound compatible review sends nothing while another worker's Retry-After holds its deployment, then dispatches there", () =>
+  withReviewRouting(async (_config, save) => {
+    save();
+    const profile = reviewEndpoint;
+    const records: RunLogRecord[] = [];
+    const captured: ModelCaptureEvent[] = [];
+    const submit = tools("submit_frame", { answer: 7 });
+    const server = served(
+      response("before", submit, "tool_calls"),
+      response("after", submit, "tool_calls"),
+    );
+    const held = () =>
+      records.filter(
+        (record) =>
+          record.type === "span.start" &&
+          record.name === "harness.route.retry-after.wait",
+      ).length;
+    const requests = () =>
+      captured.filter((event) => event.type === "model.request").length;
+    const review = bound(profile, records, captured, { fetch: server.fetch });
+    expect((await review("Review")).stopReason).toBe("toolUse");
+
+    // Published 250 ms before it ends, so the wait is real but short.
+    setSystemTime(new Date(Date.now() - 299_750));
+    try {
+      await delayReview(profile);
+    } finally {
+      setSystemTime();
+    }
+    const until = endpointRetryAt(endpointRef(profile))!;
+    expect(until).toBeGreaterThan(Date.now());
+    const resumed = await review("Review");
+    expect(resumed.stopReason).toBe("toolUse");
+    expect(server.received).toHaveLength(2);
+    expect(server.received[1]!.at).toBeGreaterThanOrEqual(until);
+    expect(server.received[1]!.body.model).toBe(profile.modelId);
+    expect(held()).toBe(1);
+
+    // The same review opened again by a restarted worker, cancelled while the hold lasts.
+    await delayReview(profile);
+    const waiting = new Promise<void>((resolve) => {
+      const write = records.push.bind(records);
+      records.push = (...items) => {
+        const length = write(...items);
+        if (held() === 2) resolve();
+        return length;
+      };
+    });
+    const controller = new AbortController();
+    const pending = bound(profile, records, captured, { fetch: server.fetch })(
+      "Review",
+      controller.signal,
+    );
+    await Promise.race([waiting, pending]);
+    expect(server.received).toHaveLength(2);
+    controller.abort();
+    const aborted = await pending;
+    expect(aborted.stopReason).toBe("aborted");
+    expect(aborted.usage.totalTokens).toBe(0);
+    expect(aborted.content).toEqual([]);
+    expect(server.received).toHaveLength(2);
+    expect(requests()).toBe(2);
+    expect(modelCallCounts(records)).toEqual({
+      modelCalls: 2,
+      failedModelCalls: 0,
+      abortedModelCalls: 1,
+    });
+    expect(
+      records.filter(
+        (record) => record.type === "model.call" && record.usage !== undefined,
+      ),
+    ).toHaveLength(2);
+  }));
+
+// The budget's reply must not delay the deadline other workers read.
+test("a compatible review publishes the server's Retry-After before awaiting the budget, which hears of it once", () =>
+  withReviewRouting(async (_config, save) => {
+    save();
+    const profile = reviewEndpoint;
+    const heard = Promise.withResolvers<void>();
+    const reply = Promise.withResolvers<void>();
+    const throttles: unknown[][] = [];
+    const budget = {
+      throttle: async (...args: unknown[]) => {
+        throttles.push(args);
+        heard.resolve();
+        await reply.promise;
+      },
+    } as unknown as Budget;
+    const server = served(
+      () =>
+        new Response("{}", { status: 429, headers: { "retry-after": "60" } }),
+    );
+    const pending = bound(
+      profile,
+      [],
+      [],
+      budgetTransport(
+        compatibleRoute(profile),
+        server.fetch,
+        budget,
+        "account",
+      ),
+    )("Review");
+    await heard.promise;
+    const now = Date.now();
+    const until = endpointRetryAt(endpointRef(profile));
+    expect(until).toBeGreaterThan(now + 59_000);
+    expect(until).toBeLessThanOrEqual(now + 60_000);
+    expect(throttles).toEqual([["account", true, true]]);
+    // Time spent reporting the throttle must not restart this same call's retry interval.
+    setSystemTime(new Date(now + 5_000));
+    try {
+      reply.resolve();
+      const failed = await pending;
+      expect(failed.stopReason).toBe("error");
+      expect(routeFailureOf(failed)?.retryAfterAt).toBeLessThanOrEqual(
+        now + 60_000,
+      );
+    } finally {
+      setSystemTime();
+    }
+    expect(throttles).toHaveLength(1);
+    expect(server.received).toHaveLength(1);
   }));
 
 // An explicit local smoke test exercises the server's own chat template, tool parser and schema support.
