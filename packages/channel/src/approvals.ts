@@ -18,7 +18,7 @@ export type ApprovalAdmission = {
 	requestAttendance?(owns: (provider: string) => boolean): void;
 	/** The runtime calls record only after delivering the answer. */
 	onApprovalAnswer?(send: SendApprovalAnswer): void;
-	commandPermissions?(chat: ConversationId): NonNullable<SessionPolicy["commands"]>;
+	commandPermissions?(chat: ConversationId, folder: string | undefined): NonNullable<SessionPolicy["commands"]>;
 	agentAdmission?(chat: ConversationId): {
 		queued(): Promise<void>;
 		admitted(): Promise<void>;
@@ -122,10 +122,12 @@ export class Approvals {
 		return (await read.snapshot(AttendanceDoc, chat, context))?.attended ?? false;
 	}
 
-	commands(chat: ConversationId): NonNullable<SessionPolicy["commands"]> {
+	commands(chat: ConversationId, lane: string | undefined): NonNullable<SessionPolicy["commands"]> {
 		const { harness, permissions, coordinates, planBranch, project, log } = this.channel();
 		const decide = (command: string, folder: string) =>
-			commandDecision(command, this.channel().permissions, coordinates(chat), { folder, project, planBranch: planBranch(chat, folder) });
+			commandDecision(command, this.channel().permissions, coordinates(chat), {
+				folder, lane: lane ?? project, project, planBranch: planBranch(chat, folder),
+			});
 		return {
 			fullAccess: permissions.mode === "full-access",
 			hasAllow: permissions.allow.length > 0,
@@ -187,7 +189,7 @@ export class Approvals {
 				if (call.name !== "bash" || typeof call.arguments.command !== "string") return;
 				const chat = api.conversationId;
 				const folder = (await api.snapshot(AgentDoc, chat, scope))?.cwd || this.channel().project;
-				const block = await this.commands(chat).check(call.arguments.command, folder, call.id, scope.abortSignal);
+				const block = await this.commands(chat, folder).check(call.arguments.command, folder, call.id, scope.abortSignal);
 				if (block) return { block };
 			},
 		})],

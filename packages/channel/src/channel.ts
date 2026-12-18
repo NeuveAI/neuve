@@ -688,7 +688,7 @@ export class Channel {
 		await options.extension?.attach?.(harness, {
 			onStop: stop => approvals.registerStop(stop),
 			onApprovalAnswer: send => approvals.registerAnswer(send),
-			commandPermissions: chat => approvals.commands(chat),
+			commandPermissions: (chat, folder) => approvals.commands(chat, folder),
 			requestAttendance: owns => approvals.registerRuntimeModels(owns),
 			agentAdmission: chat => channel.#builds.agentAdmission(chat, channel.#runs.get(chat)?.[0]),
 		});

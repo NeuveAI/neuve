@@ -170,6 +170,10 @@ export interface ApprovalStore {
     reply: (answer: ApprovalReply) => Promise<void>,
   ): Promise<() => Promise<void>>;
 }
+type CommandPermissions = (
+  chat: ConversationId,
+  folder: string | undefined,
+) => SessionPolicy["commands"];
 type AgentAdmission = (
   chat: ConversationId,
 ) => { queued(): Promise<void>; admitted(): Promise<void> } | undefined;
@@ -294,12 +298,8 @@ export class ChatRuntimeBridge {
   private readonly now: () => number;
   private approvals?: ApprovalStore;
   private agentAdmission?: AgentAdmission;
-  private commandPermissions?: (
-    chat: ConversationId,
-  ) => SessionPolicy["commands"];
-  attachCommandPermissions(
-    permissions: (chat: ConversationId) => SessionPolicy["commands"],
-  ) {
+  private commandPermissions?: CommandPermissions;
+  attachCommandPermissions(permissions: CommandPermissions) {
     this.commandPermissions = permissions;
   }
   constructor(private readonly options: BridgeOptions) {
@@ -396,7 +396,7 @@ export class ChatRuntimeBridge {
       attended: attendance?.sections?.[ATTENDED_SECTION] === "true",
       commands:
         identity && route.capabilities.ownTools
-          ? this.commandPermissions?.(identity.conversation)
+          ? this.commandPermissions?.(identity.conversation, identity.folder)
           : undefined,
       account: route.name,
       cancellation: new AbortController(),

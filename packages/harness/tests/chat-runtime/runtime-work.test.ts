@@ -89,8 +89,10 @@ test.each([
       allows: () => true,
       check: async () => undefined,
     };
-    runtime.bridge.attachCommandPermissions((chat) =>
-      chat === runtime.conversation.id ? commands : undefined,
+    runtime.bridge.attachCommandPermissions((chat, folder) =>
+      chat === runtime.conversation.id && folder === "/work/lane"
+        ? commands
+        : undefined,
     );
     try {
       await runtime.conversation.configure({ cwd: "/work/lane" }, context);

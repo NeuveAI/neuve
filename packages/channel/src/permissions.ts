@@ -28,7 +28,8 @@ const roots = new Set([
 	"/private", "/private/etc", "/private/var", "/private/tmp", "/tmp",
 ].map(path => path.toLowerCase()));
 
-type Workspace = { folder: string; project: string; planBranch?: string | undefined };
+/** Relative paths start in the command's folder. The chat's assigned lane stays protected even when the two differ. */
+type Workspace = { folder: string; lane: string; project: string; planBranch?: string | undefined };
 
 function expandHome(path: string) {
 	return path.replace(/^(?:~|\$HOME)(?=\/|$)/, homedir);
@@ -47,7 +48,7 @@ function protectedFolder(arg: string, workspace?: Workspace) {
 	const target = (workspace ? resolve(workspace.folder, written) : written).toLowerCase();
 	if (roots.has(target) || basename(target) === ".git" || /^\/(?:users|home)\/[^/]+$/.test(target)) return true;
 	if (!workspace) return false;
-	return [workspace.folder, workspace.project].some(root => !outside(relative(target, root.toLowerCase())));
+	return [workspace.folder, workspace.lane, workspace.project].some(root => !outside(relative(target, root.toLowerCase())));
 }
 
 const shellPattern = /[*?]|\[.*\]|\{.*(?:,|\.\.).*\}/;
@@ -93,7 +94,9 @@ function destructive([program, ...args]: string[], coordinator: boolean): string
 function outsideFolder(target: string, workspace?: Workspace) {
 	if (/^~[^/]/.test(target)) return true;
 	const path = expandHome(target);
-	return workspace ? outside(relative(workspace.folder, resolve(workspace.folder, path))) : outside(normalize(path));
+	if (!workspace) return outside(normalize(path));
+	const resolved = resolve(workspace.folder, path);
+	return outside(relative(workspace.folder, resolved)) || outside(relative(workspace.lane, resolved));
 }
 
 function unknownExpansion(expanded: Map<number, "home" | "other">, args: string[], first: number) {

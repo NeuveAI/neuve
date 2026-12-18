@@ -14,10 +14,11 @@ const full: ChannelPermissions = { ...rules, mode: "full-access" };
 const none: ChannelPermissions = { mode: "full-access", allow: [], ask: [], deny: [] };
 const previous = { permissions: { mode: "default", allow: [], ask: [], deny: [] } as ChannelPermissions, shared: false, isolated: false };
 const save = (permissions = full, author = OWNER) => ({ op: "permissions", author, permissions, previous } as const);
+const inLane = (folder = "/work/lane", project = "/work/project") => ({ folder, lane: folder, project });
 
 // Routine work must neither wait on a person nor grant a native request to leave the workspace.
 test("empty lists use the shared defaults, even after adding an unrelated rule", () => {
-	const workspace = { folder: "/work/lane", project: "/work/project" };
+	const workspace = inLane();
 	for (const policy of [previous.permissions, { ...previous.permissions, allow: ["echo hello"], deny: ["touch denied"] }]) {
 		for (const command of ["pwd", "ls -la", "git status --short", "git diff --stat", "bun test", "npm run build",
 			"touch src/file", "echo ok > result", "git add src && git commit -m work", "git clean -nd", "git clean --dry-run",
@@ -53,7 +54,7 @@ test("an owner can narrow or authorize a default question without lifting a hard
 
 // An approved plan's host implementer is already instructed to push its own work lane.
 test("only the plan's ordinary lane push keeps the runtime defaults", () => {
-	const workspace = { folder: "/work/lane", project: "/work/project", planBranch: "neuve/work" };
+	const workspace = { ...inLane(), planBranch: "neuve/work" };
 	const command = "git push -u origin neuve/work";
 	expect(commandDecision(command, previous.permissions, false, workspace)).toBe("default");
 	expect(commandDecision(command, previous.permissions, false)).toBe("ask");
@@ -240,15 +241,28 @@ test("a program or Git subcommand the shell computes is refused until it is writ
 });
 
 test("a command cannot remove the work lane or the project by naming their paths", () => {
-	const workspace = { folder: "/work/lanes/my lane", project: "/work/checkout" };
+	const workspace = inLane("/work/lanes/my lane", "/work/checkout");
 	for (const target of ['"/work/lanes/my lane"', '"$PWD"', "/work/checkout/*", "../../checkout", "/work"])
 		expect(commandDecision("rm -rf " + target, full, false, workspace)).toHaveProperty("deny");
 	expect(commandDecision("rm -rf /work/checkout/build", full, false, workspace)).toBe("allow");
 });
 
+// A runtime can choose a working directory independently for each command.
+test("a command in a sibling folder still protects the assigned work lane", () => {
+	const workspace = { folder: "/work/other", lane: "/work/lanes/chat", project: "/work/project" };
+	for (const policy of [none, { ...previous.permissions, allow: ["rm *"] }]) {
+		for (const target of ["../lanes/chat", "/work/lanes", "../lanes/chat/*", "../project", "/work/other"])
+			expect(commandDecision("rm -r " + target, policy, false, workspace), target).toHaveProperty("deny");
+		expect(commandDecision("rm -r ../lanes/chat/build", policy, false, workspace)).toBe("allow");
+	}
+	for (const source of ["touch file", "echo hello > file"])
+		expect(commandDecision(source, previous.permissions, false, workspace), source).toBe("ask");
+	expect(commandDecision("pwd", previous.permissions, false, workspace)).toBe("default");
+});
+
 // The shell may resolve a relative target from a different folder than the one the channel knows.
 test("recursive cleanup after a directory change needs an absolute target", () => {
-	const workspace = { folder: "/work/lane", project: "/work/project" };
+	const workspace = inLane();
 	for (const source of ["cd .. && rm -r lane", "pushd .. && rm -r lane", "popd && rm -r lane",
 		"env -C .. rm -r lane", "env -iC.. rm -r lane", "env --chdir=.. rm -r lane", "sudo -D .. rm -r lane",
 		"cd .. && sh -c 'rm -r lane'", "bash -c 'cd .. && rm -r lane'", "cd .. && rm -r -- -cache"]) {
@@ -262,7 +276,7 @@ test("recursive cleanup after a directory change needs an absolute target", () =
 // A relative removal can reach a protected folder outside the work lane even in Full access.
 test("recursive removal checks the resolved target with or without a trailing slash", () => {
 	for (const base of ["/w", join(homedir(), "w")]) {
-		const workspace = { folder: join(base, "lane"), project: join(base, "project") };
+		const workspace = inLane(join(base, "lane"), join(base, "project"));
 		const protectedPaths = ["/", homedir(), "/Users", "/home", "/Users/other", "/home/other", "/usr", "/root", "/private", "/private/etc", "/private/var"];
 		const climbs = ["../..", "./../..", "a/../../..", "../../..", "../../../..", "../../../../..",
 			...protectedPaths.map(path => relative(workspace.folder, path))];
@@ -277,7 +291,7 @@ test("recursive removal checks the resolved target with or without a trailing sl
 
 // Case aliases, home expansion and abbreviated options can name the same recursive removal.
 test("recursive removal protects case variants and paths relative to home", () => {
-	const workspace = { folder: "/w/lane", project: "/w/project" };
+	const workspace = inLane("/w/lane", "/w/project");
 	const otherHome = relative(homedir(), "/home/other");
 	for (const target of ["/users/x", "/USERS/X", "/library", "/W/LANE", "../PROJECT", "/W", "build/.GIT",
 		`~/${otherHome}`, `$HOME/${otherHome}`, `"$HOME"/${otherHome}`, `\${HOME}/${otherHome}`, `"\${HOME}/${otherHome}"`, "~", "$HOME", "$PWD"])
@@ -301,7 +315,7 @@ test("recursive removal requires a target the channel can check before expansion
 });
 
 test("recursive cleanup checks the folder before the first shell pattern", () => {
-	const workspace = { folder: "/work/lane", project: "/work/project" };
+	const workspace = inLane();
 	for (const target of ["~/.*", '"$HOME"/.??*', "/Volume?", "/{Users,tmp}", '/{Users,"tmp"}', "/[Uu]sers", "../proj*", "../project/.*",
 		"build/../?*", "build/{..,cache}", "build/*/../..", "build/*/.git", ".g?t", "*/cache",
 		"build/.?/cache", "build/.[.]/cache", "build/*/.*/*", "build/.g?t", "build/{.git,tmp}"]) {

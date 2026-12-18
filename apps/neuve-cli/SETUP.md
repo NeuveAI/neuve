@@ -101,7 +101,7 @@ An implementer whose approved plan calls for a push can run `git push -u origin 
 
 For ordinary branch changes, use `git switch <branch>`. Ace asks about `git checkout <name>` because Git can interpret the name as a file and discard edits. Creating a branch with `git checkout -b <branch>` can proceed.
 
-Ace asks before direct commands such as `sudo`, `curl`, `rsync`, `rm -r`, `git rm -f`, `git reset --hard`, `git worktree remove`, other Git pushes and `npm publish`. It also asks about common commands that write outside their working folder, such as `touch ../file`.
+Ace asks before direct commands such as `sudo`, `curl`, `rsync`, `rm -r`, `git rm -f`, `git reset --hard`, `git worktree remove`, other Git pushes and `npm publish`. It also asks about common commands that write outside their working folder or the assigned work lane, such as `touch ../file`. Choosing a different working folder for a command keeps the original lane protected.
 
 On GitHub, routine reads such as `gh pr view` can proceed. Merging a pull request, deleting a repository or changing a release needs an answer. For `gh api`, Ace asks about explicit request methods, input files and fields because the [GitHub CLI can turn a read into a write](https://cli.github.com/manual/gh_api).
 
