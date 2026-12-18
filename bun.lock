@@ -460,6 +460,9 @@
       },
     },
   },
+  "patchedDependencies": {
+    "@aliou/sh@0.4.1": "patches/aliou-sh-0.4.1.patch",
+  },
   "overrides": {
     "@ace/desktop": {
       "@types/bun": "1.3.14",

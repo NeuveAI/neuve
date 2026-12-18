@@ -25,6 +25,7 @@ function matches(command: string, pattern: string): boolean {
 const roots = new Set([
 	"/", ".", "..", homedir(), "/root", "/Users", "/home",
 	"/System", "/Library", "/Applications", "/Volumes", "/usr", "/etc", "/var", "/bin", "/sbin", "/boot",
+	"/private", "/private/etc", "/private/var", "/private/tmp", "/tmp",
 ].map(path => path.toLowerCase()));
 
 type Workspace = { folder: string; project: string; planBranch?: string | undefined };
@@ -51,14 +52,15 @@ function protectedFolder(arg: string, workspace?: Workspace) {
 
 const shellPattern = /[*?]|\[.*\]|\{.*(?:,|\.\.).*\}/;
 
-/** A recursive pattern needs a known parent folder and must not climb out of it. */
+/** On macOS, Bash can expand a hidden-name pattern to .. or .git inside a known folder. */
 function protectedRemoval(arg: string, computed: boolean, workspace?: Workspace) {
 	if (protectedFolder(arg, workspace)) return true;
 	if (!computed) return false;
 	const pattern = arg.search(shellPattern);
 	if (pattern < 0) return false;
 	const folder = arg.slice(0, arg.lastIndexOf("/", pattern) + 1) || ".";
-	return protectedFolder(folder, workspace) || /[/,{]\.\.(?:[/,}]|$)/.test(arg.slice(pattern));
+	return protectedFolder(folder, workspace) || arg.slice(folder.length).split("/").some(part =>
+		/(?:^|[{,])\.\.(?:[,}]|$)/.test(part) || (/(?:^|[{,])\./.test(part) && shellPattern.test(part)));
 }
 
 const forceOptions = ["--force", "--force-with-lease", "--force-if-includes"];
@@ -103,7 +105,7 @@ function unknownExpansion(expanded: Map<number, "home" | "other">, args: string[
 /** Default can require a person, never grant permission to leave the runtime sandbox. */
 function askByDefault([program, ...args]: string[], source: string, unresolved: boolean, workspace?: Workspace): boolean {
 	if (!program) return false;
-	if (["doas", "su", "runuser", "pkexec", "ssh", "scp", "sftp", "curl", "wget"].includes(program)) return true;
+	if (["doas", "su", "runuser", "pkexec", "ssh", "scp", "sftp", "curl", "wget", "rsync", "nc", "netcat"].includes(program)) return true;
 	if (program === "rm" && args.some(recursive)) return true;
 	if (program === "cd" && (args.length === 0 || args[0] === "-")) return true;
 	if (["cd", "pushd", "rm", "mv", "cp", "ln", "mkdir", "rmdir", "touch", "tee", "truncate", "chmod", "chown"].includes(program))
@@ -111,7 +113,13 @@ function askByDefault([program, ...args]: string[], source: string, unresolved: 
 	if (["npm", "pnpm", "yarn", "bun", "cargo"].includes(program))
 		return args[0] === "publish" || ((args[0] === "npm" || args[0]?.startsWith("-") === true) && args.includes("publish"));
 	if (program === "docker") return args[0] === "push";
-	if (program === "gh") return (args[0] === "pr" && args[1] === "merge") || (args[0] === "release" && args[1] === "create");
+	if (program === "gh") {
+		// gh api switches from GET to POST when given fields or an input body.
+		if (args[0] === "api") return unresolved || args.some(arg => /^-(?:[fFX]|-(?:field|raw-field|input|method)(?:=|$))/.test(arg));
+		return args.some((group, i) => (group === "pr" && args[i + 1] === "merge") ||
+			(group === "repo" && args[i + 1] === "delete") ||
+			(group === "release" && ["create", "delete", "delete-asset", "edit", "upload"].includes(args[i + 1] ?? "")));
+	}
 	if (program !== "git") return false;
 	switch (args[0]) {
 		case "push":
@@ -120,6 +128,8 @@ function askByDefault([program, ...args]: string[], source: string, unresolved: 
 		case "reset": return unresolved || args.some(arg => longOption(arg, ["--hard", "--merge", "--keep"]));
 		case "clean": return args[1] !== "--dry-run" && !/^-[dfiqxX]*n[dfinqxX]*$/.test(args[1] ?? "");
 		case "restore": return true;
+		case "worktree": return args[1] === "remove";
+		case "rm": return unresolved || args.some(arg => /^-[^-]*f/.test(arg) || longOption(arg, ["--force"]));
 		case "checkout":
 			// Even a single name can restore a file. Use switch for an unambiguous change of branch.
 			return args.length > 1 && !(args[1] === "-b" && args.length === 3 && !unresolved);
@@ -173,6 +183,7 @@ function wrappedCommand(args: string[], at: number) {
 	if (!options) return;
 	const refusal = "The channel cannot read these " + name + " options. Run the inner command directly.";
 	let lookup = false;
+	let changesFolder = false;
 	let i = at + 1;
 	while (args[i]?.startsWith("-")) {
 		const flag = args[i++]!;
@@ -185,6 +196,8 @@ function wrappedCommand(args: string[], at: number) {
 			if (name === "env" && (option === "-S" || option === "--split-string"))
 				return "Write the command directly without env -S so the channel can check it.";
 			if (options.required?.includes(option)) {
+				if (option === "--chdir" || (name === "env" && option === "-C") || (name === "sudo" && option === "-D"))
+					changesFolder = true;
 				if (long ? flag === option : j + 1 === flag.length) i++;
 				if (i > args.length) return refusal;
 				break;
@@ -198,7 +211,7 @@ function wrappedCommand(args: string[], at: number) {
 	if (lookup) return;
 	if (name === "timeout") i++; // duration
 	if (name === "env" || name === "sudo") while (/^\w+=/.test(args[i] ?? "")) i++;
-	return i < args.length ? i : undefined;
+	return i < args.length ? { first: i, changesFolder } : undefined;
 }
 
 /**
@@ -316,7 +329,9 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 	let fallbackAsk = false;
 	let allowed = true;
 	let calls = 0;
-	// Assignments and commands can be visited in either order, including across nested shells.
+	// Commands can be visited in either order, including across nested shells.
+	let changesFolder = false;
+	let relativeRemoval = false;
 	let usesGit = false;
 	let gitConfig = false;
 	const configVariable = (word: string) => /^GIT_CONFIG(?:_\w+)?(?:=|$)/.test(word);
@@ -366,16 +381,19 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 				const next = wrappedCommand(args, first);
 				if (next === undefined) break;
 				if (typeof next === "string") return next;
+				changesFolder ||= next.changesFolder;
+				fallbackAsk ||= next.changesFolder;
 				if (["env", "sudo"].includes(basename(args[first]!)))
-					gitConfig ||= args.slice(first + 1, next).some(word => word.includes("=") && configVariable(word));
+					gitConfig ||= args.slice(first + 1, next.first).some(word => word.includes("=") && configVariable(word));
 				if (wrappers >= 8) return "Too many nested commands. Run the inner command directly.";
 				allowed = false;
-				first = next;
+				first = next.first;
 				forms.add(args.slice(first).join(" "));
 				const start = words[first - offset]?.pos;
 				if (start && end) forms.add(text.slice(start.offset, end.offset));
 			}
 			const program = basename(args[first]!);
+			changesFolder ||= program === "cd" || program === "pushd" || program === "popd";
 			usesGit ||= program === "git";
 			const command = program === "git"
 				? gitCommand(args, first + 1, computed, forms)
@@ -388,6 +406,9 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 				if (unresolved || command.some(arg => /^~[^/]/.test(arg))) return "Write recursive removal targets literally so the channel can check them.";
 				if (command.some((arg, i) => protectedRemoval(arg, computed.get(first + i) === Infinity, workspace)))
 					return "Recursive removal of a whole checkout, home or system folder is blocked. Name a specific subfolder.";
+				const separator = command.indexOf("--");
+				relativeRemoval ||= command.some((arg, i) => i > 0 && !isAbsolute(arg) &&
+					(!arg.startsWith("-") || arg === "-" || (separator !== -1 && i > separator)));
 			}
 			if (rules.mode === "default") fallbackAsk ||= askByDefault(command, source, unresolved, workspace);
 			forms.add(command.join(" "));
@@ -426,6 +447,7 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 		return { deny: "Could not read the shell command. Split it into simpler commands and try again." };
 	}
 	if (usesGit && gitConfig) return { deny: "Run Git without environment configuration so the channel can check the command." };
+	if (changesFolder && relativeRemoval) return { deny: "Use an absolute path for recursive removal when changing folders in the same command." };
 	if (ask) return "ask";
 	if (rules.mode === "full-access" || (calls > 0 && allowed)) return "allow";
 	return rules.mode === "ask" || fallbackAsk ? "ask" : "default";

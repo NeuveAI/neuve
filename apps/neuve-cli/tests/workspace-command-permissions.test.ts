@@ -26,7 +26,10 @@ import { approvalRecords } from "../src/workspace-chat-runtime.ts";
 // The parent is inside the disposable fixture, outside the ordinary work lane.
 const commands = [
   "touch keep",
+  "git add keep",
+  "git rm -f keep",
   "rm -r keep",
+  "mkdir build",
   "touch continued",
   undefined,
   "touch ../allowed",
@@ -37,6 +40,10 @@ const commands = [
   'touch "red blue"',
   'rm -r "$(printf red)"',
   "rm -r r?d",
+  "rm -r build/.?/keep",
+  "cd build && rm -r ../keep",
+  "test ! -e missing && touch blocked",
+  "test ! -e missing-file && touch checked",
   "git -c alias.summary=status summary",
   "git -c color.ui=false status --short",
   "touch after",
@@ -126,7 +133,7 @@ async function exercise(
       channel.log
         .filter((entry) => entry.event === "command.permission")
         .map((entry) => entry.fields?.decision);
-    expect(decisions()).toEqual(["ask"]);
+    expect(decisions()).toEqual(["ask", "ask"]);
     await channel.request({
       op: "permissions",
       author: OWNER,
@@ -136,10 +143,16 @@ async function exercise(
           "touch ../allowed",
           "touch red blue",
           "rm -r r?d",
+          "rm -r build/.?/keep",
+          "cd build",
+          "rm -r ../keep",
+          "test ! -e *",
+          "touch blocked",
+          "touch checked",
           "git -c *",
           "touch after",
         ],
-        deny: ["touch ../denied", "touch wrapped"],
+        deny: ["touch ../denied", "touch wrapped", "test ! -e missing"],
         ask: ["touch ask"],
       },
       previous: {
@@ -182,6 +195,7 @@ async function exercise(
       );
       const firstTurn = [
         "ask",
+        "ask",
         "allow",
         "deny",
         "deny",
@@ -191,6 +205,10 @@ async function exercise(
         "deny",
         "deny",
         "deny",
+        "deny",
+        "deny",
+        "allow",
+        "deny",
         "allow",
         "allow",
       ];
@@ -198,6 +216,9 @@ async function exercise(
       const files = await readdir(channel.lane.path);
       const parent = await readdir(join(channel.lane.path, ".."));
       expect(parent).toContain("allowed");
+      expect(files).toContain("keep");
+      expect(files).not.toContain("blocked");
+      expect(files).toContain("checked");
       expect(files).toContain("red");
       expect(files).toContain("blue");
       expect(files.includes("red blue")).toBe(fullAccess);

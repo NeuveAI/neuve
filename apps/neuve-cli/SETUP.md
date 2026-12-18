@@ -101,7 +101,11 @@ An implementer whose approved plan calls for a push can run `git push -u origin 
 
 For ordinary branch changes, use `git switch <branch>`. Ace asks about `git checkout <name>` because Git can interpret the name as a file and discard edits. Creating a branch with `git checkout -b <branch>` can proceed.
 
-Ace asks before direct commands such as `sudo`, `curl`, `rm -r`, `git reset --hard`, other Git pushes and `npm publish`. It also asks about common commands that write outside their working folder, such as `touch ../file`. In an attended chat you can allow or deny that call. Without a person, the agent skips it and can keep working. A runtime may separately require permission to leave its sandbox.
+Ace asks before direct commands such as `sudo`, `curl`, `rsync`, `rm -r`, `git rm -f`, `git reset --hard`, `git worktree remove`, other Git pushes and `npm publish`. It also asks about common commands that write outside their working folder, such as `touch ../file`.
+
+On GitHub, routine reads such as `gh pr view` can proceed. Merging a pull request, deleting a repository or changing a release needs an answer. For `gh api`, Ace asks about explicit request methods, input files and fields because the [GitHub CLI can turn a read into a write](https://cli.github.com/manual/gh_api).
+
+In an attended chat you can allow or deny that call. Without a person, the agent skips it and can keep working. A runtime may separately require permission to leave its sandbox.
 
 ### Custom rules
 
@@ -115,7 +119,8 @@ Give each shell pattern its own line. For example, put `git status *` and `bun t
 - Rules check the command an agent runs. Deny `curl *` won’t stop `bash fetch.sh` from calling curl. Ace cannot see inside scripts read from a file or pipe (`cat s.sh | sh`, `sh < s.sh`), including program names held in variables there.
 - Ace can miss commands in `trap`, shell aliases, interpreters such as `python3 -c`, other shells such as `csh -c` and `tcsh -c`, and wrappers such as `xcrun git` and `su -c`.
 - The push check misses other commands that update a remote, such as `git send-pack`. Ace doesn't read saved Git aliases or remote push settings. `--git-dir`, `GIT_DIR`, `HOME` and `XDG_CONFIG_HOME` can change which settings Git reads. Saving `core.hooksPath` or `core.sshCommand` with `git config` can make Git run other programs.
-- For recursive `rm`, write the target directly. Ace recognizes a plain home prefix (`~/` or `$HOME/`) and refuses variables and command substitutions in other targets. It checks the folder before the first shell pattern. A pattern in the home folder or the work lane root is blocked even in Full access. A pattern inside a named subfolder such as `build/*` can proceed under the channel rules. The check can miss input piped to `xargs`, options held in variables, indirect paths, a change of folder or deletion through another tool.
+- For recursive `rm`, write the target directly. Ace recognizes a plain home prefix (`~/` or `$HOME/`) and refuses variables and command substitutions in other targets. If the command also changes folders, use an absolute path or name the subfolder from the original directory without changing folders.
+- Ace checks the folder before the first shell pattern. A pattern in the home folder or the work lane root is blocked even in Full access. Name hidden folders explicitly, since a pattern starting with a dot can match `..` or `.git`. Both `build/*` and `build/.cache/*` can proceed under the channel rules. The check can miss input piped to `xargs`, options held in variables, indirect paths or deletion through another tool.
 - Shell rules apply during tasks and work on approved plans. Plan mode keeps its separate read-only session. These settings never answer a question, approve a plan or decide a human-required review. Desktop tools have their own switch.
 
 ## Review settings

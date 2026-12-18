@@ -22,12 +22,15 @@ test("empty lists use the shared defaults, even after adding an unrelated rule",
 		for (const command of ["pwd", "ls -la", "git status --short", "git diff --stat", "bun test", "npm run build",
 			"touch src/file", "echo ok > result", "git add src && git commit -m work", "git clean -nd", "git clean --dry-run",
 			"git log --oneline", "echo 'sudo rm -rf /'", "git status >/dev/null", "git switch main", "git switch -c topic",
-			"git checkout -b topic", "git reset --soft HEAD~1"])
+			"git checkout -b topic", "git reset --soft HEAD~1", "git worktree list", "git rm --cached old",
+			"gh pr view", "gh release list", "gh api repos/owner/project --jq .name"])
 			expect(commandDecision(command, policy, false, workspace), command).toBe("default");
 		for (const command of ["sudo make install", "env TEST=1 sudo -n true", "git -C . reset --hard HEAD~1", "git clean -fd",
 			"git restore file", "git checkout -- file", "git checkout -f", "git checkout .", "git checkout :/", "git checkout README.md",
 			"git switch -C topic", "git reset --merge", "git reset --keep", "git stash drop", "git branch -D old", "git branch -df old",
-			"git clean -eindex -f", "git push origin main", "npm publish", "npm --tag next publish",
+			"git clean -eindex -f", "git push origin main", "git worktree remove --force ../old", "git -C . rm -rf old", "git rm --force old",
+			"npm publish", "npm --tag next publish", "gh repo delete owner/project", "gh release delete old", "gh release upload draft file",
+			"gh api -X DELETE repos/owner/project", "gh api repos/owner/project/issues --field title=test", "rsync src/ ../copy", "nc example.test 80",
 			"gh pr merge", "curl https://example.test", "true && rm -r dist", "bash -lc 'git clean -f'", "echo $(git reset --hard)",
 			"touch ../outside", "cp src /etc/example", "printf ok > ../out", "tee ~/outside", "mkdir -p /opt/tool",
 			'echo ok > "$OUT"', 'rm "$FILE"', "cd ../other && touch file", "cd && touch file", "git clean -f -- -n", "rm /dev/null"])
@@ -182,6 +185,20 @@ test("Git options, configuration and shell wrappers preserve the decision across
 	expect(commandDecision("git push --force-with-l=main:x origin x", restricted, true)).toHaveProperty("deny");
 });
 
+// A standalone bang is a regular argument after the command name. Only a leading bang negates the pipeline.
+test("a literal ! stays with the command for grants and refusals", () => {
+	const command = "test ! -e marker";
+	const policy: ChannelPermissions = { ...none, mode: "ask", allow: [command, "test -e marker", "touch after"] };
+	for (const source of [command, "test '!' -e marker"]) {
+		expect(commandDecision(source + " && touch after", policy, false)).toBe("allow");
+		expect(commandDecision(source, { ...none, ask: [command] }, false)).toBe("ask");
+		expect(commandDecision(source, { ...none, deny: [command] }, false)).toHaveProperty("deny");
+	}
+	expect(commandDecision("! test -e marker", policy, false)).toBe("allow");
+	expect(commandDecision("! test -e marker", { ...none, deny: ["test -e marker"] }, false)).toHaveProperty("deny");
+	expect(commandDecision("rm -r ! .git", none, false)).toHaveProperty("deny");
+});
+
 test("a pasted command keeps its quotes, and a grant still covers only that command", () => {
 	const quoted = { ...rules, allow: ['echo "a b"'], ask: ['echo "check first"'], deny: ['echo "never"'] };
 	expect(commandDecision('echo "a b"', quoted, false)).toBe("allow");
@@ -229,11 +246,24 @@ test("a command cannot remove the work lane or the project by naming their paths
 	expect(commandDecision("rm -rf /work/checkout/build", full, false, workspace)).toBe("allow");
 });
 
+// The shell may resolve a relative target from a different folder than the one the channel knows.
+test("recursive cleanup after a directory change needs an absolute target", () => {
+	const workspace = { folder: "/work/lane", project: "/work/project" };
+	for (const source of ["cd .. && rm -r lane", "pushd .. && rm -r lane", "popd && rm -r lane",
+		"env -C .. rm -r lane", "env -iC.. rm -r lane", "env --chdir=.. rm -r lane", "sudo -D .. rm -r lane",
+		"cd .. && sh -c 'rm -r lane'", "bash -c 'cd .. && rm -r lane'", "cd .. && rm -r -- -cache"]) {
+		for (const mode of ["default", "ask", "full-access"] as const)
+			expect(commandDecision(source, { ...none, mode, allow: ["*"] }, false, workspace), source).toHaveProperty("deny");
+	}
+	for (const source of ["cd build && rm -r /work/lane/build/cache", "rm -r build/cache", "cd build && git status", "echo cd && rm -r build"])
+		expect(commandDecision(source, none, false, workspace), source).toBe("allow");
+});
+
 // A relative removal can reach a protected folder outside the work lane even in Full access.
 test("recursive removal checks the resolved target with or without a trailing slash", () => {
 	for (const base of ["/w", join(homedir(), "w")]) {
 		const workspace = { folder: join(base, "lane"), project: join(base, "project") };
-		const protectedPaths = ["/", homedir(), "/Users", "/home", "/Users/other", "/home/other", "/usr", "/root"];
+		const protectedPaths = ["/", homedir(), "/Users", "/home", "/Users/other", "/home/other", "/usr", "/root", "/private", "/private/etc", "/private/var"];
 		const climbs = ["../..", "./../..", "a/../../..", "../../..", "../../../..", "../../../../..",
 			...protectedPaths.map(path => relative(workspace.folder, path))];
 		for (const suffix of ["", "/"]) {
@@ -273,11 +303,13 @@ test("recursive removal requires a target the channel can check before expansion
 test("recursive cleanup checks the folder before the first shell pattern", () => {
 	const workspace = { folder: "/work/lane", project: "/work/project" };
 	for (const target of ["~/.*", '"$HOME"/.??*', "/Volume?", "/{Users,tmp}", '/{Users,"tmp"}', "/[Uu]sers", "../proj*", "../project/.*",
-		"build/../?*", "build/{..,cache}", "build/*/../..", "build/*/.git", ".g?t", "*/cache"]) {
+		"build/../?*", "build/{..,cache}", "build/*/../..", "build/*/.git", ".g?t", "*/cache",
+		"build/.?/cache", "build/.[.]/cache", "build/*/.*/*", "build/.g?t", "build/{.git,tmp}"]) {
 		for (const mode of ["default", "ask", "full-access"] as const)
 			expect(commandDecision("rm -rf " + target, { ...none, mode, allow: ["*"] }, false, workspace), target).toHaveProperty("deny");
 	}
-	for (const target of ["build/*", "build/*.js", "build/chunk-?", '"build"/*', "'literal[abc]'", "~/scratch/build/*"]) {
+	for (const target of ["build/*", "build/*.js", "build/chunk-?", '"build"/*', "'literal[abc]'", "~/scratch/build/*",
+		"build/.cache/*", "build/*/.cache", "'build/.g?t'"]) {
 		expect(commandDecision("rm -r " + target, none, false, workspace), target).toBe("allow");
 		expect(commandDecision("rm -r " + target, previous.permissions, false, workspace), target).toBe("ask");
 	}
