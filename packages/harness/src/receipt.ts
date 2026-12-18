@@ -19,6 +19,8 @@ import {
   sha256Hex,
 } from "@neuve/records-core";
 import {
+  hasTokenCounts,
+  matchesCompletedCalls,
   PAYLOAD_MAX_BYTES,
   ReceiptLists,
   RunReceipt,
@@ -99,119 +101,155 @@ export const isCompletedModelCall = (record: RunLogRecord) =>
       (record["stopReason"] === "refusal" ||
         record["stopReason"] === "incomplete.content_filter")));
 
-export const modelCallCounts = (records: ReadonlyArray<RunLogRecord>) => {
-  const calls = records.filter((record) => record.type === "model.call");
-  const failedModelCalls = calls.filter(
-    (record) =>
-      record["finishReason"] === "error" && !isCompletedModelCall(record),
-  ).length;
-  const abortedModelCalls = calls.filter(
-    (record) => record["finishReason"] === "aborted",
-  ).length;
-  return {
-    modelCalls: calls.length - failedModelCalls - abortedModelCalls,
-    failedModelCalls,
-    abortedModelCalls,
+function groupCalls(records: readonly RunLogRecord[]) {
+  const failed: RunLogRecord[] = [];
+  const aborted: RunLogRecord[] = [];
+  const completed: RunLogRecord[] = [];
+  for (const record of records) {
+    if (record.type !== "model.call") continue;
+    if (isCompletedModelCall(record)) completed.push(record);
+    else if (record["finishReason"] === "aborted") aborted.push(record);
+    else failed.push(record);
+  }
+  const counts = {
+    modelCalls: completed.length,
+    failedModelCalls: failed.length,
+    abortedModelCalls: aborted.length,
   };
-};
-const attemptFields = (
-  records: ReadonlyArray<RunLogRecord>,
+  return { counts, completed, failed, aborted };
+}
+
+export const modelCallCounts = (records: readonly RunLogRecord[]) =>
+  groupCalls(records).counts;
+
+const attemptUsage = RuntimeCallUsage.strip();
+
+const callFields = (
+  records: readonly RunLogRecord[],
   config: PipelineConfig,
 ) => {
-  const counts = modelCallCounts(records);
-  if (!counts.failedModelCalls && !counts.abortedModelCalls)
-    return { modelCalls: counts.modelCalls };
-  const failed = records.filter(
-    (record) =>
-      record.type === "model.call" &&
-      record["finishReason"] === "error" &&
-      !isCompletedModelCall(record),
-  );
-  const aborted = records.filter(
-    (record) =>
-      record.type === "model.call" && record["finishReason"] === "aborted",
-  );
-  const failedUsage = usageOf(failed),
-    abortedUsage = usageOf(aborted);
+  const { counts, completed, failed, aborted } = groupCalls(records);
+  // Claude's running totals already include retries.
+  if (config.route.provider === "claude") {
+    return { ...counts, usage: tokenUsage(turnUsage(records)), costUsd: null };
+  }
+  const amounts = (group: readonly RunLogRecord[]) => {
+    let calls = 0;
+    let usage = zeroUsage;
+    for (const record of group) {
+      const value = attemptUsage.safeParse(record["usage"]).data;
+      if (!value || !hasTokenCounts(value)) continue;
+      calls++;
+      usage = addUsage(usage, value);
+    }
+    const costUsd = usd(config, usage);
+    const complete = calls === group.length;
+    return {
+      usage: tokenUsage(usage),
+      costUsd: complete ? costUsd : null,
+      measured: calls > 0 && !complete ? { calls, costUsd } : undefined,
+    };
+  };
+  const done = amounts(completed);
+  const fields = {
+    modelCalls: counts.modelCalls,
+    usage: done.usage,
+    costUsd: done.costUsd,
+    ...(done.measured && { completedMeasured: done.measured }),
+  };
+  if (!failed.length && !aborted.length) return fields;
+  const errors = amounts(failed),
+    stops = amounts(aborted);
   return {
-    ...counts,
-    failedUsage: tokenUsage(failedUsage),
-    failedCostUsd: failed.some((record) => record["usage"] === undefined)
-      ? null
-      : usd(config, failedUsage),
-    abortedUsage: tokenUsage(abortedUsage),
-    abortedCostUsd: aborted.some((record) => record["usage"] === undefined)
-      ? null
-      : usd(config, abortedUsage),
+    ...fields,
+    failedModelCalls: counts.failedModelCalls,
+    abortedModelCalls: counts.abortedModelCalls,
+    failedUsage: errors.usage,
+    failedCostUsd: errors.costUsd,
+    ...(errors.measured && { failedMeasured: errors.measured }),
+    abortedUsage: stops.usage,
+    abortedCostUsd: stops.costUsd,
+    ...(stops.measured && { abortedMeasured: stops.measured }),
   };
 };
+
+export const hasAttemptCounts = (value: CallAttemptCounts) =>
+  !!(
+    value.completedMeasured ||
+    value.failedModelCalls ||
+    value.abortedModelCalls
+  );
 
 export const callAttemptTelemetry = (
   value: { readonly modelCalls: number } & CallAttemptCounts,
 ): ModelCallAttempts => ({
   modelCalls: value.modelCalls,
+  ...(value.completedMeasured && {
+    completedMeasured: value.completedMeasured,
+  }),
   failedModelCalls: value.failedModelCalls ?? 0,
   abortedModelCalls: value.abortedModelCalls ?? 0,
   failedUsage: value.failedUsage ?? tokenUsage(zeroUsage),
   failedCostUsd: value.failedCostUsd ?? null,
+  ...(value.failedMeasured && { failedMeasured: value.failedMeasured }),
   abortedUsage: value.abortedUsage ?? tokenUsage(zeroUsage),
   abortedCostUsd: value.abortedCostUsd ?? null,
+  ...(value.abortedMeasured && { abortedMeasured: value.abortedMeasured }),
 });
-export const legacyStageTelemetry = ({
+/** Attempt fields live only on the separate counters event, keeping stage and run payloads stable. */
+const completedFields = <T extends CallAttemptCounts>({
+  completedMeasured: _completedMeasured,
   failedModelCalls: _failed,
   abortedModelCalls: _aborted,
   failedUsage: _failedUsage,
   failedCostUsd: _failedCost,
+  failedMeasured: _failedMeasured,
   abortedUsage: _abortedUsage,
   abortedCostUsd: _abortedCost,
-  ...stage
-}: StageCallTelemetry): StageTelemetry => stage;
+  abortedMeasured: _abortedMeasured,
+  ...completed
+}: T) => completed;
 
-const usageOf = (records: ReadonlyArray<RunLogRecord>, contract = false) => {
-  if (contract) {
-    const ledger = z.object({
-      contextKey: z.string(),
-      at: z.iso.datetime({ offset: true }),
-      turnId: z.string(),
-      model: z.string(),
-      scope: z.enum(["request", "turn"]),
-      revision: z.int().nonnegative(),
-      usage: RuntimeCallUsage,
+export const legacyStageTelemetry = (
+  stage: StageCallTelemetry,
+): StageTelemetry => completedFields(stage);
+
+const turnUsage = (records: ReadonlyArray<RunLogRecord>) => {
+  const ledger = z.object({
+    contextKey: z.string(),
+    at: z.iso.datetime({ offset: true }),
+    turnId: z.string(),
+    model: z.string(),
+    scope: z.enum(["request", "turn"]),
+    revision: z.int().nonnegative(),
+    usage: RuntimeCallUsage,
+  });
+  const contexts = new Map<
+    string,
+    { revision: number; event: RuntimeEvent }[]
+  >();
+  for (const record of records) {
+    if (record.type !== "runtime.usage") continue;
+    const { contextKey, revision, ...usage } = ledger.parse(record);
+    const entries = contexts.get(contextKey) ?? [];
+    entries.push({
+      revision,
+      event: { type: "usage", costUsd: null, ...usage },
     });
-    const contexts = new Map<
-      string,
-      { revision: number; event: RuntimeEvent }[]
-    >();
-    for (const record of records) {
-      if (record.type !== "runtime.usage") continue;
-      const { contextKey, revision, ...usage } = ledger.parse(record);
-      const entries = contexts.get(contextKey) ?? [];
-      entries.push({
-        revision,
-        event: { type: "usage", costUsd: null, ...usage },
-      });
-      contexts.set(contextKey, entries);
-    }
-    return [...contexts.values()].reduce(
-      (sum, entries) =>
-        addUsage(
-          sum,
-          contractUsage({
-            events: entries
-              .sort((a, b) => a.revision - b.revision)
-              .map(({ event }) => event),
-          }),
-        ),
-      zeroUsage,
-    );
+    contexts.set(contextKey, entries);
   }
-  return records
-    .filter((record) => record.type === "model.call")
-    .reduce<CallUsage>(
-      (sum, record) =>
-        addUsage(sum, (record["usage"] as CallUsage | undefined) ?? zeroUsage),
-      zeroUsage,
-    );
+  return [...contexts.values()].reduce(
+    (sum, entries) =>
+      addUsage(
+        sum,
+        contractUsage({
+          events: entries
+            .sort((a, b) => a.revision - b.revision)
+            .map(({ event }) => event),
+        }),
+      ),
+    zeroUsage,
+  );
 };
 
 /** Usage as Records stores it: thinking only when the provider reported it. */
@@ -242,10 +280,6 @@ export const stageTelemetry = (
       (record.type === "model.call" || record.type === "runtime.usage") &&
       record["agent"] === agent,
   );
-  const usage =
-    config.route.provider === "claude"
-      ? usageOf(own, true)
-      : usageOf(own.filter(isCompletedModelCall));
   const result = stage.agentResult;
   const limit =
     result === undefined
@@ -286,11 +320,7 @@ export const stageTelemetry = (
             restarted: result.restarted,
           },
         }),
-    ...(config.route.provider === "claude"
-      ? modelCallCounts(own)
-      : attemptFields(own, config)),
-    usage: tokenUsage(usage),
-    costUsd: usd(config, usage),
+    ...callFields(own, config),
     ...(stage.note === undefined ? {} : { note: stage.note.slice(0, 2_000) }),
   };
 };
@@ -439,10 +469,6 @@ export const buildReceipt = (input: ReceiptInput): Receipt => {
   const cutShort = (stage: StageRecord) =>
     stage.status === "interrupted" || stage.status === "skipped";
   const timedOut = input.stages.some(cutShort);
-  const usage =
-    config.route.provider === "claude"
-      ? usageOf(records, true)
-      : usageOf(calls.filter(isCompletedModelCall));
   const organization = preflight?.["organization"];
   const unitCounts = unitCountsOf(records);
   const account = routeAccount(config.route);
@@ -538,9 +564,7 @@ export const buildReceipt = (input: ReceiptInput): Receipt => {
     },
     stages: input.stages.map((stage) => stageTelemetry(stage, records, config)),
     totals: {
-      ...(config.route.provider === "claude"
-        ? modelCallCounts(calls)
-        : attemptFields(calls, config)),
+      ...callFields(records, config),
       retries:
         records.filter(
           (record) =>
@@ -553,8 +577,6 @@ export const buildReceipt = (input: ReceiptInput): Receipt => {
               ?.length ?? 0),
           0,
         ),
-      usage: tokenUsage(usage),
-      costUsd: usd(config, usage),
     },
     gaps: gaps.map((gap) => ({
       stage: text(gap["stage"], "run"),
@@ -696,18 +718,9 @@ export const recordReceipt = (log: RunLog, receipt: Receipt) =>
     const { type: _type, runId, range, cycleId, ...receiptFields } = receipt;
     const occurredAt = new Date(yield* Clock.currentTimeMillis).toISOString();
     const actor = harnessActor(runId, "publish");
-    const {
-      failedModelCalls: _failed,
-      abortedModelCalls: _aborted,
-      failedUsage: _failedUsage,
-      failedCostUsd: _failedCost,
-      abortedUsage: _abortedUsage,
-      abortedCostUsd: _abortedCost,
-      ...totals
-    } = receiptFields.totals;
     const event = yield* receiptPayload({
       ...receiptFields,
-      totals,
+      totals: completedFields(receiptFields.totals),
       stages: receiptFields.stages.map(legacyStageTelemetry),
     });
     const counts = callAttemptTelemetry(receipt.totals);
@@ -731,7 +744,7 @@ export const recordReceipt = (log: RunLog, receipt: Receipt) =>
         attribution: { cycleId, range, runId },
         payload: { kind: "history-not-consulted", detail: HISTORY_DISCLOSURE },
       },
-      ...(counts.failedModelCalls || counts.abortedModelCalls
+      ...(hasAttemptCounts(counts)
         ? [
             {
               id: mintUlid(),
@@ -806,28 +819,85 @@ export const receiptFromEvent = <E, R>(
     return receipt;
   });
 
+/** Attach only this run's publish counters. Its stage counters are already included. */
+export const withAttemptCounts = (receipt: Receipt) =>
+  Effect.gen(function* () {
+    const { runId, cycleId, totals } = receipt;
+    const records = yield* Log.history({
+      cycleId,
+      actorId: harnessActor(runId, "publish"),
+      kind: "model.calls-counted@2",
+    });
+    for (const { event } of records) {
+      if (
+        event.kind !== "model.calls-counted@2" ||
+        event.attribution.runId !== runId ||
+        event.idempotencyKey !== `review:${runId}:calls:v2:run` ||
+        event.payload.agent !== undefined ||
+        !matchesCompletedCalls(event.payload, totals)
+      )
+        continue;
+      return { ...receipt, totals: { ...totals, ...event.payload } };
+    }
+    return receipt;
+  });
+
 const fmtUsd = (usd: number) =>
   usd > 0 && usd < 0.0001 ? "<$0.0001" : `$${usd.toFixed(4)}`;
-const fmtCost = (usd: number | null, route: Receipt["route"]) =>
-  usd !== null
-    ? fmtUsd(usd)
-    : route.provider === "compatible"
-      ? "USD unknown (no endpoint price)"
-      : route.account?.kind === "claude-subscription"
-        ? "USD unknown (Claude plan usage)"
-        : "USD unknown (ChatGPT plan usage)";
+const fmtMeasured = (
+  part: ModelCallAttempts["completedMeasured"],
+  calls: number,
+) =>
+  part
+    ? ` (${part.calls} of ${calls} calls measured${part.costUsd === null ? "" : `, ${fmtUsd(part.costUsd)} estimated`})`
+    : "";
+
+const fmtCost = (
+  fields: Pick<
+    StageCallTelemetry,
+    "costUsd" | "usage" | "modelCalls" | "completedMeasured"
+  >,
+  route: Receipt["route"],
+) => {
+  const { costUsd, modelCalls, usage, completedMeasured } = fields;
+  if (modelCalls > 0 && !hasTokenCounts(usage)) return "USD unknown";
+  if (completedMeasured)
+    return "USD unknown" + fmtMeasured(completedMeasured, modelCalls);
+  if (costUsd !== null) return fmtUsd(costUsd);
+  if (Object.keys(route.price).length) return "USD unknown (incomplete counts)";
+  if (route.provider === "compatible") return "USD unknown (no endpoint price)";
+  return route.provider === "claude"
+    ? "USD unknown (Claude plan usage)"
+    : "USD unknown (ChatGPT plan usage)";
+};
 const fmtMs = (ms: number | null | undefined) =>
   ms === null || ms === undefined
     ? "-"
     : ms < 1000
       ? `${ms} ms`
       : `${(ms / 1000).toFixed(1)} s`;
-const fmtTokens = (u: CallTokenUsage) =>
-  `in ${u.input} · cache write ${u.cacheWrite5m + u.cacheWrite1h} · cache read ${u.cacheRead} · out ${u.output}${u.thinking === undefined ? "" : ` (thinking ${u.thinking})`}`;
+const fmtTokens = (u: CallTokenUsage, calls: number) =>
+  calls > 0 && !hasTokenCounts(u)
+    ? "missing token counts"
+    : `in ${u.input} · cache write ${u.cacheWrite5m + u.cacheWrite1h} · cache read ${u.cacheRead} · out ${u.output}${u.thinking === undefined ? "" : ` (thinking ${u.thinking})`}`;
+
+const fmtAttempts = (totals: Receipt["totals"], kind: "failed" | "aborted") => {
+  const calls = totals[`${kind}ModelCalls`] ?? 0;
+  const part = totals[`${kind}Measured`];
+  const cost = totals[`${kind}CostUsd`];
+  const usage = totals[`${kind}Usage`] ?? tokenUsage(zeroUsage);
+  const label =
+    cost == null || !hasTokenCounts(usage) ? "USD unknown" : fmtUsd(cost);
+  return `${label}${fmtMeasured(part, calls)} · ${fmtTokens(usage, calls)}`;
+};
 
 /** The receipt as `neuve review show` prints it. */
 export const formatReceipt = (receipt: Receipt) => {
-  const { route } = receipt;
+  const { route, totals } = receipt;
+  const failed = totals.failedModelCalls ?? 0;
+  const aborted = totals.abortedModelCalls ?? 0;
+  const bundled = route.provider === "claude";
+  const covered = totals.modelCalls + (bundled ? failed + aborted : 0);
   const source =
     route.provider === "compatible"
       ? route.credentialSource === "none"
@@ -849,12 +919,16 @@ export const formatReceipt = (receipt: Receipt) => {
       : []),
     `key from   ${source} (value never recorded); organisation ${receipt.route.organization ?? "not named by the provider"}`,
     `time       ${fmtMs(receipt.timing.wallMs)} wall; queue wait ${fmtMs(receipt.timing.queueWaitMs)}; ${receipt.timing.attempts} attempt(s); cut-off ${receipt.timeout.cutoffAt}`,
-    `cost       ${fmtCost(receipt.totals.costUsd, receipt.route)} over ${receipt.totals.modelCalls} model call(s), ${receipt.totals.retries} retr${receipt.totals.retries === 1 ? "y" : "ies"}; ${fmtTokens(receipt.totals.usage)}`,
-    ...(receipt.totals.failedModelCalls || receipt.totals.abortedModelCalls
+    `cost       ${fmtCost(receipt.totals, receipt.route)} over ${covered} model call(s), ${receipt.totals.retries} retr${receipt.totals.retries === 1 ? "y" : "ies"}; ${fmtTokens(totals.usage, covered)}`,
+    ...(failed || aborted
       ? [
-          `attempts   ${receipt.totals.failedModelCalls ?? 0} failed, ${receipt.totals.abortedModelCalls ?? 0} aborted`,
-          `failed     ${receipt.totals.failedCostUsd == null ? "USD unknown" : fmtUsd(receipt.totals.failedCostUsd)}; ${fmtTokens(receipt.totals.failedUsage ?? tokenUsage(zeroUsage))}`,
-          `aborted    ${receipt.totals.abortedCostUsd == null ? "USD unknown" : fmtUsd(receipt.totals.abortedCostUsd)}; ${fmtTokens(receipt.totals.abortedUsage ?? tokenUsage(zeroUsage))}`,
+          `attempts   ${failed} failed, ${aborted} aborted${bundled ? " · included in turn usage" : ""}`,
+          ...(!bundled && failed
+            ? [`failed     ${fmtAttempts(totals, "failed")}`]
+            : []),
+          ...(!bundled && aborted
+            ? [`aborted    ${fmtAttempts(totals, "aborted")}`]
+            : []),
         ]
       : []),
     "",
@@ -871,7 +945,7 @@ export const formatReceipt = (receipt: Receipt) => {
     );
     if (stage.modelCalls > 0)
       lines.push(
-        `  ${"".padEnd(22)} ${stage.modelCalls} call(s), ${fmtCost(stage.costUsd, receipt.route)}; ${fmtTokens(stage.usage)}`,
+        `  ${"".padEnd(22)} ${stage.modelCalls} call(s), ${fmtCost(stage, receipt.route)}; ${fmtTokens(stage.usage, stage.modelCalls)}`,
       );
     if (stage.note !== undefined)
       lines.push(`  ${"".padEnd(22)} ${stage.note}`);

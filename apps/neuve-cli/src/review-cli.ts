@@ -268,7 +268,7 @@ const recordedReceipt = (repository: string, runId: string) =>
         const { event } = stored.value;
         if (event.kind !== "run.completed@1") return undefined;
         const blobs = yield* Blobs.BlobStore;
-        return yield* Receipt.receiptFromEvent(event, (hash) =>
+        const receipt = yield* Receipt.receiptFromEvent(event, (hash) =>
           Effect.flatMap(blobs.get(hash), (read) =>
             read._tag === "Pruned"
               ? Effect.die(new Error(`receipt lists ${hash} were pruned`))
@@ -280,6 +280,7 @@ const recordedReceipt = (repository: string, runId: string) =>
                 ),
           ),
         );
+        return yield* Receipt.withAttemptCounts(receipt);
       }).pipe(Effect.provide(Blobs.layer(location))),
     ),
   );

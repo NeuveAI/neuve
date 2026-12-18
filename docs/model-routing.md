@@ -134,7 +134,11 @@ Add **Input**, **Cache read**, **Cache write** and **Output** to get total token
 
 The `gaps` list contains warnings with a `message` and, when known, a `workspace` matching the usage rows. Selecting a workspace keeps its warnings and any that apply to the whole report. A missing store may have no dates, models or accounts to filter by.
 
-Each row contains the tokens and cost for all the calls it covers. A review receipt can combine several calls. Failed and interrupted attempts have separate totals when recorded separately. In JSON, `calls` is the recorded count or `null` when a turn or an older total has no count. Sum each row's tokens and cost once.
+Each row contains the tokens and cost for the calls it covers. A review receipt can combine several calls. When only some completed, failed or interrupted calls report tokens, Ace shows the measured calls separately. A known rate prices only those calls. The full charge remains unknown. Older receipts may lack this detail.
+
+`neuve review show` includes the recorded attempts. In its JSON, `totals.modelCalls` counts completed calls. For a partially measured group, `completedMeasured`, `failedMeasured` or `abortedMeasured` gives the number of measured calls and their cost when known. The group's tokens already cover those calls. Claude Code reports turn totals that include retries, so their usage counts once.
+
+In JSON, `calls` is the recorded count or `null` when a turn or an older total has no count. Sum each row's tokens and cost once.
 
 Enter all four prices in `endpoint.rates` in USD per million tokens for `input`, `output`, `cacheRead` and `cacheWrite`. If any price is unknown, omit `rates` entirely. Use zero only for a known free rate. Subscriptions have no API price.
 

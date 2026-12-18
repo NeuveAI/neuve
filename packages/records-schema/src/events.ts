@@ -1400,7 +1400,9 @@ export const StageStarted = event(
 /** Additive counters leave the existing strict stage and receipt payloads readable by older builds. */
 export const ModelCallsCountedV2 = event(
   "model.calls-counted@2",
-  ModelCallAttempts.extend({ agent: z.string().min(1).max(512).optional() }),
+  ModelCallAttempts.safeExtend({
+    agent: z.string().min(1).max(512).optional(),
+  }),
   Attribution.extend({
     cycleId: Ulid,
     range: Range,

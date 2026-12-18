@@ -274,6 +274,50 @@ test("Records replaces stage counters with one receipt and includes failed and i
 	expect(JSON.stringify(ended)).not.toContain("ANTHROPIC_API_KEY");
 });
 
+test("mixed completed, failed and interrupted calls keep the measured share separate, including plans and free rates", async () => {
+	const { project } = setup();
+	git(project, "init", "-q");
+	const data = receipt("e".repeat(64), 1);
+	const run = {
+		runId: mintUlid(), cycleId: mintUlid(), range: { baseRef: "main", baseOid: "a".repeat(40), headOid: "b".repeat(40) },
+	};
+	const usage = { input: 20, cacheRead: 2, cacheWrite5m: 3, cacheWrite1h: 4, output: 5, thinking: 1 };
+	const attempts = {
+		modelCalls: data.totals.modelCalls, failedModelCalls: 3, abortedModelCalls: 2,
+		completedMeasured: { calls: 3, costUsd: 0.0004 },
+		failedUsage: usage, failedCostUsd: null, failedMeasured: { calls: 1, costUsd: 0.00016 },
+		abortedUsage: usage, abortedCostUsd: null, abortedMeasured: { calls: 1, costUsd: 0 },
+	};
+	const plan = { ...run, runId: mintUlid() };
+	const { credentialVariable, ...route } = data.route;
+	const result = await runOn(storeLocationIn(join(project, ".git")), Log.append([
+		envelope("model.calls-counted@2", "review:" + run.runId + ":calls:v2:run", agent, run, attempts),
+		envelope("run.completed@1", "review", agent, run, { ...data, totals: { ...data.totals, costUsd: null } }),
+		envelope("model.calls-counted@2", "review:" + plan.runId + ":calls:v2:run", agent, plan, {
+			...attempts, completedMeasured: { calls: 3, costUsd: null },
+			failedMeasured: { calls: 1, costUsd: null }, abortedMeasured: { calls: 1, costUsd: null },
+		}),
+		envelope("run.completed@1", "plan", agent, plan, {
+			...data, route: { ...route, provider: "openai", credentialSource: "neuve-sign-in" },
+			totals: { ...data.totals, costUsd: null },
+		}),
+	]).pipe(Effect.andThen(Effect.promise(routingUsage))));
+	const attemptsFor = (provider: string) => result.rows.filter(row => row.model.provider === provider);
+	const metered = attemptsFor(data.route.provider);
+	expect(metered.map(row => [row.calls, row.input, row.cacheWrite, row.costUsd, row.pricing, !!row.partial])).toEqual([
+		[3, data.totals.usage.input, data.totals.usage.cacheWrite5m + data.totals.usage.cacheWrite1h, 0.0004, "estimated", false],
+		[1, 0, 0, null, "unknown", true], [1, 20, 7, 0.00016, "estimated", false], [2, 0, 0, null, "unknown", true],
+		[1, 20, 7, 0, "estimated", false], [1, 0, 0, null, "unknown", true],
+	]);
+	const subscription = attemptsFor("openai");
+	expect(subscription.map(row => [row.calls, row.input, !!row.partial])).toEqual([
+		[3, data.totals.usage.input, false], [1, 0, true],
+		[1, 20, false], [2, 0, true], [1, 20, false], [1, 0, true],
+	]);
+	expect(subscription.every(row => row.pricing === "subscription" && row.costUsd === null)).toBe(true);
+	expect(result.gaps.map(gap => gap.message)).toEqual(["Some review attempts have incomplete usage."]);
+});
+
 test("Claude review attempts share the turn's usage but keep their separate call counts", async () => {
 	const { project } = setup();
 	git(project, "init", "-q");

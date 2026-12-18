@@ -19,6 +19,7 @@ import {
   storeLocationIn,
 } from "@neuve/records-core";
 import {
+  ModelCallAttempts,
   PAYLOAD_MAX_BYTES,
   ReceiptLists,
   RunReceipt,
@@ -27,6 +28,8 @@ import { defaultConfig } from "../src/config.ts";
 import type { StageRecord } from "../src/pipeline.ts";
 import {
   buildReceipt,
+  callAttemptTelemetry,
+  withAttemptCounts,
   formatReceipt,
   receiptFromEvent,
   recordReceipt,
@@ -267,6 +270,111 @@ test("cached tokens retain sub-microdollar estimates through attempt and receipt
     }),
   );
   expect(stored.receipt.totals.costUsd).toBe(prices.costUsd);
+});
+
+test("a completed call missing counters does not turn the known portion into a complete bill", async () => {
+  const charged = {
+    input: 10,
+    output: 2,
+    cacheWrite5m: 0,
+    cacheWrite1h: 0,
+    cacheRead: 0,
+  };
+  const calls = ["stop", "stop", "error"].map((finishReason, index) => ({
+    type: "model.call",
+    call: String(index),
+    agent: "investigate.p1",
+    stage: "find",
+    finishReason,
+    ...(index === 0 ? {} : { usage: charged }),
+  }));
+  const partial = { calls: 1, costUsd: 0.00008 };
+  for (const records of [calls.slice(0, 2), calls]) {
+    const receipt = receiptFor(mintUlid(), 1, 60_000, defaultConfig(), records);
+    const expected = {
+      modelCalls: 2,
+      completedMeasured: partial,
+      costUsd: null,
+      usage: charged,
+    };
+    expect(receipt.totals).toMatchObject(expected);
+    expect(receipt.stages[0]).toMatchObject(expected);
+    const shown = await run(
+      Effect.gen(function* () {
+        yield* recordReceipt(openRunLog(location, receipt.runId), receipt);
+        const { receipt: read } = yield* readBack(receipt.runId);
+        return yield* withAttemptCounts(read);
+      }),
+    );
+    expect(shown.totals).toMatchObject(expected);
+    expect(shown.totals.failedModelCalls).toBe(records.length - 2);
+    expect(formatReceipt(shown)).toContain("1 of 2 calls measured");
+  }
+  const unknown = receiptFor(
+    mintUlid(),
+    1,
+    60_000,
+    defaultConfig(),
+    calls.slice(0, 1),
+  );
+  expect(unknown.totals.costUsd).toBeNull();
+  expect(formatReceipt(unknown)).toContain("missing token counts");
+});
+
+test("mixed attempt groups keep a priced subset and unknown full cost in both stage and run counters", async () => {
+  const charged = {
+    input: 20,
+    output: 4,
+    cacheWrite5m: 0,
+    cacheWrite1h: 0,
+    cacheRead: 0,
+  };
+  const records = ["error", "error", "aborted", "aborted", "aborted"].map(
+    (finishReason, i) => ({
+      type: "model.call",
+      call: String(i),
+      agent: "investigate.p1",
+      stage: "find",
+      finishReason,
+      ...(i === 1
+        ? {}
+        : { usage: i === 4 ? { ...charged, input: 0, output: 0 } : charged }),
+    }),
+  );
+  for (const plan of [false, true]) {
+    const config = plan ? defaultConfig(undefined, SOL_ROUTE) : defaultConfig();
+    const receipt = receiptFor(mintUlid(), 1, 60_000, config, records);
+    const expected = {
+      modelCalls: 0,
+      failedModelCalls: 2,
+      abortedModelCalls: 3,
+      failedMeasured: { calls: 1, costUsd: plan ? null : 0.00016 },
+      abortedMeasured: { calls: 2, costUsd: plan ? null : 0.00032 },
+      failedCostUsd: null,
+      abortedCostUsd: null,
+    };
+    expect(receipt.stages[0]).toMatchObject(expected);
+    expect(receipt.totals).toMatchObject(expected);
+    expect(formatReceipt(receipt)).toContain("1 of 2 calls measured");
+    const attempts = callAttemptTelemetry(receipt.totals);
+    expect(
+      ModelCallAttempts.safeParse({
+        ...attempts,
+        failedMeasured: { calls: 2, costUsd: null },
+      }).success,
+    ).toBe(false);
+    expect(
+      ModelCallAttempts.safeParse({ ...attempts, abortedCostUsd: 0 }).success,
+    ).toBe(false);
+    const stored = await run(
+      Effect.gen(function* () {
+        yield* recordReceipt(openRunLog(location, receipt.runId), receipt);
+        const counters = yield* Log.history({ kind: "model.calls-counted@2" });
+        return counters.map((row) => row.event.payload);
+      }),
+    );
+    expect(stored).toContainEqual(expect.objectContaining(expected));
+  }
 });
 
 // Failure attempts must not change the established completed-call field.

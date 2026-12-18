@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { Effect } from "effect";
 import { z } from "zod";
 import { Identity, Store } from "@neuve/records-core";
-import { ModelCallAttempts, RunReceipt, StoreVersions } from "@neuve/records-schema";
+import { matchesCompletedCalls, ModelCallAttempts, RunReceipt, StoreVersions } from "@neuve/records-schema";
 import { amounts, attribution, Projection, total } from "./routing-usage-rows";
 
 // The run projection selects one canonical receipt. Only unfinished runs need their stages.
@@ -60,7 +60,12 @@ export function reviewUsage(database: DatabaseSync, report: Projection, channels
 			...route, at, subscription, work: "review" as const,
 			decision: typeof decision === "string" ? JSON.parse(decision) : undefined,
 		};
-		const add = (label: string, calls: number, usage: typeof complete.usage, costUsd: number | null) => {
+		const add = (label: string, calls: number, usage: typeof complete.usage, costUsd: number | null, part?: ModelCallAttempts["completedMeasured"]) => {
+			if (part) {
+				add(label, part.calls, usage, part.costUsd);
+				add(label, calls - part.calls, { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0 }, null);
+				return;
+			}
 			const measured = amounts(usage);
 			if (!calls && !total(measured)) return;
 			const incomplete = !total(measured) || (complete.costUsd !== null && !subscription && costUsd === null);
@@ -68,14 +73,15 @@ export function reviewUsage(database: DatabaseSync, report: Projection, channels
 			if (source.partial) report.gaps.add("Reviews without a receipt include only recorded stages.");
 			report.add({ ...base, label, ...measured, calls: calls || null, costUsd, partial: !!source.partial || incomplete });
 		};
-		const more = typeof source.attempts === "string" && failures.safeParse(JSON.parse(source.attempts)).data;
+		const counters = typeof source.attempts === "string" && failures.safeParse(JSON.parse(source.attempts)).data;
+		const more = counters && matchesCompletedCalls(counters, complete) ? counters : undefined;
 		if (source.attempts && !more) report.gaps.add(missing);
 		// Claude counts completed calls separately but its usage already covers all attempts in the turn.
 		const bundled = provider === "claude" || kind === "claude-subscription";
 		const extra = bundled && more ? more.failedModelCalls + more.abortedModelCalls : 0;
-		add("Review", complete.modelCalls + extra, complete.usage, complete.costUsd);
+		add("Review", complete.modelCalls + extra, complete.usage, complete.costUsd, !bundled ? more?.completedMeasured : undefined);
 		if (!more || bundled) continue;
-		add("Failed review calls", more.failedModelCalls, more.failedUsage, more.failedCostUsd);
-		add("Interrupted review calls", more.abortedModelCalls, more.abortedUsage, more.abortedCostUsd);
+		add("Failed review calls", more.failedModelCalls, more.failedUsage, more.failedCostUsd, more.failedMeasured);
+		add("Interrupted review calls", more.abortedModelCalls, more.abortedUsage, more.abortedCostUsd, more.abortedMeasured);
 	}
 }

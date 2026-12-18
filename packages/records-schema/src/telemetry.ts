@@ -28,14 +28,60 @@ export const CallTokenUsage = z.strictObject({
   thinking: count.optional(),
 });
 
-/** Failed and aborted billing is separate from the established completed-call totals. */
+/** A measured subset uses the group's existing token counters. The full group's cost stays unknown. */
+const measured = z.strictObject({
+  calls: z.int().positive(),
+  costUsd: z.number().nonnegative().nullable(),
+});
+
+export function hasTokenCounts(usage: CallTokenUsage): boolean {
+  return (
+    usage.input +
+      usage.output +
+      usage.cacheRead +
+      usage.cacheWrite5m +
+      usage.cacheWrite1h >
+    0
+  );
+}
+
+/** Completed billing lives on the receipt. An optional subset accounts for mixed coverage. */
 export const ModelCallAttempts = ModelCallCounts.extend({
+  completedMeasured: measured.optional(),
   failedUsage: CallTokenUsage,
   failedCostUsd: z.number().min(0).nullable(),
+  failedMeasured: measured.optional(),
   abortedUsage: CallTokenUsage,
   abortedCostUsd: z.number().min(0).nullable(),
-});
+  abortedMeasured: measured.optional(),
+}).refine(
+  (attempts) =>
+    (!attempts.completedMeasured ||
+      attempts.completedMeasured.calls < attempts.modelCalls) &&
+    (["failed", "aborted"] as const).every((kind) => {
+      const subset = attempts[`${kind}Measured`];
+      return (
+        !subset ||
+        (subset.calls < attempts[`${kind}ModelCalls`] &&
+          attempts[`${kind}CostUsd`] === null &&
+          hasTokenCounts(attempts[`${kind}Usage`]))
+      );
+    }),
+  "a measured subset covers some but not all attempts and has no full cost",
+);
 export type ModelCallAttempts = z.infer<typeof ModelCallAttempts>;
+
+/** Separate counters must describe the same completed calls and never price them twice. */
+export function matchesCompletedCalls(
+  attempts: ModelCallAttempts,
+  completed: Pick<StageTelemetry, "modelCalls" | "usage" | "costUsd">,
+) {
+  return (
+    attempts.modelCalls === completed.modelCalls &&
+    (!attempts.completedMeasured ||
+      (completed.costUsd === null && hasTokenCounts(completed.usage)))
+  );
+}
 
 /** A stage's outcome: its output was computed, found stored, cut off at 9:45, never started, or a stub. */
 export const StageStatus = z.enum([
@@ -78,7 +124,7 @@ export const StageTelemetry = z.strictObject({
   turns: AgentTurns.optional(),
   modelCalls: count,
   usage: CallTokenUsage,
-  /** Null when the route has no per-token price, such as the ChatGPT plan: unknown, never 0. */
+  /** Null when the route has no per-token price or the token totals are incomplete. */
   costUsd: z.number().min(0).nullable(),
   note: note.optional(),
 });
@@ -198,7 +244,7 @@ export const RunReceipt = z.strictObject({
     modelCalls: count,
     retries: count,
     usage: CallTokenUsage,
-    /** Null when the route has no per-token price, such as the ChatGPT plan. */
+    /** Null when the route has no per-token price or the token totals are incomplete. */
     costUsd: z.number().min(0).nullable(),
   }),
   gaps: z.array(ReceiptGap).max(256),
