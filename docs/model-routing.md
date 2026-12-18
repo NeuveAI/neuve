@@ -113,7 +113,7 @@ Input must fit half the deployment's window and leave room for the output cap. N
 
 ## Read the report
 
-In **Settings → Usage & routing → Usage**, choose a period and use **Filter** to narrow the report by work, workspace, model or account. Each model and provider pair keeps its colour as you filter or switch between tokens and cost. The daily bars follow the order of the model rows, with the largest contributor at the bottom. Hover over a row or focus it to follow that model across days. Open the row to see its calls and routing decisions.
+In **Settings → Usage & routing → Usage**, choose a period and use **Filter** to narrow the report by work, workspace, model or account. Ace assigns colours in order of first use across the full history. Each model and provider pair keeps its colour when you filter, switch between tokens and cost, or start using another provider. The daily bars follow the order of the model rows, with the largest contributor at the bottom. Hover over a row or focus it to follow that model across days. Open the row to see its calls and routing decisions.
 
 Point to a day or tap it to see its totals. With the chart focused, use the arrow keys to move between days, Home or End to jump to either end, and Escape to dismiss the details. The average includes every calendar day in the period, including today. Cost includes only reported charges and estimates. **Breakdown** shows the exact token counts, plan and unpriced usage, and gaps in the source data.
 

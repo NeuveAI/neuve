@@ -300,14 +300,27 @@ export function ledger(rows: readonly RoutingUsageRow[], measure: Measure): Ledg
 		);
 }
 
-/** The distinct values a filter can take, in first-seen order. */
+/**
+ * The distinct values a filter can take, in first-seen order. Models come by first use, the
+ * earliest record first and the key breaking ties, so a route keeps its place in any report order
+ * and when another starts reporting.
+ */
 export function choices(rows: readonly RoutingUsageRow[]) {
 	const unique = <T>(values: T[]) => [...new Set(values)];
+	const first = new Map<string, { model: RouteRef; time: number }>();
+	for (const row of rows) {
+		const key = usageKey(row.model);
+		const time = Date.parse(row.at);
+		const seen = first.get(key);
+		if (!seen || time < seen.time) first.set(key, { model: row.model, time });
+	}
 	return {
 		work: unique(rows.map((row) => row.work)),
 		workspaces: unique(rows.map((row) => row.workspace)),
 		accounts: unique(rows.flatMap((row) => row.account ? [row.account] : [])),
-		models: [...new Map(rows.map((row) => [usageKey(row.model), row.model])).entries()],
+		models: [...first]
+			.sort(([a, x], [b, y]) => x.time - y.time || (a < b ? -1 : a > b ? 1 : 0))
+			.map(([key, { model }]) => [key, model] as const),
 	};
 }
 

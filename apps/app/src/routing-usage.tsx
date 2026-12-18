@@ -41,18 +41,25 @@ const MEASURES: { value: Measure; label: string }[] = [
 const EMPTY: UsageFilter = { period: 7, work: "", workspace: "", model: "", account: "" };
 const NO_ROWS: RoutingUsageRow[] = [];
 
-// Assign the theme inks before filtering, by route identity. Sorting the ledger never swaps colours.
-const INKS = ["agt", "syn-fn", "warn", "del-fg", "syn-kw"];
+// Use the theme colours first, then fill the gaps between their hues for larger reports.
+const INKS = [
+	"var(--nv-syn-kw)",
+	"var(--nv-warn)",
+	"var(--nv-agt)",
+	"var(--nv-del-fg)",
+	"var(--nv-syn-fn)",
+	"color-mix(in oklch, var(--nv-agt), var(--nv-syn-fn))",
+	"color-mix(in oklch, var(--nv-syn-fn), var(--nv-syn-kw))",
+	"color-mix(in oklch, var(--nv-warn), var(--nv-agt))",
+];
+
+/** Assign colours by first use across the whole report before sorting or filtering it. */
 function seriesFor(options: ReturnType<typeof choices>, models: readonly RoutingModel[]) {
 	const labels = options.models.map(([key, model]) => [key, modelName(model, models), model.provider] as const);
-	const sorted = labels.sort(([a], [b]) => a.localeCompare(b));
-	return new Map(sorted.map(([key, label, provider], i) => {
+	return new Map(labels.map(([key, label, provider], i) => {
 		const name = labels.some(([other, title]) => key !== other && label === title) ? `${label} · ${provider}` : label;
-		const ink = INKS[i];
-		// Extra routes step around the colour wheel by the golden angle, at the theme blue's lightness.
-		const color = ink
-			? `var(--nv-${ink})`
-			: `oklch(from var(--nv-syn-fn) l c ${(i * 137.508) % 360})`;
+		// Beyond the palette, step around the colour wheel by the golden angle.
+		const color = INKS[i] ?? `oklch(from var(--nv-syn-fn) l c ${(i * 137.508) % 360})`;
 		return [key, { name, color }];
 	}));
 }

@@ -35,7 +35,7 @@ const samples = {
 
 type Sample = keyof typeof samples
 
-/** Refresh replaces the data just as a new host reply would. */
+/** Refresh prepends a call to a new server whose name sorts before the original servers. */
 function Usage({ sample = "month" }: { sample?: Sample }) {
   const [request, setRequest] = useAtom(refresh)
   const data = samples[sample]
@@ -44,11 +44,13 @@ function Usage({ sample = "month" }: { sample?: Sample }) {
       ? {
           ...data,
           rows: [
-            ...data.rows,
             {
-              ...data.rows.at(-1)!,
+              ...data.rows[1],
+              model: { provider: "endpoint:edge:demo", modelId: "Qwen3" },
               at: new Date(NOW - 3_600_000).toISOString(),
+              decision: undefined,
             },
+            ...data.rows,
           ],
         }
       : data
@@ -371,10 +373,27 @@ export const Empty: Story = {
 export const Refresh: Story = {
   play: async ({ canvas, userEvent }) => {
     await expect(canvas.getByText("15,000 records")).toBeVisible()
+    const chart = canvas.getByRole("slider")
+    const before = colours(chart)
+    await expect(before.size).toBe(5)
     await userEvent.click(canvas.getByRole("button", { name: "Refresh" }))
     await expect(
       canvas.getByRole("button", { name: "Refreshing…" })
     ).toBeDisabled()
     await expect(await canvas.findByText("15,001 records")).toBeVisible()
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Show all 6 models" })
+    )
+    const after = colours(chart)
+    await expect(after.size).toBe(6)
+    await expect(
+      colours(canvas.getByRole("region", { name: "Usage by model" }))
+    ).toEqual(after)
+    for (const [model, colour] of before)
+      await expect(after.get(model)).toBe(colour)
+    await expect(new Set(after.values()).size).toBe(6)
+    await expect(
+      canvas.getByRole("button", { name: /Qwen3 · edge/ })
+    ).toBeVisible()
   },
 }
