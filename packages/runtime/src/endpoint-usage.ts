@@ -97,14 +97,28 @@ const reported = z.object({ cost: z.number().nonnegative() });
 export function endpointUsage() {
   let parsed: z.output<typeof completion> | undefined;
   let gatewayCost: number | undefined;
+  let emitted = false;
   return {
     observe(event: unknown) {
       if (!event || typeof event !== "object") return false;
+      const choice =
+        "choices" in event && Array.isArray(event.choices)
+          ? event.choices[0]
+          : undefined;
+      // The final event can have no choices. Keep only the fact that a prior delta produced output.
+      const delta = choice?.delta;
+      emitted ||= Boolean(
+        delta?.content?.length ||
+        delta?.reasoning_content?.length ||
+        delta?.reasoning?.length ||
+        delta?.reasoning_text?.length ||
+        delta?.reasoning_details?.length ||
+        delta?.tool_calls?.length ||
+        delta?.function_call ||
+        delta?.refusal?.length,
+      );
       const usage =
-        ("usage" in event ? event.usage : undefined) ??
-        ("choices" in event && Array.isArray(event.choices)
-          ? event.choices[0]?.usage
-          : undefined);
+        ("usage" in event ? event.usage : undefined) ?? choice?.usage;
       if (usage == null) return false;
       parsed = completion.safeParse(usage).data;
       gatewayCost = reported.safeParse(usage).data?.cost;
@@ -115,7 +129,10 @@ export function endpointUsage() {
     },
     /** Both counters are required on the wire. An empty answer can still incur prompt charges. */
     get complete() {
-      return (parsed?.report.input_tokens ?? 0) > 0;
+      return (
+        !!parsed?.report.input_tokens &&
+        (!emitted || parsed.report.output_tokens > 0)
+      );
     },
     /** Only LiteLLM identifies the units of its optional stream cost here. Headers can precede billing. */
     get liteLlmCostUsd() {
@@ -147,7 +164,15 @@ export function endpointUsage() {
       usage.cacheRead = input_tokens_details.cached_tokens;
       usage.cacheWrite = input_tokens_details.cache_write_tokens;
       usage.input = input_tokens - usage.cacheRead - usage.cacheWrite;
-      if (rates) {
+      if (!this.complete) {
+        usage.cost = {
+          input: 0,
+          output: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+          total: 0,
+        };
+      } else if (rates) {
         usage.cost = {
           input: tokenCostUsd([usage.input, rates.input]),
           output: tokenCostUsd([usage.output, rates.output]),

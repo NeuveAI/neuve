@@ -135,19 +135,31 @@ const callFields = (
   }
   const amounts = (group: readonly RunLogRecord[]) => {
     let calls = 0;
-    let usage = zeroUsage;
+    let measured = zeroUsage;
+    let partial = zeroUsage;
     for (const record of group) {
       const value = attemptUsage.safeParse(record["usage"]).data;
       if (!value || !hasTokenCounts(value)) continue;
-      calls++;
-      usage = addUsage(usage, value);
+      if (record["partialUsage"] === true) {
+        partial = addUsage(partial, value);
+      } else {
+        calls++;
+        measured = addUsage(measured, value);
+      }
     }
-    const costUsd = usd(config, usage);
     const complete = calls === group.length;
+    const costUsd = calls || complete ? usd(config, measured) : null;
+    // Usually the unmeasured calls have no counters. Only split out a subset when they supplied some.
+    const subset = hasTokenCounts(partial)
+      ? { usage: tokenUsage(measured) }
+      : undefined;
     return {
-      usage: tokenUsage(usage),
+      usage: tokenUsage(addUsage(measured, partial)),
       costUsd: complete ? costUsd : null,
-      measured: calls > 0 && !complete ? { calls, costUsd } : undefined,
+      measured:
+        !complete && (calls || subset)
+          ? { calls, costUsd, ...subset }
+          : undefined,
     };
   };
   const done = amounts(completed);

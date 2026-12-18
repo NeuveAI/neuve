@@ -99,7 +99,7 @@ export function usageReceipt(entry: EntryRecord, chat: ConversationId) {
 		(message && "neuveSubscription" in message && message.neuveSubscription);
 	return {
 		key: aux ? "tools/caption" : "models/" + model.provider + "/" + model.modelId,
-		model, native, counters: { input, output, cacheRead, cacheWrite },
+		model, native, counters: { input, output, cacheRead, cacheWrite }, missing: incomplete(model.provider, source.usage),
 		response: message && responseKey(model.provider, model.modelId, account, message.responseId, new Date(message.timestamp).toISOString(), native),
 		ledgerCost: cost.total, ...(subscription ? { costUsd: null, reported: false } : recordedCost(cost)),
 		diagnostics: !native || !Array.isArray(source.diagnostics) ? [] : source.diagnostics.flatMap(item => {
@@ -128,11 +128,10 @@ export function chatUsage(
 	const add = (value: Tokens) => {
 		for (const field of fields) sum[field] += value[field];
 	};
-	const include = ({ key, counters, response, diagnostics, model, native, costUsd, ledgerCost, reported }: UsageReceipt) => {
+	const include = ({ key, counters, response, diagnostics, model, native, costUsd, ledgerCost, reported, missing }: UsageReceipt) => {
 		overlap.include(key, counters, ledgerCost);
 		if (response && seen.has(response)) return;
 		if (response) seen.add(response);
-		const missing = incomplete(model.provider, counters);
 		if (diagnostics.length) turns.add(chat, counters, diagnostics);
 		else {
 			add(counters);

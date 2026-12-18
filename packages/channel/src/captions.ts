@@ -53,7 +53,7 @@ type AuxiliaryUsage = {
 	subscription?: true;
 	diagnostics?: { type: string; timestamp: number; details: JsonValue }[];
 	decision?: StoredDecision;
-	usage: { [K in keyof Usage]: Usage[K] };
+	usage: { [K in keyof Usage]: Usage[K] } & { neuvePromptOnly?: boolean };
 };
 export const AuxiliaryUsageEntry = defineEntry<AuxiliaryUsage>("neuve.auxiliary-usage");
 

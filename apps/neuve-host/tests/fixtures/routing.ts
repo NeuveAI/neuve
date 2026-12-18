@@ -254,6 +254,14 @@ try {
 	assert.equal(empty.totalTokens,12);
 	assert.equal(empty.cost.total,0.0000144);
 	assert("neuvePriced" in empty.cost && empty.cost.neuvePriced);
+	assert("neuvePromptOnly" in empty && empty.neuvePromptOnly);
+	behavior = "unmetered-output";
+	const partial = await ask();
+	assert(partial.content.some(piece => piece.type === "text" && piece.text === "blue"));
+	assert.equal(partial.usage.totalTokens,12);
+	assert(!("neuvePromptOnly" in partial.usage));
+	assert(!("neuvePriced" in partial.usage.cost));
+	assert.equal(partial.usage.cost.total,0);
 	behavior = "metered";
 	const reported = (await ask()).usage;
 	assert("neuveReportedUsd" in reported.cost && reported.cost.neuveReportedUsd === 0.0054321);

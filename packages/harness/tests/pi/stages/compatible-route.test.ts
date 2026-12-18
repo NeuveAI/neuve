@@ -10,6 +10,7 @@ import {
   reviewEndpoint,
   withReviewRouting,
 } from "../../fixtures/review-routing.ts";
+import type { RunLogRecord } from "../../../src/run-log.ts";
 import { compatibleRoute } from "../../../src/route.ts";
 import { createAgentRouteProvider } from "../../../src/pi/providers/agent-route-provider.ts";
 import { buildReceipt, formatReceipt } from "../../../src/receipt.ts";
@@ -237,12 +238,18 @@ test("a compatible review refuses truncation, missing usage, changed models, ove
     save(profile);
     const route = compatibleRoute(profile);
     const models = createModels();
+    const records: RunLogRecord[] = [];
     const logicalProvider = "review.stage";
     models.setProvider(
       createAgentRouteProvider({
         route,
         logicalProvider,
         credentialInspection: "ephemeral",
+        log: {
+          path: "",
+          read: () => records,
+          write: (record) => records.push(record),
+        },
         capture: () => {},
         readBinding: async () => ({
           runId: "test",
@@ -302,6 +309,16 @@ test("a compatible review refuses truncation, missing usage, changed models, ove
     expect(unmetered.stopReason).toBe("error");
     expect(unmetered.content).toHaveLength(0);
     expect(unmetered.usage.totalTokens).toBe(120);
+    const calls = records.filter((record) => record.type === "model.call");
+    expect(calls.at(-2)).toMatchObject({
+      usage: { input: 82, cacheRead: 30, cacheWrite5m: 8, output: 0 },
+      costUsd: 0.000169,
+    });
+    expect(calls.at(-1)).toMatchObject({
+      partialUsage: true,
+      usage: { input: 90, cacheRead: 30, output: 0 },
+      costUsd: null,
+    });
     const repeated = await ask("Review");
     expect(repeated.stopReason).toBe("error");
     expect(repeated.usage.totalTokens).toBe(130);

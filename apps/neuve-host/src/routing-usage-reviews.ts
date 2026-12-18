@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { z } from "zod";
 import { Identity, Store } from "@neuve/records-core";
 import { matchesCompletedCalls, ModelCallAttempts, RunReceipt, StoreVersions } from "@neuve/records-schema";
+import { fields } from "@ace/channel/native-usage";
 import { amounts, attribution, Projection, total } from "./routing-usage-rows";
 
 // The run projection selects one canonical receipt. Only unfinished runs need their stages.
@@ -61,14 +62,17 @@ export function reviewUsage(database: DatabaseSync, report: Projection, channels
 			decision: typeof decision === "string" ? JSON.parse(decision) : undefined,
 		};
 		const add = (label: string, calls: number, usage: typeof complete.usage, costUsd: number | null, part?: ModelCallAttempts["completedMeasured"]) => {
-			if (part) {
-				add(label, part.calls, usage, part.costUsd);
-				add(label, calls - part.calls, { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0 }, null);
-				return;
-			}
 			const measured = amounts(usage);
+			if (part) {
+				const covered = part.usage ?? usage;
+				if (part.calls) add(label, part.calls, covered, part.costUsd);
+				const included = amounts(covered);
+				for (const key of fields) measured[key] -= included[key];
+				calls -= part.calls;
+				costUsd = null;
+			}
 			if (!calls && !total(measured)) return;
-			const incomplete = !total(measured) || (complete.costUsd !== null && !subscription && costUsd === null);
+			const incomplete = !!part || !total(measured) || (complete.costUsd !== null && !subscription && costUsd === null);
 			if (incomplete) report.gaps.add("Some review attempts have incomplete usage.");
 			if (source.partial) report.gaps.add("Reviews without a receipt include only recorded stages.");
 			report.add({ ...base, label, ...measured, calls: calls || null, costUsd, partial: !!source.partial || incomplete });

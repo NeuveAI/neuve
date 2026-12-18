@@ -106,7 +106,7 @@ test("a prompt with no output is measured even when all its tokens are cache rea
 		await session.commit(async tx => {
 			const { id: chat } = await tx.createConversation({ ownership: { kind: "ownerless" } });
 			await tx.appendEntry(AssistantEntry, chat, { model: [{
-				...reply, content: [], usage: usage(0, 0, 0.000003),
+				...reply, content: [], usage: { ...usage(0, 0, 0.000003), neuvePromptOnly: true },
 			}] });
 		}, context);
 		const { rows, gaps } = await routingUsage();
@@ -114,6 +114,26 @@ test("a prompt with no output is measured even when all its tokens are cache rea
 		expect(rows).toHaveLength(1);
 		expect(rows[0]).toMatchObject({ input: 0, cacheRead: 2, cacheWrite: 1, output: 0, calls: 1, costUsd: 0.000003 });
 		expect(rows[0]).not.toHaveProperty("partial");
+	} finally { await session.close(context); }
+});
+
+test("unmetered output keeps the prompt and a separate gateway amount without pricing an incomplete reply", async () => {
+	const { storage } = setup();
+	const session = createSession(await openNodeSqliteStorage(storage));
+	try {
+		await session.commit(async tx => {
+			const { id: chat } = await tx.createConversation({ ownership: { kind: "ownerless" } });
+			for (const source of ["estimate", "gateway"]) {
+				const used = usage(12, 0, 0.025);
+				if (source === "gateway") Object.assign(used.cost, { neuveReportedUsd: 0.1 });
+				await tx.appendEntry(AssistantEntry, chat, { model: [{ ...reply, responseId: source, usage: used }] });
+			}
+		}, context);
+		const { rows, gaps } = await routingUsage();
+		expect(rows.map(r => [r.input, r.cacheRead, r.output, r.pricing, r.costUsd, r.partial])).toEqual([
+			[12, 2, 0, "unknown", null, true], [12, 2, 0, "reported", 0.1, true],
+		]);
+		expect(gaps.map(gap => gap.message)).toEqual(["Some calls did not report complete token counts."]);
 	} finally { await session.close(context); }
 });
 
@@ -171,7 +191,7 @@ test("live and closed channels project each response, recaption and recap once a
 		await session.commit(async tx => {
 			const { id: chat } = await tx.createConversation({ ownership: { kind: "ownerless" } });
 			await tx.appendEntry(UserEntry, chat, { model: [{ role: "user", content: "private prompt", timestamp: stamp }] });
-			const retry = { ...reply, responseId: "retry", content: [], usage: usage(2, 0), stopReason: "error" as const, errorMessage: "private error" };
+			const retry = { ...reply, responseId: "retry", content: [], usage: { ...usage(2, 0), neuvePromptOnly: true }, stopReason: "error" as const, errorMessage: "private error" };
 			for (const message of [reply, reply, retry, { ...reply, responseId: "missing-prompt", usage: outputOnly(2) }])
 				await tx.appendEntry(AssistantEntry, chat, { model: [message] });
 			for (const work of ["caption", "caption", "recap"]) {
@@ -335,6 +355,31 @@ test("mixed completed, failed and interrupted calls keep the measured share sepa
 		[1, 20, false], [2, 0, true], [1, 20, false], [1, 0, true],
 	]);
 	expect(subscription.every(row => row.pricing === "subscription" && row.costUsd === null)).toBe(true);
+	expect(result.gaps.map(gap => gap.message)).toEqual(["Some review attempts have incomplete usage."]);
+});
+
+test("a failed review with unmetered output only prices the fully measured calls", async () => {
+	const { project } = setup();
+	git(project, "init", "-q");
+	const data = receipt("e".repeat(64), 1);
+	const run = {
+		runId: mintUlid(), cycleId: mintUlid(), range: { baseRef: "main", baseOid: "a".repeat(40), headOid: "b".repeat(40) },
+	};
+	const empty = { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0 };
+	const attempts = {
+		modelCalls: data.totals.modelCalls, failedModelCalls: 2, abortedModelCalls: 1,
+		failedUsage: { ...empty, input: 110, output: 4, cacheRead: 30 }, failedCostUsd: null,
+		failedMeasured: { calls: 1, costUsd: 0.00016, usage: { ...empty, input: 20, output: 4 } },
+		abortedUsage: { ...empty, input: 90, cacheRead: 30 }, abortedCostUsd: null,
+		abortedMeasured: { calls: 0, costUsd: null, usage: empty },
+	};
+	const result = await runOn(storeLocationIn(join(project, ".git")), Log.append([
+		envelope("model.calls-counted@2", "review:" + run.runId + ":calls:v2:run", agent, run, attempts),
+		envelope("run.completed@1", "review", agent, run, data),
+	]).pipe(Effect.andThen(Effect.promise(routingUsage))));
+	expect(result.rows.slice(1).map(row => [row.calls, row.input, row.cacheRead, row.output, row.costUsd, !!row.partial])).toEqual([
+		[1, 20, 0, 4, 0.00016, false], [1, 90, 30, 0, null, true], [1, 90, 30, 0, null, true],
+	]);
 	expect(result.gaps.map(gap => gap.message)).toEqual(["Some review attempts have incomplete usage."]);
 });
 

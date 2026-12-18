@@ -321,6 +321,62 @@ test("a completed call missing counters does not turn the known portion into a c
   expect(formatReceipt(unknown)).toContain("missing token counts");
 });
 
+test("partial prompt counts stay separate from the priced share in Records and receipt output", async () => {
+  const full = {
+    input: 20,
+    output: 4,
+    cacheWrite5m: 0,
+    cacheWrite1h: 0,
+    cacheRead: 0,
+  };
+  const partial = { ...full, input: 90, output: 0, cacheRead: 30 };
+  const records = ["error", "error", "aborted"].map((finishReason, i) => ({
+    type: "model.call",
+    call: String(i),
+    agent: "investigate.p1",
+    stage: "find",
+    finishReason,
+    ...(i === 0 ? { usage: full } : { usage: partial, partialUsage: true }),
+  }));
+  const built = receiptFor(mintUlid(), 1, 60_000, defaultConfig(), records);
+  const expected = {
+    failedUsage: { ...full, input: 110, cacheRead: 30 },
+    failedCostUsd: null,
+    failedMeasured: { calls: 1, costUsd: 0.00016, usage: full },
+    abortedUsage: partial,
+    abortedCostUsd: null,
+    abortedMeasured: {
+      calls: 0,
+      costUsd: null,
+      usage: { ...full, input: 0, output: 0 },
+    },
+  };
+  expect(built.totals).toMatchObject(expected);
+  const attempts = callAttemptTelemetry(built.totals);
+  for (const failedMeasured of [
+    { calls: 0, costUsd: null },
+    { calls: 0, costUsd: 0, usage: expected.abortedMeasured.usage },
+    { calls: 1, costUsd: 0.00016, usage: expected.abortedMeasured.usage },
+    { calls: 1, costUsd: 0.00016, usage: { ...full, cacheRead: 31 } },
+    { calls: 1, costUsd: 0.00016, usage: expected.failedUsage },
+    { calls: 1, costUsd: 0.00016, usage: { ...full, thinking: 5 } },
+  ])
+    expect(
+      ModelCallAttempts.safeParse({ ...attempts, failedMeasured }).success,
+    ).toBe(false);
+  const shown = await run(
+    Effect.gen(function* () {
+      yield* recordReceipt(openRunLog(location, built.runId), built);
+      const { receipt } = yield* readBack(built.runId);
+      return yield* withAttemptCounts(receipt);
+    }),
+  );
+  expect(shown.totals).toMatchObject(expected);
+  expect(callAttemptTelemetry(built.stages[0]!)).toEqual(attempts);
+  expect(shown.stages[0]).not.toHaveProperty("failedMeasured");
+  expect(formatReceipt(shown)).toContain("1 of 2 calls measured");
+});
+
 test("mixed attempt groups keep a priced subset and unknown full cost in both stage and run counters", async () => {
   const charged = {
     input: 20,

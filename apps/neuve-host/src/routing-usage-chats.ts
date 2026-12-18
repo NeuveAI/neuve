@@ -28,7 +28,7 @@ const ledgers = `SELECT d.owner_id AS chat, r.kind, r.content
 	AND r.seq = (SELECT max(seq) FROM document_revisions WHERE document_id = d.id)`;
 
 const at = count.max(8_640_000_000_000_000).transform(stamp => new Date(stamp).toISOString());
-const piUsage = tokens.extend({ cost: z.object({
+const piUsage = tokens.extend({ neuvePromptOnly: z.boolean().optional(), cost: z.object({
 	total: z.number().nonnegative(), neuvePriced: z.boolean().optional(), neuveReportedUsd: z.number().nonnegative().optional(),
 }).optional() });
 const entry = attribution.extend({
@@ -44,6 +44,7 @@ const missing = "Some chat usage could not be read.";
 function emit(report: Projection, row: Row) {
 	if (incomplete(row.model.provider, row)) {
 		report.gaps.add("Some calls did not report complete token counts.");
+		if (!row.reported) row.costUsd = null;
 		row.partial = true;
 	}
 	report.add(row);

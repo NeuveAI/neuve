@@ -135,7 +135,7 @@ export class CallTelemetry {
   reconcileCompletion(usage: AssistantMessage["usage"]) {
     return (
       this.route.provider === "compatible" &&
-      this.completion?.complete &&
+      !!this.completion?.report?.input_tokens &&
       this.completion.reconcile(usage, this.route.price)
     );
   }
@@ -190,6 +190,7 @@ export class CallTelemetry {
       message.usage.totalTokens > 0 ||
       failureKind === undefined ||
       (raw !== undefined && Object.keys(raw).length > 0);
+    const partial = this.completion && !this.completion.complete;
     this.write("model.call", {
       streamEndAt: this.streamEndAt,
       settledAt: new Date().toISOString(),
@@ -211,7 +212,8 @@ export class CallTelemetry {
           : undefined,
       failureKind,
       usage: reported ? usage : undefined,
-      costUsd: reported ? costOf(this.route, usage) : null,
+      ...(partial && { partialUsage: true }),
+      costUsd: reported && !partial ? costOf(this.route, usage) : null,
     });
   }
   private write(type: string, fields = {}) {

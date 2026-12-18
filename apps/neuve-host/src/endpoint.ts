@@ -188,9 +188,11 @@ function provider(endpoint: Endpoint, available: EndpointAvailable) {
 							input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
 							cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0},
 						};
-					} else if (endpoint.rates && seen.usage.complete) {
+					} else if (seen.usage.complete) {
+						// Summary receipts discard content, so only the stream can confirm that a response was empty.
+						if (!message.usage.output) Object.assign(message.usage, {neuvePromptOnly: true});
 						// Pi represents missing rates and an explicit zero price with the same numeric total.
-						Object.assign(message.usage.cost, {neuvePriced: true});
+						if (endpoint.rates) Object.assign(message.usage.cost, {neuvePriced: true});
 					}
 					// Keep the gateway's USD amount separate from pi's per-category estimate.
 					if (liteLlm && seen.usage.liteLlmCostUsd !== undefined)

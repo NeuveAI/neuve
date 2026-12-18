@@ -183,6 +183,42 @@ test("a measured prompt can have zero completion tokens, but the count must be p
   }
 });
 
+test("zero output is incomplete after any emitted content even if the last chunk is empty", () => {
+  const usage = { prompt_tokens: 18, completion_tokens: 0 };
+  for (const delta of [
+    { content: " " },
+    { reasoning: "thinking" },
+    { reasoning_content: "thinking" },
+    { reasoning_text: "thinking" },
+    { reasoning_details: [{ type: "reasoning.encrypted" }] },
+    { tool_calls: [{ index: 0 }] },
+  ]) {
+    const seen = endpointUsage();
+    seen.observe({ choices: [{ delta }], usage: null });
+    seen.observe({ choices: [{ delta: {} }] });
+    seen.observe({ choices: [], usage });
+    expect(seen.report?.input_tokens).toBe(18);
+    expect(seen.complete).toBe(false);
+    seen.observe({ usage: { ...usage, completion_tokens: 4 } });
+    expect(seen.complete).toBe(true);
+  }
+  const empty = endpointUsage();
+  empty.observe({
+    choices: [
+      {
+        delta: {
+          role: "assistant",
+          content: "",
+          reasoning: null,
+          tool_calls: [],
+        },
+      },
+    ],
+  });
+  empty.observe({ usage });
+  expect(empty.complete).toBe(true);
+});
+
 test("LiteLLM cache creation is part of the prompt and duplicate fields must agree", () => {
   const seen = endpointUsage();
   const raw = {
