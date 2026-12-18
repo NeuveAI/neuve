@@ -7,7 +7,7 @@ import { expect, test } from "bun:test";
 
 import type { RoutingUsageRow } from "@ace/host/protocol";
 
-import { channelUsage, chatCost, costHeadline, daily, day, decimalNumber, decisionLines, dollars, filterRows, ledger, totalCost, totals, type UsageFilter, wholeNumber } from "../src/routing-data";
+import { channelUsage, chatCost, costHeadline, daily, day, decimalNumber, decisionLines, dollars, filterRows, ledger, scale, totalCost, totals, type UsageFilter, wholeNumber } from "../src/routing-data";
 
 const NOW = Date.parse("2026-12-16T12:00:00");
 const at = (daysAgo: number) => new Date(NOW - daysAgo * 86_400_000).toISOString();
@@ -147,6 +147,61 @@ test("a small positive cost never reads as zero", () => {
 	expect(dollars(0.00001)).toBe("<$0.0001");
 	expect(dollars(0)).toBe("$0.00");
 	expect(totalCost(totals([row({ pricing: "reported", costUsd: 0.003 })]), dollars)).toBe("$0.003");
+});
+
+/** A chart label read back as the number it names. */
+const read = (label: string) => {
+	const [, digits, suffix] = /^\$?([\d.]+(?:e-?\d+)?)([KMBT]?)$/.exec(label)!;
+	return Number(digits) * 10 ** (3 * " KMBT".indexOf(suffix || " "));
+};
+
+// The chart's gridlines are read as amounts, so each label must name its line's exact value.
+test("each chart gridline is labelled with its exact value", () => {
+	expect(scale(0.024, "cost")).toEqual({ max: 0.04, labels: ["$0", "$0.02", "$0.04"] });
+	expect(scale(0.00003, "cost")).toEqual({ max: 0.00004, labels: ["$0", "$0.00002", "$0.00004"] });
+	expect(scale(0.0045, "cost").labels).toEqual(["$0", "$0.0025", "$0.005"]);
+	expect(scale(1, "cost").labels).toEqual(["$0", "$0.50", "$1"]);
+	expect(scale(2_300_000, "tokens")).toEqual({ max: 4_000_000, labels: ["0", "2M", "4M"] });
+	expect(scale(23, "tokens")).toEqual({ max: 40, labels: ["0", "20", "40"] });
+	expect(scale(1, "tokens")).toEqual({ max: 2, labels: ["0", "1", "2"] });
+	expect(scale(5, "tokens")).toEqual({ max: 10, labels: ["0", "5", "10"] });
+
+	expect(scale(4.5e-7, "cost").labels).toEqual(["$0", "$2.5e-7", "$5e-7"]);
+	expect(scale(2e15, "tokens").labels).toEqual(["0", "1e15", "2e15"]);
+
+	for (const measure of ["cost", "tokens"] as const) {
+		for (let p = -9; p <= 16; p++) {
+			for (const m of [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 7.5, 9.9, 10]) {
+				const peak = m * 10 ** p;
+				if (measure === "tokens" && peak < 1) continue;
+				const { max, labels } = scale(peak, measure);
+				expect(max).toBeGreaterThanOrEqual(peak);
+				expect(max).toBeLessThanOrEqual(2.5 * peak);
+				expect(labels.map(read)).toEqual([0, max / 2, max]);
+				expect(Math.max(...labels.map((label) => label.length))).toBeLessThanOrEqual(9);
+				if (measure === "tokens") expect(Number.isInteger(max / 2)).toBe(true);
+			}
+		}
+	}
+});
+
+// A gateway or rate can report any finite amount, and no amount may stop the chart from drawing.
+test("the chart's scale stays finite and exact for any amount", () => {
+	expect(scale(1e-105, "cost").labels).toEqual(["$0", "$5e-106", "$1e-105"]);
+	expect(scale(1e-210, "cost").labels).toEqual(["$0", "$5e-211", "$1e-210"]);
+	expect(scale(Number.MIN_VALUE, "cost").labels).toEqual(["$0", "$5e-324", "$1e-323"]);
+	expect(scale(1e308, "tokens").labels).toEqual(["0", "5e307", "1e308"]);
+	for (const measure of ["cost", "tokens"] as const) {
+		expect(scale(0, measure)).toEqual(scale(1, measure));
+		expect(scale(Number.NaN, measure)).toEqual(scale(1, measure));
+		for (const peak of [1e-105, 1e-210, Number.MIN_VALUE, 1e308, 1.5e308, Number.MAX_VALUE, Number.POSITIVE_INFINITY]) {
+			const { max, labels } = scale(peak, measure);
+			expect(max).toBeGreaterThanOrEqual(Math.min(peak, Number.MAX_VALUE));
+			expect(max).toBeLessThanOrEqual(Number.MAX_VALUE);
+			expect(labels.map(read)).toEqual([0, max / 2, max]);
+			if (peak <= 1e308) expect(Math.max(...labels.map((label) => label.length))).toBeLessThanOrEqual(9);
+		}
+	}
 });
 
 const many = (count: number, fields: Partial<RoutingUsageRow>) => Array.from({ length: count }, () => row(fields));

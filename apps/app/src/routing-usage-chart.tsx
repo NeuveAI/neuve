@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { added, compact, type daily, dollars, exact, type Ledger, type Measure, NO_COUNT, noCount, priceExclusions } from "./routing-data";
+import { added, compact, type daily, dollars, exact, type Ledger, type Measure, NO_COUNT, noCount, priceExclusions, scale } from "./routing-data";
 import { Status } from "./settings-layout";
 
 const short = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
@@ -8,20 +8,18 @@ const dateLabel = (date: string) => short.format(new Date(`${date}T12:00`));
 export type Series = Map<string, { name: string; color: string }>;
 type Bars = ReturnType<typeof daily>;
 
-/** The first round tick that covers the peak. Scale sub-cent charges before formatting. */
-function ceiling(max: number) {
-	const unit = 10 ** Math.floor(Math.log10(max));
-	return [1, 2, 2.5, 5, 10].find((n) => n * unit >= max)! * unit;
-}
-
 /**
- * Keep the day detail inside the scrollable Settings panel, even when the chart is pinned.
- * It sits above or below the plot when one side has room, otherwise it overlaps the plot and lets
- * the pointer through to the days beneath. A detail taller than the panel scrolls.
+ * Keep the day detail inside the scrollable Settings panel. A hovered detail sits above or below the
+ * plot when one side has room, otherwise it overlaps the plot. A pinned detail sits under the dates in
+ * space the chart keeps for it, so it covers no control, and is scrolled into view once. A panel too
+ * short to show the plot and that space together keeps it in view over the plot, never above the plot
+ * while it fits there. A detail over the plot lets the pointer through to the days beneath, and one
+ * taller than the panel scrolls.
  */
-function placeDetails(detail: HTMLDivElement | null) {
+function placeDetails(detail: HTMLDivElement | null, pinned: boolean) {
 	const plot = detail?.parentElement;
-	if (!detail || !plot) return;
+	const figure = plot?.parentElement;
+	if (!detail || !plot || !figure) return;
 	let frame: HTMLElement = plot;
 	while (frame.parentElement && getComputedStyle(frame).overflowY === "visible") frame = frame.parentElement;
 	const place = () => {
@@ -33,24 +31,45 @@ function placeDetails(detail: HTMLDivElement | null) {
 		const height = Math.min(detail.scrollHeight, room);
 		const above = bar.top - top;
 		const below = bottom - bar.bottom;
-		const wanted = height <= above || (height > below && above >= below) ? bar.top - height : bar.bottom;
-		const y = Math.min(Math.max(wanted, top), bottom - height);
+		const under = figure.getBoundingClientRect().bottom + GAP;
+		const kept = pinned && under + height - bar.top <= room;
+		const ceiling = pinned && bottom - Math.max(top, bar.top) >= height ? Math.max(top, bar.top) : top;
+		const wanted = pinned ? under : height <= above || (height > below && above >= below) ? bar.top - height : bar.bottom;
+		const y = kept ? under : Math.min(Math.max(wanted, ceiling), bottom - height);
+		figure.style.marginBottom = pinned ? `${height + 3 * GAP}px` : "";
 		detail.style.maxHeight = `${room}px`;
 		detail.style.top = `${y - bar.top}px`;
 		detail.style.bottom = "auto";
 		detail.style.pointerEvents = y + height > bar.top && y < bar.bottom && detail.scrollHeight <= room ? "none" : "";
 		detail.style.visibility = bar.bottom <= bounds.top || bar.top >= bounds.bottom ? "hidden" : "";
+		return kept;
 	};
-	place();
+	if (place()) detail.scrollIntoView({ block: "nearest" });
 	const sizes = new ResizeObserver(place);
 	sizes.observe(frame);
 	sizes.observe(detail);
 	frame.addEventListener("scroll", place);
+	let pressed = false;
+	const press = (event: PointerEvent) => { pressed = event.type === "pointerdown"; };
+	document.addEventListener("pointerdown", press, true);
+	document.addEventListener("pointerup", press, true);
 	return () => {
 		sizes.disconnect();
 		frame.removeEventListener("scroll", place);
+		document.removeEventListener("pointerdown", press, true);
+		document.removeEventListener("pointerup", press, true);
+		if (!pinned) return;
+		// A press elsewhere closes the detail. Its space stays until the press ends, so the pressed control stays under the pointer.
+		const release = () => { figure.style.marginBottom = ""; };
+		if (pressed) document.addEventListener("pointerup", release, { once: true });
+		else requestAnimationFrame(release);
 	};
 }
+
+/** The pixels between the dates and a pinned detail. */
+const GAP = 8;
+const placeHovered = (detail: HTMLDivElement | null) => placeDetails(detail, false);
+const placePinned = (detail: HTMLDivElement | null) => placeDetails(detail, true);
 
 /** One tab stop for the entire calendar. The selection follows the pointer until pinned or dismissed. */
 export function Chart({ bars, lines, series, measure, highlight }: {
@@ -67,11 +86,10 @@ export function Chart({ bars, lines, series, measure, highlight }: {
 	const cost = measure === "cost";
 	const peak = Math.max(...bars.map((bar) => bar.total));
 	const visible = !!cursor && peak > 0;
-	const max = ceiling(peak || 1);
+	const { max, labels } = scale(peak, measure);
 	const average = added(bars.map((bar) => bar.total), measure) / bars.length;
 	const format = (v: number) => cost ? dollars(v) : compact.format(v);
 	const value = (v: number) => cost ? dollars(v) : `${exact.format(v)} tokens`;
-	const axis = (v: number) => cost && v < 1 && v > 0 ? dollars(v) : `${cost ? "$" : ""}${compact.format(v)}`;
 	const focused = highlight && bars.some(({ values }) => values.has(highlight)) ? highlight : undefined;
 
 	useEffect(() => {
@@ -119,7 +137,10 @@ export function Chart({ bars, lines, series, measure, highlight }: {
 	const position = (i: number) => `${100 * (i + 0.5) / bars.length}%`;
 	const width = bars.length === 7 ? "w-1/2 max-w-7" : bars.length === 30 ? "w-1/2 max-w-3" : "w-2/3 max-w-1";
 	return (
-		<figure className="relative pt-1.5 pr-11 text-[11px] text-muted-foreground">
+		<figure
+			className="relative pt-1.5 text-[11px] text-muted-foreground"
+			style={{ paddingRight: `max(2.75rem, ${Math.max(...labels.map((label) => label.length))}ch + 0.5rem)` }}
+		>
 			<div
 				tabIndex={0}
 				role="slider"
@@ -150,9 +171,9 @@ export function Chart({ bars, lines, series, measure, highlight }: {
 				}}
 				className="relative flex h-28 cursor-crosshair touch-pan-y outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
 			>
-				{[0, 50, 100].map((level) => (
+				{[0, 50, 100].map((level, i) => (
 					<div key={level} aria-hidden className="pointer-events-none absolute inset-x-0 border-t border-border/70" style={{ bottom: `${level}%` }}>
-						<span className="absolute top-0 left-full -translate-y-1/2 pl-2 whitespace-nowrap">{axis(max * level / 100)}</span>
+						<span className="absolute top-0 left-full -translate-y-1/2 pl-2 whitespace-nowrap">{labels[i]}</span>
 					</div>
 				))}
 				{bars.map((day, i) => {
@@ -204,7 +225,7 @@ export function Chart({ bars, lines, series, measure, highlight }: {
 				{visible && (
 					<div
 						aria-hidden
-						ref={placeDetails}
+						ref={cursor?.pinned ? placePinned : placeHovered}
 						className="absolute bottom-full z-10 flex w-56 max-w-full -translate-x-1/2 cursor-default flex-col gap-1.5 overflow-y-auto overscroll-contain rounded-lg bg-popover p-3 text-xs text-popover-foreground shadow-popover"
 						style={{ left: `clamp(min(7rem, 50%), ${position(index)}, max(100% - 7rem, 50%))` }}
 					>

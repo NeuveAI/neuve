@@ -77,6 +77,41 @@ export function costHeadline(sum: Totals) {
 export const dollars = (value: number) =>
 	value > 0 && value < 0.0001 ? "<$0.0001" : value > 0 && value < 0.01 ? fine.format(value) : usd.format(value);
 
+/**
+ * The chart's vertical scale: its top and the labels of its baseline, midpoint and top. The midpoint
+ * is 1, 2, 2.5 or 5 times a power of ten, a whole number of tokens, and the top is twice it and at
+ * least the peak; a peak that is not positive scales as 1. Each label states its gridline's value
+ * exactly, in exponent form once a midpoint needs more than six decimals or a top reaches 10^15.
+ * Above 10^308, where no such top is finite, the top is the peak itself.
+ */
+export function scale(peak: number, measure: Measure) {
+	const cost = measure === "cost";
+	const sign = cost ? "$" : "";
+	const fit = peak > 0 ? Math.min(peak, Number.MAX_VALUE) : 1;
+	// n × 10^p read from its decimal text: the double nearest the label, with no power to overflow.
+	const value = (n: number, p: number) => Number(`${n}e${p}`);
+	const label = (n: number, p: number, exponent: boolean) => {
+		while (n && n % 10 === 0) [n, p] = [n / 10, p + 1];
+		const amount = value(n, p);
+		if (!amount) return `${sign}0`;
+		if (exponent) return n < 10 ? `${sign}${n}e${p}` : `${sign}${n / 10}e${p + 1}`;
+		if (!cost || amount >= 1) return `${sign}${compact.format(amount)}`;
+		const digits = Math.max(2, -p);
+		return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: digits, maximumFractionDigits: digits }).format(amount);
+	};
+	for (let p = Math.floor(Math.log10(fit)) - 3; p <= 308; p++) {
+		for (const n of [10, 20, 25, 50]) {
+			if (!cost && (p < -1 || (p === -1 && n % 10))) continue;
+			const [middle, top] = [value(n, p), value(2 * n, p)];
+			if (!(top >= fit && top <= Number.MAX_VALUE && middle * 2 === top)) continue;
+			const exponent = top >= 1e15 || (n === 25 ? -p : -p - 1) > 6;
+			return { max: top, labels: [label(0, 0, exponent), label(n, p, exponent), label(2 * n, p, exponent)] as const };
+		}
+	}
+	const written = (amount: number) => `${sign}${amount.toExponential().replace("+", "")}`;
+	return { max: fit, labels: [`${sign}0`, written(fit / 2), written(fit)] as const };
+}
+
 /** A chat's cost to four decimals, never rounding a positive amount to zero; `Unavailable` when any of its work has no price. */
 export const chatCost = (value: number | undefined) =>
 	value === undefined ? "Unavailable" : value > 0 && value < 0.0001 ? "<$0.0001" : fine.format(value);

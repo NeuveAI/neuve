@@ -89,6 +89,25 @@ const samples = {
       decision: undefined,
     })),
   },
+  // One call of 23 tokens that cost $0.00003.
+  small: {
+    gaps: [],
+    rows: [
+      {
+        ...report.rows[1],
+        input: 20,
+        output: 3,
+        cacheRead: 0,
+        cacheWrite: 0,
+        costUsd: 0.00003,
+        pricing: "estimated" as const,
+        partial: false,
+        calls: 1,
+        at: new Date(NOW - 3_600_000).toISOString(),
+        decision: undefined,
+      },
+    ],
+  },
 }
 
 type Sample = keyof typeof samples
@@ -337,6 +356,80 @@ export const Narrow: Story = {
     await expect(pane.scrollWidth).toBeLessThanOrEqual(pane.clientWidth)
     await userEvent.selectOptions(canvas.getByLabelText("Period"), "30")
     await expect(canvas.getByText("Small · local")).toBeVisible()
+  },
+}
+
+/**
+ * A day pinned by pointer or keyboard on a phone leaves the measure switch reachable and covers no
+ * model row. Hit testing proves what a person can press; visibility checks pass under an overlay.
+ */
+export const NarrowPinned: Story = {
+  globals: { viewport: { value: "mobile1" } },
+  play: async ({ canvas, userEvent }) => {
+    const centre = (element: Element) => {
+      const box = element.getBoundingClientRect()
+      return document.elementFromPoint(
+        box.x + box.width / 2,
+        box.y + box.height / 2
+      )
+    }
+    const chart = canvas.getByRole("slider")
+    const measures = canvas.getByRole("radiogroup")
+    const models = canvas.getByRole("region", { name: "Usage by model" })
+    const reachable = () => {
+      const tip = chart.querySelector("time")!.parentElement!.parentElement!
+      const box = tip.getBoundingClientRect()
+      const switcher = measures.getBoundingClientRect()
+      const apart = box.top >= switcher.bottom || box.bottom <= switcher.top
+      expect(apart).toBe(true)
+      expect(box.bottom).toBeLessThanOrEqual(models.getBoundingClientRect().top)
+      for (const radio of within(measures).getAllByRole("radio"))
+        expect(radio.contains(centre(radio))).toBe(true)
+    }
+    chart.scrollIntoView({ block: "center" })
+    await userEvent.click(centre(chart)!)
+    await userEvent.keyboard("{Home}")
+    await waitFor(reachable)
+    await userEvent.keyboard("{Escape}")
+    await expect(chart.querySelector("time")).toBeNull()
+    await userEvent.keyboard("{ArrowRight}")
+    await waitFor(reachable)
+    await userEvent.click(canvas.getByRole("radio", { name: "Cost" }))
+    await expect(
+      canvas.getByRole("slider", { name: "Priced cost per day" })
+    ).toBeInTheDocument()
+  },
+}
+
+/** Each gridline names its exact amount, in whole tokens and sub-cent dollars, inside a 320px pane. */
+export const SmallAmounts: Story = {
+  args: { sample: "small" },
+  globals: { viewport: { value: "mobile1" } },
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const pane = canvasElement.firstElementChild!
+    // Gridline labels, and how far the widest reaches past its figure.
+    const ticks = (chart: HTMLElement) => {
+      const labels = Array.from(
+        chart.querySelectorAll(":scope > div > span")
+      ).filter((span) => span.textContent)
+      const right = chart.closest("figure")!.getBoundingClientRect().right
+      return {
+        texts: labels.map((label) => label.textContent),
+        past: Math.max(
+          ...labels.map((label) => label.getBoundingClientRect().right - right)
+        ),
+      }
+    }
+    const tokens = ticks(canvas.getByRole("slider", { name: "Tokens per day" }))
+    await expect(tokens.texts).toEqual(["0", "20", "40"])
+    await expect(tokens.past).toBeLessThanOrEqual(0)
+    await userEvent.click(canvas.getByRole("radio", { name: "Cost" }))
+    const cost = ticks(
+      canvas.getByRole("slider", { name: "Priced cost per day" })
+    )
+    await expect(cost.texts).toEqual(["$0", "$0.00002", "$0.00004"])
+    await expect(cost.past).toBeLessThanOrEqual(0)
+    await expect(pane.scrollWidth).toBeLessThanOrEqual(pane.clientWidth)
   },
 }
 
