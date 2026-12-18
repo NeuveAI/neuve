@@ -151,6 +151,51 @@ test("preview and replay honor every applicable window, including a resolved ali
   expect(policyModels(config().policy)).toEqual([large, fast, workstation]);
 });
 
+test("sibling model aliases share the same account window, even when a rule watches an absent alias", () => {
+  const defaultRef = { ...large, modelId: "default" };
+  const other = { ...large, modelId: "sonnet" };
+  const cfg = config();
+  cfg.policy.defaultModel = defaultRef;
+  cfg.policy.automatic = [defaultRef, fast];
+  const status = account("large", {
+    ...window(0.9),
+    window: "weekly-model",
+    model: "opus",
+    status: "rejected",
+  });
+  const opus = status.models![0]!;
+  const catalog = [opus, { ...opus, id: "default" }];
+  for (const rows of [catalog, [...catalog].reverse()]) {
+    const state = input({
+      config: cfg,
+      statuses: [{ ...status, models: rows }, account("fast")],
+      candidates: [
+        { ...largeModel, ...defaultRef },
+        { ...largeModel, ...other },
+        fastModel,
+      ],
+      task: { purpose: "chat" },
+    });
+    expect(chooseRoute(state).model).toEqual(fast);
+    expect(chooseRoute({ ...state, pin: defaultRef }).source).toBe("hold");
+    expect(chooseRoute({ ...state, bound: defaultRef }).source).toBe("hold");
+    expect(chooseRoute({ ...state, pin: other }).model).toEqual(other);
+  }
+  cfg.policy.rules = [
+    { ...rule, below: { model: defaultRef, remainingPercent: 20 } },
+  ];
+  const watched = account("large", {
+    ...window(0.9),
+    window: "weekly-model",
+    model: "opus",
+  });
+  expect(
+    chooseRoute(
+      input({ config: cfg, statuses: [{ ...watched, models: catalog }] }),
+    ),
+  ).toMatchObject({ source: "rule", rule: rule.name, model: workstation });
+});
+
 test("capacity comparisons require a fresh applicable window, below excludes equality", () => {
   for (const item of [
     window(0.8),

@@ -445,15 +445,13 @@ function allowance(
   model: RouteRef,
   now: number,
 ) {
-  const aliases = new Set([model.modelId]);
-  for (const row of status?.models ?? []) {
-    if (
-      row.resolvedModel &&
-      (row.resolvedModel === model.modelId || row.id === model.modelId)
-    ) {
-      aliases.add(row.resolvedModel);
-      aliases.add(row.id);
-    }
+  const models = status?.models ?? [];
+  const resolved =
+    models.find((row) => row.id === model.modelId)?.resolvedModel ||
+    model.modelId;
+  const aliases = new Set([model.modelId, resolved]);
+  for (const row of models) {
+    if (row.resolvedModel === resolved) aliases.add(row.id);
   }
   const relevant = (status?.limits ?? []).filter(
     (w) =>
