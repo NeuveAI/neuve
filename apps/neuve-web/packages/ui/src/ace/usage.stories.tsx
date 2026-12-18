@@ -1,9 +1,11 @@
+import { AccountStatus } from "@neuve/runtime/status"
 import { Provider, atom, useAtom } from "jotai"
 import { expect, waitFor, within } from "storybook/test"
 import type { Meta, StoryObj } from "@storybook/react-vite"
 
 import aceCss from "../../../../../app/src/styles.css?inline"
 import { UsageView } from "../../../../../app/src/routing-usage"
+import { Limits } from "../../../../../app/src/routing-limits"
 import {
   Dialog,
   DialogContent,
@@ -439,6 +441,73 @@ export const Empty: Story = {
     await expect(canvas.getByText("No usage recorded yet")).toBeVisible()
     await expect(canvas.queryByRole("slider")).toBeNull()
   },
+}
+
+const observedAt = new Date(NOW - 60_000).toISOString()
+const alias = "OpusProductionWestEurope"
+const claude = AccountStatus.parse({
+  name: "work",
+  kind: "claude-subscription",
+  signIn: { state: "signed-in" },
+  checkedAt: observedAt,
+  limits: [
+    {
+      window: "five-hour",
+      status: "allowed",
+      utilization: 0.125,
+      resetsAt: new Date(NOW + 3_600_000).toISOString(),
+      observedAt,
+    },
+    { window: "weekly-model", model: alias, status: "allowed", observedAt },
+    { window: "weekly-model", model: "Sonnet", status: "rejected", observedAt },
+    { window: "weekly", status: "allowed", utilization: 0, observedAt },
+  ],
+})
+
+/** Each amount sits beside its own window, and only measured or reached windows expose a meter. */
+export const AccountLimits: Story = {
+  render: () => <Limits accounts={[claude]} now={NOW} />,
+  play: async ({ canvas }) => {
+    const section = canvas.getByRole("region", { name: "Claude" })
+    await expect(section.scrollWidth).toBeLessThanOrEqual(section.clientWidth)
+    for (const [label, amount] of [
+      ["5-hour limit", "87.5% left"],
+      [`Weekly limit (${alias})`, "No amount reported"],
+      ["Weekly limit (Sonnet)", "Limit reached"],
+      ["Weekly limit", "100% left"],
+    ]) {
+      const name = canvas
+        .getByText(label, { exact: true })
+        .getBoundingClientRect()
+      const value = canvas.getByText(amount).getBoundingClientRect()
+      await expect(value.top).toBeLessThan(name.bottom)
+      await expect(value.bottom).toBeGreaterThan(name.top)
+      await expect(value.left).toBeGreaterThanOrEqual(name.right)
+    }
+    await expect(
+      canvas.getByText("No amount reported").getBoundingClientRect().height
+    ).toBeLessThanOrEqual(
+      canvas.getByText("Limit reached").getBoundingClientRect().height
+    )
+    await expect(
+      canvas
+        .getAllByRole("meter")
+        .map((meter) => [
+          meter.getAttribute("aria-label"),
+          meter.getAttribute("aria-valuenow"),
+        ])
+    ).toEqual([
+      ["5-hour limit used", "12.5"],
+      ["Weekly limit (Sonnet) used", "100"],
+      ["Weekly limit used", "0"],
+    ])
+    await expect(section.querySelectorAll("[aria-valuenow]")).toHaveLength(3)
+  },
+}
+
+export const AccountLimitsNarrow: Story = {
+  ...AccountLimits,
+  globals: { viewport: { value: "mobile1" } },
 }
 
 export const Refresh: Story = {

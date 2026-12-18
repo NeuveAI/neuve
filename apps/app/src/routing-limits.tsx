@@ -1,10 +1,7 @@
-import { useSyncExternalStore } from "react";
-
 import { freshReport, remainingPercent } from "@neuve/runtime/allowance";
 import type { AccountStatus, LimitWindow } from "@neuve/runtime/status";
 
 import { accountDescription, accountsCopy, accountTime, currentLimits } from "./accounts-copy";
-import { host } from "./host";
 import { Status } from "./settings-layout";
 
 const ago = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
@@ -49,12 +46,6 @@ export function windowFacts(window: LimitWindow, now = Date.now()) {
 }
 
 /** Account-wide windows, which count all of an account's work, inside Ace or not. */
-export function LimitsView({ now = Date.now() }: { now?: number }) {
-	const accounts = useSyncExternalStore(host.subscribe, () => host.accounts);
-	const open = useSyncExternalStore(host.subscribe, () => host.status === "open");
-	return <Limits accounts={accounts} loading={open && accounts === undefined} now={now} />;
-}
-
 export function Limits({ accounts, loading, now = Date.now() }: {
 	accounts: readonly AccountStatus[] | undefined;
 	loading?: boolean;
@@ -94,10 +85,10 @@ function Window({ window, now }: { window: LimitWindow; now: number }) {
 	const used = window.status === "rejected" ? 100 : facts.left === undefined ? undefined : 100 - facts.left;
 	const track = "col-span-2 h-1.5 overflow-hidden rounded-full bg-muted @md:col-span-1";
 	return (
-		<div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 text-xs @md:grid-cols-[9rem_minmax(0,1fr)_6rem]">
-			<span>{facts.label}</span>
+		<div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 text-xs @md:grid-cols-[9rem_minmax(0,1fr)_8rem]">
+			<span className="min-w-0 [overflow-wrap:anywhere]">{facts.label}</span>
 			<span
-				className={`tabular-nums @md:order-last @md:text-right ${window.status === "rejected" ? "text-destructive" : ""}`}
+				className={`tabular-nums @md:col-start-3 @md:row-start-1 @md:text-right ${window.status === "rejected" ? "text-destructive" : ""}`}
 			>
 				{facts.amount}
 			</span>

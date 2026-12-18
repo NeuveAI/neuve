@@ -4,7 +4,7 @@ import { Button } from "@ace/ui";
 import type { ModelRef, RoutingUsage, RoutingView } from "@ace/host/protocol";
 
 import { host } from "./host";
-import { LimitsView } from "./routing-limits";
+import { Limits } from "./routing-limits";
 import { PolicyEditor } from "./routing-policy";
 import { Servers } from "./routing-servers";
 import { UsageView } from "./routing-usage";
@@ -17,6 +17,13 @@ const VIEWS: { value: View; label: string }[] = [
 	{ value: "routing", label: "Routing" },
 	{ value: "servers", label: "Servers" },
 ];
+
+/** The host's account windows, loading only while it is connected and has not reported them yet. */
+function LimitsView() {
+	const accounts = useSyncExternalStore(host.subscribe, () => host.accounts);
+	const open = useSyncExternalStore(host.subscribe, () => host.status === "open");
+	return <Limits accounts={accounts} loading={open && accounts === undefined} />;
+}
 
 /** The host's routing settings, read again whenever the host says its settings changed. */
 function useRouting(active: boolean) {
