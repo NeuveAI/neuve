@@ -212,6 +212,18 @@ test("recursive removal protects case variants and paths relative to home", () =
 		expect(commandDecision("rm -rf " + target, none, false, workspace), target).toBe("allow");
 });
 
+// An empty expansion can turn a cleanup into a recursive removal of the root or the checkout.
+test("recursive removal requires a target the channel can check before expansion", () => {
+	for (const command of ['rm -rf "$BUILD_DIR/"', 'rm -rf "$(echo /)"', "rm -r build $TARGET", 'sudo rm -R -- "${DIR}/"*',
+		'time rm --recursive "$HOME/$DIR"', 'rm -rf "${HOME:+/}"', 'rm -rf "${HOME}cache"', "sh -c 'rm -rf \"$DIR/\"'"]) {
+		for (const mode of ["default", "ask", "full-access"] as const)
+			expect(commandDecision(command, { ...none, mode, allow: ["*"] }, false), command).toHaveProperty("deny");
+	}
+	for (const command of ["rm -rf build/*", "rm -rf ~/scratch/build", 'rm -rf "$HOME/scratch/build"', 'rm -rf "${HOME}"/scratch/build',
+		"rm -rf '$DIR/'", 'rm -f "$FILE"', 'env NAME="$NAME" rm -r build'])
+		expect(commandDecision(command, none, false), command).toBe("allow");
+});
+
 test("only a verified owner saves permissions, and metadata agrees after reopening", async () => {
 	const fixture = await Fixture.create();
 	try {

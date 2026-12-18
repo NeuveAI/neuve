@@ -103,7 +103,7 @@ Give each shell pattern its own line. For example, put `git status *` and `bun t
 - Rules check the command an agent runs. Deny `curl *` won’t stop `bash fetch.sh` from calling curl. Ace cannot see inside scripts read from a file or pipe (`cat s.sh | sh`, `sh < s.sh`), including program names held in variables there.
 - Ace can miss commands in `trap`, shell aliases, interpreters such as `python3 -c`, other shells such as `csh -c` and `tcsh -c`, and wrappers such as `xcrun git` and `su -c`.
 - The push check misses other commands that update a remote, such as `git send-pack`. Ace doesn't read saved Git aliases or remote push settings. `--git-dir`, `GIT_DIR`, `HOME` and `XDG_CONFIG_HOME` can change which settings Git reads. Saving `core.hooksPath` or `core.sshCommand` with `git config` can make Git run other programs.
-- The path check can miss removals through `find / -delete`, a glob (`rm -rf /U*`), a computed path (`rm -rf $(echo /)`) or a change of folder (`cd / && rm -rf Users`).
+- For recursive `rm`, write the target directly. Ace recognizes a leading `~` or `$HOME` and refuses targets built from other variables or command output. The path check can miss removals through `find / -delete`, a glob (`rm -rf /U*`) or a change of folder (`cd / && rm -rf Users`).
 - Shell rules apply during tasks and work on approved plans. Plan mode keeps its separate read-only session. These settings never answer a question, approve a plan or decide a human-required review. Desktop tools have their own switch.
 
 ## Review settings

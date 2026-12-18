@@ -54,7 +54,7 @@ function longOption(arg: string, names: string[]) {
 	if (name.length > 2) return names.find(option => option.startsWith(name));
 }
 
-function destructive([program, ...args]: string[], coordinator: boolean, workspace?: Workspace): string | undefined {
+function destructive([program, ...args]: string[], coordinator: boolean, unresolved: boolean, workspace?: Workspace): string | undefined {
 	if (program === "git" && args[0] === "push") {
 		if (args.some(arg => /^(?:-[^-]*d|:)/.test(arg) || longOption(arg, deleteOptions)))
 			return "Deleting remote branches is blocked. Push only your lane branch.";
@@ -62,6 +62,7 @@ function destructive([program, ...args]: string[], coordinator: boolean, workspa
 			return "Only the coordinator of an approved plan can force-push. Integrate the remote changes and push normally.";
 	}
 	if (program === "rm" && args.some(arg => longOption(arg, ["--recursive"]) || /^-[^-]*[rR]/.test(arg))) {
+		if (unresolved) return "Write recursive removal targets literally so the channel can check them.";
 		if (args.some(arg => protectedFolder(arg, workspace)))
 			return "Recursive removal of a whole checkout, home or system folder is blocked. Name a specific subfolder.";
 	}
@@ -143,12 +144,12 @@ function wrappedCommand(args: string[], at: number) {
 }
 
 /**
- * Render each word as written, with every expansion still unexpanded. `expanded` holds the words with an
- * expansion. `computed` gives, per word, where the text the shell computes ends: the end of a quoted
+ * Render each word without expanding it. Only a plain leading HOME can be resolved by protectedFolder.
+ * `computed` gives, per word, where the text the shell computes ends: the end of a quoted
  * expansion, or Infinity when an unquoted expansion, glob or brace may change the whole word.
  */
 function shellWords(words: Word[], offset: number) {
-	const expanded = new Set<number>();
+	const expanded = new Map<number, "home" | "other">();
 	const computed = new Map<number, number>();
 	const args = words.map((w, index) => {
 		const at = index + offset;
@@ -160,7 +161,9 @@ function shellWords(words: Word[], offset: number) {
 					text += part.value;
 					if (!quoted && part.type === "Literal" && /[*?]|\[.*\]|\{.*(?:,|\.\.).*\}/.test(part.value)) computed.set(at, Infinity);
 				} else {
-					expanded.add(at);
+					const home = !text && part.type === "ParamExp" && part.param.value === "HOME" &&
+						!part.excl && !part.length && !part.index && !part.slice && !part.replace && !part.exp;
+					expanded.set(at, home ? "home" : "other");
 					// A nested shell reparses this text, so every expansion must still read as one.
 					text += part.type === "ParamExp" ? "$" + part.param.value : "$?";
 					computed.set(at, quoted ? Math.max(computed.get(at) ?? 0, text.length) : Infinity);
@@ -307,7 +310,8 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 				? gitCommand(args, first + 1, computed, forms)
 				: [program, ...args.slice(first + 1)];
 			if (!command) return "Use a literal Git subcommand and literal git push arguments so the channel can check the remote update.";
-			const block = destructive(command, coordinator, workspace);
+			const unresolved = [...expanded].some(([i, kind]) => i > first && (kind !== "home" || !/^\$HOME(?:\/|$)/.test(args[i]!)));
+			const block = destructive(command, coordinator, unresolved, workspace);
 			if (block) return block;
 			forms.add(command.join(" "));
 			for (const form of forms) {
