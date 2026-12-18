@@ -389,7 +389,7 @@ describe("stop, restart and uncertain effects", () => {
 
 	test("a restart during a shell command commits it as interrupted and never runs it again", async () => {
 		fixture = await Fixture.create();
-		const marker = join(fixture.root, "effects.log");
+		const marker = join(fixture.lane.path, "effects.log");
 		fixture.script(tool("bash", { command: `echo once >> '${marker}'; sleep 30` }, "call-shell"));
 		const watch = await fixture.watch();
 		await fixture.request({ op: "ask", author: OWNER, text: "run it", model: MODEL });
