@@ -37,6 +37,7 @@ type ForwardOutbox = Outbox & {
 	project: string; channel: string; lanes?: Pick<Place, "lanes" | "name">; log: Log;
 	/** The chat that holds the lane at `cwd` now; a chat that no longer holds it may not push it. */
 	holder(cwd: string): Promise<number | undefined>;
+	coordinates?(chat: number): boolean;
 };
 
 const remoteConfig = ["protocol.ext.allow=never"];
@@ -58,7 +59,7 @@ async function remoteTip(project: string, ref: string, tracking: string): Promis
 }
 
 /** Forwards only the arrived commits of the lane this chat holds and rolls refused updates back to the remote tip. */
-export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines, move, mark, refused, log, holder }: ForwardOutbox): Promise<string[]> {
+export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines, move, mark, refused, log, holder, coordinates }: ForwardOutbox): Promise<string[]> {
 	const branch = pushBranch(lanes, cwd);
 	const held = branch === undefined ? undefined : await holder(cwd).then(held => ({ held }), () => undefined);
 	const arrived = chatRefs(channel, chat, cwd).head;
@@ -107,6 +108,11 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 		// The chat forced when its pushes since the last forwarded one don't amount to a fast-forward.
 		const force = !zero.test(old) && !await ancestor(old, tip);
 		let lease = forwarded;
+		if (force && !coordinates?.(chat)) {
+			await refuse(ref, "Push refused. Only the coordinator of an approved plan can force-push. Integrate the remote changes and push normally.");
+			await move(ref, tip, forwarded);
+			continue;
+		}
 		if (force) {
 			// As a forced push from a checkout that just fetched: the lease is the branch's tip on the
 			// remote now, so only a commit that lands between this read and the push is kept.

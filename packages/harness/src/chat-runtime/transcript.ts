@@ -208,6 +208,7 @@ export function policy(
     deferredTools?: ReadonlyMap<string, string | undefined> | undefined;
     approvals?: boolean;
     attended?: boolean;
+    commands?: SessionPolicy["commands"];
   } = {},
 ): SessionPolicy {
   const sandboxed = where.ownTools === true;
@@ -243,7 +244,7 @@ export function policy(
     prompt.push(
       planning
         ? unavailable
-        : `${unavailable} Where these instructions ask you to use one of them first, such as starting a lane before changing files, work in your working folder with your own tools instead: it is the only folder you can write, and this chat's work belongs there. If the work needs one of them, say so in your reply.`,
+        : `${unavailable} Where these instructions ask you to use one of them first, such as starting a lane before changing files, use your own tools instead. Keep this chat's work in its working folder. If the work needs a withheld tool, say so in your reply.`,
     );
   }
   if (sandboxed && planning && served.some((tool) => tool.name === PLAN_TOOL)) {
@@ -259,6 +260,9 @@ export function policy(
     systemPrompt: prompt.filter(Boolean).join("\n\n"),
     tools: definitions(served, handle, where.deferredTools),
     approvalPolicy,
+    ...(sandboxed && !planning && where.commands
+      ? { commands: where.commands }
+      : {}),
     turnLimit: TurnLimit.parse(Number.MAX_SAFE_INTEGER),
     ...(model ? { model } : {}),
     ...(where.folder !== undefined && (sandboxed || mcpServers !== undefined)
@@ -276,6 +280,7 @@ export function policyKey(value: SessionPolicy): string {
     folder: value.folder,
     skillRoots: value.skillRoots,
     approvalPolicy: value.approvalPolicy,
+    commands: value.commands,
     mcpServers: value.mcpServers,
     tools: value.tools.map(
       ({ name, description, inputSchema, deferred, codexApp }) => ({

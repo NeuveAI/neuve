@@ -10,6 +10,57 @@ const loose = z.looseObject;
 const text = z.string();
 const nullable = <T extends z.ZodType>(schema: T) => schema.nullish();
 
+export function commandHookActive(
+  value: unknown,
+  hook: { key: string; hash: string; tool: string },
+) {
+  const entry = loose({
+    key: z.literal(hook.key),
+    currentHash: z.literal(hook.hash),
+    source: z.literal("sessionFlags"),
+    eventName: z.literal("preToolUse"),
+    handlerType: z.literal("mcpTool"),
+    matcher: z.literal("Bash"),
+    server: z.literal("neuve"),
+    tool: z.literal(hook.tool),
+    enabled: z.literal(true),
+    trustStatus: z.literal("trusted"),
+  });
+  return loose({
+    data: z.tuple([
+      loose({
+        hooks: z
+          .array(z.unknown())
+          .refine((hooks) =>
+            hooks.some((candidate) => entry.safeParse(candidate).success),
+          ),
+      }),
+    ]),
+  }).safeParse(value).success;
+}
+
+/** An automatic answer can approve one ordinary command, never an additional permission. */
+export const CommandGrant = z.strictObject({
+  kind: z.literal("command"),
+  threadId: text,
+  turnId: text,
+  itemId: text,
+  startedAtMs: z.number().optional(),
+  approvalId: z.null().optional(),
+  environmentId: z.enum(["local", "isolate"]).nullish(),
+  command: text.min(1),
+  cwd: text.min(1),
+  reason: text.nullish(),
+  commandActions: z.array(z.unknown()).nullish(),
+  proposedExecpolicyAmendment: z.array(text).nullish(),
+  proposedNetworkPolicyAmendments: z.null().optional(),
+  networkApprovalContext: z.null().optional(),
+  availableDecisions: z
+    .array(z.unknown())
+    .refine((items) => items.includes("accept"))
+    .nullish(),
+});
+
 export const Initialize = loose({ userAgent: text });
 
 export const ThreadAnswer = loose({

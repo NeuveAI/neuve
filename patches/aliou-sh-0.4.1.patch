@@ -1,0 +1,12 @@
+diff --git a/dist/index.js b/dist/index.js
+index bebd90425663edcc890b67e7c772f76935b3d2a3..0b1a7ada4fb2d2f5cf2401fddf8ab0d253657e44 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -3336,2 +3336,5 @@ function parseSimpleCommand(s) {
+-		if (s.matchWord()) {
+-			const token = s.peek();
++		// After the command name a standalone ! is an argument.
++		const literalBang = sawWord && s.matchOp("!");
++		if (s.matchWord() || literalBang) {
++			const next = s.peek();
++			const token = literalBang ? { ...next, type: "word", parts: [{ ...next, type: "lit" }] } : next;

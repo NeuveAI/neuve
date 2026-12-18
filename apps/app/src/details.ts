@@ -1,6 +1,14 @@
 import { useSyncExternalStore } from "react";
 
-import type { Build, Changes, GithubPull, Plan, PlanComment, WorkMessage } from "@ace/channel/protocol";
+import type {
+	Build,
+	ChannelPermissions,
+	Changes,
+	GithubPull,
+	Plan,
+	PlanComment,
+	WorkMessage,
+} from "@ace/channel/protocol";
 import type { ChannelInfo } from "@ace/host/protocol";
 
 import type { ShownReviews } from "./review-card";
@@ -33,6 +41,11 @@ export type Details = {
 	sharedLive?: boolean;
 	desktop?: boolean;
 	desktopLive?: boolean;
+	permissions?: ChannelPermissions;
+	/** Whether the watch reports permissions; older hosts can't set them. */
+	permissionsLive?: boolean;
+	/** Whether the channel's tools run inside its sandbox rather than on its host. */
+	isolated?: boolean;
 	/** Shows the chat's Diff tab, opening one when none is open, at `file` when it changed. */
 	diff?: (file?: string) => void;
 	/** The shown chat's plans, oldest first, once its transcript has loaded. */

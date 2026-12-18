@@ -13,7 +13,7 @@ const invalidChat = {
 	message: "NEUVE_ACE_CHAT is malformed. Expected <channel id>/<chat number>.",
 };
 
-async function run(command: readonly [string, ...string[]], chatEnvironment?: string) {
+async function run(command: readonly [string, ...string[]], chatEnvironment?: string, isolated = false) {
 	const root = await scratch();
 	const home = join(root, "ace");
 	const lanes = join(root, "lanes");
@@ -37,7 +37,7 @@ async function run(command: readonly [string, ...string[]], chatEnvironment?: st
 			await mkdir(directory, { recursive: true });
 			await writeFile(join(directory, "channel.json"), JSON.stringify({
 				version: 2, id, name, owner: OWNER, local: true, prefix, named: true,
-				project: source, created: 0,
+				project: source, created: 0, ...(isolated ? { isolated: true } : {}),
 			}));
 		}
 		const preload = command[0] === "review"
@@ -98,6 +98,12 @@ test("ace ls lists channels with a malformed chat identity", async () => {
 	});
 }, 20_000);
 
+test("the agent access confirmation names this machine only for commands that run here", async () => {
+	const command = ["agents", "refusal", "on"] as const;
+	expect((await run(command)).stdout).toContain("Teammates can run commands as you on this machine.");
+	expect((await run(command, undefined, true)).stdout).toContain("Teammates can run commands with this channel's permissions.");
+}, 20_000);
+
 test("ace ask --detach accepts an agent author", async () => {
 	expect(await run(["ask", "refusal", "--detach", "Hello"], `${target}/7`)).toEqual({
 		code: 0, stdout: '{"chat":1,"submission":14,"entry":13}\n', stderr: "", author: "agent@7",
@@ -124,6 +130,7 @@ test.each([
 test.each([
 	[["answer", "refusal", "--choice", "1", "enter-plan"], "person_required", "Only a person can answer this request."],
 	[["rename", "refusal", "renamed"], "owner_required", "Only the owner can rename the channel"],
+	[["agents", "refusal", "on"], "owner_required", "Only the owner can change sharing"],
 ] as const)("ace %j reports the channel refusal with its reason and exit 1", async (command, reason, message) => {
 	expect(await run(command, `${target}/7`)).toEqual({
 		code: 1, stdout: "",

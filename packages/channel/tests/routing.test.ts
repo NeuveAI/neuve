@@ -148,6 +148,34 @@ test("chat estimates distinguish an explicit zero from calls with missing rates,
 	expect((await run.channel.info()).chats[0]?.usage).toEqual(mixed);
 });
 
+// Changing the model or reopening a channel must not change who can run a command.
+test("an automatically routed chat keeps the channel's Deny rule through a restart", async () => {
+	const { run, config, server, wait } = await setup({ nonTurnModels: () => createModels() });
+	config.policy.rules = [{ name: "Local work", purpose: "chat", prefer: [route], fallback: "hold" }];
+	const permissions = { mode: "default" as const, deny: ["touch denied"], ask: [], allow: ["touch *"] };
+	await run.request({ op: "permissions", author: OWNER,
+		previous: { shared: false, isolated: false, permissions: { mode: "default", deny: [], ask: [], allow: [] } }, permissions });
+	for (const call of ["first", "reopened"]) {
+		const watch = await run.watch({ op: "watch", approvals: true });
+		server.appendResponses([
+			fauxAssistantMessage(fauxToolCall("bash", { command: "touch denied" }, { id: call }), { stopReason: "toolUse" }),
+			fauxAssistantMessage("Stopped"),
+		]);
+		expect(await wait(await run.request(ask))).toBe("done");
+		expect(await watch.until("result", event => event.call === call)).toMatchObject({ error: true, text: expect.stringContaining("channel permission") });
+		expect(await Bun.file(join(run.lane.path, "denied")).exists()).toBe(false);
+		expect(await run.channel.info()).toMatchObject({ permissions, chats: [{ model: route, decision: { rule: "Local work" } }] });
+		await watch.stop();
+		if (call === "first") {
+			config.policy.rules = [];
+			await run.restart();
+		}
+	}
+	expect(run.log.filter(row => row.event === "command.permission").map(row => row.fields?.decision)).toEqual(["deny", "deny"]);
+	expect(server.state.callCount).toBe(4);
+	expect(run.faux.state.callCount).toBe(0);
+});
+
 // A late receipt can change the total in every open chat even when no caption text arrived.
 test("a late receipt invalidates the channel total once, without replay or a new chat event", async () => {
 	const { run, harness } = await setup();
@@ -163,7 +191,7 @@ test("a late receipt invalidates the channel total once, without replay or a new
 	for (const [watch, id] of [[main, ROOT_CONVERSATION_ID], [sibling, chat]] as const) {
 		const hints = watch.of("metadata").filter(event => event.usageChanged);
 		expect(hints).toHaveLength(1);
-		expect(hints[0]?.chat).toBe(id);
+		expect(hints[0]).toMatchObject({ chat: id, isolated: false, permissions: { mode: "default" } });
 		const frame = { id: 1, event: hints[0] };
 		expect(parseFrame(JSON.stringify(frame))).toEqual(frame);
 		expect(watch.of("recap")).toHaveLength(0);

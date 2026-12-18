@@ -154,7 +154,20 @@ export const ApprovalRequestsDefinition = {
 /** An @mention in message text; the channel counts what the app links, so both use this one. */
 export const MENTION = /(?<=^|\s)@([a-zA-Z0-9_-]+)/g;
 
+/** Shell command patterns are channel-wide. Deny wins over Ask, which wins over Allow. */
+export type ChannelPermissions = {
+	mode: "default" | "ask" | "full-access";
+	allow: string[];
+	ask: string[];
+	deny: string[];
+};
+
+/** The permission settings and execution boundary the owner saw before confirming a change. */
+export type ChannelAccess = { permissions: ChannelPermissions; shared: boolean; isolated: boolean };
+
 export type ChannelInfo = Metadata & {
+	permissions?: ChannelPermissions;
+	isolated?: boolean;
 	id: string;
 	/** Directory of the project checkout lanes are created from. */
 	project: string;
@@ -763,8 +776,9 @@ export type Request =
 	 */
 	| { op: "build-stop"; author: string; build: string }
 	| { op: "build-merge"; author: string; build: string; number: number; head: string }
-	| { op: "share"; author: string; shared: boolean }
+	| { op: "share"; author: string; shared: boolean; previous?: ChannelAccess }
 	| { op: "desktop"; author: string; enabled: boolean }
+	| { op: "permissions"; author: string; permissions: ChannelPermissions; previous: ChannelAccess }
 	| { op: "rename"; author: string; name: string }
 	/** Tell the chat's other watchers that the author is writing. Nothing is stored. */
 	| { op: "typing"; chat?: ChatId; author: string }
@@ -934,7 +948,7 @@ export type Event =
 	 * missing settings do not establish support for changing them. On watches with captions,
 	 * `usageChanged` asks clients to refresh the channel totals when work settles after a run.
 	 */
-	| ({ kind: "metadata"; chat: ChatId; shared?: boolean; desktop?: boolean; usageChanged?: true } & Metadata)
+	| ({ kind: "metadata"; chat: ChatId; shared?: boolean; desktop?: boolean; permissions?: ChannelPermissions; isolated?: boolean; usageChanged?: true } & Metadata)
 	/** The replayed transcript has been sent; later events are live. */
 	| {
 		kind: "live";

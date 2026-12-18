@@ -1,6 +1,7 @@
 import type { Context } from "@earendil-works/chord";
 import type { Models } from "@earendil-works/pi-ai";
 import type { ConversationId, PromptSection } from "@earendil-works/pi-durable";
+import type { ChannelPermissions } from "./protocol";
 import { LanesDoc } from "./lanes";
 import type { IsPlanning } from "./plan-mode";
 
@@ -23,6 +24,7 @@ export function environment(
 		models: Pick<Models, "getModel">;
 		used: (chat: ConversationId, context: Context) => Promise<number | undefined>;
 	},
+	permissions?: () => ChannelPermissions,
 ): PromptSection {
 	return {
 		key: "ace-environment",
@@ -45,6 +47,8 @@ export function environment(
 			const shell = native
 				? plan ? "runtime's own shell, read-only in Plan mode" : "runtime's own shell"
 				: "Ace's bash tool";
+			const rules = hasShell && !plan ? permissions?.() : undefined;
+			const mode = rules?.mode === "full-access" ? "Full access" : rules?.mode === "ask" ? "Ask before running unmatched commands" : "Default";
 			const folder = env?.cwd ?? agent.cwd;
 			const lanes = (await read.snapshot(LanesDoc, context))?.lanes ?? {};
 			const lane = Object.entries(lanes).find(([, lane]) => lane.path === folder);
@@ -65,6 +69,9 @@ export function environment(
 				`Role: ${role(conversationId)}. Working folder: ${folder ?? "unknown"}. Git branch: ${branch ?? "unknown"}.`,
 				`Model: ${modelName ?? "unknown"}. Effort: ${agent.thinkingLevel ?? "default"}. Context used: ${contextUsage}.`,
 				`Work lane: ${lane?.[0] ?? "none recorded for this folder"}.${lane ? " Load the Neuve skill." : ""} Runtime shell: ${hasShell ? `available (${shell})` : "unavailable"}.`,
+				...(rules
+					? [`Channel permissions: ${mode}. Ace checks shell commands and handles permission requests. Run routine work directly. Respect a refusal and continue other allowed work.`]
+					: []),
 				"Ace serves the channel, threads, work log, plan and tools. Neuve is the neuve command, its skill, reviews and the desk.",
 			].join("\n");
 		},

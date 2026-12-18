@@ -6,7 +6,7 @@ import { RefusalReasonSchema, ReviewRangeSchema, ReviewStateSchema, ReviewStatus
 import type { ReviewCard } from "./review-cards";
 
 import { EffortSchema } from "./effort";
-import { ApprovalAnswerSchema, ChatModeSchema, ModelRefSchema } from "./parse";
+import { ApprovalAnswerSchema, ChannelPermissionsSchema, ChatModeSchema, ModelRefSchema } from "./parse";
 import { CHANNEL_REFUSAL_REASONS, ChannelRefusal, type AgentFailure, type ApprovalRequest, type Build, type ErrorFrame, type Event, type Frame, type Plan, type PlanComment, type WorkMessage } from "./protocol";
 
 export { ApprovalAsked as ApprovalAskedSchema };
@@ -247,6 +247,8 @@ export const EventSchema = z.discriminatedUnion("kind", [
 		...base,
 		shared: z.boolean().optional(),
 		desktop: z.boolean().optional(),
+		permissions: ChannelPermissionsSchema.optional(),
+		isolated: z.boolean().optional(),
 		usageChanged: z.literal(true).optional(),
 		name: text,
 		summary: text,
