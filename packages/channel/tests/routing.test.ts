@@ -128,20 +128,26 @@ test("chat estimates distinguish an explicit zero from calls with missing rates,
 	const rates = defineExtension({
 		name: "endpoint-prices",
 		hooks: [hook(GenerationTask, { afterResponse(message) {
+			if (message.content.some(part => part.type === "text" && part.text === "Unsent")) {
+				message.usage = Object.assign(fauxAssistantMessage("").usage, { neuveUnsent: true });
+				return;
+			}
 			if (price !== undefined) Object.assign(message.usage.cost, { neuvePriced: true, input: price, total: price });
 		} })],
 	});
 	const { run, config, server, wait } = await setup({ priced: () => true, extension: { extensions: [rates] } });
 	config.policy.enabled = false;
-	server.setResponses(["Free", "Metered", "Unknown"].map(text => fauxAssistantMessage(text)));
+	server.setResponses(["Free", "Metered", "Unsent", "Unknown"].map(text => fauxAssistantMessage(text)));
 	const send = async () => {
 		expect(await wait(await run.request({ ...ask, model: route }))).toBe("done");
 		return (await run.channel.info()).chats[0]?.usage;
 	};
 	expect((await send())?.cost).toBe(0);
 	price = 0.125;
-	expect((await send())?.cost).toBe(0.125);
+	const priced = await send();
+	expect(priced?.cost).toBe(0.125);
 	price = undefined;
+	expect(await send()).toEqual(priced);
 	const mixed = await send();
 	expect(mixed).not.toHaveProperty("cost");
 	await run.restart();

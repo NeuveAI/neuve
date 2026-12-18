@@ -53,11 +53,13 @@ function observation() {
 	};
 }
 
-function optionsFor(endpoint: Endpoint, options: StreamOptions, key?: string, effort = endpoint.verified?.reasoningEffort): StreamOptions {
+function optionsFor(endpoint: Endpoint, options: StreamOptions, key: string | undefined, {
+	effort = endpoint.verified?.reasoningEffort, beforeSend,
+}: { effort?: "none" | undefined; beforeSend?: () => void }): StreamOptions {
 	if (!key && endpoint.auth === "key") throw new Error("Add the endpoint key and retry.");
 	return {
 		...options, apiKey: key ?? "keyless", headers: endpointHeaders(endpoint),
-		fetch: endpointFetch(endpoint, options.fetch), maxRetries: 0, cacheRetention: "none",
+		fetch: endpointFetch(endpoint, options.fetch, undefined, beforeSend), maxRetries: 0, cacheRetention: "none",
 		maxTokens: Math.min(options.maxTokens ?? endpoint.maxOutputTokens, endpoint.maxOutputTokens),
 		async onPayload(payload, model) {
 			const body = (await options.onPayload?.(payload, model)) ?? payload;
@@ -115,7 +117,7 @@ async function qualify(endpoint: Endpoint, key: string | undefined, transport: t
 	async function run(context: Context, options: OpenAICompletionsOptions = {}) {
 		const seen = observation();
 		const message = await completions.stream(model, normalizeContext(context), {
-			...optionsFor(endpoint, {...options, signal: deadline, maxTokens: 192, fetch: transport}, key, effort),
+			...optionsFor(endpoint, {...options, signal: deadline, maxTokens: 192, fetch: transport}, key, {effort}),
 			onProviderStreamEvent: seen.observe,
 		}).result();
 		if (deadline.aborted) throw new Error("Endpoint check cancelled or timed out.");
@@ -160,17 +162,30 @@ export type EndpointAvailable = (endpoint: Endpoint) => Promise<boolean>;
 function provider(endpoint: Endpoint, available: EndpointAvailable) {
 	const model = endpointModel(endpoint);
 	const ref = endpointRef(endpoint);
-	const run: ProviderStreams["stream"] = (target, context, options = {}) => {
+	function checkAccess() {
 		enforceRoute(ref);
 		const pause = retryNotice(endpointRetryAt(ref), Date.now());
 		if (pause) throw new Error(pause);
+	}
+	const run: ProviderStreams["stream"] = (target, context, options = {}) => {
 		if (target.id !== model.id) throw new Error("This endpoint does not offer that model.");
 		const seen = observation();
 		const stream = createAssistantMessageEventStream();
 		let liteLlm = false;
-		const opts = optionsFor(endpoint, options, endpoint.auth === "key" ? options.apiKey : undefined);
+		let sent = false;
+		const opts = optionsFor(endpoint, options, endpoint.auth === "key" ? options.apiKey : undefined, {
+			beforeSend() {
+				checkAccess();
+				sent = true;
+			},
+		});
 		const source = completions.stream(model, context, {
 			...opts,
+			onPayload(payload, current) {
+				// Reject before capture, inside the stream so the local refusal keeps its accounting marker.
+				checkAccess();
+				return opts.onPayload?.(payload, current);
+			},
 			onResponse: async (response, current) => {
 				liteLlm = !!response.headers["x-litellm-call-id"];
 				await options.onResponse?.(response, current);
@@ -196,6 +211,7 @@ function provider(endpoint: Endpoint, available: EndpointAvailable) {
 						// Pi represents missing rates and an explicit zero price with the same numeric total.
 						if (endpoint.rates) Object.assign(message.usage.cost, {neuvePriced: true});
 					}
+					if (!sent) Object.assign(message.usage, {neuveUnsent: true});
 					// Keep the gateway's USD amount separate from pi's per-category estimate.
 					if (liteLlm && seen.usage.liteLlmCostUsd !== undefined)
 						Object.assign(message.usage.cost, {neuveReportedUsd: seen.usage.liteLlmCostUsd});
@@ -211,6 +227,7 @@ function provider(endpoint: Endpoint, available: EndpointAvailable) {
 					let errorMessage = content.length < event.error.content.length
 						? "The server stopped while sending a tool call. Ace did not run that call."
 						: "The endpoint failed to return a complete response. Check its availability and limits.";
+					if (!sent) errorMessage = "The endpoint changed or was removed, or this request could not be sent. Check routing.";
 					try { errorMessage = retryNotice(endpointRetryAt(ref), Date.now()) ?? errorMessage; }
 					catch { /* Report the original failure when no retry deadline can be read. */ }
 					stream.push({...event, error: {...event.error, content, errorMessage}});
@@ -227,7 +244,7 @@ function provider(endpoint: Endpoint, available: EndpointAvailable) {
 			check: async () => endpoint.auth === "none" || await available(endpoint) ? {type: "api_key", source: endpoint.auth} : undefined,
 			resolve: async () => {
 				const apiKey = await resolveEndpointKey(endpoint);
-				return apiKey || endpoint.auth === "none" ? {source: endpoint.auth, auth: {apiKey}} : undefined;
+				return apiKey || endpoint.auth === "none" ? {source: endpoint.auth, auth: apiKey ? {apiKey} : {}} : undefined;
 			},
 		}},
 		api: {stream: run, streamSimple: (target, context, options) => run(target, context, options)},

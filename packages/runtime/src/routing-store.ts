@@ -360,12 +360,72 @@ export function endpointRetryAt(
 /** A bad server clock or a duration in the wrong unit must not disable a deployment indefinitely. */
 const MAX_SERVER_WAIT_MS = 24 * 60 * 60 * 1_000;
 
+type WrapTransport = (send: typeof fetch) => typeof fetch;
+const atWire = Symbol("transport inside capture");
+type ObservedFetch = typeof fetch & {
+  [atWire]?: (wrap: WrapTransport) => typeof fetch;
+};
+
+/** Keep request recording outside the last access check and response recording outside throttle publication. */
+export function observeTransport(
+  send: ObservedFetch,
+  observe: WrapTransport,
+): typeof fetch {
+  return Object.assign(observe(send), {
+    [atWire]: (wrap: WrapTransport) =>
+      observe(send[atWire]?.(wrap) ?? wrap(send)),
+  });
+}
+
 /** Keep the SDK and the capture transport on the approved path. Redirects require a new explicit destination. */
 export function endpointFetch(
   endpoint: Endpoint,
-  fetcher: typeof fetch = globalThis.fetch,
+  fetcher: ObservedFetch = globalThis.fetch,
   home = isolatedSettings() ?? homedir(),
+  beforeSend?: () => void,
 ): typeof fetch {
+  const wire: WrapTransport = (send) =>
+    Object.assign(
+      async (
+        input: Parameters<typeof fetch>[0],
+        init?: Parameters<typeof fetch>[1],
+      ) => {
+        init?.signal?.throwIfAborted();
+        beforeSend?.();
+        const result = await send(input, init);
+        if (!result.ok) {
+          const received = Date.now();
+          void result.body?.cancel().catch(() => {});
+          const requested = retryAfterAt(
+            result.headers.get("retry-after"),
+            received,
+          );
+          const until =
+            requested === undefined
+              ? undefined
+              : Math.min(requested, received + MAX_SERVER_WAIT_MS);
+          const delay =
+            until && until > received
+              ? Math.ceil((until - received) / 1000)
+              : 0;
+          if (
+            delay &&
+            until &&
+            endpoint.verified &&
+            (result.status === 429 || result.status === 503)
+          ) {
+            rememberRetry(home, endpointRef(endpoint), Math.ceil(until));
+          }
+          return new Response(null, {
+            status: result.status,
+            headers: delay ? { "retry-after": String(delay) } : {},
+          });
+        }
+        return result;
+      },
+      { preconnect: send.preconnect },
+    );
+  const transport = fetcher[atWire]?.(wire) ?? wire(fetcher);
   return Object.assign(
     async (
       input: Parameters<typeof fetch>[0],
@@ -388,7 +448,7 @@ export function endpointFetch(
       }
       if (endpoint.auth === "key" && !headers.has("authorization"))
         throw new Error("An endpoint API key is required.");
-      const result = await fetcher(request.url, {
+      return transport(request.url, {
         method: request.method,
         body: await request.text(),
         signal: request.signal,
@@ -396,33 +456,6 @@ export function endpointFetch(
         redirect: "error",
         credentials: "omit",
       });
-      if (!result.ok) {
-        const received = Date.now();
-        void result.body?.cancel().catch(() => {});
-        const requested = retryAfterAt(
-          result.headers.get("retry-after"),
-          received,
-        );
-        const until =
-          requested === undefined
-            ? undefined
-            : Math.min(requested, received + MAX_SERVER_WAIT_MS);
-        const delay =
-          until && until > received ? Math.ceil((until - received) / 1000) : 0;
-        if (
-          delay &&
-          until &&
-          endpoint.verified &&
-          (result.status === 429 || result.status === 503)
-        ) {
-          rememberRetry(home, endpointRef(endpoint), Math.ceil(until));
-        }
-        return new Response(null, {
-          status: result.status,
-          headers: delay ? { "retry-after": String(delay) } : {},
-        });
-      }
-      return result;
     },
     { preconnect: fetcher.preconnect },
   );

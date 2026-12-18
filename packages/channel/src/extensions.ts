@@ -5,7 +5,7 @@ import { AssistantEntry, type ConversationId, type Cursor, type EntryRecord, typ
 	type Harness, type Registry, type ToolRegistration, type UsageState } from "@earendil-works/pi-durable";
 import { recordedCost, sumUsd } from "@neuve/runtime/routing";
 import { AuxiliaryUsageEntry } from "./captions";
-import { amounts, fields, incomplete, NativeDiagnostic, NativeTurns, responseKey, total, UsageOverlap, type Tokens } from "./native-usage";
+import { amounts, fields, incomplete, NativeDiagnostic, NativeTurns, responseKey, total, unsent, UsageOverlap, type Tokens } from "./native-usage";
 import type { Effort, ModelRef, Usage } from "./protocol";
 import type { Log } from "./log";
 import { type IsPlanning, planTools } from "./plan-mode";
@@ -91,7 +91,7 @@ export function usageReceipt(entry: EntryRecord, chat: ConversationId) {
 	const message = reply?.role === "assistant" ? reply : undefined;
 	const source = aux ?? message;
 	const model = aux?.model ?? (message && { provider: message.provider, modelId: message.model });
-	if (!source?.usage || !model) return;
+	if (!source?.usage || !model || unsent(model.provider, source.usage)) return;
 	const native = source.api === "neuve-runtime";
 	const account = message && "neuveAccount" in message && typeof message.neuveAccount === "string" ? message.neuveAccount : undefined;
 	const { input, output, cacheRead, cacheWrite, cost } = source.usage;

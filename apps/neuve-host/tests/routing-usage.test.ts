@@ -55,6 +55,25 @@ const reply = {
 	responseModel: "real-model", neuveRoute: decision, neuveAccount: "lab",
 };
 
+test("a locally stopped chat is absent from usage while a server refusal and measured work still count", async () => {
+	const { storage } = setup();
+	const session = createSession(await openNodeSqliteStorage(storage));
+	try {
+		await session.commit(async tx => {
+			const { id: chat } = await tx.createConversation({ ownership: { kind: "ownerless" } });
+			for (const [responseId, value] of [
+				["blocked", { ...outputOnly(0), neuveUnsent: true }],
+				["refused", outputOnly(0)],
+				["measured", { ...reply.usage, neuveUnsent: true }],
+			] as const) {
+				await tx.appendEntry(AssistantEntry, chat, { model: [{ ...reply, responseId, usage: value }] });
+			}
+		}, context);
+		const { rows } = await routingUsage();
+		expect(rows.map(r => [r.calls, r.partial, r.costUsd])).toEqual([[1, true, null], [1, undefined, 0.1]]);
+	} finally { await session.close(context); }
+});
+
 test("a server that names the model by file path keeps its usage and decision without publishing the path", async () => {
 	const { storage } = setup();
 	const session = createSession(await openNodeSqliteStorage(storage));

@@ -9,6 +9,16 @@ export const amounts = (usage: CallTokenUsage): Tokens => ({
 });
 
 export const total = (u: Tokens) => u.input + u.output + u.cacheRead + u.cacheWrite;
+
+/** Skip only explicit local refusals. An HTTP failure can cost money even when every counter is zero. */
+export function unsent(provider: string, value: Tokens & {
+	neuveUnsent?: boolean | undefined;
+	cost?: { total: number; neuveReportedUsd?: number | undefined } | undefined;
+}) {
+	return isEndpoint(provider) && value.neuveUnsent === true && !total(value) &&
+		!value.cost?.total && value.cost?.neuveReportedUsd === undefined;
+}
+
 export const incomplete = (provider: string, value: Tokens & { neuvePromptOnly?: boolean | undefined }) =>
 	isEndpoint(provider)
 		? (!value.input && !value.cacheRead && !value.cacheWrite) || (!value.output && !value.neuvePromptOnly)

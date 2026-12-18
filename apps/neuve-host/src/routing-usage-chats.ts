@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { incomplete, NativeDiagnostic, NativeTurns, responseKey, UsageOverlap } from "@ace/channel/native-usage";
+import { incomplete, NativeDiagnostic, NativeTurns, responseKey, unsent, UsageOverlap } from "@ace/channel/native-usage";
 import { AccountName, accountForProvider } from "@neuve/runtime/account";
 import { recordedCost } from "@neuve/runtime/routing";
 import { amounts, attribution, count, model, Projection, tokens, total } from "./routing-usage-rows";
@@ -28,7 +28,7 @@ const ledgers = `SELECT d.owner_id AS chat, r.kind, r.content
 	AND r.seq = (SELECT max(seq) FROM document_revisions WHERE document_id = d.id)`;
 
 const at = count.max(8_640_000_000_000_000).transform(stamp => new Date(stamp).toISOString());
-const piUsage = tokens.extend({ neuvePromptOnly: z.boolean().optional(), cost: z.object({
+const piUsage = tokens.extend({ neuvePromptOnly: z.boolean().optional(), neuveUnsent: z.boolean().optional(), cost: z.object({
 	total: z.number().nonnegative(), neuvePriced: z.boolean().optional(), neuveReportedUsd: z.number().nonnegative().optional(),
 }).optional() });
 const entry = attribution.extend({
@@ -73,8 +73,9 @@ export function chatUsage(
 			report.gaps.add(missing);
 			continue;
 		}
-		last.set(chat, call.at);
 		const { provider, modelId } = call.model;
+		if (unsent(provider, call.usage)) continue;
+		last.set(chat, call.at);
 		const key = call.work === "chat" ? chat + "/models/" + provider + "/" + modelId : chat + "/tools/caption";
 		accounted.include(key, call.usage, call.usage.cost?.total ?? 0);
 		const native = call.api === "neuve-runtime";

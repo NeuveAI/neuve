@@ -13,6 +13,7 @@ import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { defineDoc, defineEntry, UsageDoc, type ConversationId, type Tx, type UsageState } from "@earendil-works/pi-durable";
 import { auxiliaryOutputTokens } from "@neuve/runtime/routing";
 import type { StoredDecision } from "./model-settings";
+import { unsent } from "./native-usage";
 
 import type { ModelRef } from "./protocol";
 
@@ -245,6 +246,7 @@ async function complete(
 		signal,
 		...(reasoning ? { reasoning } : {}),
 	});
+	if (unsent(model.provider, reply.usage)) return;
 	const actual = reply.responseModel ?? reply.model;
 	const diagnostics = reply.diagnostics?.flatMap(({ type, timestamp, details }) => {
 		if (!details || type !== "neuve.turn" && type !== "neuve.usage") return [];
