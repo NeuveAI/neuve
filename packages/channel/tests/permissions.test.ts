@@ -202,8 +202,9 @@ test("recursive removal checks the resolved target with or without a trailing sl
 // Case aliases, home expansion and abbreviated options can name the same recursive removal.
 test("recursive removal protects case variants and paths relative to home", () => {
 	const workspace = { folder: "/w/lane", project: "/w/project" };
+	const otherHome = relative(homedir(), "/home/other");
 	for (const target of ["/users/x", "/USERS/X", "/library", "/W/LANE", "../PROJECT", "/W", "build/.GIT",
-		"~/../x", "$HOME/../x", '"$HOME"/../x', "${HOME}/../x", '"${HOME}/../x"', "~", "$HOME", "$PWD"])
+		`~/${otherHome}`, `$HOME/${otherHome}`, `"$HOME"/${otherHome}`, `\${HOME}/${otherHome}`, `"\${HOME}/${otherHome}"`, "~", "$HOME", "$PWD"])
 		expect(commandDecision("rm -rf " + target, none, false, workspace), target).toHaveProperty("deny");
 	for (const option of ["--recursiv", "--rec", "--r"])
 		expect(commandDecision("rm " + option + " --force /", none, false, workspace), option).toHaveProperty("deny");
