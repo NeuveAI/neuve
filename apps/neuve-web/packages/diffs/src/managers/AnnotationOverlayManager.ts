@@ -203,6 +203,11 @@ interface OverlayItem {
   pinsWidth: number;
 }
 
+/** The room an anchor row keeps clear of its pins (style.css). */
+function setPinsWidth(row: HTMLElement, width: number): void {
+  row.style.setProperty('--diffs-overlay-pins-width', `${Math.ceil(width)}px`);
+}
+
 const SIDE_ORDER: Record<AnnotationSide, number> = {
   deletions: 0,
   additions: 1,
@@ -884,6 +889,10 @@ export class AnnotationOverlayManager {
         getOverlayAnchorKey(expandedEntry) === item.anchorKey;
       for (const element of this.host.findRenderedRowElements(item.anchor)) {
         element.setAttribute('data-overlay-anchor', '');
+        // A re-rendered row keeps its pins' room from the first frame, so
+        // wrapped code never reflows (and moves the rows below) until the
+        // next layout.
+        if (item.pinsWidth > 0) setPinsWidth(element, item.pinsWidth);
         if (expanded) element.setAttribute('data-overlay-anchor-expanded', '');
         if (item.anchorKey === this.activeAnchorKey) {
           element.setAttribute('data-overlay-anchor-active', '');
@@ -1041,10 +1050,7 @@ export class AnnotationOverlayManager {
       // NEUVE FORK: a host that lays the pins over the code can keep the
       // anchor row's text clear of them (CSS); unused beside the code.
       for (const row of this.host.findRenderedRowElements(item.anchor)) {
-        row.style.setProperty(
-          '--diffs-overlay-pins-width',
-          `${Math.ceil(item.pinsWidth)}px`
-        );
+        setPinsWidth(row, item.pinsWidth);
       }
       item.element.dataset.position = entry.source;
       // Only animate moves of items that were already placed, so the first
