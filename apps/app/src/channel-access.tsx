@@ -142,9 +142,8 @@ function AccessToggle({ label, value, live, owner, pending, description, childre
 const MODE_NAMES = { default: "Default", ask: ASK_FIRST, "full-access": "Full access" } as const;
 
 /** Opens the channel's permissions once the watch reports them; older hosts don't. */
-function PermissionsButton({ mode, owner, onClick }: {
+function PermissionsButton({ mode, onClick }: {
 	mode?: ChannelPermissions["mode"];
-	owner: boolean;
 	onClick: () => void;
 }) {
 	const state = mode ? MODE_NAMES[mode] : "Unknown";
@@ -169,11 +168,7 @@ function PermissionsButton({ mode, owner, onClick }: {
 					</span>
 				}
 			/>
-			<TooltipContent className="max-w-72 flex-col items-start">
-				<p className="font-medium">Permissions: {state}</p>
-				{mode && !owner && <p>Only the channel owner can change these.</p>}
-				{!mode && <p>Waiting for live settings. Older hosts need a Neuve update.</p>}
-			</TooltipContent>
+			<TooltipContent>Permissions: {state}</TooltipContent>
 		</Tooltip>
 	);
 }
@@ -258,7 +253,6 @@ export function ChannelAccess({ channel, user }: { channel: Listing; user: strin
 			)}
 			<PermissionsButton
 				mode={access?.permissions.mode}
-				owner={owner}
 				onClick={() => setEditing((count) => count + 1)}
 			/>
 			{editing > 0 && access && (
@@ -284,9 +278,9 @@ export function ChannelAccess({ channel, user }: { channel: Listing; user: strin
 							{confirming?.access?.permissions.mode === "full-access"
 								&& ` Full access is on. Commands and file changes run automatically${
 									!confirming.access.isolated && placement(channel).kind !== "cloud"
-										? ", with your files, credentials and network,"
-										: ","
-								} subject to Ask and Deny rules and built-in blocks.`}
+										? ", with your files, credentials and network"
+										: ""
+								}.`}
 						</DialogDescription>
 					</DialogHeader>
 					{shareStale && (

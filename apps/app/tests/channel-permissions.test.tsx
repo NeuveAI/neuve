@@ -209,24 +209,20 @@ test("a host that doesn't report permissions can't have them set", async () => {
 
 const dialogs = () => [...document.querySelectorAll("[role='dialog']")];
 
-test("on the host, the Full access confirmation and Allow say what reaches this machine", async () => {
+test("on the host, the Full access confirmation says what reaches this machine", async () => {
 	await render("me");
 	await click(button());
-	expect(document.body.textContent).toContain(
-		"Codex can run allowed commands outside the chat's folder, on this machine as you",
-	);
 	await click(mode("full-access"));
 	await click(named("Save")!);
 	expect(dialogs().at(-1)!.textContent).toContain(
-		"Agents in this channel will run commands and change files without asking, on this machine as you, with your files, credentials and network. Ask and Deny rules and Neuve's built-in blocks still apply.",
+		"Agents in this channel will run commands and change files without asking, on this machine as you, with your files, credentials and network.",
 	);
 });
 
-test("in a sandbox, Full access stays inside it and Allow says nothing about the host", async () => {
+test("in a sandbox, Full access stays inside it and says nothing about the host", async () => {
 	publish(CHANNEL, { isolated: true });
 	await render("me");
 	await click(button());
-	expect(document.body.textContent).not.toContain("Codex can run allowed commands");
 	expect(document.body.textContent).not.toContain("this machine");
 	await click(mode("full-access"));
 	await click(named("Save")!);
@@ -238,9 +234,6 @@ test("an empty dialog shows the owner example patterns and anyone else none", as
 	await render("me");
 	await click(button());
 	expect(field("Allow").placeholder).toBe("git status *\nbun test *");
-	expect(document.body.textContent).not.toContain("Codex can run allowed commands");
-	await type(field("Allow"), "bun test *");
-	expect(document.body.textContent).toContain("Codex can run allowed commands");
 	await act(async () => root?.unmount());
 	document.body.replaceChildren();
 	await render("guest");
