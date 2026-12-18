@@ -381,7 +381,7 @@ export const ChipHoverLights: Story = {
     await waitFor(() => expect(retries).toBeVisible(), { timeout: 3000 })
     await userEvent.hover(retries)
     await waitFor(() => expect(lit(root, 30)).toBe(true))
-    const phraseTint = tint(root, 30)
+    const phraseTint = await tint(root, 30)
     await userEvent.unhover(retries)
     await waitFor(() => expect(lit(root, 30)).toBe(false))
     const source = canvas.getByRole("button", { name: "Source, lines 29–36" })
@@ -391,7 +391,11 @@ export const ChipHoverLights: Story = {
       expect(lit(root, 36)).toBe(true)
     })
     await expect(lit(root, 37)).toBe(false)
-    await expect(tint(root, 30)).toBe(phraseTint)
+    // The same tint, but for the last digit Chrome rounds a mixed colour to.
+    const sourceTint = await tint(root, 30)
+    await expect(sourceTint.text).toEqual(phraseTint.text)
+    for (const [index, value] of sourceTint.numbers.entries())
+      await expect(value).toBeCloseTo(phraseTint.numbers[index]!, 5)
     await userEvent.unhover(source)
     await waitFor(() => expect(lit(root, 29)).toBe(false))
     // Keyboard focus lights too: Tab from the wait phrase to the Doc chip.

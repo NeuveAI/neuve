@@ -27,10 +27,11 @@ import {
  * loaded header's sizes, so it wraps where that header wraps and the page
  * holds still when it arrives. Each page's header differs: the Reviews
  * page's breadcrumb is "Reviews" alone, with no Agents
- * control; a batch's (overview, desk, lineage) is the branch and
- * the commit, then the Agents control. On a phone (narrower than 600px)
- * both take the header's two rows (app-header.tsx), the breadcrumb below
- * the controls.
+ * control; a batch's (overview, desk, lineage) is the branch, reserved
+ * at a 20-character name's width, and the commit, then the Agents control.
+ * A longer branch wraps only where the reserved one does, shortened to the
+ * room its row has. On a phone (narrower than 600px) both take the header's
+ * two rows (app-header.tsx), the breadcrumb below the controls.
  */
 function HeaderSkeleton({ page }: { page: "reviews" | "batch" }) {
   const batch = page === "batch"
@@ -46,13 +47,13 @@ function HeaderSkeleton({ page }: { page: "reviews" | "batch" }) {
       <span
         className={cn(
           "flex min-w-0 items-center gap-2 max-[600px]:order-last max-[600px]:h-[21px] max-[600px]:w-auto max-[600px]:basis-full",
-          batch ? "h-[20.4px] w-[315px]" : "h-[18.6px] w-[54px]"
+          batch ? "h-[20.4px] w-[198px]" : "h-[18.6px] w-[54px]"
         )}
       >
         <Skeleton
           className={cn(
             "h-4 max-[600px]:min-w-0",
-            batch ? "w-[220px]" : "w-[54px]"
+            batch ? "w-[126px]" : "w-[54px]"
           )}
         />
         {batch && <Skeleton className="h-5 w-16 shrink-0" />}

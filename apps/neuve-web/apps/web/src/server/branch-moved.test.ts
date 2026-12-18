@@ -7,8 +7,9 @@
 // later review's range holds, so a wrong answer from git hides work a person still has to decide,
 // or keeps finished work in the way. These run the git reads on real repositories: a merge, a
 // squash merge of a branch tip that holds the reviewed head, a stacked pair squashed as one, a head
-// on no branch (a ref of Neuve's own doesn't count), a head the repository doesn't hold, and a
-// range still open; and which reviewed commits descend from which. A git failure must never read as
+// on no branch (a ref of Neuve's own doesn't count), an isolated chat's commit held by its door ref
+// until the chat rewrites it, a head the repository doesn't hold, and a range still open; and which
+// reviewed commits descend from which. A git failure must never read as
 // "gone" (that would empty the list), and a change already on the default branch before a branch
 // forked is not that branch landing. A branch rebased with a changed commit leaves its older head
 // gone, which is how only the newest review of a rebased branch counts. A rebase keeps each
@@ -271,6 +272,43 @@ test("a directory git can't read says nothing: no range is gone, and the load fa
       "how the ranges ended"
     )
   ).toEqual(new Map())
+})
+
+test("an isolated chat's commit on its door ref stays open until the chat rewrites it", async () => {
+  const at = mkdtempSync(join(tmpdir(), "range-chat-"))
+  directories.push(at)
+  git(at, "init", "--quiet", "-b", "main")
+  commit(at, "base")
+  git(at, "update-ref", "refs/remotes/origin/main", "main")
+  git(
+    at,
+    "symbolic-ref",
+    "refs/remotes/origin/HEAD",
+    "refs/remotes/origin/main"
+  )
+  // The door brings a chat's commit in under its own ref, never a branch.
+  git(at, "checkout", "--quiet", "--detach")
+  const chat = "refs/neuve/agents/0eeb3a94e21d-1-6c1f2a"
+  const reviewed = commit(at, "chat")
+  git(at, "update-ref", chat, reviewed)
+  git(at, "update-ref", `${chat}-work`, reviewed)
+  git(at, "update-ref", `refs/neuve/reviews/${reviewed}`, reviewed)
+  git(at, "checkout", "--quiet", "main")
+  const ended = async () =>
+    Object.fromEntries(
+      await rangeReads().rangeEnds(at, [
+        { cycleId: "chat", baseRef: "main", headOid: reviewed },
+      ])
+    )
+  expect(await ended()).toEqual({})
+
+  // The chat amends its commit: the door's ref moves, and the reviewed head is on no ref that
+  // counts, even while a stale copy of its working tree still sits on it.
+  git(at, "checkout", "--quiet", "--detach", reviewed)
+  git(at, "commit", "--quiet", "--amend", "-m", "chat, amended")
+  git(at, "update-ref", chat, "HEAD")
+  git(at, "checkout", "--quiet", "main")
+  expect(await ended()).toEqual({ chat: "gone" })
 })
 
 test("a change the default branch had before the branch forked is not the branch landing", async () => {

@@ -508,6 +508,17 @@ export const RailLongLane: Story = {
  */
 export const RailLongLanePhone: Story = {
   args: { data: longRailDeskFixture },
+  parameters: {
+    viewport: {
+      options: {
+        phone375: {
+          name: "Phone 375",
+          styles: { width: "375px", height: "812px" },
+          type: "mobile",
+        },
+      },
+    },
+  },
   globals: { viewport: { value: "phone375", isRotated: false } },
   decorators: [
     withReviewDeskState({

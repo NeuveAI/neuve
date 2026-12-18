@@ -2,7 +2,8 @@
 // holds its live-updates stream keeps one. Only a real browser shows that limit, so these drive
 // Chrome against the built desk: many pages open, one tab through many pages with Back and
 // Forward, a change reaching the page in front and a page returned to, and the page comparing
-// the stream's mark with the one its own data was read at.
+// the stream's mark with the one its own data was read at. The waiting card's heading sits centred
+// against Open next at desktop and phone widths: only a laid-out page shows where it sits.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 
 import { findChrome, launchChrome } from "./chrome"
@@ -207,5 +208,63 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
       allShows(landed),
       "the list returned to reloads for the review that landed"
     )
+  }, 120_000)
+
+  test("the waiting card's heading sits centred, beside Open next or above it", async () => {
+    await fresh()
+    // A review of a commit only a side branch holds still waits on the person.
+    const git = (...args: string[]) =>
+      Bun.spawnSync([
+        "git",
+        "-C",
+        repository.directory,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        ...args,
+      ])
+    git("checkout", "--quiet", "-b", "side")
+    git("commit", "--quiet", "--allow-empty", "-m", "side")
+    await land()
+    const card = await open("", "the waiting list loads")
+    await card.until(
+      `document.querySelector("section[aria-label='Waiting on you'] a")`,
+      "the card offers Open next"
+    )
+    // Pixels from the card's edges to its content, and between the heading's and the button's
+    // middles when they share a row.
+    const MEASURE = `(() => {
+      const card = document.querySelector("section[aria-label='Waiting on you']")
+      const box = card.getBoundingClientRect()
+      const [heading, next] = [card.querySelector("p"), card.querySelector("a")].map((e) => e.getBoundingClientRect())
+      const middle = (r) => r.top + r.height / 2
+      return {
+        above: Math.round(Math.min(heading.top, next.top) - box.top),
+        below: Math.round(box.bottom - Math.max(heading.bottom, next.bottom)),
+        offset: next.top < heading.bottom ? Math.round(Math.abs(middle(heading) - middle(next))) : 0,
+        lines: Math.round(heading.height / parseFloat(getComputedStyle(card.querySelector("p")).lineHeight)),
+      }
+    })()`
+    for (const width of [1280, 375, 300]) {
+      await card.send("Emulation.setDeviceMetricsOverride", {
+        width,
+        height: 800,
+        deviceScaleFactor: 1,
+        mobile: width < 600,
+      })
+      const at = await card.evaluate<{
+        above: number
+        below: number
+        offset: number
+        lines: number
+      }>(MEASURE)
+      expect({ width, above: at.above, offset: at.offset }).toEqual({
+        width,
+        above: at.below,
+        offset: 0,
+      })
+      if (width === 300) expect(at.lines).toBe(2)
+    }
   }, 120_000)
 })

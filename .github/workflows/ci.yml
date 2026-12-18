@@ -105,7 +105,8 @@ jobs:
         group:
           [
             packages,
-            browser,
+            browser-1,
+            browser-2,
             cli-1,
             cli-2,
             harness-1,
@@ -175,8 +176,8 @@ jobs:
       - name: Run the CI plan
         # Each heavy suite uses file shards on separate Linux runners, so one shard can use both
         # CPUs without starving another shard's scan children. The browser group runs the browser
-        # tests; the packages group owns all other tests, typechecks and formatting. Every
-        # selected part runs even after a failure.
+        # tests, their files split between two runners; the packages group owns all other tests,
+        # typechecks and formatting. Every selected part runs even after a failure.
         run: |
           bun --no-env-file --eval '
             import { ciPlan } from "./scripts/ci-plan.ts";
@@ -187,15 +188,17 @@ jobs:
             const browser = /^test-browser-/;
             const parts = group === "packages"
               ? plan.filter(part => !heavy.test(part.id) && !browser.test(part.id))
-              : group === "browser"
+              : group.startsWith("browser")
               ? plan.filter(part => browser.test(part.id))
               : plan.filter(part => part.id === `test-neuve-${group.split("-")[0]}`);
             if (parts.length === 0) throw new Error(`No check parts selected for ${group}`);
             for (const part of parts) {
-              const whole = group === "packages" || group === "browser";
-              if (!whole && part.testArguments === undefined)
+              const whole = group === "packages";
+              if (!whole && !group.startsWith("browser") && part.testArguments === undefined)
                 throw new Error(`No test arguments for ${part.id}`);
-              const command = whole ? part.command : [
+              const command = whole ? part.command : group.startsWith("browser")
+                ? [...part.command, `--shard=${group.split("-")[1]}/2`]
+                : [
                 process.execPath, "--no-env-file", `${process.cwd()}/scripts/test-budget.ts`,
                 "./tests", ...part.testArguments,
                 `--shard=${group.split("-")[1]}/${group.startsWith("cli") ? 2 : 8}`,

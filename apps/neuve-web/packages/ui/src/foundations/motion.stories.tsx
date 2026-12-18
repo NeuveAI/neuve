@@ -405,14 +405,19 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-/** CSS reads the same value motion.ts holds, for every TIMING key. */
+/**
+ * CSS reads the same value motion.ts holds, for every TIMING key, however the
+ * stylesheet writes it (a minified one writes 120ms as .12s).
+ */
 async function expectTimingInCss(canvasElement: HTMLElement) {
   const root = getComputedStyle(document.documentElement)
   for (const [key, value] of Object.entries(TIMING))
     await expect(
-      root.getPropertyValue(`--nv-dur-${cssName(key)}`).trim(),
+      CSSNumericValue.parse(
+        root.getPropertyValue(`--nv-dur-${cssName(key)}`).trim()
+      ).to("ms").value,
       `TIMING.${key}`
-    ).toBe(`${value}ms`)
+    ).toBeCloseTo(value, 9)
   const rows = canvasElement.querySelectorAll("[data-motion-token^='dur-']")
   await expect(rows.length).toBe(Object.keys(TIMING).length)
   for (const delay of CSS_DELAYS)

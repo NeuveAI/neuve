@@ -948,18 +948,14 @@ const R1_AUTHOR = { kind: "agent" as const, agent: R1 }
  * The admins unit with comments that name no lines: the reviewer's on its
  * second change (its row), the reviewer's and Rosa's on the whole unit,
  * under the briefing; and Records' note that a later decision of Rosa's was
- * not brought forward, first in the briefing, in Records' words.
+ * not brought forward, as a gap about the unit, in Records' words.
  */
 export const wholeUnitCommentsDeskFixture: ReviewDeskData = {
   ...undecidedSectionDeskFixture,
   unit: {
     ...undecidedSectionDeskFixture.unit,
-    briefing: [
-      {
-        kind: "text",
-        text: "A person's latest decision on a change in this unit wasn't brought forward, because the change differs here. A person decides it again. ",
-      },
-      ...undecidedSectionDeskFixture.unit.briefing,
+    gaps: [
+      "A person's latest decision on a change in this unit wasn't brought forward, because the change differs here. A person decides it again.",
     ],
     sections: undecidedSectionDeskFixture.unit.sections!.map((section, i) =>
       i === 2

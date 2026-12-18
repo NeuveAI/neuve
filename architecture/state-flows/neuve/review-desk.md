@@ -6,7 +6,7 @@ The batch overview shows a person what a batch holds and what waits on them. The
 
 Reach every behaviour here by running `neuve review desk` in a repository that is set up, then opening the address it prints. The Reviews list is the first page. A batch opens its overview and a unit opens the desk.
 
-Many behaviours of the desk's own controls are exercised only by Storybook stories, which no CI job runs. Those rows read "None today".
+Many behaviours of the desk's own controls are exercised only by Storybook stories, which CI plays in Chrome on every code change. Rows with no test of their own read "None today".
 
 ## Flow
 

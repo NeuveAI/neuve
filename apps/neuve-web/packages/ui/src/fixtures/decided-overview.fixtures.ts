@@ -162,13 +162,16 @@ export const agentChangesOnlyOverviewFixture: BatchOverviewData = {
   ...agentChangesOf(suggestedUnits),
 }
 
-/** Every human-required unit decided, one with changes requested. */
-export const oneRequestedOverviewFixture = withDecisions([
-  [YOU, "changes_requested"],
-  [YOU, "approved"],
-  [ANA, "approved"],
-  [YOU, "approved"],
-])
+/** Every human-required unit decided, one with changes requested; every agent approved. */
+export const oneRequestedOverviewFixture = withDecisions(
+  [
+    [YOU, "changes_requested"],
+    [YOU, "approved"],
+    [ANA, "approved"],
+    [YOU, "approved"],
+  ],
+  { agentsApproved: true }
+)
 
 /** The branch now points past the head the batch reviewed (a3f9c2e). */
 export const branchMovedStartFixture: ReviewStart =

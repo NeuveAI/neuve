@@ -64,9 +64,14 @@ const preview: Preview = {
   // Hydrating the rail writes browser storage; without this a story seeded
   // collapsed would leave every later story collapsed. Viewed files likewise:
   // a seeded or clicked Viewed would fold files in every later desk story.
-  beforeEach: () => {
+  // The faces load before the story renders, so no check measures a fallback
+  // font or sees the swap move the page.
+  beforeEach: async () => {
     localStorage.removeItem(RAIL_COLLAPSED_STORAGE_KEY)
     localStorage.removeItem(VIEWED_FILES_STORAGE_KEY)
+    for (const family of ["Geist Variable", "Geist Mono Variable"])
+      if ((await document.fonts.load(`1em "${family}"`)).length === 0)
+        throw new Error(`No ${family} face loaded`)
   },
 }
 

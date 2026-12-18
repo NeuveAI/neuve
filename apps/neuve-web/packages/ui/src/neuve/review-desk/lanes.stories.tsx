@@ -531,7 +531,8 @@ export const CarriedRequestOnSuggestedWorkDark: Story = {
 /**
  * Comments that name no lines: the reviewer's on the change it names (its
  * row), the reviewer's and Rosa's on the whole unit under the briefing,
- * each with its author. Records' note about the unit leads the briefing.
+ * each with its author. Records' note about the unit is listed as a gap
+ * above the briefing.
  */
 export const WholeUnitComments: Story = {
   args: deskAt(wholeUnitCommentsDeskFixture),
