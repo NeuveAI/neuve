@@ -154,7 +154,7 @@ function Disconnected() {
 		return (
 			<>
 				This browser isn't signed in to your host. Run <code>{refusal.command} open</code>{" "}
-				on that Mac, or open its sign-in link again.
+				on that host, or open its sign-in link again.
 			</>
 		);
 	}
