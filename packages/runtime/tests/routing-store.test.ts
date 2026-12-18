@@ -422,4 +422,30 @@ test("a removed branch cannot make a permitted field look unevaluated to the ser
       unevaluatedProperties: false,
     }),
   ).toEqual({ type: "object", allOf: [{}] });
+  const entry = { $ref: "#/$defs/entry" };
+  expect(
+    endpointSchema({
+      $defs: { entry: guarded },
+      properties: { file: { ...entry, unevaluatedProperties: false } },
+    }),
+  ).toEqual({ $defs: { entry: {} }, properties: { file: entry } });
+});
+
+test("the server never follows a pointer into a removed branch", () => {
+  const choice = { type: "string", pattern: "^file$" };
+  const schema = {
+    properties: {
+      kind: { oneOf: [choice, { const: "directory" }] },
+      copy: { $ref: "#/properties/kind" },
+      file: { $ref: "#/properties/kind/oneOf/0" },
+    },
+  };
+  expect(endpointSchema(schema)).toEqual({
+    properties: {
+      kind: { anyOf: [{ type: "string" }, { const: "directory" }] },
+      copy: schema.properties.copy,
+      file: {},
+    },
+  });
+  expect(schema.properties.file.$ref).toBe("#/properties/kind/oneOf/0");
 });

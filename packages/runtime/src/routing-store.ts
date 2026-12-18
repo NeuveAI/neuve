@@ -255,9 +255,16 @@ export function endpointSchema(schema: unknown): unknown {
         widen();
         continue;
       }
-      // A reference can point to a relaxed definition elsewhere in this schema.
-      if (key === "$ref" || key === "$dynamicRef" || key === "$recursiveRef")
-        widen();
+      if (key === "$ref" || key === "$dynamicRef" || key === "$recursiveRef") {
+        // A relaxed target can change what counts as evaluated here. Only paths
+        // through named schemas are guaranteed to survive a branch rewrite.
+        changed.add(key);
+        if (
+          typeof value !== "string" ||
+          !/^#(?:\/(?:\$defs|definitions|properties)\/[^/%]*)*$/.test(value)
+        )
+          continue;
+      }
       const child = (item: unknown) => visit(item, () => changed.add(key));
       if (schemaMaps.has(key) && value && typeof value === "object") {
         wire[key] = Object.fromEntries(
