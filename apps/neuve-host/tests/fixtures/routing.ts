@@ -204,8 +204,10 @@ try {
 	} finally { Bun.secrets.get = get; }
 	assert.deepEqual((await settings()).automatic, ref);
 	const enabled = {...saved.config.policy, enabled:true, defaultModel:ref, automatic:[ref]};
+	const beforeRejected = client.settingsVersion;
 	await assert.rejects(client.request({op:"routing-policy",version:before.version,policy:enabled}),/changed/);
 	await assert.rejects(client.request({op:"routing-policy",version:saved.version,policy:{...enabled,defaultModel:{...ref,modelId:"absent"}}}),/configured/);
+	assert.equal(client.settingsVersion, beforeRejected);
 	const active = await client.request<RoutingView>({op:"routing-policy",version:saved.version,policy:enabled});
 	assert.equal((await settings()).routingDefault, true);
 	assert.equal((await settings()).automatic, undefined);
@@ -288,6 +290,18 @@ try {
 	assert.deepEqual((await cli(["preview"],{task:{purpose:"chat"}}) as RouteDecision).model, workspace);
 	assert.throws(() => parseModel("endpoint:llama"), /tested endpoint/);
 	assert.equal(await Bun.secrets.get(endpointSecret(endpoint)),null);
+	// A saved removal must reach open Settings even when the keychain refuses cleanup.
+	const second = await client.request<RoutingView>({...connect, version:removed.version});
+	const seen = client.settingsVersion;
+	const forget = Bun.secrets.delete;
+	try {
+		Bun.secrets.delete = async () => { throw new Error("locked"); };
+		await assert.rejects(client.request({op:"routing-remove",version:second.version,endpointId:endpoint.id}), /old key could not be removed/);
+		assert.equal(client.settingsVersion, seen + 1);
+		assert.deepEqual((await client.request<RoutingView>({op:"routing"})).config.endpoints, []);
+	} finally {
+		Bun.secrets.delete = forget;
+	}
 	const count = attempts.length;
 	assert.equal((await ask()).stopReason,"error");
 	assert.equal(attempts.length,count);

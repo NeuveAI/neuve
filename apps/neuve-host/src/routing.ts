@@ -126,7 +126,7 @@ async function credential(config: RoutingConfig, target: Destination, supplied?:
 }
 
 type Edit = Extract<RoutingRequest, {version: string}>;
-async function edit(request: Edit, signal: AbortSignal) {
+async function edit(request: Edit, signal: AbortSignal, changed: () => void) {
 	const config = ensureEditable(request.version);
 	const {policy} = config;
 	let next: RoutingConfig;
@@ -185,12 +185,16 @@ async function edit(request: Edit, signal: AbortSignal) {
 		});
 		throw error;
 	}
-	log("info", "routing.changed", {operation: request.op, before: request.version, after: routingVersion(next)});
-	if (remove) {
-		await Bun.secrets.delete(endpointSecret(remove)).catch(() => {
-			throw new Error("The endpoint changed but the old key could not be removed from the keychain.");
-		});
-		endpointKeyChanged(remove);
+	try {
+		log("info", "routing.changed", {operation: request.op, before: request.version, after: routingVersion(next)});
+		if (remove) {
+			await Bun.secrets.delete(endpointSecret(remove)).catch(() => {
+				throw new Error("The endpoint changed but the old key could not be removed from the keychain.");
+			});
+			endpointKeyChanged(remove);
+		}
+	} finally {
+		changed();
 	}
 	return view();
 }
@@ -220,8 +224,7 @@ export async function routingRequest(request: RoutingRequest, changed: () => voi
 			const {outcome} = await changes.run({
 				scope: "routing", key: request.version, signal,
 				run: async shared => {
-					const view = await edit(request, shared);
-					changed();
+					const view = await edit(request, shared, changed);
 					return {kind: "succeeded", value: {intent, view}};
 				},
 			});
