@@ -1,4 +1,4 @@
-import { parse, type SimpleCommand, type TimeClause, type Word, type WordPart } from "@aliou/sh";
+import { parse, type Assignment, type DeclClause, type SimpleCommand, type TimeClause, type Word, type WordPart } from "@aliou/sh";
 import { homedir } from "node:os";
 import { basename, normalize, resolve } from "node:path";
 import type { ChannelPermissions } from "./protocol";
@@ -37,11 +37,21 @@ function protectedFolder(arg: string, workspace?: Workspace) {
 	return [workspace.folder, workspace.project].some(root => root === target || root.startsWith(target + "/"));
 }
 
+const forceOptions = ["--force", "--force-with-lease", "--force-if-includes"];
+const deleteOptions = ["--mirror", "--delete", "--prune"];
+
+/** Git accepts abbreviated long options. Count ambiguous prefixes too, but leave the -- separator alone. */
+function pushOption(arg: string, names: string[]) {
+	if (!arg.startsWith("--")) return;
+	const name = arg.split("=", 1)[0];
+	if (name.length > 2) return names.find(option => option.startsWith(name));
+}
+
 function destructive([program, ...args]: string[], coordinator: boolean, workspace?: Workspace): string | undefined {
 	if (program === "git" && args[0] === "push") {
-		if (args.some(arg => /^(?:--(?:mirror|delete|prune)|-[^-]*d.*|:.*)$/.test(arg)))
+		if (args.some(arg => /^(?:-[^-]*d|:)/.test(arg) || pushOption(arg, deleteOptions)))
 			return "Deleting remote branches is blocked. Push only your lane branch.";
-		if (!coordinator && args.some(arg => /^(?:--force(?:-with-lease(?:=.*)?|-if-includes)?|-[^-]*f.*|\+.*)$/.test(arg)))
+		if (!coordinator && args.some(arg => /^(?:-[^-]*f|\+)/.test(arg) || pushOption(arg, forceOptions)))
 			return "Only the coordinator of an approved plan can force-push. Integrate the remote changes and push normally.";
 	}
 	if (program === "rm" && args.some(arg => arg === "--recursive" || /^-[^-]*[rR]/.test(arg))) {
@@ -76,6 +86,8 @@ function wrappedCommand(args: string[], at: number) {
 		const flag = args[i++]!;
 		if (flag === "--") break;
 		if (name === "command" && /^-p*[vV]/.test(flag)) return;
+		if (name === "env" && /^(-[^-]*S|--split-string(?:=|$))/.test(flag))
+			return "Write the command directly without env -S so the channel can check it.";
 		if (options.includes(flag)) i++;
 	}
 	if (name === "timeout") i++; // duration
@@ -114,27 +126,78 @@ function shellWords(words: Word[], offset: number) {
 	return { args, expanded, computed };
 }
 
-/** Keep global Git options out of the matched subcommand, but check push defaults they supply. */
-function gitCommand(args: string[], index: number, expanded: Set<number>, computed: Map<number, number>, forms: Set<string>) {
+/** Global options from git(1). Only an attached value belongs to --exec-path. */
+const gitOptions = new Map<string, "flag" | "value" | "config">([
+	...["-v", "--version", "-h", "--help", "--exec-path", "--html-path", "--man-path", "--info-path",
+		"-p", "--paginate", "-P", "--no-pager", "--no-replace-objects", "--no-lazy-fetch", "--no-optional-locks",
+		"--no-advice", "--bare", "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs"]
+		.map(option => [option, "flag"] as const),
+	...["-C", "--git-dir", "--work-tree", "--namespace", "--attr-source", "--list-cmds"]
+		.map(option => [option, "value"] as const),
+	["-c", "config"], ["--config-env", "config"],
+]);
+
+/** Match the subcommand without global options. Only display and identity settings can be ignored on pushes. */
+function gitCommand(args: string[], index: number, computed: Map<number, number>, forms: Set<string>) {
 	const defaults: string[] = [];
-	let dynamic = false;
+	let unreadablePush = false;
 	while (args[index]?.startsWith("-")) {
 		const flag = args[index++]!;
-		if (["-C", "--git-dir", "--work-tree", "--namespace", "--exec-path"].includes(flag)) index++;
-		if (/^--config-env=remote\..+\.(push|mirror)=/i.test(flag)) dynamic = true;
-		if (!flag.startsWith("-c")) continue;
-		const config = flag === "-c" ? args[index++] ?? "" : flag.slice(2);
-		const push = /^remote\..+\.push=(.+)$/i.exec(config);
-		if (push) defaults.push(push[1]!);
-		if (/^remote\..+\.mirror(?:=(?:true|yes|on|1))?$/i.test(config)) defaults.push("--mirror");
-		if (/^remote\..+\.(push|mirror)=/i.test(config) && expanded.has(index - 1)) dynamic = true;
+		const name = flag.startsWith("-c") ? "-c" : flag.split("=", 1)[0];
+		const kind = gitOptions.get(name);
+		if (!kind || computed.get(index - 1) === Infinity) return;
+		if (flag === "--exec-path" && index < args.length) return;
+		if (kind === "flag") continue;
+		const value = flag === name ? args[index++] : flag.slice(name === "-c" ? 2 : name.length + 1);
+		if (value === undefined || computed.get(index - 1) === Infinity) return;
+		if (kind === "value") continue;
+		if (computed.has(index - 1)) return;
+		const key = value.split("=", 1)[0].trim();
+		if (/^(?:alias|include|includeif)\./i.test(key)) return;
+		if (/^(?:(?:color|user|advice)\.|core\.quotepath$)/i.test(key)) continue;
+		const remote = name === "-c" && /^remote\.[^=]+\.(push|mirror)(?:=(.*))?$/i.exec(value);
+		if (!remote) unreadablePush = true;
+		else if (remote[1].toLowerCase() === "push") {
+			if (remote[2]) defaults.push(remote[2]);
+			else unreadablePush = true;
+		} else if (!/^(?:false|no|off|0|)$/i.test(remote[2] ?? "true")) defaults.push("--mirror");
 	}
 	if (computed.has(index)) return;
 	const command = ["git", ...args.slice(index)];
 	if (command[1] !== "push") return command;
-	if (dynamic || [...expanded].some(arg => arg > index)) return;
+	if (unreadablePush || [...computed.keys()].some(arg => arg > index)) return;
 	if (defaults.length) forms.add(command.join(" "));
-	return command.concat(defaults);
+	// A coordinator's force-push still has to satisfy rules written with the full option name.
+	const literal = command.concat(defaults);
+	forms.add(literal.join(" "));
+	return literal.map(arg => {
+		const option = pushOption(arg, forceOptions);
+		return option ? arg.replace(/^[^=]+/, option) : arg;
+	});
+}
+
+/** A shell reads -c's script from the first operand after option processing. */
+function shellScript(args: string[], first: number, computed: Map<number, number>) {
+	const refusal = "Write the shell options and the script after -c literally so the channel can check them.";
+	let command = false;
+	let i = first + 1;
+	while (i < args.length) {
+		if (computed.has(i)) return refusal;
+		const flag = args[i];
+		if (!/^[-+]/.test(flag)) break;
+		i++;
+		if (flag === "--" || flag === "-") break;
+		if (/^--(noprofile|norc|posix|login|restricted|verbose|noediting)$/.test(flag)) continue;
+		if (flag !== "--rcfile" && flag !== "--init-file") {
+			if (!/^[-+][a-zA-Z]+$/.test(flag) || /[oO]./.test(flag)) return refusal;
+			if (flag.startsWith("-") && flag.includes("c")) command = true;
+			if (!/[oO]$/.test(flag)) continue;
+		}
+		if (i >= args.length || computed.has(i) || /^[-+]/.test(args[i])) return refusal;
+		i++;
+	}
+	if (!command) return;
+	return i < args.length && !computed.has(i) ? i : refusal;
 }
 
 /** Parse shell structure without expanding variables or executing any part of the command. */
@@ -142,6 +205,10 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 	let ask = false;
 	let allowed = true;
 	let calls = 0;
+	// Assignments and commands can be visited in either order, including across nested shells.
+	let usesGit = false;
+	let gitConfig = false;
+	const configVariable = (word: string) => /^GIT_CONFIG(?:_\w+)?(?:=|$)/.test(word);
 	function inspect(text: string, depth: number): string | undefined {
 		if (depth > 8) return "Too many nested shells. Run the inner commands directly.";
 		const pending: unknown[] = [parse(text, { dialect: "bash" }).ast];
@@ -152,6 +219,8 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 			for (const value of Object.values(node)) if (value && typeof value === "object") pending.push(value);
 			if (!("type" in node)) continue;
 			if (node.type === "Redirect" || node.type === "Assignment") allowed = false;
+			if (node.type === "Assignment") gitConfig ||= configVariable((node as Assignment).name);
+			if (node.type === "DeclClause") gitConfig ||= shellWords((node as DeclClause).args ?? [], 0).args.some(configVariable);
 			if (node.type === "TimeClause") {
 				// Bash parses the time keyword separately and leaves -p with the command.
 				const { command, pos } = node as TimeClause;
@@ -175,6 +244,9 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 					return "Write the program name literally so the channel can check it. Quote any variable in its folder.";
 				const next = wrappedCommand(args, first);
 				if (next === undefined) break;
+				if (typeof next === "string") return next;
+				if (["env", "sudo"].includes(basename(args[first])))
+					gitConfig ||= args.slice(first + 1, next).some(word => word.includes("=") && configVariable(word));
 				if (wrappers >= 8) return "Too many nested commands. Run the inner command directly.";
 				allowed = false;
 				first = next;
@@ -183,8 +255,9 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 				if (start && end) forms.add(text.slice(start.offset, end.offset));
 			}
 			const program = basename(args[first]!);
+			usesGit ||= program === "git";
 			const command = program === "git"
-				? gitCommand(args, first + 1, expanded, computed, forms)
+				? gitCommand(args, first + 1, computed, forms)
 				: [program, ...args.slice(first + 1)];
 			if (!command) return "Use a literal Git subcommand and literal git push arguments so the channel can check the remote update.";
 			const block = destructive(command, coordinator, workspace);
@@ -202,12 +275,12 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 			}
 			// Inspect a nested shell's command string before considering any automatic grant.
 			if (/^(?:bash|sh|zsh|dash|ksh)$/.test(program)) {
-				const option = command.findIndex(arg => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(arg));
-				const script = option > 0 && command[option + 1];
-				if (script) {
-					if (option !== 1 || command.length !== 3 || !/^(?:\/(?:usr\/)?bin\/)?\w+$/.test(args[first]!))
+				const script = shellScript(args, first, computed);
+				if (typeof script === "string") return script;
+				if (script !== undefined) {
+					if (script !== first + 2 || command.length !== 3 || !/^(?:\/(?:usr\/)?bin\/)?\w+$/.test(args[first]!))
 						allowed = false;
-					const nested = inspect(script, depth + 1);
+					const nested = inspect(args[script], depth + 1);
 					if (nested) return nested;
 					continue;
 				}
@@ -224,6 +297,7 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 	} catch {
 		return { deny: "Could not read the shell command. Split it into simpler commands and try again." };
 	}
+	if (usesGit && gitConfig) return { deny: "Run Git without environment configuration so the channel can check the command." };
 	if (ask) return "ask";
 	if (rules.mode === "full-access" || (calls > 0 && allowed)) return "allow";
 	return rules.mode === "ask" ? "ask" : "default";

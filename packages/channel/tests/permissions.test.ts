@@ -69,6 +69,56 @@ test("the channel also checks the push options supplied by Git configuration", (
 	expect(commandDecision('git -C "$PWD" push origin feature', full, false)).toBe("ask");
 });
 
+// Only this checker stops an agent from forcing a push or bypassing Deny with spellings Git and shells accept.
+test("Git options, configuration and shell wrappers preserve the decision across permission modes", () => {
+	const none: ChannelPermissions = { mode: "full-access", allow: [], ask: [], deny: [] };
+	const guide: ChannelPermissions = { ...rules, allow: ["git status *", "bun test *"], deny: ["git push origin main"] };
+	const policies: ChannelPermissions[] = [
+		none, { ...guide, mode: "full-access" }, guide, { ...guide, allow: ["git *"], ask: [] }, { ...none, deny: ["curl *"] },
+	];
+	function decisions(source: string, coordinator = false) {
+		return policies.map(policy => {
+			const decision = commandDecision(source, policy, coordinator);
+			return typeof decision === "string" ? decision : "deny";
+		});
+	}
+	const blocked = policies.map(() => "deny");
+	const config = "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.push GIT_CONFIG_VALUE_0=+HEAD:refs/heads/main";
+	for (const source of [
+		"git push --force origin x", "git --attr-source HEAD push --force origin main",
+		"git --super-prefix path push --force origin main", "git --shallow-file file push --force origin main",
+		"git --list-cmds builtins push --force origin main", "git --made-up-option value push origin main",
+		"git --config-env remote.origin.push=X push origin", "git -c alias.p='push --force' p origin main",
+		"git --config-env=alias.p=ENV p origin main", "git --config-env alias.p=ENV p origin main",
+		"git -c url.other.pushInsteadOf=origin push origin", "git -c branch.main.pushRemote=other push",
+		"git -c include.path=other push", 'git -c "$config" push origin', "git -c remote.origin.mirror=2 push",
+		config + " git push origin", "env " + config + " git push origin", "export " + config + " && git push origin",
+		"GIT_CONFIG_PARAMETERS=\"'remote.origin.push=+HEAD:main'\" git push",
+		"env -S 'git push --force origin main'", "env --split-string='git push --force origin main'",
+		"bash -c -- 'rm -rf ~'", "sh -c -- 'git push --force origin main'", "zsh -c -- 'git push --force origin main'",
+		"sh -c -e 'git push --force origin main'", "bash -c --", "bash -c -o pipefail", 'bash -c -- "$script"',
+		"git push --force-with-l origin main", "git push --force-with-l=main:x origin main", "git push --forc origin main",
+		"git push --force-if origin main", "git push -uf origin main", "git push origin +HEAD:main",
+	]) expect(decisions(source), source).toEqual(blocked);
+	for (const source of ["git push --delet origin other", "git push --del origin other", "git push --mirr origin",
+		"git push --prun origin", "git push -fd origin other"]) {
+		expect(decisions(source), source).toEqual(blocked);
+		expect(decisions(source, true), source).toEqual(blocked);
+	}
+	for (const prefix of ["bash -c --", "bash -o pipefail -c", "bash -c -o pipefail", "bash -c +o pipefail", "bash -c -O extglob"]) {
+		expect(decisions(prefix + " 'curl example.org'"), prefix).toEqual(decisions("bash -c 'curl example.org'"));
+		expect(commandDecision(prefix + " 'git push origin feature'", guide, false), prefix).toBe("ask");
+	}
+	for (const prefix of ["git --attr-source HEAD", "git --attr-source=HEAD", "git -c color.ui=false"]) {
+		for (const branch of ["main", "feature"])
+			expect(decisions(prefix + " push origin " + branch), prefix).toEqual(decisions("git push origin " + branch));
+	}
+	expect(decisions("git push --force origin x", true)).toEqual(["allow", "ask", "ask", "allow", "allow"]);
+	const restricted = { ...none, ask: ["git push --force *"], deny: ["git push --force-with-lease=*"] };
+	expect(commandDecision("git push --forc origin x", restricted, true)).toBe("ask");
+	expect(commandDecision("git push --force-with-l=main:x origin x", restricted, true)).toHaveProperty("deny");
+});
+
 test("a pasted command keeps its quotes, and a grant still covers only that command", () => {
 	const quoted = { ...rules, allow: ['echo "a b"'], ask: ['echo "check first"'], deny: ['echo "never"'] };
 	expect(commandDecision('echo "a b"', quoted, false)).toBe("allow");
