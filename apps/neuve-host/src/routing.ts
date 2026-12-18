@@ -24,10 +24,10 @@ const conflict = "Routing changed. Reload the current settings before saving.";
 async function catalog(config: RoutingConfig) {
 	const status = settled();
 	const native = status.models;
-	const offered = await available(native);
+	const offered = await available(native).catch(() => undefined);
 	const choices = new Map<string, RouteCandidate>();
 	const names = new Map<string, string>();
-	for (const item of offered) {
+	for (const item of offered ?? []) {
 		const model = native.getModel(item.provider, item.modelId);
 		if (!model) continue;
 		choices.set(identity(item), routeCandidate(model, {account: item.account, efforts: getSupportedThinkingLevels(model), retryAt: endpointRetryAt(item)}));
@@ -61,7 +61,7 @@ async function catalog(config: RoutingConfig) {
 			...(account ? {account} : {}),
 		});
 	}
-	return {choices, options, preferred, override, waiting: status.waiting()};
+	return {choices, options, preferred, override, waiting: status.waiting(), listingFailed: !offered};
 }
 
 function ensureEditable(version: string) {
@@ -73,8 +73,9 @@ function ensureEditable(version: string) {
 
 async function view(): Promise<RoutingView> {
 	const {config, managed} = routingSettings();
-	const {options, choices, override: currentOverride, waiting} = await catalog(config);
+	const {options, choices, override: currentOverride, waiting, listingFailed} = await catalog(config);
 	const warnings = ruleWarnings(config.policy);
+	if (listingFailed) warnings.push("Some providers could not list their models. Check their credentials.");
 	if (waiting) warnings.push(KEYCHAIN_WAITING);
 	try {
 		const override = currentOverride();

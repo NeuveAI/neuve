@@ -1,5 +1,10 @@
 import "./fixtures/memory-secrets";
-import {expect, test} from "bun:test";
+import * as keys from "../src/keys";
+import * as runtime from "../src/runtime-hooks";
+import * as store from "@neuve/runtime/routing-store";
+import { emptyRouting } from "@neuve/runtime/routing";
+import { routingRequest } from "../src/routing";
+import {expect, spyOn, test} from "bun:test";
 import {createModels, fauxProvider} from "@earendil-works/pi-ai";
 import {mkdir, mkdtemp, rm, writeFile} from "node:fs/promises";
 import {join} from "node:path";
@@ -95,6 +100,39 @@ test("a usable ACE_MODEL takes precedence over an invalid saved default", async 
 		expect(await defaultModel(catalogue)).toEqual({provider: "test-native", modelId: "available"});
 		config.model = "test-native/missing";
 		await expect(defaultModel(catalogue)).rejects.toThrow("The default model in Neuve settings is invalid");
+	} finally {
+		Object.assign(config, previous);
+		await rm(root, {recursive: true, force: true});
+	}
+});
+
+test("a native listing failure leaves workspace routes usable without exposing the failed credential", async () => {
+	const root = await mkdtemp(join(tmpdir(), "models-"));
+	const previous = { settings: config.settings, model: config.model };
+	try {
+		config.settings = root;
+		config.model = undefined;
+		const native = createModels();
+		native.setProvider(fauxProvider({ provider: "offline", models: [{ id: "absent" }] }).provider);
+		const account = { provider: "account:workspace", modelId: "preferred" };
+		using failed = spyOn(native, "getAvailable").mockRejectedValue(new Error("private credential error"));
+		using settled = spyOn(keys, "settled").mockReturnValue({models: native, waiting: () => false});
+		using settings = spyOn(store, "routingSettings").mockReturnValue({config: emptyRouting(), managed: false});
+		using hooks = spyOn(runtime, "runtimeHooks").mockReturnValue({ host: {
+			config: {}, models: () => [],
+			routing: {
+				chat: () => [account], defaultModel: () => account, reviewModels: () => [],
+				previewReview: () => { throw new Error("Unexpected review"); },
+			},
+		} });
+		const view = await routingRequest({op: "routing"}, () => {});
+		expect(view).toMatchObject({
+			models: [{...account, available: true}],
+			warnings: [expect.stringContaining("providers")],
+		});
+		expect(JSON.stringify(view)).not.toContain("private credential");
+		const preview = await routingRequest({op: "routing-preview", task: {purpose: "chat"}}, () => {});
+		expect(preview).toMatchObject({model: account});
 	} finally {
 		Object.assign(config, previous);
 		await rm(root, {recursive: true, force: true});

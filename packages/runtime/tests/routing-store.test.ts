@@ -269,7 +269,7 @@ test("a failed request preserves retry delay without echoing provider content or
   expect(await result.text()).toBe("");
 });
 
-test("the grammar removes unsupported patterns and oversized repetitions while the local validator keeps the limits", () => {
+test("the wire grammar omits unsupported patterns and oversized repetitions without changing the source schema", () => {
   const original = {
     type: "object",
     properties: {
