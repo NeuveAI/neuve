@@ -47,7 +47,7 @@ export const NativeDiagnostic = z.discriminatedUnion("type", [
 		type: z.literal("neuve.usage"), timestamp: z.int().nonnegative().max(8_640_000_000_000_000),
 		details: turn.extend({
 			scope: z.enum(["request", "turn"]), model: z.string().nullish().catch(undefined),
-			usage: CallTokenUsage, costUsd: z.number().nonnegative().nullable(),
+			usage: CallTokenUsage, costUsd: z.number().nonnegative().nullable(), subscription: z.boolean().optional(),
 		}),
 	}),
 ]);

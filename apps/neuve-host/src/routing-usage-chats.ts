@@ -61,6 +61,7 @@ export function chatUsage(
 		return {
 			...row, ...amounts(event.details.usage), calls: event.details.scope === "request" ? 1 : null,
 			at: new Date(event.timestamp).toISOString(), costUsd: event.details.costUsd,
+			subscription: event.details.subscription ?? row.subscription,
 			model: actualModel ? { ...row.model, modelId: actualModel } : row.model,
 			actualModel: actualModel ?? row.actualModel,
 		};
@@ -86,14 +87,14 @@ export function chatUsage(
 			work: call.work, at: call.at, model: call.model, actualModel: call.actualModel, decision: call.decision,
 			...call.usage, label, calls: native ? null : 1,
 			account: call.account ?? AccountName.safeParse(accountForProvider(provider) ?? (native ? provider : undefined)).data,
-			...recordedCost(call.usage.cost),
-			subscription: native || call.subscription || call.api === "openai-codex-responses",
+			...(native ? { costUsd: null } : recordedCost(call.usage.cost)),
+			subscription: call.subscription ?? call.api === "openai-codex-responses",
 		};
 		if (native && call.diagnostics.length) turns.add(chat, row, call.diagnostics);
 		else {
 			if (native) {
 				row.partial = true;
-				report.gaps.add("Earlier subscription messages may omit requests and retries.");
+				report.gaps.add("Earlier native messages may omit requests and retries.");
 			}
 			emit(report, row);
 		}

@@ -375,6 +375,7 @@ export const openCodexSession = Effect.fnUntraced(function* (
   };
 
   let model = policy.model;
+  let subscription = neuveSignIn !== undefined;
   let threadModel: string | undefined;
   let threadId = "";
   let own: { settings: OwnSettings; allowedSkills: SkillPaths } | undefined;
@@ -708,6 +709,7 @@ export const openCodexSession = Effect.fnUntraced(function* (
               ? {}
               : { contextWindow: Math.round(modelContextWindow) }),
             usage: callUsage(minus(total, active.baseline)),
+            subscription,
             costUsd: null,
           });
           return;
@@ -1628,6 +1630,8 @@ export const openCodexSession = Effect.fnUntraced(function* (
     const signedIn = yield* request(Decode.AccountAnswer, (c) =>
       c.request("account/read", { refreshToken: false }),
     ).pipe(Effect.option);
+    subscription =
+      signedIn._tag === "Some" && signedIn.value.account?.type === "chatgpt";
     if (
       signedIn._tag === "Some" &&
       signedIn.value.account == null &&

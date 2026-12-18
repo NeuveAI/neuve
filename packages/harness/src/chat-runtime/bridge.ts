@@ -1643,6 +1643,9 @@ export class ChatRuntimeBridge {
           scope: event.scope,
           ...(event.model === undefined ? {} : { model: event.model }),
           usage: counts,
+          ...(event.subscription === undefined
+            ? {}
+            : { subscription: event.subscription }),
           costUsd: event.costUsd,
         },
       };

@@ -248,8 +248,8 @@ async function complete(
 	const actual = reply.responseModel ?? reply.model;
 	const diagnostics = reply.diagnostics?.flatMap(({ type, timestamp, details }) => {
 		if (!details || type !== "neuve.turn" && type !== "neuve.usage") return [];
-		const { turnId, usage, scope, model, costUsd } = details;
-		return [{ type, timestamp, details: copyJson({ turnId, usage, scope, model, costUsd }, { omitUndefinedProperties: true }) }];
+		const { turnId, usage, scope, model, costUsd, subscription } = details;
+		return [{ type, timestamp, details: copyJson({ turnId, usage, scope, model, costUsd, subscription }, { omitUndefinedProperties: true }) }];
 	});
 	const receipt: AuxiliaryUsage = {
 		at: Date.now(), work, api: model.api, model: { provider: model.provider, modelId: model.id }, usage: { ...reply.usage },

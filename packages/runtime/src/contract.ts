@@ -338,6 +338,8 @@ export const RuntimeEvent = z.discriminatedUnion("type", [
     contextWindow: z.number().int().positive().optional(),
     maxOutputTokens: z.number().int().positive().optional(),
     usage: CallUsage,
+    /** Whether the session confirmed plan usage. A native program can also run on an API key. */
+    subscription: z.boolean().optional(),
     /**
      * Neuve prices usage from the route's frozen price table. The runtime fills this from the route
      * price it is given, or null when it has none. Null for subscriptions or unknown prices, never a

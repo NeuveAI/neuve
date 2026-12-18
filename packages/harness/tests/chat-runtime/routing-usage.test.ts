@@ -13,6 +13,7 @@ test("turn-only counters survive the pi transcript without changing a message's 
   try {
     fake.frames.push({
       text: "ok",
+      modelUsage: { subscription: false },
       beforeMessage() {
         fake.opened[0]!.session.emit({
           type: "usage",
@@ -45,6 +46,7 @@ test("turn-only counters survive the pi transcript without changing a message's 
         details: {
           turnId: turn!,
           scope: "turn",
+          subscription: false,
           usage: {
             input: 10,
             output: 4,

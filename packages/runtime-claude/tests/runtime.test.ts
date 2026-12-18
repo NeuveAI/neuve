@@ -481,6 +481,34 @@ test("environment: stray keys and parent sessions cannot replace the folder subs
   });
 });
 
+test("usage reflects the child login, even if an external key overrides the configured account", async () => {
+  for (const [info, subscription] of [
+    [{ tokenSource: "claude.ai" }, true],
+    [{ apiKeySource: "ANTHROPIC_API_KEY", tokenSource: "none" }, false],
+  ] as const) {
+    await sessionTest(
+      [
+        out({ type: "query.open", account: info }),
+        offer,
+        inbound(result({ modelUsage: { a: usage(10) } })),
+        close,
+      ],
+      (session, reader) =>
+        Effect.gen(function* () {
+          yield* session.startTurn(normal);
+          yield* reader.until("turn.finished");
+          expect(
+            reader.seen.find((event) => event.type === "usage"),
+          ).toMatchObject({
+            subscription,
+            costUsd: null,
+            usage: { input: 10 },
+          });
+        }),
+    );
+  }
+});
+
 test("usage: cumulative ledgers become per-model turn totals and absorb a steering abort", async () => {
   await sessionTest(
     [

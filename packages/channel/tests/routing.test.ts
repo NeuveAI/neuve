@@ -394,6 +394,23 @@ test.each([
 	expect((await run.channel.info()).chats[0]?.usage?.totalTokens ?? 0).toBe(0);
 });
 
+test("captions retain the login used for a native request without copying other diagnostic data", async () => {
+	const native = fauxProvider({
+		provider: "team", api: "neuve-runtime", tokensPerSecond: 100_000,
+		models: [{ id: "native", contextWindow: 64_000, maxTokens: 1024 }],
+	});
+	const transport = createModels();
+	transport.setProvider(native.provider);
+	const details = { turnId: "caption", scope: "turn", subscription: false, costUsd: null,
+		usage: { input: 7, output: 4, cacheRead: 2, cacheWrite5m: 0, cacheWrite1h: 0 } };
+	native.setResponses([{ ...fauxAssistantMessage("Checked"), diagnostics: [
+		{ type: "neuve.usage", timestamp: 100, details: { ...details, extra: "private" } },
+	] }]);
+	const result = await caption(async () => ({ transport, model: native.getModel(), subscription: true }),
+		{ calls: [], narration: "Checking", closed: true }, [], new AbortController().signal);
+	expect(result?.receipt.diagnostics).toEqual([{ type: "neuve.usage", timestamp: 100, details }]);
+});
+
 test("native turn totals replace overlapping messages and include auxiliary requests once across a reset", async () => {
 	const chat = { provider: "subscription", modelId: "native" };
 	const notice = (turnId: string, scope: "request" | "turn", input: number, model = chat.modelId) => ({

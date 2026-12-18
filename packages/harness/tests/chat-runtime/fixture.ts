@@ -121,7 +121,7 @@ export type Frame = {
   omitTurnPoint?: true;
   modelUsage?: Pick<
     Extract<RuntimeEvent, { type: "usage" }>,
-    "model" | "contextWindow" | "maxOutputTokens"
+    "model" | "contextWindow" | "maxOutputTokens" | "subscription"
   > &
     Partial<Pick<Extract<RuntimeEvent, { type: "usage" }>, "scope">>;
 };

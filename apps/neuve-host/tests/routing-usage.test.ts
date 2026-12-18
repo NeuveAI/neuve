@@ -246,6 +246,7 @@ test("latest runtime total per turn and model replaces overlapping messages, req
 					usage: usage(100, 8), diagnostics: [
 						{ type: "neuve.turn", timestamp: stamp, details: { turnId } },
 						{ type: "neuve.usage", timestamp: stamp, details: { turnId, model, scope, costUsd: null,
+							...(turnId === "c" ? {} : { subscription: turnId === "a" }),
 							usage: { input, output: 12, cacheRead: 10, cacheWrite5m: 3, cacheWrite1h: 4, thinking: 5 } } },
 					],
 				};
@@ -261,7 +262,8 @@ test("latest runtime total per turn and model replaces overlapping messages, req
 			"Some turns reported both request and turn counts. Only turn totals are shown. Usage for other models may be missing.",
 		]);
 		expect(rows.every(row => row.output === 12 && row.cacheWrite === 7 && row.cacheRead === 10)).toBe(true);
-		expect(rows.every(row => row.costUsd === null && row.pricing === "subscription" && row.account === "team")).toBe(true);
+		expect(rows.map(row => row.pricing)).toEqual(["subscription", "subscription", "unknown", "unknown", "unknown"]);
+		expect(rows.every(row => row.costUsd === null && row.account === "team")).toBe(true);
 		expect(rows[1]?.actualModel).toBe("haiku");
 	} finally { await session.close(context); }
 });
@@ -490,7 +492,7 @@ test("missing counters are explicit, subscription charges stay unknown and corru
 				api: "neuve-runtime", usage: usage(3, 5), account: "work", subscription: true,
 				diagnostics: [{
 					type: "neuve.usage", timestamp: stamp,
-					details: { turnId: "private", scope: "turn", costUsd: null,
+					details: { turnId: "private", scope: "turn", costUsd: null, subscription: false,
 						usage: { input: 99, output: 7, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0 } },
 				}],
 			} });
@@ -499,7 +501,7 @@ test("missing counters are explicit, subscription charges stay unknown and corru
 		expect(result.rows).toHaveLength(3);
 		expect(result.rows[0]).toMatchObject({ partial: true, pricing: "unknown", costUsd: null });
 		expect(result.rows[1]).toMatchObject({ pricing: "subscription", costUsd: null });
-		expect(result.rows[2]).toMatchObject({ work: "recap", input: 99, pricing: "subscription", costUsd: null });
+		expect(result.rows[2]).toMatchObject({ work: "recap", input: 99, pricing: "unknown", costUsd: null });
 		expect(result.gaps.map(gap => gap.message).join()).toContain("decisions");
 		expect(result.gaps.map(gap => gap.message).join()).toContain("complete token counts");
 		expect(JSON.stringify(result)).not.toContain("private");
