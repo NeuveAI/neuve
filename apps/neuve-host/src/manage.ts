@@ -58,7 +58,8 @@ export async function defaultModel(
 	workspace?: () => ModelRef | undefined | Promise<ModelRef | undefined>,
 	listed?: (ref: ModelRef) => boolean,
 ): Promise<ModelRef> {
-	for (const ref of [modelOverride(), preference()]) {
+	for (const read of [modelOverride, preference]) {
+		const ref = read();
 		if (!ref) continue;
 		if (isEndpoint(ref.provider) || (listed ? listed(ref) : await usable(models, ref).catch(() => false))) return ref;
 	}
