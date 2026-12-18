@@ -48,7 +48,7 @@ const deleteOptions = ["--mirror", "--delete", "--prune"];
 /** Git accepts abbreviated long options. Count ambiguous prefixes too, but leave the -- separator alone. */
 function pushOption(arg: string, names: string[]) {
 	if (!arg.startsWith("--")) return;
-	const name = arg.split("=", 1)[0];
+	const name = arg.split("=", 1)[0]!;
 	if (name.length > 2) return names.find(option => option.startsWith(name));
 }
 
@@ -148,7 +148,7 @@ function gitCommand(args: string[], index: number, computed: Map<number, number>
 	let unreadablePush = false;
 	while (args[index]?.startsWith("-")) {
 		const flag = args[index++]!;
-		const name = flag.startsWith("-c") ? "-c" : flag.split("=", 1)[0];
+		const name = flag.startsWith("-c") ? "-c" : flag.split("=", 1)[0]!;
 		const kind = gitOptions.get(name);
 		if (!kind || computed.get(index - 1) === Infinity) return;
 		if (flag === "--exec-path" && index < args.length) return;
@@ -157,12 +157,12 @@ function gitCommand(args: string[], index: number, computed: Map<number, number>
 		if (value === undefined || computed.get(index - 1) === Infinity) return;
 		if (kind === "value") continue;
 		if (computed.has(index - 1)) return;
-		const key = value.split("=", 1)[0].trim();
+		const key = value.split("=", 1)[0]!.trim();
 		if (/^(?:alias|include|includeif)\./i.test(key)) return;
 		if (/^(?:(?:color|user|advice)\.|core\.quotepath$)/i.test(key)) continue;
 		const remote = name === "-c" && /^remote\.[^=]+\.(push|mirror)(?:=(.*))?$/i.exec(value);
 		if (!remote) unreadablePush = true;
-		else if (remote[1].toLowerCase() === "push") {
+		else if (remote[1]!.toLowerCase() === "push") {
 			if (remote[2]) defaults.push(remote[2]);
 			else unreadablePush = true;
 		} else if (!/^(?:false|no|off|0|)$/i.test(remote[2] ?? "true")) defaults.push("--mirror");
@@ -188,7 +188,7 @@ function shellScript(args: string[], first: number, computed: Map<number, number
 	let i = first + 1;
 	while (i < args.length) {
 		if (computed.has(i)) return refusal;
-		const flag = args[i];
+		const flag = args[i]!;
 		if (!/^[-+]/.test(flag)) break;
 		i++;
 		if (flag === "--" || flag === "-") break;
@@ -198,7 +198,7 @@ function shellScript(args: string[], first: number, computed: Map<number, number
 			if (flag.startsWith("-") && flag.includes("c")) command = true;
 			if (!/[oO]$/.test(flag)) continue;
 		}
-		if (i >= args.length || computed.has(i) || /^[-+]/.test(args[i])) return refusal;
+		if (i >= args.length || computed.has(i) || /^[-+]/.test(args[i]!)) return refusal;
 		i++;
 	}
 	if (!command) return;
@@ -250,7 +250,7 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 				const next = wrappedCommand(args, first);
 				if (next === undefined) break;
 				if (typeof next === "string") return next;
-				if (["env", "sudo"].includes(basename(args[first])))
+				if (["env", "sudo"].includes(basename(args[first]!)))
 					gitConfig ||= args.slice(first + 1, next).some(word => word.includes("=") && configVariable(word));
 				if (wrappers >= 8) return "Too many nested commands. Run the inner command directly.";
 				allowed = false;
@@ -285,7 +285,7 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 				if (script !== undefined) {
 					if (script !== first + 2 || command.length !== 3 || !/^(?:\/(?:usr\/)?bin\/)?\w+$/.test(args[first]!))
 						allowed = false;
-					const nested = inspect(args[script], depth + 1);
+					const nested = inspect(args[script]!, depth + 1);
 					if (nested) return nested;
 					continue;
 				}
