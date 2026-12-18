@@ -126,7 +126,7 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 
 	return (
 		<Dialog open onOpenChange={(value) => value || saving || onClose()}>
-			<DialogContent className="max-h-[calc(100dvh-2rem)] gap-3 overflow-y-auto sm:max-w-md">
+			<DialogContent className="gap-3 sm:max-w-md">
 				<DialogHeader>
 					<DialogTitle>Permissions</DialogTitle>
 					<DialogDescription>
