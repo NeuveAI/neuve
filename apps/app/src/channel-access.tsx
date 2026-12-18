@@ -276,11 +276,11 @@ export function ChannelAccess({ channel, user }: { channel: Listing; user: strin
 							{copy.desktop && desktop
 								&& " Desktop tools are on, so they can also operate your apps."}
 							{confirming?.access?.permissions.mode === "full-access"
-								&& ` Full access is on. Commands and file changes run automatically${
+								&& ` Full access is on. Commands and file changes run without asking${
 									!confirming.access.isolated && placement(channel).kind !== "cloud"
 										? ", with your files, credentials and network"
 										: ""
-								}.`}
+								}, except where Ask and Deny rules apply.`}
 						</DialogDescription>
 					</DialogHeader>
 					{shareStale && (

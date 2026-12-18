@@ -208,14 +208,15 @@ test("a host that doesn't report permissions can't have them set", async () => {
 });
 
 const dialogs = () => [...document.querySelectorAll("[role='dialog']")];
+const description = () => dialogs().at(-1)!.querySelector("[data-slot='dialog-description']")!.textContent;
 
 test("on the host, the Full access confirmation says what reaches this machine", async () => {
 	await render("me");
 	await click(button());
 	await click(mode("full-access"));
 	await click(named("Save")!);
-	expect(dialogs().at(-1)!.textContent).toContain(
-		"Agents in this channel will run commands and change files without asking, on this machine as you, with your files, credentials and network.",
+	expect(description()).toBe(
+		"Agents in this channel will run commands and change files without asking, on this machine as you, with your files, credentials and network, except where Ask and Deny rules apply.",
 	);
 });
 
@@ -226,7 +227,9 @@ test("in a sandbox, Full access stays inside it and says nothing about the host"
 	expect(document.body.textContent).not.toContain("this machine");
 	await click(mode("full-access"));
 	await click(named("Save")!);
-	expect(dialogs().at(-1)!.textContent).toContain("without asking, inside this channel's sandbox.");
+	expect(description()).toBe(
+		"Agents in this channel will run commands and change files without asking, inside this channel's sandbox, except where Ask and Deny rules apply.",
+	);
 });
 
 test("an empty dialog shows the owner example patterns and anyone else none", async () => {
@@ -248,8 +251,8 @@ test("turning on agent access under Full access names the access that was confir
 	publish(CHANNEL, { permissions: full });
 	await render("me");
 	await click(agentAccess());
-	expect(dialogs().at(-1)!.textContent).toContain(
-		"Full access is on. Commands and file changes run automatically, with your files, credentials and network.",
+	expect(description()).toBe(
+		"Teammates can run commands as you on this machine, with Neuve's macOS permissions such as Screen Recording. Full access is on. Commands and file changes run without asking, with your files, credentials and network, except where Ask and Deny rules apply.",
 	);
 	await click(named("Turn on")!);
 	expect(sent).toEqual([{
@@ -312,4 +315,13 @@ test("on the host, the agent access confirmation says commands run as the owner"
 	const text = dialogs().at(-1)!.textContent;
 	expect(text).toContain("Teammates can run commands as you on this machine");
 	expect(text).not.toContain("sandbox");
+});
+
+test("in a sandbox under Full access, the agent access confirmation names no host reach", async () => {
+	publish(CHANNEL, { isolated: true, permissions: { ...DEFAULT, mode: "full-access" } });
+	await render("me");
+	await click(agentAccess());
+	expect(description()).toBe(
+		"Teammates can run commands inside this channel's sandbox. Full access is on. Commands and file changes run without asking, except where Ask and Deny rules apply.",
+	);
 });

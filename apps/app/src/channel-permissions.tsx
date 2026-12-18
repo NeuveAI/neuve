@@ -160,7 +160,7 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 							value="full-access"
 							checked={mode === "full-access"}
 							title="Full access"
-							detail={`Run commands and file changes without asking, ${reach}.`}
+							detail={`Run commands and file changes without asking, ${reach}, except where Ask and Deny rules apply.`}
 							disabled={!owner || saving}
 							onChange={() => setMode("full-access")}
 						/>
@@ -219,7 +219,7 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 						<DialogHeader>
 							<DialogTitle>Turn on Full access?</DialogTitle>
 							<DialogDescription>
-								Agents in this channel will run commands and change files without asking, {reach}.
+								Agents in this channel will run commands and change files without asking, {reach}, except where Ask and Deny rules apply.
 								{opened.shared && " Teammates' runs in this channel get the same access."}
 							</DialogDescription>
 						</DialogHeader>
