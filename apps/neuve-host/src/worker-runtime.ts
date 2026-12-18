@@ -29,6 +29,7 @@ import { pluginTools } from "./plugin-tools";
 import { secretName } from "./plugin-manifest";
 import { git } from "./projects";
 import { defaultModel } from "./manage";
+import type { AdmitIsolate } from "./isolate";
 /**
  * The channel a worker serves, given to root's factories before anything is created, so they can
  * bind provider capture and telemetry to it. The host keeps no capture store of its own.
@@ -61,6 +62,7 @@ type ScopeResult = {
 export type WorkerSetup = {
 	neuve?: {
 		command: readonly string[];
+		admit(channel: string): AdmitIsolate;
 		holdsAgent(channel: string, chat: number): boolean;
 	};
 	extensions?(context: WorkerContext): {

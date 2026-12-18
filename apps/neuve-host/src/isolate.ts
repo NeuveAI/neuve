@@ -1,7 +1,7 @@
 /**
- * Each chat's file and shell calls run in an isolate of its own: a micro-VM made by Apple's
- * `container` tool, holding its own clone of each folder the chat works in, at the same path as on
- * the host. Calls cross by Ace's workspace protocol over `container exec`'s stdin and stdout, to
+ * Each chat's file and shell calls run in an isolate of its own: a Linux micro-VM
+ * managed by the host's container runtime, holding its own clone of each folder the chat works in, at the same path as on
+ * the host. Calls cross by Ace's workspace protocol over the runtime's stdin and stdout, to
  * the server in isolate-server.ts. The isolate starts at the chat's first call, stops when a turn
  * ends with no call running, and boots again on the next call with its disk as it was. Shell and file calls
  * stay in the VM. The host answers allowed neuve commands on the same connection. After each shell call,
@@ -31,6 +31,7 @@ import { resolveStoreLocation } from "@neuve/records-core/capture";
 import { SharedWork } from "@neuve/records-core/shared-work";
 
 import { agentRef, type DoorResult, receiveFromIsolate } from "./door";
+import { isolateRuntime, localContainer } from "./isolate-runtime";
 import { tail } from "./tail";
 
 import { MAX_LINE, MAX_NEUVE_LINE } from "./isolate-wire";
@@ -46,17 +47,21 @@ const SHIM = "#!/usr/bin/env bun\n" + isolateScript("isolate-shim");
  * either is tried live against the other first.
  */
 const CODEX = "0.174.0";
+/** Where every isolate sees its project's read-only mirror and the server script. */
+const MIRROR = "/neuve/mirror";
+const SERVER_DIR = "/neuve/server";
 const IMAGE = [
 	"FROM oven/bun:1.4.4",
 	"RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*",
+	// Linux bind mounts retain the host user's uid. Only these read-only Git mirrors belong to that user.
+	`RUN git config --system --add safe.directory ${MIRROR} && git config --system --add safe.directory '${MIRROR}/modules/*'`,
 	`RUN bun add --global @openai/codex@${CODEX}`,
 	"",
 ].join("\n");
 /** This repository's test suite needed 8 GiB inside a micro-VM; 4 GiB was killed for memory. */
 const MEMORY = "8G";
-/** Where every isolate sees its project's read-only mirror and the server script. */
-const MIRROR = "/neuve/mirror";
-const SERVER_DIR = "/neuve/server";
+/** A cold Bun process under nested KVM can take over twenty seconds to answer its first ping. */
+const SERVER_START = 60_000;
 /**
  * How long a server has to exit after its input closes, or to settle a call the person stopped.
  * pi's exec kills a stopped command's process group at once, so a working server answers in
@@ -74,8 +79,11 @@ const isReply = (line: unknown): line is Reply =>
 
 const digest = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
 
+type AgentPlace = { release(): void | Promise<void> };
+export type AdmitIsolate = (input: { chat: number; folder: string; command: string; signal: AbortSignal }) => Promise<AgentPlace | undefined>;
+
 export type IsolateOptions = {
-	/** A directory on the system-mounted APFS image that holds mirrors, the image recipe and the server. */
+	/** The host directory that holds mirrors, the image recipe and the server. */
 	root: string;
 	channel: string;
 	/** The project checkout whose objects each clone borrows through the mirror. */
@@ -87,10 +95,12 @@ export type IsolateOptions = {
 	lanes?: { lanes: string; name: string };
 	/** Host folders every isolate sees read-only at the given path, such as installed skills. */
 	shared?: { source: string; target: string }[];
+	/** Reserve this chat's place before boot, sharing it with a native agent when present. */
+	admit?: AdmitIsolate;
 	neuve?: NeuveHost;
-	/** The `container` command. */
+	/** The local container command. */
 	container?: string;
-	/** How often the host pings an isolate's server: by default Ace's workspace schedule, cut off after three misses. */
+	/** How often the host pings an isolate's server, by default on Ace's workspace schedule. */
 	ping?: number;
 	/** Where a chat's commits go after each shell call. Without it, nothing leaves an isolate. */
 	door?: {
@@ -503,12 +513,6 @@ export const MARK_OUTBOX_SCRIPT = [
 /** The file calls that can change what a clone's working tree holds. */
 const CHANGES = new Set(["writeFile", "appendFile", "truncateFile", "renameFile", "remove"]);
 
-/**
- * What a chat is told when its isolate can't start. The cause stays in the log: Apple's container
- * stopping or going away names a command or a service, which says nothing about what to do.
- */
-const UNAVAILABLE = "This chat's isolate could not start, so nothing ran. Apple's container has to be running: container system start";
-
 /** Where the door keeps the working tree of a chat's clone of `cwd`, beside its commits. */
 const workName = (channel: string, chat: number, cwd: string) => `${agentName(channel, chat, cwd)}-work`;
 
@@ -523,7 +527,7 @@ export const chatRefsPattern = (channel: string, chat: number) => `refs/neuve/ag
 
 /**
  * What a teardown did: nothing is left, or the isolate was kept for the reason given. With `saved`,
- * all its work the host holds is saved and its refs are gone, and only its VM waits for Apple's container.
+ * all its work the host holds is saved and its refs are gone, and only its VM waits for the runtime.
  */
 export type Teardown = { kept?: string; saved?: true };
 
@@ -532,11 +536,12 @@ export type TeardownOptions = {
 	channel: string;
 	project: string;
 	chat: number;
+	admit?: AdmitIsolate;
 	lanes?: Lanes;
 	container?: string;
-	/** Apple's container can't be asked, so only what the host holds of the isolate is cleaned up. */
+	/** The runtime can't be asked, so only what the host holds of the isolate is cleaned up. */
 	absent?: boolean;
-	/** With `absent`, as a delete asks: once every chat's work is saved, the VMs are left to Apple's container's own tooling and the host's lists of their clones go. */
+	/** With `absent`, as a delete asks: once every chat's work is saved, the VMs are left to the runtime's own tooling and the host's lists of their clones go. */
 	abandon?: boolean;
 	/** The channel left its isolates, so no isolate will take up a plan's lane: its snapshot waits under the chat's own name, as any other folder's does. */
 	left?: boolean;
@@ -588,24 +593,30 @@ async function sentSnapshot(project: string, channel: string, chat: number, cwd:
  * after it stopped part way does what was left: the same work gives the same snapshot.
  *
  * With `absent`, the VM can't be asked or removed, so the isolate is kept with its list of clones
- * until a teardown with Apple's container back, and marked `saved` when its VM is all that waits. What needs no container is still done: each
+ * until a teardown with the runtime back, and marked `saved` when its VM is all that waits. What needs no container is still done: each
  * folder's snapshot is made from the commits and working tree it last sent, and the chat's refs are
  * deleted. The teardown with the container back replaces that snapshot with the VM's own. A folder whose unlanded commits came without their working tree, or whose work holds a
  * submodule, keeps the chat's refs too, since only the VM has the rest.
  */
-export async function teardown({ root, channel, project, chat, lanes, container = "container", absent = false, left = false, log, signal }: TeardownOptions): Promise<Teardown> {
+export async function teardown({ root, channel, project, chat, lanes, admit, container = localContainer, absent = false, left = false, log, signal }: TeardownOptions): Promise<Teardown> {
 	const name = isolateName(channel, chat);
 	const mirror = mirrorOf(root, project);
 	/** The submodule mirrors this teardown saved into, whose chat refs go with the project's. */
 	const touched = new Set<string>();
 	const started = performance.now();
-	const found = absent ? undefined : await run([container, "inspect", name], undefined, signal);
-	if (found && found.code !== 0 && !/not found/i.test(found.stderr)) throw new Error(`container inspect failed: ${found.stderr.trim() || `exit ${found.code}`}`);
-	if (!found || found.code === 0) {
-		if (found && (JSON.parse(found.stdout) as { status: { state: string } }[])[0]!.status.state !== "running") {
-			await must([container, "start", name], undefined, signal);
-		}
-		const stop = async () => { if (found) await must([container, "stop", "--time", "1", name], undefined, signal); };
+	const runtime = isolateRuntime(container);
+	const { cli } = runtime;
+	const inspect = () => runtime.state(name, channel, chat, argv => run(argv, undefined, signal));
+	let state = absent ? undefined : await inspect();
+	const place = state && state !== "missing" && state !== "running"
+		? await admit?.({ chat, folder: project, command: `${container} start ${name}`, signal: signal ?? new AbortController().signal })
+		: undefined;
+	await using _place = place && { [Symbol.asyncDispose]: async () => place.release() };
+	// A stopped guest can disappear or be replaced while its snapshot waits for capacity.
+	if (place) state = await inspect();
+	if (state !== "missing") {
+		if (!absent && state !== "running") await must([...cli, "start", name], undefined, signal);
+		const stop = async () => { if (!absent) await must([...cli, "stop", "--time", "1", name], undefined, signal); };
 		const kept = async (reason: string) => {
 			log("warn", "isolate.kept", { chat, isolate: name, reason, ms: Math.round(performance.now() - started) });
 			await stop();
@@ -613,6 +624,7 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 		};
 		type Saved = { cwd: string; branch: string; ref: string; snapshot: string; restored: string; repository: string };
 		try {
+			if (!absent) await runtime.verify(name, args => must([...cli, ...args], undefined, signal));
 			const listed = await readFile(clonesOf(root, name), "utf8").catch(() => undefined);
 			if (listed === undefined) return await kept("The host has no list of the folders cloned into it, so their work can't be saved.");
 			const saves: Saved[] = [];
@@ -624,12 +636,12 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 				const missing = (submodule: string) => log("warn", "isolate.submodule.skipped", { chat, isolate: name, cwd, submodule });
 				if (absent) {
 					const sent = await sentSnapshot(project, channel, chat, cwd, signal);
-					if (sent === "submodule") return await kept(`Its clone of ${cwd} holds a submodule, whose work waits in its VM for Apple's container.`);
+					if (sent === "submodule") return await kept(`Its clone of ${cwd} holds a submodule, whose work waits in its VM for ${runtime.name}.`);
 					if (!sent) continue;
 					const landed = await must(["git", "-C", project, "for-each-ref", "--count=1", "--contains", sent.head, "refs/heads"], undefined, signal);
 					const [tree, base] = await Promise.all([sent.snapshot, sent.head].map((commit) => must(["git", "-C", project, "rev-parse", `${commit}^{tree}`], undefined, signal)));
 					if (landed && tree === base) continue;
-					if (sent.snapshot === sent.head) return await kept(`Its clone of ${cwd} holds commits no branch holds, and its working tree waits in its VM for Apple's container.`);
+					if (sent.snapshot === sent.head) return await kept(`Its clone of ${cwd} holds commits no branch holds, and its working tree waits in its VM for ${runtime.name}.`);
 					saves.push({ cwd, branch: "", ref, snapshot: sent.snapshot, restored: "", repository: project });
 					continue;
 				}
@@ -637,7 +649,7 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 					const clone = `${cwd}/${module.path}`;
 					await seed(module, signal);
 					touched.add(module.mirror);
-					const saved = await run([container, "exec", name, "sh", "-c", SNAPSHOT_SCRIPT, "sh", clone, `${MIRROR}/modules/${module.name}`], undefined, signal);
+					const saved = await run([...cli, "exec", name, "sh", "-c", SNAPSHOT_SCRIPT, "sh", clone, `${MIRROR}/modules/${module.name}`], undefined, signal);
 					if (saved.code !== 0) return await kept(`Its clone of ${clone} ${saved.code === 3 ? saved.stderr.trim() : `could not be saved: ${saved.stderr.trim() || `exit ${saved.code}`}`}.`);
 					const [branch = "", head, snapshot, restored = ""] = saved.stdout.replace(/\n$/, "").split("\n");
 					if (!head || !snapshot) {
@@ -656,7 +668,7 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 					const held = (await must(["git", "-C", module.repository, "for-each-ref", "--count=1", "--contains", head!, "refs/heads", "refs/remotes", "refs/tags"], undefined, signal)) !== "";
 					inner.push({ cwd: clone, branch, ref, snapshot, restored, repository: module.repository, held });
 				}
-				const saved = await run([container, "exec", name, "sh", "-c", SNAPSHOT_SCRIPT, "sh", cwd, MIRROR, ...links], undefined, signal);
+				const saved = await run([...cli, "exec", name, "sh", "-c", SNAPSHOT_SCRIPT, "sh", cwd, MIRROR, ...links], undefined, signal);
 				if (saved.code !== 0) return await kept(`Its clone of ${cwd} ${saved.code === 3 ? saved.stderr.trim() : `could not be saved: ${saved.stderr.trim() || `exit ${saved.code}`}`}.`);
 				// The first line is empty when the clone is on no branch, so only the last newline goes.
 				const [branch = "", head, snapshot, restored = ""] = saved.stdout.replace(/\n$/, "").split("\n");
@@ -710,8 +722,8 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 			await stop().catch(() => {});
 			throw error;
 		}
-		const deleted = found ? await run([container, "delete", "--force", name], undefined, signal) : { code: 0, stderr: "" };
-		if (deleted.code !== 0 && !/not found/i.test(deleted.stderr)) {
+		const deleted = !absent ? await run([...cli, ...runtime.remove(name)], undefined, signal) : { code: 0, stderr: "" };
+		if (deleted.code !== 0 && !runtime.missing(deleted.stderr)) {
 			await stop().catch(() => {});
 			throw new Error(`container delete failed: ${deleted.stderr.trim() || `exit ${deleted.code}`}`);
 		}
@@ -722,7 +734,7 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 			chatRefsPattern(channel, chat), ...(absent ? [] : [`refs/neuve/isolates/${name}`, `refs/neuve/isolates/${name}-*`])], undefined, signal);
 		for (const ref of refs.split("\n").filter(Boolean)) await must(["git", "-C", repository, "update-ref", "-d", ref], undefined, signal);
 	}
-	if (absent) return { kept: "Its VM can only be removed with Apple's container, which isn't running.", saved: true };
+	if (absent) return { kept: `Its VM can only be removed with ${runtime.name}, which isn't running.`, saved: true };
 	await rm(clonesOf(root, name), { force: true });
 	log("info", "isolate.torn.down", { chat, isolate: name, ms: Math.round(performance.now() - started) });
 	return {};
@@ -782,7 +794,7 @@ export async function teardownChannel(options: Omit<TeardownOptions, "chat">): P
 	const prefix = isolateName(options.channel, 0).slice(0, -1);
 	const listed = (await readdir(join(options.root, "clones")).catch(() => [] as string[]))
 		.filter((name) => name.startsWith(prefix) && /^\d+$/.test(name.slice(prefix.length))).map((name) => Number(name.slice(prefix.length)));
-	const running = options.absent ? [] : await channelChats(options.channel, options.container ?? "container", false, options.signal);
+	const running = options.absent ? [] : await channelChats(options.channel, options.container ?? localContainer, false, options.signal);
 	for (const chat of new Set([...running, ...listed])) {
 		const { kept: reason, saved } = await teardown({ ...options, chat });
 		if (reason) (saved ? waiting : kept).set(chat, reason);
@@ -801,13 +813,22 @@ export async function teardownChannel(options: Omit<TeardownOptions, "chat">): P
 
 /** The chats whose isolates `channel` has, by its VMs' labels; with `running`, only those running. */
 async function channelChats(channel: string, container: string, running: boolean, signal?: AbortSignal): Promise<number[]> {
-	type Listed = { configuration: { labels?: Record<string, string> }; status: { state: string } };
-	const listed = JSON.parse(await must([container, "list", "--all", "--format", "json"], undefined, signal) || "[]") as Listed[];
-	return listed.flatMap(({ configuration: { labels = {} }, status }) =>
-		labels["neuve.channel"] === channel && labels["neuve.chat"] && (!running || status.state === "running") ? [Number(labels["neuve.chat"])] : []);
+	const runtime = isolateRuntime(container);
+	const listed = await runtime.list(args => must([...runtime.cli, ...args], undefined, signal), channel);
+	return listed.flatMap(({ configuration: { id, labels }, status }) => {
+		const chat = labels["neuve.chat"];
+		if (labels["neuve.channel"] !== channel || !chat || !/^[1-9]\d*$/.test(chat) || !Number.isSafeInteger(Number(chat))) return [];
+		if (id !== isolateName(channel, Number(chat)) || (running && status.state !== "running")) return [];
+		return [Number(chat)];
+	});
 }
 
-export function isolates({ root, channel, project, lanes, shared = [], container = "container", ping = PING_INTERVAL, door, neuve, log }: IsolateOptions): Isolates {
+export function isolates({ root, channel, project, lanes, shared = [], container = localContainer, ping = PING_INTERVAL, door, admit, neuve, log }: IsolateOptions): Isolates {
+	const runtime = isolateRuntime(container);
+	const { cli } = runtime;
+	const unavailable = "This chat's isolate could not start, so nothing ran. " + (container === "docker"
+		? "Check local Docker, Kata Containers and KVM."
+		: "Apple's container has to be running: container system start");
 	let pushLog: ReturnType<typeof pushOutcomeLog> | undefined;
 	const image = `neuve-isolate:${digest(IMAGE)}`;
 	const server = `${digest(SERVER + SHIM)}.js`;
@@ -839,12 +860,12 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			await writeFile(temporary, SERVER);
 			await rename(temporary, serverFile);
 		}
-		if ((await run([container, "image", "inspect", image], undefined, signal)).code !== 0) {
+		if ((await run([...cli, "image", "inspect", image], undefined, signal)).code !== 0) {
 			const recipe = join(root, "image", digest(IMAGE));
 			await mkdir(recipe, { recursive: true });
 			await writeFile(join(recipe, "Containerfile"), IMAGE);
 			const started = performance.now();
-			await must([container, "build", "-t", image, recipe], undefined, signal);
+			await must(runtime.build(image, recipe), undefined, signal);
 			log("info", "isolate.image", { image, ms: Math.round(performance.now() - started) });
 		}
 		if (!existsSync(mirror)) {
@@ -892,7 +913,8 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 	 * Once the server runs, a call ends when its reply arrives or when the link to the server ends,
 	 * which fails every call in flight in the chat. The link ends when the server exits, or when the
 	 * host cuts the isolate off: when the server's output or error output can't be read, when a line
-	 * it sends is neither a pong nor a reply naming a call, when it misses three pings, or when a call
+	 * it sends is neither a pong nor a reply naming a call, when it misses the first minute of
+	 * pings or three pings after its first pong, or when a call
 	 * the person stopped is still unsettled two seconds later. A cut-off also kills the chat's
 	 * container commands in flight. The next call starts a new server.
 	 */
@@ -904,6 +926,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		#clones = new Set<string>();
 		#queue: Promise<unknown> = Promise.resolve();
 		#stopping = false;
+		#place: AgentPlace | undefined;
 		#cut = new AbortController();
 
 		constructor(readonly chat: ConversationId) {
@@ -951,12 +974,27 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				if (!existingOnly && this.link.attached && this.#clones.has(cwd)) return;
 				const started = performance.now();
 				const signal = AbortSignal.any([this.#cut.signal, closing.signal]);
-				const state = await this.#state(signal);
-				if (state === "missing") {
-					if (existingOnly) throw new FileReadError(410, "The chat's isolate is gone");
-					await this.#create(signal);
-				} else if (state !== "running") await must([container, "start", this.name], undefined, signal);
+				const place = this.#place ?? await admit?.({ chat: this.chat, folder: project, command: `${container} exec ${this.name}`, signal });
+				let state: string;
+				try {
+					signal.throwIfAborted();
+					state = await this.#state(signal);
+					if (state === "missing" && existingOnly) throw new FileReadError(410, "The chat's isolate is gone");
+					if (state === "missing") await this.#create(signal);
+					else if (state !== "running") await must([...cli, "start", this.name], undefined, signal);
+					this.#place = place;
+				} catch (error) {
+					// A later inspection failure does not release a VM still serving another call.
+					if (!this.#place) await place?.release();
+					throw error;
+				}
 				if (!this.link.attached) {
+					try {
+						if (state !== "missing") await runtime.verify(this.name, args => must([...cli, ...args], undefined, signal));
+					} catch (error) {
+						await must([...cli, "stop", "--time", "1", this.name], undefined, signal).then(() => this.#release(), () => {});
+						throw error;
+					}
 					// A VM made by an earlier build lacks this build's server script.
 					await prepare(signal);
 					this.#open();
@@ -967,18 +1005,13 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				const cloned = !this.#clones.has(cwd) && await this.#clone(cwd, signal);
 				this.#clones.add(cwd);
 				log("info", "isolate.ready", {
-					chat: this.chat, isolate: this.name, was: state, cloned, ms: Math.round(performance.now() - started),
+					chat: this.chat, isolate: this.name, runtime: runtime.name, was: state, cloned, ms: Math.round(performance.now() - started),
 				});
 			});
 		}
 
-		async #state(signal: AbortSignal): Promise<string> {
-			const found = await run([container, "inspect", this.name], undefined, signal);
-			if (found.code !== 0) {
-				if (/not found/i.test(found.stderr)) return "missing";
-				throw new Error(`container inspect failed: ${found.stderr.trim() || `exit ${found.code}`}`);
-			}
-			return (JSON.parse(found.stdout) as { status: { state: string } }[])[0]!.status.state;
+		#state(signal: AbortSignal): Promise<string> {
+			return runtime.state(this.name, channel, this.chat, argv => run(argv, undefined, signal));
 		}
 
 		async #create(signal: AbortSignal): Promise<void> {
@@ -988,16 +1021,16 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				{ source: join(root, "server"), target: SERVER_DIR },
 				...shared.filter(({ source }) => existsSync(source)),
 			].flatMap(({ source, target }) => ["-v", `${source}:${target}:ro`]);
-			await must([
-				container, "run", "--detach", "--name", this.name, "--memory", MEMORY,
+			await runtime.create(root, [
+				"--name", this.name, "--memory", MEMORY,
 				"--label", `neuve.channel=${channel}`, "--label", `neuve.chat=${this.chat}`,
 				...mounts, image, "sleep", "infinity",
-			], undefined, signal);
-			log("info", "isolate.create", { chat: this.chat, isolate: this.name, image });
+			], (args, cleanup) => must([...cli, ...args], undefined, cleanup ?? signal));
+			log("info", "isolate.create", { chat: this.chat, isolate: this.name, image, runtime: runtime.name });
 		}
 
 		#open(): void {
-			const child = Bun.spawn([container, "exec", "--interactive", this.name, "bun", `${SERVER_DIR}/${server}`, "/usr/local/bin/neuve"], {
+			const child = Bun.spawn([...cli, "exec", "--interactive", this.name, "bun", `${SERVER_DIR}/${server}`, "/usr/local/bin/neuve"], {
 				env: process.env, stdin: "pipe", stdout: "pipe", stderr: "pipe",
 			});
 			this.#server = child;
@@ -1025,7 +1058,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				const reply = await answerNeuve(request, {
 					chat: this.chat, channel, project, clone, host: neuve, log, signal,
 					files: this.link.env(`isolate:${this.name}`, clone ?? project),
-					guest: [container, "exec", this.name],
+					guest: [...cli, "exec", this.name],
 					run: argv => run(argv, undefined, signal),
 					push: (path, say) => this.push(path, { started, say(text) {
 						say(text);
@@ -1038,9 +1071,9 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				if (bytes <= 0 && flushed <= 0) throw new Error("The isolate server's input is closed.");
 			};
 			// A frozen server keeps its pipe open, so only its answers to pings show it is alive.
-			let missed = 0;
+			let remaining = SERVER_START / PING_INTERVAL;
 			const pinger = setInterval(() => {
-				if (missed++ >= STALE / PING_INTERVAL) {
+				if (remaining-- <= 0) {
 					clearInterval(pinger);
 					return this.cutOff("it stopped answering pings", child);
 				}
@@ -1074,7 +1107,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 						prefix = "";
 						if (!line) continue;
 						if (line === PONG) {
-							missed = 0;
+							remaining = STALE / PING_INTERVAL;
 							continue;
 						}
 						try {
@@ -1138,11 +1171,11 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		 * since restoring it would undo the newer commits; archiving a lane leaves it the same way.
 		 */
 		async #clone(cwd: string, signal: AbortSignal): Promise<boolean> {
-			const there = (await run([container, "exec", this.name, "test", "-e", `${cwd}/.git`], undefined, signal)).code === 0;
+			const there = (await run([...cli, "exec", this.name, "test", "-e", `${cwd}/.git`], undefined, signal)).code === 0;
 			const found = await saved(snapshotKey(lanes, channel, this.chat, cwd));
 			if (there && !found) return false;
 			// A clone restored from that snapshot holds its work, so the snapshot is not left behind.
-			if (there && (await run([container, "exec", this.name, "cat", `${cwd}/.git/neuve-restored`], undefined, signal)).stdout === found!.snapshot) return false;
+			if (there && (await run([...cli, "exec", this.name, "cat", `${cwd}/.git/neuve-restored`], undefined, signal)).stdout === found!.snapshot) return false;
 			const { from, commit, branch, config } = await source(project, lanes, cwd);
 			const behind = found && (await run(["git", "-C", project, "merge-base", "--is-ancestor", commit, found.head])).code !== 0;
 			if (found && behind) {
@@ -1189,7 +1222,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				inner.push({ ...module, start: linked, snapshot });
 			}
 			await must([
-				container, "exec", this.name, "sh", "-c", cloneScript(MIRROR, published), "sh", cwd, restore?.head ?? commit, branch, ...author, restore?.snapshot ?? "",
+				...cli, "exec", this.name, "sh", "-c", cloneScript(MIRROR, published), "sh", cwd, restore?.head ?? commit, branch, ...author, restore?.snapshot ?? "",
 				...inner.flatMap(({ name, path, start, snapshot }) => [name, path, start, snapshot]),
 			], undefined, signal);
 			if (restore) await must(["git", "-C", project, "update-ref", "-d", restore.ref, restore.snapshot]);
@@ -1456,10 +1489,10 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					if (!ready.value) throw new Error("The isolate has no clone for this chat.");
 				} catch (error) {
 					log("error", "isolate.unavailable", { chat: this.chat, isolate: this.name, method: "executor", message: String(error) });
-					return ws.close(1011, UNAVAILABLE);
+					return ws.close(1011, unavailable);
 				}
 				if (ws.data.closed) return;
-				const child = Bun.spawn([container, "exec", "--interactive", this.name, "codex", "exec-server", "--listen", "stdio"], {
+				const child = Bun.spawn([...cli, "exec", "--interactive", this.name, "codex", "exec-server", "--listen", "stdio"], {
 					env: process.env, stdin: "pipe", stdout: "pipe", stderr: "pipe",
 				});
 				relay(ws, child);
@@ -1770,7 +1803,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 
 		async #forwardOutbox(cwd: string, head: string, output: PushLine[], forward: (outbox: Outbox) => Promise<string[]>) {
 			const signal = this.#cut.signal;
-			const result = await run([container, "exec", this.name, "sh", "-c", OUTBOX_SCRIPT, "sh", cwd, head], undefined, signal);
+			const result = await run([...cli, "exec", this.name, "sh", "-c", OUTBOX_SCRIPT, "sh", cwd, head], undefined, signal);
 			if (result.code !== 0) {
 				log("warn", "isolate.outbox.unread", { chat: this.chat, cwd, stderr: result.stderr.trim() });
 				output.push({ text: "\nCould not read the push outbox.\n" });
@@ -1795,7 +1828,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					}
 				},
 				move: async (ref, expected, next) => {
-					const command = [container, "exec", this.name, "sh", "-c", MOVE_OUTBOX_SCRIPT, "sh", cwd, ref, expected, next ?? ""];
+					const command = [...cli, "exec", this.name, "sh", "-c", MOVE_OUTBOX_SCRIPT, "sh", cwd, ref, expected, next ?? ""];
 					let moved = await run(command);
 					if (moved.code === 2 && next) {
 						const tracking = `refs/remotes/origin/${ref.slice("refs/heads/".length)}`;
@@ -1810,7 +1843,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					return moved.code === 0;
 				},
 				mark: async (ref, tip) => {
-					const marked = await run([container, "exec", this.name, "sh", "-c", MARK_OUTBOX_SCRIPT, "sh", cwd, ref, tip], undefined, signal);
+					const marked = await run([...cli, "exec", this.name, "sh", "-c", MARK_OUTBOX_SCRIPT, "sh", cwd, ref, tip], undefined, signal);
 					if (marked.code !== 0) log("warn", "isolate.outbox.unmarked", { chat: this.chat, cwd, ref, stderr: marked.stderr.trim() });
 				},
 			}).catch((error: unknown) => {
@@ -1834,7 +1867,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		async #pushWork(cwd: string): Promise<void> {
 			const signal = this.#cut.signal;
 			const ref = chatRefs(channel, this.chat, cwd).work;
-			const made = await run([container, "exec", this.name, "sh", "-c", WORK_SCRIPT, "sh", cwd], undefined, signal);
+			const made = await run([...cli, "exec", this.name, "sh", "-c", WORK_SCRIPT, "sh", cwd], undefined, signal);
 			const commit = made.stdout.trim();
 			const pushed = made.code === 0 && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(commit)
 				? await receiveFromIsolate({
@@ -1858,6 +1891,12 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				.catch((error: unknown) => log("warn", "isolate.push.failed", { chat: this.chat, isolate: this.name, cwd, message: String(error) }))));
 		}
 
+		async #release() {
+			const place = this.#place;
+			this.#place = undefined;
+			await place?.release();
+		}
+
 		stop(force = false): Promise<void> {
 			return this.#serial(async () => {
 				if (!force && (this.calls || this.#pushing.size || [...this.#sockets].some((ws) => !ws.data.closed))) return this.waitPushAcknowledgements();
@@ -1872,9 +1911,11 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 						if (await Promise.race([child.exited.then(() => true), Bun.sleep(STOP_WAIT).then(() => false)]) === false) child.kill();
 					}
 					// A server that died leaves its VM running, so the VM's own state decides.
-					if (await this.#state(this.#cut.signal) !== "running") return;
-					await must([container, "stop", "--time", "1", this.name], undefined, this.#cut.signal);
-					log("info", "isolate.stop", { chat: this.chat, isolate: this.name, ms: Math.round(performance.now() - started) });
+					if (await this.#state(this.#cut.signal) === "running") {
+						await must([...cli, "stop", "--time", "1", this.name], undefined, this.#cut.signal);
+						log("info", "isolate.stop", { chat: this.chat, isolate: this.name, ms: Math.round(performance.now() - started) });
+					}
+					await this.#release();
 				} finally {
 					this.#stopping = false;
 					await this.waitPushAcknowledgements();
@@ -1913,7 +1954,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			} catch (error) {
 				if (error instanceof FileReadError) throw error;
 				log("error", "isolate.unavailable", { chat: target.chat, isolate: target.name, method, message: error instanceof Error ? error.message : String(error) });
-				return refused(UNAVAILABLE);
+				return refused(unavailable);
 			}
 			return await work();
 		} finally {
@@ -2009,7 +2050,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				await target.stop(true);
 				// A push still running finishes first, so its commits arrive before the VM goes.
 				await target.settled();
-				const value = await target.serial(() => teardown({ root, channel, project, chat, ...(lanes ? { lanes } : {}), container, log, signal: shared }));
+				const value = await target.serial(() => teardown({ root, channel, project, chat, ...(admit ? { admit } : {}), ...(lanes ? { lanes } : {}), container, log, signal: shared }));
 				await target.forget();
 				return { kind: "succeeded", value };
 			} });
@@ -2018,7 +2059,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		},
 		async recover() {
 			for (const chat of await channelChats(channel, container, true, closing.signal)) {
-				await must([container, "stop", "--time", "1", isolateName(channel, chat)], undefined, closing.signal);
+				await must([...cli, "stop", "--time", "1", isolateName(channel, chat)], undefined, closing.signal);
 				log("info", "isolate.recovered", { chat, isolate: isolateName(channel, chat) });
 			}
 		},

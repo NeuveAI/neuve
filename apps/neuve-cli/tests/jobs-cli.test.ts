@@ -7,10 +7,11 @@ import {
   localBudget,
 } from "../../../packages/harness/src/budget/local.ts";
 import { frozenHost } from "../../../packages/harness/tests/fixtures/budget-host-v1.ts";
+import { markSetUp } from "./fixtures/set-up.ts";
 
 const cli = resolve(import.meta.dir, "../src/cli.ts");
 
-// Pool jobs and Records jobs share the CLI list even though their lifetimes differ.
+// A channel can hold a grant after setup and before the first query creates Records.
 test("jobs lists live grants with or without Records and reads older or absent engines without starting one", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "jobs-cli-")));
   const directory = join(root, "b");
@@ -57,6 +58,8 @@ test("jobs lists live grants with or without Records and reads older or absent e
     const records = JSON.parse((await jobs("--json")).stdout);
     expect(records).toMatchObject([{ kind: "worker.probe", state: "waiting" }]);
     expect(existsSync(directory)).toBe(false);
+    const plain = join(root, "plain");
+    expect(Bun.spawnSync(["git", "init", "-q", plain]).exitCode).toBe(0);
     const host = await hostBudget({ directory, threads: 1 });
     if (!host) throw new Error("Jobs test did not elect a host");
     const job = {
@@ -79,8 +82,6 @@ test("jobs lists live grants with or without Records and reads older or absent e
         expect((await jobs()).stdout.split("\n")).toContain(
           `${process.pid}  agent pool  held  1970-01-01T00:00:01.000Z  "bun run check"  ${JSON.stringify(root)}`,
         );
-        const plain = join(root, "plain");
-        expect(Bun.spawnSync(["git", "init", "-q", plain]).exitCode).toBe(0);
         const { stdout, stderr, code } = await runJobs(
           "--json",
           "--repo",
@@ -103,12 +104,17 @@ test("jobs lists live grants with or without Records and reads older or absent e
         expect(JSON.parse(stdout)).toEqual([
           { ...job, pool: "agent", state: "held" },
         ]);
+        await markSetUp(plain);
+        const fresh = await jobs("--json", "--repo", plain);
+        expect(fresh.stdout).toBe(stdout);
+        expect(fresh.stderr).toBe("");
       } finally {
         await grant.release();
       }
     } finally {
       await host.close();
     }
+    expect((await jobs("--repo", plain)).stdout.trim()).toBe("No jobs.");
     const old = await frozenHost(directory, "strict");
     try {
       const { stdout, stderr } = await jobs("--json");
@@ -116,7 +122,11 @@ test("jobs lists live grants with or without Records and reads older or absent e
       expect(stderr).toContain(
         "The running engine is older and can't list its jobs.",
       );
-      expect(old.exchanges).toEqual(["jobs"]);
+      const fresh = await jobs("--json", "--repo", plain);
+      expect(JSON.parse(fresh.stdout)).toEqual([]);
+      expect(fresh.stderr).toBe(stderr);
+      expect(old.exchanges).toEqual(["jobs", "jobs"]);
+      expect(existsSync(join(plain, ".git/neuve/records.sqlite"))).toBe(false);
     } finally {
       await old.close();
     }

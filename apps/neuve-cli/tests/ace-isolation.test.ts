@@ -8,10 +8,14 @@ import {
   containerState,
   containerStep,
 } from "../src/apple-container.ts";
+import {
+  isolateState,
+  isolateSteps,
+  kataState,
+  linuxIsolation,
+} from "../src/isolate-runtime.ts";
+import { runSteps } from "../src/setup-steps.ts";
 import { plainScreen } from "../src/terminal.ts";
-
-// Why: the offer runs programs the person installs; these check what it asks, what it runs on each
-// answer and what it records, with stand-in programs on a PATH of its own.
 
 const folders: string[] = [];
 afterEach(async () => {
@@ -19,20 +23,25 @@ afterEach(async () => {
     await rm(folder, { recursive: true, force: true });
 });
 
+async function scratch() {
+  const folder = await mkdtemp(join(tmpdir(), "ace isolation-"));
+  folders.push(folder);
+  return folder;
+}
+
 /** A PATH holding stand-ins for `names`, and a screen answering `answer` to every question. */
 async function surroundings(
   names: ReadonlyArray<string>,
   answer: string | null,
 ) {
-  const bin = await mkdtemp(join(tmpdir(), "apple-container-"));
-  folders.push(bin);
+  const bin = await scratch();
   for (const name of names) {
     await writeFile(join(bin, name), "#!/bin/sh\nexit 0\n");
     await chmod(join(bin, name), 0o755);
   }
   let said = "";
   const asked: string[] = [];
-  const ran: string[] = [];
+  const ran: ReadonlyArray<string>[] = [];
   const screen = plainScreen(
     async (text) => {
       said += text;
@@ -49,12 +58,12 @@ async function surroundings(
     path: bin,
     supported: true,
     run: async (argv) => {
-      ran.push(argv.join(" "));
+      ran.push(argv);
       return 0;
     },
   });
   if (step.dropped === true) throw new Error("The step is not dropped.");
-  return { step, ran, asked, said: () => said };
+  return { bin, step, ran, asked, said: () => said };
 }
 
 test("only macOS 26 or later on Apple silicon can run Apple's container, and any other machine leaves the offer out", () => {
@@ -69,14 +78,14 @@ test("only macOS 26 or later on Apple silicon can run Apple's container, and any
 });
 
 test("a yes installs Apple's container with Homebrew and starts it with its kernel", async () => {
-  const { step, ran, asked } = await surroundings(["brew"], "y");
+  const { bin, step, ran, asked } = await surroundings(["brew"], "y");
   expect(await step.run()).toBe("applied");
   expect(asked[0]).toContain(
     "Install Apple's container (brew install container) and start it",
   );
-  expect(ran.map((line) => line.replace(/^\S*\/brew /, "brew "))).toEqual([
-    "brew install container",
-    "container system start --enable-kernel-install",
+  expect(ran).toEqual([
+    [join(bin, "brew"), "install", "container"],
+    ["container", "system", "start", "--enable-kernel-install"],
   ]);
 });
 
@@ -87,7 +96,7 @@ test("an installed container is started without asking, and a no to the install 
   expect(await installed.step.run()).toBe("applied");
   expect(installed.asked).toEqual([]);
   expect(installed.ran).toEqual([
-    "container system start --enable-kernel-install",
+    ["container", "system", "start", "--enable-kernel-install"],
   ]);
   const no = await surroundings(["brew"], "n");
   expect(no.step.asks).toBe(true);
@@ -109,8 +118,7 @@ test("without Homebrew it names the signed package, and no answer leaves the ste
 });
 
 test("a stopped container is started again until it answers, and a state no retry changes is returned at once", async () => {
-  const bin = await mkdtemp(join(tmpdir(), "apple-container-"));
-  folders.push(bin);
+  const bin = await scratch();
   const kernel = join(bin, "kernel");
   await writeFile(kernel, "");
   const starts = join(bin, "starts");
@@ -150,8 +158,7 @@ test("a stopped container is started again until it answers, and a state no retr
 });
 
 test("a start that runs out of time is ended and tried again, and the container is used once it answers", async () => {
-  const bin = await mkdtemp(join(tmpdir(), "apple-container-"));
-  folders.push(bin);
+  const bin = await scratch();
   const kernel = join(bin, "kernel");
   await writeFile(kernel, "");
   const starts = join(bin, "starts");
@@ -177,4 +184,95 @@ test("a start that runs out of time is ended and tried again, and the container 
   expect(containerRuns(bin, options)).toBe("stopped");
   expect(await started()).toBe(3);
   expect(performance.now() - began).toBeLessThan(5_000);
+});
+
+// The workspace chooses where new chats run. Installing Docker alone must never select isolates.
+test("Linux needs KVM and a Kata shim on the local engine, even with Docker on PATH", async () => {
+  const bin = await scratch();
+  const kvm = join(bin, "kvm");
+  expect(kataState(bin, kvm)).toBe("no-kvm");
+  await writeFile(kvm, "");
+  expect(kataState(bin, kvm)).toBe("absent");
+  const probe = async (result: string) => {
+    await writeFile(
+      join(bin, "docker"),
+      `#!/bin/sh
+[ "$*" = '--host=unix:///var/run/docker.sock info --format {{json .Runtimes.kata}}' ] || exit 1
+${result}
+`,
+      { mode: 0o755 },
+    );
+    return kataState(bin, kvm);
+  };
+  expect(await probe("exit 1")).toBe("stopped");
+  expect(await probe("echo permission denied >&2; exit 1")).toBe("denied");
+  expect(await probe("echo null")).toBe("no-kata");
+  expect(await probe(`echo '{"path":"runc"}'`)).toBe("no-kata");
+  expect(await probe("echo '[]'")).toBe("no-kata");
+  expect(await probe("echo '{}'")).toBe("ready");
+  expect(linuxIsolation("no-kata")).toContain("host worktrees");
+});
+
+test("only a lasting decision retries a stopped Docker service before leaving isolates", () => {
+  let attempts = 0;
+  const probe = () =>
+    ++attempts === 3 ? ("ready" as const) : ("stopped" as const);
+  expect(isolateState("", true, "linux", probe, 0)).toBe("stopped");
+  expect(attempts).toBe(1);
+  attempts = 0;
+  expect(isolateState("", false, "linux", probe, 0)).toBe("ready");
+  expect(attempts).toBe(3);
+  attempts = 0;
+  expect(
+    isolateState(
+      "",
+      false,
+      "linux",
+      () => {
+        attempts++;
+        return "no-kata";
+      },
+      0,
+    ),
+  ).toBe("no-kata");
+  expect(attempts).toBe(1);
+});
+
+test("Linux upgrade replaces the skipped Apple offer with a non-privileged Kata check once", async () => {
+  const root = await scratch();
+  const record = join(root, "steps.json");
+  await writeFile(
+    record,
+    JSON.stringify({
+      schemaVersion: 1,
+      steps: {
+        "apple-container": {
+          appliedAt: "2026-12-01",
+          by: "0.3.21",
+          outcome: "considered",
+        },
+      },
+    }),
+  );
+  const screen = plainScreen(async () => {});
+  const upgrade = () =>
+    runSteps({
+      steps: isolateSteps(screen, "linux"),
+      record,
+      mode: "upgrade",
+      where: "this machine",
+      version: "0.4.0",
+      screen,
+    });
+  expect((await upgrade()).changed).toEqual(["apple-container", "linux-kata"]);
+  expect((await Bun.file(record).json()).steps["linux-kata"].outcome).toBe(
+    "checked",
+  );
+  expect((await upgrade()).changed).toEqual([]);
+});
+
+test.skipIf(
+  process.platform !== "linux" || process.env.NEUVE_TEST_MICROVM !== "1",
+)("the workspace recognizes the local Kata registration", () => {
+  expect(isolateState(process.env.PATH ?? "", true)).toBe("ready");
 });

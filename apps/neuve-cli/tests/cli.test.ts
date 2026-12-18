@@ -816,10 +816,11 @@ describe("neuve CLI boundary", () => {
     });
   });
 
-  // A read attributed to an agent must hold the approved plan only on the branch whose cycle it opens.
-  test("records the explicit agent and returns opened, joined and detached read states", async () => {
+  // The first implementer may read the approved plan before any other command opens Records.
+  test("records the explicit agent after setup and returns opened, joined and detached read states", async () => {
     const { root, revision } = await fixtureRepository();
-    const planText = "# Approved plan\nKeep the original export scope.\n";
+    const planText =
+      "# Approved plan\n\n## Done when\n\n* Keep the original export scope.\n";
     const plan = join(root, "approved-plan.md");
     await Bun.write(plan, planText);
     const graph = await fakeGraph();
@@ -859,7 +860,10 @@ describe("neuve CLI boundary", () => {
         kind: "not_recorded",
         reason: "no Records store was found",
       });
-      await createRecords(root, { NEUVE_TEST_PROCESS: "1" });
+      await markSetUp(root);
+      expect(
+        await Bun.file(join(root, ".git", "neuve", "records.sqlite")).exists(),
+      ).toBe(false);
       const first = await read("Read the approved export plan.");
       const cycleId = first.answer.cycle_id!;
       expect(first.state).toEqual({
@@ -867,6 +871,9 @@ describe("neuve CLI boundary", () => {
         cycle_id: expect.any(String),
       });
       expect(first.state).toMatchObject({ cycle_id: cycleId });
+      expect(first.answer.conditions).toEqual([
+        expect.objectContaining({ text: "Keep the original export scope." }),
+      ]);
       expect(first.answer.scope?.[0]).toMatchObject({
         title: "approved-plan.md",
         text: planText,
@@ -3550,7 +3557,8 @@ describe("neuve CLI boundary", () => {
 
   // Defaults must be visible in both output formats without changing the stream's event order.
   test("queries the repository root from a subfolder with only revision and question", async () => {
-    const { root, revision } = await fixtureRepository();
+    const { root: folder, revision } = await fixtureRepository();
+    const root = await realpath(folder);
     const subfolder = join(root, "sub");
     await mkdir(subfolder);
     const graph = await fakeGraph();

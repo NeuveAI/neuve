@@ -1,3 +1,4 @@
+import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
 import { watch as watchFiles } from "node:fs";
 import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
 import { Budget, RunLog, Settings } from "@neuve/harness";
@@ -29,7 +30,6 @@ import {
   PublishedPackets,
   ReviewStats,
   Store,
-  StoreMissing,
   canonicalJson,
   mintUlid,
   resolveStoreLocation,
@@ -790,14 +790,30 @@ async function watchReviewRequests(
   const read = readReviewRequests(project, channel, after).pipe(
     Effect.provide(Blobs.layer(location)),
   );
-  const available = (program: typeof read) =>
-    withStore(project, "read", program, location).pipe(
-      Effect.catchIf(
-        (error) => error instanceof StoreMissing,
-        () => Effect.succeed(null),
+  // A writer can create the file before committing its schema. Keep the connection open
+  // while waiting for that commit, since closing it can wake the watcher itself.
+  const initialized = Store.prepareForRead.pipe(
+    Effect.as(true),
+    Effect.catchTag("StoreNotInitialized", () => Effect.succeed(false)),
+  );
+  const available = (wait?: { active(): boolean; next(): Promise<void> }) =>
+    execute(
+      Effect.gen(function* () {
+        let ready = false;
+        while (!wait || wait.active()) {
+          if (!ready) ready = yield* initialized;
+          const reply = ready ? yield* read : null;
+          if (reply || !wait) return reply;
+          yield* Effect.promise(wait.next);
+        }
+        return null;
+      }).pipe(
+        Effect.provide(Store.layer(location, { create: false })),
+        Effect.provide(BunFileSystem.layer),
+        Effect.catchTag("StoreMissing", () => Effect.succeed(null)),
       ),
     );
-  const existing = await execute(available(read));
+  const existing = await available();
   if (existing) return existing;
   if (signal.aborted) return null;
   let change = Promise.withResolvers<void>();
@@ -825,18 +841,10 @@ async function watchReviewRequests(
     while (!signal.aborted) {
       if (failure) throw failure;
       const armings = watch.armings;
-      const reply = await execute(
-        available(
-          Effect.gen(function* () {
-            while (!signal.aborted && watch.armings === armings) {
-              const requests = yield* read;
-              if (requests) return requests;
-              yield* Effect.promise(nextChange);
-            }
-            return null;
-          }),
-        ),
-      );
+      const reply = await available({
+        active: () => !signal.aborted && watch.armings === armings,
+        next: nextChange,
+      });
       if (reply) return reply;
       if (watch.armings === armings) await nextChange();
     }

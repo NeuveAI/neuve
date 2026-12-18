@@ -20,7 +20,7 @@ import { repositoryOwner } from "../../../packages/harness/src/budget/owner.ts";
 import { BudgetRefused } from "../../../packages/harness/src/budget/local.ts";
 import { Scheduler, type Request } from "../../../packages/harness/src/budget/scheduler.ts";
 import { answerNeuve, neuveAdmission } from "../src/isolate-neuve";
-import { type Arrival, agentName, chatRefs, cloneScript, isolates, leftBehind, OUTBOX_SCRIPT, teardown, teardownChannel } from "../src/isolate";
+import { type Arrival, agentName, chatRefs, cloneScript, isolateName, isolates, leftBehind, OUTBOX_SCRIPT, teardown, teardownChannel } from "../src/isolate";
 import { MAX_LINE } from "../src/isolate-wire";
 import { bringIn, forwardOutbox, pushedLine } from "../src/arrivals";
 import { pushNotes } from "../src/push-notes";
@@ -32,11 +32,11 @@ case "$1" in
 	image|build) [ "$1:$HANG" = build:build ] && { echo $$ > "$STATE/build.pid"; exec sleep 30; }; [ "$HANG" = build ] && exit 1; exit 0 ;;
 	inspect)
 		[ -f "$STATE/vm" ] || { echo "Error: container not found: $2" >&2; exit 1; }
-		printf '[{"status":{"state":"%s"}}]' "$(cat "$STATE/vm")" ;;
+		printf '[{"configuration":{"id":"%s","labels":{"neuve.channel":"c","neuve.chat":"%s"}},"status":{"state":"%s"}}]' "$2" "\${2##*-}" "$(cat "$STATE/vm")" ;;
 	run|start) [ "$1:$HANG" = start:start ] && exec sleep 30; echo running > "$STATE/vm" ;;
 	stop) echo stopped > "$STATE/vm" ;;
 	delete) [ "$HANG" = delete ] && { echo "Error: the VM is busy" >&2; exit 1; }; rm -f "$STATE/vm" ;;
-	list) [ -f "$STATE/vm" ] && printf '[{"configuration":{"labels":{"neuve.channel":"c","neuve.chat":"1"}},"status":{"state":"%s"}}]' "$(cat "$STATE/vm")" || echo "[]" ;;
+	list) [ -f "$STATE/vm" ] && printf '[{"configuration":{"id":"${isolateName("c", 1)}","labels":{"neuve.channel":"c","neuve.chat":"1"}},"status":{"state":"%s"}}]' "$(cat "$STATE/vm")" || echo "[]" ;;
 	exec)
 		shift; [ "$1" = "--interactive" ] && shift
 		[ "$1" = "-i" ] && shift && [ "$1" = "-w" ] && cd "$2" && shift 2
@@ -57,6 +57,10 @@ case "$1" in
 				disguised) printf '{"call":1,"neuve":1,"request":"'; head -c 6356992 /dev/zero | tr '\\0' a; echo '"}'; exec sleep 30 ;;
 				flood) printf '{"neuve":1,"request":{"argv":["'; head -c 8000000 /dev/zero | tr '\\0' a; exec sleep 30 ;;
 				stubborn) bun "$ROOT/server/$(basename "$2")" "$ROOT/shims/neuve"; exec sleep 30 ;;
+				cold|paused)
+					[ "$SERVER" = paused ] && echo '{"pong":true}'
+					sleep 0.6
+					exec bun "$ROOT/server/$(basename "$2")" "$ROOT/shims/neuve" ;;
 				frozen) exec sleep 30 ;;
 				deaf) exec bun -e 'process.stdin.on("data", (d) => { if (String(d).includes("ping")) process.stdout.write("{\\"pong\\":true}\\n"); })' ;;
 				badbytes) exec bun -e 'process.stdin.on("data", (d) => { for (const l of String(d).split("\\n")) if (l.includes("method")) process.stdout.write(JSON.stringify({ call: JSON.parse(l).call, result: { ok: true, value: { $bytes: "!" } } }) + "\\n"); })' ;;
@@ -100,7 +104,13 @@ const log = () => {};
 
 test("concurrent first calls share one isolate, an idle turn stops it, and the next call boots it with its files", async () => {
 	await fixture(async ({ root, folder, calls, container }) => {
-		const set = isolates({ root, channel: "c", project: folder, container, log });
+		const places: string[] = [];
+		const set = isolates({ root, channel: "c", project: folder, container, log,
+			admit: async () => {
+				places.push("admitted");
+				return { async release() { places.push((await calls()).at(-1)!); } };
+			},
+		});
 		const env = set.env(folder, 1);
 		const [written, listed] = await Promise.all([
 			env.writeFile(join(folder, "note"), "kept", BACKGROUND_CONTEXT),
@@ -108,14 +118,34 @@ test("concurrent first calls share one isolate, an idle turn stops it, and the n
 		]);
 		expect(written.ok && listed.ok).toBe(true);
 		expect((await calls()).filter((call) => call === "run")).toHaveLength(1);
+		expect(places).toEqual(["admitted"]);
 
 		await set.idle(1);
 		expect((await calls()).at(-1)).toBe("stop");
+		expect(places).toEqual(["admitted", "stop"]);
 
 		const read = await env.readTextFile(join(folder, "note"), BACKGROUND_CONTEXT);
 		expect(read).toEqual({ ok: true, value: "kept" });
 		expect((await calls()).filter((call) => call === "start")).toHaveLength(1);
 		await set.close();
+		expect(places).toEqual(["admitted", "stop", "admitted", "stop"]);
+	});
+});
+
+test("a full agent pool keeps the guest off until admitted and closing withdraws the wait", async () => {
+	await fixture(async ({ root, folder, calls, container }) => {
+		const waiting = Promise.withResolvers<void>();
+		const set = isolates({ root, channel: "c", project: folder, container, log,
+			admit: ({ signal }) => new Promise((_, reject) => {
+				signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+				waiting.resolve();
+			}),
+		});
+		const started = set.env(folder, 1).exists(folder, BACKGROUND_CONTEXT);
+		await Promise.race([waiting.promise, started]);
+		await set.close();
+		expect((await started).ok).toBe(false);
+		expect(await calls()).not.toContain("run");
 	});
 });
 
@@ -136,12 +166,20 @@ test("a turn that ends while a call still runs leaves the isolate up", async () 
 test("a call whose isolate can't start fails and runs nothing on the host", async () => {
 	await fixture(async ({ root, folder }) => {
 		const marker = join(folder, "ran-on-host");
-		const set = isolates({ root, channel: "c", project: folder, container: join(root, "missing"), log });
+		let held = 0;
+		const set = isolates({ root, channel: "c", project: folder, container: join(root, "missing"), log,
+			admit: async () => {
+				held++;
+				return { release() { held--; } };
+			},
+		});
 		const env = set.env(folder, 1);
 		const ran = await env.exec(`touch '${marker}'`, {}, BACKGROUND_CONTEXT);
 		expect(ran.ok).toBe(false);
+		expect(held).toBe(0);
 		const wrote = await env.writeFile(marker, "x", BACKGROUND_CONTEXT);
 		expect(wrote.ok).toBe(false);
+		expect(held).toBe(0);
 		expect(await Bun.file(marker).exists()).toBe(false);
 	});
 });
@@ -335,6 +373,18 @@ test("a call stopped while the shared image builds ends without waiting for the 
 		expect((await waiting).ok).toBe(false);
 		expect(performance.now() - started).toBeLessThan(5_000);
 	});
+});
+
+test("a cold guest gets time to load, but the same pause after its first pong cuts it off", async () => {
+	for (const server of ["cold", "paused"]) {
+		await fixture(async ({ root, folder, container }) => {
+			process.env.SERVER = server;
+			const set = isolates({ root, channel: "c", project: folder, container, ping: 100, log });
+			try {
+				expect((await set.env(folder, 1).exists(folder, BACKGROUND_CONTEXT)).ok).toBe(server === "cold");
+			} finally { await set.close(); }
+		});
+	}
 });
 
 test("a server that stops answering is cut off, so its call fails and the turn's end stops the isolate", async () => {
@@ -1370,9 +1420,16 @@ test("archiving tears down a channel's isolates, leaving no snapshot when every 
 		expect((await set.env(folder, 1).exec("git status --porcelain", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 		await set.close();
 
-		expect(await teardownChannel({ root, channel: "c", project: folder, container, log })).toEqual(new Map());
+		const vm = join(root, "..", "vm");
+		const states: string[] = [];
+		expect(await teardownChannel({ root, channel: "c", project: folder, container, log,
+			admit: async () => {
+				states.push((await readFile(vm, "utf8")).trim());
+				return { async release() { states.push(await readFile(vm, "utf8").catch(() => "gone")); } };
+			},
+		})).toEqual(new Map());
 		expect(git(folder, "for-each-ref", "--format=%(refname)", "refs/neuve")).toBe("");
-		expect(await readFile(join(root, "..", "vm"), "utf8").catch(() => "gone")).toBe("gone");
+		expect(states).toEqual(["stopped", "gone"]);
 	});
 });
 
