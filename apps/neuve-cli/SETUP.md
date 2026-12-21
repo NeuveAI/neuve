@@ -93,7 +93,7 @@ Open the lock in the Ace channel header. The owner can save **Permissions** only
 | Ask before running unmatched commands | An attended chat asks for this command. An unattended chat skips it and can continue. |
 | Full access | Commands and file changes can proceed without a workspace prompt. Check the location shown before confirming. |
 
-When Ace cannot read a command, it asks a person in an attended chat and skips the command in an unattended chat. Neither Allow nor Full access runs it automatically.
+When Ace cannot read the program name, wrapper options, Git options or settings, or the script passed to `eval` or a shell's `-c`, an attended chat asks a person and an unattended chat skips the command. Neither Allow nor Full access runs it automatically. Ace still refuses `rm -r` with an unresolved variable or substitution in the target or a relative path after `cd`. It also refuses shells nested too deeply and top-level commands it cannot parse.
 
 ### With no rules
 
