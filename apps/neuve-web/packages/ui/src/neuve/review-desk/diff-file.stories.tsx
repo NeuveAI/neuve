@@ -1,7 +1,8 @@
+import * as React from "react"
 import type { ReactNode } from "react"
 import type { Meta, StoryObj } from "@storybook/react-vite"
 import { useHydrateAtoms } from "jotai/utils"
-import { useAtomValue, useSetAtom } from "jotai"
+import { useAtomValue, useSetAtom, useStore } from "jotai"
 import { expect, userEvent, waitFor } from "storybook/test"
 
 import {
@@ -157,6 +158,132 @@ export const OwnedRanges: Story = {
     await expect(host.querySelector('[slot^="nv-fold-"]')).toBeNull()
     await expect(root.querySelector("[data-line][data-read-only]")).toBeNull()
     await expect(canvas.queryByRole("link", { name: /Open unit/ })).toBeNull()
+  },
+}
+
+/**
+ * Gap rows span their host's code column in every frame drawn: when the
+ * host's width changes, the rows take it before that frame paints, so no
+ * label is drawn squeezed and then moves aside.
+ */
+export const GapRowsFollowTheirHost: Story = {
+  args: { files: [ownedRangesFile] },
+  render: (args) => (
+    <div data-width-frame="" style={{ width: 860 }}>
+      <UnitColumnFrame {...args} />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    await fileRoot(canvasElement, ownedRangesFile.path)
+    const fileCard = card(canvasElement, ownedRangesFile.path)
+    const host = fileCard.querySelector<HTMLElement>("diffs-container")!
+    const rows = () => [
+      ...fileCard.querySelectorAll<HTMLElement>("[data-gap-row]"),
+    ]
+    const hostWidth = () => `${Math.floor(host.clientWidth)}px`
+    await waitFor(() =>
+      expect(rows().map((row) => row.style.width)).toEqual(
+        Array(3).fill(hostWidth())
+      )
+    )
+    const before = hostWidth()
+    // Made after the surface's own observer, so it hears of each resize
+    // after the surface does, before the frame paints.
+    const drawn: Array<string> = []
+    const watch = new ResizeObserver(([entry]) => {
+      const width = `${Math.floor(entry!.contentRect.width)}px`
+      for (const row of rows())
+        if (row.style.width !== width)
+          drawn.push(`a ${row.style.width} row in a ${width} host`)
+    })
+    watch.observe(host)
+    const frame =
+      canvasElement.querySelector<HTMLElement>("[data-width-frame]")!
+    frame.style.width = "700px"
+    await frames(3)
+    watch.disconnect()
+    await expect(hostWidth()).not.toBe(before)
+    await expect(
+      drawn,
+      `Rows drawn at a stale width: ${drawn.join("; ")}`
+    ).toEqual([])
+  },
+}
+
+/** Store notifications, counted from the first render of the story's tree. */
+const notified = { count: 0 }
+
+/** Counts every store notification its subscribers receive from now on. */
+function CountNotifications() {
+  const store = useStore()
+  React.useState(() => {
+    const subscribe = store.sub.bind(store)
+    store.sub = (anAtom, listener) =>
+      subscribe(anAtom, () => {
+        notified.count += 1
+        listener()
+      })
+  })
+  return null
+}
+
+const manyRangedFiles = Array.from({ length: 24 }, (_, index) => ({
+  ...ownedRangesFile,
+  path: ownedRangesFile.path.replace(/\.(\w+)$/, `-${index + 1}.$1`),
+}))
+
+/**
+ * With many files, a file's width reaches only its own gap rows: resizing
+ * one file wakes that file's rows and no other's, and resizing them all
+ * wakes each file's rows once.
+ */
+export const ManyFilesResize: Story = {
+  args: { files: manyRangedFiles },
+  render: (args) => (
+    <div data-width-frame="" style={{ width: 860 }}>
+      <CountNotifications />
+      <UnitColumnFrame {...args} />
+    </div>
+  ),
+  play: async ({ canvasElement, args }) => {
+    for (const { path } of args.files) await fileRoot(canvasElement, path)
+    const cards = args.files.map(({ path }) => card(canvasElement, path))
+    await waitFor(() =>
+      expect(
+        cards.every((fileCard) => {
+          const host = fileCard.querySelector("diffs-container")!
+          const rows = [
+            ...fileCard.querySelectorAll<HTMLElement>("[data-gap-row]"),
+          ]
+          return (
+            rows.length === 3 &&
+            rows.every(
+              (row) => row.style.width === `${Math.floor(host.clientWidth)}px`
+            )
+          )
+        })
+      ).toBe(true)
+    )
+    await frames(3)
+    const resize = async (apply: () => void) => {
+      const before = notified.count
+      apply()
+      await frames(3)
+      return notified.count - before
+    }
+    const one = await resize(() => {
+      cards[0]!.style.width = "600px"
+    })
+    await expect(one, "Resizing one file wakes only its gap rows").toBe(1)
+    const frame =
+      canvasElement.querySelector<HTMLElement>("[data-width-frame]")!
+    const all = await resize(() => {
+      cards[0]!.style.width = ""
+      frame.style.width = "700px"
+    })
+    await expect(all, "Resizing every file wakes each file's rows once").toBe(
+      cards.length
+    )
   },
 }
 
@@ -1397,8 +1524,8 @@ export const ScrolledInPinClick: Story = {
 /**
  * Layout written just before the interaction but not yet painted (as a
  * renderer's first rows are) is not the click's: a block grows above the
- * cards in the same task that scrolls the second card in and clicks its
- * pin, and nothing the click touches moves.
+ * cards just before the check begins, the check then scrolls the second
+ * card in and clicks its pin, and nothing the click touches moves.
  */
 export const LateLayoutBeforePinClick: Story = {
   args: { files: [startOperationFile, ownedRangesFile, liveReviewFile] },
