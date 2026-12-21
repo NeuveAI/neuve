@@ -322,8 +322,10 @@ function shellScript(args: string[], first: number, computed: Map<number, number
 	return i < args.length && !computed.has(i) ? i : "unreadable";
 }
 
-/** Inspect without shell expansion or execution. Readable blocks take precedence over asking about unreadable commands. */
-export function commandDecision(source: string, rules: ChannelPermissions, coordinator: boolean, workspace?: Workspace): CommandDecision {
+/** Inspect without shell expansion or execution. Call onUnreadableAsk only when unreadable text is the sole reason to ask. */
+export function commandDecision(
+	source: string, rules: ChannelPermissions, coordinator: boolean, workspace?: Workspace, onUnreadableAsk?: () => void,
+): CommandDecision {
 	let ask = false;
 	let unreadable = false;
 	let fallbackAsk = false;
@@ -464,7 +466,11 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 	}
 	if (changesFolder && relativeRemoval) return { deny: "Use an absolute path for recursive removal when changing folders in the same command." };
 	unreadable ||= usesGit && gitConfig;
-	if (ask || unreadable) return "ask";
-	if (rules.mode === "full-access" || (calls > 0 && allowed)) return "allow";
-	return rules.mode === "ask" || fallbackAsk ? "ask" : "default";
+	const grant = rules.mode === "full-access" || (calls > 0 && allowed);
+	if (ask || (!grant && (rules.mode === "ask" || fallbackAsk))) return "ask";
+	if (unreadable) {
+		onUnreadableAsk?.();
+		return "ask";
+	}
+	return grant ? "allow" : "default";
 }

@@ -450,17 +450,28 @@ test("each unreadable shell call waits for its own answer in Full access without
 	} finally { await fixture.dispose(); }
 }, 30000);
 
+const skipped = "This command needs a person’s permission. Continue without it or ask the owner to run it in an attended chat.";
+const rewrite = "Ace could not read this command, so write the program name and arguments literally or run the inner command directly.";
 test.each([
-	["touch blocked", { ...rules, mode: "ask", ask: [], allow: ["touch allowed"] }],
-	['"$(command -v touch)" blocked', none],
-] satisfies [string, ChannelPermissions][])("an unattended chat skips %s without a wait and the next allowed command runs", async (command, policy) => {
+	["touch ./blocked", { ...rules, mode: "ask", ask: [], allow: ["touch allowed"] }, skipped],
+	["touch blocked", { ...none, ask: ["touch blocked"] }, skipped],
+	['"$(command -v touch)" blocked', none, skipped + " " + rewrite],
+	["$TOOL x", { ...none, ask: ["$TOOL *"] }, skipped],
+	["$TOOL x; touch blocked", { ...none, ask: ["touch blocked"] }, skipped],
+	["$TOOL x; touch ../outside", { ...previous.permissions, allow: ["touch allowed"] }, skipped],
+] satisfies [string, ChannelPermissions, string][])("an unattended chat skips %s without a wait and the next allowed command runs", async (command, policy, text) => {
 	const fixture = await Fixture.create();
 	try {
 		await fixture.request(save(policy));
 		const watch = await fixture.watch({ op: "watch", approvals: true });
-		fixture.script(shell(command, "blocked"), shell("touch allowed", "allowed"), fauxAssistantMessage("Done."));
+		let refusal: unknown;
+		fixture.script(shell(command, "blocked"), request => {
+			refusal = request.messages.findLast(message => message.role === "toolResult" && message.toolCallId === "blocked");
+			return shell("touch allowed", "allowed");
+		}, fauxAssistantMessage("Done."));
 		const { submission } = await fixture.request<{ submission: number }>({ op: "ask", author: OWNER, model: MODEL, text: "Work", attended: false });
 		expect(await fixture.request({ op: "wait", submission })).toBe("done");
+		expect(refusal).toMatchObject({ isError: true, content: [{ text: `<harness>\n[error] Tool call blocked: ${text}\n</harness>` }] });
 		expect(watch.of("approval-requests").at(-1)?.requests).toEqual([]);
 		expect(fixture.log.filter(row => row.event === "command.permission").map(row => row.fields?.decision)).toEqual(["ask", "allow"]);
 		expect(existsSync(join(fixture.lane.path, "blocked"))).toBe(false);
