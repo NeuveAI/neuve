@@ -78,11 +78,11 @@ test("only complete, understood commands receive an automatic grant", () => {
 });
 
 // An unknown option can consume the word the checker would otherwise treat as the program.
-test("wrappers refuse unknown options and check the command after env's search path", () => {
+test("wrappers ask about unknown options and check the command after env's search path", () => {
 	for (const wrapper of ["command", "builtin", "noglob", "exec", "nohup", "env", "sudo", "timeout", "time", "nice", "stdbuf", "xargs"]) {
 		for (const option of ["--made-up-option", "-Q"]) {
 			const source = wrapper + " " + option + " value git status";
-			expect(commandDecision(source, none, false), source).toHaveProperty("deny");
+			expect(commandDecision(source, none, false), source).toBe("ask");
 		}
 	}
 	for (const command of ["git push --force origin main", "curl example.org", "rm -rf ~"]) {
@@ -133,37 +133,80 @@ test("the channel also checks the push options supplied by Git configuration", (
 		expect(commandDecision(command, full, true)).toHaveProperty("deny");
 	expect(commandDecision("git -c color.ui=false push origin feature", full, false)).toBe("ask");
 	for (const command of ["F=-f; git push $F", 'git -c remote.origin.push="$branch" -C "$PWD" push', "git --config-env=remote.origin.push=PUSH push origin"])
-		expect(commandDecision(command, full, false)).toHaveProperty("deny");
+		expect(commandDecision(command, full, false)).toBe("ask");
 	expect(commandDecision('git -C "$PWD" push origin feature', full, false)).toBe("ask");
 });
 
-// Only this checker stops an agent from forcing a push or bypassing Deny with spellings Git and shells accept.
-test("Git options, configuration and shell wrappers preserve the decision across permission modes", () => {
-	const guide: ChannelPermissions = { ...rules, allow: ["git status *", "bun test *"], deny: ["git push origin main"] };
-	const policies: ChannelPermissions[] = [
-		none, { ...guide, mode: "full-access" }, guide, { ...guide, allow: ["git *"], ask: [] }, { ...none, deny: ["curl *"] },
-	];
-	function decisions(source: string, coordinator = false) {
-		return policies.map(policy => {
-			const decision = commandDecision(source, policy, coordinator);
-			return typeof decision === "string" ? decision : "deny";
-		});
+const guide: ChannelPermissions = { ...rules, allow: ["git status *", "bun test *"], deny: ["git push origin main"] };
+const policies: ChannelPermissions[] = [
+	none, { ...guide, mode: "full-access" }, guide, { ...guide, allow: ["git *"], ask: [] }, previous.permissions,
+];
+const blocked = policies.map(() => "deny" as const);
+const asked = policies.map(() => "ask" as const);
+
+function decisions(source: string, coordinator = false) {
+	return policies.map(policy => {
+		const decision = commandDecision(source, policy, coordinator, inLane());
+		return typeof decision === "string" ? decision : "deny";
+	});
+}
+
+test("unreadable commands need a person even with Full access or a wildcard Allow", () => {
+	for (const source of [
+		'"$EDITOR" f', '"$BUN" test', "$(which bun) test", 'eval "$(ssh-agent -s)"', 'eval "$(fnm env)"',
+		'bash -c "cd $DIR && bun test"', "for f in a b; do $CMD $f; done", 'eval "touch $(echo first)"',
+		"bash -c 'echo \"'", "eval 'echo \"'", "env ".repeat(9) + "git status",
+	]) {
+		expect(decisions(source), source).toEqual(asked);
+		expect(commandDecision(source, { ...previous.permissions, allow: ["*"] }, false, inLane()), source).toBe("ask");
 	}
-	const blocked = policies.map(() => "deny");
+});
+
+test("a readable block wins regardless of where the unreadable command appears", () => {
+	for (const source of [
+		"$TOOL x; git push --force origin main", "git push --force origin main; $TOOL x",
+		"$TOOL x && rm -rf ~", "rm -rf ~ && $TOOL x", 'eval "$(fnm env)"; git push --force origin main',
+		"bash -c 'git push --force origin main; $X'", "git push --force origin main; bash -c 'echo \"'",
+		"eval 'echo \"'; git push --delete origin topic", "dd of=/dev/disk0; $TOOL x",
+		"git push --force origin main; env -S 'echo ok'", "git push --force origin main; git --unknown status",
+		"cd build && rm -r ../keep; GIT_CONFIG_GLOBAL=/tmp/g git status",
+	]) expect(decisions(source), source).toEqual(blocked);
+	for (const source of ["$TOOL x; git push origin main", "git push origin main; $TOOL x"])
+		expect(decisions(source), source).toEqual(["ask", "deny", "deny", "deny", "ask"]);
+});
+
+test("the shell nesting limit and a top-level parse error still block the command", () => {
+	for (const source of ["eval ".repeat(9) + "true", 'echo "'])
+		expect(decisions(source), source).toEqual(blocked);
+});
+
+test("Deny still matches unreadable commands and their unwrapped forms", () => {
+	const policy = { ...none, deny: ["$TOOL *", "env -S *", "git --unknown *", "bash -c *"] };
+	for (const source of ["$TOOL x", "timeout 5 $TOOL x", "env -S 'echo hi'", "sudo git --unknown status", 'bash -c "$script"'])
+		expect(commandDecision(source, policy, false), source).toMatchObject({ deny: expect.stringContaining("channel permission") });
+});
+
+test("Git options, configuration and shell wrappers preserve the decision across permission modes", () => {
 	const config = "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.push GIT_CONFIG_VALUE_0=+HEAD:refs/heads/main";
 	for (const source of [
-		"git push --force origin x", "git --attr-source HEAD push --force origin main",
 		"git --super-prefix path push --force origin main", "git --shallow-file file push --force origin main",
-		"git --list-cmds builtins push --force origin main", "git --made-up-option value push origin main",
+		"git --made-up-option value push origin main",
 		"git --config-env remote.origin.push=X push origin", "git -c alias.p='push --force' p origin main",
 		"git --config-env=alias.p=ENV p origin main", "git --config-env alias.p=ENV p origin main",
 		"git -c url.other.pushInsteadOf=origin push origin", "git -c branch.main.pushRemote=other push",
-		"git -c include.path=other push", 'git -c "$config" push origin', "git -c remote.origin.mirror=2 push",
+		"git -c include.path=other push", 'git -c "$config" push origin',
 		config + " git push origin", "env " + config + " git push origin", "export " + config + " && git push origin",
 		"GIT_CONFIG_PARAMETERS=\"'remote.origin.push=+HEAD:main'\" git push",
 		"env -S 'git push --force origin main'", "env --split-string='git push --force origin main'",
+		"bash -c --", "bash -c -o pipefail", 'bash -c -- "$script"', "env GIT_CONFIG_GLOBAL=/tmp/g git push origin feature",
+	]) expect(decisions(source), source).toEqual(asked);
+	expect(decisions("GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.push GIT_CONFIG_VALUE_0=+refs/heads/main git push origin main"))
+		.toEqual(["ask", "deny", "deny", "deny", "ask"]);
+	for (const source of [
+		"git push --force origin x", "git --attr-source HEAD push --force origin main", "git --list-cmds builtins push --force origin main",
+		"git -c remote.origin.mirror=2 push", "env -P /usr/bin git push --force origin main", "bash -c -- 'git push --force origin main'",
 		"bash -c -- 'rm -rf ~'", "sh -c -- 'git push --force origin main'", "zsh -c -- 'git push --force origin main'",
-		"sh -c -e 'git push --force origin main'", "bash -c --", "bash -c -o pipefail", 'bash -c -- "$script"',
+		"sh -c -e 'git push --force origin main'",
 		"git push --force-with-l origin main", "git push --force-with-l=main:x origin main", "git push --forc origin main",
 		"git push --force-if origin main", "git push -uf origin main", "git push origin +HEAD:main",
 	]) expect(decisions(source), source).toEqual(blocked);
@@ -174,13 +217,14 @@ test("Git options, configuration and shell wrappers preserve the decision across
 	}
 	for (const prefix of ["bash -c --", "bash -o pipefail -c", "bash -c -o pipefail", "bash -c +o pipefail", "bash -c -O extglob"]) {
 		expect(decisions(prefix + " 'curl example.org'"), prefix).toEqual(decisions("bash -c 'curl example.org'"));
+		expect(commandDecision(prefix + " 'curl example.org'", full, false), prefix).toHaveProperty("deny");
 		expect(commandDecision(prefix + " 'git push origin feature'", guide, false), prefix).toBe("ask");
 	}
 	for (const prefix of ["git --attr-source HEAD", "git --attr-source=HEAD", "git -c color.ui=false"]) {
 		for (const branch of ["main", "feature"])
 			expect(decisions(prefix + " push origin " + branch), prefix).toEqual(decisions("git push origin " + branch));
 	}
-	expect(decisions("git push --force origin x", true)).toEqual(["allow", "ask", "ask", "allow", "allow"]);
+	expect(decisions("git push --force origin x", true)).toEqual(["allow", "ask", "ask", "allow", "ask"]);
 	const restricted = { ...none, ask: ["git push --force *"], deny: ["git push --force-with-lease=*"] };
 	expect(commandDecision("git push --forc origin x", restricted, true)).toBe("ask");
 	expect(commandDecision("git push --force-with-l=main:x origin x", restricted, true)).toHaveProperty("deny");
@@ -223,13 +267,13 @@ test("an exact Allow keeps word boundaries, while Ask, Deny and wildcards still 
 	}
 });
 
-test("a program or Git subcommand the shell computes is refused until it is written literally", () => {
+test("a program or Git subcommand the shell computes needs a person", () => {
 	for (const command of ["$TOOL status", "${TOOL} status", "$(echo git) status", "`echo git` status", "/usr/bin/$TOOL status", '/usr/bin/"$TOOL" status',
 		"$DIR/git status", "/usr/bin/gi? status", "/usr/bin/{git,echo} status", "timeout 5 $TOOL status", "env TEST=x $TOOL status", "$DIR/timeout 5 git status",
 		"eval '$TOOL status'", 'eval "$(cat script)"', "bash -c '$TOOL status'",
 		"git $SUB origin feature", 'git "$SUB" origin feature', "git -C repo $SUB origin feature", "git $(echo push) origin feature", "git pu?h origin feature"]) {
-		expect(commandDecision(command, full, false)).toHaveProperty("deny");
-		expect(commandDecision(command, rules, false)).toHaveProperty("deny");
+		expect(commandDecision(command, full, false), command).toBe("ask");
+		expect(commandDecision(command, rules, false), command).toBe("ask");
 	}
 	for (const command of ['"$HOME/.bun/bin/bun" test a.ts', '"$(git rev-parse --show-toplevel)"/bin/tool --check', "./scripts/check.sh $TARGET",
 		'git -C "$PWD" status', "git show $target", 'echo "$TOOL" *.ts', "command -v $TOOL", "[ -f x ]", "timeout 5 git status"])
@@ -384,15 +428,41 @@ test("one permission request controls exactly one real shell call, even with Ful
 	} finally { await fixture.dispose(); }
 }, 30000);
 
-test("an unattended ask is refused without a wait and the next allowed command runs", async () => {
+test("each unreadable shell call waits for its own answer in Full access without rules", async () => {
 	const fixture = await Fixture.create();
 	try {
-		await fixture.request(save({ ...rules, mode: "ask", ask: [], allow: ["touch allowed"] }));
+		await fixture.request(save(none));
 		const watch = await fixture.watch({ op: "watch", approvals: true });
-		fixture.script(shell("touch blocked", "blocked"), shell("touch allowed", "allowed"), fauxAssistantMessage("Done."));
+		const command = '"$(command -v touch)" first';
+		fixture.script(shell(command, "first"), shell(command, "again"), fauxAssistantMessage("Done."));
+		const { submission } = await fixture.request<{ submission: number }>({ op: "ask", author: OWNER, model: MODEL, text: "Work", attended: true });
+		for (const [call, decision] of [["first", "deny"], ["again", "allow"]] as const) {
+			const { requests } = await watch.until("approval-requests", event => event.requests.some(r => r.callId === call && r.state.kind === "open"));
+			const request = requests.find(r => r.callId === call)!;
+			expect(request.asked).toMatchObject({ kind: "command", command });
+			expect(existsSync(join(fixture.lane.path, "first"))).toBe(false);
+			await fixture.request({ op: "approval-answer", requestId: request.requestId, author: OWNER, decision });
+		}
+		expect(await fixture.request({ op: "wait", submission })).toBe("done");
+		expect(existsSync(join(fixture.lane.path, "first"))).toBe(true);
+		expect(watch.of("approval-requests").at(-1)?.requests.map(r => r.state.decision)).toEqual(["deny", "allow"]);
+		await watch.stop();
+	} finally { await fixture.dispose(); }
+}, 30000);
+
+test.each([
+	["touch blocked", { ...rules, mode: "ask", ask: [], allow: ["touch allowed"] }],
+	['"$(command -v touch)" blocked', none],
+] satisfies [string, ChannelPermissions][])("an unattended chat skips %s without a wait and the next allowed command runs", async (command, policy) => {
+	const fixture = await Fixture.create();
+	try {
+		await fixture.request(save(policy));
+		const watch = await fixture.watch({ op: "watch", approvals: true });
+		fixture.script(shell(command, "blocked"), shell("touch allowed", "allowed"), fauxAssistantMessage("Done."));
 		const { submission } = await fixture.request<{ submission: number }>({ op: "ask", author: OWNER, model: MODEL, text: "Work", attended: false });
 		expect(await fixture.request({ op: "wait", submission })).toBe("done");
 		expect(watch.of("approval-requests").at(-1)?.requests).toEqual([]);
+		expect(fixture.log.filter(row => row.event === "command.permission").map(row => row.fields?.decision)).toEqual(["ask", "allow"]);
 		expect(existsSync(join(fixture.lane.path, "blocked"))).toBe(false);
 		expect(existsSync(join(fixture.lane.path, "allowed"))).toBe(true);
 		await watch.stop();

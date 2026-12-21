@@ -184,7 +184,6 @@ function wrappedCommand(args: string[], at: number) {
 	const name = basename(args[at]!).replace(/^g(timeout|nice|stdbuf|time|xargs)$/, "$1");
 	const options = wrapperOptions.get(name);
 	if (!options) return;
-	const refusal = "The channel cannot read these " + name + " options. Run the inner command directly.";
 	let lookup = false;
 	let changesFolder = false;
 	let i = at + 1;
@@ -192,21 +191,19 @@ function wrappedCommand(args: string[], at: number) {
 		const flag = args[i++]!;
 		if (flag === "--") break;
 		if (name === "nice" && /^-[+-]?\d+$/.test(flag)) continue;
-		if (flag === "-" && name !== "env") return refusal;
+		if (flag === "-" && name !== "env") return "unreadable";
 		const long = flag.startsWith("--");
 		for (let j = 1; j < flag.length; j++) {
 			const option = long ? flag.split("=", 1)[0]! : "-" + flag[j]!;
-			if (name === "env" && (option === "-S" || option === "--split-string"))
-				return "Write the command directly without env -S so the channel can check it.";
 			if (options.required?.includes(option)) {
 				if (option === "--chdir" || (name === "env" && option === "-C") || (name === "sudo" && option === "-D"))
 					changesFolder = true;
 				if (long ? flag === option : j + 1 === flag.length) i++;
-				if (i > args.length) return refusal;
+				if (i > args.length) return "unreadable";
 				break;
 			}
 			if (options.optional?.includes(option)) break;
-			if (!options.flags.includes(option) || (long && flag !== option)) return refusal;
+			if (!options.flags.includes(option) || (long && flag !== option)) return "unreadable";
 			if (name === "command" && (option === "-v" || option === "-V")) lookup = true;
 			if (long) break;
 		}
@@ -304,31 +301,31 @@ function gitCommand(args: string[], index: number, computed: Map<number, number>
 
 /** A shell reads -c's script from the first operand after option processing. */
 function shellScript(args: string[], first: number, computed: Map<number, number>) {
-	const refusal = "Write the shell options and the script after -c literally so the channel can check them.";
 	let command = false;
 	let i = first + 1;
 	while (i < args.length) {
-		if (computed.has(i)) return refusal;
+		if (computed.has(i)) return "unreadable";
 		const flag = args[i]!;
 		if (!/^[-+]/.test(flag)) break;
 		i++;
 		if (flag === "--" || flag === "-") break;
 		if (/^--(noprofile|norc|posix|login|restricted|verbose|noediting)$/.test(flag)) continue;
 		if (flag !== "--rcfile" && flag !== "--init-file") {
-			if (!/^[-+][a-zA-Z]+$/.test(flag) || /[oO]./.test(flag)) return refusal;
+			if (!/^[-+][a-zA-Z]+$/.test(flag) || /[oO]./.test(flag)) return "unreadable";
 			if (flag.startsWith("-") && flag.includes("c")) command = true;
 			if (!/[oO]$/.test(flag)) continue;
 		}
-		if (i >= args.length || computed.has(i) || /^[-+]/.test(args[i]!)) return refusal;
+		if (i >= args.length || computed.has(i) || /^[-+]/.test(args[i]!)) return "unreadable";
 		i++;
 	}
 	if (!command) return;
-	return i < args.length && !computed.has(i) ? i : refusal;
+	return i < args.length && !computed.has(i) ? i : "unreadable";
 }
 
-/** Parse shell structure without expanding variables or executing any part of the command. */
+/** Inspect without shell expansion or execution. Readable blocks take precedence over asking about unreadable commands. */
 export function commandDecision(source: string, rules: ChannelPermissions, coordinator: boolean, workspace?: Workspace): CommandDecision {
 	let ask = false;
+	let unreadable = false;
 	let fallbackAsk = false;
 	let allowed = true;
 	let calls = 0;
@@ -340,7 +337,14 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 	const configVariable = (word: string) => /^GIT_CONFIG(?:_\w+)?(?:=|$)/.test(word);
 	function inspect(text: string, depth: number): string | undefined {
 		if (depth > 8) return "Too many nested shells. Run the inner commands directly.";
-		const pending: unknown[] = [parse(text, { dialect: "bash" }).ast];
+		const pending: unknown[] = [];
+		try {
+			pending.push(parse(text, { dialect: "bash" }).ast);
+		} catch (error) {
+			if (!depth) throw error;
+			unreadable = true;
+			return;
+		}
 		const timed = new Map<number, number>();
 		while (pending.length) {
 			const node = pending.pop();
@@ -376,32 +380,42 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 			const written = pos && end ? text.slice(time ?? pos.offset, end.offset) : original;
 			const forms = new Set([written, original]);
 			let first = 0;
+			let command: string[] | undefined;
 			for (let wrappers = 0; ; wrappers++) {
-				// The rules can only check a program whose name the shell does not compute.
-				if ((computed.get(first) ?? -1) > args[first]!.lastIndexOf("/"))
-					return "Write the program name literally so the channel can check it. Quote any variable in its folder.";
-				if (basename(args[first]!) === "sudo") fallbackAsk = true;
+				if ((computed.get(first) ?? -1) > args[first]!.lastIndexOf("/")) break;
+				const program = basename(args[first]!);
+				if (program === "sudo") fallbackAsk = true;
 				const next = wrappedCommand(args, first);
-				if (next === undefined) break;
-				if (typeof next === "string") return next;
+				if (next === undefined) {
+					command = program === "git"
+						? gitCommand(args, first + 1, computed, forms)
+						: [program, ...args.slice(first + 1)];
+					break;
+				}
+				if (next === "unreadable") break;
 				changesFolder ||= next.changesFolder;
 				fallbackAsk ||= next.changesFolder;
-				if (["env", "sudo"].includes(basename(args[first]!)))
+				if (program === "env" || program === "sudo")
 					gitConfig ||= args.slice(first + 1, next.first).some(word => word.includes("=") && configVariable(word));
-				if (wrappers >= 8) return "Too many nested commands. Run the inner command directly.";
+				if (wrappers >= 8) break;
 				allowed = false;
 				first = next.first;
 				forms.add(args.slice(first).join(" "));
 				const start = words[first - offset]?.pos;
 				if (start && end) forms.add(text.slice(start.offset, end.offset));
 			}
-			const program = basename(args[first]!);
+			if (command) forms.add(command.join(" "));
+			for (const form of forms) {
+				if (rules.deny.some(pattern => matches(form, pattern))) return "A channel permission blocks this command. Choose a permitted operation.";
+				ask ||= rules.ask.some(pattern => matches(form, pattern));
+			}
+			if (!command) {
+				unreadable = true;
+				continue;
+			}
+			const program = command[0]!;
 			changesFolder ||= program === "cd" || program === "pushd" || program === "popd";
 			usesGit ||= program === "git";
-			const command = program === "git"
-				? gitCommand(args, first + 1, computed, forms)
-				: [program, ...args.slice(first + 1)];
-			if (!command) return "Use a literal Git subcommand and literal git push arguments so the channel can check the remote update.";
 			const unresolved = unknownExpansion(expanded, args, first + 1);
 			const block = destructive(command, coordinator);
 			if (block) return block;
@@ -414,13 +428,9 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 					(!arg.startsWith("-") || arg === "-" || (separator !== -1 && i > separator)));
 			}
 			if (rules.mode === "default") fallbackAsk ||= askByDefault(command, source, unresolved, workspace);
-			forms.add(command.join(" "));
-			for (const form of forms) {
-				if (rules.deny.some(pattern => matches(form, pattern))) return "A channel permission blocks this command. Choose a permitted operation.";
-				ask ||= rules.ask.some(pattern => matches(form, pattern));
-			}
 			if (program === "eval") {
 				allowed = false;
+				unreadable ||= [...computed.keys()].some(i => i > first);
 				const nested = inspect(command.slice(command[1] === "--" ? 2 : 1).join(" "), depth + 1);
 				if (nested) return nested;
 				continue;
@@ -428,7 +438,10 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 			// Inspect a nested shell's command string before considering any automatic grant.
 			if (/^(?:bash|sh|zsh|dash|ksh)$/.test(program)) {
 				const script = shellScript(args, first, computed);
-				if (typeof script === "string") return script;
+				if (script === "unreadable") {
+					unreadable = true;
+					continue;
+				}
 				if (script !== undefined) {
 					if (script !== first + 2 || command.length !== 3 || !/^(?:\/(?:usr\/)?bin\/)?\w+$/.test(args[first]!))
 						allowed = false;
@@ -449,9 +462,9 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 	} catch {
 		return { deny: "Could not read the shell command. Split it into simpler commands and try again." };
 	}
-	if (usesGit && gitConfig) return { deny: "Run Git without environment configuration so the channel can check the command." };
 	if (changesFolder && relativeRemoval) return { deny: "Use an absolute path for recursive removal when changing folders in the same command." };
-	if (ask) return "ask";
+	unreadable ||= usesGit && gitConfig;
+	if (ask || unreadable) return "ask";
 	if (rules.mode === "full-access" || (calls > 0 && allowed)) return "allow";
 	return rules.mode === "ask" || fallbackAsk ? "ask" : "default";
 }

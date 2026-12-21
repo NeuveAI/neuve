@@ -93,6 +93,8 @@ Open the lock in the Ace channel header. The owner can save **Permissions** only
 | Ask before running unmatched commands | An attended chat asks for this command. An unattended chat skips it and can continue. |
 | Full access | Commands and file changes can proceed without a workspace prompt. Check the location shown before confirming. |
 
+When Ace cannot read a command, it asks a person in an attended chat and skips the command in an unattended chat. Neither Allow nor Full access runs it automatically.
+
 ### With no rules
 
 Leave the lists empty for everyday work. In **Default**, Ace lets agents inspect files, edit, build, test and commit within the runtime's existing permissions. It never uses a built-in default to give Codex extra access.
@@ -114,8 +116,8 @@ When Codex runs a command in a different folder in the VM, Ace checks that folde
 Give each shell pattern its own line. For example, put `git status *` and `bun test *` in **Allow**, `git push *` in **Ask** and `git push origin main` in **Deny**. The first two can run automatically. A push to a feature branch asks, and the exact push to `origin main` is blocked even in Full access. In Default, other commands still use the built-in policy.
 
 - `*` matches any text. A trailing ` *` also matches no arguments. Matching is case-sensitive. An exact Allow rule for `echo red blue` won't approve `echo "red blue"` because the quotes turn two arguments into one. Each list accepts up to 100 patterns of up to 512 characters.
-- Built-in blocks and Deny win over Ask, and Ask wins over Allow. An Allow covers one command at a time, so each command in a chain must match on its own. A redirect, assignment or variable expansion gets no automatic grant from an Allow rule. Ace checks Ask and Deny inside common wrappers such as `timeout`, `nice` and `xargs`, and in literal `eval` commands.
-- Write the program name and Git subcommand literally so Ace can check them before the shell runs. If a folder in the program's path comes from a variable, quote the path, as in `"$HOME/.bun/bin/bun" test`. Use literal arguments for `git push` so Ace can check the remote update.
+- A built-in block or Deny rule on any part Ace can read still blocks the whole command. Ask wins over Allow. An Allow covers one command at a time, so each command in a chain must match on its own. A redirect, assignment or variable expansion gets no automatic grant from an Allow rule. Ace checks Ask and Deny inside common wrappers such as `timeout`, `nice` and `xargs`, and in literal `eval` commands.
+- Ace can’t read commands like `"$EDITOR" f`, `eval "$(fnm env)"` or `bash -c "cd $DIR && bun test"`. The same applies to a Git subcommand held in a variable or an unknown wrapper or Git option. If only the folder comes from a variable, quote the path, as in `"$HOME/.bun/bin/bun" test`. Use literal arguments for `git push` so Ace can check the remote update.
 - The harness checks for direct destructive commands such as recursive removal of the project, work lane or home folder, disk erasure and deleting remote branches. Only an approved plan’s coordinator can force-push. A rule can restrict that chat further.
 - On the host, these rules are not a security boundary. Full access runs with your files, credentials and network. A matching Allow can let Codex run that command outside its work lane. Use the [isolate setup](#isolates) for a VM boundary. When a channel leaves its VM, Ace drops Full access and Allow grants on the host. Ask and Deny still apply.
 - Rules check the command an agent runs. Deny `curl *` won’t stop `bash fetch.sh` from calling curl. Ace cannot see inside scripts read from a file or pipe (`cat s.sh | sh`, `sh < s.sh`), including program names held in variables there.
