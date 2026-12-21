@@ -124,22 +124,26 @@ export class Approvals {
 
 	commands(chat: ConversationId, lane: string | undefined): NonNullable<SessionPolicy["commands"]> {
 		const { harness, permissions, coordinates, planBranch, project, log } = this.channel();
-		const decide = (command: string, folder: string) =>
+		const decide = (command: string, folder: string, onUnreadableAsk?: () => void) =>
 			commandDecision(command, this.channel().permissions, coordinates(chat), {
 				folder, lane: lane ?? project, project, planBranch: planBranch(chat, folder),
-			});
+			}, onUnreadableAsk);
 		return {
 			fullAccess: permissions.mode === "full-access",
 			hasAllow: permissions.allow.length > 0,
 			allows: (command, folder) => decide(command, folder) === "allow",
 			check: async (command, folder, call, signal) => {
-				const decision = decide(command, folder);
+				let unreadable = false;
+				const decision = decide(command, folder, () => { unreadable = true; });
 				if (decision === "default") return;
 				log("info", "command.permission", { chat, call, decision: typeof decision === "string" ? decision : "deny" });
 				if (typeof decision !== "string") return decision.deny;
 				if (decision === "allow") return;
-				if (!await this.attended(harness, chat, context))
-					return "This command needs a person’s permission. Continue without it or ask the owner to run it in an attended chat.";
+				if (!await this.attended(harness, chat, context)) {
+					const skipped = "This command needs a person’s permission. Continue without it or ask the owner to run it in an attended chat.";
+					if (!unreadable) return skipped;
+					return skipped + " Ace could not read this command, so write the program name and arguments literally or run the inner command directly.";
+				}
 				return await this.#request(harness, chat, command, folder, call, signal)
 					? undefined : "The command was not allowed. Continue without it.";
 			},

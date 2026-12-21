@@ -23,6 +23,9 @@ import {
 } from "../../../packages/runtime-codex/src/index.ts";
 import { approvalRecords } from "../src/workspace-chat-runtime.ts";
 
+const alias = "git -c alias.summary=status summary";
+const computed = '"$(command -v touch)" computed';
+
 // The parent is inside the disposable fixture, outside the ordinary work lane.
 const commands = [
   "touch keep",
@@ -44,11 +47,13 @@ const commands = [
   "cd build && rm -r ../keep",
   "test ! -e missing && touch blocked",
   "test ! -e missing-file && touch checked",
-  "git -c alias.summary=status summary",
+  alias,
   "git -c color.ui=false status --short",
   "touch after",
   undefined,
   "touch revoked",
+  undefined,
+  computed,
 ];
 const program = Bun.which("codex");
 
@@ -171,27 +176,37 @@ async function exercise(
           text,
           attended: fullAccess,
         });
-      const { submission } = await start("Run the fixture.");
-      if (fullAccess) {
+      const answer = async (
+        command: string,
+        decision: "allow" | "deny",
+        file?: string,
+      ) => {
         const { requests } = await watch.until("approval-requests", (event) =>
-          event.requests.some((r) => r.state.kind === "open"),
+          event.requests.some(
+            (r) =>
+              r.state.kind === "open" &&
+              r.asked.kind === "command" &&
+              r.asked.command === command,
+          ),
         );
         const request = requests.find((r) => r.state.kind === "open")!;
-        expect(request.asked).toMatchObject({
-          kind: "command",
-          command: "touch ask",
-        });
-        expect(await readdir(channel.lane.path)).not.toContain("ask");
+        expect(request.asked).toMatchObject({ kind: "command", command });
+        if (file) expect(await readdir(channel.lane.path)).not.toContain(file);
         await channel.request({
           op: "approval-answer",
           requestId: request.requestId,
           author: OWNER,
-          decision: "allow",
+          decision,
         });
+      };
+      const { submission } = await start("Run the fixture.");
+      if (fullAccess) {
+        await answer("touch ask", "allow", "ask");
+        await answer(alias, "deny");
       }
       expect(await channel.request({ op: "wait", submission })).toBe("done");
       expect(watch.of("approval-requests").at(-1)?.requests).toHaveLength(
-        fullAccess ? 1 : 0,
+        fullAccess ? 2 : 0,
       );
       const firstTurn = [
         "ask",
@@ -208,7 +223,7 @@ async function exercise(
         "deny",
         "deny",
         "allow",
-        "deny",
+        "ask",
         "allow",
         "allow",
       ];
@@ -241,6 +256,26 @@ async function exercise(
       ).toBe("done");
       expect(decisions()).toEqual([...firstTurn, "deny"]);
       expect(await readdir(channel.lane.path)).not.toContain("revoked");
+
+      if (fullAccess) {
+        await channel.request({
+          op: "permissions",
+          author: OWNER,
+          previous: {
+            isolated: false,
+            shared: false,
+            permissions: (await channel.channel.info()).permissions!,
+          },
+          permissions: { mode: "full-access", allow: [], ask: [], deny: [] },
+        });
+        const last = await start("Run the command with no rules.");
+        await answer(computed, "allow", "computed");
+        expect(
+          await channel.request({ op: "wait", submission: last.submission }),
+        ).toBe("done");
+        expect(decisions()).toEqual([...firstTurn, "deny", "ask"]);
+        expect(await readdir(channel.lane.path)).toContain("computed");
+      }
     } finally {
       await watch.stop();
     }
