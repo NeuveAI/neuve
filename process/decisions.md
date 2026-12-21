@@ -1079,6 +1079,12 @@ The owner ruled on the design for recording disagreements between an implementer
 | --- | --- | --- |
 | 17.229 | Connect local and external models, choose a default or route by task and available usage, support custom rules and show token usage in Ace (owner, 16 December 2026). For Usage, the owner requested Fable through Neuve Ace with Interface Craft, a design in Figma and validation in Storybook against Neuve’s design system (18 December 2026). The owner asked for a distinct colour for each model and provider in the chart and authorised Codex to continue with Claude using Opus. | **The maintainers' reading.** Keep Automatic opt-in. The [route and budget record](../architecture/decisions/0008-model-routes-and-budgets.md#choose-a-deployment) replaces the universal output cap for compatible servers with the deployment's own cap. Built-in routes retain their limits. With routing enabled a stored choice that loses access holds the work. Recovery must preserve the destination and tool state. Keep the Figma draft separate from approved components and exercise the same view in Storybook and Ace. |
 
+### Commands the checker cannot read, 21 December 2026
+
+| # | Decision | Consequence for the code and the work |
+| --- | --- | --- |
+| 17.230 | A shell command the channel's checker cannot read asks a person; it is not refused (owner, 21 December 2026, shown that such commands were refused in every channel, including one with no rules, so commands that ran before no longer did, and given three choices, ask a person, keep refusing, or check only where rules exist: "Ask a person") | Amends the maintainers' reading of the [channel permissions ruling](#channel-permissions-16-december-2026) (17.226), under which the checker refused what it could not read. **The maintainers' reading, beyond the words:** what the checker can read still decides first, so a Deny rule or a built-in block refuses with no prompt. A command it cannot read is treated as an Ask in every mode: it waits for a person in an attended chat and is skipped in an unattended one, and it never runs on an Allow rule, on Full access or on Default alone |
+
 ### Still open for the owner
 
 - Rows 9.23 and 10.2 set at least 4,000 tokens of context per hunk, while readings carry a bounded relation slice instead. The rows need the owner's amendment.
