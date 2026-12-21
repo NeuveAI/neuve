@@ -123,7 +123,7 @@ import {
   landedTintAtom,
   openSiblingsAtom,
   openStretchAtom,
-  codeWidthAtom,
+  useCodeWidth,
   isFileRenderedAtom,
   registerFileAtom,
   setCodeWidthAtom,
@@ -1597,7 +1597,7 @@ function GapRows({
   const openStretch = useSetAtom(openStretchAtom)
   // The width of one code column (half the host in split), measured by the
   // surface; a matching negative margin keeps the gutter column from growing.
-  const hostWidth = useAtomValue(codeWidthAtom)[fileKeyValue] ?? 0
+  const hostWidth = useCodeWidth(fileKeyValue)
   const width = split ? Math.floor(hostWidth / 2) : hostWidth
   const rowWidth: React.CSSProperties = { width, marginRight: -width }
   return (

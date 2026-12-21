@@ -1,4 +1,5 @@
 import * as React from "react"
+import { flushSync } from "react-dom"
 import { useAtomValue } from "jotai"
 import { FileDiff, VirtualizedFileDiff } from "@workspace/diffs"
 import type {
@@ -494,7 +495,9 @@ export function DiffSurface({
               const next = entry ? Math.floor(entry.contentRect.width) : 0
               if (next === width) return
               width = next
-              callbacks.current.onCodeWidth?.(next)
+              // Committed before this frame paints: the rows never show
+              // at a width their host no longer has.
+              flushSync(() => callbacks.current.onCodeWidth?.(next))
             })
       sizer?.observe(host)
       return () => {

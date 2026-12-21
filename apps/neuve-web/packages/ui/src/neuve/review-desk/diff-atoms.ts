@@ -1,4 +1,5 @@
-import { atom } from "jotai"
+import * as React from "react"
+import { atom, useAtomValue } from "jotai"
 import type { HunkExpansionRegion } from "@workspace/diffs"
 
 import {
@@ -156,6 +157,16 @@ export const isFileRenderedAtom = atom(null, (get, _set, key: string) =>
 
 /** Owned ranges: the code column width the slotted rows span, per file. */
 export const codeWidthAtom = atom<Record<string, number>>({})
+
+/**
+ * One file's code width (0 until measured). A reader re-renders only when
+ * that file's width changes, not when any other file's does.
+ */
+export function useCodeWidth(key: string): number {
+  return useAtomValue(
+    React.useMemo(() => atom((get) => get(codeWidthAtom)[key] ?? 0), [key])
+  )
+}
 
 export const setCodeWidthAtom = atom(
   null,
