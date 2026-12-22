@@ -328,7 +328,27 @@ function Home({
   const last = first + list.reviews.length - 1
   return (
     <div className="min-h-svh bg-paper font-sans text-sm text-ink">
-      <AppHeader repo={data.repo} current="reviews" />
+      <AppHeader
+        repo={data.repo}
+        current="reviews"
+        partial={data.cycle !== undefined}
+        find={() => [
+          {
+            label: "Reviews on this page",
+            items: list.reviews.flatMap((review) =>
+              review.batches.map((batch) => ({
+                id: batch.id,
+                title: batch.title,
+                within: review.title === batch.title ? undefined : review.title,
+                note: review.newer
+                  ? `${review.range} · Replaced by a newer review`
+                  : review.range,
+                open: { to: "overview", batchId: batch.id } as const,
+              }))
+            ),
+          },
+        ]}
+      />
       <main className="mx-auto box-border flex max-w-[1180px] content-fade flex-col gap-10 px-6 pt-14 pb-24 max-[600px]:gap-8 max-[600px]:px-4 max-[600px]:pt-10">
         <section
           {...regionTransition("reviews-hero", 1)}

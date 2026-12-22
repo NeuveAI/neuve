@@ -49,6 +49,8 @@ Choose **Find**, press **Command+K** on Mac or press **Ctrl+K** elsewhere. In Ac
 
 On Reviews, Find searches the published batches on the current page by batch or review title. On an overview, it starts with every lane in the batch. On the desk, files in the open diff precede the batch's units. Batches in the same review follow the units. Links to other pages such as Settings come last.
 
+[`findQueryAtom`](../../../apps/neuve-web/packages/ui/src/neuve/shared/find.tsx) holds the query while Find is open. An empty string lists everything on offer. Closing Find sets it to `null`. The page supplies the groups on each render, and Base UI Autocomplete keeps the highlighted result in view.
+
 ```mermaid
 stateDiagram-v2
     [*] --> Closed

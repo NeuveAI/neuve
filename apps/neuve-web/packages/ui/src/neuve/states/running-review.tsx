@@ -242,6 +242,7 @@ export function RunningReviewEmpty({
 }) {
   return (
     <EmptyPage
+      current="reviews"
       focusTitle={focusTitle}
       icon={GitCommitHorizontalIcon}
       title={`Reviewing ${shortSubject(run.subject)}`}

@@ -1,0 +1,280 @@
+import type { Decorator, Meta, StoryObj } from "@storybook/react-vite"
+import { atom, createStore, useAtomValue } from "jotai"
+import { expect, fn, screen, userEvent, waitFor } from "storybook/test"
+
+import { linkExpiryWholeOverviewFixture } from "@workspace/ui/fixtures/lanes-overview.fixtures"
+import {
+  EXPIRED_UNIT_ID,
+  EXPIRY_PATH,
+} from "@workspace/ui/fixtures/lanes-scenario.fixtures"
+import { reviewDeskFixture } from "@workspace/ui/fixtures/review-batch.fixtures"
+import { BatchOverviewScreen } from "@workspace/ui/neuve/batch-overview/batch-overview-screen"
+import {
+  NeuveLinkProvider,
+  destinationHref,
+} from "@workspace/ui/neuve/shared/nav-link"
+import type {
+  NeuveDestination,
+  NeuveLinkProps,
+} from "@workspace/ui/neuve/shared/nav-link"
+import {
+  DESK_VIEWPORTS,
+  DeskAt,
+  composingAt,
+  deskAt,
+} from "@workspace/ui/neuve/story-kit/desk"
+import {
+  diffRoot,
+  floatingCard,
+  openCard,
+} from "@workspace/ui/neuve/story-kit/dom"
+import { frames } from "@workspace/ui/neuve/story-kit/play"
+import type { BatchOverviewData, OverviewUnit } from "@workspace/ui/neuve/types"
+
+/** Where the page's links went: a story keeps its page instead of leaving. */
+const opened = fn<(destination: NeuveDestination) => void>()
+
+function StoryLink({ destination, onClick, ...props }: NeuveLinkProps) {
+  return (
+    <a
+      href={destinationHref(destination)}
+      {...props}
+      onClick={(event) => {
+        onClick?.(event)
+        event.preventDefault()
+        opened(destination)
+      }}
+    />
+  )
+}
+
+const staysOnPage: Decorator = (Story) => (
+  <NeuveLinkProvider component={StoryLink}>
+    <Story />
+  </NeuveLinkProvider>
+)
+
+/** Runs the story as on this platform, whatever the browser's own is. */
+const onPlatform = (platform: string) => () => {
+  Object.defineProperty(navigator, "platform", {
+    configurable: true,
+    value: platform,
+  })
+  return () => {
+    Reflect.deleteProperty(navigator, "platform")
+  }
+}
+
+/**
+ * The header's Find where the built app's own browser test
+ * (apps/web/browser/open-pages.test.ts) doesn't reach: the other platform's
+ * shortcut, units that leave, a large batch, the desk's layers and a phone.
+ */
+const meta = {
+  title: "Shared/Find",
+  decorators: [staysOnPage],
+  beforeEach: () => {
+    opened.mockClear()
+    return onPlatform("MacIntel")()
+  },
+  parameters: {
+    layout: "fullscreen",
+    viewport: { options: DESK_VIEWPORTS },
+  },
+} satisfies Meta
+
+export default meta
+type Story = StoryObj<typeof meta>
+
+const field = () => screen.findByRole("combobox", { name: "Find" })
+const closed = () =>
+  waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Find" })).toBeNull()
+  )
+const highlighted = () =>
+  screen
+    .getAllByRole("option")
+    .filter((option) => option.hasAttribute("data-highlighted"))
+    .map((option) => option.innerText.split("\n")[0])
+
+const withKeys = () => userEvent.keyboard("{Meta>}k{/Meta}")
+const withButton = () =>
+  userEvent.click(screen.getByRole("button", { name: /^Find/ }))
+
+/** Opens Find and types into it. */
+async function find(text: string, open: () => Promise<unknown> = withKeys) {
+  await open()
+  const input = await field()
+  await waitFor(() => expect(input).toHaveFocus())
+  await userEvent.type(input, text)
+  return input
+}
+
+const overview = (data: BatchOverviewData) => (
+  <BatchOverviewScreen data={data} />
+)
+
+/** Off a Mac the shortcut is Ctrl+K, and the button says so. */
+export const CtrlK: Story = {
+  render: () => overview(linkExpiryWholeOverviewFixture),
+  beforeEach: onPlatform("Linux x86_64"),
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByRole("button", { name: /^Find/ })
+    ).toHaveTextContent("FindCtrl K")
+    await userEvent.keyboard("{Meta>}k{/Meta}")
+    await frames()
+    await expect(screen.queryByRole("dialog", { name: "Find" })).toBeNull()
+    await userEvent.keyboard("{Control>}k{/Control}")
+    const input = await field()
+    await waitFor(() => expect(input).toHaveFocus())
+  },
+}
+
+const liveAtom = atom(linkExpiryWholeOverviewFixture)
+const live = createStore()
+function LiveOverview() {
+  return overview(useAtomValue(liveAtom, { store: live }))
+}
+
+/** Units that leave the page while Find is open leave its results too. */
+export const UnitsLeave: Story = {
+  render: () => <LiveOverview />,
+  beforeEach: () => live.set(liveAtom, linkExpiryWholeOverviewFixture),
+  play: async () => {
+    const input = await find(EXPIRY_PATH)
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}")
+    await expect(highlighted()).toEqual(["Rename the expiry constants"])
+    live.set(liveAtom, (data) => ({
+      ...data,
+      units: data.units!.filter((unit) => unit.id === EXPIRED_UNIT_ID),
+    }))
+    await waitFor(() =>
+      expect(highlighted()).toEqual(["Expired links refuse new sessions"])
+    )
+    await expect(screen.getAllByRole("option")).toHaveLength(1)
+    await expect(input).toHaveValue(EXPIRY_PATH)
+    await userEvent.keyboard("{Enter}")
+    await expect(opened.mock.calls).toEqual([
+      [{ to: "unit", unitId: EXPIRED_UNIT_ID }],
+    ])
+  },
+}
+
+const MANY = Array.from({ length: 400 }, (_, index): OverviewUnit => ({
+  id: `unit-${index + 1}`,
+  title: `Change ${index + 1}`,
+  lane: "agentic-review",
+  paths: [`src/part-${index + 1}/index.ts`],
+}))
+
+/** In a large batch the arrows keep the highlighted row in view. */
+export const LargeBatch: Story = {
+  render: () => overview({ ...linkExpiryWholeOverviewFixture, units: MANY }),
+  play: async () => {
+    await find("part-")
+    await expect(screen.getAllByRole("option")).toHaveLength(MANY.length)
+    await userEvent.keyboard("{ArrowDown>20/}")
+    await expect(highlighted()).toEqual(["Change 21"])
+    const list = screen.getByRole("listbox")
+    const row = screen.getAllByRole("option")[20]!
+    await waitFor(() =>
+      expect(row.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+        list.getBoundingClientRect().bottom + 1
+      )
+    )
+  },
+}
+
+/** A comment being written stays as it was, opened over by key or by one press. */
+export const KeepsTheComposer: Story = {
+  render: () => (
+    <DeskAt
+      {...deskAt("revoke", {
+        state: {
+          ...composingAt(reviewDeskFixture.files[0]!.path, 21, 23),
+          commentDraft: "Half a thought",
+        },
+      })}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const composer = () =>
+      document.querySelector<HTMLTextAreaElement>(
+        '[role="dialog"][aria-label^="New review comment"] textarea'
+      )
+    await diffRoot(canvasElement)
+    await waitFor(() => expect(composer()).toBeVisible())
+    await userEvent.click(composer()!)
+    for (const open of [withKeys, withButton]) {
+      const input = await find("policy", open)
+      await userEvent.click(input)
+      await expect(input).toHaveValue("policy")
+      await userEvent.keyboard("{Escape}")
+      await closed()
+      await expect(composer()).toHaveValue("Half a thought")
+      await waitFor(() => expect(composer()).toHaveFocus())
+    }
+  },
+}
+
+/** An open context card stays open under Find, and after it. */
+export const KeepsTheCard: Story = {
+  render: () => <DeskAt {...deskAt("revoke-live", { open: "history" })} />,
+  play: async ({ canvasElement }) => {
+    await floatingCard(canvasElement)
+    for (const open of [withKeys, withButton]) {
+      await find("policy", open)
+      await expect(openCard(canvasElement)).toBeTruthy()
+      await userEvent.click(screen.getByRole("button", { name: "Close Find" }))
+      await closed()
+      await frames()
+      await expect(openCard(canvasElement)).toBeTruthy()
+    }
+  },
+}
+
+/** Over a source sheet opened from its card, Escape closes Find first and the sheet next. */
+export const OverTheSourceSheet: Story = {
+  render: () => <DeskAt {...deskAt("revoke-live", { open: "history" })} />,
+  play: async ({ canvasElement }) => {
+    const card = await floatingCard(canvasElement)
+    await userEvent.click(
+      card.querySelector<HTMLElement>("[data-source-trigger]")!
+    )
+    const sheet = () => document.querySelector("aside[data-source-sheet]")
+    await waitFor(() => expect(sheet()).toBeVisible())
+    await find("policy")
+    await userEvent.keyboard("{Escape}")
+    await closed()
+    await frames()
+    await expect(sheet()).toBeVisible()
+    await userEvent.keyboard("{Escape}")
+    await waitFor(() => expect(sheet()).toBeNull())
+  },
+}
+
+/** On a phone the panel fits the window, long paths wrap inside it, and its close button is the next stop after the field. */
+export const Phone: Story = {
+  render: () => overview(linkExpiryWholeOverviewFixture),
+  globals: { viewport: { value: "phone320" } },
+  play: async ({ canvas }) => {
+    await find("src/", withButton)
+    const panel = screen.getByRole("dialog", { name: "Find" })
+    await waitFor(() => {
+      const { left, right } = panel.getBoundingClientRect()
+      expect([left, right]).toEqual([16, 304])
+    })
+    const list = screen.getByRole("listbox")
+    await expect(list.scrollWidth).toBe(list.clientWidth)
+    await userEvent.tab()
+    await expect(
+      screen.getByRole("button", { name: "Close Find" })
+    ).toHaveFocus()
+    await userEvent.keyboard("{Enter}")
+    await closed()
+    await waitFor(() =>
+      expect(canvas.getByRole("button", { name: "Find" })).toHaveFocus()
+    )
+  },
+}

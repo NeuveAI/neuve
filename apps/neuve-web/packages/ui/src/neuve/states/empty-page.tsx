@@ -67,6 +67,7 @@ function Hydrate({
  */
 export function EmptyPage({
   batch,
+  current,
   icon: Icon,
   title,
   children,
@@ -76,6 +77,8 @@ export function EmptyPage({
 }: {
   /** The batch around the page, when there is one (header, agents). */
   batch?: DeskBatchContext
+  /** Set when it stands in for the Reviews page. */
+  current?: "reviews"
   icon: LucideIcon
   title: string
   /** One line: why there is nothing here. */
@@ -98,6 +101,7 @@ export function EmptyPage({
               repo={batch?.repo}
               branch={batch?.branch}
               commit={batch?.revision}
+              current={current}
             />
             <main
               {...regionTransition("state", 1)}

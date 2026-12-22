@@ -57,11 +57,17 @@ import {
   switchingTo,
 } from "@workspace/ui/neuve/review-desk/unit-rail"
 import {
+  landOnAtom,
   useViewedFiles,
   viewedKey,
 } from "@workspace/ui/neuve/review-desk/landing"
 import { AppHeader } from "@workspace/ui/neuve/shared/app-header"
 import { batchOverview } from "@workspace/ui/neuve/shared/batch-menu"
+import {
+  batchesToFind,
+  unitsToFind,
+} from "@workspace/ui/neuve/shared/find-matches"
+import type { FindGroup } from "@workspace/ui/neuve/shared/find-matches"
 import {
   explainedShows,
   rowExplained,
@@ -198,6 +204,12 @@ function useDeskShortcuts(
   // Effect: subscribes to document keyboard events (an external system), per "You Might Not Need an Effect".
   React.useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
+      // Keys pressed in Find's panel are its own.
+      if (
+        event.target instanceof Element &&
+        event.target.closest('[data-find="panel"]')
+      )
+        return
       if (
         event.key === "[" &&
         !event.metaKey &&
@@ -300,6 +312,8 @@ const INSIDE_EXPANDED = [
   "[data-composing]",
   // A popper opened from the card (a menu, a tooltip) belongs to it.
   "[data-radix-popper-content-wrapper]",
+  // Find opens over the layer and leaves it as it was.
+  "[data-find]",
 ].join(",")
 
 /**
@@ -666,6 +680,46 @@ function ViewedCount({ data }: { data: ReviewDeskData }) {
   )
 }
 
+/**
+ * What Find offers on the desk: the files its diff shows, then every unit of
+ * the batch, then the review's batches. A file lands as its row in the
+ * rail's Files tab does.
+ */
+function deskFind(
+  data: ReviewDeskData,
+  files: ReadonlyArray<DiffFile>,
+  land: (filePath: string) => void
+): Array<FindGroup> {
+  // The rail's rows say which units have no written title.
+  const untitled = new Map(
+    [
+      ...data.railUnits,
+      ...(data.carriedUnits ?? []),
+      ...(data.notReadUnits ?? []),
+      ...data.elsewhere.flatMap((lane) => lane.units ?? []),
+    ].map((unit) => [unit.id, unit.untitled])
+  )
+  return [
+    {
+      label: "Files in this unit",
+      items: files.map(({ path }) => ({
+        id: path,
+        title: path.slice(path.lastIndexOf("/") + 1),
+        paths: [path],
+        open: () => land(path),
+      })),
+    },
+    unitsToFind(
+      data.batchUnits.map((unit) => ({
+        ...unit,
+        untitled: untitled.get(unit.id),
+      })),
+      data.unit.id
+    ),
+    batchesToFind(data.batches),
+  ]
+}
+
 function ReviewDesk({
   data,
   initialState = {},
@@ -810,6 +864,7 @@ function ReviewDesk({
     null
   const scrollRoot = useVirtualizerRoot()
   const measureColumn = useSplitFit()
+  const landOn = useSetAtom(landOnAtom)
   const startChanges = useSetAtom(startChangesAtom)
   const setDraft = useSetAtom(draftAtom)
   const { markers, commentAnchors, commentRecords, resolvedCount, neighbor } =
@@ -932,6 +987,14 @@ function ReviewDesk({
             branch={data.branch}
             commit={data.revision.slice(0, 12)}
             batches={data.batches}
+            find={() =>
+              deskFind(
+                data,
+                // Guided shows no diff to land in.
+                guidedShowsCheck ? [] : data.files,
+                (filePath) => landOn({ unitId: data.unit.id, filePath })
+              )
+            }
           />
           {/* App shell from 861px, and at any width embedded (`shell:`): rail
           and unit column scroll independently, so

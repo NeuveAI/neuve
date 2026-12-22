@@ -29,7 +29,7 @@ A person opens the batch overview and sees what one batch holds and what waits o
 - The lane bar's counts match the units listed, and its "waiting on you" count falls when the person decides a unit.
 - A unit an agent's disposition closed does not wait. A human-required unit waits until a person decides it, or until its work is merged or rewritten; then its review asks for nothing more.
 - The Reviews list's tabs and its count of what waits read the same reviews.
-- If two units own different lines in the same file, its path finds both. Each unit appears once.
+- If two units own different lines in the same file, its path finds both. Each unit appears once. Units with the same title in one lane also show their place in it.
 - The header reads "Live" while the page follows changes, and "Reconnecting" when updates have stopped.
 
 ## Gotchas

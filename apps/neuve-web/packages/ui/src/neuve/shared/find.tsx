@@ -1,0 +1,334 @@
+/* ─────────────────────────────────────────────────────────
+ * ANIMATION STORYBOARD — Find (header)
+ *
+ *    0ms   button hover (real pointer hover): tone shift (surfaceTone)
+ *    0ms   the panel enters: opacity 0 → 1, y -4 → 0, scale .98 → 1
+ *          (card 220ms, emphasized decelerate, from its top)
+ *    0ms   a row is highlighted (pointer or arrow keys): at once, so held
+ *          arrow keys never trail
+ *  close   at once: what was chosen is already opening
+ *
+ * Reduced motion: opacity-only 150ms; no tone transition.
+ * ───────────────────────────────────────────────────────── */
+
+import * as React from "react"
+import { Autocomplete } from "@base-ui/react/autocomplete"
+import { atom, useAtomValue, useSetAtom } from "jotai"
+import { motion, useReducedMotion } from "motion/react"
+import { CheckIcon, SearchIcon, XIcon } from "lucide-react"
+import { Dialog } from "radix-ui"
+
+import { Button } from "@workspace/ui/components/button"
+import {
+  EASE,
+  OFFSET,
+  REDUCED_TRANSITION,
+  SCALE,
+  TIMING,
+  ms,
+} from "@workspace/ui/lib/motion"
+import { findMatches, findTerms } from "@workspace/ui/neuve/shared/find-matches"
+import type {
+  FindGroup,
+  FindMatch,
+} from "@workspace/ui/neuve/shared/find-matches"
+import { LaneGlyph } from "@workspace/ui/neuve/shared/lane-glyph"
+import { NeuveLink } from "@workspace/ui/neuve/shared/nav-link"
+
+const ENTER = { duration: ms(TIMING.card), ease: EASE.emphasizedDecelerate }
+
+/** What Find is searching for; null while it is closed (one header per screen). */
+export const findQueryAtom = atom<string | null>(null)
+
+const isApple = () => /Mac|iPhone|iPad|iPod/.test(navigator.platform)
+const unchanging = () => () => {}
+
+/** Whether the shortcut is ⌘K, not Ctrl K. The server renders ⌘K. */
+const useApple = () =>
+  React.useSyncExternalStore(unchanging, isApple, () => true)
+
+/**
+ * Opens and closes Find with ⌘K on a Mac and Ctrl+K elsewhere: Ctrl+K on a
+ * Mac deletes to the end of the line in a text field. A native modal dialog
+ * on the page keeps the keys to itself.
+ */
+function useFindShortcut() {
+  const setQuery = useSetAtom(findQueryAtom)
+  // Effect: subscribes to document keyboard events (an external system), and closes Find as its header leaves. A layout effect, so a header on screen always answers its shortcut.
+  React.useLayoutEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const [wanted, other] = isApple()
+        ? [event.metaKey, event.ctrlKey]
+        : [event.ctrlKey, event.metaKey]
+      if (event.key.toLowerCase() !== "k" || !wanted || other) return
+      if (event.shiftKey || event.altKey || event.defaultPrevented) return
+      if (document.querySelector("dialog:modal")) return
+      event.preventDefault()
+      if (!event.repeat) setQuery((query) => (query === null ? "" : null))
+    }
+    document.addEventListener("keydown", onKeyDown)
+    return () => {
+      document.removeEventListener("keydown", onKeyDown)
+      setQuery(null)
+    }
+  }, [setQuery])
+}
+
+const escaped = (term: string) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
+/** Text with the words that matched in bold. */
+function Marked({
+  text,
+  terms,
+}: {
+  text: string
+  terms: ReadonlyArray<string>
+}) {
+  if (terms.length === 0) return text
+  // Splitting on a captured group leaves what matched at the odd places.
+  return text
+    .split(new RegExp(`(${terms.map(escaped).join("|")})`, "gi"))
+    .map((part, index) =>
+      index % 2 === 1 ? (
+        <mark key={index} className="bg-transparent font-bold text-ink">
+          {part}
+        </mark>
+      ) : (
+        part
+      )
+    )
+}
+
+/** One result: its title, then what tells it apart, then one file it owns. */
+function FindRow({
+  match,
+  terms,
+}: {
+  match: FindMatch
+  terms: ReadonlyArray<string>
+}) {
+  const setQuery = useSetAtom(findQueryAtom)
+  const { item, path } = match
+  const { open } = item
+  const others = (item.paths?.length ?? 0) - 1
+  return (
+    <Autocomplete.Item
+      value={match}
+      // A link is a tab stop of its own; the field keeps focus for its options.
+      tabIndex={-1}
+      aria-current={item.current ? "page" : undefined}
+      render={
+        typeof open === "function" ? undefined : (
+          <NeuveLink destination={open} />
+        )
+      }
+      onClick={() => {
+        setQuery(null)
+        if (typeof open === "function") open()
+      }}
+      className="grid cursor-pointer grid-cols-[16px_minmax(0,1fr)] gap-x-2 rounded-lg px-2.5 py-2 text-ink no-underline outline-hidden hover:text-ink data-highlighted:bg-raised-2"
+    >
+      <span className="flex h-5 items-center justify-center">
+        {item.current ? (
+          <CheckIcon
+            aria-hidden="true"
+            strokeWidth={1.75}
+            className="size-3.5"
+          />
+        ) : (
+          item.lane && <LaneGlyph lane={item.lane} />
+        )}
+      </span>
+      <span className="flex min-w-0 flex-col gap-0.5 wrap-anywhere">
+        <span className="text-[13px] leading-5 font-medium">
+          <Marked text={item.title} terms={terms} />
+        </span>
+        {item.within && (
+          <span className="text-[12px] leading-4 text-ink-2">
+            <Marked text={item.within} terms={terms} />
+          </span>
+        )}
+        {item.note && (
+          <span className="text-[12px] leading-4 text-ink-2">{item.note}</span>
+        )}
+        {path && (
+          <span className="font-mono text-[11px] leading-4 text-ink-2">
+            <Marked text={path} terms={terms} />
+            {others > 0 && ` +${others} ${others === 1 ? "file" : "files"}`}
+          </span>
+        )}
+      </span>
+    </Autocomplete.Item>
+  )
+}
+
+function FindPanel({
+  groups,
+  query,
+}: {
+  groups: ReadonlyArray<FindGroup>
+  query: string
+}) {
+  const setQuery = useSetAtom(findQueryAtom)
+  const reduce = useReducedMotion()
+  const opener = React.useRef<Element | null>(null)
+  const terms = findTerms(query)
+  const matches = findMatches(groups, terms)
+  return (
+    <Dialog.Portal>
+      <Dialog.Overlay
+        data-find="panel"
+        className="fixed inset-0 z-50 flex items-start justify-center bg-scrim px-4 pt-[12svh] max-[600px]:pt-4"
+      >
+        <Dialog.Content
+          asChild
+          aria-describedby={undefined}
+          onOpenAutoFocus={() => {
+            opener.current = document.activeElement
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault()
+            // A file chosen on the desk is scrolling into view meanwhile.
+            if (opener.current instanceof HTMLElement)
+              opener.current.focus({ preventScroll: true })
+          }}
+          onEscapeKeyDown={(event) => {
+            // The press closes Find alone, or only an input method's candidates.
+            event.stopPropagation()
+            if (event.isComposing) event.preventDefault()
+          }}
+        >
+          <motion.div
+            initial={
+              reduce
+                ? { opacity: 0 }
+                : { opacity: 0, y: -OFFSET.card, scale: SCALE.enter }
+            }
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={reduce ? REDUCED_TRANSITION : ENTER}
+            style={{ transformOrigin: "top" }}
+            className="flex max-h-[min(560px,76svh)] w-full max-w-[600px] flex-col overflow-hidden rounded-xl bg-surface font-sans text-sm text-ink shadow-card outline-none"
+          >
+            <Dialog.Title className="sr-only">Find</Dialog.Title>
+            <Autocomplete.Root
+              inline
+              open
+              mode="none"
+              autoHighlight="always"
+              keepHighlight
+              items={matches}
+              value={query}
+              onValueChange={(next) => setQuery(next)}
+            >
+              <div className="flex shrink-0 items-center gap-2.5 border-b border-line pr-1.5 pl-4">
+                <SearchIcon
+                  aria-hidden="true"
+                  className="size-4 shrink-0 text-ink-2"
+                />
+                {/* Inline, the primitive leaves out the list's state and the
+                filtering done here. */}
+                <Autocomplete.Input
+                  aria-label="Find"
+                  aria-autocomplete="list"
+                  aria-expanded={matches.length > 0}
+                  placeholder={
+                    groups.some(({ items }) => items.some((item) => item.paths))
+                      ? "Title or file path"
+                      : "Title"
+                  }
+                  className="h-12 min-w-0 flex-auto border-0 bg-transparent p-0 text-[15px] text-ink outline-none placeholder:text-ink-muted max-[600px]:text-base"
+                />
+                <Dialog.Close asChild>
+                  <Button
+                    type="button"
+                    variant="quiet"
+                    size="icon-nav"
+                    aria-label="Close Find"
+                    className="relative after:absolute after:-inset-1.5"
+                  >
+                    <XIcon aria-hidden="true" className="size-4" />
+                  </Button>
+                </Dialog.Close>
+              </div>
+              <Autocomplete.Empty className="px-4 py-8 text-center wrap-anywhere text-ink-2 empty:p-0">
+                No matches for “{query.trim()}”
+              </Autocomplete.Empty>
+              <Autocomplete.List
+                aria-label="Results"
+                className="min-h-0 scroll-py-1 overflow-y-auto overscroll-contain p-1 data-empty:p-0"
+              >
+                {matches.map((group) => (
+                  <Autocomplete.Group
+                    key={group.label}
+                    items={group.items}
+                    className="pb-1"
+                  >
+                    <Autocomplete.GroupLabel className="px-2.5 pt-2.5 pb-1.5 label-mono">
+                      {group.label}
+                    </Autocomplete.GroupLabel>
+                    {group.items.map((match) => (
+                      <FindRow
+                        key={match.item.id}
+                        match={match}
+                        terms={terms}
+                      />
+                    ))}
+                  </Autocomplete.Group>
+                ))}
+              </Autocomplete.List>
+            </Autocomplete.Root>
+          </motion.div>
+        </Dialog.Content>
+      </Dialog.Overlay>
+    </Dialog.Portal>
+  )
+}
+
+/**
+ * The header's Find: the button and its shortcut open one panel over the
+ * page. It lists `groups` in order, read as it opens and at each change of
+ * the page, and opens a result through the page's links and navigation.
+ *
+ * `data-find` marks the button and the panel: a page's layers don't take a
+ * press there as outside them, so Find opens over a layer in one press and
+ * closing it leaves the layer, and the focus in it, as they were. A page's own
+ * keys stop at the panel (`data-find="panel"`).
+ */
+export function Find({ groups }: { groups: () => ReadonlyArray<FindGroup> }) {
+  const query = useAtomValue(findQueryAtom)
+  const setQuery = useSetAtom(findQueryAtom)
+  const apple = useApple()
+  useFindShortcut()
+  return (
+    <>
+      <button
+        type="button"
+        data-find=""
+        aria-haspopup="dialog"
+        aria-keyshortcuts={apple ? "Meta+K" : "Control+K"}
+        // A press leaves focus where it was, as the shortcut does: closing returns there.
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={(event) => {
+          if (document.activeElement === document.body)
+            event.currentTarget.focus()
+          setQuery("")
+        }}
+        className="inline-flex h-8 items-center gap-2 rounded-lg border-0 bg-raised pr-2 pl-2.5 text-[12.5px] text-ink-muted transition-colors duration-surface-tone ease-standard hover:bg-raised-2 hover:text-ink motion-reduce:transition-none max-[600px]:w-8 max-[600px]:justify-center max-[600px]:px-0"
+      >
+        <SearchIcon aria-hidden="true" className="size-3.5" />
+        <span className="max-[600px]:sr-only">Find</span>
+        <kbd className="rounded-sm bg-raised-2 px-[5px] py-px font-mono text-[10.5px] text-ink-2 max-[600px]:hidden">
+          {apple ? "⌘K" : "Ctrl K"}
+        </kbd>
+      </button>
+      <Dialog.Root
+        open={query !== null}
+        onOpenChange={(open) => {
+          if (!open) setQuery(null)
+        }}
+      >
+        {query !== null && <FindPanel groups={groups()} query={query} />}
+      </Dialog.Root>
+    </>
+  )
+}

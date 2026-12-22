@@ -49,7 +49,11 @@ export function NoBatchEmpty({
     return <RunningReviewEmpty run={start.run} focusTitle={focusTitle} />
   if (!onStartReview) {
     return (
-      <EmptyPage icon={GitCommitHorizontalIcon} title="No review batch yet">
+      <EmptyPage
+        current="reviews"
+        icon={GitCommitHorizontalIcon}
+        title="No review batch yet"
+      >
         A review batch appears when a commit is registered for review.
       </EmptyPage>
     )
@@ -62,6 +66,7 @@ export function NoBatchEmpty({
         : startReviewState
   return (
     <EmptyPage
+      current="reviews"
       icon={GitCommitHorizontalIcon}
       title="No review batch yet"
       actionSlot={
