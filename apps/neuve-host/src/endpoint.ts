@@ -113,7 +113,8 @@ async function readPages(catalog: Catalog, baseUrl: string, key: string | undefi
 /** Discovery and qualification share an in-flight read only for the same URL and credentials. */
 function listModels(baseUrl: string, key: string | undefined, transport: typeof fetch, signal?: AbortSignal) {
 	return listings.run({
-		scope: "discover", key: routingVersion([baseUrl, key ?? null]), signal,
+		scope: "discover", key: routingVersion([baseUrl, key ?? null]),
+		...(signal ? { signal } : {}),
 		run: async shared => {
 			const catalog: Catalog = new Map();
 			try {
