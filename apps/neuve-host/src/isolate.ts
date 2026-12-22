@@ -1075,6 +1075,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				...shared.filter(({ source }) => existsSync(source)),
 			];
 			await runtime.create(root, { name: this.name, memory: MEMORY, channel, chat: this.chat, image, mounts,
+				...(runtime.kata && runtime.store ? { project } : {}),
 				...(runtime.kata && lanes ? { lanes: lanes.lanes } : {}) },
 				(args, cleanup) => guestCall(runtime, args, place, cleanup ?? signal), signal);
 			try {

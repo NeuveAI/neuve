@@ -102,9 +102,10 @@ export async function appleDisk(containers: string, name: string, store?: string
 export async function kataVolumes(store: string, name: string, lanes?: string) {
 	const base = join(await checkStore(store), name);
 	await mkdir(base, { mode: 0o700 });
-	const mounts: string[] = [];
+	// Match the host account so private Git directories remain measurable and removable after shutdown.
+	const mounts = ["--user", `${process.getuid!()}:${process.getgid!()}`, "--env", "HOME=/home/neuve"];
 	try {
-		for (const [part, target] of [["cache", "/root/.cache"], ["lanes", lanes]] as const) {
+		for (const [part, target] of [["cache", "/home/neuve/.cache"], ["lanes", lanes]] as const) {
 			const source = join(base, part);
 			await mkdir(source, { mode: 0o700 });
 			if (!target) continue;

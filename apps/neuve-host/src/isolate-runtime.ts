@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { localDocker } from "@neuve/runtime/local-docker";
 import { z } from "zod";
 import { appleContainers, appleDisk, checkStore, discardGuest, guestFolder, kataVolumes, placeAppleDisk, storeLabel } from "./vm-disks";
@@ -23,6 +23,7 @@ type Guest = {
 	chat: number;
 	image: string;
 	lanes?: string;
+	project?: string;
 	mounts: { source: string; target: string }[];
 };
 type Call = (args: string[], signal?: AbortSignal) => Promise<string>;
@@ -100,6 +101,15 @@ export function isolateRuntime(container: Container = localContainer) {
 			try {
 				await call(["start", id]);
 				await this.verify(id, call);
+				if (kata && store && guest.project) {
+					// Provision the guest's own home and clone parent once, before an agent can attach.
+					await call(["exec", "--user", "0:0", id, "sh", "-ec", [
+						'ln -s /neuve/server/neuve /usr/local/bin/neuve',
+						'install -d -o "$1" -g "$2" /home/neuve',
+						'mkdir -p -- "$3" && chown "$1:$2" -- "$3"',
+						'getent passwd "$1" >/dev/null || echo "neuve:x:$1:$2::/home/neuve:/bin/sh" >>/etc/passwd',
+					].join("\n"), "sh", String(process.getuid!()), String(process.getgid!()), dirname(guest.project)]);
+				}
 			} catch (error) {
 				await call(this.remove(id), AbortSignal.timeout(10_000)).then(() => this.discard(name)).catch(() => {});
 				throw error;

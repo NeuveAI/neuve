@@ -205,6 +205,13 @@ test.skipIf(!process.env.NEUVE_TEST_VM_FOLDER)("a real guest uses the selected v
 	};
 	const boot = "cat /proc/sys/kernel/random/boot_id";
 	const first = await exec("echo retained > draft && " + boot);
+	if (runtime.kata) {
+		const lanes = options.lanes.lanes;
+		await exec(`umask 077; mkdir -p "$HOME/.cache/packages" "${lanes}/work/.git" && echo cached > "$HOME/.cache/packages/index" && echo lane > "${lanes}/work/.git/HEAD"`);
+		const data = join(record.vmStore!, name);
+		expect(await readFile(join(data, "cache/packages/index"), "utf8")).toBe("cached\n");
+		expect(await readFile(join(data, "lanes/work/.git/HEAD"), "utf8")).toBe("lane\n");
+	}
 	const used = await vmStorage();
 	expect(used.problem).toBeUndefined();
 	expect(used.guests).toMatchObject([{ running: true, folder }]);
