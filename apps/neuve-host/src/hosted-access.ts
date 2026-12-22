@@ -1,4 +1,4 @@
-import type { Request as ChannelRequest } from "@ace/channel/protocol";
+import type { ModelRef, Request as ChannelRequest } from "@ace/channel/protocol";
 import type { HostRequest } from "./extension-protocol";
 import type { HostedPrincipal } from "./host";
 import type { Listing, Project } from "./protocol";
@@ -16,7 +16,17 @@ export function hostedListing(session: HostedSession, channel: Listing): Listing
 
 /** A host's personal provider accounts are never a fallback for a hosted run. */
 export function hostedModels() {
-	return (runtimeHooks().host?.models() ?? []).map(({ provider, modelId, efforts }) => ({ provider, modelId, efforts }));
+	try {
+		return (runtimeHooks().host?.models() ?? []).map(({ provider, modelId, efforts }) => ({ provider, modelId, efforts }));
+	} catch {
+		throw new Error("Hosted models are unavailable. Try again later.");
+	}
+}
+
+function requireModel(model?: ModelRef): void {
+	if (model && !hostedModels().some(ref => ref.provider === model.provider && ref.modelId === model.modelId)) {
+		throw new Error("This model is no longer available. Choose a model offered by the hosted workspace.");
+	}
 }
 
 const channelOps = new Set<string>([
@@ -27,25 +37,23 @@ const channelOps = new Set<string>([
 ] satisfies ChannelRequest["op"][]);
 
 /** Check the complete request before extension dispatch can act on its own fields. */
-export function permitsHosted(session: HostedSession, request: HostRequest, host: string): boolean {
+export function requireHostedAccess(session: HostedSession, request: HostRequest, host: string): void {
 	switch (request.op) {
 		case "hello":
 		case "projects":
 		case "channels":
 		case "release":
-			return true;
+			return;
 		case "models":
-			return !request.host || request.host === host;
+			if (!request.host || request.host === host) return;
+			break;
 		case "create":
-			if (request.project !== session.project.path || request.cloud || request.lane || request.items) return false;
-			break;
+			if (request.project !== session.project.path || request.cloud || request.lane || request.items) break;
+			return requireModel(request.model);
 		case "channel":
-			if (!channelOps.has(request.request.op)) return false;
-			break;
-		default:
-			return false;
+			if (!channelOps.has(request.request.op)) break;
+			if ("model" in request.request) requireModel(request.request.model);
+			return;
 	}
-	const operation = request.op === "create" ? request : request.request;
-	const model = "model" in operation && operation.model;
-	return !model || hostedModels().some(ref => ref.provider === model.provider && ref.modelId === model.modelId);
+	throw new Error("This action is unavailable in the hosted workspace.");
 }

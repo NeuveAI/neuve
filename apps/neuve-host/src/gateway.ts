@@ -9,7 +9,7 @@ import { parseHostEnvelope, Refused } from "./parse";
 import { dispatchGateway } from "./gateway-extensions";
 import type { HostedAccess } from "./host";
 import { HostConfigSchema } from "./host-config";
-import { active, hostedListing, hostedModels, permitsHosted, type HostedSession } from "./hosted-access";
+import { active, hostedListing, hostedModels, requireHostedAccess, type HostedSession } from "./hosted-access";
 import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { watchCatalog } from "./catalog-watch";
 import { catalogChanges } from "./catalog-changes";
@@ -1136,10 +1136,6 @@ function websocket(): Bun.WebSocketHandler<Client> {
 				return;
 			}
 			const { id, trace: given, ...request } = parsed;
-			if (socket.data.hosted && !permitsHosted(socket.data.hosted, request, name)) {
-				socket.send(JSON.stringify({ id, ok: false, error: "This action is unavailable in the hosted workspace." } satisfies HostFrame));
-				return;
-			}
 			// A peer host's trace continues here, so one request reads across both machines' logs.
 			const trace = (!socket.data.hosted && given) || crypto.randomUUID().slice(0, 8);
 			const send = (frame: HostFrame) =>
@@ -1161,11 +1157,12 @@ function websocket(): Bun.WebSocketHandler<Client> {
 				|| request.op === "terminal-resize"
 				|| (request.op === "channel"
 					&& ["watch", "history", "info", "models", "typing"].includes(request.request.op));
-			const handling = closing || (updating && request.op !== "update-cancel")
-				? Promise.reject(new Error("Neuve is pausing or shutting down"))
-				: dispatchGateway(socket.data, request, trace, (channel) => connection(socket.data, channel), (native) => handle(socket, native, send, id, trace), socket.data.disconnected.signal);
-			if (request.op !== "review-requests") pending.add(handling);
+			let handling: Promise<unknown> | undefined;
 			try {
+				if (closing || (updating && request.op !== "update-cancel")) throw new Error("Neuve is pausing or shutting down");
+				if (socket.data.hosted) requireHostedAccess(socket.data.hosted, request, name);
+				handling = dispatchGateway(socket.data, request, trace, (channel) => connection(socket.data, channel), (native) => handle(socket, native, send, id, trace), socket.data.disconnected.signal);
+				if (request.op !== "review-requests") pending.add(handling);
 				const value = await handling;
 				const refusal = ReviewRefusalSchema.safeParse(value);
 				if (refusal.success) log("info", "gateway.refused", { ...fields, ms: Date.now() - start, reason: refusal.data.reason, message: refusal.data.detail });
@@ -1176,7 +1173,7 @@ function websocket(): Bun.WebSocketHandler<Client> {
 				else log("warn", "gateway.failed", { ...fields, ms: Date.now() - start, ...failure(error) });
 				send(errorFrame(id, error));
 			} finally {
-				pending.delete(handling);
+				if (handling) pending.delete(handling);
 			}
 		},
 		close(socket, code) {

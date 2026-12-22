@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type WebSocket from "ws";
 import * as catalog from "../src/catalog";
 import { Connection } from "../src/client";
-import { startHost, type HostedPrincipal } from "../src/host";
+import { startHost, type HostedPrincipal, type HostOptions } from "../src/host";
 import { parseHostFrame } from "../src/host-frame";
 import type { HostFrame, Listing, Project } from "../src/protocol";
 import { testTemporaryDirectory } from "./fixtures/temporary";
@@ -48,7 +48,9 @@ async function browser(origin: string, cookie: string) {
 	};
 }
 
-async function fixture() {
+const models: HostOptions["models"] = () => [{ provider: "faux", modelId: "coder", efforts: ["off"], account: "private account" }];
+
+async function fixture(available = models) {
 	const root = await realpath(await mkdtemp(join(testTemporaryDirectory(), "hg-")));
 	cleanup.push(() => rm(root, { force: true, recursive: true }));
 	const [home, project, lanes, isolates, app, bin] = ["h", "private-checkout", "lanes", "isolates", "app", "bin"].map(dir => join(root, dir));
@@ -82,7 +84,7 @@ async function fixture() {
 			worker: [process.execPath, "--no-env-file",
 				"--preload", process.env.NEUVE_TEST_PRELOAD!, join(import.meta.dir, "worker.ts")],
 		},
-		models: () => [{ provider: "faux", modelId: "coder", efforts: ["off"], account: "private account" }],
+		models: available,
 		hosted: {
 			origin: "https://team.example", port: 0, project,
 			people: () => ({ "user-300": "offline-teammate" }),
@@ -263,3 +265,26 @@ test("reopening the same storage privately excludes the service's channel from r
 	expect(catalog.list().map(record => record.id)).toEqual([local.id]);
 	expect(catalog.owns(shared.id)).toBe(false);
 });
+
+test("a failed live model lookup refuses each request without exposing the provider error or closing the socket", async () => {
+	let available = true;
+	const { origin, signIn } = await fixture(() => {
+		if (!available) throw new Error("Cannot read /private/managed-policy.json");
+		return models();
+	});
+	const client = await browser(origin, signIn("user-100", "alice").cookie);
+	const model = { provider: "faux", modelId: "coder" };
+	const create = { op: "create", project: "workspace", model };
+	const { id: channel } = await client.value<Listing>(create);
+	available = false;
+	for (const request of [
+		create, { op: "models" },
+		{ op: "channel", channel, request: { op: "models" } },
+		{ op: "channel", channel, request: { op: "select", author: "alice", model } },
+		{ op: "channel", channel, request: { op: "ask", author: "alice", model, text: "do not run" } },
+	]) expect(await client.send(request)).toMatchObject({ ok: false, error: "Hosted models are unavailable. Try again later." });
+	expect(await client.value({ op: "hello" })).toMatchObject({ user: "user-100" });
+	available = true;
+	expect(await client.value({ op: "models" })).toEqual([{ ...model, efforts: ["off"] }]);
+	expect(await client.value<Listing[]>({ op: "channels" })).toMatchObject([{ id: channel, state: "dormant" }]);
+}, 20_000);
