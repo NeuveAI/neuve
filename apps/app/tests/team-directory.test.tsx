@@ -1,5 +1,7 @@
 // Why: the folder a team directory is kept in must be settable without typing, by its host alone.
 // Cancelling must change nothing, and moving it must never stop serving it, which deletes its shares.
+// A directory on a lost drive must still be stoppable, and agreeing to leave its shares on that drive
+// must never delete them.
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
 
@@ -28,6 +30,7 @@ for (const name of ["customElements", "HTMLElement", "HTMLInputElement", "Elemen
 
 const DRIVE = "/Volumes/LaCie Blu";
 const URL_HERE = "http://mini:4141/directory";
+const REFUSED = "The team directory changed. Refresh Team settings.";
 type Sent = { op: string; [key: string]: unknown };
 const sent: Sent[] = [];
 /** The host's directory, as diagnostics report it. */
@@ -65,7 +68,10 @@ mock.module("../src/host", () => ({
 					return { path: DRIVE, parent: "/Volumes", folders: [] };
 				case "directory-serve":
 					if (refusal) throw new Error(refusal);
-					return URL_HERE;
+					if (request.serve) return URL_HERE;
+					if (request.forgetMissing ? !directory.storageMissing : directory.storageError) throw new Error(REFUSED);
+					directory = { serving: false };
+					return null;
 				case "directory-storage":
 					await held;
 					if (refusal) throw new Error(refusal);
@@ -293,6 +299,85 @@ test.each([
 	const storageError = `${DRIVE} isn't connected`;
 	await settings({ serving, storageFolder: DRIVE, storageError });
 	expect(alerts()).toEqual([storageError]);
+});
+
+const present = {
+	serving: true,
+	url: URL_HERE,
+	synced: 1,
+	storageFolder: DRIVE,
+	shares: [{ project: "github:neuve/ace", person: "rivera", by: "ana", at: 1 }],
+};
+const gone = { ...present, shares: [], storageError: "Reconnect the drive", storageMissing: true };
+const STOP = { op: "directory-serve", serve: false };
+const DISCONNECT = { ...STOP, forgetMissing: true };
+const LEFT = "Its files stay on the missing drive, its shares stop working";
+const DELETED = "these shares are deleted, ending the access they give: neuve/ace with rivera";
+
+test("stopping a directory whose drive is present warns that its shares are deleted", async () => {
+	await settings(present);
+	await click("Stop serving…");
+	expect(text()).toContain(DELETED);
+	expect(text()).not.toContain(LEFT);
+	expect(changes()).toEqual([]);
+	await click("Stop serving");
+	expect(changes()).toStrictEqual([STOP]);
+	expect(text()).toContain("Stopped serving the directory.");
+});
+
+test("a directory on a lost drive can be stopped, leaving its files there", async () => {
+	await settings(gone);
+	expect(alerts()).toEqual([gone.storageError]);
+	await click("Stop serving…");
+	expect(text()).toContain(LEFT);
+	expect(text()).toContain("cancel and reconnect the drive");
+	expect(text()).not.toContain("deleted");
+	expect(alerts()).toEqual([gone.storageError]);
+	await click("Cancel");
+	expect(changes()).toEqual([]);
+	await click("Stop serving…");
+	await click("Stop serving");
+	expect(changes()).toStrictEqual([DISCONNECT]);
+	expect(text()).toContain("Stopped serving the directory.");
+	expect(find("Stop serving…")).toBeUndefined();
+});
+
+test("a drive that returns before the answer deletes nothing, and stopping asks again about its shares", async () => {
+	await settings(gone);
+	await click("Stop serving…");
+	directory = present;
+	await click("Stop serving");
+	expect(changes()).toStrictEqual([DISCONNECT]);
+	expect(alerts()).toEqual([REFUSED]);
+	expect(find("Stop serving")).toBeUndefined();
+	await click("Stop serving…");
+	expect(text()).toContain(DELETED);
+	await click("Stop serving");
+	expect(changes()).toStrictEqual([DISCONNECT, STOP]);
+});
+
+test.each([
+	["returns", gone, present, DELETED],
+	["is lost", present, gone, LEFT],
+])("an open question closes when the drive %s", async (_, before, after, warning) => {
+	await settings(before);
+	await click("Stop serving…");
+	directory = after;
+	await click("Refresh");
+	expect(find("Stop serving")).toBeUndefined();
+	expect(changes()).toEqual([]);
+	await click("Stop serving…");
+	expect(text()).toContain(warning);
+});
+
+test("another storage failure is never treated as a lost drive, and still warns about shares", async () => {
+	await settings({ ...present, shares: [], storageError: "The team directory file changed." });
+	await click("Stop serving…");
+	expect(text()).toContain("its shares are deleted");
+	expect(text()).not.toContain(LEFT);
+	await click("Stop serving");
+	expect(changes()).toStrictEqual([STOP]);
+	expect(alerts()).toContain(REFUSED);
 });
 
 test.each([

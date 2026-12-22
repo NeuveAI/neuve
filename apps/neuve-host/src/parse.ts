@@ -76,8 +76,8 @@ z.strictObject({op: z.literal("plugin-sign-out"), plugin: z.string()}),
 z.strictObject({op: z.literal("key-store"), name: z.string(), value: z.string()}),
 z.strictObject({op: z.literal("key-forget"), name: z.string()}),
 z.strictObject({op: z.literal("directory-set"), url: z.string().nullable(), secret: z.string().optional()}),
-z.strictObject({op: z.literal("directory-serve"), serve: z.boolean(), folder: folderPath.optional()})
-	.refine(value => value.serve || value.folder === undefined),
+z.strictObject({op: z.literal("directory-serve"), serve: z.boolean(), folder: folderPath.optional(), forgetMissing: z.literal(true).optional()})
+	.refine(value => value.serve ? !value.forgetMissing : value.folder === undefined),
 z.strictObject({op: z.literal("team-deploy")}),
 z.strictObject({op: z.literal("team-invite")}),
 z.strictObject({op: z.literal("team-peers")}),

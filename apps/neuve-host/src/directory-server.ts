@@ -101,6 +101,10 @@ function check(path: string) {
 	return file;
 }
 
+function missing(path: string) {
+	return path !== entry() && (!db || db.path === path) && !lstatSync(path, { throwIfNoEntry: false });
+}
+
 function connect(path: string, create = false) {
 	const sql = new Database(path, { create, readwrite: true, strict: true });
 	try {
@@ -124,9 +128,14 @@ function open(): Database {
 	return db.handle;
 }
 
+function clearSidecars(path: string) {
+	for (const suffix of ["-wal", "-shm"]) rmSync(`${path}${suffix}`, { force: true });
+}
+
 /** Remove only the database and SQLite sidecars in a store we provisioned. */
 function forget(path: string) {
-	for (const suffix of ["", "-wal", "-shm"]) rmSync(`${path}${suffix}`, { force: true });
+	rmSync(path, { force: true });
+	clearSidecars(path);
 	if (path !== entry()) {
 		try { rmdirSync(dirname(path)); }
 		catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOTEMPTY") throw error; }
@@ -150,6 +159,8 @@ function place(parent: string | null, source?: string) {
 		if (parent) symlinkSync(target, stage);
 		db?.handle.close();
 		db = undefined;
+		// A crash after switching away can leave an earlier default database's WAL here.
+		if (!parent) clearSidecars(base);
 		renameSync(parent ? stage : target, base);
 	} catch (error) {
 		rmSync(stage, { force: true });
@@ -158,6 +169,7 @@ function place(parent: string | null, source?: string) {
 	}
 	try {
 		if (!parent) rmdirSync(store);
+		if (source === base) clearSidecars(base);
 		if (source && source !== base) forget(source);
 	} catch (error) {
 		log("warn", "directory.cleanup.failed", { message: (error as Error).message });
@@ -187,18 +199,20 @@ export async function create(folder?: string) {
 
 export const relocate = (folder: string | null) => choose(folder, false);
 
-/** Stop serving. Hosts republish everything but shares, which go with it. */
-export function remove(): void {
+/** A missing drive can be disconnected explicitly. Its database must never be deleted on reconnect. */
+export function remove(forgetMissing = false): void {
 	if (!isServing()) return;
 	const path = location();
-	check(path);
+	if (forgetMissing) {
+		if (!missing(path)) throw new Error("The team directory changed. Refresh Team settings.");
+	} else check(path);
 	for (const sockets of seated.values()) for (const socket of sockets) socket.close(1001, "gone");
 	seated.clear();
 	db?.handle.close();
 	db = undefined;
-	forget(path);
+	if (!forgetMissing) forget(path);
 	if (path !== entry()) rmSync(entry());
-	log("info", "directory.removed", {});
+	log("info", "directory.removed", { forgetMissing });
 }
 
 function shares(sql: Database) {
@@ -208,10 +222,13 @@ function shares(sql: Database) {
 /** The project shares stopping deletes and, for the operator alone, the storage choice. */
 export function status(owner: boolean) {
 	if (!isServing()) return { serving: false, shares: [] };
-	const storage: { storageFolder?: string | null } = {};
+	const storage: { storageFolder?: string | null; storageMissing?: boolean } = {};
 	try {
 		const path = location();
-		if (owner) storage.storageFolder = path === entry() ? null : dirname(dirname(path));
+		if (owner) {
+			storage.storageFolder = path === entry() ? null : dirname(dirname(path));
+			if (missing(path)) storage.storageMissing = true;
+		}
 		return { serving: true, shares: shares(open()), ...storage };
 	} catch (error) {
 		return { serving: true, shares: [], ...storage, ...(owner ? { storageError: (error as Error).message } : {}) };

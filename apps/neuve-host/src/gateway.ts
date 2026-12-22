@@ -899,7 +899,7 @@ async function handle(
 		}
 		case "directory-serve": {
 			if (!request.serve) {
-				served.remove();
+				served.remove(request.forgetMissing);
 				if (directory.url() === servedUrl) await setDirectory(null);
 				return null;
 			}

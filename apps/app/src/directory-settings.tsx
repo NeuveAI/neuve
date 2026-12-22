@@ -230,7 +230,9 @@ function TeamDirectory(
 	const [editing, setEditing] = useState(false);
 	const [url, setUrl] = useState("");
 	const [secret, setSecret] = useState("");
-	const [confirm, setConfirm] = useState<"leave" | "forget" | "stop">();
+	const [confirm, setConfirm] = useState<"leave" | "forget" | "stop" | "disconnect">();
+	/** Stopping deletes the shares, or leaves them on a missing drive. A question about one never answers the other. */
+	const stop = directory.storageMissing ? "disconnect" : "stop";
 	const tailnet = served(directory);
 	const [action, setAction] = useState<Action>({});
 	const saved = directory.secret.source === "keychain" || directory.secret.source === "environment";
@@ -378,7 +380,25 @@ function TeamDirectory(
 								</div>
 							</form>
 						)}
-						{confirm === "stop" && (
+						{confirm === "disconnect" && stop === "disconnect" && (
+							<Confirm
+								action="Stop serving"
+								busy={!!action.busy}
+								onConfirm={() =>
+									void run(
+										"directory",
+										"Stopping the directory…",
+										"Stopped serving the directory.",
+										() => host.request({ op: "directory-serve", serve: false, forgetMissing: true }),
+									)}
+								onCancel={() => setConfirm(undefined)}
+							>
+								Stop serving without the drive? This disconnects the directory. Its files stay on the
+								missing drive, its shares stop working, and teammates stop seeing channels on offline Macs.
+								To keep using it, cancel and reconnect the drive.
+							</Confirm>
+						)}
+						{confirm === "stop" && stop === "stop" && (
 							<Confirm
 								action="Stop serving"
 								busy={!!action.busy}
@@ -396,6 +416,8 @@ function TeamDirectory(
 									? `, and these shares are deleted, ending the access they give: ${
 										shared(directory.shares)
 									}.`
+									: directory.storageError
+									? ", and its shares are deleted, ending the access they give."
 									: "."}
 							</Confirm>
 						)}
@@ -458,11 +480,11 @@ function TeamDirectory(
 						{directory.url ? "Change…" : "Join…"}
 					</Button>
 				)}
-				{directory.serving && confirm !== "stop" && (
+				{directory.serving && confirm !== stop && (
 					<Button
 						variant="ghost"
 						disabled={!!action.busy}
-						onClick={() => setConfirm("stop")}
+						onClick={() => setConfirm(stop)}
 					>
 						Stop serving…
 					</Button>

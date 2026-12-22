@@ -159,17 +159,25 @@ test("the gateway resolves authors and rechecks a peer's channel access after un
 		} finally {
 			await rename(activeFile + ".original", activeFile);
 		}
+		const disconnect = {op: "directory-serve", serve: false, forgetMissing: true} as const;
 		await rename(folder, folder + ".offline");
 		try {
-			expect(team.status(true)).toMatchObject({ serving: true, storageFolder: folder, storageError: expect.any(String) });
+			expect(team.status(true)).toMatchObject({ serving: true, storageFolder: folder, storageError: expect.any(String), storageMissing: true });
+			expect(team.status(false)).not.toHaveProperty("storageMissing");
+			expect(await peer.request(disconnect)).toMatchObject({ok: false});
+			expect(await owner.request({op: "directory-serve", serve: false})).toMatchObject({ok: false});
 			expect(await owner.request(move)).toMatchObject({ok: false});
 			expect(await owner.request({op: "directory-serve", serve: true})).toMatchObject({ok: false});
 		} finally {
 			await rename(folder + ".offline", folder);
 		}
+		expect(await owner.request(disconnect)).toMatchObject({ok: false});
+		const base = join(root, "home", "directory.sqlite");
+		await writeFile(base + "-wal", "old log");
 		expect(await owner.request(move)).toMatchObject({ok: true});
 		expect(team.status(true)).toMatchObject({storageFolder: null, shares: previous});
 		expect(await owner.request({...move, folder})).toMatchObject({ok: true});
+		await expect(readFile(base + "-wal")).rejects.toThrow();
 		expect(team.status(true)).toMatchObject({storageFolder: folder, shares: previous});
 		expect(await readFile(unrelated, "utf8")).toBe("unrelated");
 		const first = {op: "history", before: 41, turns: 20} satisfies Extract<HostRequest, {op: "channel"}>["request"];
@@ -204,6 +212,18 @@ test("the gateway resolves authors and rechecks a peer's channel access after un
 			{op: "kill", author: "owner"},
 			{op: "kill", author: "owner"},
 		]);
+		const saved = await realpath(base);
+		await rename(folder, folder + ".offline");
+		try {
+			expect(await owner.request(disconnect)).toMatchObject({ok: true});
+			expect(team.isServing()).toBe(false);
+			expect(await owner.request({ op: "directory-serve", serve: true })).toMatchObject({ok: true});
+			expect(team.status(true)).toMatchObject({serving: true, storageFolder: null, shares: []});
+		} finally {
+			await rename(folder + ".offline", folder);
+		}
+		expect((await readFile(saved)).length).toBeGreaterThan(0);
+		expect(await readFile(unrelated, "utf8")).toBe("unrelated");
 	} finally {
 		try {
 			await closePeer?.();
