@@ -47,8 +47,10 @@ flowchart TD
     F -->|No| H["Check the disk and any budget"]
     H -->|Missing storage, unknown usage with a limit, or full| D
     H -->|Space available| I["Resume or create a guest"]
-    I -->|New guest exceeds the budget| J["Remove only that empty guest"]
-    I -->|Admitted| G
+    I -->|New guest| K["Place its disk and measure again"]
+    K -->|Over budget or unverifiable| J["Remove only that empty guest"]
+    K -->|Admitted| G
+    I -->|Resume| G
 ```
 
 | Stage | Receives | Produces | Passes on | What changes the path |
@@ -56,6 +58,7 @@ flowchart TD
 | Configure | A switch, parent folder or positive GiB amount | A saved choice and a byte limit, or no limit | Current preferences to the host and workers | Without a choice, personal channels follow runtime availability. Explicitly enabling an unavailable runtime fails |
 | Place | The workspace kind and current choices | A channel with its own execution mode and optional store | The same location on each resume | Hosted execution requires isolation. A personal workspace that loses its runtime follows the [existing fallback](../../../apps/neuve-host/src/manage.ts) |
 | Measure | Engine inventory and channel records, including earlier stores | Per-chat usage and a total, or unknown usage | A start decision and the owner's storage view | Sparse disks count allocated blocks. Kata adds the writable layer to its private work and cache data |
+| Prepare | A new Apple guest and a selected volume | The initial disk copied into its private folder | A verified disk for the guest to use | During the copy, the initial disk counts once. The guest shows as starting even while the engine has stopped it |
 | Start | A stopped or new guest with an agent grant | A resumed or verified new guest | Its clone to the chat | A full budget blocks cold starts. An over-budget creation is undone before cloning. Running work continues |
 
 | Behaviour | How to reach it | Shows it working | Shows it broken | Rests on |
@@ -69,7 +72,9 @@ flowchart TD
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Running
+    [*] --> Starting
+    Starting --> Running: disk ready and budget checked
+    Starting --> Removed: reject an empty new guest
     Running --> Stopped: guest idles
     Stopped --> Running: admitted start
     Stopped --> Selected: host picks this guest

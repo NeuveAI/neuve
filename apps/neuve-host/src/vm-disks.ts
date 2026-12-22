@@ -56,46 +56,66 @@ export async function appleContainers(call: Call): Promise<string> {
 
 const appleRoot = (containers: string, name: string) => join(containers, name, "rootfs.ext4");
 const externalRoot = (store: string, name: string) => join(store, name, "rootfs.ext4");
+const staging = (store: string, name: string) => join(store, name, ".starting");
 
 /**
  * Apple's container materializes its sparse ext4 disk on first boot. Only a new guest running
  * sleep may be placed, stopped, before any chat attaches. Replace the original atomically after
  * a complete sparse copy. A failed copy leaves the engine's original intact.
  */
-export async function placeAppleDisk(store: string, name: string, call: Call, signal?: AbortSignal): Promise<void> {
-	const source = appleRoot(await appleContainers(call), name);
+export async function stageAppleDisk(store: string, name: string) {
 	const target = externalRoot(await checkStore(store), name);
-	const link = source + "." + randomUUID();
-	const original = await lstat(source);
-	if (!original.isFile() || await realpath(source) !== source) throw new Error("Unexpected Apple container disk layout.");
+	const directory = staging(store, name);
+	const partial = join(directory, "rootfs.ext4");
 	await mkdir(dirname(target), { mode: 0o700 });
 	try {
-		const copy = Bun.spawn(["/bin/cp", "-c", source, target], {
-			stdin: "ignore", stdout: "ignore", stderr: "pipe", ...(signal ? { signal } : {}),
-		});
-		const [message, code] = await Promise.all([new Response(copy.stderr).text(), copy.exited]);
-		if (code !== 0 || (await lstat(target)).size !== original.size) {
-			throw new Error(`Could not place the microVM disk. ${message.trim()}`);
-		}
-		await symlink(target, link);
-		await rename(link, source);
+		await mkdir(directory, { mode: 0o700 });
 	} catch (error) {
-		await rm(link, { force: true });
-		await rm(target, { force: true });
 		await removeEmpty(dirname(target));
 		throw error;
 	}
+	return {
+		async place(call: Call, signal?: AbortSignal) {
+			const source = appleRoot(await appleContainers(call), name);
+			const link = source + "." + randomUUID();
+			const original = await lstat(source);
+			if (!original.isFile() || await realpath(source) !== source) throw new Error("Unexpected Apple container disk layout.");
+			const copy = Bun.spawn(["/bin/cp", "-c", source, partial], {
+				stdin: "ignore", stdout: "ignore", stderr: "pipe", ...(signal ? { signal } : {}),
+			});
+			const [message, code] = await Promise.all([new Response(copy.stderr).text(), copy.exited]);
+			if (code !== 0 || (await lstat(partial)).size !== original.size) {
+				throw new Error(`Could not place the microVM disk. ${message.trim()}`);
+			}
+			await rename(partial, target);
+			try {
+				await symlink(target, link);
+				await rename(link, source);
+			} catch (error) {
+				await rm(link, { force: true });
+				await rm(target, { force: true });
+				throw error;
+			}
+		},
+		async [Symbol.asyncDispose]() {
+			await rm(partial, { force: true });
+			await removeEmpty(directory);
+			await removeEmpty(dirname(target));
+		},
+	};
 }
 
-export async function appleDisk(containers: string, name: string, store?: string) {
+/** Only inventory may count the original disk while a fresh guest is being placed. */
+export async function appleDisk(containers: string, name: string, store?: string, inventory = false) {
 	const block = appleRoot(containers, name);
+	const starting = !!store && inventory && privateFolder(staging(store, name), ".starting");
 	const path = await realpath(block);
-	if (store && path !== externalRoot(await checkStore(store), name)) {
+	if (store && path !== externalRoot(await checkStore(store), name) && !(starting && path === block)) {
 		throw new Error("The microVM disk does not match the channel’s storage folder.");
 	}
 	const info = await stat(path);
 	if (!info.isFile()) throw new Error("The microVM disk is unavailable.");
-	return { info, folder: dirname(dirname(path)), external: path !== block };
+	return { info, folder: dirname(dirname(path)), external: path !== block, starting };
 }
 
 /** A Kata guest gets its own empty work and cache directories, never a host checkout. */

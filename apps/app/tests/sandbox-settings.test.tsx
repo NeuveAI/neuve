@@ -37,14 +37,14 @@ const guest = (digit: string, channel: string, more: Partial<VmGuest> = {}): VmG
 	channel,
 	chat: 1,
 	folder: "/Volumes/Work",
-	running: false,
+	state: "stopped",
 	bytes: 2 * GIB,
 	...more,
 });
 const A = guest("a", "deploy");
 const B = guest("b", "search", { bytes: GIB });
 const C = guest("c", "docs", { folder: "/Users/ana/Library", bytes: null });
-const RUNNING = guest("d", "billing", { running: true });
+const RUNNING = guest("d", "billing", { state: "running" });
 
 type Sent = { op: string; [key: string]: unknown };
 let sent: Sent[] = [];
@@ -271,12 +271,50 @@ test("purging waits for its own confirmation and leaves out one that started run
 	expect(find("Purge 2 sandboxes")).toBeUndefined();
 	expect(of("vm-cleanup")).toEqual([]);
 	await click("Purge…");
-	storage = { ...storage, guests: [{ ...A, running: true }, B] };
+	storage = { ...storage, guests: [{ ...A, state: "running" }, B] };
 	await changed();
 	cleaned = { removed: 1, kept: [] };
 	await click("Purge 1 sandbox");
 	expect(of("vm-cleanup")).toEqual([{ action: "purge", targets: [B.key], confirm: true }]);
 	expect(text()).toContain("Removed 1 sandbox.");
+});
+
+test("a starting sandbox is shown and can't be cleaned until it stops", async () => {
+	storage = { ...storage, guests: [A, B, { ...RUNNING, state: "starting" }] };
+	await open();
+	expect(text()).toContain("5 GiB · 3 sandboxes · 1 starting");
+	await click("Manage…");
+	const row = (name: string) => box(name).closest("label")!.textContent;
+	expect(row("#billing")).toBe("#billingStarting · 2 GiB");
+	expect(box("#billing").disabled).toBe(true);
+	await click(box("/Volumes/Work"));
+	expect(text()).toContain("2 selected, 3 GiB");
+	// One that was picked while stopped starts before the next read.
+	storage = { ...storage, guests: [{ ...A, state: "starting" }, B, RUNNING] };
+	await click("Refresh");
+	expect(row("#deploy")).toBe("#deployStarting · 2 GiB");
+	expect(box("#deploy").disabled).toBe(true);
+	expect(box("#deploy").checked).toBe(false);
+	expect(row("#billing")).toBe("#billingRunning · 2 GiB");
+	expect(text()).toContain("5 GiB · 3 sandboxes · 1 starting · 1 running");
+	expect(text()).toContain("1 selected, 1 GiB");
+	await click("Prune");
+	expect(of("vm-cleanup")).toEqual([{ action: "prune", targets: [B.key] }]);
+	storage = { ...storage, guests: [{ ...RUNNING, state: "stopped" }] };
+	await click("Refresh");
+	expect(box("#billing").disabled).toBe(false);
+	expect(box("#billing").checked).toBe(false);
+});
+
+test("disks are measured on opening General, and never for another section", async () => {
+	await open();
+	expect(of("vm-storage")).toHaveLength(1);
+	await click("Plugins");
+	await changed();
+	await click("Beta");
+	expect(of("vm-storage")).toHaveLength(1);
+	await click("General");
+	expect(of("vm-storage")).toHaveLength(2);
 });
 
 test("a failed cleanup says why and can be tried again", async () => {
@@ -345,7 +383,7 @@ test("one unmeasured drive leaves the other sandboxes to clean, but a failed rea
 	await click(box("#deploy"));
 	expect(alert()).toBe("Reconnect the drive");
 	expect(button("Prune").disabled).toBe(false);
-	storage = { ...storage, guests: [A, { ...RUNNING, running: false }] };
+	storage = { ...storage, guests: [A, { ...RUNNING, state: "stopped" }] };
 	await click("Refresh");
 	expect(box("#billing").disabled).toBe(false);
 	refusing = { "vm-storage": "Could not measure the sandboxes" };

@@ -29,6 +29,7 @@ A chat uses the location its channel was given. When the storage budget prevents
 ## Gotchas
 
 - Choosing a new folder for sandboxes does not move earlier ones. Keep their drives connected until you have saved the work and removed the sandboxes.
+- While a disk is being prepared, **Manage…** marks the sandbox **Starting**. Only stopped sandboxes can be selected for cleanup.
 - A budget checks starts. A running sandbox can grow beyond it. Shared images, host projects and the team directory have their own storage.
 - On a Mac, choose an APFS volume for sparse disks. With Kata on Linux, the selected folder holds work lanes and caches. Docker manages images and container layers.
 - Both cleanup actions discard caches and ignored files. Save anything you want to keep in Git first. A running sandbox or one whose work cannot be saved stays in place.

@@ -289,7 +289,7 @@ export type VmGuest = {
 	channel: string;
 	chat: number;
 	folder: string;
-	running: boolean;
+	state: "starting" | "running" | "stopped";
 	bytes: number | null;
 };
 

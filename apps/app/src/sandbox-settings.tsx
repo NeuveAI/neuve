@@ -34,6 +34,8 @@ function total(guests: VmGuest[]) {
 	return `${size(known.reduce((sum, bytes) => sum + bytes, 0))}${known.length < guests.length ? "+" : ""}`;
 }
 
+const states: Record<VmGuest["state"], string> = { starting: "Starting · ", running: "Running · ", stopped: "" };
+
 const count = (value: number) => `${value} ${value === 1 ? "sandbox" : "sandboxes"}`;
 
 /** The bytes in a typed number of GiB, or null for no limit. */
@@ -96,7 +98,9 @@ export function Sandboxes({ active, offline }: { active: boolean; offline: boole
 	const [action, setAction] = useState<{ busy?: boolean; error?: string }>({});
 	const budget = storage?.budgetBytes ?? null;
 	const retry = !!(error || storage?.problem);
-	const running = storage?.guests.filter((guest) => guest.running).length ?? 0;
+	const inState = (state: VmGuest["state"]) => storage?.guests.filter((guest) => guest.state === state).length ?? 0;
+	const starting = inState("starting");
+	const running = inState("running");
 
 	async function toggle(enabled: boolean) {
 		setAction({ busy: true });
@@ -150,6 +154,7 @@ export function Sandboxes({ active, offline }: { active: boolean; offline: boole
 						? "Size unknown"
 						: `${size(storage.bytes)}${budget === null ? "" : ` of ${size(budget)}`}`,
 					storage.guests.length ? count(storage.guests.length) : !storage.problem && "No sandboxes",
+					starting > 0 && `${starting} starting`,
 					running > 0 && `${running} running`,
 				].filter(Boolean).join(" · ")}
 				footer={
@@ -178,7 +183,7 @@ export function Sandboxes({ active, offline }: { active: boolean; offline: boole
 
 /**
  * Lists the sandboxes by storage folder and prunes or purges the ones a person picks. Nothing is
- * picked for them, and a sandbox that starts running leaves the pick. Closing it stops no cleanup.
+ * picked for them, and only stopped sandboxes are ever sent. Closing it stops no cleanup.
  * A failed read locks cleanup, since its list may be old. When only some storage could not be
  * measured, the sandboxes that were can still be cleaned.
  */
@@ -194,7 +199,7 @@ function Manage({ storage, reading, error, offline, onRefresh }: {
 	const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
 	const [action, setAction] = useState<{ busy?: "prune" | "purge"; error?: string; done?: VmCleanup }>({});
 	const { guests, available } = storage;
-	const chosen = guests.filter((guest) => !guest.running && picked.has(guest.key));
+	const chosen = guests.filter((guest) => guest.state === "stopped" && picked.has(guest.key));
 	const locked = offline || reading || !!error || !available || !!action.busy || !chosen.length;
 	const folders = [...new Set(guests.map((guest) => guest.folder))];
 
@@ -250,7 +255,7 @@ function Manage({ storage, reading, error, offline, onRefresh }: {
 							<div className="flex max-h-[min(20rem,45dvh)] flex-col gap-2 overflow-y-auto overscroll-contain rounded-md border border-border p-1">
 								{folders.map((folder) => {
 									const values = guests.filter((guest) => guest.folder === folder);
-									const stopped = values.filter((guest) => !guest.running);
+									const stopped = values.filter((guest) => guest.state === "stopped");
 									const on = stopped.filter((guest) => picked.has(guest.key)).length;
 									return (
 										<fieldset key={folder} aria-label={folder} className="min-w-0">
@@ -269,9 +274,9 @@ function Manage({ storage, reading, error, offline, onRefresh }: {
 													label={values.some((other) => other !== guest && other.channel === guest.channel)
 														? `#${guest.channel}, chat ${guest.chat}`
 														: `#${guest.channel}`}
-													detail={`${guest.running ? "Running · " : ""}${total([guest])}`}
-													checked={!guest.running && picked.has(guest.key)}
-													disabled={guest.running || !!action.busy}
+													detail={`${states[guest.state]}${total([guest])}`}
+													checked={guest.state === "stopped" && picked.has(guest.key)}
+													disabled={guest.state !== "stopped" || !!action.busy}
 													onChange={(value) => pick([guest], value)}
 												/>
 											))}

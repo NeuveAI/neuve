@@ -13,7 +13,7 @@ import { isolateRuntime } from "../src/isolate-runtime";
 import { cleanupVms } from "../src/manage";
 import { HostRequestSchema } from "../src/parse";
 import { saveVmPreferences } from "../src/preferences";
-import { checkStore, discardGuest, guestFolder, kataVolumes } from "../src/vm-disks";
+import { appleDisk, checkStore, discardGuest, guestFolder, kataVolumes, stageAppleDisk, storeLabel } from "../src/vm-disks";
 import { channelContainer, checkVmStorage, configureVm, vmStorage } from "../src/vm-storage";
 import { testTemporaryDirectory } from "./fixtures/temporary";
 
@@ -98,6 +98,48 @@ test("replaced Kata bind sources cannot be mounted or deleted, even inside a pri
 	await expect(guestFolder(store, name, true)).rejects.toThrow("Kata storage");
 	await expect(discardGuest(store, name, true)).rejects.toThrow("Kata storage");
 	expect(await readFile(join(unrelated, "private"), "utf8")).toBe("keep");
+});
+
+test("the initial Apple disk counts during placement but cannot be resumed or reclaimed before the switch", async () => {
+	const { root, project, bin } = await setup();
+	const store = await mkdtemp(join(root, "Neuve VMs-"));
+	saveVmPreferences({ store });
+	const record = catalog.create(project);
+	const name = isolateName(record.id, 1);
+	const containers = join(root, "containers");
+	const disk = join(containers, name, "rootfs.ext4");
+	await mkdir(dirname(disk), { recursive: true });
+	await writeFile(disk, "initial disk");
+	const labels = { "neuve.channel": record.id, "neuve.chat": "1", "neuve.store": storeLabel(store) };
+	const list = [{ configuration: { id: name, labels }, status: { state: "stopped" } }];
+	const system = JSON.stringify({ paths: { appRoot: root } });
+	await writeFile(join(bin, "container"), `#!/bin/sh
+case "$1" in
+list) echo '${JSON.stringify(list)}';;
+system) echo '${system}';;
+*) exit 1;;
+esac`, { mode: 0o700 });
+	{
+		await using transfer = await stageAppleDisk(store, name);
+		await expect(appleDisk(containers, name, store)).rejects.toThrow("does not match");
+		expect((await appleDisk(containers, name, store, true)).starting).toBe(true);
+		if (process.platform === "darwin") {
+			const view = await vmStorage();
+			expect(view).toMatchObject({ bytes: (await stat(disk)).blocks * 512, guests: [{ state: "starting" }] });
+			const targets = view.guests.map(guest => guest.key);
+			expect(await cleanupVms({ op: "vm-cleanup", action: "purge", targets, confirm: true })).toMatchObject({
+				removed: 0, kept: [{ reason: "This guest is starting." }],
+			});
+			await transfer.place(async () => system);
+		}
+	}
+	if (process.platform === "darwin") {
+		expect((await vmStorage()).guests).toMatchObject([{ state: "stopped" }]);
+		expect(await readFile(disk, "utf8")).toBe("initial disk");
+	} else {
+		await expect(stat(join(store, name))).rejects.toThrow();
+		await expect(appleDisk(containers, name, store, true)).rejects.toThrow("does not match");
+	}
 });
 
 test("strict gateway requests cannot supply disk paths for cleanup or bypass purge confirmation", () => {
@@ -214,7 +256,7 @@ test.skipIf(!process.env.NEUVE_TEST_VM_FOLDER)("a real guest uses the selected v
 	}
 	const used = await vmStorage();
 	expect(used.problem).toBeUndefined();
-	expect(used.guests).toMatchObject([{ running: true, folder }]);
+	expect(used.guests).toMatchObject([{ state: "running", folder }]);
 	expect(used.bytes).toBeGreaterThan(0);
 	await configureVm({ op: "vm-configure", budgetBytes: 1, folder: null });
 	expect(await exec(boot)).toBe(first);

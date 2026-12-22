@@ -85,16 +85,16 @@ async function measure(record: catalog.Listing, name: string, containers?: strin
 			...runtime.cli, "container", "inspect", "--size", "--format", format, name,
 		])));
 		const extra = store ? Number((await command(["du", "-sk", join(store, name)])).split(/\s/)[0]) * 1024 : 0;
-		return { bytes: z.int().nonnegative().parse(bytes + extra), generation: [id, stopped], folder: store ? dirname(store) : "Docker", unmanaged: false };
+		return { bytes: z.int().nonnegative().parse(bytes + extra), generation: [id, stopped], folder: store ? dirname(store) : "Docker", unmanaged: false, starting: false };
 	}
-	const { info, folder, external } = runtime.kvm
-		? { info: await lstat(join(store ?? config.isolates!, "guests", name, "disk.qcow2")), folder: config.isolates!, external: false }
-		: await appleDisk(containers!, name, store);
+	const { info, folder, external, starting } = runtime.kvm
+		? { info: await lstat(join(store ?? config.isolates!, "guests", name, "disk.qcow2")), folder: config.isolates!, external: false, starting: false }
+		: await appleDisk(containers!, name, store, true);
 	if (!info.isFile()) throw new Error("The microVM disk is unavailable.");
 	return {
 		bytes: info.blocks * 512, folder: store ? dirname(store) : folder,
 		generation: [info.dev, info.ino, info.birthtimeMs, info.mtimeMs],
-		unmanaged: external && !store,
+		unmanaged: external && !store, starting,
 	};
 }
 
@@ -121,11 +121,11 @@ async function scan(records: catalog.Listing[]): Promise<Inventory> {
 						throw new Error("A sandbox does not match the channel’s storage folder.");
 					}
 					if (!runtime.kata && !runtime.kvm) containers ??= await appleContainers(call);
-					const { generation, bytes, folder, unmanaged } = await measure(record, id, containers);
+					const { generation, bytes, folder, unmanaged, starting } = await measure(record, id, containers);
 					const key = createHash("sha256").update(JSON.stringify([id, folder, generation])).digest("hex");
 					disks.push({ record, unmanaged, guest: {
 						key, channel: record.name, chat, folder, bytes,
-						running: status.state !== "stopped" && status.state !== "exited",
+						state: starting ? "starting" : status.state === "stopped" || status.state === "exited" ? "stopped" : "running",
 					} });
 				} catch (error) {
 					problem ??= (error as Error).message;
@@ -188,6 +188,6 @@ export async function checkVmStorage(created?: string) {
 export function cleanupCheck(record: catalog.Listing, chat: number, action: "prune" | "purge", key: string): NonNullable<TeardownOptions["cleanup"]> {
 	return { action, async unchanged() {
 		const { disks } = await scan([record]);
-		return disks.some(({ guest, unmanaged }) => !unmanaged && !guest.running && guest.chat === chat && guest.key === key);
+		return disks.some(({ guest, unmanaged }) => !unmanaged && guest.state === "stopped" && guest.chat === chat && guest.key === key);
 	} };
 }

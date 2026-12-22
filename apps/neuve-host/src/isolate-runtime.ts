@@ -3,7 +3,7 @@ import { availableParallelism } from "node:os";
 import { dirname, join } from "node:path";
 import { localDocker } from "@neuve/runtime/local-docker";
 import { z } from "zod";
-import { appleContainers, appleDisk, checkStore, discardGuest, guestFolder, kataVolumes, placeAppleDisk, storeLabel } from "./vm-disks";
+import { appleContainers, appleDisk, checkStore, discardGuest, guestFolder, kataVolumes, stageAppleDisk, storeLabel } from "./vm-disks";
 
 export const localContainer = process.platform === "linux" ? "docker" : "container";
 /** Hosted guests have their own Git export, even on a workspace using the native VM runtime. */
@@ -71,12 +71,13 @@ export function isolateRuntime(container: Container = localContainer) {
 				...mounts.flatMap(({ source, target }) => ["-v", `${source}:${target}:ro`]), image, "sleep", "infinity",
 			];
 			if (!kata && !kvm) {
+				await using disk = store ? await stageAppleDisk(store, name) : undefined;
 				await call(["run", "--detach", ...args]);
-				if (store) {
+				if (disk) {
 					let placed = false;
 					try {
 						await call(["stop", "--time", "1", name]);
-						await placeAppleDisk(store, name, call, signal);
+						await disk.place(call, signal);
 						placed = true;
 						await call(["start", name]);
 					} catch (error) {
