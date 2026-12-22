@@ -12,7 +12,12 @@ import { rearmWaitingReviews } from "./review-worker";
 import { RELEASE_BUILD } from "./cli-version.ts";
 import { requireInstalledAce } from "./installed-ace.ts";
 import { workspaceNativeSources } from "./workspace-native-sources.ts";
-import { routeHostModels, routeModelRef } from "./workspace-models.ts";
+import {
+  hostedModels,
+  routeHostModels,
+  routeModelRef,
+} from "./workspace-models.ts";
+import { hostedAccess } from "./hosted-access.ts";
 import {
   workspaceChatModels,
   claudeDefaultModel,
@@ -80,11 +85,12 @@ import {
 import { Effect } from "effect";
 import { Git } from "@neuve/harness";
 
-export const WORKSPACE_HELP = `Usage: neuve workspace [--profile <pi-transition|local|profile.json>] [--source <checkout>] [--repo <path>] [--port <n>] [--web-port <n>] [--user <name>] [--loopback]
+export const WORKSPACE_HELP = `Usage: neuve workspace [--profile <pi-transition|local|profile.json>] [--source <checkout>] [--repo <path>] [--port <n>] [--web-port <n>] [--user <name>] [--loopback] [--hosted <file>]
        neuve workspace lane [stop]
 Starts Neuve's coding home. Neuve reviews open under its /review/ paths.
 Neuve's configured team discovery and tailnet listeners remain active by default.
 --loopback keeps this host off the tailnet, peers, team directory and lobby presence.
+--hosted starts a separate team listener behind HTTPS. It requires --repo, private GitHub settings, managed routing and a VM runtime.
 The coding web listener always stays on loopback.
 Storage defaults to pi-transition for its declared clone and worktrees; elsewhere it is local.
 --source <checkout> picks the Neuve checkout to run.
@@ -149,6 +155,13 @@ async function workspace(args: readonly string[]): Promise<number> {
     writeSync(1, `${WORKSPACE_HELP}\n`);
     return 0;
   }
+  if (
+    values.hosted !== undefined &&
+    (!values.repo || !values.hosted || values.loopback)
+  )
+    throw usageFailure(
+      "Use --hosted <file> with --repo <project> and without --loopback.",
+    );
   const hostPort = portOf("--port", values.port);
   const webPort = portOf("--web-port", values["web-port"] ?? "4141");
   const compiled = Bun.main.startsWith("/$bunfs/");
@@ -274,10 +287,11 @@ async function workspace(args: readonly string[]): Promise<number> {
           return { kind: "source", source, executable } as const;
         })();
   const storage = await prepareStorage(validated);
-  const { home } = workspaceDirectories(storage);
-  const aceSettings = profile.isolatedProject
-    ? workspaceSettingsEnvironment(home)
-    : {};
+  const { home } = workspaceDirectories(storage, !!values.hosted);
+  const aceSettings =
+    profile.isolatedProject || values.hosted
+      ? workspaceSettingsEnvironment(home)
+      : {};
   const environment = spawnEnvironment(storage, process.env);
   Object.assign(environment, aceSettings);
   // Git hook variables must not point either Records or Vite at the caller's index.
@@ -303,7 +317,7 @@ async function workspace(args: readonly string[]): Promise<number> {
   const onInputEnd = () => stop();
   const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
   for (const signal of signals) process.on(signal, onSignal);
-  if (!process.stdin.isTTY) {
+  if (!values.hosted && !process.stdin.isTTY) {
     process.stdin.once("end", onInputEnd);
     process.stdin.resume();
   }
@@ -499,6 +513,10 @@ async function workspace(args: readonly string[]): Promise<number> {
     return aceReviewDestination(coding.url, project, reference, back);
   };
   try {
+    const hosted = values.hosted
+      ? hostedAccess(values.hosted, repository, abort.signal)
+      : undefined;
+    const team = hosted && hostedModels();
     const app = await buildCodingUi();
     configureReviewRoutes(resolveReview);
     const chatSources = productionChatSources({
@@ -525,6 +543,14 @@ async function workspace(args: readonly string[]): Promise<number> {
       ...(source === undefined ? {} : { source }),
       user,
       port: hostPort,
+      ...(hosted && team
+        ? {
+            hosted: {
+              guestRuntime: hosted.guestRuntime,
+              model: team.defaultModel,
+            },
+          }
+        : {}),
       route,
       app,
     });
@@ -535,7 +561,8 @@ async function workspace(args: readonly string[]): Promise<number> {
     // The signed-out browser asks the running host which command opens it.
     if (installed) native.command = "neuve ace";
     host = await startHost({
-      loopback: values.loopback ?? false,
+      loopback: !!hosted || (values.loopback ?? false),
+      ...(hosted ? { hosted } : {}),
       ...nativeReviewCallbacks(
         async (project, reference) => {
           const web = await ensureReviewWeb(project);
@@ -572,14 +599,17 @@ async function workspace(args: readonly string[]): Promise<number> {
             ? claudeDefaultModel(route, chatSources.statuses.current())
             : routeModelRef(route),
       },
-      models: () => [
-        ...routeHostModels(route, () =>
-          route.provider === "claude"
-            ? []
-            : getSupportedThinkingLevels(routeModel(route)),
-        ),
-        ...chatModels.current(),
-      ],
+      models: () =>
+        hosted
+          ? hostedModels().models
+          : [
+              ...routeHostModels(route, () =>
+                route.provider === "claude"
+                  ? []
+                  : getSupportedThinkingLevels(routeModel(route)),
+              ),
+              ...chatModels.current(),
+            ],
       ...{
         async reviewHistory(query: ReviewHistoryQuery) {
           const reviews = await reviewHistory(query);
@@ -720,14 +750,18 @@ async function workspace(args: readonly string[]): Promise<number> {
       repo: values.repo,
     });
     await writeWorkspaceRuntime(profile, source, config, ready.web);
-    writeSync(1, `${JSON.stringify(ready)}\n`);
+    writeSync(
+      1,
+      `${JSON.stringify(hosted ? { "neuve-host": "ready", web: hosted.origin } : ready)}\n`,
+    );
     if (profile.isolatedProject && process.connected) process.send?.(ready);
-    void chatSources.checkAccounts().catch((error: unknown) => {
-      if (!abort.signal.aborted)
-        console.warn(
-          `neuve workspace: could not check accounts: ${message(error)}`,
-        );
-    });
+    if (!hosted)
+      void chatSources.checkAccounts().catch((error: unknown) => {
+        if (!abort.signal.aborted)
+          console.warn(
+            `neuve workspace: could not check accounts: ${message(error)}`,
+          );
+      });
     await done;
   } catch (error) {
     if (!stopping || failure !== undefined) failure ??= error;

@@ -9,6 +9,7 @@ export const parseWorkspaceOptions = (args: readonly string[]) =>
     allowPositionals: false,
     options: {
       profile: { type: "string" },
+      hosted: { type: "string" },
       repo: { type: "string" },
       port: { type: "string" },
       "web-port": { type: "string" },

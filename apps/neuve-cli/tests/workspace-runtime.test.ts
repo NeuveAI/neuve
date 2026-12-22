@@ -14,6 +14,7 @@ import { canRunContainer } from "../src/apple-container.ts";
 import {
   requireWorkspaceBun,
   workspaceConfiguration,
+  workspaceDirectories,
   writeWorkspaceRuntime,
 } from "../src/workspace-runtime.ts";
 import { configure } from "@ace/host/host-config";
@@ -133,6 +134,24 @@ test("a workspace uses its profile for host identity and honors explicit HTTPS p
       environment: spawnEnvironment(storage, inheritedWorkspace),
     });
     expect(dynamic.webPort).toBe(0);
+    const shared = workspaceDirectories(storage, true);
+    expect(shared.home).not.toBe(dynamic.home);
+    expect(shared.lanes).not.toBe(dynamic.lanes);
+    expect(workspaceDirectories(storage)).toEqual({
+      home: dynamic.home,
+      lanes: dynamic.lanes,
+    });
+    expect(() =>
+      workspaceConfiguration({
+        ...input,
+        port: 0,
+        environment: { PATH: "" },
+        hosted: {
+          guestRuntime: undefined,
+          model: { provider: "example", modelId: "team" },
+        },
+      }),
+    ).toThrow("requires a VM runtime");
     const appUrl = "http://127.0.0.1:54321/";
     configure(dynamic);
     expect(native.webPort).toBe(0);
