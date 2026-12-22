@@ -1,3 +1,4 @@
+import { hostedModels } from "@neuve/runtime/routing-store";
 import { CliFailure, usageFailure } from "@neuve/runtime/failure";
 import { createHash } from "node:crypto";
 import { closeSync, mkdirSync, openSync, writeSync } from "node:fs";
@@ -12,11 +13,7 @@ import { rearmWaitingReviews } from "./review-worker";
 import { RELEASE_BUILD } from "./cli-version.ts";
 import { requireInstalledAce } from "./installed-ace.ts";
 import { workspaceNativeSources } from "./workspace-native-sources.ts";
-import {
-  hostedModels,
-  routeHostModels,
-  routeModelRef,
-} from "./workspace-models.ts";
+import { routeHostModels, routeModelRef } from "./workspace-models.ts";
 import { hostedAccess } from "./hosted-access.ts";
 import {
   workspaceChatModels,
