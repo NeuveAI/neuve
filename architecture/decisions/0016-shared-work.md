@@ -30,7 +30,9 @@ A request is identified by its idempotency key: the operation, its version and i
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Inside one process              | A map of keys in flight, with each subscriber awaiting the run                                                                                                                                                                                   |
 | Across processes on one machine | The budget host, one claim per store and key, held over its socket like a grant (10.94). Until that's built, a process-wide claim is an OS socket claimed under SQLite's write lock, as the worker's is ([0002](0002-event-driven-processes.md)) |
-| Hosted                          | The repository's Durable Object holds the keys in flight, and waiters are woken by an event                                                                                                                                                      |
+| Cloudflare                      | The repository's Durable Object holds the keys in flight and wakes waiters with an event |
+
+A [hosted workspace with one controller](../../process/decisions.md#hosted-workspaces) runs on one machine. Its callers share that controller and use the same in-process and cross-process rules above. The deployment must stop the previous controller before assigning the volume to its replacement. A persistent volume alone cannot coordinate multiple controllers.
 
 **Never do these, and never offer them as a simplification:** run a duplicate and discard it, poll for readiness, use a timed lock or lease on one machine (8.2; hosted, 10.93 allows one), decide liveness by process ID, or write a new claim or keys-in-flight map where the shared one applies.
 

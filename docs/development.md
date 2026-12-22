@@ -128,6 +128,8 @@ Run a package's tests from its folder, so its `bunfig.toml` preloads apply. In a
 
 ## Open the workspace
 
+To run agents on a shared server, follow the [hosted workspace guide](hosted-workspace.md). It covers sign-in, membership, model access and the Linux guest image.
+
 A release installs Ace's coding app only when asked, with `--with ace` ([decision 17.138](../process/decisions.md#area-17-the-owners-rulings-on-returning-23-november-2026) and [Install Ace's coding app](#install-aces-coding-app)). The maintainers build Neuve from a checkout with `bun workspace`. To read and decide reviews, run `neuve review desk`, as the [README's quick start](../README.md#quick-start) shows.
 
 From the checkout, with dependencies installed:
