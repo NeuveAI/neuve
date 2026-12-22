@@ -13,6 +13,7 @@ import {
 	fauxProvider,
 	type FauxResponseStep,
 	fauxToolCall,
+	getCurrentTools,
 } from "@earendil-works/pi-ai";
 import type { JsonObject } from "@earendil-works/pi-durable";
 
@@ -30,7 +31,15 @@ const cursor = () => `${script()}.cursor`;
 const model = { provider: "faux", modelId: "coder" };
 const nonTurnModels = fauxNonTurnModels(model);
 
-const next: FauxResponseStep = () => {
+const next: FauxResponseStep = ({ messages }) => {
+	if (process.env.NEUVE_TEST_OFFERED_TOOLS) {
+		writeFileSync(process.env.NEUVE_TEST_OFFERED_TOOLS, JSON.stringify({
+			tools: getCurrentTools(messages).map(tool => tool.name),
+			results: messages.filter(message => message.role === "toolResult").map(result => ({
+				name: result.toolName, failed: result.isError,
+			})),
+		}));
+	}
 	const steps = JSON.parse(readFileSync(script(), "utf8")) as Step[];
 	const used = Number(readFileSync(cursor(), "utf8").trim() || "0");
 	writeFileSync(cursor(), String(used + 1));

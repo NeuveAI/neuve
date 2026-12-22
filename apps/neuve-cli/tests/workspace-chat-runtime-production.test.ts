@@ -14,6 +14,7 @@ import {
 import * as fs from "node:fs";
 import { join, basename } from "node:path";
 import { tmpdir } from "node:os";
+import * as os from "node:os";
 import { Effect, Option, Stream } from "effect";
 import {
   AccountName,
@@ -38,6 +39,11 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai";
 import { HostConfigSchema, config } from "@ace/host/host-config";
+import {
+  emptyRouting,
+  endpointRef,
+  type Endpoint,
+} from "@neuve/runtime/routing";
 import { configureRuntime, runtimeHooks } from "@ace/host/runtime-hooks";
 import type { WorkerContext } from "@ace/host/worker-runtime";
 import {
@@ -650,6 +656,130 @@ test("production sources save the default Claude account's chat limit", async ()
       : [])
       if (event.type === "started")
         expect(() => process.kill(event.pid, 0)).toThrow();
+    at.close();
+  }
+});
+
+// A hosted worker must not inherit the controller's signed-in CLI accounts or their personal skills.
+test("hosted workers use managed endpoints even with personal accounts and skills installed", async () => {
+  const at = temporary();
+  const home = spyOn(os, "homedir").mockReturnValue(at.home);
+  const previousConfig = { ...config };
+  let release: (() => void) | undefined;
+  try {
+    const { workspaceWorkerSetup } = await import("../src/workspace-worker.ts");
+    const account = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const store = yield* AccountStore.make(at.home);
+          return yield* store.add("claude", "operator");
+        }),
+      ),
+    );
+    saveStatus(at.home, account, { state: "signed-in" });
+    const skill = join(at.home, ".agents", "skills", "private");
+    const policy = join(AccountStore.neuveFolder(at.home), "routing");
+    const paths = {
+      ...PI_TRANSITION_STORAGE_PROFILE.paths,
+      state: join(at.root, "state"),
+      captures: join(at.root, "captures"),
+      tmp: join(at.root, "tmp"),
+      worktrees: join(at.root, "lanes"),
+    };
+    const stateDirectory = join(paths.state, "worker");
+    const isolates = join(paths.state, "isolates");
+    for (const path of [
+      stateDirectory,
+      paths.captures,
+      paths.tmp,
+      paths.worktrees,
+      isolates,
+      skill,
+      policy,
+    ])
+      mkdirSync(path, { recursive: true, mode: 0o700 });
+    writeFileSync(
+      join(skill, "SKILL.md"),
+      "---\nname: private\ndescription: operator only\n---\n",
+    );
+    const endpoint: Endpoint = {
+      id: "team",
+      modelId: "model",
+      baseUrl: "http://127.0.0.1:8080/v1",
+      auth: "none",
+      location: "remote",
+      contextWindow: 32000,
+      maxOutputTokens: 2048,
+      revision: "release",
+      verified: {
+        modelId: "model",
+        tools: true,
+        usage: true,
+        structured: true,
+        at: new Date().toISOString(),
+      },
+    };
+    const model = endpointRef(endpoint);
+    const managed = join(at.home, "organization.json");
+    const routes = emptyRouting();
+    routes.endpoints.push(endpoint);
+    routes.policy = {
+      ...routes.policy,
+      enabled: true,
+      defaultModel: model,
+      allowedModels: [model],
+    };
+    writeFileSync(managed, JSON.stringify(routes), { mode: 0o600 });
+    const pointer = join(policy, "policy.json");
+    writeFileSync(pointer, JSON.stringify({ version: 1, managed }), {
+      mode: 0o600,
+    });
+    replaceConfig(
+      HostConfigSchema.parse({
+        home: paths.state,
+        lanes: paths.worktrees,
+        user: "operator",
+        port: 0,
+        hosted: true,
+        isolates,
+        environment: { HOME: at.home },
+        worker: [process.execPath],
+      }),
+    );
+    const worker = { sessionId: "worker", config, stateDirectory };
+    const setup = workspaceWorkerSetup({ paths }, config);
+    release = await setup.openSource?.(worker);
+    const models = await setup.models(worker, createModels());
+    expect(await setup.defaultModel?.(worker)).toEqual(model);
+    expect(setup.accountStatuses).toBeUndefined();
+    expect(setup.routeModel).toBeUndefined();
+    expect(setup.extensions?.(worker).extensions).toHaveLength(0);
+    expect(models.getModels()).toEqual([]);
+    expect(
+      setup
+        .nonTurnModels?.(
+          worker,
+          "caption",
+          ROOT_CONVERSATION_ID,
+          createModels(),
+        )
+        .getModels(),
+    ).toEqual([]);
+    await setup.prepareModels?.(worker);
+    writeFileSync(pointer, JSON.stringify(routes));
+    expect(() => workspaceWorkerSetup({ paths }, config)).toThrow(
+      "managed routing policy",
+    );
+    await expect(setup.defaultModel!(worker)).rejects.toThrow(
+      "managed routing policy",
+    );
+    await expect(setup.prepareModels!(worker)).rejects.toThrow(
+      "managed routing policy",
+    );
+  } finally {
+    release?.();
+    replaceConfig(previousConfig);
+    home.mockRestore();
     at.close();
   }
 });

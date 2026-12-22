@@ -17,6 +17,7 @@ test("owner gateway discovers, qualifies, previews, dispatches and revokes a pre
 		try {
 			const [code,out,error]=await Promise.all([child.exited,new Response(child.stdout).text(),new Response(child.stderr).text()]);
 			expect(code, error+"\n"+out).toBe(0);
+			expect(out).toContain("hosted routing passed");
 			expect(out).toContain("routing passed");
 		} finally { clearTimeout(timer); }
 	} finally { await rm(root,{force:true,recursive:true}); }

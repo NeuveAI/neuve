@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { createServer, type Socket } from "node:net";
 
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
@@ -23,6 +24,7 @@ import { request } from "./client";
 import { localChatFile } from "./chat-file-path";
 import { browser } from "./browser";
 import { desktop, desktopAvailable } from "./desktop";
+import { installEndpoints } from "./endpoint";
 import { images } from "./images";
 import { models, seal } from "./keys";
 import { defaultModel, leaveIsolates } from "./manage";
@@ -185,7 +187,7 @@ const channel: Channel = await openChannel({
 	lane: record.lane,
 	defaultModel,
 	storage,
-	models: models(),
+	models: config.hosted ? installEndpoints(createModels(), undefined, true) : models(),
 	images,
 	...(config.hosted ? {} : { desktop, desktopAvailable, browser, tabs: tabs(id) }),
 	env(cwd, chat, existingOnly) {

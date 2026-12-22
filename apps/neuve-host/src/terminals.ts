@@ -1,4 +1,5 @@
 import { request } from "./client";
+import { config } from "./host-config";
 import { log } from "./log";
 import type { ChannelInfo, TerminalFrame, TerminalOpened, TerminalShell } from "./protocol";
 
@@ -50,6 +51,7 @@ function release(terminal: Terminal, listener: Listener) {
 export async function open(
 	request: { channel: string; chat?: number; terminal?: string; cols: number; rows: number },
 ): Promise<{ opened: TerminalOpened; attach(listener: Listener): () => void }> {
+	if (config.hosted) throw new Error("Host terminals are unavailable in hosted workspaces");
 	const existing = request.terminal && terminals.get(request.terminal);
 	const terminal = existing || await spawn(request);
 	clearTimeout(terminal.orphaned);
