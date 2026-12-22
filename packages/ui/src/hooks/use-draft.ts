@@ -48,15 +48,26 @@ function read(key: string): Record<string, unknown> | undefined {
  * Persist composer input to localStorage, scoped by key (defaults to pathname), so drafts
  * survive a browser or app restart. Every edit is written synchronously: a quit can follow the
  * last keystroke immediately, and neither timers nor unmount run then. Call `clear` on send.
+ *
+ * The words and the model shown for them are one record, so neither is kept or cleared without the
+ * other. `model` is absent when no picker showed one, and from drafts of earlier versions.
  */
 function useDraft(scope?: string) {
 	let k = `ace:draft:${scope || location.pathname}`;
 	let initial = useMemo(() => read(k), [k]);
 
-	/** Save the document. Removes the key when empty. */
-	function save(view: EditorView) {
-		if (!view.state.doc.textContent) return remove(k);
-		attempt(() => localStorage.setItem(k, JSON.stringify(view.state.doc.toJSON())));
+	/** Save the document and its model. Removes the key when blank, as nothing blank can be sent. */
+	function save(view: EditorView, model?: string) {
+		if (!view.state.doc.textContent.trim()) return remove(k);
+		attempt(() => localStorage.setItem(k, JSON.stringify({ ...view.state.doc.toJSON(), model })));
+	}
+
+	/** Give the saved draft another model, unless another tab has since saved words this view doesn't show. */
+	function bind(view: EditorView, model: string) {
+		attempt(() => {
+			let saved = read(k);
+			if (saved && view.state.schema.nodeFromJSON(saved).eq(view.state.doc)) save(view, model);
+		});
 	}
 
 	/** Clear draft immediately. */
@@ -64,7 +75,8 @@ function useDraft(scope?: string) {
 		remove(k);
 	}
 
-	return { defaultValue: initial, save, clear };
+	let model = typeof initial?.model === "string" ? initial.model : undefined;
+	return { defaultValue: initial, model, save, bind, clear };
 }
 
 export { useDraft };

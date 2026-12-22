@@ -12,6 +12,7 @@ import {
 	Tooltip,
 	TooltipContent,
 	TooltipTrigger,
+	useDraft,
 	useLocalStorage,
 } from "@ace/ui";
 import {
@@ -32,7 +33,7 @@ import type { Listing, People, Presence, Settings } from "@ace/host/protocol";
 import { useAgentAvatar } from "./agent-avatar";
 import { AGENT_ALIAS } from "./agent-mention";
 import type { Attention } from "./attention";
-import { LAST_MODEL, Notice, TeamNotice } from "./composer";
+import { LAST_MODEL, modelRef, Notice, TeamNotice } from "./composer";
 import { key, listed } from "./listed-models";
 import { desktop, here } from "./desktop";
 import { githubPicture, hosted, NO_TEAM_MODEL, ownScope, unnamed } from "./hosted";
@@ -42,7 +43,7 @@ import { host } from "./host";
 import { InitGit } from "./open-project";
 import type { AppProject } from "./projects";
 import { pulse, type Teammate } from "./pulse";
-import { automaticName, pickerChoice, storedChoice } from "./route-label";
+import { automaticName, pickerChoice, routeLabel, storedChoice } from "./route-label";
 import { byBranch, pickBackUp, type Work } from "./work";
 
 /**
@@ -429,10 +430,12 @@ export function Dashboard(
 	const [stored, store] = useLocalStorage(LAST_MODEL, "auto");
 	// On a hosted service the choice first shown stays until the person makes another, so neither
 	// another tab's pick nor the team withdrawing it sends their words to a model they didn't see.
-	const [held, hold] = useState<string>();
+	// A saved draft brings back the model it was written for; one that names none, the remembered pick.
+	const draft = useDraft(scope);
+	const [held, hold] = useState(hosted && draft.defaultValue ? draft.model ?? stored : undefined);
 	const accounts = useSyncExternalStore(host.subscribe, () => host.accounts);
 	const { rows, picked } = listed(place === "local" && models || [], held ?? stored, accounts);
-	// A pick the team withdrew before it was shown here starts as Automatic.
+	// With no draft to belong to, a pick the team withdrew before it was shown here starts as Automatic.
 	const model = hosted && !held && !rows.some((value) => key(value) === picked) ? "auto" : picked;
 	if (hosted && !held && rows.length) hold(model);
 	const setModel = (next: string) => {
@@ -442,9 +445,8 @@ export function Dashboard(
 	const choices = rows.length
 		? rows.map(pickerChoice)
 		: undefined;
-	if (choices && model !== "auto" && !choices.some((value) => value.id === model)) {
-		choices.unshift(storedChoice(model));
-	}
+	const unlisted = choices && model !== "auto" && !choices.some((value) => value.id === model);
+	if (unlisted) choices.unshift(storedChoice(model));
 	choices?.unshift({ id: "auto", name: automaticName(automatic), vendor: "" });
 	const hour = new Date().getHours();
 	const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
@@ -535,7 +537,7 @@ export function Dashboard(
 						mentions={mentions}
 						mode="ace"
 						models={choices}
-						model={model}
+						model={hosted ? held : model}
 						onModelChange={setModel}
 						agents={cloud ? PLACES : undefined}
 						agent={place}
@@ -550,6 +552,24 @@ export function Dashboard(
 						clearOnSend={false}
 						onSend={({ doc }) => void start(serialize(doc))}
 					/>
+					{hosted && unlisted && (
+						<Notice
+							action={
+								<Button
+									size="sm"
+									variant="outline"
+									onClick={() => {
+										setModel("auto");
+										composer.current?.focus();
+									}}
+								>
+									Use Automatic
+								</Button>
+							}
+						>
+							The team no longer offers {routeLabel(modelRef(model)!)}. Choose another model to start a channel.
+						</Notice>
+					)}
 					{hosted && !unprovided && (
 						<TeamNotice what="new channels" host={project.host} />
 					)}

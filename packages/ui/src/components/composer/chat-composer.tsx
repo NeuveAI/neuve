@@ -834,6 +834,11 @@ function useComposer({
 		mark(v, curMode);
 	}, [curMode, mentions, modes]);
 
+	// A model picked, or first listed, after the words were typed is still the one shown for them.
+	useEffect(() => {
+		if (view.current && curModel) draft.bind(view.current, curModel);
+	}, [curModel]);
+
 	/** Gives the draft the mode's own marker when it lacks one. */
 	function mark(v: EditorView, mode: string) {
 		let target = latest.current.modes.find(m => m.id === mode);
@@ -985,7 +990,7 @@ function useComposer({
 	}
 
 	function change(v: EditorView) {
-		draft.save(v);
+		draft.save(v, modelRef.current);
 		history.reset();
 		let value = Boolean(v.state.doc.textContent);
 		type(value, value);
