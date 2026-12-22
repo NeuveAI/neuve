@@ -4,6 +4,7 @@ import "./fixtures/memory-secrets";
  * Responses come from the JSON script in NEUVE_TEST_SCRIPT; a cursor file beside it records how
  * many were used, so a worker started after a restart continues the script instead of repeating it.
  */
+import { mock } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -16,6 +17,8 @@ import {
 	getCurrentTools,
 } from "@earendil-works/pi-ai";
 import type { JsonObject } from "@earendil-works/pi-durable";
+import { emptyRouting } from "@neuve/runtime/routing";
+import * as store from "@neuve/runtime/routing-store";
 
 import { nativeReview } from "../src/native-review";
 import { runWorker } from "../src/worker-runtime";
@@ -30,6 +33,16 @@ const script = () => process.env.NEUVE_TEST_SCRIPT!;
 const cursor = () => `${script()}.cursor`;
 const model = { provider: "faux", modelId: "coder" };
 const nonTurnModels = fauxNonTurnModels(model);
+
+// The scripted worker offers one in-memory provider. The gateway still checks the team's live policy.
+mock.module("@neuve/runtime/routing-store", () => ({
+	...store,
+	hostedRouting() {
+		const config = emptyRouting();
+		config.policy.allowedModels = [model];
+		return config;
+	},
+}));
 
 const next: FauxResponseStep = ({ messages }) => {
 	if (process.env.NEUVE_TEST_OFFERED_TOOLS) {
