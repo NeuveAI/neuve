@@ -7,6 +7,7 @@ on:
       - "apps/neuve-cli/src/apple-container.ts"
       - "apps/neuve-cli/tests/ace-isolation.test.ts"
       - "apps/neuve-host/tests/isolate-runtime.test.ts"
+      - "apps/neuve-host/tests/fixtures/guest-worker.ts"
       - "apps/neuve-host/guest/**"
       - "apps/neuve-host/src/arrivals.ts"
       - "apps/neuve-host/src/door.ts"

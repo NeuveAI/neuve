@@ -151,7 +151,13 @@ def boot():
         log.close()
 
 
-def start(path):
+def start(path, owner):
+    # Descriptor 3 is the engine's connected grant. Only this launcher retains it across a worker crash.
+    grant = socket.socket(fileno=3)
+    worker = os.pidfd_open(owner)
+    if (owner != os.getppid() or grant.family != socket.AF_UNIX
+            or select.select([grant, worker], [], [], 0)[0]):
+        raise ValueError("The guest has no live worker and agent grant")
     available()
     fd = process(path)
     if fd is not None:
@@ -172,20 +178,44 @@ def start(path):
             stop(path)
             log.seek(0)
             raise ValueError("Guest boot failed: " + log.read(1024).decode(errors="replace")) from error
+    vm = process(path)
+    if vm is None:
+        raise ValueError("Guest exited during boot")
+    try:
+        monitor = os.fork()
+    except OSError:
+        stop(path, vm)
+        raise
+    if monitor:
+        return
+    try:
+        os.setsid()
+        os.closerange(0, 3)
+        # A normal stop frees the monitor. Losing the worker or engine first must stop this exact VM.
+        if vm not in select.select([vm, worker, grant], [], [])[0]:
+            stop(path, vm)
+    finally:
+        os._exit(0)
 
 
-def stop(path):
-    fd = process(path)
+def stop(path, fd=None):
+    if fd is None:
+        fd = process(path)
     if fd is None:
         return
     try:
         # Closing the single stream asks PID 1 to sync and power off.
-        subprocess.run(SSH + ["-O", "exit", "-oProxyCommand=false", "root@guest"], cwd=path,
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+        try:
+            subprocess.run(SSH + ["-O", "exit", "-oProxyCommand=false", "root@guest"], cwd=path,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
         if not select.select([fd], [], [], 8)[0]:
             signal.pidfd_send_signal(fd, signal.SIGTERM)
             if not select.select([fd], [], [], 5)[0]:
-                raise ValueError("Guest failed to stop, retaining its disk")
+                signal.pidfd_send_signal(fd, signal.SIGKILL)
+                if not select.select([fd], [], [], 5)[0]:
+                    raise ValueError("Guest failed to stop, retaining its disk")
     finally:
         os.close(fd)
 
@@ -232,7 +262,8 @@ def run(argv):
     elif action == "inspect":
         print(json.dumps([inspect(path)]))
     elif action == "start":
-        start(path)
+        owner, = rest
+        start(path, int(owner))
     elif action == "exec":
         os.chdir(path)
         # With no control socket the only possible connection attempt runs /usr/bin/false.

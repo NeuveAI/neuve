@@ -4,6 +4,8 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { hostBudget } from "../../../packages/harness/src/budget/local";
+import { acquireAgent } from "../../../packages/harness/src/budget/pool";
 
 import { bringIn } from "../src/arrivals";
 import { isolateName, isolates, teardownChannel } from "../src/isolate";
@@ -171,7 +173,14 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 		if (!result.success) throw new Error(result.stderr.toString());
 		return result.stdout.toString().trim();
 	};
-	const options = { root, project, channel, container, log: console.info, door: {
+	const directory = join(root, "budget");
+	const previous = process.env.NEUVE_BUDGET_DIRECTORY;
+	const engine = container && await hostBudget({ directory, threads: 2 });
+	if (container) {
+		if (!engine) throw new Error("Could not start the disposable agent pool");
+		process.env.NEUVE_BUDGET_DIRECTORY = directory;
+	}
+	const options = { root, project, channel, container, ...(container ? { admit: acquireAgent } : {}), log: console.info, door: {
 		async arrived(arrival: Parameters<typeof bringIn>[2]) { await bringIn(project, channel, arrival); },
 	} };
 	let set = isolates(options);
@@ -194,7 +203,12 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 				const removed = Bun.spawnSync([...runtime.cli, ...runtime.remove(isolateName(channel, chat))]);
 				if (!removed.success) throw new Error(removed.stderr.toString());
 			}
-		} finally { await rm(root, { recursive: true, force: true }); }
+		} finally {
+			await engine?.close();
+			if (previous === undefined) delete process.env.NEUVE_BUDGET_DIRECTORY;
+			else process.env.NEUVE_BUDGET_DIRECTORY = previous;
+			await rm(root, { recursive: true, force: true });
+		}
 	}, 120_000);
 	await mkdir(project);
 	git("init", "-q", "-b", "main");
@@ -218,8 +232,34 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 	if (container) expect(git("rev-parse", set.work(1, project) + ":draft.bin")).toBe(large);
 	const secret = container && git("rev-parse", set.work(1, project));
 	if (!container) await set.idle(1);
-	const privateWork = container ? `! git cat-file -e ${secret} 2>/dev/null && ! touch /neuve/mirror/probe 2>/dev/null && ! touch /neuve/server/probe 2>/dev/null && ` : "";
-	const second = await exec(2, "test ! -e note && test ! -e next && test ! -e deps/lib/work && " + privateWork + boot);
+	const clean = "test ! -e note && test ! -e next && test ! -e deps/lib/work && ";
+	let second: string;
+	if (engine) {
+		const probe = clean + `! git cat-file -e ${secret} 2>/dev/null && ! touch /neuve/mirror/probe 2>/dev/null && ! touch /neuve/server/probe 2>/dev/null && echo durable > /root/recovery && sync && ` + boot;
+		const ready = Promise.withResolvers<string>();
+		const worker = Bun.spawn([process.execPath, "--no-env-file", join(import.meta.dir, "fixtures/guest-worker.ts"), root, project, channel, probe], {
+			stdin: "pipe", stdout: "inherit", stderr: "inherit", ipc(message) { ready.resolve(String(message)); },
+		});
+		try {
+			second = await Promise.race([ready.promise, worker.exited.then(code => { throw new Error(`Worker exited early: ${code}`); })]);
+			expect((await engine.scheduler.capacity()).agentCap).toBe(2);
+			expect((await engine.scheduler.observe()).agentHeld).toBe(2);
+			const queued = Promise.withResolvers<void>();
+			const waiting = acquireAgent({ folder: project, command: "next guest", signal: AbortSignal.timeout(45_000), onQueued: queued.resolve });
+			await Promise.race([queued.promise, waiting.then(() => { throw new Error("Third agent started early"); })]);
+			worker.kill("SIGKILL");
+			await worker.exited;
+			expect(worker.signalCode).toBe("SIGKILL");
+			// A grant held only by the worker would become available while its VM was still running.
+			const next = await waiting;
+			try { expect(await state(2)).toBe("stopped"); }
+			finally { await next?.release(); }
+		} finally {
+			if (worker.exitCode === null && worker.signalCode === null) worker.kill("SIGKILL");
+			await worker.exited;
+		}
+		expect(await exec(2, "cat /root/recovery")).toBe("durable");
+	} else second = await exec(2, clean + boot);
 	expect(second).toMatch(/^[a-f0-9-]{36}$/);
 	expect(second).not.toBe(first);
 	await set.idle(2);

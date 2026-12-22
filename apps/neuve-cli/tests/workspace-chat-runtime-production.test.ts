@@ -278,6 +278,8 @@ for (const [end, name] of [
           };
           const vm = await runtime.askAgent(guest);
           const agent = await runtime.askAgent({ ...guest, command: "claude" });
+          expect(vm?.descriptor).toBeNumber();
+          expect(vm?.descriptor).toBe(agent?.descriptor);
           await vm?.release();
           expect(runtime.holdsAgent(guest.chat)).toBe(true);
 
