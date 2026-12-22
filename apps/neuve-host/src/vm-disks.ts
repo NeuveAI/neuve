@@ -1,10 +1,17 @@
-import { randomUUID } from "node:crypto";
-import { lstat, mkdir, mkdtemp, open, realpath, rename, rm, stat, symlink } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { lstat, mkdir, mkdtemp, open, realpath, rename, rm, rmdir, stat, symlink } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { privateFolder } from "./storage-folder";
 
 const prefix = "Neuve VMs-";
+export const storeLabel = (store?: string) => store ? createHash("sha256").update(store).digest("hex") : undefined;
+
+async function removeEmpty(path: string) {
+	await rmdir(path).catch((error: NodeJS.ErrnoException) => {
+		if (error.code !== "ENOTEMPTY" && error.code !== "ENOENT") throw error;
+	});
+}
 
 /** A picker selects a parent. Only the private directory we create under it ever holds guest data. */
 export async function makeStore(folder: string, previous?: string): Promise<string> {
@@ -27,7 +34,7 @@ export async function makeStore(folder: string, previous?: string): Promise<stri
 		}
 		return store;
 	} catch (error) {
-		await rm(store, { recursive: true, force: true });
+		await removeEmpty(store);
 		throw error;
 	}
 }
@@ -74,7 +81,8 @@ export async function placeAppleDisk(store: string, name: string, call: Call, si
 		await rename(link, source);
 	} catch (error) {
 		await rm(link, { force: true });
-		await rm(dirname(target), { recursive: true, force: true });
+		await rm(target, { force: true });
+		await removeEmpty(dirname(target));
 		throw error;
 	}
 }
@@ -97,15 +105,41 @@ export async function kataVolumes(store: string, name: string, lanes?: string) {
 	const mounts: string[] = [];
 	try {
 		for (const [part, target] of [["cache", "/root/.cache"], ["lanes", lanes]] as const) {
-			if (!target) continue;
 			const source = join(base, part);
 			await mkdir(source, { mode: 0o700 });
+			if (!target) continue;
 			if (source.includes(":") || target.includes(":")) throw new Error("Choose a folder without a colon for Kata.");
 			mounts.push("--volume", `${source}:${target}:rw`);
 		}
 		return mounts;
 	} catch (error) {
-		await rm(base, { recursive: true, force: true });
+		for (const part of ["lanes", "cache"]) await removeEmpty(join(base, part));
+		await removeEmpty(base);
 		throw error;
 	}
+}
+
+/** Recheck the bind sources as well as their parent. Docker would recreate a missing directory on start. */
+export async function guestFolder(store: string, name: string, kata: boolean) {
+	const base = join(await checkStore(store), name);
+	if (!/^neuve-[a-f0-9]{12}-[1-9]\d*$/.test(name) || !privateFolder(base, name)) {
+		throw new Error("Unexpected microVM storage path.");
+	}
+	if (kata) {
+		for (const part of ["lanes", "cache"]) {
+			if (!(await lstat(join(base, part))).isDirectory()) throw new Error("Unexpected Kata storage path.");
+		}
+	}
+	return base;
+}
+
+/** After the engine has removed the guest, delete just its dedicated disk or bind mounts. */
+export async function discardGuest(store: string, name: string, kata: boolean) {
+	const base = await guestFolder(store, name, kata);
+	if (kata) {
+		for (const part of ["lanes", "cache"]) await rm(join(base, part), { recursive: true });
+	} else {
+		await rm(externalRoot(store, name));
+	}
+	await removeEmpty(base);
 }

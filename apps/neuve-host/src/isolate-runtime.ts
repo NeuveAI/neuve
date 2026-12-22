@@ -1,10 +1,9 @@
-import { createHash } from "node:crypto";
-import { readFile, realpath, rm } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { localDocker } from "@neuve/runtime/local-docker";
 import { z } from "zod";
-import { appleContainers, appleDisk, checkStore, kataVolumes, placeAppleDisk } from "./vm-disks";
+import { appleContainers, appleDisk, checkStore, discardGuest, guestFolder, kataVolumes, placeAppleDisk, storeLabel } from "./vm-disks";
 
 export const localContainer = process.platform === "linux" ? "docker" : "container";
 /** Hosted guests have their own Git export, even on a workspace using the native VM runtime. */
@@ -49,7 +48,7 @@ export function isolateRuntime(container: Container = localContainer) {
 	const kata = engine(container) === "docker";
 	const kvm = hostedContainer(container) && container.acceleration === "kvm";
 	const store = typeof container === "object" ? container.store : undefined;
-	const location = store && !kvm ? createHash("sha256").update(store).digest("hex") : undefined;
+	const location = kvm ? undefined : storeLabel(store);
 	const cli = containerCommand(container);
 	const inspect = (names: string[]) => ["container", "inspect", "--format", format, ...names];
 	const missing = (message: string) => kvm ? message.trim() === "Guest not found" : kata ? dockerMissing.test(message.trim()) : /not found/i.test(message);
@@ -110,11 +109,7 @@ export function isolateRuntime(container: Container = localContainer) {
 		remove: (name: string) => kvm ? ["remove", name] : [kata ? "rm" : "delete", "--force", name],
 		/** Native engines remove their own bundle only. KVM removes the whole guest with its disk. */
 		async discard(name: string) {
-			if (store && !kvm && /^neuve-[a-f0-9]{12}-[1-9]\d*$/.test(name)) {
-				const path = join(await checkStore(store), name);
-				if (await realpath(path) !== path) throw new Error("Unexpected microVM storage path.");
-				await rm(path, { recursive: true });
-			}
+			if (store && !kvm) await discardGuest(store, name, kata);
 		},
 		missing,
 		async state(name: string, channel: string, chat: number, run: (argv: string[]) => Promise<Result>) {
@@ -130,8 +125,7 @@ export function isolateRuntime(container: Container = localContainer) {
 				throw new Error(`Refusing ${name}: its labels do not match this chat.`);
 			}
 			if (store && !kvm) {
-				const target = join(store, name);
-				if (await realpath(target) !== target) throw new Error("Unexpected microVM storage path.");
+				await guestFolder(store, name, kata);
 				if (!kata) await appleDisk(await appleContainers(async args => (await run([...cli, ...args])).stdout), name, store);
 			}
 			return status.state;

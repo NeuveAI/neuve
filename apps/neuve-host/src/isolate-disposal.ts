@@ -4,6 +4,7 @@ import { quote } from "@ace/channel/git";
 import { openAsItStands } from "@neuve/records-core/read-only";
 import { isolateRuntime } from "./isolate-runtime";
 import { isolateName } from "./isolate";
+import { discardGuest, guestFolder, storeLabel } from "./vm-disks";
 
 const chatId = (value: string) => /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
 const detail = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -34,6 +35,7 @@ export async function disposeWorkspaceIsolates(home: string, run = runContainer,
 	const result: IsolateDisposal = { remaining: [], unconfirmed: [], issues: [] };
 	const candidates = new Set<string>();
 	const channels = new Set<string>();
+	const stores = new Map<string, string>();
 	const directory = join(home, "channels");
 	try {
 		for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -44,6 +46,10 @@ export async function disposeWorkspaceIsolates(home: string, run = runContainer,
 				if (!(await lstat(file)).isFile()) throw new Error("Expected a private channel record, not a link.");
 				const record = JSON.parse(await readFile(file, "utf8"));
 				if (record.id !== entry.name || ![undefined, 1, 2].includes(record.version)) throw new Error("Invalid channel record.");
+				if (record.vmStore !== undefined) {
+					if (typeof record.vmStore !== "string" || !record.vmStore) throw new Error("Invalid sandbox storage folder.");
+					stores.set(entry.name, record.vmStore);
+				}
 				channels.add(entry.name);
 				const storage = join(path, "channel.sqlite");
 				const info = await lstat(storage).catch(error => { if (!absent(error)) throw error; });
@@ -72,20 +78,33 @@ export async function disposeWorkspaceIsolates(home: string, run = runContainer,
 
 	if (!channels.size) return result;
 	const list = () => runtime.list(run);
-	let owned: string[];
+	const owned = new Map<string, string | undefined>();
 	try {
-		owned = (await list()).flatMap(({ configuration: { id, labels } }) => {
+		for (const { configuration: { id, labels } } of await list()) {
 			const channel = labels["neuve.channel"];
 			const chat = labels["neuve.chat"];
-			return channel && channels.has(channel) && chat && chatId(chat) && id === isolateName(channel, Number(chat)) ? [id] : [];
-		});
+			if (!channel || !channels.has(channel) || !chat || !chatId(chat) || id !== isolateName(channel, Number(chat))) continue;
+			const store = stores.get(channel);
+			if (labels["neuve.store"] !== storeLabel(store)) {
+				result.issues.push(`Storage does not match the channel for ${id}.`);
+				continue;
+			}
+			owned.set(id, store);
+		}
 	} catch (error) {
 		const reason = `Could not list containers: ${detail(error)}`;
 		result.issues.push(reason);
 		for (const name of candidates) result.unconfirmed.push({ name, reason });
 		return result;
 	}
-	for (const name of new Set(owned)) {
+	for (const [name, store] of owned) {
+		if (store) {
+			try { await guestFolder(store, name, runtime.kata); }
+			catch (error) {
+				result.issues.push(`Could not verify storage for ${name}: ${detail(error)}`);
+				continue;
+			}
+		}
 		try {
 			await run(runtime.remove(name));
 		} catch (error) {
@@ -96,6 +115,11 @@ export async function disposeWorkspaceIsolates(home: string, run = runContainer,
 			} catch (inspection) {
 				result.unconfirmed.push({ name, reason: `${reason} Could not confirm absence: ${detail(inspection)}` });
 			}
+			continue;
+		}
+		if (store) {
+			try { await discardGuest(store, name, runtime.kata); }
+			catch (error) { result.issues.push(`Could not remove private storage for ${name}: ${detail(error)}`); }
 		}
 	}
 	return result;

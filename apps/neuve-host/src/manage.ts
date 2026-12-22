@@ -350,9 +350,10 @@ export async function cleanupVms({ targets, action, confirm }: Extract<HostReque
 	const entries = disks.filter(({ guest }) => selected.has(guest.key));
 	if (selected.size !== entries.length) throw new Error("Storage has changed. Refresh and check the selected guests again.");
 	const result: VmCleanup = { removed: 0, kept: [] };
-	for (const { guest: { channel, chat, key, running }, record } of entries) {
+	for (const { guest: { channel, chat, key, running }, record, unmanaged } of entries) {
 		try {
 			if (running) throw new Error("This guest is running.");
+			if (unmanaged) throw new Error("The disk was moved outside Neuve. Its files have been left in place.");
 			const { outcome } = await cleaning.run({
 				scope: "vm-cleanup", key: `${action}:${key}`,
 				run: async () => ({ kind: "succeeded", value: await releaseVm(record.id, chat, key, action) }),

@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { disposeWorkspaceIsolates, isolateDisposalWarning } from "../src/isolate-disposal";
 import { isolateRuntime, localContainer } from "../src/isolate-runtime";
 import { isolateName } from "../src/isolate";
+import { storeLabel } from "../src/vm-disks";
 
 const disposeApple = (home: string, run: (args: string[]) => Promise<string>) =>
 	disposeWorkspaceIsolates(home, run, isolateRuntime("container"));
@@ -31,6 +32,33 @@ async function fixture(work: (home: string) => Promise<void>) {
 		await work(home);
 	} finally { await rm(home, { recursive: true, force: true }); }
 }
+
+test("validation disposal requires the selected store and removes only its dedicated disk", async () => {
+	await fixture(async home => {
+		const store = await realpath(await mkdtemp(join(home, "Neuve VMs-")));
+		await writeFile(join(home, "channels", channel, "channel.json"), JSON.stringify({ version: 2, id: channel, vmStore: store }));
+		const entry = vm(channel, "1");
+		const base = join(store, entry.configuration.id);
+		await mkdir(base, { mode: 0o700 });
+		const disk = join(base, "rootfs.ext4");
+		await writeFile(disk, "vm");
+		await writeFile(join(base, "unrelated"), "keep");
+		const deleted: string[] = [];
+		const dispose = () => disposeApple(home, async args => {
+			if (args[0] === "list") return JSON.stringify([entry]);
+			deleted.push(args[2]!);
+			return "";
+		});
+		expect((await dispose()).issues).toHaveLength(1);
+		expect(deleted).toEqual([]);
+		expect(await readFile(disk, "utf8")).toBe("vm");
+		Object.assign(entry.configuration.labels, { "neuve.store": storeLabel(store) });
+		expect((await dispose()).issues).toEqual([]);
+		expect(deleted).toEqual([entry.configuration.id]);
+		await expect(readFile(disk)).rejects.toThrow();
+		expect(await readFile(join(base, "unrelated"), "utf8")).toBe("keep");
+	});
+});
 
 test("disposal reconciles exact labels and names, including archived chats, stopped VMs and creation before clone registration", async () => {
 	await fixture(async home => {

@@ -12,7 +12,7 @@ import { isolateRuntime } from "../src/isolate-runtime";
 import { cleanupVms } from "../src/manage";
 import { HostRequestSchema } from "../src/parse";
 import { saveVmPreferences } from "../src/preferences";
-import { checkStore } from "../src/vm-disks";
+import { checkStore, discardGuest, guestFolder, kataVolumes } from "../src/vm-disks";
 import { channelContainer, checkVmStorage, configureVm, vmStorage } from "../src/vm-storage";
 import { testTemporaryDirectory } from "./fixtures/temporary";
 
@@ -73,8 +73,28 @@ test("only new channels and forks follow the operator's saved mode and storage",
 	expect(catalog.create(project).isolated).toBeUndefined();
 	await rename(store, join(root, "other"));
 	await expect(checkStore(store)).rejects.toThrow("unavailable");
+	saveVmPreferences({ store });
+	expect(await vmStorage()).toMatchObject({ problem: expect.stringContaining("unavailable"), bytes: null });
 	await symlink(join(root, "other"), store);
 	await expect(checkStore(store)).rejects.toThrow("unavailable");
+});
+
+test("replaced Kata bind sources cannot be mounted or deleted, even inside a private store", async () => {
+	const { root } = await setup();
+	const store = await mkdtemp(join(root, "Neuve VMs-"));
+	const name = isolateName("guest", 1);
+	const base = join(store, name);
+	const unrelated = join(root, "unrelated");
+	await mkdir(unrelated);
+	await writeFile(join(unrelated, "private"), "keep");
+	const mounts = await kataVolumes(store, name, "/work/lanes");
+	expect(mounts).toContain(`${join(base, "lanes")}:/work/lanes:rw`);
+	expect(await guestFolder(store, name, true)).toBe(base);
+	await rename(join(base, "lanes"), join(base, "gone"));
+	await symlink(unrelated, join(base, "lanes"));
+	await expect(guestFolder(store, name, true)).rejects.toThrow("Kata storage");
+	await expect(discardGuest(store, name, true)).rejects.toThrow("Kata storage");
+	expect(await readFile(join(unrelated, "private"), "utf8")).toBe("keep");
 });
 
 test("strict gateway requests cannot supply disk paths for cleanup or bypass purge confirmation", () => {

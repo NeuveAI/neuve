@@ -307,11 +307,6 @@ function serve(socket: Socket) {
 			}
 			if (exiting) throw new Error("The channel worker is shutting down");
 			if (frozen) throw new Error("The channel is moving");
-			if (body.op === "release-vm") {
-				if (!isolated || admitting || !await channel.isIdle()) throw new Error("The channel is busy.");
-				const value = await isolated.teardown(body.chat, cleanupCheck(record, body.chat, body.action, body.key));
-				return send({ id: frame, ok: true, value });
-			}
 			if (body.op === "freeze") {
 				await freeze();
 				send({ id: frame, ok: true, value: null });
@@ -326,6 +321,11 @@ function serve(socket: Socket) {
 			if (admitted) admitting++;
 			let value: unknown;
 			try {
+				if (body.op === "release-vm") {
+					if (!isolated || admitting > 1 || !await channel.isIdle()) throw new Error("The channel is busy.");
+					const released = await isolated.teardown(body.chat, cleanupCheck(record, body.chat, body.action, body.key));
+					return send({ id: frame, ok: true, value: released });
+				}
 				const extension = await extensionRequest(channel, body, !!catalog.read(id).archived);
 				value = extension.handled ? extension.value : await channel.handle(parseNativeChannelRequest(body), (event) => send({ id: parsedId, event }), trace);
 			} finally {

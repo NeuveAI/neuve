@@ -18,6 +18,8 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 import * as catalog from "./catalog";
 import { config } from "./config";
+import { config as host, inside, LanesDirectory } from "./host-config";
+import { lanePreferences } from "./preferences";
 import { clone, parse, remote, REMOTES } from "./github";
 import type { FolderListing, Project } from "./protocol";
 
@@ -157,6 +159,20 @@ export async function list(channels: readonly catalog.Listing[] = catalog.list()
 
 const expand = (value: string) =>
 	value === "~" ? homedir() : value.startsWith("~/") ? homedir() + value.slice(1) : value;
+
+/** Pick an existing parent outside checkouts and other managed data. Only a new private child is used. */
+export async function storageParent(value: string) {
+	const expanded = expand(value);
+	const folder = LanesDirectory.safeParse(expanded);
+	if (!folder.success) throw new Error("Choose an existing folder for storage.");
+	const path = folder.data;
+	if ([host.home, config.settings, host.lanes, lanePreferences().lanesFolder].some(root => root && inside(path, root))
+		|| /\/Neuve (VMs|team)-[^/]+(?:\/|$)/.test(path)
+		|| (await git(path, ["rev-parse", "--git-dir"])).status === 0) {
+		throw new Error("Choose a folder outside the workspace state, work lanes and Git checkouts.");
+	}
+	return path;
+}
 
 const browsing = new SharedWork<FolderListing>();
 const creating = new SharedWork<{ path: string }>();

@@ -10,12 +10,12 @@ import { isolateName, type TeardownOptions } from "./isolate";
 import { type Container, isolateRuntime, localContainer } from "./isolate-runtime";
 import { log } from "./log";
 import { saveVmPreferences, vmPreferences } from "./preferences";
-import { storageParent } from "./storage-folder";
+import { storageParent } from "./projects";
 import type { HostRequest, VmGuest, VmStorage } from "./extension-protocol";
-import { appleContainers, appleDisk, checkStore, makeStore } from "./vm-disks";
+import { appleContainers, appleDisk, checkStore, guestFolder, makeStore, storeLabel } from "./vm-disks";
 
 type Configure = Extract<HostRequest, { op: "vm-configure" }>;
-type Disk = { record: catalog.Listing; guest: VmGuest };
+type Disk = { record: catalog.Listing; guest: VmGuest; unmanaged: boolean };
 type Inventory = { disks: Disk[]; problem?: string };
 const reading = new SharedWork<Inventory>();
 const choosing = new SharedWork<string>();
@@ -29,6 +29,9 @@ export function channelContainer({ vmStore: store }: Pick<catalog.Listing, "vmSt
 
 async function selectFolder(value: string) {
 	const path = await storageParent(value);
+	if (localContainer === "docker" && !config.guestRuntime && path.includes(":")) {
+		throw new Error("Choose a folder without a colon for Kata.");
+	}
 	const { outcome } = await choosing.run({
 		scope: config.home, key: path, run: async () => {
 			const previous = vmPreferences().store;
@@ -75,22 +78,23 @@ const dockerDisk = z.object({ id: z.string().min(1), bytes: z.int().nonnegative(
 async function measure(record: catalog.Listing, name: string, containers?: string) {
 	const runtime = isolateRuntime(channelContainer(record));
 	const { vmStore: store } = record;
-	if (store) await checkStore(store);
+	if (store && !runtime.kvm) await guestFolder(store, name, runtime.kata);
 	if (runtime.kata) {
 		const format = '{"id":{{json .Id}},"bytes":{{json .SizeRw}},"stopped":{{json .State.FinishedAt}}}';
 		const { id, bytes, stopped } = dockerDisk.parse(JSON.parse(await command([
 			...runtime.cli, "container", "inspect", "--size", "--format", format, name,
 		])));
 		const extra = store ? Number((await command(["du", "-sk", join(store, name)])).split(/\s/)[0]) * 1024 : 0;
-		return { bytes: z.int().nonnegative().parse(bytes + extra), generation: [id, stopped], folder: store ? dirname(store) : "Docker" };
+		return { bytes: z.int().nonnegative().parse(bytes + extra), generation: [id, stopped], folder: store ? dirname(store) : "Docker", unmanaged: false };
 	}
-	const { info, folder } = runtime.kvm
-		? { info: await lstat(join(store ?? config.isolates!, "guests", name, "disk.qcow2")), folder: config.isolates! }
+	const { info, folder, external } = runtime.kvm
+		? { info: await lstat(join(store ?? config.isolates!, "guests", name, "disk.qcow2")), folder: config.isolates!, external: false }
 		: await appleDisk(containers!, name, store);
 	if (!info.isFile()) throw new Error("The microVM disk is unavailable.");
 	return {
 		bytes: info.blocks * 512, folder: store ? dirname(store) : folder,
 		generation: [info.dev, info.ino, info.birthtimeMs, info.mtimeMs],
+		unmanaged: external && !store,
 	};
 }
 
@@ -113,10 +117,13 @@ async function scan(records: catalog.Listing[]): Promise<Inventory> {
 				if (!record || !Number.isSafeInteger(chat) || chat < 1 || String(chat) !== labels["neuve.chat"]
 					|| id !== isolateName(record.id, chat) || (runtime.kvm && record.vmStore !== store)) continue;
 				try {
+					if (!runtime.kvm && labels["neuve.store"] !== storeLabel(record.vmStore)) {
+						throw new Error("A sandbox does not match the channel’s storage folder.");
+					}
 					if (!runtime.kata && !runtime.kvm) containers ??= await appleContainers(call);
-					const { generation, bytes, folder } = await measure(record, id, containers);
+					const { generation, bytes, folder, unmanaged } = await measure(record, id, containers);
 					const key = createHash("sha256").update(JSON.stringify([id, folder, generation])).digest("hex");
-					disks.push({ record, guest: {
+					disks.push({ record, unmanaged, guest: {
 						key, channel: record.name, chat, folder, bytes,
 						running: status.state !== "stopped" && status.state !== "exited",
 					} });
@@ -144,7 +151,12 @@ export async function inventory(): Promise<Inventory> {
 
 export async function vmStorage(): Promise<VmStorage> {
 	const prefs = vmPreferences();
-	const { disks, problem } = await inventory();
+	const { disks, problem: failed } = await inventory();
+	let problem = failed;
+	if (prefs.store) {
+		try { await checkStore(prefs.store); }
+		catch (error) { problem = (error as Error).message; }
+	}
 	const guests = disks.map(disk => disk.guest);
 	const available = !!config.isolates;
 	return {
@@ -172,6 +184,6 @@ export async function checkVmStorage(created: boolean) {
 export function cleanupCheck(record: catalog.Listing, chat: number, action: "prune" | "purge", key: string): NonNullable<TeardownOptions["cleanup"]> {
 	return { action, async unchanged() {
 		const { disks } = await scan([record]);
-		return disks.some(({ guest }) => !guest.running && guest.chat === chat && guest.key === key);
+		return disks.some(({ guest, unmanaged }) => !unmanaged && !guest.running && guest.chat === chat && guest.key === key);
 	} };
 }

@@ -15,7 +15,8 @@ import { PING, PONG } from "@ace/directory/protocol";
 import * as catalog from "./catalog";
 import { log } from "./log";
 import { snapshot } from "./sqlite-snapshot";
-import { privateFolder, storageParent } from "./storage-folder";
+import { storageParent } from "./projects";
+import { privateFolder } from "./storage-folder";
 
 /** Older lifecycle events are pruned; a host resuming from before them reads listings again. */
 const RETAIN = 30 * 24 * 60 * 60_000;
