@@ -15,17 +15,20 @@ import {
 	TooltipContent,
 	TooltipTrigger,
 } from "@ace/ui";
-import { IconBot, IconCloud, IconLaptop, IconLock, IconMonitor } from "@ace/ui/icons";
+import { IconBot, IconCloud, IconCopy, IconLaptop, IconLock, IconMonitor } from "@ace/ui/icons";
 
 import { ASK_FIRST, PermissionsDialog, sameAccess } from "./channel-permissions";
 import { useDetails } from "./details";
 import { host } from "./host";
+import { hosted } from "./hosted";
 import { placement } from "./placement";
+import { teamLink } from "./team-link";
 
 /**
  * What teammates' runs can reach. A cloud container has no desktop tools and no macOS
  * permissions, so its copy names neither. An isolated channel's shell runs in its sandbox, and only
- * desktop tools reach the host. A guest reads whose account and machine they would use.
+ * desktop tools reach the host. A guest reads whose account and machine they would use. A hosted
+ * service runs agents on its own machine with the team's model account, and has no desktop.
  */
 function reach(
 	channel: Listing,
@@ -33,6 +36,17 @@ function reach(
 	people: People,
 	isolated: boolean | undefined,
 ): { agents: string; confirm: string; desktop: boolean; desktopTools: string } {
+	if (hosted) {
+		const runs = `run commands on ${channel.host} with the team's model account`;
+		return {
+			agents: owner
+				? `Let teammates invoke this channel's agents, which ${runs}. Turning this off leaves chat available and active runs continue.`
+				: `Teammates can invoke this channel's agents, which ${runs}.`,
+			confirm: `Teammates can ${runs}.`,
+			desktop: false,
+			desktopTools: "",
+		};
+	}
 	const place = placement(channel);
 	if (place.kind === "cloud") {
 		return {
@@ -141,6 +155,34 @@ function AccessToggle({ label, value, live, owner, pending, description, childre
 
 const MODE_NAMES = { default: "Default", ask: ASK_FIRST, "full-access": "Full access" } as const;
 
+/** Copies the channel's team link; whoever opens it signs in, so it carries no secret. */
+function CopyLink({ channel }: { channel: string }) {
+	const copy = () =>
+		navigator.clipboard.writeText(teamLink(location.origin, channel)).then(
+			() => toast.success("Copied the channel's link", { description: "Your team signs in with GitHub to open it." }),
+			(error: Error) => toast.error("Could not copy the link", { description: error.message }),
+		);
+	return (
+		<Tooltip>
+			<TooltipTrigger
+				render={
+					<Button
+						type="button"
+						variant="ghost"
+						size="icon-sm"
+						aria-label="Copy channel link"
+						className="text-muted-foreground"
+						onClick={() => void copy()}
+					/>
+				}
+			>
+				<IconCopy aria-hidden />
+			</TooltipTrigger>
+			<TooltipContent>Copy channel link</TooltipContent>
+		</Tooltip>
+	);
+}
+
 /** Opens the channel's permissions once the watch reports them; older hosts don't. */
 function PermissionsButton({ mode, onClick }: {
 	mode?: ChannelPermissions["mode"];
@@ -227,6 +269,7 @@ export function ChannelAccess({ channel, user }: { channel: Listing; user: strin
 			className="mr-2 flex shrink-0 items-center gap-0.5 electrobun-webkit-app-region-no-drag"
 		>
 			<Machine channel={channel} />
+			{hosted && <CopyLink channel={channel.id} />}
 			<AccessToggle
 				label="Agent access"
 				value={shared}
@@ -277,7 +320,7 @@ export function ChannelAccess({ channel, user }: { channel: Listing; user: strin
 								&& " Desktop tools are on, so they can also operate your apps."}
 							{confirming?.access?.permissions.mode === "full-access"
 								&& ` Full access is on. Commands and file changes run without asking${
-									!confirming.access.isolated && placement(channel).kind !== "cloud"
+									!hosted && !confirming.access.isolated && placement(channel).kind !== "cloud"
 										? ", with your files, credentials and network"
 										: ""
 								}, except where Ask and Deny rules apply.`}

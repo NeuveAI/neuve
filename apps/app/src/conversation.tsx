@@ -27,6 +27,7 @@ import { desktop } from "./desktop";
 import { EditMessage } from "./edit-message";
 import { publish, useDetails } from "./details";
 import { host } from "./host";
+import { hosted } from "./hosted";
 import { MessageQueue } from "./message-queue";
 import { OfflineHost, useRoster } from "./onboarding";
 import { present } from "./presence";
@@ -109,7 +110,7 @@ export function Conversation(
 	// This app's own host, or the peer host relaying this channel to it, stopped answering.
 	const stalled = useSyncExternalStore(host.subscribe, () => host.stalled);
 	const notice = stalled
-		? stopped(desktop ? "Neuve Helper" : "Your host")
+		? stopped(desktop ? "Neuve Helper" : hosted ? location.host : "Your host")
 		: channel.stalled
 		? stopped(channel.host)
 		: channel.state === "archived"
@@ -117,7 +118,7 @@ export function Conversation(
 				? "Archived. Unarchive it from the sidebar to send messages."
 				: "Archived. Only its owner can unarchive it.");
 	const waiting = stalled
-		? `Waiting for ${desktop ? "Neuve Helper" : "your host"}`
+		? `Waiting for ${desktop ? "Neuve Helper" : hosted ? location.host : "your host"}`
 		: channel.stalled
 		? `Waiting for ${channel.host}`
 		: channel.state === "dormant"

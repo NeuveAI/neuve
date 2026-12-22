@@ -32,6 +32,7 @@ import { Conversation } from "./conversation";
 import { forget, publish, useDetails, useNewestPlan, useShownReviews } from "./details";
 import { useAsked, useGit } from "./git";
 import { host, onOpen as onHostOpen } from "./host";
+import { hosted } from "./hosted";
 import { CHAT, Layout } from "./layout/layout";
 import { EFFORTS, useModels } from "./model-choice";
 import { Diff, GROUPS } from "./panels/diff";
@@ -338,8 +339,9 @@ export function Channel(
 		});
 	}, [channel.id, chat]);
 
-	// Shells live on this host, so only its own channels have them; reconnecting may follow a reload.
-	const elsewhere = remote || place.kind !== "local";
+	// Shells live on this host, so only its own channels have them, and a hosted service opens none;
+	// reconnecting may follow a reload.
+	const elsewhere = hosted || remote || place.kind !== "local";
 	const [shells, setShells] = useState<TerminalShell[]>();
 	useEffect(() => {
 		if (elsewhere) return;

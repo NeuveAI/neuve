@@ -5,6 +5,7 @@ import { IconCheck, IconDatabase, IconLaptop, IconLoader, IconX } from "@ace/ui/
 import type { Diagnostics, Member, ProviderId, Settings } from "@ace/host/protocol";
 
 import { host } from "./host";
+import { hosted } from "./hosted";
 import { Link } from "./settings-layout";
 import { Checks, Choice, Copyable, Footer, Header, Pill } from "./team-setup";
 
@@ -23,7 +24,7 @@ export function useDirectory(): Diagnostics["directory"] | undefined {
 	const version = useSyncExternalStore(host.subscribe, () => host.settingsVersion);
 	const [directory, setDirectory] = useState<Diagnostics["directory"]>();
 	useEffect(() => {
-		if (status !== "open") return;
+		if (status !== "open" || hosted) return;
 		let live = true;
 		host.request<Diagnostics>({ op: "diagnostics" }).then(
 			(value) => live && setDirectory(value.directory),
@@ -44,6 +45,7 @@ export function useRoster(): Member[] | undefined {
 	const version = useSyncExternalStore(host.subscribe, () => host.settingsVersion);
 	const [roster, setRoster] = useState<Member[]>();
 	useEffect(() => {
+		if (hosted) return;
 		let live = true;
 		const load = () =>
 			host.request<Member[]>({ op: "team-roster" }).then(

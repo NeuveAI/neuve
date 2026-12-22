@@ -7,6 +7,7 @@ import type { Listing } from "@ace/host/protocol";
 import { publish, useDetails } from "../details";
 import { useGit } from "../git";
 import { host } from "../host";
+import { hosted } from "../hosted";
 
 type Props = { channel: Listing; chat: number; user: string; active: boolean };
 
@@ -137,7 +138,7 @@ export function Diff({ channel: listing, chat, user, active }: Props) {
 
 	// The changes read never fetches, so Rebase could otherwise wait on something else fetching.
 	useEffect(() => {
-		if (!active || !focused || status !== "open") return;
+		if (!active || !focused || status !== "open" || hosted) return;
 		const fetch = () => void host.channel(channel, { op: "fetch", chat }).catch(() => {});
 		fetch();
 		const timer = setInterval(fetch, FETCH);

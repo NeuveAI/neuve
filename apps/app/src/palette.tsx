@@ -10,6 +10,7 @@ import { channelProject, type Listing, type WindowState } from "@ace/host/protoc
 
 import type { Attention } from "./attention";
 import { desktop } from "./desktop";
+import { hosted } from "./hosted";
 import { switcher } from "./layout/layout";
 import { type AppProject, label } from "./projects";
 
@@ -32,8 +33,12 @@ const ACTIONS = [
 	action("channels", "Channels", "Go to", "2"),
 	action("issues", "Issues", "Go to", "3"),
 	action("prs", "Pull requests", "Go to", "4"),
-	action("project-open", "Open folder…", "Project", "o"),
-	action("project-clone", "Clone from URL…", "Project"),
+	...(hosted
+		? []
+		: [
+			action("project-open", "Open folder…", "Project", "o"),
+			action("project-clone", "Clone from URL…", "Project"),
+		]),
 	action("settings", "Settings", "Neuve", ","),
 	...(desktop ? [action("updates", "Check for updates…", "Neuve")] : []),
 	action("nav-toggle", "Toggle navigation", "View", "b"),

@@ -3,6 +3,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import type { HostRequest } from "@ace/host/protocol";
 
 import { host, onOpen } from "./host";
+import { hosted } from "./hosted";
 import type { AppProject } from "./projects";
 
 type Request = Extract<HostRequest, { op: "project-repo" | "github-list" | "github-detail" }>;
@@ -163,11 +164,13 @@ export function useGithubRefresh(projects: AppProject[]) {
 		})),
 	);
 	useEffect(() => {
+		if (hosted) return;
 		wanted.clear();
 		for (const request of JSON.parse(source) as Request[]) wanted.add(entry(request));
 		void refresh();
 	}, [source]);
 	useEffect(() => {
+		if (hosted) return;
 		const connected = () => {
 			for (const value of cache.values()) {
 				if (value.snapshot.error) value.checked = 0;
@@ -193,8 +196,9 @@ export function useGithubRefresh(projects: AppProject[]) {
 
 const inactive = { subscribe: () => () => {}, read: () => EMPTY };
 
+/** A hosted service reads no GitHub for the app, so there every query stays unasked. */
 export function useGithub<T>(request?: Request): Query<T> {
-	const value = request ? entry(request) : undefined;
+	const value = request && !hosted ? entry(request) : undefined;
 	const store = value || inactive;
 	const snapshot = useSyncExternalStore(store.subscribe, store.read);
 	const status = useSyncExternalStore(host.subscribe, () => host.status);

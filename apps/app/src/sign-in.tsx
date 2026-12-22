@@ -1,0 +1,43 @@
+import { buttonVariants } from "@ace/ui";
+
+import { Front } from "./connect";
+import { signInUrl } from "./hosted";
+import { linkedChannel } from "./team-link";
+
+/** A hosted service's page for a browser without a session; an ended session comes back here. */
+export function SignIn() {
+	return (
+		<Front>
+			<div className="flex flex-col gap-2">
+				<h1 className="text-xl font-medium break-words">Sign in to {location.host}</h1>
+				<p className="text-sm leading-6 text-muted-foreground">
+					{linkedChannel(location.search)
+						? "Sign in with GitHub to open this channel."
+						: "Sign in with GitHub to open your team's channels."}
+				</p>
+			</div>
+			{new URLSearchParams(location.search).has("denied") && (
+				<p role="alert" className="text-sm leading-6 text-destructive">
+					That GitHub account isn't a member of this team. Ask whoever sent you the link to add it.
+				</p>
+			)}
+			<a
+				href={signInUrl(location.search)}
+				className={buttonVariants({ size: "lg", className: "h-11" })}
+			>
+				Continue with GitHub
+			</a>
+		</Front>
+	);
+}
+
+/** Shown while the server doesn't answer, when the page can't yet tell whose it is. */
+export function Unreachable() {
+	return (
+		<Front>
+			<p role="status" className="text-sm leading-6 text-muted-foreground">
+				Can't reach {location.host}. Reconnecting…
+			</p>
+		</Front>
+	);
+}

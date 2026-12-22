@@ -29,6 +29,7 @@ import { desktop } from "./desktop";
 import { TeamSettings } from "./directory-settings";
 import { useFolder } from "./folder";
 import { host } from "./host";
+import { hosted } from "./hosted";
 import { HostStatus } from "./host-settings";
 import { NativeStatus } from "./native-settings";
 import { Plugin } from "./plugin-settings";
@@ -54,10 +55,13 @@ type Info = { id: Section; label: string; icon: ComponentType<IconProps>; deskto
 
 const only = (sections: Info[]) => sections.filter((section) => !section.desktop || desktop);
 
-const groups: { label?: string; sections: Info[] }[] = [
+const general: Info = { id: "general", label: "General", icon: IconSettings };
+
+// Everything but this browser's own appearance is set by whoever runs a hosted service.
+const groups: { label?: string; sections: Info[] }[] = hosted ? [{ sections: [general] }] : [
 	{
 		sections: [
-			{ id: "general", label: "General", icon: IconSettings },
+			general,
 			{ id: "providers", label: "Providers", icon: IconKey },
 			{ id: "routing", label: "Usage & routing", icon: IconRows },
 			{ id: "plugins", label: "Plugins", icon: IconWrench },
@@ -256,7 +260,7 @@ export function Settings(
 	const status = useSyncExternalStore(host.subscribe, () => host.status);
 	const [section, setSection] = useState<Section>(
 		// Updates exist only in the desktop app; browsers keep their usual first section.
-		(initialSection !== "updates" || desktop ? initialSection : undefined)
+		hosted ? "general" : (initialSection !== "updates" || desktop ? initialSection : undefined)
 			|| (status === "open" ? "general" : "host"),
 	);
 	// Sections stay mounted after their first visit so in-flight key, helper, and update actions
@@ -291,7 +295,8 @@ export function Settings(
 	}, []);
 
 	// Reading provider settings touches Keychain, so pages that don't show it never request it.
-	const needed = visited.has("general") || visited.has("providers") || visited.has("plugins");
+	const needed = !hosted
+		&& (visited.has("general") || visited.has("providers") || visited.has("plugins"));
 	useEffect(() => {
 		if (status !== "open" || !needed) return;
 		let active = true;
@@ -420,41 +425,45 @@ export function Settings(
 											/>
 										</Row>
 									</Group>
-									<Group title="Projects">
-										<TextRow
-											label="Projects folder"
-											description="Where Clone from URL puts repositories"
-											placeholder="~/code"
-											saved={folder}
-											disabled={offline}
-											footer={folderError && <Problem>{folderError}</Problem>}
-											onSave={async (value) => {
-												await host.request({ op: "preferences", folder: value });
-											}}
-										/>
-										<TextRow
-											label="Lanes folder"
-											description="Where new channels keep their work lanes"
-											saved={result.settings?.lanesFolder}
-											disabled={offline}
-											onSave={async (value) => {
-												await host.request({ op: "preferences", lanesFolder: value });
-											}}
-										/>
-										<TextRow
-											label="Branch prefix"
-											description="What new channels' branch names start with"
-											placeholder="neuve"
-											saved={result.settings?.branchPrefix}
-											disabled={offline}
-											onSave={async (value) => {
-												await host.request({ op: "preferences", branchPrefix: value });
-											}}
-										/>
-									</Group>
-									<Group title="Models">
-										<DefaultModel settings={result.settings} disabled={offline} onRouting={() => show("routing")} />
-									</Group>
+									{!hosted && (
+										<>
+											<Group title="Projects">
+												<TextRow
+													label="Projects folder"
+													description="Where Clone from URL puts repositories"
+													placeholder="~/code"
+													saved={folder}
+													disabled={offline}
+													footer={folderError && <Problem>{folderError}</Problem>}
+													onSave={async (value) => {
+														await host.request({ op: "preferences", folder: value });
+													}}
+												/>
+												<TextRow
+													label="Lanes folder"
+													description="Where new channels keep their work lanes"
+													saved={result.settings?.lanesFolder}
+													disabled={offline}
+													onSave={async (value) => {
+														await host.request({ op: "preferences", lanesFolder: value });
+													}}
+												/>
+												<TextRow
+													label="Branch prefix"
+													description="What new channels' branch names start with"
+													placeholder="neuve"
+													saved={result.settings?.branchPrefix}
+													disabled={offline}
+													onSave={async (value) => {
+														await host.request({ op: "preferences", branchPrefix: value });
+													}}
+												/>
+											</Group>
+											<Group title="Models">
+												<DefaultModel settings={result.settings} disabled={offline} onRouting={() => show("routing")} />
+											</Group>
+										</>
+									)}
 									<Group title="About">
 										<Row
 											label="Neuve"
@@ -466,7 +475,7 @@ export function Settings(
 											}
 										/>
 									</Group>
-									{problems}
+									{!hosted && problems}
 									{result.error && <div>{refresh("Try again")}</div>}
 								</Page>
 							</div>
