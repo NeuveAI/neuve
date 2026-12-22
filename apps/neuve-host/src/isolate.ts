@@ -285,13 +285,6 @@ async function must(argv: string[], cwd?: string, signal?: AbortSignal): Promise
 	return result.stdout.trim();
 }
 
-/** Record each hosted stage's start against one clock, without logging commands or clone paths. */
-function guestStages(log: Log, started: number, kvm: boolean) {
-	return (stage: string) => {
-		if (kvm) log("debug", "isolate.guest", { stage, ms: Math.round(performance.now() - started) });
-	};
-}
-
 /** Only the KVM launcher inherits the agent grant. Its bounded boot owns cleanup even if the caller leaves. */
 async function guestCall(runtime: ReturnType<typeof isolateRuntime>, args: string[], place?: AgentPlace, signal?: AbortSignal) {
 	const command = [...runtime.cli, ...args];
@@ -624,8 +617,6 @@ export async function teardown({ root, channel, project, chat, lanes, admit, con
 	const runtime = isolateRuntime(container);
 	const { cli } = runtime;
 	const inspect = () => runtime.state(name, channel, chat, argv => run(argv, undefined, signal));
-	const stage = guestStages(log, started, runtime.kvm);
-	stage("inspect");
 	let state = absent ? undefined : await inspect();
 	const place = state && state !== "missing" && state !== "running"
 		? await admit?.({ chat, folder: project, command: `${runtime.name} start ${name}`, signal: signal ?? new AbortController().signal })
@@ -634,7 +625,6 @@ export async function teardown({ root, channel, project, chat, lanes, admit, con
 	// A stopped guest can disappear or be replaced while its snapshot waits for capacity.
 	if (place) state = await inspect();
 	if (state !== "missing") {
-		stage("start");
 		if (!absent && state !== "running") await guestCall(runtime, ["start", name], place, signal);
 		const stop = async () => { if (!absent) await must([...cli, "stop", "--time", "1", name], undefined, signal); };
 		const kept = async (reason: string) => {
@@ -644,9 +634,7 @@ export async function teardown({ root, channel, project, chat, lanes, admit, con
 		};
 		type Saved = { cwd: string; branch: string; ref: string; snapshot: string; restored: string; repository: string };
 		try {
-			stage("verify");
 			if (!absent) await runtime.verify(name, args => must([...cli, ...args], undefined, signal));
-			stage("list clones");
 			const listed = await readFile(clonesOf(root, name), "utf8").catch(() => undefined);
 			if (listed === undefined) return await kept("The host has no list of the folders cloned into it, so their work can't be saved.");
 			const saves: Saved[] = [];
@@ -671,7 +659,6 @@ export async function teardown({ root, channel, project, chat, lanes, admit, con
 					const clone = `${cwd}/${module.path}`;
 					await seed(module, typeof container === "object", signal);
 					touched.add(module.mirror);
-					stage("snapshot submodule");
 					const saved = await run([...cli, "exec", name, "sh", "-c", SNAPSHOT_SCRIPT, "sh", clone, `${MIRROR}/modules/${module.name}`], undefined, signal);
 					if (saved.code !== 0) return await kept(`Its clone of ${clone} ${saved.code === 3 ? saved.stderr.trim() : `could not be saved: ${saved.stderr.trim() || `exit ${saved.code}`}`}.`);
 					const [branch = "", head, snapshot, restored = ""] = saved.stdout.replace(/\n$/, "").split("\n");
@@ -679,7 +666,6 @@ export async function teardown({ root, channel, project, chat, lanes, admit, con
 						log("warn", "isolate.clone.gone", { chat, isolate: name, cwd: clone });
 						continue;
 					}
-					stage("push submodule");
 					const pushed = await receiveFromIsolate({
 						isolate: name, clone, container, repository: module.mirror, chat: agentName(channel, chat, clone), revision: snapshot,
 						...(signal ? { signal } : {}),
@@ -692,7 +678,6 @@ export async function teardown({ root, channel, project, chat, lanes, admit, con
 					const held = (await must(["git", "-C", module.repository, "for-each-ref", "--count=1", "--contains", head!, "refs/heads", "refs/remotes", "refs/tags"], undefined, signal)) !== "";
 					inner.push({ cwd: clone, branch, ref, snapshot, restored, repository: module.repository, held });
 				}
-				stage("snapshot");
 				const saved = await run([...cli, "exec", name, "sh", "-c", SNAPSHOT_SCRIPT, "sh", cwd, MIRROR, ...links], undefined, signal);
 				if (saved.code !== 0) return await kept(`Its clone of ${cwd} ${saved.code === 3 ? saved.stderr.trim() : `could not be saved: ${saved.stderr.trim() || `exit ${saved.code}`}`}.`);
 				// The first line is empty when the clone is on no branch, so only the last newline goes.
@@ -701,7 +686,6 @@ export async function teardown({ root, channel, project, chat, lanes, admit, con
 					log("warn", "isolate.clone.gone", { chat, isolate: name, cwd });
 					continue;
 				}
-				stage("push");
 				const pushed = await receiveFromIsolate({
 					isolate: name, clone: cwd, container, repository: mirror, chat: agentName(channel, chat, cwd), revision: snapshot,
 					...(signal ? { signal } : {}),
@@ -748,14 +732,12 @@ export async function teardown({ root, channel, project, chat, lanes, admit, con
 			await stop().catch(() => {});
 			throw error;
 		}
-		stage("remove");
 		const deleted = !absent ? await run([...cli, ...runtime.remove(name)], undefined, signal) : { code: 0, stderr: "" };
 		if (deleted.code !== 0 && !runtime.missing(deleted.stderr)) {
 			await stop().catch(() => {});
 			throw new Error(`container delete failed: ${deleted.stderr.trim() || `exit ${deleted.code}`}`);
 		}
 	}
-	stage("remove mirror");
 	// A hosted mirror leaves as a whole. A retry can meet a partially removed bare repository.
 	const shared = !absent && typeof container === "object" ? [] : [mirror, ...touched].filter((each) => existsSync(each));
 	for (const repository of [project, ...shared]) {
@@ -1014,16 +996,13 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					}
 				}
 				const started = performance.now();
-				const stage = guestStages(log, started, runtime.kvm);
 				const signal = AbortSignal.any([this.#cut.signal, closing.signal]);
 				const place = this.#place ?? await admit?.({ chat: this.chat, folder: project, command: `${runtime.name} exec ${this.name}`, signal });
 				let state: string;
 				try {
 					signal.throwIfAborted();
-					stage("inspect");
 					state = await this.#state(signal);
 					if (state === "missing" && existingOnly) throw new FileReadError(410, "The chat's isolate is gone");
-					stage("start");
 					if (state === "missing") await this.#create(signal, place);
 					else if (state !== "running") await guestCall(runtime, ["start", this.name], place, signal);
 					this.#place = place;
@@ -1034,19 +1013,16 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				}
 				if (!this.link.attached) {
 					try {
-						stage("verify");
 						if (state !== "missing") await runtime.verify(this.name, args => must([...cli, ...args], undefined, signal));
 					} catch (error) {
 						await must([...cli, "stop", "--time", "1", this.name], undefined, signal).then(() => this.#release(), () => {});
 						throw error;
 					}
 					// A VM made by an earlier build lacks this build's server script.
-					stage("prepare server");
 					await prepare(this.mirror, signal);
 					this.#open();
 				}
 				if (existingOnly) return;
-				stage("clone");
 				// Listed before cloning, so a teardown never deletes a clone it can't find.
 				if (!this.#clones.has(cwd)) await this.#remember(cwd);
 				const cloned = !this.#clones.has(cwd) && await this.#clone(cwd, signal);
