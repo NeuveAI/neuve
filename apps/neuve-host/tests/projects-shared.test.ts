@@ -10,7 +10,7 @@ const identity = spyOn(tailnet, 'identity').mockReturnValue({});
 const { checkout, pickFolder } = await import('../src/projects');
 identity.mockRestore();
 
-test.skipIf(process.platform !== 'darwin')('the system picker shares a prompt and distinguishes a folder, cancellation and failure', async () => {
+test.skipIf(process.platform !== 'darwin')('one system prompt can only update the control that opened it and distinguishes cancellation from failure', async () => {
   const folder = await realpath(await mkdtemp(join(tmpdir(), "pick 'quoted' folder ")));
   const launch = Bun.spawn;
   const replies = [['/usr/bin/printf', '%s/\\n', folder], ['/usr/bin/printf', '\\n'], ['/usr/bin/false']];
@@ -21,10 +21,14 @@ test.skipIf(process.platform !== 'darwin')('the system picker shares a prompt an
     return launch(replies.shift()!, options);
   });
   try {
-    expect(await Promise.all([pickFolder(folder), pickFolder(folder)])).toEqual([folder, folder]);
+    const choices = await Promise.all([pickFolder(folder), pickFolder(folder)]);
+    expect(choices.filter(Boolean)).toEqual([folder]);
+    expect(choices).toContain(null);
     expect(spawn).toHaveBeenCalledTimes(1);
     expect(await pickFolder(folder)).toBeNull();
     await expect(pickFolder(folder)).rejects.toThrow('system folder picker');
+    await expect(pickFolder(folder, AbortSignal.abort(new Error("closed")))).rejects.toThrow("closed");
+    expect(spawn).toHaveBeenCalledTimes(3);
   } finally {
     spawn.mockRestore();
     await rm(folder, { recursive: true });

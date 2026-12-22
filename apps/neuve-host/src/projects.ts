@@ -187,10 +187,10 @@ const chooseFolder = `on run argv
 end run`;
 
 /** A browser cannot give the host an absolute path. Null cancels, false means there is no graphical picker. */
-export async function pickFolder(value = "~"): Promise<string | null | false> {
+export async function pickFolder(value = "~", signal?: AbortSignal): Promise<string | null | false> {
 	if (host.hosted) return false;
 	const path = expand(value);
-	const start = isAbsolute(path) && statSync(path, { throwIfNoEntry: false })?.isDirectory() ? path : homedir();
+	const start = isAbsolute(path) && await stat(path).then(info => info.isDirectory(), () => false) ? path : homedir();
 	let command: string[];
 	if (process.platform === "darwin" && statSync("/dev/console", { throwIfNoEntry: false })?.uid === process.getuid?.()) {
 		command = ["/usr/bin/osascript", "-e", chooseFolder, start];
@@ -201,8 +201,11 @@ export async function pickFolder(value = "~"): Promise<string | null | false> {
 			command = ["/usr/bin/zenity", "--file-selection", "--directory", "--filename=" + join(start, "/")];
 		} else return false;
 	} else return false;
+	// One system dialog per display. Only the window that opened it may apply the answer.
+	let opened = false;
 	const { outcome } = await picking.run({
-		scope: "folder-pick", key: start, run: async signal => {
+		scope: "folder-pick", key: "system", signal, run: async signal => {
+			opened = true;
 			const child = Bun.spawn(command, { signal, stdin: "ignore", stdout: "pipe", stderr: "ignore", env: host.environment });
 			const [code, output] = await Promise.all([child.exited, new Response(child.stdout).text()]);
 			if (code === 1 && process.platform === "linux") return { kind: "succeeded", value: null };
@@ -213,7 +216,7 @@ export async function pickFolder(value = "~"): Promise<string | null | false> {
 		},
 	});
 	if (outcome.kind === "failed") throw outcome.error;
-	return outcome.value;
+	return opened ? outcome.value : null;
 }
 
 function folderProblem(error: NodeJS.ErrnoException): never {

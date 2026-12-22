@@ -82,7 +82,7 @@ export async function dispatchGateway(
 		case "folders":
 			return await projects.folders(request.path);
 		case "folder-pick":
-			return await projects.pickFolder(request.path);
+			return await projects.pickFolder(request.path, signal);
 		case "directory-storage":
 			await served.relocate(request.folder);
 			return settingsChanged?.();

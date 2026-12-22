@@ -48,7 +48,7 @@ import { Github, GithubSidebar } from "./github";
 import { useGithub, useGithubRefresh } from "./github-cache";
 import { githubReturnTarget } from "./github-return";
 import { desktop, here, titlebar } from "./desktop";
-import { FolderChooser } from "./folder-chooser";
+import { useFolderPicker } from "./folder-chooser";
 import { host, refused } from "./host";
 import { agentError, githubNames, hosted, NO_TEAM_MODEL, signOut, unnamed } from "./hosted";
 import { initialProject } from "./initial-selection";
@@ -356,7 +356,11 @@ export function App() {
 		"ace:project-channels",
 		{},
 	);
-	const [adding, setAdding] = useState(false);
+	const folders = useFolderPicker({
+		title: "Open a folder",
+		onChoose: open,
+		onError: (description) => toast.error("Could not open project", { description }),
+	});
 	/**
 	 * A project to clone here, or a repository by URL without one; `start` continues into channel
 	 * creation with its initial text.
@@ -400,7 +404,6 @@ export function App() {
 		},
 	);
 	const [now, setNow] = useState(Date.now);
-	const picking = useRef(false);
 	const creating = useRef(false);
 	useEffect(() => {
 		const sections = { updates: "updates", helper: "host" } as const;
@@ -832,20 +835,10 @@ export function App() {
 		});
 	}
 
-	async function choose() {
+	function choose() {
 		if (hosted) return;
 		if (!connected) return disconnected("open a folder");
-		if (picking.current) return;
-		if (!desktop) return setAdding(true);
-		picking.current = true;
-		try {
-			const path = await desktop.project();
-			if (path) await open(path);
-		} catch (error) {
-			toast.error("Could not open project", { description: (error as Error).message });
-		} finally {
-			picking.current = false;
-		}
+		void folders.pick();
 	}
 
 	async function init(path: string, empty?: boolean) {
@@ -1424,14 +1417,7 @@ export function App() {
 						window.dispatchEvent(new Event("ace:team"));
 					}}
 				/>
-				{adding && (
-					<FolderChooser
-						title="Open a folder"
-						action="Open"
-						onChoose={open}
-						onClose={() => setAdding(false)}
-					/>
-				)}
+				{folders.palette}
 				{setup && (
 					<SetupProject
 						project={setup.project}

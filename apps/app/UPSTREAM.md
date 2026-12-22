@@ -87,6 +87,7 @@ The boundary rules that hold today:
 - `packages/ui/src/components/blocks/text.tsx`
 - `packages/ui/src/components/blocks/tool.tsx`
 - `packages/ui/src/components/chat-status/chat-status.tsx`
+- `packages/ui/src/components/command-palette/command-palette.tsx`
 - `packages/ui/src/components/composer/chat-composer.tsx`
 - `packages/ui/src/components/composer/use-attachments.ts`
 - `packages/ui/src/components/diff/diff.tsx`

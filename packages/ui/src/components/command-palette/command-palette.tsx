@@ -10,7 +10,8 @@ export type CommandPaletteProps = {
 	open: boolean;
 	items: CommandPaletteItem[];
 	onOpenChange: (open: boolean) => void;
-	onSelect: (item: CommandPaletteItem) => void;
+	/** Returning false keeps the palette open and clears its search, for an item that leads to more items. */
+	onSelect: (item: CommandPaletteItem) => void | false;
 	placeholder?: string;
 	emptyLabel?: string;
 	title?: string;
@@ -94,6 +95,7 @@ function Palette({ items, onOpenChange, onSelect, placeholder, emptyLabel, title
 >) {
 	let [query, setQuery] = useState("");
 	let [selected, setSelected] = useState<string>();
+	let input = useRef<HTMLInputElement>(null);
 	let list = useRef<HTMLDivElement>(null);
 	let results = useMemo(() => filterCommandPaletteItems(items, query), [items, query]);
 	let index = results.findIndex(({ item }) => item.id === selected && !item.disabled);
@@ -112,8 +114,9 @@ function Palette({ items, onOpenChange, onSelect, placeholder, emptyLabel, title
 
 	function choose(item: CommandPaletteItem) {
 		if (item.disabled) return;
-		onSelect(item);
-		onOpenChange(false);
+		if (onSelect(item) !== false) return onOpenChange(false);
+		updateQuery("");
+		input.current?.focus();
 	}
 
 	function keydown(event: React.KeyboardEvent<HTMLInputElement>) {
@@ -152,6 +155,7 @@ function Palette({ items, onOpenChange, onSelect, placeholder, emptyLabel, title
 		<>
 			<div className="border-b border-border/70">
 				<input
+					ref={input}
 					value={query}
 					onChange={event => updateQuery(event.target.value)}
 					onKeyDown={keydown}

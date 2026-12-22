@@ -24,6 +24,7 @@ Object.assign(globalThis, {
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
 Object.assign(window, { matchMedia: globalThis.matchMedia, ResizeObserver: globalThis.ResizeObserver });
+Object.assign(window.Element.prototype, { scrollTo() {}, scrollIntoView() {} });
 for (const name of ["customElements", "HTMLElement", "HTMLInputElement", "Element", "Node", "NodeFilter", "Text", "Event", "CustomEvent", "KeyboardEvent", "MutationObserver"]) {
 	Object.assign(globalThis, { [name]: window[name as keyof typeof window] });
 }
@@ -64,6 +65,8 @@ mock.module("../src/host", () => ({
 				case "team-roster":
 				case "team-peers":
 					return [];
+				case "folder-pick":
+					return false;
 				case "folders":
 					return { path: DRIVE, parent: "/Volumes", folders: [] };
 				case "directory-serve":
@@ -181,23 +184,20 @@ test("cancelling the folder dialog keeps the last choice, and cancelling Create 
 	expect(changes()).toEqual([]);
 });
 
-test("the in-app chooser opens over Create, and its Cancel and Escape close only itself", async () => {
+test("on a host with no display the folder list opens over Create, and Escape closes only the list", async () => {
 	useDesktop(false);
 	let closed = 0;
 	await create(() => closed++);
 	await click(CHOOSE);
 	expect(dialogs()).toBe(2);
-	await click("Cancel");
-	expect(dialogs()).toBe(1);
-	await click(CHOOSE);
-	const search = document.querySelector("input[aria-label='Filter folders or paste a path']")!;
+	const search = document.querySelector("input[aria-label='Storage folder']")!;
 	await act(async () => void search.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
 	await settle();
 	expect(dialogs()).toBe(1);
 	expect(closed).toBe(0);
 	expect(text()).not.toContain(DRIVE);
 	await click(CHOOSE);
-	await click("Choose LaCie Blu");
+	await click("Current: Use this folder");
 	expect(text()).toContain(DRIVE);
 	expect(changes()).toEqual([]);
 });
