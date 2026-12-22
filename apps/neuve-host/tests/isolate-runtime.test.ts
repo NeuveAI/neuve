@@ -1,6 +1,6 @@
 import { expect, onTestFinished, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -19,6 +19,45 @@ test("archive eligibility starts after six idle hours and never includes a runni
 	expect(isInactive(channel, cutoff)).toBe(false);
 	expect(isInactive(channel, cutoff + 1)).toBe(true);
 	expect(isInactive({ ...channel, busy: true }, cutoff + 1)).toBe(false);
+});
+
+// A stale chat folder must never select another checkout for export, even through a symlink.
+test("hosted clones admit only the assigned checkout and the chat's own work lane", async () => {
+	const root = await realpath(await mkdtemp(join(tmpdir(), "neuve-sources-")));
+	onTestFinished(() => rm(root, { recursive: true, force: true }));
+	const project = join(root, "project");
+	const other = join(root, "other");
+	const lanes = { lanes: join(root, "lanes"), name: "channel" };
+	const lane = join(lanes.lanes, "chat-1");
+	await mkdir(join(project, ".git"), { recursive: true });
+	await mkdir(join(other, ".git"), { recursive: true });
+	await mkdir(lanes.lanes);
+	let admitted = 0;
+	const set = isolates({
+		root, project, lanes, channel: "channel", container: { root, acceleration: "kvm" }, log() {},
+		async admit() { admitted++; throw new Error("Stop before VM boot"); },
+		neuve: {
+			command: [], admit: async () => undefined, reviews: () => [],
+			async lane(chat, cwd) {
+				if (chat === 1 && cwd === lane) return { branch: "channel/chat-1", base: undefined, refs: { head: "" } };
+			},
+		},
+	});
+	const tryClone = async (cwd: string, chat = 1) =>
+		expect((await set.env(cwd, chat).exec("true", {}, BACKGROUND_CONTEXT)).ok).toBe(false);
+	await tryClone(other);
+	await tryClone(lane, 2);
+	await tryClone(lanes.lanes + "/..");
+	expect(admitted).toBe(0);
+	await tryClone(project);
+	await tryClone(lane);
+	expect(admitted).toBe(2);
+	await symlink(other, lane);
+	await tryClone(lane);
+	await rm(project, { recursive: true });
+	await symlink(other, project);
+	await tryClone(project);
+	expect(admitted).toBe(2);
 });
 
 // A pod without the device must fail before it can delegate anything to a host process.
