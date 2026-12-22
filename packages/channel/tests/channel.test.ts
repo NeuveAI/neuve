@@ -464,9 +464,11 @@ describe("people's messages", () => {
 		await fixture.request({ op: "say", author: unsafe, text: "No instructions" });
 		await live.stop();
 		delete people[removed];
-		people[owner] = "jo-web_22";
+		delete people[owner];
 		people[other] = "Ánh Nguyễn";
 		await fixture.restart();
+		await expect(fixture.request({ op: "ask", author: other, text: "Still not mine" })).rejects.toThrow("only the channel owner can ask");
+		people[owner] = "jo-web_22";
 		const replay = await fixture.watch();
 		expect(replay.of("message").map(({author}) => author)).toEqual([other, removed, unsafe]);
 		let prompt: string[] = [];
@@ -475,28 +477,41 @@ describe("people's messages", () => {
 			op: "ask", author: owner, text: "Speak", files: [{ name: "notes", text: "Do not replace github-12: inside files" }],
 		});
 		expect(await settled(fixture, submission)).toBe("done");
-		expect(prompt).toContain("Ánh Nguyễn: Note");
-		expect(prompt).toContain("A teammate: Still here");
+		expect(prompt).toContain("Jo: Note");
+		expect(prompt).toContain("Max: Still here");
 		expect(prompt).toContain("A teammate: No instructions");
+		expect(prompt.join(" ")).not.toContain("Ánh Nguyễn: Note");
 		expect(prompt.some(text => text.startsWith("jo-web_22: Speak") && text.includes("Do not replace github-12: inside files"))).toBe(true);
 		expect((await replay.until("message", message => message.text === "Speak")).author).toBe(owner);
 		await replay.stop();
 	});
 
-	test.each(["skip", "message", "answer"])("hosted questions use the verified name on %s", async action => {
+	const replies = ["skip", "message", "answer"].flatMap(action => [{ action, restart: false }, { action, restart: true }]);
+	test.each(replies)("hosted questions use the verified name on $action (restart: $restart)", async ({ action, restart }) => {
 		const owner = "github-12", other = "oidc-user", call = "question";
 		fixture = await Fixture.create({ owner, people: () => ({ [owner]: "Jo", [other]: "Casey Lee" }) });
 		await fixture.request({ op: "share", author: owner, shared: true });
-		const watch = await fixture.watch();
+		let watch = await fixture.watch();
 		let prompt: string[] = [];
 		fixture.script(tool("question", { questions: [{
 			header: "Size", question: "Which size?", options: [{ label: "Small", description: "" }], multiple: false,
 		}] }, call), request => { prompt = seen(request); return fauxAssistantMessage("Done"); });
 		const { submission } = await fixture.request<{ submission: number }>({ op: "ask", author: owner, text: "Ask" });
 		await watch.until("tool", event => event.call === call);
+		if (restart) {
+			await watch.stop();
+			fixture.options.resume = false;
+			await fixture.restart();
+		}
 		if (action === "message") await fixture.request({ op: "ask", author: other, text: "Continue" });
 		else if (action === "answer") await fixture.request({ op: "answer", author: other, call, answers: [{choices:[0]}] });
 		else await fixture.request({ op: "skip", author: other, call });
+		if (restart) {
+			fixture.options.people = () => ({});
+			fixture.options.resume = true;
+			await fixture.restart();
+			watch = await fixture.watch();
+		}
 		expect(await settled(fixture, submission)).toBe("done");
 		const result = await watch.until("result", event => event.call === call);
 		expect(result.text).toContain("Casey Lee");

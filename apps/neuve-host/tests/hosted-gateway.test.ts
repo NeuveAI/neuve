@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promis
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import type WebSocket from "ws";
+import type { Step } from "./worker";
 import * as catalog from "../src/catalog";
 import { Connection } from "../src/client";
 import { startHost, type HostedPrincipal } from "../src/host";
@@ -56,7 +57,7 @@ function models(defaultModel = teamModel, models: ModelOption[] = [{ ...defaultM
 	return { defaultModel, models };
 }
 
-async function fixture(available: () => ReturnType<typeof models> = models, approvalCommand?: string, login?: "oidc") {
+async function fixture(available: () => ReturnType<typeof models> = models, steps?: Step[], login?: "oidc") {
 	const root = await realpath(await mkdtemp(join(testTemporaryDirectory(), "hg-")));
 	cleanup.push(() => rm(root, { force: true, recursive: true }));
 	const [home, project, lanes, isolates, app, bin] = ["h", "private-checkout", "lanes", "isolates", "app", "bin"].map(dir => join(root, dir));
@@ -66,12 +67,8 @@ async function fixture(available: () => ReturnType<typeof models> = models, appr
 	await writeFile(join(app, "assets/main.js"), "public script");
 	await writeFile(join(root, "private"), "not public");
 	const script = join(root, "responses.json");
-	if (approvalCommand) {
-		await writeFile(script, JSON.stringify([
-			{ tool: "bash", id: "first", args: { command: approvalCommand } },
-			{ text: "Done" },
-			{ tool: "bash", id: "second", args: { command: approvalCommand } },
-		]));
+	if (steps) {
+		await writeFile(script, JSON.stringify(steps));
 		await writeFile(`${script}.cursor`, "0");
 	}
 	await symlink(join(root, "private"), join(app, "assets/escape"));
@@ -92,20 +89,21 @@ async function fixture(available: () => ReturnType<typeof models> = models, appr
 		sessions.set(cookie, identity);
 		return { cookie, expire: () => sessions.delete(cookie), revoke: () => { sessions.delete(cookie); revoke.abort(); } };
 	}
+	const people: Record<string, string> = login ? { "oidc-opaque": "Casey Lee" } : { "user-300": "offline-teammate" };
 	const launch = () => startHost({
 		config: {
 			home, app, isolates, hosted: true, lanes, user: "service", port: 0,
 			environment: { PATH: `${bin}:${process.env.PATH}`, HOME: home, TMPDIR: root, NEUVE_TEST_SCRIPT: script },
 			worker: [process.execPath, "--no-env-file",
 				"--preload", process.env.NEUVE_TEST_PRELOAD!,
-				...(approvalCommand ? ["--preload", join(import.meta.dir, "fixtures/hosted-approvals.ts")] : []),
+				...(steps ? ["--preload", join(import.meta.dir, "fixtures/hosted-approvals.ts")] : []),
 				join(import.meta.dir, "worker.ts")],
 		},
 		models: available,
 		hosted: {
 			origin: "https://team.example", port: 0, project,
 			...(login ? { login } : {}),
-			people: () => login ? { "oidc-opaque": "Casey Lee" } : { "user-300": "offline-teammate" },
+			people: () => people,
 			async authorize(request) {
 				if (request.headers.has("x-test-auth-error")) throw new Error("Cannot read /private/hosted-settings.json");
 				if (new URL(request.url).pathname === "/auth/login") return new Response("sign in");
@@ -123,7 +121,7 @@ async function fixture(available: () => ReturnType<typeof models> = models, appr
 		cleanup.push(() => next.close());
 		return `http://127.0.0.1:${next.hostedPort}`;
 	}
-	return { root, project, app, host, origin, signIn, restart };
+	return { root, project, app, host, origin, signIn, restart, people };
 }
 
 test("hosted approvals project the same files in the card and raw details without editing the grant", () => {
@@ -459,9 +457,38 @@ test("authorization errors return the hosted sign-in marker without exposing the
 	expect(await response.text()).not.toContain("private");
 });
 
+test("the hosted worker keeps the verified speaker across restart and refuses a forged author", async () => {
+	const { origin, people, signIn, restart } = await fixture(models, [{ users: true }], "oidc");
+	const first = signIn("oidc-opaque");
+	const casey = await browser(origin, first.cookie);
+	const { id: channel } = await casey.value<Listing>({ op: "create", project: "workspace", name: "notes" });
+	const call = (request: object) => ({ op: "channel", channel, request });
+	await casey.value(call({ op: "share", author: "ignored", shared: true }));
+	await casey.value(call({ op: "say", author: "oidc-pretend", text: "Draft" }));
+	first.revoke();
+	await casey.closed;
+	delete people["oidc-opaque"];
+	const next = await restart();
+	people["oidc-other"] = "Ánh Nguyễn";
+	const peer = await browser(next, signIn("oidc-other").cookie);
+	await peer.value(call({ op: "watch", chat: 1 }));
+	await peer.frame(frame => "event" in frame && frame.event.kind === "message" && frame.event.author === "oidc-opaque");
+	const { submission } = await peer.value<{ submission: number }>(call({ op: "ask", author: "oidc-opaque", text: "Check" }));
+	expect(await peer.value(call({ op: "wait", submission }))).toBe("done");
+	const frame = await peer.frame(value => "event" in value && value.event.kind === "reply");
+	if (!("event" in frame) || frame.event.kind !== "reply") throw new Error("Missing reply");
+	expect(frame.event.text).toContain("Casey Lee: Draft");
+	expect(frame.event.text).toContain("Ánh Nguyễn: Check");
+	expect(frame.event.text).not.toMatch(/oidc-|neuveDisplay/);
+}, 35_000);
+
 test("teammates can ask, deny a command and stop a run without seeing host folders", async () => {
 	const command = "git push origin main";
-	const { origin, root, signIn } = await fixture(models, command);
+	const { origin, root, signIn } = await fixture(models, [
+		{ tool: "bash", id: "first", args: { command } },
+		{ text: "Done" },
+		{ tool: "bash", id: "second", args: { command } },
+	]);
 	const owner = await browser(origin, signIn("user-100", "alice").cookie);
 	const peer = await browser(origin, signIn("user-200", "bob").cookie);
 	const { id: channel } = await owner.value<Listing>({ op: "create", project: "workspace", name: "approvals" });

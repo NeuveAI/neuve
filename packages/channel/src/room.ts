@@ -7,10 +7,12 @@ import type {
 	UserMessage,
 } from "@earendil-works/pi-ai";
 import {
+	CompactionTask,
 	defineEntry,
 	type EntryRecord,
 	type JsonObject,
 	type PromptSection,
+	type RegistryReader,
 	ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
 
@@ -57,10 +59,17 @@ export type People = () => Readonly<Record<string, string>>;
 
 const unnamed = "A teammate";
 
-export function display(author: string, people?: People): string {
+function validLabel(value: unknown): string | undefined {
+	return typeof value === "string" && PERSON_LABEL.test(value) ? value : undefined;
+}
+
+export function label(author: string, people?: People): string | undefined {
+	return people && !isAgent(author) ? validLabel(people()[author]) : undefined;
+}
+
+export function display(author: string, people?: People, saved?: string): string {
 	if (!people || isAgent(author)) return author;
-	const name = people()[author];
-	return typeof name === "string" && PERSON_LABEL.test(name) ? name : unnamed;
+	return validLabel(saved) ?? label(author, people) ?? unnamed;
 }
 
 function prefix(body: string) {
@@ -69,26 +78,82 @@ function prefix(body: string) {
 	return at > 0 && isAuthor(author) ? author : undefined;
 }
 
-/** Only the first text block holds the author. Subsequent blocks are unmodified attachments. */
-export function attributed(message: Message, name: (author: string) => string, compact = false): Message {
+/** Pi persists input content unchanged both in the inbox and in the resulting user entry. */
+type AuthoredText = TextContent & { neuveDisplay?: string };
+
+export function savedDisplay(content: UserMessage["content"]): string | undefined {
+	if (typeof content === "string" || content[0]?.type !== "text") return;
+	const { neuveDisplay } = content[0] as AuthoredText;
+	return validLabel(neuveDisplay);
+}
+
+/** Preserve the saved author prefix for replay. Only a model gets the display projection. */
+export function attributed(message: Message, hosted: boolean, agents?: ReadonlyMap<string, string>): Message {
 	if (message.role !== "user") return message;
-	const swap = (text: string) => {
-		// In Pi's flattened compaction transcript only the first marker is unambiguous.
-		// Anyone can type a later "[User]:" line or include one in an attachment.
-		if (compact) return text.replace(/^\[User\]: ([^\s:]+): /gm, (line, author: string, offset: number) => {
-			if (!isAuthor(author)) return line;
-			const first = offset === "<conversation>\n".length && text.startsWith("<conversation>\n");
-			return `[User]: ${first ? name(author) : unnamed}: `;
-		});
-		const author = prefix(text);
-		return author ? name(author) + text.slice(author.length) : text;
-	};
 	const { content } = message;
+	const swap = (text: string) => {
+		const author = prefix(text);
+		if (!author) return text;
+		const name = isAgent(author) ? agents?.get(author) : hosted ? savedDisplay(content) ?? unnamed : undefined;
+		return name ? name + text.slice(author.length) : text;
+	};
 	if (typeof content === "string") return { ...message, content: swap(content) };
 	const first = content.findIndex(block => block.type === "text");
 	const block = content[first];
 	if (block?.type !== "text") return message;
-	return { ...message, content: content.with(first, { ...block, text: swap(block.text) }) };
+	const text = swap(block.text);
+	return { ...message, content: content.with(first, hosted ? { type: "text", text } : { ...block, text }) };
+}
+
+/** Pi adds its own speaker markers after flattening. A marker within any source is quoted text. */
+function forSummary(source: Message): Message {
+	const message = attributed(source, true);
+	const quote = (text: string) => text.replace(/\[user\]:/gi, "[quoted user]:");
+	if (message.role === "system") return message;
+	if (message.role === "assistant") return { ...message, content: message.content.map(block =>
+		block.type === "text" ? { ...block, text: quote(block.text) }
+			: block.type === "thinking" ? { ...block, thinking: quote(block.thinking) } : block) };
+	if (message.role === "user" && typeof message.content === "string") return { ...message, content: quote(message.content) };
+	const content = message.content;
+	if (typeof content === "string") return message;
+	return { ...message, content: content.map(block => block.type === "text" ? { ...block, text: quote(block.text) } : block) };
+}
+
+// Pi rereads the pinned entries after beforeCompact, even on restart. Project that read before
+// Pi flattens it, retaining its own cuts, checkpoint, model invocation, retry and usage accounting.
+const { definition } = CompactionTask;
+const compaction: typeof CompactionTask = { definition: {
+	...definition,
+	phases: {
+		...definition.phases,
+		summarize(task, runtime, context) {
+			return definition.phases.summarize(task, {
+				...runtime,
+				async context(...args) {
+					const view = await runtime.context(...args);
+					return { ...view, contributions: view.contributions.map(messages => messages.map(forSummary)) };
+				},
+			}, context);
+		},
+	},
+} };
+
+/** A hosted channel's view of the shared registry. No task is installed or mutated. */
+export function hostedRegistry(registry: RegistryReader): RegistryReader {
+	return {
+		subscribe: listener => registry.subscribe(listener),
+		snapshot() {
+			const source = registry.snapshot();
+			return {
+				installed: () => source.installed(),
+				extension: name => source.extension(name),
+				tools: () => source.tools(),
+				sections: () => source.sections(),
+				tasks: () => source.tasks().map(task => task === CompactionTask ? compaction : task),
+				task: name => name === definition.name ? compaction : source.task(name),
+			};
+		},
+	};
 }
 
 /** What a human message carries beside its text. */
@@ -103,11 +168,12 @@ export function content(
 	author: string,
 	text: string,
 	{ images = [], files = [] }: Attached = {},
+	neuveDisplay?: string,
 ): UserMessage["content"] {
 	const body = `${author}: ${text}`;
-	if (!images.length && !files.length) return body;
+	if (!images.length && !files.length && !neuveDisplay) return body;
 	return [
-		{ type: "text", text: body },
+		{ type: "text", text: body, ...(neuveDisplay && { neuveDisplay }) } satisfies AuthoredText,
 		...files.map((file): TextContent => ({ type: "text", text: wrap(file) })),
 		...images.map(({ mimeType, data }): ImageContent => ({ type: "image", mimeType, data })),
 	];
@@ -176,12 +242,12 @@ export function checkContext(model: Model<Api>, { files = [] }: Attached) {
 
 const thousands = (tokens: number) => `${Math.round(tokens / 1000)}K`;
 
-export function draft(author: string, text: string, timestamp: number, attached?: Attached) {
+export function draft(author: string, text: string, timestamp: number, attached?: Attached, label?: string) {
 	return {
 		kind: MessageEntry.kind,
 		data: { author, text } satisfies JsonObject,
 		model: [
-			{ role: "user", content: content(author, text, attached), timestamp } satisfies UserMessage,
+			{ role: "user", content: content(author, text, attached, label), timestamp } satisfies UserMessage,
 		],
 	};
 }

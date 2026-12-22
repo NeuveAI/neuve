@@ -30,9 +30,10 @@ type Item = {
 type Answered = { question: string; choices: string[] } | { question: string; custom: string };
 
 /** Who answered, or with `skipped`, who declined to; a skip records no answers. */
-type Recorded = { author: string; at: number; answers: Answered[]; skipped?: true };
+type Recorded = { author: string; label?: string; at: number; answers: Answered[]; skipped?: true };
 
-type Reply = Recorded | { dismissedBy: string };
+type Dismissed = { dismissedBy: string; label?: string };
+type Reply = Recorded | Dismissed;
 
 /** Each pending question and its submitted answer, keyed by call ID. */
 export const QuestionsDoc = defineDoc<{
@@ -77,15 +78,16 @@ function dismissed(author: string): ToolExecutionResult {
 	};
 }
 
-type WaitKind = "question" | "approval";
+type Queued = { question?: Dismissed; approval?: string };
+type WaitKind = keyof Queued;
 
 /** Questions accept any queued input. Approvals require a person's invocation. */
-function queued(state: Readonly<InboxState> | null | undefined): Partial<Record<WaitKind, string>> {
-	const authors: Partial<Record<WaitKind, string>> = {};
+function queued(state: Readonly<InboxState> | null | undefined): Queued {
+	const authors: Queued = {};
 	for (const item of state?.items ?? []) {
 		if (item.mode === "write") continue;
 		const author = room.input(item.content).author;
-		authors.question ??= author;
+		authors.question ??= { dismissedBy: author, label: room.savedDisplay(item.content) };
 		const first = typeof item.content === "string" ? item.content : item.content[0];
 		const text = typeof first === "string" ? first : first?.type === "text" ? first.text : undefined;
 		if (!room.isAgent(author) && text?.startsWith(`${author}: `)) {
@@ -97,7 +99,7 @@ function queued(state: Readonly<InboxState> | null | undefined): Partial<Record<
 }
 
 type WaitPhase = Extract<RunEnd["outcome"], "question" | "answered">;
-type Wait = { kind: WaitKind; dismiss: (author: string) => void; active: boolean };
+type Wait = { kind: WaitKind; dismiss: (author: string, label?: string) => void; active: boolean };
 
 /** A chat can wait on a question and a runtime request at the same time. */
 export class PersonWaits {
@@ -110,12 +112,12 @@ export class PersonWaits {
 		if (!authors.question) return void this.#queued.delete(chat);
 		this.#queued.set(chat, authors);
 		for (const wait of this.#waiting.get(chat) ?? []) {
-			const author = authors[wait.kind];
-			if (author) wait.dismiss(author);
+			if (wait.kind === "question") wait.dismiss(authors.question.dismissedBy, authors.question.label);
+			else if (authors.approval) wait.dismiss(authors.approval);
 		}
 	}
 
-	queued(chat: ConversationId, kind: WaitKind) {
+	queued<K extends WaitKind>(chat: ConversationId, kind: K): Queued[K] {
 		return this.#queued.get(chat)?.[kind];
 	}
 
@@ -164,11 +166,11 @@ export class Questions {
 		const call = api.callId;
 		const { promise, resolve, reject } = Promise.withResolvers<Reply>();
 		// Listen before reading the inbox, so a message queued in between is not missed.
-		const waiting = this.#waits.listen(chat, "question", author => resolve({ dismissedBy: author }));
+		const waiting = this.#waits.listen(chat, "question", (author, label) => resolve({ dismissedBy: author, label }));
 		try {
 			const before = this.#waits.queued(chat, "question")
 				|| queued(await api.snapshot(InboxDoc, chat, context)).question;
-			if (before) return { dismissedBy: before };
+			if (before) return before;
 			const created = await api.commit(async (tx) => {
 				const doc = await tx.doc(QuestionsDoc, chat);
 				if (doc.questions[call]) return false;
@@ -211,7 +213,7 @@ export class Questions {
 				replay: "safe",
 				execute: async (args, api, context) => {
 					const reply = await this.ask(args.questions, api, context);
-					return "dismissedBy" in reply ? dismissed(room.display(reply.dismissedBy, this.people)) : answered(reply, this.people);
+					return "dismissedBy" in reply ? dismissed(room.display(reply.dismissedBy, this.people, reply.label)) : answered(reply, this.people);
 				},
 			}),
 		],
@@ -224,7 +226,7 @@ export class Questions {
 }
 
 function answered(answer: Recorded, people?: room.People): ToolExecutionResult {
-	const who = room.display(answer.author, people);
+	const who = room.display(answer.author, people, answer.label);
 	if (answer.skipped) {
 		return {
 			content: [{
@@ -273,9 +275,11 @@ export async function answer(
 		const doc = await tx.doc(QuestionsDoc, chat);
 		const pending = doc.questions[slot.callId];
 		if (!pending) throw new Error("This question is no longer open");
-		if (pending.answer) throw new Error(`Already answered by ${room.display(pending.answer.author, people)}`);
+		if (pending.answer) throw new Error(`Already answered by ${room.display(pending.answer.author, people, pending.answer.label)}`);
+		const label = room.label(author, people);
+		const by = { author, ...(label && { label }), at: Date.now() };
 		if (answers === null) {
-			pending.answer = { author, at: Date.now(), answers: [], skipped: true };
+			pending.answer = { ...by, answers: [], skipped: true };
 			return;
 		}
 		const given = typeof answers === "string"
@@ -304,6 +308,6 @@ export async function answer(
 			}
 			return { question: item.question, choices: choices as string[] };
 		});
-		pending.answer = { author, at: Date.now(), answers: recorded };
+		pending.answer = { ...by, answers: recorded };
 	}, context);
 }

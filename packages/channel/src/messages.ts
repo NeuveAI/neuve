@@ -110,7 +110,7 @@ export async function remove(
 		// nor sees a reply without the message it answered.
 		const placeholder: UserMessage = {
 			role: "user",
-			content: room.content(author, "[deleted this message]"),
+			content: room.content(author, "[deleted this message]", undefined, room.savedDisplay(message.content)),
 			timestamp: message.timestamp,
 		};
 		await tx.appendEntry(DeletionEntry, chat, {
@@ -142,7 +142,7 @@ export async function edit(
 		if (doc.deleted[entry]) throw new Error("The message was deleted");
 		const replacement: UserMessage = {
 			role: "user",
-			content: room.content(author, text, { images, files }),
+			content: room.content(author, text, { images, files }, room.savedDisplay(message.content)),
 			timestamp: message.timestamp,
 		};
 		await tx.appendEntry(EditEntry, chat, {
