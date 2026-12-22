@@ -294,6 +294,17 @@ export function Settings(
 		};
 	}, []);
 
+	useEffect(() => {
+		if (hosted) return;
+		const team = () => {
+			show("team");
+			// The command palette gives focus back to the section it was opened over as it closes.
+			requestAnimationFrame(() => current.current?.focus());
+		};
+		window.addEventListener("ace:team", team);
+		return () => window.removeEventListener("ace:team", team);
+	}, []);
+
 	// Reading provider settings touches Keychain, so pages that don't show it never request it.
 	const needed = !hosted
 		&& (visited.has("general") || visited.has("providers") || visited.has("plugins"));
