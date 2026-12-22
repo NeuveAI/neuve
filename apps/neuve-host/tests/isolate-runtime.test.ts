@@ -235,9 +235,19 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 	const clean = "test ! -e note && test ! -e next && test ! -e deps/lib/work && ";
 	let second: string;
 	if (engine) {
-		const probe = clean + `! git cat-file -e ${secret} 2>/dev/null && ! touch /neuve/mirror/probe 2>/dev/null && ! touch /neuve/server/probe 2>/dev/null && echo durable > /root/recovery && sync && ` + boot;
+		const probe = clean + [
+			`! git cat-file -e ${secret} 2>/dev/null`,
+			"! touch /neuve/mirror/probe 2>/dev/null && ! touch /neuve/server/probe 2>/dev/null",
+			`awk '$3 == "9p" { n++; if ($4 !~ /^ro,/) exit 1 } END { if (n != 2) exit 1 }' /proc/mounts`,
+			'test "$(ls /sys/class/net)" = lo && routes="$(/bin/busybox ip route show)" && test -z "$routes"',
+			"test ! -e /run/secrets/kubernetes.io/serviceaccount && test ! -e /dev/kvm",
+			"test ! -e /run/docker.sock && test ! -e /run/containerd/containerd.sock",
+			"! env | grep -Eq '^(KUBERNETES_|NEUVE_CONTROLLER_TOKEN=|NEUVE_BUDGET_DIRECTORY=)'",
+			"echo durable > /root/recovery && sync", boot,
+		].join(" && ");
 		const ready = Promise.withResolvers<string>();
 		const worker = Bun.spawn([process.execPath, "--no-env-file", join(import.meta.dir, "fixtures/guest-worker.ts"), root, project, channel, probe], {
+			env: { ...process.env, NEUVE_BUDGET_DIRECTORY: directory, NEUVE_CONTROLLER_TOKEN: "private-test-value" },
 			stdin: "pipe", stdout: "inherit", stderr: "inherit", ipc(message) { ready.resolve(String(message)); },
 		});
 		try {
