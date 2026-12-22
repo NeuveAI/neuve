@@ -17,6 +17,7 @@ for (const scenario of ["unreadable", "queued", "skipped"] as const) test(`gatew
 		const child = Bun.spawn([process.execPath, "--no-env-file", join(import.meta.dir, "fixtures/catalog-gateway.ts"), scenario], {
 			env: {
 				PATH: `${bin}:${process.env.PATH}`,
+				HOME: root,
 				TMPDIR: root,
 				BUN_TMPDIR: root,
 				ACE_HOME: home,

@@ -148,6 +148,17 @@ test("the gateway resolves authors and rechecks a peer's channel access after un
 		const move = {op: "directory-storage", folder: null} as const;
 		expect(await peer.request(move)).toMatchObject({ok: false});
 		expect(await owner.request({...move, folder: join(root, "missing")})).toMatchObject({ok: false});
+		const activeFile = await realpath(join(root, "home", "directory.sqlite"));
+		await rename(activeFile, activeFile + ".original");
+		try {
+			await writeFile(activeFile, "replacement");
+			expect(team.status(true).storageError).toContain("file changed");
+			expect(await owner.request(move)).toMatchObject({ok: false});
+			expect(await owner.request({op: "directory-serve", serve: false})).toMatchObject({ok: false});
+			expect(await readFile(activeFile, "utf8")).toBe("replacement");
+		} finally {
+			await rename(activeFile + ".original", activeFile);
+		}
 		await rename(folder, folder + ".offline");
 		try {
 			expect(team.status(true)).toMatchObject({ serving: true, storageFolder: folder, storageError: expect.any(String) });

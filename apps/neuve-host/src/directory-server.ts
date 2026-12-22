@@ -65,7 +65,7 @@ type Socket = Bun.ServerWebSocket<{ lobby?: Seat }>;
 
 type Publication = { login: string; github?: string; address?: string; channels: { id: string }[] };
 
-let db: Database | undefined;
+let db: { handle: Database; path: string; dev: number; ino: number } | undefined;
 const seated = new Map<string, Set<Socket>>();
 
 const placements = new SharedWork<void>();
@@ -89,10 +89,16 @@ function location(): string {
 }
 
 function check(path: string) {
+	const file = lstatSync(path, { throwIfNoEntry: false });
 	if ((path !== entry() && !privateFolder(dirname(path), prefix))
-		|| !lstatSync(path, { throwIfNoEntry: false })?.isFile()) {
+		|| !file?.isFile()) {
 		throw new Error("Team directory storage is unavailable. Reconnect the drive and check its permissions.");
 	}
+	// SQLite may still hold the original file open after a disk or its folder has been replaced.
+	if (db && (db.path !== path || db.dev !== file.dev || db.ino !== file.ino)) {
+		throw new Error("The team directory file changed. Reconnect the original drive before continuing.");
+	}
+	return file;
 }
 
 function connect(path: string, create = false) {
@@ -113,8 +119,9 @@ function connect(path: string, create = false) {
 
 function open(): Database {
 	const path = location();
-	check(path);
-	return db ??= connect(path);
+	const { dev, ino } = check(path);
+	db ??= { handle: connect(path), path, dev, ino };
+	return db.handle;
 }
 
 /** Remove only the database and SQLite sidecars in a store we provisioned. */
@@ -141,7 +148,7 @@ function place(parent: string | null, source?: string) {
 		if (source) snapshot(source, target);
 		connect(target, !source).close();
 		if (parent) symlinkSync(target, stage);
-		db?.close();
+		db?.handle.close();
 		db = undefined;
 		renameSync(parent ? stage : target, base);
 	} catch (error) {
@@ -187,7 +194,7 @@ export function remove(): void {
 	check(path);
 	for (const sockets of seated.values()) for (const socket of sockets) socket.close(1001, "gone");
 	seated.clear();
-	db?.close();
+	db?.handle.close();
 	db = undefined;
 	forget(path);
 	if (path !== entry()) rmSync(entry());
@@ -201,9 +208,10 @@ function shares(sql: Database) {
 /** The project shares stopping deletes and, for the operator alone, the storage choice. */
 export function status(owner: boolean) {
 	if (!isServing()) return { serving: false, shares: [] };
-	const path = location();
-	const storage = owner ? { storageFolder: path === entry() ? null : dirname(dirname(path)) } : {};
+	const storage: { storageFolder?: string | null } = {};
 	try {
+		const path = location();
+		if (owner) storage.storageFolder = path === entry() ? null : dirname(dirname(path));
 		return { serving: true, shares: shares(open()), ...storage };
 	} catch (error) {
 		return { serving: true, shares: [], ...storage, ...(owner ? { storageError: (error as Error).message } : {}) };

@@ -48,14 +48,14 @@ export function hostedApprovals(session: HostedSession, lanes: string | undefine
 
 /** Read the default and allowed models together so a policy change cannot mix two revisions. */
 function teamPolicy() {
-	if (vmPreferences().enabled === false) throw new Error("The host has paused microVMs. You can still chat with your team.");
 	const host = runtimeHooks().host;
 	try {
 		if (!host?.hosted) throw new Error();
-		return host.models();
+		if (vmPreferences().enabled !== false) return host.models();
 	} catch {
 		throw new Error("Hosted models are unavailable. Try again later.");
 	}
+	throw new Error("The host has paused microVMs. You can still chat with your team.");
 }
 
 export function hostedModels() {
