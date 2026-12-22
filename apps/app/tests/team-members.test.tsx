@@ -165,7 +165,7 @@ test("the owner adds the account they confirmed and copies a link that names onl
 	expect(document.activeElement).toBe(button("Copy link")!);
 	await press("Copy link");
 	expect(writeText.mock.calls).toEqual([[`${ORIGIN}/?channel=${CHANNEL}`]]);
-	expect(asks).toEqual([{ op: "list" }, { op: "lookup", login: "ben" }, { op: "add", id: 2, login: "ben" }]);
+	expect(asks).toEqual([{ op: "list" }, { op: "lookup", login: "ben" }, { op: "list" }, { op: "add", id: 2, login: "ben" }]);
 });
 
 test("with no channel open and a browser that won't copy, the workspace's link is left selected", async () => {
@@ -180,13 +180,15 @@ test("with no channel open and a browser that won't copy, the workspace's link i
 
 test("an email address is never sent, and the owner and people already here can't be added", async () => {
 	await invite();
-	await find("ben@example.com");
-	await says("Enter a GitHub username");
+	for (const invalid of ["ben@example.com", "-ben", "_ben", "b".repeat(40), "@", "github.com/ben/repo"]) {
+		await find(invalid);
+		await says("Enter a GitHub username");
+	}
 	expect(asks).toEqual([{ op: "list" }]);
 	await find("https://github.com/ana");
 	await says("ana already has access");
 	expect(button("Add ana")).toBeUndefined();
-	await find("cleo");
+	await find("github.com/cleo");
 	await says("cleo already has access");
 	expect(button("Add cleo")).toBeUndefined();
 	await find("nobody");
@@ -211,8 +213,8 @@ test("a changed username clears what was confirmed, and a username that changed 
 
 test.each([
 	["after the service did it", (obey: () => Response) => (obey(), lost()), "ben can sign in now", true],
-	["before the service heard it", lost, "ben isn't added yet. Try again.", false],
-	["by a gateway's own page", () => new Response("<html>", { status: 502 }), "ben isn't added yet. Try again.", false],
+	["before the service heard it", lost, "The request to add ben may still complete", false],
+	["by a gateway's own page", () => new Response("<html>", { status: 502 }), "The request to add ben may still complete", false],
 ] as const)("an add cut off %s is told as the service's list has it, and can be repeated", async (_, fault, words, added) => {
 	await invite();
 	await find("ben");
@@ -221,17 +223,155 @@ test.each([
 	await says(words);
 	expect(names().includes("ben")).toBe(added);
 	if (added) return;
+	await find("ben");
 	await press("Add ben");
 	await says("ben can sign in now");
+	expect(document.body.textContent).not.toContain(words);
 	expect(admitted.map(({ id }) => id)).toEqual([7, 2]);
 });
 
-test("a change nobody can check says it may have happened", async () => {
+test.each([
+	["add", "Add ben", "The request to add ben may still complete", ["cleo", "ben"]],
+	["removal", "Remove from team", "The request to remove cleo may still complete", []],
+] as const)("after an %s nobody can check, who has access stays unknown until the service says", async (op, action, words, after) => {
+	await invite();
+	if (op === "add") await find("ben");
+	else await press("Remove cleo");
+	faults = [(obey) => (obey(), lost()), lost, lost];
+	await press(action);
+	for (const refresh of [false, true]) {
+		if (refresh) await press("Refresh list");
+		await says(words);
+		await says("Who has access isn't known");
+		expect([names(), button(action)]).toEqual([[], undefined]);
+		expect(document.body.textContent).not.toContain("Nobody yet.");
+		expect(document.activeElement!.textContent).toBe("People you've added");
+	}
+	await press("Refresh list");
+	await until(() => !document.body.textContent!.includes("Loading") && !document.body.textContent!.includes(words));
+	expect(names()).toEqual([...after]);
+});
+
+test("an add that landed late shows its person, with Remove, though a retry is refused for their new name", async () => {
+	admitted = [];
 	await invite();
 	await find("ben");
-	faults = [lost, lost];
+	faults = [lost];
 	await press("Add ben");
-	await says("ben may already be added. It's safe to try again.");
+	await says("The request to add ben may still complete");
+	await find("ben");
+	admitted = [{ id: 2, login: "ben" }];
+	github = [{ id: 2, login: "benjamin" }, { id: 9, login: "ben" }];
+	await press("Add ben");
+	await settle();
+	expect(document.body.textContent).not.toMatch(/Nobody yet|may still complete/);
+	expect(names()).toEqual(["ben"]);
+});
+
+test("an add still under way at the service stays unsettled through empty lists and other searches", async () => {
+	admitted = [];
+	await invite();
+	await find("ben");
+	faults = [lost];
+	await press("Add ben");
+	const unsettled = () => {
+		expect(document.body.textContent).toContain("The request to add ben may still complete");
+		expect(document.body.textContent).not.toMatch(/Nobody yet|isn't added/);
+		expect(button("Cancel")).toBeUndefined();
+	};
+	await settle();
+	unsettled();
+	await press("Refresh list");
+	await settle();
+	unsettled();
+	await find("cleo");
+	unsettled();
+	faults = [lost];
+	await press("Add cleo");
+	await says("The request to add cleo may still complete");
+	unsettled();
+	admitted = [{ id: 2, login: "ben" }];
+	await press("Refresh list");
+	await until(() => names().length);
+	expect(document.body.textContent).not.toContain("The request to add ben");
+	expect(document.body.textContent).toContain("The request to add cleo may still complete");
+});
+
+test("someone removed unseen, here or in another tab, can be found and added again", async () => {
+	await invite();
+	await press("Remove cleo");
+	faults = [(obey) => (obey(), lost()), lost];
+	await press("Remove from team");
+	await settle();
+	await find("cleo");
+	expect(document.body.textContent).not.toContain("already has access");
+	await press("Add cleo");
+	await says("cleo can sign in now");
+	admitted = [];
+	await find("cleo");
+	expect(document.body.textContent).not.toContain("already has access");
+	expect(button("Add cleo")).toBeDefined();
+	expect(names()).toEqual([]);
+});
+
+test("someone another tab added is found as already here", async () => {
+	await invite();
+	admitted = [...admitted, { id: 2, login: "ben" }];
+	await find("ben");
+	await says("ben already has access");
+	expect(button("Add ben")).toBeUndefined();
+	expect(names()).toEqual(["cleo", "ben"]);
+});
+
+test("a search that can't read the list claims nothing about access, and works again after", async () => {
+	await invite();
+	faults = [(obey) => obey(), lost];
+	await find("cleo");
+	await says("Couldn't check whether cleo has access. Try again.");
+	expect([names(), button("Add cleo")]).toEqual([[], undefined]);
+	await find("cleo");
+	await says("cleo already has access");
+	expect(names()).toEqual(["cleo"]);
+	faults = [(obey) => obey(), () => refusal(401, "Sign in")];
+	await find("cleo");
+	await says("Your session ended");
+	expect(document.querySelector("[role=dialog]")!.textContent).not.toContain("cleo");
+});
+
+test.each([
+	{ id: 0, login: "ben" }, { id: -2, login: "ben" }, { id: 1.5, login: "ben" }, { id: "2", login: "ben" },
+	{ id: 2, login: "" }, { id: 2, login: "-ben" }, { id: 2, login: "b".repeat(40) }, { id: 2, login: "cleo" }, null,
+])("an account the service answers as %j is never offered", async (account) => {
+	await invite();
+	faults = [() => Response.json(account)];
+	await find("ben");
+	await says("this page can't read");
+	expect(document.querySelector("[role=dialog] a")).toBeNull();
+	expect(asks.some(({ op }) => op === "add")).toBe(false);
+});
+
+test("someone renamed while an add was cut off goes by the name on the service's list", async () => {
+	await invite();
+	await find("ben");
+	faults = [() => {
+		admitted = [...admitted, { id: 2, login: "benjamin" }];
+		return lost();
+	}];
+	await press("Add ben");
+	await says("benjamin can sign in now");
+});
+
+test("removing an account says nothing of whoever has its username now", async () => {
+	await invite();
+	await press("Remove cleo");
+	faults = [() => {
+		admitted = [{ id: 9, login: "cleo" }];
+		return Response.json({ members: admitted });
+	}];
+	await press("Remove from team");
+	await says("That account no longer has access.");
+	expect(document.body.textContent).not.toContain("cleo no longer");
+	expect(names()).toEqual(["cleo"]);
 });
 
 test("a change under way can't be closed on, or started twice", async () => {
@@ -257,16 +397,17 @@ test("removing takes a second press, goes by ID after a rename, and never claims
 	await press("Remove cleo");
 	const warning = document.querySelector("li [role=group]")!.textContent;
 	expect(warning).toContain("closes all of cleo's sessions in this workspace and prevents new access. Work already running continues.");
-	expect(warning).toContain("GitHub account 7, even if its username has changed");
-	await press("Cancel");
+	expect(warning).toContain("GitHub ID 7");
+	await press("Back");
 	expect(document.activeElement).toBe(button("Remove cleo")!);
 	expect(asks).toEqual([{ op: "list" }]);
 	await press("Remove cleo");
 	faults = [lost];
 	await press("Remove from team");
-	await says("cleo still has access. Try again.");
+	await says("The request to remove cleo may still complete");
+	await press("Remove cleo");
 	await press("Remove from team");
-	await says("cleo no longer has access.");
+	await says("That account no longer has access.");
 	expect(asks.at(-1)).toEqual({ op: "remove", id: 7 });
 	expect(admitted).toEqual([]);
 	await says("Nobody yet.");
@@ -306,9 +447,9 @@ test("a list the service can't read is told as that, not as an empty team, and e
 	await says("The member list can't be read.");
 	expect(document.body.textContent).not.toContain("Nobody yet.");
 	faults = [() => Response.json({ members: [{ id: "7" }] })];
-	await press("Try again");
+	await press("Refresh list");
 	await says("this page can't read");
-	await press("Try again");
+	await press("Refresh list");
 	await until(() => names().length);
 	await press("Close");
 	await settle();

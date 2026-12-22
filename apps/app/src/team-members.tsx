@@ -19,13 +19,15 @@ type Ask = { op: "list" } | { op: "lookup"; login: string } | { op: "add"; id: n
 type Answer = { status: number; error: string; people?: Person[] };
 
 const ENDED: Answer = { status: 401, error: "" };
+const UNREADABLE = "The team's service gave an answer this page can't read.";
 /** Longer than the 15 seconds the service gives GitHub, so its own answer comes first. */
 const PATIENCE = 20_000;
+const LOGIN = /^[a-z\d][\w-]{0,38}$/i;
 
 function isPerson(value: unknown): value is Person {
 	return typeof value === "object" && value !== null
-		&& "id" in value && Number.isSafeInteger(value.id)
-		&& "login" in value && typeof value.login === "string" && value.login !== "";
+		&& "id" in value && typeof value.id === "number" && Number.isSafeInteger(value.id) && value.id > 0
+		&& "login" in value && typeof value.login === "string" && LOGIN.test(value.login);
 }
 
 /** Asks the service, and gives nobody's name to a page whose browser is someone else's by then. */
@@ -45,7 +47,7 @@ async function send(ask: Ask): Promise<Answer> {
 	if (response.ok) {
 		const people: unknown = ask.op === "lookup" ? [body] : "members" in body && body.members;
 		if (Array.isArray(people) && people.every(isPerson)) return { status: response.status, error: "", people };
-		return { status: 0, error: "The team's service gave an answer this page can't read." };
+		return { status: 0, error: UNREADABLE };
 	}
 	return {
 		status: response.status < 500 ? response.status : 0,
@@ -54,7 +56,11 @@ async function send(ask: Ask): Promise<Answer> {
 }
 
 type Change = { op: "add" | "remove"; person: Person };
-type Note = { text: string; bad?: boolean; op?: Change["op"] };
+/** `list` puts it by the list of people, rather than by the username. */
+type Note = { text: string; bad?: boolean; list?: boolean };
+
+/** Whether the service's list has `change` made. One that doesn't may only be early, so it never shows a change failed. */
+const shows = ({ people }: Answer, { op, person }: Change) => people?.some(({ id }) => id === person.id) === (op === "add");
 
 const Said = ({ note }: { note?: Note }) => note && (note.bad ? <Problem>{note.text}</Problem> : <Status>{note.text}</Status>);
 
@@ -85,11 +91,13 @@ export function InviteTeammate({ channel, opener, onClose }: {
 	const field = useRef<HTMLInputElement>(null);
 	const copy = useRef<HTMLButtonElement>(null);
 	const heading = useRef<HTMLHeadingElement>(null);
-	/** What cancelling a change goes back to. */
+	/** Where leaving a confirmation goes back to. */
 	const back = useRef<HTMLElement>(null);
 	const [login, setLogin] = useState("");
 	const [team, setTeam] = useState<Answer>();
 	const [change, setChange] = useState<Change>();
+	/** Changes sent without a clear answer, until a list shows them made. */
+	const [unsure, setUnsure] = useState<Change[]>([]);
 	/** One request at a time, so no answer lands on top of a later one. */
 	const [busy, setBusy] = useState<Ask["op"]>();
 	const [note, setNote] = useState<Note>();
@@ -101,10 +109,20 @@ export function InviteTeammate({ channel, opener, onClose }: {
 		return answer;
 	}
 
+	/** Shows `list`, or that who has access is unknown when it couldn't be read, and settles the changes it has made. */
+	function take(list: Answer, sent: Change[] = []) {
+		setTeam(list);
+		setUnsure((before) =>
+			[...before.filter(({ person }) => !sent.some((change) => change.person.id === person.id)), ...sent]
+				.filter((change) => !shows(list, change))
+		);
+	}
+
 	async function load() {
 		setTeam(undefined);
+		setNote(undefined);
 		setBusy("list");
-		setTeam(await ask({ op: "list" }));
+		take(await ask({ op: "list" }));
 		setBusy(undefined);
 	}
 	useEffect(() => void load(), []);
@@ -118,42 +136,45 @@ export function InviteTeammate({ channel, opener, onClose }: {
 	async function find(event: FormEvent) {
 		event.preventDefault();
 		propose();
-		const name = login.trim().replace(/^(@|https:\/\/github\.com\/)/i, "");
-		if (!/^[\w-]+$/.test(name)) return setNote({ text: "Enter a GitHub username, such as octocat, not an email address.", bad: true });
+		const name = login.trim().replace(/^(@|(https:\/\/)?github\.com\/)/i, "");
+		if (!LOGIN.test(name)) return setNote({ text: "Enter a GitHub username, such as octocat.", bad: true });
 		setBusy("lookup");
 		const { people: [person] = [], error } = await ask({ op: "lookup", login: name });
+		if (person?.login.toLowerCase() !== name.toLowerCase()) {
+			setBusy(undefined);
+			return setNote({ text: error || UNREADABLE, bad: true });
+		}
+		// Another tab may have changed the team since the list on screen.
+		const list = await ask({ op: "list" });
 		setBusy(undefined);
-		if (!person) return setNote({ text: error, bad: true });
-		const admitted = account === `github-${person.id}` || team?.people?.some((member) => member.id === person.id);
-		if (admitted) setNote({ text: `${person.login} already has access.` });
-		else propose({ op: "add", person });
+		take(list);
+		const found: Change = { op: "add", person };
+		if (!list.people) setNote({ text: `Couldn't check whether ${person.login} has access. Try again.`, bad: true });
+		else if (account === `github-${person.id}` || shows(list, found)) setNote({ text: `${person.login} already has access.` });
+		else propose(found);
 	}
 
-	/** Makes the change, and says it is made only once the service's own list shows it. */
-	async function confirm({ op, person }: Change) {
+	/** Sends the change, and says it is made only once the service's own list shows it. */
+	async function confirm(sent: Change) {
+		const { op, person } = sent;
 		const adding = op === "add";
 		setNote(undefined);
 		setBusy(op);
-		const first = await ask(adding ? { op, id: person.id, login: person.login } : { op, id: person.id });
-		// Without a clear answer the change may have been made, so the list decides.
-		const last = first.status ? first : await ask({ op: "list" });
+		const answer = await ask(adding ? { op, id: person.id, login: person.login } : { op, id: person.id });
+		const refused = answer.status >= 400;
+		// Even a refusal needs the list, since an earlier try may have gone through.
+		const list = answer.people ? answer : await ask({ op: "list" });
 		setBusy(undefined);
-		if (last.people) setTeam(last);
-		if (last.people?.some((member) => member.id === person.id) === adding) {
-			setChange(undefined);
+		take(list, refused ? [] : [sent]);
+		setChange(undefined);
+		if (shows(list, sent)) {
+			const member = list.people?.find(({ id }) => id === person.id);
 			if (adding) setLogin("");
-			setNote({ op, text: adding ? `${person.login} can sign in now. Send them the link below.` : `${person.login} no longer has access.` });
+			setNote(member ? { text: `${member.login} can sign in now. Send them the link below.` } : { text: "That account no longer has access.", list: true });
 			return (adding ? copy : heading).current?.focus();
 		}
-		let text = first.error;
-		if (last.people) text += ` ${person.login} ${adding ? "isn't added yet" : "still has access"}. Try again.`;
-		else if (!first.status) text += ` ${person.login} may already be ${adding ? "added" : "removed"}. It's safe to try again.`;
-		setNote({ op, text, bad: true });
-		// The username no longer leads to the account that was confirmed.
-		if (adding && (first.status === 404 || first.status === 409)) {
-			setChange(undefined);
-			field.current?.focus();
-		}
+		if (refused) setNote({ text: answer.error, bad: true, list: !adding });
+		(refused && adding ? field : heading).current?.focus();
 	}
 
 	const adding = change?.op === "add";
@@ -176,12 +197,14 @@ export function InviteTeammate({ channel, opener, onClose }: {
 					</>
 				)
 				: (
-					<p className="break-words">
-						This closes all of {change.person.login}'s sessions in this workspace and prevents new access. Work already running
-						continues. It applies to GitHub account {change.person.id}, even if its username has changed.
-					</p>
+					<>
+						<p className="break-words">
+							This closes all of {change.person.login}'s sessions in this workspace and prevents new access. Work already running
+							continues.
+						</p>
+						<p className="text-muted-foreground">GitHub ID {change.person.id}</p>
+					</>
 				)}
-			<Said note={note} />
 			<div className="flex flex-wrap justify-end gap-2">
 				<Button
 					variant="ghost"
@@ -192,7 +215,7 @@ export function InviteTeammate({ channel, opener, onClose }: {
 						back.current?.focus();
 					}}
 				>
-					Cancel
+					Back
 				</Button>
 				<Button
 					focusableWhenDisabled
@@ -248,20 +271,31 @@ export function InviteTeammate({ channel, opener, onClose }: {
 										</Button>
 									</div>
 								</Field>
-								{adding ? confirmation : note?.op !== "remove" && <Said note={note} />}
+								{adding ? confirmation : !note?.list && <Said note={note} />}
 							</form>
 							<CopyTeamLink link={teamLink(location.origin, channel)} button={copy} />
 							<section className="flex flex-col gap-2">
 								<h3 ref={heading} tabIndex={-1} className="font-medium outline-none">People you've added</h3>
-								{!change && note?.op === "remove" && <Said note={note} />}
+								{note?.list && <Said note={note} />}
+								{unsure.map(({ op, person }) => (
+									<Problem key={person.id}>The request to {op} {person.login} may still complete. Refresh the list to check.</Problem>
+								))}
 								{!team && <Status>Loading…</Status>}
-								{team?.error && (
-									<>
-										<Problem>{team.error}</Problem>
-										<Button variant="outline" className="self-start" disabled={!!busy} onClick={() => void load()}>Try again</Button>
-									</>
+								{team?.error && <Problem>Who has access isn't known right now. {team.error}</Problem>}
+								{(team?.error || unsure.length > 0) && (
+									<Button
+										variant="outline"
+										className="self-start"
+										disabled={!!busy}
+										onClick={() => {
+											heading.current?.focus();
+											void load();
+										}}
+									>
+										Refresh list
+									</Button>
 								)}
-								{team?.people?.length === 0 && <p className="text-muted-foreground">Nobody yet.</p>}
+								{team?.people?.length === 0 && !unsure.length && <p className="text-muted-foreground">Nobody yet.</p>}
 								{!!team?.people?.length && (
 									<ul className="flex flex-col gap-2">
 										{team.people.map((person) => {
