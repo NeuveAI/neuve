@@ -15,10 +15,12 @@ import {
 import { IconArrowUpRight, IconCheck, IconCopy, IconLoader, IconUsers } from "@ace/ui/icons";
 import { type Diagnostics, TEAM_ASK_EXPIRES, type TeamPeer } from "@ace/host/protocol";
 
+import { here } from "./desktop";
 import { host } from "./host";
 import { useDiagnostics } from "./host-settings";
 import { type Invite as Team, link, page, parse } from "./invite";
 import { Link, Row, Status, Value, when } from "./settings-layout";
+import { parseTeamLink } from "./team-link";
 
 const DOCS = "https://github.com/githubnext/ace/blob/main/docs/setup.md";
 export const TEAM_SETUP = "ace:team-setup";
@@ -105,6 +107,7 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 							<DirectoryHosts directory={directory} self={checked?.tailscale.name} />
 						</div>
 						<Nearby peers={peers} onJoined={onClose} team={new URL(directory.url!).host} />
+						<OpenTeamLink />
 						<Footer
 							back={
 								<Button variant="ghost" onClick={() => setStep("directory")}>
@@ -143,6 +146,7 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 								sent you.
 							</Choice>
 						</div>
+						<OpenTeamLink />
 						<Footer
 							back={<Button variant="ghost" onClick={onClose}>Just me for now</Button>}
 							next={
@@ -283,6 +287,47 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 				)}
 			</DialogContent>
 		</Dialog>
+	);
+}
+
+/**
+ * Opens a hosted service's link in the browser, where the person signs in. This host isn't asked to
+ * join anything: only the link's own origin and channel are opened, with no referrer or opener.
+ */
+export function OpenTeamLink() {
+	const id = useId();
+	const [text, setText] = useState("");
+	const link = parseTeamLink(text);
+	return (
+		<form
+			className="flex flex-col gap-2 rounded-md border border-border/70 px-3 py-3"
+			onSubmit={(event) => {
+				event.preventDefault();
+				if (link) window.open(link, "_blank", "noopener,noreferrer");
+			}}
+		>
+			<label htmlFor={id} className="text-sm font-medium">Open a team link</label>
+			<div className="flex gap-2">
+				<Input
+					{...RAW}
+					id={id}
+					inputMode="url"
+					aria-describedby={`${id}-note`}
+					aria-invalid={!!text.trim() && !link}
+					placeholder="https://team.example.com"
+					value={text}
+					onChange={(event) => setText(event.target.value)}
+				/>
+				<Button type="submit" variant="outline" disabled={!link}>Open</Button>
+			</div>
+			<p id={`${id}-note`} role="status" className="text-xs leading-5 break-words text-muted-foreground">
+				{link
+					? `Opens ${new URL(link).host} in your browser. Nothing from ${here} is sent.`
+					: text.trim()
+					? "Use the https:// link your team sent, with nothing added to it."
+					: "For a team that hosts Neuve. You sign in there with GitHub."}
+			</p>
+		</form>
 	);
 }
 

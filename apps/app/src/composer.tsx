@@ -16,6 +16,7 @@ import {
 	type ChatMode,
 	type Effort,
 	MAX_IMAGES,
+	type ModelOption,
 	type ModelRef,
 	type PendingModel,
 	type QueuedMessage,
@@ -34,7 +35,9 @@ import { useAgentAvatar } from "./agent-avatar";
 import { mentionable } from "./build-card";
 import { agentMode, askMode, useChatMode } from "./composer-mode";
 import { host } from "./host";
+import { hosted } from "./hosted";
 import { attachments } from "./attachments";
+import { key } from "./listed-models";
 import { useModelChoice, useModels } from "./model-choice";
 
 const AGENT_MODE = {
@@ -60,10 +63,17 @@ const UNKNOWN_MODES = [{ id: "chat", name: "Chat", placeholder: "Message the cha
 /** The latest pick in this client, as `provider/id` or `auto`; new channels start on it. */
 export const LAST_MODEL = `ace:last-model:${host.url}`;
 
-export function lastModel(): ModelRef | undefined {
+/**
+ * The model a new channel starts on, or undefined for Automatic. A team can withdraw a model after
+ * it was picked here, so on a hosted service only a pick it still offers counts.
+ */
+export async function lastModel(): Promise<ModelRef | undefined> {
 	try {
 		const value: unknown = JSON.parse(localStorage.getItem(LAST_MODEL) || "null");
 		if (typeof value !== "string" || value === "auto") return;
+		const offered = !hosted
+			|| (await host.request<ModelOption[]>({ op: "models" })).some((model) => key(model) === value);
+		if (!offered) return;
 		const [provider, ...rest] = value.split("/");
 		return { provider: provider!, modelId: rest.join("/") };
 	} catch {
@@ -417,7 +427,9 @@ export function Composer(
 						</Button>
 					)}
 				>
-					{modelError || "Add a provider to use Neuve. You can still send messages in Chat mode."}
+					{modelError || (hosted
+						? "The team's model account isn't available. You can still send messages in Chat mode."
+						: "Add a provider to use Neuve. You can still send messages in Chat mode.")}
 				</Notice>
 			)}
 		</>

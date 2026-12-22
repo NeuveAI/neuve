@@ -15,6 +15,7 @@ import {
 
 import { type Ask, publish, useDetails } from "./details";
 import { host } from "./host";
+import { hosted } from "./hosted";
 
 function create(draft: boolean) {
 	return `Open a ${
@@ -65,12 +66,13 @@ function dirty(changes: Changes) {
 /**
  * Git and pull request actions for a chat's lane. Each one asks the chat's agent, which works in
  * the lane and pushes its branch with plain Git, so a click never bypasses the repository's
- * own pull request instructions. They're offered only while the agent could take the request now.
+ * own pull request instructions. They're offered only while the agent could take the request now,
+ * and never on a hosted service, which refuses them.
  */
 export function useGit(channel: Listing, chat: number, user: string) {
 	const { info, changes, pull, shared, asked } = useDetails(channel.id);
 	const busy = !!info?.chats.find((value) => value.id === chat)?.busy;
-	const ready = !!info && !busy && (shared !== false || channel.owner === user);
+	const ready = !hosted && !!info && !busy && (shared !== false || channel.owner === user);
 	const changed = !!changes && (changes.files.length > 0 || !!changes.dirs);
 	// The agent acts with the channel owner's GitHub account, which can't push to or ready another
 	// author's pull request; an unknown login offers them anyway.

@@ -33,8 +33,9 @@ import { useAgentAvatar } from "./agent-avatar";
 import { AGENT_ALIAS } from "./agent-mention";
 import type { Attention } from "./attention";
 import { LAST_MODEL, Notice } from "./composer";
-import { listed } from "./listed-models";
+import { key, listed } from "./listed-models";
 import { desktop, here } from "./desktop";
+import { hosted } from "./hosted";
 import { itemRef, prompt, StateIcon } from "./github";
 import { useGithub } from "./github-cache";
 import { host } from "./host";
@@ -353,11 +354,12 @@ export function Dashboard(
 		onInit: () => Promise<void>;
 		onProject: (id: string) => void;
 		onRemove: (repo: SessionSidebarRepo) => void;
-		onOpen: () => void;
-		onClone: () => void;
+		onOpen?: () => void;
+		onClone?: () => void;
 		onChannel: (channel: Listing) => void;
 		onCreate: (text?: string, onCreated?: () => void, cloud?: boolean, items?: GitHubExternalRef[]) => Promise<void>;
-		onProviders: () => void;
+		/** Absent where the person can't set up a model provider. */
+		onProviders?: () => void;
 		/** The cloud compute beta is on and this project has a GitHub repository. */
 		cloud?: boolean;
 	},
@@ -406,7 +408,7 @@ export function Dashboard(
 			(value) => active && setModels(value),
 			() => active && setModels(undefined),
 		);
-		host.request<Settings>({ op: "settings" }).then(
+		if (!hosted) host.request<Settings>({ op: "settings" }).then(
 			(value) => active && setAutomatic(value.automatic),
 			() => active && setAutomatic(undefined),
 		);
@@ -419,7 +421,9 @@ export function Dashboard(
 	// `create` starts a local channel on this pick, which a pick in any chat's composer also sets.
 	const [stored, setModel] = useLocalStorage(LAST_MODEL, "auto");
 	const accounts = useSyncExternalStore(host.subscribe, () => host.accounts);
-	const { rows, picked: model } = listed(place === "local" && models || [], stored, accounts);
+	const { rows, picked } = listed(place === "local" && models || [], stored, accounts);
+	// A hosted service starts a channel on Automatic once the team withdraws the picked model.
+	const model = hosted && !rows.some((value) => key(value) === picked) ? "auto" : picked;
 	const choices = rows.length
 		? rows.map(pickerChoice)
 		: undefined;
@@ -433,7 +437,7 @@ export function Dashboard(
 	async function start(text?: string) {
 		if (busy) return;
 		// Its agent would fail for want of a key; setup keeps the text for sending after.
-		if (unprovided) return onProviders();
+		if (unprovided) return onProviders?.();
 		setBusy(true);
 		try {
 			await onCreate(text, () => {
@@ -533,18 +537,20 @@ export function Dashboard(
 					/>
 					{unprovided && (
 						<Notice
-							action={
+							action={onProviders && (
 								<Button size="sm" variant="outline" onClick={onProviders}>
 									Set up a provider
 								</Button>
-							}
+							)}
 						>
-							Add a model provider's API key so Neuve can work on {project.label}.
+							{onProviders
+								? `Add a model provider's API key so Neuve can work on ${project.label}.`
+								: `The team's model account isn't available, so Neuve can't work on ${project.label} yet.`}
 						</Notice>
 					)}
 				</div>
 			)}
-			{project.repo && (
+			{project.repo && !hosted && (
 				<Section
 					title="Pick back up"
 					action={

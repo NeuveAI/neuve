@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent } from "react";
 
 import {
+	DropdownMenuItem,
 	Nav,
 	NavList,
 	NavListLink,
@@ -12,12 +13,13 @@ import {
 import { IconHash, IconHome, IconIssue, IconPullRequest } from "@ace/ui/icons";
 
 import { desktop } from "./desktop";
+import { hosted } from "./hosted";
 import { share } from "./window-storage";
 
 export type Page = "dashboard" | "channels" | "issues" | "prs";
 export type PageNavigationOrigin = "startup" | "user";
 
-export function Navigation({ page, user, github, repo, onPage, onSettings }: {
+export function Navigation({ page, user, github, repo, onPage, onSettings, onSignOut }: {
 	page: Page;
 	user: string;
 	/** Shows the owner's GitHub avatar; initials without one. */
@@ -26,12 +28,18 @@ export function Navigation({ page, user, github, repo, onPage, onSettings }: {
 	repo: boolean;
 	onPage: (page: Page) => void;
 	onSettings: () => void;
+	/** Ends the browser's session on a hosted service; a person's own host has none to end. */
+	onSignOut?: () => void;
 }) {
 	return (
 		<Nav
 			// Until the host names its user, any initials would be a placeholder's, so Neuve's mark holds the place.
 			footer={user
-				? <UserMenu name={user} handle={github} side="right" onSettings={onSettings} />
+				? (
+					<UserMenu name={user} handle={github} side="right" onSettings={onSettings}>
+						{onSignOut && <DropdownMenuItem onClick={onSignOut}>Sign out</DropdownMenuItem>}
+					</UserMenu>
+				)
 				: (
 					<span role="img" aria-label="Neuve" className="grid size-7.75 place-items-center">
 						<span
@@ -174,7 +182,7 @@ export function WindowControls({ onOpen, onClone, onSettings, onPage, connected 
 					"3": "issues",
 					"4": "prs",
 				})[event.key];
-			if (!action) return;
+			if (!action || (hosted && action === "project-open")) return;
 			event.preventDefault();
 			run(action);
 		}
