@@ -21,6 +21,8 @@ import { configure } from "@ace/host/host-config";
 import { config as native } from "@ace/host/config";
 import { laneWorkspaceEnvironment } from "@ace/host/lane-workspace";
 import { SOL_ROUTE } from "../../../packages/harness/src/route.ts";
+import { emptyRouting, Endpoint, endpointRef } from "@neuve/runtime/routing";
+import { neuveFolder } from "../../../packages/runtime/src/store/files.ts";
 
 const inheritedWorkspace = {
   ACE_HOME: "/owner/host",
@@ -32,6 +34,114 @@ const inheritedWorkspace = {
   NEUVE_WORKSPACE_PROFILE: JSON.stringify(PI_TRANSITION_STORAGE_PROFILE),
   NEUVE_WORKSPACE_SOURCE: "/owner/source",
 };
+
+// An operator's machine may also have personal channels, accounts and pending reviews.
+test("the hosted launcher opens only its project on the managed model without rearming personal work", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "neuve-service-")));
+  const source = await realpath(join(import.meta.dir, "../../.."));
+  const file = join(root, "hosted.json");
+  const policy = join(neuveFolder(root), "routing");
+  const managed = join(root, "team.json");
+  try {
+    const config = emptyRouting();
+    const endpoint = Endpoint.parse({
+      id: "team",
+      baseUrl: "https://team.example/v1",
+      auth: "none",
+      location: "remote",
+      modelId: "model",
+      contextWindow: 32768,
+      maxOutputTokens: 2048,
+      verified: {
+        at: new Date().toISOString(),
+        modelId: "model",
+        tools: true,
+        usage: true,
+        structured: true,
+      },
+    });
+    const ref = endpointRef(endpoint);
+    config.endpoints.push(endpoint);
+    Object.assign(config.policy, {
+      enabled: true,
+      allowedModels: [ref],
+      defaultModel: ref,
+    });
+    await mkdir(policy, { recursive: true, mode: 0o700 });
+    const write = (path: string, value: unknown) =>
+      writeFile(path, JSON.stringify(value), { mode: 0o600 });
+    await write(managed, config);
+    await write(join(policy, "policy.json"), { version: 1, managed });
+    await write(file, {
+      origin: "https://team.example",
+      port: 9081,
+      clientId: "example",
+      clientSecret: "service-key",
+      members: [42],
+    });
+    // Keep storage, the model policy and workspace configuration real. Substitute the build and OS listeners.
+    const child = Bun.spawnSync(
+      [
+        process.execPath,
+        "--no-env-file",
+        "--preload",
+        join(source, "apps/neuve-host/tests/fixtures/memory-secrets.ts"),
+        "-e",
+        `
+      import {spyOn} from "bun:test";
+      import {dirname, join} from "node:path";
+      import * as runtime from "./src/isolate-runtime.ts";
+      import * as host from "@ace/host/host";
+      import * as accounts from "./src/workspace-chat-runtime.ts";
+      import * as reviews from "./src/review-worker.ts";
+      const spawn = Bun.spawn.bind(Bun);
+      spyOn(Bun,"spawn").mockImplementation((args,opts) => spawn(args.includes("vite") ? ["mkdir","-p",join(dirname(args[args.indexOf("--config")+1]),"dist")] : args,opts));
+      spyOn(runtime,"isolateState").mockReturnValue("ready");
+      const personal = spyOn(accounts,"productionChatSources").mockImplementation(()=>{throw Error("personal accounts")});
+      const rearm = spyOn(reviews,"rearmWaitingReviews").mockResolvedValue(undefined);
+      spyOn(host,"startHost").mockImplementation(async ({config,hosted,models})=>{
+        console.log(JSON.stringify({home:config.home,project:hosted.project,models:models(),model:config.model,workerSecret:JSON.stringify(config).includes("service-key")}));
+        process.emit("SIGTERM");
+        return { close: async()=>{} };
+      });
+      const {runWorkspaceCli}=await import("./src/workspace-cli.ts");
+      process.exitCode = await runWorkspaceCli(["--hosted",${JSON.stringify(file)},"--repo",${JSON.stringify(source)},"--source",${JSON.stringify(source)},"--profile","local"]);
+      if(personal.mock.calls.length || rearm.mock.calls.length) throw Error("personal startup during hosted launch");
+    `,
+      ],
+      {
+        cwd: join(source, "apps/neuve-cli"),
+        env: {
+          HOME: root,
+          PATH: process.env.PATH,
+          USER: "service",
+          TMPDIR: root,
+        },
+        stderr: "pipe",
+        timeout: 30000,
+      },
+    );
+    expect(child.exitCode, child.stderr.toString()).toBe(0);
+    const [launch, ready] = child.stdout
+      .toString()
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(launch).toEqual({
+      home: expect.stringMatching(/\/neuve-hosted$/),
+      project: source,
+      model: ref,
+      models: [{ ...ref, efforts: [] }],
+      workerSecret: false,
+    });
+    expect(ready).toEqual({
+      "neuve-host": "ready",
+      web: "https://team.example",
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 35000);
 
 // Why: the selected Bun must avoid Vite probe hangs and match the version the checks run on.
 test("workspace accepts only Bun 1.4.4 before starting Vite", async () => {
@@ -143,7 +253,10 @@ test("a workspace uses its profile for host identity and honors explicit HTTPS p
     });
     expect(() =>
       workspaceConfiguration({
-        ...input,
+        storage,
+        profile,
+        source: root,
+        user: "team",
         port: 0,
         environment: { PATH: "" },
         hosted: {

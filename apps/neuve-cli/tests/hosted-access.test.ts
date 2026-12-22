@@ -1,6 +1,13 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmod, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdtemp,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hostedAccess } from "../src/hosted-access.ts";
@@ -16,10 +23,12 @@ const settings = {
 };
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {
+  setSystemTime();
   for (const close of cleanup.splice(0)) await close();
 });
 
 async function setup(id = 42) {
+  const account = { login: "Helper", id };
   const dir = await mkdtemp(join(tmpdir(), "neuve-team-"));
   const file = join(dir, "team.json");
   const stop = new AbortController();
@@ -56,7 +65,7 @@ async function setup(id = 42) {
       expect(new Headers(init.headers).get("authorization")).toBe(
         "Bearer temporary",
       );
-      return Response.json({ login: "Helper", id });
+      return Response.json(account);
     },
   );
   const request = (
@@ -71,8 +80,8 @@ async function setup(id = 42) {
         headers: { host: "team.example", cookie, ...headers },
       }),
     );
-  async function begin(path = "/auth/login?channel=" + channel) {
-    const start = (await request(path)) as Response;
+  async function begin(path = "/auth/login?channel=" + channel, previous = "") {
+    const start = (await request(path, previous)) as Response;
     expect(start.status).toBe(303);
     const redirect = new URL(start.headers.get("location")!);
     expect(redirect.origin + redirect.pathname).toBe(
@@ -104,11 +113,21 @@ async function setup(id = 42) {
       expect(header).toContain(attr);
     return header.split(";")[0]!;
   }
-  return { request, begin, login, access, file, stop, calls: () => calls };
+  return {
+    request,
+    begin,
+    login,
+    access,
+    file,
+    stop,
+    account,
+    calls: () => calls,
+  };
 }
 
 test("login binds the callback to the browser and consumes it once", async () => {
   const { request, begin, calls, access } = await setup();
+  expect(access.bind).toBe("127.0.0.1");
   const { path, cookie } = await begin();
   expect(((await request(path)) as Response).status).toBe(400);
   expect(((await request(path + "wrong", cookie)) as Response).status).toBe(
@@ -120,6 +139,66 @@ test("login binds the callback to the browser and consumes it once", async () =>
   expect(calls()).toBe(2);
   expect(JSON.stringify(access)).not.toContain(settings.clientSecret);
 });
+
+test("anonymous sign-in starts cannot exhaust or evict another browser's challenge", async () => {
+  const { request, begin, calls } = await setup();
+  const attempt = await begin();
+  for (let i = 0; i < 1100; i++) {
+    const response = (await request("/auth/login")) as Response;
+    expect(response.status).toBe(303);
+  }
+  const second = (await request("/auth/login")) as Response;
+  expect(second.status).toBe(303);
+  const changed = attempt.cookie.replace(channel, "ffffffffffffffff");
+  expect(((await request(attempt.path, changed)) as Response).status).toBe(400);
+  expect(calls()).toBe(0);
+  expect(
+    ((await request(attempt.path, attempt.cookie)) as Response).status,
+  ).toBe(303);
+});
+
+test("a managed GitHub login is admitted by number and expires even after the host sleeps", async () => {
+  const { request, login, begin, account, calls } = await setup();
+  account.login = "alex_company";
+  const browser = await login();
+  const person = await request("/ws", browser);
+  if (!person || person instanceof Response) throw new Error("Missing session");
+  expect(person.github).toBe(account.login);
+  const attempt = await begin();
+  setSystemTime(Date.now() + 11 * 60 * 1000);
+  expect(
+    ((await request(attempt.path, attempt.cookie)) as Response).status,
+  ).toBe(400);
+  expect(calls()).toBe(2);
+  expect(person.valid()).toBe(true);
+  setSystemTime(Date.now() + 8 * 60 * 60 * 1000);
+  expect(person.valid()).toBe(false);
+  expect(await request("/ws", browser)).toBeUndefined();
+});
+
+for (const id of [42, 43]) {
+  test(
+    "the previous socket ends after a cross-site callback even without its Strict cookie, returning as " +
+      id,
+    async () => {
+      const { request, begin, login, account } = await setup();
+      const original = await login();
+      const person = await request("/ws", original);
+      if (!person || person instanceof Response)
+        throw new Error("Missing session");
+      const { path, cookie } = await begin("/auth/login", original);
+      expect(cookie).not.toContain(original.split("=")[1]!);
+      expect(person.valid()).toBe(true);
+      account.id = id;
+      const response = (await request(path, cookie)) as Response;
+      expect(response.headers.get("location")).toBe(
+        id === 42 ? "/" : "/?denied=1",
+      );
+      expect(person.revoked.aborted).toBe(true);
+      expect(await request("/ws", original)).toBeUndefined();
+    },
+  );
+}
 
 test("only admitted GitHub IDs can establish a session, regardless of login spelling", async () => {
   const { request, begin, access } = await setup(43);
@@ -196,6 +275,20 @@ test("the public origin is exact, return links stay local and secrets must be pr
     ((await request(path, cookie)) as Response).headers.get("location"),
   ).toBe("/");
   const open = () => hostedAccess(file, "/project", stop.signal);
+  await symlink(file, file + ".link");
+  expect(() => hostedAccess(file + ".link", "/project", stop.signal)).toThrow(
+    /private/,
+  );
+  if (process.getuid && process.getuid() !== 0) {
+    const different = spyOn(process, "getuid").mockReturnValue(
+      process.getuid() + 1,
+    );
+    try {
+      expect(open).toThrow(/private/);
+    } finally {
+      different.mockRestore();
+    }
+  }
   await chmod(file, 0o644);
   expect(open).toThrow(/private/);
   await chmod(file, 0o600);
@@ -208,4 +301,22 @@ test("the public origin is exact, return links stay local and secrets must be pr
     await writeFile(file, JSON.stringify({ ...settings, origin: invalid }));
     expect(open).toThrow(/hosted/);
   }
+});
+
+test("changing the origin disables existing access without a reconnect", async () => {
+  const { request, login, file } = await setup();
+  const cookie = await login();
+  const person = await request("/ws", cookie);
+  if (!person || person instanceof Response) throw new Error("Missing session");
+  const revoked = new Promise<void>((resolve) =>
+    person.revoked.addEventListener("abort", () => resolve(), { once: true }),
+  );
+  await writeFile(
+    file + ".new",
+    JSON.stringify({ ...settings, origin: "https://other.example" }),
+    { mode: 0o600 },
+  );
+  await rename(file + ".new", file);
+  await revoked;
+  expect(await request("/ws", cookie)).toBeUndefined();
 });

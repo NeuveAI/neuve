@@ -258,7 +258,9 @@ async function workspace(args: readonly string[]): Promise<number> {
       );
     throw error;
   });
-  const route = settingsRoute();
+  const startup = values.hosted
+    ? { hosted: values.hosted }
+    : { route: settingsRoute() };
   const user = values.user ?? process.env.USER ?? process.env.LOGNAME;
   if (
     !user ||
@@ -353,6 +355,7 @@ async function workspace(args: readonly string[]): Promise<number> {
             signal: abort.signal,
           }),
         };
+        const { route } = startup;
         const env = {
           ...webEnvironment({
             ...environment,
@@ -371,7 +374,7 @@ async function workspace(args: readonly string[]): Promise<number> {
                 NEUVE_OPENAI_TOKEN_COMMAND:
                   environment.NEUVE_OPENAI_TOKEN_COMMAND,
               }),
-          ...(route.provider === "anthropic" &&
+          ...(route?.provider === "anthropic" &&
           environment[route.credentialVariable] !== undefined
             ? {
                 [route.credentialVariable]:
@@ -512,11 +515,15 @@ async function workspace(args: readonly string[]): Promise<number> {
     if (!coding) throw new Error("The coding home is unavailable");
     return aceReviewDestination(coding.url, project, reference, back);
   };
-  try {
-    const hosted = values.hosted
-      ? hostedAccess(values.hosted, repository, abort.signal)
-      : undefined;
-    const team = hosted && hostedModels();
+  const launch = {
+    storage,
+    environment,
+    profile,
+    ...(source === undefined ? {} : { source }),
+    user,
+    port: hostPort,
+  };
+  const openPersonal = async (route: ReturnType<typeof settingsRoute>) => {
     const app = await buildCodingUi();
     configureReviewRoutes(resolveReview);
     const chatSources = productionChatSources({
@@ -537,20 +544,7 @@ async function workspace(args: readonly string[]): Promise<number> {
       },
     );
     const configuration = workspaceConfiguration({
-      storage,
-      environment,
-      profile,
-      ...(source === undefined ? {} : { source }),
-      user,
-      port: hostPort,
-      ...(hosted && team
-        ? {
-            hosted: {
-              guestRuntime: hosted.guestRuntime,
-              model: team.defaultModel,
-            },
-          }
-        : {}),
+      ...launch,
       route,
       app,
     });
@@ -561,8 +555,7 @@ async function workspace(args: readonly string[]): Promise<number> {
     // The signed-out browser asks the running host which command opens it.
     if (installed) native.command = "neuve ace";
     host = await startHost({
-      loopback: !!hosted || (values.loopback ?? false),
-      ...(hosted ? { hosted } : {}),
+      loopback: values.loopback ?? false,
       ...nativeReviewCallbacks(
         async (project, reference) => {
           const web = await ensureReviewWeb(project);
@@ -599,17 +592,14 @@ async function workspace(args: readonly string[]): Promise<number> {
             ? claudeDefaultModel(route, chatSources.statuses.current())
             : routeModelRef(route),
       },
-      models: () =>
-        hosted
-          ? hostedModels().models
-          : [
-              ...routeHostModels(route, () =>
-                route.provider === "claude"
-                  ? []
-                  : getSupportedThinkingLevels(routeModel(route)),
-              ),
-              ...chatModels.current(),
-            ],
+      models: () => [
+        ...routeHostModels(route, () =>
+          route.provider === "claude"
+            ? []
+            : getSupportedThinkingLevels(routeModel(route)),
+        ),
+        ...chatModels.current(),
+      ],
       ...{
         async reviewHistory(query: ReviewHistoryQuery) {
           const reviews = await reviewHistory(query);
@@ -750,18 +740,37 @@ async function workspace(args: readonly string[]): Promise<number> {
       repo: values.repo,
     });
     await writeWorkspaceRuntime(profile, source, config, ready.web);
-    writeSync(
-      1,
-      `${JSON.stringify(hosted ? { "neuve-host": "ready", web: hosted.origin } : ready)}\n`,
-    );
+    writeSync(1, `${JSON.stringify(ready)}\n`);
     if (profile.isolatedProject && process.connected) process.send?.(ready);
-    if (!hosted)
-      void chatSources.checkAccounts().catch((error: unknown) => {
-        if (!abort.signal.aborted)
-          console.warn(
-            `neuve workspace: could not check accounts: ${message(error)}`,
-          );
+    void chatSources.checkAccounts().catch((error: unknown) => {
+      if (!abort.signal.aborted)
+        console.warn(
+          `neuve workspace: could not check accounts: ${message(error)}`,
+        );
+    });
+  };
+  try {
+    if (startup.hosted !== undefined) {
+      const hosted = hostedAccess(startup.hosted, repository, abort.signal);
+      const { defaultModel } = hostedModels();
+      const configuration = workspaceConfiguration({
+        ...launch,
+        hosted: { guestRuntime: hosted.guestRuntime, model: defaultModel },
+        app: await buildCodingUi(),
       });
+      configureRuntime({ channelProvenance: true });
+      host = await startHost({
+        config: configuration,
+        hosted,
+        models: () => hostedModels().models,
+      });
+      writeSync(
+        1,
+        JSON.stringify({ "neuve-host": "ready", web: hosted.origin }) + "\n",
+      );
+    } else {
+      await openPersonal(startup.route);
+    }
     await done;
   } catch (error) {
     if (!stopping || failure !== undefined) failure ??= error;
