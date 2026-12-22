@@ -11,6 +11,7 @@ import type { HostRequest as NativeHostRequest } from "./protocol";
 import * as catalog from "./catalog";
 import { Connection } from "./client";
 import * as projects from "./projects";
+import * as served from "./directory-server";
 import * as reviewProjects from "./review-projects";
 import * as github from "./review-github";
 import { handoff, nativeHandoff, validateNative, pullHandoff } from "./review";
@@ -82,6 +83,9 @@ export async function dispatchGateway(
 			return await projects.folders(request.path);
 		case "folder-create":
 			return await projects.createFolder(request.parent, request.name);
+		case "directory-storage":
+			await served.relocate(request.folder);
+			return settingsChanged?.();
 		case "vm-storage":
 			return await vmStorage();
 		case "vm-configure":

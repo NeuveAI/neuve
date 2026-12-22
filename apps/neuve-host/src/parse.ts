@@ -78,7 +78,6 @@ z.strictObject({op: z.literal("key-forget"), name: z.string()}),
 z.strictObject({op: z.literal("directory-set"), url: z.string().nullable(), secret: z.string().optional()}),
 z.strictObject({op: z.literal("directory-serve"), serve: z.boolean(), folder: folderPath.optional()})
 	.refine(value => value.serve || value.folder === undefined),
-z.strictObject({op: z.literal("directory-storage"), folder: folderPath.nullable()}),
 z.strictObject({op: z.literal("team-deploy")}),
 z.strictObject({op: z.literal("team-invite")}),
 z.strictObject({op: z.literal("team-peers")}),
@@ -155,6 +154,7 @@ z.strictObject({
 	parent: folderPath,
 	name: z.string().trim().min(1).max(255).regex(/^(?!\.{1,2}$)[^/\\\0\r\n]+$/),
 }),
+z.strictObject({ op: z.literal("directory-storage"), folder: folderPath.nullable() }),
 z.strictObject({ op: z.literal("vm-storage") }),
 z.strictObject({
 	op: z.literal("vm-configure"),

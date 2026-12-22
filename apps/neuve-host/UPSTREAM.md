@@ -21,6 +21,9 @@ The boundary rules that hold today:
 - `apps/neuve-host/src/compute.ts`
 - `apps/neuve-host/src/config.ts`
 - `apps/neuve-host/src/desktop.ts`
+- `apps/neuve-host/src/diagnostics.ts`
+- `apps/neuve-host/src/directory-server.ts`
+- `apps/neuve-host/src/directory.ts`
 - `apps/neuve-host/src/environment.ts`
 - `apps/neuve-host/src/gateway-client.ts`
 - `apps/neuve-host/src/gateway.ts`

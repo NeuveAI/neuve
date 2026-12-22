@@ -8,6 +8,7 @@ import {configureRuntime} from "../src/runtime-hooks";
 import {dispatchGateway} from "../src/gateway-extensions";
 import * as catalog from "../src/catalog";
 import {projectId, type HostRequest} from "../src/protocol";
+import type {HostRequest as GatewayRequest} from "../src/extension-protocol";
 import {Connection} from "../src/client";
 import type {Gateway} from "../src/gateway";
 import {parseHostFrame} from "../src/host-frame";
@@ -116,7 +117,7 @@ test("the gateway resolves authors and rechecks a peer's channel access after un
 			const data: Client = {user, peer, local: !peer, disconnected: new AbortController(),
 				channels: new Map(), remotes: new Map(), terminals: new Map(), pulls: new Map()};
 			const connection = {data, send, readyState: WebSocket.OPEN};
-			return {connection, async request(request: HostRequest) {
+			return {connection, async request(request: GatewayRequest) {
 				const requestId = ++id;
 				await Reflect.apply(message, handler, [connection, JSON.stringify({id: requestId, ...request})]);
 				return send.mock.calls.map(([frame]) => parseHostFrame(frame))

@@ -538,7 +538,6 @@ const keychainOps = new Set<HostRequest["op"]>([
 	"key-forget",
 	"directory-set",
 	"directory-serve",
-	"directory-storage",
 	"team-deploy",
 	"team-invite",
 	"team-ask",
@@ -898,9 +897,6 @@ async function handle(
 			settingsChanged();
 			return removed;
 		}
-		case "directory-storage":
-			await served.relocate(request.folder);
-			return settingsChanged();
 		case "directory-serve": {
 			if (!request.serve) {
 				served.remove();

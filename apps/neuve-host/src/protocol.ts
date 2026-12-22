@@ -489,7 +489,6 @@ export type HostRequest =
 	 * Answers with its URL; teammates' hosts join it from this host's hello.
 	 */
 	| { op: "directory-serve"; serve: boolean; folder?: string }
-	| { op: "directory-storage"; folder: string | null }
 	/**
 	 * Deploy the tailnet's directory to the owner's Cloudflare account, then join it. Answers with
 	 * the directory URL and the secret to send teammates.
