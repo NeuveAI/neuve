@@ -34,17 +34,20 @@ function content(data: Uint8Array<ArrayBuffer> | string, session?: HostedSession
 	if (!session) return typeof data === "string" ? Uint8Array.fromBase64(data) : data;
 	const { revoked } = session.principal;
 	let offset = 0;
-	let detach: () => void;
+	let abort: () => Promise<void>;
+	const detach = () => revoked.removeEventListener("abort", abort);
 	return new ReadableStream<Uint8Array>({
 		start(controller) {
-			const stop = () => controller.close();
-			revoked.addEventListener("abort", stop, { once: true });
-			detach = () => revoked.removeEventListener("abort", stop);
+			// Stop producing bytes immediately. Let queued writes drain for 50 ms before
+			// Bun resets the socket, or macOS can lose the reset and leave fetch waiting.
+			let stopping: Promise<void> | undefined;
+			abort = () => stopping ??= Bun.sleep(50).then(() => controller.error(new DOMException("The session ended.", "AbortError")));
+			revoked.addEventListener("abort", abort, { once: true });
 		},
 		pull(controller) {
 			if (!active(session)) {
 				detach();
-				return controller.close();
+				return abort();
 			}
 			// A single 64 KiB pull bounds queued bytes and keeps base64 groups intact.
 			const end = Math.min(offset + 64 * 1024, data.length);
@@ -57,7 +60,7 @@ function content(data: Uint8Array<ArrayBuffer> | string, session?: HostedSession
 				controller.close();
 			}
 		},
-		cancel() { detach(); },
+		cancel: detach,
 	}, { highWaterMark: 0 });
 }
 
