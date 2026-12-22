@@ -117,7 +117,7 @@ class Isolation(unittest.TestCase):
                             os._exit(1)
                     self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), -signal.SIGKILL)
                     self.assertFalse(self.path.exists())
-                    pending, = guests.glob(".neuve-pending-*")
+                    pending, = guests.glob(f".neuve-pending-{pid}-*")
                     self.assertTrue((pending / "client").is_file())
                     self.assertEqual((pending / "disk.qcow2").read_bytes(), b"disk")
                     link = guests / f".neuve-pending-{pid}-link"
