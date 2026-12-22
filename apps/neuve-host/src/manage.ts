@@ -295,9 +295,11 @@ async function settled(record: catalog.Listing): Promise<catalog.Listing> {
 async function disposeIsolates(record: catalog.Listing, abandon = false): Promise<string | undefined> {
 	try {
 		const lanes = catalog.paths(record.id).lanes;
+		const root = host.isolates ?? join(config.home, "isolates");
 		const kept = await teardownChannel({
 			admit: acquireAgent,
-			root: host.isolates ?? join(config.home, "isolates"), absent: !host.isolates, abandon, left: !record.isolated, channel: record.id, project: record.project, log,
+			root, absent: !host.isolates, abandon, left: !record.isolated, channel: record.id, project: record.project, log,
+			...(host.hosted ? { container: { root, acceleration: host.guestRuntime } } : {}),
 			// As the channel's worker names them, so a lane's snapshot is keyed by its branch.
 			...(host.lanes && lanes ? { lanes: { lanes, name: record.prefix || record.name } } : {}),
 		});

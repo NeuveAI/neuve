@@ -1,0 +1,33 @@
+FROM docker.io/oven/bun:1.4.4 AS tools
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN git config --system --add safe.directory /neuve/mirror && git config --system --add safe.directory '/neuve/mirror/modules/*'
+RUN bun add --global @openai/codex@0.174.0
+
+FROM tools AS rootfs
+RUN apt-get update && apt-get install -y --no-install-recommends openssh-server busybox util-linux && \
+    rm -rf /var/lib/apt/lists/* /etc/ssh/ssh_host_* && usermod -p '*' root
+COPY --chmod=755 apps/neuve-host/guest/init /sbin/neuve-init
+
+FROM docker.io/library/debian:trixie-slim AS build
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    linux-image-amd64 initramfs-tools busybox e2fsprogs qemu-utils
+RUN set -eu; mkdir /guest; kernel=$(ls /lib/modules); \
+    printf 'MODULES=list\nBUSYBOX=y\n' > /etc/initramfs-tools/conf.d/guest; \
+    printf '%s\n' virtio_pci virtio_blk virtio_console virtio_rng 9pnet_virtio 9p ext4 > /etc/initramfs-tools/modules; \
+    cp "/boot/vmlinuz-$kernel" /guest/vmlinuz; mkinitramfs -o /guest/initrd "$kernel"
+COPY --from=rootfs / /rootfs/
+# Build the filesystem directly from the OCI stage without mounting a loop device.
+RUN truncate -s 16G /root.raw && mkfs.ext4 -q -m 0 -d /rootfs /root.raw && \
+    qemu-img convert -f raw -O qcow2 -c /root.raw /guest/root.qcow2 && rm /root.raw
+
+FROM scratch AS guest
+COPY --from=build /guest/ /opt/neuve/guest/
+COPY apps/neuve-host/guest/guest.py /opt/neuve/guest/guest.py
+
+FROM docker.io/library/debian:trixie-slim AS controller
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    ca-certificates git git-lfs jq openssh-client openssl procps python3 qemu-system-x86 qemu-utils util-linux && \
+    rm -rf /var/lib/apt/lists/*
+COPY --from=tools /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=guest /opt/neuve/guest/ /opt/neuve/guest/
+USER 33:33

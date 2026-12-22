@@ -105,6 +105,7 @@ const isolationLanes = config.lanes && paths.lanes ? { lanes: paths.lanes, name:
 const neuve = runtimeHooks().worker?.neuve;
 const isolated = isolatesRoot ? isolates({
 	root: isolatesRoot,
+	...(config.hosted ? { container: { root: isolatesRoot, acceleration: config.guestRuntime } } : {}),
 	channel: id,
 	project: record.project,
 	checkCommand: (chat, lane, command, folder, call, signal) =>
