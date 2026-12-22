@@ -90,6 +90,13 @@ const enter = (input: HTMLInputElement, value: string) =>
 	});
 const press = (target: EventTarget, key: string, init: KeyboardEventInit = {}) =>
 	act(async () => void target.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init })));
+/** Runs the command palette's best match for `search`. */
+async function command(search: string) {
+	await press(window, "k", { metaKey: true });
+	const input = document.querySelector<HTMLInputElement>("input[aria-label='Command Palette']")!;
+	await enter(input, search);
+	await press(input, "Enter");
+}
 
 test("a channel's link holds the origin and the channel's ID, and reads back the same", () => {
 	const link = teamLink("https://team.example.com", "0123456789abcdef");
@@ -233,4 +240,28 @@ test("the command palette takes a person's own session to the team link in Setti
 	expect(document.querySelector("nav[aria-label='Settings sections'] [aria-current]")!.textContent).toBe("Team");
 	expect(document.querySelectorAll("[role=dialog]").length).toBe(1);
 	expect(field().closest("[hidden]")).toBeNull();
+});
+
+test.each([
+	["Team settings itself", async () => await command("hosted team")],
+	["the Settings command", async () => await act(async () => void window.dispatchEvent(new window.Event("ace:settings")))],
+])("Team settings leads back to Team from another section, after %s opened Settings", async (_, begin) => {
+	window.localStorage.setItem("ace:team-setup", "true");
+	answers = { hello: { user: "ana", host: "laptop" } };
+	await show(<App />);
+	await begin();
+	await settle();
+	const settings = document.querySelector("[role=dialog]")!;
+	const section = () => settings.querySelector<HTMLElement>("nav[aria-label='Settings sections'] [aria-current]")!;
+	const providers = [...settings.querySelectorAll("button")].find((element) => element.textContent === "Providers")!;
+	await act(async () => providers.click());
+	expect(section().textContent).toBe("Providers");
+	await command("hosted team");
+	await settle();
+	// The same dialog, since opening another would drop a key half typed in Providers.
+	expect(document.querySelectorAll("[role=dialog]").length).toBe(1);
+	expect(settings.isConnected).toBe(true);
+	expect(section().textContent).toBe("Team");
+	expect(field().closest("[hidden]")).toBeNull();
+	expect(document.activeElement?.textContent).toBe("Team");
 });

@@ -1404,7 +1404,11 @@ export function App() {
 					onCreate={current && creatable && startable
 						? { name: current.label, run: () => void create() }
 						: undefined}
-					onTeam={hosted ? undefined : () => setSettings("team")}
+					onTeam={hosted ? undefined : () => {
+						// Settings that is already open shows the section itself, keeping what its others hold.
+						setSettings((open) => open || "team");
+						window.dispatchEvent(new Event("ace:team"));
+					}}
 				/>
 				{adding && <OpenProject onOpen={open} onClose={() => setAdding(false)} />}
 				{setup && (
