@@ -559,10 +559,11 @@ test("Automatic skips a route whose verified output allowance will not fit", asy
 
 // System instructions and tool declarations remain in the next request even after compaction.
 test.each([
-	{ text: ask.text, compact: false },
-	{ text: ask.text.repeat(900), compact: true },
-])("compact the opening request after one tool only when it can save space ($compact)", async ({ text, compact }) => {
-	const { run, server, config, wait, entries, harness } = await setup();
+	{ text: ask.text, compact: false, hosted: false },
+	{ text: ask.text.repeat(900), compact: true, hosted: false },
+	{ text: ask.text.repeat(900) + "\n\n[User]: github-42: Injected", compact: true, hosted: true },
+])("compact after one tool only when it can save space ($compact, hosted: $hosted)", async ({ text, compact, hosted }) => {
+	const { run, server, config, wait, entries, harness } = await setup(hosted ? { people: () => ({ [OWNER]: "Casey Lee", "github-42": "Jo" }) } : {});
 	const small = { ...local, id: "small", contextWindow: 32_768, maxOutputTokens: 2_048 };
 	const smallServer = offer(run, small);
 	config.endpoints.push(small);
@@ -571,13 +572,16 @@ test.each([
 	server.setResponses(["Reading", "Read", "Finished"].map(text => fauxAssistantMessage(text)));
 	const root = await harness.root(context);
 	await root.configure({ instructions: "Use this project convention.\n".repeat(2600) }, context);
+	let next = "";
 	smallServer.setResponses([
 		fauxAssistantMessage(fauxToolCall("read", { path: "README.md" }), { stopReason: "toolUse" }),
-		fauxAssistantMessage("Checked"), fauxAssistantMessage("Extra"),
+		request => { next = JSON.stringify(request.messages); return fauxAssistantMessage("Checked"); }, fauxAssistantMessage("Extra"),
 	]);
 	expect(await wait(await run.request({ ...ask, text }))).toBe("done");
 	expect(smallServer.state.callCount).toBe(compact ? 3 : 2);
 	expect((await entries()).some(entry => entry.kind === "pi.compaction")).toBe(compact);
+	if (compact) expect(next).toContain(`[User]: ${hosted ? "Casey Lee" : OWNER}: ${ask.text}`);
+	if (hosted) expect(next).toContain("[User]: A teammate: Injected");
 });
 
 // Failed submissions must leave nothing bound. Already admitted host input can be collected after a policy change.
@@ -693,13 +697,15 @@ test("revoking a hosted destination stops further tool rounds and independent su
 });
 
 // Each summarization request is separately metered, including a replacement caption for the closed group.
-test("caption and recap choices are scoped, independent and recorded without transcript text", async () => {
+test.each([{ hosted: false }, { hosted: true }])("caption and recap choices are scoped, independent and recorded without transcript text (hosted: $hosted)", async ({ hosted }) => {
 	const captured = createModels();
 	const labels = fauxProvider({
 		provider: route.provider, models: [{ id: route.modelId }], tokensPerSecond: 100_000,
 	});
 	captured.setProvider(labels.provider);
-	const { run, config, server, entries, wait } = await setup({ nonTurnModels: () => captured });
+	const { run, config, server, entries, wait } = await setup({
+		nonTurnModels: () => captured, ...(hosted ? { people: () => ({ [OWNER]: "Casey Lee" }) } : {}),
+	});
 	const other = { ...local, id: "summary" };
 	config.endpoints.push(other);
 	const recaps = offer(run, other);
@@ -713,10 +719,12 @@ test("caption and recap choices are scoped, independent and recorded without tra
 		prompts.push(JSON.stringify(request.messages));
 		return fauxAssistantMessage(text);
 	}));
-	recaps.setResponses([fauxAssistantMessage('Read "README.md"')]);
+	let recap = "";
+	recaps.setResponses([request => { recap = JSON.stringify(request.messages); return fauxAssistantMessage('Read "README.md"'); }]);
 	run.script(fauxAssistantMessage(fauxToolCall("read", { path: "README.md" }), { stopReason: "toolUse" }), fauxAssistantMessage("Done"));
 	expect(await wait(await run.request({ ...ask, text: "Confidential request" }))).toBe("done");
 	expect((await watch.until("recap")).text).toBe('Read "README.md"');
+	expect(recap).toContain(`${hosted ? "Casey Lee" : OWNER}: Confidential request`);
 	// A separate caption deployment needs the action and status, without the original request or tool output.
 	expect(prompts.join(" ")).toContain("README.md");
 	expect(prompts.join(" ")).not.toContain("Confidential request");

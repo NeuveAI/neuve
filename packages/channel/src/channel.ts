@@ -159,6 +159,8 @@ export type Options = ModelSettingsOptions & {
 	/** Immutable Git branch prefix, seeded from the channel's initial name. */
 	prefix?: string;
 	owner: string;
+	/** Current display names from the hosted gateway. Never used to identify a participant. */
+	people?: room.People;
 	/** Paths inside the execution environment's file system. */
 	project: string;
 	model?: ModelRef;
@@ -356,7 +358,7 @@ export class Channel {
 			channel.#backgroundTasks.add(task);
 			void task.finally(() => channel.#backgroundTasks.delete(task));
 		});
-		const questions = new Questions(waits);
+		const questions = new Questions(waits, options.people);
 		const approvals = new Approvals(waits, error => log("warn", "approval.dismiss.failed", failure(error)),
 			() => ({ harness: channel.#harness, permissions: channel.#accessSettings().permissions,
 				coordinates: chat => channel.coordinates(chat), planBranch: (chat, folder) => channel.#builds.planBranch(chat, folder),
@@ -393,7 +395,7 @@ export class Channel {
 			return channel.#builds.findAgent(tx, from, role, part);
 		}));
 		registry.install(metadata((value) => channel.#changed(value), options.claim));
-		registry.install(messaging(options.directory));
+		registry.install(messaging(options.directory, options.people));
 		const role = (chat: number) => channel.#builds.agent(chat)?.role;
 		registry.install(
 			defineExtension({ name: "ace-channel", sections: [
@@ -496,7 +498,7 @@ export class Channel {
 					const codexApp = "codexApp" in tool && typeof tool.codexApp === "string" ? tool.codexApp : undefined;
 					return [[tool.name, codexApp]];
 				})),
-			}, modelSettings.verify),
+			}, modelSettings.verify, options.people),
 			registry: visible,
 			settings: { get extensions() { return registry.snapshot().installed().filter(extension => extension.name !== query.name); } },
 			conversationCreated: clearInheritedQuery,
@@ -809,13 +811,13 @@ export class Channel {
 				await this.#mayInvoke(request.author);
 				const { id } = await this.#conversation(request.chat);
 				const answers = "text" in request ? request.text : request.answers;
-				return answer(this.#harness, id, request.call, request.author, answers, context);
+				return answer(this.#harness, id, request.call, request.author, answers, context, this.#options.people);
 			}
 			case "skip": {
 				this.#author(request.author);
 				await this.#mayInvoke(request.author);
 				const { id } = await this.#conversation(request.chat);
-				return answer(this.#harness, id, request.call, request.author, null, context);
+				return answer(this.#harness, id, request.call, request.author, null, context, this.#options.people);
 			}
 			case "approval-answer":
 				return this.#admitted(request.chat, async () => {
@@ -1295,7 +1297,7 @@ export class Channel {
 		const at = Date.now();
 		await Promise.all(busy.map(async (chat) => {
 			const conversation = await this.#conversation(chat.id);
-			await conversation.submit({ type: "write", entry: room.stop(author, at) }, context);
+			await conversation.submit({ type: "write", entry: room.stop(author, at, this.#options.people) }, context);
 		}));
 	}
 
@@ -1395,7 +1397,7 @@ export class Channel {
 		await this.#approvals.stop(conversation.id);
 		await conversation.abort(context, { background });
 		await this.#flushPlanDeliveries();
-		if (note) await conversation.submit({ type: "write", entry: room.stop(note.by, note.at), requestId: note.requestId }, context);
+		if (note) await conversation.submit({ type: "write", entry: room.stop(note.by, note.at, this.#options.people), requestId: note.requestId }, context);
 	}
 
 	#author(author: string) {
@@ -1520,7 +1522,7 @@ export class Channel {
 			if (!receipt || receipt.submission !== existing) throw new Error("The plan comment send receipt is missing.");
 			return receipt;
 		}
-		const batch = await preparePlanCommentSend(this.#planState, chat, request, this.#planPlacementCache(chat));
+		const batch = await preparePlanCommentSend(this.#planState, chat, request, this.#planPlacementCache(chat), this.#options.people);
 		const bound = async (tx: Tx) => {
 			if (await claim(tx, chat, requestId, value) !== undefined) {
 				throw new Error(`Request ${requestId} was admitted by a concurrent request`);
@@ -1737,7 +1739,8 @@ export class Channel {
 
 	#invokeRefusal(author: string, shared: boolean) {
 		if (this.#canInvoke(author, shared)) return;
-		return new ChannelRefusal("agent_access_off", `Agent access is off in this channel, so only its owner, ${this.#options.owner}, can ask its agents.`);
+		const owner = room.display(this.#options.owner, this.#options.people);
+		return new ChannelRefusal("agent_access_off", `Agent access is off in this channel, so only its owner, ${owner}, can ask its agents.`);
 	}
 
 	async #mayInvoke(author: string) {
@@ -2128,7 +2131,9 @@ export class Channel {
 			const captured = this.#options.extension?.nonTurnModels?.(kind, id);
 			return this.#modelSettings.auxiliary(kind, inputTokens, outputTokens, captured, agent?.model);
 		};
-		for (const segment of segments(view.messages, !!live?.run)) {
+		const { people } = this.#options;
+		const messages = people ? view.messages.map(message => room.attributed(message, author => room.display(author, people))) : view.messages;
+		for (const segment of segments(messages, !!live?.run)) {
 			for (const [index, group] of segment.groups.entries()) {
 				const key = group.calls[0]!.id;
 				if (!isStale(group, captions[key])) continue;

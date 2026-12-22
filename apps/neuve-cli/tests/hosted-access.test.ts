@@ -261,11 +261,11 @@ test("the configured issuer and exact subject own one opaque actor across sessio
   expect(await team.request("/ws", browser)).toBeUndefined();
   const renamed = await organization({
     ...enterprise,
-    members: { [subject]: "A. Nguyen" },
+    members: { [subject]: "Ánh Nguyễn" },
   });
   const again = await renamed.login();
   expect(again.person.user).toBe(person.user);
-  expect(renamed.access.people()).toEqual({ [person.user]: "A. Nguyen" });
+  expect(renamed.access.people()).toEqual({ [person.user]: "Ánh Nguyễn" });
   const other = await organization({
     ...enterprise,
     issuer: "https://another.example",
@@ -535,6 +535,9 @@ test("settings select exactly one provider and a trusted HTTPS issuer", async ()
     { ...settings, issuer },
     { ...settings, members: enterprise.members },
     { ...enterprise, members: { member: "<script>" } },
+    { ...enterprise, members: { member: "[Jo](https://example.test/)" } },
+    { ...enterprise, members: { member: "Jo: forged" } },
+    { ...enterprise, members: { member: "Jo\nAdmin" } },
     ...[
       "http://id.example",
       "https://user@id.example",

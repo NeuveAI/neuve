@@ -30,7 +30,7 @@ import { models, seal } from "./keys";
 import { defaultModel, leaveIsolates } from "./manage";
 import { lines } from "./lines";
 import { failure, log, open } from "./log";
-import type { WorkerInfo, WorkerRequest } from "./protocol";
+import type { People, WorkerInfo, WorkerRequest } from "./protocol";
 import { tabs } from "./tabs";
 import { config, requireHostedIsolation } from "./host-config";
 import { config as hostHome } from "./config";
@@ -162,8 +162,10 @@ const pushOutcomes = isolated && pushNotes(isolated, () => {
 	const current = catalog.read(id);
 	return !exiting && !frozen && !current.archived && !current.moving && !current.hosted;
 }, log);
+let people: People = {};
 const channel: Channel = await openChannel({
 	id,
+	...(config.hosted ? { people: () => people } : {}),
 	name: record.name,
 	prefix: record.prefix,
 	named: record.named,
@@ -294,7 +296,8 @@ function serve(socket: Socket) {
 	lines(socket, async (line) => {
 		let frame: number | undefined;
 		try {
-			const {id: parsedId, trace, ...body} = parseWorkerEnvelope(line);
+			const {id: parsedId, trace, people: names, ...body} = parseWorkerEnvelope(line);
+			if (config.hosted && names) people = names;
 			frame = parsedId;
 			if (body.op === "worker") {
 				return send({ id: frame, ok: true, value: { id, pid: process.pid } satisfies WorkerInfo });

@@ -1,3 +1,4 @@
+import { PERSON_LABEL } from "@ace/channel/protocol";
 import type { HostedAccess, HostedPrincipal } from "@ace/host/host";
 import {
   createHash,
@@ -42,10 +43,7 @@ const issuer = z.string().refine((value) => {
   );
 });
 const subject = z.string().regex(/^[\x20-\x7e]{1,255}$/);
-const label = z
-  .string()
-  .trim()
-  .regex(/^[\p{L}\p{N}][\p{L}\p{M}\p{N} ._'’-]{0,79}$/u);
+const label = z.string().trim().regex(PERSON_LABEL);
 const settings = z.union([
   workspace.extend({
     issuer: z.never().optional(),

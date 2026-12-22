@@ -151,6 +151,9 @@ export const ApprovalRequestsDefinition = {
 	initial: (): ApprovalRequestsState => ({ requests: [] }),
 } as const;
 
+/** A single-line display name safe to use in author prefixes and plain-text descriptions. */
+export const PERSON_LABEL = /^[\p{L}\p{N}][\p{L}\p{M}\p{N} ._'’-]{0,79}$/u;
+
 /** An @mention in message text; the channel counts what the app links, so both use this one. */
 export const MENTION = /(?<=^|\s)@([a-zA-Z0-9_-]+)/g;
 

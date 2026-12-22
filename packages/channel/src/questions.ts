@@ -151,7 +151,7 @@ export class Questions {
 	#waits: PersonWaits;
 
 	/** `onAsk` hears when a chat starts waiting on a question and when an answer or message ends it. */
-	constructor(waits: PersonWaits | ((chat: ConversationId, phase: WaitPhase) => void)) {
+	constructor(waits: PersonWaits | ((chat: ConversationId, phase: WaitPhase) => void), private readonly people?: room.People) {
 		this.#waits = waits instanceof PersonWaits ? waits : new PersonWaits(waits);
 	}
 
@@ -211,7 +211,7 @@ export class Questions {
 				replay: "safe",
 				execute: async (args, api, context) => {
 					const reply = await this.ask(args.questions, api, context);
-					return "dismissedBy" in reply ? dismissed(reply.dismissedBy) : answered(reply);
+					return "dismissedBy" in reply ? dismissed(room.display(reply.dismissedBy, this.people)) : answered(reply, this.people);
 				},
 			}),
 		],
@@ -223,20 +223,21 @@ export class Questions {
 	});
 }
 
-function answered(answer: Recorded): ToolExecutionResult {
+function answered(answer: Recorded, people?: room.People): ToolExecutionResult {
+	const who = room.display(answer.author, people);
 	if (answer.skipped) {
 		return {
 			content: [{
 				type: "text",
 				text:
-					`Not answered: ${answer.author} skipped the question. Continue without their answer, or explain what you need before asking again.`,
+					`Not answered: ${who} skipped the question. Continue without their answer, or explain what you need before asking again.`,
 			}],
 		};
 	}
 	return {
 		content: [{
 			type: "text",
-			text: JSON.stringify({ answeredBy: answer.author, answers: answer.answers }),
+			text: JSON.stringify({ answeredBy: who, answers: answer.answers }),
 		}],
 	};
 }
@@ -253,6 +254,7 @@ export async function answer(
 	author: string,
 	answers: readonly Answer[] | string | null,
 	context: Context,
+	people?: room.People,
 ): Promise<void> {
 	const live = await harness.snapshot(LiveDoc, chat, context);
 	// A slot pi has not resumed yet after a restart still takes the answer its rerun will find.
@@ -271,7 +273,7 @@ export async function answer(
 		const doc = await tx.doc(QuestionsDoc, chat);
 		const pending = doc.questions[slot.callId];
 		if (!pending) throw new Error("This question is no longer open");
-		if (pending.answer) throw new Error(`Already answered by ${pending.answer.author}`);
+		if (pending.answer) throw new Error(`Already answered by ${room.display(pending.answer.author, people)}`);
 		if (answers === null) {
 			pending.answer = { author, at: Date.now(), answers: [], skipped: true };
 			return;

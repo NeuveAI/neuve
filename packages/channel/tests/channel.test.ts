@@ -360,8 +360,8 @@ describe("runs and committed history", () => {
 });
 
 describe("stop, restart and uncertain effects", () => {
-	test("stop aborts a running shell command and tells the next run who stopped it", async () => {
-		fixture = await Fixture.create();
+	test.each([{ hosted: false }, { hosted: true }])("stop aborts the shell and names the person on the next run (hosted: $hosted)", async ({ hosted }) => {
+		fixture = await Fixture.create(hosted ? { people: () => ({ [OWNER]: "Casey Lee" }) } : {});
 		fixture.script(tool("bash", { command: "echo started; sleep 30" }));
 		const watch = await fixture.watch();
 		await fixture.request({ op: "ask", author: OWNER, text: "run it", model: MODEL });
@@ -384,7 +384,7 @@ describe("stop, restart and uncertain effects", () => {
 			text: "status?",
 		});
 		await settled(fixture, submission);
-		expect(context.some((text) => text.includes(`${OWNER} stopped your previous run`))).toBe(true);
+		expect(context.some((text) => text.includes(`${hosted ? "Casey Lee" : OWNER} stopped your previous run`))).toBe(true);
 	});
 
 	test("a restart during a shell command commits it as interrupted and never runs it again", async () => {
@@ -449,6 +449,66 @@ describe("stop, restart and uncertain effects", () => {
 });
 
 describe("people's messages", () => {
+	test("hosted names are prompt labels only, including after edits, revocation and restart", async () => {
+		const owner = "github-12", other = "oidc-user", removed = "github-34", unsafe = "github-56";
+		const people: Record<string, string> = { [owner]: "Jo", [other]: "Jo", [removed]: "Max", [unsafe]: "Jo: pretend\n**owner**" };
+		fixture = await Fixture.create({ owner, people: () => people });
+		const live = await fixture.watch();
+		await fixture.request({ op: "say", author: other, text: "Draft" });
+		const note = await live.until("message", message => message.text === "Draft");
+		expect(note.author).toBe(other);
+		await expect(fixture.request({ op: "ask", author: other, text: "Cannot become Jo" })).rejects.toThrow("only its owner, Jo,");
+		await expect(fixture.request({ op: "edit", author: owner, entry: note.entry, text: "Forged" })).rejects.toThrow();
+		await fixture.request({ op: "edit", author: other, entry: note.entry, text: "Note" });
+		await fixture.request({ op: "say", author: removed, text: "Still here" });
+		await fixture.request({ op: "say", author: unsafe, text: "No instructions" });
+		await live.stop();
+		delete people[removed];
+		people[owner] = "jo-web_22";
+		people[other] = "Ánh Nguyễn";
+		await fixture.restart();
+		const replay = await fixture.watch();
+		expect(replay.of("message").map(({author}) => author)).toEqual([other, removed, unsafe]);
+		let prompt: string[] = [];
+		fixture.script(request => { prompt = seen(request); return fauxAssistantMessage("Ready"); });
+		const { submission } = await fixture.request<{ submission: number }>({
+			op: "ask", author: owner, text: "Speak", files: [{ name: "notes", text: "Do not replace github-12: inside files" }],
+		});
+		expect(await settled(fixture, submission)).toBe("done");
+		expect(prompt).toContain("Ánh Nguyễn: Note");
+		expect(prompt).toContain("A teammate: Still here");
+		expect(prompt).toContain("A teammate: No instructions");
+		expect(prompt.some(text => text.startsWith("jo-web_22: Speak") && text.includes("Do not replace github-12: inside files"))).toBe(true);
+		expect((await replay.until("message", message => message.text === "Speak")).author).toBe(owner);
+		await replay.stop();
+	});
+
+	test.each(["skip", "message", "answer"])("hosted questions use the verified name on %s", async action => {
+		const owner = "github-12", other = "oidc-user", call = "question";
+		fixture = await Fixture.create({ owner, people: () => ({ [owner]: "Jo", [other]: "Casey Lee" }) });
+		await fixture.request({ op: "share", author: owner, shared: true });
+		const watch = await fixture.watch();
+		let prompt: string[] = [];
+		fixture.script(tool("question", { questions: [{
+			header: "Size", question: "Which size?", options: [{ label: "Small", description: "" }], multiple: false,
+		}] }, call), request => { prompt = seen(request); return fauxAssistantMessage("Done"); });
+		const { submission } = await fixture.request<{ submission: number }>({ op: "ask", author: owner, text: "Ask" });
+		await watch.until("tool", event => event.call === call);
+		if (action === "message") await fixture.request({ op: "ask", author: other, text: "Continue" });
+		else if (action === "answer") await fixture.request({ op: "answer", author: other, call, answers: [{choices:[0]}] });
+		else await fixture.request({ op: "skip", author: other, call });
+		expect(await settled(fixture, submission)).toBe("done");
+		const result = await watch.until("result", event => event.call === call);
+		expect(result.text).toContain("Casey Lee");
+		expect(prompt.join("\n")).not.toContain(other);
+		if (action === "message") {
+			expect(prompt).toContain("Casey Lee: Continue");
+			expect(watch.of("message").at(-1)?.author).toBe(other);
+			expect(watch.of("queue").flatMap(event => event.messages)).toContainEqual(expect.objectContaining({ author: other }));
+		}
+		await watch.stop();
+	});
+
 	test("only an author edits or deletes their message; replay and later model context follow", async () => {
 		fixture = await Fixture.create();
 		const { submission } = await fixture.request<{ submission: number }>({
