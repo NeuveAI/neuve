@@ -5,9 +5,9 @@ import {
 } from "@earendil-works/pi-ai";
 import * as completions from "@earendil-works/pi-ai/api/openai-completions";
 import { z } from "zod";
-import { type Endpoint, endpointRef, retryNotice, routingVersion, sameRoute } from "@neuve/runtime/routing";
+import { type Endpoint, endpointRef, retryNotice, routingVersion, type RoutingConfig } from "@neuve/runtime/routing";
 import {
-	endpointFetch, endpointHeaders, endpointModel, endpointRetryAt, endpointSchema, endpointTools, endpointUsage, enforceRoute, hostedModels, resolveEndpointKey, routingSettings,
+	endpointFetch, endpointHeaders, endpointModel, endpointRetryAt, endpointSchema, endpointTools, endpointUsage, enforceRoute, hostedModels, hostedRouting, readRouting, resolveEndpointKey, routingSettings,
 } from "@neuve/runtime/routing-store";
 
 const chunk = z.looseObject({ model: z.string().trim().min(1).max(256) });
@@ -253,20 +253,16 @@ function provider(endpoint: Endpoint, available: EndpointAvailable, hosted: bool
 	});
 }
 
-type Settings = ReturnType<typeof routingSettings>;
-const catalogs = new WeakMap<Models, (settings: Settings) => void>();
+const catalogs = new WeakMap<Models, () => RoutingConfig>();
 
 export function installEndpoints(models: MutableModels, available: EndpointAvailable = async endpoint => !!await resolveEndpointKey(endpoint), hosted = false) {
 	let version: string | undefined;
 	const registered = new Set<string>();
-	const refresh = (settings: Settings) => {
-		const { config, managed } = settings;
-		const allowed = hosted ? managed ? hostedModels(settings).models : [] : undefined;
-		const endpoints = allowed
-			? config.endpoints.filter(endpoint => allowed.some(ref => sameRoute(ref, endpointRef(endpoint))))
-			: config.endpoints;
+	const refresh = () => {
+		const config = hosted ? hostedRouting() : readRouting();
+		const { endpoints } = config;
 		const next = routingVersion(endpoints);
-		if (next === version) return;
+		if (next === version) return config;
 		for (const id of registered) models.deleteProvider(id);
 		registered.clear();
 		for (const endpoint of endpoints) {
@@ -276,14 +272,13 @@ export function installEndpoints(models: MutableModels, available: EndpointAvail
 			registered.add(value.id);
 		}
 		version = next;
+		return config;
 	};
 	catalogs.set(models, refresh);
-	refresh(routingSettings());
+	refresh();
 	return models;
 }
 
 export function refreshEndpoints(models: Models) {
-	const current = routingSettings();
-	catalogs.get(models)?.(current);
-	return current.config;
+	return catalogs.get(models)?.() ?? readRouting();
 }

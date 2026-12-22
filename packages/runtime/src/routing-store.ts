@@ -123,6 +123,25 @@ export function hostedModels({ config, managed } = routingSettings()) {
   return { defaultModel, models };
 }
 
+/** Reading a hosted channel needs no model. An unavailable policy grants no destinations. */
+export function hostedRouting(): RoutingConfig {
+  try {
+    const settings = routingSettings();
+    const { models } = hostedModels(settings);
+    const { config } = settings;
+    return {
+      ...config,
+      endpoints: config.endpoints.filter((endpoint) =>
+        models.some((ref) => sameRoute(ref, endpointRef(endpoint))),
+      ),
+    };
+  } catch {
+    const closed = emptyRouting();
+    closed.policy.allowedModels = [];
+    return closed;
+  }
+}
+
 /** Reject an unpublishable change before it can modify a credential. */
 export function checkedRouting(config: RoutingConfig) {
   refuseCredentials(config, "routing");

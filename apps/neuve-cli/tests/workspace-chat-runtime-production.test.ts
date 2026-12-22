@@ -774,7 +774,6 @@ test("hosted workers keep queued work bound when a managed model is withdrawn", 
         user: "operator",
         port: 0,
         hosted: true,
-        model,
         isolates,
         environment: { HOME: at.home },
         worker: [process.execPath],
@@ -890,16 +889,62 @@ test("hosted workers keep queued work bound when a managed model is withdrawn", 
     expect(await reopened.setup.defaultModel?.(worker)).toEqual(replacement);
 
     writeFileSync(pointer, JSON.stringify(routes));
-    expect(() => workspaceWorkerSetup({ paths }, config)).toThrow(
-      "managed routing policy",
-    );
     await expect(reopened.setup.defaultModel!(worker)).rejects.toThrow(
       "managed routing policy",
     );
-    await expect(ask("Do not use personal credentials", chat)).rejects.toThrow(
-      "managed routing policy",
+    await expect(
+      ask("Do not use personal credentials", chat),
+    ).rejects.toMatchObject({ reason: "routing_hold" });
+    expect(reopened.defaults.getModels()).toEqual([]);
+
+    // An idle channel must reopen for people even when no agent can answer.
+    for (const problem of ["unmanaged", "unreadable", "withdrawn"]) {
+      await channel!.close();
+      if (problem !== "unmanaged") {
+        writeFileSync(pointer, JSON.stringify({ version: 1, managed }));
+        const policy = {
+          ...routes.policy,
+          defaultModel: undefined,
+          allowedModels: [],
+        };
+        writeFileSync(
+          managed,
+          problem === "unreadable"
+            ? "{"
+            : JSON.stringify({ ...routes, policy }),
+        );
+      }
+      const idle = await open();
+      expect(idle.defaults.getModels()).toEqual([]);
+      expect((await channel!.info()).automatic).toBeUndefined();
+      const text = "Still here: " + problem;
+      await request({ op: "say", author: "person", text, chat });
+      const messages: Event[] = [];
+      await channel!.handle({ op: "watch", chat }, (event) =>
+        messages.push(event),
+      );
+      expect(
+        messages
+          .filter((event) => event.kind === "message")
+          .map((event) => event.text),
+      ).toEqual(expect.arrayContaining(["Start fresh", text]));
+      await expect(ask("Keep this private", chat)).rejects.toMatchObject({
+        reason: "routing_hold",
+      });
+      expect(transport).toHaveBeenCalledTimes(2);
+    }
+
+    writeFileSync(managed, JSON.stringify(routes));
+    const restored = await ask("Back online", chat);
+    expect(await request({ op: "wait", ...restored })).toBe("done");
+    expect(destinations()).toEqual([
+      firstUrl,
+      other.baseUrl + "/chat/completions",
+      other.baseUrl + "/chat/completions",
+    ]);
+    expect(await new Request(...transport.mock.calls[2]!).text()).not.toContain(
+      "Keep this private",
     );
-    expect(transport).toHaveBeenCalledTimes(2);
   } finally {
     finish.resolve();
     try {

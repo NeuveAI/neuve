@@ -43,7 +43,7 @@ import type { LinearMcpSession } from "@neuve/harness/linear-planning";
 import { checkpointNativeAuthority } from "@neuve/harness/native-source-authority";
 import { Blobs, Identity, Store, storeLocationIn } from "@neuve/records-core";
 import { SharedWork } from "@neuve/records-core/shared-work";
-import { hostedModels } from "@neuve/runtime/routing-store";
+import { hostedModels, hostedRouting } from "@neuve/runtime/routing-store";
 import {
   StorageProfile,
   StorageRefused,
@@ -76,7 +76,7 @@ export function codingWorkerSetup(
   > = {},
   chatSources?: ChatRuntimeSources,
 ): WorkerSetup {
-  const selected = route ?? hostedModels().defaultModel;
+  const selected = route ?? hostedRouting().policy.defaultModel;
   type CodingRuntime = WorkerChatRuntime & { prepareModels(): Promise<void> };
   const chatRuntimes = new Map<string, CodingRuntime>();
   const openingChats = new Map<string, Promise<CodingRuntime>>();
@@ -182,7 +182,9 @@ export function codingWorkerSetup(
           reason:
             "A coding session spans mutable project work and has no single reviewed revision.",
         },
-        route: `${selected.provider}/${"modelId" in selected ? selected.modelId : selected.model}`,
+        route: selected
+          ? `${selected.provider}/${"modelId" in selected ? selected.modelId : selected.model}`
+          : "hosted",
         pricing: route?.price === null ? "subscription" : "metered",
       });
     } catch (error) {
@@ -416,10 +418,7 @@ export function codingWorkerSetup(
         return {
           ...runtime,
           async prepareModels() {
-            if (!route) {
-              hostedModels();
-              return;
-            }
+            if (!route) return;
             const resolved = await resolveChatRoute(worker);
             if (!resolved || resolved === active) return;
             createRouteModels({ ...options, route: resolved }, configured);

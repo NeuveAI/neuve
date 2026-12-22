@@ -38,6 +38,8 @@ To add or remove a person, atomically replace the file in the same directory wit
 
 ### Team model and Git
 
+If the team model is unavailable, you can still open existing channels and send messages in Chat. Restore the managed settings, then choose **Check again** on the dashboard to start a new channel or ask an agent. No restart is needed.
+
 [Test an endpoint](model-routing.md#connect-a-server) with tools and usage. Set `policy.allowedModels` to the permitted endpoint references and `policy.defaultModel` to one of them. [Install the tested configuration as a managed policy](model-routing.md#manage-a-deployment) for the service user. Linux reads the private pointer from `/state/.config/neuve/routing/policy.json`. Use a gateway the controller can reach independently of anyone's laptop.
 
 Clone the trusted project, including its submodules, to `/state/project` and set a Git author on that checkout. Sign-in grants no Git access. Provision any required repository access separately on the controller. Check branch permissions before enabling pushes.
