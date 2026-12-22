@@ -33,6 +33,7 @@ import { SharedWork } from "@neuve/records-core/shared-work";
 
 import { agentRef, type DoorResult, receiveFromIsolate } from "./door";
 import { type Container, hostedContainer, isolateRuntime, localContainer } from "./isolate-runtime";
+import { pendingGuest } from "./vm-disks";
 import { tail } from "./tail";
 
 import { MAX_LINE, MAX_NEUVE_LINE } from "./isolate-wire";
@@ -133,6 +134,18 @@ const mirrorOf = (root: string, project: string, container: Container, name: str
 	join(root, "mirrors", `${hostedContainer(container) ? name : digest(project)}.git`);
 /** Where the host lists the folders it cloned into an isolate, NUL-separated, so any process can tear it down. */
 const clonesOf = (root: string, isolate: string) => join(root, "clones", isolate);
+
+/** Under the channel's claim, resume only an unpublished guest or the files left by a saved teardown. */
+async function recoverGuest(runtime: ReturnType<typeof isolateRuntime>, root: string, name: string, state: string, signal?: AbortSignal) {
+	if (state !== "unplaced" && state !== "residue") return state;
+	const phase = runtime.store && !runtime.kvm && pendingGuest(runtime.store, name);
+	if (!phase || (state === "unplaced" && phase !== "starting") || (phase === "starting" && existsSync(clonesOf(root, name)))) {
+		throw new Error("Cannot verify that the interrupted guest is safe to remove.");
+	}
+	if (state === "unplaced") await must([...runtime.cli, ...runtime.remove(name)], undefined, signal);
+	await runtime.discard(name);
+	return "missing";
+}
 /** Where an isolate's work waits for the next isolate that clones the same place. */
 const snapshotRef = (key: string) => `refs/neuve/snapshots/${key}`;
 /** The lanes option of `isolates`: where a channel's lanes live and what their branches are named under. */
@@ -641,6 +654,11 @@ export async function teardown({ root, channel, project, chat, lanes, admit, cle
 	const { cli } = runtime;
 	const inspect = () => runtime.state(name, channel, chat, argv => run(argv, undefined, signal));
 	let state = absent ? undefined : await inspect();
+	if (state === "unplaced" || state === "residue") {
+		if (cleanup && !await cleanup.unchanged()) return { kept: "The guest changed. Refresh storage and try again." };
+		state = await recoverGuest(runtime, root, name, state, signal);
+		cleanup = undefined;
+	}
 	if (cleanup && state !== "stopped" && state !== "exited") return { kept: "The guest is no longer stopped." };
 	const place = state && state !== "missing" && state !== "running"
 		? await admit?.({ chat, folder: project, command: `${runtime.name} start ${name}`, signal: signal ?? new AbortController().signal })
@@ -756,6 +774,7 @@ export async function teardown({ root, channel, project, chat, lanes, admit, cle
 				if (now !== save.snapshot) written.push(save);
 				log("info", "isolate.snapshot", { chat, isolate: name, cwd: save.cwd, branch: save.branch, ref: save.ref, snapshot: save.snapshot });
 			}
+			if (!absent) await runtime.removing(name);
 		} catch (error) {
 			await stop().catch(() => {});
 			throw error;
@@ -765,7 +784,7 @@ export async function teardown({ root, channel, project, chat, lanes, admit, cle
 			await stop().catch(() => {});
 			throw new Error(`container delete failed: ${deleted.stderr.trim() || `exit ${deleted.code}`}`);
 		}
-		if (!absent && deleted.code === 0) await runtime.discard(name);
+		if (!absent) await runtime.discard(name);
 	}
 	// A hosted mirror leaves as a whole. A retry can meet a partially removed bare repository.
 	const shared = !absent && hostedContainer(container) ? [] : [mirror, ...touched].filter((each) => existsSync(each));
@@ -836,8 +855,10 @@ export async function teardownChannel(options: Omit<TeardownOptions, "chat">): P
 	const prefix = isolateName(options.channel, 0).slice(0, -1);
 	const listed = (await readdir(join(options.root, "clones")).catch(() => [] as string[]))
 		.filter((name) => name.startsWith(prefix) && /^\d+$/.test(name.slice(prefix.length))).map((name) => Number(name.slice(prefix.length)));
-	const running = options.absent ? [] : await channelChats(options.channel, options.container ?? localContainer, false, options.signal);
-	for (const chat of new Set([...running, ...listed])) {
+	const container = options.container ?? localContainer;
+	const running = options.absent ? [] : await channelChats(options.channel, container, false, options.signal);
+	const pending = options.absent ? [] : await pendingChats(options.channel, isolateRuntime(container));
+	for (const chat of new Set([...running, ...listed, ...pending])) {
 		const { kept: reason, saved } = await teardown({ ...options, chat });
 		if (reason) (saved ? waiting : kept).set(chat, reason);
 	}
@@ -851,6 +872,14 @@ export async function teardownChannel(options: Omit<TeardownOptions, "chat">): P
 	}
 	for (const [chat, reason] of waiting) options.log("warn", "isolate.kept", { chat, isolate: isolateName(options.channel, chat), reason });
 	return options.abandon ? kept : new Map([...kept, ...waiting]);
+}
+
+async function pendingChats(channel: string, runtime: ReturnType<typeof isolateRuntime>) {
+	const prefix = isolateName(channel, 0).slice(0, -1);
+	return (await runtime.pending()).flatMap(name => {
+		const chat = Number(name.slice(prefix.length));
+		return Number.isSafeInteger(chat) && chat > 0 && name === isolateName(channel, chat) ? [chat] : [];
+	});
 }
 
 /** The chats whose isolates `channel` has, by its VMs' labels; with `running`, only those running. */
@@ -1063,8 +1092,9 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			});
 		}
 
-		#state(signal: AbortSignal): Promise<string> {
-			return runtime.state(this.name, channel, this.chat, argv => run(argv, undefined, signal));
+		async #state(signal: AbortSignal): Promise<string> {
+			const state = await runtime.state(this.name, channel, this.chat, argv => run(argv, undefined, signal));
+			return recoverGuest(runtime, root, this.name, state, signal);
 		}
 
 		async #create(signal: AbortSignal, place?: AgentPlace): Promise<void> {
@@ -1082,6 +1112,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				await checkStorage?.(this.name);
 			} catch (error) {
 				// No command or clone has run in this new guest.
+				await runtime.removing(this.name);
 				await must([...cli, ...runtime.remove(this.name)]).then(() => runtime.discard(this.name));
 				throw error;
 			}
@@ -2168,6 +2199,11 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			return outcome.value;
 		},
 		async recover() {
+			for (const chat of await pendingChats(channel, runtime)) {
+				const name = isolateName(channel, chat);
+				const state = await runtime.state(name, channel, chat, argv => run(argv, undefined, closing.signal));
+				await recoverGuest(runtime, root, name, state, closing.signal);
+			}
 			for (const chat of await channelChats(channel, container, true, closing.signal)) {
 				await must([...cli, "stop", "--time", "1", isolateName(channel, chat)], undefined, closing.signal);
 				log("info", "isolate.recovered", { chat, isolate: isolateName(channel, chat) });

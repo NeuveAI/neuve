@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, mkdtemp, open, realpath, rename, rm, rmdir, stat, symlink } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm, rmdir, stat, symlink } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { privateFolder } from "./storage-folder";
@@ -57,6 +57,45 @@ export async function appleContainers(call: Call): Promise<string> {
 const appleRoot = (containers: string, name: string) => join(containers, name, "rootfs.ext4");
 const externalRoot = (store: string, name: string) => join(store, name, "rootfs.ext4");
 const staging = (store: string, name: string) => join(store, name, ".starting");
+const guestName = /^neuve-[a-f0-9]{12}-[1-9]\d*$/;
+
+/** These directories live outside all guest mounts. Only an unpublished or already saved guest can leave one. */
+export function pendingGuest(store: string, name: string) {
+	const base = join(store, name);
+	if (!guestName.test(name) || !privateFolder(base, name)) return;
+	if (privateFolder(staging(store, name), ".starting")) return "starting";
+	if (privateFolder(join(base, ".removing"), ".removing")) return "removing";
+}
+
+export async function pendingGuests(store: string) {
+	return (await readdir(await checkStore(store))).filter(name => pendingGuest(store, name));
+}
+
+async function beginGuest(store: string, name: string) {
+	const base = join(await checkStore(store), name);
+	if (!guestName.test(name)) throw new Error("Unexpected microVM name.");
+	// A crash can leave an empty base just before the first or just after the last operation.
+	if (privateFolder(base, name)) await removeEmpty(base);
+	await mkdir(base, { mode: 0o700 });
+	try {
+		await mkdir(staging(store, name), { mode: 0o700 });
+	} catch (error) {
+		await removeEmpty(base);
+		throw error;
+	}
+	return base;
+}
+
+/** No clone or agent can attach before the new disk and guest have both been verified. */
+export async function publishGuest(store: string, name: string) {
+	await rmdir(staging(store, name));
+}
+
+/** Mark the saved guest before the engine loses its labels, so a failed unlink is retryable. */
+export async function markRemoval(store: string, name: string, kata: boolean) {
+	const base = await guestFolder(store, name, kata);
+	if (!pendingGuest(store, name)) await mkdir(join(base, ".removing"), { mode: 0o700 });
+}
 
 /**
  * Apple's container materializes its sparse ext4 disk on first boot. Only a new guest running
@@ -64,52 +103,43 @@ const staging = (store: string, name: string) => join(store, name, ".starting");
  * a complete sparse copy. A failed copy leaves the engine's original intact.
  */
 export async function stageAppleDisk(store: string, name: string) {
-	const target = externalRoot(await checkStore(store), name);
-	const directory = staging(store, name);
-	const partial = join(directory, "rootfs.ext4");
-	await mkdir(dirname(target), { mode: 0o700 });
-	try {
-		await mkdir(directory, { mode: 0o700 });
-	} catch (error) {
-		await removeEmpty(dirname(target));
-		throw error;
-	}
-	return {
-		async place(call: Call, signal?: AbortSignal) {
-			const source = appleRoot(await appleContainers(call), name);
-			const link = source + "." + randomUUID();
-			const original = await lstat(source);
-			if (!original.isFile() || await realpath(source) !== source) throw new Error("Unexpected Apple container disk layout.");
-			const copy = Bun.spawn(["/bin/cp", "-c", source, partial], {
-				stdin: "ignore", stdout: "ignore", stderr: "pipe", ...(signal ? { signal } : {}),
-			});
-			const [message, code] = await Promise.all([new Response(copy.stderr).text(), copy.exited]);
-			if (code !== 0 || (await lstat(partial)).size !== original.size) {
-				throw new Error(`Could not place the microVM disk. ${message.trim()}`);
-			}
-			await rename(partial, target);
-			try {
-				await symlink(target, link);
-				await rename(link, source);
-			} catch (error) {
-				await rm(link, { force: true });
-				await rm(target, { force: true });
-				throw error;
-			}
-		},
-		async [Symbol.asyncDispose]() {
-			await rm(partial, { force: true });
-			await removeEmpty(directory);
-			await removeEmpty(dirname(target));
-		},
+	await beginGuest(store, name);
+	const target = externalRoot(store, name);
+	const partial = join(staging(store, name), "rootfs.ext4");
+	return async (call: Call, signal?: AbortSignal) => {
+		const source = appleRoot(await appleContainers(call), name);
+		const link = source + "." + randomUUID();
+		const original = await lstat(source);
+		if (!original.isFile() || await realpath(source) !== source) throw new Error("Unexpected Apple container disk layout.");
+		const copy = Bun.spawn(["/bin/cp", "-c", source, partial], {
+			stdin: "ignore", stdout: "ignore", stderr: "pipe", ...(signal ? { signal } : {}),
+		});
+		const [message, code] = await Promise.all([new Response(copy.stderr).text(), copy.exited]);
+		if (code !== 0 || (await lstat(partial)).size !== original.size) {
+			throw new Error(`Could not place the microVM disk. ${message.trim()}`);
+		}
+		await rename(partial, target);
+		try {
+			await symlink(target, link);
+			await rename(link, source);
+		} catch (error) {
+			await rm(link, { force: true });
+			await rm(target, { force: true });
+			throw error;
+		}
 	};
 }
 
 /** Only inventory may count the original disk while a fresh guest is being placed. */
 export async function appleDisk(containers: string, name: string, store?: string, inventory = false) {
 	const block = appleRoot(containers, name);
-	const starting = !!store && inventory && privateFolder(staging(store, name), ".starting");
-	const path = await realpath(block);
+	const starting = !!store && inventory && pendingGuest(store, name) === "starting";
+	const path = await realpath(block).catch(async (error: NodeJS.ErrnoException) => {
+		if (!starting || error.code !== "ENOENT" || await optionalStat(block)) throw error;
+		// The engine can list a new guest before its first disk has materialized.
+		return undefined;
+	});
+	if (!path) return { info: await lstat(staging(store!, name)), folder: dirname(store!), external: false, starting: true };
 	if (store && path !== externalRoot(await checkStore(store), name) && !(starting && path === block)) {
 		throw new Error("The microVM disk does not match the channel’s storage folder.");
 	}
@@ -120,8 +150,7 @@ export async function appleDisk(containers: string, name: string, store?: string
 
 /** A Kata guest gets its own empty work and cache directories, never a host checkout. */
 export async function kataVolumes(store: string, name: string, lanes?: string) {
-	const base = join(await checkStore(store), name);
-	await mkdir(base, { mode: 0o700 });
+	const base = await beginGuest(store, name);
 	// Match the host account so private Git directories remain measurable and removable after shutdown.
 	const mounts = ["--user", `${process.getuid!()}:${process.getgid!()}`, "--env", "HOME=/home/neuve"];
 	try {
@@ -134,33 +163,64 @@ export async function kataVolumes(store: string, name: string, lanes?: string) {
 		}
 		return mounts;
 	} catch (error) {
-		for (const part of ["lanes", "cache"]) await removeEmpty(join(base, part));
-		await removeEmpty(base);
+		await discardGuest(store, name, true);
 		throw error;
 	}
 }
 
 /** Recheck the bind sources as well as their parent. Docker would recreate a missing directory on start. */
-export async function guestFolder(store: string, name: string, kata: boolean) {
+export async function guestFolder(store: string, name: string, kata: boolean, partial = false) {
 	const base = join(await checkStore(store), name);
-	if (!/^neuve-[a-f0-9]{12}-[1-9]\d*$/.test(name) || !privateFolder(base, name)) {
+	if (!guestName.test(name) || !privateFolder(base, name)) {
 		throw new Error("Unexpected microVM storage path.");
 	}
 	if (kata) {
 		for (const part of ["lanes", "cache"]) {
-			if (!(await lstat(join(base, part))).isDirectory()) throw new Error("Unexpected Kata storage path.");
+			const info = await optionalStat(join(base, part));
+			if (info ? !info.isDirectory() : !partial) throw new Error("Unexpected Kata storage path.");
 		}
 	}
 	return base;
 }
 
+async function optionalStat(path: string) {
+	return lstat(path).catch((error: NodeJS.ErrnoException) => {
+		if (error.code !== "ENOENT") throw error;
+		return undefined;
+	});
+}
+
+/** Some build caches contain read-only trees. Repair only directories, never links or linked files. */
+async function writableDirectories(path: string) {
+	const entry = await optionalStat(path);
+	if (!entry?.isDirectory()) return;
+	if ((entry.mode & 0o700) !== 0o700) await chmod(path, 0o700);
+	for (const item of await readdir(path, { withFileTypes: true })) {
+		if (item.isDirectory()) await writableDirectories(join(path, item.name));
+	}
+}
+
 /** After the engine has removed the guest, delete just its dedicated disk or bind mounts. */
 export async function discardGuest(store: string, name: string, kata: boolean) {
-	const base = await guestFolder(store, name, kata);
+	const phase = pendingGuest(store, name);
+	const base = await guestFolder(store, name, kata, !!phase);
 	if (kata) {
-		for (const part of ["lanes", "cache"]) await rm(join(base, part), { recursive: true });
+		for (const part of ["lanes", "cache"]) {
+			const path = join(base, part);
+			try {
+				await rm(path, { recursive: true, force: true });
+			} catch (error) {
+				if (!["EPERM", "EACCES", "ENOTEMPTY"].includes((error as NodeJS.ErrnoException).code!)) throw error;
+				await writableDirectories(path);
+				await rm(path, { recursive: true, force: true });
+			}
+		}
 	} else {
-		await rm(externalRoot(store, name));
+		const file = await optionalStat(externalRoot(store, name));
+		if (file && !file.isFile()) throw new Error("Unexpected Apple container disk layout.");
+		await rm(externalRoot(store, name), { force: !!phase });
+		if (phase === "starting") await rm(join(staging(store, name), "rootfs.ext4"), { force: true });
 	}
+	if (phase) await rmdir(join(base, "." + phase));
 	await removeEmpty(base);
 }

@@ -12,10 +12,10 @@ import { log } from "./log";
 import { saveVmPreferences, vmPreferences } from "./preferences";
 import { storageParent } from "./projects";
 import type { HostRequest, VmGuest, VmStorage } from "./extension-protocol";
-import { appleContainers, appleDisk, checkStore, guestFolder, makeStore, storeLabel } from "./vm-disks";
+import { appleContainers, appleDisk, checkStore, guestFolder, makeStore, pendingGuest, pendingGuests, storeLabel } from "./vm-disks";
 
 type Configure = Extract<HostRequest, { op: "vm-configure" }>;
-type Disk = { record: catalog.Listing; guest: VmGuest; unmanaged: boolean };
+type Disk = { record: catalog.Listing; guest: VmGuest; unmanaged: boolean; pending?: boolean };
 type Inventory = { disks: Disk[]; problem?: string };
 const reading = new SharedWork<Inventory>();
 const choosing = new SharedWork<string>();
@@ -79,6 +79,9 @@ async function command(argv: string[]) {
 
 const dockerDisk = z.object({ id: z.string().min(1), bytes: z.int().nonnegative(), stopped: z.string() });
 
+const allocated = async (path: string) => z.int().nonnegative().parse(Number((await command(["du", "-sk", path])).split(/\s/)[0]) * 1024);
+const diskKey = (...identity: unknown[]) => createHash("sha256").update(JSON.stringify(identity)).digest("hex");
+
 /** Count allocated disk blocks, never the capacity advertised by a sparse disk. */
 async function measure(record: catalog.Listing, name: string, containers?: string) {
 	const runtime = isolateRuntime(channelContainer(record));
@@ -89,14 +92,15 @@ async function measure(record: catalog.Listing, name: string, containers?: strin
 		const { id, bytes, stopped } = dockerDisk.parse(JSON.parse(await command([
 			...runtime.cli, "container", "inspect", "--size", "--format", format, name,
 		])));
-		const extra = store ? Number((await command(["du", "-sk", join(store, name)])).split(/\s/)[0]) * 1024 : 0;
+		const extra = store ? await allocated(join(store, name)) : 0;
 		if (store) await guestFolder(store, name, true);
-		return { bytes: z.int().nonnegative().parse(bytes + extra), generation: [id, stopped], folder: store ? dirname(store) : "Docker", unmanaged: false, starting: false };
+		return { bytes: z.int().nonnegative().parse(bytes + extra), generation: [id, stopped], folder: store ? dirname(store) : "Docker",
+			unmanaged: false, starting: !!store && pendingGuest(store, name) === "starting" };
 	}
 	const { info, folder, external, starting } = runtime.kvm
 		? { info: await lstat(join(store ?? config.isolates!, "guests", name, "disk.qcow2")), folder: config.isolates!, external: false, starting: false }
 		: await appleDisk(containers!, name, store, true);
-	if (!info.isFile()) throw new Error("The microVM disk is unavailable.");
+	if (!starting && !info.isFile()) throw new Error("The microVM disk is unavailable.");
 	return {
 		bytes: info.blocks * 512, folder: store ? dirname(store) : folder,
 		generation: [info.dev, info.ino, info.birthtimeMs, info.mtimeMs],
@@ -104,7 +108,36 @@ async function measure(record: catalog.Listing, name: string, containers?: strin
 	};
 }
 
-async function scan(records: catalog.Listing[]): Promise<Inventory> {
+/** Native engines lose their labels before their private disk or mounts are unlinked. */
+async function leftovers(records: catalog.Listing[], listed: Set<string>, exclusive: boolean): Promise<Disk[]> {
+	const byName = new Map(records.filter(r => r.vmStore).map(r => [isolateName(r.id, 0).slice(0, -1), r]));
+	const result: Disk[] = [];
+	for (const store of new Set([...byName.values()].map(r => r.vmStore!))) {
+		for (const name of await pendingGuests(store)) {
+			if (listed.has(name)) continue;
+			const index = name.lastIndexOf("-") + 1;
+			const record = byName.get(name.slice(0, index)), chat = Number(name.slice(index));
+			if (!record || record.vmStore !== store || !Number.isSafeInteger(chat) || isolateName(record.id, chat) !== name) continue;
+			const phase = pendingGuest(store, name);
+			if (!phase) continue;
+			const path = join(store, name);
+			try {
+				const info = await lstat(join(path, "." + phase));
+				const bytes = await allocated(path);
+				const key = diskKey(path, phase, info.dev, info.ino, info.birthtimeMs);
+				result.push({ record, unmanaged: false, pending: true, guest: {
+					key, channel: record.name, chat, folder: dirname(store), bytes,
+					state: phase === "starting" && !exclusive && catalog.isWorkerAlive(record.id) ? "starting" : "stopped",
+				} });
+			} catch (error) {
+				if (pendingGuest(store, name)) throw error;
+			}
+		}
+	}
+	return result;
+}
+
+async function scan(records: catalog.Listing[], exclusive = false): Promise<Inventory> {
 	const disks: Disk[] = [];
 	let problem: string | undefined;
 	const byId = new Map(records.filter(record => !record.hosted && !record.moving && !record.compute).map(record => [record.id, record]));
@@ -129,10 +162,11 @@ async function scan(records: catalog.Listing[]): Promise<Inventory> {
 					}
 					if (!runtime.kata && !runtime.kvm) containers ??= await appleContainers(call);
 					const { generation, bytes, folder, unmanaged, starting } = await measure(record, id, containers);
-					const key = createHash("sha256").update(JSON.stringify([id, folder, generation])).digest("hex");
-					disks.push({ record, unmanaged, guest: {
+					const key = diskKey(id, folder, generation, starting);
+					const stopped = status.state === "stopped" || status.state === "exited";
+					disks.push({ record, unmanaged, pending: starting, guest: {
 						key, channel: record.name, chat, folder, bytes,
-						state: starting ? "starting" : status.state === "stopped" || status.state === "exited" ? "stopped" : "running",
+						state: starting ? (!exclusive && catalog.isWorkerAlive(record.id) ? "starting" : "stopped") : stopped ? "stopped" : "running",
 					} });
 				} catch (error) {
 					failed.set(id, (error as Error).message);
@@ -142,6 +176,7 @@ async function scan(records: catalog.Listing[]): Promise<Inventory> {
 			if (failed.size) {
 				for (const { configuration: { id } } of await runtime.list(call)) problem ??= failed.get(id);
 			}
+			if (!runtime.kvm) disks.push(...await leftovers([...byId.values()], new Set(machines.map(m => m.configuration.id)), exclusive));
 		} catch (error) {
 			problem ??= (error as Error).message;
 		}
@@ -163,7 +198,7 @@ export async function inventory(): Promise<Inventory> {
 export async function vmStorage(created?: string): Promise<VmStorage> {
 	const prefs = vmPreferences();
 	let { disks, problem: failed } = await inventory();
-	const missing = () => !disks.some(({ record, guest }) => isolateName(record.id, guest.chat) === created);
+	const missing = () => !disks.some(({ record, guest, pending }) => !pending && isolateName(record.id, guest.chat) === created);
 	// Joining a scan begun before creation is safe only when that scan already saw this guest.
 	if (created && missing()) ({ disks, problem: failed } = await inventory());
 	let problem = failed;
@@ -200,7 +235,7 @@ export async function checkVmStorage(created?: string) {
 
 export function cleanupCheck(record: catalog.Listing, chat: number, action: "prune" | "purge", key: string): NonNullable<TeardownOptions["cleanup"]> {
 	return { action, async unchanged() {
-		const { disks } = await scan([record]);
+		const { disks } = await scan([record], true);
 		return disks.some(({ guest, unmanaged }) => !unmanaged && guest.state === "stopped" && guest.chat === chat && guest.key === key);
 	} };
 }

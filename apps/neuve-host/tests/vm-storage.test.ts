@@ -1,6 +1,6 @@
 import "./fixtures/memory-secrets";
 import { expect, onTestFinished, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { acquireAgent } from "../../../packages/harness/src/budget/pool";
@@ -13,7 +13,7 @@ import { isolateRuntime } from "../src/isolate-runtime";
 import { cleanupVms } from "../src/manage";
 import { HostRequestSchema } from "../src/parse";
 import { saveVmPreferences } from "../src/preferences";
-import { appleDisk, checkStore, discardGuest, guestFolder, kataVolumes, stageAppleDisk, storeLabel } from "../src/vm-disks";
+import { appleDisk, checkStore, discardGuest, guestFolder, kataVolumes, markRemoval, pendingGuest, publishGuest, stageAppleDisk, storeLabel } from "../src/vm-disks";
 import { channelContainer, checkVmStorage, configureVm, vmStorage } from "../src/vm-storage";
 import { testTemporaryDirectory } from "./fixtures/temporary";
 
@@ -24,6 +24,11 @@ async function setup(live = false) {
 	const home = join(root, "home"), project = join(root, "checkout"), lanes = join(root, "lanes");
 	const state = join(home, "isolates"), bin = join(root, "bin");
 	for (const dir of [state, project, lanes, bin]) await mkdir(dir, { recursive: true });
+	if (!live) {
+		const path = process.env.PATH;
+		process.env.PATH = `${bin}:${path}`;
+		onTestFinished(() => { process.env.PATH = path; });
+	}
 	const git = (...args: string[]) => {
 		const result = Bun.spawnSync(["git", "-C", project, ...args]);
 		if (!result.success) throw new Error(result.stderr.toString());
@@ -120,18 +125,22 @@ system) echo '${system}';;
 *) exit 1;;
 esac`, { mode: 0o700 });
 	{
-		await using transfer = await stageAppleDisk(store, name);
+		const transfer = await stageAppleDisk(store, name);
 		await expect(appleDisk(containers, name, store)).rejects.toThrow("does not match");
 		expect((await appleDisk(containers, name, store, true)).starting).toBe(true);
 		if (process.platform === "darwin") {
-			const view = await vmStorage();
-			expect(view).toMatchObject({ bytes: (await stat(disk)).blocks * 512, guests: [{ state: "starting" }] });
-			const targets = view.guests.map(guest => guest.key);
-			expect(await cleanupVms({ op: "vm-cleanup", action: "purge", targets, confirm: true })).toMatchObject({
-				removed: 0, kept: [{ reason: "This guest is starting." }],
-			});
-			await transfer.place(async () => system);
-		}
+			expect(catalog.lock(record.id)).toBe(true);
+			try {
+				const view = await vmStorage();
+				expect(view).toMatchObject({ bytes: (await stat(disk)).blocks * 512, guests: [{ state: "starting" }] });
+				const targets = view.guests.map(guest => guest.key);
+				expect(await cleanupVms({ op: "vm-cleanup", action: "purge", targets, confirm: true })).toMatchObject({
+					removed: 0, kept: [{ reason: "This guest is starting." }],
+				});
+				await transfer(async () => system);
+				await publishGuest(store, name);
+			} finally { catalog.unlock(record.id); }
+		} else await discardGuest(store, name, false);
 	}
 	if (process.platform === "darwin") {
 		expect((await vmStorage()).guests).toMatchObject([{ state: "stopped" }]);
@@ -140,6 +149,115 @@ esac`, { mode: 0o700 });
 		await expect(stat(join(store, name))).rejects.toThrow();
 		await expect(appleDisk(containers, name, store, true)).rejects.toThrow("does not match");
 	}
+});
+
+test.skipIf(process.platform !== "darwin")("a dead worker's initial disk can be reclaimed, but only before a clone has attached", async () => {
+	const { root, project, bin, state } = await setup();
+	const store = await mkdtemp(join(root, "Neuve VMs-"));
+	saveVmPreferences({ store });
+	const record = catalog.create(project);
+	const name = isolateName(record.id, 1);
+	const initial = join(root, "containers", name, "rootfs.ext4");
+	const labels = { "neuve.channel": record.id, "neuve.chat": "1", "neuve.store": storeLabel(store) };
+	const list = [{ configuration: { id: name, labels }, status: { state: "running" } }];
+	await mkdir(dirname(initial), { recursive: true });
+	await mkdir(join(state, "clones"));
+	const clones = join(state, "clones", name);
+	await writeFile(join(bin, "container"), `#!/bin/sh
+case "$1" in
+list|inspect) if test -f '${initial}'; then echo '${JSON.stringify(list)}'; else echo '[]'; fi;;
+system) echo '${JSON.stringify({ paths: { appRoot: root } })}';;
+delete) test "$3" = '${name}' && rm '${initial}';;
+*) exit 1;;
+esac`, { mode: 0o700 });
+	await stageAppleDisk(store, name);
+	await writeFile(initial, "only sleep has run");
+	await writeFile(join(store, name, ".starting", "rootfs.ext4"), "partial");
+	const view = await vmStorage();
+	expect(view.guests).toMatchObject([{ channel: record.name, chat: 1, state: "stopped" }]);
+	const clean = () => cleanupVms({ op: "vm-cleanup", action: "prune", targets: [view.guests[0]!.key] });
+	await writeFile(clones, project);
+	expect((await clean()).kept[0]?.reason).toContain("interrupted guest");
+	expect(await readFile(initial, "utf8")).toContain("sleep");
+	await rm(clones);
+	expect(await clean()).toMatchObject({ removed: 1, kept: [] });
+	expect((await vmStorage()).guests).toHaveLength(0);
+	await expect(stat(join(store, name))).rejects.toThrow();
+	await stageAppleDisk(store, name);
+	await discardGuest(store, name, false);
+});
+
+test("the owner can retry after the engine is gone, even after a partial removal", async () => {
+	const { root, project, bin } = await setup();
+	const store = await mkdtemp(join(root, "Neuve VMs-"));
+	saveVmPreferences({ store });
+	const record = catalog.create(project);
+	const name = isolateName(record.id, 1);
+	const base = join(store, name);
+	const kata = isolateRuntime().kata;
+	const disk = join(base, kata ? "cache" : "rootfs.ext4");
+	const other = join(root, "external");
+	await mkdir(other);
+	await writeFile(join(other, "keep"), "safe");
+	if (kata) await kataVolumes(store, name, "/work/lanes");
+	else {
+		await stageAppleDisk(store, name);
+		await writeFile(disk, "draft already saved");
+	}
+	await publishGuest(store, name);
+	await markRemoval(store, name, kata);
+	if (kata) await rm(join(base, "lanes"), { recursive: true });
+	await rename(disk, disk + ".saved");
+	await symlink(other, disk);
+	await writeFile(join(bin, "container"), `#!/bin/sh
+case "$1" in
+list) echo '[]';;
+inspect) echo 'not found' >&2; exit 1;;
+*) exit 1;;
+esac`, { mode: 0o700 });
+	await writeFile(join(bin, "docker"), `#!/bin/sh
+case "$2/$4" in
+ps/*) exit 0;;
+container/--format) echo 'No such container: ${name}' >&2; exit 1;;
+*) exit 1;;
+esac`, { mode: 0o700 });
+	const clean = async () => {
+		const view = await vmStorage();
+		expect(view.problem).toBeUndefined();
+		expect(view.guests).toMatchObject([{ channel: record.name, chat: 1, state: "stopped" }]);
+		return cleanupVms({ op: "vm-cleanup", action: "prune", targets: [view.guests[0]!.key] });
+	};
+	expect((await clean()).kept).toHaveLength(1);
+	expect(pendingGuest(store, name)).toBe("removing");
+	await rm(disk);
+	await rename(disk + ".saved", disk);
+	expect(await clean()).toMatchObject({ removed: 1, kept: [] });
+	expect((await vmStorage()).guests).toHaveLength(0);
+	expect(await readFile(join(other, "keep"), "utf8")).toBe("safe");
+	if (kata) await kataVolumes(store, name, "/work/lanes");
+	else await stageAppleDisk(store, name);
+	expect(pendingGuest(store, name)).toBe("starting");
+	await discardGuest(store, name, kata);
+});
+
+test("Kata cleanup removes private read-only caches without following links", async () => {
+	const { root } = await setup();
+	const store = await mkdtemp(join(root, "Neuve VMs-"));
+	const name = isolateName("cache", 1);
+	const base = join(store, name);
+	await kataVolumes(store, name);
+	await publishGuest(store, name);
+	const cache = join(base, "cache", "packages"), other = join(root, "other");
+	await mkdir(cache);
+	await mkdir(other);
+	await writeFile(join(other, "keep"), "safe");
+	await writeFile(join(cache, "pkg"), "data");
+	await symlink(other, join(cache, "link"));
+	await chmod(cache, 0o500);
+	await markRemoval(store, name, true);
+	await discardGuest(store, name, true);
+	await expect(stat(base)).rejects.toThrow();
+	expect(await readFile(join(other, "keep"), "utf8")).toBe("safe");
 });
 
 test("strict gateway requests cannot supply disk paths for cleanup or bypass purge confirmation", () => {
@@ -240,6 +358,53 @@ esac`, { mode: 0o700 });
 	expect(await readFile(log, "utf8")).toBe("scan\nscan\n");
 });
 
+test("a guest removed while measuring is omitted once the engine confirms it is gone", async () => {
+	const { project, bin } = await setup();
+	const record = catalog.create(project), name = isolateName(record.id, 1);
+	const labels = { "neuve.channel": record.id, "neuve.chat": "1" };
+	const vm = [{ configuration: { id: name, labels }, status: { state: "stopped" } }];
+	const once = join(bin, "once");
+	await writeFile(join(bin, "container"), `#!/bin/sh
+if test "$1" = list; then
+	if test -f '${once}'; then echo '[]'; else echo '${JSON.stringify(vm)}'; fi
+else
+	touch '${once}'; exit 1
+fi`, { mode: 0o700 });
+	await writeFile(join(bin, "docker"), `#!/bin/sh
+case "$2/$4" in
+ps/*) if ! test -f '${once}'; then echo '${name}'; fi;;
+container/--format) echo '${JSON.stringify({ name, labels, runtime: "kata", state: "exited" })}';;
+*) touch '${once}'; exit 1;;
+esac`, { mode: 0o700 });
+	expect(await vmStorage()).toMatchObject({ bytes: 0, guests: [] });
+	expect(await readFile(once, "utf8")).toBe("");
+});
+
+test.skipIf(process.platform !== "linux")("Kata counts a changing cache but never ignores a permission failure", async () => {
+	const { root, project, bin } = await setup();
+	const store = await mkdtemp(join(root, "Neuve VMs-"));
+	saveVmPreferences({ store });
+	const record = catalog.create(project), name = isolateName(record.id, 1);
+	const labels = { "neuve.channel": record.id, "neuve.chat": "1", "neuve.store": storeLabel(store) };
+	await kataVolumes(store, name);
+	await publishGuest(store, name);
+	await writeFile(join(bin, "docker"), `#!/bin/sh
+case "$2/$4" in
+ps/*) echo '${name}';;
+container/--format) echo '${JSON.stringify({ name, labels, runtime: "kata", state: "running" })}';;
+container/--size) echo '{"id":"guest","bytes":1024,"stopped":""}';;
+*) exit 1;;
+esac`, { mode: 0o700 });
+	const failing = (problem: string) => writeFile(join(bin, "du"), `#!/bin/sh
+echo "du: cannot access 'cache/tmp': ${problem}" >&2
+echo "4 $2"
+exit 1`, { mode: 0o700 });
+	await failing("No such file or directory");
+	expect((await vmStorage()).bytes).toBe(5 * 1024);
+	await failing("Permission denied");
+	expect(await vmStorage()).toMatchObject({ bytes: null, problem: expect.stringContaining("Permission denied") });
+});
+
 test.skipIf(!process.env.NEUVE_TEST_VM_FOLDER)("concurrent real guests share a budget and selected volume, then restore a draft after purge", async () => {
 	const { root, project, state, git, hosted } = await setup(true);
 	const folder = await realpath(await mkdtemp(join(process.env.NEUVE_TEST_VM_FOLDER!, "external storage ")));
@@ -293,7 +458,7 @@ test.skipIf(!process.env.NEUVE_TEST_VM_FOLDER)("concurrent real guests share a b
 	const first = await exec(boot);
 	if (runtime.kata) {
 		const lanes = options.lanes.lanes;
-		await exec(`umask 077; mkdir -p "$HOME/.cache/packages" "${lanes}/work/.git" && echo cached > "$HOME/.cache/packages/index" && echo lane > "${lanes}/work/.git/HEAD"`);
+		await exec(`umask 077; mkdir -p "$HOME/.cache/packages" "${lanes}/work/.git" && echo cached > "$HOME/.cache/packages/index" && chmod 500 "$HOME/.cache/packages" && echo lane > "${lanes}/work/.git/HEAD"`);
 		const data = join(record.vmStore!, name);
 		expect(await readFile(join(data, "cache/packages/index"), "utf8")).toBe("cached\n");
 		expect(await readFile(join(data, "lanes/work/.git/HEAD"), "utf8")).toBe("lane\n");

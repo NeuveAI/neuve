@@ -449,6 +449,18 @@ export function lock(id: string): boolean {
 	return true;
 }
 
+/** PID liveness also covers startup, before the worker has opened its listener. */
+export function isWorkerAlive(id: string): boolean {
+	try {
+		const owner = Number(readFileSync(paths(id).pid, "utf8"));
+		if (!Number.isSafeInteger(owner) || owner <= 0) return false;
+		process.kill(owner, 0);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 /** The pid file goes first: removed after the release, it could already be a new owner's. */
 export function unlock(id: string): void {
 	const db = held.get(id);

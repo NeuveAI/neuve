@@ -18,7 +18,10 @@ flowchart TD
     E -->|Local team directory| H["Create a database or verify a copy"]
     H -->|Valid database| I["Switch the workspace entry"]
     E -->|Rejected| J["Keep the old location and show why"]
-    H -->|Copy failed| J\n    H -->|Drive missing| K["Reconnect or confirm Stop serving"]\n    K -->|Reconnected| H\n    K -->|Still missing and confirmed| L["Disconnect and leave the files on the drive"]
+    H -->|Copy failed| J
+    H -->|Drive missing| K["Reconnect or confirm Stop serving"]
+    K -->|Reconnected| H
+    K -->|Still missing and confirmed| L["Disconnect and leave the files on the drive"]
 ```
 
 | Stage | Receives | Produces | Passes on | What changes the path |
@@ -26,7 +29,8 @@ flowchart TD
 | Browse | A starting folder or home | The real path, parent and names of child folders | Only the latest result to the chooser | A missing starting folder opens at its nearest available parent. Cancel leaves the selection alone |
 | Create | A listed parent and one name | A new folder | Its path to the browser | A duplicate name, changed parent or refused write leaves the previous selection |
 | Choose | A folder and its intended use | A checked location | The project action, setting or directory service | A clone keeps the repository name. An explicit choice in Settings saves immediately |
-| Serve or move | A local host's choice and, on a move, its current directory | A private SQLite database containing the current listings and shares | One workspace entry, replaced after verification | A missing drive leaves the entry in place. A failed copy keeps the original authoritative |\n| Stop while disconnected | An explicit confirmation that the selected database is missing | The host stops serving and removes only its link | The choice to serve a new directory | A drive that returned, a replaced file or a mismatched confirmation interrupts the stop |
+| Serve or move | A local host's choice and, on a move, its current directory | A private SQLite database containing the current listings and shares | One workspace entry, replaced after verification | A missing drive leaves the entry in place. A failed copy keeps the original authoritative |
+| Stop while disconnected | An explicit confirmation that the selected database is missing | The host stops serving and removes only its link | The choice to serve a new directory | A drive that returned, a replaced file or a mismatched confirmation interrupts the stop |
 
 | Behaviour | How to reach it | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- | --- |
@@ -50,6 +54,9 @@ flowchart TD
     I -->|New guest| K["Place its disk and measure again"]
     K -->|Over budget or unverifiable| J["Remove only that empty guest"]
     K -->|Admitted| G
+    K -->|Joined an earlier scan| M["Read current usage including this guest"]
+    M -->|Within budget| G
+    M -->|Over budget or unverifiable| J
     I -->|Resume| G
 ```
 
@@ -58,6 +65,7 @@ flowchart TD
 | Configure | A switch, parent folder or positive GiB amount | A saved choice and a byte limit, or no limit | Current preferences to the host and workers | Without a choice, personal channels follow runtime availability. Explicitly enabling an unavailable runtime fails |
 | Place | The workspace kind and current choices | A channel with its own execution mode and optional store | The same location on each resume | Hosted execution requires isolation. A personal workspace that loses its runtime follows the [existing fallback](../../../apps/neuve-host/src/manage.ts) |
 | Measure | Engine inventory and channel records, including earlier stores | Per-chat usage and a total, or unknown usage | A start decision and the owner's storage view | Sparse disks count allocated blocks. Kata adds the writable layer to its private work and cache data |
+| Reconcile | A shared reading taken while guests start or disappear | A fresh reading if the new guest is missing | A budget check including that guest | Confirmed removals and disappearing cache files can be skipped. An unreadable guest leaves the total unknown |
 | Prepare | A new Apple guest and a selected volume | The initial disk copied into its private folder | A verified disk for the guest to use | During the copy, the initial disk counts once. The guest shows as starting even while the engine has stopped it |
 | Start | A stopped or new guest with an agent grant | A resumed or verified new guest | Its clone to the chat | A full budget blocks cold starts. An over-budget creation is undone before cloning. Running work continues |
 
@@ -75,6 +83,7 @@ stateDiagram-v2
     [*] --> Starting
     Starting --> Running: disk ready and budget checked
     Starting --> Removed: reject an empty new guest
+    Starting --> Interrupted: worker exits before a clone attaches
     Running --> Stopped: guest idles
     Stopped --> Running: admitted start
     Stopped --> Selected: host picks this guest
@@ -83,8 +92,12 @@ stateDiagram-v2
     Checking --> Kept: busy, changed, unavailable or unsafe
     Checking --> Kept: prune needs a snapshot
     Checking --> Saved: purge saves all pending work
-    Checking --> Removed: clean guest
-    Saved --> Removed: engine confirms deletion
+    Checking --> Removing: clean guest
+    Saved --> Removing: work preserved
+    Removing --> Interrupted: engine gone but files remain
+    Removing --> Removed: managed files gone
+    Interrupted --> Checking: retry under the channel owner
+    Checking --> Removing: verified partial copy or saved files
     Kept --> Stopped: still present and stopped
     Kept --> Running: already resumed
     Removed --> Running: next admitted start restores saved work
@@ -92,16 +105,18 @@ stateDiagram-v2
 
 | Stage | Receives | Produces | Passes on | What changes the path |
 | --- | --- | --- | --- | --- |
-| Select | A current inventory grouped by folder | The selected guest identities | A prune request or a separate purge confirmation | Running guests cannot be selected. A changed identity invalidates the choice |
+| Select | A current inventory grouped by folder | The selected guest identities | A prune request or a separate purge confirmation | Running and starting guests cannot be selected. A changed identity invalidates the choice |
 | Recheck | A selected identity and action | The owning worker or the dormant channel's existing claim | A stopped guest to the snapshot checks | A busy channel, changed disk or unrelated machine stays untouched |
 | Save | The chat's clone list and Git work | Clean state, verified snapshot refs or a reason to keep the guest | Permission to remove only safe guests | Prune skips work that needs saving. Purge keeps any guest whose work cannot be saved |
 | Reclaim | A verified guest and its managed paths | Removed count and reasons for any skips | Refreshed usage and saved work for the next start | A failed removal is reported. Caches and ignored files are outside Git recovery |
+| Retry | A private folder left by a failed start or removal | The channel owner checks the engine and the state of the clone | A fresh start or the remaining cleanup | A partial copy cannot replace a live disk. A recorded clone, changed ownership or an unexpected link protects the guest from automatic removal |
 
 | Behaviour | How to reach it | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- | --- |
 | Cleanup respects selection and confirmation | Select a folder and cancel a purge, then prune | No purge runs. Only selected stopped guests reach the host | [Sandbox settings tests](../../../apps/app/tests/sandbox-settings.test.tsx) check the outgoing request. [Storage tests](../../../apps/neuve-host/tests/vm-storage.test.ts) reject missing confirmation and stale choices | [Manage](../../../apps/app/src/sandbox-settings.tsx) and [request validation](../../../apps/neuve-host/src/parse.ts) |
 | Work survives cleanup | Prune a stopped guest with a draft, then confirm purge and return to the chat | Prune reports the guest kept. Purge records `isolate.snapshot` before `isolate.torn.down`. The draft returns | [Teardown checks](../../../apps/neuve-host/tests/isolate.test.ts) and [the live storage test](../../../apps/neuve-host/tests/vm-storage.test.ts) catch loss or a stale clone | [cleanupVms](../../../apps/neuve-host/src/manage.ts) reuses [teardown](../../../apps/neuve-host/src/isolate.ts) |
 | An unrelated disk survives | Replace a bind source or change a guest's storage label | The host refuses the mismatch, and unrelated files remain | [Storage checks](../../../apps/neuve-host/tests/vm-storage.test.ts) and [disposable workspace checks](../../../apps/neuve-host/tests/isolate-disposal.test.ts) inspect the retained files | [Runtime identity checks](../../../apps/neuve-host/src/isolate-runtime.ts) and [managed guest files](../../../apps/neuve-host/src/vm-disks.ts) |
+| The host can finish interrupted cleanup | Retry a failed removal after the engine has already forgotten the guest | The storage view counts the remaining files. The retry frees the folder for the next start | [Recovery tests](../../../apps/neuve-host/tests/vm-storage.test.ts) cover a failed copy, a replaced folder and a read-only cache | [The inventory](../../../apps/neuve-host/src/vm-storage.ts) checks private storage and [the channel owner](../../../apps/neuve-host/src/isolate.ts) finishes the removal |
 
 ## Open for the owner
 

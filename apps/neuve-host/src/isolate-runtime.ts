@@ -3,7 +3,10 @@ import { availableParallelism } from "node:os";
 import { dirname, join } from "node:path";
 import { localDocker } from "@neuve/runtime/local-docker";
 import { z } from "zod";
-import { appleContainers, appleDisk, checkStore, discardGuest, guestFolder, kataVolumes, stageAppleDisk, storeLabel } from "./vm-disks";
+import {
+	appleContainers, appleDisk, checkStore, discardGuest, guestFolder, kataVolumes, markRemoval,
+	pendingGuest, pendingGuests, publishGuest, stageAppleDisk, storeLabel,
+} from "./vm-disks";
 
 export const localContainer = process.platform === "linux" ? "docker" : "container";
 /** Hosted guests have their own Git export, even on a workspace using the native VM runtime. */
@@ -71,18 +74,17 @@ export function isolateRuntime(container: Container = localContainer) {
 				...mounts.flatMap(({ source, target }) => ["-v", `${source}:${target}:ro`]), image, "sleep", "infinity",
 			];
 			if (!kata && !kvm) {
-				await using disk = store ? await stageAppleDisk(store, name) : undefined;
+				const place = store ? await stageAppleDisk(store, name) : undefined;
 				await call(["run", "--detach", ...args]);
-				if (disk) {
-					let placed = false;
+				if (store && place) {
 					try {
 						await call(["stop", "--time", "1", name]);
-						await disk.place(call, signal);
-						placed = true;
+						await place(call, signal);
 						await call(["start", name]);
+						await publishGuest(store, name);
 					} catch (error) {
 						await call(this.remove(name), AbortSignal.timeout(10_000))
-							.then(() => placed ? this.discard(name) : undefined).catch(() => {});
+							.then(() => this.discard(name)).catch(() => {});
 						throw error;
 					}
 				}
@@ -111,6 +113,7 @@ export function isolateRuntime(container: Container = localContainer) {
 						'getent passwd "$1" >/dev/null || echo "neuve:x:$1:$2::/home/neuve:/bin/sh" >>/etc/passwd',
 					].join("\n"), "sh", String(process.getuid!()), String(process.getgid!()), dirname(guest.project)]);
 				}
+				if (kata && store) await publishGuest(store, name);
 			} catch (error) {
 				await call(this.remove(id), AbortSignal.timeout(10_000)).then(() => this.discard(name)).catch(() => {});
 				throw error;
@@ -118,6 +121,12 @@ export function isolateRuntime(container: Container = localContainer) {
 		},
 		build: (image: string, recipe: string) => [...cli, "build", "-t", image, ...(kata ? ["--builder", "default", "--file", `${recipe}/Containerfile`] : []), recipe],
 		remove: (name: string) => kvm ? ["remove", name] : [kata ? "rm" : "delete", "--force", name],
+		async pending() {
+			return store && !kvm ? pendingGuests(store) : [];
+		},
+		async removing(name: string) {
+			if (store && !kvm) await markRemoval(store, name, kata);
+		},
 		/** Native engines remove their own bundle only. KVM removes the whole guest with its disk. */
 		async discard(name: string) {
 			if (store && !kvm) await discardGuest(store, name, kata);
@@ -127,7 +136,7 @@ export function isolateRuntime(container: Container = localContainer) {
 			if (store) await checkStore(store);
 			const result = await run([...cli, ...(kata ? inspect([name]) : ["inspect", name])]);
 			if (result.code !== 0) {
-				if (missing(result.stderr)) return "missing";
+				if (missing(result.stderr)) return store && !kvm && pendingGuest(store, name) ? "residue" : "missing";
 				throw new Error(`${this.name} inspect failed: ${result.stderr.trim() || `exit ${result.code}`}`);
 			}
 			const { configuration: info, status } = kata ? inspectDocker(result.stdout) : machine.parse(JSON.parse(result.stdout)[0]);
@@ -137,7 +146,9 @@ export function isolateRuntime(container: Container = localContainer) {
 			}
 			if (store && !kvm) {
 				await guestFolder(store, name, kata);
-				if (!kata) await appleDisk(await appleContainers(async args => (await run([...cli, ...args])).stdout), name, store);
+				const starting = pendingGuest(store, name) === "starting";
+				if (!kata) await appleDisk(await appleContainers(async args => (await run([...cli, ...args])).stdout), name, store, starting);
+				if (starting) return "unplaced";
 			}
 			return status.state;
 		},

@@ -1,5 +1,5 @@
 import {extendModels} from "./model-availability";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { homedir, hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -87,20 +87,10 @@ export async function project(dir: string): Promise<string> {
 /** Hosted channels are always reachable; local ones run while their worker does. */
 export function isRunning(id: string): boolean {
 	if (catalog.read(id).hosted) return true;
-	return existsSync(catalog.paths(id).socket) && isWorkerAlive(id);
+	return existsSync(catalog.paths(id).socket) && catalog.isWorkerAlive(id);
 }
 
-/** PID liveness also covers startup, before the worker has opened its listener. */
-export function isWorkerAlive(id: string): boolean {
-	try {
-		const owner = Number(readFileSync(catalog.paths(id).pid, "utf8"));
-		if (!Number.isSafeInteger(owner) || owner <= 0) return false;
-		process.kill(owner, 0);
-		return true;
-	} catch {
-		return false;
-	}
-}
+export { isWorkerAlive } from "./catalog";
 
 /** Check the saved execution mode before stopping a worker, changing state or contacting a service. */
 function managedRecord(id: string): catalog.Listing {

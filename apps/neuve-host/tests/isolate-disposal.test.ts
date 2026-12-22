@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { disposeWorkspaceIsolates, isolateDisposalWarning } from "../src/isolate-disposal";
 import { isolateRuntime, localContainer } from "../src/isolate-runtime";
 import { isolateName } from "../src/isolate";
-import { storeLabel } from "../src/vm-disks";
+import { stageAppleDisk, storeLabel } from "../src/vm-disks";
 
 const disposeApple = (home: string, run: (args: string[]) => Promise<string>) =>
 	disposeWorkspaceIsolates(home, run, isolateRuntime("container"));
@@ -57,6 +57,24 @@ test("validation disposal requires the selected store and removes only its dedic
 		expect(deleted).toEqual([entry.configuration.id]);
 		await expect(readFile(disk)).rejects.toThrow();
 		expect(await readFile(join(base, "unrelated"), "utf8")).toBe("keep");
+	});
+});
+
+test("validation disposal retries an interrupted disk copy only for a channel in this workspace", async () => {
+	await fixture(async home => {
+		const store = await realpath(await mkdtemp(join(home, "Neuve VMs-")));
+		await writeFile(join(home, "channels", channel, "channel.json"), JSON.stringify({ version: 2, id: channel, vmStore: store }));
+		const interrupted = async (id: string) => {
+			const name = isolateName(id, 1);
+			await stageAppleDisk(store, name);
+			const disk = join(store, name, ".starting", "rootfs.ext4");
+			await writeFile(disk, "partial");
+			return disk;
+		};
+		const owned = await interrupted(channel), unrelated = await interrupted(other);
+		expect((await disposeApple(home, async () => "[]")).issues).toEqual([]);
+		await expect(readFile(owned)).rejects.toThrow();
+		expect(await readFile(unrelated, "utf8")).toBe("partial");
 	});
 });
 

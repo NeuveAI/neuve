@@ -4,7 +4,7 @@ import { quote } from "@ace/channel/git";
 import { openAsItStands } from "@neuve/records-core/read-only";
 import { isolateRuntime } from "./isolate-runtime";
 import { isolateName } from "./isolate";
-import { discardGuest, guestFolder, storeLabel } from "./vm-disks";
+import { discardGuest, markRemoval, pendingGuests, storeLabel } from "./vm-disks";
 
 const chatId = (value: string) => /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
 const detail = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -79,8 +79,10 @@ export async function disposeWorkspaceIsolates(home: string, run = runContainer,
 	if (!channels.size) return result;
 	const list = () => runtime.list(run);
 	const owned = new Map<string, string | undefined>();
+	const listed = new Set<string>();
 	try {
 		for (const { configuration: { id, labels } } of await list()) {
+			listed.add(id);
 			const channel = labels["neuve.channel"];
 			const chat = labels["neuve.chat"];
 			if (!channel || !channels.has(channel) || !chat || !chatId(chat) || id !== isolateName(channel, Number(chat))) continue;
@@ -99,7 +101,7 @@ export async function disposeWorkspaceIsolates(home: string, run = runContainer,
 	}
 	for (const [name, store] of owned) {
 		if (store) {
-			try { await guestFolder(store, name, runtime.kata); }
+			try { await markRemoval(store, name, runtime.kata); }
 			catch (error) {
 				result.issues.push(`Could not verify storage for ${name}: ${detail(error)}`);
 				continue;
@@ -121,6 +123,15 @@ export async function disposeWorkspaceIsolates(home: string, run = runContainer,
 			try { await discardGuest(store, name, runtime.kata); }
 			catch (error) { result.issues.push(`Could not remove private storage for ${name}: ${detail(error)}`); }
 		}
+	}
+	for (const store of new Set(stores.values())) {
+		try {
+			for (const name of await pendingGuests(store)) {
+				const chat = name.slice(name.lastIndexOf("-") + 1);
+				if (listed.has(name) || !chatId(chat) || ![...stores].some(([id, path]) => path === store && isolateName(id, Number(chat)) === name)) continue;
+				await discardGuest(store, name, runtime.kata);
+			}
+		} catch (error) { result.issues.push(`Could not finish private storage cleanup: ${detail(error)}`); }
 	}
 	return result;
 }
