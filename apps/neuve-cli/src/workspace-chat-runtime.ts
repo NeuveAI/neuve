@@ -295,7 +295,10 @@ function channelAgents() {
         });
       }
       signal.throwIfAborted();
-      if (place.grant) return { release };
+      if (place.grant) {
+        const { descriptor } = place.grant;
+        return descriptor === undefined ? { release } : { release, descriptor };
+      }
     } catch (error) {
       await release();
       throw error;

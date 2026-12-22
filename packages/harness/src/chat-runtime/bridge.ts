@@ -236,7 +236,7 @@ export interface BridgeOptions {
     command: string;
     signal: AbortSignal;
     onQueued?: () => void;
-  }): Promise<Pick<Grant, "release"> | undefined>;
+  }): Promise<Pick<Grant, "descriptor" | "release"> | undefined>;
   channel?: string | undefined;
   /**
    * Where an own-tools runtime runs the chat's commands and file edits in its clone of `folder`, when

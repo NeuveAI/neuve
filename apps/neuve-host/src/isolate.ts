@@ -69,7 +69,7 @@ const isReply = (line: unknown): line is Reply =>
 
 const digest = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
 
-type AgentPlace = { release(): void | Promise<void> };
+type AgentPlace = { descriptor?: number; release(): void | Promise<void> };
 export type AdmitIsolate = (input: { chat: number; folder: string; command: string; signal: AbortSignal }) => Promise<AgentPlace | undefined>;
 
 export type IsolateOptions = {
@@ -283,6 +283,18 @@ async function must(argv: string[], cwd?: string, signal?: AbortSignal): Promise
 		throw new Error(`${argv.slice(0, 3).join(" ")} failed: ${result.stderr.trim() || `exit ${result.code}`}`);
 	}
 	return result.stdout.trim();
+}
+
+/** Only the KVM launcher inherits the agent grant. Its bounded boot owns cleanup even if the caller leaves. */
+async function guestCall(runtime: ReturnType<typeof isolateRuntime>, args: string[], place?: AgentPlace, signal?: AbortSignal) {
+	const command = [...runtime.cli, ...args];
+	if (!runtime.kvm || args[0] !== "start") return must(command, undefined, signal);
+	signal?.throwIfAborted();
+	if (place?.descriptor === undefined) throw new Error("A hosted guest requires an agent grant.");
+	const child = Bun.spawn([...command, String(process.pid)], { stdio: ["ignore", "ignore", "pipe", place.descriptor] });
+	const [stderr, code] = await Promise.all([tail(child.stderr), child.exited]);
+	if (code !== 0) throw new Error(`Guest launch failed: ${stderr.trim() || `exit ${code}`}`);
+	return "";
 }
 
 /** `work`, or its signal's reason as soon as `signal` aborts, whichever comes first. */
@@ -613,7 +625,7 @@ export async function teardown({ root, channel, project, chat, lanes, admit, con
 	// A stopped guest can disappear or be replaced while its snapshot waits for capacity.
 	if (place) state = await inspect();
 	if (state !== "missing") {
-		if (!absent && state !== "running") await must([...cli, "start", name], undefined, signal);
+		if (!absent && state !== "running") await guestCall(runtime, ["start", name], place, signal);
 		const stop = async () => { if (!absent) await must([...cli, "stop", "--time", "1", name], undefined, signal); };
 		const kept = async (reason: string) => {
 			log("warn", "isolate.kept", { chat, isolate: name, reason, ms: Math.round(performance.now() - started) });
@@ -989,8 +1001,8 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					signal.throwIfAborted();
 					state = await this.#state(signal);
 					if (state === "missing" && existingOnly) throw new FileReadError(410, "The chat's isolate is gone");
-					if (state === "missing") await this.#create(signal);
-					else if (state !== "running") await must([...cli, "start", this.name], undefined, signal);
+					if (state === "missing") await this.#create(signal, place);
+					else if (state !== "running") await guestCall(runtime, ["start", this.name], place, signal);
 					this.#place = place;
 				} catch (error) {
 					// A later inspection failure does not release a VM still serving another call.
@@ -1023,7 +1035,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			return runtime.state(this.name, channel, this.chat, argv => run(argv, undefined, signal));
 		}
 
-		async #create(signal: AbortSignal): Promise<void> {
+		async #create(signal: AbortSignal, place?: AgentPlace): Promise<void> {
 			await prepare(this.mirror, signal);
 			const mounts = [
 				{ source: this.mirror, target: MIRROR },
@@ -1031,7 +1043,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				...shared.filter(({ source }) => existsSync(source)),
 			];
 			await runtime.create(root, { name: this.name, memory: MEMORY, channel, chat: this.chat, image, mounts },
-				(args, cleanup) => must([...cli, ...args], undefined, cleanup ?? signal));
+				(args, cleanup) => guestCall(runtime, args, place, cleanup ?? signal));
 			log("info", "isolate.create", { chat: this.chat, isolate: this.name, image, runtime: runtime.name });
 		}
 
