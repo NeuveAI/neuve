@@ -404,34 +404,46 @@ export const SNAPSHOT_SCRIPT = [
 	"done",
 	'scratch="$(mktemp -d)"',
 	'trap \'rm -rf "$scratch"\' EXIT',
+	// Git can silently skip inaccessible directories and reuse old blobs. Check search as well as
+	// read access, including loose ref directories. Prune Git metadata and keep nested markers.
+	'find . "$git_dir/refs" -path ./.git -prune -o -name .git -prune -print0 -o -type d -exec sh -ec \'for d; do [ -r "$d" ] && [ -x "$d" ] || { echo "cannot inspect directory $d" >&2; exit 1; }; done\' sh {} + > "$scratch/markers"',
 	'git diff --cached --name-only > "$scratch/staged"',
 	'if [ -s "$scratch/staged" ] && git diff --name-only | grep -qxFf "$scratch/staged"; then echo "has staged changes that differ from its files" >&2; exit 3; fi',
 	'git diff --cached --no-renames --diff-filter=D --name-only -z | xargs -0 -r sh -c \'for path; do if [ -e "$path" ] || [ -L "$path" ]; then exit 1; fi; done\' sh || { echo "has a file staged for removal that is still on disk" >&2; exit 3; }',
 	// Only HEAD leaves through the door; a stash, and commits of a branch or tag that no branch of
 	// the host's mirror holds, live in this repository alone. The mirror's other refs are the chat's
 	// own, and teardown deletes them.
-	'if git rev-parse --quiet --verify refs/stash > /dev/null; then echo "has a stash" >&2; exit 3; fi',
-	`if [ -n "$(git --git-dir="$mirror" for-each-ref --format='^%(objectname)' refs/heads refs/remotes | git rev-list -1 --stdin --branches --tags ^HEAD)" ]; then echo "has commits on another branch or a tag that the host's repository does not hold" >&2; exit 3; fi`,
-	// The snapshot leaves ignored files out, so a repository inside an ignored folder would be lost.
-	// Only folders are searched, from "./", so a name starting with "-" is not read as an option.
-	// Git warns and succeeds when it skips an unreadable directory, even if it contains drafts.
-	'git ls-files -z --others --ignored --exclude-standard --directory > "$scratch/paths" 2> "$scratch/error" && [ ! -s "$scratch/error" ] || { cat "$scratch/error" >&2; exit 1; }',
-	'xargs -0 -r sh -ec \'for p; do case "$p" in */) f="$(find "./$p" -name .git -print -quit)"; if [ -n "$f" ]; then f="${f#./}"; printf "%s" "${f%/.git}" > "$0"; exit 0; fi;; esac; done\' "$scratch/ignored" < "$scratch/paths"',
-	'if [ -s "$scratch/ignored" ]; then echo "holds a repository in an ignored folder at $(cat "$scratch/ignored")" >&2; exit 3; fi',
+	'git show-ref --head > "$scratch/refs"',
+	'if grep -q " refs/stash$" "$scratch/refs"; then echo "has a stash" >&2; exit 3; fi',
+	`git --git-dir="$mirror" for-each-ref --format='^%(objectname)' refs/heads refs/remotes > "$scratch/held"`,
+	'extra="$(git rev-list -1 --stdin --branches --tags ^HEAD < "$scratch/held")"',
+	`if [ -n "$extra" ]; then echo "has commits on another branch or a tag that the host's repository does not hold" >&2; exit 3; fi`,
+	// Git warns and succeeds if it cannot read the ignore rules. Do not copy ignored files out.
+	'git ls-files --others --ignored --exclude-standard --directory > /dev/null 2> "$scratch/error" && [ ! -s "$scratch/error" ] || { cat "$scratch/error" >&2; exit 1; }',
+	// Git can omit a nested repository from the index if its .git is inaccessible, an ancestor
+	// is ignored or the parent tracks files there. Only submodules already saved may leave.
+	'if [ -s "$scratch/markers" ]; then',
+	`	(cd "$scratch" && bun --no-env-file -e '
+		const path = p => process.platform === "darwin" ? p.normalize("NFC") : p
+		const saved = new Set()
+		for (let i = 1; i < process.argv.length; i += 2) saved.add(path(process.argv[i] + "/.git"))
+		const markers = new TextDecoder("utf-8", { fatal: true }).decode(require("fs").readFileSync(0))
+		for (const marker of markers.split("\\0")) {
+			if (!marker) continue
+			const file = path(marker.slice(2))
+			if (!saved.has(file)) { process.stdout.write(file); break }
+		}
+	' -- "$@" < markers > nested)`,
+	'	if [ -s "$scratch/nested" ]; then',
+	'		p="$(cat "$scratch/nested")"; p="${p%/.git}"',
+	'		if git check-ignore -q -- "$p"; then echo "holds a repository in an ignored folder at $p" >&2; else echo "holds a submodule or nested repository with its own files at $p" >&2; fi',
+	'		exit 3',
+	'	fi',
+	'fi',
 	'export GIT_INDEX_FILE="$scratch/index"',
 	"git read-tree HEAD",
-	// Git warns when it meets a nested repository, which the check below says plainly.
-	'git add -A 2> "$scratch/added" || { cat "$scratch/added" >&2; exit 1; }',
-	'gitlinks() { while [ $# -ge 2 ]; do "$action" "$1" "$2"; shift 2; done; }',
-	'unlink() { git update-index --force-remove -- "$1"; }',
-	'link() { git update-index --add --cacheinfo "160000,$2,$1"; }',
-	// The submodules given leave as their own snapshots, so only the others are checked.
-	'action=unlink gitlinks "$@"',
-	'tree="$(git write-tree)"',
-	// Paths go NUL-separated, so a name Git would quote is checked as it is on disk.
-	'git ls-tree -r -z "$tree" | xargs -0 -r sh -c \'for entry; do case "$entry" in 160000\\ *) path="${entry#*\t}"; if [ -e "$path/.git" ]; then printf "%s" "$path" > "$0"; exit 0; fi;; esac; done\' "$scratch/nested"',
-	'if [ -s "$scratch/nested" ]; then echo "holds a submodule or nested repository with its own files at $(cat "$scratch/nested")" >&2; exit 3; fi',
-	'action=link gitlinks "$@"',
+	"git add -A",
+	'while [ $# -ge 2 ]; do git update-index --add --cacheinfo "160000,$2,$1"; shift 2; done',
 	'tree="$(git write-tree)"',
 	'head="$(git rev-parse --verify HEAD)"',
 	"export GIT_AUTHOR_NAME=Neuve GIT_AUTHOR_EMAIL=neuve@localhost GIT_COMMITTER_NAME=Neuve GIT_COMMITTER_EMAIL=neuve@localhost",
