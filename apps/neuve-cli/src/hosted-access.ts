@@ -259,12 +259,15 @@ export function hostedAccess(
           "GitHub sign-in failed. Open the workspace and try again.",
         );
       const { id, login } = person;
-      if (!members.has(id))
-        return refuse(
-          403,
-          "This GitHub account is not a member of this project. Ask the workspace owner for access.",
-        );
       current?.end();
+      if (!members.has(id))
+        return redirect(
+          attempt.returnTo +
+            (attempt.returnTo === "/" ? "?" : "&") +
+            "denied=1",
+          cookie(loginCookie, "", 0),
+          cookie(sessionCookie, "", 0),
+        );
       const session = random();
       const controller = new AbortController();
       const end = () => {

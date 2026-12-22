@@ -125,10 +125,15 @@ test("only admitted GitHub IDs can establish a session, regardless of login spel
   const { request, begin, access } = await setup(43);
   const { path, cookie } = await begin();
   const response = (await request(path, cookie)) as Response;
-  expect(response.status).toBe(403);
-  expect(response.headers.get("set-cookie") ?? "").not.toContain(
-    "__Host-neuve-session",
+  expect(response.status).toBe(303);
+  expect(response.headers.get("location")).toBe(
+    "/?channel=" + channel + "&denied=1",
   );
+  expect(
+    response.headers
+      .getSetCookie()
+      .every((value) => value.endsWith("Max-Age=0")),
+  ).toBe(true);
   expect(access.people()).toEqual({});
   expect(await request("/ws", cookie)).toBeUndefined();
 });
