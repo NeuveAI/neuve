@@ -379,6 +379,7 @@ export function App() {
 	const [pins, setPins] = useLocalStorage<string[]>("ace:pinned-channels", []);
 	// Welcome shows once on first run.
 	const [offered, setOffered] = useLocalStorage("ace:team-setup", false);
+	const [welcoming, setWelcoming] = useState(false);
 	// Joining or inviting to a deployed directory, which needs the team secret.
 	const [teaming, setTeaming] = useState<boolean | "inviting" | Invite>(false);
 	const [returning, setReturning] = useState<Section>();
@@ -584,6 +585,11 @@ export function App() {
 		value && channelProject(value) === current.id
 	);
 	const connected = status === "open" && !!hello.host;
+	// Welcome waits for Settings and the dialogs it leads to. One already open stays mounted beneath
+	// them, since its fields hold unsaved input.
+	const covered = !!settings || !!teaming || directoryDialog || teammate;
+	const welcome = !hosted && !offered && connected && !current && (welcoming || !covered);
+	if (welcoming !== welcome) setWelcoming(welcome);
 	const teamModels = useTeamModels(connected);
 	const modelless = hosted && teamModels.models?.length === 0;
 	const startable = connected && (!hosted || !!teamModels.models?.length);
@@ -1412,7 +1418,7 @@ export function App() {
 						? { name: current.label, run: () => void create() }
 						: undefined}
 					onTeam={hosted ? undefined : () => {
-						// Settings that is already open shows the section itself, keeping what its others hold.
+						// Settings sections hold unsaved input, so an open dialog must not be remounted.
 						setSettings((open) => open || "team");
 						window.dispatchEvent(new Event("ace:team"));
 					}}
@@ -1503,7 +1509,7 @@ export function App() {
 						onClose={() => setSettings(false)}
 					/>
 				)}
-				{!hosted && !offered && connected && !current && (
+				{welcoming && (
 					<Welcome
 						github={hello.github}
 						onClose={() => setOffered(true)}
