@@ -45,7 +45,7 @@ See [0002](decisions/0002-event-driven-processes.md) for the process model and [
 | [0006](decisions/0006-hybrid-retrieval-and-context-references.md) | The semantic layer, then procedural enrichment, then agentic refinement, with one context-reference contract feeding the context margin. |
 | [0007](decisions/0007-batches-units-lanes-and-cycles.md) | What batches and units own, how lanes and dispositions are decided, and when a cycle ends. |
 | [0008](decisions/0008-model-routes-and-budgets.md) | How Ace and review choose among compatible servers, APIs and signed-in accounts, then bind a conversation or review to one destination and budget. |
-| [0009](decisions/0009-identity-without-auth.md) | No auth. Agents are identified by fingerprint and alias, and git credentials are enough. |
+| [0009](decisions/0009-identity-without-auth.md) | Git controls repository access. Records attributes work by fingerprint and alias. The hosted workspace checks team membership. |
 | [0010](decisions/0010-release-and-distribution.md) | A binary distribution installed on the PATH. Tests never touch the installed binary, and end-to-end runs test the release. |
 | [0011](decisions/0011-zod-schemas.md) | Zod is the one schema library, and Effect consumes it. |
 | [0013](decisions/0013-graph-search-service.md) | Graph search runs in one shared instance per machine that schedules keyed units, prepares few bases and bounds its cache; the harness is its client and never waits on Graph without a bound. |

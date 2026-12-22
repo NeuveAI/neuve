@@ -4,7 +4,7 @@ Status: accepted, 16 October 2026. Source: decisions [1.5, 5.7 and 6.6](../../pr
 
 ## Decision
 
-Neuve has no authentication or authorization code. Git credentials are enough for repository access.
+Git controls repository access. Records needs no separate login. The [hosted workspace decision](../../process/decisions.md#hosted-workspaces) adds a sign-in boundary at the team's HTTPS listener. The service verifies the person, checks membership and attributes incoming requests to the session. A link, a device tag and a display name confer no access. Each channel still controls who can ask its agents to work.
 
 Commits link to agent sessions through `post-commit` and `post-rewrite` records. The hook finds the session from the process ancestry first. When it cannot read the process table, as inside an agent's sandbox, it uses the agent session ID the harness sets in its shells, recorded as a declared link with its source (8.13). Otherwise the commit has no known author; the hook never guesses. In users' repositories an opt-in `Neuve-Session` trailer is also available. It is never used in this repository, which forbids agent attribution trailers (8.1).
 
@@ -12,5 +12,5 @@ Agents run in their own sessions in external harnesses and give Neuve a fingerpr
 
 ## Consequences
 
-- Remove all token gates, credential checks and auth documentation.
+- Keep provider credentials and browser sessions outside Records and outside agents' guests. The [hosted workspace guide](../../docs/hosted-workspace.md) describes the operator's role in granting and revoking access.
 - Actor identity is for attribution, not access control. Actor kind (agent or human) still enforces review-workflow rules, such as an agent never approving a human-required unit (4.5). Those are rules about who decides in a lane, not security checks.
