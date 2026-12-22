@@ -1,11 +1,18 @@
 FROM docker.io/oven/bun:1.4.4 AS tools
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
 RUN git config --system --add safe.directory /neuve/mirror && git config --system --add safe.directory '/neuve/mirror/modules/*'
-RUN bun add --global @openai/codex@0.174.0
+RUN BUN_INSTALL_GLOBAL_DIR=/usr/local/share/bun bun add --global @openai/codex@0.174.0
 
 FROM tools AS rootfs
 RUN apt-get update && apt-get install -y --no-install-recommends openssh-server busybox util-linux && \
-    rm -rf /var/lib/apt/lists/* /etc/ssh/ssh_host_* && usermod -p '*' root
+    rm -rf /var/lib/apt/lists/* /etc/ssh/ssh_host_*
+# Match the controller's uid for private 9p exports. The sticky project parent protects
+# the root-owned path to the read-only skills mount while allowing sibling clone creation.
+RUN usermod -l agent -d /home/agent -s /bin/sh -p '*' www-data && \
+    test "$(id -u agent):$(id -g agent)" = 33:33 && \
+    install -d -g 33 -m 1770 /state && \
+    install -d -o 33 -g 33 -m 700 /home/agent /state/.local/state/neuve/workspace/worktrees && \
+    ln -s /neuve/server/neuve /usr/local/bin/neuve
 COPY --chmod=755 apps/neuve-host/guest/init /sbin/neuve-init
 
 FROM docker.io/library/debian:trixie-slim AS build

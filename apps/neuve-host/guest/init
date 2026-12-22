@@ -19,7 +19,7 @@ share() {
 share boot /run/boot
 while read -r tag target; do share "$tag" "$target"; done < /run/boot/mounts
 install -m 600 /run/boot/host /run/host
-install -m 600 /run/boot/authorized_keys /run/authorized_keys
+install -m 644 /run/boot/authorized_keys /run/authorized_keys
 umount /run/boot
 
 # The first number is the kernel's virtio device index, shared by disks, RNG and serial ports.
@@ -29,8 +29,8 @@ if [ "$#" -ne 1 ] || [ ! -c "$1" ]; then
     exit 1
 fi
 exec 3<>"$1"
-/usr/sbin/sshd -e -i -f /dev/null -h /run/host \
+setpriv --no-new-privs /usr/sbin/sshd -e -i -f /dev/null -h /run/host \
     -o AuthorizedKeysFile=/run/authorized_keys -o AuthenticationMethods=publickey \
-    -o PasswordAuthentication=no -o PermitRootLogin=prohibit-password \
+    -o PasswordAuthentication=no -o PermitRootLogin=no -o AllowUsers=agent -o PermitUserRC=no \
     -o DisableForwarding=yes -o PermitTTY=no -o PermitUserEnvironment=no \
     -o SetEnv=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bun-node-fallback-bin <&3 >&3 3>&-

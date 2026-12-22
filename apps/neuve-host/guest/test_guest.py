@@ -65,6 +65,28 @@ class Isolation(unittest.TestCase):
                 guest.run([str(self.root), mode, "remove", name])
             self.assertTrue(self.path.is_dir())
 
+    def test_old_disks_can_be_inventoried_and_stopped_but_never_started_executed_or_removed(self):
+        command = [str(self.root), "kvm"]
+        disk = self.path / "disk.qcow2"
+        disk.write_bytes(b"only copy")
+        for spec in (self.spec, dict(self.spec, user="root")):
+            (self.path / "machine.json").write_text(json.dumps(spec))
+            with redirect_stdout(io.StringIO()) as output:
+                guest.run([*command, "list", "channel"])
+            self.assertEqual(json.loads(output.getvalue())[0]["status"]["state"], "stopped")
+            guest.run([*command, "stop", self.name])
+            with patch.object(guest, "start") as launch, patch("os.execv") as execute:
+                for action in (["start", self.name, "1"], ["exec", self.name, "true"], ["remove", self.name]):
+                    with self.assertRaisesRegex(ValueError, "previous controller"):
+                        guest.run([*command, *action])
+                    self.assertEqual(disk.read_bytes(), b"only copy")
+                launch.assert_not_called()
+                execute.assert_not_called()
+        (self.path / "machine.json").write_text(json.dumps(dict(self.spec, user="agent")))
+        with patch.object(os, "access", return_value=False), self.assertRaisesRegex(ValueError, "inaccessible"):
+            guest.run([*command, "remove", self.name])
+        self.assertEqual(disk.read_bytes(), b"only copy")
+
     def test_a_recycled_thread_id_is_not_a_live_vm_but_other_kernel_errors_propagate(self):
         (self.path / "pid").write_text("123")
         for error in [errno.ESRCH, errno.EINVAL, errno.ENOENT, errno.EPERM]:
@@ -132,12 +154,15 @@ class Isolation(unittest.TestCase):
     def test_argv_is_data_and_a_closed_master_cannot_retry_over_the_network(self):
         folder = "/clone's path; exit 1"
         command = ["printf", "%s", "$(id)\n\"'"]
+        (self.path / "machine.json").write_text(json.dumps(dict(self.spec, user="agent")))
+        (self.path / "disk.qcow2").write_bytes(b"disk")
         with chdir(self.root), patch("os.execv") as launch:
             guest.run([str(self.root), "kvm", "exec", "-i", "-w", folder, self.name, *command])
             self.assertEqual(Path.cwd(), self.path)
         executable, argv = launch.call_args.args
         self.assertEqual(executable, "/usr/bin/ssh")
         self.assertIn("-oProxyCommand=false", argv)
+        self.assertEqual(argv[-2], "agent@guest")
         self.assertEqual(shlex.split(argv[-1]), ["cd", "--", folder, "&&", "exec", *command])
 
 

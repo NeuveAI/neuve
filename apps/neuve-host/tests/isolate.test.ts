@@ -1326,6 +1326,43 @@ test("a snapshot ref left by a restore that stopped before deleting it is replac
 	});
 });
 
+// A non-root guest can lose search permissions on a path without losing its files.
+test.skipIf(process.getuid?.() === 0)("teardown retains inaccessible clones and drafts until they can be saved", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
+		const result = await set.env(lane.path, 1).exec("mkdir drafts cache && echo saved > drafts/notes && echo cache/ > .gitignore", {}, BACKGROUND_CONTEXT);
+		expect(result).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		await set.idle(1);
+		for (const path of [lane.path, lanes.lanes, join(lane.path, "drafts"), join(lane.path, "cache")]) {
+			await chmod(path, 0);
+			try {
+				expect((await set.teardown(1)).kept).toContain(lane.path);
+				expect(await readFile(join(root, "..", "vm"), "utf8")).toBe("stopped\n");
+				expect(git(folder, "for-each-ref", "refs/neuve/snapshots")).toBe("");
+			} finally {
+				await chmod(path, 0o700);
+			}
+		}
+		expect(await set.teardown(1)).toEqual({});
+		expect(git(folder, "show", `refs/neuve/snapshots/${lane.branch}:drafts/notes`)).toBe("saved");
+		await set.close();
+	});
+});
+
+test("teardown can skip a listed clone that never landed on disk", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		await project(root, folder);
+		await writeFile(join(root, "..", "vm"), "stopped\n");
+		await mkdir(join(root, "clones"));
+		await writeFile(join(root, "clones", isolateName("c", 1)), join(folder, "missing") + "\0");
+		expect(await teardown({ root, channel: "c", project: folder, chat: 1, container, log })).toEqual({});
+	});
+});
+
 test("a teardown that fails after starting a stopped VM stops it again", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		await project(root, folder);

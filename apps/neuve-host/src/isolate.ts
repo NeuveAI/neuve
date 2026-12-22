@@ -392,7 +392,12 @@ export const SNAPSHOT_SCRIPT = [
 	"set -e",
 	'place="$1" mirror="$2"',
 	"shift 2",
-	'cd "$place" 2>/dev/null && [ -e .git ] || { echo gone; exit 0; }',
+	// A failed shell test can mean EACCES. Only a genuinely absent clone may be skipped.
+	'if [ ! -e "$place/.git" ]; then',
+	`	bun --no-env-file -e 'if (require("fs").lstatSync(process.argv[1], { throwIfNoEntry: false })) process.exit(1)' -- "$place/.git" 2>/dev/null || { echo "cannot inspect the clone" >&2; exit 3; }`,
+	'	echo gone; exit 0',
+	'fi',
+	'cd "$place"',
 	'git_dir="$(git rev-parse --git-dir)"',
 	"for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD sequencer rebase-apply rebase-merge; do",
 	'	if [ -e "$git_dir/$state" ]; then echo "has a merge, rebase, cherry-pick or revert in progress" >&2; exit 3; fi',
@@ -409,7 +414,9 @@ export const SNAPSHOT_SCRIPT = [
 	`if [ -n "$(git --git-dir="$mirror" for-each-ref --format='^%(objectname)' refs/heads refs/remotes | git rev-list -1 --stdin --branches --tags ^HEAD)" ]; then echo "has commits on another branch or a tag that the host's repository does not hold" >&2; exit 3; fi`,
 	// The snapshot leaves ignored files out, so a repository inside an ignored folder would be lost.
 	// Only folders are searched, from "./", so a name starting with "-" is not read as an option.
-	'git ls-files -z --others --ignored --exclude-standard --directory | xargs -0 -r sh -c \'for p; do case "$p" in */) f="$(find "./$p" -name .git -print -quit 2>/dev/null)"; if [ -n "$f" ]; then f="${f#./}"; printf "%s" "${f%/.git}" > "$0"; exit 0; fi;; esac; done\' "$scratch/ignored"',
+	// Git warns and succeeds when it skips an unreadable directory, even if it contains drafts.
+	'git ls-files -z --others --ignored --exclude-standard --directory > "$scratch/paths" 2> "$scratch/error" && [ ! -s "$scratch/error" ] || { cat "$scratch/error" >&2; exit 1; }',
+	'xargs -0 -r sh -ec \'for p; do case "$p" in */) f="$(find "./$p" -name .git -print -quit)"; if [ -n "$f" ]; then f="${f#./}"; printf "%s" "${f%/.git}" > "$0"; exit 0; fi;; esac; done\' "$scratch/ignored" < "$scratch/paths"',
 	'if [ -s "$scratch/ignored" ]; then echo "holds a repository in an ignored folder at $(cat "$scratch/ignored")" >&2; exit 3; fi',
 	'export GIT_INDEX_FILE="$scratch/index"',
 	"git read-tree HEAD",
