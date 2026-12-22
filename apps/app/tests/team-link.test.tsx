@@ -33,18 +33,26 @@ const asked: { op: string }[] = [];
 /** What this host answers; it never answers anything else. */
 let answers: Record<string, unknown> = {};
 const NOTHING: never[] = [];
+/** The projects this host lists, which another tab or window can change. */
+let listed: { path: string; name: string }[] = NOTHING;
+const listeners = new Set<() => void>();
 const NOBODY = {};
 mock.module("../src/host", () => ({
 	host: {
 		status: "open",
 		settingsVersion: 0,
 		channels: NOTHING,
-		projects: NOTHING,
+		get projects() {
+			return listed;
+		},
 		people: NOBODY,
 		presence: NOBODY,
 		asks: NOTHING,
 		url: "ws://127.0.0.1:4141/ws",
-		subscribe: () => () => {},
+		subscribe: (listener: () => void) => {
+			listeners.add(listener);
+			return () => void listeners.delete(listener);
+		},
 		request: (request: { op: string }) => {
 			asked.push(request);
 			return request.op in answers ? Promise.resolve(answers[request.op]) : new Promise(() => {});
@@ -70,6 +78,7 @@ afterEach(async () => {
 	window.sessionStorage.clear();
 	asked.length = 0;
 	answers = {};
+	listed = NOTHING;
 });
 
 const settle = () => act(async () => void await new Promise((resolve) => setTimeout(resolve, 30)));
@@ -264,4 +273,78 @@ test.each([
 	expect(section().textContent).toBe("Team");
 	expect(field().closest("[hidden]")).toBeNull();
 	expect(document.activeElement?.textContent).toBe("Team");
+});
+
+const layers = () => [...document.querySelectorAll("[role=dialog]")].map((dialog) => named(dialog, "aria-labelledby"));
+const click = (name: string) =>
+	act(async () => [...document.querySelectorAll<HTMLElement>("[role=dialog] button")].findLast((element) => element.textContent === name)!.click());
+
+/** Another tab forgets the last project. */
+async function forget() {
+	await act(async () => {
+		listed = NOTHING;
+		for (const listener of listeners) listener();
+	});
+	await settle();
+}
+
+test("a first run waits for Settings already in front, and comes once it closes", async () => {
+	answers = { hello: { user: "ana", host: "laptop" } };
+	listed = [{ path: "/projects/shop", name: "shop" }];
+	await show(<App />);
+	expect(layers()).toEqual([]);
+	await command("hosted team");
+	await settle();
+	await enter(field(), "https://team.exam");
+	await forget();
+	expect(layers()).toEqual(["Settings"]);
+	await command("hosted team");
+	await settle();
+	expect(document.activeElement?.textContent).toBe("Team");
+	expect(document.activeElement?.closest("[aria-hidden=true]")).toBeNull();
+	expect(field().value).toBe("https://team.exam");
+	await click("Close");
+	await settle();
+	expect(layers()).toEqual(["Welcome to Neuve"]);
+	expect(document.activeElement).toBe(field());
+	expect(window.localStorage.getItem("ace:team-setup")).not.toBe("true");
+	await click("Close");
+	await settle();
+	expect(layers()).toEqual([]);
+	expect(window.localStorage.getItem("ace:team-setup")).toBe("true");
+});
+
+test("a first run keeps what it holds while Settings opens over it", async () => {
+	answers = { hello: { user: "ana", host: "laptop" } };
+	await show(<App />);
+	const key = () => document.querySelector<HTMLInputElement>("input[aria-label='Anthropic API key']")!;
+	await enter(key(), "sk-ant-half");
+	await enter(field(), "https://team.exam");
+	await command("hosted team");
+	await settle();
+	expect(layers()).toEqual(["Welcome to Neuve", "Settings"]);
+	expect(document.activeElement?.closest("[aria-hidden=true]")).toBeNull();
+	await click("Close");
+	await settle();
+	expect(layers()).toEqual(["Welcome to Neuve"]);
+	expect(key().value).toBe("sk-ant-half");
+	expect(field().value).toBe("https://team.exam");
+});
+
+test.each([
+	["Team setup", "ace:team-setup", "Set up Neuve for your team"],
+	["Create directory", "ace:create-directory", "Create your team's directory"],
+	["the team's invite", "ace:team-invite", "Invite your team"],
+])("a waiting first run stays out of the way when Settings leads to %s", async (_, event, title) => {
+	answers = { hello: { user: "ana", host: "laptop" } };
+	listed = [{ path: "/projects/shop", name: "shop" }];
+	await show(<App />);
+	await command("hosted team");
+	await settle();
+	await forget();
+	await act(async () => void window.dispatchEvent(new window.Event(event)));
+	await settle();
+	expect(layers()).toEqual([title]);
+	expect(document.activeElement?.closest("[role=dialog]")).not.toBeNull();
+	expect(document.activeElement?.closest("[aria-hidden=true]")).toBeNull();
 });
