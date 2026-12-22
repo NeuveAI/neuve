@@ -32,7 +32,7 @@ class Isolation(unittest.TestCase):
 
     def test_only_the_assigned_disk_and_read_only_exports(self):
         mounts = guest.shares(self.root, self.name, self.spec)
-        args = guest.qemu(self.path, mounts, 9)
+        args = guest.qemu(self.path, mounts, 9, 10)
         self.assertIn("q35,accel=kvm", args)
         self.assertEqual(args[args.index("-nic") + 1], "none")
         exports = [args[i + 1] for i, flag in enumerate(args) if flag == "-virtfs"]

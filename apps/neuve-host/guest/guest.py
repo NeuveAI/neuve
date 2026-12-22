@@ -103,17 +103,18 @@ def inspect(path):
             "status": {"state": "running" if fd is not None else "stopped"}}
 
 
-def qemu(path, mounts, fd):
+def qemu(path, mounts, fd, console):
     # QEMU escapes a literal comma in a key-value option by doubling it.
     def option(file):
         return str(file).replace(",", ",,")
 
     args = [
-        QEMU, "-nodefaults", "-no-user-config", "-display", "none", "-serial", "null", "-nic", "none",
+        QEMU, "-nodefaults", "-no-user-config", "-display", "none", "-nic", "none",
+        "-chardev", f"socket,id=console,fd={console},server=off", "-serial", "chardev:console",
         "-no-reboot", "-pidfile", str(path / "pid"), "-name", path.name,
         "-machine", "q35,accel=kvm", "-cpu", "host", "-smp", "2", "-m", "8G",
         "-kernel", str(BUNDLE / "vmlinuz"), "-initrd", str(BUNDLE / "initrd"),
-        "-append", "root=/dev/vda rw rootfstype=ext4 init=/sbin/neuve-init console=ttyS0 panic=1",
+        "-append", "root=/dev/vda rw rootfstype=ext4 init=/sbin/neuve-init quiet console=ttyS0 panic=1",
         "-drive", f"file={option(path / 'disk.qcow2')},format=qcow2,if=virtio",
         "-device", "virtio-rng-pci", "-device", "virtio-serial-pci",
         "-chardev", f"socket,id=ssh,fd={fd},server=off",
@@ -131,19 +132,23 @@ def boot():
     path = Path.cwd()
     mounts = shares(path.parent.parent, path.name, json.loads((path / "machine.json").read_text()))
     client, device = socket.socketpair()
-    with device:
-        vm = subprocess.Popen(qemu(path, mounts, device.fileno()), pass_fds=(device.fileno(),),
+    log, console = socket.socketpair()
+    with device, console:
+        fds = (device.fileno(), console.fileno())
+        vm = subprocess.Popen(qemu(path, mounts, *fds), pass_fds=fds,
                               stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL, start_new_session=True)
     try:
         with client, socket.socket(fileno=1) as ssh:
-            client.settimeout(90)
-            if not client.recv(1, socket.MSG_PEEK):
-                raise ValueError(f"Guest stopped before opening its command port (QEMU exit {vm.wait(timeout=3)})")
-            client.setblocking(True)
+            if not select.select([client], [], [], 90)[0] or not client.recv(1, socket.MSG_PEEK):
+                # Retain only bounded, private boot diagnostics. The console closes before any guest command.
+                output = log.recv(65536) if select.select([log], [], [], 1)[0] else b""
+                raise ValueError(f"Guest did not open its command port. Console: {output[-720:]!r}")
             socket.send_fds(ssh, [b"\x00"], [client.fileno()])
     except Exception:
         vm.terminate()
         raise
+    finally:
+        log.close()
 
 
 def start(path):
