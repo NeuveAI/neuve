@@ -32,6 +32,12 @@ A setting applies to channels created after it changes. No new settings system i
 
 Disposable validation workspaces are a separate boundary: stopping one removes its chat containers and scratch rather than preserving them for resumption. It does so only after its writers stop, with best-effort container removal and named warnings when removal cannot be confirmed. The [second-workspace instructions](../../docs/development.md#validate-ace-in-a-second-workspace) describe that disposal and its warnings. This does not change ordinary idle shutdown, channel teardown, or the work-preservation rules above.
 
+## Sandbox settings and storage
+
+The [host's choice](../../process/decisions.md#choosing-folders-and-managing-sandboxes) is a default for new personal channels and forks. Runtime availability remains the default until the operator chooses. A hosted workspace always requires isolation. Pausing its agents leaves the team's conversation available. The [operator's local connection](../../docs/hosted-workspace.md#manage-sandbox-storage) holds this authority even when someone else manages team membership.
+
+The [channel catalog](../../apps/neuve-host/src/catalog.ts) keeps the chosen store with the channel, like the lanes folder. The host retains its trusted metadata, read-only exports and credentials separately. The [storage flow](../state-flows/ace/sandboxes.md) accounts for guests on earlier volumes as well. A budget controls cold starts. Removing a disk requires the channel's existing worker or exclusive ownership of the dormant channel, the runtime's matching guest identity and successful [snapshot checks](../../apps/neuve-host/src/isolate.ts). A cleanup never asks the engine to prune globally.
+
 ## Consequences
 
 - Code that asks whether a folder is a lane uses Git's worktree list, the channel's lanes folder and the worktree the channel was given, and nothing else. The namespace that Codex's grants need decides how far a grant reaches, not whether a folder is a lane.

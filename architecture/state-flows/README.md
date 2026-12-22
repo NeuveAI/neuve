@@ -23,6 +23,7 @@ The flows are grouped by product, as the [feature map](../feature-map/README.md)
 | Flow | Covers |
 | --- | --- |
 | [Ace](ace/ace.md) (crosses into Neuve) | Plans and their agents, chats, work lanes and the engine. The engine also admits Neuve's heavy work |
+| [Folders and sandboxes](ace/sandboxes.md) | How the host places new work, checks storage before a start and saves work before removing a guest |
 
 ## How to read a part
 
@@ -48,6 +49,8 @@ Start here when a measurement or a person reports that something got worse. The 
 
 | Symptom | Feature | Flow to look at | Why there |
 | --- | --- | --- | --- |
+| A folder change leaves earlier work in place | [Choose folders and manage sandboxes](../feature-map/ace/manage-sandboxes.md) | [Choosing a folder](ace/sandboxes.md#choosing-a-folder) | Each existing channel keeps its original location |
+| An agent cannot start or a stopped sandbox still takes space | [Choose folders and manage sandboxes](../feature-map/ace/manage-sandboxes.md) | [Starting a guest](ace/sandboxes.md#starting-a-guest) and [reclaiming space](ace/sandboxes.md#reclaiming-space) | The host checks the budget at a cold start and keeps a guest whose work it cannot save |
 | A review stops raising a defect or risk it raised before, and its done-when rows read as met | [Start a review](../feature-map/neuve/start-a-review.md) | [What Frame hands to Lane review](neuve/review-pipeline.md#what-frame-hands-to-lane-review) | Lane review judges scope fit against Frame's rows. A requirement missing from the rows is one Lane review is never asked about |
 | A review says a change was not requested when a commit message asks for it | [Start a review](../feature-map/neuve/start-a-review.md) | [What Frame hands to Lane review](neuve/review-pipeline.md#what-frame-hands-to-lane-review) | Frame is shown each commit's subject and not its body |
 | A review says it could not check something the code settles | [Start a review](../feature-map/neuve/start-a-review.md) | [Assess and Lane review](neuve/review-pipeline.md#assess-and-lane-review) | That note is Lane review's unsure answer. Its lookups end after two turns |

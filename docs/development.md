@@ -162,6 +162,12 @@ With the [optional VM runtime configured](../apps/neuve-cli/SETUP.md#isolates), 
 NEUVE_TEST_MICROVM=1 NEUVE_MODE=check bun scripts/test-budget.ts apps/neuve-cli/tests/ace-isolation.test.ts apps/neuve-host/tests/isolate-runtime.test.ts
 ```
 
+To check [storage placement and cleanup](../apps/neuve-host/tests/vm-storage.test.ts), set `NEUVE_TEST_VM_FOLDER` to a writable test directory outside the checkout on the target disk. On a Mac use APFS. The test boots a disposable guest, checks the budget, prunes and purges selected guests and verifies recovery. Its temporary files and the [interactive workspace](#validate-ace-in-a-second-workspace) are separate.
+
+```sh
+NEUVE_MODE=check bun scripts/test-budget.ts --isolate --timeout 900000 apps/neuve-host/tests/vm-storage.test.ts
+```
+
 A Linux VM needs nested KVM to host Kata. Check the [two boot IDs](../apps/neuve-cli/SETUP.md#isolates) there first. The [x64 CI job](../.github/workflows/isolates.yml) uses Kata's stock QEMU configuration. On an arm64 Linux VM inside Apple Virtualization, QEMU could not set the host CPU's PMU property and the guest was slow to start through UEFI. The disposable test host used `cpu_features = ""`, direct kernel boot (`firmware = ""`) and `reconnect_timeout_ms = 120000` in Kata's QEMU configuration.
 
 If even a simple command takes seconds on [nested Apple silicon](https://github.com/openai/tart/issues/1340), check the QEMU guest memory mapping in `/proc/<pid>/smaps` on the Linux host. A nonzero `ShmemPmdMapped` shows that Linux mapped shared guest memory in large pages. If it stays at zero with guest RAM backed by `/dev/shm`, check both the [tmpfs huge page policy](https://docs.kernel.org/admin-guide/mm/transhuge.html#tmpfs-mounts) and [QEMU's `memory-backend-file` alignment](https://www.qemu.org/docs/master/system/invocation.html). The disposable host used `huge=within_size` and `align=2M` together. Ace leaves host tuning to the administrator.

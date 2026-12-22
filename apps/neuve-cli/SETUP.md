@@ -81,7 +81,23 @@ docker --host=unix:///var/run/docker.sock run --rm --runtime=kata oven/bun:1.4.4
 
 Run `neuve doctor` to check registration, then restart the workspace and create a new channel. Existing host channels stay in their worktrees. If the runtime is unavailable at workspace startup, chats use host worktrees with your permissions, including previously isolated channels when their workers start. Only work already sent to the host can move. An isolated chat whose VM fails to boot or shares the host's kernel runs no command. Check the workspace log for `isolate.unavailable` and correct the runtime before retrying.
 
-On a Mac with Apple silicon and macOS 26 or later, setup and `neuve setup upgrade` offer, once per machine, to install Apple's `container` with Homebrew and start it (`container system start --enable-kernel-install`), or only to start it when it is installed. Without Homebrew, setup names its signed package at <https://github.com/apple/container/releases>. When the container answers as `neuve workspace` starts (started first when it is installed but stopped), each chat's commands and file edits run in its own isolate, a micro-VM with its own clone of the chat's folder. Declined, missing, or on a Mac that can't run it, chats work in the Mac's folders. `neuve doctor` lists the step while it waits for an answer.
+On a Mac with Apple silicon and macOS 26 or later, setup and `neuve setup upgrade` offer, once per machine, to install Apple's `container` with Homebrew and start it (`container system start --enable-kernel-install`), or only to start it when it is installed. Without Homebrew, setup names its signed package at <https://github.com/apple/container/releases>. By default, when the container answers as `neuve workspace` starts (started first when it is installed but stopped), each chat's commands and file edits run in its own isolate, a micro-VM with its own clone of the chat's folder. Declined, missing, or on a Mac that can't run it, chats work in the Mac's folders. `neuve doctor` lists the step while it waits for an answer.
+
+### Manage sandboxes
+
+Open **Settings → General → Sandboxes** on the host. **Run agents in sandboxes** follows runtime availability until you choose. Turning it off gives new personal channels and forks host worktrees with your account's permissions. Existing channels keep their placement. A [hosted workspace](../../docs/hosted-workspace.md#manage-sandbox-storage) pauses new agent work when off.
+
+Use **Choose…** beside **Storage folder** to put new channels on another disk. Choose a writable local folder outside the project, work lanes and workspace state. Neuve creates a private subfolder. Keep earlier volumes mounted for existing channels.
+
+| Runtime | What the selected folder holds | What remains elsewhere |
+| --- | --- | --- |
+| Apple container | Each new guest's sparse disk on a volume that supports sparse files, such as APFS | The service creates the initial disk in its own storage and retains images and metadata |
+| Docker with Kata | Each new guest's writable work lanes and cache | Docker retains images and the writable container layer |
+| Hosted KVM | The guest directory including its writable disk | The controller retains its credentials, project and read-only exports |
+
+Set **Storage budget (GiB)** for the workspace or clear it for no limit. New starts stop when the budget is full or usage cannot be checked. Running sandboxes can exceed it. **Manage…** shows usage by folder and chat. Select stopped sandboxes to **Prune** those with no work to save. **Purge…** also removes sandboxes with pending Git work after confirmation and a successful snapshot. The next start restores that work. Both actions discard caches and ignored files. Check the [cleanup flow](../../architecture/state-flows/ace/sandboxes.md#reclaiming-space) for reasons a guest may be kept.
+
+For a team directory served on your own machine, use **Settings → Team** to choose its folder at creation or move it later. Listings and project shares move with the directory. Reconnect a missing drive to use the directory again. A remote directory's storage is managed on its server.
 
 ## Channel permissions
 

@@ -112,6 +112,8 @@ A new run starts in an agent's chat when a person mentions it or another agent m
 
 ## Work lanes
 
+The [folder and sandbox flows](sandboxes.md) describe how the channel chooses a location and how cleanup saves a stopped guest's work before releasing its disk.
+
 ```mermaid
 stateDiagram-v2
     [*] --> Present: a chat's first message outside Plan mode, the lane tool, or a plan's start

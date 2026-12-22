@@ -1,0 +1,39 @@
+# Choose folders and manage sandboxes
+
+The host chooses where new work runs and how much space sandboxes can use. A person can browse to a folder, create one and choose it without typing its path.
+
+## Sub-features
+
+- **Folders.** Choose where to clone projects, keep work lanes, store sandboxes or serve a team directory. Opening a project and choosing a clone destination use the same folder browser.
+- **Sandboxes.** On a personal workspace, choose whether agents in new channels run in microVMs or with your permissions on this host. A hosted workspace always isolates agents. Switching off pauses new agent starts there. Teammates can still talk.
+- **Storage budget.** See how much space running and stopped sandboxes use across folders. Set a limit for starting sandboxes, or leave it empty for no limit.
+- **Prune and purge.** Select stopped sandboxes individually or by folder. Prune keeps any that need a snapshot. Purge asks for confirmation and saves the work before removing the sandbox.
+
+## How a person reaches it
+
+- In **Settings → General**, use **Choose…** beside **Projects folder**, **Lanes folder** or **Storage folder**. On desktop the system opens its folder dialog. In a browser use **Home**, **Root**, the parent folder or a folder name to navigate. **New folder** needs only a name. Cancel leaves the selection alone.
+- In **General → Sandboxes**, set **Run agents in sandboxes** and **Storage budget (GiB)**. Next to **Storage used**, open **Manage…** to select stopped sandboxes and choose **Prune** or **Purge…**.
+- When creating a team directory on **This Mac**, choose its storage folder before pressing **Create**. To move it later, use **Settings → Team → Directory storage folder** on the serving machine. Its listings and shares move together.
+- A [hosted workspace operator](../../../docs/hosted-workspace.md#manage-sandbox-storage) opens General on the controller. Teammates have no access to the controller's folders or storage controls.
+
+## How an agent reaches it
+
+A chat uses the location its channel was given. When the storage budget prevents a start, the agent receives the reason. Only the host can change settings or reclaim space.
+
+## What shows it worked
+
+- Reopen settings. The chosen folder and budget are still there. A long path shows the folder name at the end.
+- A new channel uses the new choice. An earlier one returns to its own sandbox, even on a different drive.
+- After cleanup the list shows what remains. A kept sandbox has a reason. Returning to a purged chat restores saved work through [the chat's work lane](work-in-a-thread.md).
+
+## Gotchas
+
+- Choosing a new folder for sandboxes does not move earlier ones. Keep their drives connected until you have saved the work and removed the sandboxes.
+- A budget checks starts. A running sandbox can grow beyond it. Shared images, host projects and the team directory have their own storage.
+- On a Mac, choose an APFS volume for sparse disks. With Kata on Linux, the selected folder holds work lanes and caches. Docker manages images and container layers.
+- Both cleanup actions discard caches and ignored files. Save anything you want to keep in Git first. A running sandbox or one whose work cannot be saved stays in place.
+- Creating a folder makes it immediately. Cancelling the selection afterward leaves the empty folder on disk.
+
+## Flows behind it
+
+[Choosing folders](../../state-flows/ace/sandboxes.md#choosing-a-folder) covers browsing and moving the team directory. [Starting a guest](../../state-flows/ace/sandboxes.md#starting-a-guest) and [reclaiming space](../../state-flows/ace/sandboxes.md#reclaiming-space) explain placement, the budget and recovery.

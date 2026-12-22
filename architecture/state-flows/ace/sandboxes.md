@@ -1,0 +1,103 @@
+# Folders and sandboxes
+
+The [feature map](../../feature-map/ace/manage-sandboxes.md) gives the entry points. The authenticated operator of each host chooses its own storage. A team member's session cannot browse or clean the host, even when that person manages membership.
+
+## Choosing a folder
+
+```mermaid
+flowchart TD
+    A["Choose"] -->|Desktop| B["System folder dialog"]
+    A -->|Browser| C["List child folders on the host"]
+    C -->|Home, parent, breadcrumb or child| C
+    C -->|One new name| D["Create one child"]
+    D -->|New location| C
+    B -->|Selected path| E["Validate the destination"]
+    C -->|Choose current folder| E
+    E -->|Project or work lanes| F["Open, clone or save the default"]
+    E -->|Sandbox parent| G["Save a private store for future channels"]
+    E -->|Local team directory| H["Create a database or verify a copy"]
+    H -->|Valid database| I["Switch the workspace entry"]
+    E -->|Rejected| J["Keep the old location and show why"]
+    H -->|Copy failed| J
+```
+
+| Stage | Receives | Produces | Passes on | What changes the path |
+| --- | --- | --- | --- | --- |
+| Browse | A starting folder or home | The real path, parent and names of child folders | Only the latest result to the chooser | A missing starting folder opens at its nearest available parent. Cancel leaves the selection alone |
+| Create | A listed parent and one name | A new folder | Its path to the browser | A duplicate name, changed parent or refused write leaves the previous selection |
+| Choose | A folder and its intended use | A checked location | The project action, setting or directory service | A clone keeps the repository name. An explicit choice in Settings saves immediately |
+| Serve or move | A local host's choice and, on a move, its current directory | A private SQLite database containing the current listings and shares | One workspace entry, replaced after verification | A missing drive leaves the entry in place. A failed copy keeps the original authoritative |
+
+| Behaviour | How to reach it | Shows it working | Shows it broken | Rests on |
+| --- | --- | --- | --- | --- |
+| A person can browse and make a folder without saving it | Choose a destination, create a folder, then cancel | The folder exists and the earlier choice remains | [Picker tests](../../../apps/app/tests/folder-chooser.test.tsx) catch a premature save. [Gateway tests](../../../apps/neuve-host/tests/app-gateway.test.ts) catch files or unwanted projects in the result | [FolderChooser](../../../apps/app/src/folder-chooser.tsx) and [folders and createFolder](../../../apps/neuve-host/src/projects.ts) |
+| The serving host can move its team directory without revoking access | Choose **Directory storage folder** in Team, then select **Use default** | The same teammate can read the shared channel after both moves | [Team controls](../../../apps/app/tests/team-directory.test.tsx) catch an unintended stop. [Dispatch checks](../../../apps/neuve-host/tests/dispatch.test.ts) exercise access, an unrelated file and a missing drive | [Directory placement](../../../apps/neuve-host/src/directory-server.ts) uses the [verified SQLite snapshot](../../../apps/neuve-host/src/sqlite-snapshot.ts) |
+| Team sessions have no authority over host storage | Ask through the shared listener, including as the team owner | The host refuses before dispatch | [Hosted gateway tests](../../../apps/neuve-host/tests/hosted-gateway.test.ts) fail on any accepted operation | [Hosted access](../../../apps/neuve-host/src/hosted-access.ts) and [owner checks](../../../apps/neuve-host/src/gateway-extensions.ts) |
+
+## Starting a guest
+
+```mermaid
+flowchart TD
+    A["Create or fork a channel"] -->|Host choice and runtime availability| B{"Where will this channel work?"}
+    B -->|Personal, off| C["Host work lanes"]
+    B -->|Hosted, paused| D["Refuse a new agent start"]
+    B -->|Sandbox| E["Record the store with the channel"]
+    E -->|Chat requests work| F{"Guest already running?"}
+    F -->|Yes| G["Continue the run"]
+    F -->|No| H["Check the disk and any budget"]
+    H -->|Missing storage, unknown usage with a limit, or full| D
+    H -->|Space available| I["Resume or create a guest"]
+    I -->|New guest exceeds the budget| J["Remove only that empty guest"]
+    I -->|Admitted| G
+```
+
+| Stage | Receives | Produces | Passes on | What changes the path |
+| --- | --- | --- | --- | --- |
+| Configure | A switch, parent folder or positive GiB amount | A saved choice and a byte limit, or no limit | Current preferences to the host and workers | Without a choice, personal channels follow runtime availability. Explicitly enabling an unavailable runtime fails |
+| Place | The workspace kind and current choices | A channel with its own execution mode and optional store | The same location on each resume | Hosted execution requires isolation. A personal workspace that loses its runtime follows the [existing fallback](../../../apps/neuve-host/src/manage.ts) |
+| Measure | Engine inventory and channel records, including earlier stores | Per-chat usage and a total, or unknown usage | A start decision and the owner's storage view | Sparse disks count allocated blocks. Kata adds the writable layer to its private work and cache data |
+| Start | A stopped or new guest with an agent grant | A resumed or verified new guest | Its clone to the chat | A full budget blocks cold starts. An over-budget creation is undone before cloning. Running work continues |
+
+| Behaviour | How to reach it | Shows it working | Shows it broken | Rests on |
+| --- | --- | --- | --- | --- |
+| Only new channels follow a change of folder or personal mode | Toggle the switch, fork and reopen the earlier channel | The earlier channel retains its location. The fork follows the new choice | [Storage tests](../../../apps/neuve-host/tests/vm-storage.test.ts) compare the two records across configuration changes | [catalog.draft](../../../apps/neuve-host/src/catalog.ts) and [sandbox preferences](../../../apps/neuve-host/src/preferences.ts) |
+| A hosted pause preserves team chat and isolation | Turn off sandboxes and send a message in an existing channel | The message arrives and agent starts are refused until resumed | [Hosted gateway tests](../../../apps/neuve-host/tests/hosted-gateway.test.ts) catch a start or lost isolation | [Hosted model admission](../../../apps/neuve-host/src/hosted-access.ts) |
+| A limit applies to stopped and running guests together | Lower the budget during a run, then let that guest idle and resume | The live call continues. A cold start reports `vm.budget.refused`. Clearing the budget restores access | [Real guest test](../../../apps/neuve-host/tests/vm-storage.test.ts) checks boot identity and draft contents | [checkVmStorage](../../../apps/neuve-host/src/vm-storage.ts) and [guest startup](../../../apps/neuve-host/src/isolate.ts) |
+| Data survives a controller replacement | Restart the service with its state and selected storage attached | The draft returns from the selected disk. Trusted exports still come from the controller | [Hosted guest tests](../../../apps/neuve-host/tests/isolate-runtime.test.ts) and [launcher tests](../../../apps/neuve-host/guest/test_guest.py) exercise both paths | [Guest launcher](../../../apps/neuve-host/guest/guest.py) and [disk placement](../../../apps/neuve-host/src/vm-disks.ts) |
+
+## Reclaiming space
+
+```mermaid
+stateDiagram-v2
+    [*] --> Running
+    Running --> Stopped: guest idles
+    Stopped --> Running: admitted start
+    Stopped --> Selected: host picks this guest
+    Selected --> Stopped: cancel
+    Selected --> Checking: prune or confirm purge
+    Checking --> Kept: busy, changed, unavailable or unsafe
+    Checking --> Kept: prune needs a snapshot
+    Checking --> Saved: purge saves all pending work
+    Checking --> Removed: clean guest
+    Saved --> Removed: engine confirms deletion
+    Kept --> Stopped: still present and stopped
+    Kept --> Running: already resumed
+    Removed --> Running: next admitted start restores saved work
+```
+
+| Stage | Receives | Produces | Passes on | What changes the path |
+| --- | --- | --- | --- | --- |
+| Select | A current inventory grouped by folder | The selected guest identities | A prune request or a separate purge confirmation | Running guests cannot be selected. A changed identity invalidates the choice |
+| Recheck | A selected identity and action | The owning worker or the dormant channel's existing claim | A stopped guest to the snapshot checks | A busy channel, changed disk or unrelated machine stays untouched |
+| Save | The chat's clone list and Git work | Clean state, verified snapshot refs or a reason to keep the guest | Permission to remove only safe guests | Prune skips work that needs saving. Purge keeps any guest whose work cannot be saved |
+| Reclaim | A verified guest and its managed paths | Removed count and reasons for any skips | Refreshed usage and saved work for the next start | A failed removal is reported. Caches and ignored files are outside Git recovery |
+
+| Behaviour | How to reach it | Shows it working | Shows it broken | Rests on |
+| --- | --- | --- | --- | --- |
+| Cleanup respects selection and confirmation | Select a folder and cancel a purge, then prune | No purge runs. Only selected stopped guests reach the host | [Sandbox settings tests](../../../apps/app/tests/sandbox-settings.test.tsx) check the outgoing request. [Storage tests](../../../apps/neuve-host/tests/vm-storage.test.ts) reject missing confirmation and stale choices | [Manage](../../../apps/app/src/sandbox-settings.tsx) and [request validation](../../../apps/neuve-host/src/parse.ts) |
+| Work survives cleanup | Prune a stopped guest with a draft, then confirm purge and return to the chat | Prune reports the guest kept. Purge records `isolate.snapshot` before `isolate.torn.down`. The draft returns | [Teardown checks](../../../apps/neuve-host/tests/isolate.test.ts) and [the live storage test](../../../apps/neuve-host/tests/vm-storage.test.ts) catch loss or a stale clone | [cleanupVms](../../../apps/neuve-host/src/manage.ts) reuses [teardown](../../../apps/neuve-host/src/isolate.ts) |
+| An unrelated disk survives | Replace a bind source or change a guest's storage label | The host refuses the mismatch, and unrelated files remain | [Storage checks](../../../apps/neuve-host/tests/vm-storage.test.ts) and [disposable workspace checks](../../../apps/neuve-host/tests/isolate-disposal.test.ts) inspect the retained files | [Runtime identity checks](../../../apps/neuve-host/src/isolate-runtime.ts) and [managed guest files](../../../apps/neuve-host/src/vm-disks.ts) |
+
+## Open for the owner
+
+None.

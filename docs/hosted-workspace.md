@@ -74,6 +74,19 @@ neuve workspace --repo /state/project --hosted /run/neuve/hosted.json \
 - Terminate TLS at the team's gateway. Preserve the public Host and Origin, forward WebSocket upgrades at `/ws`, allow long connections and keep the backend private. Keep query strings, cookies and authorization headers out of logs. Probe `/` with the public Host. An unauthenticated GET to `/ws` must return 401.
 - Verify with two accounts. Share a channel, ask the agent to run a test, disconnect and reopen the same link. Turn agent access off and check that the guest can chat but cannot start work. Remove the guest from membership and confirm the open session closes.
 
+### Manage sandbox storage
+
+Only the controller operator can open these controls. Read `host.port` in `/state/.local/state/neuve/workspace/state/neuve-hosted/` on the running service. Forward that loopback port privately to the **same** port on your own loopback interface. In a private browser window, open `http://127.0.0.1:<port>/#token=<owner-token>` with the contents of the adjacent `host.token`. Keep the port and token out of public routing, shell history, screenshots and logs. Close the private window and tunnel when finished. Team sign-in never grants this access.
+
+Open **Settings → General → Sandboxes**.
+
+- **Run agents in sandboxes** pauses new agent work when off. Conversations remain available. Hosted commands always require an isolated guest.
+- **Storage folder** browses the controller's folders. Mount a persistent volume writable by the service user outside the project, lanes and private host state. Choose it before creating channels. Each channel keeps its original location, including after a controller restart. Mount all those volumes at their original paths on the replacement controller. Reconnect a missing volume before resuming.
+- **Storage budget (GiB)** covers allocated guest disk space across those locations. The host checks before a cold start and after creating a disk. Running guests can keep writing. Use filesystem quotas for a hard limit and reserve space for Git, saved work and the controller. Clear the field to remove the budget.
+- **Manage…** lists this workspace's sandboxes by folder. Select stopped guests. **Prune** skips drafts and commits that need saving. **Purge…** confirms first and saves recoverable Git work for the next start. Both remove caches and ignored files. Busy, changed or unsafe guests stay in place. Refresh before retrying.
+
+The [storage flows](../architecture/state-flows/ace/sandboxes.md) show how the host checks identities and handles an unavailable disk. The [personal workspace settings](../apps/neuve-cli/SETUP.md#manage-sandboxes) cover Apple and Kata.
+
 ### Replace or roll back the controller
 
 Use the same revision for the [guest and controller](../apps/neuve-host/guest/Containerfile) and the CLI release. The service build rejects a dirty or mismatched release. Keep both image digests with the backup.

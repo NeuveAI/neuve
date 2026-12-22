@@ -34,6 +34,7 @@ Every Neuve feature touches at least one of the three parts. Underneath, all of 
 | --- | --- |
 | [Plan work and have agents build it](ace/plan-and-build.md) (crosses into Neuve) | An approved plan becomes a pull request ready to merge |
 | [Work with an agent in a thread](ace/work-in-a-thread.md) | An agent works in its own work lane and asks the person when it must |
+| [Choose folders and manage sandboxes](ace/manage-sandboxes.md) | The host chooses where new work runs, budgets disk space and reclaims stopped sandboxes |
 
 [Journeys](journeys.md) follows the paths that cross features, and marks the ones that cross both products.
 
