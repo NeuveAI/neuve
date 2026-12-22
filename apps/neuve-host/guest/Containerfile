@@ -22,7 +22,7 @@ RUN truncate -s 16G /root.raw && mkfs.ext4 -q -m 0 -d /rootfs /root.raw && \
 
 FROM scratch AS guest
 COPY --from=build /guest/ /opt/neuve/guest/
-COPY apps/neuve-host/guest/guest.py /opt/neuve/guest/guest.py
+COPY --chmod=0644 apps/neuve-host/guest/guest.py /opt/neuve/guest/guest.py
 
 FROM docker.io/library/debian:trixie-slim AS controller
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \

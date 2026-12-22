@@ -13,7 +13,7 @@
  */
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { appendFile, lstat, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -148,11 +148,11 @@ function snapshotKey(lanes: Lanes | undefined, channel: string, chat: number, cw
 }
 
 /**
- * What a clone of `cwd` starts from. A folder on the host gives its own commit; a plan's lane,
- * which has none, gives its branch's commit in the project's repository, read by object id.
+ * Hosted lanes and a plan's lanes start from their branch in the assigned project. Only a
+ * personal workspace takes a commit from another checkout on the host.
  */
-async function source(project: string, lanes: Lanes | undefined, cwd: string) {
-	if (existsSync(join(cwd, ".git"))) {
+async function source(project: string, lanes: Lanes | undefined, cwd: string, hosted: boolean) {
+	if ((!hosted || cwd === project) && existsSync(join(cwd, ".git"))) {
 		const commit = await must(["git", "-C", cwd, "rev-parse", "--verify", "HEAD^{commit}"]);
 		const branch = (await run(["git", "-C", cwd, "symbolic-ref", "--short", "-q", "HEAD"])).stdout.trim();
 		return { from: cwd, commit, branch, config: cwd };
@@ -643,7 +643,7 @@ export async function teardown({ root, channel, project, chat, lanes, admit, con
 					saves.push({ cwd, branch: "", ref, snapshot: sent.snapshot, restored: "", repository: project });
 					continue;
 				}
-				for (const module of await submodules(project, mirror, async () => (await source(project, lanes, cwd)).commit, missing, signal)) {
+				for (const module of await submodules(project, mirror, async () => (await source(project, lanes, cwd, typeof container === "object")).commit, missing, signal)) {
 					const clone = `${cwd}/${module.path}`;
 					await seed(module, typeof container === "object", signal);
 					touched.add(module.mirror);
@@ -970,6 +970,17 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			if (!existingOnly && !this.#stopping && this.link.attached && this.#clones.has(cwd)) return Promise.resolve();
 			return this.#serial(async () => {
 				if (!existingOnly && this.link.attached && this.#clones.has(cwd)) return;
+				if (hosted && !existingOnly) {
+					// The service owns the checkout. A restored chat can only select a lane it holds there.
+					if (await realpath(project) !== project || !(await lstat(join(project, ".git"))).isDirectory())
+						throw new Error("The hosted project must be its own checkout.");
+					if (cwd !== project) {
+						const lane = laneAt(lanes, cwd);
+						if (!lane || resolve(cwd) !== cwd || (existsSync(cwd) && await realpath(cwd) !== cwd)
+							|| (await neuve?.lane(this.chat, cwd))?.branch !== lane.branch)
+							throw new Error("The hosted chat does not hold this work lane.");
+					}
+				}
 				const started = performance.now();
 				const signal = AbortSignal.any([this.#cut.signal, closing.signal]);
 				const place = this.#place ?? await admit?.({ chat: this.chat, folder: project, command: `${runtime.name} exec ${this.name}`, signal });
@@ -1171,7 +1182,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			if (there && !found) return false;
 			// A clone restored from that snapshot holds its work, so the snapshot is not left behind.
 			if (there && (await run([...cli, "exec", this.name, "cat", `${cwd}/.git/neuve-restored`], undefined, signal)).stdout === found!.snapshot) return false;
-			const { from, commit, branch, config } = await source(project, lanes, cwd);
+			const { from, commit, branch, config } = await source(project, lanes, cwd, hosted);
 			const behind = found && (await run(["git", "-C", project, "merge-base", "--is-ancestor", commit, found.head])).code !== 0;
 			if (found && behind) {
 				log("warn", "isolate.snapshot.behind", { ref: found.ref, snapshot: found.snapshot, commit });
