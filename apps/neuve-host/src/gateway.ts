@@ -1114,7 +1114,7 @@ function websocket(): Bun.WebSocketHandler<Client> {
 				const people: People = {};
 				for (const browser of browsers) {
 					const person = browser.data.hosted!.principal;
-					people[person.user] = person.github;
+					if (person.github) people[person.user] = person.github;
 				}
 				Object.assign(people, runtimeHooks().host?.hosted?.people?.());
 				const frame = JSON.stringify({ people } satisfies HostFrame);
@@ -1228,6 +1228,10 @@ async function serveApp(url: URL): Promise<Response> {
 	return new Response(Bun.file(join(dir, "index.html")), { headers });
 }
 
+const shellAssets = new Set([
+	"/", "/favicon.svg", "/icon-180.png", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/manifest.webmanifest",
+]);
+
 /** Only the built shell and its static assets are public, including before sign-in. */
 function hostedApp(url: URL): Promise<Response> | Response {
 	const file = join(config.app, url.pathname === "/" ? "index.html" : url.pathname);
@@ -1246,31 +1250,33 @@ async function shared(access: HostedAccess): Promise<Server<Client>> {
 		throw new Error("Hosted access requires the root of a Git repository with a commit");
 	}
 	const project = { ...selected, path: selected.repo ?? "workspace" };
-	const marker = { "X-Neuve-Hosted": "1", "Cache-Control": "no-store" };
+	const hosted = { "X-Neuve-Hosted": "1", "Cache-Control": "no-store" };
 	return Bun.serve<Client>({
 		port: access.port,
 		hostname: access.bind ?? "127.0.0.1",
 		development: false,
 		async fetch(request, server) {
+			const url = new URL(request.url);
+			const probe = url.pathname === "/ws" && request.method === "GET" && !request.headers.has("upgrade");
+			const marker = probe && access.login === "oidc" ? { ...hosted, "X-Neuve-Login": access.login } : hosted;
 			let principal;
 			try {
 				principal = await access.authorize(request);
 			} catch {
 				return new Response(null, { status: 403, headers: marker });
 			}
-			const url = new URL(request.url);
 			if (principal instanceof Response) {
 				if (url.pathname === "/ws") {
 					const headers = new Headers(principal.headers);
 					headers.delete("X-Neuve-User");
-					headers.set("X-Neuve-Hosted", "1");
-					headers.set("Cache-Control", "no-store");
+					headers.delete("X-Neuve-Login");
+					for (const [name, value] of Object.entries(marker)) headers.set(name, value);
 					return new Response(principal.body, { status: principal.status, headers });
 				}
 				return principal;
 			}
 			if (request.method !== "GET") return new Response(null, { status: 405 });
-			if (url.pathname === "/" || /^\/assets\/(?:[\w-][\w.-]*\/)*[\w-][\w.-]*$/.test(url.pathname)) {
+			if (shellAssets.has(url.pathname) || /^\/assets\/(?:[\w-][\w.-]*\/)*[\w-][\w.-]*$/.test(url.pathname)) {
 				return hostedApp(url);
 			}
 			if (!principal) return new Response(null, { status: 401, headers: marker });
