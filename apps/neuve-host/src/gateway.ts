@@ -9,7 +9,7 @@ import { parseHostEnvelope, Refused } from "./parse";
 import { dispatchGateway } from "./gateway-extensions";
 import type { HostedAccess } from "./host";
 import { HostConfigSchema } from "./host-config";
-import { active, hostedListing, hostedModels, requireHostedAccess, type HostedSession } from "./hosted-access";
+import { active, hostedApprovals, hostedListing, hostedModels, requireHostedAccess, type HostedSession } from "./hosted-access";
 import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { watchCatalog } from "./catalog-watch";
 import { catalogChanges } from "./catalog-changes";
@@ -665,6 +665,7 @@ async function serveChatAsset(
 		pathname,
 		(channel, request) => channelRequest(client, { op: "channel", channel, request }, undefined, trace),
 		corsOrigin,
+		client.hosted,
 	);
 	pending.add(serving);
 	try {
@@ -1051,7 +1052,12 @@ async function handle(
 			// Only a watch streams; other requests must not leave watchers behind in relays.
 			const watch: Watch | undefined = request.request.op === "watch"
 				? {
-					event: (event) => send({ id, event }),
+					event: (event) => {
+						if (client.hosted && event.kind === "approval-requests" && event.requests.length) {
+							event = { ...event, requests: hostedApprovals(client.hosted, catalog.paths(request.channel).lanes, event.requests) };
+						}
+						send({ id, event });
+					},
 					// After the accepted reply, a failure for the same id tells the client its watch ended.
 					closed: (error) => {
 						log("debug", "gateway.watch.closed", {
@@ -1246,7 +1252,12 @@ async function shared(access: HostedAccess): Promise<Server<Client>> {
 		hostname: "0.0.0.0",
 		development: false,
 		async fetch(request, server) {
-			const principal = await access.authorize(request);
+			let principal;
+			try {
+				principal = await access.authorize(request);
+			} catch {
+				return new Response(null, { status: 403, headers: marker });
+			}
 			const url = new URL(request.url);
 			if (principal instanceof Response) {
 				if (url.pathname === "/ws") {
@@ -1277,7 +1288,10 @@ async function shared(access: HostedAccess): Promise<Server<Client>> {
 			if (!isChatAssetPath(url.pathname)) return new Response(null, { status: 404 });
 			server.timeout(request, 120);
 			const response = await serveChatAsset(request, url.pathname, browser);
-			if (!active(session)) return new Response(null, { status: 401, headers: marker });
+			if (!active(session)) {
+				await response.body?.cancel().catch(() => {});
+				return new Response(null, { status: 401, headers: marker });
+			}
 			response.headers.set("Cache-Control", "private, no-store");
 			return response;
 		},
