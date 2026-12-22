@@ -1,9 +1,14 @@
 """Refusals before boot must leave the controller and every other disk untouched."""
 
-from contextlib import chdir
+from contextlib import chdir, redirect_stdout
+import errno
 import hashlib
+import io
+import json
+import os
 from pathlib import Path
 import shlex
+import signal
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -59,6 +64,70 @@ class Isolation(unittest.TestCase):
             with self.assertRaises(ValueError):
                 guest.run([str(self.root), mode, "remove", name])
             self.assertTrue(self.path.is_dir())
+
+    def test_a_recycled_thread_id_is_not_a_live_vm_but_other_kernel_errors_propagate(self):
+        (self.path / "pid").write_text("123")
+        for error in [errno.ESRCH, errno.EINVAL, errno.EPERM]:
+            with patch.object(os, "pidfd_open", create=True, side_effect=OSError(error, "pidfd_open")):
+                if error == errno.EPERM:
+                    with self.assertRaises(PermissionError):
+                        guest.process(self.path)
+                else:
+                    self.assertIsNone(guest.process(self.path))
+
+    def test_inventory_does_not_read_another_channels_incomplete_guest(self):
+        # A previous controller could leave a partially deleted guest under its live name.
+        with redirect_stdout(io.StringIO()) as output:
+            guest.run([str(self.root), "kvm", "list", "unrelated"])
+        self.assertEqual(json.loads(output.getvalue()), [])
+        self.assertTrue(self.path.exists())
+
+    @unittest.skipUnless(hasattr(os, "pidfd_open"), "Linux process handles required")
+    def test_sigkill_before_publish_and_during_deletion_reclaims_only_abandoned_files(self):
+        # Exercise the actual sparse copy, key generation and filesystem renames, without starting a VM.
+        guests = self.path.parent
+        self.path.rmdir()
+        (self.root / "root.qcow2").write_bytes(b"disk")
+        other = guests / (self.name[:-1] + "3")
+        other.mkdir()
+        (other / "machine.json").write_text(json.dumps(dict(self.spec, name=other.name, chat=3)))
+        command = [str(self.root), "kvm"]
+        create = [*command, "create", self.name, json.dumps(self.spec)]
+        rename = Path.rename
+
+        def crash(source, target):
+            if source == self.path:
+                moved = rename(source, target)
+                (moved / "machine.json").unlink()
+            elif target != self.path:
+                return rename(source, target)
+            os.kill(os.getpid(), signal.SIGKILL)
+
+        with patch.object(guest, "available"), patch.object(guest, "BUNDLE", self.root):
+            for operation in (create, [*command, "remove", self.name]):
+                with self.subTest(operation=operation[2]):
+                    if operation[2] == "remove":
+                        guest.run(create)
+                    pid = os.fork()
+                    if not pid:
+                        try:
+                            with patch.object(Path, "rename", crash):
+                                guest.run(operation)
+                        finally:
+                            os._exit(1)
+                    self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), -signal.SIGKILL)
+                    self.assertFalse(self.path.exists())
+                    pending, = guests.glob(".neuve-pending-*")
+                    self.assertTrue((pending / "client").is_file())
+                    self.assertEqual((pending / "disk.qcow2").read_bytes(), b"disk")
+                    link = guests / f".neuve-pending-{pid}-link"
+                    link.symlink_to(other, target_is_directory=True)
+                    with guest.staging(guests) as active, redirect_stdout(io.StringIO()) as output:
+                        guest.run([*command, "list", "channel"])
+                        self.assertTrue(Path(active).is_dir())
+                        self.assertTrue(link.is_symlink())
+                        self.assertEqual([vm["configuration"]["id"] for vm in json.loads(output.getvalue())], [other.name])
+                    self.assertFalse(pending.exists())
 
     def test_argv_is_data_and_a_closed_master_cannot_retry_over_the_network(self):
         folder = "/clone's path; exit 1"

@@ -32,7 +32,7 @@ jobs:
       - name: Build the non-root controller and its guest disk
         run: |
           test -c /dev/kvm
-          python3 -B apps/neuve-host/guest/test_guest.py
+          python3 -B apps/neuve-host/guest/test_guest.py -v
           docker build --file apps/neuve-host/guest/Containerfile --tag neuve-controller .
       - run: bun --no-env-file install --frozen-lockfile
       - name: Boot two hosted guests and verify private clones, recovery and teardown

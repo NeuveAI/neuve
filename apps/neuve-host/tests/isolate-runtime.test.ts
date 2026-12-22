@@ -174,6 +174,7 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 		return result.stdout.toString().trim();
 	};
 	const directory = join(root, "budget");
+	const workerCommand = [process.execPath, "--no-env-file", join(import.meta.dir, "fixtures/guest-worker.ts"), root, project, channel];
 	const previous = process.env.NEUVE_BUDGET_DIRECTORY;
 	const engine = container && await hostBudget({ directory, threads: 2 });
 	if (container) {
@@ -246,7 +247,7 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 			"echo durable > /root/recovery && sync", boot,
 		].join(" && ");
 		const ready = Promise.withResolvers<string>();
-		const worker = Bun.spawn([process.execPath, "--no-env-file", join(import.meta.dir, "fixtures/guest-worker.ts"), root, project, channel, probe], {
+		const worker = Bun.spawn([...workerCommand, probe], {
 			env: { ...process.env, NEUVE_BUDGET_DIRECTORY: directory, NEUVE_CONTROLLER_TOKEN: "private-test-value" },
 			stdin: "pipe", stdout: "inherit", stderr: "inherit", ipc(message) { ready.resolve(String(message)); },
 		});
@@ -287,6 +288,17 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 	expect(inner).toBe("inner");
 	if (container) expect(await exec(1, "git hash-object draft.bin")).toBe(large);
 	await set.idle(1);
+	if (container) {
+		// Interrupt between publishing the submodule and its parent. A fresh worker must finish the same save.
+		await set.close();
+		const saving = Bun.spawn([...workerCommand, "save"], { env: { ...process.env }, stderr: "inherit" });
+		await saving.exited;
+		expect(saving.signalCode).toBe("SIGKILL");
+		expect(git("-C", "deps/lib", "for-each-ref", "--format=%(refname)", "refs/neuve/snapshots/")).toContain("refs/neuve/snapshots/");
+		expect(git("for-each-ref", "refs/neuve/snapshots/")).toBe("");
+		set = isolates(options);
+		await set.recover();
+	}
 	expect(await teardownChannel(options)).toEqual(new Map());
 	const snapshots = git("for-each-ref", "--format=%(refname)", "refs/neuve/snapshots/").split("\n");
 	expect(snapshots).toHaveLength(1);

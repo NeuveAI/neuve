@@ -738,7 +738,9 @@ export async function teardown({ root, channel, project, chat, lanes, admit, con
 			throw new Error(`container delete failed: ${deleted.stderr.trim() || `exit ${deleted.code}`}`);
 		}
 	}
-	for (const repository of [project, ...[mirror, ...touched].filter((each) => existsSync(each))]) {
+	// A hosted mirror leaves as a whole. A retry can meet a partially removed bare repository.
+	const shared = !absent && typeof container === "object" ? [] : [mirror, ...touched].filter((each) => existsSync(each));
+	for (const repository of [project, ...shared]) {
 		const refs = await must(["git", "-C", repository, "for-each-ref", "--format=%(refname)",
 			// The VM's clones borrow what its own refs in the mirror hold, so those stay with it.
 			chatRefsPattern(channel, chat), ...(absent ? [] : [`refs/neuve/isolates/${name}`, `refs/neuve/isolates/${name}-*`])], undefined, signal);
