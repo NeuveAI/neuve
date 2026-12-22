@@ -12,6 +12,7 @@ import { configureRuntime } from "./runtime-hooks";
 export type HostedPrincipal = {
 	user: string;
 	github?: string;
+	teamOwner?: true;
 	revoked: AbortSignal;
 	valid(): boolean;
 };

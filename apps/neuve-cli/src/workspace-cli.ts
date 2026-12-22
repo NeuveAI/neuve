@@ -748,7 +748,13 @@ async function workspace(args: readonly string[]): Promise<number> {
   };
   try {
     if (startup.hosted !== undefined) {
-      const hosted = hostedAccess(startup.hosted, repository, abort.signal);
+      const hosted = hostedAccess(
+        startup.hosted,
+        repository,
+        abort.signal,
+        fetch,
+        home,
+      );
       const configuration = workspaceConfiguration({
         ...launch,
         hosted: { guestRuntime: hosted.guestRuntime },

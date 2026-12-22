@@ -4,6 +4,12 @@ Connect to the team's network. Open the team's HTTPS address in a browser, or pa
 
 Both routes open the same workspace. You can close the browser or turn off the Mac. A run that needs a decision will wait. The team pays for the configured model. Personal subscriptions and local projects stay on each person's machine.
 
+## Invite a teammate
+
+If you manage the team in Ace, open your account menu in the hosted workspace and choose **Invite teammate**. Enter their GitHub username, choose **Find**, check the account and confirm. Use **Copy link** to share the workspace. A channel link takes them straight to that conversation after sign-in. They need access to the team's network. A link alone grants no access.
+
+Membership covers the project and its hosted channels. Each channel owner controls **Agent access** separately. **Remove from team** closes the person's sessions and blocks sign-in. Work already running continues. On an operator-managed deployment, ask the operator to change membership.
+
 ## Set up one deployment
 
 Use one controller, one trusted Git checkout and one HTTPS origin per team project. Every member has access to that project and its hosted channels. Use a fresh service account and home directory. Keep personal sign-ins, kubeconfig files, service account tokens, container sockets and unrelated volumes out of the pod.
@@ -20,12 +26,12 @@ Register a dedicated client with one provider. Set its callback to `https://team
   "guestRuntime": "kvm",
   "clientId": "replace-from-secret-store",
   "clientSecret": "replace-from-secret-store",
-  "members": [123456]
+  "owner": 123456
 }
 ```
 
-- **GitHub.** [Register a GitHub OAuth app](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app) for this origin. Neuve asks for [no scopes](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps) and reads the signed-in user's public profile. Put the numeric GitHub account IDs of the people you admit in `members`. A [private GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/making-a-github-app-public-or-private) restricts who can authorize it.
-- **OpenID Connect.** Register a confidential web client with discovery, a signing key set, authorization code flow, PKCE S256 and `client_secret_basic`. Add `issuer` and replace `members` as shown below. Use the exact issuer and the subject issued to this client. [OpenID Connect identifies a person by this pair](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability). Choose a recognizable display name for each person. An email address can change.
+- **GitHub.** [Register a GitHub OAuth app](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app) for this origin. Neuve asks for [no scopes](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps) and reads the signed-in user's public profile. Set `owner` to the [numeric GitHub account ID](https://docs.github.com/en/rest/users/users#get-a-user) of the person managing the team. Ace checks public profiles and saves membership by account ID in the controller's private `neuve-hosted/github-members.json`. Back up this file with the project. It belongs to this owner, origin and project path. For operator-managed membership, replace `owner` with `"members": [123456, 789012]` containing every admitted account. This also works for users who cannot be found through public lookup.
+- **OpenID Connect.** Register a confidential web client with discovery, a signing key set, authorization code flow, PKCE S256 and `client_secret_basic`. Replace `owner` with the two fields below. Use the exact issuer and the subject issued to this client. [OpenID Connect identifies a person by this pair](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability). Choose a recognizable display name for each person. An email address can change.
 
 ```json
 {
@@ -34,7 +40,7 @@ Register a dedicated client with one provider. Set its callback to `https://team
 }
 ```
 
-To add or remove a person, atomically replace the file in the same directory with an updated `members` value. Removed members lose their sessions. Updating an init container's inputs requires rerunning the init container. Restart the service to change the provider, client credentials or origin. Sessions live in memory for up to eight hours. A restart requires sign-in again.
+For operator-managed membership, atomically replace the settings file in the same directory with an updated `members` value. Removed members lose their sessions. Updating an init container's inputs requires rerunning it. Restart the service to change the provider, client credentials, origin or membership mode. Membership lists are separate. Check the admitted accounts before switching modes. Sessions live in memory for up to eight hours. A restart requires sign-in again.
 
 ### Team model and Git
 
