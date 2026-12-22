@@ -43,6 +43,37 @@ flowchart TD
 | The desk's server takes commands only from its own page | A post from another site gets 403 | [`csrf.test.ts`]: "a cross-site post to a desk command is refused"; "a same-origin post passes the boundary" | `csrfMiddleware` in [`start.ts`] |
 | A page reloads only for a change that can concern what it shows, and says when updates have stopped | The header reads "Live" or "Reconnecting" | [`live-events.test.ts`]: "the page reloads only for a change that can concern what it shows"; "a read that fails ends the streams too, so the page shows it is reconnecting" | `pageConcerned` in [`live-events.ts`] decides which page a change concerns; `eventStream` in [`live-events.server.ts`] ends the stream when reads fail |
 
+## Find on the current page
+
+Choose **Find**, press **Command+K** on Mac or press **Ctrl+K** elsewhere. In Ace's Review tab, Ace owns the shortcut.
+
+On Reviews, Find searches the published batches on the current page by batch or review title. On an overview, it starts with every lane in the batch. On the desk, files in the open diff precede the batch's units. Batches in the same review follow the units. Links to other pages such as Settings come last.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Closed
+    Closed --> Searching: Open Find and focus the field
+    Searching --> Searching: Edit the query, move the selection or receive fresh page data
+    Searching --> NoMatches: Nothing matches
+    NoMatches --> Searching: The query or page data changes and a match appears
+    NoMatches --> Closed: Escape returns focus
+    Searching --> Closed: Escape returns focus
+    Searching --> Closed: Choose a file to reveal it in this diff
+    Searching --> Closed: Follow a unit or page link
+```
+
+| Stage | Receives | Produces | Passes on | What changes the path |
+| --- | --- | --- | --- | --- |
+| Project | The batch's units and Git's file names | Each listed unit's title, lane and distinct owned paths | The overview and desk | A rename uses the path shown in the diff. Separate units can own lines in the same file |
+| Match | The current page and the query | Each result once, with title matches first in each group | The arrow keys move the selection | A unit's title and any one of its paths can match the words together. With no matches, Enter does nothing |
+| Open | A click or Enter | A file in the open diff or a link | The diff or the router | Escape closes Find without leaving the page or acting on the review |
+
+| Behaviour | Shows it working | Shows it broken | Rests on |
+| --- | --- | --- | --- |
+| A path finds every unit that owns changes there, once per unit | A renamed file has the same path on the overview and desk, even with a different unit open | [The real Git rename case](../../../apps/neuve-web/apps/web/src/server/desk-diff-files.test.ts) and [the shared file across lanes](../../../apps/neuve-web/apps/web/src/server/lane-facts.test.ts) | `unitFiles` and `listedUnit` in [`projection.ts`] |
+| The current page comes first, even after a live update | A path can find several units. A unit that disappears can no longer be selected | [The matching tests](../../../apps/neuve-web/packages/ui/test/shared/find-matches.test.ts) check order and duplicates. [The Find stories](../../../apps/neuve-web/packages/ui/src/neuve/shared/find.stories.tsx) change the page data with Find open | [The header](../../../apps/neuve-web/packages/ui/src/neuve/shared/app-header.tsx) adds global links after the page's groups. [`findMatches`](../../../apps/neuve-web/packages/ui/src/neuve/shared/find-matches.ts) derives results from those groups and the current query |
+| A unit opens on the desk. A file opens in the current diff | The file scrolls into view at the same address. Escape returns focus without deciding anything | [The built desk in Chrome](../../../apps/neuve-web/apps/web/browser/open-pages.test.ts) follows links, checks the file's position and keeps an unfinished request for changes | [Find](../../../apps/neuve-web/packages/ui/src/neuve/shared/find.tsx) opens a [page link](../../../apps/neuve-web/packages/ui/src/neuve/shared/nav-link.tsx) or sends a file to `landOnAtom` in [`landing.ts`] |
+
 ## Starting a review from the Reviews list
 
 ```mermaid

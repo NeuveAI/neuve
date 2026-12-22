@@ -24,6 +24,7 @@ A person reads one review unit on the review desk, with as much explanation as t
 ## How a person reaches it
 
 - From the batch overview, open a unit. Or follow the cycle's link from a review request to the review's page, and choose "Open next".
+- Choose **Find** on the desk to jump to a file in the open diff or open another unit in the batch. Search by file path or unit title.
 - Decide in the decision dock at the foot of the desk.
 
 ## How an agent reaches it
@@ -37,6 +38,7 @@ A person reads one review unit on the review desk, with as much explanation as t
 - After a decision and a reload, the dock reads "You approved this unit" or "You requested changes", with Undo.
 - A human-required unit leaves "Needs your decision" on the desk, the overview's waiting count falls, and `neuve review show` prints the unit's closure as closed.
 - After Undo on human-required work, the unit waits again everywhere.
+- Choosing a file in Find brings its header into view. The unit stays open and its decision stays the same.
 
 ## Gotchas
 
@@ -54,5 +56,6 @@ A person reads one review unit on the review desk, with as much explanation as t
 ## Flows behind it
 
 - [Review desk](../../state-flows/neuve/review-desk.md#review-desk) for the desk's rules.
+- [Find on the current page](../../state-flows/neuve/review-desk.md#find-on-the-current-page) for how a file opens in the diff and a unit opens on the desk.
 - [Dispositions](../../state-flows/neuve/records.md#dispositions) for who may record, withdraw or replace one.
 - [Verify and Decide](../../state-flows/neuve/review-pipeline.md#verify-and-decide) for how a unit got its lane and its agent's disposition.

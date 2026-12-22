@@ -15,7 +15,7 @@ The flows are grouped by product, as the [feature map](../feature-map/README.md)
 | [Review pipeline](neuve/review-pipeline.md) | A review of a commit range, stage by stage, from reading the range to publishing batches, and how a measurement of it is judged. Its own code is the harness | | | Yes |
 | [The `neuve` command](neuve/neuve-command.md) | Setup, sign-in, scope reads, proof, review requests and receipts, and the review cycle as reads see it | Yes | Yes | Yes |
 | [Records](neuve/records.md) | The store, the worker and its jobs, dispositions and identity. Its own code is Records | Yes | Yes | |
-| [Review desk and batch overview](neuve/review-desk.md) | What a person sees and decides, and starting a review from the desk | Yes | Yes | |
+| [Review desk and batch overview](neuve/review-desk.md) | How a person starts a review, finds files and units, and records a decision | Yes | Yes | |
 | [Graph and search](neuve/graph-and-search.md) | The boundary to Graph, commit-time preparation, and what a review reads of it | Yes | | Yes |
 
 ### Ace
@@ -48,6 +48,7 @@ Start here when a measurement or a person reports that something got worse. The 
 
 | Symptom | Feature | Flow to look at | Why there |
 | --- | --- | --- | --- |
+| Find misses a file or opens the wrong unit | [See what a batch needs](../feature-map/neuve/see-what-a-batch-needs.md) | [Find on the current page](neuve/review-desk.md#find-on-the-current-page) | The overview and desk use the unit's displayed paths. File names alone can refer to several units |
 | A review stops raising a defect or risk it raised before, and its done-when rows read as met | [Start a review](../feature-map/neuve/start-a-review.md) | [What Frame hands to Lane review](neuve/review-pipeline.md#what-frame-hands-to-lane-review) | Lane review judges scope fit against Frame's rows. A requirement missing from the rows is one Lane review is never asked about |
 | A review says a change was not requested when a commit message asks for it | [Start a review](../feature-map/neuve/start-a-review.md) | [What Frame hands to Lane review](neuve/review-pipeline.md#what-frame-hands-to-lane-review) | Frame is shown each commit's subject and not its body |
 | A review says it could not check something the code settles | [Start a review](../feature-map/neuve/start-a-review.md) | [Assess and Lane review](neuve/review-pipeline.md#assess-and-lane-review) | That note is Lane review's unsure answer. Its lookups end after two turns |
