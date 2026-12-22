@@ -1,8 +1,8 @@
-import { type KeyboardEvent, type ReactNode, useId, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 import { Button, Input } from "@ace/ui";
 import type { DiscoveredModel, Endpoint, Rates, RoutingPolicy, RoutingView } from "@ace/host/protocol";
-import { destinationRefusal, endpointRef, EndpointUrl } from "@neuve/runtime/routing";
+import { destinationRefusal, EndpointName, endpointRef, EndpointUrl, loopback } from "@neuve/runtime/routing";
 
 import { host } from "./host";
 import { routeLabel } from "./route-label";
@@ -10,8 +10,6 @@ import { compact, decimalNumber, exact, wholeNumber } from "./routing-data";
 import { age } from "./routing-limits";
 import { Confirm, Group, Problem, Row, Segmented, Status } from "./settings-layout";
 
-const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
-const NAME = /^[a-z][a-z0-9-]{0,47}$/;
 const NAME_LENGTH = 48;
 const SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
 // A provider's usual first label on its API host, which names nothing.
@@ -30,15 +28,6 @@ const RATES = [
 	["cacheWrite", "Cache write"],
 ] as const;
 
-/** Whether `url` reaches this machine only, which is the one case inference can be called local. */
-export function loopback(url: string) {
-	try {
-		return LOOPBACK.has(new URL(url).hostname);
-	} catch {
-		return false;
-	}
-}
-
 /**
  * The base URL the host stores for what a person typed, or undefined when the host would refuse
  * it. Text without a scheme is HTTPS. The path, such as /v1 or a gateway's own prefix, stays.
@@ -52,8 +41,9 @@ export function serverUrl(text: string): string | undefined {
 
 /** What a server at `url` is called unless named: its host's first telling label, or `local` on loopback. */
 function hostName(url: string) {
-	const { hostname } = new URL(url);
-	if (LOOPBACK.has(hostname)) return "local";
+	const parsed = new URL(url);
+	if (loopback(parsed)) return "local";
+	const { hostname } = parsed;
 	if (hostname.startsWith("[") || /^[\d.]+$/.test(hostname)) return "server";
 	const label = hostname.split(".").find((part) => !GENERIC_LABELS.has(part)) ?? "";
 	return label.replace(/[^a-z0-9-]+/g, "-").replace(/^[^a-z]+|-+$/g, "") || "server";
@@ -131,19 +121,20 @@ function unfill(draft: Draft, filled: Filled): Draft {
 }
 
 /**
- * The draft with `modelId` chosen, `listed` when the server listed it. Limits the form filled for an
- * earlier model give way to this one's reported window and a cap below it, or to nothing when the
- * server reported no window. Limits a person typed stay.
+ * The draft with `modelId`, `listed` when the server listed it and `chosen` when the form put it
+ * there rather than a person typing it. Limits the form filled for an earlier report give way to
+ * this one's: its window and a cap below it, never above the cap the server reports, or nothing
+ * the server did not report. Limits a person typed stay.
  */
-function withModel(draft: Draft, filled: Filled, modelId: string, listed?: DiscoveredModel) {
+function withModel(draft: Draft, filled: Filled, modelId: string, listed: DiscoveredModel | undefined, chosen: boolean) {
 	const { contextWindow, maxOutputTokens } = filled;
 	const next = { ...unfill(draft, { contextWindow, maxOutputTokens }), modelId };
-	const now: Filled = listed ? { modelId } : {};
-	if (listed?.contextWindow) {
-		if (!next.contextWindow) next.contextWindow = now.contextWindow = String(listed.contextWindow);
-		const cap = outputCap(wholeNumber(next.contextWindow));
-		if (!next.maxOutputTokens && cap > 0) next.maxOutputTokens = now.maxOutputTokens = String(cap);
-	}
+	const now: Filled = chosen ? { modelId } : {};
+	if (listed?.contextWindow && !next.contextWindow) next.contextWindow = now.contextWindow = String(listed.contextWindow);
+	const reported = listed?.contextWindow || listed?.maxOutputTokens;
+	const suggestion = listed?.contextWindow ? outputCap(wholeNumber(next.contextWindow)) : OUTPUT_CAP;
+	const cap = Math.min(suggestion, listed?.maxOutputTokens ?? Infinity);
+	if (reported && cap > 0 && !next.maxOutputTokens) next.maxOutputTokens = now.maxOutputTokens = String(cap);
 	return { draft: next, filled: now };
 }
 
@@ -155,13 +146,13 @@ export function endpointOf(draft: Draft): { endpoint: Endpoint } | { problem: st
 	if (!draft.baseUrl.trim()) return { problem: "Enter the server's base URL." };
 	const baseUrl = serverUrl(draft.baseUrl);
 	if (!baseUrl) return { problem: URL_PROBLEM };
-	if (draft.location === "local" && !loopback(baseUrl)) {
+	if (draft.location === "local" && !loopback(new URL(baseUrl))) {
 		return { problem: "Only a server on this machine's loopback address runs locally." };
 	}
 	const modelId = draft.modelId.trim();
 	if (!modelId) return { problem: "Enter or list the served model." };
 	const id = draft.id.trim();
-	if (!NAME.test(id)) return { problem: "Name it with lowercase letters, digits and dashes, starting with a letter." };
+	if (!EndpointName.safeParse(id).success) return { problem: "Name it with lowercase letters, digits and dashes, starting with a letter." };
 	const contextWindow = wholeNumber(draft.contextWindow);
 	const maxOutputTokens = wholeNumber(draft.maxOutputTokens);
 	const tokens = (value: number) => value > 0 && value <= MAX_TOKENS;
@@ -470,7 +461,7 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 		setAction({});
 	}
 	const url = serverUrl(draft.baseUrl);
-	const local = !!url && loopback(url);
+	const local = !!url && loopback(new URL(url));
 	const endpoints = view.config.endpoints;
 	const taken = new Set(endpoints.map((endpoint) => endpoint.id));
 	const suggested = from ? freshName(from.id, taken) : url ? freshName(hostName(url), taken) : "";
@@ -483,7 +474,15 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 		endpoints
 			.filter((endpoint) => endpoint.id !== initial?.id && endpoint.baseUrl === url && endpoint.modelId === modelId)
 			.map((endpoint) => endpoint.id);
-	const pick = (modelId: string) => update(withModel(draft, filled, modelId, found?.find((model) => model.id === modelId)));
+	const pick = (modelId: string, chosen: boolean) =>
+		update(withModel(draft, filled, modelId, found?.find((model) => model.id === modelId), chosen));
+	const [listed, setListed] = useState(0);
+	const results = useRef<HTMLDivElement>(null);
+	const problem = useRef<HTMLDivElement>(null);
+	// A finished list shows its models, or why it failed, even when the form runs below the window.
+	useEffect(() => {
+		if (listed) (results.current ?? problem.current)?.scrollIntoView?.({ block: "nearest" });
+	}, [listed]);
 
 	async function list() {
 		if (offline || action.busy) return;
@@ -506,15 +505,14 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 			setFound(models);
 			setFilter("");
 			setAction({});
-			// A model picked from the last list takes this list's report, or goes when the server no longer lists it.
-			const picked = models.find((model) => model.id === filled.modelId);
-			let next = { draft: asked, filled };
-			if (filled.modelId !== undefined) {
-				next = picked ? withModel(asked, filled, picked.id, picked) : { draft: unfill(asked, filled), filled: {} };
-			}
+			// What the form filled follows this list's report for the model, or goes when the server no longer lists it.
+			const row = models.find((model) => model.id === asked.modelId);
+			let next = row
+				? withModel(asked, filled, row.id, row, filled.modelId === row.id)
+				: { draft: unfill(asked, filled), filled: {} };
 			const [sole, ...rest] = models;
 			if (sole && !rest.length && !initial && !next.draft.modelId.trim() && !connected(sole.id).length) {
-				next = withModel(next.draft, next.filled, sole.id, sole);
+				next = withModel(next.draft, next.filled, sole.id, sole, true);
 			}
 			update(next);
 		} catch (error) {
@@ -522,6 +520,7 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 			setFound(undefined);
 			setAction({ error: (error as Error).message });
 		}
+		setListed((count) => count + 1);
 	}
 
 	async function save() {
@@ -558,6 +557,8 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 	const busy = !!action.busy;
 	const query = filter.trim().toLowerCase();
 	const shown = query ? found?.filter((model) => model.id.toLowerCase().includes(query)) : found;
+	// A listed model whose server reported no window, with none entered yet.
+	const unreported = !draft.contextWindow.trim() && !!found?.some((model) => model.id === draft.modelId && !model.contextWindow);
 	return (
 		<form
 			aria-label={initial ? `Edit ${initial.id}` : from ? `Add a model from ${from.id}` : "Connect a server"}
@@ -589,7 +590,7 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 						const value = event.target.value;
 						const next = serverUrl(value);
 						// A typed key belongs to one URL. Only loopback can be local, so a URL elsewhere goes back to remote.
-						destination({ baseUrl: value, key: "", ...(next && loopback(next) ? {} : { location: "remote" }) });
+						destination({ baseUrl: value, key: "", ...(next && loopback(new URL(next)) ? {} : { location: "remote" }) });
 					}}
 				/>
 			</Field>
@@ -649,7 +650,7 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 						placeholder="Served model or alias"
 						disabled={busy}
 						value={draft.modelId}
-						onChange={(event) => pick(event.target.value)}
+						onChange={(event) => pick(event.target.value, false)}
 					/>
 					<Button
 						type="button"
@@ -661,7 +662,7 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 					</Button>
 				</div>
 				{!!found?.length && (
-					<div className="flex flex-col gap-1 pt-1">
+					<div ref={results} className="flex flex-col gap-1 pt-1">
 						{found.length > FILTER_AT && (
 							<Input
 								type="search"
@@ -702,7 +703,7 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 											checked={draft.modelId === model.id}
 											// A new server cannot connect a model already connected at this URL.
 											disabled={busy || (!initial && twins.length > 0)}
-											onChange={() => pick(model.id)}
+											onChange={() => pick(model.id, true)}
 										/>
 										<span className="min-w-0 flex-1 break-all">{model.id}</span>
 										{!!model.contextWindow && (
@@ -725,26 +726,29 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 				)}
 			</Field>
 
-			<div className="@md:max-w-40">
-				<Field id={`${id}-name`} label="Name">
-					<Input
-						id={`${id}-name`}
-						className="h-7 text-xs"
-						spellCheck={false}
-						placeholder="studio"
-						maxLength={NAME_LENGTH}
-						disabled={!!initial || busy}
-						value={name}
-						onChange={(event) => {
-							setNamed(true);
-							set("id", event.target.value.toLowerCase());
-						}}
-					/>
-				</Field>
-			</div>
-
-			<div className="grid grid-cols-2 gap-3 @md:max-w-sm">
-				<Field id={`${id}-window`} label="Context window">
+			<div className="grid grid-cols-2 gap-3 @md:max-w-xl @md:grid-cols-[minmax(0,10rem)_minmax(0,8rem)_minmax(0,8rem)]">
+				<div className="col-span-2 @md:col-span-1">
+					<Field id={`${id}-name`} label="Name">
+						<Input
+							id={`${id}-name`}
+							className="h-7 text-xs"
+							spellCheck={false}
+							placeholder="studio"
+							maxLength={NAME_LENGTH}
+							disabled={!!initial || busy}
+							value={name}
+							onChange={(event) => {
+								setNamed(true);
+								set("id", event.target.value.toLowerCase());
+							}}
+						/>
+					</Field>
+				</div>
+				<Field
+					id={`${id}-window`}
+					label="Context window"
+					hint={unreported && "Not reported. Enter the server's limit per request."}
+				>
 					<Input
 						id={`${id}-window`}
 						inputMode="numeric"
@@ -831,7 +835,7 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 					<Button type="button" variant="ghost" disabled={busy} onClick={() => onDone()}>Cancel</Button>
 				</div>
 			</div>
-			{action.error && <Problem>{action.error}</Problem>}
+			{action.error && <div ref={problem}><Problem>{action.error}</Problem></div>}
 		</form>
 	);
 }

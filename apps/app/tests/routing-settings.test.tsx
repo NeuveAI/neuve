@@ -4,6 +4,7 @@
 // replaces a saved one, a rule reorder saves the whole policy with untouched restrictions kept, the
 // preview shows the host's reasons, a managed policy cannot be edited, and usage drills into
 // decisions. Limits show what a window has left precisely enough to judge a rule's remaining share against.
+// A shortcut to Servers lands there from any view, keeps a half-filled form and reads no usage on the way.
 import { afterEach, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
 
@@ -263,6 +264,47 @@ test("an empty server list offers one way to connect", async () => {
 		.toHaveLength(1);
 });
 
+/** Renders the page as a shortcut does, asking `servers` times for the Servers view. */
+async function visit(servers?: number) {
+	if (!root) root = createRoot(document.body.appendChild(document.createElement("div")));
+	await act(async () => root!.render(<RoutingSettings active servers={servers} />));
+	await settle();
+}
+const viewShown = () => document.querySelector("[role=radio][aria-checked=true]")!.textContent;
+const serversHidden = () => !!document.querySelector("section[aria-label='Servers']")!.closest("[hidden]");
+
+test("Usage stays the first view when nobody asked for Servers", async () => {
+	await visit();
+	expect(viewShown()).toBe("Usage");
+	expect(sent.map((request) => request.op)).toEqual(["routing", "routing-usage"]);
+});
+
+test("a first visit asked for Servers opens there without reading usage", async () => {
+	await visit(1);
+	expect(viewShown()).toBe("Servers");
+	expect(serversHidden()).toBe(false);
+	expect(sent.map((request) => request.op)).toEqual(["routing"]);
+});
+
+test("asking again returns to Servers from another view with the server form as it was", async () => {
+	await visit(1);
+	await click("Connect a server");
+	const input = field("Base URL");
+	await type(input, "draft");
+	await click("Routing");
+	expect(viewShown()).toBe("Routing");
+	expect(serversHidden()).toBe(true);
+	await visit(2);
+	expect(viewShown()).toBe("Servers");
+	expect(serversHidden()).toBe(false);
+	expect(field("Base URL")).toBe(input);
+	expect(input.value).toBe("draft");
+	await visit(2);
+	await click("Limits");
+	await visit(2);
+	expect(viewShown()).toBe("Limits");
+});
+
 test("a typed key is dropped when the URL or key choice changes, and kept through a rename", async () => {
 	await page();
 	await click("Connect a server");
@@ -315,20 +357,80 @@ test("a pasted host with no scheme lists as HTTPS with no name, and its one mode
 	expect(element.textContent).toContain("Saved models. Choose primary · models as an agent's model.");
 });
 
-test("listing again moves a listed model's filled limits to the new report, and drops the model when it is gone", async () => {
-	discovered = [{ id: "primary", contextWindow: 1048576 }];
+test("each list moves what it filled to the new report, drops a withdrawn model and keeps a typed one", async () => {
+	discovered = [{ id: "blue", contextWindow: 16384 }];
 	await page();
 	await click("Connect a server");
 	await type(field("Base URL"), "https://models.example.com/v1");
 	await click("List models");
-	expect(limits()).toEqual(["primary", "1048576", "4096"]);
-	discovered = [{ id: "primary", contextWindow: 8192 }];
+	expect(limits()).toEqual(["blue", "16384", "4096"]);
+	discovered = [{ id: "blue", contextWindow: 8192 }];
 	await click("List models");
-	expect(limits()).toEqual(["primary", "8192", "2048"]);
-	discovered = [{ id: "other" }, { id: "third" }];
+	expect(limits()).toEqual(["blue", "8192", "2048"]);
+	// A change elsewhere makes the draft reload, and the reload keeps where its values came from.
+	await publish({ status: "connecting" });
+	current = view({ version: "v2" });
+	await publish({ status: "open" });
+	await click("Load latest");
+	discovered = [{ id: "red", contextWindow: 32768 }];
+	await click("List models");
+	expect(limits()).toEqual(["red", "32768", "4096"]);
+	discovered = [];
 	await click("List models");
 	expect(limits()).toEqual(["", "", ""]);
-	expect(served()).toEqual(["other", "third"]);
+	await type(field("Model"), "red");
+	discovered = [{ id: "red", contextWindow: 32768 }, { id: "blue" }];
+	await click("List models");
+	expect(limits()).toEqual(["red", "32768", "4096"]);
+	discovered = [];
+	await click("List models");
+	expect(limits()).toEqual(["red", "", ""]);
+});
+
+test("a reported output ceiling lowers the suggested cap, and a model with no reported window asks for one", async () => {
+	discovered = [{ id: "gw/large", contextWindow: 131072, maxOutputTokens: 2000 }, { id: "gw/bare", maxOutputTokens: 1024 }];
+	const element = await page();
+	await click("Connect a server");
+	await type(field("Base URL"), "https://openrouter.ai/api/v1");
+	await click("List models");
+	await choose("gw/large");
+	expect(limits()).toEqual(["gw/large", "131072", "2000"]);
+	expect(element.textContent).not.toContain("Not reported.");
+	await choose("gw/bare");
+	expect(limits()).toEqual(["gw/bare", "", "1024"]);
+	expect(element.textContent).toContain("Not reported. Enter the server's limit per request.");
+	await type(field("Context window"), "65536");
+	expect(element.textContent).not.toContain("Not reported.");
+	await click("Test and save");
+	await settle();
+	expect(sentOps("routing-endpoint").at(-1)!.endpoint).toMatchObject({
+		id: "openrouter",
+		modelId: "gw/bare",
+		contextWindow: 65536,
+		maxOutputTokens: 1024,
+	});
+});
+
+test("a finished list, or its failure, is brought into view, and typing scrolls nothing", async () => {
+	const revealed: string[] = [];
+	const prototype = window.HTMLElement.prototype as { scrollIntoView?: unknown };
+	const before = prototype.scrollIntoView;
+	prototype.scrollIntoView = function (this: HTMLElement) {
+		revealed.push(this.querySelector("[aria-label='Served models']") ? "models" : this.textContent ?? "");
+	};
+	try {
+		await page();
+		await click("Connect a server");
+		await type(field("Base URL"), "https://models.example.com/v1");
+		await click("List models");
+		expect(revealed).toEqual(["models"]);
+		await type(field("Output cap"), "1024");
+		discoverFailure = "The server is offline.";
+		await click("List models");
+		expect(revealed).toEqual(["models", "The server is offline."]);
+	} finally {
+		prototype.scrollIntoView = before;
+	}
 });
 
 test("a typed base URL becomes what the host stores, and anything the host would refuse becomes nothing", () => {
