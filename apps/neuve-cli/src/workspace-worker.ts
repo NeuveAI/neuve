@@ -7,7 +7,11 @@ import { createModels } from "@earendil-works/pi-ai";
 import { readThrough } from "@ace/channel/workspace";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
 import { Effect } from "effect";
-import { CONFIG_VARIABLE, HostConfigSchema } from "@ace/host/host-config";
+import {
+  CONFIG_VARIABLE,
+  type HostConfig,
+  HostConfigSchema,
+} from "@ace/host/host-config";
 import {
   configureReviewPreparation,
   nativeReview,
@@ -39,6 +43,7 @@ import type { LinearMcpSession } from "@neuve/harness/linear-planning";
 import { checkpointNativeAuthority } from "@neuve/harness/native-source-authority";
 import { Blobs, Identity, Store, storeLocationIn } from "@neuve/records-core";
 import { SharedWork } from "@neuve/records-core/shared-work";
+import { hostedModels } from "@neuve/runtime/routing-store";
 import {
   StorageProfile,
   StorageRefused,
@@ -61,23 +66,24 @@ import { routeModelRef } from "./workspace-models.ts";
 /** pi's id for the file namespace every local Node environment shares: this process's own disk. */
 const LOCAL_FILES = "node:local";
 
-/** Raw storage closes only after this hook returns, including when capture fails. */
+/** A null route uses only the workspace's managed endpoints, without a personal account. */
 export function codingWorkerSetup(
   storage: Pick<ValidatedStorage, "paths">,
-  route: AnyRouteConfig = settingsRoute(),
+  route: AnyRouteConfig | null = settingsRoute(),
   transport: Pick<
     RouteModelsOptions,
     "auth" | "baseUrl" | "fetch" | "stallLimits"
   > = {},
   chatSources?: ChatRuntimeSources,
 ): WorkerSetup {
+  const selected = route ?? hostedModels().defaultModel;
   type CodingRuntime = WorkerChatRuntime & { prepareModels(): Promise<void> };
   const chatRuntimes = new Map<string, CodingRuntime>();
   const openingChats = new Map<string, Promise<CodingRuntime>>();
   let accountRoute: AnyRouteConfig | undefined;
   const routeLimits = new SharedWork<AnyRouteConfig>();
   const resolveChatRoute = async (worker: WorkerContext) => {
-    if (accountRoute || route.provider === "claude")
+    if (!route || accountRoute || route.provider === "claude")
       return accountRoute ?? route;
     const { outcome } = await routeLimits.run({
       scope: "coding-route-limits",
@@ -86,7 +92,7 @@ export function codingWorkerSetup(
         accountRoute =
           (await codingRouteLimits(
             route,
-            { ...transport, admission: directAdmission(worker) },
+            { ...transport, admission: directAdmission(worker, route) },
             (fields) =>
               process.stderr.write(
                 `${JSON.stringify({ event: "model-limits.resolved", ...fields })}\n`,
@@ -98,14 +104,21 @@ export function codingWorkerSetup(
     if (outcome.kind === "failed") throw outcome.error;
     return outcome.value;
   };
-  configureReviewPreparation(async (project, range) => {
-    const [{ CommitPrepare }, { keepWorkerFor }] = await Promise.all([
-      import("@neuve/harness"),
-      import("./review-worker.ts"),
-    ]);
-    const job = await CommitPrepare.requestRangePreparation(project, range);
-    await keepWorkerFor({ project, job });
-  });
+  configureReviewPreparation(
+    !route
+      ? undefined
+      : async (project, range) => {
+          const [{ CommitPrepare }, { keepWorkerFor }] = await Promise.all([
+            import("@neuve/harness"),
+            import("./review-worker.ts"),
+          ]);
+          const job = await CommitPrepare.requestRangePreparation(
+            project,
+            range,
+          );
+          await keepWorkerFor({ project, job });
+        },
+  );
   const reviewSessions = new Map<string, ReturnType<typeof nativeReview>>();
   const journals = new Map<string, CaptureJournal>();
   const planningSessions = new Map<
@@ -131,10 +144,10 @@ export function codingWorkerSetup(
   // A Claude route runs through its account's Claude Code, which keeps its own limits: there is no
   // direct provider's retry deadline to persist.
   const admission = (worker: WorkerContext): { admission?: RouteAdmission } => {
-    if (route.provider === "claude") return {};
-    return { admission: directAdmission(worker) };
+    if (!route || route.provider === "claude") return {};
+    return { admission: directAdmission(worker, route) };
   };
-  const directAdmission = (worker: WorkerContext) => {
+  const directAdmission = (worker: WorkerContext, route: AnyRouteConfig) => {
     const known = admissions.get(worker.sessionId);
     if (known) return known;
     const opened = openRouteAdmission({
@@ -169,8 +182,8 @@ export function codingWorkerSetup(
           reason:
             "A coding session spans mutable project work and has no single reviewed revision.",
         },
-        route: `${route.provider}/${route.model}`,
-        pricing: route.price === null ? "subscription" : "metered",
+        route: `${selected.provider}/${"modelId" in selected ? selected.modelId : selected.model}`,
+        pricing: route?.price === null ? "subscription" : "metered",
       });
     } catch (error) {
       if (!captureWriteFailure(error)) throw error;
@@ -384,7 +397,7 @@ export function codingWorkerSetup(
         const credentialInspection = inspection(worker);
         const options = {
           ...transport,
-          route,
+          ...(route ? { route } : { route: null }),
           ...admission(worker),
           capture,
           credentialInspection,
@@ -403,8 +416,12 @@ export function codingWorkerSetup(
         return {
           ...runtime,
           async prepareModels() {
+            if (!route) {
+              hostedModels();
+              return;
+            }
             const resolved = await resolveChatRoute(worker);
-            if (resolved === active) return;
+            if (!resolved || resolved === active) return;
             createRouteModels({ ...options, route: resolved }, configured);
             active = resolved;
           },
@@ -415,18 +432,24 @@ export function codingWorkerSetup(
       chatRuntimes.set(worker.sessionId, runtime);
       return runtime.models;
     },
-    ...(route.provider === "claude"
+    ...(route?.provider === "claude"
       ? {}
       : {
           async prepareModels(worker: WorkerContext) {
             await chatRuntimes.get(worker.sessionId)?.prepareModels();
           },
         }),
-    routeModel: routeModelRef(route),
+    ...(route
+      ? { routeModel: routeModelRef(route) }
+      : {
+          async defaultModel() {
+            return hostedModels().defaultModel;
+          },
+        }),
     ...(chatSources
       ? { accountStatuses: () => chatSources.statuses.current() }
       : {}),
-    ...(route.provider === "claude"
+    ...(route?.provider === "claude"
       ? {
           // The host has no default on a Claude route (`routeCodingDefaults`): the account's row
           // for the route's model is read when a chat with no model named runs.
@@ -483,11 +506,13 @@ export function codingWorkerSetup(
     priced: (model) =>
       [...chatRuntimes.values()].some((runtime) => runtime.owns(model.provider))
         ? false
-        : model.provider === route.provider && model.modelId === route.model
+        : route &&
+            model.provider === route.provider &&
+            model.modelId === route.model
           ? route.price !== null
           : true,
     tool(worker, tool) {
-      const prepare = routeToolArguments(route);
+      const prepare = route ? routeToolArguments(route) : undefined;
       return {
         ...tool,
         ...(prepare === undefined
@@ -634,6 +659,23 @@ export function codingWorkerSetup(
   };
 }
 
+/** Only a personal worker may open subscription accounts or read their skills. */
+export function workspaceWorkerSetup(
+  storage: Pick<ValidatedStorage, "paths">,
+  configuration: HostConfig,
+) {
+  if (configuration.hosted) return codingWorkerSetup(storage, null);
+  return codingWorkerSetup(
+    storage,
+    undefined,
+    undefined,
+    productionChatSources({
+      home: configuration.environment.HOME ?? homedir(),
+      carriedSkills: configuration.skills,
+    }),
+  );
+}
+
 export async function runWorkspaceWorker(): Promise<number> {
   delete process.env[Identity.ACE_CHAT_VARIABLE];
   try {
@@ -652,17 +694,7 @@ export async function runWorkspaceWorker(): Promise<number> {
       profile,
       source === undefined ? {} : { checkout: source },
     );
-    await runWorker(
-      codingWorkerSetup(
-        storage,
-        undefined,
-        undefined,
-        productionChatSources({
-          home: configuration.environment.HOME ?? homedir(),
-          carriedSkills: configuration.skills,
-        }),
-      ),
-    );
+    await runWorker(workspaceWorkerSetup(storage, configuration));
     return 0;
   } catch (error) {
     if (!(error instanceof StorageRefused)) throw error;

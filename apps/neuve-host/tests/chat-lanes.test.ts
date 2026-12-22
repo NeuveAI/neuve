@@ -1,5 +1,5 @@
 import "./fixtures/memory-secrets";
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,12 +9,13 @@ import type { Changes, ChannelInfo, Event } from "@ace/channel/protocol";
 import * as catalog from "../src/catalog";
 import { assign } from "../src/channel-create";
 import { Connection } from "../src/client";
-import { unready } from "../src/compute";
+import * as compute from "../src/compute";
 import { config as ace } from "../src/config";
 import { config, configure, bindConfiguredCatalog, CONFIG_VARIABLE } from "../src/host-config";
-import { archive, leaveIsolates, remove } from "../src/manage";
+import { archive, kill, leaveIsolates, remove } from "../src/manage";
 import { open as openLog } from "../src/log";
-import { lanePreferences, saveLanePreferences } from "../src/preferences";
+import { move, targets } from "../src/move";
+import { lanePreferences, saveCompute, saveLanePreferences } from "../src/preferences";
 import { GatewayClient } from "../src/private-gateway-client";
 import type { Settings } from "../src/protocol";
 import { chatRefs, isolateName, leftBehind } from "../src/isolate";
@@ -23,6 +24,7 @@ import { validatePath } from "../src/review-projects";
 import { configureRuntime } from "../src/runtime-hooks";
 import { setLanePreferences } from "../src/settings";
 import * as workspace from "../src/workspace";
+import * as terminals from "../src/terminals";
 import { startHost } from "./fixture-host";
 import { isAuthor } from "../../../packages/channel/src/room";
 import { plantNested } from "../../../packages/channel/tests/helpers";
@@ -197,7 +199,7 @@ test("review, compute and archive never run a nested repository's settings", asy
 	await mkdir(join(root, "cloud"));
 	const cloudPlant = await plantNested(cloud, join(root, "cloud"));
 	await rm(join(cloud, "loose"), { recursive: true });
-	const moving = await unready(record);
+	const moving = await compute.unready(record);
 	const archived = (await archive(record.id, true)).archived;
 
 	expect(await ran() + await cloudPlant.ran()).toBe("");
@@ -220,7 +222,7 @@ test("a cloud move reports an unpushed work lane in the channel's lanes folder",
 	git(path, "push", "-u", "origin", branch);
 	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "lane work");
 
-	expect(await unready(record)).toEqual([{ name, path, branch, problem: "not pushed" }]);
+	expect(await compute.unready(record)).toEqual([{ name, path, branch, problem: "not pushed" }]);
 });
 
 test("a project cannot be opened inside the lanes folder saved in Settings", async () => {
@@ -243,9 +245,9 @@ test("a cloud move and a review count the worktree a channel was given, wherever
 	await writeFile(join(path, "given.txt"), "given work\n");
 	git(path, "add", "given.txt");
 	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "given work");
-	expect(await unready(given)).toEqual([{ name, path: given.lane!.path, branch, problem: "not pushed" }]);
+	expect(await compute.unready(given)).toEqual([{ name, path: given.lane!.path, branch, problem: "not pushed" }]);
 	git(path, "push", "-u", "origin", branch);
-	expect(await unready(given)).toEqual([]);
+	expect(await compute.unready(given)).toEqual([]);
 	const snapshot = (lanePath: string) => ({ chat: ROOT_CONVERSATION_ID, lane: { name, path: lanePath, base: git(project, "rev-parse", "HEAD") }, items: [] });
 	expect(await nativeHandoff(record.id, { kind: "lane" }, snapshot(path))).toMatchObject({ cwd: given.lane!.path, branch });
 	// A branch review asked for in the lane, naming no comparison base, reviews the lane, and is admitted as such.
@@ -349,6 +351,35 @@ test("a hosted workspace cannot resume or serve legacy compute and workspace lin
 	}
 });
 
+test("a hosted workspace cannot transfer a snapshot or control a stale cloud workspace", async () => {
+	const { home, project } = await local();
+	const hosted = "https://legacy.example.invalid";
+	saveCompute({ enabled: true, url: hosted });
+	expect(compute.computeSettings()).toEqual({ enabled: true, url: hosted });
+	const isolates = join(home, "isolates");
+	await mkdir(isolates);
+	configure({ ...config, hosted: true, isolates });
+	const record = catalog.create(project, undefined, "hosted");
+	const stale = catalog.save({ ...catalog.draft(project, undefined, "old", hosted), compute: true, stopped: true });
+	const before = catalog.list();
+	const fetch = spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected service request"));
+	try {
+		expect(compute.computeSettings()).toEqual({ enabled: false, url: null });
+		expect(await targets(stale.id, "service")).toEqual([]);
+		await expect(move(record.id, "compute", record.owner)).rejects.toThrow("cannot delegate");
+		await expect(move(stale.id, "local", stale.owner)).rejects.toThrow("cannot delegate");
+		await expect(compute.create(project, undefined, "other")).rejects.toThrow("cannot delegate");
+		await expect(compute.start(stale.id, () => {})).rejects.toThrow("cannot delegate");
+		await expect(compute.stop(stale.id)).rejects.toThrow("cannot delegate");
+		await expect(compute.frozen(stale.id)).rejects.toThrow("cannot delegate");
+		expect(fetch).not.toHaveBeenCalled();
+		expect(catalog.list()).toEqual(before);
+		expect(existsSync(catalog.paths(record.id).storage)).toBe(false);
+	} finally {
+		fetch.mockRestore();
+	}
+});
+
 for (const isolated of [false, true]) test(`a hosted worker refuses ${isolated ? "failed VM recovery" : "a nonisolated channel"} before opening its store`, async () => {
 	const { home, record } = await local();
 	const isolates = join(home, "isolates");
@@ -395,10 +426,52 @@ test("a hosted worker serves the channel but cannot read the host's checkout whe
 		expect((await connection.request<ChannelInfo>({ op: "info" })).isolated).toBe(true);
 		await expect(connection.request({ op: "chat-file", chat: ROOT_CONVERSATION_ID, path: join(project, "README.md") })).rejects.toThrow("isolate could not start");
 		expect(await readFile(join(home, "logs", `channel-${id}.jsonl`), "utf8")).toContain("isolate.unavailable");
+		await expect(terminals.open({ channel: id, cols: 80, rows: 24 })).rejects.toThrow("Host terminals are unavailable");
+		expect(await terminals.list(id)).toEqual([]);
 		expect(catalog.read(id).isolated).toBe(true);
 	} finally {
+		terminals.closeChannel(id);
 		await connection.request({ op: "kill", author: "owner" });
 		await connection.closed;
+	}
+});
+
+for (const hosted of [true, false]) test(`a ${hosted ? "hosted" : "personal"} worker offers only its own tools, skills and message destinations`, async () => {
+	const { home, project } = await local();
+	const isolates = join(home, "isolates"), skills = join(home, "skills"), personal = join(home, ".agents", "skills");
+	for (const dir of [isolates, skills, personal]) await mkdir(dir, { recursive: true });
+	const script = join(home, "steps"), offered = join(home, "tools");
+	if (hosted) expect(() => configure({ ...config, hosted, isolates, skills: personal })).toThrow("bundled skills");
+	configure({ ...config, hosted, isolates, skills,
+		worker: [process.execPath, "--no-env-file", "--preload", join(import.meta.dir, "fixtures/isolated-tools.ts"), join(import.meta.dir, "worker.ts")],
+		environment: { HOME: home, PATH: process.env.PATH!, NEUVE_TEST_SCRIPT: script, NEUVE_TEST_OFFERED_TOOLS: offered },
+	});
+	const source = catalog.create(project, undefined, "source");
+	const target = catalog.create(project, undefined, "target");
+	await writeFile(script, JSON.stringify([
+		{ tool: "message", id: "send", args: { channel: target.id, text: "Fixture", invoke: false } },
+		{ text: "Done" },
+	]));
+	await writeFile(`${script}.cursor`, "0");
+	const connection = await Connection.open(source.id);
+	try {
+		await connection.request({ op: "desktop", author: "owner", enabled: true });
+		const { submission } = await connection.request<{ submission: number }>({ op: "ask", author: "owner", text: "Check access" });
+		expect(await connection.request({ op: "wait", submission })).toBe("done");
+		const { tools, results } = JSON.parse(await readFile(offered, "utf8"));
+		for (const tool of ["read", "write", "bash"]) expect(tools).toContain(tool);
+		for (const tool of ["desktop_inspect", "browser_tabs", "tabs", "neuve_review_branch"]) expect(tools.includes(tool)).toBe(!hosted);
+		expect(existsSync(join(home, "plugin-started"))).toBe(!hosted);
+		expect(results).toContainEqual({ name: "message", failed: hosted });
+		expect(existsSync(catalog.paths(target.id).storage)).toBe(!hosted);
+		const mounts = JSON.parse(await readFile(join(isolates, "mounts.json"), "utf8"));
+		expect(mounts).toEqual([
+			...(hosted ? [] : [{ source: personal, target: "/root/.agents/skills" }]),
+			{ source: skills, target: skills },
+		]);
+	} finally {
+		connection.close();
+		await Promise.all([kill(source.id), kill(target.id)]);
 	}
 });
 

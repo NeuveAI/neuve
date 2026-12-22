@@ -21,6 +21,7 @@ import { repositoryOwner } from "../../../packages/harness/src/budget/owner.ts";
 import { BudgetRefused } from "../../../packages/harness/src/budget/local.ts";
 import { Scheduler, type Request } from "../../../packages/harness/src/budget/scheduler.ts";
 import { answerNeuve, neuveAdmission } from "../src/isolate-neuve";
+import { config } from "../src/host-config";
 import { type Arrival, agentName, chatRefs, cloneScript, isolateName, isolates, leftBehind, OUTBOX_SCRIPT, teardown, teardownChannel } from "../src/isolate";
 import { MAX_LINE } from "../src/isolate-wire";
 import { bringIn, forwardOutbox, pushedLine } from "../src/arrivals";
@@ -2357,6 +2358,31 @@ test("a shell command with a neuve proxy says the repeat line once", async () =>
 			await set.close();
 		}
 	});
+});
+
+test("hosted guest commands cannot access controller reviews or feedback", async () => {
+	const previous = config.hosted;
+	config.hosted = true;
+	try {
+		const cwd = process.cwd();
+		const unexpected = () => { throw new Error("Reached the controller"); };
+		const source = {
+			chat: 1, channel: "c", project: cwd, clone: cwd, log, signal: new AbortController().signal,
+			files: new NodeExecutionEnv({ cwd }), guest: [], run: unexpected, push: unexpected,
+			host: { command: ["false"], admit: unexpected, reviews: unexpected, lane: unexpected },
+		};
+		for (const argv of [["review", "HEAD~1..HEAD"], ["review", "show", "HEAD~1..HEAD"], ["vent", "message"]]) {
+			const result = await answerNeuve({ argv, cwd }, source);
+			expect(result.code).toBe(1);
+			expect(result.stderr).toContain("unavailable in a hosted workspace");
+		}
+		for (const argv of [["query"], ["proof", "record", "HEAD~1..HEAD"], ["proof", "list", "HEAD~1..HEAD"]]) {
+			const result = await answerNeuve({ argv, cwd }, { ...source, host: { ...source.host, lane: async () => undefined } });
+			expect(result.stderr).toContain("Use this chat's own work lane");
+		}
+	} finally {
+		if (previous === undefined) delete config.hosted; else config.hosted = previous;
+	}
 });
 
 test.each(["commit binding", "admission", "oversized output"] as const)("neuve tells the kept push failure before a %s refusal", async (stage) => {

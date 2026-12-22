@@ -7,9 +7,10 @@ import type { GitCommand } from "@ace/channel/git";
 import type { ModelRef } from "@ace/channel/protocol";
 
 import * as catalog from "./catalog";
-import { hostedAuth } from "./client";
+import { hostedAuth, requireDelegation } from "./client";
 import * as directory from "./directory";
 import { project as repoOf } from "./github";
+import { config } from "./host-config";
 import { refusal } from "./http";
 import { project } from "./manage";
 import { computePreference } from "./preferences";
@@ -21,6 +22,7 @@ const CONNECT_WAIT = 5 * 60_000;
 
 /** The team's directory supplies Cloud compute only when the host has no saved setting. */
 export function computeSettings(): Compute {
+	if (config.hosted) return { enabled: false, url: null };
 	const own = computePreference();
 	if (own) return own;
 	const team = directory.read().compute;
@@ -158,6 +160,7 @@ export async function create(
 	model: ModelRef | undefined,
 	name: string | undefined,
 ): Promise<catalog.Listing> {
+	requireDelegation();
 	const { enabled, url } = computeSettings();
 	if (!enabled || !url) throw new Error("Turn on Cloud compute in Settings → Beta first.");
 	const root = await project(dir);
@@ -186,12 +189,14 @@ export async function create(
 
 /** A failed start leaves the channel frozen: it runs nothing and refuses connections. */
 export async function frozen(id: string): Promise<boolean> {
+	requireDelegation();
 	const { hosted } = catalog.read(id);
 	return (await call<{ frozen: boolean }>(`${hosted}/workspaces/${id}/status`)).frozen;
 }
 
 /** Checkpoints the workspace and stops its container; the chat stays readable while stopped. */
 export async function stop(id: string): Promise<void> {
+	requireDelegation();
 	const { hosted, compute } = catalog.read(id);
 	if (!compute) throw new Error("The channel does not run on cloud compute");
 	await call(`${hosted}/workspaces/${id}/stop`, { method: "POST", body: "{}" });
@@ -200,6 +205,7 @@ export async function stop(id: string): Promise<void> {
 
 /** Starting again after a failure is the retry: the service replaces an incomplete start. */
 export async function start(id: string, waiting: (text: string | null) => void): Promise<void> {
+	requireDelegation();
 	const { hosted, compute } = catalog.read(id);
 	if (!compute) throw new Error("The channel does not run on cloud compute");
 	// The service restores its checkpoint when it has one; only a workspace without one clones.
