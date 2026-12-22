@@ -35,6 +35,7 @@ import { tabs } from "./tabs";
 import { config, requireHostedIsolation } from "./host-config";
 import { config as hostHome } from "./config";
 import { isolates, leftBehind } from "./isolate";
+import { channelContainer, checkVmStorage, cleanupCheck } from "./vm-storage";
 import { neuveAdmission } from "./isolate-neuve";
 import { isolatedLane } from "./review";
 import { runtimeHooks } from "./runtime-hooks";
@@ -67,6 +68,7 @@ if (!existsSync(paths.record)) {
 	process.exit(0);
 }
 let record = catalog.read(id);
+if (config.hosted) catalog.bind({ home: config.home, user: config.user, local: true, hostedProject: record.project });
 try {
 	requireHostedIsolation(record);
 } catch (error) {
@@ -107,7 +109,8 @@ const isolationLanes = config.lanes && paths.lanes ? { lanes: paths.lanes, name:
 const neuve = runtimeHooks().worker?.neuve;
 const isolated = isolatesRoot ? isolates({
 	root: isolatesRoot,
-	...(config.hosted ? { container: { root: isolatesRoot, acceleration: config.guestRuntime } } : {}),
+	container: channelContainer(record),
+	checkStorage: checkVmStorage,
 	channel: id,
 	project: record.project,
 	checkCommand: (chat, lane, command, folder, call, signal) =>
@@ -304,6 +307,11 @@ function serve(socket: Socket) {
 			}
 			if (exiting) throw new Error("The channel worker is shutting down");
 			if (frozen) throw new Error("The channel is moving");
+			if (body.op === "release-vm") {
+				if (!isolated || admitting || !await channel.isIdle()) throw new Error("The channel is busy.");
+				const value = await isolated.teardown(body.chat, cleanupCheck(record, body.chat, body.action, body.key));
+				return send({ id: frame, ok: true, value });
+			}
 			if (body.op === "freeze") {
 				await freeze();
 				send({ id: frame, ok: true, value: null });

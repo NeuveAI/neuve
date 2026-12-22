@@ -1,6 +1,6 @@
 import { expect, onTestFinished, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -175,7 +175,9 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 	}
 	const project = join(root, "project with spaces");
 	const channel = phase ? "controller-replacement" : randomUUID();
-	const container = process.env.NEUVE_TEST_MICROVM_RUNTIME === "kvm" ? { root, acceleration: "kvm" as const } : undefined;
+	const store = join(root, "Neuve VMs-test");
+	const container = process.env.NEUVE_TEST_MICROVM_RUNTIME === "kvm" ? { root, acceleration: "kvm" as const, store } : undefined;
+	if (container && phase !== "replacement") await mkdir(store, { mode: 0o700 });
 	const runtime = isolateRuntime(container);
 	if (container) expect(Bun.spawnSync([...runtime.cli, "check"]).success).toBe(true);
 	const git = (...args: string[]) => {
@@ -184,7 +186,7 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 		return result.stdout.toString().trim();
 	};
 	const directory = join(root, "budget");
-	const workerCommand = [process.execPath, "--no-env-file", join(import.meta.dir, "fixtures/guest-worker.ts"), root, project, channel];
+	const workerCommand = [process.execPath, "--no-env-file", join(import.meta.dir, "fixtures/guest-worker.ts"), root, project, channel, store];
 	// Allow one bounded boot (130s), the probe and the 45s admission check.
 	const workerTimeout = 3 * 60_000;
 	const previous = process.env.NEUVE_BUDGET_DIRECTORY;
@@ -273,6 +275,7 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 	expect(first).toMatch(/^[a-f0-9-]{36}$/);
 	expect(linked).toBe(git("rev-parse", "HEAD:deps/lib"));
 	if (container) {
+		expect((await stat(join(store, "guests", isolateName(channel, 1), "disk.qcow2"))).blocks).toBeGreaterThan(0);
 		// The regular clone exercises a nonstandard folder with spaces. Check the service's paths too.
 		await exec(1, [
 			'test "$(id -u)" = 33 && test "$(id -g)" = 33 && test -w "$HOME"',

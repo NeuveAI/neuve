@@ -278,7 +278,14 @@ def run(argv):
     root = Path(directory)
     if acceleration != "kvm" or not root.is_absolute() or root.resolve(strict=True) != root:
         raise ValueError("Invalid guest runtime or state root")
-    guests = root / "guests"
+    storage = root
+    if action == "--storage":
+        folder, action, *args = args
+        storage = Path(folder)
+        if (not storage.is_absolute() or storage.resolve(strict=True) != storage
+                or not storage.is_dir() or storage.stat().st_uid != os.getuid() or storage.stat().st_mode & 0o077):
+            raise ValueError("Invalid private guest storage")
+    guests = storage / "guests"
     if guests.is_symlink():
         raise ValueError("Invalid guest directory")
     if action == "check":

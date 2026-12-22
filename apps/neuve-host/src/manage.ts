@@ -12,20 +12,22 @@ import type { Changes, ChannelInfo, ModelRef } from "@ace/channel/protocol";
 import { agentModels, available, choose, usable } from "@ace/channel/models";
 import { endpointRef, isEndpoint } from "@neuve/runtime/routing";
 import { readRouting } from "@neuve/runtime/routing-store";
+import { SharedWork } from "@neuve/records-core/shared-work";
 
 import * as catalog from "./catalog";
 import { Connection, hostedAuth, request } from "./client";
 import { frozen } from "./compute";
 import { config } from "./config";
 import { config as host, requireHostedIsolation, settleIsolates } from "./host-config";
-import { chatRefs, clonedFolders, teardownChannel } from "./isolate";
+import { chatRefs, clonedFolders, teardown, teardownChannel, type Teardown } from "./isolate";
+import { channelContainer, cleanupCheck, inventory } from "./vm-storage";
 import { acquireAgent } from "../../../packages/harness/src/budget/pool.ts";
 import { forkLane } from "./fork-origin";
 import { refusal } from "./http";
 import { models as providers } from "./keys";
 import { preference } from "./preferences";
 import { checkout, git, workLanes } from "./projects";
-import { isInactive } from "./protocol";
+import { isInactive, type HostRequest, type VmCleanup } from "./extension-protocol";
 import { failure, log } from "./log";
 import { stopLaneWorkspaces } from "./lane-workspace";
 
@@ -299,7 +301,7 @@ async function disposeIsolates(record: catalog.Listing, abandon = false): Promis
 		const kept = await teardownChannel({
 			admit: acquireAgent,
 			root, absent: !host.isolates, abandon, left: !record.isolated, channel: record.id, project: record.project, log,
-			...(host.hosted ? { container: { root, acceleration: host.guestRuntime } } : {}),
+			container: channelContainer(record),
 			// As the channel's worker names them, so a lane's snapshot is keyed by its branch.
 			...(host.lanes && lanes ? { lanes: { lanes, name: record.prefix || record.name } } : {}),
 		});
@@ -308,6 +310,62 @@ async function disposeIsolates(record: catalog.Listing, abandon = false): Promis
 		log("warn", "isolate.retained", { channel: record.id, ...failure(error) });
 		return `The channel's isolates could not be torn down: ${error instanceof Error ? error.message : String(error)}`;
 	}
+}
+
+const cleaning = new SharedWork<Teardown>();
+
+/** Reuse the channel's owner. An attached worker must also forget its in-memory clone list. */
+async function releaseVm(id: string, chat: number, key: string, action: "prune" | "purge"): Promise<Teardown> {
+	const connection = await Connection.running(id);
+	if (connection) {
+		try {
+			return await connection.request<Teardown>({ op: "release-vm", chat, action, key });
+		} finally {
+			connection.close();
+		}
+	}
+	if (!catalog.lock(id)) return { kept: "The channel is busy." };
+	try {
+		const record = catalog.read(id);
+		if (!catalog.owns(id) || record.busy || record.moving || record.hosted || record.compute || !host.isolates) {
+			return { kept: "The channel is unavailable or busy." };
+		}
+		const lanes = catalog.paths(id).lanes;
+		return await teardown({
+			root: host.isolates, channel: id, project: record.project, chat, left: !record.isolated,
+			container: channelContainer(record), log, admit: acquireAgent,
+			cleanup: cleanupCheck(record, chat, action, key),
+			...(host.lanes && lanes ? { lanes: { lanes, name: record.prefix || record.name } } : {}),
+		});
+	} finally {
+		catalog.unlock(id);
+	}
+}
+
+/** An old preview can never select a newly created guest, even one in the same chat. */
+export async function cleanupVms({ targets, action, confirm }: Extract<HostRequest, { op: "vm-cleanup" }>): Promise<VmCleanup> {
+	if (action === "purge" && !confirm) throw new Error("Confirm the purge first.");
+	const { disks } = await inventory();
+	const selected = new Set(targets);
+	const entries = disks.filter(({ guest }) => selected.has(guest.key));
+	if (selected.size !== entries.length) throw new Error("Storage has changed. Refresh and check the selected guests again.");
+	const result: VmCleanup = { removed: 0, kept: [] };
+	for (const { guest: { channel, chat, key, running }, record } of entries) {
+		try {
+			if (running) throw new Error("This guest is running.");
+			const { outcome } = await cleaning.run({
+				scope: "vm-cleanup", key: `${action}:${key}`,
+				run: async () => ({ kind: "succeeded", value: await releaseVm(record.id, chat, key, action) }),
+			});
+			if (outcome.kind === "failed") throw outcome.error;
+			if (outcome.value.kept) result.kept.push({ channel, chat, reason: outcome.value.kept });
+			else result.removed++;
+		} catch (error) {
+			result.kept.push({ channel, chat, reason: error instanceof Error ? error.message : "Could not remove this guest." });
+		}
+	}
+	log("info", "vm.cleanup", { action, removed: result.removed, kept: result.kept.length });
+	return result;
 }
 
 async function stopChannelLaneWorkspaces(record: catalog.Listing, stop = stopLaneWorkspaces): Promise<void> {

@@ -1,0 +1,183 @@
+import { createHash } from "node:crypto";
+import { lstat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { z } from "zod";
+
+import { SharedWork } from "@neuve/records-core/shared-work";
+import * as catalog from "./catalog";
+import { config, inside, LanesDirectory } from "./host-config";
+import { isolateName, type TeardownOptions } from "./isolate";
+import { type Container, isolateRuntime, localContainer } from "./isolate-runtime";
+import { log } from "./log";
+import { saveVmPreferences, vmPreferences } from "./preferences";
+import { git } from "./projects";
+import type { HostRequest, VmGuest, VmStorage } from "./extension-protocol";
+import { appleContainers, appleDisk, checkStore, makeStore } from "./vm-disks";
+
+type Configure = Extract<HostRequest, { op: "vm-configure" }>;
+type Disk = { record: catalog.Listing; guest: VmGuest };
+type Inventory = { disks: Disk[]; problem?: string };
+const reading = new SharedWork<Inventory>();
+const choosing = new SharedWork<string>();
+
+/** Runtime metadata and the read-only exports stay in the host's private state directory. */
+export function channelContainer({ vmStore: store }: Pick<catalog.Listing, "vmStore">): Container {
+	return config.hosted
+		? { root: config.isolates!, acceleration: config.guestRuntime, ...(store ? { store } : {}) }
+		: store ? { store } : localContainer;
+}
+
+async function selectFolder(value: string) {
+	const expanded = value === "~" ? homedir() : value.startsWith("~/") ? join(homedir(), value.slice(2)) : value;
+	const folder = LanesDirectory.safeParse(expanded);
+	if (!folder.success) throw new Error("Choose an existing folder for microVMs.");
+	const path = folder.data;
+	if (inside(path, config.home) || inside(path, config.lanes) || (await git(path, ["rev-parse", "--git-dir"])).status === 0) {
+		throw new Error("Choose a folder outside the workspace state, work lanes and Git checkouts.");
+	}
+	const { outcome } = await choosing.run({
+		scope: config.home, key: path, run: async () => {
+			const previous = vmPreferences().store;
+			const store = previous && dirname(previous) === path ? previous
+				: catalog.list().find(record => record.vmStore && dirname(record.vmStore) === path)?.vmStore;
+			try {
+				return { kind: "succeeded", value: await makeStore(path, store) };
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code) throw new Error("Choose a writable folder for microVMs.");
+				throw error;
+			}
+		},
+	});
+	if (outcome.kind === "failed") throw outcome.error;
+	return outcome.value;
+}
+
+export async function configureVm(request: Configure) {
+	const store = request.folder ? await selectFolder(request.folder) : undefined;
+	saveVmPreferences({
+		...(request.enabled !== undefined ? { enabled: request.enabled } : {}),
+		...(request.folder !== undefined ? { store } : {}),
+		...(request.budgetBytes !== undefined ? { budgetBytes: request.budgetBytes ?? undefined } : {}),
+	});
+	log("info", "vm.configured", {
+		enabled: request.enabled, budgetBytes: request.budgetBytes,
+		...(request.folder !== undefined ? { external: !!store } : {}),
+	});
+}
+
+async function command(argv: string[]) {
+	const child = Bun.spawn(argv, {
+		stdin: "ignore", stdout: "pipe", stderr: "pipe", signal: AbortSignal.timeout(30_000), env: config.environment,
+	});
+	const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+	if (code !== 0) throw new Error(stderr.trim() || "Could not read microVM usage.");
+	return stdout.trim();
+}
+
+const dockerDisk = z.object({ id: z.string().min(1), bytes: z.int().nonnegative(), stopped: z.string() });
+
+/** Count allocated disk blocks, never the capacity advertised by a sparse disk. */
+async function measure(record: catalog.Listing, name: string, containers?: string) {
+	const runtime = isolateRuntime(channelContainer(record));
+	const { vmStore: store } = record;
+	if (store) await checkStore(store);
+	if (runtime.kata) {
+		const format = '{"id":{{json .Id}},"bytes":{{json .SizeRw}},"stopped":{{json .State.FinishedAt}}}';
+		const { id, bytes, stopped } = dockerDisk.parse(JSON.parse(await command([
+			...runtime.cli, "container", "inspect", "--size", "--format", format, name,
+		])));
+		const extra = store ? Number((await command(["du", "-sk", join(store, name)])).split(/\s/)[0]) * 1024 : 0;
+		return { bytes: z.int().nonnegative().parse(bytes + extra), generation: [id, stopped], folder: store ? dirname(store) : "Docker" };
+	}
+	const { info, folder } = runtime.kvm
+		? { info: await lstat(join(store ?? config.isolates!, "guests", name, "disk.qcow2")), folder: config.isolates! }
+		: await appleDisk(containers!, name, store);
+	if (!info.isFile()) throw new Error("The microVM disk is unavailable.");
+	return {
+		bytes: info.blocks * 512, folder: store ? dirname(store) : folder,
+		generation: [info.dev, info.ino, info.birthtimeMs, info.mtimeMs],
+	};
+}
+
+async function scan(records: catalog.Listing[]): Promise<Inventory> {
+	const disks: Disk[] = [];
+	let problem: string | undefined;
+	const byId = new Map(records.filter(record => !record.hosted && !record.moving && !record.compute).map(record => [record.id, record]));
+	// Native engines have one machine-wide list. KVM keeps a list in each selected storage directory.
+	const roots = new Set(config.guestRuntime ? [...byId.values()].map(record => record.vmStore) : [undefined]);
+	for (const store of roots) {
+		try {
+			if (store) await checkStore(store);
+			const runtime = isolateRuntime(channelContainer({ vmStore: store }));
+			const call = (args: string[]) => command([...runtime.cli, ...args]);
+			const machines = await runtime.list(call);
+			let containers: string | undefined;
+			for (const { configuration: { id, labels }, status } of machines) {
+				const record = byId.get(labels["neuve.channel"] ?? "");
+				const chat = Number(labels["neuve.chat"]);
+				if (!record || !Number.isSafeInteger(chat) || chat < 1 || String(chat) !== labels["neuve.chat"]
+					|| id !== isolateName(record.id, chat) || (runtime.kvm && record.vmStore !== store)) continue;
+				try {
+					if (!runtime.kata && !runtime.kvm) containers ??= await appleContainers(call);
+					const { generation, bytes, folder } = await measure(record, id, containers);
+					const key = createHash("sha256").update(JSON.stringify([id, folder, generation])).digest("hex");
+					disks.push({ record, guest: {
+						key, channel: record.name, chat, folder, bytes,
+						running: status.state !== "stopped" && status.state !== "exited",
+					} });
+				} catch (error) {
+					problem ??= (error as Error).message;
+				}
+			}
+		} catch (error) {
+			problem ??= (error as Error).message;
+		}
+	}
+	return { disks, ...(problem ? { problem } : {}) };
+}
+
+/** Scope a machine-wide listing to this operator's catalog, including channels on earlier volumes. */
+export async function inventory(): Promise<Inventory> {
+	if (!config.isolates) return { disks: [], problem: "The microVM runtime is unavailable." };
+	const { outcome } = await reading.run({
+		scope: "vm-storage", key: config.home,
+		run: async () => ({ kind: "succeeded", value: await scan(catalog.list()) }),
+	});
+	if (outcome.kind === "failed") throw outcome.error;
+	return outcome.value;
+}
+
+export async function vmStorage(): Promise<VmStorage> {
+	const prefs = vmPreferences();
+	const { disks, problem } = await inventory();
+	const guests = disks.map(disk => disk.guest);
+	const available = !!config.isolates;
+	return {
+		enabled: prefs.enabled ?? available, available, hosted: !!config.hosted,
+		runtime: config.guestRuntime ?? (localContainer === "docker" ? "kata" : "apple"),
+		folder: prefs.store ? dirname(prefs.store) : null, budgetBytes: prefs.budgetBytes ?? null,
+		bytes: problem ? null : guests.reduce((total, guest) => total + guest.bytes!, 0), guests,
+		...(problem ? { problem } : {}),
+	};
+}
+
+/** Unlimited workspaces do no accounting on the execution path. Recovery is never subject to a budget. */
+export async function checkVmStorage(created: boolean) {
+	const { enabled, budgetBytes } = vmPreferences();
+	if (config.hosted && enabled === false) throw new Error("The host has paused microVMs.");
+	if (!budgetBytes) return;
+	const { bytes } = await vmStorage();
+	if (bytes === null || bytes > budgetBytes || (!created && bytes === budgetBytes)) {
+		log("warn", "vm.budget.refused", { bytes, budgetBytes, created });
+		throw new Error(bytes === null ? "Cannot verify the microVM storage budget. Check storage on the host."
+			: "The microVM storage budget is full. Free up space or raise the budget in General.");
+	}
+}
+
+export function cleanupCheck(record: catalog.Listing, chat: number, action: "prune" | "purge", key: string): NonNullable<TeardownOptions["cleanup"]> {
+	return { action, async unchanged() {
+		const { disks } = await scan([record]);
+		return disks.some(({ guest }) => !guest.running && guest.chat === chat && guest.key === key);
+	} };
+}

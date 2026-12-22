@@ -582,7 +582,7 @@ const localOps = new Set<HostRequest["op"]>([
 ]);
 
 /** Worker requests come from this host's own processes, never through the gateway. */
-const WORKER = new Set<string>(["worker", "freeze", "export"] satisfies WorkerRequest["op"][]);
+const WORKER = new Set<string>(["worker", "freeze", "export", "release-vm"] satisfies WorkerRequest["op"][]);
 
 function authored(client: Client, claim?: string): string {
 	return client.local && claim !== undefined && isAgent(claim) ? claim : client.user;
@@ -1174,7 +1174,8 @@ function websocket(): Bun.WebSocketHandler<Client> {
 			try {
 				if (closing || (updating && request.op !== "update-cancel")) throw new Error("Neuve is pausing or shutting down");
 				if (socket.data.hosted) requireHostedAccess(socket.data.hosted, request, name);
-				handling = dispatchGateway(socket.data, request, trace, (channel) => connection(socket.data, channel), (native) => handle(socket, native, send, id, trace), socket.data.disconnected.signal);
+				handling = dispatchGateway(socket.data, request, trace, (channel) => connection(socket.data, channel),
+					(native) => handle(socket, native, send, id, trace), socket.data.disconnected.signal, settingsChanged);
 				if (request.op !== "review-requests") pending.add(handling);
 				const value = await handling;
 				const refusal = ReviewRefusalSchema.safeParse(value);

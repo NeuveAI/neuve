@@ -3,9 +3,9 @@ import { acquireAgent } from "../../../../packages/harness/src/budget/pool";
 import { isolates, teardown } from "../../src/isolate";
 
 // The worker must die without cleanup, either during a save or while another agent waits for its slot.
-const [root, project, channel, command] = process.argv.slice(2);
-if (!root || !project || !channel || !command) throw new Error("Missing guest test inputs");
-const options = { root, project, channel, container: { root, acceleration: "kvm" as const }, admit: acquireAgent };
+const [root, project, channel, store, command] = process.argv.slice(2);
+if (!root || !project || !channel || !store || !command) throw new Error("Missing guest test inputs");
+const options = { root, project, channel, container: { root, store, acceleration: "kvm" as const }, admit: acquireAgent };
 if (command === "save") {
 	await teardown({ ...options, chat: 1, log(_level, event) {
 		if (event === "isolate.snapshot") process.kill(process.pid, "SIGKILL");

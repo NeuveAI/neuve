@@ -1,15 +1,20 @@
-import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFile, realpath, rm } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { localDocker } from "@neuve/runtime/local-docker";
 import { z } from "zod";
+import { appleContainers, appleDisk, checkStore, kataVolumes, placeAppleDisk } from "./vm-disks";
 
 export const localContainer = process.platform === "linux" ? "docker" : "container";
 /** Hosted guests have their own Git export, even on a workspace using the native VM runtime. */
-export type Container = string | { root: string; acceleration?: "kvm" };
-const engine = (container: Container) => typeof container === "string" ? container : container.acceleration ?? localContainer;
-export const containerCommand = (container: Container) => typeof container === "object" && container.acceleration
-	? ["/usr/bin/python3", "-I", "/opt/neuve/guest/guest.py", container.root, container.acceleration]
+export type Container = string | { root: string; acceleration?: "kvm"; store?: string } | { store: string };
+export const hostedContainer = (container: Container): container is Extract<Container, { root: string }> =>
+	typeof container === "object" && "root" in container;
+const engine = (container: Container) => typeof container === "string" ? container : hostedContainer(container) && container.acceleration || localContainer;
+export const containerCommand = (container: Container) => hostedContainer(container) && container.acceleration
+	? ["/usr/bin/python3", "-I", "/opt/neuve/guest/guest.py", container.root, container.acceleration,
+		...(container.store ? ["--storage", container.store] : [])]
 	: engine(container) === "docker" ? localDocker : [engine(container)];
 
 type Guest = {
@@ -18,6 +23,7 @@ type Guest = {
 	channel: string;
 	chat: number;
 	image: string;
+	lanes?: string;
 	mounts: { source: string; target: string }[];
 };
 type Call = (args: string[], signal?: AbortSignal) => Promise<string>;
@@ -41,51 +47,92 @@ function inspectDocker(line: string) {
 /** The guest image and exec protocol are shared. Only VM lifecycle commands and receipts differ. */
 export function isolateRuntime(container: Container = localContainer) {
 	const kata = engine(container) === "docker";
-	const kvm = typeof container === "object" && container.acceleration === "kvm";
+	const kvm = hostedContainer(container) && container.acceleration === "kvm";
+	const store = typeof container === "object" ? container.store : undefined;
+	const location = store && !kvm ? createHash("sha256").update(store).digest("hex") : undefined;
 	const cli = containerCommand(container);
 	const inspect = (names: string[]) => ["container", "inspect", "--format", format, ...names];
 	const missing = (message: string) => kvm ? message.trim() === "Guest not found" : kata ? dockerMissing.test(message.trim()) : /not found/i.test(message);
 	return {
 		cli,
 		kvm,
+		kata,
+		store,
 		name: kvm ? "QEMU with KVM" : kata ? "Kata Containers" : "Apple's container",
 		/** Remove only a newly created, empty guest after a failed boot. A name collision is never ours. */
-		async create(root: string, guest: Guest, call: Call) {
+		async create(root: string, guest: Guest, call: Call, signal?: AbortSignal) {
 			const { name, memory, channel, chat, image, mounts } = guest;
+			if (store) await checkStore(store);
 			const args = [
 				"--name", name, "--memory", memory,
 				"--label", `neuve.channel=${channel}`, "--label", `neuve.chat=${chat}`,
+				...(location ? ["--label", `neuve.store=${location}`] : []),
+				...(kata && store ? await kataVolumes(store, name, guest.lanes) : []),
 				...mounts.flatMap(({ source, target }) => ["-v", `${source}:${target}:ro`]), image, "sleep", "infinity",
 			];
 			if (!kata && !kvm) {
 				await call(["run", "--detach", ...args]);
+				if (store) {
+					let placed = false;
+					try {
+						await call(["stop", "--time", "1", name]);
+						await placeAppleDisk(store, name, call, signal);
+						placed = true;
+						await call(["start", name]);
+					} catch (error) {
+						await call(this.remove(name), AbortSignal.timeout(10_000))
+							.then(() => placed ? this.discard(name) : undefined).catch(() => {});
+						throw error;
+					}
+				}
 				return;
 			}
 			// Docker otherwise copies the user's proxy settings, including credentials, into new guests.
-			const id = kvm ? await call(["create", name, JSON.stringify(guest)]).then(() => name) : z.string().regex(/^[a-f0-9]{64}$/).parse((await call([
-				"--config", join(root, "docker"), "create", "--runtime=kata", "--pull=never",
-				`--cpus=${Math.min(2, availableParallelism())}`, ...args,
-			])).trim());
+			let id: string;
+			try {
+				id = kvm ? await call(["create", name, JSON.stringify(guest)]).then(() => name) : z.string().regex(/^[a-f0-9]{64}$/).parse((await call([
+					"--config", join(root, "docker"), "create", "--runtime=kata", "--pull=never",
+					`--cpus=${Math.min(2, availableParallelism())}`, ...args,
+				])).trim());
+			} catch (error) {
+				if (kata && store) await this.discard(name);
+				throw error;
+			}
 			try {
 				await call(["start", id]);
 				await this.verify(id, call);
 			} catch (error) {
-				await call(this.remove(id), AbortSignal.timeout(10_000)).catch(() => {});
+				await call(this.remove(id), AbortSignal.timeout(10_000)).then(() => this.discard(name)).catch(() => {});
 				throw error;
 			}
 		},
 		build: (image: string, recipe: string) => [...cli, "build", "-t", image, ...(kata ? ["--builder", "default", "--file", `${recipe}/Containerfile`] : []), recipe],
 		remove: (name: string) => kvm ? ["remove", name] : [kata ? "rm" : "delete", "--force", name],
+		/** Native engines remove their own bundle only. KVM removes the whole guest with its disk. */
+		async discard(name: string) {
+			if (store && !kvm && /^neuve-[a-f0-9]{12}-[1-9]\d*$/.test(name)) {
+				const path = join(await checkStore(store), name);
+				if (await realpath(path) !== path) throw new Error("Unexpected microVM storage path.");
+				await rm(path, { recursive: true });
+			}
+		},
 		missing,
 		async state(name: string, channel: string, chat: number, run: (argv: string[]) => Promise<Result>) {
+			if (store) await checkStore(store);
 			const result = await run([...cli, ...(kata ? inspect([name]) : ["inspect", name])]);
 			if (result.code !== 0) {
 				if (missing(result.stderr)) return "missing";
 				throw new Error(`${this.name} inspect failed: ${result.stderr.trim() || `exit ${result.code}`}`);
 			}
 			const { configuration: info, status } = kata ? inspectDocker(result.stdout) : machine.parse(JSON.parse(result.stdout)[0]);
-			if (info.id !== name || info.labels["neuve.channel"] !== channel || info.labels["neuve.chat"] !== String(chat)) {
+			if (info.id !== name || info.labels["neuve.channel"] !== channel || info.labels["neuve.chat"] !== String(chat)
+				|| info.labels["neuve.store"] !== location) {
 				throw new Error(`Refusing ${name}: its labels do not match this chat.`);
+			}
+			if (store && !kvm) {
+				const target = join(store, name);
+				if (await realpath(target) !== target) throw new Error("Unexpected microVM storage path.");
+				if (!kata) await appleDisk(await appleContainers(async args => (await run([...cli, ...args])).stdout), name, store);
 			}
 			return status.state;
 		},

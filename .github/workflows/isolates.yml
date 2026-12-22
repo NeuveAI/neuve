@@ -4,6 +4,8 @@ on:
     paths:
       - ".github/workflows/isolates.yml"
       - "apps/neuve-*/src/isolate*.ts"
+      - "apps/neuve-host/src/vm-*.ts"
+      - "apps/neuve-host/tests/vm-storage.test.ts"
       - "apps/neuve-cli/src/apple-container.ts"
       - "apps/neuve-cli/tests/ace-isolation.test.ts"
       - "apps/neuve-host/tests/isolate-runtime.test.ts"
@@ -78,4 +80,5 @@ jobs:
         env:
           NEUVE_MODE: check
           NEUVE_TEST_MICROVM: "1"
-        run: bun scripts/test-budget.ts apps/neuve-cli/tests/ace-isolation.test.ts apps/neuve-host/tests/isolate-runtime.test.ts
+          NEUVE_TEST_VM_FOLDER: ${{ runner.temp }}
+        run: bun scripts/test-budget.ts apps/neuve-cli/tests/ace-isolation.test.ts apps/neuve-host/tests/isolate-runtime.test.ts apps/neuve-host/tests/vm-storage.test.ts

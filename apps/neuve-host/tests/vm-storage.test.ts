@@ -1,0 +1,204 @@
+import "./fixtures/memory-secrets";
+import { expect, onTestFinished, test } from "bun:test";
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+
+import { bringIn } from "../src/arrivals";
+import * as catalog from "../src/catalog";
+import { configure } from "../src/host-config";
+import { isolateName, isolates } from "../src/isolate";
+import { isolateRuntime } from "../src/isolate-runtime";
+import { cleanupVms } from "../src/manage";
+import { HostRequestSchema } from "../src/parse";
+import { saveVmPreferences } from "../src/preferences";
+import { checkStore } from "../src/vm-disks";
+import { channelContainer, checkVmStorage, configureVm, vmStorage } from "../src/vm-storage";
+import { testTemporaryDirectory } from "./fixtures/temporary";
+
+async function setup(live = false) {
+	const root = await realpath(await mkdtemp(join(testTemporaryDirectory(), "vm-")));
+	if (!live) onTestFinished(() => rm(root, { force: true, recursive: true }));
+	const home = join(root, "home"), project = join(root, "checkout"), lanes = join(root, "lanes");
+	const state = join(home, "isolates"), bin = join(root, "bin");
+	for (const dir of [state, project, lanes, bin]) await mkdir(dir, { recursive: true });
+	const git = (...args: string[]) => {
+		const result = Bun.spawnSync(["git", "-C", project, ...args]);
+		if (!result.success) throw new Error(result.stderr.toString());
+		return result.stdout.toString().trim();
+	};
+	git("init", "--quiet", "-b", "main");
+	git("config", "user.name", "Operator");
+	git("config", "user.email", "operator@test.invalid");
+	git("commit", "--allow-empty", "-qm", "base");
+	const start = (available = true) => {
+		configure({
+			home, lanes, ...(available ? { isolates: state } : {}), user: "owner", port: 0,
+			environment: { HOME: root, PATH: live ? process.env.PATH : `${bin}:/bin:/usr/bin` }, worker: [process.execPath],
+		});
+		catalog.bind({ home, user: "owner", local: true });
+	};
+	start();
+	return { root, project, home, lanes, state, bin, start, git };
+}
+
+test("only new channels and forks follow the operator's saved mode and storage", async () => {
+	const { home, project, start, lanes, root } = await setup();
+	const before = catalog.create(project);
+	expect(before.isolated).toBe(true);
+	await configureVm({ op: "vm-configure", enabled: false, budgetBytes: 512 });
+	start();
+	const plain = catalog.create(project);
+	expect(plain.isolated).toBeUndefined();
+	expect(catalog.fork(before, undefined).isolated).toBeUndefined();
+	expect(catalog.read(before.id).isolated).toBe(true);
+	for (const folder of [project, home, lanes, "relative", join(root, "missing")]) {
+		await expect(configureVm({ op: "vm-configure", folder })).rejects.toThrow();
+	}
+	const store = await mkdtemp(join(root, "Neuve VMs-"));
+	saveVmPreferences({ store });
+	await configureVm({ op: "vm-configure", enabled: true });
+	const next = catalog.create(project);
+	expect(next.vmStore).toBe(store);
+	expect(catalog.fork(plain, undefined).vmStore).toBe(store);
+	await configureVm({ op: "vm-configure", folder: null, budgetBytes: null });
+	expect(catalog.read(next.id).vmStore).toBe(store);
+	expect(catalog.create(project).vmStore).toBeUndefined();
+	expect(catalog.read(plain.id).isolated).toBeUndefined();
+	start(false);
+	expect(await vmStorage()).toMatchObject({ enabled: true, available: false, bytes: null, budgetBytes: null });
+	expect(() => catalog.create(project)).toThrow("runtime is unavailable");
+	await configureVm({ op: "vm-configure", enabled: false });
+	expect(catalog.create(project).isolated).toBeUndefined();
+	await rename(store, join(root, "other"));
+	await expect(checkStore(store)).rejects.toThrow("unavailable");
+	await symlink(join(root, "other"), store);
+	await expect(checkStore(store)).rejects.toThrow("unavailable");
+});
+
+test("strict gateway requests cannot supply disk paths for cleanup or bypass purge confirmation", () => {
+	for (const budgetBytes of [0, -1, 0.3, "1", Number.MAX_SAFE_INTEGER + 1]) {
+		expect(HostRequestSchema.safeParse({ op: "vm-configure", budgetBytes }).success).toBe(false);
+	}
+	const purge = { op: "vm-cleanup", action: "purge", targets: ["a".repeat(64)] };
+	for (const request of [purge, { ...purge, confirm: false }, { ...purge, confirm: true, targets: ["/"] },
+		{ ...purge, confirm: true, targets: [] }, { op: "vm-configure" }, { op: "vm-configure", enabled: "yes" },
+		{ op: "vm-storage", path: "/" }, { op: "folders", path: "/\0" }]) {
+		expect(HostRequestSchema.safeParse(request).success).toBe(false);
+	}
+	expect(HostRequestSchema.safeParse({ ...purge, confirm: true }).success).toBe(true);
+});
+
+test("a budget counts owned guests once and refuses a cold start if usage is unknown", async () => {
+	const { root, project, bin } = await setup();
+	const record = catalog.create(project);
+	const name = isolateName(record.id, 1);
+	const other = isolateName("other", 1);
+	const labels = { "neuve.channel": record.id, "neuve.chat": "1" };
+	const file = join(root, "containers", name, "rootfs.ext4");
+	await mkdir(dirname(file), { recursive: true });
+	await writeFile(file, "guest");
+	const bytes = (await stat(file)).blocks * 512;
+	const apple = [{ configuration: { id: name, labels }, status: { state: "running" } },
+		{ configuration: { id: other, labels }, status: { state: "stopped" } }];
+	await writeFile(join(bin, "container"), `#!/bin/sh
+case "$1" in
+list) echo '${JSON.stringify(apple)}';;
+system) echo '${JSON.stringify({ paths: { appRoot: root } })}';;
+*) exit 1;;
+esac`, { mode: 0o700 });
+	const docker = { name, runtime: "kata", labels, state: "running" };
+	await writeFile(join(bin, "docker"), `#!/bin/sh
+case "$2/$4" in
+ps/*) echo '${name}'; echo '${other}';;
+container/--size) echo '${JSON.stringify({ id: "guest", bytes, stopped: "" })}';;
+container/--format) echo '${JSON.stringify(docker)}'; echo '${JSON.stringify({ ...docker, name: other })}';;
+*) exit 1;;
+esac`, { mode: 0o700 });
+	const storage = await vmStorage();
+	expect(storage.problem).toBeUndefined();
+	expect(storage.bytes).toBe(bytes);
+	expect(storage.guests).toHaveLength(1);
+	const targets = storage.guests.map(({ key }) => key);
+	expect(await cleanupVms({ op: "vm-cleanup", action: "prune", targets })).toMatchObject({
+		removed: 0, kept: [{ reason: "This guest is running." }],
+	});
+	await expect(cleanupVms({ op: "vm-cleanup", action: "purge", targets })).rejects.toThrow("Confirm");
+	await expect(cleanupVms({ op: "vm-cleanup", action: "purge", targets: ["a".repeat(64)], confirm: true })).rejects.toThrow("changed");
+	await configureVm({ op: "vm-configure", budgetBytes: bytes });
+	await expect(checkVmStorage(false)).rejects.toThrow("budget is full");
+	await configureVm({ op: "vm-configure", budgetBytes: bytes + 1 });
+	await checkVmStorage(false);
+	await rm(bin, { recursive: true });
+	await expect(checkVmStorage(false)).rejects.toThrow("Cannot verify");
+	await configureVm({ op: "vm-configure", budgetBytes: null });
+	await checkVmStorage(false);
+});
+
+test.skipIf(!process.env.NEUVE_TEST_VM_FOLDER)("a real guest uses the selected volume, observes budget changes and saves the draft on purge", async () => {
+	const { root, project, state, git } = await setup(true);
+	const folder = await realpath(await mkdtemp(join(process.env.NEUVE_TEST_VM_FOLDER!, "external storage ")));
+	const cleanup: Array<() => Promise<void>> = [];
+	onTestFinished(async () => {
+		for (const stop of cleanup) await stop();
+		await rm(folder, { force: true, recursive: true });
+		await rm(root, { force: true, recursive: true });
+	}, 120_000);
+	await configureVm({ op: "vm-configure", enabled: true, folder });
+	const record = catalog.create(project);
+	const channel = record.id, name = isolateName(channel, 1);
+	expect(dirname(record.vmStore!)).toBe(folder);
+	const container = channelContainer(record);
+	const runtime = isolateRuntime(container);
+	const options = { root: state, channel, project, container, checkStorage: checkVmStorage, log: console.info,
+		lanes: { lanes: catalog.paths(record).lanes!, name: record.prefix }, door: {
+			async arrived(arrival: Parameters<typeof bringIn>[2]) { await bringIn(project, channel, arrival); },
+		} };
+	let set = isolates(options);
+	cleanup.push(async () => {
+		await set.close();
+		const found = await runtime.list(async args => {
+			const result = Bun.spawnSync([...runtime.cli, ...args]);
+			if (!result.success) throw new Error(result.stderr.toString());
+			return result.stdout.toString();
+		}, channel);
+		if (found.some(({ configuration }) => configuration.id === name
+			&& configuration.labels["neuve.channel"] === channel && configuration.labels["neuve.chat"] === "1")) {
+			const result = Bun.spawnSync([...runtime.cli, ...runtime.remove(name)]);
+			if (!result.success) throw new Error(result.stderr.toString());
+		}
+	});
+	const exec = async (command: string) => {
+		let output = "";
+		const result = await set.env(project, 1).exec(command, { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+		expect(result).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		return output.trim();
+	};
+	const boot = "cat /proc/sys/kernel/random/boot_id";
+	const first = await exec("echo retained > draft && " + boot);
+	const used = await vmStorage();
+	expect(used.problem).toBeUndefined();
+	expect(used.guests).toMatchObject([{ running: true, folder }]);
+	expect(used.bytes).toBeGreaterThan(0);
+	await configureVm({ op: "vm-configure", budgetBytes: 1, folder: null });
+	expect(await exec(boot)).toBe(first);
+	await set.idle(1);
+	expect((await set.env(project, 1).exec("true", {}, BACKGROUND_CONTEXT)).ok).toBe(false);
+	await configureVm({ op: "vm-configure", budgetBytes: null });
+	const resumed = await exec("cat draft && " + boot);
+	expect(resumed).toStartWith("retained\n");
+	expect(resumed).not.toContain(first);
+	await set.close();
+	const preview = async () => (await vmStorage()).guests.map(guest => guest.key);
+	expect((await cleanupVms({ op: "vm-cleanup", action: "prune", targets: await preview() })).kept[0]?.reason).toContain("snapshot");
+	expect((await cleanupVms({ op: "vm-cleanup", action: "purge", confirm: true, targets: await preview() })).removed).toBe(1);
+	expect((await vmStorage()).guests).toHaveLength(0);
+	await expect(stat(join(record.vmStore!, name))).rejects.toThrow();
+	const ref = git("for-each-ref", "--format=%(refname)", "refs/neuve/snapshots");
+	expect(git("show", ref + ":draft")).toBe("retained");
+	set = isolates(options);
+	expect(await exec("cat draft")).toBe("retained");
+	await set.close();
+	expect((await cleanupVms({ op: "vm-cleanup", action: "purge", confirm: true, targets: await preview() })).removed).toBe(1);
+	expect(await readFile(join(project, "draft"), "utf8").catch(() => undefined)).toBeUndefined();
+}, 900_000);

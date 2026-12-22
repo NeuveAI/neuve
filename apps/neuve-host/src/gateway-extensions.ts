@@ -16,6 +16,8 @@ import * as github from "./review-github";
 import { handoff, nativeHandoff, validateNative, pullHandoff } from "./review";
 import { failure, log } from "./log";
 import { runtimeHooks } from "./runtime-hooks";
+import { cleanupVms } from "./manage";
+import { configureVm, vmStorage } from "./vm-storage";
 
 function owned(channel: string): void {
 	if (!catalog.owns(channel)) throw new Error("This channel does not belong to this host");
@@ -28,13 +30,14 @@ export async function dispatchGateway(
 	connection: (channel: string) => Promise<Connection>,
 	native: (request: NativeHostRequest) => Promise<unknown>,
 	signal?: AbortSignal,
+	settingsChanged?: () => void,
 ): Promise<unknown> {
 	const options: Partial<HostOptions> = runtimeHooks().host || {};
 	if (request.op.startsWith("routing") && (!client.local || client.peer || client.user !== catalog.user)) {
 		throw new Error("Only this host's owner can use routing and usage from the local app.");
 	}
 	const requireOwner = () => {
-		if (!client.local || client.peer || client.user !== catalog.user) throw new Error("Neuve review is available only to this host's authenticated local owner");
+		if (!client.local || client.peer || client.user !== catalog.user) throw new Error("This action is available only to this host's authenticated local owner");
 	};
 	if (request.op === "channel") {
 		const extension = ExtensionRequestSchema.safeParse(request.request);
@@ -75,6 +78,16 @@ export async function dispatchGateway(
 	if (NativeOperations.has(request.op)) return native(NativeHostRequestSchema.parse(request));
 	requireOwner();
 	switch (request.op) {
+		case "vm-storage":
+			return vmStorage();
+		case "vm-configure":
+			await configureVm(request);
+			return settingsChanged?.();
+		case "vm-cleanup": {
+			const result = await cleanupVms(request);
+			settingsChanged?.();
+			return result;
+		}
 		case "review-prepare": {
 			owned(request.channel);
 			if (!options.reviewPrepare) throw new Error("Native Neuve review is unavailable on this host");

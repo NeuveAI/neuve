@@ -59,6 +59,30 @@ class Isolation(unittest.TestCase):
         with self.assertRaises(ValueError):
             guest.shares(self.root, self.name, self.spec)
 
+    def test_storage_moves_only_guest_disks_and_rejects_replaced_or_shared_folders(self):
+        storage = self.root.parent / "private storage"
+        storage.mkdir(mode=0o700)
+        command = [str(self.root), "kvm", "--storage", str(storage)]
+        external = storage / "guests" / self.name
+        external.mkdir(parents=True)
+        (external / "machine.json").write_text(json.dumps(dict(self.spec, user=guest.USER)))
+        (external / "disk.qcow2").write_bytes(b"selected")
+        (self.path / "disk.qcow2").write_bytes(b"original")
+        with redirect_stdout(io.StringIO()) as output:
+            guest.run(command + ["list", "channel"])
+        self.assertEqual(json.loads(output.getvalue())[0]["configuration"]["id"], self.name)
+        storage.chmod(0o755)
+        with self.assertRaises(ValueError):
+            guest.run(command + ["remove", self.name])
+        storage.chmod(0o700)
+        link = storage.parent / "link"
+        link.symlink_to(storage)
+        with self.assertRaises(ValueError):
+            guest.run([*command[:-1], str(link), "remove", self.name])
+        guest.run(command + ["remove", self.name])
+        self.assertFalse(external.exists())
+        self.assertEqual((self.path / "disk.qcow2").read_bytes(), b"original")
+
     def test_other_runtimes_and_paths_never_remove_a_disk(self):
         for mode, name in [("tcg", self.name), ("kvm", "../" + self.name), ("kvm", ".")]:
             with self.assertRaises(ValueError):

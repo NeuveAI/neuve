@@ -980,6 +980,29 @@ async function project(root: string, folder: string) {
 	return { git, mirror };
 }
 
+test("cleanup refuses a running or replaced guest, prunes only clean work and leaves the worker ready to clone again", async () => {
+	await fixture(async ({ root, folder, calls, container }) => {
+		const { git } = await project(root, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
+		const env = set.env(lane.path, 1);
+		const prune = (same = true) => set.teardown(1, { action: "prune", unchanged: async () => same });
+		expect((await env.exec("git status --short", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		expect((await prune()).kept).toContain("no longer stopped");
+		expect(await calls()).not.toContain("stop");
+		await set.idle(1);
+		expect((await prune(false)).kept).toContain("changed");
+		expect(await calls()).not.toContain("delete");
+		expect(await prune()).toEqual({});
+		expect(await calls()).toContain("delete");
+		await rm(lane.path, { recursive: true });
+		expect((await env.exec("git status --short", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		await set.close();
+	});
+});
+
 test("teardown sends a lane's uncommitted work and unlanded commits through the door as a snapshot, leaves nothing of the isolate, and the lane's next isolate restores it", async () => {
 	await fixture(async ({ root, folder, calls, container }) => {
 		const { git, mirror } = await project(root, folder);
@@ -997,7 +1020,11 @@ test("teardown sends a lane's uncommitted work and unlanded commits through the 
 		const read = () => readThrough(file, join(lane.path, "notes.txt"), BACKGROUND_CONTEXT);
 		expect(Buffer.from(await read()).toString()).toBe("draft\n");
 
-		expect(await set.teardown(1)).toEqual({});
+		await set.idle(1);
+		const unchanged = async () => true;
+		expect((await set.teardown(1, { action: "prune", unchanged })).kept).toContain("snapshot");
+		expect(await calls()).not.toContain("delete");
+		expect(await set.teardown(1, { action: "purge", unchanged })).toEqual({});
 		const afterTeardown = (await calls()).length;
 		await expect(read()).rejects.toMatchObject({ status: 410 });
 		expect((await calls()).slice(afterTeardown)).toEqual(["inspect"]);

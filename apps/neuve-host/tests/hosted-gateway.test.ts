@@ -12,7 +12,7 @@ import { Connection } from "../src/client";
 import { startHost, type HostedPrincipal } from "../src/host";
 import { hostedApprovals } from "../src/hosted-access";
 import { parseHostFrame } from "../src/host-frame";
-import type { HostFrame, Listing, Project } from "../src/protocol";
+import type { HostFrame, Listing, Project, VmStorage } from "../src/protocol";
 import { testTemporaryDirectory } from "./fixtures/temporary";
 
 const Socket: typeof WebSocket = createRequire(import.meta.url)("../node_modules/ws/index.js");
@@ -219,6 +219,38 @@ test("the hosted probe identifies OpenID Connect without treating a person's dis
 	expect(await client.value({ op: "hello" })).toEqual({ user: "oidc-opaque", hosted: true, host: "team.example" });
 	expect(client.frames).toContainEqual({ people: { "oidc-opaque": "Casey Lee" } });
 });
+
+test("only the local operator can browse and manage hosted storage, and pausing agents keeps the team conversation open", async () => {
+	const { origin, host, signIn, root } = await fixture();
+	const operator = await browser(`http://127.0.0.1:${host.port}`, `ace-${host.port}=${host.token}`);
+	const owner = await browser(origin, signIn("user-100", "alice", true).cookie);
+	const guest = await browser(origin, signIn("user-200", "bob").cookie);
+	const read = { op: "vm-storage" };
+	const pause = { op: "vm-configure", enabled: false, budgetBytes: 12345 };
+	const folders = { op: "folders", path: root };
+	const purge = { op: "vm-cleanup", action: "purge", targets: ["0".repeat(64)], confirm: true };
+	for (const person of [owner, guest]) {
+		for (const request of [read, folders, pause, purge]) {
+			expect(await person.send(request)).toMatchObject({ ok: false, error: "This action is unavailable in the hosted workspace." });
+		}
+	}
+	expect(await operator.value(folders)).toMatchObject({ path: root });
+	expect(await operator.value<VmStorage>(read)).toMatchObject({ hosted: true, enabled: true, guests: [], bytes: 0 });
+	const create = { op: "create", project: "workspace", name: "shared" };
+	const { id } = await owner.value<Listing>(create);
+	const channel = (request: object) => ({ op: "channel", channel: id, request });
+	await operator.value(pause);
+	expect(await operator.value<VmStorage>(read)).toMatchObject({ hosted: true, enabled: false, budgetBytes: 12345 });
+	await owner.value(channel({ op: "say", text: "Still talking" }));
+	for (const request of [create, channel({ op: "ask", text: "do not run" }), channel({ op: "say", agents: [1], text: "no" })]) {
+		expect((await owner.send(request)).ok).toBe(false);
+	}
+	expect(catalog.read(id).isolated).toBe(true);
+	await operator.value({ op: "vm-configure", enabled: true, budgetBytes: null });
+	expect((await operator.value<VmStorage>(read)).budgetBytes).toBeNull();
+	const next = await owner.value<Listing>({ ...create, name: "resumed" });
+	expect(catalog.read(next.id).isolated).toBe(true);
+}, 35_000);
 
 test("verified people see one project and keep channel permissions through reconnect and revocation", async () => {
 	const { root, origin, project, signIn, restart } = await fixture();

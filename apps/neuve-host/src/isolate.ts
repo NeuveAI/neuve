@@ -32,7 +32,7 @@ import { resolveStoreLocation } from "@neuve/records-core/capture";
 import { SharedWork } from "@neuve/records-core/shared-work";
 
 import { agentRef, type DoorResult, receiveFromIsolate } from "./door";
-import { type Container, isolateRuntime, localContainer } from "./isolate-runtime";
+import { type Container, hostedContainer, isolateRuntime, localContainer } from "./isolate-runtime";
 import { tail } from "./tail";
 
 import { MAX_LINE, MAX_NEUVE_LINE } from "./isolate-wire";
@@ -87,6 +87,8 @@ export type IsolateOptions = {
 	shared?: { source: string; target: string }[];
 	/** Reserve this chat's place before boot, sharing it with a native agent when present. */
 	admit?: AdmitIsolate;
+	/** Check the operator's current budget at cold starts, including a new disk before use. */
+	checkStorage?: (created: boolean) => Promise<void>;
 	/** Recheck a remote command when it starts outside the folder Codex reported to its hook. */
 	checkCommand?(chat: number, lane: string, command: string, folder: string, call: string, signal: AbortSignal): Promise<string | undefined>;
 	neuve?: NeuveHost;
@@ -128,7 +130,7 @@ export function agentName(channel: string, chat: number, cwd: string): string {
 export const isolateName = (channel: string, chat: number) => `neuve-${digest(channel).slice(0, 12)}-${chat}`;
 /** A read-only project mirror exposes every object it has, including drafts. Hosted agents each get their own. */
 const mirrorOf = (root: string, project: string, container: Container, name: string) =>
-	join(root, "mirrors", `${typeof container === "object" ? name : digest(project)}.git`);
+	join(root, "mirrors", `${hostedContainer(container) ? name : digest(project)}.git`);
 /** Where the host lists the folders it cloned into an isolate, NUL-separated, so any process can tear it down. */
 const clonesOf = (root: string, isolate: string) => join(root, "clones", isolate);
 /** Where an isolate's work waits for the next isolate that clones the same place. */
@@ -237,7 +239,7 @@ export type Isolates = {
 	/** Passes a ref the host moved in the project on to the mirror, so every clone can fetch it. */
 	landed(ref: string): Promise<void>;
 	/** Tears the chat's isolate down, as `teardown` says, once its calls are cut off. */
-	teardown(chat: number): Promise<Teardown>;
+	teardown(chat: number, cleanup?: TeardownOptions["cleanup"]): Promise<Teardown>;
 	/** Stops the VMs of this channel that a host before this one left running. */
 	recover(): Promise<void>;
 	/**
@@ -562,6 +564,8 @@ export type Teardown = { kept?: string; saved?: true };
 
 export type TeardownOptions = {
 	root: string;
+	/** Storage cleanup never interrupts running guests or removes a replacement for the one selected. */
+	cleanup?: { action: "prune" | "purge"; unchanged(): Promise<boolean> };
 	channel: string;
 	project: string;
 	chat: number;
@@ -627,7 +631,7 @@ async function sentSnapshot(project: string, channel: string, chat: number, cwd:
  * deleted. The teardown with the container back replaces that snapshot with the VM's own. A folder whose unlanded commits came without their working tree, or whose work holds a
  * submodule, keeps the chat's refs too, since only the VM has the rest.
  */
-export async function teardown({ root, channel, project, chat, lanes, admit, container = localContainer, absent = false, left = false, log, signal }: TeardownOptions): Promise<Teardown> {
+export async function teardown({ root, channel, project, chat, lanes, admit, cleanup, container = localContainer, absent = false, left = false, log, signal }: TeardownOptions): Promise<Teardown> {
 	const name = isolateName(channel, chat);
 	const mirror = mirrorOf(root, project, container, name);
 	/** The submodule mirrors this teardown saved into, whose chat refs go with the project's. */
@@ -637,12 +641,16 @@ export async function teardown({ root, channel, project, chat, lanes, admit, con
 	const { cli } = runtime;
 	const inspect = () => runtime.state(name, channel, chat, argv => run(argv, undefined, signal));
 	let state = absent ? undefined : await inspect();
+	if (cleanup && state !== "stopped" && state !== "exited") return { kept: "The guest is no longer stopped." };
 	const place = state && state !== "missing" && state !== "running"
 		? await admit?.({ chat, folder: project, command: `${runtime.name} start ${name}`, signal: signal ?? new AbortController().signal })
 		: undefined;
 	await using _place = place && { [Symbol.asyncDispose]: async () => place.release() };
 	// A stopped guest can disappear or be replaced while its snapshot waits for capacity.
 	if (place) state = await inspect();
+	if (cleanup && ((state !== "stopped" && state !== "exited") || !await cleanup.unchanged())) {
+		return { kept: "The guest changed. Refresh storage and try again." };
+	}
 	if (state !== "missing") {
 		if (!absent && state !== "running") await guestCall(runtime, ["start", name], place, signal);
 		const stop = async () => { if (!absent) await must([...cli, "stop", "--time", "1", name], undefined, signal); };
@@ -674,9 +682,9 @@ export async function teardown({ root, channel, project, chat, lanes, admit, con
 					saves.push({ cwd, branch: "", ref, snapshot: sent.snapshot, restored: "", repository: project });
 					continue;
 				}
-				for (const module of await submodules(project, mirror, async () => (await source(project, lanes, cwd, typeof container === "object")).commit, missing, signal)) {
+				for (const module of await submodules(project, mirror, async () => (await source(project, lanes, cwd, hostedContainer(container))).commit, missing, signal)) {
 					const clone = `${cwd}/${module.path}`;
-					await seed(module, typeof container === "object", signal);
+					await seed(module, hostedContainer(container), signal);
 					touched.add(module.mirror);
 					const saved = await run([...cli, "exec", name, "sh", "-c", SNAPSHOT_SCRIPT, "sh", clone, `${MIRROR}/modules/${module.name}`], undefined, signal);
 					if (saved.code !== 0) return await kept(`Its clone of ${clone} ${saved.code === 3 ? saved.stderr.trim() : `could not be saved: ${saved.stderr.trim() || `exit ${saved.code}`}`}.`);
@@ -734,6 +742,7 @@ export async function teardown({ root, channel, project, chat, lanes, admit, con
 				// A submodule's ref is written before the lane's that points at it.
 				saves.push(...inner, { cwd, branch, ref, snapshot, restored, repository: project });
 			}
+			if (cleanup?.action === "prune" && saves.length) return await kept("This guest has work that needs a snapshot.");
 			// Refs are written only once every folder is saved, and a kept isolate leaves none of its own.
 			const written: Saved[] = [];
 			for (const save of saves) {
@@ -756,9 +765,10 @@ export async function teardown({ root, channel, project, chat, lanes, admit, con
 			await stop().catch(() => {});
 			throw new Error(`container delete failed: ${deleted.stderr.trim() || `exit ${deleted.code}`}`);
 		}
+		if (!absent && deleted.code === 0) await runtime.discard(name);
 	}
 	// A hosted mirror leaves as a whole. A retry can meet a partially removed bare repository.
-	const shared = !absent && typeof container === "object" ? [] : [mirror, ...touched].filter((each) => existsSync(each));
+	const shared = !absent && hostedContainer(container) ? [] : [mirror, ...touched].filter((each) => existsSync(each));
 	for (const repository of [project, ...shared]) {
 		const refs = await must(["git", "-C", repository, "for-each-ref", "--format=%(refname)",
 			// The VM's clones borrow what its own refs in the mirror hold, so those stay with it.
@@ -766,7 +776,7 @@ export async function teardown({ root, channel, project, chat, lanes, admit, con
 		for (const ref of refs.split("\n").filter(Boolean)) await must(["git", "-C", repository, "update-ref", "-d", ref], undefined, signal);
 	}
 	if (absent) return { kept: `Its VM can only be removed with ${runtime.name}, which isn't running.`, saved: true };
-	if (typeof container === "object") await rm(mirror, { recursive: true, force: true });
+	if (hostedContainer(container)) await rm(mirror, { recursive: true, force: true });
 	await rm(clonesOf(root, name), { force: true });
 	log("info", "isolate.torn.down", { chat, isolate: name, ms: Math.round(performance.now() - started) });
 	return {};
@@ -855,10 +865,10 @@ async function channelChats(channel: string, container: Container, running: bool
 	});
 }
 
-export function isolates({ root, channel, project, lanes, shared = [], container = localContainer, ping = PING_INTERVAL, door, admit, checkCommand, neuve, log }: IsolateOptions): Isolates {
+export function isolates({ root, channel, project, lanes, shared = [], container = localContainer, ping = PING_INTERVAL, door, admit, checkCommand, checkStorage, neuve, log }: IsolateOptions): Isolates {
 	const runtime = isolateRuntime(container);
 	const { cli } = runtime;
-	const hosted = typeof container === "object";
+	const hosted = hostedContainer(container);
 	const unavailable = "This chat's isolate could not start, so nothing ran. " + (hosted
 		? "Check the hosted VM runtime." : container === "docker"
 		? "Check local Docker, Kata Containers and KVM."
@@ -1022,6 +1032,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					signal.throwIfAborted();
 					state = await this.#state(signal);
 					if (state === "missing" && existingOnly) throw new FileReadError(410, "The chat's isolate is gone");
+					if (state !== "running") await checkStorage?.(false);
 					if (state === "missing") await this.#create(signal, place);
 					else if (state !== "running") await guestCall(runtime, ["start", this.name], place, signal);
 					this.#place = place;
@@ -1063,8 +1074,16 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				{ source: join(root, "server"), target: SERVER_DIR },
 				...shared.filter(({ source }) => existsSync(source)),
 			];
-			await runtime.create(root, { name: this.name, memory: MEMORY, channel, chat: this.chat, image, mounts },
-				(args, cleanup) => guestCall(runtime, args, place, cleanup ?? signal));
+			await runtime.create(root, { name: this.name, memory: MEMORY, channel, chat: this.chat, image, mounts,
+				...(runtime.kata && lanes ? { lanes: lanes.lanes } : {}) },
+				(args, cleanup) => guestCall(runtime, args, place, cleanup ?? signal), signal);
+			try {
+				await checkStorage?.(true);
+			} catch (error) {
+				// No command or clone has run in this new guest.
+				await must([...cli, ...runtime.remove(this.name)]).then(() => runtime.discard(this.name));
+				throw error;
+			}
 			log("info", "isolate.create", { chat: this.chat, isolate: this.name, image, runtime: runtime.name });
 		}
 
@@ -2129,15 +2148,19 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		ref: (chat, cwd) => chatRefs(channel, chat, cwd).head,
 		work: (chat, cwd) => chatRefs(channel, chat, cwd).work,
 		pushBranch: cwd => pushBranch(lanes, cwd),
-		async teardown(chat) {
+		async teardown(chat, cleanup) {
 			if (!door) throw new Error("An isolate is torn down only through the door, which this host has not set.");
-			const { outcome } = await tearing.run({ scope: "isolate", key: `teardown:${chat}`, signal: closing.signal, run: async (shared) => {
+			const { outcome } = await tearing.run({ scope: "isolate", key: `${cleanup?.action ?? "teardown"}:${chat}`, signal: closing.signal, run: async (shared) => {
 				const target = isolate(chat);
-				await target.stop(true);
+				if (!cleanup) await target.stop(true);
 				// A push still running finishes first, so its commits arrive before the VM goes.
 				await target.settled();
-				const value = await target.serial(() => teardown({ root, channel, project, chat, ...(admit ? { admit } : {}), ...(lanes ? { lanes } : {}), container, log, signal: shared }));
-				await target.forget();
+				const value = await target.serial(async () => {
+					const result = await teardown({ root, channel, project, chat, ...(admit ? { admit } : {}), ...(lanes ? { lanes } : {}),
+						...(cleanup ? { cleanup } : {}), container, log, signal: shared });
+					if (!result.kept) await target.forget();
+					return result;
+				});
 				return { kind: "succeeded", value };
 			} });
 			if (outcome.kind === "failed") throw outcome.error;

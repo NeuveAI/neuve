@@ -45,7 +45,8 @@ export type MoveTarget = { target: string; label: string; place: "local" | "host
 export type WorkerInfo = { id: string; pid: number };
 /** `freeze` drains admitted requests and exits the worker for a move, or fails if work remains. */
 /** Only this host's own processes send these; the gateway refuses them from clients. */
-export type WorkerRequest = { op: "worker" } | { op: "freeze" } | { op: "export" };
+export type WorkerRequest = { op: "worker" } | { op: "freeze" } | { op: "export" }
+	| { op: "release-vm"; chat: number; key: string; action: "prune" | "purge" };
 
 export type Diagnostics = {
 	tools: { name: string; path?: string; version?: string; account?: string; error?: string }[];
@@ -278,6 +279,33 @@ export type ProjectAccess = { direct: boolean; shares: Share[]; people: Person[]
 
 /** A host directory and the names of its immediate subfolders. Only the root has no parent. */
 export type FolderListing = { path: string; parent: string | null; folders: string[] };
+
+export type VmGuest = {
+	/** Identifies this particular guest for cleanup, including its creation. */
+	key: string;
+	channel: string;
+	chat: number;
+	folder: string;
+	running: boolean;
+	bytes: number | null;
+};
+
+export type VmStorage = {
+	enabled: boolean;
+	available: boolean;
+	hosted: boolean;
+	runtime: "apple" | "kata" | "kvm";
+	folder: string | null;
+	budgetBytes: number | null;
+	bytes: number | null;
+	guests: VmGuest[];
+	problem?: string;
+};
+
+export type VmCleanup = {
+	removed: number;
+	kept: { channel: string; chat: number; reason: string }[];
+};
 
 /** A folder opened on this host, independent of its channels and provider setup. */
 export type Project = {
