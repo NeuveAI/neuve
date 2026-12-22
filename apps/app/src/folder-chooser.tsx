@@ -6,7 +6,7 @@ import type { FolderListing } from "@ace/host/protocol";
 
 import { desktop } from "./desktop";
 import { host } from "./host";
-import { Problem, Status } from "./settings-layout";
+import { Problem, Status, TextRow } from "./settings-layout";
 
 /** A path for `name` inside `folder`, which may be the root. */
 export const inside = (folder: string, name: string) => `${folder.replace(/\/+$/, "")}/${name}`;
@@ -323,5 +323,56 @@ export function ChooseFolder({ title, start, onChoose, onError, disabled, ...pro
 				<FolderChooser title={title} start={start} onChoose={onChoose} onClose={() => setOpen(false)} />
 			)}
 		</>
+	);
+}
+
+/**
+ * A setting that holds a folder on the host, picked or typed. A picked folder is saved at once.
+ * `reset` offers a way back to the default, saved as an empty value.
+ */
+export function FolderRow({ footer, onSave, reset, ...props }:
+	& Omit<ComponentProps<typeof TextRow>, "control">
+	& { reset?: boolean })
+{
+	const [error, setError] = useState("");
+	return (
+		<TextRow
+			{...props}
+			className="h-7 w-48 text-xs @xl:w-64"
+			title={props.saved}
+			footer={(footer || error) && (
+				<>
+					{footer}
+					{error && <Problem>{error}</Problem>}
+				</>
+			)}
+			onSave={async (value) => {
+				setError("");
+				await onSave(value);
+			}}
+			control={(save) => (
+				<>
+					<ChooseFolder
+						title={props.label}
+						aria-label={`Choose ${props.label.toLowerCase()}…`}
+						start={props.saved}
+						disabled={props.saved === undefined || props.disabled}
+						onChoose={save}
+						onError={setError}
+					>
+						Choose…
+					</ChooseFolder>
+					{reset && props.saved && (
+						<Button
+							variant="ghost"
+							disabled={props.disabled}
+							onClick={() => void save("").catch((error: Error) => setError(error.message))}
+						>
+							Use default
+						</Button>
+					)}
+				</>
+			)}
+		/>
 	);
 }

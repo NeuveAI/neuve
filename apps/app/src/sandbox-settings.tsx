@@ -1,0 +1,367 @@
+import { useEffect, useState, useSyncExternalStore } from "react";
+
+import {
+	Button,
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+	Switch,
+} from "@ace/ui";
+import type { VmCleanup, VmGuest, VmStorage } from "@ace/host/protocol";
+
+import { here } from "./desktop";
+import { FolderRow } from "./folder-chooser";
+import { host } from "./host";
+import { decimalNumber } from "./routing-data";
+import { Group, Problem, Row, Status, TextRow } from "./settings-layout";
+
+const GIB = 2 ** 30;
+const rounded = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
+
+function size(bytes: number) {
+	return !bytes || bytes >= GIB
+		? `${rounded.format(bytes / GIB)} GiB`
+		: `${Math.max(1, Math.round(bytes / 2 ** 20))} MiB`;
+}
+
+/** What `guests` hold together, with a plus when some were not measured. */
+function total(guests: VmGuest[]) {
+	const known = guests.flatMap((guest) => guest.bytes === null ? [] : [guest.bytes]);
+	if (!known.length) return "size unknown";
+	return `${size(known.reduce((sum, bytes) => sum + bytes, 0))}${known.length < guests.length ? "+" : ""}`;
+}
+
+const count = (value: number) => `${value} ${value === 1 ? "sandbox" : "sandboxes"}`;
+
+/** The bytes in a typed number of GiB, or null for no limit. */
+function budgetOf(text: string) {
+	if (!text) return null;
+	const bytes = Math.round(decimalNumber(text) * GIB);
+	if (bytes > 0 && Number.isSafeInteger(bytes)) return bytes;
+	throw new Error("Enter a size in GiB above 0, or leave it empty for no limit.");
+}
+
+/** Where agents run, and what turning sandboxes off does. */
+function effect({ available, hosted }: VmStorage) {
+	if (hosted) {
+		return available
+			? "Off pauses agents. Chat keeps working."
+			: "No VM runtime is available, so agents are paused. Chat keeps working.";
+	}
+	return available
+		? `For new channels. Off runs their agents directly on ${here}, with your permissions.`
+		: `No VM runtime is available, so new channels' agents run directly on ${here}, with your permissions.`;
+}
+
+const locations: Record<VmStorage["runtime"], string> = {
+	apple: "For new channels, on an APFS volume",
+	kata: "For new channels' work and caches. Docker keeps its images where they are.",
+	kvm: "For new channels",
+};
+
+/** The host's sandbox settings and usage, measured only while `shown`. A failed read keeps the last one. */
+function useSandboxes(shown: boolean) {
+	const status = useSyncExternalStore(host.subscribe, () => host.status);
+	const version = useSyncExternalStore(host.subscribe, () => host.settingsVersion);
+	const [retry, setRetry] = useState(0);
+	const [result, setResult] = useState<{ storage?: VmStorage; error?: string; reading?: boolean }>({});
+	useEffect(() => {
+		if (!shown || status !== "open") return;
+		let active = true;
+		setResult(({ storage }) => ({ storage, reading: true }));
+		host.request<VmStorage>({ op: "vm-storage" }).then(
+			(storage) => active && setResult({ storage }),
+			(error: Error) => active && setResult(({ storage }) => ({ storage, error: error.message })),
+		);
+		return () => {
+			active = false;
+		};
+	}, [shown, status, version, retry]);
+	return {
+		...result,
+		refresh: () => setRetry((value) => value + 1),
+		/** Saves one setting and shows it at once, since measuring again can take a while. */
+		async configure(change: Partial<Pick<VmStorage, "enabled" | "folder" | "budgetBytes">>) {
+			await host.request({ op: "vm-configure", ...change });
+			setResult((last) => last.storage ? { ...last, storage: { ...last.storage, ...change } } : last);
+		},
+	};
+}
+
+/** Whether agents run in sandboxes, and where those keep their data and how much. */
+export function Sandboxes({ active, offline }: { active: boolean; offline: boolean }) {
+	const { storage, error, reading, refresh, configure } = useSandboxes(active);
+	const [action, setAction] = useState<{ busy?: boolean; error?: string }>({});
+	const budget = storage?.budgetBytes ?? null;
+	const running = storage?.guests.filter((guest) => guest.running).length ?? 0;
+
+	async function toggle(enabled: boolean) {
+		setAction({ busy: true });
+		try {
+			await configure({ enabled });
+			setAction({});
+		} catch (error) {
+			setAction({ error: (error as Error).message });
+		}
+	}
+
+	return (
+		<Group title="Sandboxes">
+			<Row
+				id="sandboxes-label"
+				label="Run agents in sandboxes"
+				description={storage && effect(storage)}
+				footer={action.error && <Problem>{action.error}</Problem>}
+			>
+				<Switch
+					aria-labelledby="sandboxes-label"
+					checked={!!storage?.enabled}
+					disabled={!storage || offline || action.busy}
+					onCheckedChange={(enabled) => void toggle(enabled)}
+				/>
+			</Row>
+			<FolderRow
+				label="Storage folder"
+				description={storage && locations[storage.runtime]}
+				placeholder="Default"
+				reset
+				saved={storage && (storage.folder ?? "")}
+				disabled={offline}
+				onSave={(value) => configure({ folder: value || null })}
+			/>
+			<TextRow
+				label="Storage budget (GiB)"
+				description="Once it is full, no new sandbox starts. Running ones continue."
+				placeholder="No limit"
+				inputMode="decimal"
+				className="h-7 w-24 text-xs tabular-nums"
+				saved={storage && (budget === null ? "" : String(Number((budget / GIB).toPrecision(6))))}
+				disabled={offline}
+				onSave={async (value) => configure({ budgetBytes: budgetOf(value) })}
+			/>
+			<Row
+				label="Storage used"
+				description={storage && [
+					storage.bytes === null
+						? "Size unknown"
+						: `${size(storage.bytes)}${budget === null ? "" : ` of ${size(budget)}`}`,
+					storage.guests.length ? count(storage.guests.length) : "No sandboxes",
+					running > 0 && `${running} running`,
+				].filter(Boolean).join(" · ")}
+				footer={
+					<>
+						{storage && storage.bytes !== null && budget !== null && storage.bytes >= budget && (
+							<p className="text-xs/relaxed text-warning-strong">The budget is full.</p>
+						)}
+						{!storage && reading && !offline && <Status>Loading…</Status>}
+						{storage?.problem && <Problem>{storage.problem}</Problem>}
+						{error && !offline && <Problem>{error}</Problem>}
+					</>
+				}
+			>
+				{error && !offline && <Button variant="outline" onClick={refresh}>Try again</Button>}
+				{storage && (
+					<Manage storage={storage} reading={!!reading} error={error} offline={offline} onRefresh={refresh} />
+				)}
+			</Row>
+		</Group>
+	);
+}
+
+/**
+ * Lists the sandboxes by storage folder and prunes or purges the ones a person picks. Nothing is
+ * picked for them, and a sandbox that starts running leaves the pick. Closing it stops no cleanup.
+ */
+function Manage({ storage, reading, error, offline, onRefresh }: {
+	storage: VmStorage;
+	reading: boolean;
+	error?: string;
+	offline: boolean;
+	onRefresh: () => void;
+}) {
+	const [open, setOpen] = useState(false);
+	const [confirming, setConfirming] = useState(false);
+	const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+	const [action, setAction] = useState<{ busy?: "prune" | "purge"; error?: string; done?: VmCleanup }>({});
+	const { guests, available } = storage;
+	const chosen = guests.filter((guest) => !guest.running && picked.has(guest.key));
+	const locked = offline || reading || !available || !!action.busy || !chosen.length;
+	const folders = [...new Set(guests.map((guest) => guest.folder))];
+
+	function show() {
+		setOpen(true);
+		setPicked(new Set());
+		if (!action.busy) setAction({});
+		onRefresh();
+	}
+
+	function pick(values: VmGuest[], on: boolean) {
+		setPicked((last) => {
+			const next = new Set(last);
+			for (const { key } of values) {
+				if (on) next.add(key);
+				else next.delete(key);
+			}
+			return next;
+		});
+	}
+
+	async function clean(kind: "prune" | "purge") {
+		setConfirming(false);
+		setAction({ busy: kind });
+		try {
+			const done = await host.request<VmCleanup>({
+				op: "vm-cleanup",
+				action: kind,
+				targets: chosen.map((guest) => guest.key),
+				...(kind === "purge" ? { confirm: true as const } : {}),
+			});
+			setAction({ done });
+		} catch (error) {
+			setAction({ error: (error as Error).message });
+		}
+		onRefresh();
+	}
+
+	return (
+		<>
+			{(guests.length > 0 || open) && <Button variant="outline" onClick={show}>Manage…</Button>}
+			<Dialog open={open} onOpenChange={setOpen}>
+				<DialogContent className="grid-cols-1 gap-3 sm:max-w-md">
+					<DialogHeader>
+						<DialogTitle>Sandboxes</DialogTitle>
+						<DialogDescription>
+							Prune removes those with no unsaved drafts or commits. Purge saves that work first, then
+							removes them too.
+						</DialogDescription>
+					</DialogHeader>
+					{guests.length > 0
+						? (
+							<div className="flex max-h-[min(20rem,45dvh)] flex-col gap-2 overflow-y-auto overscroll-contain rounded-md border border-border p-1">
+								{folders.map((folder) => {
+									const values = guests.filter((guest) => guest.folder === folder);
+									const stopped = values.filter((guest) => !guest.running);
+									const on = stopped.filter((guest) => picked.has(guest.key)).length;
+									return (
+										<fieldset key={folder} aria-label={folder} className="min-w-0">
+											<Pick
+												label={folder}
+												detail={total(values)}
+												strong
+												checked={on > 0 && on === stopped.length}
+												partly={on > 0 && on < stopped.length}
+												disabled={!stopped.length || !!action.busy}
+												onChange={(value) => pick(stopped, value)}
+											/>
+											{values.map((guest) => (
+												<Pick
+													key={guest.key}
+													label={values.some((other) => other !== guest && other.channel === guest.channel)
+														? `#${guest.channel}, chat ${guest.chat}`
+														: `#${guest.channel}`}
+													detail={`${guest.running ? "Running · " : ""}${total([guest])}`}
+													checked={!guest.running && picked.has(guest.key)}
+													disabled={guest.running || !!action.busy}
+													onChange={(value) => pick([guest], value)}
+												/>
+											))}
+										</fieldset>
+									);
+								})}
+							</div>
+						)
+						: <Status>No sandboxes</Status>}
+					{action.done && (
+						<div className="flex flex-col gap-1">
+							<Status>
+								Removed {count(action.done.removed)}
+								{action.done.kept.length > 0 && `, kept ${action.done.kept.length}`}.
+							</Status>
+							{action.done.kept.length > 0 && (
+								<ul className="text-xs/relaxed wrap-anywhere">
+									{action.done.kept.map(({ channel, chat, reason }) => (
+										<li key={`${channel}/${chat}`}>#{channel}, chat {chat}: {reason}</li>
+									))}
+								</ul>
+							)}
+						</div>
+					)}
+					{action.error && <Problem>{action.error}</Problem>}
+					{error && !offline && <Problem>{error}</Problem>}
+					<DialogFooter className="sm:items-center">
+						<div className="sm:mr-auto">
+							<Status>
+								{offline
+									? "Waiting for Neuve Helper…"
+									: !available
+									? "Cleaning needs a working VM runtime."
+									: reading
+									? "Measuring…"
+									: chosen.length > 0 && `${chosen.length} selected, ${total(chosen)}`}
+							</Status>
+						</div>
+						<Button variant="outline" disabled={locked} onClick={() => void clean("prune")}>
+							{action.busy === "prune" ? "Pruning…" : "Prune"}
+						</Button>
+						<Button variant="destructive" disabled={locked} onClick={() => setConfirming(true)}>
+							{action.busy === "purge" ? "Purging…" : "Purge…"}
+						</Button>
+					</DialogFooter>
+					{/* Inside the list's dialog, so Escape closes only the question. */}
+					<Dialog open={confirming} onOpenChange={setConfirming}>
+						<DialogContent className="gap-3 sm:max-w-80" showCloseButton={false}>
+							<DialogHeader>
+								<DialogTitle>Purge {count(chosen.length)}?</DialogTitle>
+								<DialogDescription>
+									Drafts and commits are saved first, and a sandbox whose work can't be saved is kept.
+									Everything else in them, such as other files and caches, is lost.
+								</DialogDescription>
+							</DialogHeader>
+							<DialogFooter>
+								<Button variant="outline" onClick={() => setConfirming(false)}>Cancel</Button>
+								<Button variant="destructive" disabled={locked} onClick={() => void clean("purge")}>
+									Purge {count(chosen.length)}
+								</Button>
+							</DialogFooter>
+						</DialogContent>
+					</Dialog>
+				</DialogContent>
+			</Dialog>
+		</>
+	);
+}
+
+/** One line of the list: a sandbox, or in bold the folder that picks all its stopped ones. */
+function Pick({ label, detail, strong, checked, partly, disabled, onChange }: {
+	label: string;
+	detail: string;
+	strong?: boolean;
+	checked: boolean;
+	partly?: boolean;
+	disabled: boolean;
+	onChange: (checked: boolean) => void;
+}) {
+	return (
+		<label
+			className={`flex items-start gap-2 rounded-md px-2 py-1 text-xs hover:bg-foreground/5 ${
+				strong ? "font-medium" : "pl-6"
+			}`}
+		>
+			<input
+				type="checkbox"
+				className="mt-0.5 size-3.5 shrink-0 accent-foreground"
+				ref={(input) => {
+					if (input) input.indeterminate = !!partly;
+				}}
+				checked={checked}
+				disabled={disabled}
+				onChange={(event) => onChange(event.target.checked)}
+			/>
+			<span className="min-w-0 flex-1 wrap-anywhere">{label}</span>
+			<span className="shrink-0 whitespace-nowrap tabular-nums">{detail}</span>
+		</label>
+	);
+}
