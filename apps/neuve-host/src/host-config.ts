@@ -100,6 +100,9 @@ export const HostConfigSchema = z.strictObject({
 ).refine(
 	({ hosted, guestRuntime }) => !guestRuntime || (!!hosted && process.platform === "linux"),
 	"Selecting guest acceleration requires a hosted Linux workspace",
+).refine(
+	({ hosted, home, skills }) => !hosted || !skills || skills === join(home, "skills"),
+	"Hosted workspaces can mount only their bundled skills",
 );
 
 export type HostConfig = z.output<typeof HostConfigSchema>;

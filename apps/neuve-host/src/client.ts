@@ -64,8 +64,14 @@ function local(socket: Socket, receive: (text: string) => void): Transport {
 	};
 }
 
+/** A shared workspace owns its channels and cannot transfer them to a legacy service. */
+export function requireDelegation(): void {
+	if (host.hosted) throw new Error("This workspace cannot delegate a channel to another service");
+}
+
 /** Hosts hold the team's secret for its services: hosted channels and the directory. */
 export async function hostedAuth(): Promise<Record<string, string>> {
+	requireDelegation();
 	const secret = await key("ACE_SECRET");
 	if (!secret) {
 		throw new Error(
@@ -92,7 +98,6 @@ export async function serviceAuth(secret: string): Promise<Record<string, string
 }
 
 export async function hostedSocket(base: string, path: string): Promise<WebSocket> {
-	if (host.hosted) throw new Error("This workspace cannot delegate a channel to another service");
 	const socket = new WebSocket(`${base.replace(/^http/, "ws")}${path}`, {
 		headers: await hostedAuth(),
 	} as unknown as string[]);

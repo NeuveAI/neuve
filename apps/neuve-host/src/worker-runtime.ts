@@ -187,7 +187,7 @@ export async function openChannel(options: Options, stateDirectory: string, isol
 	const worker: WorkerContext = {sessionId: options.id, config, stateDirectory, ...(executor ? { executor } : {})};
 	const query = setup?.query;
 	const work = new SharedWork<unknown>();
-	const repo = place && await githubProject(place.project);
+	const repo = !config.hosted && place && await githubProject(place.project);
 	const build: Options["build"] = place ? {
 		async share<T>(key: string, run: () => Promise<T>) {
 			const { outcome } = await work.run({
@@ -223,7 +223,7 @@ export async function openChannel(options: Options, stateDirectory: string, isol
 		...options,
 		routing: () => refreshEndpoints(options.models),
 		endpointRetryAt,
-		modelOverride,
+		...(config.hosted ? {} : { modelOverride }),
 		hostEnvironment: {
 			host: `${hostname()} (${platform()}/${arch()})`,
 			...config.build,
@@ -245,17 +245,17 @@ export async function openChannel(options: Options, stateDirectory: string, isol
 	try {
 		const models = await setup.models(worker, options.models);
 		const additional = await setup.extensions?.(worker);
-		const operations = channelOperations({
+		const operations = config.hosted ? undefined : channelOperations({
 			...(setup.review ? {review: await setup.review(worker)} : {}),
 			...(setup.planning ? {planning: await setup.planning(worker)} : {}),
 		});
 		const extension = {
 			// A chat outside a lane gets a shell only in its own isolate, never in the person's checkout.
 			environment: (cwd: string) => !!isolates || isPlaced(cwd, options.project),
-			...operations.extension,
-			extensions: [...operations.extension.extensions, ...laneExtensions, ...(additional?.extensions ?? []), planExplore],
+			...operations?.extension,
+			extensions: [...(operations?.extension.extensions ?? []), ...laneExtensions, ...(additional?.extensions ?? []), planExplore],
 			attach: async (harness: Harness, admission: WorkerAdmission) => {
-				await operations.extension.attach?.(harness);
+				await operations?.extension.attach?.(harness);
 				await additional?.attach?.(harness, admission);
 			},
 			...(setup.tool ? {tool: (tool: ToolRegistration) => setup.tool!(worker, tool)} : {}),
@@ -271,7 +271,7 @@ export async function openChannel(options: Options, stateDirectory: string, isol
 			},
 			...(setup.accountStatuses ? { accountStatuses: setup.accountStatuses } : {}),
 			...(additional?.ownTools ? { ownTools: additional.ownTools } : {}),
-			...(setup.review ? {
+			...(operations && setup.review ? {
 				feed: async (harness, submitInput) => {
 					const additionalFeed = await options.feed?.(harness, submitInput);
 					const adapter = nativeReview(options.id);
@@ -287,14 +287,20 @@ export async function openChannel(options: Options, stateDirectory: string, isol
 					} catch (error) { adapter.close(); await additionalFeed?.close(); throw error; }
 				},
 			} : {}),
-			defaultModel: () => defaultModel(models, async () => {
-				if (config.model) {
-					if (await usable(models, config.model).catch(() => false)) return config.model;
-				} else if (setup.defaultModel) return setup.defaultModel(worker);
-				return undefined;
-			}),
+			async defaultModel() {
+				if (config.hosted) {
+					if (!setup.defaultModel) throw new Error("Hosted work requires a managed default model");
+					return setup.defaultModel(worker);
+				}
+				return defaultModel(models, async () => {
+					if (config.model) {
+						if (await usable(models, config.model).catch(() => false)) return config.model;
+					} else if (setup.defaultModel) return setup.defaultModel(worker);
+					return undefined;
+				});
+			},
 		});
-		bound.set(channel, operations.handle);
+		if (operations) bound.set(channel, operations.handle);
 		workers.set(channel, worker);
 		return channel;
 	} catch (error) {

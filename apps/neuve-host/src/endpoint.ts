@@ -5,9 +5,9 @@ import {
 } from "@earendil-works/pi-ai";
 import * as completions from "@earendil-works/pi-ai/api/openai-completions";
 import { z } from "zod";
-import { type Endpoint, endpointRef, retryNotice, routingVersion, type RoutingConfig } from "@neuve/runtime/routing";
+import { type Endpoint, endpointRef, retryNotice, routingVersion, sameRoute } from "@neuve/runtime/routing";
 import {
-	endpointFetch, endpointHeaders, endpointModel, endpointRetryAt, endpointSchema, endpointTools, endpointUsage, enforceRoute, readRouting, resolveEndpointKey,
+	endpointFetch, endpointHeaders, endpointModel, endpointRetryAt, endpointSchema, endpointTools, endpointUsage, enforceRoute, hostedModels, resolveEndpointKey, routingSettings,
 } from "@neuve/runtime/routing-store";
 
 const chunk = z.looseObject({ model: z.string().trim().min(1).max(256) });
@@ -159,11 +159,13 @@ async function qualify(endpoint: Endpoint, key: string | undefined, transport: t
 
 export type EndpointAvailable = (endpoint: Endpoint) => Promise<boolean>;
 
-function provider(endpoint: Endpoint, available: EndpointAvailable) {
+function provider(endpoint: Endpoint, available: EndpointAvailable, hosted: boolean) {
 	const model = endpointModel(endpoint);
 	const ref = endpointRef(endpoint);
 	function checkAccess() {
-		enforceRoute(ref);
+		const settings = routingSettings();
+		if (hosted) hostedModels(settings);
+		enforceRoute(ref, settings.config);
 		const pause = retryNotice(endpointRetryAt(ref), Date.now());
 		if (pause) throw new Error(pause);
 	}
@@ -251,31 +253,37 @@ function provider(endpoint: Endpoint, available: EndpointAvailable) {
 	});
 }
 
-const catalogs = new WeakMap<Models, (config: RoutingConfig) => void>();
+type Settings = ReturnType<typeof routingSettings>;
+const catalogs = new WeakMap<Models, (settings: Settings) => void>();
 
-export function installEndpoints(models: MutableModels, available: EndpointAvailable = async endpoint => !!await resolveEndpointKey(endpoint)) {
+export function installEndpoints(models: MutableModels, available: EndpointAvailable = async endpoint => !!await resolveEndpointKey(endpoint), hosted = false) {
 	let version: string | undefined;
 	const registered = new Set<string>();
-	const refresh = (config: RoutingConfig) => {
-		const next = routingVersion(config.endpoints);
+	const refresh = (settings: Settings) => {
+		const { config, managed } = settings;
+		const allowed = hosted ? managed ? hostedModels(settings).models : [] : undefined;
+		const endpoints = allowed
+			? config.endpoints.filter(endpoint => allowed.some(ref => sameRoute(ref, endpointRef(endpoint))))
+			: config.endpoints;
+		const next = routingVersion(endpoints);
 		if (next === version) return;
 		for (const id of registered) models.deleteProvider(id);
 		registered.clear();
-		for (const endpoint of config.endpoints) {
+		for (const endpoint of endpoints) {
 			if (!endpoint.verified) continue;
-			const value = provider(endpoint, available);
+			const value = provider(endpoint, available, hosted);
 			models.setProvider(value);
 			registered.add(value.id);
 		}
 		version = next;
 	};
 	catalogs.set(models, refresh);
-	refresh(readRouting());
+	refresh(routingSettings());
 	return models;
 }
 
 export function refreshEndpoints(models: Models) {
-	const current = readRouting();
+	const current = routingSettings();
 	catalogs.get(models)?.(current);
-	return current;
+	return current.config;
 }
