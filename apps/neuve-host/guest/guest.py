@@ -164,7 +164,7 @@ def start(path):
         "-oProxyUseFdpass=yes", f"-oProxyCommand=/usr/bin/python3 -I {BUNDLE}/guest.py boot", "root@guest",
     ]
     # The detached master must never hold the caller's stdout or stderr pipe open.
-    with tempfile.TemporaryFile() as log:
+    with tempfile.TemporaryFile(dir=path) as log:
         try:
             subprocess.run(master, cwd=path, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                            stderr=log, timeout=130, check=True)
