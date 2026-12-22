@@ -64,11 +64,16 @@ export async function configureVm(request: Configure) {
 }
 
 async function command(argv: string[]) {
+	const sizing = argv[0] === "du";
 	const child = Bun.spawn(argv, {
-		stdin: "ignore", stdout: "pipe", stderr: "pipe", signal: AbortSignal.timeout(30_000), env: config.environment,
+		stdin: "ignore", stdout: "pipe", stderr: "pipe", signal: AbortSignal.timeout(30_000),
+		env: sizing ? { ...config.environment, LC_ALL: "C" } : config.environment,
 	});
 	const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
-	if (code !== 0) throw new Error(stderr.trim() || "Could not read microVM usage.");
+	// GNU du still emits the total for a changing tree. Only ENOENT on a child is benign.
+	const changed = sizing && code === 1 && /^\d+\s/.test(stdout)
+		&& stderr.trim().split("\n").every(line => line.startsWith("du: ") && line.endsWith(": No such file or directory"));
+	if (code !== 0 && !changed) throw new Error(stderr.trim() || "Could not read microVM usage.");
 	return stdout.trim();
 }
 
@@ -85,6 +90,7 @@ async function measure(record: catalog.Listing, name: string, containers?: strin
 			...runtime.cli, "container", "inspect", "--size", "--format", format, name,
 		])));
 		const extra = store ? Number((await command(["du", "-sk", join(store, name)])).split(/\s/)[0]) * 1024 : 0;
+		if (store) await guestFolder(store, name, true);
 		return { bytes: z.int().nonnegative().parse(bytes + extra), generation: [id, stopped], folder: store ? dirname(store) : "Docker", unmanaged: false, starting: false };
 	}
 	const { info, folder, external, starting } = runtime.kvm
@@ -110,6 +116,7 @@ async function scan(records: catalog.Listing[]): Promise<Inventory> {
 			const runtime = isolateRuntime(channelContainer({ vmStore: store }));
 			const call = (args: string[]) => command([...runtime.cli, ...args]);
 			const machines = await runtime.list(call);
+			const failed = new Map<string, string>();
 			let containers: string | undefined;
 			for (const { configuration: { id, labels }, status } of machines) {
 				const record = byId.get(labels["neuve.channel"] ?? "");
@@ -128,8 +135,12 @@ async function scan(records: catalog.Listing[]): Promise<Inventory> {
 						state: starting ? "starting" : status.state === "stopped" || status.state === "exited" ? "stopped" : "running",
 					} });
 				} catch (error) {
-					problem ??= (error as Error).message;
+					failed.set(id, (error as Error).message);
 				}
+			}
+			// A simultaneous teardown can remove the container and its disk between list and stat.
+			if (failed.size) {
+				for (const { configuration: { id } } of await runtime.list(call)) problem ??= failed.get(id);
 			}
 		} catch (error) {
 			problem ??= (error as Error).message;
@@ -151,10 +162,12 @@ export async function inventory(): Promise<Inventory> {
 
 export async function vmStorage(created?: string): Promise<VmStorage> {
 	const prefs = vmPreferences();
-	const { disks, problem: failed } = await inventory();
+	let { disks, problem: failed } = await inventory();
+	const missing = () => !disks.some(({ record, guest }) => isolateName(record.id, guest.chat) === created);
+	// Joining a scan begun before creation is safe only when that scan already saw this guest.
+	if (created && missing()) ({ disks, problem: failed } = await inventory());
 	let problem = failed;
-	// A shared inventory may have started before this disk was visible.
-	if (created && !disks.some(({ record, guest }) => isolateName(record.id, guest.chat) === created)) {
+	if (created && missing()) {
 		problem ??= "The new sandbox is missing from the storage report.";
 	}
 	if (prefs.store) {

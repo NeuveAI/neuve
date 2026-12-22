@@ -206,7 +206,41 @@ esac`, { mode: 0o700 });
 	await checkVmStorage();
 });
 
-test.skipIf(!process.env.NEUVE_TEST_VM_FOLDER)("a real guest uses the selected volume, observes budget changes and saves the draft on purge", async () => {
+test("overlapping starts share a scan, then measure a guest created after it began", async () => {
+	const { root, project, bin } = await setup();
+	const record = catalog.create(project);
+	const [first, second] = [isolateName(record.id, 1), isolateName(record.id, 2)] as const;
+	const rows = [first, second].map((id, i) => ({
+		configuration: { id, labels: { "neuve.channel": record.id, "neuve.chat": String(i + 1) } },
+		status: { state: "running" },
+	}));
+	for (const name of [first, second]) {
+		const dir = join(root, "containers", name);
+		await mkdir(dir, { recursive: true });
+		await writeFile(join(dir, "rootfs.ext4"), "guest");
+	}
+	const log = join(bin, "scans");
+	const lists = (one: string, both: string) => `if test -f '${log}'; then echo '${both}'; else echo '${one}'; fi; echo scan >> '${log}'`;
+	await writeFile(join(bin, "container"), `#!/bin/sh
+case "$1" in
+list) ${lists(JSON.stringify(rows.slice(0, 1)), JSON.stringify(rows))};;
+system) echo '${JSON.stringify({ paths: { appRoot: root } })}';;
+*) exit 1;;
+esac`, { mode: 0o700 });
+	const metadata = rows.map(({ configuration }) => JSON.stringify({ name: configuration.id, runtime: "kata", labels: configuration.labels, state: "running" }));
+	await writeFile(join(bin, "docker"), `#!/bin/sh
+case "$2/$4" in
+ps/*) ${lists(first, first + "\n" + second)};;
+container/--format) echo '${metadata[0]}'; if test "$7" = '${second}'; then echo '${metadata[1]}'; fi;;
+container/--size) echo '{"id":"guest","bytes":4096,"stopped":""}';;
+*) exit 1;;
+esac`, { mode: 0o700 });
+	await configureVm({ op: "vm-configure", budgetBytes: 1024 ** 3 });
+	await Promise.all([checkVmStorage(first), checkVmStorage(second)]);
+	expect(await readFile(log, "utf8")).toBe("scan\nscan\n");
+});
+
+test.skipIf(!process.env.NEUVE_TEST_VM_FOLDER)("concurrent real guests share a budget and selected volume, then restore a draft after purge", async () => {
 	const { root, project, state, git, hosted } = await setup(true);
 	const folder = await realpath(await mkdtemp(join(process.env.NEUVE_TEST_VM_FOLDER!, "external storage ")));
 	const cleanup: Array<() => Promise<void>> = [];
@@ -215,7 +249,7 @@ test.skipIf(!process.env.NEUVE_TEST_VM_FOLDER)("a real guest uses the selected v
 		await rm(folder, { force: true, recursive: true });
 		await rm(root, { force: true, recursive: true });
 	}, 120_000);
-	await configureVm({ op: "vm-configure", enabled: true, folder });
+	await configureVm({ op: "vm-configure", enabled: true, folder, budgetBytes: 16 * 1024 ** 3 });
 	const record = catalog.create(project, undefined, undefined, hosted ? "member" : undefined);
 	const channel = record.id, name = isolateName(channel, 1);
 	expect(dirname(record.vmStore!)).toBe(folder);
@@ -233,20 +267,30 @@ test.skipIf(!process.env.NEUVE_TEST_VM_FOLDER)("a real guest uses the selected v
 			if (!result.success) throw new Error(result.stderr.toString());
 			return result.stdout.toString();
 		}, channel);
-		if (found.some(({ configuration }) => configuration.id === name
-			&& configuration.labels["neuve.channel"] === channel && configuration.labels["neuve.chat"] === "1")) {
-			const result = Bun.spawnSync([...runtime.cli, ...runtime.remove(name)]);
-			if (!result.success) throw new Error(result.stderr.toString());
+		for (const chat of [1, 2]) {
+			const id = isolateName(channel, chat);
+			if (found.some(({ configuration }) => configuration.id === id
+				&& configuration.labels["neuve.channel"] === channel && configuration.labels["neuve.chat"] === String(chat))) {
+				const result = Bun.spawnSync([...runtime.cli, ...runtime.remove(id)]);
+				if (!result.success) throw new Error(result.stderr.toString());
+			}
 		}
 	});
-	const exec = async (command: string) => {
+	const exec = async (command: string, chat = 1) => {
 		let output = "";
-		const result = await set.env(project, 1).exec(command, { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+		const result = await set.env(project, chat).exec(command, { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
 		expect(result).toMatchObject({ ok: true, value: { exitCode: 0 } });
 		return output.trim();
 	};
 	const boot = "cat /proc/sys/kernel/random/boot_id";
-	const first = await exec("echo retained > draft && " + boot);
+	const ids = await Promise.all([1, 2].map(chat => exec(chat === 1 ? "echo retained > draft && " + boot : boot, chat)
+		.finally(() => set.idle(chat))));
+	expect(new Set(ids).size).toBe(2);
+	const pair = await vmStorage();
+	expect(pair.problem).toBeUndefined();
+	expect(pair.guests).toHaveLength(2);
+	expect(await cleanupVms({ op: "vm-cleanup", action: "prune", targets: [pair.guests.find(g => g.chat === 2)!.key] })).toMatchObject({ removed: 1 });
+	const first = await exec(boot);
 	if (runtime.kata) {
 		const lanes = options.lanes.lanes;
 		await exec(`umask 077; mkdir -p "$HOME/.cache/packages" "${lanes}/work/.git" && echo cached > "$HOME/.cache/packages/index" && echo lane > "${lanes}/work/.git/HEAD"`);
