@@ -3,6 +3,7 @@ import { expect, onTestFinished, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { acquireAgent } from "../../../packages/harness/src/budget/pool";
 
 import { bringIn } from "../src/arrivals";
 import * as catalog from "../src/catalog";
@@ -17,6 +18,7 @@ import { channelContainer, checkVmStorage, configureVm, vmStorage } from "../src
 import { testTemporaryDirectory } from "./fixtures/temporary";
 
 async function setup(live = false) {
+	const hosted = live && process.env.NEUVE_TEST_MICROVM_RUNTIME === "kvm";
 	const root = await realpath(await mkdtemp(join(testTemporaryDirectory(), "vm-")));
 	if (!live) onTestFinished(() => rm(root, { force: true, recursive: true }));
 	const home = join(root, "home"), project = join(root, "checkout"), lanes = join(root, "lanes");
@@ -34,12 +36,13 @@ async function setup(live = false) {
 	const start = (available = true) => {
 		configure({
 			home, lanes, ...(available ? { isolates: state } : {}), user: "owner", port: 0,
+			...(hosted ? { hosted, guestRuntime: "kvm" } : {}),
 			environment: { HOME: root, PATH: live ? process.env.PATH : `${bin}:/bin:/usr/bin` }, worker: [process.execPath],
 		});
-		catalog.bind({ home, user: "owner", local: true });
+		catalog.bind({ home, user: "owner", local: true, ...(hosted ? { hostedProject: project } : {}) });
 	};
 	start();
-	return { root, project, home, lanes, state, bin, start, git };
+	return { root, project, home, lanes, state, bin, start, git, hosted };
 }
 
 test("only new channels and forks follow the operator's saved mode and storage", async () => {
@@ -150,17 +153,19 @@ esac`, { mode: 0o700 });
 	await expect(cleanupVms({ op: "vm-cleanup", action: "purge", targets })).rejects.toThrow("Confirm");
 	await expect(cleanupVms({ op: "vm-cleanup", action: "purge", targets: ["a".repeat(64)], confirm: true })).rejects.toThrow("changed");
 	await configureVm({ op: "vm-configure", budgetBytes: bytes });
-	await expect(checkVmStorage(false)).rejects.toThrow("budget is full");
+	await expect(checkVmStorage()).rejects.toThrow("budget is full");
+	await checkVmStorage(name);
+	await expect(checkVmStorage(other)).rejects.toThrow("Cannot verify");
 	await configureVm({ op: "vm-configure", budgetBytes: bytes + 1 });
-	await checkVmStorage(false);
+	await checkVmStorage();
 	for (const cli of ["container", "docker"]) await writeFile(join(bin, cli), "#!/bin/sh\nexit 1\n");
-	await expect(checkVmStorage(false)).rejects.toThrow("Cannot verify");
+	await expect(checkVmStorage()).rejects.toThrow("Cannot verify");
 	await configureVm({ op: "vm-configure", budgetBytes: null });
-	await checkVmStorage(false);
+	await checkVmStorage();
 });
 
 test.skipIf(!process.env.NEUVE_TEST_VM_FOLDER)("a real guest uses the selected volume, observes budget changes and saves the draft on purge", async () => {
-	const { root, project, state, git } = await setup(true);
+	const { root, project, state, git, hosted } = await setup(true);
 	const folder = await realpath(await mkdtemp(join(process.env.NEUVE_TEST_VM_FOLDER!, "external storage ")));
 	const cleanup: Array<() => Promise<void>> = [];
 	onTestFinished(async () => {
@@ -169,12 +174,12 @@ test.skipIf(!process.env.NEUVE_TEST_VM_FOLDER)("a real guest uses the selected v
 		await rm(root, { force: true, recursive: true });
 	}, 120_000);
 	await configureVm({ op: "vm-configure", enabled: true, folder });
-	const record = catalog.create(project);
+	const record = catalog.create(project, undefined, undefined, hosted ? "member" : undefined);
 	const channel = record.id, name = isolateName(channel, 1);
 	expect(dirname(record.vmStore!)).toBe(folder);
 	const container = channelContainer(record);
 	const runtime = isolateRuntime(container);
-	const options = { root: state, channel, project, container, checkStorage: checkVmStorage, log: console.info,
+	const options = { root: state, channel, project, container, checkStorage: checkVmStorage, admit: acquireAgent, log: console.info,
 		lanes: { lanes: catalog.paths(record).lanes!, name: record.prefix }, door: {
 			async arrived(arrival: Parameters<typeof bringIn>[2]) { await bringIn(project, channel, arrival); },
 		} };
@@ -217,10 +222,16 @@ test.skipIf(!process.env.NEUVE_TEST_VM_FOLDER)("a real guest uses the selected v
 	expect((await cleanupVms({ op: "vm-cleanup", action: "prune", targets: await preview() })).kept[0]?.reason).toContain("snapshot");
 	expect((await cleanupVms({ op: "vm-cleanup", action: "purge", confirm: true, targets: await preview() })).removed).toBe(1);
 	expect((await vmStorage()).guests).toHaveLength(0);
-	await expect(stat(join(record.vmStore!, name))).rejects.toThrow();
+	const disk = join(record.vmStore!, hosted ? "guests" : "", name);
+	await expect(stat(disk)).rejects.toThrow();
 	const ref = git("for-each-ref", "--format=%(refname)", "refs/neuve/snapshots");
 	expect(git("show", ref + ":draft")).toBe("retained");
 	set = isolates(options);
+	await configureVm({ op: "vm-configure", budgetBytes: 1 });
+	expect((await set.env(project, 1).exec("true", {}, BACKGROUND_CONTEXT)).ok).toBe(false);
+	expect((await vmStorage()).guests).toHaveLength(0);
+	await expect(stat(disk)).rejects.toThrow();
+	await configureVm({ op: "vm-configure", budgetBytes: null });
 	expect(await exec("cat draft")).toBe("retained");
 	await set.close();
 	expect((await cleanupVms({ op: "vm-cleanup", action: "purge", confirm: true, targets: await preview() })).removed).toBe(1);

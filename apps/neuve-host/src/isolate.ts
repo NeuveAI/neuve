@@ -88,7 +88,7 @@ export type IsolateOptions = {
 	/** Reserve this chat's place before boot, sharing it with a native agent when present. */
 	admit?: AdmitIsolate;
 	/** Check the operator's current budget at cold starts, including a new disk before use. */
-	checkStorage?: (created: boolean) => Promise<void>;
+	checkStorage?: (created?: string) => Promise<void>;
 	/** Recheck a remote command when it starts outside the folder Codex reported to its hook. */
 	checkCommand?(chat: number, lane: string, command: string, folder: string, call: string, signal: AbortSignal): Promise<string | undefined>;
 	neuve?: NeuveHost;
@@ -1032,7 +1032,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					signal.throwIfAborted();
 					state = await this.#state(signal);
 					if (state === "missing" && existingOnly) throw new FileReadError(410, "The chat's isolate is gone");
-					if (state !== "running") await checkStorage?.(false);
+					if (state !== "running") await checkStorage?.();
 					if (state === "missing") await this.#create(signal, place);
 					else if (state !== "running") await guestCall(runtime, ["start", this.name], place, signal);
 					this.#place = place;
@@ -1078,7 +1078,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				...(runtime.kata && lanes ? { lanes: lanes.lanes } : {}) },
 				(args, cleanup) => guestCall(runtime, args, place, cleanup ?? signal), signal);
 			try {
-				await checkStorage?.(true);
+				await checkStorage?.(this.name);
 			} catch (error) {
 				// No command or clone has run in this new guest.
 				await must([...cli, ...runtime.remove(this.name)]).then(() => runtime.discard(this.name));

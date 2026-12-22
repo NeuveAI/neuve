@@ -149,10 +149,14 @@ export async function inventory(): Promise<Inventory> {
 	return outcome.value;
 }
 
-export async function vmStorage(): Promise<VmStorage> {
+export async function vmStorage(created?: string): Promise<VmStorage> {
 	const prefs = vmPreferences();
 	const { disks, problem: failed } = await inventory();
 	let problem = failed;
+	// A shared inventory may have started before this disk was visible.
+	if (created && !disks.some(({ record, guest }) => isolateName(record.id, guest.chat) === created)) {
+		problem ??= "The new sandbox is missing from the storage report.";
+	}
 	if (prefs.store) {
 		try { await checkStore(prefs.store); }
 		catch (error) { problem = (error as Error).message; }
@@ -169,13 +173,13 @@ export async function vmStorage(): Promise<VmStorage> {
 }
 
 /** Unlimited workspaces do no accounting on the execution path. Recovery is never subject to a budget. */
-export async function checkVmStorage(created: boolean) {
+export async function checkVmStorage(created?: string) {
 	const { enabled, budgetBytes } = vmPreferences();
 	if (config.hosted && enabled === false) throw new Error("The host has paused microVMs.");
 	if (!budgetBytes) return;
-	const { bytes } = await vmStorage();
+	const { bytes } = await vmStorage(created);
 	if (bytes === null || bytes > budgetBytes || (!created && bytes === budgetBytes)) {
-		log("warn", "vm.budget.refused", { bytes, budgetBytes, created });
+		log("warn", "vm.budget.refused", { bytes, budgetBytes, created: !!created });
 		throw new Error(bytes === null ? "Cannot verify the microVM storage budget. Check storage on the host."
 			: "The microVM storage budget is full. Free up space or raise the budget in General.");
 	}
