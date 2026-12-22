@@ -134,14 +134,20 @@ export function githubMembers(
   // Even a restarted controller can see a rename before its directory sync succeeds.
   let pendingSync = true;
   function syncDirectory() {
-    const fd = openSync(
-      dirname(path),
-      constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
-    );
     try {
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
+      const fd = openSync(
+        dirname(path),
+        constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+      );
+      try {
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+    } catch (cause) {
+      throw new Error(`Could not sync the directory containing ${file}.`, {
+        cause,
+      });
     }
     pendingSync = false;
   }
