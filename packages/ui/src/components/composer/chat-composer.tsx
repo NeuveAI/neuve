@@ -834,9 +834,9 @@ function useComposer({
 		mark(v, curMode);
 	}, [curMode, mentions, modes]);
 
-	// A model picked, or first listed, after the words were typed is still the one shown for them.
+	// A model first listed after the words were typed is the one shown for them.
 	useEffect(() => {
-		if (view.current && curModel) draft.bind(view.current, curModel);
+		if (view.current && curModel) draft.bind(view.current.state.doc, curModel);
 	}, [curModel]);
 
 	/** Gives the draft the mode's own marker when it lacks one. */
