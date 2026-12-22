@@ -188,7 +188,15 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 		if (!engine) throw new Error("Could not start the disposable agent pool");
 		process.env.NEUVE_BUDGET_DIRECTORY = directory;
 	}
-	const options = { root, project, channel, container, ...(container ? { admit: acquireAgent } : {}), log: console.info, door: {
+	// A cold start and an archive both wait for admission before launching the guest.
+	const admit = async (input: Parameters<typeof acquireAgent>[0]) => {
+		const started = performance.now();
+		console.info("Requesting an agent place");
+		const place = await acquireAgent({ ...input, onQueued: () => console.info("Waiting for a free agent place") });
+		console.info("Received an agent place", { ms: Math.round(performance.now() - started) });
+		return place;
+	};
+	const options = { root, project, channel, container, ...(container ? { admit } : {}), log: console.info, door: {
 		async arrived(arrival: Parameters<typeof bringIn>[2]) { await bringIn(project, channel, arrival); },
 	} };
 	let set = isolates(options);
