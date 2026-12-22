@@ -32,33 +32,22 @@ import { resolveStoreLocation } from "@neuve/records-core/capture";
 import { SharedWork } from "@neuve/records-core/shared-work";
 
 import { agentRef, type DoorResult, receiveFromIsolate } from "./door";
-import { isolateRuntime, localContainer } from "./isolate-runtime";
+import { type Container, isolateRuntime, localContainer } from "./isolate-runtime";
 import { tail } from "./tail";
 
 import { MAX_LINE, MAX_NEUVE_LINE } from "./isolate-wire";
 import { answerNeuve, NeuveCall, redactNeuveOutput, type NeuveHost } from "./isolate-neuve";
 import { boundPushOutput, pushOutcomeLog } from "./push-outcomes";
 import { isolateScript } from "./isolate-bundle" with { type: "macro" };
+import recipe from "../guest/Containerfile" with { type: "text" };
 
 const SERVER = isolateScript("isolate-server");
 const SHIM = "#!/usr/bin/env bun\n" + isolateScript("isolate-shim");
-/**
- * The Codex whose execution server runs a Codex agent's commands and file edits in the VM. Nothing
- * checks it against the host's Codex at run time; its protocol is experimental, so a change to
- * either is tried live against the other first.
- */
-const CODEX = "0.174.0";
 /** Where every isolate sees its project's read-only mirror and the server script. */
 const MIRROR = "/neuve/mirror";
 const SERVER_DIR = "/neuve/server";
-const IMAGE = [
-	"FROM oven/bun:1.4.4",
-	"RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*",
-	// Linux bind mounts retain the host user's uid. Only these read-only Git mirrors belong to that user.
-	`RUN git config --system --add safe.directory ${MIRROR} && git config --system --add safe.directory '${MIRROR}/modules/*'`,
-	`RUN bun add --global @openai/codex@${CODEX}`,
-	"",
-].join("\n");
+/** The first stage supplies every VM's tools. Only the pod builds the disk and kernel stages. */
+const IMAGE = recipe.split("\nFROM ", 1)[0]!;
 /** This repository's test suite needed 8 GiB inside a micro-VM; 4 GiB was killed for memory. */
 const MEMORY = "8G";
 /** A cold Bun process under nested KVM can take over twenty seconds to answer its first ping. */
@@ -101,8 +90,8 @@ export type IsolateOptions = {
 	/** Recheck a remote command when it starts outside the folder Codex reported to its hook. */
 	checkCommand?(chat: number, lane: string, command: string, folder: string, call: string, signal: AbortSignal): Promise<string | undefined>;
 	neuve?: NeuveHost;
-	/** The local container command. */
-	container?: string;
+	/** The native container command or a hosted workspace's VM selection. */
+	container?: Container;
 	/** How often the host pings an isolate's server, by default on Ace's workspace schedule. */
 	ping?: number;
 	/** Where a chat's commits go after each shell call. Without it, nothing leaves an isolate. */
@@ -137,8 +126,9 @@ export function agentName(channel: string, chat: number, cwd: string): string {
 
 /** The micro-VM that holds a chat's isolate. */
 export const isolateName = (channel: string, chat: number) => `neuve-${digest(channel).slice(0, 12)}-${chat}`;
-/** The project's mirror, shared read-only by every isolate of every channel on the project. */
-const mirrorOf = (root: string, project: string) => join(root, "mirrors", `${digest(project)}.git`);
+/** A read-only project mirror exposes every object it has, including drafts. Hosted agents each get their own. */
+const mirrorOf = (root: string, project: string, container: Container, name: string) =>
+	join(root, "mirrors", `${typeof container === "object" ? name : digest(project)}.git`);
 /** Where the host lists the folders it cloned into an isolate, NUL-separated, so any process can tear it down. */
 const clonesOf = (root: string, isolate: string) => join(root, "clones", isolate);
 /** Where an isolate's work waits for the next isolate that clones the same place. */
@@ -204,13 +194,18 @@ async function submodules(project: string, mirror: string, at: () => Promise<str
 	return found;
 }
 
-/** Makes a submodule's mirror ready and brings its repository's branches into it. */
-async function seed({ repository, mirror }: Submodule, signal?: AbortSignal): Promise<void> {
-	if (!existsSync(mirror)) {
-		await mkdir(mirror, { recursive: true });
+/** Clones borrow objects from their read-only mirror, so it must never prune them. */
+async function prepareMirror(mirror: string, signal?: AbortSignal) {
+	if (!existsSync(join(mirror, "HEAD"))) {
 		await must(["git", "init", "--bare", "--quiet", mirror], undefined, signal);
 		await must(["git", "-C", mirror, "config", "gc.pruneExpire", "never"], undefined, signal);
 	}
+}
+
+/** Hosted agents receive only the submodule commit or snapshot linked by their own clone. */
+async function seed({ repository, mirror }: Submodule, hosted: boolean, signal?: AbortSignal): Promise<void> {
+	await prepareMirror(mirror, signal);
+	if (hosted) return;
 	await must(["git", "-C", mirror, "-c", "core.hooksPath=/dev/null", "fetch", "--quiet", "--no-tags", repository,
 		"+refs/heads/*:refs/heads/*", "+refs/remotes/*:refs/remotes/*"], undefined, signal);
 }
@@ -541,7 +536,7 @@ export type TeardownOptions = {
 	chat: number;
 	admit?: AdmitIsolate;
 	lanes?: Lanes;
-	container?: string;
+	container?: Container;
 	/** The runtime can't be asked, so only what the host holds of the isolate is cleaned up. */
 	absent?: boolean;
 	/** With `absent`, as a delete asks: once every chat's work is saved, the VMs are left to the runtime's own tooling and the host's lists of their clones go. */
@@ -603,7 +598,7 @@ async function sentSnapshot(project: string, channel: string, chat: number, cwd:
  */
 export async function teardown({ root, channel, project, chat, lanes, admit, container = localContainer, absent = false, left = false, log, signal }: TeardownOptions): Promise<Teardown> {
 	const name = isolateName(channel, chat);
-	const mirror = mirrorOf(root, project);
+	const mirror = mirrorOf(root, project, container, name);
 	/** The submodule mirrors this teardown saved into, whose chat refs go with the project's. */
 	const touched = new Set<string>();
 	const started = performance.now();
@@ -612,7 +607,7 @@ export async function teardown({ root, channel, project, chat, lanes, admit, con
 	const inspect = () => runtime.state(name, channel, chat, argv => run(argv, undefined, signal));
 	let state = absent ? undefined : await inspect();
 	const place = state && state !== "missing" && state !== "running"
-		? await admit?.({ chat, folder: project, command: `${container} start ${name}`, signal: signal ?? new AbortController().signal })
+		? await admit?.({ chat, folder: project, command: `${runtime.name} start ${name}`, signal: signal ?? new AbortController().signal })
 		: undefined;
 	await using _place = place && { [Symbol.asyncDispose]: async () => place.release() };
 	// A stopped guest can disappear or be replaced while its snapshot waits for capacity.
@@ -650,7 +645,7 @@ export async function teardown({ root, channel, project, chat, lanes, admit, con
 				}
 				for (const module of await submodules(project, mirror, async () => (await source(project, lanes, cwd)).commit, missing, signal)) {
 					const clone = `${cwd}/${module.path}`;
-					await seed(module, signal);
+					await seed(module, typeof container === "object", signal);
 					touched.add(module.mirror);
 					const saved = await run([...cli, "exec", name, "sh", "-c", SNAPSHOT_SCRIPT, "sh", clone, `${MIRROR}/modules/${module.name}`], undefined, signal);
 					if (saved.code !== 0) return await kept(`Its clone of ${clone} ${saved.code === 3 ? saved.stderr.trim() : `could not be saved: ${saved.stderr.trim() || `exit ${saved.code}`}`}.`);
@@ -738,6 +733,7 @@ export async function teardown({ root, channel, project, chat, lanes, admit, con
 		for (const ref of refs.split("\n").filter(Boolean)) await must(["git", "-C", repository, "update-ref", "-d", ref], undefined, signal);
 	}
 	if (absent) return { kept: `Its VM can only be removed with ${runtime.name}, which isn't running.`, saved: true };
+	if (typeof container === "object") await rm(mirror, { recursive: true, force: true });
 	await rm(clonesOf(root, name), { force: true });
 	log("info", "isolate.torn.down", { chat, isolate: name, ms: Math.round(performance.now() - started) });
 	return {};
@@ -815,7 +811,7 @@ export async function teardownChannel(options: Omit<TeardownOptions, "chat">): P
 }
 
 /** The chats whose isolates `channel` has, by its VMs' labels; with `running`, only those running. */
-async function channelChats(channel: string, container: string, running: boolean, signal?: AbortSignal): Promise<number[]> {
+async function channelChats(channel: string, container: Container, running: boolean, signal?: AbortSignal): Promise<number[]> {
 	const runtime = isolateRuntime(container);
 	const listed = await runtime.list(args => must([...runtime.cli, ...args], undefined, signal), channel);
 	return listed.flatMap(({ configuration: { id, labels }, status }) => {
@@ -829,13 +825,15 @@ async function channelChats(channel: string, container: string, running: boolean
 export function isolates({ root, channel, project, lanes, shared = [], container = localContainer, ping = PING_INTERVAL, door, admit, checkCommand, neuve, log }: IsolateOptions): Isolates {
 	const runtime = isolateRuntime(container);
 	const { cli } = runtime;
-	const unavailable = "This chat's isolate could not start, so nothing ran. " + (container === "docker"
+	const hosted = typeof container === "object";
+	const unavailable = "This chat's isolate could not start, so nothing ran. " + (hosted
+		? "Check the hosted VM runtime." : container === "docker"
 		? "Check local Docker, Kata Containers and KVM."
 		: "Apple's container has to be running: container system start");
 	let pushLog: ReturnType<typeof pushOutcomeLog> | undefined;
 	const image = `neuve-isolate:${digest(IMAGE)}`;
 	const server = `${digest(SERVER + SHIM)}.js`;
-	const mirror = mirrorOf(root, project);
+	const mirrorFor = (name: string) => mirrorOf(root, project, container, name);
 	const preparing = new SharedWork<void, unknown>();
 	const tearing = new SharedWork<Teardown, unknown>();
 	let fetching = Promise.resolve();
@@ -846,12 +844,16 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 	 * Makes the image, the server script and the mirror ready: one run shared by every start that
 	 * needs it, which ends when the last start waiting on it leaves.
 	 */
-	const prepare = async (signal: AbortSignal) => {
-		const { outcome } = await preparing.run({ scope: "isolate", key: "prepare", signal, run: async (shared) => {
-			await prepareOnce(shared);
+	const once = async (key: string, signal: AbortSignal, prepare: (shared: AbortSignal) => Promise<void>) => {
+		const { outcome } = await preparing.run({ scope: "isolate", key, signal, run: async (shared) => {
+			await prepare(shared);
 			return { kind: "succeeded", value: undefined };
 		} });
 		if (outcome.kind === "failed") throw outcome.error;
+	};
+	const prepare = async (mirror: string, signal: AbortSignal) => {
+		await once("image", signal, prepareOnce);
+		await once(mirror, signal, shared => prepareMirror(mirror, shared));
 	};
 	const prepareOnce = async (signal: AbortSignal) => {
 		const serverFile = join(root, "server", server);
@@ -863,7 +865,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			await writeFile(temporary, SERVER);
 			await rename(temporary, serverFile);
 		}
-		if ((await run([...cli, "image", "inspect", image], undefined, signal)).code !== 0) {
+		if (!runtime.kvm && (await run([...cli, "image", "inspect", image], undefined, signal)).code !== 0) {
 			const recipe = join(root, "image", digest(IMAGE));
 			await mkdir(recipe, { recursive: true });
 			await writeFile(join(recipe, "Containerfile"), IMAGE);
@@ -871,28 +873,19 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			await must(runtime.build(image, recipe), undefined, signal);
 			log("info", "isolate.image", { image, ms: Math.round(performance.now() - started) });
 		}
-		if (!existsSync(mirror)) {
-			await mkdir(join(root, "mirrors"), { recursive: true });
-			await must(["git", "init", "--bare", "--quiet", mirror], undefined, signal);
-			// Clones borrow the mirror's objects, so it must never drop one.
-			await must(["git", "-C", mirror, "config", "gc.pruneExpire", "never"], undefined, signal);
-		}
 	};
 
 	/**
 	 * Fetches `refspecs` from the host folder `from` into the mirror, one fetch at a time. Once
 	 * `signal` aborts, its caller stops waiting and its fetch is killed or never starts.
 	 */
-	const fetchInto = (from: string, signal: AbortSignal, ...refspecs: string[]) => {
+	const fetchInto = (mirror: string, from: string, signal: AbortSignal, ...refspecs: string[]) => {
 		const next = fetching.then(() => signal.aborted ? undefined : must([
-			"git", "-C", mirror, "-c", "core.hooksPath=/dev/null", "fetch", "--quiet", "--no-tags", from, ...refspecs,
+			"git", "-C", mirror, "-c", "core.hooksPath=/dev/null", "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", from, ...refspecs,
 		], undefined, signal).then(() => undefined));
 		fetching = next.catch(() => undefined);
 		return until(next, signal);
 	};
-	/** Brings `folder`'s commit and the project's branches into the mirror. */
-	const fetch = (folder: string, name: string, signal: AbortSignal) =>
-		fetchInto(folder, signal, `+HEAD:refs/neuve/isolates/${name}`, "+refs/heads/*:refs/heads/*");
 
 	/** The snapshot an earlier isolate left under `key`, and the commit it was saved on. */
 	const saved = async (key: string) => {
@@ -924,6 +917,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 	class Isolate {
 		readonly link = new Link(randomUUID());
 		readonly name: string;
+		readonly mirror: string;
 		calls = 0;
 		#server?: Bun.Subprocess<"pipe", "pipe", "pipe">;
 		#clones = new Set<string>();
@@ -934,6 +928,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 
 		constructor(readonly chat: ConversationId) {
 			this.name = isolateName(channel, chat);
+			this.mirror = mirrorFor(this.name);
 		}
 
 		/** Aborted when the isolate is cut off. */
@@ -977,7 +972,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				if (!existingOnly && this.link.attached && this.#clones.has(cwd)) return;
 				const started = performance.now();
 				const signal = AbortSignal.any([this.#cut.signal, closing.signal]);
-				const place = this.#place ?? await admit?.({ chat: this.chat, folder: project, command: `${container} exec ${this.name}`, signal });
+				const place = this.#place ?? await admit?.({ chat: this.chat, folder: project, command: `${runtime.name} exec ${this.name}`, signal });
 				let state: string;
 				try {
 					signal.throwIfAborted();
@@ -999,7 +994,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 						throw error;
 					}
 					// A VM made by an earlier build lacks this build's server script.
-					await prepare(signal);
+					await prepare(this.mirror, signal);
 					this.#open();
 				}
 				if (existingOnly) return;
@@ -1018,17 +1013,14 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		}
 
 		async #create(signal: AbortSignal): Promise<void> {
-			await prepare(signal);
+			await prepare(this.mirror, signal);
 			const mounts = [
-				{ source: mirror, target: MIRROR },
+				{ source: this.mirror, target: MIRROR },
 				{ source: join(root, "server"), target: SERVER_DIR },
 				...shared.filter(({ source }) => existsSync(source)),
-			].flatMap(({ source, target }) => ["-v", `${source}:${target}:ro`]);
-			await runtime.create(root, [
-				"--name", this.name, "--memory", MEMORY,
-				"--label", `neuve.channel=${channel}`, "--label", `neuve.chat=${this.chat}`,
-				...mounts, image, "sleep", "infinity",
-			], (args, cleanup) => must([...cli, ...args], undefined, cleanup ?? signal));
+			];
+			await runtime.create(root, { name: this.name, memory: MEMORY, channel, chat: this.chat, image, mounts },
+				(args, cleanup) => must([...cli, ...args], undefined, cleanup ?? signal));
 			log("info", "isolate.create", { chat: this.chat, isolate: this.name, image, runtime: runtime.name });
 		}
 
@@ -1189,8 +1181,10 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			const restore = found && !behind ? found : undefined;
 			const author = await Promise.all(["user.name", "user.email"].map(async (key) =>
 				(await run(["git", "-C", config, "config", "--get", key])).stdout.trim()));
-			await prepare(signal);
-			await fetch(from, this.name, signal);
+			const { mirror } = this;
+			await prepare(mirror, signal);
+			const heads = hosted ? (branch ? [`+${commit}:refs/heads/${branch}`] : []) : ["+refs/heads/*:refs/heads/*"];
+			await fetchInto(mirror, from, signal, `+${hosted ? commit : "HEAD"}:refs/neuve/isolates/${this.name}`, ...heads);
 			let published: Parameters<typeof cloneScript>[1];
 			const push = pushBranch(lanes, cwd);
 			if (push) {
@@ -1198,12 +1192,12 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				const { stdout } = await run(["git", "-C", project, "rev-parse", "--verify", "--quiet", `${tracking}^{commit}`], undefined, signal);
 				const tip = stdout.trim();
 				if (tip) {
-					await fetchInto(project, signal, `+${tip}:${tracking}`);
+					await fetchInto(mirror, project, signal, `+${tip}:${tracking}`);
 					published = { branch: push, tip };
 				}
 			}
 			// The isolate's own ref keeps the snapshot in the mirror while the clone borrows it.
-			if (restore) await fetchInto(project, signal, `+${restore.ref}:refs/neuve/isolates/${this.name}`);
+			if (restore) await fetchInto(mirror, project, signal, `+${restore.ref}:refs/neuve/isolates/${this.name}`);
 			// Each submodule the person set up is cloned from its mirror, at the commit the folder's
 			// commit names, or with the snapshot saved beside the folder's; one the person's repository
 			// lacks the commit of is left uncloned.
@@ -1211,7 +1205,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			const inner: (Submodule & { start: string; snapshot: string })[] = [];
 			const missing = (submodule: string) => log("warn", "isolate.submodule.skipped", { chat: this.chat, isolate: this.name, cwd, submodule });
 			for (const module of await submodules(project, mirror, async () => start, missing, signal)) {
-				await seed(module, signal);
+				await seed(module, hosted, signal);
 				const snapshot = restore ? (await run(["git", "-C", module.repository, "rev-parse", "--verify", "--quiet", `${restore.ref}^{commit}`], undefined, signal)).stdout.trim() : "";
 				const linked = snapshot ? `${snapshot}^1` : (await must(["git", "-C", project, "rev-parse", `${start}:${module.path}`], undefined, signal));
 				// The isolate's own ref keeps that commit in the mirror while the clone borrows it.
@@ -1816,6 +1810,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			try {
 				await this.#loadPushOutcomes();
 				const started = performance.now();
+				const { mirror } = this;
 				const result = await receiveFromIsolate({
 					isolate: this.name, clone: cwd, container, repository: mirror,
 					chat: agentName(channel, this.chat, cwd),
@@ -1879,7 +1874,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					if (moved.code === 2 && next) {
 						const tracking = `refs/remotes/origin/${ref.slice("refs/heads/".length)}`;
 						try {
-							await fetchInto(project, closing.signal, `+${next}:${tracking}`);
+							await fetchInto(this.mirror, project, closing.signal, `+${next}:${tracking}`);
 							moved = await run(command);
 						} catch (error) {
 							log("warn", "isolate.outbox.reset.failed", { chat: this.chat, cwd, ref, message: String(error) });
@@ -1911,6 +1906,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		 * chat's commit. When it can't be made or sent, the project's copy goes, so no stale work is read.
 		 */
 		async #pushWork(cwd: string): Promise<void> {
+			const { mirror } = this;
 			const signal = this.#cut.signal;
 			const ref = chatRefs(channel, this.chat, cwd).work;
 			const made = await run([...cli, "exec", this.name, "sh", "-c", WORK_SCRIPT, "sh", cwd], undefined, signal);
@@ -2110,8 +2106,12 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			}
 		},
 		async landed(ref) {
-			await prepare(closing.signal);
-			await fetchInto(project, closing.signal, `+${ref}:${ref}`);
+			const targets = hosted ? (await channelChats(channel, container, false, closing.signal)).map(chat => isolateName(channel, chat)) : [""];
+			for (const name of targets) {
+				const mirror = mirrorFor(name);
+				await prepare(mirror, closing.signal);
+				await fetchInto(mirror, project, closing.signal, `+${ref}:${ref}`);
+			}
 		},
 	};
 }

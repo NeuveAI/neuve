@@ -7,6 +7,7 @@ on:
       - "apps/neuve-cli/src/apple-container.ts"
       - "apps/neuve-cli/tests/ace-isolation.test.ts"
       - "apps/neuve-host/tests/isolate-runtime.test.ts"
+      - "apps/neuve-host/guest/**"
       - "apps/neuve-host/src/arrivals.ts"
       - "apps/neuve-host/src/door.ts"
       - "apps/neuve-cli/src/workspace-runtime.ts"
@@ -17,6 +18,29 @@ concurrency:
   group: isolates-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  hosted:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
+      - name: Build the non-root controller and its guest disk
+        run: |
+          test -c /dev/kvm
+          python3 -B apps/neuve-host/guest/test_guest.py
+          docker build --file apps/neuve-host/guest/Containerfile --tag neuve-controller .
+      - run: bun --no-env-file install --frozen-lockfile
+      - name: Boot two hosted guests and verify private clones, recovery and teardown
+        run: |
+          docker run --rm --init --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --device /dev/kvm:/dev/kvm:rw --group-add "$(stat -c %g /dev/kvm)" \
+            --mount "type=bind,src=$PWD,dst=$PWD,readonly" --workdir "$PWD" --tmpfs /tmp:exec,nosuid,nodev \
+            --env HOME=/tmp --env NEUVE_MODE=check --env NEUVE_TEST_MICROVM=1 --env NEUVE_TEST_MICROVM_RUNTIME=kvm \
+            neuve-controller bun scripts/test-budget.ts apps/neuve-host/tests/isolate-runtime.test.ts
   kata:
     runs-on: ubuntu-24.04
     # Allow for setup and guest disposal outside the live test's 15-minute deadline.

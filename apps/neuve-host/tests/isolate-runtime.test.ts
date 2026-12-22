@@ -9,6 +9,26 @@ import { bringIn } from "../src/arrivals";
 import { isolateName, isolates, teardownChannel } from "../src/isolate";
 import { isolateRuntime } from "../src/isolate-runtime";
 
+const guest = { name: isolateName("channel", 1), memory: "8G", channel: "channel", chat: 1, image: "image", mounts: [] };
+
+// A pod without the device must fail before it can delegate anything to a host process.
+test("the hosted KVM runtime never consults a Docker socket or retries a failed VM on another runtime", async () => {
+	const root = "/state/hosted workspace";
+	const runtime = isolateRuntime({ root, acceleration: "kvm" });
+	expect(runtime.cli).toEqual(["/usr/bin/python3", "-I", "/opt/neuve/guest/guest.py", root, "kvm"]);
+	const { name } = guest;
+	const calls: string[][] = [];
+	await expect(runtime.create(root, guest, async args => {
+		calls.push(args);
+		if (args[0] === "start") throw new Error("KVM unavailable");
+		return "";
+	})).rejects.toThrow("KVM unavailable");
+	expect(calls.map(args => args[0])).toEqual(["create", "start", "remove"]);
+	const missing = (stderr: string) => runtime.state(name, "channel", 1, async () => ({ code: 1, stdout: "", stderr }));
+	expect(await missing("Guest not found")).toBe("missing");
+	await expect(missing("KVM device not found")).rejects.toThrow("KVM device not found");
+});
+
 // A Docker name is shared with every other workload on the machine. Only the matching Kata VM may be resumed.
 test("Docker inspection distinguishes an absent isolate from a failed lookup and refuses an unrelated container", async () => {
 	const runtime = isolateRuntime("docker");
@@ -56,7 +76,7 @@ test("a failed Kata start removes only its newly created guest and a name collis
 	const runtime = isolateRuntime("docker");
 	const id = "b".repeat(64);
 	const calls: string[][] = [];
-	const create = (collision: boolean) => runtime.create("/isolates", ["--name", "chat"], async args => {
+	const create = (collision: boolean) => runtime.create("/isolates", guest, async args => {
 		calls.push(args);
 		if (args.includes("create")) {
 			if (collision) throw new Error("name in use");
@@ -80,7 +100,7 @@ test.skipIf(process.platform !== "linux")("a new guest with a shared or missing 
 	const host = await readFile("/proc/sys/kernel/random/boot_id", "utf8");
 	for (const boot of [host, ""]) {
 		const calls: string[][] = [];
-		const create = runtime.create("/isolates", ["--name", "chat"], async args => {
+		const create = runtime.create("/isolates", guest, async args => {
 			calls.push(args);
 			if (args.includes("create")) return id;
 			return args[0] === "exec" ? boot : "";
@@ -95,13 +115,14 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 	const root = await realpath(await mkdtemp(join(tmpdir(), "neuve-vm-")));
 	const project = join(root, "project with spaces");
 	const channel = randomUUID();
-	const runtime = isolateRuntime();
+	const container = process.env.NEUVE_TEST_MICROVM_RUNTIME === "kvm" ? { root, acceleration: "kvm" as const } : undefined;
+	const runtime = isolateRuntime(container);
 	const git = (...args: string[]) => {
 		const result = Bun.spawnSync(["git", "-C", project, ...args]);
 		if (!result.success) throw new Error(result.stderr.toString());
 		return result.stdout.toString().trim();
 	};
-	const options = { root, project, channel, log: console.info, door: {
+	const options = { root, project, channel, container, log: console.info, door: {
 		async arrived(arrival: Parameters<typeof bringIn>[2]) { await bringIn(project, channel, arrival); },
 	} };
 	const set = isolates(options);
@@ -143,11 +164,14 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 	await exec(1, "test ! -w /neuve/mirror && test ! -w /neuve/server && echo saved > note && git add note && git commit -qm saved && echo draft > next && echo inner > deps/lib/work");
 	expect(git("show", set.ref(1, project) + ":note")).toBe("saved");
 	expect(git("status", "--porcelain", "--ignore-submodules=none")).toBe("");
-	await set.idle(1);
-	const second = await exec(2, "test ! -e note && test ! -e next && test ! -e deps/lib/work && " + boot);
+	const secret = container && git("rev-parse", set.work(1, project));
+	if (!container) await set.idle(1);
+	const privateWork = container ? `! git cat-file -e ${secret} 2>/dev/null && ! touch /neuve/mirror/probe 2>/dev/null && ! touch /neuve/server/probe 2>/dev/null && ` : "";
+	const second = await exec(2, "test ! -e note && test ! -e next && test ! -e deps/lib/work && " + privateWork + boot);
 	expect(second).toMatch(/^[a-f0-9-]{36}$/);
 	expect(second).not.toBe(first);
 	await set.idle(2);
+	if (container) await set.idle(1);
 	const [resumed, draft, inner] = (await exec(1, boot + " && cat next deps/lib/work")).split("\n");
 	expect(resumed).toMatch(/^[a-f0-9-]{36}$/);
 	expect(resumed).not.toBe(first);

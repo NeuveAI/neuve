@@ -1,0 +1,246 @@
+"""One private KVM disk and one SSH command stream for each hosted chat."""
+
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import select
+import shlex
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+
+BUNDLE = Path("/opt/neuve/guest")
+QEMU = "/usr/bin/qemu-system-x86_64"
+SSH = ["/usr/bin/ssh", "-F", "/dev/null", "-S", "control", "-T", "-oBatchMode=yes", "-oIdentityAgent=none"]
+NAME = re.compile(r"neuve-[a-f0-9]{12}-[1-9][0-9]*")
+
+
+def available():
+    if platform.machine() != "x86_64" or os.geteuid() == 0:
+        raise ValueError("A non-root x86_64 KVM controller is required")
+    for item in ["vmlinuz", "initrd", "root.qcow2"]:
+        if not (BUNDLE / item).is_file() or os.access(BUNDLE / item, os.W_OK):
+            raise ValueError(f"Missing or writable guest image component {item}")
+    for path in [QEMU, "/usr/bin/ssh", "/usr/bin/ssh-keygen", "/usr/bin/cp"]:
+        if not os.access(path, os.X_OK):
+            raise ValueError(f"Missing {path}")
+    with open("/dev/kvm", "r+b", buffering=0) as device:
+        # KVM_GET_API_VERSION, the stable Linux userspace address and ABI.
+        if fcntl.ioctl(device, 0xAE00) != 12:
+            raise ValueError("Unsupported KVM API")
+
+
+def shares(root, name, spec):
+    """The VM sees its own export, the controller's public scripts and optional installed skills."""
+    channel = hashlib.sha256(spec["channel"].encode()).hexdigest()[:12]
+    if spec["name"] != name or name != f"neuve-{channel}-{spec['chat']}" or spec["memory"] != "8G":
+        raise ValueError("The VM identity or resources do not match")
+    allowed = [(root / "mirrors" / f"{name}.git", "/neuve/mirror"), (root / "server", "/neuve/server")]
+    mounts = spec["mounts"]
+    if len(mounts) == 3:
+        skills = root.parent / "skills"
+        allowed.append((skills, str(skills)))
+    if len(mounts) != len(allowed):
+        raise ValueError("Unexpected guest mounts")
+    for mount, (source, target) in zip(mounts, allowed):
+        if (mount != {"source": str(source), "target": target} or source.resolve(strict=True) != source
+                or not source.is_dir() or any(c in target for c in "\t\r\n")):
+            raise ValueError("Unexpected guest share")
+    return allowed
+
+
+def create(root, path, spec):
+    available()
+    mounts = shares(root, path.name, spec)
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        folder = Path(tmp)
+        boot = folder / "boot"
+        boot.mkdir()
+        (folder / "machine.json").write_text(json.dumps(spec))
+        # A standalone sparse copy survives replacement of the controller's immutable base image.
+        subprocess.run(["/usr/bin/cp", "--sparse=always", "--reflink=auto", BUNDLE / "root.qcow2",
+                        folder / "disk.qcow2"], check=True)
+        for key in [boot / "host", folder / "client"]:
+            subprocess.run(["/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key], check=True)
+        (folder / "client.pub").rename(boot / "authorized_keys")
+        (folder / "known_hosts").write_text("guest " + (boot / "host.pub").read_text())
+        (boot / "mounts").write_text("".join(f"share{i} {target}\n" for i, (_, target) in enumerate(mounts)))
+        folder.rename(path)
+
+
+def process(path):
+    """Return a live pidfd only for this disk's QEMU, including after a controller restart."""
+    try:
+        pid = int((path / "pid").read_text())
+        fd = os.pidfd_open(pid)
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+    proc = Path("/proc") / str(pid)
+    try:
+        if (not select.select([fd], [], [], 0)[0] and (proc / "exe").samefile(QEMU)
+                and os.fsencode(path / "pid") in (proc / "cmdline").read_bytes().split(b"\0")):
+            return fd
+    except (FileNotFoundError, ProcessLookupError):
+        pass
+    os.close(fd)
+    return None
+
+
+def inspect(path):
+    spec = json.loads((path / "machine.json").read_text())
+    labels = {"neuve.channel": spec["channel"], "neuve.chat": str(spec["chat"])}
+    fd = process(path)
+    if fd is not None:
+        os.close(fd)
+    return {"configuration": {"id": path.name, "labels": labels},
+            "status": {"state": "running" if fd is not None else "stopped"}}
+
+
+def qemu(path, mounts, fd):
+    # QEMU escapes a literal comma in a key-value option by doubling it.
+    def option(file):
+        return str(file).replace(",", ",,")
+
+    args = [
+        QEMU, "-nodefaults", "-no-user-config", "-display", "none", "-serial", "null", "-nic", "none",
+        "-no-reboot", "-daemonize", "-pidfile", str(path / "pid"), "-name", path.name,
+        "-machine", "q35,accel=kvm", "-cpu", "host", "-smp", "2", "-m", "8G",
+        "-kernel", str(BUNDLE / "vmlinuz"), "-initrd", str(BUNDLE / "initrd"),
+        "-append", "root=/dev/vda rw rootfstype=ext4 init=/sbin/neuve-init console=ttyS0 panic=1",
+        "-drive", f"file={option(path / 'disk.qcow2')},format=qcow2,if=virtio",
+        "-device", "virtio-rng-pci", "-device", "virtio-serial-pci",
+        "-chardev", f"socket,id=ssh,fd={fd},server=off",
+        "-device", "virtserialport,nr=1,chardev=ssh,name=ssh",
+        "-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny",
+    ]
+    exports = [("boot", path / "boot")] + [(f"share{i}", source) for i, (source, _) in enumerate(mounts)]
+    for tag, source in exports:
+        args += ["-virtfs", f"local,path={option(source)},mount_tag={tag},security_model=none,readonly=on"]
+    return args
+
+
+def boot():
+    """Pass the virtio-serial connection to OpenSSH once the guest has opened its endpoint."""
+    path = Path.cwd()
+    mounts = shares(path.parent.parent, path.name, json.loads((path / "machine.json").read_text()))
+    client, device = socket.socketpair()
+    with device:
+        subprocess.run(qemu(path, mounts, device.fileno()), pass_fds=(device.fileno(),),
+                       stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL, check=True, timeout=30)
+    with client, socket.socket(fileno=1) as ssh:
+        client.settimeout(90)
+        if not client.recv(1, socket.MSG_PEEK):
+            raise ValueError("Guest stopped before opening its command port")
+        client.setblocking(True)
+        socket.send_fds(ssh, [b"\x00"], [client.fileno()])
+
+
+def start(path):
+    available()
+    fd = process(path)
+    if fd is not None:
+        os.close(fd)
+        raise ValueError("Guest already running")
+    (path / "control").unlink(missing_ok=True)
+    master = SSH + [
+        "-M", "-N", "-f", "-oIdentitiesOnly=yes", "-i", "client", "-oStrictHostKeyChecking=yes",
+        "-oGlobalKnownHostsFile=/dev/null", "-oUserKnownHostsFile=known_hosts", "-oUpdateHostKeys=no",
+        "-oProxyUseFdpass=yes", f"-oProxyCommand=/usr/bin/python3 -I {BUNDLE}/guest.py boot", "root@guest",
+    ]
+    # The detached master must never hold the caller's stdout or stderr pipe open.
+    with tempfile.TemporaryFile() as log:
+        try:
+            subprocess.run(master, cwd=path, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=log, timeout=130, check=True)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            stop(path)
+            log.seek(0)
+            raise ValueError("Guest boot failed: " + log.read(1024).decode(errors="replace")) from error
+
+
+def stop(path):
+    fd = process(path)
+    if fd is None:
+        return
+    try:
+        # Closing the single stream asks PID 1 to sync and power off.
+        subprocess.run(SSH + ["-O", "exit", "-oProxyCommand=false", "root@guest"], cwd=path,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+        if not select.select([fd], [], [], 8)[0]:
+            signal.pidfd_send_signal(fd, signal.SIGTERM)
+            if not select.select([fd], [], [], 5)[0]:
+                raise ValueError("Guest failed to stop, retaining its disk")
+    finally:
+        os.close(fd)
+
+
+def run(argv):
+    if argv == ["boot"]:
+        boot()
+        return
+    directory, acceleration, action, *args = argv
+    root = Path(directory)
+    if acceleration != "kvm" or not root.is_absolute() or root.resolve(strict=True) != root:
+        raise ValueError("Invalid guest runtime or state root")
+    if action == "check":
+        if not root.is_dir() or not os.access(root, os.W_OK | os.X_OK):
+            raise ValueError("The controller cannot create its guest state")
+        available()
+        return
+    guests = root / "guests"
+    guests.mkdir(mode=0o700, exist_ok=True)
+    if guests.is_symlink():
+        raise ValueError("Invalid guest directory")
+    if action == "list":
+        print(json.dumps([inspect(path) for path in guests.iterdir() if NAME.fullmatch(path.name) and not path.is_symlink()]))
+        return
+    prefix = ""
+    if action == "exec":
+        if args[0] in ("-i", "--interactive"):
+            args.pop(0)
+        if args[0] == "-w":
+            prefix = f"cd -- {shlex.quote(args[1])} && "
+            args = args[2:]
+    if action == "stop" and args[:2] == ["--time", "1"]:
+        args = args[2:]
+    name, *rest = args
+    if not NAME.fullmatch(name):
+        raise ValueError("Invalid guest name")
+    path = guests / name
+    if path.resolve() != path:
+        raise ValueError("Invalid guest directory")
+    if action == "create":
+        create(root, path, json.loads(rest[0]))
+    elif not path.is_dir():
+        raise ValueError("Guest not found")
+    elif action == "inspect":
+        print(json.dumps([inspect(path)]))
+    elif action == "start":
+        start(path)
+    elif action == "exec":
+        os.chdir(path)
+        # With no control socket the only possible connection attempt runs /usr/bin/false.
+        os.execv(SSH[0], SSH + ["-oProxyCommand=false", "root@guest", prefix + "exec " + shlex.join(rest)])
+    elif action in ("stop", "remove"):
+        stop(path)
+        if action == "remove":
+            shutil.rmtree(path)
+    else:
+        raise ValueError("Unknown guest operation")
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    os.environ.clear()
+    os.environ.update(PATH="/usr/bin:/bin", SHELL="/bin/sh", LC_ALL="C.UTF-8")
+    try:
+        run(sys.argv[1:])
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit(str(error))

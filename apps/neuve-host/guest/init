@@ -1,0 +1,30 @@
+#!/bin/sh
+# PID 1 serves a single authenticated connection. Losing it powers down this chat's guest.
+set -eu
+trap 'sync; /bin/busybox poweroff -f' EXIT
+mountpoint -q /proc || mount -t proc proc /proc
+mountpoint -q /sys || mount -t sysfs sys /sys
+mountpoint -q /dev || mount -t devtmpfs dev /dev
+mkdir -p /dev/pts /dev/shm /run /neuve
+mountpoint -q /dev/pts || mount -t devpts devpts /dev/pts
+mountpoint -q /dev/shm || mount -t tmpfs tmpfs /dev/shm
+mountpoint -q /run || mount -t tmpfs tmpfs /run
+mkdir -p /run/sshd /run/boot
+/bin/busybox ip link set lo up
+
+share() {
+    mkdir -p "$2"
+    mount -t 9p -o trans=virtio,version=9p2000.L,cache=none,ro,nodev,nosuid "$1" "$2"
+}
+share boot /run/boot
+while read -r tag target; do share "$tag" "$target"; done < /run/boot/mounts
+install -m 600 /run/boot/host /run/host
+install -m 600 /run/boot/authorized_keys /run/authorized_keys
+umount /run/boot
+
+exec 3<>/dev/vport0p1
+/usr/sbin/sshd -i -f /dev/null -h /run/host \
+    -o AuthorizedKeysFile=/run/authorized_keys -o AuthenticationMethods=publickey \
+    -o PasswordAuthentication=no -o PermitRootLogin=prohibit-password \
+    -o DisableForwarding=yes -o PermitTTY=no -o PermitUserEnvironment=no \
+    -o MaxSessions=64 <&3 >&3 3>&-
