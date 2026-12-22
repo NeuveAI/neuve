@@ -87,7 +87,7 @@ def live(pid):
     try:
         fd = os.pidfd_open(pid)
     except OSError as error:
-        if error.errno in (errno.ESRCH, errno.EINVAL):
+        if error.errno in (errno.ESRCH, errno.EINVAL, errno.ENOENT):
             return None
         raise
     if select.select([fd], [], [], 0)[0]:
