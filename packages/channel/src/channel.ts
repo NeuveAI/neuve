@@ -498,8 +498,8 @@ export class Channel {
 					const codexApp = "codexApp" in tool && typeof tool.codexApp === "string" ? tool.codexApp : undefined;
 					return [[tool.name, codexApp]];
 				})),
-			}, modelSettings.verify, options.people),
-			registry: visible,
+			}, modelSettings.verify),
+			registry: options.people ? room.hostedRegistry(visible) : visible,
 			settings: { get extensions() { return registry.snapshot().installed().filter(extension => extension.name !== query.name); } },
 			conversationCreated: clearInheritedQuery,
 			env: environmentFor,
@@ -1447,7 +1447,7 @@ export class Channel {
 		if (model && request.files?.length) await this.#options.prepareModels?.();
 		const selected = model && this.#options.models.getModel(model.provider, model.modelId);
 		if (selected) room.checkContext(selected, request);
-		const entry = room.draft(request.author, request.text, Date.now(), request);
+		const entry = room.draft(request.author, request.text, Date.now(), request, room.label(request.author, this.#options.people));
 		const existing = await this.#afterMentionStops(() => this.#harness.commit(async tx => {
 			if (requestId && value) {
 				const claimed = await this.#claimMessage(tx, conversation.id, requestId, value, mention);
@@ -1530,7 +1530,7 @@ export class Channel {
 			await stagePlanCommentBatch(tx, chat, requestId, batch);
 		};
 		const input: InputSubmissionDraft = {
-			type: "input", content: room.content(request.author, batch.message.text), whenBusy: "steer", requestId,
+			type: "input", content: room.content(request.author, batch.message.text, undefined, room.label(request.author, this.#options.people)), whenBusy: "steer", requestId,
 		};
 		const queuedParents = new Set(batch.items.flatMap(({ comment, reply }) =>
 			reply && comment.sent && comment.sent.entry === undefined ? [comment.sent.submission] : []));
@@ -1703,7 +1703,7 @@ export class Channel {
 		if (attended !== undefined && room.isAgent(author)) throw new ChannelRefusal("person_required", "Only a person can set the chat's attendance.");
 		const input: InputSubmissionDraft = {
 			type: "input",
-			content: room.content(request.author, request.text, request),
+			content: room.content(request.author, request.text, request, room.label(request.author, this.#options.people)),
 			whenBusy: "steer",
 			...(requestId ? { requestId } : {}),
 		};
@@ -1739,8 +1739,10 @@ export class Channel {
 
 	#invokeRefusal(author: string, shared: boolean) {
 		if (this.#canInvoke(author, shared)) return;
-		const owner = room.display(this.#options.owner, this.#options.people);
-		return new ChannelRefusal("agent_access_off", `Agent access is off in this channel, so only its owner, ${owner}, can ask its agents.`);
+		const { owner, people } = this.#options;
+		const name = people ? room.label(owner, people) : owner;
+		const who = name ? `its owner, ${name},` : "the channel owner";
+		return new ChannelRefusal("agent_access_off", `Agent access is off in this channel, so only ${who} can ask its agents.`);
 	}
 
 	async #mayInvoke(author: string) {
@@ -2132,7 +2134,7 @@ export class Channel {
 			return this.#modelSettings.auxiliary(kind, inputTokens, outputTokens, captured, agent?.model);
 		};
 		const { people } = this.#options;
-		const messages = people ? view.messages.map(message => room.attributed(message, author => room.display(author, people))) : view.messages;
+		const messages = people ? view.messages.map(message => room.attributed(message, true)) : view.messages;
 		for (const segment of segments(messages, !!live?.run)) {
 			for (const [index, group] of segment.groups.entries()) {
 				const key = group.calls[0]!.id;
