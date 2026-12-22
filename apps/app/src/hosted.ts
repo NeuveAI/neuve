@@ -23,6 +23,12 @@ export function ownScope(scope: string): string {
 	return hosted ? `${account}:${scope}` : scope;
 }
 
+/**
+ * Whether this page's person says who is on the team. Only a service whose owner manages it says so;
+ * it only decides what to show, since the service checks each change itself.
+ */
+export let teamOwner = false;
+
 let unmount = () => {};
 
 /**
@@ -71,6 +77,7 @@ export async function enter(leave: () => void): Promise<boolean> {
 	const response = await ask();
 	hosted = response.headers.get("x-neuve-hosted") === "1";
 	account = undefined;
+	teamOwner = false;
 	githubNames = !hosted || !response.headers.has("x-neuve-login");
 	if (!hosted) return true;
 	if (signedOut(response)) {
@@ -83,6 +90,7 @@ export async function enter(leave: () => void): Promise<boolean> {
 	if (!user) throw new Error(`The server answered HTTP ${response.status} without saying who signed in`);
 	keepFor(user);
 	account = user;
+	teamOwner = githubNames && response.ok && response.headers.get("x-neuve-team") === "owner";
 	// Another tab signed in as someone else, or signed out, while this one still shows its person.
 	window.addEventListener("storage", (event) => {
 		if (event.key === OWNER) restart();
@@ -128,6 +136,11 @@ function keepFor(user?: string) {
 		for (const key of Object.keys(store)) if (key !== THEME) store.removeItem(key);
 		if (user) store.setItem(OWNER, user);
 	}
+}
+
+/** Whether this browser is still this page's person's. Another tab may have signed in as someone else since. */
+export function ours(): boolean {
+	return localStorage.getItem(OWNER) === account;
 }
 
 /** Where sign-in starts; the service returns to the channel the address names. */

@@ -1105,6 +1105,7 @@ export function App() {
 							repo={linked || page === "issues" || page === "prs"}
 							onPage={go}
 							onSettings={() => setSettings(true)}
+							channel={shown}
 							onSignOut={hosted ? () => void leave() : undefined}
 						/>
 					}

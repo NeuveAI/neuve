@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import {
 	DropdownMenuItem,
@@ -13,30 +13,36 @@ import {
 import { IconHash, IconHome, IconIssue, IconPullRequest } from "@ace/ui/icons";
 
 import { desktop } from "./desktop";
-import { hosted } from "./hosted";
+import { hosted, teamOwner } from "./hosted";
+import { InviteTeammate } from "./team-members";
 import { share } from "./window-storage";
 
 export type Page = "dashboard" | "channels" | "issues" | "prs";
 export type PageNavigationOrigin = "startup" | "user";
 
-export function Navigation({ page, user, github, repo, onPage, onSettings, onSignOut }: {
+export function Navigation({ page, user, github, repo, channel, onPage, onSettings, onSignOut }: {
 	page: Page;
 	user: string;
 	/** Shows the owner's GitHub avatar; initials without one. Null where people don't have GitHub logins here. */
 	github?: string | null;
 	/** Whether the current project has a GitHub repository for Issues and Pull requests. */
 	repo: boolean;
+	/** The open channel's ID on a hosted service, for the link its team's owner shares. */
+	channel?: string;
 	onPage: (page: Page) => void;
 	onSettings: () => void;
 	/** Ends the browser's session on a hosted service; a person's own host has none to end. */
 	onSignOut?: () => void;
 }) {
+	const menu = useRef<HTMLButtonElement>(null);
+	const [inviting, setInviting] = useState(false);
 	return (
 		<Nav
 			// Until the host names its user, any initials would be a placeholder's, so Neuve's mark holds the place.
 			footer={user
 				? (
-					<UserMenu name={user} handle={github} side="right" onSettings={onSettings}>
+					<UserMenu ref={menu} name={user} handle={github} side="right" onSettings={onSettings}>
+						{teamOwner && <DropdownMenuItem onClick={() => setInviting(true)}>Invite teammate…</DropdownMenuItem>}
 						{onSignOut && <DropdownMenuItem onClick={onSignOut}>Sign out</DropdownMenuItem>}
 					</UserMenu>
 				)
@@ -103,6 +109,7 @@ export function Navigation({ page, user, github, repo, onPage, onSettings, onSig
 					</>
 				)}
 			</NavList>
+			{inviting && <InviteTeammate channel={channel} opener={menu} onClose={() => setInviting(false)} />}
 		</Nav>
 	);
 }
