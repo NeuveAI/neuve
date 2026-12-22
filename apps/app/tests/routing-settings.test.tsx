@@ -1,12 +1,13 @@
 // Why: the page drives the host's own routing operations and must send exactly what a person
 // chose. A server is listed and tested only on an explicit click, its key goes to the host and no
-// further, a rule reorder saves the whole policy with untouched restrictions kept, the preview
-// shows the host's reasons, a managed policy cannot be edited, and usage drills into decisions.
-// Limits show what a window has left precisely enough to judge a rule's remaining share against.
+// further, a listed model's limits never outlive the list they came from, a new server never
+// replaces a saved one, a rule reorder saves the whole policy with untouched restrictions kept, the
+// preview shows the host's reasons, a managed policy cannot be edited, and usage drills into
+// decisions. Limits show what a window has left precisely enough to judge a rule's remaining share against.
 import { afterEach, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
 
-import type { Endpoint, RouteDecision, RoutingPolicy, RoutingUsage, RoutingView } from "@ace/host/protocol";
+import type { DiscoveredModel, Endpoint, RouteDecision, RoutingPolicy, RoutingUsage, RoutingView } from "@ace/host/protocol";
 import type { AccountStatus, LimitWindow } from "@neuve/runtime/status";
 
 const dom = new JSDOM("<!doctype html><body></body>");
@@ -75,6 +76,11 @@ let preview: RouteDecision = decision;
 // While set, a preview or usage reply waits for it, carrying the answer the host had when asked.
 let previewHeld: Promise<void> | undefined;
 let usageHeld: Promise<void> | undefined;
+// What a server lists, a hold on its reply, a failure to list, and whether its test passes tools.
+let discovered: DiscoveredModel[] = [{ id: "llama" }, { id: "qwen" }];
+let discoverHeld: Promise<void> | undefined;
+let discoverFailure: string | undefined;
+let tools = true;
 const sent: { op: string; [key: string]: unknown }[] = [];
 const listeners = new Set<() => void>();
 mock.module("../src/host", () => ({
@@ -102,10 +108,17 @@ mock.module("../src/host", () => ({
 					await previewHeld;
 					return answer;
 				}
-				case "routing-discover":
-					return ["llama", "qwen"];
+				case "routing-discover": {
+					const answer = discovered;
+					await discoverHeld;
+					if (discoverFailure) throw new Error(discoverFailure);
+					return request.details ? answer : answer.map((model) => model.id);
+				}
 				case "routing-endpoint": {
-					const endpoint = request.endpoint as Endpoint;
+					const asked = request.endpoint as Endpoint;
+					// The host saves what its own test found.
+					const verified = { at: new Date().toISOString(), tools, usage: true, structured: true, modelId: asked.modelId };
+					const endpoint = { ...asked, verified };
 					const others = current.config.endpoints.filter((saved) => saved.id !== endpoint.id);
 					return view({ config: { ...current.config, endpoints: [...others, endpoint] }, version: "v2" });
 				}
@@ -125,6 +138,7 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { RoutingSettings } = await import("../src/routing-settings");
 const { Limits, windowFacts } = await import("../src/routing-limits");
+const { serverUrl } = await import("../src/routing-servers");
 const { host: fakeHost } = await import("../src/host");
 /** Changes what the host publishes and tells subscribers, as a host frame does. */
 const publish = (fields: { status?: "open" | "connecting"; accounts?: AccountStatus[] }) =>
@@ -145,6 +159,10 @@ afterEach(async () => {
 	preview = decision;
 	previewHeld = undefined;
 	usageHeld = undefined;
+	discovered = [{ id: "llama" }, { id: "qwen" }];
+	discoverHeld = undefined;
+	discoverFailure = undefined;
+	tools = true;
 	Object.assign(fakeHost, { status: "open", accounts: [] });
 });
 
@@ -175,6 +193,21 @@ async function type(input: HTMLInputElement, value: string) {
 		input.dispatchEvent(new window.Event("input", { bubbles: true }));
 	});
 }
+/** A listed model's choice, found by its exact served name. */
+const radio = (modelId: string) =>
+	[...document.querySelectorAll("[aria-label='Served models'] label")]
+		.find((value) => value.querySelector("span")?.textContent === modelId)!
+		.querySelector("input")!;
+const choose = (modelId: string) => act(async () => radio(modelId).click());
+const served = () =>
+	[...document.querySelectorAll("[aria-label='Served models'] label span:first-of-type")].map((value) => value.textContent);
+const limits = () => [field("Model").value, field("Context window").value, field("Output cap").value];
+/** Dispatches a key on `target` and says whether the page kept its default action, such as submitting. */
+async function press(target: Element, key: string) {
+	const event = new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+	await act(async () => void target.dispatchEvent(event));
+	return !event.defaultPrevented;
+}
 
 test("an empty usage page offers to connect a server and lists models only on request", async () => {
 	const element = await page();
@@ -190,11 +223,11 @@ test("an empty usage page offers to connect a server and lists models only on re
 	expect(sent.at(-1)).toEqual({
 		op: "routing-discover",
 		baseUrl: "https://llm.example.com/v1",
-		endpointId: "gateway",
 		auth: "key",
 		key: "sk-secret",
+		details: true,
 	});
-	await click("qwen");
+	await choose("qwen");
 	await type(field("Context window"), "65536");
 	await type(field("Output cap"), "8192");
 	expect(sent.map((request) => request.op)).not.toContain("routing-endpoint");
@@ -213,8 +246,9 @@ test("an empty usage page offers to connect a server and lists models only on re
 		},
 		key: "sk-secret",
 		version: "v1",
+		createOnly: true,
 	});
-	expect(element.textContent).toContain("gateway");
+	expect(element.textContent).toContain("Saved gateway. Choose qwen · gateway as an agent's model.");
 	expect(element.querySelector("input[type=password]")).toBeNull();
 });
 
@@ -227,20 +261,288 @@ test("an empty server list offers one way to connect", async () => {
 		.toHaveLength(1);
 });
 
-test("a typed key is dropped when the destination changes", async () => {
+test("a typed key is dropped when the URL or key choice changes, and kept through a rename", async () => {
 	await page();
 	await click("Connect a server");
-	await type(field("Name"), "gateway");
 	await type(field("Base URL"), "https://llm.example.com/v1");
 	await click("API key");
 	await type(field("API key"), "sk-secret");
+	await type(field("Name"), "elsewhere");
+	expect(field("API key").value).toBe("sk-secret");
 	await type(field("Base URL"), "https://other.example.com/v1");
 	expect(field("API key").value).toBe("");
 	await type(field("API key"), "sk-secret");
-	await type(field("Name"), "elsewhere");
+	await click("No key");
+	await click("API key");
 	expect(field("API key").value).toBe("");
 	await click("List models");
-	expect(sent.at(-1)).not.toHaveProperty("key");
+	expect(sentOps("routing-discover")).toHaveLength(0);
+	expect(document.body.textContent).toContain("Enter the API key.");
+});
+
+test("a pasted host with no scheme lists as HTTPS with no name, and its one model fills the form", async () => {
+	discovered = [{ id: "primary", contextWindow: 1048576 }];
+	const element = await page();
+	await click("Connect a server");
+	await type(field("Base URL"), "Models.example.com/v1/");
+	expect(field("Name").value).toBe("models");
+	expect(sentOps("routing-discover")).toHaveLength(0);
+	await click("List models");
+	expect(sent.at(-1)).toEqual({ op: "routing-discover", baseUrl: "https://models.example.com/v1", auth: "none", details: true });
+	expect(field("Base URL").value).toBe("https://models.example.com/v1");
+	expect(limits()).toEqual(["primary", "1048576", "4096"]);
+	expect(radio("primary").checked).toBe(true);
+	expect(element.textContent).toContain("1M context");
+	await click("Test and save");
+	await settle();
+	expect(sent.at(-1)).toEqual({
+		op: "routing-endpoint",
+		endpoint: {
+			id: "models",
+			baseUrl: "https://models.example.com/v1",
+			modelId: "primary",
+			location: "remote",
+			auth: "none",
+			contextWindow: 1048576,
+			maxOutputTokens: 4096,
+		},
+		version: "v1",
+		createOnly: true,
+	});
+	expect(element.textContent).toContain("Saved models. Choose primary · models as an agent's model.");
+});
+
+test("a typed base URL becomes what the host stores, and anything the host would refuse becomes nothing", () => {
+	for (const [typed, stored] of [
+		["models.example.com/v1", "https://models.example.com/v1"],
+		["https://Gw.example.com/openai/v1/", "https://gw.example.com/openai/v1"],
+		["http://127.0.0.1:8080/v1", "http://127.0.0.1:8080/v1"],
+		["http://localhost:11434/v1", "http://localhost:11434/v1"],
+		["localhost:8080/v1", "https://localhost:8080/v1"],
+		["http://models.example.com/v1", undefined],
+		["https://user:secret@models.example.com/v1", undefined],
+		["https://models.example.com/v1?key=secret", undefined],
+		["  ", undefined],
+	] as const) {
+		expect([typed, serverUrl(typed)]).toEqual([typed, stored]);
+	}
+});
+
+test("a URL the host would refuse lists nothing and says why", async () => {
+	await page();
+	await click("Connect a server");
+	await type(field("Base URL"), "http://models.example.com/v1");
+	await click("List models");
+	await click("Test and save");
+	expect(sentOps("routing-discover")).toHaveLength(0);
+	expect(sentOps("routing-endpoint")).toHaveLength(0);
+	expect(document.querySelector("[role=alert]")?.textContent).toBe(
+		"Use HTTPS, or HTTP on this machine, with no user name, password, query or fragment.",
+	);
+});
+
+test("a listed model and the limits it filled go when the key changes or a relist fails, and typed limits stay", async () => {
+	discovered = [{ id: "Qwen/Qwen3-Coder-480B", contextWindow: 32768 }, { id: "llama" }, { id: "small", contextWindow: 8192 }];
+	await page();
+	await click("Connect a server");
+	await type(field("Base URL"), "https://llm.example.com/v1");
+	await click("API key");
+	await type(field("API key"), "sk-one");
+	await click("List models");
+	expect(served()).toEqual(["Qwen/Qwen3-Coder-480B", "llama", "small"]);
+	expect(field("Model").value).toBe("");
+	await choose("Qwen/Qwen3-Coder-480B");
+	expect(limits()).toEqual(["Qwen/Qwen3-Coder-480B", "32768", "4096"]);
+	await choose("small");
+	expect(limits()).toEqual(["small", "8192", "2048"]);
+	await type(field("Output cap"), "1024");
+	await choose("llama");
+	expect(limits()).toEqual(["llama", "", "1024"]);
+	await choose("Qwen/Qwen3-Coder-480B");
+	await type(field("API key"), "sk-two");
+	expect(document.querySelector("[aria-label='Served models']")).toBeNull();
+	expect(limits()).toEqual(["", "", "1024"]);
+	await click("List models");
+	await choose("Qwen/Qwen3-Coder-480B");
+	discoverFailure = "The server refused the key.";
+	await click("List models");
+	await settle();
+	expect(document.querySelector("[aria-label='Served models']")).toBeNull();
+	expect(limits()).toEqual(["", "", "1024"]);
+	expect(document.querySelector("[role=alert]")?.textContent).toBe("The server refused the key.");
+	await type(field("Model"), "qwen-manual");
+	await type(field("Context window"), "16384");
+	await click("Test and save");
+	await settle();
+	expect(sentOps("routing-endpoint").at(-1)!.endpoint).toMatchObject({
+		id: "llm",
+		modelId: "qwen-manual",
+		contextWindow: 16384,
+		maxOutputTokens: 1024,
+	});
+});
+
+test("while models are listing, the URL, key choice and location cannot change", async () => {
+	let release!: () => void;
+	discoverHeld = new Promise((resolve) => (release = resolve));
+	await page();
+	await click("Connect a server");
+	await type(field("Base URL"), "http://127.0.0.1:9000/v1");
+	await click("List models");
+	expect(button("Listing…").disabled).toBe(true);
+	expect(field("Base URL").disabled).toBe(true);
+	await click("API key");
+	await click("This machine");
+	expect(document.querySelector("input[type=password]")).toBeNull();
+	expect(button("Remote or gateway").getAttribute("aria-checked")).toBe("true");
+	await act(async () => release());
+	await settle();
+	expect(served()).toEqual(["llama", "qwen"]);
+	expect(button("List models").disabled).toBe(false);
+});
+
+test("a long list filters, and Enter or Escape in the filter neither submits nor closes the form", async () => {
+	discovered = Array.from({ length: 12 }, (_, index) => ({ id: `org/model-${index}` }));
+	const element = await page();
+	await click("Connect a server");
+	await type(field("Base URL"), "https://llm.example.com/v1");
+	await click("List models");
+	const filter = element.querySelector<HTMLInputElement>("input[aria-label='Filter models']")!;
+	await type(filter, "MODEL-1");
+	expect(served()).toEqual(["org/model-1", "org/model-10", "org/model-11"]);
+	expect(await press(filter, "Enter")).toBe(false);
+	expect(await press(radio("org/model-1"), "Enter")).toBe(false);
+	await press(filter, "Escape");
+	expect(filter.value).toBe("");
+	expect(element.querySelector("form[aria-label='Connect a server']")).not.toBeNull();
+	await type(filter, "nothing");
+	expect(element.textContent).toContain("No models match.");
+	expect(sentOps("routing-endpoint")).toHaveLength(0);
+});
+
+test("another model from a saved server takes its URL, key choice and location, and nothing else", async () => {
+	const rates = { input: 1, output: 2, cacheRead: 0.5, cacheWrite: 1 };
+	current = view({ config: { version: 1, endpoints: [{ ...studio, revision: "abc123", rates }], policy } });
+	discovered = [{ id: "llama", contextWindow: 32768 }, { id: "qwen", contextWindow: 65536 }];
+	const element = await page();
+	await click("Servers");
+	await click("Add model from studio");
+	const form = element.querySelector("form[aria-label='Add a model from studio']")!;
+	expect(form).not.toBeNull();
+	expect([field("Base URL").value, field("Name").value]).toEqual(["http://127.0.0.1:8080/v1", "studio-2"]);
+	expect(limits()).toEqual(["", "", ""]);
+	expect(button("This machine").getAttribute("aria-checked")).toBe("true");
+	expect(button("Edit studio").disabled).toBe(true);
+	expect(sentOps("routing-discover")).toHaveLength(0);
+	await click("List models");
+	expect(sent.at(-1)).toEqual({ op: "routing-discover", baseUrl: "http://127.0.0.1:8080/v1", auth: "none", details: true });
+	expect(radio("llama").disabled).toBe(true);
+	expect(form.textContent).toContain("Connected as studio");
+	await choose("qwen");
+	await click("Test and save");
+	await settle();
+	expect(sent.at(-1)).toEqual({
+		op: "routing-endpoint",
+		endpoint: {
+			id: "studio-2",
+			baseUrl: "http://127.0.0.1:8080/v1",
+			modelId: "qwen",
+			location: "local",
+			auth: "none",
+			contextWindow: 65536,
+			maxOutputTokens: 4096,
+		},
+		version: "v1",
+		createOnly: true,
+	});
+	expect(element.textContent).toContain("Saved studio-2. Choose qwen · studio-2 as an agent's model.");
+	expect(button("Edit studio-2").disabled).toBe(false);
+});
+
+test("another model from a keyed server asks for its key again and never sends the saved server's name", async () => {
+	const gateway: Endpoint = { ...studio, id: "gateway", baseUrl: "https://llm.example.com/v1", location: "remote", auth: "key" };
+	current = view({ config: { version: 1, endpoints: [studio, gateway], policy } });
+	await page();
+	await click("Servers");
+	await click("Add model from gateway");
+	expect(field("API key").placeholder).toBe("API key");
+	await click("List models");
+	expect(sentOps("routing-discover")).toHaveLength(0);
+	expect(document.querySelector("[role=alert]")?.textContent).toBe("Enter the API key.");
+	await type(field("API key"), "sk-new");
+	await click("List models");
+	expect(sent.at(-1)).toEqual({
+		op: "routing-discover",
+		baseUrl: "https://llm.example.com/v1",
+		auth: "key",
+		key: "sk-new",
+		details: true,
+	});
+});
+
+test("editing a saved server lists with its name, so its saved key can apply, and keeps its limits", async () => {
+	discovered = [{ id: "llama", contextWindow: 131072 }, { id: "qwen" }];
+	await page();
+	await click("Servers");
+	await click("Edit studio");
+	await click("List models");
+	expect(sent.at(-1)).toEqual({
+		op: "routing-discover",
+		baseUrl: "http://127.0.0.1:8080/v1",
+		endpointId: "studio",
+		auth: "none",
+		details: true,
+	});
+	expect(radio("llama").checked).toBe(true);
+	expect(limits()).toEqual(["llama", "32768", "4096"]);
+	await click("Test and save");
+	await settle();
+	expect(sent.at(-1)).not.toHaveProperty("createOnly");
+});
+
+test("a new server cannot take a saved name or connect a model already connected at its URL", async () => {
+	await page();
+	await click("Connect a server");
+	await type(field("Base URL"), "http://127.0.0.1:8080/v1");
+	await type(field("Model"), "qwen");
+	await type(field("Context window"), "8192");
+	await type(field("Output cap"), "1024");
+	await type(field("Name"), "studio");
+	await click("Test and save");
+	expect(document.querySelector("[role=alert]")?.textContent).toBe(
+		"A server named studio is already saved. Choose another name.",
+	);
+	await type(field("Name"), "box");
+	await type(field("Model"), "llama");
+	await click("Test and save");
+	expect(document.querySelector("[role=alert]")?.textContent).toBe("llama is already connected as studio.");
+	expect(sentOps("routing-endpoint")).toHaveLength(0);
+});
+
+test("a server that lists nothing can still be entered by hand, and a failed tool test says agents cannot run on it", async () => {
+	discovered = [];
+	tools = false;
+	const element = await page();
+	await click("Connect a server");
+	await type(field("Base URL"), "localhost:8080/v1");
+	await click("List models");
+	expect(sent.at(-1)).toMatchObject({ baseUrl: "https://localhost:8080/v1" });
+	expect(element.textContent).toContain("The server listed no models. Enter its name.");
+	await type(field("Model"), "my-model");
+	await type(field("Context window"), "32768");
+	await type(field("Output cap"), "2048");
+	await click("Test and save");
+	await settle();
+	expect(sent.at(-1)!.endpoint).toEqual({
+		id: "local",
+		baseUrl: "https://localhost:8080/v1",
+		modelId: "my-model",
+		location: "remote",
+		auth: "none",
+		contextWindow: 32768,
+		maxOutputTokens: 2048,
+	});
+	expect(element.textContent).toContain("Saved local. Its tool calls failed the test, so agents cannot run on my-model · local.");
 });
 
 test("a server form opened before another change saves only after loading the latest", async () => {

@@ -1,15 +1,25 @@
-import { type ReactNode, useId, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useId, useState } from "react";
 
 import { Button, Input } from "@ace/ui";
-import type { Endpoint, Rates, RoutingView } from "@ace/host/protocol";
+import type { DiscoveredModel, Endpoint, Rates, RoutingView } from "@ace/host/protocol";
+import { EndpointUrl } from "@neuve/runtime/routing";
 
 import { host } from "./host";
-import { decimalNumber, wholeNumber } from "./routing-data";
+import { routeLabel } from "./route-label";
+import { compact, decimalNumber, exact, wholeNumber } from "./routing-data";
 import { age } from "./routing-limits";
 import { Confirm, Group, Problem, Row, Segmented, Status } from "./settings-layout";
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const NAME = /^[a-z][a-z0-9-]{0,47}$/;
+const NAME_LENGTH = 48;
+const SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
+// A provider's usual first label on its API host, which names nothing.
+const GENERIC_LABELS = new Set(["api", "www"]);
+// Past this many models the chooser offers a filter.
+const FILTER_AT = 8;
+const OUTPUT_CAP = 4096;
+const URL_PROBLEM = "Use HTTPS, or HTTP on this machine, with no user name, password, query or fragment.";
 // The host's own limits for a server's token caps and prices.
 const MAX_TOKENS = 100_000_000;
 const MAX_RATE = 1_000_000;
@@ -28,6 +38,38 @@ export function loopback(url: string) {
 		return false;
 	}
 }
+
+/**
+ * The base URL the host stores for what a person typed, or undefined when the host would refuse
+ * it. Text without a scheme is HTTPS. The path, such as /v1 or a gateway's own prefix, stays.
+ */
+export function serverUrl(text: string): string | undefined {
+	const trimmed = text.trim();
+	if (!trimmed) return;
+	const parsed = EndpointUrl.safeParse(SCHEME.test(trimmed) ? trimmed : `https://${trimmed}`);
+	return parsed.success ? parsed.data : undefined;
+}
+
+/** What a server at `url` is called unless named: its host's first telling label, or `local` on loopback. */
+export function hostName(url: string) {
+	const { hostname } = new URL(url);
+	if (LOOPBACK.has(hostname)) return "local";
+	if (hostname.startsWith("[") || /^[\d.]+$/.test(hostname)) return "server";
+	const label = hostname.split(".").find((part) => !GENERIC_LABELS.has(part)) ?? "";
+	return label.replace(/[^a-z0-9-]+/g, "-").replace(/^[^a-z]+|-+$/g, "") || "server";
+}
+
+/** A name no saved server has: `base`, else `base-2`, `base-3` and so on. */
+export function freshName(base: string, taken: ReadonlySet<string>) {
+	for (let count = 1;; count++) {
+		const suffix = count === 1 ? "" : `-${count}`;
+		const name = base.slice(0, NAME_LENGTH - suffix.length).replace(/-+$/, "") + suffix;
+		if (!taken.has(name)) return name;
+	}
+}
+
+/** A starting output cap for a known window: 4,096 tokens, or a quarter of a smaller window. */
+export const outputCap = (contextWindow: number) => Math.min(OUTPUT_CAP, Math.floor(contextWindow / 4));
 
 export type Draft = {
 	id: string;
@@ -76,20 +118,50 @@ export function draftOf(endpoint: Endpoint): Draft {
 	};
 }
 
+/** The values the form put in a draft from a server's list, so it can take back only those. */
+type Filled = Partial<Pick<Draft, "modelId" | "contextWindow" | "maxOutputTokens">>;
+
+/** Empties each field that still holds what the form filled. A value a person typed stays. */
+function unfill(draft: Draft, filled: Filled): Draft {
+	const next = { ...draft };
+	for (const field of ["modelId", "contextWindow", "maxOutputTokens"] as const) {
+		if (filled[field] !== undefined && next[field] === filled[field]) next[field] = "";
+	}
+	return next;
+}
+
+/**
+ * The draft with `modelId` chosen, `listed` when the server listed it. Limits the form filled for an
+ * earlier model give way to this one's reported window and a cap below it, or to nothing when the
+ * server reported no window. Limits a person typed stay.
+ */
+function withModel(draft: Draft, filled: Filled, modelId: string, listed?: DiscoveredModel) {
+	const { contextWindow, maxOutputTokens } = filled;
+	const next = { ...unfill(draft, { contextWindow, maxOutputTokens }), modelId };
+	const now: Filled = listed ? { modelId } : {};
+	if (listed?.contextWindow) {
+		if (!next.contextWindow) next.contextWindow = now.contextWindow = String(listed.contextWindow);
+		const cap = outputCap(wholeNumber(next.contextWindow));
+		if (!next.maxOutputTokens && cap > 0) next.maxOutputTokens = now.maxOutputTokens = String(cap);
+	}
+	return { draft: next, filled: now };
+}
+
 /**
  * The endpoint a draft describes, or the first thing a person must fix. The host checks it again
  * and sets `verified` only after its own test, so a draft never carries one.
  */
 export function endpointOf(draft: Draft): { endpoint: Endpoint } | { problem: string } {
-	const id = draft.id.trim();
-	if (!NAME.test(id)) return { problem: "Name it with lowercase letters, digits and dashes, starting with a letter." };
-	const baseUrl = draft.baseUrl.trim();
-	if (!baseUrl) return { problem: "Enter the server's base URL." };
+	if (!draft.baseUrl.trim()) return { problem: "Enter the server's base URL." };
+	const baseUrl = serverUrl(draft.baseUrl);
+	if (!baseUrl) return { problem: URL_PROBLEM };
 	if (draft.location === "local" && !loopback(baseUrl)) {
 		return { problem: "Only a server on this machine's loopback address runs locally." };
 	}
 	const modelId = draft.modelId.trim();
 	if (!modelId) return { problem: "Enter or list the served model." };
+	const id = draft.id.trim();
+	if (!NAME.test(id)) return { problem: "Name it with lowercase letters, digits and dashes, starting with a letter." };
 	const contextWindow = wholeNumber(draft.contextWindow);
 	const maxOutputTokens = wholeNumber(draft.maxOutputTokens);
 	const tokens = (value: number) => value > 0 && value <= MAX_TOKENS;
@@ -140,15 +212,28 @@ export function verifiedText(endpoint: Endpoint, now = Date.now()) {
 export const reviewReady = (endpoint: Endpoint) =>
 	!!(endpoint.revision && endpoint.verified?.tools && endpoint.verified.usage && endpoint.verified.structured);
 
-/**
- * The one server action open in Settings: a new server, an edit of a saved one, or a removal asked
- * on a version, so a change made meanwhile is never overwritten.
- */
-export type ServerEdit = { kind: "new" } | { kind: "edit"; id: string } | { kind: "remove"; id: string; version: string };
+/** What a save made usable, naming the server's model as an agent's model choices do. */
+export function savedText(endpoint: Endpoint) {
+	const label = routeLabel({ provider: `endpoint:${endpoint.id}`, modelId: endpoint.modelId });
+	return endpoint.verified?.tools
+		? `Saved ${endpoint.id}. Choose ${label} as an agent's model.`
+		: `Saved ${endpoint.id}. Its tool calls failed the test, so agents cannot run on ${label}.`;
+}
 
-/** Whether an open server action still applies: the host is not managed and its server still exists. */
+/**
+ * The one server action open in Settings: a new server, optionally another model `from` a saved
+ * server, an edit of a saved one, or a removal asked on a version, so a change made meanwhile is
+ * never overwritten.
+ */
+export type ServerEdit =
+	| { kind: "new"; from?: string }
+	| { kind: "edit"; id: string }
+	| { kind: "remove"; id: string; version: string };
+
+/** Whether an open server action still applies: the host is not managed and the server it starts from still exists. */
 export function serverEditApplies(view: RoutingView, edit: ServerEdit) {
-	return !view.managed && (edit.kind === "new" || view.config.endpoints.some((endpoint) => endpoint.id === edit.id));
+	const id = edit.kind === "new" ? edit.from : edit.id;
+	return !view.managed && (id === undefined || view.config.endpoints.some((endpoint) => endpoint.id === id));
 }
 
 /**
@@ -164,6 +249,17 @@ export function Servers({ view, onView, disabled, edit, onEdit }: {
 }) {
 	const [action, setAction] = useState<{ busy?: boolean; error?: string; message?: string }>({});
 	const endpoints = view.config.endpoints;
+	const connecting = edit?.kind === "new" && !edit.from;
+	const open = (next: ServerEdit) => {
+		setAction({});
+		onEdit(next);
+	};
+	const done = (next?: RoutingView, saved?: string) => {
+		const endpoint = next?.config.endpoints.find((value) => value.id === saved);
+		if (next) onView(next);
+		if (endpoint) setAction({ message: savedText(endpoint) });
+		onEdit();
+	};
 
 	async function remove({ id, version }: { id: string; version: string }) {
 		if (disabled) return;
@@ -181,32 +277,21 @@ export function Servers({ view, onView, disabled, edit, onEdit }: {
 		<div className="flex flex-col gap-6">
 			<Group
 				title="Servers"
-				action={edit?.kind !== "new" && !disabled && endpoints.length > 0 && (
-					<Button variant="outline" size="sm" disabled={!!edit} onClick={() => onEdit({ kind: "new" })}>
+				action={!connecting && !disabled && endpoints.length > 0 && (
+					<Button variant="outline" size="sm" disabled={!!edit} onClick={() => open({ kind: "new" })}>
 						Connect a server
 					</Button>
 				)}
 			>
-				{!endpoints.length && edit?.kind !== "new" && (
+				{!endpoints.length && !connecting && (
 					<div className="flex flex-col items-start gap-3 py-4">
 						<p className="text-xs/relaxed text-muted-foreground">No servers connected.</p>
-						{!disabled && <Button onClick={() => onEdit({ kind: "new" })}>Connect a server</Button>}
+						{!disabled && <Button onClick={() => open({ kind: "new" })}>Connect a server</Button>}
 					</div>
 				)}
 				{endpoints.map((endpoint) =>
 					edit?.kind === "edit" && edit.id === endpoint.id
-						? (
-							<ServerForm
-								key={endpoint.id}
-								view={view}
-								initial={endpoint}
-								offline={disabled}
-								onDone={(next) => {
-									if (next) onView(next);
-									onEdit();
-								}}
-							/>
-						)
+						? <ServerForm key={endpoint.id} view={view} initial={endpoint} offline={disabled} onDone={done} />
 						: (
 							<Row
 								key={endpoint.id}
@@ -229,31 +314,43 @@ export function Servers({ view, onView, disabled, edit, onEdit }: {
 										</span>
 									</>
 								}
-								footer={edit?.kind === "remove" && edit.id === endpoint.id && (
-									edit.version === view.version
-										? (
-											<Confirm
-												action="Remove server"
-												busy={action.busy || disabled}
-												onConfirm={() => void remove(edit)}
-												onCancel={() => onEdit()}
-											>
-												Remove {endpoint.id}? Clear it from the default, Automatic and rules first.
-											</Confirm>
-										)
-										: (
-											<Stale
-												onReload={() => onEdit({ ...edit, version: view.version })}
-												onCancel={() => onEdit()}
-											/>
-										)
-								)}
+								footer={edit?.kind === "remove" && edit.id === endpoint.id
+									? (
+										edit.version === view.version
+											? (
+												<Confirm
+													action="Remove server"
+													busy={action.busy || disabled}
+													onConfirm={() => void remove(edit)}
+													onCancel={() => onEdit()}
+												>
+													Remove {endpoint.id}? Clear it from the default, Automatic and rules first.
+												</Confirm>
+											)
+											: (
+												<Stale
+													onReload={() => onEdit({ ...edit, version: view.version })}
+													onCancel={() => onEdit()}
+												/>
+											)
+									)
+									: edit?.kind === "new" && edit.from === endpoint.id && (
+										<ServerForm view={view} from={endpoint} offline={disabled} onDone={done} />
+									)}
 							>
+								<Button
+									variant="outline"
+									aria-label={`Add model from ${endpoint.id}`}
+									disabled={disabled || action.busy || !!edit}
+									onClick={() => open({ kind: "new", from: endpoint.id })}
+								>
+									Add model
+								</Button>
 								<Button
 									variant="outline"
 									aria-label={`Edit ${endpoint.id}`}
 									disabled={disabled || action.busy || !!edit}
-									onClick={() => onEdit({ kind: "edit", id: endpoint.id })}
+									onClick={() => open({ kind: "edit", id: endpoint.id })}
 								>
 									Edit
 								</Button>
@@ -262,7 +359,7 @@ export function Servers({ view, onView, disabled, edit, onEdit }: {
 										variant="ghost"
 										aria-label={`Remove ${endpoint.id}…`}
 										disabled={disabled || action.busy || !!edit}
-										onClick={() => onEdit({ kind: "remove", id: endpoint.id, version: view.version })}
+										onClick={() => open({ kind: "remove", id: endpoint.id, version: view.version })}
 									>
 										Remove…
 									</Button>
@@ -270,16 +367,7 @@ export function Servers({ view, onView, disabled, edit, onEdit }: {
 							</Row>
 						)
 				)}
-				{edit?.kind === "new" && (
-					<ServerForm
-						view={view}
-						offline={disabled}
-						onDone={(next) => {
-							if (next) onView(next);
-							onEdit();
-						}}
-					/>
-				)}
+				{connecting && <ServerForm view={view} offline={disabled} onDone={done} />}
 			</Group>
 			{action.error && <Problem>{action.error}</Problem>}
 			{action.message && <Status>{action.message}</Status>}
@@ -319,84 +407,144 @@ const AUTHS = [
 	{ value: "key" as const, label: "API key" },
 ];
 
+/** Keeps Enter in a field used before a model is chosen from submitting a test, which can incur charges. */
+function holdEnter(event: KeyboardEvent) {
+	if (event.key === "Enter") event.preventDefault();
+}
+
 /**
- * Connects or changes one server. The host tests it with short synthetic calls, then saves it.
- * While `offline`, the draft stays editable and nothing is sent to the host.
+ * Connects or changes one server, or connects another model `from` a saved server, starting from
+ * its URL, key choice and location only. The host tests it with short synthetic calls, then saves
+ * it. While `offline`, the draft stays editable and nothing is sent to the host.
  */
-export function ServerForm({ view, initial, offline, onDone }: {
+export function ServerForm({ view, initial, from, offline, onDone }: {
 	view: RoutingView;
 	initial?: Endpoint;
+	from?: Endpoint;
 	offline: boolean;
-	onDone: (view?: RoutingView) => void;
+	/** Called with the saved routing and the saved server's name, or with nothing on cancel. */
+	onDone: (view?: RoutingView, saved?: string) => void;
 }) {
 	const id = useId();
-	const [draft, setDraft] = useState<Draft>(() => initial ? draftOf(initial) : blank);
-	const [found, setFound] = useState<string[]>();
+	const [draft, setDraft] = useState<Draft>(() =>
+		initial
+			? draftOf(initial)
+			: from
+			? { ...blank, baseUrl: from.baseUrl, auth: from.auth, location: from.location }
+			: blank
+	);
+	// Until a person types a name, a new server takes the suggested one.
+	const [named, setNamed] = useState(!!initial);
+	const [found, setFound] = useState<DiscoveredModel[]>();
+	const [filled, setFilled] = useState<Filled>({});
+	const [filter, setFilter] = useState("");
 	const [action, setAction] = useState<{ busy?: "test" | "list"; error?: string }>({});
 	const [more, setMore] = useState(() => !!(initial?.revision || initial?.rates));
 	// The form saves against the version it opened on, so a change made meanwhile is never overwritten.
 	const [version, setVersion] = useState(view.version);
 	const stale = version !== view.version;
 	const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((last) => ({ ...last, [key]: value }));
-	// A typed key belongs to one destination, so a new name, URL or no-key choice drops it.
-	const destination = (next: Partial<Pick<Draft, "id" | "baseUrl" | "auth">>) => {
-		setDraft((last) => ({ ...last, ...next, key: "" }));
+	const update = (next: { draft: Draft; filled: Filled }) => {
+		setDraft(next.draft);
+		setFilled(next.filled);
+	};
+	// A server's list, and what the form filled from it, belong to one URL, key choice and key.
+	const destination = (next: Partial<Draft>) => {
+		update({ draft: unfill({ ...draft, ...next }, filled), filled: {} });
 		setFound(undefined);
+		setFilter("");
 	};
 	function reload() {
 		if (initial) setDraft(draftOf(initial));
 		setVersion(view.version);
 		setFound(undefined);
+		setFilled({});
+		setFilter("");
 		setAction({});
 	}
+	const url = serverUrl(draft.baseUrl);
+	const local = !!url && loopback(url);
+	const endpoints = view.config.endpoints;
+	const taken = new Set(endpoints.map((endpoint) => endpoint.id));
+	const suggested = from ? freshName(from.id, taken) : url ? freshName(hostName(url), taken) : "";
+	const name = named ? draft.id : suggested;
 	// A saved key is kept for the same name and URL, so leaving the field empty keeps it.
-	const keeps = !!initial && initial.auth === "key" && draft.auth === "key"
-		&& initial.baseUrl === draft.baseUrl.trim().replace(/\/+$/, "");
-	const local = loopback(draft.baseUrl);
+	const keeps = !!initial && initial.auth === "key" && draft.auth === "key" && initial.baseUrl === url;
+	const needsKey = draft.auth === "key" && !draft.key && !keeps;
+	/** The other saved servers that already connect `modelId` at this URL. */
+	const connected = (modelId: string) =>
+		endpoints
+			.filter((endpoint) => endpoint.id !== initial?.id && endpoint.baseUrl === url && endpoint.modelId === modelId)
+			.map((endpoint) => endpoint.id);
+	const pick = (modelId: string) => update(withModel(draft, filled, modelId, found?.find((model) => model.id === modelId)));
 
 	async function list() {
-		if (offline) return;
+		if (offline || action.busy) return;
+		if (!url) return setAction({ error: draft.baseUrl.trim() ? URL_PROBLEM : "Enter the server's base URL." });
+		if (needsKey) return setAction({ error: "Enter the API key." });
+		// The field shows the URL the host is asked about.
+		const asked = { ...draft, baseUrl: url };
+		setDraft(asked);
 		setAction({ busy: "list" });
 		try {
-			const models = await host.request<string[]>({
+			const models = await host.request<DiscoveredModel[]>({
 				op: "routing-discover",
-				baseUrl: draft.baseUrl.trim(),
-				endpointId: draft.id.trim(),
-				auth: draft.auth,
-				...(draft.auth === "key" && draft.key ? { key: draft.key } : {}),
+				baseUrl: url,
+				// Only a saved server's own name can bring its saved key.
+				...(initial ? { endpointId: initial.id } : {}),
+				auth: asked.auth,
+				...(asked.auth === "key" && asked.key ? { key: asked.key } : {}),
+				details: true,
 			});
 			setFound(models);
+			setFilter("");
 			setAction({});
+			const [sole, ...rest] = models;
+			if (sole && !rest.length && !initial && !asked.modelId.trim() && !connected(sole.id).length) {
+				update(withModel(asked, filled, sole.id, sole));
+			}
 		} catch (error) {
+			update({ draft: unfill(asked, filled), filled: {} });
+			setFound(undefined);
 			setAction({ error: (error as Error).message });
 		}
 	}
 
 	async function save() {
 		if (stale || offline || action.busy) return;
-		const checked = endpointOf(draft);
+		const checked = endpointOf({ ...draft, id: name });
 		if ("problem" in checked) return setAction({ error: checked.problem });
-		if (draft.auth === "key" && !draft.key && !keeps) return setAction({ error: "Enter the API key." });
+		const { endpoint } = checked;
+		if (!initial && taken.has(endpoint.id)) {
+			return setAction({ error: `A server named ${endpoint.id} is already saved. Choose another name.` });
+		}
+		const twin = initial ? undefined : connected(endpoint.modelId)[0];
+		if (twin) return setAction({ error: `${endpoint.modelId} is already connected as ${twin}.` });
+		if (needsKey) return setAction({ error: "Enter the API key." });
 		setAction({ busy: "test" });
 		try {
 			const next = await host.request<RoutingView>({
 				op: "routing-endpoint",
-				endpoint: checked.endpoint,
+				endpoint,
 				...(draft.auth === "key" && draft.key ? { key: draft.key } : {}),
 				version,
+				// A new server never replaces a saved one that took its name meanwhile.
+				...(initial ? {} : { createOnly: true }),
 			});
 			// The key lives only in the host's keychain from here on.
 			setDraft((last) => ({ ...last, key: "" }));
-			onDone(next);
+			onDone(next, endpoint.id);
 		} catch (error) {
 			setAction({ error: (error as Error).message });
 		}
 	}
 
 	const busy = !!action.busy;
+	const query = filter.trim().toLowerCase();
+	const shown = query ? found?.filter((model) => model.id.toLowerCase().includes(query)) : found;
 	return (
 		<form
-			aria-label={initial ? `Edit ${initial.id}` : "Connect a server"}
+			aria-label={initial ? `Edit ${initial.id}` : from ? `Add a model from ${from.id}` : "Connect a server"}
 			className="flex flex-col gap-4 py-4"
 			onSubmit={(event) => {
 				event.preventDefault();
@@ -409,38 +557,26 @@ export function ServerForm({ view, initial, offline, onDone }: {
 				onDone();
 			}}
 		>
-			<div className="grid gap-3 @md:grid-cols-[10rem_minmax(0,1fr)]">
-				<Field id={`${id}-name`} label="Name">
-					<Input
-						id={`${id}-name`}
-						autoFocus={!initial}
-						className="h-7 text-xs"
-						spellCheck={false}
-						placeholder="studio"
-						maxLength={48}
-						disabled={!!initial || busy}
-						value={draft.id}
-						onChange={(event) => destination({ id: event.target.value.toLowerCase() })}
-					/>
-				</Field>
-				<Field id={`${id}-url`} label="Base URL" hint="Include the API prefix, such as /v1.">
-					<Input
-						id={`${id}-url`}
-						type="url"
-						className="h-7 text-xs"
-						spellCheck={false}
-						placeholder="http://127.0.0.1:8080/v1"
-						disabled={busy}
-						value={draft.baseUrl}
-						onChange={(event) => {
-							const value = event.target.value;
-							destination({ baseUrl: value });
-							// Only loopback can be local, so a URL elsewhere goes back to remote.
-							if (!loopback(value)) set("location", "remote");
-						}}
-					/>
-				</Field>
-			</div>
+			<Field id={`${id}-url`} label="Base URL" hint="Include the API prefix, such as /v1.">
+				<Input
+					id={`${id}-url`}
+					autoFocus={!initial}
+					inputMode="url"
+					autoCapitalize="off"
+					className="h-7 text-xs"
+					spellCheck={false}
+					placeholder="http://127.0.0.1:8080/v1"
+					disabled={busy}
+					value={draft.baseUrl}
+					onKeyDown={holdEnter}
+					onChange={(event) => {
+						const value = event.target.value;
+						const next = serverUrl(value);
+						// A typed key belongs to one URL. Only loopback can be local, so a URL elsewhere goes back to remote.
+						destination({ baseUrl: value, key: "", ...(next && loopback(next) ? {} : { location: "remote" }) });
+					}}
+				/>
+			</Field>
 
 			<div className="flex flex-wrap gap-x-6 gap-y-3">
 				<div className="flex flex-col gap-1">
@@ -449,7 +585,7 @@ export function ServerForm({ view, initial, offline, onDone }: {
 						aria-labelledby={`${id}-where`}
 						value={draft.location}
 						options={local ? LOCATIONS : LOCATIONS.slice(0, 1)}
-						onChange={(value) => set("location", value)}
+						onChange={(value) => !busy && set("location", value)}
 					/>
 				</div>
 				<div className="flex flex-col gap-1">
@@ -458,7 +594,7 @@ export function ServerForm({ view, initial, offline, onDone }: {
 						aria-labelledby={`${id}-auth`}
 						value={draft.auth}
 						options={AUTHS}
-						onChange={(value) => value === "none" ? destination({ auth: value }) : set("auth", value)}
+						onChange={(value) => !busy && value !== draft.auth && destination({ auth: value, key: "" })}
 					/>
 				</div>
 			</div>
@@ -478,7 +614,8 @@ export function ServerForm({ view, initial, offline, onDone }: {
 						placeholder={keeps ? "Saved key kept unless replaced" : "API key"}
 						disabled={busy}
 						value={draft.key}
-						onChange={(event) => set("key", event.target.value)}
+						onKeyDown={holdEnter}
+						onChange={(event) => destination({ key: event.target.value })}
 					/>
 				</Field>
 			)}
@@ -496,33 +633,99 @@ export function ServerForm({ view, initial, offline, onDone }: {
 						placeholder="Served model or alias"
 						disabled={busy}
 						value={draft.modelId}
-						onChange={(event) => set("modelId", event.target.value)}
+						onChange={(event) => pick(event.target.value)}
 					/>
 					<Button
 						type="button"
 						variant="outline"
-						disabled={busy || offline || !draft.baseUrl.trim() || !NAME.test(draft.id.trim())}
+						disabled={busy || offline || !draft.baseUrl.trim()}
 						onClick={() => void list()}
 					>
 						{action.busy === "list" ? "Listing…" : "List models"}
 					</Button>
 				</div>
 				{!!found?.length && (
-					<div role="group" aria-label="Served models" className="flex flex-wrap gap-1 pt-1">
-						{found.map((model) => (
-							<button
-								key={model}
-								type="button"
-								aria-pressed={draft.modelId === model}
-								onClick={() => set("modelId", model)}
-								className="max-w-full truncate rounded-md border border-border px-2 py-0.5 text-xs outline-none hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring/50 aria-pressed:border-foreground aria-pressed:bg-foreground/[0.07]"
-							>
-								{model}
-							</button>
-						))}
+					<div className="flex flex-col gap-1 pt-1">
+						{found.length > FILTER_AT && (
+							<Input
+								type="search"
+								aria-label="Filter models"
+								placeholder="Filter models"
+								className="h-7 text-xs"
+								spellCheck={false}
+								disabled={busy}
+								value={filter}
+								onChange={(event) => setFilter(event.target.value)}
+								onKeyDown={(event) => {
+									holdEnter(event);
+									// Escape clears a filter before it closes the form.
+									if (event.key === "Escape" && filter) {
+										event.stopPropagation();
+										setFilter("");
+									}
+								}}
+							/>
+						)}
+						<div
+							role="radiogroup"
+							aria-label="Served models"
+							className="flex max-h-56 flex-col overflow-y-auto rounded-md border border-border"
+							onKeyDown={holdEnter}
+						>
+							{shown!.map((model) => {
+								const twins = connected(model.id);
+								return (
+									<label
+										key={model.id}
+										className="flex items-start gap-2 px-2 py-1 text-xs hover:bg-foreground/5 has-[:checked]:bg-foreground/[0.07]"
+									>
+										<input
+											type="radio"
+											name={`${id}-models`}
+											className="mt-0.5 shrink-0 accent-foreground"
+											checked={draft.modelId === model.id}
+											// A new server cannot connect a model already connected at this URL.
+											disabled={busy || (!initial && twins.length > 0)}
+											onChange={() => pick(model.id)}
+										/>
+										<span className="min-w-0 flex-1 break-all">{model.id}</span>
+										{!!model.contextWindow && (
+											<span
+												className="shrink-0 tabular-nums text-muted-foreground"
+												title={`${exact.format(model.contextWindow)} tokens`}
+											>
+												{compact.format(model.contextWindow)} context
+											</span>
+										)}
+										{twins.length > 0 && (
+											<span className="shrink-0 text-muted-foreground">Connected as {twins.join(", ")}</span>
+										)}
+									</label>
+								);
+							})}
+							{!shown!.length && <p className="px-2 py-1 text-xs text-muted-foreground">No models match.</p>}
+						</div>
 					</div>
 				)}
 			</Field>
+
+			<div className="@md:max-w-40">
+				<Field id={`${id}-name`} label="Name">
+					<Input
+						id={`${id}-name`}
+						className="h-7 text-xs"
+						spellCheck={false}
+						placeholder="studio"
+						maxLength={NAME_LENGTH}
+						disabled={!!initial || busy}
+						value={name}
+						onChange={(event) => {
+							setNamed(true);
+							set("id", event.target.value.toLowerCase());
+						}}
+					/>
+				</Field>
+			</div>
 
 			<div className="grid grid-cols-2 gap-3 @md:max-w-sm">
 				<Field id={`${id}-window`} label="Context window">
