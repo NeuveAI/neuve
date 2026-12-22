@@ -1,32 +1,4 @@
 import type { AnyModel, AuthResult, Models } from "@earendil-works/pi-ai";
-import { endpointRef, sameRoute } from "@neuve/runtime/routing";
-import { enforceRoute, routingSettings } from "@neuve/runtime/routing-store";
-
-/** Present only tested destinations granted by the operator. Dispatch rechecks the same policy. */
-export function hostedModels({ config, managed } = routingSettings()) {
-  const { allowedModels, defaultModel } = config.policy;
-  if (
-    !managed ||
-    !defaultModel ||
-    !allowedModels?.some((ref) => sameRoute(ref, defaultModel))
-  ) {
-    throw new Error(
-      "Hosted work requires a managed routing policy with a permitted default model.",
-    );
-  }
-  const models = allowedModels.map((ref) => {
-    const endpoint = config.endpoints.find((e) =>
-      sameRoute(endpointRef(e), ref),
-    );
-    if (!endpoint?.verified?.tools || !endpoint.verified.usage)
-      throw new Error(
-        "Hosted models must have a verified tool and usage response.",
-      );
-    enforceRoute(ref, config);
-    return { ...ref, efforts: [] };
-  });
-  return { defaultModel, models };
-}
 
 const combine = <T extends { provider: string; id: string; type?: string }>(
   native: readonly T[],

@@ -1,3 +1,4 @@
+import { hostedModels } from "@neuve/runtime/routing-store";
 import { expect, test } from "bun:test";
 import { emptyRouting, Endpoint, endpointRef } from "@neuve/runtime/routing";
 import { createModels, type Models } from "@earendil-works/pi-ai";
@@ -9,7 +10,6 @@ import {
 import { Option } from "effect";
 import {
   routeCodingDefaults,
-  hostedModels,
   routeHostModels,
   workspaceModels,
 } from "../src/workspace-models.ts";
