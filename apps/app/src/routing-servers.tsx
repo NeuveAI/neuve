@@ -1,8 +1,8 @@
 import { type KeyboardEvent, type ReactNode, useId, useState } from "react";
 
 import { Button, Input } from "@ace/ui";
-import type { DiscoveredModel, Endpoint, Rates, RoutingView } from "@ace/host/protocol";
-import { EndpointUrl } from "@neuve/runtime/routing";
+import type { DiscoveredModel, Endpoint, Rates, RoutingPolicy, RoutingView } from "@ace/host/protocol";
+import { destinationRefusal, endpointRef, EndpointUrl } from "@neuve/runtime/routing";
 
 import { host } from "./host";
 import { routeLabel } from "./route-label";
@@ -51,7 +51,7 @@ export function serverUrl(text: string): string | undefined {
 }
 
 /** What a server at `url` is called unless named: its host's first telling label, or `local` on loopback. */
-export function hostName(url: string) {
+function hostName(url: string) {
 	const { hostname } = new URL(url);
 	if (LOOPBACK.has(hostname)) return "local";
 	if (hostname.startsWith("[") || /^[\d.]+$/.test(hostname)) return "server";
@@ -60,7 +60,7 @@ export function hostName(url: string) {
 }
 
 /** A name no saved server has: `base`, else `base-2`, `base-3` and so on. */
-export function freshName(base: string, taken: ReadonlySet<string>) {
+function freshName(base: string, taken: ReadonlySet<string>) {
 	for (let count = 1;; count++) {
 		const suffix = count === 1 ? "" : `-${count}`;
 		const name = base.slice(0, NAME_LENGTH - suffix.length).replace(/-+$/, "") + suffix;
@@ -69,7 +69,7 @@ export function freshName(base: string, taken: ReadonlySet<string>) {
 }
 
 /** A starting output cap for a known window: 4,096 tokens, or a quarter of a smaller window. */
-export const outputCap = (contextWindow: number) => Math.min(OUTPUT_CAP, Math.floor(contextWindow / 4));
+const outputCap = (contextWindow: number) => Math.min(OUTPUT_CAP, Math.floor(contextWindow / 4));
 
 export type Draft = {
 	id: string;
@@ -212,12 +212,14 @@ export function verifiedText(endpoint: Endpoint, now = Date.now()) {
 export const reviewReady = (endpoint: Endpoint) =>
 	!!(endpoint.revision && endpoint.verified?.tools && endpoint.verified.usage && endpoint.verified.structured);
 
-/** What a save made usable, naming the server's model as an agent's model choices do. */
-export function savedText(endpoint: Endpoint) {
+/** What a save made usable under `policy`, naming the server's model as an agent's model choices do. */
+function savedText(endpoint: Endpoint, policy: RoutingPolicy) {
 	const label = routeLabel({ provider: `endpoint:${endpoint.id}`, modelId: endpoint.modelId });
-	return endpoint.verified?.tools
-		? `Saved ${endpoint.id}. Choose ${label} as an agent's model.`
-		: `Saved ${endpoint.id}. Its tool calls failed the test, so agents cannot run on ${label}.`;
+	if (!endpoint.verified?.tools) {
+		return `Saved ${endpoint.id}. Its tool calls failed the test, so agents cannot run on ${label}.`;
+	}
+	const refusal = destinationRefusal(policy, endpointRef(endpoint), endpoint);
+	return refusal ? `Saved ${endpoint.id}. ${refusal}` : `Saved ${endpoint.id}. Choose ${label} as an agent's model.`;
 }
 
 /**
@@ -255,9 +257,11 @@ export function Servers({ view, onView, disabled, edit, onEdit }: {
 		onEdit(next);
 	};
 	const done = (next?: RoutingView, saved?: string) => {
-		const endpoint = next?.config.endpoints.find((value) => value.id === saved);
-		if (next) onView(next);
-		if (endpoint) setAction({ message: savedText(endpoint) });
+		if (next) {
+			onView(next);
+			const endpoint = next.config.endpoints.find((value) => value.id === saved);
+			if (endpoint) setAction({ message: savedText(endpoint, next.config.policy) });
+		}
 		onEdit();
 	};
 
@@ -310,6 +314,7 @@ export function Servers({ view, onView, disabled, edit, onEdit }: {
 										</span>
 										<span className={`block ${endpoint.verified ? "" : "text-warning-strong"}`}>
 											{verifiedText(endpoint)}
+											{endpoint.verified && !endpoint.verified.tools && " · agents cannot run on it"}
 											{reviewReady(endpoint) && " · ready for final review"}
 										</span>
 									</>
@@ -454,12 +459,14 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 		setFound(undefined);
 		setFilter("");
 	};
+	// A new draft and its list stay. An edit starts again from the saved server.
 	function reload() {
-		if (initial) setDraft(draftOf(initial));
+		if (initial) {
+			update({ draft: draftOf(initial), filled: {} });
+			setFound(undefined);
+			setFilter("");
+		}
 		setVersion(view.version);
-		setFound(undefined);
-		setFilled({});
-		setFilter("");
 		setAction({});
 	}
 	const url = serverUrl(draft.baseUrl);
@@ -499,10 +506,17 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 			setFound(models);
 			setFilter("");
 			setAction({});
-			const [sole, ...rest] = models;
-			if (sole && !rest.length && !initial && !asked.modelId.trim() && !connected(sole.id).length) {
-				update(withModel(asked, filled, sole.id, sole));
+			// A model picked from the last list takes this list's report, or goes when the server no longer lists it.
+			const picked = models.find((model) => model.id === filled.modelId);
+			let next = { draft: asked, filled };
+			if (filled.modelId !== undefined) {
+				next = picked ? withModel(asked, filled, picked.id, picked) : { draft: unfill(asked, filled), filled: {} };
 			}
+			const [sole, ...rest] = models;
+			if (sole && !rest.length && !initial && !next.draft.modelId.trim() && !connected(sole.id).length) {
+				next = withModel(next.draft, next.filled, sole.id, sole);
+			}
+			update(next);
 		} catch (error) {
 			update({ draft: unfill(asked, filled), filled: {} });
 			setFound(undefined);
@@ -521,6 +535,8 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 		const twin = initial ? undefined : connected(endpoint.modelId)[0];
 		if (twin) return setAction({ error: `${endpoint.modelId} is already connected as ${twin}.` });
 		if (needsKey) return setAction({ error: "Enter the API key." });
+		// The field shows the URL the host tests.
+		set("baseUrl", endpoint.baseUrl);
 		setAction({ busy: "test" });
 		try {
 			const next = await host.request<RoutingView>({

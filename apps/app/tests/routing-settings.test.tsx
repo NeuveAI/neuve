@@ -49,6 +49,8 @@ const policy: RoutingPolicy = {
 		{ name: "Big plans", purpose: "plan", minInputTokens: 50000, prefer: [opus], fallback: "default" },
 	],
 };
+// The same policy with no allowlist, so any tested server's model may run.
+const { allowedModels: _allowed, ...unrestricted } = policy;
 const view = (fields: Partial<RoutingView> = {}): RoutingView => ({
 	config: { version: 1, endpoints: [studio], policy },
 	models: [
@@ -248,7 +250,7 @@ test("an empty usage page offers to connect a server and lists models only on re
 		version: "v1",
 		createOnly: true,
 	});
-	expect(element.textContent).toContain("Saved gateway. Choose qwen · gateway as an agent's model.");
+	expect(element.textContent).toContain("Saved gateway. Routing policy does not allow this model.");
 	expect(element.querySelector("input[type=password]")).toBeNull();
 });
 
@@ -281,6 +283,7 @@ test("a typed key is dropped when the URL or key choice changes, and kept throug
 });
 
 test("a pasted host with no scheme lists as HTTPS with no name, and its one model fills the form", async () => {
+	current = view({ config: { version: 1, endpoints: [studio], policy: unrestricted } });
 	discovered = [{ id: "primary", contextWindow: 1048576 }];
 	const element = await page();
 	await click("Connect a server");
@@ -310,6 +313,22 @@ test("a pasted host with no scheme lists as HTTPS with no name, and its one mode
 		createOnly: true,
 	});
 	expect(element.textContent).toContain("Saved models. Choose primary · models as an agent's model.");
+});
+
+test("listing again moves a listed model's filled limits to the new report, and drops the model when it is gone", async () => {
+	discovered = [{ id: "primary", contextWindow: 1048576 }];
+	await page();
+	await click("Connect a server");
+	await type(field("Base URL"), "https://models.example.com/v1");
+	await click("List models");
+	expect(limits()).toEqual(["primary", "1048576", "4096"]);
+	discovered = [{ id: "primary", contextWindow: 8192 }];
+	await click("List models");
+	expect(limits()).toEqual(["primary", "8192", "2048"]);
+	discovered = [{ id: "other" }, { id: "third" }];
+	await click("List models");
+	expect(limits()).toEqual(["", "", ""]);
+	expect(served()).toEqual(["other", "third"]);
 });
 
 test("a typed base URL becomes what the host stores, and anything the host would refuse becomes nothing", () => {
@@ -422,7 +441,7 @@ test("a long list filters, and Enter or Escape in the filter neither submits nor
 
 test("another model from a saved server takes its URL, key choice and location, and nothing else", async () => {
 	const rates = { input: 1, output: 2, cacheRead: 0.5, cacheWrite: 1 };
-	current = view({ config: { version: 1, endpoints: [{ ...studio, revision: "abc123", rates }], policy } });
+	current = view({ config: { version: 1, endpoints: [{ ...studio, revision: "abc123", rates }], policy: unrestricted } });
 	discovered = [{ id: "llama", contextWindow: 32768 }, { id: "qwen", contextWindow: 65536 }];
 	const element = await page();
 	await click("Servers");
@@ -457,6 +476,18 @@ test("another model from a saved server takes its URL, key choice and location, 
 	});
 	expect(element.textContent).toContain("Saved studio-2. Choose qwen · studio-2 as an agent's model.");
 	expect(button("Edit studio-2").disabled).toBe(false);
+});
+
+test("another model's form closes, and frees the other actions, when the server it started from goes", async () => {
+	const element = await page();
+	await click("Servers");
+	await click("Add model from studio");
+	await publish({ status: "connecting" });
+	current = view({ version: "v2", config: { version: 1, endpoints: [], policy } });
+	await publish({ status: "open" });
+	expect(element.querySelector("form[aria-label='Add a model from studio']")).toBeNull();
+	expect(button("Connect a server").disabled).toBe(false);
+	expect(sentOps("routing-discover")).toHaveLength(0);
 });
 
 test("another model from a keyed server asks for its key again and never sends the saved server's name", async () => {
@@ -543,6 +574,7 @@ test("a server that lists nothing can still be entered by hand, and a failed too
 		maxOutputTokens: 2048,
 	});
 	expect(element.textContent).toContain("Saved local. Its tool calls failed the test, so agents cannot run on my-model · local.");
+	expect(element.textContent).toContain("no tools · token counts · structured output · agents cannot run on it");
 });
 
 test("a server form opened before another change saves only after loading the latest", async () => {
