@@ -101,12 +101,14 @@ test("a planning rule sees the actual attachment and retains its decision after 
 test("disabled routing keeps manual endpoint guardrails without changing Automatic", async () => {
 	const { run, config, server, wait } = await setup();
 	config.policy.enabled = false;
+	expect(await run.request({ op: "models" })).toContainEqual(expect.objectContaining(route));
 	expect((await run.channel.info()).automatic).toEqual(MODEL);
 	await expect(run.request({ ...ask, model: route, effort: "high" })).rejects.toThrow("effort");
 	await expect(run.request({ ...ask, model: route, images: [{ mimeType: "image/png", data: "AA==" }] })).rejects.toThrow("Image");
 	const unqualified = { ...local, verified: { ...local.verified!, tools: false } };
 	config.endpoints = [unqualified];
 	offer(run, unqualified);
+	expect(await run.request({ op: "models" })).not.toContainEqual(expect.objectContaining({ modelId: local.modelId }));
 	await expect(run.request({ op: "chat", author: OWNER, model: endpointRef(unqualified) })).rejects.toThrow("Tool calls");
 	config.endpoints = [local];
 	run.scripted.models.deleteProvider(MODEL.provider);
@@ -121,6 +123,22 @@ test("disabled routing keeps manual endpoint guardrails without changing Automat
 	run.scripted.models.deleteProvider(route.provider);
 	await expect(run.request(ask)).rejects.toThrow("unavailable");
 	expect(server.state.callCount).toBe(1);
+});
+
+test("a server can offer both a chat model and a text-only model for recaps", async () => {
+	const { run, config } = await setup();
+	const text = { ...local, id: "recaps", verified: { ...local.verified!, tools: false } };
+	const recap = endpointRef(text);
+	config.endpoints.push(text);
+	config.policy.rules = [{ name: "Summaries", purpose: "recap", prefer: [recap], fallback: "hold" }];
+	offer(run, text);
+	const listed = await run.request({ op: "models" });
+	expect(listed).toContainEqual(expect.objectContaining(route));
+	expect(listed).not.toContainEqual(expect.objectContaining(recap));
+	const settings = new ModelSettings({ models: run.scripted.models, routing: () => config }, () => undefined);
+	expect((await settings.auxiliary("recap", 256, 64))?.decision?.model).toEqual(recap);
+	config.policy.allowedModels = [recap];
+	expect(await run.request({ op: "models" })).not.toContainEqual(expect.objectContaining(route));
 });
 
 test("chat estimates distinguish an explicit zero from calls with missing rates, including after a restart", async () => {

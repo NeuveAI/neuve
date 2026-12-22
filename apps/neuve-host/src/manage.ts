@@ -9,7 +9,7 @@ import type { Models } from "@earendil-works/pi-ai";
 
 import type { GitCommand } from "@ace/channel/git";
 import type { Changes, ChannelInfo, ModelRef } from "@ace/channel/protocol";
-import { available, choose, usable } from "@ace/channel/models";
+import { agentModels, available, choose, usable } from "@ace/channel/models";
 import { endpointRef, isEndpoint } from "@neuve/runtime/routing";
 import { readRouting } from "@neuve/runtime/routing-store";
 
@@ -44,9 +44,9 @@ export function modelName({ provider, modelId }: ModelRef) {
 	return isEndpoint(provider) ? provider.split(":", 2).join(":") : provider + "/" + modelId;
 }
 
-/** Models with credentials on this machine. */
+/** Agent choices for the dashboard and command line. */
 export async function models(): Promise<ModelRef[]> {
-	return extendModels(available(providers()));
+	return agentModels(await extendModels(available(providers())), readRouting());
 }
 
 export function modelOverride() {

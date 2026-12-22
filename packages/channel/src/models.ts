@@ -1,7 +1,7 @@
 import { type Api, type CreateModelsOptions, getSupportedThinkingLevels, type Model, type Models, type MutableModels } from "@earendil-works/pi-ai";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import { accountForProvider } from "@neuve/runtime/account";
-import { isEndpoint, type RouteCandidate } from "@neuve/runtime/routing";
+import { destinationRefusal, endpointRef, isEndpoint, type RouteCandidate, type RoutingConfig } from "@neuve/runtime/routing";
 
 import type { ModelOption, ModelRef } from "./protocol";
 
@@ -45,6 +45,17 @@ export async function usable(models: Models, model: ModelRef): Promise<boolean> 
 
 export function sameModel(left: ModelRef | undefined, right: ModelRef | undefined): boolean {
 	return left?.provider === right?.provider && left?.modelId === right?.modelId;
+}
+
+/** Agent pickers require tools. The full catalog still serves captions and recaps. */
+export function agentModels<T extends ModelRef>(models: T[], { endpoints, policy }: RoutingConfig): T[] {
+	const allowed = new Map<string, string>();
+	for (const endpoint of endpoints) {
+		if (!endpoint.verified?.tools) continue;
+		const ref = endpointRef(endpoint);
+		if (!destinationRefusal(policy, ref, endpoint)) allowed.set(ref.provider, ref.modelId);
+	}
+	return models.filter(model => !isEndpoint(model.provider) || allowed.get(model.provider) === model.modelId);
 }
 
 /** Translate a picker's provider only when its native account actually offers this model. */

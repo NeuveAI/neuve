@@ -10,7 +10,7 @@ import { chooseRoute, emptyRouting, isEndpoint, policyModels, routeCandidate, ro
 import type { AccountStatus } from "@neuve/runtime/status";
 import { accountForProvider } from "@neuve/runtime/account";
 import { selectableEfforts } from "./effort";
-import { accountForModel, available, choose, routingRef, sameModel, usable } from "./models";
+import { accountForModel, agentModels, available, choose, routingRef, sameModel, usable } from "./models";
 import { aceTool, ChatModesDoc, planTools } from "./plan-mode";
 import { deferredPluginTool } from "./plugin-search";
 import { ChannelRefusal, type AgentRole, type ChatMode, type Effort, type ModelOption, type ModelRef, type PendingModel } from "./protocol";
@@ -152,9 +152,9 @@ export class ModelSettings {
 		};
 	}
 
-	listed() {
-		this.options.routing?.();
-		return available(this.models, this.options.routeModel);
+	async listed() {
+		const config = this.#config();
+		return agentModels(await available(this.models, this.options.routeModel), config);
 	}
 
 	#account(model: Model<Api>) {

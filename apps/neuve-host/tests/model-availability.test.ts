@@ -2,7 +2,7 @@ import "./fixtures/memory-secrets";
 import * as keys from "../src/keys";
 import * as runtime from "../src/runtime-hooks";
 import * as store from "@neuve/runtime/routing-store";
-import { emptyRouting } from "@neuve/runtime/routing";
+import { emptyRouting, endpointRef, type Endpoint } from "@neuve/runtime/routing";
 import { routingRequest } from "../src/routing";
 import {expect, spyOn, test} from "bun:test";
 import {createModels, fauxProvider} from "@earendil-works/pi-ai";
@@ -16,6 +16,31 @@ import {extendModels} from "../src/model-availability";
 import {checkModel, setModel, settings} from "../src/settings";
 import {defaultModel, models} from "../src/manage";
 import {preference} from "../src/preferences";
+
+test("the dashboard and default model picker offer only connected servers that can run agents", async () => {
+	const root = await mkdtemp(join(tmpdir(), "models-"));
+	const previous = { settings: config.settings, model: config.model };
+	try {
+		config.settings = root;
+		config.model = undefined;
+		const server: Endpoint = {
+			id: "studio", modelId: "team/model", baseUrl: "https://studio.example/v1", auth: "none", location: "remote",
+			contextWindow: 32768, maxOutputTokens: 4096,
+			verified: { at: "2026-12-10T00:00:00Z", tools: true, usage: true, structured: false, modelId: "team/model" },
+		};
+		const text = { ...server, id: "text", verified: { ...server.verified!, tools: false } };
+		const routing = { ...emptyRouting(), endpoints: [server, text] };
+		using read = spyOn(store, "readRouting").mockReturnValue(routing);
+		for (const choices of [await models(), (await settings()).models]) {
+			expect(choices).toContainEqual(expect.objectContaining(endpointRef(server)));
+			expect(choices).not.toContainEqual(expect.objectContaining(endpointRef(text)));
+		}
+		await expect(checkModel(endpointRef(text))).rejects.toThrow("agent");
+	} finally {
+		Object.assign(config, previous);
+		await rm(root, {recursive: true, force: true});
+	}
+});
 
 test("configured subscription identity reaches native preference admission and settings without inventing a provider key", async () => {
 	const root = await mkdtemp(join(tmpdir(), "models-"));
