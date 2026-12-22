@@ -1,7 +1,7 @@
 import { expect, onTestFinished, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { hostBudget } from "../../../packages/harness/src/budget/local";
@@ -163,11 +163,16 @@ test.skipIf(process.platform !== "linux")("a new guest with a shared or missing 
 
 // A stand-in cannot prove a separate kernel, read-only host mounts or a clone surviving a cold boot.
 test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate clones, deliver commits and preserve project and submodule drafts", async () => {
-	const root = await realpath(await mkdtemp(join(tmpdir(), "neuve-vm-")));
+	const phase = process.env.NEUVE_TEST_CONTROLLER;
+	const volume = process.env.NEUVE_TEST_VOLUME?.slice(0, 12);
+	if (phase && !/^[a-f0-9]{12}$/.test(volume ?? "")) throw new Error("Missing disposable test volume");
+	const root = phase ? `/var/tmp/neuve-vm-${volume}` : await realpath(await mkdtemp(join(tmpdir(), "neuve-vm-")));
+	if (phase === "initial") await mkdir(root, { mode: 0o700 });
 	const project = join(root, "project with spaces");
-	const channel = randomUUID();
+	const channel = phase ? "controller-replacement" : randomUUID();
 	const container = process.env.NEUVE_TEST_MICROVM_RUNTIME === "kvm" ? { root, acceleration: "kvm" as const } : undefined;
 	const runtime = isolateRuntime(container);
+	if (container) expect(Bun.spawnSync([...runtime.cli, "check"]).success).toBe(true);
 	const git = (...args: string[]) => {
 		const result = Bun.spawnSync(["git", "-C", project, ...args]);
 		if (!result.success) throw new Error(result.stderr.toString());
@@ -175,6 +180,8 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 	};
 	const directory = join(root, "budget");
 	const workerCommand = [process.execPath, "--no-env-file", join(import.meta.dir, "fixtures/guest-worker.ts"), root, project, channel];
+	// Allow one bounded boot (130s), the probe and the 45s admission check.
+	const workerTimeout = 3 * 60_000;
 	const previous = process.env.NEUVE_BUDGET_DIRECTORY;
 	const engine = container && await hostBudget({ directory, threads: 2 });
 	if (container) {
@@ -196,9 +203,11 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 		return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
 	});
 	// Bun skips a timed-out test's finally block. Leave no guest running even if the last boot stalls.
+	let keepDisk = false;
 	onTestFinished(async () => {
 		await set.close();
 		try {
+			if (keepDisk) return;
 			for (const chat of [1, 2]) {
 				if (await state(chat) === "missing") continue;
 				const removed = Bun.spawnSync([...runtime.cli, ...runtime.remove(isolateName(channel, chat))]);
@@ -208,9 +217,23 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 			await engine?.close();
 			if (previous === undefined) delete process.env.NEUVE_BUDGET_DIRECTORY;
 			else process.env.NEUVE_BUDGET_DIRECTORY = previous;
-			await rm(root, { recursive: true, force: true });
+			if (!phase) await rm(root, { recursive: true, force: true });
 		}
 	}, 120_000);
+	if (phase === "replacement") {
+		await set.recover();
+		expect(await state(1)).toBe("stopped");
+		const expected = git("rev-parse", set.work(1, project) + ":draft.bin");
+		const [previous, recovered] = (await exec(1, "cat /root/controller && git hash-object draft.bin")).split("\n");
+		expect(previous).toMatch(/^[a-f0-9]{12}$/);
+		expect(previous).not.toBe(hostname());
+		expect(recovered).toBe(expected);
+		console.info("Recovered the guest disk and draft on a different controller", { previous, current: hostname() });
+		await set.idle(1);
+		expect(await teardownChannel(options)).toEqual(new Map());
+		expect(await state(1)).toBe("missing");
+		return;
+	}
 	await mkdir(project);
 	git("init", "-q", "-b", "main");
 	git("config", "user.name", "Agent");
@@ -249,7 +272,7 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 		const ready = Promise.withResolvers<string>();
 		const worker = Bun.spawn([...workerCommand, probe], {
 			env: { ...process.env, NEUVE_BUDGET_DIRECTORY: directory, NEUVE_CONTROLLER_TOKEN: "private-test-value" },
-			stdin: "pipe", stdout: "inherit", stderr: "inherit", ipc(message) { ready.resolve(String(message)); },
+			timeout: workerTimeout, stdin: "pipe", stdout: "inherit", stderr: "inherit", ipc(message) { ready.resolve(String(message)); },
 		});
 		try {
 			second = await Promise.race([ready.promise, worker.exited.then(code => { throw new Error(`Worker exited early: ${code}`); })]);
@@ -277,9 +300,12 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 	if (container) {
 		await set.idle(1);
 		expect(await state(1)).toBe("stopped");
+		expect((await engine?.scheduler.observe())?.agentHeld).toBe(0);
+		console.info("Both guests stopped and returned their places");
 		await set.close();
 		set = isolates(options);
 		await set.recover();
+		console.info("Recovered the inventory, starting the saved guest");
 	}
 	const [resumed, draft, inner] = (await exec(1, boot + " && cat next deps/lib/work")).split("\n");
 	expect(resumed).toMatch(/^[a-f0-9-]{36}$/);
@@ -291,11 +317,15 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 	if (container) {
 		// Interrupt between publishing the submodule and its parent. A fresh worker must finish the same save.
 		await set.close();
-		const saving = Bun.spawn([...workerCommand, "save"], { env: { ...process.env }, stderr: "inherit" });
+		const saving = Bun.spawn([...workerCommand, "save"], {
+			env: { ...process.env, NEUVE_BUDGET_DIRECTORY: directory },
+			timeout: workerTimeout, stdin: "ignore", stdout: "inherit", stderr: "inherit",
+		});
 		await saving.exited;
 		expect(saving.signalCode).toBe("SIGKILL");
 		expect(git("-C", "deps/lib", "for-each-ref", "--format=%(refname)", "refs/neuve/snapshots/")).toContain("refs/neuve/snapshots/");
 		expect(git("for-each-ref", "refs/neuve/snapshots/")).toBe("");
+		console.info("Interrupted a save after the submodule snapshot");
 		set = isolates(options);
 		await set.recover();
 	}
@@ -311,6 +341,13 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 		await set.close();
 		set = isolates(options);
 		expect(await exec(1, "git hash-object draft.bin")).toBe(large);
+		if (phase === "initial") {
+			expect(hostname()).toMatch(/^[a-f0-9]{12}$/);
+			await exec(1, `echo ${hostname()} > /root/controller && sync`);
+			await set.idle(1);
+			keepDisk = true;
+			return;
+		}
 		await set.idle(1);
 		expect(await teardownChannel(options)).toEqual(new Map());
 		expect(await state(1)).toBe("missing");
