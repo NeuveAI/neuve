@@ -67,7 +67,7 @@ class Isolation(unittest.TestCase):
 
     def test_a_recycled_thread_id_is_not_a_live_vm_but_other_kernel_errors_propagate(self):
         (self.path / "pid").write_text("123")
-        for error in [errno.ESRCH, errno.EINVAL, errno.EPERM]:
+        for error in [errno.ESRCH, errno.EINVAL, errno.ENOENT, errno.EPERM]:
             with patch.object(os, "pidfd_open", create=True, side_effect=OSError(error, "pidfd_open")):
                 if error == errno.EPERM:
                     with self.assertRaises(PermissionError):
