@@ -1,4 +1,5 @@
 import { isAgent } from "@ace/channel";
+import type { Changes, ChannelInfo } from "@ace/channel/protocol";
 import { errorFrame } from "@ace/channel/frame";
 import * as accounts from "./accounts";
 import { routingRequest } from "./routing";
@@ -6,7 +7,10 @@ import { ReviewRefusalError, ReviewRefusalSchema } from "@ace/channel/review-pro
 import { runtimeHooks } from "./runtime-hooks";
 import { parseHostEnvelope, Refused } from "./parse";
 import { dispatchGateway } from "./gateway-extensions";
-import { existsSync, mkdirSync } from "node:fs";
+import type { HostedAccess } from "./host";
+import { HostConfigSchema } from "./host-config";
+import { active, hostedListing, hostedModels, permitsHosted, type HostedSession } from "./hosted-access";
+import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { watchCatalog } from "./catalog-watch";
 import { catalogChanges } from "./catalog-changes";
 import { isIP } from "node:net";
@@ -92,6 +96,8 @@ import * as workspace from "./workspace";
 type Client = {
 	/** The participant this socket speaks for: the owner on loopback, a verified login on the tailnet. */
 	user: string;
+	/** A signed-in browser on the dedicated hosted listener never inherits local authority. */
+	hosted?: HostedSession;
 	/** Arrived over the tailnet. Peers act only on this host's channels, and never as its owner. */
 	peer: boolean;
 	/** The tailnet machine a peer connected from, as Tailscale named it. */
@@ -124,8 +130,7 @@ const moves = new Set<string>();
 /** Cloud compute starts and stops under way here; each freezes its hosted channel until it ends. */
 const computing = new Map<string, "starting" | "stopping">();
 
-async function local(): Promise<Listing[]> {
-	const records = catalog.list();
+async function local(records = catalog.list()): Promise<Listing[]> {
 	const checkouts = await Promise.all(records.map((record) => projects.checkout(record.project)));
 	return records.map((record, index) => {
 		const state = record.archived ? "archived" : isRunning(record.id) ? "running" : "dormant";
@@ -243,6 +248,8 @@ async function allowed(user: string, own: Listing[]): Promise<Listing[]> {
 
 async function listings(client: Client, own?: Listing[]): Promise<Listing[]> {
 	own ||= await local();
+	const session = client.hosted;
+	if (session) return own.map(value => hostedListing(session, value));
 	return client.peer ? allowed(client.user, own) : everyone(own);
 }
 
@@ -252,6 +259,7 @@ async function projectOfChannel(channel: string): Promise<string> {
 }
 
 async function mayOpen(client: Client, channel: string): Promise<boolean> {
+	if (client.hosted) return active(client.hosted) && catalog.owns(channel);
 	return !client.peer || client.user === catalog.user
 		|| access.canAccess(client.user, await projectOfChannel(channel));
 }
@@ -307,8 +315,14 @@ function broadcast(): Promise<void> {
 /** Each peer's person gets the channels they can access, worked out once per person. */
 async function deliver(own: Listing[]): Promise<void> {
 	const frames = new Map<string, Promise<string>>();
+	let hosted: string | undefined;
 	for (const socket of sockets) {
 		if (!socket.data.peer) continue;
+		if (socket.data.hosted) {
+			hosted ??= JSON.stringify({ channels: await listings(socket.data, own) } satisfies HostFrame);
+			if (connected(socket)) socket.send(hosted);
+			continue;
+		}
 		const { user } = socket.data;
 		let frame = frames.get(user);
 		if (!frame) {
@@ -579,7 +593,7 @@ async function channelRequest(
 	watch: Watch | undefined,
 	trace: string,
 ): Promise<unknown> {
-	if (catalog.owns(request.channel)) {
+	if (client.hosted || catalog.owns(request.channel)) {
 		if (!await mayOpen(client, request.channel)) {
 			throw new Error("You don't have access to this channel's project");
 		}
@@ -587,7 +601,19 @@ async function channelRequest(
 			if (client.user !== catalog.user) throw new Error("Only the channel's owner can kill it");
 			terminals.closeChannel(request.channel);
 		}
+		if (client.hosted && request.request.op === "models") return hostedModels();
 		const target = await connection(client, request.channel);
+		if (client.hosted) {
+			if (!active(client.hosted)) throw new Error("Sign in again to continue.");
+			const path = client.hosted.project.path;
+			if (request.request.op === "info") {
+				const info = await target.request<ChannelInfo>(request.request, watch, trace);
+				return { ...info, project: path, chats: info.chats.map(({ cwd, ...chat }) => chat) };
+			}
+			if (request.request.op === "changes") {
+				return { ...await target.request<Changes>(request.request, watch, trace), cwd: path };
+			}
+		}
 		return target.request(request.request, watch, trace);
 	}
 	// A hosted channel outlives its host's reachability, so connect to its service directly rather than
@@ -658,6 +684,7 @@ async function handle(
 ): Promise<unknown> {
 	if (closing) throw new Error("Neuve Helper is shutting down");
 	const client = socket.data;
+	if (client.hosted && request.op === "projects") return [client.hosted.project];
 	if (windowOps.has(request.op) && (!client.local || client.user !== catalog.user)) {
 		throw new Error("Tabs are only available through this host's authenticated local gateway");
 	}
@@ -677,7 +704,7 @@ async function handle(
 		throw new Error("Neuve is pausing this machine's channels to install an update");
 	}
 	// A channel runs where it was created, so even its owner creates from that machine.
-	if (client.peer && (request.op === "create" || request.op === "fork")) {
+	if (client.peer && !client.hosted && (request.op === "create" || request.op === "fork")) {
 		throw new Error("Create channels from the host that will run them");
 	}
 	if (owned.has(request.op) && client.user !== catalog.user) {
@@ -732,6 +759,7 @@ async function handle(
 			}
 			return;
 		case "hello": {
+			if (client.hosted) return { user: client.user, host: name, github: client.hosted.principal.github, hosted: true };
 			const team = directory.url();
 			return {
 				user: client.user,
@@ -912,11 +940,17 @@ async function handle(
 		case "team-answer":
 			return asks.answer(request.ask, request.approve, asksChanged);
 		case "models":
+			if (client.hosted) return hostedModels();
 			if (request.host && request.host !== name && !client.peer) {
 				return (await remote(client, request.host)).request({ op: "models" });
 			}
 			return models();
 		case "create": {
+			if (client.hosted) {
+				const record = catalog.create(client.hosted.checkout, request.model, request.name || undefined, client.user);
+				await broadcast();
+				return hostedListing(client.hosted, (await local([record]))[0]);
+			}
 			const record = request.cloud
 				? await compute.create(request.project, request.model, request.name || undefined)
 				: catalog.create(await project(request.project), request.model, request.name || undefined);
@@ -1037,12 +1071,20 @@ async function handle(
 			const open = client.channels.get(request.channel);
 			client.channels.delete(request.channel);
 			if (open) return void (await open).close();
+			if (client.hosted) return;
 			const machine = peers.find(request.channel);
 			const target = machine && client.remotes.get(machine.name);
 			if (target?.status === "open") await target.request(request);
 			return;
 		}
 	}
+}
+
+function connected(socket: ServerWebSocket<Client>): boolean {
+	if (socket.readyState !== 1) return false;
+	if (!socket.data.hosted || active(socket.data.hosted)) return true;
+	socket.close(4001, "Sign in again to continue.");
+	return false;
 }
 
 function websocket(): Bun.WebSocketHandler<Client> {
@@ -1055,6 +1097,24 @@ function websocket(): Bun.WebSocketHandler<Client> {
 			if (socket.data.lobby) return served.opened(socket);
 			sockets.add(socket);
 			log("info", "gateway.open", { user: socket.data.user, peer: socket.data.peer });
+			if (socket.data.hosted) {
+				const { principal, project } = socket.data.hosted;
+				principal.revoked.addEventListener("abort", () => socket.close(4001, "Sign in again to continue."), {
+					once: true, signal: socket.data.disconnected.signal,
+				});
+				if (!connected(socket)) return;
+				socket.send(JSON.stringify({ projects: [project] } satisfies HostFrame));
+				const browsers = [...sockets].filter(browser => browser.data.hosted && connected(browser));
+				const people: People = {};
+				for (const browser of browsers) {
+					const person = browser.data.hosted!.principal;
+					people[person.user] = person.github;
+				}
+				Object.assign(people, runtimeHooks().host?.hosted?.people?.());
+				const frame = JSON.stringify({ people } satisfies HostFrame);
+				for (const browser of browsers) browser.send(frame);
+				return;
+			}
 			if (socket.data.peer) return;
 			void queue(async () => {
 				socket.send(JSON.stringify({ projects: await projects.list() } satisfies HostFrame));
@@ -1068,6 +1128,7 @@ function websocket(): Bun.WebSocketHandler<Client> {
 		},
 		async message(socket, raw) {
 			if (socket.data.lobby) return served.received(socket, raw);
+			if (!connected(socket)) return;
 			let parsed: ReturnType<typeof parseHostEnvelope>;
 			try { parsed = parseHostEnvelope(String(raw), claim => authored(socket.data, claim)); } catch (error) {
 				if (error instanceof Refused && error.id !== undefined) socket.send(JSON.stringify({id: error.id, ok: false, error: error.message}));
@@ -1075,10 +1136,14 @@ function websocket(): Bun.WebSocketHandler<Client> {
 				return;
 			}
 			const { id, trace: given, ...request } = parsed;
+			if (socket.data.hosted && !permitsHosted(socket.data.hosted, request, name)) {
+				socket.send(JSON.stringify({ id, ok: false, error: "This action is unavailable in the hosted workspace." } satisfies HostFrame));
+				return;
+			}
 			// A peer host's trace continues here, so one request reads across both machines' logs.
-			const trace = given || crypto.randomUUID().slice(0, 8);
+			const trace = (!socket.data.hosted && given) || crypto.randomUUID().slice(0, 8);
 			const send = (frame: HostFrame) =>
-				socket.readyState === 1 && socket.send(JSON.stringify(frame));
+				connected(socket) && socket.send(JSON.stringify(frame));
 			const start = Date.now();
 			const fields = {
 				trace,
@@ -1158,6 +1223,69 @@ async function serveApp(url: URL): Promise<Response> {
 		return new Response(file, { headers });
 	}
 	return new Response(Bun.file(join(dir, "index.html")), { headers });
+}
+
+/** Only the built shell and its static assets are public, including before sign-in. */
+function hostedApp(url: URL): Promise<Response> | Response {
+	const file = join(config.app, url.pathname === "/" ? "index.html" : url.pathname);
+	try {
+		if (realpathSync(file) !== file || !statSync(file).isFile()) return new Response(null, { status: 404 });
+	} catch {
+		return new Response(null, { status: 404 });
+	}
+	return serveApp(url);
+}
+
+/** The reverse proxy terminates TLS. Only the identity provider admits a browser to this project. */
+async function shared(access: HostedAccess): Promise<Server<Client>> {
+	const selected = await projects.open(access.project);
+	if (selected.path !== access.project || selected.git === false) {
+		throw new Error("Hosted access requires the root of a Git repository with a commit");
+	}
+	const project = { ...selected, path: selected.repo ?? "workspace" };
+	const marker = { "X-Neuve-Hosted": "1", "Cache-Control": "no-store" };
+	return Bun.serve<Client>({
+		port: access.port,
+		hostname: "0.0.0.0",
+		development: false,
+		async fetch(request, server) {
+			const principal = await access.authorize(request);
+			const url = new URL(request.url);
+			if (principal instanceof Response) {
+				if (url.pathname === "/ws") {
+					const headers = new Headers(principal.headers);
+					headers.set("X-Neuve-Hosted", "1");
+					headers.set("Cache-Control", "no-store");
+					return new Response(principal.body, { status: principal.status, headers });
+				}
+				return principal;
+			}
+			if (request.method !== "GET") return new Response(null, { status: 405 });
+			if (url.pathname === "/" || /^\/assets\/(?:[\w-][\w.-]*\/)*[\w-][\w.-]*$/.test(url.pathname)) {
+				return hostedApp(url);
+			}
+			if (!principal) return new Response(null, { status: 401, headers: marker });
+			const session = { principal, project, checkout: selected.path };
+			if (!active(session)) return new Response(null, { status: 401, headers: marker });
+			if (principal.user === catalog.user || !HostConfigSchema.shape.user.safeParse(principal.user).success) {
+				return new Response(null, { status: 403, headers: marker });
+			}
+			if (closing) return new Response(null, { status: 503, headers: marker });
+			const browser = client(principal.user, true);
+			browser.hosted = session;
+			if (url.pathname === "/ws") {
+				if (!request.headers.has("upgrade")) return new Response(null, { headers: marker });
+				return server.upgrade(request, { data: browser }) ? undefined : new Response(null, { status: 400, headers: marker });
+			}
+			if (!isChatAssetPath(url.pathname)) return new Response(null, { status: 404 });
+			server.timeout(request, 120);
+			const response = await serveChatAsset(request, url.pathname, browser);
+			if (!active(session)) return new Response(null, { status: 401, headers: marker });
+			response.headers.set("Cache-Control", "private, no-store");
+			return response;
+		},
+		websocket: websocket(),
+	});
 }
 
 /** The owner's listener: loopback only, serving the app. */
@@ -1387,7 +1515,7 @@ async function claim(port: number) {
  * entry, or lobby presence. A second host on this machine would otherwise publish under the
  * machine's tailnet name.
  */
-export type Gateway = {server: Server<Client>; stop(): Promise<void>};
+export type Gateway = {server: Server<Client>; hostedPort?: number; stop(): Promise<void>};
 
 export async function start(port: number, loopback = false, script?: string, managed = false): Promise<Gateway> {
 	closing = false;
@@ -1484,10 +1612,9 @@ export async function start(port: number, loopback = false, script?: string, man
 		if (managed) throw new Error("Host closed during startup");
 		return new Promise(() => {});
 	}
-	if (machine) {
-		name = machine.name;
-		access.identify(name);
-	}
+	const hosted = runtimeHooks().host?.hosted;
+	name = hosted ? new URL(hosted.origin).host : machine?.name ?? hostname();
+	if (machine) access.identify(name);
 	const address = machine ? { address: machine.address } : {};
 	const publish = loopback ? undefined : directory.watch({
 		self: () => ({ name, login: catalog.user, github: github.login(loginChanged), ...address }),
@@ -1585,7 +1712,9 @@ export async function start(port: number, loopback = false, script?: string, man
 	}, 5000);
 	cleanup.push(() => clearInterval(liveness));
 	workspace.sync();
-	return { server, stop: () => stop() };
+	const listener = hosted && await shared(hosted);
+	if (listener) servers.push(listener);
+	return { server, hostedPort: listener?.port, stop: () => stop() };
 	} catch (error) {
 		try { if (abortStartup) await abortStartup(); else await server.stop(true); }
 		catch (cleanup) { throw new AggregateError([error, cleanup], "Gateway startup and cleanup failed"); }

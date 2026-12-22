@@ -200,6 +200,8 @@ export function isInactive(
 export type Hello = {
 	user: string;
 	host: string;
+	/** Signed into the hosted workspace, with no authority over this machine. */
+	hosted?: true;
 	github?: string;
 	team?: string;
 	directory?: string;

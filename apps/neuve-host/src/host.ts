@@ -8,8 +8,27 @@ import { config, configure } from "./host-config";
 import { acquireHome } from "./ownership";
 import { configureRuntime } from "./runtime-hooks";
 
+/** A verified person for one session. Revocation ends open watches as well as future calls. */
+export type HostedPrincipal = {
+	user: string;
+	github: string;
+	revoked: AbortSignal;
+	valid(): boolean;
+};
+
+/** The authentication handler owns sign-in, project membership and validation of the public origin. */
+export type HostedAccess = {
+	origin: string;
+	port: number;
+	project: string;
+	/** Verified authors already admitted to this project, keyed by their stable user names. */
+	people?(): Record<string, string>;
+	authorize(request: Request): Promise<Response | HostedPrincipal | undefined>;
+};
+
 export type HostOptions = NativeReviewCallbacks & {
 	config: unknown;
+	hosted?: HostedAccess;
 	models(): ModelOption[];
 	routing?: {
 		reviewModels(config: RoutingConfig): readonly RouteCandidate[];
@@ -22,11 +41,15 @@ export type HostOptions = NativeReviewCallbacks & {
 	reviewHistory?(query: ReviewHistoryQuery): Promise<ReviewReceipt[]>;
 	loopback?: boolean;
 };
-export type Host = { url: string; port: number; token: string; close(): Promise<void> };
+export type Host = { url: string; port: number; hostedPort?: number; token: string; close(): Promise<void> };
 
 /** Configuration and ownership precede imports that initialize the native catalog. */
 export async function startHost(options: HostOptions): Promise<Host> {
 	configure(options.config);
+	if (options.hosted && (!config.hosted || !config.isolates)) {
+		throw new Error("Hosted access requires a configured isolated runtime");
+	}
+	const loopback = !!config.hosted || !!options.loopback;
 
 	const release = acquireHome(config.home);
 	configureRuntime({host: options, modelAvailability: options.models,
@@ -53,14 +76,20 @@ export async function startHost(options: HostOptions): Promise<Host> {
 		const channels = join(config.home, "channels");
 		if (existsSync(channels) && !statSync(channels).isDirectory()) throw new Error("The channel catalog must be a directory");
 		const catalog = await import("./catalog");
-		config.channelScope = options.loopback || !catalog.tailnet ? "local" : "tailnet";
+		config.channelScope = loopback || !catalog.tailnet ? "local" : "tailnet";
 		process.env.NEUVE_HOST_CONFIG = JSON.stringify(config);
-		catalog.bind({home: config.home, user: config.user, local: config.channelScope === "local"});
+		catalog.bind({
+			home: config.home, user: config.user, local: config.channelScope === "local",
+			hostedProject: options.hosted?.project,
+		});
 		const gateway = await import("./gateway");
 		entered = true;
-		served = await gateway.start(config.port, options.loopback ?? false, undefined, true);
+		served = await gateway.start(config.port, loopback, undefined, true);
 		const port = served.server.port!;
-		return {url: `ws://127.0.0.1:${port}/ws`, port, token: (await import("./auth")).token(), close};
+		return {
+			url: `ws://127.0.0.1:${port}/ws`, port, token: (await import("./auth")).token(), close,
+			...(served.hostedPort ? { hostedPort: served.hostedPort } : {}),
+		};
 	} catch (error) {
 		try { if (entered) await close(); else release(); } catch (cleanup) { throw new AggregateError([error, cleanup], "Host startup and cleanup failed"); }
 		throw error;
