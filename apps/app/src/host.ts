@@ -1,7 +1,9 @@
-import { GatewayClient } from "@ace/host/gateway-client";
+import { GatewayClient, type Watch } from "@ace/host/gateway-client";
+import type { HostRequest } from "@ace/host/extension-protocol";
+import type { Hello } from "@ace/host/protocol";
 
 import { gateway } from "./address";
-import { hosted, signedOut } from "./hosted";
+import { account, hosted, restart, signedOut } from "./hosted";
 
 declare global {
 	interface Window {
@@ -25,8 +27,39 @@ if (fragment.has("token")) {
 	);
 }
 
+/**
+ * A hosted service knows a socket by the cookie it opened with, which another tab may have changed
+ * since this page learned whose it is. So each connection first says who it is, and nothing else is
+ * sent on it until that is this page's person. For anyone else the page starts over.
+ */
+class HostedClient extends GatewayClient {
+	#known?: Promise<unknown>;
+
+	constructor(url: string) {
+		super(url);
+		this.subscribe(() => {
+			if (this.status !== "open") this.#known = undefined;
+		});
+	}
+
+	override request<T = unknown>(request: HostRequest, watch?: Watch, trace?: string): Promise<T> {
+		if (request.op === "hello") {
+			return super.request<T>(request, watch, trace).then((hello) => {
+				if ((hello as Hello).user === account) return hello;
+				restart();
+				throw new Error("Someone else is signed in now.");
+			});
+		}
+		this.#known ??= this.request({ op: "hello" }).catch((error) => {
+			this.#known = undefined;
+			throw error;
+		});
+		return this.#known.then(() => super.request<T>(request, watch, trace));
+	}
+}
+
 // main.tsx loads the app only once there is a gateway to reach.
-export const host = new GatewayClient(gateway!, token);
+export const host = hosted ? new HostedClient(gateway!) : new GatewayClient(gateway!, token);
 
 // A sign-in link opened in a tab already on this origin changes only the hash, so nothing reads it.
 window.addEventListener("hashchange", () => {
@@ -46,7 +79,7 @@ export async function refused(): Promise<{ command: string } | { other: string }
 		...(token ? { headers: { authorization: `Bearer ${token}` } } : {}),
 	}).catch(() => undefined);
 	if (hosted) {
-		if (response && signedOut(response)) location.reload();
+		if (response && signedOut(response)) restart();
 		return;
 	}
 	if (response?.status === 401) return { command: await response.text() };
@@ -62,7 +95,7 @@ for (const event of ["visibilitychange", "online", "pageshow"]) {
 
 // Back can restore a page kept from before sign-out, with its channels still on screen.
 window.addEventListener("pageshow", (event) => {
-	if (hosted && event.persisted) location.reload();
+	if (hosted && event.persisted) restart();
 });
 
 const opens = new Set<() => void>();

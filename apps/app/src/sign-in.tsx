@@ -7,12 +7,14 @@ import { linkedChannel } from "./team-link";
 /** A hosted service's page for a browser without a session; an ended session comes back here. */
 export function SignIn() {
 	const account = githubNames ? "GitHub" : "your company account";
+	const channel = linkedChannel(location.search);
 	return (
 		<Front>
 			<div className="flex flex-col gap-2">
 				<h1 className="text-xl font-medium break-words">Sign in to {location.host}</h1>
 				<p className="text-sm leading-6 text-muted-foreground">
-					{linkedChannel(location.search)
+					{channel === null && "This channel link isn't valid, so it opens no channel. "}
+					{channel
 						? `Sign in with ${account} to open this channel.`
 						: `Sign in with ${account} to open your team's channels.`}
 				</p>

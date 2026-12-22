@@ -37,6 +37,7 @@ The boundary rules that hold today:
 - `apps/app/src/dashboard.tsx`
 - `apps/app/src/details.ts`
 - `apps/app/src/directory-settings.tsx`
+- `apps/app/src/edit-message.tsx`
 - `apps/app/src/folder.ts`
 - `apps/app/src/git.ts`
 - `apps/app/src/github-cache.ts`

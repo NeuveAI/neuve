@@ -49,9 +49,22 @@ function useReturns(): number {
 }
 
 /**
+ * The models a hosted service's agents can answer with. One that refuses to list them has none to a
+ * person, but a lost connection says nothing about them, so it throws.
+ */
+async function teamModels(): Promise<ModelOption[]> {
+	try {
+		return await host.request<ModelOption[]>({ op: "models" });
+	} catch (error) {
+		if (host.status !== "open") throw error;
+		return [];
+	}
+}
+
+/**
  * The models a hosted service offers new channels, which it won't start without one: undefined until
- * it first answers and empty when it has none or can't say. `check` asks again. A person's own host
- * is never asked.
+ * it first answers and empty when it has none. `check` asks again. A person's own host is never
+ * asked.
  */
 export function useTeamModels(connected: boolean): { models?: ModelOption[]; check: () => void } {
 	const [models, setModels] = useState<ModelOption[]>();
@@ -60,11 +73,7 @@ export function useTeamModels(connected: boolean): { models?: ModelOption[]; che
 	useEffect(() => {
 		if (!hosted || !connected) return;
 		let active = true;
-		host.request<ModelOption[]>({ op: "models" }).then(
-			(value) => active && setModels(value),
-			// A dropped connection says nothing about the team's models.
-			() => active && host.status === "open" && setModels([]),
-		);
+		teamModels().then((value) => active && setModels(value), () => {});
 		return () => {
 			active = false;
 		};
@@ -77,7 +86,7 @@ export function useTeamModels(connected: boolean): { models?: ModelOption[]; che
  * `next` says what the person can do instead.
  */
 export async function requireTeamModel(next: string): Promise<void> {
-	if (!hosted || (await host.request<ModelOption[]>({ op: "models" })).length) return;
+	if (!hosted || (await teamModels()).length) return;
 	throw new Error(`${NO_TEAM_MODEL} ${next}`);
 }
 
@@ -103,7 +112,7 @@ export function useModels(channel: Listing, enabled: boolean) {
 				setError(undefined);
 			},
 			(error: Error) => {
-				if (!active) return;
+				if (!active || (hosted && host.status !== "open")) return;
 				setModels([]);
 				setError(error.message);
 			},

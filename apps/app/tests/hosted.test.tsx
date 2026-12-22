@@ -79,8 +79,37 @@ Object.assign(window.Element.prototype, {
 	hasPointerCapture: () => false,
 });
 
+Object.assign(window.Range.prototype, { getClientRects: () => [], getBoundingClientRect: () => new window.DOMRect() });
+
 // jsdom lays nothing out, and a chat draws only the messages its viewport holds.
 Object.defineProperty(window.HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 600 });
+
+/**
+ * Every address the page gives something the browser fetches, such as a picture preloaded by an
+ * image that never joins the page, which looking through the page would miss.
+ */
+let requested: string[] = [];
+const FETCHED = "img, image, link, script, iframe, source, video, audio";
+for (const [name, at] of [["setAttribute", 0], ["setAttributeNS", 1]] as const) {
+	const native = window.Element.prototype[name] as (...values: string[]) => void;
+	Object.assign(window.Element.prototype, {
+		[name](this: Element, ...values: string[]) {
+			if (/^(xlink:)?(src|srcset|href|poster)$/i.test(values[at]!) && this.matches(FETCHED)) requested.push(String(values[at + 1]));
+			return native.apply(this, values);
+		},
+	});
+}
+for (const [type, name] of [["HTMLImageElement", "src"], ["HTMLImageElement", "srcset"], ["HTMLLinkElement", "href"], ["HTMLScriptElement", "src"], ["HTMLIFrameElement", "src"]] as const) {
+	const native = Object.getOwnPropertyDescriptor(window[type].prototype, name)!;
+	Object.defineProperty(window[type].prototype, name, { ...native, set(value: string) {
+		requested.push(String(value));
+		native.set!.call(this, value);
+	} });
+}
+Object.assign(globalThis, { Image: window.Image });
+/** What the page asked of anyone but the service, over every way it asks. */
+const elsewhere = () => [...requested, ...fetched.mock.calls.map(([url]) => url)]
+	.filter((url) => /^(https?|wss?):$/.test(new URL(url, ORIGIN).protocol) && new URL(url, ORIGIN).host !== HOST);
 
 /** Everything the hosted service's contract lets a member ask. */
 const ALLOWED = new Set(["hello", "channels", "create", "channel", "release", "models"]);
@@ -103,6 +132,9 @@ let asked: Asked[] = [];
 /** Requests the service refuses for the test at hand, and why where its words matter. */
 let refusing: string[] = [];
 let because: string | undefined;
+/** Keeps the service from answering `withheld`, which is who a connection is, until the test lets it. */
+let unsaid: (() => void)[] | undefined;
+let withheld = "hello";
 let sockets: Socket[] = [];
 
 const listing = (id: string, name: string, owner: string): Listing => ({
@@ -129,7 +161,7 @@ class Socket extends EventTarget {
 	send(raw: string) {
 		const { id, ...request } = JSON.parse(raw) as Asked & { id: number };
 		asked.push(request);
-		setTimeout(() => {
+		const reply = () => setTimeout(() => {
 			if (this.readyState !== 1) return;
 			if (!ALLOWED.has(request.op) || ["changes", ...refusing].includes(request.request?.op ?? request.op)) return this.push({ id, ok: false, error: because ?? `Refused ${request.request?.op ?? request.op}` });
 			this.push({ id, ok: true, value: answer(request) });
@@ -141,6 +173,8 @@ class Socket extends EventTarget {
 			for (const event of said) this.push({ id, event });
 			this.push({ id, event: { kind: "live", chat: 1 } });
 		});
+		if (request.op === withheld && unsaid) unsaid.push(reply);
+		else reply();
 	}
 	close() {
 		this.end();
@@ -175,7 +209,7 @@ const native = { fetch: globalThis.fetch, WebSocket: globalThis.WebSocket };
 const OWNER = "ace:hosted-user";
 const signedIn = () => new Response("ok", { headers: { "x-neuve-hosted": "1", "x-neuve-user": member.user } });
 const denied = (status = 401) => new Response("Sign in", { status, headers: { "x-neuve-hosted": "1" } });
-let probe: () => Response = signedIn;
+let probe: () => Response | Promise<Response> = signedIn;
 const fetched = mock(async (_url: string, _init?: RequestInit) => probe());
 Object.assign(globalThis, { WebSocket: Socket, fetch: fetched });
 Object.assign(window, { WebSocket: Socket, fetch: fetched });
@@ -183,10 +217,11 @@ Object.assign(window, { WebSocket: Socket, fetch: fetched });
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 let root: ReturnType<typeof createRoot> | undefined;
+const leave = () => root?.unmount();
 // The page makes its own root as it loads, so a test closes the page through this.
 mock.module("react-dom/client", () => ({ createRoot: (element: Element) => root = createRoot(element) }));
 const { enter, githubPicture, signInUrl, signedOut, unnamed } = await import("../src/hosted");
-expect(await enter()).toBe(true);
+expect(await enter(leave)).toBe(true);
 window.history.replaceState(null, "", `/?channel=${LINKED}#token=${"a".repeat(64)}`);
 const { App } = await import("../src/app");
 const { host, refused } = await import("../src/host");
@@ -194,6 +229,8 @@ const { SignIn } = await import("../src/sign-in");
 const { credit } = await import("../src/timeline");
 const { pulse } = await import("../src/pulse");
 const { placement } = await import("../src/placement");
+const { Dashboard } = await import("../src/dashboard");
+const { projects } = await import("../src/projects");
 
 const settle = (ms = 60) => act(async () => void await new Promise((resolve) => setTimeout(resolve, ms)));
 /** Waits for the page to reach a state, however long its requests take to answer. */
@@ -204,7 +241,10 @@ async function until(reached: () => unknown) {
 	}
 }
 const sent = (op: string) => asked.find((value) => value.request?.op === op);
+/** Whose page this is, as the last `enter` learned. */
+let entered = "github-42";
 async function open(path: string) {
+	if (entered !== member.user) await enterAs();
 	window.history.replaceState(null, "", path);
 	await until(() => host.status === "open");
 	act(() => sockets.at(-1)!.push({ channels }));
@@ -213,6 +253,10 @@ async function open(path: string) {
 	root = createRoot(element);
 	await act(async () => root!.render(<App />));
 	await settle();
+}
+async function enterAs() {
+	expect(await enter(leave)).toBe(true);
+	entered = member.user;
 }
 let loads = 0;
 /** Loads the page from its entry, as a browser does. */
@@ -235,9 +279,14 @@ const button = (name: string) =>
 		element.getAttribute("aria-label") === name || element.textContent?.trim() === name
 	);
 
-beforeEach(() => {
+beforeEach(async () => {
 	probe = signedIn;
 	member = { user: "github-42", github: "ana" };
+	await enterAs();
+	window.localStorage.clear();
+	window.sessionStorage.clear();
+	unsaid = undefined;
+	withheld = "hello";
 	people = {};
 	models = MODELS;
 	shared = true;
@@ -249,6 +298,7 @@ beforeEach(() => {
 	reload.mockClear();
 	replace.mockClear();
 	fetched.mockClear();
+	requested = [];
 });
 afterEach(async () => {
 	await close();
@@ -260,15 +310,15 @@ test("the service's own marker decides sign-in, and a person's own host never as
 	// Signed out, then revoked.
 	for (const status of [401, 403]) {
 		probe = () => denied(status);
-		expect(await enter()).toBe(false);
+		expect(await enter(leave)).toBe(false);
 	}
 	// A private host's refusal carries no marker, so the app loads and explains it as before.
 	probe = () => new Response("neuve ace", { status: 401 });
-	expect(await enter()).toBe(true);
+	expect(await enter(leave)).toBe(true);
 	probe = () => new Response("Bad gateway", { status: 502 });
-	expect(enter()).rejects.toThrow("502");
+	expect(enter(leave)).rejects.toThrow("502");
 	probe = signedIn;
-	expect(await enter()).toBe(true);
+	expect(await enter(leave)).toBe(true);
 	expect(signedOut(new Response(null, { status: 401 }))).toBe(false);
 	expect(signInUrl(`?channel=${LINKED}&denied=1`)).toBe(`/auth/login?channel=${LINKED}`);
 	expect(signInUrl("")).toBe("/auth/login");
@@ -297,16 +347,16 @@ test.each([
 	for (const name of ["Team setup", "Channel desktop tools", "Issues", "PRs"]) expect(button(name)).toBeUndefined();
 });
 
-async function type() {
+async function type(words?: string) {
 	await until(() => sent("watch") && document.querySelector(".ProseMirror"));
-	const editor = await paste();
+	const editor = await paste(words);
 	await until(() => button("Send") && !button("Send")!.hasAttribute("disabled"));
 	return editor;
 }
-async function paste() {
+async function paste(words = "add the export") {
 	const editor = document.querySelector<HTMLElement>(".ProseMirror")!;
 	const paste = new window.Event("paste", { bubbles: true, cancelable: true });
-	const text = (type: string) => type === "text/plain" ? "add the export" : "";
+	const text = (type: string) => type === "text/plain" ? words : "";
 	Object.assign(paste, { clipboardData: { getData: text, files: [], items: [], types: ["text/plain"] } });
 	await act(async () => void editor.dispatchEvent(paste));
 	return editor;
@@ -400,6 +450,75 @@ test("a link to a channel the account can't see says so and opens nothing", asyn
 	expect(window.location.search).toBe("");
 });
 
+const BROKEN = [
+	["no ID", "?channel="],
+	["no value", "?channel"],
+	["a short ID", "?channel=0123456789abcde"],
+	["a channel's name", "?channel=billing"],
+	["two channels", `?channel=00000000000000aa&channel=${LINKED}`],
+	["the same channel twice", "?channel=00000000000000aa&channel=00000000000000aa"],
+	["a channel and an empty one", "?channel=00000000000000aa&channel="],
+	["a page and no ID", "?channel=#dashboard"],
+];
+
+test.each(BROKEN)("a link with %s says so and never opens the channel left open last", async (_, link) => {
+	await open("/?channel=00000000000000aa");
+	await until(() => sent("watch"));
+	await close();
+	// A run that waits on this person is where a plain first visit would start.
+	channels = channels.map((value) => ({ ...value, ran: { chat: 1, at: Date.now(), outcome: "failed", author: member.user } }) as Listing);
+	asked = [];
+	await open(`/${link}`);
+	await until(() => document.querySelector("h1[role=alert]"));
+	expect(document.querySelector("h1[role=alert]")!.textContent).toBe("This channel link isn't valid");
+	expect(document.querySelector(".ProseMirror")).toBeNull();
+	expect(asked.some((value) => value.op === "channel")).toBe(false);
+	expect(window.location.href).toBe(`${ORIGIN}/`);
+	// Going back to the page, or loading it again, finds nothing to resume either.
+	await close();
+	await open("/");
+	expect(document.querySelector(".ProseMirror")).toBeNull();
+	expect(asked.some((value) => value.op === "channel")).toBe(false);
+});
+
+test("a first visit through a broken link stays where the person goes next", async () => {
+	// A run that failed since this person first came is where a plain first visit starts.
+	const failed = { chat: 1, at: Date.now() + 60_000, outcome: "failed", author: member.user };
+	channels = channels.map((value) => ({ ...value, ran: failed }) as Listing);
+	await open("/");
+	await until(() => sent("watch"));
+	await close();
+	window.localStorage.clear();
+	window.sessionStorage.clear();
+	asked = [];
+	await open("/?channel=");
+	await until(() => document.querySelector("h1[role=alert]"));
+	await act(async () => [...document.querySelectorAll<HTMLElement>("a, button")].find((element) => element.textContent!.includes("Dashboard") || element.getAttribute("aria-label") === "Dashboard")!.click());
+	await settle();
+	expect(document.body.textContent).toContain("Your team can read new channels");
+	expect(asked.some((value) => value.op === "channel")).toBe(false);
+});
+
+test("a plain address resumes the channel left open last", async () => {
+	await open("/?channel=00000000000000aa");
+	await until(() => sent("watch"));
+	await close();
+	asked = [];
+	await open("/");
+	await until(() => sent("watch"));
+	expect(sent("watch")!.channel).toBe("00000000000000aa");
+});
+
+test.each(BROKEN)("signing in from a link with %s says the link is broken and opens no channel", async (_, link) => {
+	window.history.replaceState(null, "", `/${link}`);
+	const element = document.createElement("div");
+	document.body.append(element);
+	root = createRoot(element);
+	await act(async () => root!.render(<SignIn />));
+	expect(document.body.textContent).toContain("This channel link isn't valid");
+	expect(button("Continue with GitHub")!.getAttribute("href")).toBe("/auth/login");
+});
+
 test("an ended session loads the page again, and signing in finds nothing left of it", async () => {
 	await open(`/?channel=${LINKED}`);
 	probe = () => denied(403);
@@ -452,7 +571,7 @@ test("a tab the last person left open drops its own copy and keeps what the new 
 	window.sessionStorage.setItem("ace:page", "theirs");
 	window.localStorage.setItem(OWNER, member.user);
 	window.localStorage.setItem("ace:pinned-channels", "mine");
-	expect(await enter()).toBe(true);
+	expect(await enter(leave)).toBe(true);
 	expect({ ...window.sessionStorage }).toEqual({ [OWNER]: member.user });
 	expect(window.localStorage.getItem("ace:pinned-channels")).toBe("mine");
 });
@@ -461,7 +580,7 @@ test("a service that doesn't say who signed in opens nothing and erases nothing"
 	window.localStorage.setItem("ace:pinned-channels", "someone's");
 	for (const status of [200, 429]) {
 		probe = () => new Response("", { status, headers: { "x-neuve-hosted": "1" } });
-		expect(enter()).rejects.toThrow("without saying who signed in");
+		expect(enter(leave)).rejects.toThrow("without saying who signed in");
 	}
 	await load("/");
 	expect(document.body.textContent).toContain(`Can't reach ${HOST}`);
@@ -484,6 +603,271 @@ test("an open page whose connection comes back as someone else loads again", asy
 	member = { user: "github-2", github: "ben" };
 	await act(async () => sockets.at(-1)!.end());
 	await until(() => reload.mock.calls.length);
+});
+
+const doc = (words: string) => JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: words }] }] });
+const drafted = (words: string, user = member.user) =>
+	window.localStorage.setItem(`ace:draft:${user}:/channels/${LINKED}`, doc(words));
+const ben = { user: "github-2", github: "ben" };
+
+// Another tab can sign in as someone else between the page's question over HTTP and its socket.
+test("a page asked for as one person and connected as another shows neither's work and starts over", async () => {
+	window.localStorage.setItem(OWNER, member.user);
+	drafted("ana's words");
+	const ana = signedIn();
+	probe = () => ana;
+	member = ben;
+	await load(`/?channel=${LINKED}`).catch(() => {});
+	await until(() => reload.mock.calls.length);
+	await settle();
+	expect(document.querySelector(".ProseMirror")).toBeNull();
+	expect(document.body.textContent).toBe("");
+	expect(asked.filter((value) => value.op === "channel")).toEqual([]);
+	// The page the browser then loads is Ben's, and holds nothing of Ana's.
+	await close();
+	probe = signedIn;
+	await load(`/?channel=${LINKED}`);
+	entered = member.user;
+	await until(() => sent("watch") && document.querySelector(".ProseMirror"));
+	expect(document.querySelector(".ProseMirror")!.textContent).not.toContain("ana's words");
+	expect(JSON.stringify({ ...window.localStorage })).not.toContain("ana's words");
+	expect(window.localStorage.getItem(OWNER)).toBe(ben.user);
+});
+
+test("a connection sends nothing until it says it is still this person's", async () => {
+	await open(`/?channel=${LINKED}`);
+	await type();
+	// The same person comes back: what the page asked meanwhile goes once the service has said so.
+	unsaid = [];
+	asked = [];
+	await act(async () => sockets.at(-1)!.end());
+	await until(() => host.status === "open");
+	await settle();
+	expect([...new Set(asked.map((value) => value.op))]).toEqual(["hello"]);
+	const waiting = unsaid;
+	unsaid = undefined;
+	await act(async () => waiting.forEach((reply) => reply()));
+	await until(() => sent("watch"));
+	expect(reload).not.toHaveBeenCalled();
+	// Someone else does: a message sent in that moment never leaves, and the page goes.
+	await until(() => !button("Send")!.hasAttribute("disabled"));
+	unsaid = [];
+	asked = [];
+	member = ben;
+	await act(async () => sockets.at(-1)!.end());
+	await until(() => host.status === "open");
+	const refusal = host.channel(LINKED, { op: "say", chat: 1, author: "github-42", text: "ana's words" }).then(() => "sent", () => "refused");
+	const others: (() => void)[] = unsaid;
+	unsaid = undefined;
+	await act(async () => others.forEach((reply) => reply()));
+	expect(await refusal).toBe("refused");
+	await until(() => reload.mock.calls.length);
+	await settle();
+	expect([...new Set(asked.map((value) => value.op))]).toEqual(["hello"]);
+	expect(document.body.textContent).toBe("");
+});
+
+// A page waiting to load again could still be typed in, and drafts are saved with every key.
+test("once another tab signs in, this one can't write into the next person's stores", async () => {
+	await load(`/?channel=${LINKED}`);
+	await type();
+	window.localStorage.clear();
+	window.localStorage.setItem(OWNER, ben.user);
+	await act(async () => void window.dispatchEvent(new window.StorageEvent("storage", { key: OWNER })));
+	expect(reload).toHaveBeenCalled();
+	expect(document.querySelector(".ProseMirror")).toBeNull();
+	await settle();
+	expect({ ...window.localStorage }).toEqual({ [OWNER]: ben.user });
+});
+
+/** Loads the page as `who` in a new tab, and waits for its composer. */
+async function visit(who: typeof member, path: string) {
+	await close();
+	window.sessionStorage.clear();
+	member = who;
+	probe = signedIn;
+	asked = [];
+	await load(path);
+	entered = who.user;
+	await until(() => document.querySelector(".ProseMirror") && (path === "/" || sent("watch")));
+	await settle();
+	return document.querySelector<HTMLElement>(".ProseMirror")!;
+}
+/** Gives the browser's shared store new contents, as another tab does, before the open page hears of it. */
+function become(stores: Record<string, string>) {
+	window.localStorage.clear();
+	for (const [key, value] of Object.entries(stores)) window.localStorage.setItem(key, value);
+}
+const recall = (editor: HTMLElement) =>
+	act(async () => void editor.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true })));
+const ana = { user: "github-42", github: "ana" };
+
+// The browser tells other tabs who signed in only after the stores changed hands, and a tab in
+// that gap still saves with every key.
+test.each([["a channel", `/?channel=${LINKED}`], ["the Dashboard", "/"]])("words typed in %s before the tab hears of a new sign-in never reach the new person", async (_, path) => {
+	await visit(ben, path);
+	await paste("ben's own words");
+	const bens = { ...window.localStorage };
+	expect(JSON.stringify(bens)).toContain("ben's own words");
+	become({});
+	const old = await visit(ana, path);
+	become(bens);
+	await paste("ana's words");
+	expect(old.textContent).toContain("ana's words");
+	expect(reload).not.toHaveBeenCalled();
+	const next = await visit(ben, path);
+	expect(next.textContent).toContain("ben's own words");
+	expect(document.body.textContent).not.toContain("ana's words");
+});
+
+test("a message sent before the tab hears of a new sign-in is recalled by its sender alone", async () => {
+	const path = `/?channel=${LINKED}`;
+	await visit(ana, path);
+	become({ [OWNER]: ben.user });
+	await type("ana's words");
+	await act(async () => button("Send")!.click());
+	await until(() => sent("ask"));
+	const next = await visit(ben, path);
+	await recall(next);
+	expect(next.textContent).not.toContain("ana's words");
+	// Her own next tab still recalls what she sends.
+	become({});
+	await visit(ana, path);
+	await type("ana's words");
+	await act(async () => button("Send")!.click());
+	await until(() => sent("ask"));
+	const again = await visit(ana, path);
+	expect(again.textContent).not.toContain("ana's words");
+	await recall(again);
+	expect(again.textContent).toContain("ana's words");
+});
+
+test("a person's tabs share one draft, and sending it clears it from all of them", async () => {
+	const path = `/?channel=${LINKED}`;
+	await visit(ana, path);
+	await paste("ana's words");
+	expect((await visit(ana, path)).textContent).toContain("ana's words");
+	await until(() => !button("Send")!.hasAttribute("disabled"));
+	await act(async () => button("Send")!.click());
+	await until(() => sent("ask"));
+	await settle();
+	expect(Object.keys(window.localStorage).filter((key) => key.startsWith("ace:draft:"))).toEqual([]);
+	expect((await visit(ana, path)).textContent).not.toContain("ana's words");
+});
+
+const shop = () => projects([{ path: PROJECT, name: "shop", repo: PROJECT }], [], HOST)[0]!;
+
+test("words that don't say whose they are, from any earlier version, are never taken up", async () => {
+	for (const scope of [`/channels/${LINKED}`, ...[shop().id, ...shop().checkouts].map((id) => `/projects/${id}/dashboard`)]) {
+		window.localStorage.setItem(`ace:draft:${scope}`, doc("someone's words"));
+		window.localStorage.setItem(`ace:history:${scope}`, `[${doc("someone's words")}]`);
+	}
+	window.localStorage.setItem(OWNER, ana.user);
+	for (const path of ["/", `/?channel=${LINKED}`]) {
+		const editor = await visit(ana, path);
+		await recall(editor);
+		expect(editor.textContent).not.toContain("someone's words");
+	}
+});
+
+test("a person's own host keeps drafts where it always has, and still adopts a checkout's", async () => {
+	probe = () => new Response("ok");
+	expect(await enter(leave)).toBe(true);
+	const project = shop();
+	const checkout = `ace:draft:/projects/${[...project.checkouts][0]}/dashboard`;
+	const kept = `ace:draft:/projects/${project.id}/dashboard`;
+	expect(checkout).not.toBe(kept);
+	window.sessionStorage.setItem(checkout, doc("my older words"));
+	window.history.replaceState(null, "", "/#dashboard");
+	const element = document.createElement("div");
+	document.body.append(element);
+	root = createRoot(element);
+	await act(async () => root!.render(<Dashboard project={project} repos={[]} channels={[]} user="ana" people={{}} presence={undefined} attention={new Map()} local connected onInit={async () => {}} onProject={() => {}} onRemove={() => {}} onChannel={() => {}} onCreate={async () => {}} team={{ check() {} }} />));
+	await settle();
+	expect(document.querySelector(".ProseMirror")!.textContent).toContain("my older words");
+	expect(window.sessionStorage.getItem(checkout)).toBeNull();
+	expect(Object.keys(window.localStorage).filter((key) => key.startsWith("ace:draft:"))).toEqual([kept]);
+});
+
+test("an edit under way is saved as its author's", async () => {
+	said = [{ kind: "message", chat: 1, entry: 1, at: Date.now(), author: ana.user, text: "ready for review", invoked: false }];
+	await visit(ana, `/?channel=${LINKED}`);
+	await until(() => document.querySelector("[data-message-id]"));
+	await act(async () => void document.querySelector("[data-message-id]")!.dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true })));
+	await act(async () => button("More")!.click());
+	await until(() => document.querySelector("[role=menuitem]"));
+	await act(async () => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((item) => item.textContent!.startsWith("Edit"))!.click());
+	await until(() => document.querySelector(".ProseMirror")?.textContent?.includes("ready for review"));
+	become({ [OWNER]: ben.user });
+	await paste("ana's words");
+	const kept = Object.entries({ ...window.localStorage }).filter(([, value]) => value.includes("ana's words")).map(([key]) => key);
+	expect(kept).toEqual([`ace:draft:${ana.user}:/channels/${LINKED}/1/edit`]);
+});
+
+const answered = (user: string) => new Response("ok", { headers: { "x-neuve-hosted": "1", "x-neuve-user": user } });
+
+// The answer to a page's question can arrive after someone else signed in and began to work.
+test.each([
+	["the last person", undefined, () => answered(ana.user)],
+	["the last person, in stores the new one already had", ben.user, () => answered(ana.user)],
+	["nobody", undefined, () => denied(401)],
+	["nobody, after a revoked session", ana.user, () => denied(403)],
+])("a late answer that names %s leaves the new person's work and opens their page", async (_, before, late) => {
+	let answer!: (response: Response) => void;
+	probe = () => new Promise((resolve) => answer = resolve);
+	if (before) window.localStorage.setItem(OWNER, before);
+	const loading = load(`/?channel=${LINKED}`);
+	await until(() => answer);
+	become({ [OWNER]: ben.user });
+	drafted("ben's own words", ben.user);
+	member = ben;
+	probe = signedIn;
+	sockets.at(-1)!.end();
+	answer(late());
+	await loading;
+	entered = ben.user;
+	await settle();
+	expect(JSON.stringify({ ...window.localStorage })).toContain("ben's own words");
+	await until(() => document.querySelector(".ProseMirror"));
+	expect(window.localStorage.getItem(OWNER)).toBe(ben.user);
+	expect(document.querySelector(".ProseMirror")!.textContent).toContain("ben's own words");
+});
+
+test("work goes only once two answers agree and nobody took the browser between them", async () => {
+	const answers: ((response: Response) => void)[] = [];
+	const asks = (count: number) => until(() => answers.length === count);
+	probe = () => new Promise((resolve) => answers.push(resolve));
+	window.localStorage.setItem(OWNER, "github-7");
+	window.localStorage.setItem("ace:pinned-channels", "carol's");
+	const entering = enter(leave);
+	await asks(1);
+	answers[0]!(answered(ana.user));
+	await asks(2);
+	expect(window.localStorage.getItem("ace:pinned-channels")).toBe("carol's");
+	// Ben signs in while the page asks again, so the second answer is late as well.
+	become({ [OWNER]: ben.user, "ace:pinned-channels": "ben's" });
+	answers[1]!(answered(ana.user));
+	await asks(3);
+	expect(window.localStorage.getItem("ace:pinned-channels")).toBe("ben's");
+	// A service that can't say leaves everything as it is.
+	answers[2]!(new Response("Bad gateway", { status: 502 }));
+	expect(entering).rejects.toThrow("502");
+	await settle();
+	expect({ ...window.localStorage }).toEqual({ [OWNER]: ben.user, "ace:pinned-channels": "ben's" });
+});
+
+test("signing out or in as someone else still clears the browser, and the same person is asked for once", async () => {
+	for (const [answer, left] of [[() => denied(401), {}], [() => answered(ben.user), { [OWNER]: ben.user }]] as const) {
+		become({ [OWNER]: ana.user, "ace:pinned-channels": "ana's" });
+		drafted("ana's words", ana.user);
+		probe = answer;
+		await enter(leave);
+		expect({ ...window.localStorage }).toEqual(left);
+	}
+	entered = ben.user;
+	fetched.mockClear();
+	await enter(leave);
+	expect(fetched).toHaveBeenCalledTimes(1);
 });
 
 test("Back to a page kept from before sign-out loads it again", () => {
@@ -560,7 +944,7 @@ async function company(path: string) {
 		response.headers.set("x-neuve-login", "oidc");
 		return response;
 	};
-	expect(await enter()).toBe(true);
+	await enterAs();
 	sockets.at(-1)!.push({ people });
 	await open(path);
 }
@@ -569,7 +953,7 @@ async function github() {
 	await close();
 	member = { user: "github-42", github: "ana" };
 	probe = signedIn;
-	await enter();
+	await enterAs();
 }
 /** A channel's row, whose label also holds its age and badges. */
 const channelRow = (name: string) =>
@@ -579,7 +963,7 @@ const sources = () => [...document.querySelectorAll("img, image, a")].map((eleme
 // A company's names and account IDs are private to it, so no page may send one to GitHub.
 test("a company's sign-in names the company account, keeps the channel and never mentions GitHub", async () => {
 	probe = () => new Response("Sign in", { status: 401, headers: { "x-neuve-hosted": "1", "x-neuve-login": "oidc" } });
-	expect(await enter()).toBe(false);
+	expect(await enter(leave)).toBe(false);
 	await load(`/?channel=${LINKED}&denied=1`);
 	expect(button("Continue with your company account")!.getAttribute("href")).toBe(`/auth/login?channel=${LINKED}`);
 	expect(document.querySelector("[role=alert]")!.textContent).toContain("isn't a member of this team");
@@ -587,8 +971,46 @@ test("a company's sign-in names the company account, keeps the channel and never
 	await github();
 });
 
+/** Goes everywhere a person's name shows: the Dashboard's pulse, a channel's chat and the account menu. */
+async function tour(author: string) {
+	await until(() => document.body.textContent!.includes("Team pulse"));
+	await act(async () => channelRow("exports").click());
+	await until(() => document.body.textContent!.includes("ready for review"));
+	await act(async () => button("Open account menu")!.click());
+	await until(() => button("Sign out"));
+	expect(sent("watch")!.channel).toBe(LINKED);
+	expect(said[0]!.author).toBe(author);
+}
+const review = (author: string) => [{ kind: "message", chat: 1, entry: 1, at: Date.now(), author, text: "ready for review", invoked: false }];
+
+test("a GitHub team's pictures are asked of GitHub, by login and nothing else", async () => {
+	said = review("github-2");
+	people = { "github-2": "ben" };
+	channels = channels.map((value) => value.id === LINKED ? { ...value, ran: { chat: 1, at: Date.now(), outcome: "done", author: "github-2" } } as Listing : value);
+	await open("/#dashboard");
+	act(() => sockets.at(-1)!.push({ people: { [member.user]: "ana", ...people } }));
+	await tour("github-2");
+	const asks = new Set(elsewhere());
+	// The pulse's, the chat's and the menu's, whose picture is only ever preloaded here.
+	for (const url of ["https://github.com/ben.png?size=40", "https://github.com/ben.png?size=64", "https://github.com/ana.png"]) expect([...asks]).toContain(url);
+	expect([...asks].filter((url) => !/^https:\/\/github\.com\/(ana|ben|acme)\.png(\?size=\d+)?$/.test(url))).toEqual([]);
+	expect(button("GitHub profile")).toBeDefined();
+});
+
+test("a company's pages ask nothing of anyone but its service, preloads included", async () => {
+	said = review("oidc-77c1");
+	try {
+		await company("/#dashboard");
+		await tour("oidc-77c1");
+		expect(elsewhere()).toEqual([]);
+		expect(button("GitHub profile")).toBeUndefined();
+	} finally {
+		await github();
+	}
+});
+
 test("a company's people appear by name, and none of them reaches GitHub", async () => {
-	said = [{ kind: "message", chat: 1, entry: 1, at: Date.now(), author: "oidc-77c1", text: "ready for review", invoked: false }];
+	said = review("oidc-77c1");
 	const visited = mock((..._: unknown[]) => null);
 	Object.assign(window, { open: visited });
 	try {
@@ -637,9 +1059,18 @@ test("a guest reads whether the agent can be asked, not that it always can", asy
 	}
 });
 
+/** The two ways a service says its team has no model: it lists none, or refuses to list any. */
+const WITHDRAWN: [string, () => void][] = [
+	["no team model", () => void (models = [])],
+	["the team's models refused", () => {
+		refusing = ["models"];
+		because = "Hosted models are unavailable. Try again later.";
+	}],
+];
+
 // The service refuses a channel it has no model for, so the page must not offer one it can't start.
-test("without a team model no channel can start, the draft waits, and it sends once a model is back", async () => {
-	models = [];
+test.each(WITHDRAWN)("with %s no channel can start, the draft waits, and it sends once a model is back", async (_, withdraw) => {
+	withdraw();
 	await open("/#dashboard");
 	await until(() => document.body.textContent!.includes("The team's model account isn't available. New channels can't start"));
 	const editor = await paste();
@@ -657,6 +1088,7 @@ test("without a team model no channel can start, the draft waits, and it sends o
 	expect(editor.textContent).toContain("add the export");
 
 	models = MODELS;
+	refusing = [];
 	await act(async () => button("Check again")!.click());
 	await until(() => !button("Send")!.hasAttribute("disabled"));
 	expect(editor.textContent).toContain("add the export");
@@ -696,15 +1128,16 @@ test("a refused new channel keeps the draft and never points at a person's own p
 	expect(editor.textContent).toContain("add the export");
 });
 
-test("without a team model a channel still reads and chats, and asking its agent keeps the draft", async () => {
-	models = [];
+test.each(WITHDRAWN)("with %s a channel still reads and chats, and asking its agent keeps the draft", async (_, withdraw) => {
+	withdraw();
 	said = [{ kind: "message", chat: 1, entry: 1, at: Date.now(), author: "github-2", text: "ready for review", invoked: false }];
 	await open(`/?channel=${LINKED}`);
 	await until(() => document.body.textContent!.includes("You can still send messages in Chat mode"));
 	expect(document.body.textContent).toContain("ready for review");
 	const editor = await type();
 	await act(async () => button("Send")!.click());
-	await until(() => document.body.textContent!.includes("Your message is still here"));
+	await until(() => document.body.textContent!.includes("Your message is still here. Switch to Chat"));
+	expect(document.body.textContent).not.toContain("Hosted models are unavailable");
 	expect(sent("ask")).toBeUndefined();
 	expect(editor.textContent).toContain("add the export");
 	expect(document.body.textContent).not.toMatch(/provider/i);
@@ -718,6 +1151,24 @@ test("without a team model a channel still reads and chats, and asking its agent
 	expect(sent("say")!.request).toMatchObject({ author: member.user, text: "add the export" });
 	expect(sent("ask")).toBeUndefined();
 	await until(() => !editor.textContent!.includes("add the export"));
+});
+
+test("a connection lost while asking the agent is told as that, not as a missing model", async () => {
+	await open(`/?channel=${LINKED}`);
+	const editor = await type();
+	withheld = "models";
+	unsaid = [];
+	await act(async () => button("Send")!.click());
+	await until(() => unsaid!.length);
+	await act(async () => sockets.at(-1)!.end());
+	await until(() => document.body.textContent!.includes("Could not invoke agent"));
+	expect(document.body.textContent).toContain("Disconnected from the host");
+	expect(document.body.textContent).not.toContain("The team's model account isn't available");
+	expect(editor.textContent).toContain("add the export");
+	expect(sent("ask")).toBeUndefined();
+	unsaid = undefined;
+	await until(() => host.status === "open" && !button("Send")!.hasAttribute("disabled"));
+	expect(document.body.textContent).not.toContain("The team's model account isn't available");
 });
 
 test("someone the service no longer names goes by a neutral label, never an ID or a stranger's picture", async () => {

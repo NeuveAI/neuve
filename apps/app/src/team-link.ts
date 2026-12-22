@@ -8,10 +8,14 @@ export function teamLink(origin: string, channel?: string): string {
 	return `${origin}/${channel ? `?channel=${channel}` : ""}`;
 }
 
-/** The channel a page's address names, or undefined for anything that isn't a channel's ID. */
-export function linkedChannel(search: string): string | undefined {
-	const channel = new URLSearchParams(search).get("channel");
-	return channel && CHANNEL.test(channel) ? channel : undefined;
+/**
+ * The channel an address names: undefined when it names none, and null when it tries to but doesn't
+ * name exactly one by its ID, as a link cut short does. A null must never be read as naming none.
+ */
+export function linkedChannel(search: string): string | null | undefined {
+	const [channel, ...more] = new URLSearchParams(search).getAll("channel");
+	if (channel === undefined) return;
+	return !more.length && CHANNEL.test(channel) ? channel : null;
 }
 
 /**
@@ -23,9 +27,7 @@ export function parseTeamLink(text: string): string | undefined {
 	const url = URL.parse(text.trim());
 	if (!url || url.protocol !== "https:" || url.username || url.password) return;
 	if (url.pathname !== "/" || url.hash) return;
-	const params = [...url.searchParams];
-	if (!params.length) return teamLink(url.origin);
-	const [name, channel] = params[0]!;
-	if (params.length > 1 || name !== "channel" || !CHANNEL.test(channel)) return;
+	const channel = linkedChannel(url.search);
+	if (channel === null || [...url.searchParams.keys()].some((name) => name !== "channel")) return;
 	return teamLink(url.origin, channel);
 }
