@@ -539,7 +539,7 @@ export function Dashboard(
 								</Button>
 							}
 						>
-							Add a model provider's API key so Neuve can work on {project.label}.
+							Add a provider key or connect a model server so Neuve can work on {project.label}.
 						</Notice>
 					)}
 				</div>

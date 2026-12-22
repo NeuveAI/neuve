@@ -278,6 +278,16 @@ export function Settings(
 		setVisited((seen) => seen.has(next) ? seen : new Set(seen).add(next));
 	}
 
+	const [servers, setServers] = useState(0);
+	function showServers() {
+		setServers((count) => count + 1);
+		show("routing");
+	}
+	// The pressed button is hidden with Providers, so focus moves to the section now shown.
+	useEffect(() => {
+		if (servers) current.current?.focus();
+	}, [servers]);
+
 	useEffect(() => {
 		if (!desktop) return;
 		const updates = () => show("updates");
@@ -482,6 +492,11 @@ export function Settings(
 										))}
 									</Group>
 									{again === "done" && <Status>Read the keys again.</Status>}
+									<Group title="Model servers">
+										<Row label="OpenAI-compatible server" description="Local or remote, connected by its URL">
+											<Button variant="outline" onClick={showServers}>Open Servers</Button>
+										</Row>
+									</Group>
 									{problems}
 								</Page>
 							</div>
@@ -491,6 +506,7 @@ export function Settings(
 								<RoutingSettings
 									active={section === "routing"}
 									override={result.settings?.modelOverride}
+									servers={servers}
 								/>
 							</div>
 						)}
