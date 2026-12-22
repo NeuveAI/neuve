@@ -45,6 +45,7 @@ import {
   type Endpoint,
 } from "@neuve/runtime/routing";
 import { configureRuntime, runtimeHooks } from "@ace/host/runtime-hooks";
+import { installEndpoints } from "../../neuve-host/src/endpoint.ts";
 import type { WorkerContext } from "@ace/host/worker-runtime";
 import {
   Channel,
@@ -662,14 +663,39 @@ test("production sources save the default Claude account's chat limit", async ()
   }
 });
 
-// A hosted worker must not inherit the controller's signed-in CLI accounts or their personal skills.
-test("hosted workers use managed endpoints even with personal accounts and skills installed", async () => {
+// A hosted worker must never move a queued or saved turn to another endpoint or a personal account.
+test("hosted workers keep queued work bound when a managed model is withdrawn", async () => {
   const at = temporary();
   const home = spyOn(os, "homedir").mockReturnValue(at.home);
   const previousConfig = { ...config };
-  let release: (() => void) | undefined;
+  const previousWorker = runtimeHooks().worker;
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const transport = spyOn(globalThis, "fetch").mockImplementation(
+    Object.assign(
+      async () => {
+        started.resolve();
+        await finish.promise;
+        const delta = { role: "assistant", content: "Answered" };
+        const choices = [{ index: 0, delta, finish_reason: "stop" }];
+        const usage = {
+          prompt_tokens: 12,
+          completion_tokens: 3,
+          total_tokens: 15,
+        };
+        return sse([
+          { type: "chat.completion.chunk", model: "model", choices, usage },
+        ]);
+      },
+      { preconnect: globalThis.fetch.preconnect },
+    ),
+  );
+  const destinations = () => transport.mock.calls.map(([url]) => String(url));
+  let channel: Channel | undefined;
   try {
     const { workspaceWorkerSetup } = await import("../src/workspace-worker.ts");
+    const { openChannel, openWorkerStorage } =
+      await import("@ace/host/worker-runtime");
     const account = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -707,7 +733,7 @@ test("hosted workers use managed endpoints even with personal accounts and skill
     const endpoint: Endpoint = {
       id: "team",
       modelId: "model",
-      baseUrl: "http://127.0.0.1:8080/v1",
+      baseUrl: "https://team.example/v1",
       auth: "none",
       location: "remote",
       contextWindow: 32000,
@@ -721,10 +747,15 @@ test("hosted workers use managed endpoints even with personal accounts and skill
         at: new Date().toISOString(),
       },
     };
+    const other = {
+      ...endpoint,
+      id: "other",
+      baseUrl: "https://other.example/v1",
+    };
     const model = endpointRef(endpoint);
     const managed = join(at.home, "organization.json");
     const routes = emptyRouting();
-    routes.endpoints.push(endpoint);
+    routes.endpoints.push(endpoint, other);
     routes.policy = {
       ...routes.policy,
       enabled: true,
@@ -743,20 +774,52 @@ test("hosted workers use managed endpoints even with personal accounts and skill
         user: "operator",
         port: 0,
         hosted: true,
+        model,
         isolates,
         environment: { HOME: at.home },
         worker: [process.execPath],
       }),
     );
     const worker = { sessionId: "worker", config, stateDirectory };
-    const setup = workspaceWorkerSetup({ paths }, config);
-    release = await setup.openSource?.(worker);
-    const models = await setup.models(worker, createModels());
+    // No Git project or work lane is needed for a text-only turn.
+    Reflect.deleteProperty(config, "lanes");
+    const open = async () => {
+      const setup = workspaceWorkerSetup({ paths }, config);
+      configureRuntime({ worker: setup });
+      const defaults = installEndpoints(createModels(), undefined, true);
+      // Exercise source ownership and recovery without launching the detached capture scanner.
+      const storage = await openWorkerStorage(
+        { openSource: setup.openSource! },
+        worker,
+        () => openNodeSqliteStorage(join(stateDirectory, "channel.sqlite")),
+      );
+      channel = await openChannel(
+        {
+          id: worker.sessionId,
+          name: "team",
+          owner: "person",
+          project: at.root,
+          storage,
+          models: defaults,
+          env: (cwd) => new NodeExecutionEnv({ cwd }),
+          directory: {
+            self: { id: worker.sessionId, name: "team" },
+            list: async () => [],
+            deliver: async () => {},
+          },
+          log: () => {},
+        },
+        stateDirectory,
+      );
+      return { setup, defaults };
+    };
+    const { setup, defaults } = await open();
+    const models = await setup.models(worker, defaults);
     expect(await setup.defaultModel?.(worker)).toEqual(model);
     expect(setup.accountStatuses).toBeUndefined();
     expect(setup.routeModel).toBeUndefined();
     expect(setup.extensions?.(worker).extensions).toHaveLength(0);
-    expect(models.getModels()).toEqual([]);
+    expect(models.getModels().map((m) => m.provider)).toEqual([model.provider]);
     expect(
       setup
         .nonTurnModels?.(
@@ -767,24 +830,94 @@ test("hosted workers use managed endpoints even with personal accounts and skill
         )
         .getModels(),
     ).toEqual([]);
-    await setup.prepareModels?.(worker);
+    const request = (input: Request) => channel!.handle(input, () => {});
+    const ask = async (text: string, chat = 1) =>
+      z
+        .object({ submission: z.number() })
+        .parse(await request({ op: "ask", author: "person", text, chat }));
+
+    const first = await ask("Keep this message");
+    await started.promise;
+    const queued = await ask("Stay on this account");
+    const replacement = endpointRef(other);
+    routes.policy.defaultModel = replacement;
+    routes.policy.allowedModels = [replacement];
+    writeFileSync(managed, JSON.stringify(routes));
+    finish.resolve();
+    expect(await request({ op: "wait", ...first })).toBe("done");
+    expect(await request({ op: "wait", ...queued })).toBe("unanswered");
+    const firstUrl = endpoint.baseUrl + "/chat/completions";
+    expect(destinations()).toEqual([firstUrl]);
+    expect((await channel!.info()).automatic).toEqual(replacement);
+
+    await channel!.close();
+    const reopened = await open();
+    const replay: Event[] = [];
+    await channel!.handle({ op: "watch", chat: 1 }, (event) =>
+      replay.push(event),
+    );
+    expect(
+      replay
+        .filter((event) => event.kind === "message")
+        .map((event) => event.text),
+    ).toEqual(["Keep this message", "Stay on this account"]);
+    await expect(ask("Do not switch")).rejects.toMatchObject({
+      reason: "routing_hold",
+    });
+    await expect(
+      request({ op: "select", author: "person", automatic: true }),
+    ).rejects.toMatchObject({ reason: "routing_hold" });
+    expect(destinations()).toEqual([firstUrl]);
+
+    const { chat } = z
+      .object({ chat: z.number() })
+      .parse(await request({ op: "chat", author: "person" }));
+    const fresh = await ask("Start fresh", chat);
+    expect(await request({ op: "wait", ...fresh })).toBe("done");
+    expect(destinations()).toEqual([
+      firstUrl,
+      other.baseUrl + "/chat/completions",
+    ]);
+    const body = await new Request(...transport.mock.calls[1]!).text();
+    expect(body).toContain("Start fresh");
+    expect(body).not.toContain("Keep this message");
+    expect(body).not.toContain("Stay on this account");
+    const usage = { input: 12, output: 3, totalTokens: 15 };
+    expect((await channel!.info()).chats).toMatchObject([
+      { model, usage },
+      { model: replacement, usage },
+    ]);
+    expect(await reopened.setup.defaultModel?.(worker)).toEqual(replacement);
+
     writeFileSync(pointer, JSON.stringify(routes));
     expect(() => workspaceWorkerSetup({ paths }, config)).toThrow(
       "managed routing policy",
     );
-    await expect(setup.defaultModel!(worker)).rejects.toThrow(
+    await expect(reopened.setup.defaultModel!(worker)).rejects.toThrow(
       "managed routing policy",
     );
-    await expect(setup.prepareModels!(worker)).rejects.toThrow(
+    await expect(ask("Do not use personal credentials", chat)).rejects.toThrow(
       "managed routing policy",
     );
+    expect(transport).toHaveBeenCalledTimes(2);
   } finally {
-    release?.();
-    replaceConfig(previousConfig);
-    home.mockRestore();
-    at.close();
+    finish.resolve();
+    try {
+      await channel?.close();
+    } finally {
+      transport.mockRestore();
+      configureRuntime(
+        Object.defineProperty({}, "worker", {
+          value: previousWorker,
+          enumerable: true,
+        }),
+      );
+      replaceConfig(previousConfig);
+      home.mockRestore();
+      at.close();
+    }
   }
-});
+}, 20000);
 
 // Reason: the production registry and disk status source must drive the worker's real bridge, and sign-out must stop requests.
 test("production sources deliver a worker chat through a fake Claude executable and reject the signed-out account", async () => {
