@@ -5,7 +5,7 @@ import "./viewport";
 
 import { deployed, gateway } from "./address";
 import { Connect } from "./connect";
-import { clearSession, enter } from "./hosted";
+import { enter } from "./hosted";
 import { SignIn, Unreachable } from "./sign-in";
 
 const RETRY = 1000;
@@ -23,7 +23,6 @@ async function start() {
 		return;
 	}
 	if (entered) return load();
-	clearSession();
 	root.render(<SignIn />);
 }
 

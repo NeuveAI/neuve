@@ -7,7 +7,7 @@ import type { Diagnostics, Member, ProviderId, Settings } from "@ace/host/protoc
 import { host } from "./host";
 import { hosted } from "./hosted";
 import { Link } from "./settings-layout";
-import { Checks, Choice, Copyable, Footer, Header, Pill } from "./team-setup";
+import { Checks, Choice, Copyable, Footer, Header, OpenTeamLink, Pill } from "./team-setup";
 
 const DOWNLOAD = "https://ace.githubnext.com";
 const TAILSCALE_USERS = "https://login.tailscale.com/admin/users";
@@ -216,6 +216,9 @@ export function Welcome({ github, onClose }: { github?: string; onClose: () => v
 								</span>
 							)}
 						</form>
+						<div className="rounded-lg border bg-card px-3.5">
+							<OpenTeamLink />
+						</div>
 						<Footer
 							back={!saving.saved && (
 								<Button variant="ghost" onClick={() => setStep("team")}>Chat only for now</Button>
@@ -229,8 +232,8 @@ export function Welcome({ github, onClose }: { github?: string; onClose: () => v
 				{step === "team" && (
 					<>
 						<Header
-							title="Your team is your tailnet"
-							description="Everyone on your tailnet who runs Neuve is on your team. There's nothing to join."
+							title="Teammates on your tailnet"
+							description="Anyone on your tailnet who runs Neuve shows up here. A hosted team opens from its link instead."
 						/>
 						<People roster={roster} />
 						<p className="text-xs leading-5 text-muted-foreground">
