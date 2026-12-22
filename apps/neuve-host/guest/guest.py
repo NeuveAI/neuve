@@ -19,6 +19,8 @@ import tempfile
 
 BUNDLE = Path("/opt/neuve/guest")
 QEMU = "/usr/bin/qemu-system-x86_64"
+USER = "agent"
+DESTINATION = f"{USER}@guest"
 SSH = ["/usr/bin/ssh", "-F", "/dev/null", "-S", "control", "-T", "-oBatchMode=yes", "-oIdentityAgent=none"]
 NAME = re.compile(r"neuve-[a-f0-9]{12}-[1-9][0-9]*")
 PENDING = re.compile(r"\.neuve-pending-([1-9][0-9]{0,6})-[a-z0-9_]+")
@@ -70,7 +72,7 @@ def create(root, path, spec):
         folder = Path(tmp)
         boot = folder / "boot"
         boot.mkdir()
-        (folder / "machine.json").write_text(json.dumps(spec))
+        (folder / "machine.json").write_text(json.dumps(dict(spec, user=USER)))
         # A standalone sparse copy survives replacement of the controller's immutable base image.
         subprocess.run(["/usr/bin/cp", "--sparse=always", "--reflink=auto", BUNDLE / "root.qcow2",
                         folder / "disk.qcow2"], check=True)
@@ -80,6 +82,16 @@ def create(root, path, spec):
         (folder / "known_hosts").write_text("guest " + (boot / "host.pub").read_text())
         (boot / "mounts").write_text("".join(f"share{i} {target}\n" for i, (_, target) in enumerate(mounts)))
         folder.rename(path)
+
+
+def agent_disk(path):
+    """The disk retains its own init and account database across controller upgrades."""
+    spec = json.loads((path / "machine.json").read_text())
+    if spec.get("user") != USER:
+        raise ValueError("Incompatible guest disk. Use the previous controller to save and verify drafts before upgrading.")
+    if not os.access(path / "disk.qcow2", os.R_OK | os.W_OK):
+        raise ValueError("Guest disk inaccessible. Restore access before retrying.")
+    return spec
 
 
 def live(pid):
@@ -168,7 +180,7 @@ def qemu(path, mounts, fd, console):
 def boot():
     """Pass the virtio-serial connection to OpenSSH once the guest has opened its endpoint."""
     path = Path.cwd()
-    mounts = shares(path.parent.parent, path.name, json.loads((path / "machine.json").read_text()))
+    mounts = shares(path.parent.parent, path.name, agent_disk(path))
     client, device = socket.socketpair()
     log, console = socket.socketpair()
     with device, console:
@@ -205,7 +217,7 @@ def start(path, owner):
     master = SSH + [
         "-M", "-N", "-f", "-oIdentitiesOnly=yes", "-i", "client", "-oStrictHostKeyChecking=yes",
         "-oGlobalKnownHostsFile=/dev/null", "-oUserKnownHostsFile=known_hosts", "-oUpdateHostKeys=no",
-        "-oProxyUseFdpass=yes", f"-oProxyCommand=/usr/bin/python3 -I {BUNDLE}/guest.py boot", "root@guest",
+        "-oProxyUseFdpass=yes", f"-oProxyCommand=/usr/bin/python3 -I {BUNDLE}/guest.py boot", DESTINATION,
     ]
     # The detached master must never hold the caller's stdout or stderr pipe open.
     with tempfile.TemporaryFile(dir=path) as log:
@@ -244,7 +256,7 @@ def stop(path, fd=None):
     try:
         # Closing the single stream asks PID 1 to sync and power off.
         try:
-            subprocess.run(SSH + ["-O", "exit", "-oProxyCommand=false", "root@guest"], cwd=path,
+            subprocess.run(SSH + ["-O", "exit", "-oProxyCommand=false", DESTINATION], cwd=path,
                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
         except (OSError, subprocess.TimeoutExpired):
             pass
@@ -309,9 +321,12 @@ def run(argv):
         raise ValueError("Invalid guest directory")
     if action == "create":
         create(root, path, json.loads(rest[0]))
-    elif not path.is_dir():
+        return
+    if not path.is_dir():
         raise ValueError("Guest not found")
-    elif action == "inspect":
+    if action in ("start", "exec", "remove"):
+        agent_disk(path)
+    if action == "inspect":
         print(json.dumps([inspect(path)]))
     elif action == "start":
         owner, = rest
@@ -319,7 +334,7 @@ def run(argv):
     elif action == "exec":
         os.chdir(path)
         # With no control socket the only possible connection attempt runs /usr/bin/false.
-        os.execv(SSH[0], SSH + ["-oProxyCommand=false", "root@guest", prefix + "exec " + shlex.join(rest)])
+        os.execv(SSH[0], SSH + ["-oProxyCommand=false", DESTINATION, prefix + "exec " + shlex.join(rest)])
     elif action in ("stop", "remove"):
         stop(path)
         if action == "remove":

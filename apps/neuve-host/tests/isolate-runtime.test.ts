@@ -1,6 +1,6 @@
 import { expect, onTestFinished, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -167,7 +167,12 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 	const volume = process.env.NEUVE_TEST_VOLUME?.slice(0, 12);
 	if (phase && !/^[a-f0-9]{12}$/.test(volume ?? "")) throw new Error("Missing disposable test volume");
 	const root = phase ? `/var/tmp/neuve-vm-${volume}` : await realpath(await mkdtemp(join(tmpdir(), "neuve-vm-")));
-	if (phase === "initial") await mkdir(root, { mode: 0o700 });
+	const skills = join(root, "..", "skills");
+	if (phase === "initial") {
+		await mkdir(root, { mode: 0o700 });
+		await mkdir(skills, { mode: 0o700 });
+		await writeFile(join(skills, "sample"), "installed", { mode: 0o600 });
+	}
 	const project = join(root, "project with spaces");
 	const channel = phase ? "controller-replacement" : randomUUID();
 	const container = process.env.NEUVE_TEST_MICROVM_RUNTIME === "kvm" ? { root, acceleration: "kvm" as const } : undefined;
@@ -196,7 +201,8 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 		console.info("Received an agent place", { ms: Math.round(performance.now() - started) });
 		return place;
 	};
-	const options = { root, project, channel, container, ...(container ? { admit } : {}), log: console.info, door: {
+	const options = { root, project, channel, container, ...(container ? { admit } : {}),
+		shared: phase ? [{ source: skills, target: skills }] : [], log: console.info, door: {
 		async arrived(arrival: Parameters<typeof bringIn>[2]) { await bringIn(project, channel, arrival); },
 	} };
 	// A lost PID file must not hide a running VM. Inspect only the disposable controller's processes.
@@ -241,7 +247,7 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 		await set.recover();
 		expect(await state(1)).toBe("stopped");
 		const expected = git("rev-parse", set.work(1, project) + ":draft.bin");
-		const [previous, recovered] = (await exec(1, "cat /root/controller && git hash-object draft.bin")).split("\n");
+		const [previous, recovered] = (await exec(1, 'cat "$HOME/controller" && git hash-object draft.bin')).split("\n");
 		expect(previous).toMatch(/^[a-f0-9]{12}$/);
 		expect(previous).not.toBe(hostname());
 		expect(recovered).toBe(expected);
@@ -266,6 +272,20 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 	const [first, linked] = (await exec(1, boot + " && git -C deps/lib rev-parse HEAD")).split("\n");
 	expect(first).toMatch(/^[a-f0-9-]{36}$/);
 	expect(linked).toBe(git("rev-parse", "HEAD:deps/lib"));
+	if (container) {
+		// The regular clone exercises a nonstandard folder with spaces. Check the service's paths too.
+		await exec(1, [
+			'test "$(id -u)" = 33 && test "$(id -g)" = 33 && test -w "$HOME"',
+			"grep -Eq '^NoNewPrivs:[[:space:]]+1$' /proc/self/status && grep -Eq '^CapEff:[[:space:]]+0+$' /proc/self/status",
+			"test ! -r /run/host && test ! -w /sbin/neuve-init && test ! -w /usr/local/bin",
+			"test -x /usr/local/bin/neuve && codex exec-server --help >/dev/null",
+			"git clone -q --shared --no-checkout /neuve/mirror /state/project",
+			"mkdir -p /state/.local/state/neuve/workspace/worktrees/neuve-hosted-lanes/one",
+			"! mv /state/.local /state/redirected 2>/dev/null",
+			...(phase ? ['test "$(cat /var/tmp/skills/sample)" = installed && ! touch /var/tmp/skills/probe 2>/dev/null'] : []),
+		].join(" && "));
+		console.info("Verified unprivileged guest commands, tools and workspace paths");
+	}
 	await exec(1, "test ! -w /neuve/mirror && test ! -w /neuve/server && echo saved > note && git add note && git commit -qm saved && echo draft > next && echo inner > deps/lib/work");
 	expect(git("show", set.ref(1, project) + ":note")).toBe("saved");
 	expect(git("status", "--porcelain", "--ignore-submodules=none")).toBe("");
@@ -285,7 +305,7 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 			"test ! -e /run/secrets/kubernetes.io/serviceaccount && test ! -e /dev/kvm",
 			"test ! -e /run/docker.sock && test ! -e /run/containerd/containerd.sock",
 			"! env | grep -Eq '^(KUBERNETES_|NEUVE_CONTROLLER_TOKEN=|NEUVE_BUDGET_DIRECTORY=)'",
-			"echo durable > /root/recovery && sync", boot,
+			'echo durable > "$HOME/recovery" && sync', boot,
 		].join(" && ");
 		const ready = Promise.withResolvers<string>();
 		const worker = Bun.spawn([...workerCommand, probe], {
@@ -310,7 +330,7 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 			if (worker.exitCode === null && worker.signalCode === null) worker.kill("SIGKILL");
 			await worker.exited;
 		}
-		expect(await exec(2, "cat /root/recovery")).toBe("durable");
+		expect(await exec(2, 'cat "$HOME/recovery"')).toBe("durable");
 	} else second = await exec(2, clean + boot);
 	expect(second).toMatch(/^[a-f0-9-]{36}$/);
 	expect(second).not.toBe(first);
@@ -362,7 +382,7 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 		expect(await exec(1, "git hash-object draft.bin")).toBe(large);
 		if (phase === "initial") {
 			expect(hostname()).toMatch(/^[a-f0-9]{12}$/);
-			await exec(1, `echo ${hostname()} > /root/controller && sync`);
+			await exec(1, `echo ${hostname()} > "$HOME/controller" && sync`);
 			await set.idle(1);
 			keepDisk = true;
 			return;
