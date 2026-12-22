@@ -47,8 +47,10 @@ Clone the trusted project, including its submodules, to `/state/project` and set
 Build both stages from the same revision. From the repository root, put the [matching Linux release](development.md#rehearse-a-release) archives `neuve-linux-x64.tar.gz`, `neuve-ace-linux-x64.tar.gz` and their trusted `SHA256SUMS` in an otherwise empty directory named by `release`.
 
 ```sh
+test -z "$(git status --porcelain)" || exit 1
 cp scripts/install.sh "$release/"
-docker build -f apps/neuve-host/guest/Containerfile -t neuve-controller .
+docker build --build-arg NEUVE_REVISION="$(git rev-parse HEAD)" \
+  -f apps/neuve-host/guest/Containerfile -t neuve-controller .
 docker build --network none --build-arg CONTROLLER=neuve-controller \
   -f apps/neuve-host/guest/service.Containerfile -t neuve-service "$release"
 ```
@@ -63,4 +65,13 @@ neuve workspace --repo /state/project --hosted /run/neuve/hosted.json \
 - Mount a retained, writable private home at `/state`, private settings at `/run/neuve` and a writable `/tmp`. Keep the image read-only, drop capabilities and disable privilege escalation. Allow the service user access to the KVM device through a [device plugin](https://kubernetes.io/docs/concepts/extend-kubernetes/compute-storage-net/device-plugins/). The guest has its own disk and kernel and no network interface. Each active guest uses up to 8 GiB. The image sets the agent pool to two. Leave room for the controller, Git and the operating system.
 - Terminate TLS at the team's gateway. Preserve the public Host and Origin, forward WebSocket upgrades at `/ws`, allow long connections and keep the backend private. Keep query strings, cookies and authorization headers out of logs. Probe `/` with the public Host. An unauthenticated GET to `/ws` must return 401.
 - Verify with two accounts. Share a channel, ask the agent to run a test, disconnect and reopen the same link. Turn agent access off and check that the guest can chat but cannot start work. Remove the guest from membership and confirm the open session closes.
-- Before an upgrade or rollback, drain work and stop the old controller. Keep the volume and guest image backups together. [ReadWriteOnce permits multiple pods on the same node](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#access-modes). Never start a second controller against the same state. Start the replacement with the same project, sign in and check the history and a saved draft before reopening access.
+
+### Replace or roll back the controller
+
+Use the same revision for the [guest and controller](../apps/neuve-host/guest/Containerfile) and the CLI release. The service build rejects a dirty or mismatched release. Keep both image digests with the backup.
+
+- Set `terminationGracePeriodSeconds: 180` on the pod. This gives the [worker shutdown](../apps/neuve-cli/src/workspace-runtime.ts) up to 130 seconds and leaves time for the rest of the [termination sequence](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination-flow).
+- Ask the team to finish work. Check all channels for running and queued turns and resolve pending approvals. Block new connections at the workspace route and close remaining browser connections. Check again for active work before stopping the pod.
+- Wait for a clean exit and back up the stopped volume, including Git refs, work lanes, Records, channel logs and guest disks. Check the backup before using it. Never start a second controller against this state. [ReadWriteOnce permits multiple pods on the same node](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#access-modes).
+- A guest disk made for a different login user needs its original controller. Save each such guest's work with the old build and verify that the host has the commits and drafts before retiring the guest. If a save fails, keep the disk and stop the upgrade.
+- Start the new controller with the same project. With access restricted to the operator, sign in again and check history, a saved draft and a resumed run. Reopen the route only when those checks pass. To roll back, stop the replacement, preserve its volume separately and restore the original image with its matching volume.

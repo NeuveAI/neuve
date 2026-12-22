@@ -30,4 +30,6 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     rm -rf /var/lib/apt/lists/*
 COPY --from=tools /usr/local/bin/bun /usr/local/bin/bun
 COPY --from=guest /opt/neuve/guest/ /opt/neuve/guest/
+ARG NEUVE_REVISION
+RUN printf '%s\n' "$NEUVE_REVISION" > /opt/neuve/guest/revision
 USER 33:33
