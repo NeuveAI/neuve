@@ -1,8 +1,10 @@
 // Why: the browser keeps the model new channels start on. Picking a connected server's model in one
 // chat must stay that chat's choice; the next unrelated channel must not send its work to the server.
-// A native model picked in a chat still becomes the start for new channels, as before. The channel
+// A native model picked in a chat becomes the start for new channels. The channel
 // runs an ask after a select even when the select fails, so the composer must not send while a pick
 // awaits its answer, or the message runs on the old model; only the latest pick's answer counts.
+// A new channel opened without a message must start as its picker shows: one that starts on a model
+// the host no longer lists shows Automatic, yet refuses the first server model picked in it.
 import { afterEach, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
 
@@ -16,6 +18,9 @@ Object.assign(globalThis, {
 	document: window.document,
 	navigator: window.navigator,
 	localStorage: window.localStorage,
+	sessionStorage: window.sessionStorage,
+	location: window.location,
+	history: window.history,
 	getSelection: () => window.getSelection(),
 	getComputedStyle: window.getComputedStyle.bind(window),
 	requestAnimationFrame: (callback: () => void) => setTimeout(callback, 0),
@@ -24,7 +29,9 @@ Object.assign(globalThis, {
 	matchMedia: (query: string) => ({ matches: query === "(any-pointer: fine)", addEventListener() {}, removeEventListener() {} }),
 });
 Object.assign(window, { matchMedia: globalThis.matchMedia });
-for (const name of ["customElements", "HTMLElement", "CSSStyleSheet", "ShadowRoot", "DocumentFragment", "HTMLTextAreaElement", "Element", "Node", "Text", "Range", "NodeFilter", "Event", "MutationObserver", "KeyboardEvent", "PointerEvent", "MouseEvent", "FocusEvent"]) {
+// The terminal the app bundles probes a canvas as it loads; this DOM has none.
+window.HTMLCanvasElement.prototype.getContext = () => null;
+for (const name of ["customElements", "HTMLElement", "CSSStyleSheet", "ShadowRoot", "DocumentFragment", "HTMLTextAreaElement", "Element", "Node", "Text", "Range", "NodeFilter", "Event", "MutationObserver", "KeyboardEvent", "PointerEvent", "MouseEvent", "FocusEvent", "DOMRect"]) {
 	Object.assign(globalThis, { [name]: window[name as keyof typeof window] });
 }
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -40,14 +47,40 @@ const sent: Request[] = [];
 // While set, each select waits for the test to answer it, in the order they were asked.
 let holding = false;
 const held: { resolve: () => void; reject: (error: Error) => void }[] = [];
+/** What the host answers `models` with: its list, or a refusal. */
+let listing: () => ModelOption[] = () => MODELS;
+/** The `model` each new channel was created with. */
+const created: (ModelRef | undefined)[] = [];
+const NONE: never[] = [];
+const NOBODY = {};
+const PROJECTS = [{ path: "/work", name: "work" }];
 mock.module("../src/host", () => ({
+	refused: async () => undefined,
+	nativeToken: undefined,
 	host: {
 		url: "test",
 		status: "open",
-		accounts: [],
+		accounts: NONE,
+		channels: NONE,
+		projects: PROJECTS,
+		people: NOBODY,
+		presence: NOBODY,
+		asks: NONE,
 		settingsVersion: 0,
 		subscribe: () => () => {},
-		request: async () => undefined,
+		watchPull: () => () => {},
+		request: async (request: Request) => {
+			if (request.op === "hello") return { user: "me", host: "box" };
+			if (request.op === "models") return listing();
+			if (request.op === "project-repo") return null;
+			if (request.op === "settings") return {};
+			if (request.op === "create") {
+				created.push(request.model);
+				return { id: "c2", name: "New", project: "/work" };
+			}
+			// Anything else the shell asks for stays unanswered, as while the host is busy.
+			return new Promise(() => {});
+		},
 		channel: async (_: string, request: Request) => {
 			if (request.op === "models") return MODELS;
 			sent.push(request);
@@ -63,6 +96,7 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { Toaster } = await import("@ace/ui");
 const { Composer, LAST_MODEL } = await import("../src/composer");
+const { App } = await import("../src/app");
 
 const channel = { id: "c1", host: "box", name: "Work", owner: "me", project: "/work", created: 0 } as Listing;
 let root: ReturnType<typeof createRoot> | undefined;
@@ -71,9 +105,12 @@ afterEach(async () => {
 	root = undefined;
 	document.body.replaceChildren();
 	localStorage.clear();
+	sessionStorage.clear();
 	sent.length = 0;
 	held.length = 0;
+	created.length = 0;
 	holding = false;
+	listing = () => MODELS;
 });
 
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
@@ -177,5 +214,68 @@ test("only the latest of rapid picks decides what the composer shows and when it
 	expect(send().disabled).toBe(false);
 	await enter();
 	expect(asks()).toHaveLength(1);
+	expect(asks()[0]!.text).toContain("Check the build");
+});
+
+test("a chat's picker shows Automatic for a model no longer listed, and a server's earlier setup by name", async () => {
+	await composer({ provider: "codex", modelId: "gone" });
+	expect(picker().textContent).toBe("Automatic");
+	await act(async () => root!.unmount());
+	document.body.replaceChildren();
+	await composer({ provider: "endpoint:studio:earlier", modelId: "primary" });
+	expect(picker().textContent).toBe("primary · studio (earlier setup)");
+});
+
+/** Opens the app on `page` with `stored` as this browser's model. */
+async function app(page: "channels" | "dashboard", stored: string) {
+	localStorage.setItem(LAST_MODEL, JSON.stringify(stored));
+	sessionStorage.setItem("ace:page", JSON.stringify(page));
+	root = createRoot(document.body.appendChild(document.createElement("div")));
+	await act(async () => root!.render(<App />));
+	await settle();
+}
+/** Clicks New channel with `stored` remembered, and returns the model the channel was created with. */
+async function newChannel(stored: string) {
+	await app("channels", stored);
+	const button = [...document.querySelectorAll("button")].find((element) => element.textContent === "New channel")!;
+	await act(async () => button.click());
+	await settle();
+	expect(created).toHaveLength(1);
+	expect(JSON.parse(localStorage.getItem(LAST_MODEL)!)).toBe(stored);
+	return created[0];
+}
+
+test("New channel leaves out a remembered model the host no longer lists, and keeps it remembered", async () => {
+	expect(await newChannel("codex/gone")).toBeUndefined();
+});
+
+test("New channel starts on a remembered model the host lists", async () => {
+	expect(await newChannel("work/opus")).toEqual(NATIVE);
+});
+
+test("New channel stays on a server's earlier setup, which holds instead of moving elsewhere", async () => {
+	expect(await newChannel("endpoint:studio:earlier/primary")).toEqual({ provider: "endpoint:studio:earlier", modelId: "primary" });
+});
+
+test("New channel keeps the remembered model when the host's list is empty or fails", async () => {
+	const gone = { provider: "codex", modelId: "gone" };
+	listing = () => [];
+	expect(await newChannel("codex/gone")).toEqual(gone);
+	await act(async () => root!.unmount());
+	document.body.replaceChildren();
+	created.length = 0;
+	listing = () => {
+		throw new Error("Not connected to the host");
+	};
+	expect(await newChannel("codex/gone")).toEqual(gone);
+});
+
+test("a message sent from the dashboard keeps the model it was written for", async () => {
+	const doc = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Check the build" }] }] };
+	localStorage.setItem(`ace:draft:/projects/${JSON.stringify(["box", "/work"])}/dashboard`, JSON.stringify(doc));
+	await app("dashboard", "codex/gone");
+	await act(async () => send().click());
+	await settle();
+	expect(created).toEqual([{ provider: "codex", modelId: "gone" }]);
 	expect(asks()[0]!.text).toContain("Check the build");
 });

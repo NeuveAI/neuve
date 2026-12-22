@@ -75,6 +75,14 @@ type Shown = {
 	effort: Effort;
 };
 
+/**
+ * Whether the picker shows Automatic in place of `picked`, because the list offers other models and
+ * not this one. An empty list proves nothing, and a server's model keeps its own row, as its chat holds.
+ */
+export function unoffered(models: readonly ModelRef[], picked: string) {
+	return models.length > 0 && !models.some((value) => key(value) === picked) && !serverName(picked.split("/")[0]!);
+}
+
 /** What the picker shows for `picked` and `requested`, from the channel's own list of models. */
 function shown(
 	models: readonly ModelOption[],
@@ -84,10 +92,7 @@ function shown(
 	automatic?: ModelRef,
 ): Shown {
 	const { rows, picked: kept } = listed(models, picked, accounts);
-	// A chat on an earlier setup of a server stays on it and holds, so it keeps its own row.
-	const model = rows.length && !rows.some((value) => key(value) === kept) && !serverName(kept.split("/")[0]!)
-		? "auto"
-		: kept;
+	const model = unoffered(models, picked) ? "auto" : kept;
 	const levels = rows.find((value) => key(value) === model)?.efforts;
 	const effort = requested === "off" || levels?.includes(requested) ? requested : "off";
 	const efforts = levels && levels.some((level) => level !== "off")

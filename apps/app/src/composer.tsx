@@ -35,7 +35,8 @@ import { mentionable } from "./build-card";
 import { agentMode, askMode, useChatMode } from "./composer-mode";
 import { host } from "./host";
 import { attachments } from "./attachments";
-import { useModelChoice, useModels } from "./model-choice";
+import { key } from "./listed-models";
+import { unoffered, useModelChoice, useModels } from "./model-choice";
 import { serverName } from "./route-label";
 
 const AGENT_MODE = {
@@ -70,6 +71,17 @@ export function lastModel(): ModelRef | undefined {
 	} catch {
 		return;
 	}
+}
+
+/**
+ * The model a channel opened without a message starts on: this browser's pick, or none where the
+ * new chat's picker would show Automatic. A host that can't list its models leaves the pick as it is.
+ */
+export async function openingModel(): Promise<ModelRef | undefined> {
+	const model = lastModel();
+	if (!model) return;
+	const models = await host.request<ModelRef[]>({ op: "models" }).catch(() => []);
+	return unoffered(models, key(model)) ? undefined : model;
 }
 // Errors a provider gives for the model or its key, which another try with them would repeat.
 const MODEL_FAULT =
