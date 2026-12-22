@@ -103,7 +103,7 @@ async function fixture(available = models, approvalCommand?: string) {
 			async authorize(request) {
 				if (request.headers.has("x-test-auth-error")) throw new Error("Cannot read /private/hosted-settings.json");
 				if (new URL(request.url).pathname === "/auth/login") return new Response("sign in");
-				if (request.headers.has("origin")) return new Response(null, { status: 403 });
+				if (request.headers.has("origin")) return new Response(null, { status: 403, headers: { "X-Neuve-User": "unverified" } });
 				return sessions.get(request.headers.get("cookie") ?? "");
 			},
 		},
@@ -141,6 +141,7 @@ test("the public listener only serves the app shell and static assets before aut
 		const response = await get("/ws", headers);
 		expect(response.status).toBe(status);
 		expect(response.headers.get("X-Neuve-Hosted")).toBe("1");
+		expect(response.headers.get("X-Neuve-User")).toBe(status === 200 ? "user-100" : null);
 	}
 	for (const path of ["/callback", "/health", "/directory", "/review", "/files/alien", "/images/alien"]) {
 		expect((await get(path, { cookie })).status).toBe(404);
@@ -350,6 +351,7 @@ test("authorization errors return the hosted sign-in marker without exposing the
 	const response = await fetch(origin + "/ws", { headers: { "x-test-auth-error": "1" } });
 	expect(response.status).toBe(403);
 	expect(response.headers.get("X-Neuve-Hosted")).toBe("1");
+	expect(response.headers.get("X-Neuve-User")).toBeNull();
 	expect(await response.text()).not.toContain("private");
 });
 

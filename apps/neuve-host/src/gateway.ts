@@ -1249,7 +1249,7 @@ async function shared(access: HostedAccess): Promise<Server<Client>> {
 	const marker = { "X-Neuve-Hosted": "1", "Cache-Control": "no-store" };
 	return Bun.serve<Client>({
 		port: access.port,
-		hostname: "0.0.0.0",
+		hostname: access.bind ?? "127.0.0.1",
 		development: false,
 		async fetch(request, server) {
 			let principal;
@@ -1262,6 +1262,7 @@ async function shared(access: HostedAccess): Promise<Server<Client>> {
 			if (principal instanceof Response) {
 				if (url.pathname === "/ws") {
 					const headers = new Headers(principal.headers);
+					headers.delete("X-Neuve-User");
 					headers.set("X-Neuve-Hosted", "1");
 					headers.set("Cache-Control", "no-store");
 					return new Response(principal.body, { status: principal.status, headers });
@@ -1282,7 +1283,9 @@ async function shared(access: HostedAccess): Promise<Server<Client>> {
 			const browser = client(principal.user, true);
 			browser.hosted = session;
 			if (url.pathname === "/ws") {
-				if (!request.headers.has("upgrade")) return new Response(null, { headers: marker });
+				if (!request.headers.has("upgrade")) {
+					return new Response(null, { headers: { ...marker, "X-Neuve-User": principal.user } });
+				}
 				return server.upgrade(request, { data: browser }) ? undefined : new Response(null, { status: 400, headers: marker });
 			}
 			if (!isChatAssetPath(url.pathname)) return new Response(null, { status: 404 });
