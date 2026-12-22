@@ -425,7 +425,7 @@ export function Dashboard(
 	const unprovided = models?.length === 0 && place === "local";
 	// A hosted service refuses a channel it has no model for, even one opened only to chat.
 	const startable = connected && !busy && (!hosted || !!models?.length);
-	// `create` starts a local channel on this pick, which a pick in any chat's composer also sets.
+	// `create` starts a local channel on this pick, which a chat's pick of a model that is not a server's also sets.
 	const [stored, store] = useLocalStorage(LAST_MODEL, "auto");
 	// On a hosted service the choice first shown stays until the person makes another, so neither
 	// another tab's pick nor the team withdrawing it sends their words to a model they didn't see.
@@ -569,7 +569,7 @@ export function Dashboard(
 						>
 							{hosted
 								? `${NO_TEAM_MODEL} New channels can't start until it is. What you write here is kept, and you can still chat in existing channels.`
-								: `Add a model provider's API key so Neuve can work on ${project.label}.`}
+								: `Add a provider key or connect a model server so Neuve can work on ${project.label}.`}
 						</Notice>
 					)}
 				</div>

@@ -49,8 +49,8 @@ const WindowStateSchema = z.strictObject({
 export const NativeHostRequestSchema = z.discriminatedUnion("op", [
 z.strictObject({op: z.literal("routing")}),
 z.strictObject({op: z.literal("routing-limits")}),
-z.strictObject({op: z.literal("routing-discover"), baseUrl: EndpointUrl, endpointId: EndpointName, auth: z.enum(["key","none"]), key: z.string().max(8192).optional()}),
-z.strictObject({op: z.literal("routing-endpoint"), endpoint: Endpoint, key: z.string().max(8192).optional(), version: z.string()}),
+z.strictObject({op: z.literal("routing-discover"), baseUrl: EndpointUrl, endpointId: EndpointName.optional(), auth: z.enum(["key","none"]), key: z.string().max(8192).optional(), details: z.literal(true).optional()}),
+z.strictObject({op: z.literal("routing-endpoint"), endpoint: Endpoint, key: z.string().max(8192).optional(), version: z.string(), createOnly: z.literal(true).optional()}),
 z.strictObject({op: z.literal("routing-remove"), endpointId: EndpointName, version: z.string()}),
 z.strictObject({op: z.literal("routing-policy"), policy: RoutingPolicy, version: z.string()}),
 z.strictObject({op: z.literal("routing-preview"), task: RoutingTask, policy: RoutingPolicy.optional()}),
