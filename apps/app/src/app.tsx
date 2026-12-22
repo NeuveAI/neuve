@@ -49,7 +49,7 @@ import { useGithub, useGithubRefresh } from "./github-cache";
 import { githubReturnTarget } from "./github-return";
 import { desktop, here, titlebar } from "./desktop";
 import { host, refused } from "./host";
-import { clearSession, hosted, signOut } from "./hosted";
+import { hosted, signOut } from "./hosted";
 import { initialProject } from "./initial-selection";
 import { type Invite, parse } from "./invite";
 import { Rename } from "./layout/rename";
@@ -464,11 +464,8 @@ export function App() {
 	useEffect(() => {
 		if (status !== "open") return;
 		host.request<Hello>({ op: "hello" }).then((next) => {
-			// Another tab can sign in as someone else, whose page must hold nothing of this person's.
-			if (hosted && hello.user && next.user !== hello.user) {
-				clearSession();
-				return location.reload();
-			}
+			// The session became someone else's, whose page must hold nothing of this person's.
+			if (hosted && hello.user && next.user !== hello.user) return location.reload();
 			setHello(next);
 		}, () => {});
 	}, [status]);

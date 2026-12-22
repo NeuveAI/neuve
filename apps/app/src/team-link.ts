@@ -2,7 +2,7 @@
  * A team link is a hosted service's HTTPS origin and, optionally, one channel's ID. It carries no
  * secret: whoever opens it signs in there.
  */
-const CHANNEL = /^[a-z0-9-]{1,64}$/;
+const CHANNEL = /^[0-9a-f]{16}$/;
 
 export function teamLink(origin: string, channel?: string): string {
 	return `${origin}/${channel ? `?channel=${channel}` : ""}`;

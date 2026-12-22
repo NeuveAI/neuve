@@ -78,7 +78,7 @@ const LINKED = "0123456789abcdef";
 const MODELS = [{ provider: "anthropic", modelId: "claude-opus-5-6", efforts: [] }];
 
 type Asked = { op: string; request?: { op: string; [key: string]: unknown }; [key: string]: unknown };
-let member = { user: "github:1", github: "ana" };
+let member = { user: "github-42", github: "ana" };
 let channels: Listing[] = [];
 let asked: Asked[] = [];
 /** Channel requests the service refuses for the test at hand. */
@@ -151,22 +151,26 @@ function answer(request: Asked): unknown {
 }
 
 const native = { fetch: globalThis.fetch, WebSocket: globalThis.WebSocket };
-let probe = () => new Response("ok", { headers: { "x-neuve-hosted": "1" } });
-const denied = () => new Response("Sign in", { status: 401, headers: { "x-neuve-hosted": "1" } });
+const OWNER = "ace:hosted-user";
+const signedIn = () => new Response("ok", { headers: { "x-neuve-hosted": "1", "x-neuve-user": member.user } });
+const denied = (status = 401) => new Response("Sign in", { status, headers: { "x-neuve-hosted": "1" } });
+let probe: () => Response = signedIn;
 const fetched = mock(async (_url: string, _init?: RequestInit) => probe());
 Object.assign(globalThis, { WebSocket: Socket, fetch: fetched });
 Object.assign(window, { WebSocket: Socket, fetch: fetched });
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { clearSession, enter, signInUrl, signedOut } = await import("../src/hosted");
+let root: ReturnType<typeof createRoot> | undefined;
+// The page makes its own root as it loads, so a test closes the page through this.
+mock.module("react-dom/client", () => ({ createRoot: (element: Element) => root = createRoot(element) }));
+const { enter, signInUrl, signedOut } = await import("../src/hosted");
 expect(await enter()).toBe(true);
 window.history.replaceState(null, "", `/?channel=${LINKED}#token=${"a".repeat(64)}`);
 const { App } = await import("../src/app");
 const { host, refused } = await import("../src/host");
 const { SignIn } = await import("../src/sign-in");
 
-let root: ReturnType<typeof createRoot> | undefined;
 const settle = (ms = 60) => act(async () => void await new Promise((resolve) => setTimeout(resolve, ms)));
 /** Waits for the page to reach a state, however long its requests take to answer. */
 async function until(reached: () => unknown) {
@@ -186,15 +190,31 @@ async function open(path: string) {
 	await act(async () => root!.render(<App />));
 	await settle();
 }
+let loads = 0;
+/** Loads the page from its entry, as a browser does. */
+async function load(path: string) {
+	window.history.replaceState(null, "", path);
+	const element = document.createElement("div");
+	element.id = "root";
+	document.body.append(element);
+	await act(async () => void await import(`../src/main?load=${loads++}`));
+	await until(() => element.textContent);
+	if (host.status === "open") act(() => sockets.at(-1)!.push({ channels }));
+}
+async function close() {
+	await act(async () => root?.unmount());
+	root = undefined;
+	document.body.replaceChildren();
+}
 const button = (name: string) =>
 	[...document.querySelectorAll<HTMLElement>("button, a, [role=menuitem]")].find((element) =>
 		element.getAttribute("aria-label") === name || element.textContent?.trim() === name
 	);
 
 beforeEach(() => {
-	probe = () => new Response("ok", { headers: { "x-neuve-hosted": "1" } });
-	member = { user: "github:1", github: "ana" };
-	channels = [listing(LINKED, "exports", "github:2"), listing("00000000000000aa", "billing", "github:1")];
+	probe = signedIn;
+	member = { user: "github-42", github: "ana" };
+	channels = [listing(LINKED, "exports", "github-2"), listing("00000000000000aa", "billing", "github-42")];
 	asked = [];
 	refusing = [];
 	reload.mockClear();
@@ -202,22 +222,23 @@ beforeEach(() => {
 	fetched.mockClear();
 });
 afterEach(async () => {
-	await act(async () => root?.unmount());
-	root = undefined;
-	document.body.replaceChildren();
+	await close();
 	window.localStorage.clear();
 	window.sessionStorage.clear();
 });
 
 test("the service's own marker decides sign-in, and a person's own host never asks for it", async () => {
-	probe = denied;
-	expect(await enter()).toBe(false);
+	// Signed out, then revoked.
+	for (const status of [401, 403]) {
+		probe = () => denied(status);
+		expect(await enter()).toBe(false);
+	}
 	// A private host's refusal carries no marker, so the app loads and explains it as before.
 	probe = () => new Response("neuve ace", { status: 401 });
 	expect(await enter()).toBe(true);
 	probe = () => new Response("Bad gateway", { status: 502 });
 	expect(enter()).rejects.toThrow("502");
-	probe = () => new Response("ok", { headers: { "x-neuve-hosted": "1" } });
+	probe = signedIn;
 	expect(await enter()).toBe(true);
 	expect(signedOut(new Response(null, { status: 401 }))).toBe(false);
 	expect(signInUrl(`?channel=${LINKED}&denied=1`)).toBe(`/auth/login?channel=${LINKED}`);
@@ -232,8 +253,8 @@ test("a token in the address never reaches the service", () => {
 });
 
 test.each([
-	["the channel's owner", { user: "github:2", github: "ben" }],
-	["another member", { user: "github:1", github: "ana" }],
+	["the channel's owner", { user: "github-2", github: "ben" }],
+	["another member", { user: "github-42", github: "ana" }],
 ])("a link opens its channel for %s, who is asked nothing and offered nothing the service refuses", async (_, who) => {
 	member = who;
 	await open(`/?channel=${LINKED}`);
@@ -247,8 +268,7 @@ test.each([
 	for (const name of ["Team setup", "Channel desktop tools", "Issues", "PRs"]) expect(button(name)).toBeUndefined();
 });
 
-async function write() {
-	await open(`/?channel=${LINKED}`);
+async function type() {
 	await until(() => sent("watch") && document.querySelector(".ProseMirror"));
 	const editor = document.querySelector<HTMLElement>(".ProseMirror")!;
 	const paste = new window.Event("paste", { bubbles: true, cancelable: true });
@@ -256,6 +276,11 @@ async function write() {
 	Object.assign(paste, { clipboardData: { getData: text, files: [], items: [], types: ["text/plain"] } });
 	await act(async () => void editor.dispatchEvent(paste));
 	await until(() => button("Send") && !button("Send")!.hasAttribute("disabled"));
+	return editor;
+}
+async function write() {
+	await open(`/?channel=${LINKED}`);
+	const editor = await type();
 	await act(async () => button("Send")!.click());
 	await until(() => sent("ask"));
 	return editor;
@@ -283,7 +308,7 @@ test("a refused ask says so, keeps the words and can be sent again", async () =>
 });
 
 test("a refused share says so, still shows the real access and can be tried again", async () => {
-	member = { user: "github:2", github: "ben" };
+	member = { user: "github-2", github: "ben" };
 	refusing = ["share"];
 	await open(`/?channel=${LINKED}`);
 	await until(() => button("Agent access") && !button("Agent access")!.hasAttribute("disabled"));
@@ -343,23 +368,105 @@ test("a link to a channel the account can't see says so and opens nothing", asyn
 
 test("an ended session loads the page again, and signing in finds nothing left of it", async () => {
 	await open(`/?channel=${LINKED}`);
-	probe = denied;
+	probe = () => denied(403);
 	await act(async () => sockets.at(-1)!.end());
 	await until(() => reload.mock.calls.length);
+	await close();
 	window.localStorage.setItem("ace-theme", "dark");
 	window.localStorage.setItem("ace:draft:/channels/x", "unsent words");
-	clearSession();
+	await load(`/?channel=${LINKED}#token=secret`);
+	expect(button("Continue with GitHub")!.getAttribute("href")).toBe(`/auth/login?channel=${LINKED}`);
+	expect(window.location.href).toBe(`${ORIGIN}/?channel=${LINKED}`);
 	expect({ ...window.localStorage }).toEqual({ "ace-theme": "dark" });
 	expect(window.sessionStorage.length).toBe(0);
 });
 
-test("a session that came back as someone else clears the page before showing it to them", async () => {
+test("a page waits for a server that isn't answering, then opens", async () => {
+	probe = () => new Response("Bad gateway", { status: 502 });
+	await load("/");
+	expect(document.body.textContent).toContain(`Can't reach ${HOST}`);
+	probe = signedIn;
+	await until(() => button("New channel"));
+});
+
+test("a fresh page keeps a person's own draft and never shows it to the next person", async () => {
+	const words = "add the export";
+	await load(`/?channel=${LINKED}`);
+	await type();
+	await settle(600);
+	// Closing a tab ends its own store; the one all tabs share stays.
+	const reopen = async () => {
+		await close();
+		window.sessionStorage.clear();
+		asked = [];
+		await load(`/?channel=${LINKED}`);
+		await until(() => sent("watch") && document.querySelector(".ProseMirror"));
+		await settle();
+	};
+	await reopen();
+	expect(document.querySelector(".ProseMirror")!.textContent).toContain(words);
+	// The next person signs in from a tab that was already on the sign-in page.
+	member = { user: "github-2", github: "ben" };
+	await reopen();
+	expect(document.body.textContent).not.toContain(words);
+	expect(JSON.stringify({ ...window.localStorage })).not.toContain(words);
+	expect(window.localStorage.getItem(OWNER)).toBe("github-2");
+});
+
+test("a tab the last person left open drops its own copy and keeps what the new person has", async () => {
+	window.sessionStorage.setItem(OWNER, "github-2");
+	window.sessionStorage.setItem("ace:page", "theirs");
+	window.localStorage.setItem(OWNER, member.user);
+	window.localStorage.setItem("ace:pinned-channels", "mine");
+	expect(await enter()).toBe(true);
+	expect({ ...window.sessionStorage }).toEqual({ [OWNER]: member.user });
+	expect(window.localStorage.getItem("ace:pinned-channels")).toBe("mine");
+});
+
+test("a service that doesn't say who signed in opens nothing and erases nothing", async () => {
+	window.localStorage.setItem("ace:pinned-channels", "someone's");
+	for (const status of [200, 429]) {
+		probe = () => new Response("", { status, headers: { "x-neuve-hosted": "1" } });
+		expect(enter()).rejects.toThrow("without saying who signed in");
+	}
+	await load("/");
+	expect(document.body.textContent).toContain(`Can't reach ${HOST}`);
+	expect({ ...window.localStorage }).toEqual({ "ace:pinned-channels": "someone's" });
+	probe = signedIn;
+	await until(() => button("New channel"));
+});
+
+test("an open page loads again once another tab signs in as someone else, and for no other change", async () => {
+	await load("/");
+	const changed = (key: string) => window.dispatchEvent(new window.StorageEvent("storage", { key }));
+	await act(async () => void changed("ace:pinned-channels"));
+	expect(reload).not.toHaveBeenCalled();
+	await act(async () => void changed(OWNER));
+	expect(reload).toHaveBeenCalled();
+});
+
+test("an open page whose connection comes back as someone else loads again", async () => {
 	await open(`/?channel=${LINKED}`);
-	window.localStorage.setItem("ace:draft:/channels/x", "unsent words");
-	member = { user: "github:2", github: "ben" };
+	member = { user: "github-2", github: "ben" };
 	await act(async () => sockets.at(-1)!.end());
 	await until(() => reload.mock.calls.length);
-	expect(window.localStorage.getItem("ace:draft:/channels/x")).toBeNull();
+});
+
+test("Back to a page kept from before sign-out loads it again", () => {
+	const shown = (persisted: boolean) => window.dispatchEvent(Object.assign(new window.Event("pageshow"), { persisted }));
+	shown(false);
+	expect(reload).not.toHaveBeenCalled();
+	shown(true);
+	expect(reload).toHaveBeenCalled();
+});
+
+test("Copy channel link copies the origin and the channel, and nothing else", async () => {
+	const writeText = mock(async (_: string) => {});
+	Object.defineProperty(window.navigator, "clipboard", { value: { writeText }, configurable: true });
+	await open(`/?channel=${LINKED}`);
+	await until(() => button("Copy channel link"));
+	await act(async () => button("Copy channel link")!.click());
+	expect(writeText.mock.calls).toEqual([[`${ORIGIN}/?channel=${LINKED}`]]);
 });
 
 test("a dropped connection with the session still good keeps the page", async () => {
@@ -383,7 +490,11 @@ test("Sign out posts to the service and leaves only once it answered", async () 
 	await pick();
 	expect(fetched.mock.calls.at(-1)).toEqual(["/auth/logout", { method: "POST", redirect: "manual" }]);
 	expect(replace).not.toHaveBeenCalled();
-	probe = () => new Response(null, { status: 204 });
+	// The service answers 303, which a browser hands to a manual redirect as an opaque response.
+	probe = () => Object.defineProperties(new Response(null, { status: 303 }), {
+		type: { value: "opaqueredirect" },
+		status: { value: 0 },
+	});
 	await pick();
 	expect(replace.mock.calls).toEqual([["/"]]);
 });

@@ -39,7 +39,9 @@ mock.module("../src/host", () => ({
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { parseTeamLink, teamLink } = await import("../src/team-link");
-const { OpenTeamLink } = await import("../src/team-setup");
+const { OpenTeamLink, TeamSetup } = await import("../src/team-setup");
+const { TeamSettings } = await import("../src/directory-settings");
+const { Welcome } = await import("../src/onboarding");
 
 let root: ReturnType<typeof createRoot> | undefined;
 afterEach(async () => {
@@ -64,12 +66,34 @@ test.each([
 	["a password", "https://me:secret@team.example.com/"],
 	["a token in the fragment", "https://team.example.com/#token=secret"],
 	["a token in the query", "https://team.example.com/?channel=0123456789abcdef&token=secret"],
-	["two channels", "https://team.example.com/?channel=a&channel=b"],
+	["two channels", "https://team.example.com/?channel=0123456789abcdef&channel=fedcba9876543210"],
+	["the same channel twice", "https://team.example.com/?channel=0123456789abcdef&channel=0123456789abcdef"],
+	["a channel's name", "https://team.example.com/?channel=exports"],
+	["a short channel ID", "https://team.example.com/?channel=0123456789abcde"],
+	["a long channel ID", "https://team.example.com/?channel=0123456789abcdef0"],
+	["an uppercase channel ID", "https://team.example.com/?channel=0123456789ABCDEF"],
 	["a channel that isn't an ID", "https://team.example.com/?channel=../auth/logout"],
 	["a path", "https://team.example.com/auth/login"],
 	["a directory invite", "https://ace.githubnext.com/join#directory=https%3A%2F%2Fd.example&secret=s"],
 ])("a link with %s is refused", (_, text) => {
 	expect(parseTeamLink(text)).toBeUndefined();
+});
+
+test.each([
+	["Settings › Team", () => <TeamSettings active />],
+	["Team setup", () => <TeamSetup onClose={() => {}} />],
+	["a first run", () => <Welcome onClose={() => {}} />],
+])("%s offers the hosted team's link first, before this host has answered anything", async (_, page) => {
+	const element = document.createElement("div");
+	document.body.append(element);
+	root = createRoot(element);
+	await act(async () => root!.render(page()));
+	const links = document.querySelectorAll("input[placeholder='https://team.example.com']");
+	expect(links.length).toBe(1);
+	expect(document.querySelector(`label[for="${links[0]!.id}"]`)!.textContent).toBe("Open your hosted team");
+	expect(document.body.textContent).toContain("the GitHub account your team added");
+	expect(document.body.textContent).toContain("your own sign-ins stay on this host");
+	expect(document.body.textContent).not.toContain("is your team");
 });
 
 test("Team opens only a valid link, with no opener or referrer, and asks this host nothing", async () => {

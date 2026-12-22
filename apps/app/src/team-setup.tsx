@@ -94,20 +94,28 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 		<Dialog open onOpenChange={next => next || onClose()}>
 			<DialogContent className="gap-4 sm:max-w-[34rem]">
 				{STEPS[step] && !inviting && <Steps current={step} />}
-				{step === "fork" && directory && (
+				{step === "fork" && (
 					<>
-						<Checks github={github} />
 						<Header
-							title="Your team"
-							description={directory.serving
+							title={directory ? "Your team" : "Set up Neuve for your team"}
+							description={!directory
+								? "Open your hosted team, or share channels between Macs on your tailnet."
+								: directory.serving
 								? "This Mac serves your team's directory. Teammates on the tailnet join it on their own."
 								: `This Mac is in your team's directory at ${new URL(directory.url!).host}.`}
 						/>
+						<div className="rounded-md border border-border/70 px-3">
+							<OpenTeamLink />
+						</div>
+						<Checks github={github} />
+					</>
+				)}
+				{step === "fork" && directory && (
+					<>
 						<div className="flex flex-col divide-y divide-border/60 rounded-md border border-border/70 px-3">
 							<DirectoryHosts directory={directory} self={checked?.tailscale.name} />
 						</div>
 						<Nearby peers={peers} onJoined={onClose} team={new URL(directory.url!).host} />
-						<OpenTeamLink />
 						<Footer
 							back={
 								<Button variant="ghost" onClick={() => setStep("directory")}>
@@ -118,14 +126,8 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 						/>
 					</>
 				)}
-				{step === "fork" && pending && <Checks github={github} />}
 				{step === "fork" && !pending && !directory && (
 					<>
-						<Checks github={github} />
-						<Header
-							title="Set up Neuve for your team"
-							description="Everyone on your tailnet is your team. Start with how they'll find each other's channels."
-						/>
 						<Nearby peers={peers} onJoined={onClose} />
 						<div role="radiogroup" className="flex flex-col gap-2">
 							<Choice
@@ -146,7 +148,6 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 								sent you.
 							</Choice>
 						</div>
-						<OpenTeamLink />
 						<Footer
 							back={<Button variant="ghost" onClick={onClose}>Just me for now</Button>}
 							next={
@@ -291,43 +292,54 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 }
 
 /**
- * Opens a hosted service's link in the browser, where the person signs in. This host isn't asked to
- * join anything: only the link's own origin and channel are opened, with no referrer or opener.
+ * The row that opens a hosted team's link in the browser, where the person signs in. This host isn't
+ * asked to join anything: only the link's own origin and channel are opened, with no referrer or
+ * opener.
  */
 export function OpenTeamLink() {
 	const id = useId();
 	const [text, setText] = useState("");
 	const link = parseTeamLink(text);
 	return (
-		<form
-			className="flex flex-col gap-2 rounded-md border border-border/70 px-3 py-3"
-			onSubmit={(event) => {
-				event.preventDefault();
-				if (link) window.open(link, "_blank", "noopener,noreferrer");
-			}}
-		>
-			<label htmlFor={id} className="text-sm font-medium">Open a team link</label>
-			<div className="flex gap-2">
-				<Input
-					{...RAW}
-					id={id}
-					inputMode="url"
-					aria-describedby={`${id}-note`}
-					aria-invalid={!!text.trim() && !link}
-					placeholder="https://team.example.com"
-					value={text}
-					onChange={(event) => setText(event.target.value)}
-				/>
-				<Button type="submit" variant="outline" disabled={!link}>Open</Button>
-			</div>
-			<p id={`${id}-note`} role="status" className="text-xs leading-5 break-words text-muted-foreground">
-				{link
-					? `Opens ${new URL(link).host} in your browser. Nothing from ${here} is sent.`
-					: text.trim()
-					? "Use the https:// link your team sent, with nothing added to it."
-					: "For a team that hosts Neuve. You sign in there with GitHub."}
-			</p>
-		</form>
+		<Row
+			label={<label htmlFor={id}>Open your hosted team</label>}
+			description={
+				<span id={`${id}-note`}>
+					Sign in there with the GitHub account your team added. Work there uses the team's models;
+					your own sign-ins stay on {here}.
+				</span>
+			}
+			footer={
+				<form
+					className="flex flex-col gap-2"
+					onSubmit={(event) => {
+						event.preventDefault();
+						if (link) window.open(link, "_blank", "noopener,noreferrer");
+					}}
+				>
+					<div className="flex gap-2">
+						<Input
+							{...RAW}
+							id={id}
+							inputMode="url"
+							aria-describedby={`${id}-note`}
+							aria-invalid={!!text.trim() && !link}
+							placeholder="https://team.example.com"
+							value={text}
+							onChange={(event) => setText(event.target.value)}
+						/>
+						<Button type="submit" variant="outline" disabled={!link}>Open</Button>
+					</div>
+					{text.trim() && (
+						<Status>
+							{link
+								? `Opens ${new URL(link).host} in your browser.`
+								: "Use the https:// link your team sent, with nothing added to it."}
+						</Status>
+					)}
+				</form>
+			}
+		/>
 	);
 }
 
