@@ -5,6 +5,7 @@ import {
 } from "@earendil-works/pi-ai";
 import * as completions from "@earendil-works/pi-ai/api/openai-completions";
 import { z } from "zod";
+import { SharedWork } from "@neuve/records-core/shared-work";
 import { Endpoint, endpointRef, retryNotice, routingVersion, type RoutingConfig } from "@neuve/runtime/routing";
 import {
 	endpointFetch, endpointHeaders, endpointModel, endpointRetryAt, endpointSchema, endpointTools, endpointUsage, enforceRoute, readRouting, resolveEndpointKey,
@@ -12,7 +13,7 @@ import {
 import type { DiscoveredModel } from "./protocol";
 
 const chunk = z.looseObject({ model: z.string().trim().min(1).max(256) });
-const printable = /^[^\p{Cc}]+$/u;
+const printable = /^[^\p{Cc}\p{Cs}]+$/u;
 const MAX_MODELS = 4096;
 const MAX_LIST_BYTES = 16 * 1024 * 1024;
 const cursor = z.string().min(1).max(256).regex(printable);
@@ -25,16 +26,19 @@ const page = z.object({
 	last_id: z.unknown().optional(),
 });
 const unreachable = "Cannot list models. Check the URL and key, or enter the model manually.";
+type Windows = Map<string, number | undefined>;
+const listings = new SharedWork<Windows, {cause: unknown; partial: Windows}>();
 
-/** Reads a body as text while the shared budget lasts; undefined once it would exceed it. */
+/** The byte budget covers all pages, including bodies without a Content-Length. */
 async function bounded(response: Response, budget: {left: number}) {
 	const reader = response.body?.getReader();
+	if (!reader) return "";
 	const decoder = new TextDecoder();
 	let text = "";
-	for (let part = await reader?.read(); part && !part.done; part = await reader?.read()) {
+	for (let part = await reader.read(); !part.done; part = await reader.read()) {
 		budget.left -= part.value.byteLength;
 		if (budget.left < 0) {
-			await reader?.cancel().catch(() => undefined);
+			await reader.cancel().catch(() => undefined);
 			return;
 		}
 		text += decoder.decode(part.value, {stream: true});
@@ -46,21 +50,18 @@ function json(text: string): unknown {
 	try { return JSON.parse(text); } catch { return null; }
 }
 
-/**
- * Lists a server's models under its API prefix, one row per name with the smallest valid window it reports.
- * Pages follow only `has_more` and a cursor sent as `after`; a URL in the reply is never fetched.
- */
-export async function discover(baseUrl: string, key?: string, transport: typeof fetch = fetch, signal?: AbortSignal): Promise<DiscoveredModel[]> {
+/** Follow only an encoded cursor at this server's API prefix. Never follow a URL in a reply. */
+async function readPages(windows: Windows, baseUrl: string, key: string | undefined, transport: typeof fetch, signal: AbortSignal) {
 	const timeout = AbortSignal.timeout(10_000);
-	const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
-	const stopped = (): unknown => signal?.aborted ? signal.reason
+	const deadline = AbortSignal.any([signal, timeout]);
+	const stopped = (): unknown => signal.aborted ? signal.reason
 		: new Error(timeout.aborted ? "The server did not list its models in time. Enter the model manually." : unreachable);
-	const windows = new Map<string, number | undefined>();
 	const cursors = new Set<string>();
 	const budget = {left: MAX_LIST_BYTES};
 	let count = 0;
 	let after: string | undefined;
 	do {
+		if (deadline.aborted) throw stopped();
 		const result = await transport(baseUrl + "/models" + (after === undefined ? "" : "?after=" + encodeURIComponent(after)), {
 			headers: key ? {authorization: "Bearer " + key} : {},
 			redirect: "error", credentials: "omit", signal: deadline,
@@ -74,11 +75,13 @@ export async function discover(baseUrl: string, key?: string, transport: typeof 
 		}
 		const text = await bounded(result, budget).catch(() => { throw stopped(); });
 		if (text === undefined) throw new Error("The server's model list is too large. Enter the model manually.");
-		const parsed = page.safeParse(json(text));
+		const body = json(text);
+		if (body && typeof body === "object" && "data" in body && Array.isArray(body.data) && body.data.length > MAX_MODELS - count)
+			throw new Error("The server lists more than " + MAX_MODELS + " models. Enter the model manually.");
+		const parsed = page.safeParse(body);
 		if (!parsed.success) throw new Error("Expected a list of model names. Enter the model manually.");
 		const {data, has_more, last_id} = parsed.data;
 		count += data.length;
-		if (count > MAX_MODELS) throw new Error("The server lists more than " + MAX_MODELS + " models. Enter the model manually.");
 		for (const {id, max_model_len: reported} of data) {
 			const known = windows.get(id);
 			windows.set(id, known === undefined ? reported : reported === undefined ? known : Math.min(known, reported));
@@ -91,6 +94,29 @@ export async function discover(baseUrl: string, key?: string, transport: typeof 
 			after = next.data;
 		}
 	} while (after !== undefined);
+}
+
+/** Discovery and qualification share an in-flight read only for the same URL and credentials. */
+function listModels(baseUrl: string, key: string | undefined, transport: typeof fetch, signal?: AbortSignal) {
+	return listings.run({
+		scope: "discover", key: routingVersion([baseUrl, key ?? null]), signal,
+		run: async shared => {
+			const windows: Windows = new Map();
+			try {
+				await readPages(windows, baseUrl, key, transport, shared);
+				return {kind: "succeeded", value: windows};
+			} catch (cause) {
+				return {kind: "failed", error: {cause, partial: windows}};
+			}
+		},
+	});
+}
+
+/** List each model once with its smallest reported window, or report why the list is incomplete. */
+export async function discover(baseUrl: string, key?: string, transport = fetch, signal?: AbortSignal): Promise<DiscoveredModel[]> {
+	const {outcome} = await listModels(baseUrl, key, transport, signal);
+	if (outcome.kind === "failed") throw outcome.error.cause;
+	const windows = outcome.value;
 	return [...windows].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
 		.map(([id, contextWindow]) => contextWindow === undefined ? {id} : {id, contextWindow});
 }
@@ -151,10 +177,10 @@ const format = { type: "json_schema", json_schema: {
 export async function probe(endpoint: Endpoint, key?: string, transport = fetch, signal?: AbortSignal): Promise<NonNullable<Endpoint["verified"]>> {
 	const timeout = AbortSignal.timeout(90_000);
 	const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
-	// The catalog is optional. vLLM advertises the deployed window, which can be below the training limit.
-	const models = await discover(endpoint.baseUrl, endpoint.auth === "key" ? key : undefined, transport, deadline).catch(() => []);
+	// A catalog is optional. A deployed limit already seen still applies if a later page fails.
+	const {outcome} = await listModels(endpoint.baseUrl, endpoint.auth === "key" ? key : undefined, transport, deadline);
 	if (deadline.aborted) throw new Error("Endpoint check cancelled or timed out.");
-	const listed = models.find(model => model.id === endpoint.modelId)?.contextWindow;
+	const listed = (outcome.kind === "succeeded" ? outcome.value : outcome.error.partial).get(endpoint.modelId);
 	if (listed && endpoint.contextWindow > listed) {
 		throw new Error("The server reports a context window of " + listed + " tokens. Enter that limit or less.");
 	}

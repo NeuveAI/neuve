@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { discover } from "../src/endpoint";
+import { discover, probe } from "../src/endpoint";
 import { parseHostEnvelope } from "../src/parse";
 
 const base = "https://models.example/tenant/v1";
@@ -54,12 +54,29 @@ test("follows pages only through an encoded after cursor, never a URL from the r
 	expect(sent.every(request => (request.init.headers as Record<string, string>).authorization === "Bearer listing-credential")).toBe(true);
 });
 
+test("listing and testing share one read and a later page error cannot erase a reported context limit", async () => {
+	const {sent, transport} = server(
+		Response.json({data: [{id: "primary", max_model_len: 8192}], has_more: true}),
+		new Response(null, {status: 503}),
+		new Response(null, {status: 400}),
+	);
+	const listing = discover(base, "owner-key", transport);
+	const check = probe({
+		id: "studio", modelId: "primary", baseUrl: base, auth: "key", location: "remote",
+		contextWindow: 16384, maxOutputTokens: 1024,
+	}, "owner-key", transport);
+	const [listResult, checkResult] = await Promise.allSettled([listing, check]);
+	expect(listResult).toMatchObject({status: "rejected", reason: expect.objectContaining({message: expect.stringContaining("Cannot list models")})});
+	expect(checkResult).toMatchObject({status: "rejected", reason: expect.objectContaining({message: expect.stringContaining("context window of 8192")})});
+	expect(sent.map(request => request.url)).toEqual([base + "/models", base + "/models?after=primary"]);
+});
+
 test("refuses pages that do not advance, repeat a cursor or carry an unusable one", async () => {
 	for (const replies of [
 		[Response.json({data: [], has_more: true, last_id: "next"})],
 		[Response.json({data: [{id: "a"}], has_more: true, last_id: "x"}), Response.json({data: [{id: "b"}], has_more: true, last_id: "x"})],
 		[Response.json({data: [{id: "a"}], has_more: true, last_id: "a"}), Response.json({data: [{id: "a"}], has_more: true})],
-		...["bad\u0000cursor", "x".repeat(257), "", 7].map(last_id => [Response.json({data: [{id: "a"}], has_more: true, last_id})]),
+		...["bad\u0000cursor", "\ud800", "x".repeat(257), "", 7].map(last_id => [Response.json({data: [{id: "a"}], has_more: true, last_id})]),
 	]) {
 		const {sent, transport} = server(...replies);
 		await expect(discover(base, undefined, transport)).rejects.toThrow(/does not page correctly/);
@@ -122,14 +139,16 @@ test("the gateway accepts an unnamed detailed listing and a create-only connecti
 
 test("a cancelled caller aborts the request and receives its own reason", async () => {
 	const controller = new AbortController();
-	let seen: AbortSignal | undefined;
+	const started = Promise.withResolvers<AbortSignal>();
 	const transport = ((_url: string, init: RequestInit) => new Promise<Response>((_, reject) => {
-		seen = init.signal ?? undefined;
-		seen?.addEventListener("abort", () => reject(seen?.reason));
+		const signal = init.signal!;
+		signal.addEventListener("abort", () => reject(signal.reason));
+		started.resolve(signal);
 	})) as unknown as typeof fetch;
 	const listing = discover(base, undefined, transport, controller.signal);
+	const seen = await started.promise;
 	const reason = new Error("caller left");
 	controller.abort(reason);
 	await expect(listing).rejects.toBe(reason);
-	expect(seen?.aborted).toBe(true);
+	expect(seen.aborted).toBe(true);
 });

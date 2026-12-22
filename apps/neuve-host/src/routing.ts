@@ -8,7 +8,7 @@ import {
 import {
 	checkEndpointKey, checkedRouting, endpointModel, endpointRetryAt, endpointSecret, resolveEndpointKey, routingSettings, writeRouting,
 } from "@neuve/runtime/routing-store";
-import type { DiscoveredModel, RoutingModel, RoutingRequest, RoutingView } from "./protocol";
+import type { RoutingModel, RoutingRequest, RoutingView } from "./protocol";
 import * as accounts from "./accounts";
 import { discover, probe } from "./endpoint";
 import { endpointKeyChanged, KEYCHAIN_WAITING, settled } from "./keys";
@@ -19,7 +19,6 @@ import { routingUsage } from "./routing-usage";
 
 const identity = (model: RouteRef) => JSON.stringify([model.provider, model.modelId]);
 const changes = new SharedWork<{ intent: string; view: RoutingView }>();
-const listings = new SharedWork<DiscoveredModel[]>();
 const conflict = "Routing changed. Reload the current settings before saving.";
 
 async function catalog(config: RoutingConfig) {
@@ -221,13 +220,8 @@ export async function routingRequest(request: RoutingRequest, changed: () => voi
 			if (managed) throw new Error("An administrator manages routing.");
 			if (config.policy.localOnly && !loopback(new URL(request.baseUrl))) throw new Error("Only local inference is allowed.");
 			const key = await credential(config, {id: request.endpointId, baseUrl: request.baseUrl, auth: request.auth}, request.key);
-			// Identical listings share one request. The run key is derived from the credential, so it is never logged.
-			const {outcome} = await listings.run({
-				scope: "discover", key: routingVersion([request.baseUrl, request.auth, key ?? null]), signal,
-				run: async shared => ({kind: "succeeded", value: await discover(request.baseUrl, key, fetch, shared)}),
-			});
-			if (outcome.kind === "failed") throw outcome.error;
-			return request.details ? outcome.value : outcome.value.map(model => model.id);
+			const models = await discover(request.baseUrl, key, fetch, signal);
+			return request.details ? models : models.map(model => model.id);
 		}
 		default: {
 			// Only one edit can consume a configuration version. Identical callers share its result.
