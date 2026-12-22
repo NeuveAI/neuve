@@ -6,11 +6,11 @@ The [feature map](../../feature-map/ace/manage-sandboxes.md) gives the entry poi
 
 ```mermaid
 flowchart TD
-    A["Choose"] -->|Desktop| B["System folder dialog"]
-    A -->|Browser| C["List child folders on the host"]
-    C -->|Home, parent, breadcrumb or child| C
-    C -->|One new name| D["Create one child"]
-    D -->|New location| C
+    A["Choose"] -->|Desktop app or local host with a display| B["System folder dialog"]
+    A -->|Headless host| C["Select from host folders with the shared control"]
+    C -->|Parent or child| C
+    B -->|Cancel| D["Keep the current choice"]
+    C -->|Cancel| D
     B -->|Selected path| E["Validate the destination"]
     C -->|Choose current folder| E
     E -->|Project or work lanes| F["Open, clone or save the default"]
@@ -26,15 +26,14 @@ flowchart TD
 
 | Stage | Receives | Produces | Passes on | What changes the path |
 | --- | --- | --- | --- | --- |
-| Browse | A starting folder or home | The real path, parent and names of child folders | Only the latest result to the chooser | A missing starting folder opens at its nearest available parent. Cancel leaves the selection alone |
-| Create | A listed parent and one name | A new folder | Its path to the browser | A duplicate name, changed parent or refused write leaves the previous selection |
+| Pick | The current folder or home | The system’s selection, cancellation or notice that no dialog is available | A selected folder for validation | Only a host without a graphical picker offers the selection control. Cancelling leaves the previous choice |
 | Choose | A folder and its intended use | A checked location | The project action, setting or directory service | A clone keeps the repository name. An explicit choice in Settings saves immediately |
 | Serve or move | A local host's choice and, on a move, its current directory | A private SQLite database containing the current listings and shares | One workspace entry, replaced after verification | A missing drive leaves the entry in place. A failed copy keeps the original authoritative |
 | Stop while disconnected | An explicit confirmation that the selected database is missing | The host stops serving and removes only its link | The choice to serve a new directory | A drive that returned, a replaced file or a mismatched confirmation interrupts the stop |
 
 | Behaviour | How to reach it | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- | --- |
-| A person can browse and make a folder without saving it | Choose a destination, create a folder, then cancel | The folder exists and the earlier choice remains | [Picker tests](../../../apps/app/tests/folder-chooser.test.tsx) catch a premature save. [Gateway tests](../../../apps/neuve-host/tests/app-gateway.test.ts) catch files or unwanted projects in the result | [FolderChooser](../../../apps/app/src/folder-chooser.tsx) and [folders and createFolder](../../../apps/neuve-host/src/projects.ts) |
+| Folder choices require no path entry | Use **Choose…**, select a folder, then cancel a second request | The first selection remains | [Picker tests](../../../apps/app/tests/folder-chooser.test.tsx) cover cancellation and [gateway tests](../../../apps/neuve-host/tests/app-gateway.test.ts) exclude files and unwanted project opens | [The shared picker adapter](../../../apps/app/src/folder-chooser.tsx) uses [the desktop bridge](../../../apps/app/src/desktop.ts) or [a local dialog and headless listings](../../../apps/neuve-host/src/projects.ts) |
 | The serving host can move its team directory without revoking access | Choose **Directory storage folder** in Team, then select **Use default** | The same teammate can read the shared channel after both moves | [Team controls](../../../apps/app/tests/team-directory.test.tsx) catch an unintended stop. [Dispatch checks](../../../apps/neuve-host/tests/dispatch.test.ts) exercise access, a stale confirmation, an unrelated file and a missing drive | [Directory placement](../../../apps/neuve-host/src/directory-server.ts) uses the [verified SQLite snapshot](../../../apps/neuve-host/src/sqlite-snapshot.ts) |
 | Team sessions have no authority over host storage | Ask through the shared listener, including as the team owner | The host refuses before dispatch | [Hosted gateway tests](../../../apps/neuve-host/tests/hosted-gateway.test.ts) fail on any accepted operation | [Hosted access](../../../apps/neuve-host/src/hosted-access.ts) and [owner checks](../../../apps/neuve-host/src/gateway-extensions.ts) |
 

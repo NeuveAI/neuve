@@ -87,7 +87,7 @@ On a Mac with Apple silicon and macOS 26 or later, setup and `neuve setup upgrad
 
 Open **Settings → General → Sandboxes** on the host. **Run agents in sandboxes** follows runtime availability until you choose. Turning it off gives new personal channels and forks host worktrees with your account's permissions. Existing channels keep their placement. A [hosted workspace](../../docs/hosted-workspace.md#manage-sandbox-storage) pauses new agent work when off.
 
-Use **Choose…** beside **Storage folder** to put new channels on another disk. Choose a writable local folder outside the project, work lanes and workspace state. Neuve creates a private subfolder. Keep earlier volumes mounted for existing channels.
+Use **Choose…** beside **Storage folder** to put new channels on another disk. The system opens its folder dialog. On a host without one, select from the folders on that host. Choose a writable local folder outside the project, work lanes and workspace state. Neuve creates a private subfolder. Keep earlier volumes mounted for existing channels.
 
 | Runtime | What the selected folder holds | What remains elsewhere |
 | --- | --- | --- |

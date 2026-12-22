@@ -1,14 +1,35 @@
 // Count actual Git launches: concurrent listings share probes and empty folders remain fresh.
 import './fixtures/memory-secrets';
 import { expect, test, spyOn } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as tailnet from '../src/tailnet';
 // Project probing is independent of this machine's external tailnet account.
 const identity = spyOn(tailnet, 'identity').mockReturnValue({});
-const { checkout } = await import('../src/projects');
+const { checkout, pickFolder } = await import('../src/projects');
 identity.mockRestore();
+
+test.skipIf(process.platform !== 'darwin')('the system picker shares a prompt and distinguishes a folder, cancellation and failure', async () => {
+  const folder = await realpath(await mkdtemp(join(tmpdir(), "pick 'quoted' folder ")));
+  const launch = Bun.spawn;
+  const replies = [['/usr/bin/printf', '%s/\\n', folder], ['/usr/bin/printf', '\\n'], ['/usr/bin/false']];
+  const spawn = spyOn(Bun, 'spawn').mockImplementation((command, options) => {
+    if (!Array.isArray(command) || command[0] !== '/usr/bin/osascript') throw new Error('Expected the system picker');
+    expect(command[2]).not.toContain(folder);
+    expect(command.at(-1)).toBe(folder);
+    return launch(replies.shift()!, options);
+  });
+  try {
+    expect(await Promise.all([pickFolder(folder), pickFolder(folder)])).toEqual([folder, folder]);
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(await pickFolder(folder)).toBeNull();
+    await expect(pickFolder(folder)).rejects.toThrow('system folder picker');
+  } finally {
+    spawn.mockRestore();
+    await rm(folder, { recursive: true });
+  }
+});
 
 test('cold checkouts share Git probes, cache commits, and recheck empty folders', async () => {
   const root = await mkdtemp(join(tmpdir(), 'checkout-shared-'));

@@ -12,7 +12,7 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { mkdir, readdir, realpath, stat } from "node:fs/promises";
+import { readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
@@ -175,35 +175,55 @@ export async function storageParent(value: string) {
 }
 
 const browsing = new SharedWork<FolderListing>();
-const creating = new SharedWork<{ path: string }>();
+const picking = new SharedWork<string | null>();
+
+const chooseFolder = `on run argv
+	activate
+	try
+		return POSIX path of (choose folder default location (POSIX file (item 1 of argv)))
+	on error number -128
+		return ""
+	end try
+end run`;
+
+/** A browser cannot give the host an absolute path. Null cancels, false means there is no graphical picker. */
+export async function pickFolder(value = "~"): Promise<string | null | false> {
+	if (host.hosted) return false;
+	const path = expand(value);
+	const start = isAbsolute(path) && statSync(path, { throwIfNoEntry: false })?.isDirectory() ? path : homedir();
+	let command: string[];
+	if (process.platform === "darwin" && statSync("/dev/console", { throwIfNoEntry: false })?.uid === process.getuid?.()) {
+		command = ["/usr/bin/osascript", "-e", chooseFolder, start];
+	} else if (process.platform === "linux" && (host.environment.DISPLAY || host.environment.WAYLAND_DISPLAY)) {
+		if (existsSync("/usr/bin/kdialog") && (host.environment.KDE_FULL_SESSION || !existsSync("/usr/bin/zenity"))) {
+			command = ["/usr/bin/kdialog", "--getexistingdirectory", start];
+		} else if (existsSync("/usr/bin/zenity")) {
+			command = ["/usr/bin/zenity", "--file-selection", "--directory", "--filename=" + join(start, "/")];
+		} else return false;
+	} else return false;
+	const { outcome } = await picking.run({
+		scope: "folder-pick", key: start, run: async signal => {
+			const child = Bun.spawn(command, { signal, stdin: "ignore", stdout: "pipe", stderr: "ignore", env: host.environment });
+			const [code, output] = await Promise.all([child.exited, new Response(child.stdout).text()]);
+			if (code === 1 && process.platform === "linux") return { kind: "succeeded", value: null };
+			if (code !== 0) throw new Error("Could not open the system folder picker.");
+			const choice = output.replace(/\n$/, "");
+			if (choice && (!isAbsolute(choice) || !(await stat(choice)).isDirectory())) throw new Error("Choose an existing folder.");
+			return { kind: "succeeded", value: choice ? await realpath(choice) : null };
+		},
+	});
+	if (outcome.kind === "failed") throw outcome.error;
+	return outcome.value;
+}
 
 function folderProblem(error: NodeJS.ErrnoException): never {
 	switch (error.code) {
-		case "EEXIST": throw new Error("That name is already in use. Choose another name.");
 		case "ENOENT": throw new Error("This folder is unavailable. Choose another folder or reconnect the drive.");
 		case "ENOTDIR": throw new Error("Choose a folder instead of a file.");
-		case "EROFS": throw new Error("This drive is read-only. Choose another folder.");
 		case "EACCES":
 		case "EPERM": throw new Error("You don’t have permission to use this folder.");
 		default: throw error;
 	}
-}
-
-/** Create one folder under the directory just listed. Saving a setting or opening a project is separate. */
-export async function createFolder(parent: string, name: string) {
-	const path = join(parent, name);
-	if (!isAbsolute(parent) || dirname(path) !== parent || basename(path) !== name) {
-		throw new Error("Choose a folder and enter a single name.");
-	}
-	const { outcome } = await creating.run({
-		scope: "folder-create", key: path, run: async () => {
-			if (await realpath(parent) !== parent) throw new Error("This folder has changed. Choose it again.");
-			await mkdir(path, { mode: 0o700 });
-			return { kind: "succeeded", value: { path } };
-		},
-	}).catch(folderProblem);
-	if (outcome.kind === "failed") throw outcome.error;
-	return outcome.value;
 }
 
 /** List only directories, including links to directories. Browsing never opens or registers a project. */

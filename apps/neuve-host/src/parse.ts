@@ -149,11 +149,7 @@ export const NativeOperations = new Set<unknown>(NativeHostRequestSchema.options
 
 const ExtensionHostRequestSchema = z.discriminatedUnion("op", [
 z.strictObject({ op: z.literal("folders"), path: folderPath.optional() }),
-z.strictObject({
-	op: z.literal("folder-create"),
-	parent: folderPath,
-	name: z.string().trim().min(1).max(255).regex(/^(?!\.{1,2}$)[^/\\\0\r\n]+$/),
-}),
+z.strictObject({ op: z.literal("folder-pick"), path: folderPath.optional() }),
 z.strictObject({ op: z.literal("directory-storage"), folder: folderPath.nullable() }),
 z.strictObject({ op: z.literal("vm-storage") }),
 z.strictObject({

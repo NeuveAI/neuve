@@ -81,8 +81,8 @@ export async function dispatchGateway(
 	switch (request.op) {
 		case "folders":
 			return await projects.folders(request.path);
-		case "folder-create":
-			return await projects.createFolder(request.parent, request.name);
+		case "folder-pick":
+			return await projects.pickFolder(request.path);
 		case "directory-storage":
 			await served.relocate(request.folder);
 			return settingsChanged?.();

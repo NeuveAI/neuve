@@ -261,16 +261,13 @@ test("Kata cleanup removes private read-only caches without following links", as
 });
 
 test("strict gateway requests cannot supply disk paths for cleanup or bypass purge confirmation", () => {
-	for (const name of ["", "  ", ".", "..", "sub/name", "../other", "a\\b", "\0", "a\nb"]) {
-		expect(HostRequestSchema.safeParse({ op: "folder-create", parent: "/", name }).success).toBe(false);
-	}
 	for (const budgetBytes of [0, -1, 0.3, "1", Number.MAX_SAFE_INTEGER + 1]) {
 		expect(HostRequestSchema.safeParse({ op: "vm-configure", budgetBytes }).success).toBe(false);
 	}
 	const purge = { op: "vm-cleanup", action: "purge", targets: ["a".repeat(64)] };
 	for (const request of [purge, { ...purge, confirm: false }, { ...purge, confirm: true, targets: ["/"] },
 		{ ...purge, confirm: true, targets: [] }, { op: "vm-configure" }, { op: "vm-configure", enabled: "yes" },
-		{ op: "vm-storage", path: "/" }, { op: "folders", path: "/\0" }]) {
+		{ op: "vm-storage", path: "/" }, { op: "folders", path: "/\0" }, {op: "folder-pick", path: "/\n"}]) {
 		expect(HostRequestSchema.safeParse(request).success).toBe(false);
 	}
 	expect(HostRequestSchema.safeParse({ ...purge, confirm: true }).success).toBe(true);

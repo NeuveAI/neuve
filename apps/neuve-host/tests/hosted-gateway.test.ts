@@ -226,14 +226,15 @@ test("only the local operator can browse and manage hosted storage, and pausing 
 	const read = { op: "vm-storage" };
 	const pause = { op: "vm-configure", enabled: false, budgetBytes: 12345 };
 	const folders = { op: "folders", path: root };
-	const makeFolder = { op: "folder-create", parent: root, name: "New folder" };
+	const pick = { op: "folder-pick", path: root };
 	const purge = { op: "vm-cleanup", action: "purge", targets: ["0".repeat(64)], confirm: true };
 	for (const person of [owner, guest]) {
-		for (const request of [read, folders, makeFolder, pause, purge, {op: "directory-storage", folder: root}]) {
+		for (const request of [read, folders, pick, pause, purge, {op: "directory-storage", folder: root}]) {
 			expect(await person.send(request)).toMatchObject({ ok: false, error: "This action is unavailable in the hosted workspace." });
 		}
 	}
 	expect(await operator.value(folders)).toMatchObject({ path: root });
+	expect(await operator.value(pick)).toBe(false);
 	expect(await operator.value<VmStorage>(read)).toMatchObject({ hosted: true, enabled: true, guests: [], bytes: 0 });
 	const create = { op: "create", project: "workspace", name: "shared" };
 	const { id } = await owner.value<Listing>(create);

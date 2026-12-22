@@ -218,13 +218,6 @@ test("actual Ace client crosses the real private host with watches, verified aut
 		});
 		await expect(first.request({ op: "folders", path: "relative" })).rejects.toThrow("full path");
 		await expect(first.request({ op: "folders", path: script })).rejects.toThrow("instead of a file");
-		const create = { op: "folder-create", parent, name: "Team sandboxes" } as const;
-		expect(await first.request(create)).toEqual({ path: join(parent, create.name) });
-		await expect(second.request(create)).rejects.toThrow("already in use");
-		expect(await second.request({ op: "folders", path: parent })).toMatchObject({
-			folders: [".hidden", create.name, "my project", "shortcut"],
-		});
-		await expect(first.request({ ...create, parent: join(parent, "shortcut") })).rejects.toThrow("changed");
 		expect(await first.request({ op: "projects" })).toEqual([]);
 		await first.request({ op: "project-open", path: project });
 		await until(() => second.projects?.some(value => value.path === project) === true, "project broadcast");
