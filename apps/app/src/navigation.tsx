@@ -22,8 +22,8 @@ export type PageNavigationOrigin = "startup" | "user";
 export function Navigation({ page, user, github, repo, onPage, onSettings, onSignOut }: {
 	page: Page;
 	user: string;
-	/** Shows the owner's GitHub avatar; initials without one. */
-	github?: string;
+	/** Shows the owner's GitHub avatar; initials without one. Null where people don't have GitHub logins here. */
+	github?: string | null;
 	/** Whether the current project has a GitHub repository for Issues and Pull requests. */
 	repo: boolean;
 	onPage: (page: Page) => void;

@@ -12,6 +12,35 @@ const OWNER = "ace:hosted-user";
 /** Settled by `enter` before the app loads, so the app's modules can read it as they load. */
 export let hosted = false;
 
+/**
+ * Whether the names people have here are GitHub logins. False on a hosted service people enter with
+ * their company's account: a name there is a label and must never reach GitHub. Any sign-in the
+ * service names is a company's, since one that uses GitHub names none.
+ */
+export let githubNames = true;
+
+const UNNAMED = "Teammate";
+
+/**
+ * What to call `user` where no name is known. A person's own host knows people by readable logins; a
+ * hosted service's user IDs name nobody, and it may not name someone who left or hasn't been back.
+ */
+export function unnamed(user: string): string {
+	return hosted && !user.startsWith("agent@") ? UNNAMED : user;
+}
+
+export const NO_TEAM_MODEL = "The team's model account isn't available.";
+
+/** An agent's error as this person can act on it: the provider key a hosted service lacks isn't theirs to add. */
+export function agentError(message: string): string {
+	return hosted && /provider key/i.test(message) ? `${NO_TEAM_MODEL} Chat is still available.` : message;
+}
+
+/** The picture GitHub serves for `name`, or none where names aren't GitHub logins. */
+export function githubPicture(name: string, size: number): string | undefined {
+	return githubNames && !(hosted && name === UNNAMED) ? `https://github.com/${name}.png?size=${size}` : undefined;
+}
+
 /** Whether `response` says the hosted service has no session for this browser. */
 export function signedOut(response: Response): boolean {
 	return response.headers.get("x-neuve-hosted") === "1"
@@ -27,6 +56,7 @@ export async function enter(): Promise<boolean> {
 	const response = await fetch(PROBE, { cache: "no-store" });
 	if (response.status >= 500) throw new Error(`The server answered HTTP ${response.status}`);
 	hosted = response.headers.get("x-neuve-hosted") === "1";
+	githubNames = !hosted || !response.headers.has("x-neuve-login");
 	if (!hosted) return true;
 	if (signedOut(response)) {
 		// A host's token may sit in the address, which the app would have dropped.
@@ -57,7 +87,7 @@ function keepFor(user?: string) {
 	}
 }
 
-/** Where GitHub sign-in starts; the service returns to the channel the address names. */
+/** Where sign-in starts; the service returns to the channel the address names. */
 export function signInUrl(search: string): string {
 	const channel = linkedChannel(search);
 	return `/auth/login${channel ? `?${new URLSearchParams({ channel })}` : ""}`;

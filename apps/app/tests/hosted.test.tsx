@@ -27,6 +27,15 @@ class Observer {
 		return [];
 	}
 }
+/** Gives each element a width once, since a chat draws nothing until it knows its own. */
+class Resize extends Observer {
+	constructor(private readonly notify: (entries: { target: unknown; contentRect: { width: number; height: number } }[]) => void) {
+		super();
+	}
+	override observe(target?: unknown) {
+		setTimeout(() => this.notify([{ target, contentRect: { width: 800, height: 600 } }]));
+	}
+}
 for (const name of ["HTMLElement", "HTMLInputElement", "HTMLTextAreaElement", "HTMLIFrameElement", "SVGElement", "Element", "Node", "NodeFilter", "Text", "Range", "Selection", "Event", "CustomEvent", "MutationObserver", "DocumentFragment", "ShadowRoot", "DOMParser", "customElements", "KeyboardEvent", "MouseEvent", "FocusEvent", "InputEvent", "CSSStyleSheet", "AbortController", "AbortSignal", "localStorage", "sessionStorage", "history", "document", "navigator"]) {
 	const value = window[name as keyof typeof window];
 	if (value !== undefined) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
@@ -39,7 +48,7 @@ Object.assign(globalThis, {
 	requestAnimationFrame: (callback: () => void) => setTimeout(callback, 0),
 	cancelAnimationFrame: (id: number) => clearTimeout(id),
 	matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
-	ResizeObserver: Observer,
+	ResizeObserver: Resize,
 	IntersectionObserver: Observer,
 	DOMRect: class {},
 	CSS: { escape: (value: string) => value, supports: () => false },
@@ -47,7 +56,7 @@ Object.assign(globalThis, {
 });
 Object.assign(window, {
 	matchMedia: globalThis.matchMedia,
-	ResizeObserver: Observer,
+	ResizeObserver: Resize,
 	IntersectionObserver: Observer,
 	PointerEvent: window.MouseEvent,
 });
@@ -70,19 +79,30 @@ Object.assign(window.Element.prototype, {
 	hasPointerCapture: () => false,
 });
 
+// jsdom lays nothing out, and a chat draws only the messages its viewport holds.
+Object.defineProperty(window.HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 600 });
+
 /** Everything the hosted service's contract lets a member ask. */
 const ALLOWED = new Set(["hello", "channels", "create", "channel", "release", "models"]);
 const HOST = "team.example.com";
 const PROJECT = "acme/shop";
 const LINKED = "0123456789abcdef";
-const MODELS = [{ provider: "anthropic", modelId: "claude-opus-5-6", efforts: [] }];
+const MODELS = [{ provider: "anthropic", modelId: "claude-opus-5-6", efforts: [] as string[] }];
 
 type Asked = { op: string; request?: { op: string; [key: string]: unknown }; [key: string]: unknown };
-let member = { user: "github-42", github: "ana" };
+let member: { user: string; github?: string } = { user: "github-42", github: "ana" };
+/** Names the service gives its people beyond the member's own login. */
+let people: Record<string, string> = {};
+/** The models the team offers, and the linked channel's agent access as its watch reports it. */
+let models = MODELS;
+let shared: boolean | undefined = true;
+/** What the linked channel already holds. */
+let said: Record<string, unknown>[] = [];
 let channels: Listing[] = [];
 let asked: Asked[] = [];
-/** Channel requests the service refuses for the test at hand. */
+/** Requests the service refuses for the test at hand, and why where its words matter. */
 let refusing: string[] = [];
+let because: string | undefined;
 let sockets: Socket[] = [];
 
 const listing = (id: string, name: string, owner: string): Listing => ({
@@ -100,7 +120,7 @@ class Socket extends EventTarget {
 			this.readyState = 1;
 			this.dispatchEvent(new RuntimeEvent("open"));
 			this.push({ projects: [{ path: PROJECT, name: "shop", repo: PROJECT }] });
-			this.push({ people: { [member.user]: member.github } });
+			this.push({ people: { ...(member.github && { [member.user]: member.github }), ...people } });
 		});
 	}
 	push(frame: unknown) {
@@ -111,13 +131,14 @@ class Socket extends EventTarget {
 		asked.push(request);
 		setTimeout(() => {
 			if (this.readyState !== 1) return;
-			if (!ALLOWED.has(request.op) || ["changes", ...refusing].includes(request.request?.op ?? "")) return this.push({ id, ok: false, error: `Refused ${request.request?.op ?? request.op}` });
+			if (!ALLOWED.has(request.op) || ["changes", ...refusing].includes(request.request?.op ?? request.op)) return this.push({ id, ok: false, error: because ?? `Refused ${request.request?.op ?? request.op}` });
 			this.push({ id, ok: true, value: answer(request) });
 			if (request.request?.op !== "watch") return;
 			this.push({ id, event: {
-				kind: "metadata", chat: 1, name: "exports", summary: "", revision: 1,
-				shared: true, isolated: false, permissions: { mode: "default", allow: [], ask: [], deny: [] },
+				kind: "metadata", chat: 1, name: channels.find(({ id }) => id === request.channel)?.name, summary: "", revision: 1,
+				...(shared !== undefined && { shared }), isolated: false, permissions: { mode: "default", allow: [], ask: [], deny: [] },
 			} });
+			for (const event of said) this.push({ id, event });
 			this.push({ id, event: { kind: "live", chat: 1 } });
 		});
 	}
@@ -138,7 +159,7 @@ function answer(request: Asked): unknown {
 		case "channels":
 			return channels;
 		case "models":
-			return MODELS;
+			return models;
 		case "create": {
 			const created = listing("fedcba9876543210", "fresh-start", member.user);
 			channels = [...channels, created];
@@ -147,7 +168,7 @@ function answer(request: Asked): unknown {
 		}
 	}
 	const inner = request.request?.op;
-	return inner === "info" ? { chats: [{ id: 1, busy: false }] } : inner === "models" ? MODELS : null;
+	return inner === "info" ? { chats: [{ id: 1, busy: false }] } : inner === "models" ? models : null;
 }
 
 const native = { fetch: globalThis.fetch, WebSocket: globalThis.WebSocket };
@@ -164,12 +185,15 @@ const { createRoot } = await import("react-dom/client");
 let root: ReturnType<typeof createRoot> | undefined;
 // The page makes its own root as it loads, so a test closes the page through this.
 mock.module("react-dom/client", () => ({ createRoot: (element: Element) => root = createRoot(element) }));
-const { enter, signInUrl, signedOut } = await import("../src/hosted");
+const { enter, githubPicture, signInUrl, signedOut, unnamed } = await import("../src/hosted");
 expect(await enter()).toBe(true);
 window.history.replaceState(null, "", `/?channel=${LINKED}#token=${"a".repeat(64)}`);
 const { App } = await import("../src/app");
 const { host, refused } = await import("../src/host");
 const { SignIn } = await import("../src/sign-in");
+const { credit } = await import("../src/timeline");
+const { pulse } = await import("../src/pulse");
+const { placement } = await import("../src/placement");
 
 const settle = (ms = 60) => act(async () => void await new Promise((resolve) => setTimeout(resolve, ms)));
 /** Waits for the page to reach a state, however long its requests take to answer. */
@@ -214,9 +238,14 @@ const button = (name: string) =>
 beforeEach(() => {
 	probe = signedIn;
 	member = { user: "github-42", github: "ana" };
+	people = {};
+	models = MODELS;
+	shared = true;
+	said = [];
 	channels = [listing(LINKED, "exports", "github-2"), listing("00000000000000aa", "billing", "github-42")];
 	asked = [];
 	refusing = [];
+	because = undefined;
 	reload.mockClear();
 	replace.mockClear();
 	fetched.mockClear();
@@ -270,12 +299,16 @@ test.each([
 
 async function type() {
 	await until(() => sent("watch") && document.querySelector(".ProseMirror"));
+	const editor = await paste();
+	await until(() => button("Send") && !button("Send")!.hasAttribute("disabled"));
+	return editor;
+}
+async function paste() {
 	const editor = document.querySelector<HTMLElement>(".ProseMirror")!;
 	const paste = new window.Event("paste", { bubbles: true, cancelable: true });
 	const text = (type: string) => type === "text/plain" ? "add the export" : "";
 	Object.assign(paste, { clipboardData: { getData: text, files: [], items: [], types: ["text/plain"] } });
 	await act(async () => void editor.dispatchEvent(paste));
-	await until(() => button("Send") && !button("Send")!.hasAttribute("disabled"));
 	return editor;
 }
 async function write() {
@@ -330,6 +363,7 @@ test("an account outside the team reads why, and can sign in again to the same c
 
 /** Starts a channel from an open page and gives the request that made it. */
 async function start() {
+	await until(() => !button("New channel")!.hasAttribute("disabled"));
 	await act(async () => button("New channel")!.click());
 	await until(() => window.location.search);
 	return asked.find((value) => value.op === "create")!;
@@ -512,3 +546,231 @@ test("Settings holds only this browser's appearance", async () => {
 });
 
 process.on("exit", () => Object.assign(globalThis, native));
+
+/** Opens the page where people sign in with their company's account, as the member the service names. */
+async function company(path: string) {
+	member = { user: "oidc-3f9a" };
+	people = { "oidc-3f9a": "Ana Souza", "oidc-77c1": "Ben" };
+	channels = [
+		{ ...listing(LINKED, "exports", "oidc-77c1"), ran: { chat: 1, at: Date.now(), outcome: "done", author: "oidc-77c1" } } as Listing,
+		listing("00000000000000aa", "billing", member.user),
+	];
+	probe = () => {
+		const response = signedIn();
+		response.headers.set("x-neuve-login", "oidc");
+		return response;
+	};
+	expect(await enter()).toBe(true);
+	sockets.at(-1)!.push({ people });
+	await open(path);
+}
+/** Later tests are a GitHub team's again. */
+async function github() {
+	await close();
+	member = { user: "github-42", github: "ana" };
+	probe = signedIn;
+	await enter();
+}
+/** A channel's row, whose label also holds its age and badges. */
+const channelRow = (name: string) =>
+	[...document.querySelectorAll<HTMLElement>("button")].find((element) => element.textContent!.includes(name))!;
+const sources = () => [...document.querySelectorAll("img, image, a")].map((element) => element.getAttribute("src") ?? element.getAttribute("href") ?? "");
+
+// A company's names and account IDs are private to it, so no page may send one to GitHub.
+test("a company's sign-in names the company account, keeps the channel and never mentions GitHub", async () => {
+	probe = () => new Response("Sign in", { status: 401, headers: { "x-neuve-hosted": "1", "x-neuve-login": "oidc" } });
+	expect(await enter()).toBe(false);
+	await load(`/?channel=${LINKED}&denied=1`);
+	expect(button("Continue with your company account")!.getAttribute("href")).toBe(`/auth/login?channel=${LINKED}`);
+	expect(document.querySelector("[role=alert]")!.textContent).toContain("isn't a member of this team");
+	expect(document.body.textContent).not.toContain("GitHub");
+	await github();
+});
+
+test("a company's people appear by name, and none of them reaches GitHub", async () => {
+	said = [{ kind: "message", chat: 1, entry: 1, at: Date.now(), author: "oidc-77c1", text: "ready for review", invoked: false }];
+	const visited = mock((..._: unknown[]) => null);
+	Object.assign(window, { open: visited });
+	try {
+		await company("/#dashboard");
+		await until(() => document.body.textContent!.includes("Team pulse"));
+		expect(document.body.textContent).toContain("Ben");
+		expect(sources().filter((source) => source.includes("github"))).toEqual([]);
+		await act(async () => channelRow("exports").click());
+		await until(() => sent("watch"));
+		await until(() => document.body.textContent!.includes("ready for review"));
+		expect(document.body.innerHTML).not.toMatch(/github(usercontent)?\.com/);
+		const read = [...document.querySelectorAll("[title], [aria-label]")].flatMap((element) => [element.getAttribute("title"), element.getAttribute("aria-label")]);
+		expect([document.body.textContent, ...read].filter((words) => words?.includes("oidc-"))).toEqual([]);
+		await act(async () => button("Open account menu")!.click());
+		expect(button("Open account menu")!.textContent).toBe("AS");
+		expect(document.body.textContent).not.toContain("GitHub");
+		expect(visited).not.toHaveBeenCalled();
+	} finally {
+		await github();
+	}
+	expect(githubPicture("ana", 40)).toBe("https://github.com/ana.png?size=40");
+});
+
+test("a teammate's run in a hosted workspace is the workspace's, not its creator's machine or key", () => {
+	const names = { "github-2": "ben", "github-42": "ana" };
+	const line = credit("github-42", channels[0]!, "github-42", names, new Map());
+	expect(line).toBe(`asked by you · ran on ${HOST} with the team's model account`);
+	expect(placement(channels[0]!)).toEqual({ kind: "workspace", host: HOST });
+});
+
+test("a guest reads whether the agent can be asked, not that it always can", async () => {
+	// A channel's last known access is kept while the page is open, so each case is its own channel.
+	for (const [id, value, words] of [
+		["00000000000000b1", true, "Teammates can invoke this channel's agents"],
+		["00000000000000b2", false, "Only the channel owner can invoke this channel's agents"],
+		["00000000000000b3", undefined, "isn't known yet"],
+	] as const) {
+		shared = value;
+		channels = [listing(id, "exports", "github-2")];
+		await open(`/?channel=${id}`);
+		await until(() => button("Agent access")?.getAttribute("aria-pressed") === (value === undefined ? "mixed" : String(value)));
+		// The button is disabled for a guest, so the keyboard reads the reason from around it.
+		await act(async () => button("Agent access")!.parentElement!.focus());
+		await until(() => document.body.textContent!.includes(words));
+		await close();
+	}
+});
+
+// The service refuses a channel it has no model for, so the page must not offer one it can't start.
+test("without a team model no channel can start, the draft waits, and it sends once a model is back", async () => {
+	models = [];
+	await open("/#dashboard");
+	await until(() => document.body.textContent!.includes("The team's model account isn't available. New channels can't start"));
+	const editor = await paste();
+	await settle();
+	expect(button("New channel")!.hasAttribute("disabled")).toBe(true);
+	expect(button("Send")!.hasAttribute("disabled")).toBe(true);
+	await act(async () => {
+		button("New channel")!.click();
+		button("Send")!.click();
+		editor.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+	});
+	await settle();
+	expect(asked.some((value) => value.op === "create")).toBe(false);
+	expect(document.body.textContent).not.toMatch(/provider|API key/i);
+	expect(editor.textContent).toContain("add the export");
+
+	models = MODELS;
+	await act(async () => button("Check again")!.click());
+	await until(() => !button("Send")!.hasAttribute("disabled"));
+	expect(editor.textContent).toContain("add the export");
+	await act(async () => button("Send")!.click());
+	await until(() => sent("ask"));
+	expect(sent("ask")!.request!.text).toContain("add the export");
+});
+
+test("the channels page offers no new channel without a team model, and does once the person comes back to one", async () => {
+	models = [];
+	await open("/#channels");
+	await until(() => document.body.textContent!.includes("New channels can't start until it is"));
+	const offers = () =>
+		[...document.querySelectorAll("button")].filter((element) => !element.disabled)
+			.map((element) => element.getAttribute("aria-label") || element.textContent!)
+			.filter((label) => label.includes("New channel"));
+	expect(offers()).toEqual([]);
+	models = MODELS;
+	await act(async () => void window.dispatchEvent(new window.Event("focus")));
+	await until(() => offers().length);
+	expect(document.body.textContent).not.toContain("New channels can't start");
+});
+
+test("a refused new channel keeps the draft and never points at a person's own provider key", async () => {
+	await open("/#dashboard");
+	await until(() => button("Automatic"));
+	const editor = await paste();
+	await until(() => !button("Send")!.hasAttribute("disabled"));
+	refusing = ["create"];
+	because = "Add a provider key for this channel before invoking an agent. Chat is still available.";
+	models = [];
+	await act(async () => button("Send")!.click());
+	await until(() => document.body.textContent!.includes("Could not start channel"));
+	await until(() => button("Send")!.hasAttribute("disabled"));
+	expect(document.body.textContent).toContain("The team's model account isn't available. Chat is still available.");
+	expect(document.body.textContent).not.toMatch(/provider/i);
+	expect(editor.textContent).toContain("add the export");
+});
+
+test("without a team model a channel still reads and chats, and asking its agent keeps the draft", async () => {
+	models = [];
+	said = [{ kind: "message", chat: 1, entry: 1, at: Date.now(), author: "github-2", text: "ready for review", invoked: false }];
+	await open(`/?channel=${LINKED}`);
+	await until(() => document.body.textContent!.includes("You can still send messages in Chat mode"));
+	expect(document.body.textContent).toContain("ready for review");
+	const editor = await type();
+	await act(async () => button("Send")!.click());
+	await until(() => document.body.textContent!.includes("Your message is still here"));
+	expect(sent("ask")).toBeUndefined();
+	expect(editor.textContent).toContain("add the export");
+	expect(document.body.textContent).not.toMatch(/provider/i);
+
+	await act(async () => button("Neuve")!.click());
+	await until(() => button("Chat"));
+	await act(async () => button("Chat")!.click());
+	await until(() => !button("Send")!.hasAttribute("disabled"));
+	await act(async () => button("Send")!.click());
+	await until(() => sent("say"));
+	expect(sent("say")!.request).toMatchObject({ author: member.user, text: "add the export" });
+	expect(sent("ask")).toBeUndefined();
+	await until(() => !editor.textContent!.includes("add the export"));
+});
+
+test("someone the service no longer names goes by a neutral label, never an ID or a stranger's picture", async () => {
+	said = [{ kind: "message", chat: 1, entry: 1, at: Date.now(), author: "oidc-dead", text: "ready for review", invoked: false }];
+	try {
+		await company("/#dashboard");
+		channels = [...channels.slice(1), listing(LINKED, "exports", "oidc-dead")];
+		act(() => sockets.at(-1)!.push({ channels }));
+		await until(() => document.body.textContent!.includes("Teammate"));
+		await act(async () => channelRow("exports").click());
+		await until(() => document.body.textContent!.includes("ready for review"));
+		const read = [...document.querySelectorAll("[title], [aria-label]")].flatMap((element) => [element.getAttribute("title"), element.getAttribute("aria-label")]);
+		expect([document.body.textContent, ...read].filter((words) => words?.includes("oidc-"))).toEqual([]);
+	} finally {
+		await github();
+	}
+	// Two people without a name stay two people, and a GitHub team's own ID is no GitHub login either.
+	const gone = [listing("00000000000000c1", "one", "github-7"), listing("00000000000000c2", "two", "github-8")];
+	const rows = pulse(gone, undefined, {}, member.user, 0, Date.now());
+	expect(rows.map(({ id, login }) => [id, login])).toEqual([["github-7", "Teammate"], ["github-8", "Teammate"]]);
+	expect(githubPicture(rows[0]!.login, 40)).toBeUndefined();
+	expect(unnamed("agent@exports")).toBe("agent@exports");
+});
+
+test("the dashboard says who reads a new channel and lists the team's one model", async () => {
+	await open("/#dashboard");
+	await until(() => document.body.textContent!.includes("Your team can read new channels"));
+	expect(document.body.textContent).toContain(`Agents run on ${HOST} with the team's model account.`);
+	await until(() => button("Automatic"));
+	const options = () => [...document.querySelectorAll<HTMLElement>("[role=option]")];
+	await act(async () => button("Automatic")!.click());
+	await until(() => options().length);
+	expect(options().map((option) => option.textContent)).toEqual(["Automatic", "claude-opus-5-6"]);
+	// The pick fills no search, so the list is whole again the next time it opens.
+	await act(async () => options()[1]!.click());
+	await until(() => button("claude-opus-5-6") && !options().length);
+	await act(async () => button("claude-opus-5-6")!.click());
+	await until(() => options().length);
+	expect(options().map((option) => option.textContent)).toEqual(["Automatic", "claude-opus-5-6"]);
+});
+
+test("a link that can't open never leaves the last channel open in its place", async () => {
+	await open("/?channel=00000000000000aa");
+	await until(() => sent("watch"));
+	await close();
+	asked = [];
+	await open("/?channel=ffffffffffffffff");
+	await until(() => document.querySelector("h1[role=alert]"));
+	expect(document.querySelector("h1[role=alert]")!.textContent).toBe("This channel isn't available");
+	expect(document.querySelector(".ProseMirror")).toBeNull();
+	expect(sent("watch")).toBeUndefined();
+	await act(async () => channelRow("billing").click());
+	await until(() => sent("watch"));
+	expect(sent("watch")!.channel).toBe("00000000000000aa");
+	expect(document.querySelector("h1[role=alert]")).toBeNull();
+});

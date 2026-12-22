@@ -35,10 +35,10 @@ import { useAgentAvatar } from "./agent-avatar";
 import { mentionable } from "./build-card";
 import { agentMode, askMode, useChatMode } from "./composer-mode";
 import { host } from "./host";
-import { hosted } from "./hosted";
+import { agentError, hosted, NO_TEAM_MODEL } from "./hosted";
 import { attachments } from "./attachments";
 import { key } from "./listed-models";
-import { useModelChoice, useModels } from "./model-choice";
+import { requireTeamModel, useModelChoice, useModels } from "./model-choice";
 
 const AGENT_MODE = {
 	id: "ace",
@@ -129,6 +129,15 @@ export function Notice({ children, action }: { children: ReactNode; action?: Rea
 			<p>{children}</p>
 			{action}
 		</div>
+	);
+}
+
+/** Before a first message in a team's hosted workspace: who can read it, and where and on whose account agents run. */
+export function TeamNotice({ what, host }: { what: string; host: string }) {
+	return (
+		<Notice>
+			Your team can read {what}. Agents run on {host} with the team's model account.
+		</Notice>
 	);
 }
 
@@ -294,6 +303,7 @@ export function Composer(
 		try {
 			const encoded = await attachments(attached);
 			if (invoke) {
+				await requireTeamModel("Your message is still here. Switch to Chat to send it without asking an agent.");
 				// The chat holds the pick; asking without a model lets the channel replace one whose
 				// provider lost its key.
 				await host.channel(channel.id, {
@@ -325,7 +335,7 @@ export function Composer(
 			// Only a missing key is fixed in Providers; busy, access and size errors are not.
 			const keys = invoke && onProviders && /provider key/i.test(message);
 			toast.error(invoke ? "Could not invoke agent" : "Could not send message", {
-				description: message,
+				description: agentError(message),
 				...(keys ? { action: { label: "Providers", onClick: onProviders } } : {}),
 			});
 		} finally {
@@ -343,6 +353,7 @@ export function Composer(
 		// A retry is sent from the composer's mode as any message is, so Plan stays Plan.
 		const change = blocked ? undefined : askMode(mode, chatMode);
 		try {
+			await requireTeamModel("Chat is still available.");
 			await host.channel(channel.id, {
 				op: "ask",
 				chat: id,
@@ -358,7 +369,7 @@ export function Composer(
 				});
 			}
 		} catch (error) {
-			toast.error("Could not retry", { description: (error as Error).message });
+			toast.error("Could not retry", { description: agentError((error as Error).message) });
 		} finally {
 			sending.current = false;
 			setPending(false);
@@ -419,7 +430,7 @@ export function Composer(
 						: "The last run failed."}
 				</Notice>
 			)}
-			{agentic && !offline && models?.length === 0 && (
+			{agentic && !offline && models?.length === 0 && (!hosted || status === "open") && (
 				<Notice
 					action={onProviders && (
 						<Button size="sm" variant="outline" onClick={onProviders}>
@@ -427,9 +438,9 @@ export function Composer(
 						</Button>
 					)}
 				>
-					{modelError || (hosted
-						? "The team's model account isn't available. You can still send messages in Chat mode."
-						: "Add a provider to use Neuve. You can still send messages in Chat mode.")}
+					{hosted
+						? `${NO_TEAM_MODEL} You can still send messages in Chat mode.`
+						: modelError || "Add a provider to use Neuve. You can still send messages in Chat mode."}
 				</Notice>
 			)}
 		</>

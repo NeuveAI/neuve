@@ -6,6 +6,7 @@ import type { Listing } from "@ace/host/protocol";
 import type { AccountStatus } from "@neuve/runtime/status";
 
 import { host } from "./host";
+import { hosted, NO_TEAM_MODEL } from "./hosted";
 import { key, listed } from "./listed-models";
 import { automaticName, pickerChoice, serverName, storedChoice } from "./route-label";
 
@@ -33,6 +34,54 @@ function ask(channel: string): Promise<ModelOption[]> {
 }
 
 /**
+ * Counts returns to this window on a hosted service, which never says that the team's models
+ * changed. A person's own host does, so there it stays 0.
+ */
+function useReturns(): number {
+	const [returns, setReturns] = useState(0);
+	useEffect(() => {
+		if (!hosted) return;
+		const back = () => setReturns((count) => count + 1);
+		window.addEventListener("focus", back);
+		return () => window.removeEventListener("focus", back);
+	}, []);
+	return returns;
+}
+
+/**
+ * The models a hosted service offers new channels, which it won't start without one: undefined until
+ * it first answers and empty when it has none or can't say. `check` asks again. A person's own host
+ * is never asked.
+ */
+export function useTeamModels(connected: boolean): { models?: ModelOption[]; check: () => void } {
+	const [models, setModels] = useState<ModelOption[]>();
+	const [checks, setChecks] = useState(0);
+	const returns = useReturns();
+	useEffect(() => {
+		if (!hosted || !connected) return;
+		let active = true;
+		host.request<ModelOption[]>({ op: "models" }).then(
+			(value) => active && setModels(value),
+			// A dropped connection says nothing about the team's models.
+			() => active && host.status === "open" && setModels([]),
+		);
+		return () => {
+			active = false;
+		};
+	}, [connected, checks, returns]);
+	return { models, check: () => setChecks((count) => count + 1) };
+}
+
+/**
+ * Throws, before anything is sent, while a hosted service has no model for an agent to answer with.
+ * `next` says what the person can do instead.
+ */
+export async function requireTeamModel(next: string): Promise<void> {
+	if (!hosted || (await host.request<ModelOption[]>({ op: "models" })).length) return;
+	throw new Error(`${NO_TEAM_MODEL} ${next}`);
+}
+
+/**
  * The channel's models, asked again when the host's settings change and whenever `enabled` turns
  * on, which is how a refused channel's models recover, such as after a cloud workspace starts.
  */
@@ -41,6 +90,7 @@ export function useModels(channel: Listing, enabled: boolean) {
 	const [error, setError] = useState<string>();
 	const status = useSyncExternalStore(host.subscribe, () => host.status);
 	const settingsVersion = useSyncExternalStore(host.subscribe, () => host.settingsVersion);
+	const returns = useReturns();
 	// An offline channel can't answer; the conversation already says so.
 	const offline = channel.state === "offline";
 	useEffect(() => {
@@ -61,7 +111,7 @@ export function useModels(channel: Listing, enabled: boolean) {
 		return () => {
 			active = false;
 		};
-	}, [channel.id, enabled, status, settingsVersion, offline]);
+	}, [channel.id, enabled, status, settingsVersion, returns, offline]);
 	return { models, error };
 }
 

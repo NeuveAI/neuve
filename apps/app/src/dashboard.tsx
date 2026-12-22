@@ -32,10 +32,10 @@ import type { Listing, People, Presence, Settings } from "@ace/host/protocol";
 import { useAgentAvatar } from "./agent-avatar";
 import { AGENT_ALIAS } from "./agent-mention";
 import type { Attention } from "./attention";
-import { LAST_MODEL, Notice } from "./composer";
+import { LAST_MODEL, Notice, TeamNotice } from "./composer";
 import { key, listed } from "./listed-models";
 import { desktop, here } from "./desktop";
-import { hosted } from "./hosted";
+import { githubPicture, hosted, NO_TEAM_MODEL, unnamed } from "./hosted";
 import { itemRef, prompt, StateIcon } from "./github";
 import { useGithub } from "./github-cache";
 import { host } from "./host";
@@ -247,7 +247,7 @@ function TeammateRow({ teammate, onChannel }: {
 				avatars={[
 					neuve
 						? { src: mark, alt: login }
-						: { src: `https://github.com/${login}.png?size=40`, alt: login, dimmed: !here },
+						: { src: githubPicture(login, 40), alt: login, dimmed: !here },
 				]}
 			/>
 			<span className="flex min-w-0 flex-1 flex-col gap-1">
@@ -338,6 +338,7 @@ export function Dashboard(
 		onChannel,
 		onCreate,
 		onProviders,
+		team,
 		cloud,
 	}: {
 		project: AppProject;
@@ -360,6 +361,8 @@ export function Dashboard(
 		onCreate: (text?: string, onCreated?: () => void, cloud?: boolean, items?: GitHubExternalRef[]) => Promise<void>;
 		/** Absent where the person can't set up a model provider. */
 		onProviders?: () => void;
+		/** The models a hosted service offers new channels, and how to ask it again. */
+		team: { models?: ModelOption[]; check: () => void };
 		/** The cloud compute beta is on and this project has a GitHub repository. */
 		cloud?: boolean;
 	},
@@ -394,21 +397,22 @@ export function Dashboard(
 	const github = [authored, assigned];
 	const branches = byBranch(channels, user);
 	const work = pickBackUp(authored.value?.items || [], assigned.value?.items || [], branches);
-	const team = pulse(channels, presence, people, user, since, now);
+	const teammates = pulse(channels, presence, people, user, since, now);
 	const owner = (channel?: Listing) =>
-		channel && channel.owner !== user ? people[channel.owner] || channel.owner : undefined;
+		channel && channel.owner !== user ? people[channel.owner] || unnamed(channel.owner) : undefined;
 	const settingsVersion = useSyncExternalStore(host.subscribe, () => host.settingsVersion);
-	const [models, setModels] = useState<ModelOption[]>();
+	const [own, setModels] = useState<ModelOption[]>();
+	const models = hosted ? team.models : own;
 	const [automatic, setAutomatic] = useState<ModelRef>();
 	useEffect(() => {
-		if (!local || !connected) return;
+		if (!local || !connected || hosted) return;
 		let active = true;
 		// An unread answer offers no setup; starting then reports whatever failed.
 		host.request<ModelOption[]>({ op: "models" }).then(
 			(value) => active && setModels(value),
 			() => active && setModels(undefined),
 		);
-		if (!hosted) host.request<Settings>({ op: "settings" }).then(
+		host.request<Settings>({ op: "settings" }).then(
 			(value) => active && setAutomatic(value.automatic),
 			() => active && setAutomatic(undefined),
 		);
@@ -418,6 +422,8 @@ export function Dashboard(
 	}, [local, connected, settingsVersion]);
 	// A cloud channel runs on the service's credentials, not this host's.
 	const unprovided = models?.length === 0 && place === "local";
+	// A hosted service refuses a channel it has no model for, even one opened only to chat.
+	const startable = connected && !busy && (!hosted || !!models?.length);
 	// `create` starts a local channel on this pick, which a pick in any chat's composer also sets.
 	const [stored, setModel] = useLocalStorage(LAST_MODEL, "auto");
 	const accounts = useSyncExternalStore(host.subscribe, () => host.accounts);
@@ -531,21 +537,30 @@ export function Dashboard(
 						canStop={false}
 						busy={busy}
 						submitBusy={busy}
-						canSend={connected && !busy}
+						canSend={startable}
 						clearOnSend={false}
 						onSend={({ doc }) => void start(serialize(doc))}
 					/>
+					{hosted && !unprovided && (
+						<TeamNotice what="new channels" host={project.host} />
+					)}
 					{unprovided && (
 						<Notice
-							action={onProviders && (
-								<Button size="sm" variant="outline" onClick={onProviders}>
-									Set up a provider
-								</Button>
-							)}
+							action={hosted
+								? (
+									<Button size="sm" variant="outline" disabled={!connected} onClick={team.check}>
+										Check again
+									</Button>
+								)
+								: onProviders && (
+									<Button size="sm" variant="outline" onClick={onProviders}>
+										Set up a provider
+									</Button>
+								)}
 						>
-							{onProviders
-								? `Add a model provider's API key so Neuve can work on ${project.label}.`
-								: `The team's model account isn't available, so Neuve can't work on ${project.label} yet.`}
+							{hosted
+								? `${NO_TEAM_MODEL} New channels can't start until it is. What you write here is kept, and you can still chat in existing channels.`
+								: `Add a model provider's API key so Neuve can work on ${project.label}.`}
 						</Notice>
 					)}
 				</div>
@@ -593,12 +608,12 @@ export function Dashboard(
 						)}
 				</Section>
 			)}
-			{team.length > 0 && (
+			{teammates.length > 0 && (
 				<Section title="Team pulse">
 					<ul className="flex flex-col gap-1">
-						{team.map((teammate) => (
+						{teammates.map((teammate) => (
 							<TeammateRow
-								key={teammate.neuve ? "neuve:" : teammate.login}
+								key={teammate.id}
 								teammate={teammate}
 								onChannel={onChannel}
 							/>
@@ -613,7 +628,7 @@ export function Dashboard(
 						<Button
 							size="sm"
 							variant="ghost"
-							disabled={!connected || busy}
+							disabled={!startable}
 							onClick={() => void start()}
 						>
 							<IconPlus className="size-3.5" aria-hidden />

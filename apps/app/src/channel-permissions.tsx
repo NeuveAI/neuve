@@ -14,7 +14,6 @@ import {
 } from "@ace/ui";
 
 import { host } from "./host";
-import { hosted } from "./hosted";
 import { placement } from "./placement";
 import { samePermissions } from "./transcript";
 
@@ -55,8 +54,8 @@ export function fullAccessReach(
 	people: People,
 ): string {
 	if (isolated) return "inside this channel's sandbox";
-	if (hosted) return `on ${channel.host}, which your team shares`;
 	const place = placement(channel);
+	if (place.kind === "workspace") return `on ${place.host}, which your team shares`;
 	if (place.kind === "cloud") return `in this channel's cloud container on ${place.service}`;
 	if (owner) return "on this machine as you, with your files, credentials and network";
 	const name = people[channel.owner] || channel.owner.split("@")[0];
