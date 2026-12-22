@@ -12,14 +12,14 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { realpath } from "node:fs/promises";
+import { readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 import * as catalog from "./catalog";
 import { config } from "./config";
 import { clone, parse, remote, REMOTES } from "./github";
-import type { Project } from "./protocol";
+import type { FolderListing, Project } from "./protocol";
 
 /** `commit` is whether lanes can start: the folder is a Git repository with a commit. */
 type Checkout = { root: string; repo?: string; commit: boolean };
@@ -157,6 +157,41 @@ export async function list(channels: readonly catalog.Listing[] = catalog.list()
 
 const expand = (value: string) =>
 	value === "~" ? homedir() : value.startsWith("~/") ? homedir() + value.slice(1) : value;
+
+const browsing = new SharedWork<FolderListing>();
+
+/** List only directories, including links to directories. Browsing never opens or registers a project. */
+export async function folders(value = "~"): Promise<FolderListing> {
+	const expanded = expand(value);
+	if (!isAbsolute(expanded)) throw new Error("Choose a folder or enter a full path.");
+	const { outcome } = await browsing.run({
+		scope: "folders",
+		key: expanded,
+		run: async () => {
+			const path = await realpath(expanded);
+			const entries = await readdir(path, { withFileTypes: true });
+			const folders = [];
+			for (const entry of entries) {
+				if (entry.isDirectory() || (entry.isSymbolicLink() &&
+					await stat(join(path, entry.name)).then(info => info.isDirectory(), () => false))) {
+					folders.push(entry.name);
+				}
+			}
+			const parent = dirname(path);
+			return { kind: "succeeded", value: { path, parent: parent === path ? null : parent, folders: folders.sort() } };
+		},
+	});
+	if (outcome.kind === "failed") {
+		switch ((outcome.error as NodeJS.ErrnoException).code) {
+			case "ENOENT": throw new Error("This folder is unavailable. Choose another folder or reconnect the drive.");
+			case "ENOTDIR": throw new Error("Choose a folder instead of a file.");
+			case "EACCES":
+			case "EPERM": throw new Error("You don’t have permission to browse this folder.");
+			default: throw outcome.error;
+		}
+	}
+	return outcome.value;
+}
 
 /**
  * Opening a folder must not require model credentials or create a channel. A folder inside a

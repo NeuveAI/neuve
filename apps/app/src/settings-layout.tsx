@@ -72,13 +72,15 @@ export function Value({ children }: { children: ReactNode }) {
 }
 
 /** A text setting saved explicitly; Save appears once the draft differs from the saved value. */
-export function TextRow({ label, description, saved, onSave, footer, disabled, ...props }:
+export function TextRow({ label, description, saved, onSave, control, footer, disabled, ...props }:
 	& Omit<ComponentProps<typeof Input>, "value" | "onChange" | "onSubmit">
 	& {
 		label: string;
 		description?: ReactNode;
 		saved?: string;
 		onSave: (value: string) => Promise<void>;
+		/** Another way to set the value; `save` saves what it is given and rejects if that fails. */
+		control?: (save: (value: string) => Promise<void>) => ReactNode;
 		footer?: ReactNode;
 	})
 {
@@ -88,12 +90,16 @@ export function TextRow({ label, description, saved, onSave, footer, disabled, .
 	const dirty = draft !== undefined && draft.trim() !== (saved || "");
 	const locked = saved === undefined || disabled || action.busy;
 
-	async function save() {
+	async function save(value: string) {
+		await onSave(value);
+		setDraft(undefined);
+		setAction({});
+	}
+
+	async function submit() {
 		setAction({ busy: true });
 		try {
-			await onSave(value.trim());
-			setDraft(undefined);
-			setAction({});
+			await save(value.trim());
 		} catch (error) {
 			setAction({ error: (error as Error).message });
 		}
@@ -111,10 +117,10 @@ export function TextRow({ label, description, saved, onSave, footer, disabled, .
 			)}
 		>
 			<form
-				className="flex gap-2"
+				className="flex max-w-full min-w-0 gap-2"
 				onSubmit={(event) => {
 					event.preventDefault();
-					void save();
+					void submit();
 				}}
 			>
 				<Input
@@ -134,6 +140,7 @@ export function TextRow({ label, description, saved, onSave, footer, disabled, .
 				/>
 				{dirty && <Button type="submit" disabled={locked}>Save</Button>}
 			</form>
+			{control?.(save)}
 		</Row>
 	);
 }

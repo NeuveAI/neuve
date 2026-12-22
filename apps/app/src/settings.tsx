@@ -1,4 +1,4 @@
-import { type ComponentType, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type ComponentProps, type ComponentType, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import {
 	Button,
@@ -28,6 +28,7 @@ import { useCompute } from "./compute";
 import { desktop } from "./desktop";
 import { TeamSettings } from "./directory-settings";
 import { useFolder } from "./folder";
+import { ChooseFolder } from "./folder-chooser";
 import { host } from "./host";
 import { hosted } from "./hosted";
 import { HostStatus } from "./host-settings";
@@ -100,6 +101,40 @@ function Provider({ provider, disabled }: { provider: ProviderSettings; disabled
 			onSave={(value) => host.request({ op: "key-set", provider: provider.id, value })}
 			onCheck={() => host.request({ op: "key-check", provider: provider.id })}
 			onRemove={() => host.request({ op: "key-remove", provider: provider.id })}
+		/>
+	);
+}
+
+/** A setting that holds a folder on the host, picked or typed. A picked folder is saved at once. */
+function FolderRow({ footer, onSave, ...props }: Omit<ComponentProps<typeof TextRow>, "control">) {
+	const [error, setError] = useState("");
+	return (
+		<TextRow
+			{...props}
+			className="h-7 w-48 text-xs @xl:w-64"
+			title={props.saved}
+			footer={(footer || error) && (
+				<>
+					{footer}
+					{error && <Problem>{error}</Problem>}
+				</>
+			)}
+			onSave={async (value) => {
+				setError("");
+				await onSave(value);
+			}}
+			control={(save) => (
+				<ChooseFolder
+					title={props.label}
+					aria-label={`Choose ${props.label.toLowerCase()}…`}
+					start={props.saved}
+					disabled={props.saved === undefined || props.disabled}
+					onChoose={save}
+					onError={setError}
+				>
+					Choose…
+				</ChooseFolder>
+			)}
 		/>
 	);
 }
@@ -449,7 +484,7 @@ export function Settings(
 									{!hosted && (
 										<>
 											<Group title="Projects">
-												<TextRow
+												<FolderRow
 													label="Projects folder"
 													description="Where Clone from URL puts repositories"
 													placeholder="~/code"
@@ -460,7 +495,7 @@ export function Settings(
 														await host.request({ op: "preferences", folder: value });
 													}}
 												/>
-												<TextRow
+												<FolderRow
 													label="Lanes folder"
 													description="Where new channels keep their work lanes"
 													saved={result.settings?.lanesFolder}

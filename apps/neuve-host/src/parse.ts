@@ -109,6 +109,7 @@ z.strictObject({
 	compute: z.object({ enabled: z.boolean(), url: z.string().nullable() }).optional(),
 }),
 z.strictObject({ op: z.literal("folder") }),
+z.strictObject({ op: z.literal("folders"), path: z.string().min(1).max(4096).regex(/^[^\0\r\n]+$/).optional() }),
 z.strictObject({ op: z.literal("compute") }),
 z.strictObject({ op: z.literal("diagnostics"), sync: z.boolean().optional() }),
 z.strictObject({ op: z.literal("fork"), channel }),

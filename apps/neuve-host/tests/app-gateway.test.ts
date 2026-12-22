@@ -202,6 +202,23 @@ test("actual Ace client crosses the real private host with watches, verified aut
 		await until(() => first.people !== initialPeople, "original people snapshot");
 		expect(Object.keys(first.people).every(user => user === "owner")).toBe(true);
 		expect(await first.request({ op: "hello" })).toMatchObject({ user: "owner" });
+		const parent = join(root, "Choose here");
+		await mkdir(parent);
+		await mkdir(join(parent, "my project"));
+		await mkdir(join(parent, ".hidden"));
+		await symlink(project, join(parent, "shortcut"));
+		await symlink(script, join(parent, "file link"));
+		await symlink(join(root, "absent"), join(parent, "missing link"));
+		await writeFile(join(parent, "private.txt"), "file");
+		expect(await first.request({ op: "folders", path: parent })).toEqual({
+			path: parent, parent: root, folders: [".hidden", "my project", "shortcut"],
+		});
+		expect(await first.request({ op: "folders", path: join(parent, "my project") })).toEqual({
+			path: join(parent, "my project"), parent, folders: [],
+		});
+		await expect(first.request({ op: "folders", path: "relative" })).rejects.toThrow("full path");
+		await expect(first.request({ op: "folders", path: script })).rejects.toThrow();
+		expect(await first.request({ op: "projects" })).toEqual([]);
 		await first.request({ op: "project-open", path: project });
 		await until(() => second.projects?.some(value => value.path === project) === true, "project broadcast");
 		const channel = await first.request<Listing>({ op: "create", project });

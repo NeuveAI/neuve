@@ -48,6 +48,7 @@ import { Github, GithubSidebar } from "./github";
 import { useGithub, useGithubRefresh } from "./github-cache";
 import { githubReturnTarget } from "./github-return";
 import { desktop, here, titlebar } from "./desktop";
+import { FolderChooser } from "./folder-chooser";
 import { host, refused } from "./host";
 import { agentError, githubNames, hosted, NO_TEAM_MODEL, signOut, unnamed } from "./hosted";
 import { initialProject } from "./initial-selection";
@@ -55,7 +56,7 @@ import { type Invite, parse } from "./invite";
 import { Rename } from "./layout/rename";
 import { MoveChannel } from "./move-channel";
 import { Navigation, type Page, type PageNavigationOrigin, WindowControls } from "./navigation";
-import { EmptyProjects, InitGit, OpenProject } from "./open-project";
+import { EmptyProjects, InitGit } from "./open-project";
 import { Palette } from "./palette";
 import { useTeamModels } from "./model-choice";
 import { placement } from "./placement";
@@ -1423,7 +1424,14 @@ export function App() {
 						window.dispatchEvent(new Event("ace:team"));
 					}}
 				/>
-				{adding && <OpenProject onOpen={open} onClose={() => setAdding(false)} />}
+				{adding && (
+					<FolderChooser
+						title="Open a folder"
+						action="Open"
+						onChoose={open}
+						onClose={() => setAdding(false)}
+					/>
+				)}
 				{setup && (
 					<SetupProject
 						project={setup.project}

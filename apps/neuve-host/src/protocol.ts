@@ -276,6 +276,9 @@ export type Person = {
 /** `direct` is whether this host's owner can share and unshare the project. */
 export type ProjectAccess = { direct: boolean; shares: Share[]; people: Person[] };
 
+/** A host directory and the names of its immediate subfolders. Only the root has no parent. */
+export type FolderListing = { path: string; parent: string | null; folders: string[] };
+
 /** A folder opened on this host, independent of its channels and provider setup. */
 export type Project = {
 	/** The repository's main checkout, or the folder itself outside Git. */
@@ -431,6 +434,8 @@ export type HostRequest =
 	| { op: "compute" }
 	/** The projects folder, where a clone by URL goes unless the person picks another folder. */
 	| { op: "folder" }
+	/** Browse folders on this host, starting at the owner's home if no path is given. */
+	| { op: "folders"; path?: string }
 	/** Each field present is saved; the others keep their saved values. */
 	| { op: "preferences"; model?: ModelRef | null; compute?: Compute; folder?: string; lanesFolder?: string; branchPrefix?: string; plugins?: Record<string, boolean> }
 	/** Saves or removes, in the keychain, a variable a carried plugin's servers receive. */
