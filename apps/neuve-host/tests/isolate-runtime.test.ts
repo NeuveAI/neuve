@@ -8,8 +8,18 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { bringIn } from "../src/arrivals";
 import { isolateName, isolates, teardownChannel } from "../src/isolate";
 import { isolateRuntime } from "../src/isolate-runtime";
+import { isInactive } from "../src/protocol";
 
 const guest = { name: isolateName("channel", 1), memory: "8G", channel: "channel", chat: 1, image: "image", mounts: [] };
+
+test("archive eligibility starts after six idle hours and never includes a running turn", () => {
+	const active = Date.now();
+	const channel = { created: active - 1, active };
+	const cutoff = active + 6 * 60 * 60_000;
+	expect(isInactive(channel, cutoff)).toBe(false);
+	expect(isInactive(channel, cutoff + 1)).toBe(true);
+	expect(isInactive({ ...channel, busy: true }, cutoff + 1)).toBe(false);
+});
 
 // A pod without the device must fail before it can delegate anything to a host process.
 test("the hosted KVM runtime never consults a Docker socket or retries a failed VM on another runtime", async () => {
@@ -125,7 +135,7 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 	const options = { root, project, channel, container, log: console.info, door: {
 		async arrived(arrival: Parameters<typeof bringIn>[2]) { await bringIn(project, channel, arrival); },
 	} };
-	const set = isolates(options);
+	let set = isolates(options);
 	const exec = async (chat: number, shell: string) => {
 		let output = "";
 		const result = await set.env(project, chat).exec(shell, { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
@@ -164,6 +174,9 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 	await exec(1, "test ! -w /neuve/mirror && test ! -w /neuve/server && echo saved > note && git add note && git commit -qm saved && echo draft > next && echo inner > deps/lib/work");
 	expect(git("show", set.ref(1, project) + ":note")).toBe("saved");
 	expect(git("status", "--porcelain", "--ignore-submodules=none")).toBe("");
+	// Random data stays above the pilot's 16 MiB checkpoint ceiling even after Git compression.
+	const large = container && await exec(1, "dd if=/dev/urandom of=draft.bin bs=1M count=17 status=none && git hash-object draft.bin");
+	if (container) expect(git("rev-parse", set.work(1, project) + ":draft.bin")).toBe(large);
 	const secret = container && git("rev-parse", set.work(1, project));
 	if (!container) await set.idle(1);
 	const privateWork = container ? `! git cat-file -e ${secret} 2>/dev/null && ! touch /neuve/mirror/probe 2>/dev/null && ! touch /neuve/server/probe 2>/dev/null && ` : "";
@@ -171,12 +184,19 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 	expect(second).toMatch(/^[a-f0-9-]{36}$/);
 	expect(second).not.toBe(first);
 	await set.idle(2);
-	if (container) await set.idle(1);
+	if (container) {
+		await set.idle(1);
+		expect(await state(1)).toBe("stopped");
+		await set.close();
+		set = isolates(options);
+		await set.recover();
+	}
 	const [resumed, draft, inner] = (await exec(1, boot + " && cat next deps/lib/work")).split("\n");
 	expect(resumed).toMatch(/^[a-f0-9-]{36}$/);
 	expect(resumed).not.toBe(first);
 	expect(draft).toBe("draft");
 	expect(inner).toBe("inner");
+	if (container) expect(await exec(1, "git hash-object draft.bin")).toBe(large);
 	await set.idle(1);
 	expect(await teardownChannel(options)).toEqual(new Map());
 	const snapshots = git("for-each-ref", "--format=%(refname)", "refs/neuve/snapshots/").split("\n");
@@ -185,5 +205,14 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 	const saved = git("rev-parse", snapshots[0] + ":deps/lib");
 	expect(git("-C", "deps/lib", "show", saved + ":work")).toBe("inner");
 	for (const chat of [1, 2]) expect(await state(chat)).toBe("missing");
+	if (container) {
+		expect(git("rev-parse", snapshots[0] + ":draft.bin")).toBe(large);
+		await set.close();
+		set = isolates(options);
+		expect(await exec(1, "git hash-object draft.bin")).toBe(large);
+		await set.idle(1);
+		expect(await teardownChannel(options)).toEqual(new Map());
+		expect(await state(1)).toBe("missing");
+	}
 	// Two new guests, one resume and two snapshot boots can take over ten minutes under nested KVM.
 }, 15 * 60_000);
