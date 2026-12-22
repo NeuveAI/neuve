@@ -177,22 +177,28 @@ function hostedIsolates(home: string) {
   return root;
 }
 
-export function workspaceConfiguration(input: {
-  storage: ValidatedStorage;
-  environment: Record<string, string>;
-  profile: StorageProfile;
-  source?: string;
-  user: string;
-  port: number;
-  route: AnyRouteConfig;
-  hosted?: {
-    guestRuntime: HostConfig["guestRuntime"];
-    model: NonNullable<HostConfig["model"]>;
-  };
-  app?: string;
-  /** Only looks at the local runtime; the caller starts a stopped one again when a channel's place depends on it. */
-  look?: boolean;
-}): HostConfig {
+export function workspaceConfiguration(
+  input: {
+    storage: ValidatedStorage;
+    environment: Record<string, string>;
+    profile: StorageProfile;
+    source?: string;
+    user: string;
+    port: number;
+    app?: string;
+    /** Only looks at the local runtime; the caller starts a stopped one again when a channel's place depends on it. */
+    look?: boolean;
+  } & (
+    | { route: AnyRouteConfig; hosted?: never }
+    | {
+        hosted: {
+          guestRuntime: HostConfig["guestRuntime"];
+          model: NonNullable<HostConfig["model"]>;
+        };
+        route?: never;
+      }
+  ),
+): HostConfig {
   const { home, lanes } = workspaceDirectories(input.storage, !!input.hosted);
   const bundled = Bun.main.startsWith("/$bunfs/");
   const source = input.source;

@@ -1,5 +1,10 @@
 import type { HostedAccess, HostedPrincipal } from "@ace/host/host";
-import { createHash, randomBytes } from "node:crypto";
+import {
+  createHash,
+  createHmac,
+  randomBytes,
+  timingSafeEqual,
+} from "node:crypto";
 import {
   closeSync,
   constants,
@@ -16,6 +21,7 @@ const settings = z.strictObject({
     .url({ protocol: /^https$/ })
     .refine((value) => new URL(value).origin === value),
   port: z.int().min(1).max(65535),
+  bind: z.enum(["127.0.0.1", "0.0.0.0"]).default("127.0.0.1"),
   clientId: z.string().trim().min(1),
   clientSecret: z.string().trim().min(1),
   members: z.array(z.int().positive()),
@@ -23,11 +29,13 @@ const settings = z.strictObject({
 });
 const account = z.object({
   id: z.int().positive(),
-  login: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/),
+  login: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$/),
 });
 const loginCookie = "__Host-neuve-login";
 const sessionCookie = "__Host-neuve-session";
 const random = () => randomBytes(32).toString("base64url");
+const digest = (value: string) =>
+  createHash("sha256").update(value).digest("base64url");
 const loginSeconds = 10 * 60;
 const sessionSeconds = 8 * 60 * 60;
 
@@ -82,7 +90,6 @@ function redirect(location: string, ...cookies: string[]) {
 }
 
 type Send = (url: string, init: RequestInit) => Promise<Response>;
-type Login = { state: string; verifier: string; returnTo: string };
 
 /** A single-use browser challenge yields an identity only. No GitHub token enters the workspace. */
 async function identify(
@@ -135,7 +142,10 @@ export function hostedAccess(
   const config = readSettings(path);
   const { origin, port } = config;
   const host = new URL(origin).host;
-  const attempts = new Map<string, Login>();
+  const key = randomBytes(32);
+  const sign = (challenge: string) =>
+    createHmac("sha256", key).update(challenge).digest("hex");
+  const used = new Set<string>();
   const people = new Map<number, string>();
   const sessions = new Map<
     string,
@@ -150,6 +160,7 @@ export function hostedAccess(
       if (
         next.origin !== origin ||
         next.port !== port ||
+        next.bind !== config.bind ||
         next.clientId !== config.clientId ||
         next.clientSecret !== config.clientSecret ||
         next.guestRuntime !== config.guestRuntime
@@ -171,37 +182,38 @@ export function hostedAccess(
   function close() {
     watcher.close();
     members.clear();
-    attempts.clear();
+    used.clear();
     people.clear();
     for (const session of sessions.values()) session.end();
   }
   watcher.once("error", close);
   stop.addEventListener("abort", close, { once: true });
 
-  function start(channel: string | null) {
-    if (attempts.size >= 1024)
-      return refuse(429, "Please retry sign-in later.");
-    const key = random();
+  // Anonymous starts keep their challenge in the browser. Only completed logins need replay protection.
+  function start(channel: string | null, previous: string) {
     const verifier = random();
-    const state = random();
-    const returnTo =
-      channel && /^[a-f0-9]{16}$/.test(channel) ? "/?channel=" + channel : "/";
-    attempts.set(key, { verifier, state, returnTo });
-    setTimeout(() => attempts.delete(key), loginSeconds * 1000).unref();
+    const target = channel && /^[a-f0-9]{16}$/.test(channel) ? channel : "";
+    const challenge = [
+      verifier,
+      Date.now() + loginSeconds * 1000,
+      target,
+      previous,
+    ].join(".");
     const url = new URL("https://github.com/login/oauth/authorize");
     url.search = new URLSearchParams({
       client_id: config.clientId,
       redirect_uri: origin + "/auth/callback",
-      state,
+      state: sign(challenge),
       code_challenge_method: "S256",
-      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+      code_challenge: digest(verifier),
     }).toString();
-    return redirect(url.href, cookie(loginCookie, key, loginSeconds));
+    return redirect(url.href, cookie(loginCookie, challenge, loginSeconds));
   }
 
   return {
     origin,
     port,
+    bind: config.bind,
     project,
     guestRuntime: config.guestRuntime,
     people: () =>
@@ -221,7 +233,8 @@ export function hostedAccess(
       )
         return refuse(403, "Use the hosted workspace address.");
       const cookies = new Bun.CookieMap(request.headers.get("cookie") ?? "");
-      const current = sessions.get(cookies.get(sessionCookie) ?? "");
+      const sessionKey = digest(cookies.get(sessionCookie) ?? "");
+      const current = sessions.get(sessionKey);
       if (pathname === "/auth/logout") {
         if (request.method !== "POST" || from !== origin)
           return refuse(403, "Sign out from the workspace.");
@@ -234,64 +247,80 @@ export function hostedAccess(
       }
       if (request.method !== "GET")
         return refuse(405, "Only GET is supported.");
-      if (pathname === "/auth/login") return start(searchParams.get("channel"));
+      if (pathname === "/auth/login")
+        return start(searchParams.get("channel"), current ? sessionKey : "");
       if (pathname !== "/auth/callback")
         return current?.valid() ? current : undefined;
-      const key = cookies.get(loginCookie) ?? "";
-      const attempt = attempts.get(key);
+      const challenge = cookies.get(loginCookie) ?? "";
+      const [verifier, until, channel, previous] = challenge.split(".");
+      const state = searchParams.get("state") ?? "";
       const code = searchParams.get("code");
-      if (!attempt || !code || attempt.state !== searchParams.get("state"))
+      if (
+        !code ||
+        !verifier ||
+        !/^[a-f0-9]{64}$/.test(state) ||
+        !timingSafeEqual(Buffer.from(state), Buffer.from(sign(challenge))) ||
+        Number(until) <= Date.now() ||
+        used.has(state)
+      )
         return refuse(
           400,
           "Sign-in expired. Open the workspace and try again.",
         );
-      attempts.delete(key);
-      const person = await identify(
-        config,
-        code,
-        attempt.verifier,
-        send,
-        stop,
-      ).catch(() => undefined);
-      if (!person)
+      const person = await identify(config, code, verifier, send, stop).catch(
+        () => undefined,
+      );
+      if (
+        !person ||
+        stop.aborted ||
+        used.has(state) ||
+        Number(until) <= Date.now()
+      )
         return refuse(
           401,
           "GitHub sign-in failed. Open the workspace and try again.",
         );
       const { id, login } = person;
+      used.add(state);
+      setTimeout(() => used.delete(state), loginSeconds * 1000).unref();
+      const returnTo = channel ? "/?channel=" + channel : "/";
+      // The Strict session cookie can be absent on GitHub's cross-site redirect.
+      if (previous) sessions.get(previous)?.end();
       current?.end();
       if (!members.has(id))
         return redirect(
-          attempt.returnTo +
-            (attempt.returnTo === "/" ? "?" : "&") +
-            "denied=1",
+          returnTo + (returnTo === "/" ? "?" : "&") + "denied=1",
           cookie(loginCookie, "", 0),
           cookie(sessionCookie, "", 0),
         );
       const session = random();
+      const handle = digest(session);
+      const expires = Date.now() + sessionSeconds * 1000;
       const controller = new AbortController();
       const end = () => {
         clearTimeout(timer);
-        sessions.delete(session);
+        sessions.delete(handle);
         controller.abort();
       };
       const timer = setTimeout(end, sessionSeconds * 1000).unref();
       people.set(id, login);
-      sessions.set(session, {
+      sessions.set(handle, {
         id,
         user: user(id),
         github: login,
         revoked: controller.signal,
         end,
-        valid: () => !controller.signal.aborted && members.has(id),
+        valid: () =>
+          !controller.signal.aborted && members.has(id) && Date.now() < expires,
       });
       return redirect(
-        attempt.returnTo,
+        returnTo,
         cookie(loginCookie, "", 0),
         cookie(sessionCookie, session, sessionSeconds),
       );
     },
   } satisfies HostedAccess & {
+    bind: "127.0.0.1" | "0.0.0.0";
     people(): Record<string, string>;
     guestRuntime: "kvm" | undefined;
   };
