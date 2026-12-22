@@ -20,7 +20,7 @@ import { IconBot, IconCloud, IconCopy, IconLaptop, IconLock, IconMonitor } from 
 import { ASK_FIRST, PermissionsDialog, sameAccess } from "./channel-permissions";
 import { useDetails } from "./details";
 import { host } from "./host";
-import { hosted } from "./hosted";
+import { githubNames, hosted } from "./hosted";
 import { placement } from "./placement";
 import { teamLink } from "./team-link";
 
@@ -36,8 +36,9 @@ function reach(
 	people: People,
 	isolated: boolean | undefined,
 ): { agents: string; confirm: string; desktop: boolean; desktopTools: string } {
-	if (hosted) {
-		const runs = `run commands on ${channel.host} with the team's model account`;
+	const place = placement(channel);
+	if (place.kind === "workspace") {
+		const runs = `run commands on ${place.host} with the team's model account`;
 		return {
 			agents: owner
 				? `Let teammates invoke this channel's agents, which ${runs}. Turning this off leaves chat available and active runs continue.`
@@ -47,7 +48,6 @@ function reach(
 			desktopTools: "",
 		};
 	}
-	const place = placement(channel);
 	if (place.kind === "cloud") {
 		return {
 			agents:
@@ -84,10 +84,20 @@ function reach(
 	};
 }
 
-/** Where the channel runs: a cloud for a hosted or compute channel, otherwise its host. */
+/** What a guest reads about agent access: `on` only while the channel is known to allow it. */
+function guestAgents(shared: boolean | undefined, on: string): string {
+	if (shared) return on;
+	return shared === false
+		? "Only the channel owner can invoke this channel's agents. Chat stays available."
+		: "Whether teammates can invoke this channel's agents isn't known yet.";
+}
+
+/** Where the channel runs: a cloud unless that is a person's own host. */
 function Machine({ channel }: { channel: Listing }) {
 	const place = placement(channel);
-	const [Icon, name, detail] = place.kind === "cloud"
+	const [Icon, name, detail] = place.kind === "workspace"
+		? [IconCloud, place.host, `Runs on ${place.host}, which your team shares.`]
+		: place.kind === "cloud"
 		? [IconCloud, "Cloud", `Tools run in a container on ${place.service}.`]
 		: place.kind === "hosted"
 		? [
@@ -127,7 +137,11 @@ function AccessToggle({ label, value, live, owner, pending, description, childre
 		<Tooltip>
 			<TooltipTrigger
 				render={
-					<span className="inline-flex shrink-0">
+					<span
+						className="inline-flex shrink-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
+						// A guest's button is disabled and takes no focus, so its reason opens from here by keyboard.
+						{...(!owner && { tabIndex: 0, role: "group", "aria-label": `${label}: ${state}` })}
+					>
 						<Button
 							type="button"
 							variant="ghost"
@@ -159,7 +173,9 @@ const MODE_NAMES = { default: "Default", ask: ASK_FIRST, "full-access": "Full ac
 function CopyLink({ channel }: { channel: string }) {
 	const copy = () =>
 		navigator.clipboard.writeText(teamLink(location.origin, channel)).then(
-			() => toast.success("Copied the channel's link", { description: "Your team signs in with GitHub to open it." }),
+			() => toast.success("Copied the channel's link", {
+				description: `Your team signs in with ${githubNames ? "GitHub" : "a company account"} to open it.`,
+			}),
 			(error: Error) => toast.error("Could not copy the link", { description: error.message }),
 		);
 	return (
@@ -276,7 +292,7 @@ export function ChannelAccess({ channel, user }: { channel: Listing; user: strin
 				live={sharedLive}
 				owner={owner}
 				pending={sharing}
-				description={copy.agents}
+				description={owner ? copy.agents : guestAgents(shared, copy.agents)}
 				onClick={() => shared ? share() : setConfirming({ access })}
 			>
 				<IconBot aria-hidden />
@@ -320,7 +336,7 @@ export function ChannelAccess({ channel, user }: { channel: Listing; user: strin
 								&& " Desktop tools are on, so they can also operate your apps."}
 							{confirming?.access?.permissions.mode === "full-access"
 								&& ` Full access is on. Commands and file changes run without asking${
-									!hosted && !confirming.access.isolated && placement(channel).kind !== "cloud"
+									copy.desktop && !confirming.access.isolated
 										? ", with your files, credentials and network"
 										: ""
 								}, except where Ask and Deny rules apply.`}

@@ -20,14 +20,14 @@ import { approvalView, shownApprovals } from "./approval-card";
 import { isAgentAlias } from "./agent-mention";
 import { agentAuthor, agentAuthors, agentName, buildBranches, buildCards, mentionName, readOnly } from "./build-card";
 import { Checks } from "./checks";
-import { Composer } from "./composer";
+import { Composer, TeamNotice } from "./composer";
 import { usePlanReturn } from "./composer-mode";
 import { DeleteMessage } from "./delete-message";
 import { desktop } from "./desktop";
 import { EditMessage } from "./edit-message";
 import { publish, useDetails } from "./details";
 import { host } from "./host";
-import { hosted } from "./hosted";
+import { githubNames, githubPicture, hosted, unnamed } from "./hosted";
 import { MessageQueue } from "./message-queue";
 import { OfflineHost, useRoster } from "./onboarding";
 import { present } from "./presence";
@@ -39,6 +39,9 @@ import { newestReview, reviewActions, reviewTab, finishedReviews, withCards } fr
 import { AGENT, credit, linkedFile, sources, toEvents } from "./timeline";
 import { type TurnRetry, useTranscript, useTyping } from "./transcript";
 import { Usage } from "./usage";
+
+/** Whether `@name` can name this person: logins without a domain can, and a team's own label only as one word. */
+const mentionable = (name: string) => githubNames ? !name.includes("@") : /^[\w-]+$/.test(name);
 
 const stopped = (who: string) => `${who} isn't responding. The chat continues when it answers.`;
 
@@ -136,7 +139,7 @@ export function Conversation(
 	const connected = !offline && !stalled && !channel.stalled;
 	const mayAsk = channel.owner === user || transcript.shared !== false;
 	const plans = useMemo(
-		() => planCards(transcript.plans, (author) => author === user ? "you" : people[author] || author),
+		() => planCards(transcript.plans, (author) => author === user ? "you" : people[author] || unnamed(author)),
 		[transcript.plans, user, people],
 	);
 	const planned = transcript.plans.length > 0;
@@ -159,7 +162,7 @@ export function Conversation(
 		// `moved` is the part of `started` that can change a pull request.
 	}, [moved, channel.repo]);
 	const builds = useMemo(
-		() => buildCards(started, id, (author) => author === user ? "you" : people[author] || author, pulls),
+		() => buildCards(started, id, (author) => author === user ? "you" : people[author] || unnamed(author), pulls),
 		[started, id, user, people, pulls],
 	);
 	const asking = useMemo(
@@ -174,7 +177,7 @@ export function Conversation(
 	const approvals = useMemo(
 		() =>
 			shownApprovals(transcript.approvals, transcript.items, transcript.older).map((request) =>
-				approvalView(request, (author) => author === user ? "you" : people[author] || author)
+				approvalView(request, (author) => author === user ? "you" : people[author] || unnamed(author))
 			),
 		[transcript.approvals, transcript.items, transcript.older, user, people],
 	);
@@ -355,8 +358,8 @@ export function Conversation(
 		() =>
 			Object.fromEntries(
 				Object.entries(people).flatMap(([login, github]) => {
-					const src = `https://github.com/${github}.png?size=64`;
-					return [[login, src], [github, src]];
+					const src = githubPicture(github, 64);
+					return src ? [[login, src], [github, src]] : [];
 				}),
 			),
 		[people],
@@ -373,8 +376,9 @@ export function Conversation(
 	);
 	const mentions = useMemo(() => [
 		...Object.entries(timelineAvatars).map(([name, avatar]) => ({ name, avatar })),
+		...(githubNames ? [] : Object.values(people).filter(mentionable).map((name) => ({ name }))),
 		...[...agents.values()].map((agent) => ({ name: mentionName(agent), label: agentName(agent, [...agents.values()]) })),
-	], [timelineAvatars, agents]);
+	], [timelineAvatars, agents, people]);
 	const presence = useSyncExternalStore(host.subscribe, () => host.presence);
 	const roster = useRoster();
 	// Mentions name people by GitHub login. A name still holding @ is a Tailscale login with no
@@ -384,16 +388,17 @@ export function Conversation(
 		const names = new Set([
 			...present(presence[channelProject(channel)], self, channel.id).map((value) => value.name),
 			...transcript.items.flatMap((item) =>
-				item.kind === "message" && !item.system ? [people[item.author] || item.author] : []
+				// A hosted service's user ID is no name to mention someone by.
+				item.kind === "message" && !item.system && (people[item.author] || !hosted) ? [people[item.author] || item.author] : []
 			),
 			...(roster || []).map((member) => member.github || member.login),
 		]);
 		return [...names]
-			.filter((name) => name !== self && !isAgentAlias(name) && !name.includes("@"))
+			.filter((name) => name !== self && !isAgentAlias(name) && mentionable(name))
 			.map((name) => ({ name, avatar: avatars[name] }));
 	}, [people, user, presence, channel, transcript.items, roster, avatars]);
 	const typing = useTyping(transcript.typing).filter((author) => author !== user)
-		.map((author) => people[author] || author);
+		.map((author) => people[author] || unnamed(author));
 	const results = useMemo(
 		() =>
 			transcript.items.reduce(
@@ -660,6 +665,7 @@ export function Conversation(
 							builds={transcript.builds}
 							plan={planned}
 						/>
+						{hosted && transcript.live && !transcript.items.length && <TeamNotice what="this channel" host={channel.host} />}
 					</div>
 				)}
 			</div>

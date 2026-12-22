@@ -9,7 +9,7 @@ import {
 } from "react";
 
 import type { Build, Change, Changes } from "@ace/channel/protocol";
-import type { ChannelInfo, Listing, RouteDecision, TerminalShell } from "@ace/host/protocol";
+import type { ChannelInfo, Listing, People, RouteDecision, TerminalShell } from "@ace/host/protocol";
 import {
 	AgentModelProvider,
 	Badge,
@@ -32,7 +32,7 @@ import { Conversation } from "./conversation";
 import { forget, publish, useDetails, useNewestPlan, useShownReviews } from "./details";
 import { useAsked, useGit } from "./git";
 import { host, onOpen as onHostOpen } from "./host";
-import { hosted } from "./hosted";
+import { unnamed } from "./hosted";
 import { CHAT, Layout } from "./layout/layout";
 import { EFFORTS, useModels } from "./model-choice";
 import { Diff, GROUPS } from "./panels/diff";
@@ -129,7 +129,7 @@ function workers(builds: Build[], open: ((chat?: number) => void) | undefined): 
 
 function where(channel: Listing): DetailsFact[] {
 	const place = placement(channel);
-	if (place.kind === "local") return [{ label: "Host", value: place.host }];
+	if (place.kind === "local" || place.kind === "workspace") return [{ label: "Host", value: place.host }];
 	const hosted = { label: "Hosted", value: place.service, title: channel.hosted };
 	if (place.kind === "hosted") return [hosted, { label: "Workspace", value: place.workspace }];
 	return [hosted, {
@@ -148,7 +148,9 @@ function routeFact(decision: RouteDecision): DetailsFact {
 	};
 }
 
-function facts(channel: Listing, info: ChannelInfo | undefined, chat: number): DetailsFact[] {
+function facts(channel: Listing, info: ChannelInfo | undefined, chat: number, people: People): DetailsFact[] {
+	// A hosted workspace's user IDs name nobody to a reader, so its owner goes by name alone.
+	const name = placement(channel).kind === "workspace" ? people[channel.owner] || unnamed(channel.owner) : undefined;
 	const root = info?.chats.find((value) => value.id === chat);
 	const chosen = root?.model || channel.model;
 	// A chat without a model runs what Automatic picks, which a default model change moves.
@@ -163,7 +165,7 @@ function facts(channel: Listing, info: ChannelInfo | undefined, chat: number): D
 			title: channel.project,
 		},
 		...where(channel),
-		{ label: "Owner", value: channel.owner.split("@")[0]!, title: channel.owner },
+		{ label: "Owner", value: name || channel.owner.split("@")[0]!, title: name || channel.owner },
 		...(model
 			? [{
 				label: "Model",
@@ -199,7 +201,7 @@ function facts(channel: Listing, info: ChannelInfo | undefined, chat: number): D
  */
 function workspace(channel: Listing, channels: Listing[]): string | undefined {
 	const place = placement(channel);
-	if (place.kind === "local") return;
+	if (place.kind === "local" || place.kind === "workspace") return;
 	if (place.kind === "cloud") {
 		if (place.stopped) {
 			return `This channel's cloud workspace on ${place.service} is stopped, so tools fail until Start compute resumes it. Chat and model-only runs continue.`;
@@ -229,6 +231,7 @@ export function ChannelDetails({ channel, user, chat = 1 }: { channel: Listing; 
 	const right = useLayoutRight();
 	const details = useDetails(channel.id);
 	const channels = useSyncExternalStore(host.subscribe, () => host.channels);
+	const people = useSyncExternalStore(host.subscribe, () => host.people);
 	const { changes, info, items, builds } = details;
 	const busy = !!info?.chats.find((value) => value.id === chat)?.busy;
 	const pull = usePull(channel.repo, changes?.branch);
@@ -293,7 +296,7 @@ export function ChannelDetails({ channel, user, chat = 1 }: { channel: Listing; 
 					plans={plans}
 					workers={working}
 					links={shownLinks}
-					facts={facts(channel, info, chat)}
+					facts={facts(channel, info, chat, people)}
 					note={workspace(channel, channels)}
 					creatingPr={git.creatingPr}
 					onDiff={details.diff}
@@ -341,7 +344,7 @@ export function Channel(
 
 	// Shells live on this host, so only its own channels have them, and a hosted service opens none;
 	// reconnecting may follow a reload.
-	const elsewhere = hosted || remote || place.kind !== "local";
+	const elsewhere = remote || place.kind !== "local";
 	const [shells, setShells] = useState<TerminalShell[]>();
 	useEffect(() => {
 		if (elsewhere) return;
@@ -485,6 +488,8 @@ export function Channel(
 								? "This cloud channel's shell is in its container, so terminals don't open here."
 								: place.kind === "hosted"
 								? `This channel runs on ${place.service}, which doesn't open terminals.`
+								: place.kind === "workspace"
+								? `This channel runs on ${place.host}, which doesn't open terminals.`
 								: `Terminals open on the channel's host, ${channel.host}, and only for its owner.`}
 						</section>
 					);

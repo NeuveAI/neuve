@@ -8,6 +8,7 @@ import { useAgentAvatar } from "../agent-avatar";
 import { usePlanReturn } from "../composer-mode";
 import { useDetails } from "../details";
 import { host } from "../host";
+import { unnamed } from "../hosted";
 import { planView } from "../plan-card";
 import { planCommentViews } from "../plan-comments";
 
@@ -118,14 +119,14 @@ export function Plan({ channel, chat, user, plan }: Props) {
 
 	return (
 		<PlanView
-			plan={planView(shown, (author) => author === user ? "you" : people[author] || author)}
+			plan={planView(shown, (author) => author === user ? "you" : people[author] || unnamed(author))}
 			text={(current ?? stale)?.text}
 			error={current?.error}
 			approve={shown.state === "draft"
 				? { onApprove: () => void approve(), approving, blocked, error }
 				: undefined}
 			comments={{
-				list: planCommentViews(comments, shown.id, user, (author) => people[author] || author),
+				list: planCommentViews(comments, shown.id, user, (author) => people[author] || unnamed(author)),
 				agentAvatar,
 				...(mayApprove && !replaced ? actions : {}),
 			}}

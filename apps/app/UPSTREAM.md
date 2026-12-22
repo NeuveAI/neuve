@@ -25,6 +25,7 @@ The boundary rules that hold today:
 - `apps/app/public/manifest.webmanifest`
 - `apps/app/src/address.ts`
 - `apps/app/src/app.tsx`
+- `apps/app/src/attention.ts`
 - `apps/app/src/channel-access.tsx`
 - `apps/app/src/channel-permissions.tsx`
 - `apps/app/src/channel.tsx`
@@ -53,6 +54,8 @@ The boundary rules that hold today:
 - `apps/app/src/palette.tsx`
 - `apps/app/src/panels/diff.tsx`
 - `apps/app/src/panels/live.tsx`
+- `apps/app/src/placement.ts`
+- `apps/app/src/presence.ts`
 - `apps/app/src/pull.ts`
 - `apps/app/src/pulse.ts`
 - `apps/app/src/question.tsx`
@@ -85,6 +88,7 @@ The boundary rules that hold today:
 - `packages/ui/src/components/composer/chat-composer.tsx`
 - `packages/ui/src/components/composer/use-attachments.ts`
 - `packages/ui/src/components/diff/diff.tsx`
+- `packages/ui/src/components/facepile/facepile.tsx`
 - `packages/ui/src/components/requests/question.tsx`
 - `packages/ui/src/components/rich-text/plugins.ts`
 - `packages/ui/src/components/rich-text/rich-text.tsx`
@@ -96,6 +100,7 @@ The boundary rules that hold today:
 - `packages/ui/src/components/theme.tsx`
 - `packages/ui/src/components/timeline/layout.ts`
 - `packages/ui/src/components/timeline/timeline.tsx`
+- `packages/ui/src/components/user-menu/user-menu.tsx`
 - `packages/ui/src/hooks/use-dictation.ts`
 - `packages/ui/src/index.ts`
 - `packages/ui/src/lib/highlighter.ts`

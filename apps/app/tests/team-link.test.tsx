@@ -91,7 +91,7 @@ test.each([
 	const links = document.querySelectorAll("input[placeholder='https://team.example.com']");
 	expect(links.length).toBe(1);
 	expect(document.querySelector(`label[for="${links[0]!.id}"]`)!.textContent).toBe("Open your hosted team");
-	expect(document.body.textContent).toContain("the GitHub account your team added");
+	expect(document.body.textContent).toContain("the account your team added, from GitHub or your company");
 	expect(document.body.textContent).toContain("your own sign-ins stay on this host");
 	expect(document.body.textContent).not.toContain("is your team");
 });

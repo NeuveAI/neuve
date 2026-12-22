@@ -305,8 +305,8 @@ export function OpenTeamLink() {
 			label={<label htmlFor={id}>Open your hosted team</label>}
 			description={
 				<span id={`${id}-note`}>
-					Sign in there with the GitHub account your team added. Work there uses the team's models;
-					your own sign-ins stay on {here}.
+					Sign in there with the account your team added, from GitHub or your company. Work there uses
+					the team's models, so you need no key; your own sign-ins stay on {here}.
 				</span>
 			}
 			footer={
