@@ -1,22 +1,20 @@
 import { PERSON_LABEL } from "@ace/channel/protocol";
 import type { HostedAccess, HostedPrincipal } from "@ace/host/host";
 import {
+  account,
+  githubMembers,
+  headers,
+  memberError,
+  readPrivate,
+  type Send,
+} from "./hosted-members.ts";
+import {
   createHash,
   createHmac,
   randomBytes,
   timingSafeEqual,
 } from "node:crypto";
-import {
-  type Stats,
-  closeSync,
-  constants,
-  fstatSync,
-  lstatSync,
-  openSync,
-  readFileSync,
-  realpathSync,
-  watch,
-} from "node:fs";
+import { watch } from "node:fs";
 import { dirname, resolve } from "node:path";
 import * as oidc from "openid-client";
 import { z } from "zod";
@@ -50,21 +48,10 @@ const settings = z.union([
     members: z.array(z.int().positive()),
   }),
   workspace.extend({ issuer, members: z.record(subject, label) }),
+  workspace.extend({ issuer: z.never().optional(), owner: account.shape.id }),
 ]);
 type Settings = z.infer<typeof settings>;
 
-function membership({ members }: Settings) {
-  return new Map<number | string, string | undefined>(
-    Array.isArray(members)
-      ? members.map((id) => [id, undefined] as const)
-      : Object.entries(members),
-  );
-}
-
-const account = z.object({
-  id: z.int().positive(),
-  login: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$/),
-});
 const loginCookie = "__Host-neuve-login";
 const sessionCookie = "__Host-neuve-session";
 const random = () => randomBytes(32).toString("base64url");
@@ -72,46 +59,6 @@ const digest = (value: string) =>
   createHash("sha256").update(value).digest("base64url");
 const loginSeconds = 10 * 60;
 const sessionSeconds = 8 * 60 * 60;
-
-function readSettings(path: string, watched?: Stats) {
-  try {
-    const parent = dirname(path);
-    if (realpathSync(parent) !== parent) throw new Error();
-    const fd = openSync(
-      path,
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-    );
-    try {
-      const file = fstatSync(fd);
-      const current = lstatSync(path);
-      // Replacing a file is safe. A replacement directory is outside the original watch.
-      const directory = lstatSync(parent);
-      if (
-        !directory.isDirectory() ||
-        (watched &&
-          (directory.dev !== watched.dev || directory.ino !== watched.ino)) ||
-        file.dev !== current.dev ||
-        file.ino !== current.ino ||
-        !file.isFile() ||
-        file.nlink !== 1 ||
-        file.mode & 0o077 ||
-        (file.uid !== 0 && file.uid !== process.getuid?.()) ||
-        file.size > 65536
-      )
-        throw new Error();
-      return {
-        directory,
-        config: settings.parse(JSON.parse(readFileSync(fd, "utf8"))),
-      };
-    } finally {
-      closeSync(fd);
-    }
-  } catch {
-    throw new Error(
-      "Provide a valid private hosted settings file owned by the service user or root.",
-    );
-  }
-}
 
 const cookie = (key: string, value: string, seconds: number) =>
   key +
@@ -121,11 +68,6 @@ const cookie = (key: string, value: string, seconds: number) =>
   (key === loginCookie ? "Lax" : "Strict") +
   "; Max-Age=" +
   seconds;
-const headers = {
-  "Cache-Control": "no-store",
-  "Referrer-Policy": "no-referrer",
-  "X-Content-Type-Options": "nosniff",
-};
 const refuse = (status: number, reason: string) =>
   new Response(reason, { status, headers });
 function redirect(location: string, ...cookies: string[]) {
@@ -136,8 +78,6 @@ function redirect(location: string, ...cookies: string[]) {
   for (const entry of cookies) response.headers.append("Set-Cookie", entry);
   return response;
 }
-
-type Send = (url: string, init: RequestInit) => Promise<Response>;
 
 /** Discovery is shared by this workspace's logins. A failed discovery can be retried. */
 function openIdClient(
@@ -230,13 +170,14 @@ export function hostedAccess(
   project: string,
   stop: AbortSignal,
   send: Send = fetch,
+  home?: string,
 ) {
   // macOS ships these aliases for system directories. Never resolve a user-controlled link.
   const path =
     process.platform === "darwin"
       ? resolve(file).replace(/^\/(tmp|var|etc)\//, "/private/$1/")
       : resolve(file);
-  const { config, directory } = readSettings(path);
+  const { config, directory } = readPrivate(path, settings);
   const { origin, port } = config;
   const client = config.issuer ? openIdClient(config, send, stop) : undefined;
   const callback = origin + "/auth/callback";
@@ -247,6 +188,23 @@ export function hostedAccess(
   const used = new Set<string>();
   const people = new Map<number | string, string>();
   const sessions = new Map<string, HostedPrincipal & { end(): void }>();
+  const owner = "owner" in config ? config.owner : undefined;
+  const team = owner
+    ? githubMembers(home, { owner, origin, project }, send)
+    : undefined;
+  function membership(next: Settings) {
+    const members = new Map<number | string, string | undefined>();
+    if ("owner" in next) {
+      members.set(next.owner, undefined);
+      for (const { id, login } of team!.read()) members.set(id, login);
+    } else if (Array.isArray(next.members)) {
+      for (const id of next.members) members.set(id, undefined);
+    } else {
+      for (const [id, name] of Object.entries(next.members))
+        members.set(id, name);
+    }
+    return members;
+  }
   let members = membership(config);
   const user = (id: number | string) =>
     typeof id === "number"
@@ -257,8 +215,9 @@ export function hostedAccess(
   function refresh() {
     if (closed) return;
     try {
-      const { config: next } = readSettings(path, directory);
+      const { config: next } = readPrivate(path, settings, directory);
       if (
+        ("owner" in next ? next.owner : undefined) !== owner ||
         next.origin !== origin ||
         next.port !== port ||
         next.bind !== config.bind ||
@@ -281,15 +240,22 @@ export function hostedAccess(
     { persistent: false, signal: stop },
     refresh,
   );
+  const roster =
+    team &&
+    watch(team.home, { persistent: false, signal: stop }, (_, file) => {
+      if (!file || file === team.file) refresh();
+    });
   function close() {
     closed = true;
     watcher.close();
+    roster?.close();
     members.clear();
     used.clear();
     people.clear();
     for (const session of sessions.values()) session.end();
   }
   watcher.once("error", close);
+  roster?.once("error", close);
   stop.addEventListener("abort", close, { once: true });
 
   // Anonymous starts keep their challenge in the browser. Only completed logins need replay protection.
@@ -379,10 +345,35 @@ export function hostedAccess(
         request.headers.has("sec-websocket-protocol") ||
         (request.headers.has("upgrade") && from !== origin)
       )
-        return refuse(403, "Use the hosted workspace address.");
+        return (pathname === "/auth/members" ? memberError : refuse)(
+          403,
+          "Use the hosted workspace address.",
+        );
       const cookies = new Bun.CookieMap(request.headers.get("cookie") ?? "");
       const sessionKey = digest(cookies.get(sessionCookie) ?? "");
       const current = sessions.get(sessionKey);
+      if (pathname === "/auth/members") {
+        if (
+          request.method !== "POST" ||
+          from !== origin ||
+          request.headers.has("upgrade")
+        )
+          return memberError(403, "Manage members from the hosted workspace.");
+        if (!current?.valid())
+          return memberError(401, "Sign in again to continue.");
+        if (!team || !current.teamOwner)
+          return memberError(
+            403,
+            "Only the workspace owner can manage members.",
+          );
+        return team.manage(request, current.revoked, () => {
+          refresh();
+          if (!current.valid()) return;
+          return [...members].flatMap(([id, login]) =>
+            typeof id === "number" && login ? [{ id, login }] : [],
+          );
+        });
+      }
       if (pathname === "/auth/logout") {
         if (request.method !== "POST" || from !== origin)
           return refuse(403, "Sign out from the workspace.");
@@ -439,6 +430,24 @@ export function hostedAccess(
       if (previous) sessions.get(previous)?.end();
       current?.end();
       refresh();
+      if (
+        team &&
+        github &&
+        typeof id === "number" &&
+        id !== owner &&
+        members.has(id) &&
+        github !== members.get(id)
+      ) {
+        try {
+          team.rename(id, github);
+          refresh();
+        } catch {
+          return refuse(
+            503,
+            "Could not update your GitHub username. Ask the workspace owner to check membership.",
+          );
+        }
+      }
       const name = members.get(id) ?? github;
       if (!members.has(id) || !name)
         return redirect(
@@ -460,6 +469,7 @@ export function hostedAccess(
       sessions.set(handle, {
         user: user(id),
         ...(github ? { github } : {}),
+        ...(id === owner ? { teamOwner: true as const } : {}),
         revoked: controller.signal,
         end,
         valid: () =>

@@ -85,10 +85,10 @@ async function fixture(available: () => ReturnType<typeof models> = models, appr
 	await writeFile(join(bin, "container"), "#!/bin/sh\n[ \"$1\" = list ] && echo '[]'\n", { mode: 0o700 });
 	await writeFile(join(bin, "docker"), "#!/bin/sh\n[ \"$2\" = ps ]\n", { mode: 0o700 });
 	const sessions = new Map<string, HostedPrincipal>();
-	function signIn(user: string, github?: string) {
+	function signIn(user: string, github?: string, teamOwner?: true) {
 		const cookie = `session=${crypto.randomUUID()}`;
 		const revoke = new AbortController();
-		const identity = { user, ...(github ? { github } : {}), valid: () => sessions.has(cookie), revoked: revoke.signal };
+		const identity = { user, ...(teamOwner ? { teamOwner } : {}), ...(github ? { github } : {}), valid: () => sessions.has(cookie), revoked: revoke.signal };
 		sessions.set(cookie, identity);
 		return { cookie, expire: () => sessions.delete(cookie), revoke: () => { sessions.delete(cookie); revoke.abort(); } };
 	}
@@ -109,7 +109,7 @@ async function fixture(available: () => ReturnType<typeof models> = models, appr
 			async authorize(request) {
 				if (request.headers.has("x-test-auth-error")) throw new Error("Cannot read /private/hosted-settings.json");
 				if (new URL(request.url).pathname === "/auth/login") return new Response("sign in");
-				if (request.headers.has("origin")) return new Response(null, { status: 403, headers: { "X-Neuve-User": "unverified" } });
+				if (request.headers.has("origin")) return new Response(null, { status: 403, headers: { "X-Neuve-User": "unverified", "X-Neuve-Team": "owner" } });
 				return sessions.get(request.headers.get("cookie") ?? "");
 			},
 		},
@@ -172,8 +172,15 @@ test("the public listener only serves the app shell and static assets before aut
 		expect((await get(path)).ok).toBe(false);
 	}
 	const { cookie } = signIn("user-100", "teammate");
+	const owner = signIn("github-42", "Owner", true);
+	expect((await get("/ws", { cookie: owner.cookie })).headers.get("X-Neuve-Team")).toBe("owner");
+	expect((await get("/", { cookie: owner.cookie })).headers.get("X-Neuve-Team")).toBeNull();
+	expect((await get("/private", { origin: "https://untrusted.invalid" })).headers.get("X-Neuve-Team")).toBeNull();
+	owner.expire();
 	for (const [headers, status] of [
 		[{ authorization: `Bearer ${host.token}` }, 401],
+		[{ cookie: owner.cookie }, 401],
+		[{ cookie, "X-Neuve-Team": "owner" }, 200],
 		[{ cookie, origin: "https://untrusted.invalid" }, 403],
 		[{ cookie: signIn("agent@chat", "agent").cookie }, 403],
 		[{ cookie: signIn("service", "owner").cookie }, 403],
@@ -183,6 +190,7 @@ test("the public listener only serves the app shell and static assets before aut
 		expect(response.status).toBe(status);
 		expect(response.headers.get("X-Neuve-Hosted")).toBe("1");
 		expect(response.headers.get("X-Neuve-Login")).toBeNull();
+		expect(response.headers.get("X-Neuve-Team")).toBeNull();
 		expect(response.headers.get("X-Neuve-User")).toBe(status === 200 ? "user-100" : null);
 	}
 	for (const path of ["/callback", "/health", "/directory", "/review", "/files/alien", "/images/alien"]) {
@@ -202,6 +210,7 @@ test("the hosted probe identifies OpenID Connect without treating a person's dis
 	for (const headers of [{}, { cookie }, { origin: "https://untrusted.invalid" }, { "x-test-auth-error": "1" }]) {
 		const response = await fetch(origin + "/ws", { headers });
 		expect(response.headers.get("X-Neuve-Login")).toBe("oidc");
+		expect(response.headers.get("X-Neuve-Team")).toBeNull();
 	}
 	for (const path of ["/", "/auth/login", "/assets/main.js", "/files/private"]) {
 		expect((await fetch(origin + path)).headers.get("X-Neuve-Login")).toBeNull();

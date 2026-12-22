@@ -1270,11 +1270,12 @@ async function shared(access: HostedAccess): Promise<Server<Client>> {
 				return new Response(null, { status: 403, headers: marker });
 			}
 			if (principal instanceof Response) {
-				if (url.pathname === "/ws") {
+				if (url.pathname === "/ws" || principal.headers.has("X-Neuve-Team")) {
 					const headers = new Headers(principal.headers);
 					headers.delete("X-Neuve-User");
 					headers.delete("X-Neuve-Login");
-					for (const [name, value] of Object.entries(marker)) headers.set(name, value);
+					headers.delete("X-Neuve-Team");
+					if (url.pathname === "/ws") for (const [name, value] of Object.entries(marker)) headers.set(name, value);
 					return new Response(principal.body, { status: principal.status, headers });
 				}
 				return principal;
@@ -1294,7 +1295,9 @@ async function shared(access: HostedAccess): Promise<Server<Client>> {
 			browser.hosted = session;
 			if (url.pathname === "/ws") {
 				if (!request.headers.has("upgrade")) {
-					return new Response(null, { headers: { ...marker, "X-Neuve-User": principal.user } });
+					const headers = new Headers({ ...marker, "X-Neuve-User": principal.user });
+					if (principal.teamOwner && principal.github && !access.login) headers.set("X-Neuve-Team", "owner");
+					return new Response(null, { headers });
 				}
 				return server.upgrade(request, { data: browser }) ? undefined : new Response(null, { status: 400, headers: marker });
 			}

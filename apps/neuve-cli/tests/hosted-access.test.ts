@@ -4,6 +4,8 @@ import {
   chmod,
   mkdir,
   mkdtemp,
+  readFile,
+  realpath,
   rename,
   rm,
   symlink,
@@ -33,25 +35,33 @@ async function workspace(
   config: object,
   send: Parameters<typeof hostedAccess>[3],
 ) {
-  const dir = await mkdtemp(join(tmpdir(), "neuve-team-"));
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "neuve-team-")));
   const file = join(dir, "workspace", "team.json");
   await mkdir(dirname(file));
-  const stop = new AbortController();
+  let stop = new AbortController();
   cleanup.push(async () => {
     stop.abort();
     await rm(dir, { recursive: true, force: true });
   });
   await writeFile(file, JSON.stringify(config), { mode: 0o600 });
-  const access = hostedAccess(file, "/project", stop.signal, send);
+  const open = () => hostedAccess(file, "/project", stop.signal, send, dir);
+  let access = open();
+  function restart() {
+    stop.abort();
+    stop = new AbortController();
+    access = open();
+  }
   const request = (
     path: string,
     cookie = "",
     headers: Record<string, string> = {},
     method = "GET",
+    body?: string,
   ) =>
     access.authorize(
       new Request(origin + path, {
         method,
+        body: body ?? null,
         headers: { host: "team.example", cookie, ...headers },
       }),
     );
@@ -87,7 +97,7 @@ async function workspace(
       expect(header).toContain(attr);
     return header.split(";")[0]!;
   }
-  return { request, begin, session, access, file, stop };
+  return { request, begin, session, access, file, stop, restart, dir };
 }
 
 async function setup(id = 42) {
@@ -239,6 +249,17 @@ test("the configured issuer and exact subject own one opaque actor across sessio
   const team = await organization();
   const { browser, person } = await team.login();
   expect(team.access.login).toBe("oidc");
+  expect(
+    (
+      (await team.request(
+        "/auth/members",
+        browser,
+        { origin, "content-type": "application/json" },
+        "POST",
+        JSON.stringify({ op: "list" }),
+      )) as Response
+    ).status,
+  ).toBe(403);
   expect(person.user).toMatch(/^oidc-[\w-]{43}$/);
   expect(person.github).toBeUndefined();
   expect(team.access.people()).toEqual({ [person.user]: "Casey Lee" });
@@ -533,6 +554,10 @@ test("settings select exactly one provider and a trusted HTTPS issuer", async ()
   const { file, stop } = await setup();
   for (const invalid of [
     { ...settings, issuer },
+    { ...settings, owner: 42 },
+    { ...enterprise, owner: 42 },
+    { ...managed, owner: 0 },
+    { ...managed, issuer },
     { ...settings, members: enterprise.members },
     { ...enterprise, members: { member: "<script>" } },
     { ...enterprise, members: { member: "[Jo](https://example.test/)" } },
@@ -611,4 +636,289 @@ test("changing the origin disables existing access without a reconnect", async (
   await rename(file + ".new", file);
   await revoked;
   expect(await request("/ws", cookie)).toBeUndefined();
+});
+
+const managed = { ...settings, members: undefined, owner: 42 };
+const guest = { id: 76, login: "Taylor" };
+const add = { op: "add", ...guest };
+const remove = { op: "remove", id: guest.id };
+const list = { op: "list" };
+
+async function githubTeam() {
+  const who = { id: 42, login: "Owner" };
+  let searches = 0;
+  let find = async () =>
+    Response.json({ ...guest, type: "User", email: "private" });
+  const team = await workspace(managed, async (url, init) => {
+    if (url === "https://github.com/login/oauth/access_token")
+      return Response.json({ access_token: "temporary" });
+    if (url === "https://api.github.com/user") return Response.json(who);
+    searches++;
+    expect(url.toLowerCase()).toBe("https://api.github.com/users/taylor");
+    expect(init.redirect).toBe("error");
+    expect(new Headers(init.headers).get("authorization")).toBeNull();
+    return find();
+  });
+  async function login(person = { id: 42, login: "Owner" }) {
+    Object.assign(who, person);
+    const { path, cookie } = await team.begin();
+    return team.session(path, cookie);
+  }
+  async function post(
+    cookie: string,
+    value: unknown,
+    headers: Record<string, string> = {},
+  ) {
+    const response = await team.request(
+      "/auth/members",
+      cookie,
+      {
+        origin,
+        "content-type": "application/json",
+        ...headers,
+      },
+      "POST",
+      JSON.stringify(value),
+    );
+    if (!(response instanceof Response)) throw Error("No response");
+    expect(response.headers.has("location")).toBe(false);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    if (!response.ok)
+      expect(await response.clone().json()).toEqual({
+        error: expect.any(String),
+      });
+    return response;
+  }
+  return {
+    ...team,
+    post,
+    login,
+    who,
+    searches: () => searches,
+    find: (search: typeof find) => (find = search),
+  };
+}
+
+test("the designated GitHub owner confirms a public account, revokes all its sessions by ID and retains changes across replacements", async () => {
+  const team = await githubTeam();
+  const owner = await team.login();
+  expect(await team.request("/ws", owner)).toMatchObject({ teamOwner: true });
+  expect(await (await team.post(owner, list)).json()).toEqual({ members: [] });
+  expect(
+    await (await team.post(owner, { op: "lookup", login: "taylor" })).json(),
+  ).toEqual(guest);
+  for (const _ of [1, 2])
+    expect(await (await team.post(owner, add)).json()).toEqual({
+      members: [guest],
+    });
+  expect((await team.post(owner, { ...add, id: 77 })).status).toBe(409);
+  expect((await team.post(owner, { op: "remove", id: 42 })).status).toBe(409);
+  const deployed = JSON.parse(await readFile(team.file, "utf8"));
+  expect(deployed).toEqual({ ...managed });
+  team.restart();
+  const replacement = await team.login();
+  const renamed = { ...guest, login: "NewLogin" };
+  const a = await team.login(renamed),
+    b = await team.login(renamed);
+  const first = await team.request("/ws", a),
+    second = await team.request("/ws", b);
+  if (
+    !first ||
+    first instanceof Response ||
+    !second ||
+    second instanceof Response
+  )
+    throw Error("Missing session");
+  expect(first.github).toBe(renamed.login);
+  expect(first.teamOwner).toBeUndefined();
+  expect(await (await team.post(replacement, list)).json()).toEqual({
+    members: [renamed],
+  });
+  expect((await team.post(a, remove, { "X-Neuve-Team": "owner" })).status).toBe(
+    403,
+  );
+  const before = team.searches();
+  for (const _ of [1, 2])
+    expect(await (await team.post(replacement, remove)).json()).toEqual({
+      members: [],
+    });
+  expect(team.searches()).toBe(before);
+  expect(first.revoked.aborted && second.revoked.aborted).toBe(true);
+  expect(await team.request("/ws", replacement)).toMatchObject({
+    teamOwner: true,
+  });
+  team.restart();
+  const { path, cookie } = await team.begin();
+  expect(
+    ((await team.request(path, cookie)) as Response).headers.get("location"),
+  ).toContain("denied=1");
+});
+
+test("member management refuses untrusted callers, unsupported lookups and malformed requests before changing access", async () => {
+  const team = await githubTeam();
+  const owner = await team.login();
+  expect((await team.post("", add)).status).toBe(401);
+  for (const headers of [
+    { origin: "https://other.example" },
+    { origin: "" },
+    { host: "other.example" },
+    { "content-type": "text/plain" },
+    { upgrade: "websocket" },
+  ])
+    expect((await team.post(owner, add, headers)).ok).toBe(false);
+  for (const value of [
+    { ...add, login: "a@b.test" },
+    { ...add, login: "../x" },
+    { ...add, owner: true },
+    { op: "remove", id: -1 },
+    { op: "list", pad: "x".repeat(4096) },
+  ])
+    expect((await team.post(owner, value)).status).toBe(400);
+  expect(team.searches()).toBe(0);
+  team.find(async () => new Response(null, { status: 404 }));
+  expect((await team.post(owner, add)).status).toBe(404);
+  team.find(async () => Response.json({ ...guest, type: "Organization" }));
+  expect((await team.post(owner, add)).ok).toBe(false);
+  team.find(async () =>
+    Response.json({ ...guest, type: "User", login: "renamed" }),
+  );
+  expect((await team.post(owner, add)).status).toBe(409);
+  team.find(async () => new Response("private", { status: 429 }));
+  expect((await team.post(owner, add)).status).toBe(503);
+  expect(await (await team.post(owner, list)).json()).toEqual({ members: [] });
+  const plain = await setup();
+  const cookie = await plain.login();
+  expect(
+    (
+      (await plain.request(
+        "/auth/members",
+        cookie,
+        { origin, "content-type": "application/json" },
+        "POST",
+        JSON.stringify(list),
+      )) as Response
+    ).status,
+  ).toBe(403);
+});
+
+test("a recycled GitHub login never transfers a grant and a verified rename survives restart", async () => {
+  const team = await githubTeam();
+  const owner = await team.login();
+  expect((await team.post(owner, add)).status).toBe(200);
+  const newcomer = { ...guest, id: 77 };
+  team.find(async () => Response.json({ ...newcomer, type: "User" }));
+  Object.assign(team.who, newcomer);
+  const { path, cookie } = await team.begin();
+  expect(
+    ((await team.request(path, cookie)) as Response).headers.get("location"),
+  ).toContain("denied=1");
+  expect((await team.post(owner, add)).status).toBe(409);
+  const confirm = { op: "add", ...newcomer };
+  expect((await team.post(owner, confirm)).status).toBe(409);
+  const renamed = { ...guest, login: "NewLogin" };
+  await team.login(renamed);
+  team.restart();
+  const current = await team.login();
+  expect(await (await team.post(current, list)).json()).toEqual({
+    members: [renamed],
+  });
+  expect(await (await team.post(current, confirm)).json()).toEqual({
+    members: [renamed, newcomer],
+  });
+  expect(await team.request("/ws", await team.login(newcomer))).toMatchObject({
+    user: "github-77",
+  });
+});
+
+test("concurrent confirmations share one lookup while revocation prevents a stale grant", async () => {
+  const team = await githubTeam();
+  const owner = await team.login();
+  const resolving = Promise.withResolvers<Response>();
+  const started = Promise.withResolvers<void>();
+  team.find(() => {
+    started.resolve();
+    return resolving.promise;
+  });
+  const adds = [
+    team.post(owner, add),
+    team.post(owner, { ...add, login: "taylor" }),
+  ];
+  await started.promise;
+  expect((await team.post(owner, remove)).status).toBe(200);
+  resolving.resolve(Response.json({ ...guest, type: "User" }));
+  expect((await Promise.all(adds)).map((r) => r.status)).toEqual([409, 409]);
+  expect(team.searches()).toBe(1);
+  expect(await (await team.post(owner, list)).json()).toEqual({ members: [] });
+});
+
+test("linking the stored team closes the admitted member and cannot redirect a write", async () => {
+  const team = await githubTeam();
+  const owner = await team.login();
+  await team.post(owner, add);
+  const member = await team.request("/ws", await team.login(guest));
+  if (!member || member instanceof Response) throw Error("Missing session");
+  const revoked = Promise.withResolvers<void>();
+  member.revoked.addEventListener("abort", () => revoked.resolve(), {
+    once: true,
+  });
+  const roster = join(team.dir, "github-members.json");
+  const saved = await readFile(roster, "utf8");
+  await rename(roster, roster + ".bak");
+  await symlink(roster + ".bak", roster);
+  await revoked.promise;
+  expect((await team.post(owner, remove)).ok).toBe(false);
+  expect(await readFile(roster + ".bak", "utf8")).toBe(saved);
+  expect(team.restart).toThrow();
+});
+
+test.each(["removal", "sign-out", "operator change"])(
+  "an in-flight GitHub add loses to %s",
+  async (change) => {
+    const team = await githubTeam();
+    const owner = await team.login();
+    expect((await team.post(owner, add)).ok).toBe(true);
+    const pending = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<void>();
+    team.find(() => {
+      started.resolve();
+      return pending.promise;
+    });
+    const adding = team.post(owner, add);
+    await started.promise;
+    if (change === "removal")
+      expect((await team.post(owner, remove)).ok).toBe(true);
+    else if (change === "sign-out")
+      await team.request("/auth/logout", owner, { origin }, "POST");
+    else await writeFile(team.file, JSON.stringify(settings));
+    pending.resolve(Response.json({ ...guest, type: "User" }));
+    expect((await adding).ok).toBe(false);
+    if (change === "removal")
+      expect(await (await team.post(owner, list)).json()).toEqual({
+        members: [],
+      });
+    else expect(await team.request("/ws", owner)).toBeUndefined();
+  },
+);
+
+test("a hosted roster cannot carry access across owner, project or origin changes or be repaired by an add", async () => {
+  const team = await githubTeam();
+  const owner = await team.login();
+  await team.post(owner, add);
+  const roster = join(team.dir, "github-members.json");
+  const saved = await readFile(roster, "utf8");
+  expect(saved).not.toContain(settings.clientSecret);
+  const verify = () =>
+    hostedAccess(team.file, "/another", team.stop.signal, fetch, team.dir);
+  expect(verify).toThrow();
+  for (const change of [{ owner: 81 }, { origin: "https://else.example" }]) {
+    await writeFile(team.file, JSON.stringify({ ...managed, ...change }));
+    expect(() =>
+      hostedAccess(team.file, "/project", team.stop.signal, fetch, team.dir),
+    ).toThrow();
+  }
+  await writeFile(team.file, JSON.stringify(managed));
+  await writeFile(roster, "{");
+  expect((await team.post(owner, add)).ok).toBe(false);
+  expect(await readFile(roster, "utf8")).toBe("{");
+  expect(team.restart).toThrow();
 });
