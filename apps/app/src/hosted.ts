@@ -92,8 +92,8 @@ export async function enter(leave: () => void): Promise<boolean> {
 
 /**
  * The service's answer to who is signed in. One that would drop somebody's work may be late, with
- * that person signed in since it was given, so it stands only once a second says the same and the
- * stores haven't changed hands meanwhile.
+ * that person signed in since it was given, so it stands only if a second says the same and the
+ * stores haven't changed hands meanwhile. Throws when the second would drop work and doesn't agree.
  */
 async function ask(): Promise<Response> {
 	for (let before: string | undefined;;) {
@@ -103,6 +103,7 @@ async function ask(): Promise<Response> {
 		const owners = [localStorage, sessionStorage].map((store) => store.getItem(OWNER));
 		const now = JSON.stringify([user, owners]);
 		if (user === null || now === before || owners.every((owner) => !owner || owner === user)) return response;
+		if (before) throw new Error("The server's answers don't agree on who is signed in");
 		before = now;
 	}
 }

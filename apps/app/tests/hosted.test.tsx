@@ -117,6 +117,7 @@ const HOST = "team.example.com";
 const PROJECT = "acme/shop";
 const LINKED = "0123456789abcdef";
 const MODELS = [{ provider: "anthropic", modelId: "claude-opus-5-6", efforts: [] as string[] }];
+const WITHDRAWAL = "This model is no longer available. Choose a model offered by the hosted workspace.";
 
 type Asked = { op: string; request?: { op: string; [key: string]: unknown }; [key: string]: unknown };
 let member: { user: string; github?: string } = { user: "github-42", github: "ana" };
@@ -164,6 +165,9 @@ class Socket extends EventTarget {
 		const reply = () => setTimeout(() => {
 			if (this.readyState !== 1) return;
 			if (!ALLOWED.has(request.op) || ["changes", ...refusing].includes(request.request?.op ?? request.op)) return this.push({ id, ok: false, error: because ?? `Refused ${request.request?.op ?? request.op}` });
+			// As the service does, it takes a new channel's model only while the team offers it.
+			const named = request.op === "create" && request.model as { provider: string; modelId: string } | undefined;
+			if (named && !models.some((model) => model.provider === named.provider && model.modelId === named.modelId)) return this.push({ id, ok: false, error: WITHDRAWAL });
 			this.push({ id, ok: true, value: answer(request) });
 			if (request.request?.op !== "watch") return;
 			this.push({ id, event: {
@@ -833,27 +837,83 @@ test.each([
 	expect(document.querySelector(".ProseMirror")!.textContent).toContain("ben's own words");
 });
 
-test("work goes only once two answers agree and nobody took the browser between them", async () => {
-	const answers: ((response: Response) => void)[] = [];
-	const asks = (count: number) => until(() => answers.length === count);
-	probe = () => new Promise((resolve) => answers.push(resolve));
-	window.localStorage.setItem(OWNER, "github-7");
-	window.localStorage.setItem("ace:pinned-channels", "carol's");
-	const entering = enter(leave);
-	await asks(1);
-	answers[0]!(answered(ana.user));
-	await asks(2);
-	expect(window.localStorage.getItem("ace:pinned-channels")).toBe("carol's");
-	// Ben signs in while the page asks again, so the second answer is late as well.
-	become({ [OWNER]: ben.user, "ace:pinned-channels": "ben's" });
-	answers[1]!(answered(ana.user));
-	await asks(3);
-	expect(window.localStorage.getItem("ace:pinned-channels")).toBe("ben's");
-	// A service that can't say leaves everything as it is.
-	answers[2]!(new Response("Bad gateway", { status: 502 }));
-	expect(entering).rejects.toThrow("502");
+/** A service that gives each of `answers` in turn, over and over, and gives up long after a page should have. */
+function turns(...answers: (() => Response)[]) {
+	let asks = 0;
+	return () => asks < 12 ? answers[asks++ % answers.length]!() : new Response("Unavailable", { status: 503 });
+}
+const stored = () => ({ local: { ...window.localStorage }, session: { ...window.sessionStorage } });
+/** Fills this browser's stores with Ben's work. */
+function bens() {
+	drafted("ben's own words", ben.user);
+	for (const store of [window.localStorage, window.sessionStorage]) store.setItem(OWNER, ben.user);
+	window.sessionStorage.setItem("ace:mark", "ben's");
+	return stored();
+}
+
+test.each([
+	["someone else, then nobody", () => answered(ana.user), () => denied(401)],
+	["nobody, then someone else", () => denied(403), () => answered(ana.user)],
+	["two other people", () => answered(ana.user), () => answered("github-7")],
+	["someone else, then fail", () => answered(ana.user), () => new Response("Bad gateway", { status: 502 })],
+])("answers that name %s are asked for twice at most and erase nothing", async (_, first, second) => {
+	const before = bens();
+	probe = turns(first, second);
+	fetched.mockClear();
+	const outcome = await enter(leave).then(() => "entered", () => "refused");
+	expect(fetched).toHaveBeenCalledTimes(2);
+	expect(outcome).toBe("refused");
+	expect(stored()).toEqual(before);
+});
+
+test("a page whose answers disagree waits as for a server it can't reach, then opens with the work intact", async () => {
+	const before = bens();
+	probe = turns(() => answered(ana.user), () => denied(401));
+	fetched.mockClear();
+	await load(`/?channel=${LINKED}`);
+	const asks = fetched.mock.calls.length;
+	expect(document.body.textContent).toContain(`Can't reach ${HOST}. Reconnecting…`);
+	// Only the page's own retry asks again.
+	await until(() => fetched.mock.calls.length > asks);
 	await settle();
-	expect({ ...window.localStorage }).toEqual({ [OWNER]: ben.user, "ace:pinned-channels": "ben's" });
+	const after = fetched.mock.calls.length;
+	const left = stored();
+	member = ben;
+	probe = signedIn;
+	// A browser opens the page's connection only once it knows whose page it is.
+	await until(() => !document.body.textContent!.includes("Can't reach"));
+	sockets.at(-1)!.end();
+	await until(() => document.querySelector(".ProseMirror"));
+	entered = ben.user;
+	expect([asks, after]).toEqual([2, 4]);
+	expect(left).toEqual(before);
+	expect(document.querySelector(".ProseMirror")!.textContent).toContain("ben's own words");
+});
+
+test("a second answer that names the stores' owner opens their page and erases nothing", async () => {
+	const before = bens();
+	probe = turns(() => denied(401), () => answered(ben.user));
+	fetched.mockClear();
+	expect(await enter(leave)).toBe(true);
+	entered = ben.user;
+	expect(fetched).toHaveBeenCalledTimes(2);
+	expect(stored()).toEqual(before);
+});
+
+test("two answers that agree erase nothing once someone else took the browser between them", async () => {
+	const answers: ((response: Response) => void)[] = [];
+	probe = () => answers.length < 2 ? new Promise((resolve) => answers.push(resolve)) : new Response("Unavailable", { status: 503 });
+	window.localStorage.setItem(OWNER, "github-7");
+	fetched.mockClear();
+	const entering = enter(leave).then(() => "entered", () => "refused");
+	await until(() => answers.length === 1);
+	answers[0]!(answered(ana.user));
+	await until(() => answers.length === 2);
+	const before = bens();
+	answers[1]!(answered(ana.user));
+	expect(await entering).toBe("refused");
+	expect(fetched).toHaveBeenCalledTimes(2);
+	expect(stored()).toEqual(before);
 });
 
 test("signing out or in as someone else still clears the browser, and the same person is asked for once", async () => {
@@ -1191,6 +1251,119 @@ test("someone the service no longer names goes by a neutral label, never an ID o
 	expect(rows.map(({ id, login }) => [id, login])).toEqual([["github-7", "Teammate"], ["github-8", "Teammate"]]);
 	expect(githubPicture(rows[0]!.login, 40)).toBeUndefined();
 	expect(unnamed("agent@exports")).toBe("agent@exports");
+});
+
+const PRIMARY = { provider: "studio", modelId: "primary", efforts: [] as string[] };
+const SECONDARY = { provider: "studio", modelId: "secondary", efforts: [] as string[] };
+const named = (model: typeof PRIMARY) => ({ provider: model.provider, modelId: model.modelId });
+const creates = () => asked.filter((value) => value.op === "create");
+const submit = () => act(async () => button("Send")!.click());
+/** Types a prompt on the Dashboard while its picker shows `saved`, picked on an earlier visit. */
+async function prompt(saved: typeof PRIMARY, shows = saved.modelId) {
+	pick(`${saved.provider}/${saved.modelId}`);
+	await open("/#dashboard");
+	await until(() => button(shows));
+	const editor = await paste();
+	await until(() => !button("Send")!.hasAttribute("disabled"));
+	return editor;
+}
+
+// The picker names where a prompt goes, so nothing but the person may send it anywhere else.
+test.each([["unseen", false], ["seen on coming back to the page", true]])("a pick withdrawn before Send, %s, is refused with the words kept, and another pick sends them", async (_, seen) => {
+	models = [PRIMARY, SECONDARY];
+	const editor = await prompt(PRIMARY);
+	models = [SECONDARY];
+	if (seen) {
+		asked = [];
+		await act(async () => void window.dispatchEvent(new window.Event("focus")));
+		await until(() => asked.some((value) => value.op === "models"));
+		await settle();
+	}
+	asked = [];
+	expect(button("primary")).toBeDefined();
+	await submit();
+	await until(() => creates().length);
+	await settle();
+	expect(creates().map((value) => value.model)).toEqual([named(PRIMARY)]);
+	expect(sent("ask")).toBeUndefined();
+	expect(document.body.textContent).toContain(WITHDRAWAL);
+	expect(editor.textContent).toContain("add the export");
+	// The options are asked for again, and the pick stays until the person makes another.
+	expect(asked.at(-1)!.op).toBe("models");
+	await act(async () => button("primary")!.click());
+	await until(() => document.querySelector("[role=option]"));
+	asked = [];
+	await act(async () => [...document.querySelectorAll<HTMLElement>("[role=option]")].find((option) => option.textContent === "secondary")!.click());
+	await until(() => button("secondary"));
+	await submit();
+	await until(() => sent("ask"));
+	expect(creates().map((value) => value.model)).toEqual([named(SECONDARY)]);
+});
+
+test.each([["still offered", [PRIMARY, SECONDARY], named(PRIMARY)], ["withdrawn", [SECONDARY], undefined]] as const)("from the channels page, which shows no picker, a channel starts on a saved pick only while it is offered: %s", async (_, offered, model) => {
+	models = [...offered];
+	pick("studio/primary");
+	await open("/#channels");
+	await start();
+	expect(document.body.textContent).not.toContain(WITHDRAWAL);
+	expect(creates().map((value) => value.model)).toEqual([model]);
+});
+
+test("a prompt goes to the shown model when the team's models can't be read again", async () => {
+	models = [PRIMARY, SECONDARY];
+	await prompt(PRIMARY);
+	refusing = ["models"];
+	asked = [];
+	await submit();
+	await until(() => sent("ask"));
+	expect(creates().map((value) => value.model)).toEqual([named(PRIMARY)]);
+});
+
+test("a pick withdrawn before the page opened shows Automatic, and the prompt stays on it once shown", async () => {
+	models = [SECONDARY];
+	await prompt(PRIMARY, "Automatic");
+	expect(document.body.textContent).not.toContain("primary");
+	models = [PRIMARY, SECONDARY];
+	asked = [];
+	await act(async () => void window.dispatchEvent(new window.Event("focus")));
+	await until(() => asked.some((value) => value.op === "models"));
+	await settle();
+	expect(button("Automatic")).toBeDefined();
+	await submit();
+	await until(() => sent("ask"));
+	expect(creates().map((value) => value.model)).toEqual([undefined]);
+});
+
+/** Picks a model in another of this person's tabs. */
+const pickElsewhere = (model: typeof PRIMARY) => act(async () => {
+	pick(`${model.provider}/${model.modelId}`);
+	// The stored setting listens on the runtime's own global.
+	globalThis.dispatchEvent(Object.assign(new RuntimeEvent("storage"), { key: `ace:last-model:${host.url}` }));
+});
+
+test("a pick in another tab leaves a prompt under way on its own model", async () => {
+	models = [PRIMARY, SECONDARY];
+	await prompt(PRIMARY);
+	await pickElsewhere(SECONDARY);
+	asked = [];
+	expect(button("primary")).toBeDefined();
+	await submit();
+	await until(() => sent("ask"));
+	expect(creates().map((value) => value.model)).toEqual([named(PRIMARY)]);
+});
+
+test("on a person's own host the picker still follows their latest pick in any tab", async () => {
+	models = [PRIMARY, SECONDARY];
+	probe = () => new Response("ok");
+	expect(await enter(leave)).toBe(true);
+	pick("studio/primary");
+	const element = document.createElement("div");
+	document.body.append(element);
+	root = createRoot(element);
+	await act(async () => root!.render(<Dashboard project={shop()} repos={[]} channels={[]} user="ana" people={{}} presence={undefined} attention={new Map()} local connected onInit={async () => {}} onProject={() => {}} onRemove={() => {}} onChannel={() => {}} onCreate={async () => {}} team={{ check() {} }} />));
+	await until(() => button("primary"));
+	await pickElsewhere(SECONDARY);
+	await until(() => button("secondary"));
 });
 
 test("the dashboard says who reads a new channel and lists the team's one model", async () => {

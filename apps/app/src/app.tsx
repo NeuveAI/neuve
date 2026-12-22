@@ -40,7 +40,7 @@ import { chosen, deployed, gateway, remember } from "./address";
 import { type Attention, glow, useAttention } from "./attention";
 import { ArchiveChannel } from "./archive-channel";
 import { Channel, ChannelDetails, type ChannelDraft } from "./channel";
-import { lastModel } from "./composer";
+import { lastModel, modelRef } from "./composer";
 import { useCompute } from "./compute";
 import { Dashboard } from "./dashboard";
 import { DeleteChannel } from "./delete-channel";
@@ -894,6 +894,7 @@ export function App() {
 		target = current,
 		cloud = false,
 		items?: GitHubExternalRef[],
+		pick?: string,
 	): Promise<void> {
 		if (!target || !connected || creating.current) return;
 		if (target.host !== hello.host) return startSetup(target, { text, onCreated, items });
@@ -904,7 +905,7 @@ export function App() {
 				project: target.path,
 				...(items?.length ? { items } : {}),
 				// A cloud channel's models are the compute service's, which this host's pick may lack.
-				...(cloud ? { cloud } : { model: await lastModel() }),
+				...(cloud ? { cloud } : { model: pick ? modelRef(pick) : lastModel(teamModels.models) }),
 			});
 			if (cloud) {
 				onCreated?.();
@@ -1278,7 +1279,7 @@ export function App() {
 									onOpen={hosted ? undefined : () => void choose()}
 									onClone={hosted ? undefined : cloneUrl}
 									onChannel={select}
-									onCreate={(text, onCreated, cloud, items) => create(text, onCreated, current, cloud, items)}
+									onCreate={(text, onCreated, cloud, items, pick) => create(text, onCreated, current, cloud, items, pick)}
 									onProviders={hosted ? undefined : () => setSettings("providers")}
 									team={teamModels}
 									cloud={local && !!current.repo && !!compute?.enabled}

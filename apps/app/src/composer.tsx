@@ -63,19 +63,22 @@ const UNKNOWN_MODES = [{ id: "chat", name: "Chat", placeholder: "Message the cha
 /** The latest pick in this client, as `provider/id` or `auto`; new channels start on it. */
 export const LAST_MODEL = `ace:last-model:${host.url}`;
 
+/** The model a picker's `provider/id` names, or undefined for `auto`. */
+export function modelRef(pick: string): ModelRef | undefined {
+	if (pick === "auto") return;
+	const [provider, ...rest] = pick.split("/");
+	return { provider: provider!, modelId: rest.join("/") };
+}
+
 /**
- * The model a new channel starts on, or undefined for Automatic. A team can withdraw a model after
- * it was picked here, so on a hosted service only a pick it still offers counts.
+ * The model a channel starts on where no picker shows one, or undefined for Automatic. A hosted
+ * service's team can withdraw a model after it was picked here, so only a pick in `offered` counts.
  */
-export async function lastModel(): Promise<ModelRef | undefined> {
+export function lastModel(offered?: readonly ModelOption[]): ModelRef | undefined {
 	try {
 		const value: unknown = JSON.parse(localStorage.getItem(LAST_MODEL) || "null");
-		if (typeof value !== "string" || value === "auto") return;
-		const offered = !hosted
-			|| (await host.request<ModelOption[]>({ op: "models" })).some((model) => key(model) === value);
-		if (!offered) return;
-		const [provider, ...rest] = value.split("/");
-		return { provider: provider!, modelId: rest.join("/") };
+		if (typeof value !== "string" || (offered && !offered.some((model) => key(model) === value))) return;
+		return modelRef(value);
 	} catch {
 		return;
 	}
