@@ -1,7 +1,8 @@
 import { type ComponentProps, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, Input } from "@ace/ui";
-import { IconArrowUpMicro, IconChevronRight, IconHome } from "@ace/ui/icons";
+import { IconArrowUpMicro, IconChevronRight, IconHome, IconX } from "@ace/ui/icons";
 import type { FolderListing } from "@ace/host/protocol";
 
 import { desktop } from "./desktop";
@@ -10,6 +11,33 @@ import { Problem, Status, TextRow } from "./settings-layout";
 
 /** A path for `name` inside `folder`, which may be the root. */
 export const inside = (folder: string, name: string) => `${folder.replace(/\/+$/, "")}/${name}`;
+
+/** A path on one line. One too long for its place loses its start, so its last folder still shows. */
+export function PathEnd({ children, className = "" }: { children: string; className?: string }) {
+	return (
+		<span className={`truncate text-left [direction:rtl] ${className}`}>
+			<bdi dir="ltr">{children}</bdi>
+		</span>
+	);
+}
+
+/** A field for a path that shows the path's end until it is focused. `className` sizes the whole field. */
+export function PathInput({ className = "", ...props }: ComponentProps<typeof Input>) {
+	return (
+		<div className={`relative min-w-0 ${className}`}>
+			<Input
+				{...props}
+				className="peer transition-none not-focus:text-transparent forced-colors:not-focus:text-[FieldText]"
+			/>
+			<span
+				aria-hidden
+				className="pointer-events-none absolute inset-x-2.25 inset-y-0 flex items-center text-base peer-focus:hidden peer-disabled:opacity-50 md:text-xs/relaxed forced-colors:hidden"
+			>
+				<PathEnd className="flex-1">{String(props.value ?? "")}</PathEnd>
+			</span>
+		</div>
+	);
+}
 
 /** The folder, then each folder above it, then home, so a missing folder opens at the nearest one left. */
 function nearest(start?: string): (string | undefined)[] {
@@ -26,7 +54,7 @@ function nearest(start?: string): (string | undefined)[] {
 function crumbs(path: string) {
 	const names = path.split("/").filter(Boolean);
 	return [
-		{ name: "/", path: "/" },
+		{ name: "Root", path: "/" },
 		...names.map((name, index) => ({ name, path: `/${names.slice(0, index + 1).join("/")}` })),
 	];
 }
@@ -63,8 +91,12 @@ export function FolderChooser({ title, action = "Choose", start, onChoose, onClo
 	const [loading, setLoading] = useState(true);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
+	/** The new folder's name while the person types it. */
+	const [naming, setNaming] = useState<string>();
 	const asked = useRef(0);
 	const search = useRef<HTMLInputElement>(null);
+	const newFolder = useRef<HTMLButtonElement>(null);
+	const nameField = useRef<HTMLInputElement>(null);
 	const list = useRef<HTMLDivElement>(null);
 
 	/** Shows the first of `paths` the host can read. Only the latest request changes the view. */
@@ -130,6 +162,32 @@ export function FolderChooser({ title, action = "Choose", start, onChoose, onClo
 		}
 	}
 
+	/** Makes a folder in the listed one and opens it. Choosing it stays a separate step. */
+	async function create() {
+		const name = naming?.trim();
+		if (!name || !listing || busy || loading) return;
+		setBusy(true);
+		setError("");
+		try {
+			const { path } = await host.request<{ path: string }>({ op: "folder-create", parent: listing.path, name });
+			setNaming(undefined);
+			void browse(path, listing.path);
+		} catch (error) {
+			setError((error as Error).message);
+			nameField.current?.focus();
+		}
+		setBusy(false);
+	}
+
+	function stopNaming() {
+		if (busy) return;
+		flushSync(() => {
+			setNaming(undefined);
+			setError("");
+		});
+		newFolder.current?.focus();
+	}
+
 	const folder = (name: string) => (
 		<li key={name}>
 			<button
@@ -185,7 +243,7 @@ export function FolderChooser({ title, action = "Choose", start, onChoose, onClo
 						<ol className="flex min-h-6.5 flex-wrap items-center text-xs">
 							{trail.map(({ name, path }, index) => (
 								<li key={path} className="flex min-w-0 items-center">
-									{index > 1 && <span aria-hidden>/</span>}
+									{index > 0 && <span aria-hidden>/</span>}
 									{index === trail.length - 1
 										? (
 											<span aria-current="location" className="px-1 font-medium wrap-anywhere">
@@ -207,31 +265,94 @@ export function FolderChooser({ title, action = "Choose", start, onChoose, onClo
 						</ol>
 					</nav>
 				</div>
-				<Input
-					ref={search}
-					aria-label="Filter folders or paste a path"
-					placeholder="Filter or paste a path"
-					autoComplete="off"
-					autoCapitalize="off"
-					spellCheck={false}
-					value={query}
-					disabled={busy}
-					onChange={(event) => {
-						setQuery(event.target.value);
-						setError("");
-					}}
-					onKeyDown={(event) => {
-						if (event.nativeEvent.isComposing) return;
-						if (event.key === "ArrowDown") {
-							event.preventDefault();
-							list.current?.querySelector("button")?.focus();
-						}
-						if (event.key !== "Enter") return;
-						event.preventDefault();
-						if (typed) void browse(typed);
-						else if (filter && plain[0]) void browse(inside(listing!.path, plain[0]));
-					}}
-				/>
+				{naming === undefined
+					? (
+						<div className="flex min-w-0 gap-2">
+							<Input
+								ref={search}
+								aria-label="Filter folders or paste a path"
+								placeholder="Filter or paste a path"
+								autoComplete="off"
+								autoCapitalize="off"
+								spellCheck={false}
+								value={query}
+								disabled={busy}
+								onChange={(event) => {
+									setQuery(event.target.value);
+									setError("");
+								}}
+								onKeyDown={(event) => {
+									if (event.nativeEvent.isComposing) return;
+									if (event.key === "ArrowDown") {
+										event.preventDefault();
+										list.current?.querySelector("button")?.focus();
+									}
+									if (event.key !== "Enter") return;
+									event.preventDefault();
+									if (typed) void browse(typed);
+									else if (filter && plain[0]) void browse(inside(listing!.path, plain[0]));
+								}}
+							/>
+							<Button
+								ref={newFolder}
+								variant="outline"
+								disabled={busy || loading || !listing}
+								onClick={() => {
+									setQuery("");
+									setError("");
+									setNaming("");
+								}}
+							>
+								New folder
+							</Button>
+						</div>
+					)
+					: (
+						<form
+							className="flex min-w-0 items-center gap-2"
+							onSubmit={(event) => {
+								event.preventDefault();
+								// React would carry this on to a form the chooser was opened from.
+								event.stopPropagation();
+								void create();
+							}}
+							onKeyDown={(event) => {
+								if (event.key !== "Escape") return;
+								// Escape cancels the new folder before it reaches the dialog.
+								event.stopPropagation();
+								stopNaming();
+							}}
+						>
+							<Input
+								ref={nameField}
+								autoFocus
+								aria-label="New folder name"
+								placeholder="Folder name"
+								autoComplete="off"
+								autoCapitalize="off"
+								spellCheck={false}
+								value={naming}
+								readOnly={busy}
+								onChange={(event) => {
+									setNaming(event.target.value);
+									setError("");
+								}}
+							/>
+							<Button type="submit" disabled={busy || loading || !naming.trim()}>
+								{busy ? "Creating…" : "Create"}
+							</Button>
+							<Button
+								variant="ghost"
+								size="icon-sm"
+								aria-label="Cancel new folder"
+								title="Cancel new folder"
+								disabled={busy}
+								onClick={stopNaming}
+							>
+								<IconX aria-hidden />
+							</Button>
+						</form>
+					)}
 				<div
 					key={listing?.path}
 					ref={list}
@@ -274,12 +395,10 @@ export function FolderChooser({ title, action = "Choose", start, onChoose, onClo
 					<Button variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
 					<Button
 						className="min-w-0 shrink"
-						disabled={busy || loading || !target}
+						disabled={busy || loading || !target || naming !== undefined}
 						onClick={() => void choose()}
 					>
-						<span className="truncate">
-							{action} {typed ?? trail.at(-1)?.name ?? "folder"}
-						</span>
+						{action} <PathEnd>{typed ?? trail.at(-1)?.name ?? "folder"}</PathEnd>
 					</Button>
 				</DialogFooter>
 			</DialogContent>
@@ -331,14 +450,15 @@ export function ChooseFolder({ title, start, onChoose, onError, disabled, ...pro
  * `reset` offers a way back to the default, saved as an empty value.
  */
 export function FolderRow({ footer, onSave, reset, ...props }:
-	& Omit<ComponentProps<typeof TextRow>, "control">
+	& Omit<ComponentProps<typeof TextRow>, "control" | "field">
 	& { reset?: boolean })
 {
 	const [error, setError] = useState("");
 	return (
 		<TextRow
 			{...props}
-			className="h-7 w-48 text-xs @xl:w-64"
+			field={PathInput}
+			className="w-48 *:text-xs @min-[40rem]:w-64"
 			title={props.saved}
 			footer={(footer || error) && (
 				<>

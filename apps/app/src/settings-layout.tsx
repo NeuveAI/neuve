@@ -1,4 +1,4 @@
-import { type ComponentProps, type ReactNode, useState } from "react";
+import { type ComponentProps, type ComponentType, type ReactNode, useState } from "react";
 
 import { Button, Input } from "@ace/ui";
 import type { CredentialStatus } from "@ace/host/protocol";
@@ -72,13 +72,14 @@ export function Value({ children }: { children: ReactNode }) {
 }
 
 /** A text setting saved explicitly; Save appears once the draft differs from the saved value. */
-export function TextRow({ label, description, saved, onSave, control, footer, disabled, ...props }:
+export function TextRow({ label, description, saved, onSave, field: Field = Input, control, footer, disabled, ...props }:
 	& Omit<ComponentProps<typeof Input>, "value" | "onChange" | "onSubmit">
 	& {
 		label: string;
 		description?: ReactNode;
 		saved?: string;
 		onSave: (value: string) => Promise<void>;
+		field?: ComponentType<ComponentProps<typeof Input>>;
 		/** Another way to set the value; `save` saves what it is given and rejects if that fails. */
 		control?: (save: (value: string) => Promise<void>) => ReactNode;
 		footer?: ReactNode;
@@ -105,6 +106,33 @@ export function TextRow({ label, description, saved, onSave, control, footer, di
 		}
 	}
 
+	const form = (
+		<form
+			className="flex max-w-full min-w-0 gap-2"
+			onSubmit={(event) => {
+				event.preventDefault();
+				void submit();
+			}}
+		>
+			<Field
+				spellCheck={false}
+				aria-label={label}
+				className="h-7 w-64 text-xs"
+				value={value}
+				disabled={locked}
+				onChange={(event) => setDraft(event.target.value)}
+				onKeyDown={(event) => {
+					if (event.key !== "Escape" || draft === undefined) return;
+					// Escape discards the draft before it reaches the dialog.
+					event.stopPropagation();
+					setDraft(undefined);
+				}}
+				{...props}
+			/>
+			{dirty && <Button type="submit" disabled={locked}>Save</Button>}
+		</form>
+	);
+
 	return (
 		<Row
 			label={label}
@@ -116,31 +144,15 @@ export function TextRow({ label, description, saved, onSave, control, footer, di
 				</>
 			)}
 		>
-			<form
-				className="flex max-w-full min-w-0 gap-2"
-				onSubmit={(event) => {
-					event.preventDefault();
-					void submit();
-				}}
-			>
-				<Input
-					spellCheck={false}
-					aria-label={label}
-					className="h-7 w-64 text-xs"
-					value={value}
-					disabled={locked}
-					onChange={(event) => setDraft(event.target.value)}
-					onKeyDown={(event) => {
-						if (event.key !== "Escape" || draft === undefined) return;
-						// Escape discards the draft before it reaches the dialog.
-						event.stopPropagation();
-						setDraft(undefined);
-					}}
-					{...props}
-				/>
-				{dirty && <Button type="submit" disabled={locked}>Save</Button>}
-			</form>
-			{control?.(save)}
+			{control
+				? (
+					// Beside the label, extra controls wrap before they squeeze it.
+					<div className="flex min-w-0 flex-wrap items-center gap-2 @md:max-w-84 @md:justify-end @min-[40rem]:max-w-none">
+						{form}
+						{control(save)}
+					</div>
+				)
+				: form}
 		</Row>
 	);
 }

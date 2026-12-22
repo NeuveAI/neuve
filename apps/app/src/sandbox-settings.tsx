@@ -45,14 +45,13 @@ function budgetOf(text: string) {
 }
 
 /** Where agents run, and what turning sandboxes off does. */
-function effect({ available, hosted }: VmStorage) {
+function effect({ available, enabled, hosted }: VmStorage) {
 	if (hosted) {
-		return available
-			? "Off pauses agents. Chat keeps working."
-			: "No VM runtime is available, so agents are paused. Chat keeps working.";
+		return `${enabled ? "Off pauses new agent starts" : "New agent starts are paused"}. Running agents and chat continue.`;
 	}
-	return available
-		? `For new channels. Off runs their agents directly on ${here}, with your permissions.`
+	if (available) return `For new channels. Off runs their agents directly on ${here}, with your permissions.`;
+	return enabled
+		? "No VM runtime is available. New channels can't start until it returns or you turn this off."
 		: `No VM runtime is available, so new channels' agents run directly on ${here}, with your permissions.`;
 }
 
@@ -96,6 +95,7 @@ export function Sandboxes({ active, offline }: { active: boolean; offline: boole
 	const { storage, error, reading, refresh, configure } = useSandboxes(active);
 	const [action, setAction] = useState<{ busy?: boolean; error?: string }>({});
 	const budget = storage?.budgetBytes ?? null;
+	const retry = !!(error || storage?.problem);
 	const running = storage?.guests.filter((guest) => guest.running).length ?? 0;
 
 	async function toggle(enabled: boolean) {
@@ -119,7 +119,8 @@ export function Sandboxes({ active, offline }: { active: boolean; offline: boole
 				<Switch
 					aria-labelledby="sandboxes-label"
 					checked={!!storage?.enabled}
-					disabled={!storage || offline || action.busy}
+					// Without a runtime the host refuses on, but always accepts off.
+					disabled={!storage || offline || action.busy || (!storage.available && !storage.enabled)}
 					onCheckedChange={(enabled) => void toggle(enabled)}
 				/>
 			</Row>
@@ -148,7 +149,7 @@ export function Sandboxes({ active, offline }: { active: boolean; offline: boole
 					storage.bytes === null
 						? "Size unknown"
 						: `${size(storage.bytes)}${budget === null ? "" : ` of ${size(budget)}`}`,
-					storage.guests.length ? count(storage.guests.length) : "No sandboxes",
+					storage.guests.length ? count(storage.guests.length) : !storage.problem && "No sandboxes",
 					running > 0 && `${running} running`,
 				].filter(Boolean).join(" · ")}
 				footer={
@@ -162,7 +163,11 @@ export function Sandboxes({ active, offline }: { active: boolean; offline: boole
 					</>
 				}
 			>
-				{error && !offline && <Button variant="outline" onClick={refresh}>Try again</Button>}
+				{!offline && (retry || storage?.guests.length === 0) && (
+					<Button variant="outline" onClick={refresh}>
+						{reading ? "Measuring…" : retry ? "Try again" : "Refresh"}
+					</Button>
+				)}
 				{storage && (
 					<Manage storage={storage} reading={!!reading} error={error} offline={offline} onRefresh={refresh} />
 				)}
@@ -174,6 +179,8 @@ export function Sandboxes({ active, offline }: { active: boolean; offline: boole
 /**
  * Lists the sandboxes by storage folder and prunes or purges the ones a person picks. Nothing is
  * picked for them, and a sandbox that starts running leaves the pick. Closing it stops no cleanup.
+ * A failed read locks cleanup, since its list may be old. When only some storage could not be
+ * measured, the sandboxes that were can still be cleaned.
  */
 function Manage({ storage, reading, error, offline, onRefresh }: {
 	storage: VmStorage;
@@ -188,7 +195,7 @@ function Manage({ storage, reading, error, offline, onRefresh }: {
 	const [action, setAction] = useState<{ busy?: "prune" | "purge"; error?: string; done?: VmCleanup }>({});
 	const { guests, available } = storage;
 	const chosen = guests.filter((guest) => !guest.running && picked.has(guest.key));
-	const locked = offline || reading || !available || !!action.busy || !chosen.length;
+	const locked = offline || reading || !!error || !available || !!action.busy || !chosen.length;
 	const folders = [...new Set(guests.map((guest) => guest.folder))];
 
 	function show() {
@@ -234,8 +241,8 @@ function Manage({ storage, reading, error, offline, onRefresh }: {
 					<DialogHeader>
 						<DialogTitle>Sandboxes</DialogTitle>
 						<DialogDescription>
-							Prune removes those with no unsaved drafts or commits. Purge saves that work first, then
-							removes them too.
+							Prune removes those with no unsaved drafts or commits. Purge saves that work in the project
+							first, then removes them too. Both delete ignored files and caches.
 						</DialogDescription>
 					</DialogHeader>
 					{guests.length > 0
@@ -273,7 +280,7 @@ function Manage({ storage, reading, error, offline, onRefresh }: {
 								})}
 							</div>
 						)
-						: <Status>No sandboxes</Status>}
+						: !storage.problem && <Status>No sandboxes</Status>}
 					{action.done && (
 						<div className="flex flex-col gap-1">
 							<Status>
@@ -290,9 +297,10 @@ function Manage({ storage, reading, error, offline, onRefresh }: {
 						</div>
 					)}
 					{action.error && <Problem>{action.error}</Problem>}
-					{error && !offline && <Problem>{error}</Problem>}
+					{!offline && (error || storage.problem) && <Problem>{error || storage.problem}</Problem>}
 					<DialogFooter className="sm:items-center">
-						<div className="sm:mr-auto">
+						<div className="flex items-center gap-2 sm:mr-auto">
+							<Button variant="outline" disabled={offline || !!action.busy} onClick={onRefresh}>Refresh</Button>
 							<Status>
 								{offline
 									? "Waiting for Neuve Helper…"
@@ -316,8 +324,9 @@ function Manage({ storage, reading, error, offline, onRefresh }: {
 							<DialogHeader>
 								<DialogTitle>Purge {count(chosen.length)}?</DialogTitle>
 								<DialogDescription>
-									Drafts and commits are saved first, and a sandbox whose work can't be saved is kept.
-									Everything else in them, such as other files and caches, is lost.
+									Drafts and commits are saved in the project first. Each chat restores them when it next
+									runs, or says where they are if its branch has moved on. A sandbox whose work can't be
+									saved is kept. Ignored files, caches and everything else in them are lost.
 								</DialogDescription>
 							</DialogHeader>
 							<DialogFooter>

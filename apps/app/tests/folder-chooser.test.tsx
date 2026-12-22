@@ -1,6 +1,7 @@
 // Why: a folder setting must be settable without typing, and only a confirmed choice may be saved.
 // A missing folder, a slow or failed reply and a refused choice must each leave the person able to
-// go on, and Escape in the chooser must not close the settings or clone form behind it.
+// go on, and Escape in the chooser must not close the settings or clone form behind it. Making a
+// folder must never choose it or submit the form behind the chooser.
 import { afterEach, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
 
@@ -29,7 +30,7 @@ for (const name of ["customElements", "HTMLElement", "HTMLInputElement", "Elemen
 	Object.assign(globalThis, { [name]: window[name as keyof typeof window] });
 }
 
-const tree: Record<string, string[]> = {
+const folders: Record<string, string[]> = {
 	"/": ["Users", "Volumes"],
 	"/Users": ["ana"],
 	"/Users/ana": [".config", "code", "empty"],
@@ -39,6 +40,7 @@ const tree: Record<string, string[]> = {
 	"/Volumes": ["LaCie Blu"],
 	"/Volumes/LaCie Blu": [],
 };
+let tree = structuredClone(folders);
 const HOME = "/Users/ana";
 type Sent = { op: string; path?: string; [key: string]: unknown };
 const sent: Sent[] = [];
@@ -64,6 +66,15 @@ mock.module("../src/host", () => ({
 				return { providers: [], models: [], plugins: [], model: null, lanesFolder: "/Volumes/LaCie Blu", branchPrefix: "neuve" };
 			}
 			if (request.op === "preferences" && refusal) throw new Error(refusal);
+			if (request.op === "folder-create") {
+				const { parent, name } = request as unknown as { parent: string; name: string };
+				const path = `${parent === "/" ? "" : parent}/${name}`;
+				await held.get(path);
+				if (tree[path]) throw new Error("That name is already in use. Choose another name.");
+				tree[parent]!.push(name);
+				tree[path] = [];
+				return { path };
+			}
 			if (request.op !== "folders") return;
 			if (unreachable) throw new Error("Not connected to the host");
 			const path = (request.path ?? "~").replace(/^~/, HOME);
@@ -92,6 +103,7 @@ afterEach(async () => {
 	root = undefined;
 	document.body.replaceChildren();
 	sent.length = 0;
+	tree = structuredClone(folders);
 	held.clear();
 	projects = "~/code";
 	refusal = undefined;
@@ -264,8 +276,8 @@ test("a clone's destination is chosen in a browser and keeps the repository's na
 	);
 	await type(document.querySelector<HTMLInputElement>("input[placeholder='https://github.com/owner/name']")!, "https://github.com/owner/name");
 	await click("Choose another folder…");
-	await click("/");
-	await click("Choose /");
+	await click("Root");
+	await click("Choose Root");
 	expect(cloned).toEqual([]);
 	button("Clone to /name");
 	await click("Choose another folder…");
@@ -274,6 +286,83 @@ test("a clone's destination is chosen in a browser and keeps the repository's na
 	expect(dialogs()).toBe(1);
 	await click("Clone to /name");
 	expect(cloned).toEqual([["https://github.com/owner/name", "/name"]]);
+});
+
+const NAME = "New folder name";
+const created = () => sent.filter((request) => request.op === "folder-create");
+/** Enter in a field submits its form, which jsdom leaves to the caller. */
+const enter = async (field: HTMLInputElement) => {
+	await act(async () => field.form!.requestSubmit());
+	await settle();
+};
+
+test("a new folder needs only a name, opens once made and is saved only when chosen", async () => {
+	await settings();
+	await click("Choose lanes folder…");
+	await click("New folder");
+	expect(document.activeElement).toBe(input(NAME));
+	expect(button("Create").disabled).toBe(true);
+	await type(input(NAME), " lanes ");
+	expect(button("Choose LaCie Blu").disabled).toBe(true);
+	let release!: () => void;
+	held.set("/Volumes/LaCie Blu/lanes", new Promise<void>((resolve) => release = resolve));
+	await enter(input(NAME));
+	expect(button("Creating…").disabled).toBe(true);
+	await enter(input(NAME));
+	await press(input(NAME), "Escape");
+	expect(dialogs()).toBe(2);
+	await act(async () => release());
+	await settle();
+	expect(created()).toEqual([{ op: "folder-create", parent: "/Volumes/LaCie Blu", name: "lanes" }]);
+	expect(at()).toBe("/Volumes/LaCie Blu/lanes");
+	expect(document.activeElement?.getAttribute("aria-label")).toBe("Folders in /Volumes/LaCie Blu/lanes");
+	expect(saves()).toEqual([]);
+	await click("Choose lanes");
+	expect(saves()).toEqual([{ op: "preferences", lanesFolder: "/Volumes/LaCie Blu/lanes" }]);
+});
+
+test("a new folder can be cancelled, and a refused name can be corrected", async () => {
+	await settings();
+	await click("Choose projects folder…");
+	await click("New folder");
+	await type(input(NAME), "ace");
+	await press(input(NAME), "Escape");
+	expect(dialogs()).toBe(2);
+	expect(document.activeElement).toBe(button("New folder"));
+	await click("New folder");
+	expect(input(NAME).value).toBe("");
+	await type(input(NAME), "other");
+	await click("Cancel new folder");
+	expect(document.activeElement).toBe(button("New folder"));
+	expect(created()).toEqual([]);
+	await click("New folder");
+	await type(input(NAME), "ace");
+	await click("Create");
+	expect(document.querySelector("[role=alert]")?.textContent).toBe("That name is already in use. Choose another name.");
+	expect(input(NAME).value).toBe("ace");
+	expect(document.activeElement).toBe(input(NAME));
+	await type(input(NAME), "ace-2");
+	expect(document.querySelector("[role=alert]")).toBeNull();
+	await enter(input(NAME));
+	expect(at()).toBe("/Users/ana/code/ace-2");
+	await click("Cancel");
+	expect(saves()).toEqual([]);
+});
+
+test("making a folder for a clone doesn't start the clone", async () => {
+	const cloned: string[][] = [];
+	await show(
+		<SetupProject opened={[]} starting={false} onClose={() => {}} onSetup={async (...value) => void cloned.push(value)} />,
+	);
+	await type(document.querySelector<HTMLInputElement>("input[placeholder='https://github.com/owner/name']")!, "https://github.com/owner/name");
+	await click("Choose another folder…");
+	await click("New folder");
+	await type(input(NAME), "clones");
+	await enter(input(NAME));
+	expect(cloned).toEqual([]);
+	await click("Choose clones");
+	await click("Clone to /Users/ana/code/clones/name");
+	expect(cloned).toEqual([["https://github.com/owner/name", "/Users/ana/code/clones/name"]]);
 });
 
 test("the desktop's own dialog is used where there is one", async () => {

@@ -174,15 +174,19 @@ test("turning sandboxes off is saved alone, and a refusal leaves them on to try 
 test("a shared workspace's operator is told that off pauses agents", async () => {
 	storage = { ...storage, hosted: true, runtime: "kvm" };
 	await open();
-	expect(text()).toContain("Off pauses agents. Chat keeps working.");
+	expect(text()).toContain("Off pauses new agent starts. Running agents and chat continue.");
+	await click(toggle());
+	expect(text()).toContain("New agent starts are paused. Running agents and chat continue.");
 	expect(text()).not.toContain("with your permissions");
 });
 
-test("without a VM runtime the choice and budget can still be saved, but nothing cleaned", async () => {
+test("without a VM runtime sandboxes can only be turned off, the budget saved and nothing cleaned", async () => {
 	storage = { ...storage, available: false };
 	await open();
-	expect(text()).toContain("No VM runtime is available");
+	expect(text()).toContain("New channels can't start until it returns or you turn this off.");
 	await click(toggle());
+	expect(text()).toContain("so new channels' agents run directly on this host, with your permissions.");
+	expect(toggle().hasAttribute("data-disabled")).toBe(true);
 	await type(BUDGET, "10");
 	await click("Save");
 	expect(of("vm-configure")).toEqual([{ enabled: false }, { budgetBytes: 10 * GIB }]);
@@ -311,9 +315,44 @@ test("a failed read can be tried again, and a lost connection locks the settings
 	expect(toggle().hasAttribute("data-disabled")).toBe(false);
 });
 
-test("with nothing stored there is nothing to manage", async () => {
+test("with nothing stored there is nothing to manage, only to measure again", async () => {
 	storage = { ...storage, bytes: 0, guests: [] };
 	await open();
 	expect(text()).toContain("0 GiB · No sandboxes");
 	expect(find("Manage…")).toBeUndefined();
+	storage = { ...storage, bytes: 2 * GIB, guests: [A] };
+	await click("Refresh");
+	button("Manage…");
+});
+
+test("an unavailable drive is never reported as empty, and can be measured again", async () => {
+	storage = { ...storage, bytes: null, guests: [], problem: "Reconnect the drive" };
+	await open();
+	expect(alert()).toBe("Reconnect the drive");
+	expect(text()).toContain("Size unknown");
+	expect(text()).not.toContain("No sandboxes");
+	const { problem: _, ...found } = storage;
+	storage = { ...found, bytes: 2 * GIB, guests: [A] };
+	await click("Try again");
+	expect(alert()).toBeUndefined();
+	expect(text()).toContain("2 GiB · 1 sandbox");
+});
+
+test("one unmeasured drive leaves the other sandboxes to clean, but a failed read leaves none", async () => {
+	storage = { ...storage, bytes: null, guests: [A, RUNNING], problem: "Reconnect the drive" };
+	await open();
+	await click("Manage…");
+	await click(box("#deploy"));
+	expect(alert()).toBe("Reconnect the drive");
+	expect(button("Prune").disabled).toBe(false);
+	storage = { ...storage, guests: [A, { ...RUNNING, running: false }] };
+	await click("Refresh");
+	expect(box("#billing").disabled).toBe(false);
+	refusing = { "vm-storage": "Could not measure the sandboxes" };
+	await click("Refresh");
+	expect(button("Prune").disabled).toBe(true);
+	expect(button("Purge…").disabled).toBe(true);
+	refusing = {};
+	await click("Refresh");
+	expect(button("Prune").disabled).toBe(false);
 });

@@ -14,7 +14,7 @@ import { githubRepo, NOT_GITHUB, type Project } from "@ace/host/protocol";
 
 import { here } from "./desktop";
 import { useFolder } from "./folder";
-import { ChooseFolder, inside } from "./folder-chooser";
+import { ChooseFolder, inside, PathEnd, PathInput } from "./folder-chooser";
 import type { AppProject } from "./projects";
 
 /**
@@ -122,9 +122,11 @@ export function SetupProject({ project, opened, starting, onSetup, onClose }: {
 						<label htmlFor={`${id}-path`} className="mb-1.5 block text-xs font-medium">
 							Folder
 						</label>
-						<div className="flex gap-2">
-							<Input
+						<div className="flex flex-wrap gap-2">
+							<PathInput
 								id={`${id}-path`}
+								className="min-w-48 flex-1"
+								title={path}
 								value={path}
 								disabled={busy}
 								spellCheck={false}
@@ -164,9 +166,7 @@ export function SetupProject({ project, opened, starting, onSetup, onClose }: {
 						disabled={busy || !ready}
 						className="min-w-0 shrink"
 					>
-						<span className="truncate">
-							{busy ? "Setting up…" : ready ? `Clone to ${path.trim()}` : "Clone"}
-						</span>
+						{busy ? "Setting up…" : ready ? <>Clone to <PathEnd>{path.trim()}</PathEnd></> : "Clone"}
 					</Button>
 				</DialogFooter>
 			</DialogContent>
