@@ -354,12 +354,19 @@ export type RoutingView = {
 	version: string;
 };
 export type RoutingRequest = Extract<HostRequest, { op: "routing" | `routing-${string}` }>;
+/** A model a server lists, with the context window it reports for that deployment when it reports one. */
+export type DiscoveredModel = { id: string; contextWindow?: number };
 
 export type HostRequest =
 	| { op: "routing" }
 	| { op: "routing-limits" }
-	| { op: "routing-discover"; baseUrl: string; endpointId: string; auth: "key" | "none"; key?: string }
-	| { op: "routing-endpoint"; endpoint: Endpoint; key?: string; version: string }
+	/**
+	 * List a server's models: names by default, `DiscoveredModel` rows with `details`.
+	 * Only a named saved server's key can be reused, so a new server omits `endpointId`.
+	 */
+	| { op: "routing-discover"; baseUrl: string; endpointId?: string; auth: "key" | "none"; key?: string; details?: true }
+	/** `createOnly` refuses to replace a saved server with the same name. */
+	| { op: "routing-endpoint"; endpoint: Endpoint; key?: string; version: string; createOnly?: true }
 	| { op: "routing-remove"; endpointId: string; version: string }
 	| { op: "routing-policy"; policy: RoutingPolicy; version: string }
 	| { op: "routing-preview"; task: RoutingTask; policy?: RoutingPolicy }
