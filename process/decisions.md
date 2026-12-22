@@ -1091,6 +1091,12 @@ The owner ruled on the design for recording disagreements between an implementer
 | --- | --- | --- |
 | 17.231 | The conversation between a plan's agents is a thread that people can write in, and it stays apart from the work log (owner, 21 December 2026). Shown a design that split the two, and asked whether the agents' conversation should become a thread: "sure", then "the agent thread can be a full featured thread. We should be able to @ the agents from the main channel or thread too". Asked to record that people can write in it, which changes the read-only ruling: "yeah, sure. It makes more sense that we allow threads instead of polluting the main channel with work / inter-agent coms" | Amends [14.53](#area-14-lane-assignment-and-agent-dispositions-redesigned-12-november-2026) ("Humans don't interact directly with that mode, but can see it for auditing") and [14.73](#area-14-lane-assignment-and-agent-dispositions-redesigned-12-november-2026), under which the agents' chats were read on the work log and were not threads. The messages a plan's agents send each other are now a thread, the agent thread in the owner's words: people read it, write in it and mention agents from it. The work log keeps each agent's own work and stays read-only. Mentioning a working agent from the channel's other threads stands as 14.74 and 17.6 rule it. **The maintainers' reading, beyond the words:** a mentioned agent answers in the thread it was mentioned from, which is how a mention's reply is already delivered. Still open: where Ace lists the agent thread among a channel's chats, and whether "agent thread" is its name. Not built; the design is an exploration |
 
+### Find on the current page, 22 December 2026
+
+| # | Decision | Consequence for the code |
+| --- | --- | --- |
+| 17.232 | Find searches the current page first, then offers destinations across the app (owner, 22 December 2026). On the batch overview, find a review unit by its title or a file it owns. On the review desk, put files and review units first. | The [web app projects the paths each unit owns](../architecture/decisions/0001-layers-and-responsibilities.md#find-in-the-web-app). Choosing a file goes to it in the diff. Choosing a unit opens it on the desk. Neither action records a decision. |
+
 ### Still open for the owner
 
 - Rows 9.23 and 10.2 set at least 4,000 tokens of context per hunk, while readings carry a bounded relation slice instead. The rows need the owner's amendment.
