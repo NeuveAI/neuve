@@ -33,7 +33,7 @@ import type { Listing, People, Presence, Settings } from "@ace/host/protocol";
 import { useAgentAvatar } from "./agent-avatar";
 import { AGENT_ALIAS } from "./agent-mention";
 import type { Attention } from "./attention";
-import { LAST_MODEL, modelRef, Notice, TeamNotice } from "./composer";
+import { isPick, LAST_MODEL, modelRef, Notice, TeamNotice } from "./composer";
 import { key, listed } from "./listed-models";
 import { desktop, here } from "./desktop";
 import { githubPicture, hosted, NO_TEAM_MODEL, ownScope, unnamed } from "./hosted";
@@ -424,29 +424,37 @@ export function Dashboard(
 	}, [local, connected, settingsVersion]);
 	// A cloud channel runs on the service's credentials, not this host's.
 	const unprovided = models?.length === 0 && place === "local";
-	// A hosted service refuses a channel it has no model for, even one opened only to chat.
-	const startable = connected && !busy && (!hosted || !!models?.length);
 	// `create` starts a local channel on this pick, which a chat's pick of a model that is not a server's also sets.
-	const [stored, store] = useLocalStorage(LAST_MODEL, "auto");
+	const [last, store] = useLocalStorage<unknown>(LAST_MODEL, "auto");
+	const stored = isPick(last) ? last : "auto";
 	// On a hosted service the choice first shown stays until the person makes another, so neither
 	// another tab's pick nor the team withdrawing it sends their words to a model they didn't see.
-	// A saved draft brings back the model it was written for; one that names none, the remembered pick.
+	// A saved draft brings back the model it was written for; one without any, the remembered pick; and
+	// one whose model can't be read, "", which starts nothing until the person chooses.
 	const draft = useDraft(scope);
-	const [held, hold] = useState(hosted && draft.defaultValue ? draft.model ?? stored : undefined);
+	const [held, hold] = useState(() => {
+		if (!hosted || !draft.defaultValue) return;
+		if (draft.model === undefined) return stored;
+		return isPick(draft.model) ? draft.model : "";
+	});
+	// A hosted service refuses a channel it has no model for, even one opened only to chat.
+	const startable = connected && !busy && (!hosted || (!!models?.length && held !== ""));
 	const accounts = useSyncExternalStore(host.subscribe, () => host.accounts);
 	const { rows, picked } = listed(place === "local" && models || [], held ?? stored, accounts);
 	// With no draft to belong to, a pick the team withdrew before it was shown here starts as Automatic.
-	const model = hosted && !held && !rows.some((value) => key(value) === picked) ? "auto" : picked;
-	if (hosted && !held && rows.length) hold(model);
+	const model = hosted && held === undefined && !rows.some((value) => key(value) === picked) ? "auto" : picked;
+	if (hosted && held === undefined && rows.length) hold(model);
 	const setModel = (next: string) => {
 		if (hosted) hold(next);
+		const doc = composer.current?.get();
+		if (doc) draft.bind(doc, next, true);
 		store(next);
 	};
 	const choices = rows.length
 		? rows.map(pickerChoice)
 		: undefined;
 	const unlisted = choices && model !== "auto" && !choices.some((value) => value.id === model);
-	if (unlisted) choices.unshift(storedChoice(model));
+	if (unlisted) choices.unshift(model ? storedChoice(model) : { id: model, name: "Choose a model", vendor: "" });
 	choices?.unshift({ id: "auto", name: automaticName(automatic), vendor: "" });
 	const hour = new Date().getHours();
 	const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
@@ -567,7 +575,9 @@ export function Dashboard(
 								</Button>
 							}
 						>
-							The team no longer offers {routeLabel(modelRef(model)!)}. Choose another model to start a channel.
+							{model
+								? `The team no longer offers ${routeLabel(modelRef(model)!)}. Choose another model to start a channel.`
+								: "The model saved with this draft can't be read. Choose one to start a channel."}
 						</Notice>
 					)}
 					{hosted && !unprovided && (

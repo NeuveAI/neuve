@@ -71,6 +71,13 @@ export function modelRef(pick: string): ModelRef | undefined {
 	return { provider: provider!, modelId: rest.join("/") };
 }
 
+/** Whether a stored value is a pick: `auto`, or a `provider/id` that names both. */
+export function isPick(value: unknown): value is string {
+	if (typeof value !== "string") return false;
+	const ref = modelRef(value);
+	return !ref || !!(ref.provider.trim() && ref.modelId.trim());
+}
+
 /**
  * The model a channel starts on where no picker shows one, or undefined for Automatic. A hosted
  * service's team can withdraw a model after it was picked here, so only a pick in `offered` counts.
@@ -78,7 +85,7 @@ export function modelRef(pick: string): ModelRef | undefined {
 export function lastModel(offered?: readonly ModelOption[]): ModelRef | undefined {
 	try {
 		const value: unknown = JSON.parse(localStorage.getItem(LAST_MODEL) || "null");
-		if (typeof value !== "string" || (offered && !offered.some((model) => key(model) === value))) return;
+		if (!isPick(value) || (offered && !offered.some((model) => key(model) === value))) return;
 		return modelRef(value);
 	} catch {
 		return;

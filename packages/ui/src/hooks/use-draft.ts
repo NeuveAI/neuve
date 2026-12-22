@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import type { Node } from "prosemirror-model";
 import type { EditorView } from "prosemirror-view";
 
 /** Storage can be full or unavailable; a failed write must never break editor input. */
@@ -50,7 +51,8 @@ function read(key: string): Record<string, unknown> | undefined {
  * last keystroke immediately, and neither timers nor unmount run then. Call `clear` on send.
  *
  * The words and the model shown for them are one record, so neither is kept or cleared without the
- * other. `model` is absent when no picker showed one, and from drafts of earlier versions.
+ * other. `model` is undefined when no picker showed one, and from drafts of earlier versions; any
+ * other value is as it was stored, for the caller to check.
  */
 function useDraft(scope?: string) {
 	let k = `ace:draft:${scope || location.pathname}`;
@@ -62,11 +64,16 @@ function useDraft(scope?: string) {
 		attempt(() => localStorage.setItem(k, JSON.stringify({ ...view.state.doc.toJSON(), model })));
 	}
 
-	/** Give the saved draft another model, unless another tab has since saved words this view doesn't show. */
-	function bind(view: EditorView, model: string) {
+	/**
+	 * Give the saved draft `model`, unless another tab has since saved words other than `doc`. Only a
+	 * model the person `chose` replaces one the draft has; one merely shown fills in for none.
+	 */
+	function bind(doc: Node, model: string, chose = false) {
 		attempt(() => {
 			let saved = read(k);
-			if (saved && view.state.schema.nodeFromJSON(saved).eq(view.state.doc)) save(view, model);
+			if (!saved || (!chose && saved.model !== undefined)) return;
+			if (!doc.type.schema.nodeFromJSON(saved).eq(doc)) return;
+			localStorage.setItem(k, JSON.stringify({ ...saved, model }));
 		});
 	}
 
@@ -75,8 +82,7 @@ function useDraft(scope?: string) {
 		remove(k);
 	}
 
-	let model = typeof initial?.model === "string" ? initial.model : undefined;
-	return { defaultValue: initial, model, save, bind, clear };
+	return { defaultValue: initial, model: initial?.model, save, bind, clear };
 }
 
 export { useDraft };
