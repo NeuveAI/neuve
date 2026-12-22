@@ -1,5 +1,5 @@
 import type { Context } from "@earendil-works/chord";
-import type { AssistantMessage, Message, TextContent } from "@earendil-works/pi-ai";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
 import {
 	AgentDoc,
 	AssistantEntry,
@@ -138,25 +138,8 @@ export async function senders(
 	return new Map(channels.map((channel) => [`agent@${channelNameFromPrefix(channel.prefix)}`, `#${channel.name}`]));
 }
 
-/** Names the author of another channel's message as people see it, leaving the stored entry alone. */
-function rename(message: Message, names: Map<string, string>): Message {
-	if (message.role !== "user") return message;
-	const { author } = room.input(message.content);
-	const name = names.get(author);
-	if (!name) return message;
-	const swap = (text: string) => name + text.slice(author.length);
-	const { content } = message;
-	if (typeof content === "string") return { ...message, content: swap(content) };
-	const first = content.findIndex((block) => block.type === "text");
-	const block = content[first] as TextContent;
-	return {
-		...message,
-		content: content.with(first, { ...block, text: swap(block.text) }),
-	};
-}
-
 /** Agents in different channels coordinate only by messaging each other's chats. */
-export function messaging(directory: Directory): Extension {
+export function messaging(directory: Directory, people?: room.People): Extension {
 	return defineExtension({
 		name: "ace-messaging",
 		hooks: [
@@ -166,9 +149,10 @@ export function messaging(directory: Directory): Extension {
 					const agents = messages.some((message) =>
 						message.role === "user" && room.isAgent(room.input(message.content).author)
 					);
-					if (!agents) return;
-					const names = await senders(directory, context);
-					return { messages: messages.map((message) => rename(message, names)) };
+					if (!agents && !people) return;
+					const names = agents ? await senders(directory, context) : undefined;
+					const name = (author: string) => names?.get(author) ?? room.display(author, people);
+					return { messages: messages.map(message => room.attributed(message, name)) };
 				},
 			}),
 		],

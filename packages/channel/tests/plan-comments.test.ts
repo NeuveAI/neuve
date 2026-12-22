@@ -726,6 +726,12 @@ test("the send text quotes every line, uses current or earlier lines, and carrie
 		placement: placement("shifted", "Intro\nIntro\nIntro\nIntro\nIntro\n" + anchorText), replies: [],
 	};
 	const earlier = { ...comment, id: "second", text: "Check the old line." };
+	const hosted = buildPlanCommentMessage("Rollout", [
+		{ comment, reply: { kind: "person", id: "reply", author: "github-12", at: 2, text: "I checked." } },
+	], () => ({ "github-12": "Casey Lee" }));
+	expect(hosted.text).toStartWith("Comments on the plan.");
+	expect(hosted.text).toContain("Reply by Casey Lee to comment first:");
+	expect(hosted.text).not.toContain("github-12");
 	const body = buildPlanCommentMessage("Rollout", [
 		{ comment },
 		{ comment: { ...earlier, placement: placement("replaced", "# Rollout\n\nRetired.\n\nEnd.") } },

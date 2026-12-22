@@ -15,7 +15,7 @@ import type { Watch } from "./gateway-client";
 import { key, workerEnv } from "./keys";
 import { lines } from "./lines";
 import { failure, log } from "./log";
-import { CHANNEL_CLOSED, type WorkerRequest } from "./protocol";
+import { CHANNEL_CLOSED, type People, type WorkerRequest } from "./protocol";
 import * as tailnet from "./tailnet";
 
 function start(id: string): void {
@@ -199,11 +199,12 @@ export class Connection {
 		request: Request | WorkerRequest,
 		watch?: Watch,
 		trace?: string,
+		people?: People,
 	): Promise<T> {
 		if (this.#released) return Promise.reject(new Error(CHANNEL_CLOSED));
 		const id = this.#next++;
 		if (watch || request.op === "watch") this.#watchers.set(id, watch);
-		this.#transport.write(JSON.stringify({ id, ...(trace ? { trace } : {}), ...request }));
+		this.#transport.write(JSON.stringify({ id, ...(trace ? { trace } : {}), ...request, people }));
 		return new Promise((resolve, reject) =>
 			this.#pending.set(id, { resolve: resolve as (value: unknown) => void, reject })
 		);

@@ -13,6 +13,7 @@ import {
 	type Tx,
 } from "@earendil-works/pi-durable";
 import { AGENT_MESSAGE_TOOL, AGENT_MODEL_TOOL, PLAN_COMMENT_TOOL, PLAN_ENTER_TOOL, PLAN_REQUEST_PREFIX, PLAN_TOOL, type ChatMode } from "./protocol";
+import * as room from "./room";
 import { ATTENDED_SECTION } from "./approvals";
 import type { ModelSettings } from "./model-settings";
 
@@ -167,6 +168,7 @@ export function planModeModels(
 	models: Models, receivesAttendance: (provider: string) => boolean,
 	plugins?: PluginOffers,
 	verify?: ModelSettings["verify"],
+	people?: room.People,
 ): Models {
 	const streamSimple: Models["streamSimple"] = (model, request, options) => {
 		const decision = request.messages.findLast((message): message is SystemMessage =>
@@ -231,6 +233,8 @@ export function planModeModels(
 	};
 	const completeSimple: Models["completeSimple"] = (model, request, options) => {
 		// Pi compacts history outside the generation hooks.
+		if (people) request = { ...request, messages: request.messages.map(message =>
+			room.attributed(message, author => room.display(author, people), true)) };
 		verify?.(model, request.messages, options, false);
 		return models.completeSimple(model, request, options);
 	};

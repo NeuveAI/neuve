@@ -15,7 +15,7 @@ import {
 } from "@earendil-works/pi-durable";
 
 import { MetadataDoc } from "./metadata";
-import { type AgentRole, type Image, MAX_IMAGES, type TextFile } from "./protocol";
+import { type AgentRole, type Image, MAX_IMAGES, PERSON_LABEL, type TextFile } from "./protocol";
 
 /** A human message that did not invoke an agent. */
 export const MessageEntry = defineEntry<{ author: string; text: string }>("ace.message");
@@ -26,7 +26,7 @@ export const MessageEntry = defineEntry<{ author: string; text: string }>("ace.m
  */
 export const StopEntry = defineEntry<{ author: string }>("ace.stopped");
 
-export function stop(author: string, timestamp: number) {
+export function stop(author: string, timestamp: number, people?: People) {
 	return {
 		kind: StopEntry.kind,
 		data: { author } satisfies JsonObject,
@@ -34,7 +34,7 @@ export function stop(author: string, timestamp: number) {
 			{
 				role: "user",
 				content:
-					`[${author} stopped your previous run before it finished. Anything it was doing when stopped may not have completed.]`,
+					`[${display(author, people)} stopped your previous run before it finished. Anything it was doing when stopped may not have completed.]`,
 				timestamp,
 			} satisfies UserMessage,
 		],
@@ -50,6 +50,45 @@ export function isAuthor(value: string): boolean {
 /** Subagent tasks and cross-channel messages carry `agent@<chat or channel>` authors. */
 export function isAgent(author: string): boolean {
 	return author.startsWith("agent@");
+}
+
+/** Labels are for display only. Pending input, permissions and replay use the original author. */
+export type People = () => Readonly<Record<string, string>>;
+
+const unnamed = "A teammate";
+
+export function display(author: string, people?: People): string {
+	if (!people || isAgent(author)) return author;
+	const name = people()[author];
+	return typeof name === "string" && PERSON_LABEL.test(name) ? name : unnamed;
+}
+
+function prefix(body: string) {
+	const at = body.indexOf(": ");
+	const author = body.slice(0, at);
+	return at > 0 && isAuthor(author) ? author : undefined;
+}
+
+/** Only the first text block holds the author. Subsequent blocks are unmodified attachments. */
+export function attributed(message: Message, name: (author: string) => string, compact = false): Message {
+	if (message.role !== "user") return message;
+	const swap = (text: string) => {
+		// In Pi's flattened compaction transcript only the first marker is unambiguous.
+		// Anyone can type a later "[User]:" line or include one in an attachment.
+		if (compact) return text.replace(/^\[User\]: ([^\s:]+): /gm, (line, author: string, offset: number) => {
+			if (!isAuthor(author)) return line;
+			const first = offset === "<conversation>\n".length && text.startsWith("<conversation>\n");
+			return `[User]: ${first ? name(author) : unnamed}: `;
+		});
+		const author = prefix(text);
+		return author ? name(author) + text.slice(author.length) : text;
+	};
+	const { content } = message;
+	if (typeof content === "string") return { ...message, content: swap(content) };
+	const first = content.findIndex(block => block.type === "text");
+	const block = content[first];
+	if (block?.type !== "text") return message;
+	return { ...message, content: content.with(first, { ...block, text: swap(block.text) }) };
 }
 
 /** What a human message carries beside its text. */
@@ -205,12 +244,11 @@ export function input(content: UserMessage["content"]): Omit<Human, "at" | "invo
 	const attached = images(user);
 	const { body, files } = split(content);
 	const extra = { ...(attached ? { images: attached } : {}), ...(files ? { files } : {}) };
-	const at = body.indexOf(": ");
-	const author = body.slice(0, at);
-	if (at < 1 || !isAuthor(author)) {
+	const author = prefix(body);
+	if (!author) {
 		return { author: "unknown", text: body, ...extra };
 	}
-	return { author, text: body.slice(at + 2), ...extra };
+	return { author, text: body.slice(author.length + 2), ...extra };
 }
 
 export type Room = { name: string; project: string };

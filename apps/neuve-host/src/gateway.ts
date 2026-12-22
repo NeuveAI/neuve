@@ -613,6 +613,10 @@ async function channelRequest(
 			if (request.request.op === "changes") {
 				return { ...await target.request<Changes>(request.request, watch, trace), cwd: path };
 			}
+			if ("author" in request.request && request.request.op !== "typing") {
+				const people = runtimeHooks().host?.hosted?.people?.() ?? {};
+				return target.request(request.request, watch, trace, people);
+			}
 		}
 		return target.request(request.request, watch, trace);
 	}
