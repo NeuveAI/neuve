@@ -694,28 +694,29 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 								return (
 									<label
 										key={model.id}
-										className="flex items-start gap-2 px-2 py-1 text-xs hover:bg-foreground/5 has-[:checked]:bg-foreground/[0.07]"
+										// The radio sits in the padding, so details that do not fit beside the name wrap under it.
+										className="relative flex flex-wrap items-baseline gap-x-2 py-1 pr-2 pl-7 text-xs hover:bg-foreground/5 has-[:checked]:bg-foreground/[0.07]"
 									>
 										<input
 											type="radio"
 											name={`${id}-models`}
-											className="mt-0.5 shrink-0 accent-foreground"
+											className="absolute top-1.5 left-2 accent-foreground"
 											checked={draft.modelId === model.id}
 											// A new server cannot connect a model already connected at this URL.
 											disabled={busy || (!initial && twins.length > 0)}
 											onChange={() => pick(model.id, true)}
 										/>
-										<span className="min-w-0 flex-1 break-all">{model.id}</span>
+										<span className="min-w-0 flex-[1_1_8rem] break-all">{model.id}</span>
 										{!!model.contextWindow && (
 											<span
-												className="shrink-0 tabular-nums text-muted-foreground"
+												className="whitespace-nowrap tabular-nums text-muted-foreground"
 												title={`${exact.format(model.contextWindow)} tokens`}
 											>
 												{compact.format(model.contextWindow)} context
 											</span>
 										)}
 										{twins.length > 0 && (
-											<span className="shrink-0 text-muted-foreground">Connected as {twins.join(", ")}</span>
+											<span className="min-w-0 break-words text-muted-foreground">Connected as {twins.join(", ")}</span>
 										)}
 									</label>
 								);
