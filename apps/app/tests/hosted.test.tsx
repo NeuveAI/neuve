@@ -1262,13 +1262,16 @@ test("someone the service no longer names goes by a neutral label, never an ID o
 	expect(unnamed("agent@exports")).toBe("agent@exports");
 });
 
-const PRIMARY = { provider: "studio", modelId: "primary", efforts: [] as string[] };
-const SECONDARY = { provider: "studio", modelId: "secondary", efforts: [] as string[] };
+// A team's models are always connected servers', whose saved picks a person's own host keeps even unlisted.
+const STUDIO = "endpoint:studio:58055a906fb394760b19";
+const PRIMARY = { provider: STUDIO, modelId: "primary", efforts: [] as string[] };
+const SECONDARY = { provider: STUDIO, modelId: "secondary", efforts: [] as string[] };
+const label = (model: typeof PRIMARY) => `${model.modelId} · studio`;
 const named = (model: typeof PRIMARY) => ({ provider: model.provider, modelId: model.modelId });
 const creates = () => asked.filter((value) => value.op === "create");
 const submit = () => act(async () => button("Send")!.click());
 /** Types a prompt on the Dashboard while its picker shows `saved`, picked on an earlier visit. */
-async function prompt(saved: typeof PRIMARY, shows = saved.modelId) {
+async function prompt(saved: typeof PRIMARY, shows = label(saved)) {
 	pick(`${saved.provider}/${saved.modelId}`);
 	await open("/#dashboard");
 	await until(() => button(shows));
@@ -1289,7 +1292,7 @@ test.each([["unseen", false], ["seen on coming back to the page", true]])("a pic
 		await settle();
 	}
 	asked = [];
-	expect(button("primary")).toBeDefined();
+	expect(button(seen ? `${label(PRIMARY)} (earlier setup)` : label(PRIMARY))).toBeDefined();
 	await submit();
 	await until(() => creates().length);
 	await settle();
@@ -1299,11 +1302,11 @@ test.each([["unseen", false], ["seen on coming back to the page", true]])("a pic
 	expect(editor.textContent).toContain("add the export");
 	// The options are asked for again, and the pick stays until the person makes another.
 	expect(asked.at(-1)!.op).toBe("models");
-	await act(async () => button("primary")!.click());
+	await act(async () => button(`${label(PRIMARY)} (earlier setup)`)!.click());
 	await until(() => document.querySelector("[role=option]"));
 	asked = [];
-	await act(async () => [...document.querySelectorAll<HTMLElement>("[role=option]")].find((option) => option.textContent === "secondary")!.click());
-	await until(() => button("secondary"));
+	await act(async () => [...document.querySelectorAll<HTMLElement>("[role=option]")].find((option) => option.textContent === label(SECONDARY))!.click());
+	await until(() => button(label(SECONDARY)));
 	await submit();
 	await until(() => sent("ask"));
 	expect(creates().map((value) => value.model)).toEqual([named(SECONDARY)]);
@@ -1311,7 +1314,7 @@ test.each([["unseen", false], ["seen on coming back to the page", true]])("a pic
 
 test.each([["still offered", [PRIMARY, SECONDARY], named(PRIMARY)], ["withdrawn", [SECONDARY], undefined]] as const)("from the channels page, which shows no picker, a channel starts on a saved pick only while it is offered: %s", async (_, offered, model) => {
 	models = [...offered];
-	pick("studio/primary");
+	pick(`${STUDIO}/primary`);
 	await open("/#channels");
 	await start();
 	expect(document.body.textContent).not.toContain(WITHDRAWAL);
@@ -1355,7 +1358,7 @@ test("a pick in another tab leaves a prompt under way on its own model", async (
 	await prompt(PRIMARY);
 	await pickElsewhere(SECONDARY);
 	asked = [];
-	expect(button("primary")).toBeDefined();
+	expect(button(label(PRIMARY))).toBeDefined();
 	await submit();
 	await until(() => sent("ask"));
 	expect(creates().map((value) => value.model)).toEqual([named(PRIMARY)]);
@@ -1365,14 +1368,14 @@ test("on a person's own host the picker still follows their latest pick in any t
 	models = [PRIMARY, SECONDARY];
 	probe = () => new Response("ok");
 	expect(await enter(leave)).toBe(true);
-	pick("studio/primary");
+	pick(`${STUDIO}/primary`);
 	const element = document.createElement("div");
 	document.body.append(element);
 	root = createRoot(element);
 	await act(async () => root!.render(<Dashboard project={shop()} repos={[]} channels={[]} user="ana" people={{}} presence={undefined} attention={new Map()} local connected onInit={async () => {}} onProject={() => {}} onRemove={() => {}} onChannel={() => {}} onCreate={async () => {}} team={{ check() {} }} />));
-	await until(() => button("primary"));
+	await until(() => button(label(PRIMARY)));
 	await pickElsewhere(SECONDARY);
-	await until(() => button("secondary"));
+	await until(() => button(label(SECONDARY)));
 });
 
 test("the dashboard says who reads a new channel and lists the team's one model", async () => {

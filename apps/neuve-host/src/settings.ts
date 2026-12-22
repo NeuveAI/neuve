@@ -1,7 +1,7 @@
 import {extendModels} from "./model-availability";
 import { ClaudeSubscriptionTokenRefused, isClaudeSubscriptionToken } from "../../../packages/harness/src/subscription-token.ts";
 import type { ModelRef } from "@ace/channel/protocol";
-import { available, sameModel } from "@ace/channel/models";
+import { agentModels, available, sameModel } from "@ace/channel/models";
 import { isEndpoint, routingActive } from "@neuve/runtime/routing";
 import { readRouting } from "@neuve/runtime/routing-store";
 import { runtimeHooks } from "./runtime-hooks";
@@ -85,9 +85,10 @@ export async function settings(fresh?: boolean): Promise<Settings> {
 		Promise.all(carriedPlugins.map(plugin => pluginSettings(plugin, pluginEnabled(plugin, enabled), fresh))),
 		extendModels(available(catalog.models)).catch((error: Error) => error),
 	]);
-	const models = usable instanceof Error ? [] : usable;
+	const routing = readRouting();
+	const models = usable instanceof Error ? [] : agentModels(usable, routing);
 	const listed = (ref: ModelRef) => models.some(model => sameModel(model, ref));
-	const {policy} = readRouting();
+	const {policy} = routing;
 	const automatic = routingActive(policy) ? undefined : await defaultModel(
 		catalog.models, () => runtimeHooks().host?.routing?.defaultModel(), listed,
 	).catch(() => undefined);
@@ -230,6 +231,9 @@ export async function checkModel(
 	const listed = await found;
 	if (listed.some((item) => item.provider === model.provider && item.modelId === model.modelId)) {
 		return;
+	}
+	if (isEndpoint(model.provider)) {
+		throw new Error("This server is unavailable for agent work. Check its key, tool test and routing settings.");
 	}
 	// With its key set, or its account signed in, the provider lists every model it has.
 	if (listed.some((item) => item.provider === model.provider)) {

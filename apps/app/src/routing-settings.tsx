@@ -74,20 +74,32 @@ function useUsage(active: boolean) {
 	return { ...state, busy: !!state.busy && active && !offline, offline, reload: () => setAgain((value) => value + 1) };
 }
 
-/** Settings' Usage & routing, showing what ran and what it cost, account limits, routing policy and servers. */
-export function RoutingSettings({ active, override }: { active: boolean; override?: ModelRef }) {
+/**
+ * Settings' Usage & routing, showing what ran and what it cost, account limits, routing policy and servers.
+ * Each new `servers` count switches to the Servers view, leaving any open server form as it was.
+ */
+export function RoutingSettings({ active, override, servers = 0 }: {
+	active: boolean;
+	override?: ModelRef;
+	servers?: number;
+}) {
 	const { view, error, setView, reload, offline } = useRouting(active);
-	const [shown, setShown] = useState<View>("usage");
+	const [shown, setShown] = useState<View>(servers ? "servers" : "usage");
 	const report = useUsage(active && shown === "usage");
 	// Views stay mounted after their first visit so an unsaved policy or server form survives a switch.
-	const [visited, setVisited] = useState(() => new Set<View>(["usage"]));
+	const [visited, setVisited] = useState(() => new Set<View>(servers ? ["usage", "servers"] : ["usage"]));
 	const [edit, setEdit] = useState<ServerEdit>();
+	const [asked, setAsked] = useState(servers);
 	// A managed policy or a vanished server cancels the action, so it can neither return nor block the others.
 	if (view && edit && !serverEditApplies(view, edit)) setEdit(undefined);
 	const show = (next: View) => {
 		setShown(next);
 		setVisited((seen) => seen.has(next) ? seen : new Set(seen).add(next));
 	};
+	if (servers !== asked) {
+		setAsked(servers);
+		show("servers");
+	}
 	const connect = () => {
 		show("servers");
 		setEdit({ kind: "new" });
