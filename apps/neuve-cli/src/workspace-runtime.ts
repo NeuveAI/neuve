@@ -193,7 +193,6 @@ export function workspaceConfiguration(
     | {
         hosted: {
           guestRuntime: HostConfig["guestRuntime"];
-          model: NonNullable<HostConfig["model"]>;
         };
         route?: never;
       }
@@ -252,7 +251,6 @@ export function workspaceConfiguration(
       ? {
           hosted: true,
           guestRuntime: input.hosted.guestRuntime,
-          model: input.hosted.model,
         }
       : routeCodingDefaults(input.route)),
     workerCloseTimeoutMs: 130_000,

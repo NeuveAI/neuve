@@ -36,7 +36,7 @@ const inheritedWorkspace = {
 };
 
 // An operator's machine may also have personal channels, accounts and pending reviews.
-test("the hosted launcher opens only its project on the managed model without rearming personal work", async () => {
+test("the hosted launcher opens its project before routing recovers without rearming personal work", async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "neuve-service-")));
   const source = await realpath(join(import.meta.dir, "../../.."));
   const file = join(root, "hosted.json");
@@ -70,7 +70,7 @@ test("the hosted launcher opens only its project on the managed model without re
     await mkdir(policy, { recursive: true, mode: 0o700 });
     const write = (path: string, value: unknown) =>
       writeFile(path, JSON.stringify(value), { mode: 0o600 });
-    await write(managed, config);
+    await write(managed, {});
     await write(join(policy, "policy.json"), { version: 1, managed });
     await write(file, {
       origin: "https://team.example",
@@ -89,6 +89,7 @@ test("the hosted launcher opens only its project on the managed model without re
         "-e",
         `
       import {spyOn} from "bun:test";
+      import { writeFileSync } from "node:fs";
       import {dirname, join} from "node:path";
       import * as runtime from "./src/isolate-runtime.ts";
       import * as host from "@ace/host/host";
@@ -100,7 +101,10 @@ test("the hosted launcher opens only its project on the managed model without re
       const personal = spyOn(accounts,"productionChatSources").mockImplementation(()=>{throw Error("personal accounts")});
       const rearm = spyOn(reviews,"rearmWaitingReviews").mockResolvedValue(undefined);
       spyOn(host,"startHost").mockImplementation(async ({config,hosted,models})=>{
-        console.log(JSON.stringify({home:config.home,project:hosted.project,models:models(),model:config.model,workerSecret:JSON.stringify(config).includes("service-key")}));
+        let held = false;
+        try { models() } catch { held = true }
+        writeFileSync(${JSON.stringify(managed)}, ${JSON.stringify(JSON.stringify(config))});
+        console.log(JSON.stringify({home:config.home,project:hosted.project,held,models:models(),model:config.model,workerSecret:JSON.stringify(config).includes("service-key")}));
         process.emit("SIGTERM");
         return { close: async()=>{} };
       });
@@ -130,7 +134,7 @@ test("the hosted launcher opens only its project on the managed model without re
     expect(launch).toEqual({
       home: expect.stringMatching(/\/neuve-hosted$/),
       project: source,
-      model: ref,
+      held: true,
       models: { defaultModel: ref, models: [{ ...ref, efforts: [] }] },
       workerSecret: false,
     });
@@ -261,7 +265,6 @@ test("a workspace uses its profile for host identity and honors explicit HTTPS p
         environment: { PATH: "" },
         hosted: {
           guestRuntime: undefined,
-          model: { provider: "example", modelId: "team" },
         },
       }),
     ).toThrow("requires a VM runtime");

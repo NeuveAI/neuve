@@ -87,7 +87,7 @@ export const WORKSPACE_HELP = `Usage: neuve workspace [--profile <pi-transition|
 Starts Neuve's coding home. Neuve reviews open under its /review/ paths.
 Neuve's configured team discovery and tailnet listeners remain active by default.
 --loopback keeps this host off the tailnet, peers, team directory and lobby presence.
---hosted starts a team workspace behind HTTPS. It requires --repo, private sign-in settings, managed routing and a VM runtime.
+--hosted starts a team workspace behind HTTPS. It requires --repo, private sign-in settings and a VM runtime. Agents need managed routing.
 The personal coding web listener stays on loopback.
 Storage defaults to pi-transition for its declared clone and worktrees; elsewhere it is local.
 --source <checkout> picks the Neuve checkout to run.
@@ -749,10 +749,9 @@ async function workspace(args: readonly string[]): Promise<number> {
   try {
     if (startup.hosted !== undefined) {
       const hosted = hostedAccess(startup.hosted, repository, abort.signal);
-      const { defaultModel } = hostedModels();
       const configuration = workspaceConfiguration({
         ...launch,
-        hosted: { guestRuntime: hosted.guestRuntime, model: defaultModel },
+        hosted: { guestRuntime: hosted.guestRuntime },
         app: await buildCodingUi(),
       });
       configureRuntime({ channelProvenance: true });
