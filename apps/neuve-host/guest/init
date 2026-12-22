@@ -22,7 +22,13 @@ install -m 600 /run/boot/host /run/host
 install -m 600 /run/boot/authorized_keys /run/authorized_keys
 umount /run/boot
 
-exec 3<>/dev/vport0p1
+# The first number is the kernel's virtio device index, shared by disks, RNG and serial ports.
+set -- /dev/vport*p1
+if [ "$#" -ne 1 ] || [ ! -c "$1" ]; then
+    echo "Expected one virtio command port" >&2
+    exit 1
+fi
+exec 3<>"$1"
 /usr/sbin/sshd -e -i -f /dev/null -h /run/host \
     -o AuthorizedKeysFile=/run/authorized_keys -o AuthenticationMethods=publickey \
     -o PasswordAuthentication=no -o PermitRootLogin=prohibit-password \
