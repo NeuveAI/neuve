@@ -3,7 +3,6 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { once } from "node:events";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { createConnection } from "node:net";
 import { join } from "node:path";
 import type WebSocket from "ws";
 import * as catalog from "../src/catalog";
@@ -195,8 +194,6 @@ test("verified people see one project and keep channel permissions through recon
 		{ op: "channel", channel, request: { op: "desktop", author: "user-100", enabled: true } },
 		{ op: "channel", channel, request: { op: "kill", author: "user-100" } },
 		{ op: "channel", channel, request: { op: "fetch" } },
-		{ op: "channel", channel, request: { op: "chat-file", chat: 1, path: "README.md" } },
-		{ op: "channel", channel, request: { op: "tool-image", chat: 1, call: "tool", index: 0 } },
 	]) expect(await first.send(request)).toMatchObject({ ok: false });
 	expect(JSON.stringify(second.frames)).not.toContain(root);
 	expect(JSON.stringify(second.frames)).not.toContain(local.id);
@@ -251,6 +248,12 @@ test("chat assets require a live project session both before and after the worke
 		.mockResolvedValueOnce({ mimeType: "image/png", data: btoa(bytes) })
 		.mockImplementationOnce(() => { reading.resolve(); return result.promise; });
 	try {
+		for (const read of [{ op: "chat-file", chat: 1, path: "README.md" }, { op: "tool-image", chat: 1, call: "tool", index: 0 }]) {
+			expect(await signedIn.send({ op: "channel", channel: id, request: read })).toMatchObject({
+				ok: false, error: "This action is unavailable in the hosted workspace.",
+			});
+			expect(request).not.toHaveBeenCalled();
+		}
 		const response = await fetch(image, { headers });
 		expect(response.status).toBe(200);
 		expect(response.headers.get("cache-control")).toContain("no-store");
@@ -306,8 +309,8 @@ test("a failed live model lookup refuses each request without exposing the provi
 	expect(await client.value<Listing[]>({ op: "channels" })).toMatchObject([{ id: channel, state: "dormant" }]);
 }, 20_000);
 
-test.each(["revoke", "expire"] as const)("a hosted session ending mid-transfer cuts off a paused socket (%s)", async endSession => {
-	const { host, origin, signIn } = await fixture();
+test.each(["revoke", "expire"] as const)("a hosted session ending mid-transfer fails the download (%s)", async endSession => {
+	const { origin, signIn } = await fixture();
 	const user = signIn("user-100", "alice");
 	const client = await browser(origin, user.cookie);
 	const { id } = await client.value<Listing>({ op: "create", project: "workspace", name: "transfer" });
@@ -318,30 +321,24 @@ test.each(["revoke", "expire"] as const)("a hosted session ending mid-transfer c
 	const path = file ? `/files/${id}/1/proof.txt` : `/images/${id}/1/tool/0`;
 	const request = spyOn(Connection.prototype, "request")
 		.mockResolvedValueOnce(file ? { status: 200, data } : { mimeType: "image/png", data });
-	const socket = createConnection({ host: "127.0.0.1", port: host.hostedPort! });
 	try {
-		await once(socket, "connect");
+		const response = await fetch(origin + path, { headers: { cookie: user.cookie }, signal: AbortSignal.timeout(12_000) });
+		expect(response.status).toBe(200);
+		const reader = response.body!.getReader();
 		let received = 0;
-		let headers = "";
-		const closed = once(socket, "close");
-		socket.on("data", chunk => {
-			if (received) { received += chunk.length; return; }
-			const prefix = headers + chunk.toString("latin1");
-			const end = prefix.indexOf("\r\n\r\n");
-			if (end === -1 || !prefix.includes("AAAA", end + 4)) { headers = prefix; return; }
-			headers = prefix.slice(0, end);
-			received = prefix.length - end - 4;
-			socket.pause();
-			user[endSession]();
-			socket.resume();
-		});
-		socket.write(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:${host.hostedPort}\r\nCookie: ${user.cookie}\r\nConnection: close\r\n\r\n`);
-		await closed;
-		expect(headers).toStartWith("HTTP/1.1 200");
+		let failure: unknown;
+		try {
+			while (true) {
+				const chunk = await reader.read();
+				if (chunk.done) break;
+				if (!received) user[endSession]();
+				received += chunk.value.byteLength;
+			}
+		} catch (error) { failure = error; }
+		expect(String(failure)).toContain("ECONNRESET");
 		expect(received).toBeGreaterThan(0);
 		expect(received).toBeLessThan(size);
 	} finally {
-		socket.destroy();
 		request.mockRestore();
 	}
 }, 25_000);
