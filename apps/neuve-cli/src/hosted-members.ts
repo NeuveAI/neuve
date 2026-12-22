@@ -5,6 +5,7 @@ import {
   closeSync,
   constants,
   fstatSync,
+  fsyncSync,
   lstatSync,
   openSync,
   readFileSync,
@@ -68,6 +69,7 @@ export function readPrivate<A>(
   path: string,
   schema: z.ZodType<A>,
   watched?: Stats,
+  label = "hosted settings",
 ) {
   try {
     const parent = dirname(path);
@@ -103,7 +105,7 @@ export function readPrivate<A>(
     }
   } catch {
     throw new Error(
-      "Provide a valid private hosted settings file owned by the service user or root.",
+      `Provide a valid private ${label} file owned by the service user or root.`,
     );
   }
 }
@@ -129,6 +131,20 @@ export function githubMembers(
     new Set([scope.owner, ...members.map((m) => m.id)]).size ===
       members.length + 1 &&
     new Set(members.map((m) => m.login.toLowerCase())).size === members.length;
+  // Even a restarted controller can see a rename before its directory sync succeeds.
+  let pendingSync = true;
+  function syncDirectory() {
+    const fd = openSync(
+      dirname(path),
+      constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+    );
+    try {
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    pendingSync = false;
+  }
   function read() {
     const parent = dirname(path);
     const current = lstatSync(parent);
@@ -142,8 +158,9 @@ export function githubMembers(
     )
       throw Error("Use a private hosted workspace home.");
     if (!lstatSync(path, { throwIfNoEntry: false })) return [];
-    const { members } = readPrivate(path, schema, directory).config;
-    if (!distinct(members)) throw Error("Invalid GitHub team.");
+    const { members } = readPrivate(path, schema, directory, file).config;
+    if (!distinct(members)) throw Error(`Duplicate accounts in ${file}.`);
+    if (pendingSync) syncDirectory();
     return members;
   }
   function save(members: Account[]) {
@@ -151,8 +168,16 @@ export function githubMembers(
     if (Buffer.byteLength(data) > maxFileSize) throw Error();
     const temporary = path + "." + randomUUID() + ".tmp";
     try {
-      writeFileSync(temporary, data, { mode: 0o600, flag: "wx", flush: true });
+      const fd = openSync(temporary, "wx", 0o600);
+      try {
+        writeFileSync(fd, data);
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
       renameSync(temporary, path);
+      pendingSync = true;
+      syncDirectory();
     } finally {
       rmSync(temporary, { force: true });
     }
@@ -270,7 +295,11 @@ export function githubMembers(
       try {
         save(members);
       } catch {
-        return memberError(503, "Could not save your team. Try again later.");
+        refresh();
+        return memberError(
+          503,
+          "Could not confirm your team change. Check the member list before trying again.",
+        );
       }
       members = refresh();
       if (!members) return expired();

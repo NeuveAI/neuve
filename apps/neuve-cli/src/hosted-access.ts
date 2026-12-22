@@ -440,12 +440,13 @@ export function hostedAccess(
       ) {
         try {
           team.rename(id, github);
-          refresh();
         } catch {
           return refuse(
             503,
             "Could not update your GitHub username. Ask the workspace owner to check membership.",
           );
+        } finally {
+          refresh();
         }
       }
       const name = members.get(id) ?? github;

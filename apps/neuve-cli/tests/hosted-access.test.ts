@@ -1,5 +1,6 @@
 import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
+import * as fs from "node:fs";
 import {
   chmod,
   mkdir,
@@ -762,6 +763,14 @@ test("member management refuses untrusted callers, unsupported lookups and malfo
   const team = await githubTeam();
   const owner = await team.login();
   expect((await team.post("", add)).status).toBe(401);
+  const missingOrigin = await team.request(
+    "/auth/members",
+    owner,
+    { "content-type": "application/json" },
+    "POST",
+    JSON.stringify(add),
+  );
+  expect(missingOrigin).toMatchObject({ status: 403 });
   for (const headers of [
     { origin: "https://other.example" },
     { origin: "" },
@@ -921,6 +930,50 @@ test("concurrent confirmations share one lookup while revocation prevents a stal
   expect(await (await team.post(owner, list)).json()).toEqual({ members: [] });
 });
 
+test.each(["file", "directory"])(
+  "when membership sync fails on the %s only a confirmed roster can grant access",
+  async (failure) => {
+    const team = await githubTeam();
+    const owner = await team.login();
+    await team.post(owner, add);
+    const member = await team.request("/ws", await team.login(guest));
+    if (!member || member instanceof Response) throw Error("Missing session");
+    const sync = fs.fsyncSync;
+    const fault = spyOn(fs, "fsyncSync").mockImplementation((fd) => {
+      if (fs.fstatSync(fd).isDirectory() === (failure === "directory"))
+        throw Error("storage fault");
+      sync(fd);
+    });
+    try {
+      const response = await team.post(owner, remove);
+      expect(response.status).toBe(503);
+      expect(await response.text()).toMatch(/confirm/i);
+      expect(member.revoked.aborted).toBe(failure === "directory");
+      expect((await team.post(owner, list)).ok).toBe(failure === "file");
+      if (failure === "directory")
+        expect(() =>
+          hostedAccess(
+            team.file,
+            "/project",
+            team.stop.signal,
+            fetch,
+            team.dir,
+          ),
+        ).toThrow();
+    } finally {
+      fault.mockRestore();
+    }
+    const expected = { members: failure === "directory" ? [] : [guest] };
+    expect(await (await team.post(await team.login(), list)).json()).toEqual(
+      expected,
+    );
+    team.restart();
+    expect(await (await team.post(await team.login(), list)).json()).toEqual(
+      expected,
+    );
+  },
+);
+
 test("linking the stored team closes the admitted member and cannot redirect a write", async () => {
   const team = await githubTeam();
   const owner = await team.login();
@@ -979,16 +1032,16 @@ test("a hosted roster cannot carry access across owner, project or origin change
   expect(saved).not.toContain(settings.clientSecret);
   const verify = () =>
     hostedAccess(team.file, "/another", team.stop.signal, fetch, team.dir);
-  expect(verify).toThrow();
+  expect(verify).toThrow("github-members.json");
   for (const change of [{ owner: 81 }, { origin: "https://else.example" }]) {
     await writeFile(team.file, JSON.stringify({ ...managed, ...change }));
     expect(() =>
       hostedAccess(team.file, "/project", team.stop.signal, fetch, team.dir),
-    ).toThrow();
+    ).toThrow("github-members.json");
   }
   await writeFile(team.file, JSON.stringify(managed));
   await writeFile(roster, "{");
   expect((await team.post(owner, add)).ok).toBe(false);
   expect(await readFile(roster, "utf8")).toBe("{");
-  expect(team.restart).toThrow();
+  expect(team.restart).toThrow("github-members.json");
 });
