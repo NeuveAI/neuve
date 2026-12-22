@@ -989,6 +989,15 @@ test("Settings holds only this browser's appearance", async () => {
 	expect(asked.map((value) => value.op).filter((op) => !ALLOWED.has(op))).toEqual([]);
 });
 
+test("the command palette offers no way to another team, since this page is one", async () => {
+	await open("/");
+	await act(async () => void window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true, cancelable: true })));
+	const options = [...document.querySelectorAll("[role=option]")].map((element) => element.textContent!);
+	expect(options.some((option) => option.startsWith("Neuve: Settings"))).toBe(true);
+	expect(options.filter((option) => option.includes("Team"))).toEqual([]);
+	expect(document.querySelector("input[placeholder='https://team.example.com']")).toBeNull();
+});
+
 process.on("exit", () => Object.assign(globalThis, native));
 
 /** Opens the page where people sign in with their company's account, as the member the service names. */

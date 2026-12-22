@@ -1405,6 +1405,7 @@ export function App() {
 					onCreate={current && creatable && startable
 						? { name: current.label, run: () => void create() }
 						: undefined}
+					onTeam={hosted ? undefined : () => setSettings("team")}
 				/>
 				{adding && <OpenProject onOpen={open} onClose={() => setAdding(false)} />}
 				{setup && (

@@ -1,9 +1,10 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useState, useSyncExternalStore } from "react";
 
 import { Button, Dialog, DialogContent, Input, Tooltip, TooltipContent, TooltipTrigger } from "@ace/ui";
 import { IconCheck, IconDatabase, IconLaptop, IconLoader, IconX } from "@ace/ui/icons";
 import type { Diagnostics, Member, ProviderId, Settings } from "@ace/host/protocol";
 
+import { here } from "./desktop";
 import { host } from "./host";
 import { hosted } from "./hosted";
 import { Link } from "./settings-layout";
@@ -120,7 +121,10 @@ const PROVIDERS: { id: ProviderId; label: string; placeholder: string }[] = [
 	{ id: "openai", label: "OpenAI", placeholder: "sk-…" },
 ];
 
-/** First run: the checks and a model key, then the team the tailnet already is. */
+/**
+ * First run: a hosted team's link, which needs nothing set up here, or this host's own model key and
+ * checks, then the team the tailnet already is.
+ */
 export function Welcome({ github, onClose }: { github?: string; onClose: () => void }) {
 	const [step, setStep] = useState<"key" | "team">("key");
 	const [provider, setProvider] = useState<ProviderId>("anthropic");
@@ -132,6 +136,7 @@ export function Welcome({ github, onClose }: { github?: string; onClose: () => v
 		environment?: boolean;
 	}>({});
 	const roster = useRoster();
+	const personal = useId();
 
 	useEffect(() => {
 		host.request<Settings>({ op: "settings" }).then((settings) => {
@@ -159,18 +164,27 @@ export function Welcome({ github, onClose }: { github?: string; onClose: () => v
 			<DialogContent className="gap-4 sm:max-w-[34rem]">
 				{step === "key" && (
 					<>
-						<Checks github={github} />
 						<Header
 							title="Welcome to Neuve"
-							description="Agents in your channels run on this Mac with your own model key."
+							description={`Open your hosted team from its link, or run agents on ${here} with your own model key.`}
 						/>
+						<div className="rounded-lg border bg-card px-3.5">
+							<OpenTeamLink />
+						</div>
 						<form
+							aria-labelledby={personal}
 							className="flex flex-col gap-2 rounded-lg border bg-card px-3.5 py-3"
 							onSubmit={(event) => {
 								event.preventDefault();
 								void save();
 							}}
 						>
+							<div className="flex flex-col gap-0.5">
+								<div id={personal} className="text-sm text-foreground">Run agents on {here}</div>
+								<p className="text-xs/relaxed text-muted-foreground">
+									Channels here use your own model key. You can add it later in Settings.
+								</p>
+							</div>
 							<div className="flex gap-1.5">
 								{PROVIDERS.map(({ id, label }) => (
 									<Button
@@ -215,10 +229,8 @@ export function Welcome({ github, onClose }: { github?: string; onClose: () => v
 										: `${label(saving.saved)} key works. Saved in Keychain.`}
 								</span>
 							)}
+							<Checks github={github} />
 						</form>
-						<div className="rounded-lg border bg-card px-3.5">
-							<OpenTeamLink />
-						</div>
 						<Footer
 							back={!saving.saved && (
 								<Button variant="ghost" onClick={() => setStep("team")}>Chat only for now</Button>
