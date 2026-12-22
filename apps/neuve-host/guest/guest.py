@@ -1,5 +1,6 @@
 """One private KVM disk and one SSH command stream for each hosted chat."""
 
+import errno
 import fcntl
 import hashlib
 import json
@@ -20,6 +21,7 @@ BUNDLE = Path("/opt/neuve/guest")
 QEMU = "/usr/bin/qemu-system-x86_64"
 SSH = ["/usr/bin/ssh", "-F", "/dev/null", "-S", "control", "-T", "-oBatchMode=yes", "-oIdentityAgent=none"]
 NAME = re.compile(r"neuve-[a-f0-9]{12}-[1-9][0-9]*")
+PENDING = re.compile(r"\.neuve-pending-([1-9][0-9]{0,6})-[a-z0-9_]+")
 
 
 def available():
@@ -56,10 +58,15 @@ def shares(root, name, spec):
     return allowed
 
 
+def staging(guests):
+    """Publishing or removing a guest is a single rename on the disk that owns it."""
+    return tempfile.TemporaryDirectory(dir=guests, prefix=f".neuve-pending-{os.getpid()}-")
+
+
 def create(root, path, spec):
     available()
     mounts = shares(root, path.name, spec)
-    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+    with staging(path.parent) as tmp:
         folder = Path(tmp)
         boot = folder / "boot"
         boot.mkdir()
@@ -75,16 +82,47 @@ def create(root, path, spec):
         folder.rename(path)
 
 
+def live(pid):
+    """A recycled PID can now be a thread, which Linux rejects without PIDFD_THREAD."""
+    try:
+        fd = os.pidfd_open(pid)
+    except OSError as error:
+        if error.errno in (errno.ESRCH, errno.EINVAL):
+            return None
+        raise
+    if select.select([fd], [], [], 0)[0]:
+        os.close(fd)
+        return None
+    return fd
+
+
+def reclaim(guests):
+    for path in guests.iterdir():
+        pending = PENDING.fullmatch(path.name)
+        if not pending or path.is_symlink() or not path.is_dir():
+            continue
+        owner = live(int(pending[1]))
+        if owner is not None:
+            os.close(owner)
+            continue
+        try:
+            shutil.rmtree(path)
+        except FileNotFoundError:
+            pass
+
+
 def process(path):
     """Return a live pidfd only for this disk's QEMU, including after a controller restart."""
     try:
         pid = int((path / "pid").read_text())
-        fd = os.pidfd_open(pid)
-    except (FileNotFoundError, ProcessLookupError):
+    except FileNotFoundError:
+        return None
+    fd = live(pid)
+    if fd is None:
         return None
     proc = Path("/proc") / str(pid)
     try:
-        if (not select.select([fd], [], [], 0)[0] and (proc / "exe").samefile(QEMU)
+        if ((proc / "exe").samefile(QEMU)
                 and os.fsencode(path / "pid") in (proc / "cmdline").read_bytes().split(b"\0")):
             return fd
     except (FileNotFoundError, ProcessLookupError):
@@ -228,17 +266,31 @@ def run(argv):
     root = Path(directory)
     if acceleration != "kvm" or not root.is_absolute() or root.resolve(strict=True) != root:
         raise ValueError("Invalid guest runtime or state root")
+    guests = root / "guests"
+    if guests.is_symlink():
+        raise ValueError("Invalid guest directory")
     if action == "check":
         if not root.is_dir() or not os.access(root, os.W_OK | os.X_OK):
             raise ValueError("The controller cannot create its guest state")
         available()
+        if guests.is_dir():
+            reclaim(guests)
         return
-    guests = root / "guests"
     guests.mkdir(mode=0o700, exist_ok=True)
-    if guests.is_symlink():
-        raise ValueError("Invalid guest directory")
     if action == "list":
-        print(json.dumps([inspect(path) for path in guests.iterdir() if NAME.fullmatch(path.name) and not path.is_symlink()]))
+        reclaim(guests)
+        prefix = f"neuve-{hashlib.sha256(args[0].encode()).hexdigest()[:12]}-" if args else "neuve-"
+        machines = []
+        for path in guests.iterdir():
+            if not path.name.startswith(prefix) or not NAME.fullmatch(path.name) or path.is_symlink():
+                continue
+            try:
+                machines.append(inspect(path))
+            except FileNotFoundError:
+                # Removal can commit between enumeration and inspection.
+                if path.exists():
+                    raise
+        print(json.dumps(machines))
         return
     prefix = ""
     if action == "exec":
@@ -271,7 +323,8 @@ def run(argv):
     elif action in ("stop", "remove"):
         stop(path)
         if action == "remove":
-            shutil.rmtree(path)
+            with staging(guests) as tmp:
+                path.rename(tmp)
     else:
         raise ValueError("Unknown guest operation")
 

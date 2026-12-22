@@ -90,7 +90,10 @@ export function isolateRuntime(container: Container = localContainer) {
 			return status.state;
 		},
 		async list(call: Call, channel?: string) {
-			if (!kata) return z.array(machine).parse(JSON.parse(await call(kvm ? ["list"] : ["list", "--all", "--format", "json"])));
+			if (!kata) {
+				const args = kvm ? (channel ? ["list", channel] : ["list"]) : ["list", "--all", "--format", "json"];
+				return z.array(machine).parse(JSON.parse(await call(args)));
+			}
 			const names = await call(["ps", "--all", "--filter", channel ? `label=neuve.channel=${channel}` : "label=neuve.channel",
 				"--filter", "label=neuve.chat", "--format", "{{.Names}}"]);
 			const candidates = new Set(names.split(/\s+/).filter(name => /^neuve-[a-f0-9]{12}-[1-9]\d*$/.test(name)));
