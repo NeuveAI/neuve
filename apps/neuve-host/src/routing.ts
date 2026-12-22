@@ -113,14 +113,15 @@ async function preview(config: RoutingConfig, task: RoutingTask) {
 	return chooseRoute({config, task, candidates, pin, preferred, now: Date.now(), statuses: accounts.frame().accounts});
 }
 
-type Destination = Pick<Endpoint, "id" | "baseUrl" | "auth">;
+/** A destination without a name is a new server, which never borrows a saved key. */
+type Destination = Pick<Endpoint, "baseUrl" | "auth"> & { id?: string };
 async function credential(config: RoutingConfig, target: Destination, supplied?: string) {
 	if (target.auth === "none") {
 		if (supplied) throw new Error("Select key authentication to supply an API key.");
 		return;
 	}
 	if (supplied) return checkEndpointKey(supplied);
-	const same = config.endpoints.find(e => e.id === target.id && e.baseUrl === target.baseUrl && e.auth === "key");
+	const same = target.id !== undefined && config.endpoints.find(e => e.id === target.id && e.baseUrl === target.baseUrl && e.auth === "key");
 	const key = same && await resolveEndpointKey(same);
 	if (!key) throw new Error("Enter an API key for this destination.");
 	return key;
@@ -145,6 +146,8 @@ async function edit(request: Edit, signal: AbortSignal, changed: () => void) {
 	} else {
 		const id = request.op === "routing-endpoint" ? request.endpoint.id : request.endpointId;
 		const existing = config.endpoints.find(e => e.id === id);
+		if (request.op === "routing-endpoint" && request.createOnly && existing)
+			throw new Error("A server with this name is already connected. Choose another name.");
 		let replacement: Endpoint | undefined;
 		let key: string | undefined;
 		if (request.op === "routing-endpoint") {
@@ -216,8 +219,9 @@ export async function routingRequest(request: RoutingRequest, changed: () => voi
 			const {config, managed} = routingSettings();
 			if (managed) throw new Error("An administrator manages routing.");
 			if (config.policy.localOnly && !loopback(new URL(request.baseUrl))) throw new Error("Only local inference is allowed.");
-			const target = {id: request.endpointId, baseUrl: request.baseUrl, auth: request.auth};
-			return discover(request.baseUrl, await credential(config, target, request.key));
+			const key = await credential(config, {id: request.endpointId, baseUrl: request.baseUrl, auth: request.auth}, request.key);
+			const models = await discover(request.baseUrl, key, fetch, signal);
+			return request.details ? models : models.map(model => model.id);
 		}
 		default: {
 			// Only one edit can consume a configuration version. Identical callers share its result.

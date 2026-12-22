@@ -387,8 +387,15 @@ try {
 	assert.equal(badCounts.usage.totalTokens, 0);
 	assert(!("neuvePriced" in badCounts.usage.cost));
 	behavior = "good";
+	// A new server lists over the gateway as rows on request and as names for the shell.
+	const unnamed = {baseUrl:endpoint.baseUrl, auth:"none" as const};
+	const listed = attempts.length;
+	assert.deepEqual(await client.request({op:"routing-discover", ...unnamed, details:true}), [{id:"team/model", contextWindow:32000}]);
+	assert.deepEqual(await cli(["discover"], unnamed), ["team/model"]);
+	assert.equal(attempts.length, listed + 2);
+	assert(attempts.slice(listed).every(req => req.path === "/tenant/v1/models" && !req.key));
 	for (const identity of [{local:false,peer:false,user:"owner"},{local:true,peer:true,user:"owner"},{local:true,peer:false,user:"guest"}]) {
-		for (const request of [{op:"routing-usage"} as const, connect]) {
+		for (const request of [{op:"routing-usage"} as const, {op:"routing-discover", ...unnamed} as const, connect]) {
 			await assert.rejects(dispatchGateway(identity, request, "test", async()=>{ throw new Error("opened a channel") }, async()=>{ throw new Error("reached host operations") }),/owner/);
 		}
 	}
@@ -405,6 +412,7 @@ try {
 	const previousRequests = attempts.length;
 	for (const request of [
 		{op:"routing-discover", ...discover, key},
+		{op:"routing-discover", ...unnamed, details:true},
 		{op:"routing-policy", version:readOnly.version, policy:before.config.policy},
 		{op:"routing-preview", task:{purpose:"chat"}, policy:before.config.policy},
 		{op:"routing-remove", version:readOnly.version, endpointId:endpoint.id},

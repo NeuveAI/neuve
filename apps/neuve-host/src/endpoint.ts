@@ -5,31 +5,133 @@ import {
 } from "@earendil-works/pi-ai";
 import * as completions from "@earendil-works/pi-ai/api/openai-completions";
 import { z } from "zod";
-import { type Endpoint, endpointRef, retryNotice, routingVersion, type RoutingConfig } from "@neuve/runtime/routing";
+import { SharedWork } from "@neuve/records-core/shared-work";
+import { Endpoint, endpointRef, retryNotice, routingVersion, type RoutingConfig } from "@neuve/runtime/routing";
 import {
 	endpointFetch, endpointHeaders, endpointModel, endpointRetryAt, endpointSchema, endpointTools, endpointUsage, enforceRoute, readRouting, resolveEndpointKey,
 } from "@neuve/runtime/routing-store";
+import type { DiscoveredModel } from "./protocol";
 
 const chunk = z.looseObject({ model: z.string().trim().min(1).max(256) });
-const names = z.object({data: z.array(z.object({
-	id: z.string().trim().min(1).max(256).regex(/^[^\p{Cc}]+$/u),
-	max_model_len: z.int().positive().optional().catch(undefined),
-})).max(4096)});
+const printable = /^[^\p{Cc}\p{Cs}]+$/u;
+const MAX_MODELS = 4096;
+const MAX_LIST_BYTES = 16 * 1024 * 1024;
+const cursor = z.string().min(1).max(256).regex(printable);
+const windowSize = Endpoint.shape.contextWindow.optional().catch(undefined);
+const page = z.object({
+	data: z.array(z.object({
+		id: z.string().trim().min(1).max(256).regex(printable),
+		max_model_len: windowSize,
+		context_length: windowSize,
+		top_provider: z.object({
+			context_length: windowSize,
+			max_completion_tokens: Endpoint.shape.maxOutputTokens.optional().catch(undefined),
+		}).optional().catch(undefined),
+	})),
+	has_more: z.unknown().optional(),
+	last_id: z.unknown().optional(),
+});
+const unreachable = "Cannot list models. Check the URL and key, or enter the model manually.";
+type Catalog = Map<string, DiscoveredModel>;
+const listings = new SharedWork<Catalog, {cause: unknown; partial: Catalog}>();
 
-async function listModels(baseUrl: string, key: string | undefined, transport: typeof fetch, signal?: AbortSignal) {
-	const timeout = AbortSignal.timeout(10_000);
-	const result = await transport(baseUrl + "/models", {
-		headers: key ? {authorization: "Bearer " + key} : {},
-		redirect: "error", credentials: "omit", signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-	}).catch(() => undefined);
-	if (!result?.ok) throw new Error("Cannot list models. Check the URL and key, or enter the model manually.");
-	const list = names.safeParse(await result.json().catch(() => null));
-	if (!list.success) throw new Error("Expected a list of model names. Enter the model manually.");
-	return list.data.data;
+function smallest(...limits: (number | undefined)[]) {
+	const known = limits.filter(value => value !== undefined);
+	return known.length ? Math.min(...known) : undefined;
 }
 
-export async function discover(baseUrl: string, key?: string, transport = fetch) {
-	return [...new Set((await listModels(baseUrl, key, transport)).map(model => model.id))].sort();
+/** The byte budget covers all pages, including bodies without a Content-Length. */
+async function bounded(response: Response, budget: {left: number}) {
+	const reader = response.body?.getReader();
+	if (!reader) return "";
+	const decoder = new TextDecoder();
+	let text = "";
+	for (let part = await reader.read(); !part.done; part = await reader.read()) {
+		budget.left -= part.value.byteLength;
+		if (budget.left < 0) {
+			await reader.cancel().catch(() => undefined);
+			return;
+		}
+		text += decoder.decode(part.value, {stream: true});
+	}
+	return text + decoder.decode();
+}
+
+function json(text: string): unknown {
+	try { return JSON.parse(text); } catch { return null; }
+}
+
+/** Follow only an encoded cursor at this server's API prefix. Never follow a URL in a reply. */
+async function readPages(catalog: Catalog, baseUrl: string, key: string | undefined, transport: typeof fetch, signal: AbortSignal) {
+	const timeout = AbortSignal.timeout(10_000);
+	const deadline = AbortSignal.any([signal, timeout]);
+	const stopped = (): unknown => signal.aborted ? signal.reason
+		: new Error(timeout.aborted ? "The server did not list its models in time. Enter the model manually." : unreachable);
+	const cursors = new Set<string>();
+	const budget = {left: MAX_LIST_BYTES};
+	let count = 0;
+	let after: string | undefined;
+	do {
+		if (deadline.aborted) throw stopped();
+		const result = await transport(baseUrl + "/models" + (after === undefined ? "" : "?after=" + encodeURIComponent(after)), {
+			headers: key ? {authorization: "Bearer " + key} : {},
+			redirect: "error", credentials: "omit", signal: deadline,
+		}).catch(() => undefined);
+		if (!result) throw stopped();
+		if (!result.ok) {
+			await result.body?.cancel().catch(() => undefined);
+			if (result.status === 404) throw new Error("The server has no model list at this URL. Include its API prefix, such as /v1, or enter the model manually.");
+			if (result.status !== 401 && result.status !== 403) throw new Error(unreachable);
+			throw new Error(key ? "The server refused the API key. Check the key, or enter the model manually." : "The server asks for an API key. Choose key authentication and enter one.");
+		}
+		const text = await bounded(result, budget).catch(() => { throw stopped(); });
+		if (text === undefined) throw new Error("The server's model list is too large. Enter the model manually.");
+		const body = json(text);
+		if (body && typeof body === "object" && "data" in body && Array.isArray(body.data) && body.data.length > MAX_MODELS - count)
+			throw new Error("The server lists more than " + MAX_MODELS + " models. Enter the model manually.");
+		const parsed = page.safeParse(body);
+		if (!parsed.success) throw new Error("Expected a list of model names. Enter the model manually.");
+		const {data, has_more, last_id} = parsed.data;
+		count += data.length;
+		for (const {id, max_model_len, context_length, top_provider} of data) {
+			// A gateway's serving provider can impose a tighter limit than the model itself.
+			const known = catalog.get(id);
+			const contextWindow = smallest(known?.contextWindow, max_model_len, context_length, top_provider?.context_length);
+			const maxOutputTokens = smallest(known?.maxOutputTokens, top_provider?.max_completion_tokens);
+			catalog.set(id, {id, ...(contextWindow && {contextWindow}), ...(maxOutputTokens && {maxOutputTokens})});
+		}
+		after = undefined;
+		if (has_more === true) {
+			const next = cursor.safeParse(last_id ?? data.at(-1)?.id);
+			if (!data.length || !next.success || cursors.has(next.data)) throw new Error("The server's model list does not page correctly. Enter the model manually.");
+			cursors.add(next.data);
+			after = next.data;
+		}
+	} while (after !== undefined);
+}
+
+/** Discovery and qualification share an in-flight read only for the same URL and credentials. */
+function listModels(baseUrl: string, key: string | undefined, transport: typeof fetch, signal?: AbortSignal) {
+	return listings.run({
+		scope: "discover", key: routingVersion([baseUrl, key ?? null]),
+		...(signal ? { signal } : {}),
+		run: async shared => {
+			const catalog: Catalog = new Map();
+			try {
+				await readPages(catalog, baseUrl, key, transport, shared);
+				return {kind: "succeeded", value: catalog};
+			} catch (cause) {
+				return {kind: "failed", error: {cause, partial: catalog}};
+			}
+		},
+	});
+}
+
+/** List each model once with its smallest reported limits, or report why the list is incomplete. */
+export async function discover(baseUrl: string, key?: string, transport = fetch, signal?: AbortSignal): Promise<DiscoveredModel[]> {
+	const {outcome} = await listModels(baseUrl, key, transport, signal);
+	if (outcome.kind === "failed") throw outcome.error.cause;
+	return [...outcome.value.values()].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
 function observation() {
@@ -88,13 +190,15 @@ const format = { type: "json_schema", json_schema: {
 export async function probe(endpoint: Endpoint, key?: string, transport = fetch, signal?: AbortSignal): Promise<NonNullable<Endpoint["verified"]>> {
 	const timeout = AbortSignal.timeout(90_000);
 	const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
-	// The catalog is optional. vLLM advertises the deployed window, which can be below the training limit.
-	const models = await listModels(endpoint.baseUrl, endpoint.auth === "key" ? key : undefined, transport, deadline).catch(() => []);
+	// A catalog is optional. A deployed limit already seen still applies if a later page fails.
+	const {outcome} = await listModels(endpoint.baseUrl, endpoint.auth === "key" ? key : undefined, transport, deadline);
 	if (deadline.aborted) throw new Error("Endpoint check cancelled or timed out.");
-	for (const model of models) {
-		if (model.id === endpoint.modelId && model.max_model_len && endpoint.contextWindow > model.max_model_len) {
-			throw new Error("The server reports a context window of " + model.max_model_len + " tokens. Enter that limit or less.");
-		}
+	const listed = (outcome.kind === "succeeded" ? outcome.value : outcome.error.partial).get(endpoint.modelId);
+	if (listed?.contextWindow && endpoint.contextWindow > listed.contextWindow) {
+		throw new Error("The server reports a context window of " + listed.contextWindow + " tokens. Enter that limit or less.");
+	}
+	if (listed?.maxOutputTokens && endpoint.maxOutputTokens > listed.maxOutputTokens) {
+		throw new Error("The server reports an output limit of " + listed.maxOutputTokens + " tokens. Enter that limit or less.");
 	}
 	// A reasoning model can spend the whole small test allowance before answering. Only the synthetic
 	// checks may try a different setting. Every capability must pass under the same wire options.

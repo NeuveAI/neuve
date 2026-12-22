@@ -35,7 +35,9 @@ import { mentionable } from "./build-card";
 import { agentMode, askMode, useChatMode } from "./composer-mode";
 import { host } from "./host";
 import { attachments } from "./attachments";
-import { useModelChoice, useModels } from "./model-choice";
+import { key } from "./listed-models";
+import { unoffered, useModelChoice, useModels } from "./model-choice";
+import { serverName } from "./route-label";
 
 const AGENT_MODE = {
 	id: "ace",
@@ -57,7 +59,7 @@ const BLOCKED_MODES = [{
 	placeholder: "Message the channel (agent access is off)",
 }];
 const UNKNOWN_MODES = [{ id: "chat", name: "Chat", placeholder: "Message the channel" }];
-/** The latest pick in this client, as `provider/id` or `auto`; new channels start on it. */
+/** The model new channels start on, as `provider/id` or `auto`: the dashboard's choice, or a chat's latest pick that is not a server's model. */
 export const LAST_MODEL = `ace:last-model:${host.url}`;
 
 export function lastModel(): ModelRef | undefined {
@@ -69,6 +71,17 @@ export function lastModel(): ModelRef | undefined {
 	} catch {
 		return;
 	}
+}
+
+/**
+ * The model a channel opened without a message starts on: this browser's pick, or none where the
+ * new chat's picker would show Automatic. A host that can't list its models leaves the pick as it is.
+ */
+export async function openingModel(): Promise<ModelRef | undefined> {
+	const model = lastModel();
+	if (!model) return;
+	const models = await host.request<ModelRef[]>({ op: "models" }).catch(() => []);
+	return unoffered(models, key(model)) ? undefined : model;
 }
 // Errors a provider gives for the model or its key, which another try with them would repeat.
 const MODEL_FAULT =
@@ -234,14 +247,20 @@ export function Composer(
 	// An offline channel can't answer; the conversation already says so, so don't blame providers.
 	const offline = channel.state === "offline";
 	// The chat holds the pick, so details, the CLI and other clients name what its next run uses.
-	const { next: { choices, model, efforts, effort }, pick } = useModelChoice(
+	const { next: { choices, model, efforts, effort }, pick, choosing } = useModelChoice(
 		channel.id,
 		id,
 		user,
 		{ model: current, effort: currentEffort, pending: next },
 		models,
 		automatic,
-		{ onPicked: setLast, onProviders },
+		{
+			onPicked: (picked) => {
+				// A server's model stays this chat's choice, so new channels never start on it unasked.
+				if (!serverName(picked.split("/")[0]!)) setLast(picked);
+			},
+			onProviders,
+		},
 	);
 	// Formatting tools crowd a phone's composer; they stay one tap away.
 	const phone = useMedia("(width < 40rem)");
@@ -387,7 +406,8 @@ export function Composer(
 				}}
 				canStop={busy && !blocked}
 				onStop={() => void host.channel(channel.id, { op: "stop", chat: id, author: user })}
-				canSend={ready && status === "open" && !pending}
+				// A message sent before the chat confirms a new model would run on the old one.
+				canSend={ready && status === "open" && !pending && !choosing}
 				clearOnSend={false}
 				onSend={({ doc, mode, attachments }) => void send(serialize(doc), mentionedAgents(doc), mode, attachments)}
 			/>
@@ -397,7 +417,7 @@ export function Composer(
 						<Button
 							size="sm"
 							variant="outline"
-							disabled={!ready || status !== "open" || pending}
+							disabled={!ready || status !== "open" || pending || choosing}
 							onClick={() => void retry()}
 						>
 							Retry

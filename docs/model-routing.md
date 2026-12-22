@@ -4,26 +4,41 @@
 
 ## Connect a server
 
-Enter the API base URL, served model and limits of the running deployment. Include the API prefix and omit `/chat/completions`. Use HTTPS, or HTTP on loopback.
+Choose **Servers → Connect a server**. You can also reach the server list from **Settings → Providers → Open Servers**. Use an OpenAI-compatible server that accepts Chat Completions.
+
+1. Paste the API base URL, such as `models.example.org/v1` or `http://127.0.0.1:8080/v1`. Include the API prefix and omit `/models` and `/chat/completions`. Ace assumes HTTPS when you leave out the scheme. A server on another machine needs HTTPS, even on a private network.
+2. Choose **This machine** only when all inference stays on this computer. For a server elsewhere on your tailnet, keep **Remote or gateway**. If the server requires a key, select **API key** and enter it here.
+3. Choose **List models**. Ace asks that server for its [model list](https://developers.openai.com/api/reference/resources/models/methods/list). Listing sends no prompt. Pick a model or enter its exact name if the server has no list. Ace selects a single result for a new connection and lets you search long lists.
+4. Check the suggested name, context window and output cap. When the server reports a window, Ace fills it in and suggests an output cap of up to 4,096 tokens. Otherwise, enter the context available to one request and an output cap that leaves room for the prompt.
+5. **Testing can incur charges.** Choose **Test and save**. Once the tool check passes, open a new chat and select the model by its served name and connection name. A model without verified tool calls stays out of the agent picker. You can still route captions and recaps to it.
+
+Use **Add model** on a saved server to connect another model at that address. Give it a distinct name and test it separately. Each name has its own keychain entry, so enter the key again if required. Existing chats keep their original deployment.
+
+### Server settings
 
 - [llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) serves a loaded model such as Llama or Qwen. Use the served alias and the context available to one request.
 - [vLLM](https://docs.vllm.ai/en/stable/serving/online_serving/) needs the model's matching chat template and [tool parser](https://docs.vllm.ai/en/stable/features/tool_calling/) for agent work.
 - [Ollama](https://docs.ollama.com/api/openai-compatibility) accepts Chat Completions through its `/v1` prefix. Include the tag shown by the server.
+- Servers can report a window as `max_model_len` or `context_length`. If a gateway also reports [provider limits as OpenRouter does](https://openrouter.ai/docs/guides/overview/models#top-provider-object), Ace uses the smaller window and respects the provider's output limit.
 - [LiteLLM](https://docs.litellm.ai/docs/simple_proxy) accepts a gateway alias. A proxy on this machine can send data to a hosted model. Choose remote unless every upstream and [fallback](https://docs.litellm.ai/docs/proxy/reliability) stays local. Use a fixed upstream for reviews.
 
-List the models or enter a name directly.
+### Connect from the command line
+
+Request the names and any reported token limits. Omit `details` to get just the names.
 
 ```sh
 neuve ace routing discover <<'JSON'
-{"endpointId":"studio","baseUrl":"http://127.0.0.1:8080/v1","auth":"none"}
+{"baseUrl":"http://127.0.0.1:8080/v1","auth":"none","details":true}
 JSON
 ```
 
-**Testing can incur charges.** The host first checks the window against the served model's `max_model_len` when available. Otherwise it relies on the limits you enter. Synthetic prompts check streamed text, a tool round trip, per-call token counts and a JSON schema. The test makes up to four calls of 192 output tokens each. If reasoning consumes the allowance, it can repeat once with reasoning off. It does not measure model quality.
+**Testing can incur charges.** The host checks the context window against the server's reported limit when available. Synthetic prompts check streamed text, a tool round trip, per-call token counts and a JSON schema. The test makes up to four calls of 192 output tokens each. If reasoning consumes the allowance, it can repeat once with reasoning off. It does not measure model quality.
+
+Replace `my-model` with the served name and set the limits for that deployment. Use `createOnly` to keep an existing connection with the same name intact.
 
 ```sh
 neuve ace routing connect <<'JSON'
-{"endpoint":{"id":"studio","baseUrl":"http://127.0.0.1:8080/v1","modelId":"my-model",
+{"createOnly":true,"endpoint":{"id":"studio","baseUrl":"http://127.0.0.1:8080/v1","modelId":"my-model",
 "location":"local","auth":"none","contextWindow":32768,"maxOutputTokens":2048}}
 JSON
 ```
@@ -32,7 +47,9 @@ Enter keys on the host. For CLI clients, pipe `{"endpoint":{…,"auth":"key"},"k
 
 ## Choose where work runs
 
-Pick a model for one chat or set the default for new chats in General. If you remove a saved server, new chats wait for you to choose a replacement or reset the default to Automatic.
+To use a connected server for one chat, choose its model in the composer before the first message. This leaves the dashboard choice and the default in **General** unchanged. Once a conversation has started, open a fresh chat to change providers.
+
+Set the default for new chats in **General**. If you remove the server that supplies the default, new chats wait for you to choose a replacement or reset the default to Automatic.
 
 For task-specific choices, open Routing. Order your rules and preview them before saving. For example, choose a local model for recaps or move new work off a subscription when less than 20% remains. Enabling a routing default or Automatic pool supersedes the General default. With rules alone, the General default still handles unmatched chats.
 

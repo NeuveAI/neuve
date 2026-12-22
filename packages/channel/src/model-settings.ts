@@ -10,7 +10,7 @@ import { chooseRoute, emptyRouting, isEndpoint, policyModels, routeCandidate, ro
 import type { AccountStatus } from "@neuve/runtime/status";
 import { accountForProvider } from "@neuve/runtime/account";
 import { selectableEfforts } from "./effort";
-import { accountForModel, available, choose, routingRef, sameModel, usable } from "./models";
+import { accountForModel, agentModels, available, choose, routingRef, sameModel, usable } from "./models";
 import { aceTool, ChatModesDoc, planTools } from "./plan-mode";
 import { deferredPluginTool } from "./plugin-search";
 import { ChannelRefusal, type AgentRole, type ChatMode, type Effort, type ModelOption, type ModelRef, type PendingModel } from "./protocol";
@@ -152,9 +152,9 @@ export class ModelSettings {
 		};
 	}
 
-	listed() {
-		this.options.routing?.();
-		return available(this.models, this.options.routeModel);
+	async listed() {
+		const config = this.#config();
+		return agentModels(await available(this.models, this.options.routeModel), config);
 	}
 
 	#account(model: Model<Api>) {
@@ -348,7 +348,9 @@ export class ModelSettings {
 			if (required) task.effort = required;
 			if (selection.images?.length) task.images = true;
 			const preferred = pin || bound ? undefined : inherited ? current : model ?? await this.#preferred(config);
-			decision = await this.#decide(config, task, { pin, bound, preferred, current });
+			// An owner can replace a remembered model before the first turn. select checks for a run or transcript.
+			const serverChoice = endpoint(selection.model) && !state.inherited && !task.role;
+			decision = await this.#decide(config, task, { pin, bound, preferred, current: serverChoice ? undefined : current });
 			model = this.#chatModel(routeOrThrow(decision));
 		}
 		if (!model) throw new Error("Choose a model before invoking the agent.");
