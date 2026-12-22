@@ -177,11 +177,10 @@ def qemu(path, mounts, fd, console):
     return args
 
 
-def boot():
+def boot(root):
     """Pass the virtio-serial connection to OpenSSH once the guest has opened its endpoint."""
     path = Path.cwd()
-    # The controller supplies the trusted exports root independently of the guest's disk.
-    mounts = shares(Path(os.environ["NEUVE_GUEST_ROOT"]), path.name, agent_disk(path))
+    mounts = shares(root, path.name, agent_disk(path))
     client, device = socket.socketpair()
     log, console = socket.socketpair()
     with device, console:
@@ -215,16 +214,17 @@ def start(root, path, owner):
         os.close(fd)
         raise ValueError("Guest already running")
     (path / "control").unlink(missing_ok=True)
+    # OpenSSH expands percent tokens and runs ProxyCommand through a shell. Pass only hex digits.
+    proxy = f"/usr/bin/python3 -I {BUNDLE}/guest.py boot {os.fsencode(root).hex()}"
     master = SSH + [
         "-M", "-N", "-f", "-oIdentitiesOnly=yes", "-i", "client", "-oStrictHostKeyChecking=yes",
         "-oGlobalKnownHostsFile=/dev/null", "-oUserKnownHostsFile=known_hosts", "-oUpdateHostKeys=no",
-        "-oProxyUseFdpass=yes", f"-oProxyCommand=/usr/bin/python3 -I {BUNDLE}/guest.py boot", DESTINATION,
+        "-oProxyUseFdpass=yes", f"-oProxyCommand={proxy}", DESTINATION,
     ]
     # The detached master must never hold the caller's stdout or stderr pipe open.
     with tempfile.TemporaryFile(dir=path) as log:
         try:
-            subprocess.run(master, cwd=path, env={**os.environ, "NEUVE_GUEST_ROOT": str(root)},
-                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            subprocess.run(master, cwd=path, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                            stderr=log, timeout=130, check=True)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
             stop(path)
@@ -273,8 +273,8 @@ def stop(path, fd=None):
 
 
 def run(argv):
-    if argv == ["boot"]:
-        boot()
+    if len(argv) == 2 and argv[0] == "boot":
+        boot(Path(os.fsdecode(bytes.fromhex(argv[1]))))
         return
     directory, acceleration, action, *args = argv
     root = Path(directory)
