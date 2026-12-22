@@ -112,7 +112,6 @@ z.strictObject({
 	compute: z.object({ enabled: z.boolean(), url: z.string().nullable() }).optional(),
 }),
 z.strictObject({ op: z.literal("folder") }),
-z.strictObject({ op: z.literal("folders"), path: folderPath.optional() }),
 z.strictObject({ op: z.literal("compute") }),
 z.strictObject({ op: z.literal("diagnostics"), sync: z.boolean().optional() }),
 z.strictObject({ op: z.literal("fork"), channel }),
@@ -148,6 +147,12 @@ z.strictObject({ op: z.literal("release"), channel })
 export const NativeOperations = new Set<unknown>(NativeHostRequestSchema.options.map((option) => option.shape.op.value));
 
 const ExtensionHostRequestSchema = z.discriminatedUnion("op", [
+z.strictObject({ op: z.literal("folders"), path: folderPath.optional() }),
+z.strictObject({
+	op: z.literal("folder-create"),
+	parent: folderPath,
+	name: z.string().trim().min(1).max(255).regex(/^(?!\.{1,2}$)[^/\\\0\r\n]+$/),
+}),
 z.strictObject({ op: z.literal("vm-storage") }),
 z.strictObject({
 	op: z.literal("vm-configure"),

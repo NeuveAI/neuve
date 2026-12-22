@@ -78,8 +78,12 @@ export async function dispatchGateway(
 	if (NativeOperations.has(request.op)) return native(NativeHostRequestSchema.parse(request));
 	requireOwner();
 	switch (request.op) {
+		case "folders":
+			return await projects.folders(request.path);
+		case "folder-create":
+			return await projects.createFolder(request.parent, request.name);
 		case "vm-storage":
-			return vmStorage();
+			return await vmStorage();
 		case "vm-configure":
 			await configureVm(request);
 			return settingsChanged?.();

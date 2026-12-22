@@ -69,6 +69,7 @@ test("only new channels and forks follow the operator's saved mode and storage",
 	expect(await vmStorage()).toMatchObject({ enabled: true, available: false, bytes: null, budgetBytes: null });
 	expect(() => catalog.create(project)).toThrow("runtime is unavailable");
 	await configureVm({ op: "vm-configure", enabled: false });
+	await expect(configureVm({ op: "vm-configure", enabled: true })).rejects.toThrow("No microVM runtime");
 	expect(catalog.create(project).isolated).toBeUndefined();
 	await rename(store, join(root, "other"));
 	await expect(checkStore(store)).rejects.toThrow("unavailable");
@@ -77,6 +78,9 @@ test("only new channels and forks follow the operator's saved mode and storage",
 });
 
 test("strict gateway requests cannot supply disk paths for cleanup or bypass purge confirmation", () => {
+	for (const name of ["", "  ", ".", "..", "sub/name", "../other", "a\\b", "\0", "a\nb"]) {
+		expect(HostRequestSchema.safeParse({ op: "folder-create", parent: "/", name }).success).toBe(false);
+	}
 	for (const budgetBytes of [0, -1, 0.3, "1", Number.MAX_SAFE_INTEGER + 1]) {
 		expect(HostRequestSchema.safeParse({ op: "vm-configure", budgetBytes }).success).toBe(false);
 	}

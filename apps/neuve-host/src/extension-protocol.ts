@@ -50,6 +50,8 @@ export type NativeReviewCallbacks = {
 };
 
 export type ExtensionRequest =
+	| { op: "folders"; path?: string }
+	| { op: "folder-create"; parent: string; name: string }
 	| { op: "vm-storage" }
 	| { op: "vm-configure"; enabled?: boolean; folder?: string | null; budgetBytes?: number | null }
 	| { op: "vm-cleanup"; action: "prune" | "purge"; targets: string[]; confirm?: true }

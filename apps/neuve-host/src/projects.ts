@@ -12,7 +12,7 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { readdir, realpath, stat } from "node:fs/promises";
+import { mkdir, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
@@ -159,6 +159,36 @@ const expand = (value: string) =>
 	value === "~" ? homedir() : value.startsWith("~/") ? homedir() + value.slice(1) : value;
 
 const browsing = new SharedWork<FolderListing>();
+const creating = new SharedWork<{ path: string }>();
+
+function folderProblem(error: NodeJS.ErrnoException): never {
+	switch (error.code) {
+		case "EEXIST": throw new Error("That name is already in use. Choose another name.");
+		case "ENOENT": throw new Error("This folder is unavailable. Choose another folder or reconnect the drive.");
+		case "ENOTDIR": throw new Error("Choose a folder instead of a file.");
+		case "EROFS": throw new Error("This drive is read-only. Choose another folder.");
+		case "EACCES":
+		case "EPERM": throw new Error("You don’t have permission to use this folder.");
+		default: throw error;
+	}
+}
+
+/** Create one folder under the directory just listed. Saving a setting or opening a project is separate. */
+export async function createFolder(parent: string, name: string) {
+	const path = join(parent, name);
+	if (!isAbsolute(parent) || dirname(path) !== parent || basename(path) !== name) {
+		throw new Error("Choose a folder and enter a single name.");
+	}
+	const { outcome } = await creating.run({
+		scope: "folder-create", key: path, run: async () => {
+			if (await realpath(parent) !== parent) throw new Error("This folder has changed. Choose it again.");
+			await mkdir(path, { mode: 0o700 });
+			return { kind: "succeeded", value: { path } };
+		},
+	}).catch(folderProblem);
+	if (outcome.kind === "failed") throw outcome.error;
+	return outcome.value;
+}
 
 /** List only directories, including links to directories. Browsing never opens or registers a project. */
 export async function folders(value = "~"): Promise<FolderListing> {
@@ -180,16 +210,8 @@ export async function folders(value = "~"): Promise<FolderListing> {
 			const parent = dirname(path);
 			return { kind: "succeeded", value: { path, parent: parent === path ? null : parent, folders: folders.sort() } };
 		},
-	});
-	if (outcome.kind === "failed") {
-		switch ((outcome.error as NodeJS.ErrnoException).code) {
-			case "ENOENT": throw new Error("This folder is unavailable. Choose another folder or reconnect the drive.");
-			case "ENOTDIR": throw new Error("Choose a folder instead of a file.");
-			case "EACCES":
-			case "EPERM": throw new Error("You don’t have permission to browse this folder.");
-			default: throw outcome.error;
-		}
-	}
+	}).catch(folderProblem);
+	if (outcome.kind === "failed") throw outcome.error;
 	return outcome.value;
 }
 

@@ -54,6 +54,7 @@ async function selectFolder(value: string) {
 }
 
 export async function configureVm(request: Configure) {
+	if (request.enabled && !config.isolates) throw new Error("No microVM runtime is available. Install or start it and restart the workspace.");
 	const store = request.folder ? await selectFolder(request.folder) : undefined;
 	saveVmPreferences({
 		...(request.enabled !== undefined ? { enabled: request.enabled } : {}),

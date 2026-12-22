@@ -568,7 +568,6 @@ const localOps = new Set<HostRequest["op"]>([
 	"team-roster",
 	"compute",
 	"folder",
-	"folders",
 	"compute-start",
 	"compute-stop",
 	"update-prepare",
@@ -975,8 +974,6 @@ async function handle(
 			return compute.computeSettings();
 		case "folder":
 			return folder();
-		case "folders":
-			return await projects.folders(request.path);
 		case "compute-start":
 			return lifecycle(
 				request.channel,
