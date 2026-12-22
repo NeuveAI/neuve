@@ -23,7 +23,7 @@ install -m 600 /run/boot/authorized_keys /run/authorized_keys
 umount /run/boot
 
 exec 3<>/dev/vport0p1
-/usr/sbin/sshd -i -f /dev/null -h /run/host \
+/usr/sbin/sshd -e -i -f /dev/null -h /run/host \
     -o AuthorizedKeysFile=/run/authorized_keys -o AuthenticationMethods=publickey \
     -o PasswordAuthentication=no -o PermitRootLogin=prohibit-password \
     -o DisableForwarding=yes -o PermitTTY=no -o PermitUserEnvironment=no \
