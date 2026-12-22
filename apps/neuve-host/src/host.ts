@@ -11,7 +11,7 @@ import { configureRuntime } from "./runtime-hooks";
 /** A verified person for one session. Revocation ends open watches as well as future calls. */
 export type HostedPrincipal = {
 	user: string;
-	github: string;
+	github?: string;
 	revoked: AbortSignal;
 	valid(): boolean;
 };
@@ -20,10 +20,12 @@ export type HostedPrincipal = {
 export type HostedAccess = {
 	origin: string;
 	port: number;
+	/** GitHub unless the operator configured an OpenID Connect issuer. */
+	login?: "oidc";
 	/** Same-host proxies use loopback. A pod reached over the service network opts in explicitly. */
 	bind?: "127.0.0.1" | "0.0.0.0";
 	project: string;
-	/** Verified authors already admitted to this project, keyed by their stable user names. */
+	/** Display labels for verified authors already admitted to this project. */
 	people?(): Record<string, string>;
 	authorize(request: Request): Promise<Response | HostedPrincipal | undefined>;
 };

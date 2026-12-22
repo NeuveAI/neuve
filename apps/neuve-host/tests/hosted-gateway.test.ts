@@ -50,7 +50,7 @@ async function browser(origin: string, cookie: string) {
 
 const models: HostOptions["models"] = () => [{ provider: "faux", modelId: "coder", efforts: ["off"], account: "private account" }];
 
-async function fixture(available = models, approvalCommand?: string) {
+async function fixture(available = models, approvalCommand?: string, login?: "oidc") {
 	const root = await realpath(await mkdtemp(join(testTemporaryDirectory(), "hg-")));
 	cleanup.push(() => rm(root, { force: true, recursive: true }));
 	const [home, project, lanes, isolates, app, bin] = ["h", "private-checkout", "lanes", "isolates", "app", "bin"].map(dir => join(root, dir));
@@ -79,10 +79,10 @@ async function fixture(available = models, approvalCommand?: string) {
 	await writeFile(join(bin, "container"), "#!/bin/sh\n[ \"$1\" = list ] && echo '[]'\n", { mode: 0o700 });
 	await writeFile(join(bin, "docker"), "#!/bin/sh\n[ \"$2\" = ps ]\n", { mode: 0o700 });
 	const sessions = new Map<string, HostedPrincipal>();
-	function signIn(user: string, github: string) {
+	function signIn(user: string, github?: string) {
 		const cookie = `session=${crypto.randomUUID()}`;
 		const revoke = new AbortController();
-		const identity = { user, github, valid: () => sessions.has(cookie), revoked: revoke.signal };
+		const identity = { user, ...(github ? { github } : {}), valid: () => sessions.has(cookie), revoked: revoke.signal };
 		sessions.set(cookie, identity);
 		return { cookie, expire: () => sessions.delete(cookie), revoke: () => { sessions.delete(cookie); revoke.abort(); } };
 	}
@@ -98,7 +98,8 @@ async function fixture(available = models, approvalCommand?: string) {
 		models: available,
 		hosted: {
 			origin: "https://team.example", port: 0, project,
-			people: () => ({ "user-300": "offline-teammate" }),
+			...(login ? { login } : {}),
+			people: () => login ? { "oidc-opaque": "Casey Lee" } : { "user-300": "offline-teammate" },
 			async authorize(request) {
 				if (request.headers.has("x-test-auth-error")) throw new Error("Cannot read /private/hosted-settings.json");
 				if (new URL(request.url).pathname === "/auth/login") return new Response("sign in");
@@ -116,15 +117,28 @@ async function fixture(available = models, approvalCommand?: string) {
 		cleanup.push(() => next.close());
 		return `http://127.0.0.1:${next.hostedPort}`;
 	}
-	return { root, project, host, origin, signIn, restart };
+	return { root, project, app, host, origin, signIn, restart };
 }
 
 test("the public listener only serves the app shell and static assets before authentication", async () => {
-	const { origin, host, signIn } = await fixture();
+	const { origin, app, host, signIn } = await fixture();
 	expect(host.hostedPort).not.toBe(host.port);
 	const get = (path: string, headers?: Record<string, string>) => fetch(origin + path, { headers });
 	expect(await (await get("/")).text()).toBe("signed-out shell");
 	expect(await (await get("/assets/main.js")).text()).toBe("public script");
+	for (const name of ["favicon.svg", "icon-180.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "manifest.webmanifest"]) {
+		await writeFile(join(app, name), name);
+		const response = await get("/" + name);
+		expect(response.status).toBe(200);
+		expect(await response.text()).toBe(name);
+	}
+	await rm(join(app, "favicon.svg"));
+	await symlink(join(app, "index.html"), join(app, "favicon.svg"));
+	expect((await get("/favicon.svg")).status).toBe(404);
+	for (const name of ["icon-999.png", "icon-512.png.backup", "manifest.json", "other.svg"]) {
+		await writeFile(join(app, name), "private");
+		expect((await get("/" + name)).status).toBe(401);
+	}
 	expect(await (await get("/auth/login")).text()).toBe("sign in");
 	for (const path of ["/assets/escape", "/assets/%2e%2e%2Fprivate", "/files/private", "/health", "/directory", "/review"]) {
 		expect((await get(path)).ok).toBe(false);
@@ -140,6 +154,7 @@ test("the public listener only serves the app shell and static assets before aut
 		const response = await get("/ws", headers);
 		expect(response.status).toBe(status);
 		expect(response.headers.get("X-Neuve-Hosted")).toBe("1");
+		expect(response.headers.get("X-Neuve-Login")).toBeNull();
 		expect(response.headers.get("X-Neuve-User")).toBe(status === 200 ? "user-100" : null);
 	}
 	for (const path of ["/callback", "/health", "/directory", "/review", "/files/alien", "/images/alien"]) {
@@ -151,6 +166,21 @@ test("the public listener only serves the app shell and static assets before aut
 	expect(denied.statusCode).toBe(401);
 	denied.resume();
 	forged.terminate();
+});
+
+test("the hosted probe identifies OpenID Connect without treating a person's display label as a GitHub login", async () => {
+	const { origin, signIn } = await fixture(models, undefined, "oidc");
+	const { cookie } = signIn("oidc-opaque");
+	for (const headers of [{}, { cookie }, { origin: "https://untrusted.invalid" }, { "x-test-auth-error": "1" }]) {
+		const response = await fetch(origin + "/ws", { headers });
+		expect(response.headers.get("X-Neuve-Login")).toBe("oidc");
+	}
+	for (const path of ["/", "/auth/login", "/assets/main.js", "/files/private"]) {
+		expect((await fetch(origin + path)).headers.get("X-Neuve-Login")).toBeNull();
+	}
+	const client = await browser(origin, cookie);
+	expect(await client.value({ op: "hello" })).toEqual({ user: "oidc-opaque", hosted: true, host: "team.example" });
+	expect(client.frames).toContainEqual({ people: { "oidc-opaque": "Casey Lee" } });
 });
 
 test("verified people see one project and keep channel permissions through reconnect and revocation", async () => {

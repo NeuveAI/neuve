@@ -18,7 +18,8 @@
     "@ace/channel": "workspace:*",
     "@earendil-works/pi-ai": "1.0.0",
     "@earendil-works/pi-durable": "1.0.0",
-    "@earendil-works/chord": "1.0.0"
+    "@earendil-works/chord": "1.0.0",
+    "openid-client": "6.9.1"
   },
   "bin": {
     "neuve": "./dist/neuve"
@@ -29,5 +30,8 @@
     "format:check": "prettier --check src tests scripts package.json tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "bun ../../scripts/test-budget.ts ./tests"
+  },
+  "devDependencies": {
+    "jose": "6.2.12"
   }
 }
