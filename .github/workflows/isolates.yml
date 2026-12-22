@@ -45,10 +45,7 @@ jobs:
               --mount "type=bind,src=$PWD,dst=$PWD,readonly" --workdir "$PWD" --tmpfs /tmp:exec,nosuid,nodev \
               --mount "type=volume,src=$state,dst=/var/tmp" --env NEUVE_TEST_CONTROLLER="$phase" --env NEUVE_TEST_VOLUME="$state" \
               --env HOME=/tmp --env NEUVE_MODE=check --env NEUVE_TEST_MICROVM=1 --env NEUVE_TEST_MICROVM_RUNTIME=kvm \
-              neuve-controller /bin/sh -eu -c '
-                (sleep 60; ps -A -o comm,etimes,state,wchan:28; sleep 90; ps -A -o comm,etimes,state,wchan:28) &
-                exec bun scripts/test-budget.ts apps/neuve-host/tests/isolate-runtime.test.ts
-              '
+              neuve-controller bun scripts/test-budget.ts apps/neuve-host/tests/isolate-runtime.test.ts
           done
   kata:
     runs-on: ubuntu-24.04
