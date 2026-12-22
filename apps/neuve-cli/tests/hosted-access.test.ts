@@ -56,12 +56,14 @@ async function workspace(
     cookie = "",
     headers: Record<string, string> = {},
     method = "GET",
-    body?: string,
+    body?: BodyInit,
+    signal?: AbortSignal,
   ) =>
     access.authorize(
       new Request(origin + path, {
         method,
         body: body ?? null,
+        signal: signal ?? null,
         headers: { host: "team.example", cookie, ...headers },
       }),
     );
@@ -668,6 +670,7 @@ async function githubTeam() {
     cookie: string,
     value: unknown,
     headers: Record<string, string> = {},
+    signal?: AbortSignal,
   ) {
     const response = await team.request(
       "/auth/members",
@@ -678,7 +681,8 @@ async function githubTeam() {
         ...headers,
       },
       "POST",
-      JSON.stringify(value),
+      value instanceof ReadableStream ? value : JSON.stringify(value),
+      signal,
     );
     if (!(response instanceof Response)) throw Error("No response");
     expect(response.headers.has("location")).toBe(false);
@@ -771,7 +775,7 @@ test("member management refuses untrusted callers, unsupported lookups and malfo
     { ...add, login: "../x" },
     { ...add, owner: true },
     { op: "remove", id: -1 },
-    { op: "list", pad: "x".repeat(4096) },
+    new Response(" ".repeat(1024) + JSON.stringify(add)).body,
   ])
     expect((await team.post(owner, value)).status).toBe(400);
   expect(team.searches()).toBe(0);
@@ -830,6 +834,70 @@ test("a recycled GitHub login never transfers a grant and a verified rename surv
   });
 });
 
+test.each(["success", "sign-out", "expiry", "provider failure"])(
+  "a list cannot rule out an earlier add after a lost response (%s)",
+  async (ending) => {
+    const team = await githubTeam();
+    const owner = await team.login();
+    const pending = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<void>();
+    team.find(() => {
+      started.resolve();
+      return pending.promise;
+    });
+    const disconnected = new AbortController();
+    const adding = team.post(owner, add, {}, disconnected.signal);
+    await started.promise;
+    disconnected.abort();
+    const checking = await team.post(owner, list);
+    expect(checking.status).toBe(503);
+    expect(await checking.json()).toEqual({
+      error: expect.stringMatching(/again/i),
+    });
+    if (ending === "sign-out")
+      await team.request("/auth/logout", owner, { origin }, "POST");
+    if (ending === "expiry") setSystemTime(Date.now() + 8 * 60 * 60 * 1000);
+    if (ending === "provider failure")
+      pending.reject(new Error("provider unavailable"));
+    else pending.resolve(Response.json({ ...guest, type: "User" }));
+    expect((await adding).status).toBe(
+      ending === "success" ? 200 : ending === "provider failure" ? 503 : 401,
+    );
+    const next = await team.login();
+    expect(await (await team.post(next, list)).json()).toEqual({
+      members: ending === "success" ? [guest] : [],
+    });
+  },
+);
+
+test.each(["removal", "sign-out", "disconnect"])(
+  "an unfinished request body can hide an add only until %s",
+  async (ending) => {
+    const team = await githubTeam();
+    const owner = await team.login();
+    const other = await team.login();
+    const connection = new AbortController();
+    const input = new TransformStream<Uint8Array>();
+    const adding = team.post(owner, input.readable, {}, connection.signal);
+    const writer = input.writable.getWriter();
+    await writer.write(new TextEncoder().encode(JSON.stringify(add)));
+    expect((await team.post(other, list)).status).toBe(503);
+    if (ending === "sign-out")
+      await team.request("/auth/logout", owner, { origin }, "POST");
+    if (ending === "disconnect") connection.abort();
+    if (ending === "removal")
+      expect((await team.post(other, remove)).status).toBe(200);
+    expect(await (await team.post(other, list)).json()).toEqual({
+      members: [],
+    });
+    if (ending === "removal") await writer.close();
+    expect((await adding).status).toBe(
+      ending === "removal" ? 409 : ending === "sign-out" ? 401 : 400,
+    );
+    expect(team.searches()).toBe(0);
+  },
+);
+
 test("concurrent confirmations share one lookup while revocation prevents a stale grant", async () => {
   const team = await githubTeam();
   const owner = await team.login();
@@ -844,7 +912,9 @@ test("concurrent confirmations share one lookup while revocation prevents a stal
     team.post(owner, { ...add, login: "taylor" }),
   ];
   await started.promise;
+  expect((await team.post(owner, list)).status).toBe(503);
   expect((await team.post(owner, remove)).status).toBe(200);
+  expect(await (await team.post(owner, list)).json()).toEqual({ members: [] });
   resolving.resolve(Response.json({ ...guest, type: "User" }));
   expect((await Promise.all(adds)).map((r) => r.status)).toEqual([409, 409]);
   expect(team.searches()).toBe(1);

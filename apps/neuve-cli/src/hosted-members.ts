@@ -40,26 +40,24 @@ export function memberError(status: number, error: string) {
   return Response.json({ error }, { status, headers });
 }
 
-async function body(request: Request) {
+async function body(request: Request, revoked: AbortSignal) {
   if (
     request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !==
       "application/json" ||
     !request.body
   )
     return;
-  const reader = request.body.getReader();
   const data = new Uint8Array(1024);
   let length = 0;
-  for (;;) {
-    const chunk = await reader.read();
-    if (chunk.done) break;
-    if (length + chunk.value.length > data.length) {
-      await reader.cancel();
-      return;
-    }
-    data.set(chunk.value, length);
-    length += chunk.value.length;
-  }
+  await request.body.pipeTo(
+    new WritableStream<Uint8Array>({
+      write(chunk) {
+        data.set(chunk, length);
+        length += chunk.byteLength;
+      },
+    }),
+    { signal: AbortSignal.any([request.signal, revoked]) },
+  );
   return action.parse(
     JSON.parse(new TextDecoder().decode(data.subarray(0, length))),
   );
@@ -172,11 +170,11 @@ export function githubMembers(
   }
 
   const lookups = new SharedWork<Account, 404 | 409 | 503>();
-  let removed = 0;
+  let grants = { revision: 0, pending: 0 };
   function lookup(login: string, signal: AbortSignal) {
     return lookups.run({
       scope: scope.origin,
-      key: removed + ":" + login.toLowerCase(),
+      key: grants.revision + ":" + login.toLowerCase(),
       signal,
       run: async (signal) => {
         const reply = await send("https://api.github.com/users/" + login, {
@@ -212,14 +210,27 @@ export function githubMembers(
     revoked: AbortSignal,
     refresh: () => Account[] | undefined,
   ) {
-    const before = removed;
-    const input = await body(request).catch(() => undefined);
+    // A disconnected owner can ask for the list before an accepted add finishes.
+    // Until its body is read, any member request could still be that add.
+    const before = grants;
+    before.pending++;
+    const input = await body(request, revoked).catch(() => undefined);
+    before.pending--;
+    if (revoked.aborted) return expired();
     if (!input)
       return memberError(400, "Check the GitHub account and try again.");
     let members = refresh();
     if (!members) return expired();
+    if (input.op === "list" && grants.pending)
+      return memberError(
+        503,
+        "Team membership may still change. Check again in a moment.",
+      );
     if (input.op === "lookup" || input.op === "add") {
+      if (input.op === "add" && before !== grants) return changed();
+      if (input.op === "add") before.pending++;
       const result = await lookup(input.login, revoked).catch(() => undefined);
+      if (input.op === "add") before.pending--;
       members = refresh();
       if (!members) return expired();
       if (!result) return unavailable();
@@ -235,7 +246,7 @@ export function githubMembers(
       }
       const person = outcome.value;
       if (input.op === "lookup") return Response.json(person, { headers });
-      if (before !== removed || person.id !== input.id) return changed();
+      if (before !== grants || person.id !== input.id) return changed();
       if (person.id === scope.owner)
         return memberError(409, "This account already owns the workspace.");
       const current = members.find((m) => m.id === person.id);
@@ -252,7 +263,7 @@ export function githubMembers(
       if (input.id === scope.owner)
         return memberError(409, "The workspace owner cannot be removed.");
       // Even a repeated removal must defeat an earlier add still waiting on GitHub.
-      removed++;
+      grants = { revision: grants.revision + 1, pending: 0 };
       members = members.filter((m) => m.id !== input.id);
     }
     if (input.op !== "list") {
