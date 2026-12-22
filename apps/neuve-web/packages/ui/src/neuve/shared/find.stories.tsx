@@ -119,9 +119,12 @@ export const CtrlK: Story = {
   render: () => overview(linkExpiryWholeOverviewFixture),
   beforeEach: onPlatform("Linux x86_64"),
   play: async ({ canvas }) => {
+    const button = canvas.getByRole("button", { name: /^Find/ })
+    await expect(button).toHaveTextContent("FindCtrl K")
     await expect(
-      canvas.getByRole("button", { name: /^Find/ })
-    ).toHaveTextContent("FindCtrl K")
+      button.scrollWidth,
+      "The longer shortcut fits the button's one width"
+    ).toBe(button.clientWidth)
     await userEvent.keyboard("{Meta>}k{/Meta}")
     await frames()
     await expect(screen.queryByRole("dialog", { name: "Find" })).toBeNull()
@@ -243,6 +246,8 @@ export const OverTheSourceSheet: Story = {
       card.querySelector<HTMLElement>("[data-source-trigger]")!
     )
     const sheet = () => document.querySelector("aside[data-source-sheet]")
+    // The sheet fades in and out on drawn frames, which a busy browser can hold back for longer than a wait lasts.
+    await frames()
     await waitFor(() => expect(sheet()).toBeVisible())
     await find("policy")
     await userEvent.keyboard("{Escape}")
@@ -250,6 +255,7 @@ export const OverTheSourceSheet: Story = {
     await frames()
     await expect(sheet()).toBeVisible()
     await userEvent.keyboard("{Escape}")
+    await frames()
     await waitFor(() => expect(sheet()).toBeNull())
   },
 }

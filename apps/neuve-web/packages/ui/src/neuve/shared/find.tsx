@@ -313,11 +313,12 @@ export function Find({ groups }: { groups: () => ReadonlyArray<FindGroup> }) {
             event.currentTarget.focus()
           setQuery("")
         }}
-        className="inline-flex h-8 items-center gap-2 rounded-lg border-0 bg-raised pr-2 pl-2.5 text-[12.5px] text-ink-muted transition-colors duration-surface-tone ease-standard hover:bg-raised-2 hover:text-ink motion-reduce:transition-none max-[600px]:w-8 max-[600px]:justify-center max-[600px]:px-0"
+        // One width for either shortcut, the one the loading header reserves (skeletons.tsx): the platform is known only once the page runs.
+        className="inline-flex h-8 w-[121px] items-center gap-2 rounded-lg border-0 bg-raised pr-2 pl-2.5 text-[12.5px] whitespace-nowrap text-ink-muted transition-colors duration-surface-tone ease-standard hover:bg-raised-2 hover:text-ink motion-reduce:transition-none max-[600px]:w-8 max-[600px]:justify-center max-[600px]:px-0"
       >
         <SearchIcon aria-hidden="true" className="size-3.5" />
         <span className="max-[600px]:sr-only">Find</span>
-        <kbd className="rounded-sm bg-raised-2 px-[5px] py-px font-mono text-[10.5px] text-ink-2 max-[600px]:hidden">
+        <kbd className="ml-auto rounded-sm bg-raised-2 px-[5px] py-px font-mono text-[10.5px] text-ink-2 max-[600px]:hidden">
           {apple ? "⌘K" : "Ctrl K"}
         </kbd>
       </button>
