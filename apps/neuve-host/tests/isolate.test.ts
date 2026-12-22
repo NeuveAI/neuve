@@ -1,6 +1,6 @@
 // The real pipe and socket must enforce each chat's boundary without an Apple container.
 import { expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -1183,6 +1183,7 @@ test("teardown keeps an isolate whose work only its own repository holds, and sa
 		["git checkout -q -b side && git commit -q --allow-empty -m side && git checkout -q main", "has commits on another branch or a tag that the host's repository does not hold"],
 		["git init -q -b main ../other && git -C ../other -c user.name=Other -c user.email=other@isolate.invalid commit -q --allow-empty -m other && git remote add other ../other && git fetch -q other && git branch -q side other/main", "has commits on another branch or a tag that the host's repository does not hold"],
 		["git tag kept \"$(git commit-tree 'HEAD^{tree}' -p HEAD -m kept)\"", "has commits on another branch or a tag that the host's repository does not hold"],
+		["mkdir tracked && echo file > tracked/note && git add tracked && git commit -qm tracked && git init -q tracked && git -C tracked -c user.name=Agent -c user.email=agent@isolate.invalid commit --allow-empty -qm hidden", "holds a submodule or nested repository with its own files at tracked"],
 		["echo tmp/ > .gitignore && git add .gitignore && git commit -qm ignore && git init -q -b main tmp/r && git -C tmp/r -c user.name=Agent -c user.email=agent@isolate.invalid commit -q --allow-empty -m own", "holds a repository in an ignored folder at tmp/r"],
 		["printf '%s\\n' -odd/ > .gitignore && git add .gitignore && git commit -qm ignore && git init -q -b main ./-odd/r && git -C ./-odd/r -c user.name=Agent -c user.email=agent@isolate.invalid commit -q --allow-empty -m own", "holds a repository in an ignored folder at -odd/r"],
 	];
@@ -1222,7 +1223,7 @@ test("teardown leaves nothing of a clone whose other branches the host's reposit
 		const { git } = await project(root, folder);
 		git(folder, "branch", "kept");
 		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
-		const command = "echo node_modules/ > .gitignore && mkdir -p node_modules/a && echo x > node_modules/a/index.js && git branch -q copy kept && git checkout -q -b merged && git commit -q --allow-empty -m merged && git checkout -q main && git merge -q --ff-only merged && git for-each-ref --format='%(refname)' refs/heads refs/tags";
+		const command = "echo node_modules/ > .gitignore && mkdir -p node_modules/a && echo x > node_modules/a/index.js && chmod 000 node_modules/a/index.js && git branch -q copy kept && git checkout -q -b merged && git commit -q --allow-empty -m merged && git checkout -q main && git merge -q --ff-only merged && git for-each-ref --format='%(refname)' refs/heads refs/tags";
 		let output = "";
 		expect((await set.env(folder, 1).exec(command, { onOutput: (text) => { output += text; } }, BACKGROUND_CONTEXT)).ok).toBe(true);
 		expect(output.trim().split("\n")).toEqual(["refs/heads/copy", "refs/heads/kept", "refs/heads/main", "refs/heads/merged"]);
@@ -1326,29 +1327,53 @@ test("a snapshot ref left by a restore that stopped before deleting it is replac
 	});
 });
 
-// A non-root guest can lose search permissions on a path without losing its files.
-test.skipIf(process.getuid?.() === 0)("teardown retains inaccessible clones and drafts until they can be saved", async () => {
+// Git can report success when it couldn't search a tracked directory or enumerate refs.
+const hidden = 'git branch private/side "$(git commit-tree HEAD^{tree} -p HEAD -m hidden)"';
+const nested = "git init -q -b main nested && git -C nested -c user.name=Agent -c user.email=agent@isolate.invalid commit --allow-empty -qm hidden";
+for (const [work, command, paths, saved] of [
+	["clones and drafts", "mkdir drafts cache && echo saved > drafts/notes && echo cache/ > .gitignore && echo private > .git/info/exclude && echo secret > private", [
+		[".", 0], ["..", 0], ["drafts", 0], ["cache", 0], ["drafts/notes", 0], [".git/info/exclude", 0],
+	], ["drafts/notes", "saved"]],
+	["tracked work", "mkdir tracked && echo old > tracked/note && git add tracked && git commit -qm tracked && echo edited > tracked/note", [
+		["tracked", 0o644], ["tracked/note", 0], [".git/index", 0],
+	], ["tracked/note", "edited"]],
+	["a stash", "echo stash > note && git add note && git stash -q", [[".git/refs/stash", 0]]],
+	["an unpushed branch", hidden, [[".git/refs/heads/private/side", 0], [".git/refs/heads/private", 0], [".git/refs/heads/private", 0o644]]],
+	["packed refs", `${hidden} && git pack-refs --all --prune`, [[".git/packed-refs", 0]]],
+	["a tag", 'git tag hidden "$(git commit-tree HEAD^{tree} -p HEAD -m hidden)"', [[".git/refs/tags/hidden", 0]]],
+	["a new nested repository", nested, [["nested/.git", 0], ["nested/.git/HEAD", 0], ["nested/.git/refs", 0], ["nested/.git/objects", 0]]],
+	["a recorded nested repository", `${nested} && git add nested && git commit -qm nested && echo edited > nested/note`, [
+		["nested", 0], ["nested", 0o644], ["nested/.git", 0],
+	]],
+	["an ignored repository", "echo cache/ > .gitignore && git init -q cache/repo && echo edited > cache/repo/note", [["cache/repo", 0], ["cache", 0o644]]],
+] as const) test.skipIf(process.getuid?.() === 0)(`teardown retains the VM when it cannot read ${work}`, async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
 		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
 		const lane = lanePlace(lanes, "build-part");
 		git(folder, "branch", lane.branch);
 		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
-		const result = await set.env(lane.path, 1).exec("mkdir drafts cache && echo saved > drafts/notes && echo cache/ > .gitignore", {}, BACKGROUND_CONTEXT);
+		const result = await set.env(lane.path, 1).exec(command, {}, BACKGROUND_CONTEXT);
 		expect(result).toMatchObject({ ok: true, value: { exitCode: 0 } });
 		await set.idle(1);
-		for (const path of [lane.path, lanes.lanes, join(lane.path, "drafts"), join(lane.path, "cache")]) {
-			await chmod(path, 0);
+		for (const [path, mode] of paths) {
+			const target = join(lane.path, path);
+			const prior = (await stat(target)).mode;
+			await chmod(target, mode);
 			try {
-				expect((await set.teardown(1)).kept).toContain(lane.path);
+				expect((await set.teardown(1)).kept, `${path} at mode ${mode.toString(8)}`).toContain(lane.path);
 				expect(await readFile(join(root, "..", "vm"), "utf8")).toBe("stopped\n");
 				expect(git(folder, "for-each-ref", "refs/neuve/snapshots")).toBe("");
 			} finally {
-				await chmod(path, 0o700);
+				await chmod(target, prior);
 			}
 		}
-		expect(await set.teardown(1)).toEqual({});
-		expect(git(folder, "show", `refs/neuve/snapshots/${lane.branch}:drafts/notes`)).toBe("saved");
+		if (saved) {
+			expect(await set.teardown(1)).toEqual({});
+			const ref = `refs/neuve/snapshots/${lane.branch}`;
+			expect(git(folder, "show", `${ref}:${saved[0]}`)).toBe(saved[1]);
+			expect(git(folder, "ls-tree", ref, "--", "private")).toBe("");
+		}
 		await set.close();
 	});
 });
