@@ -1,5 +1,6 @@
 // Why: a team link takes a person from their own host to another origin, so it must open only an
-// HTTPS origin and a channel, refuse anywhere a credential could sit, and tell this host nothing.
+// HTTPS origin and a channel, refuse anywhere a credential could sit, and tell this host nothing. A
+// person who has one must find it, and be able to use it, with nothing of their own set up.
 import { afterEach, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
 
@@ -16,20 +17,37 @@ Object.assign(globalThis, {
 	matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
-for (const name of ["customElements", "HTMLElement", "HTMLInputElement", "Element", "Node", "Text", "Event", "MutationObserver"]) {
-	Object.assign(globalThis, { [name]: window[name as keyof typeof window] });
+for (const name of ["customElements", "HTMLElement", "HTMLInputElement", "HTMLTextAreaElement", "HTMLIFrameElement", "SVGElement", "Element", "Node", "NodeFilter", "Text", "Range", "Selection", "Event", "CustomEvent", "KeyboardEvent", "MouseEvent", "FocusEvent", "InputEvent", "MutationObserver", "DocumentFragment", "ShadowRoot", "DOMParser", "CSSStyleSheet", "localStorage", "sessionStorage", "history"]) {
+	Object.defineProperty(globalThis, name, { value: window[name as keyof typeof window], configurable: true, writable: true });
 }
+class Observer {
+	observe() {}
+	unobserve() {}
+	disconnect() {}
+}
+Object.assign(globalThis, { ResizeObserver: Observer, IntersectionObserver: Observer, DOMRect: class {}, CSS: { escape: (value: string) => value, supports: () => false } });
+Object.assign(window, { matchMedia: globalThis.matchMedia, ResizeObserver: Observer, IntersectionObserver: Observer });
+Object.assign(window.Element.prototype, { scrollIntoView() {}, scrollTo() {}, getAnimations: () => [] });
 
-const asked: unknown[] = [];
+const asked: { op: string }[] = [];
+/** What this host answers; it never answers anything else. */
+let answers: Record<string, unknown> = {};
+const NOTHING: never[] = [];
+const NOBODY = {};
 mock.module("../src/host", () => ({
 	host: {
 		status: "open",
 		settingsVersion: 0,
-		channels: [],
+		channels: NOTHING,
+		projects: NOTHING,
+		people: NOBODY,
+		presence: NOBODY,
+		asks: NOTHING,
+		url: "ws://127.0.0.1:4141/ws",
 		subscribe: () => () => {},
-		request: (request: unknown) => {
+		request: (request: { op: string }) => {
 			asked.push(request);
-			return new Promise(() => {});
+			return request.op in answers ? Promise.resolve(answers[request.op]) : new Promise(() => {});
 		},
 	},
 	onOpen: () => () => {},
@@ -42,13 +60,36 @@ const { parseTeamLink, teamLink } = await import("../src/team-link");
 const { OpenTeamLink, TeamSetup } = await import("../src/team-setup");
 const { TeamSettings } = await import("../src/directory-settings");
 const { Welcome } = await import("../src/onboarding");
+const { App } = await import("../src/app");
 
 let root: ReturnType<typeof createRoot> | undefined;
 afterEach(async () => {
 	await act(async () => root?.unmount());
 	document.body.replaceChildren();
+	window.localStorage.clear();
+	window.sessionStorage.clear();
 	asked.length = 0;
+	answers = {};
 });
+
+const settle = () => act(async () => void await new Promise((resolve) => setTimeout(resolve, 30)));
+async function show(page: React.ReactNode) {
+	const element = document.createElement("div");
+	document.body.append(element);
+	root = createRoot(element);
+	await act(async () => root!.render(page));
+	await settle();
+}
+const field = () => document.querySelector<HTMLInputElement>("input[placeholder='https://team.example.com']")!;
+const named = (element: Element, by: string) =>
+	element.getAttribute(by)!.split(" ").map((id) => document.getElementById(id)!.textContent).join(" ");
+const enter = (input: HTMLInputElement, value: string) =>
+	act(async () => {
+		Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
+		input.dispatchEvent(new window.Event("input", { bubbles: true }));
+	});
+const press = (target: EventTarget, key: string, init: KeyboardEventInit = {}) =>
+	act(async () => void target.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init })));
 
 test("a channel's link holds the origin and the channel's ID, and reads back the same", () => {
 	const link = teamLink("https://team.example.com", "0123456789abcdef");
@@ -131,4 +172,65 @@ test("Team opens only a valid link, with no opener or referrer, and asks this ho
 		["https://team.example.com/?channel=0123456789abcdef", "_blank", "noopener,noreferrer"],
 	]);
 	expect(asked).toEqual([]);
+});
+
+test("a first run names its dialog, starts at the team link and keeps this host's own setup after it", async () => {
+	await show(<Welcome onClose={() => {}} />);
+	const dialog = document.querySelector("[role=dialog]")!;
+	expect(named(dialog, "aria-labelledby")).toBe("Welcome to Neuve");
+	expect(named(dialog, "aria-describedby")).toStartWith("Open your hosted team from its link");
+	expect(document.activeElement).toBe(field());
+	const setup = [...dialog.querySelectorAll("form")].find((form) => form.hasAttribute("aria-labelledby"))!;
+	expect(named(setup, "aria-labelledby")).toBe("Run agents on this host");
+	expect(setup.contains(field())).toBe(false);
+	expect(field().compareDocumentPosition(setup) & window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	// What a person's own agents need reads as part of that setup, never as a condition of the link.
+	expect(setup.querySelector("input[type=password]")).not.toBeNull();
+	expect(setup.textContent).toContain("Tailscale");
+	expect(setup.textContent).toContain("gh auth login");
+	expect(dialog.textContent!.replace(setup.textContent!, "")).not.toMatch(/Tailscale|gh auth login/);
+});
+
+test("a first run opens a team link with no key, no tailnet and no GitHub sign-in", async () => {
+	const open = mock((..._: unknown[]) => null);
+	Object.assign(window, { open });
+	answers = {
+		hello: { user: "ana", host: "laptop" },
+		settings: { providers: [{ id: "anthropic", source: "missing" }, { id: "openai", source: "missing" }] },
+		diagnostics: { tailscale: { state: "missing" }, tools: [{ name: "GitHub CLI" }], directory: { secret: {} }, shell: { state: "ready" } },
+	};
+	await show(<App />);
+	expect(document.body.textContent).toContain("Welcome to Neuve");
+	const button = (name: string) => [...document.querySelectorAll("button")].find((element) => element.textContent === name)!;
+	expect(button("Continue").disabled).toBe(true);
+	await enter(field(), "https://team.example.com/?channel=0123456789abcdef");
+	expect(button("Open").disabled).toBe(false);
+	await act(async () => button("Open").click());
+	expect(open.mock.calls).toEqual([
+		["https://team.example.com/?channel=0123456789abcdef", "_blank", "noopener,noreferrer"],
+	]);
+	const changes = ["key-set", "directory-set", "directory-serve", "team-ask", "team-deploy"];
+	expect(asked.map(({ op }) => op).filter((op) => changes.includes(op))).toEqual([]);
+	expect(JSON.stringify(asked)).not.toContain("team.example.com");
+});
+
+test("the command palette takes a person's own session to the team link in Settings", async () => {
+	window.localStorage.setItem("ace:team-setup", "true");
+	answers = { hello: { user: "ana", host: "laptop" } };
+	await show(<App />);
+	expect(field()).toBeNull();
+	await press(window, "k", { metaKey: true });
+	const search = document.querySelector<HTMLInputElement>("input[aria-label='Command Palette']")!;
+	const options = () => [...document.querySelectorAll("[role=option]")].map((element) => element.textContent);
+	expect(options().filter((option) => option!.includes("Team"))).toEqual(["Neuve: Team settings"]);
+	await enter(search, "settings");
+	expect(options()[0]).toStartWith("Neuve: Settings");
+	await enter(search, "hosted team");
+	expect(options()).toEqual(["Neuve: Team settings"]);
+	await press(search, "Enter");
+	await settle();
+	expect(document.querySelector("input[aria-label='Command Palette']")).toBeNull();
+	expect(document.querySelector("nav[aria-label='Settings sections'] [aria-current]")!.textContent).toBe("Team");
+	expect(document.querySelectorAll("[role=dialog]").length).toBe(1);
+	expect(field().closest("[hidden]")).toBeNull();
 });
