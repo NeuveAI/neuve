@@ -4,6 +4,7 @@ import { Button, Input } from "@ace/ui";
 import { type Diagnostics, type Share, TEAM } from "@ace/host/protocol";
 
 import { desktop } from "./desktop";
+import { FolderRow } from "./folder-chooser";
 import { host } from "./host";
 import { useDiagnostics } from "./host-settings";
 import { parse } from "./invite";
@@ -212,7 +213,7 @@ function shared(shares: Share[]): string {
  * this host is in a directory, so a join or leave made elsewhere, as with `ace directory`, hides it.
  */
 type Action = {
-	row?: "directory" | "secret";
+	row?: "directory" | "storage" | "secret";
 	busy?: string;
 	error?: string;
 	message?: string;
@@ -222,7 +223,7 @@ type Action = {
 const link =
 	"rounded-sm underline outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30";
 
-/** Join, change, or leave the team's directory, and save or remove the team's shared secret. */
+/** Join, change, move, or leave the team's directory, and save or remove the team's shared secret. */
 function TeamDirectory(
 	{ directory, onChange }: { directory: Diagnostics["directory"]; onChange: () => void },
 ) {
@@ -233,6 +234,10 @@ function TeamDirectory(
 	const tailnet = served(directory);
 	const [action, setAction] = useState<Action>({});
 	const saved = directory.secret.source === "keychain" || directory.secret.source === "environment";
+	const movable = directory.serving && directory.storageFolder !== undefined;
+	/** Where the last move put the directory, shown until the host reports again. */
+	const [moved, setMoved] = useState<{ from: typeof directory; folder: string | null }>();
+	const folder = moved?.from === directory ? moved.folder : directory.storageFolder;
 
 	async function run(
 		row: Action["row"],
@@ -250,6 +255,18 @@ function TeamDirectory(
 			setAction({ row, message, joined });
 		} catch (error) {
 			setAction({ row, error: (error as Error).message });
+		}
+		onChange();
+	}
+
+	/** Moves the directory this host serves to `folder`, or to the default when null. Rejects if the host refuses. */
+	async function move(folder: string | null) {
+		setAction({ row: "storage", busy: "Moving the directory…" });
+		try {
+			await host.request({ op: "directory-storage", folder });
+			setMoved({ from: directory, folder });
+		} finally {
+			setAction({});
 		}
 		onChange();
 	}
@@ -405,6 +422,7 @@ function TeamDirectory(
 								{directory.error}
 							</Problem>
 						)}
+						{!movable && directory.storageError && <Problem>{directory.storageError}</Problem>}
 						{results("directory")}
 					</>
 				}
@@ -462,6 +480,23 @@ function TeamDirectory(
 					</Button>
 				)}
 			</Row>
+			{movable && (
+				<FolderRow
+					label="Directory storage folder"
+					description="Listings and shares move with it."
+					placeholder="Default"
+					reset
+					saved={folder ?? ""}
+					disabled={!!action.busy}
+					onSave={(value) => move(value || null)}
+					footer={
+						<>
+							{directory.storageError && <Problem>{directory.storageError}</Problem>}
+							{results("storage")}
+						</>
+					}
+				/>
+			)}
 			{(directory.secret.stored || (directory.url && !tailnet)) && (
 				<Row
 					label="Team secret"

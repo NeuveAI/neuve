@@ -5,9 +5,10 @@ import { IconCheck, IconDatabase, IconLaptop, IconLoader, IconX } from "@ace/ui/
 import type { Diagnostics, Member, ProviderId, Settings } from "@ace/host/protocol";
 
 import { here } from "./desktop";
+import { ChooseFolder } from "./folder-chooser";
 import { host } from "./host";
 import { hosted } from "./hosted";
-import { Link } from "./settings-layout";
+import { Link, Row } from "./settings-layout";
 import { Checks, Choice, Copyable, Footer, Header, OpenTeamLink, Pill } from "./team-setup";
 
 const DOWNLOAD = "https://ace.githubnext.com";
@@ -423,13 +424,27 @@ export function CreateDirectory({ onAdd, onClose }: { onAdd: () => void; onClose
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
 	const [url, setUrl] = useState("");
+	const [folder, setFolder] = useState<string>();
+	/** A directory this host already serves keeps its folder; Settings moves it. */
+	const placed = useDirectory()?.serving;
 	const roster = useRoster();
+
+	function place(path?: string) {
+		setFolder(path);
+		setError("");
+	}
 
 	async function serve() {
 		setBusy(true);
 		setError("");
 		try {
-			setUrl(await host.request<string>({ op: "directory-serve", serve: true }));
+			setUrl(
+				await host.request<string>({
+					op: "directory-serve",
+					serve: true,
+					...(folder && !placed ? { folder } : {}),
+				}),
+			);
 			setStep("done");
 		} catch (error) {
 			setError((error as Error).message);
@@ -467,6 +482,25 @@ export function CreateDirectory({ onAdd, onClose }: { onAdd: () => void; onClose
 								A Mac mini or server on your tailnet that runs Neuve.
 							</Choice>
 						</div>
+						{where === "here" && !placed && (
+							<div className="@container px-3.5">
+								<Row label="Storage folder" description={folder ?? "Default"}>
+									<ChooseFolder
+										title="Storage folder"
+										aria-label="Choose storage folder…"
+										start={folder}
+										disabled={busy}
+										onChoose={place}
+										onError={setError}
+									>
+										Choose…
+									</ChooseFolder>
+									{folder && (
+										<Button variant="ghost" disabled={busy} onClick={() => place()}>Use default</Button>
+									)}
+								</Row>
+							</div>
+						)}
 						{error && <p role="alert" className="text-xs text-destructive">{error}</p>}
 						<Footer
 							back={<Button variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>}
