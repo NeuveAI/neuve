@@ -17,17 +17,28 @@ const printable = /^[^\p{Cc}\p{Cs}]+$/u;
 const MAX_MODELS = 4096;
 const MAX_LIST_BYTES = 16 * 1024 * 1024;
 const cursor = z.string().min(1).max(256).regex(printable);
+const windowSize = Endpoint.shape.contextWindow.optional().catch(undefined);
 const page = z.object({
 	data: z.array(z.object({
 		id: z.string().trim().min(1).max(256).regex(printable),
-		max_model_len: Endpoint.shape.contextWindow.optional().catch(undefined),
+		max_model_len: windowSize,
+		context_length: windowSize,
+		top_provider: z.object({
+			context_length: windowSize,
+			max_completion_tokens: Endpoint.shape.maxOutputTokens.optional().catch(undefined),
+		}).optional().catch(undefined),
 	})),
 	has_more: z.unknown().optional(),
 	last_id: z.unknown().optional(),
 });
 const unreachable = "Cannot list models. Check the URL and key, or enter the model manually.";
-type Windows = Map<string, number | undefined>;
-const listings = new SharedWork<Windows, {cause: unknown; partial: Windows}>();
+type Catalog = Map<string, DiscoveredModel>;
+const listings = new SharedWork<Catalog, {cause: unknown; partial: Catalog}>();
+
+function smallest(...limits: (number | undefined)[]) {
+	const known = limits.filter(value => value !== undefined);
+	return known.length ? Math.min(...known) : undefined;
+}
 
 /** The byte budget covers all pages, including bodies without a Content-Length. */
 async function bounded(response: Response, budget: {left: number}) {
@@ -51,7 +62,7 @@ function json(text: string): unknown {
 }
 
 /** Follow only an encoded cursor at this server's API prefix. Never follow a URL in a reply. */
-async function readPages(windows: Windows, baseUrl: string, key: string | undefined, transport: typeof fetch, signal: AbortSignal) {
+async function readPages(catalog: Catalog, baseUrl: string, key: string | undefined, transport: typeof fetch, signal: AbortSignal) {
 	const timeout = AbortSignal.timeout(10_000);
 	const deadline = AbortSignal.any([signal, timeout]);
 	const stopped = (): unknown => signal.aborted ? signal.reason
@@ -82,9 +93,12 @@ async function readPages(windows: Windows, baseUrl: string, key: string | undefi
 		if (!parsed.success) throw new Error("Expected a list of model names. Enter the model manually.");
 		const {data, has_more, last_id} = parsed.data;
 		count += data.length;
-		for (const {id, max_model_len: reported} of data) {
-			const known = windows.get(id);
-			windows.set(id, known === undefined ? reported : reported === undefined ? known : Math.min(known, reported));
+		for (const {id, max_model_len, context_length, top_provider} of data) {
+			// A gateway's serving provider can impose a tighter limit than the model itself.
+			const known = catalog.get(id);
+			const contextWindow = smallest(known?.contextWindow, max_model_len, context_length, top_provider?.context_length);
+			const maxOutputTokens = smallest(known?.maxOutputTokens, top_provider?.max_completion_tokens);
+			catalog.set(id, {id, ...(contextWindow && {contextWindow}), ...(maxOutputTokens && {maxOutputTokens})});
 		}
 		after = undefined;
 		if (has_more === true) {
@@ -101,24 +115,22 @@ function listModels(baseUrl: string, key: string | undefined, transport: typeof 
 	return listings.run({
 		scope: "discover", key: routingVersion([baseUrl, key ?? null]), signal,
 		run: async shared => {
-			const windows: Windows = new Map();
+			const catalog: Catalog = new Map();
 			try {
-				await readPages(windows, baseUrl, key, transport, shared);
-				return {kind: "succeeded", value: windows};
+				await readPages(catalog, baseUrl, key, transport, shared);
+				return {kind: "succeeded", value: catalog};
 			} catch (cause) {
-				return {kind: "failed", error: {cause, partial: windows}};
+				return {kind: "failed", error: {cause, partial: catalog}};
 			}
 		},
 	});
 }
 
-/** List each model once with its smallest reported window, or report why the list is incomplete. */
+/** List each model once with its smallest reported limits, or report why the list is incomplete. */
 export async function discover(baseUrl: string, key?: string, transport = fetch, signal?: AbortSignal): Promise<DiscoveredModel[]> {
 	const {outcome} = await listModels(baseUrl, key, transport, signal);
 	if (outcome.kind === "failed") throw outcome.error.cause;
-	const windows = outcome.value;
-	return [...windows].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
-		.map(([id, contextWindow]) => contextWindow === undefined ? {id} : {id, contextWindow});
+	return [...outcome.value.values()].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
 function observation() {
@@ -181,8 +193,11 @@ export async function probe(endpoint: Endpoint, key?: string, transport = fetch,
 	const {outcome} = await listModels(endpoint.baseUrl, endpoint.auth === "key" ? key : undefined, transport, deadline);
 	if (deadline.aborted) throw new Error("Endpoint check cancelled or timed out.");
 	const listed = (outcome.kind === "succeeded" ? outcome.value : outcome.error.partial).get(endpoint.modelId);
-	if (listed && endpoint.contextWindow > listed) {
-		throw new Error("The server reports a context window of " + listed + " tokens. Enter that limit or less.");
+	if (listed?.contextWindow && endpoint.contextWindow > listed.contextWindow) {
+		throw new Error("The server reports a context window of " + listed.contextWindow + " tokens. Enter that limit or less.");
+	}
+	if (listed?.maxOutputTokens && endpoint.maxOutputTokens > listed.maxOutputTokens) {
+		throw new Error("The server reports an output limit of " + listed.maxOutputTokens + " tokens. Enter that limit or less.");
 	}
 	// A reasoning model can spend the whole small test allowance before answering. Only the synthetic
 	// checks may try a different setting. Every capability must pass under the same wire options.

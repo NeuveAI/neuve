@@ -41,6 +41,26 @@ test("keeps one row per name with the smallest window inside the endpoint limit"
 	expect(await discover(base, undefined, server(Response.json({data: []})).transport)).toEqual([]);
 });
 
+test("gateway models respect both model and provider ceilings and ignore training metadata", async () => {
+	const catalog = () => Response.json({data: [
+		{id: "studio/coder", context_length: 131072, top_provider: {context_length: 32768, max_completion_tokens: 2048}},
+		{id: "studio/coder", context_length: 65536, top_provider: {max_completion_tokens: 4096}},
+		{id: "planner", context_length: 16384, top_provider: {context_length: 32768, max_completion_tokens: null}},
+		{id: "tiny", context_length: 0, top_provider: {context_length: "unknown", max_completion_tokens: -1}, meta: {n_ctx_train: 32768}},
+	]});
+	const {sent, transport} = server(catalog(), catalog(), new Response(null, {status: 400}));
+	expect(await discover(base, undefined, transport)).toEqual([
+		{id: "planner", contextWindow: 16384},
+		{id: "studio/coder", contextWindow: 32768, maxOutputTokens: 2048},
+		{id: "tiny"},
+	]);
+	await expect(probe({
+		id: "gateway", modelId: "studio/coder", baseUrl: base, auth: "none", location: "remote",
+		contextWindow: 32768, maxOutputTokens: 4096,
+	}, undefined, transport)).rejects.toThrow("output limit of 2048");
+	expect(sent.map(request => request.url)).toEqual([base + "/models", base + "/models"]);
+});
+
 test("follows pages only through an encoded after cursor, never a URL from the reply", async () => {
 	const {sent, transport} = server(
 		Response.json({data: [{id: "a"}], has_more: true, last_id: "a&after=z", next: "https://elsewhere.example/steal"}),

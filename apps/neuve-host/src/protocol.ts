@@ -354,8 +354,8 @@ export type RoutingView = {
 	version: string;
 };
 export type RoutingRequest = Extract<HostRequest, { op: "routing" | `routing-${string}` }>;
-/** A model a server lists, with the context window it reports for that deployment when it reports one. */
-export type DiscoveredModel = { id: string; contextWindow?: number };
+/** Served name and any token limits reported by a server or its provider. */
+export type DiscoveredModel = { id: string; contextWindow?: number; maxOutputTokens?: number };
 
 export type HostRequest =
 	| { op: "routing" }
