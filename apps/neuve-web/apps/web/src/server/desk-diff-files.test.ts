@@ -213,8 +213,13 @@ test("a file ending in a lone CR loads and keeps a line comment", async () => {
   await comment("src/cr.ts", "additions", 1)
 })
 
-test("a renamed file counts as one file and its hunks once", async () => {
-  const { data, unitId } = await shownFile("src/new-name.ts")
+test("the overview and desk list a renamed file once by its displayed path", async () => {
+  const loaded = await pages()
+  const path = "src/new-name.ts"
+  const { data, unitId } = loaded.find((page) =>
+    page.data.files.some((file) => file.path === path)
+  )!
+  const otherDesk = loaded.find((page) => page.unitId !== unitId)!.data
   const overview = await overviewLoad(undefined)
   if (overview.status !== "ready") throw new Error(overview.status)
   // One unit per file here: this one's single hunk is in one renamed file.
@@ -226,9 +231,13 @@ test("a renamed file counts as one file and its hunks once", async () => {
     page: data.unit.hunkCount,
   }).toEqual({ overview: [1, 1], rail: 1, page: 1 })
   for (const row of [listed, rail])
-    expect(row.untitled!.files.map((file) => file.path)).toEqual([
-      "src/new-name.ts",
-    ])
+    expect(row.untitled!.files.map((file) => file.path)).toEqual([path])
+  expect(
+    overview.data.units?.find((unit) => unit.id === unitId)?.paths
+  ).toEqual([path])
+  expect(
+    otherDesk.batchUnits?.find((unit) => unit.id === unitId)?.paths
+  ).toEqual([path])
 })
 
 /** Comments on one changed line as the desk does, then reads it back from the page. */

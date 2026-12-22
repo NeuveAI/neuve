@@ -294,6 +294,21 @@ test("a unit no agent decided is human-required work with no review, named by it
   expect(desk.unit.noAgentDecision).toBe(true)
   expect(desk.unit).not.toHaveProperty("attribution")
 
+  // Multiple ranges name a file once per unit. Units sharing a file keep their own entry.
+  for (const units of [data.units, desk.batchUnits]) {
+    expect(units?.find((unit) => unit.id === "u-schedule")?.paths).toEqual([
+      "src/sharing/schedule.ts",
+    ])
+    const sharing = units?.filter((unit) =>
+      unit.paths?.includes("src/sharing/expiry.ts")
+    )
+    expect(sharing?.map((unit) => unit.id).toSorted()).toEqual([
+      "u-expiry",
+      "u-rename",
+      "u-time-zone",
+    ])
+  }
+
   // The same answers for a human-suggested unit, unit-level and per section,
   // are dropped: it keeps its agent's review and says nothing of a decision.
   const suggested = deskData(
