@@ -32,7 +32,7 @@ type Answered = { question: string; choices: string[] } | { question: string; cu
 /** Who answered, or with `skipped`, who declined to; a skip records no answers. */
 type Recorded = { author: string; label?: string; at: number; answers: Answered[]; skipped?: true };
 
-type Dismissed = { dismissedBy: string; label?: string };
+type Dismissed = { dismissedBy: string; label: string | undefined };
 type Reply = Recorded | Dismissed;
 
 /** Each pending question and its submitted answer, keyed by call ID. */
@@ -117,7 +117,7 @@ export class PersonWaits {
 		}
 	}
 
-	queued<K extends WaitKind>(chat: ConversationId, kind: K): Queued[K] {
+	queued<K extends WaitKind>(chat: ConversationId, kind: K): Queued[K] | undefined {
 		return this.#queued.get(chat)?.[kind];
 	}
 
