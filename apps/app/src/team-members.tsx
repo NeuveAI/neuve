@@ -64,6 +64,9 @@ const shows = ({ people }: Answer, { op, person }: Change) => people?.some(({ id
 
 const Said = ({ note }: { note?: Note }) => note && (note.bad ? <Problem>{note.text}</Problem> : <Status>{note.text}</Status>);
 
+/** Tells two accounts apart where a list still has one under a username the other has taken. */
+const named = ({ id, login }: Person) => `${login} (GitHub ID ${id})`;
+
 /** Moves focus to what just appeared, so a keyboard or a screen reader goes on from there. */
 const arrive = (element: HTMLElement | null) => element?.focus();
 
@@ -72,7 +75,10 @@ function Account({ person, children }: { person: Person; children: ReactNode }) 
 	return (
 		<div className="flex items-center gap-2">
 			<img src={`https://avatars.githubusercontent.com/u/${person.id}?v=4&s=56`} alt="" className="size-7 shrink-0 rounded-full bg-muted" />
-			<span className="min-w-0 flex-1 text-sm font-medium break-all">{person.login}</span>
+			<span className="min-w-0 flex-1">
+				<span className="block text-sm font-medium break-all">{person.login}</span>
+				<span className="block text-muted-foreground">GitHub ID {person.id}</span>
+			</span>
 			{children}
 		</div>
 	);
@@ -150,31 +156,44 @@ export function InviteTeammate({ channel, opener, onClose }: {
 		take(list);
 		const found: Change = { op: "add", person };
 		if (!list.people) setNote({ text: `Couldn't check whether ${person.login} has access. Try again.`, bad: true });
-		else if (account === `github-${person.id}` || shows(list, found)) setNote({ text: `${person.login} already has access.` });
+		else if (account === `github-${person.id}` || shows(list, found)) setNote({ text: `${named(person)} already has access.` });
 		else propose(found);
 	}
 
-	/** Sends the change, and says it is made only once the service's own list shows it. */
+	/**
+	 * Sends the change and says how it went. Only the service's own yes confirms a username; a list read
+	 * after anything else can show an account has access, but may have it under a username it has lost.
+	 */
 	async function confirm(sent: Change) {
 		const { op, person } = sent;
 		const adding = op === "add";
 		setNote(undefined);
 		setBusy(op);
 		const answer = await ask(adding ? { op, id: person.id, login: person.login } : { op, id: person.id });
+		if (answer.status === 401 || answer.status === 403) return setBusy(undefined);
 		const refused = answer.status >= 400;
 		// Even a refusal needs the list, since an earlier try may have gone through.
 		const list = answer.people ? answer : await ask({ op: "list" });
 		setBusy(undefined);
 		take(list, refused ? [] : [sent]);
 		setChange(undefined);
-		if (shows(list, sent)) {
-			const member = list.people?.find(({ id }) => id === person.id);
-			if (adding) setLogin("");
-			setNote(member ? { text: `${member.login} can sign in now. Send them the link below.` } : { text: "That account no longer has access.", list: true });
-			return (adding ? copy : heading).current?.focus();
+		if (refused) {
+			setNote({ text: answer.error, bad: true, list: !adding });
+			return (adding ? field : heading).current?.focus();
 		}
-		if (refused) setNote({ text: answer.error, bad: true, list: !adding });
-		(refused && adding ? field : heading).current?.focus();
+		if (!shows(list, sent)) return heading.current?.focus();
+		if (!adding) {
+			setNote({ text: "That account no longer has access.", list: true });
+			return heading.current?.focus();
+		}
+		const member = answer.people?.find(({ id }) => id === person.id);
+		setLogin("");
+		setNote({
+			text: member
+				? `${member.login} can sign in now. Send them the link below.`
+				: "That account has access now. Check its GitHub username before you send the link.",
+		});
+		copy.current?.focus();
 	}
 
 	const adding = change?.op === "add";
@@ -184,7 +203,7 @@ export function InviteTeammate({ channel, opener, onClose }: {
 			ref={arrive}
 			role="group"
 			tabIndex={-1}
-			aria-label={`${adding ? "Add" : "Remove"} ${change.person.login}?`}
+			aria-label={`${adding ? "Add" : "Remove"} ${named(change.person)}?`}
 			className="flex flex-col gap-2 rounded-md border bg-card p-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
 		>
 			{adding
@@ -197,13 +216,10 @@ export function InviteTeammate({ channel, opener, onClose }: {
 					</>
 				)
 				: (
-					<>
-						<p className="break-words">
-							This closes all of {change.person.login}'s sessions in this workspace and prevents new access. Work already running
-							continues.
-						</p>
-						<p className="text-muted-foreground">GitHub ID {change.person.id}</p>
-					</>
+					<p className="break-words">
+						This closes all of {change.person.login}'s sessions in this workspace and prevents new access. Work already running
+						continues.
+					</p>
 				)}
 			<div className="flex flex-wrap justify-end gap-2">
 				<Button
@@ -278,7 +294,7 @@ export function InviteTeammate({ channel, opener, onClose }: {
 								<h3 ref={heading} tabIndex={-1} className="font-medium outline-none">People you've added</h3>
 								{note?.list && <Said note={note} />}
 								{unsure.map(({ op, person }) => (
-									<Problem key={person.id}>The request to {op} {person.login} may still complete. Refresh the list to check.</Problem>
+									<Problem key={person.id}>The request to {op} {named(person)} may still complete. Refresh the list, or try again.</Problem>
 								))}
 								{!team && <Status>Loading…</Status>}
 								{team?.error && <Problem>Who has access isn't known right now. {team.error}</Problem>}
@@ -296,6 +312,7 @@ export function InviteTeammate({ channel, opener, onClose }: {
 									</Button>
 								)}
 								{team?.people?.length === 0 && !unsure.length && <p className="text-muted-foreground">Nobody yet.</p>}
+								{!!team?.people?.length && <p className="text-muted-foreground">Usernames here update when people sign in.</p>}
 								{!!team?.people?.length && (
 									<ul className="flex flex-col gap-2">
 										{team.people.map((person) => {
@@ -305,7 +322,7 @@ export function InviteTeammate({ channel, opener, onClose }: {
 													<Account person={person}>
 														<Button
 															variant="ghost"
-															aria-label={`Remove ${person.login}`}
+															aria-label={`Remove ${named(person)}`}
 															aria-expanded={removing}
 															disabled={!!busy}
 															onClick={(event) => propose(removing ? undefined : { op: "remove", person }, event.currentTarget)}
