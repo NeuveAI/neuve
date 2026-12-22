@@ -16,6 +16,7 @@
     "test:browser": "bun ../../../../scripts/test-budget.ts browser --timeout 120000"
   },
   "dependencies": {
+    "@base-ui/react": "1.4.1",
     "@effect/platform-bun": "4.0.0",
     "@neuve/harness": "workspace:*",
     "@neuve/records-core": "workspace:*",

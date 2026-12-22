@@ -25,6 +25,8 @@ A compiled `neuve workspace` serves the review desk built beside the binary. `bu
 
 [The local Bun server](apps/web/serve.ts) follows Start's [custom Bun hosting contract](https://tanstack.com/start/latest/docs/framework/react/guide/hosting#production-server-with-bun): it serves the built server's `fetch` and client files, binds loopback port zero, and announces its address to the launcher over IPC. Startup sends no health requests and does not poll. Competing build launchers wait on a local socket notification. Each project retains its own process for `NEUVE_REPOSITORY`. Runtime workspace packages stay external so the harness finds its parser and semantic worker beside its own sources. Both the dev and built servers refuse foreign Host headers. This launcher is local only; hosted deployment remains open.
 
+[Find](packages/ui/src/neuve/shared/find.tsx) imports Base UI in the [UI package](packages/ui/package.json). The [web app](apps/web/package.json) also declares it so Vite leaves a package import for the [desk builder](../neuve-cli/scripts/build-desk.ts). Bun can then bundle Base UI and React together. The [installed desk test](../neuve-cli/tests/review-desk.test.ts) opens the page outside the workspace, where there are no packages to load at runtime.
+
 ## What the pages show
 
 The BFF reads Records through `@neuve/records-core`. [Reviews](apps/web/src/routes/index.tsx) opens at `/`. A [cycle's page](apps/web/src/routes/cycles/$cycle/index.tsx) lists just that review. The [batch overview](apps/web/src/routes/batch/$batchId.tsx) opens at `/batch/<id>`. The [review desk](apps/web/src/routes/review/$unitId.tsx) opens at `/review/<unit>` and reads the diff from Git objects at the review's range. The lineage page stays empty.
