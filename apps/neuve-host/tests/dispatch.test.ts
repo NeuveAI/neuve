@@ -1,6 +1,6 @@
 import "./fixtures/memory-secrets";
 import {expect, mock, spyOn, test} from "bun:test";
-import {mkdir, mkdtemp, realpath, rm, writeFile} from "node:fs/promises";
+import {mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {configure, bindConfiguredCatalog} from "../src/host-config";
@@ -130,8 +130,36 @@ test("the gateway resolves authors and rechecks a peer's channel access after un
 
 		const channel = catalog.create(project).id;
 		const share = {op: "project-share", project: projectId(machine.name, project), person, shared: true} satisfies HostRequest;
-		expect(await owner.request({op: "directory-serve", serve: true})).toMatchObject({ok: true});
+		const team = await import("../src/directory-server");
+		const folder = join(await realpath(root), "team's directory");
+		await mkdir(folder);
+		const unrelated = join(folder, "directory.sqlite");
+		await writeFile(unrelated, "unrelated");
+		const serveHere = {op: "directory-serve", serve: true, folder} as const;
+		expect(await peer.request(serveHere)).toMatchObject({ok: false});
+		expect(await owner.request(serveHere)).toMatchObject({ok: true});
+		expect(team.status(true).storageFolder).toBe(folder);
+		expect(team.status(false)).not.toHaveProperty("storageFolder");
+		expect((await realpath(join(root, "home", "directory.sqlite"))).startsWith(folder + "/Neuve team-")).toBe(true);
 		expect(await owner.request(share)).toMatchObject({ok: true});
+		const previous = team.status(true).shares;
+		expect(previous).toMatchObject([{ person, project: share.project }]);
+		const move = {op: "directory-storage", folder: null} as const;
+		expect(await peer.request(move)).toMatchObject({ok: false});
+		expect(await owner.request({...move, folder: join(root, "missing")})).toMatchObject({ok: false});
+		await rename(folder, folder + ".offline");
+		try {
+			expect(team.status(true)).toMatchObject({ serving: true, storageFolder: folder, storageError: expect.any(String) });
+			expect(await owner.request(move)).toMatchObject({ok: false});
+			expect(await owner.request({op: "directory-serve", serve: true})).toMatchObject({ok: false});
+		} finally {
+			await rename(folder + ".offline", folder);
+		}
+		expect(await owner.request(move)).toMatchObject({ok: true});
+		expect(team.status(true)).toMatchObject({storageFolder: null, shares: previous});
+		expect(await owner.request({...move, folder})).toMatchObject({ok: true});
+		expect(team.status(true)).toMatchObject({storageFolder: folder, shares: previous});
+		expect(await readFile(unrelated, "utf8")).toBe("unrelated");
 		const first = {op: "history", before: 41, turns: 20} satisfies Extract<HostRequest, {op: "channel"}>["request"];
 		expect(await peer.request({op: "channel", channel, request: first})).toMatchObject({ok: true, value: page});
 		for (const author of ["agent@7", "teammate"]) {

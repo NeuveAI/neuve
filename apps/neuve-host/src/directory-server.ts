@@ -4,16 +4,19 @@
  * publishes only under its own machine name and login, and shares only as its owner.
  */
 import { Database } from "bun:sqlite";
-import { existsSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { lstatSync, mkdtempSync, readlinkSync, renameSync, rmdirSync, rmSync, symlinkSync } from "node:fs";
+import { basename, dirname, isAbsolute, join } from "node:path";
+import { SharedWork } from "@neuve/records-core/shared-work";
 
 import type { LobbyDown, LobbyUp, Presence, Share } from "@ace/directory/protocol";
 import { PING, PONG } from "@ace/directory/protocol";
 
 import * as catalog from "./catalog";
 import { log } from "./log";
+import { snapshot } from "./sqlite-snapshot";
+import { privateFolder, storageParent } from "./storage-folder";
 
-const file = join(catalog.home, "directory.sqlite");
 /** Older lifecycle events are pruned; a host resuming from before them reads listings again. */
 const RETAIN = 30 * 24 * 60 * 60_000;
 /** A busy project still keeps a bounded log. */
@@ -64,42 +67,146 @@ type Publication = { login: string; github?: string; address?: string; channels:
 let db: Database | undefined;
 const seated = new Map<string, Set<Socket>>();
 
+const placements = new SharedWork<void>();
+const prefix = "Neuve team-";
+const filename = "directory.sqlite";
+const entry = () => join(catalog.home, filename);
+
 export function isServing(): boolean {
-	return existsSync(file);
+	return !!lstatSync(entry(), { throwIfNoEntry: false });
+}
+
+/** The workspace entry is the original database or one link to the host's private copy. */
+function location(): string {
+	const path = entry();
+	if (!lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) return path;
+	const selected = readlinkSync(path);
+	if (!isAbsolute(selected) || basename(selected) !== filename || !basename(dirname(selected)).startsWith(prefix)) {
+		throw new Error("Unrecognized team directory location.");
+	}
+	return selected;
+}
+
+function check(path: string) {
+	if ((path !== entry() && !privateFolder(dirname(path), prefix))
+		|| !lstatSync(path, { throwIfNoEntry: false })?.isFile()) {
+		throw new Error("Team directory storage is unavailable. Reconnect the drive and check its permissions.");
+	}
+}
+
+function connect(path: string, create = false) {
+	const sql = new Database(path, { create, readwrite: true, strict: true });
+	try {
+		sql.run("PRAGMA journal_mode = WAL");
+		const version = sql.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version;
+		sql.transaction(() => {
+			for (const migration of MIGRATIONS.slice(version)) sql.run(migration);
+			sql.run(`PRAGMA user_version = ${MIGRATIONS.length}`);
+		})();
+		return sql;
+	} catch (error) {
+		sql.close();
+		throw error;
+	}
 }
 
 function open(): Database {
-	if (db) return db;
-	db = new Database(file, { create: true, strict: true });
-	db.run("PRAGMA journal_mode = WAL");
-	const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version;
-	db.transaction(() => {
-		for (const migration of MIGRATIONS.slice(version)) db!.run(migration);
-		db!.run(`PRAGMA user_version = ${MIGRATIONS.length}`);
-	})();
-	return db;
+	const path = location();
+	check(path);
+	return db ??= connect(path);
 }
 
-/** Start serving; teammates' hosts find it through this host's hello. */
-export function create(): void {
-	open();
-	log("info", "directory.serve", { file });
+/** Remove only the database and SQLite sidecars in a store we provisioned. */
+function forget(path: string) {
+	for (const suffix of ["", "-wal", "-shm"]) rmSync(`${path}${suffix}`, { force: true });
+	if (path !== entry()) {
+		try { rmdirSync(dirname(path)); }
+		catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOTEMPTY") throw error; }
+	}
 }
+
+/** The sole directory writer cannot yield between copying the live data and replacing its entry. */
+function place(parent: string | null, source?: string) {
+	const base = entry();
+	if (source) {
+		check(source);
+		if ((source === base ? null : dirname(dirname(source))) === parent) return;
+	}
+	const store = mkdtempSync(join(parent ?? catalog.home, prefix));
+	const target = join(store, filename);
+	const stage = join(catalog.home, `.directory-${randomUUID()}`);
+	try {
+		if (!privateFolder(store, prefix)) throw new Error("Choose a private, writable folder on a local disk.");
+		if (source) snapshot(source, target);
+		connect(target, !source).close();
+		if (parent) symlinkSync(target, stage);
+		db?.close();
+		db = undefined;
+		renameSync(parent ? stage : target, base);
+	} catch (error) {
+		rmSync(stage, { force: true });
+		forget(target);
+		throw error;
+	}
+	try {
+		if (!parent) rmdirSync(store);
+		if (source && source !== base) forget(source);
+	} catch (error) {
+		log("warn", "directory.cleanup.failed", { message: (error as Error).message });
+	}
+	log("info", "directory.placed", { external: !!parent, moved: !!source });
+}
+
+async function choose(folder: string | null, creating: boolean) {
+	const { outcome } = await placements.run({
+		scope: entry(), key: JSON.stringify([creating, folder]),
+		run: async () => {
+			const parent = folder === null ? null : await storageParent(folder);
+			if (creating === isServing()) throw new Error("The team directory changed. Refresh Team settings.");
+			place(parent, creating ? undefined : location());
+			return { kind: "succeeded", value: undefined };
+		},
+	});
+	if (outcome.kind === "failed") throw outcome.error;
+}
+
+/** Start serving or rejoin an existing directory. Only an explicit move changes an existing location. */
+export async function create(folder?: string) {
+	if (folder || !isServing()) await choose(folder ?? null, true);
+	open();
+	log("info", "directory.serve", {});
+}
+
+export const relocate = (folder: string | null) => choose(folder, false);
 
 /** Stop serving. Hosts republish everything but shares, which go with it. */
 export function remove(): void {
+	if (!isServing()) return;
+	const path = location();
+	check(path);
 	for (const sockets of seated.values()) for (const socket of sockets) socket.close(1001, "gone");
 	seated.clear();
 	db?.close();
 	db = undefined;
-	for (const suffix of ["", "-wal", "-shm"]) rmSync(`${file}${suffix}`, { force: true });
+	forget(path);
+	if (path !== entry()) rmSync(entry());
 	log("info", "directory.removed", {});
 }
 
-/** The project shares stopping deletes. */
-export function shares(): Share[] {
-	if (!isServing()) return [];
-	return open().query<Share, []>('SELECT project, person, shared_by AS "by", at FROM shares').all();
+function shares(sql: Database) {
+	return sql.query<Share, []>('SELECT project, person, shared_by AS "by", at FROM shares').all();
+}
+
+/** The project shares stopping deletes and, for the operator alone, the storage choice. */
+export function status(owner: boolean) {
+	if (!isServing()) return { serving: false, shares: [] };
+	const path = location();
+	const storage = owner ? { storageFolder: path === entry() ? null : dirname(dirname(path)) } : {};
+	try {
+		return { serving: true, shares: shares(open()), ...storage };
+	} catch (error) {
+		return { serving: true, shares: [], ...storage, ...(owner ? { storageError: (error as Error).message } : {}) };
+	}
 }
 
 /**
@@ -113,8 +220,7 @@ export async function handle(
 	members: () => void,
 ): Promise<Response> {
 	if (!isServing()) return new Response("This host serves no directory", { status: 404 });
-	const sql = open();
-	if (path === "/" && request.method === "GET") return Response.json(read(sql));
+	if (path === "/" && request.method === "GET") return Response.json(read(open()));
 	const host = HOST.exec(path)?.[1];
 	if (host && request.method === "PUT") {
 		const publication = await request.json() as Publication;
@@ -122,6 +228,7 @@ export async function handle(
 		if (host !== caller.host || publication.login !== caller.login) {
 			return new Response("Hosts publish only as themselves", { status: 403 });
 		}
+		const sql = open();
 		const known = sql.query("SELECT 1 FROM hosts WHERE name = ?").get(host);
 		publish(sql, host, publication);
 		if (!known) members();
@@ -131,6 +238,7 @@ export async function handle(
 		if (host !== caller.host) {
 			return new Response("Hosts leave only as themselves", { status: 403 });
 		}
+		const sql = open();
 		sql.transaction(() => {
 			sql.run("DELETE FROM hosts WHERE name = ?", [host]);
 			sql.run("DELETE FROM channels WHERE host = ?", [host]);
@@ -143,6 +251,7 @@ export async function handle(
 			shared: boolean;
 		};
 		if (by !== caller.login) return new Response("Share only as yourself", { status: 403 });
+		const sql = open();
 		if (shared) {
 			sql.run("INSERT OR REPLACE INTO shares VALUES (?, ?, ?, ?)", [
 				project,
@@ -177,7 +286,7 @@ function read(sql: Database) {
 		channels: sql.query<{ listing: string }, []>("SELECT listing FROM channels").all().map((row) =>
 			JSON.parse(row.listing)
 		),
-		shares: shares(),
+		shares: shares(sql),
 	};
 }
 

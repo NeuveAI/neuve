@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { access, constants, lstat, mkdir, mkdtemp, open, realpath, rename, rm, stat, symlink } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { lstat, mkdir, mkdtemp, open, realpath, rename, rm, stat, symlink } from "node:fs/promises";
+import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
+import { privateFolder } from "./storage-folder";
 
 const prefix = "Neuve VMs-";
 
@@ -33,14 +34,7 @@ export async function makeStore(folder: string, previous?: string): Promise<stri
 
 /** An unmounted or substituted volume must never silently start an empty guest. */
 export async function checkStore(store: string): Promise<string> {
-	try {
-		const info = await lstat(store);
-		if (isAbsolute(store) && basename(store).startsWith(prefix) && info.isDirectory()
-			&& info.uid === process.getuid?.() && !(info.mode & 0o077) && await realpath(store) === store) {
-			await access(store, constants.R_OK | constants.W_OK | constants.X_OK);
-			return store;
-		}
-	} catch {}
+	if (privateFolder(store, prefix)) return store;
 	throw new Error(`The microVM folder at ${dirname(store)} is unavailable. Reconnect the drive and check its permissions.`);
 }
 

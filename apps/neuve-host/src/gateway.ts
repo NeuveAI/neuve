@@ -538,6 +538,7 @@ const keychainOps = new Set<HostRequest["op"]>([
 	"key-forget",
 	"directory-set",
 	"directory-serve",
+	"directory-storage",
 	"team-deploy",
 	"team-invite",
 	"team-ask",
@@ -863,7 +864,7 @@ async function handle(
 			}
 			return settings(request.fresh);
 		case "diagnostics":
-			return diagnostics(request.sync);
+			return diagnostics(request.sync, client.local && !client.peer);
 		case "key-set":
 			await setKey(request.provider, request.value);
 			return settingsChanged();
@@ -897,6 +898,9 @@ async function handle(
 			settingsChanged();
 			return removed;
 		}
+		case "directory-storage":
+			await served.relocate(request.folder);
+			return settingsChanged();
 		case "directory-serve": {
 			if (!request.serve) {
 				served.remove();
@@ -906,7 +910,7 @@ async function handle(
 			if (!servedUrl) {
 				throw new Error("Connect to Tailscale first: the directory serves your tailnet.");
 			}
-			served.create();
+			await served.create(request.folder);
 			await setDirectory(servedUrl);
 			return servedUrl;
 		}

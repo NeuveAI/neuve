@@ -231,7 +231,7 @@ test("only the local operator can browse and manage hosted storage, and pausing 
 	const makeFolder = { op: "folder-create", parent: root, name: "New folder" };
 	const purge = { op: "vm-cleanup", action: "purge", targets: ["0".repeat(64)], confirm: true };
 	for (const person of [owner, guest]) {
-		for (const request of [read, folders, makeFolder, pause, purge]) {
+		for (const request of [read, folders, makeFolder, pause, purge, {op: "directory-storage", folder: root}]) {
 			expect(await person.send(request)).toMatchObject({ ok: false, error: "This action is unavailable in the hosted workspace." });
 		}
 	}

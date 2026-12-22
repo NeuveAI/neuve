@@ -78,6 +78,9 @@ export type Diagnostics = {
 		services: { hosted?: string; app?: string; compute?: string };
 		/** This host serves the team's directory on the tailnet. */
 		serving: boolean;
+		/** Present for the local owner while serving. Null means the workspace's own state folder. */
+		storageFolder?: string | null;
+		storageError?: string;
 		/** The project shares in the directory this host serves, which stopping it deletes. */
 		shares: Share[];
 		/** Hosts in the directory's last answer, and when each last published to it; older hosts omit it. */
@@ -485,7 +488,8 @@ export type HostRequest =
 	 * Serve the team's directory from this host on the tailnet and join it, or stop serving it.
 	 * Answers with its URL; teammates' hosts join it from this host's hello.
 	 */
-	| { op: "directory-serve"; serve: boolean }
+	| { op: "directory-serve"; serve: boolean; folder?: string }
+	| { op: "directory-storage"; folder: string | null }
 	/**
 	 * Deploy the tailnet's directory to the owner's Cloudflare account, then join it. Answers with
 	 * the directory URL and the secret to send teammates.

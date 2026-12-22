@@ -21,7 +21,7 @@ const DISCOVERY = 5 * 60_000;
 /** `github` is the owner's GitHub login, so clients can show avatars for their messages. */
 type Host = { name: string; login: string; github?: string; address?: string; seen: number };
 
-const config = join(catalog.home, "directory.json");
+const config = () => join(catalog.home, "directory.json");
 
 /** `app`, `hosted`, and `compute` are the team's web app and services, set where the directory is deployed. */
 type Services = { app?: string; hosted?: string; compute?: string };
@@ -31,7 +31,7 @@ type Known = Services & { hosts: Host[]; channels: Listing[]; shares: Share[] };
 type Saved = Services & { url?: string };
 
 function saved(): Saved | undefined {
-	if (existsSync(config)) return JSON.parse(readFileSync(config, "utf8"));
+	if (existsSync(config())) return JSON.parse(readFileSync(config(), "utf8"));
 }
 
 export function url(): string | undefined {
@@ -51,10 +51,10 @@ function remember(base: string, { app, hosted, compute }: Services) {
 	const value = saved();
 	if (value?.url !== base) return;
 	if (value.app === app && value.hosted === hosted && value.compute === compute) return;
-	writeFileSync(config, JSON.stringify({ url: base, app, hosted, compute }));
+	writeFileSync(config(), JSON.stringify({ url: base, app, hosted, compute }));
 }
 
-let known: Known = remembered();
+let known: Known | undefined;
 let synced: number | undefined;
 /** The last sync's failure, kept until a sync succeeds so Settings can say what is wrong and since when. */
 let error: string | undefined;
@@ -91,7 +91,7 @@ export function canonical(value: string): string {
 export function configure(value: string | undefined): Promise<void> | undefined {
 	const before = url();
 	const after = value && canonical(value);
-	writeFileSync(config, JSON.stringify(after ? { url: after } : {}));
+	writeFileSync(config(), JSON.stringify(after ? { url: after } : {}));
 	// Teammates' views, including the serving Mac's, drop this host only when it says it left.
 	if (before && before !== after) void active?.leave(before);
 	known = { hosts: [], channels: [], shares: [] };
@@ -129,7 +129,7 @@ export async function check(base: string, secret?: string): Promise<void> {
 }
 /** This host joined a directory or left one, so it doesn't join a peer's on its own. */
 export function isChosen(): boolean {
-	return existsSync(config) || !!process.env.ACE_DIRECTORY;
+	return existsSync(config()) || !!process.env.ACE_DIRECTORY;
 }
 
 /** The directory each peer's host names, so a host without one can offer to join it. */
@@ -196,7 +196,7 @@ export function refresh(): Promise<void> {
 
 /** The directory's last answer; empty until it first responds or without a directory. */
 export function read() {
-	return known;
+	return known ??= remembered();
 }
 
 function patch(channels: Listing[], event: Lifecycle<Listing>): Listing[] {
@@ -210,7 +210,8 @@ function patch(channels: Listing[], event: Lifecycle<Listing>): Listing[] {
  */
 export function apply(event: Lifecycle<Listing>) {
 	reading?.push(event);
-	known = { ...known, channels: patch(known.channels, event) };
+	const current = read();
+	known = { ...current, channels: patch(current.channels, event) };
 }
 
 /** Shares are the directory's to keep, so a change waits for it and the next sync reads it back. */
@@ -269,7 +270,7 @@ async function call(
  */
 function server(base: string): Host | undefined {
 	const address = new URL(base).hostname.replace(/^\[|\]$/g, "");
-	return known.hosts.find((host) => host.address === address);
+	return read().hosts.find((host) => host.address === address);
 }
 
 type Options = {

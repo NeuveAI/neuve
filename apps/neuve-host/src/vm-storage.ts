@@ -1,17 +1,16 @@
 import { createHash } from "node:crypto";
 import { lstat } from "node:fs/promises";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 
 import { SharedWork } from "@neuve/records-core/shared-work";
 import * as catalog from "./catalog";
-import { config, inside, LanesDirectory } from "./host-config";
+import { config } from "./host-config";
 import { isolateName, type TeardownOptions } from "./isolate";
 import { type Container, isolateRuntime, localContainer } from "./isolate-runtime";
 import { log } from "./log";
 import { saveVmPreferences, vmPreferences } from "./preferences";
-import { git } from "./projects";
+import { storageParent } from "./storage-folder";
 import type { HostRequest, VmGuest, VmStorage } from "./extension-protocol";
 import { appleContainers, appleDisk, checkStore, makeStore } from "./vm-disks";
 
@@ -29,13 +28,7 @@ export function channelContainer({ vmStore: store }: Pick<catalog.Listing, "vmSt
 }
 
 async function selectFolder(value: string) {
-	const expanded = value === "~" ? homedir() : value.startsWith("~/") ? join(homedir(), value.slice(2)) : value;
-	const folder = LanesDirectory.safeParse(expanded);
-	if (!folder.success) throw new Error("Choose an existing folder for microVMs.");
-	const path = folder.data;
-	if (inside(path, config.home) || inside(path, config.lanes) || (await git(path, ["rev-parse", "--git-dir"])).status === 0) {
-		throw new Error("Choose a folder outside the workspace state, work lanes and Git checkouts.");
-	}
+	const path = await storageParent(value);
 	const { outcome } = await choosing.run({
 		scope: config.home, key: path, run: async () => {
 			const previous = vmPreferences().store;
