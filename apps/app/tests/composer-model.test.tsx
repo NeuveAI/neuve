@@ -25,13 +25,17 @@ Object.assign(globalThis, {
 	getComputedStyle: window.getComputedStyle.bind(window),
 	requestAnimationFrame: (callback: () => void) => setTimeout(callback, 0),
 	cancelAnimationFrame: (id: number) => clearTimeout(id),
+	CSS: { escape: (value: string) => value },
+	ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
+	OffscreenCanvas: class { getContext() { return { font: "", measureText: (text: string) => ({ width: text.length }) }; } },
 	// A fine pointer, so Enter submits as it does on a desktop browser.
 	matchMedia: (query: string) => ({ matches: query === "(any-pointer: fine)", addEventListener() {}, removeEventListener() {} }),
 });
 Object.assign(window, { matchMedia: globalThis.matchMedia });
+Object.assign(window.document, { fonts: { ready: Promise.resolve(), check: () => true, addEventListener() {}, removeEventListener() {} } });
 // The terminal the app bundles probes a canvas as it loads; this DOM has none.
 window.HTMLCanvasElement.prototype.getContext = () => null;
-for (const name of ["customElements", "HTMLElement", "CSSStyleSheet", "ShadowRoot", "DocumentFragment", "HTMLTextAreaElement", "Element", "Node", "Text", "Range", "NodeFilter", "Event", "MutationObserver", "KeyboardEvent", "PointerEvent", "MouseEvent", "FocusEvent", "DOMRect"]) {
+for (const name of ["customElements", "HTMLElement", "CSSStyleSheet", "ShadowRoot", "DocumentFragment", "HTMLTextAreaElement", "Element", "Node", "Text", "Range", "NodeFilter", "Event", "MutationObserver", "KeyboardEvent", "PointerEvent", "MouseEvent", "FocusEvent", "DOMRect", "AbortController"]) {
 	Object.assign(globalThis, { [name]: window[name as keyof typeof window] });
 }
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -42,7 +46,7 @@ const MODELS: ModelOption[] = [
 	{ ...NATIVE, efforts: ["low", "high"] },
 	{ ...SERVER, efforts: [] },
 ];
-type Request = { op: string; model?: ModelRef; effort?: string; text?: string };
+type Request = { op: string; channel?: string; model?: ModelRef; effort?: string; text?: string };
 const sent: Request[] = [];
 // While set, each select waits for the test to answer it, in the order they were asked.
 let holding = false;
@@ -51,45 +55,57 @@ const held: { resolve: () => void; reject: (error: Error) => void }[] = [];
 let listing: () => ModelOption[] = () => MODELS;
 /** The `model` each new channel was created with. */
 const created: (ModelRef | undefined)[] = [];
+/** The model each channel was last given, by its creation or an accepted select, as `info` reports it. */
+const kept = new Map<string, ModelRef | undefined>();
 const NONE: never[] = [];
 const NOBODY = {};
 const PROJECTS = [{ path: "/work", name: "work" }];
+const channel = { id: "c1", host: "box", name: "Work", owner: "me", project: "/work", created: 0, state: "live" } as Listing;
+const host = {
+	url: "test",
+	status: "open",
+	accounts: NONE,
+	channels: NONE as Listing[],
+	projects: PROJECTS,
+	people: NOBODY,
+	presence: NOBODY,
+	asks: NONE,
+	settingsVersion: 0,
+	subscribe: () => () => {},
+	watchPull: () => () => {},
+	request: async (request: Request) => {
+		if (request.op === "hello") return { user: "me", host: "box" };
+		if (request.op === "models") return listing();
+		if (request.op === "project-repo") return null;
+		if (request.op === "settings") return {};
+		if (request.op === "create") {
+			const id = `new-${created.push(request.model)}`;
+			kept.set(id, request.model);
+			host.channels = [...host.channels, { ...channel, id, name: id }];
+			return { id, name: id, project: "/work" };
+		}
+		// Anything else the shell asks for stays unanswered, as while the host is busy.
+		return new Promise(() => {});
+	},
+	channel: async (id: string, request: Request, watch?: { event(event: { kind: "live"; chat: number }): void }) => {
+		if (request.op === "models") return MODELS;
+		if (request.op === "info") {
+			return { id, name: id, project: "/work", owner: "me", shared: false, desktop: false, chats: [{ id: 1, busy: false, model: kept.get(id) }] };
+		}
+		if (request.op === "watch") return watch?.event({ kind: "live", chat: 1 });
+		sent.push({ channel: id, ...request });
+		if (request.op === "select") {
+			if (holding) await new Promise<void>((resolve, reject) => held.push({ resolve, reject }));
+			kept.set(id, request.model);
+			return { model: request.model, effort: request.effort ?? "off" };
+		}
+		if (request.op !== "ask") return new Promise(() => {});
+	},
+};
 mock.module("../src/host", () => ({
 	refused: async () => undefined,
 	nativeToken: undefined,
-	host: {
-		url: "test",
-		status: "open",
-		accounts: NONE,
-		channels: NONE,
-		projects: PROJECTS,
-		people: NOBODY,
-		presence: NOBODY,
-		asks: NONE,
-		settingsVersion: 0,
-		subscribe: () => () => {},
-		watchPull: () => () => {},
-		request: async (request: Request) => {
-			if (request.op === "hello") return { user: "me", host: "box" };
-			if (request.op === "models") return listing();
-			if (request.op === "project-repo") return null;
-			if (request.op === "settings") return {};
-			if (request.op === "create") {
-				created.push(request.model);
-				return { id: "c2", name: "New", project: "/work" };
-			}
-			// Anything else the shell asks for stays unanswered, as while the host is busy.
-			return new Promise(() => {});
-		},
-		channel: async (_: string, request: Request) => {
-			if (request.op === "models") return MODELS;
-			sent.push(request);
-			if (request.op === "select") {
-				if (holding) await new Promise<void>((resolve, reject) => held.push({ resolve, reject }));
-				return { model: request.model, effort: request.effort ?? "off" };
-			}
-		},
-	},
+	host,
 	onOpen: () => () => {},
 }));
 const { act } = await import("react");
@@ -98,7 +114,6 @@ const { Toaster } = await import("@ace/ui");
 const { Composer, LAST_MODEL } = await import("../src/composer");
 const { App } = await import("../src/app");
 
-const channel = { id: "c1", host: "box", name: "Work", owner: "me", project: "/work", created: 0 } as Listing;
 let root: ReturnType<typeof createRoot> | undefined;
 afterEach(async () => {
 	await act(async () => root?.unmount());
@@ -109,6 +124,8 @@ afterEach(async () => {
 	sent.length = 0;
 	held.length = 0;
 	created.length = 0;
+	kept.clear();
+	host.channels = NONE;
 	holding = false;
 	listing = () => MODELS;
 });
@@ -230,23 +247,53 @@ test("a chat's picker shows Automatic for a model no longer listed, and a server
 async function app(page: "channels" | "dashboard", stored: string) {
 	localStorage.setItem(LAST_MODEL, JSON.stringify(stored));
 	sessionStorage.setItem("ace:page", JSON.stringify(page));
+	await open();
+}
+/** Mounts the app over what this browser and the host already hold. */
+async function open() {
 	root = createRoot(document.body.appendChild(document.createElement("div")));
 	await act(async () => root!.render(<App />));
+	await settle();
+}
+/** Clicks a New channel button: the empty page's, or the sidebar's once a channel is open. */
+async function clickNew() {
+	const button = [...document.querySelectorAll("button")]
+		.find((element) => element.textContent === "New channel" || element.ariaLabel === "New channel")!;
+	await act(async () => button.click());
 	await settle();
 }
 /** Clicks New channel with `stored` remembered, and returns the model the channel was created with. */
 async function newChannel(stored: string) {
 	await app("channels", stored);
-	const button = [...document.querySelectorAll("button")].find((element) => element.textContent === "New channel")!;
-	await act(async () => button.click());
-	await settle();
+	await clickNew();
 	expect(created).toHaveLength(1);
 	expect(JSON.parse(localStorage.getItem(LAST_MODEL)!)).toBe(stored);
 	return created[0];
 }
 
-test("New channel leaves out a remembered model the host no longer lists, and keeps it remembered", async () => {
-	expect(await newChannel("codex/gone")).toBeUndefined();
+test("New channel leaves out a model no longer listed, and a server picked in it stays with that channel", async () => {
+	await app("channels", "codex/gone");
+	await clickNew();
+	expect(picker().textContent).toBe("Automatic");
+	await pick("primary · studio");
+
+	// Reopened, the app has only the host's answer to show the pick from.
+	await act(async () => root!.unmount());
+	document.body.replaceChildren();
+	await open();
+	expect(picker().textContent).toBe("primary · studio");
+
+	await clickNew();
+	expect(picker().textContent).toBe("Automatic");
+	await pick("primary · studio");
+	expect(picker().textContent).toBe("primary · studio");
+
+	expect(created).toEqual([undefined, undefined]);
+	expect(sent.filter((request) => request.op === "select")).toMatchObject([
+		{ channel: "new-1", model: SERVER },
+		{ channel: "new-2", model: SERVER },
+	]);
+	expect(localStorage.getItem(LAST_MODEL)).toBe(JSON.stringify("codex/gone"));
 });
 
 test("New channel starts on a remembered model the host lists", async () => {
