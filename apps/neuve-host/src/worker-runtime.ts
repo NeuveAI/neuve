@@ -234,7 +234,7 @@ export async function openChannel(options: Options, stateDirectory: string, isol
 		...(build ? { build } : {}),
 		planFileAccess,
 		planFiles: files,
-		plugins: pluginTools(setup ? privateLog.log : options.log),
+		...(config.hosted ? {} : { plugins: pluginTools(setup ? privateLog.log : options.log) }),
 		...(config.skills ? { skills: config.skills } : {}),
 	};
 	if (!setup) return Channel.open({

@@ -43,4 +43,5 @@ The boundary rules that hold today:
 - `apps/neuve-host/src/web.ts`
 - `apps/neuve-host/src/windows.ts`
 - `apps/neuve-host/src/worker.ts`
+- `apps/neuve-host/src/workspace.ts`
 - `apps/neuve-host/tsconfig.json`

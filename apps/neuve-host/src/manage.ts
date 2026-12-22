@@ -17,7 +17,7 @@ import * as catalog from "./catalog";
 import { Connection, hostedAuth, request } from "./client";
 import { frozen } from "./compute";
 import { config } from "./config";
-import { config as host, settleIsolates } from "./host-config";
+import { config as host, requireHostedIsolation, settleIsolates } from "./host-config";
 import { chatRefs, clonedFolders, teardownChannel } from "./isolate";
 import { acquireAgent } from "../../../packages/harness/src/budget/pool.ts";
 import { forkLane } from "./fork-origin";
@@ -100,6 +100,13 @@ export function isWorkerAlive(id: string): boolean {
 	}
 }
 
+/** Check the saved execution mode before stopping a worker, changing state or contacting a service. */
+function managedRecord(id: string): catalog.Listing {
+	const record = catalog.read(id);
+	requireHostedIsolation(record);
+	return record;
+}
+
 /** What the hosting service stores for a channel whose workspace is this host. */
 export function hostedConfig(record: catalog.Listing) {
 	return {
@@ -122,7 +129,7 @@ export function hostedConfig(record: catalog.Listing) {
  * uncommitted work stays behind. The source is only read, never written.
  */
 export async function fork(id: string, author: string): Promise<catalog.Listing> {
-	const source = catalog.read(id);
+	const source = managedRecord(id);
 	if (source.compute) {
 		throw new Error(
 			"Cloud compute channels can't be forked yet: their lanes are in the container.",
@@ -173,7 +180,7 @@ function seed(info: ChannelInfo, changes: Changes, lane: { name: string } | unde
 }
 
 export async function kill(id: string, author?: string): Promise<void> {
-	const { hosted, compute, owner } = catalog.read(id);
+	const { hosted, compute, owner } = managedRecord(id);
 	const body = { op: "kill", author: author ?? owner } as const;
 	if (hosted) {
 		if (compute && await frozen(id)) return;
@@ -210,7 +217,7 @@ export async function archive(
 	author?: string,
 ): Promise<catalog.Listing & { kept?: string }> {
 	if (archived) await kill(id, author);
-	const record = { ...catalog.read(id), archived };
+	const record = { ...managedRecord(id), archived };
 	catalog.write(record);
 	if (archived && !record.hosted && !record.compute) {
 		await stopChannelLaneWorkspaces(record, stopWorkspaces);
@@ -233,6 +240,7 @@ export async function archive(
  * archived or deleted with the container back.
  */
 export async function leaveIsolates(id: string): Promise<catalog.Listing> {
+	if (host.hosted) throw new Error("Hosted chats cannot move to host folders");
 	const record = catalog.read(id);
 	const lanes = catalog.paths(record).lanes;
 	for (const { chat, cwd } of await clonedFolders(join(config.home, "isolates"), id)) {
@@ -403,7 +411,7 @@ async function snapshotLane(project: string, path: string, branch: string): Prom
 
 /** Dormant workers retire only once idle, so only a live worker can have work in progress. */
 async function busy(id: string): Promise<boolean> {
-	const { hosted, compute } = catalog.read(id);
+	const { hosted, compute } = managedRecord(id);
 	if (compute && await frozen(id)) return false;
 	const connection = hosted ? await Connection.hosted(hosted, id) : await Connection.running(id);
 	if (!connection) return false;
@@ -444,7 +452,7 @@ async function hold(id: string, author?: string): Promise<void> {
  * Removes the channel and its clean worktrees. Lane branches stay in the project.
  */
 export async function remove(id: string, author?: string): Promise<void> {
-	const record = catalog.read(id);
+	const record = managedRecord(id);
 	const { hosted, compute } = record;
 	if (compute) {
 		// The service's DELETE also deletes the channel and ends its run, which a frozen channel

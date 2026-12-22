@@ -30,7 +30,7 @@ import { lines } from "./lines";
 import { failure, log, open } from "./log";
 import type { WorkerInfo, WorkerRequest } from "./protocol";
 import { tabs } from "./tabs";
-import { config } from "./host-config";
+import { config, requireHostedIsolation } from "./host-config";
 import { config as hostHome } from "./config";
 import { isolates, leftBehind } from "./isolate";
 import { neuveAdmission } from "./isolate-neuve";
@@ -65,6 +65,13 @@ if (!existsSync(paths.record)) {
 	process.exit(0);
 }
 let record = catalog.read(id);
+try {
+	requireHostedIsolation(record);
+} catch (error) {
+	catalog.unlock(id);
+	log("error", "worker.refused", failure(error));
+	process.exit(1);
+}
 // A hosted or moving channel's local storage is parked; waking it would fork the channel's history.
 if (record.hosted || record.moving) {
 	rmSync(paths.pid, { force: true });
@@ -72,7 +79,7 @@ if (record.hosted || record.moving) {
 	process.exit(0);
 }
 log("info", "worker.start", { bun: Bun.version });
-// An isolated channel whose VM runtime is gone carries on in host folders.
+// Only personal workspaces may carry on in host folders when their VM runtime is gone.
 if (record.isolated && !config.isolates) record = await leaveIsolates(id);
 
 // Model SDKs turn a failed request into "Connection error." and pi-ai keeps only that message, so
@@ -115,7 +122,7 @@ const isolated = isolatesRoot ? isolates({
 		},
 	} } : {}),
 	shared: [
-		{ source: join(homedir(), ".agents", "skills"), target: "/root/.agents/skills" },
+		...(config.hosted ? [] : [{ source: join(homedir(), ".agents", "skills"), target: "/root/.agents/skills" }]),
 		...(config.skills ? [{ source: config.skills, target: config.skills }] : []),
 	],
 	door: {
@@ -131,7 +138,13 @@ const isolated = isolatesRoot ? isolates({
 	log,
 }) : undefined;
 // VMs a worker before this one left running, as one that crashed with calls open does.
-await isolated?.recover().catch((error: unknown) => log("warn", "isolate.recover.failed", failure(error)));
+await isolated?.recover().catch((error: unknown) => {
+	log(config.hosted ? "error" : "warn", "isolate.recover.failed", failure(error));
+	if (config.hosted) {
+		catalog.unlock(id);
+		process.exit(1);
+	}
+});
 const isolatedEnvs = new Map<string, ExecutionEnv>();
 /** What chats of a channel that left its isolates have yet to be told, each said once, at the chat's first shell call. */
 const waiting = isolated ? new Map<number, string>() : await leftBehind({ root: join(hostHome.home, "isolates"), channel: id, project: record.project })
@@ -172,11 +185,8 @@ const channel: Channel = await openChannel({
 	defaultModel,
 	storage,
 	models: models(),
-	desktop,
-	desktopAvailable,
-	browser,
 	images,
-	tabs: tabs(id),
+	...(config.hosted ? {} : { desktop, desktopAvailable, browser, tabs: tabs(id) }),
 	env(cwd, chat, existingOnly) {
 		if (existingOnly && isolated && chat !== undefined) return isolated.env(cwd, chat, existingOnly);
 		const key = JSON.stringify([cwd, chat]);
@@ -204,8 +214,10 @@ const channel: Channel = await openChannel({
 	localChatFile: (cwd, path) => localChatFile({ cwd, path, project: record.project }),
 	directory: {
 		self: catalog.channelSelf(record),
-		list: async () => catalog.list().filter((other) => other.id !== id && !other.archived),
+		// Delivery carries an agent author, with no person's grant to another hosted channel.
+		list: async () => config.hosted ? [] : catalog.list().filter((other) => other.id !== id && !other.archived),
 		async deliver(delivery) {
+			if (config.hosted) throw new Error("Hosted agents can only message their own channel");
 			const op = delivery.invoke ? "ask" : "say";
 			const { channel: target, chat, author, text, requestId } = delivery;
 			await request(target, {

@@ -14,6 +14,7 @@ import * as catalog from "./catalog";
 import { hostedSocket } from "./client";
 import { browser } from "./browser";
 import { desktop } from "./desktop";
+import { config } from "./host-config";
 import { images } from "./images";
 import { failure, log } from "./log";
 
@@ -132,7 +133,7 @@ export async function close(): Promise<void> {
 export function sync(): void {
 	const wanted = new Map(
 		// A compute container serves its own workspace; a second link would replace it.
-		catalog.list().filter((record) => record.hosted && !record.compute && !record.archived)
+		catalog.list().filter((record) => !config.hosted && record.hosted && !record.compute && !record.archived)
 			.map((r) => [r.id, r]),
 	);
 	for (const [id, stop] of links) {

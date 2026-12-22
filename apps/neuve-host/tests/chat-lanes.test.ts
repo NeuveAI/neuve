@@ -22,6 +22,7 @@ import { nativeHandoff, validateNative } from "../src/review";
 import { validatePath } from "../src/review-projects";
 import { configureRuntime } from "../src/runtime-hooks";
 import { setLanePreferences } from "../src/settings";
+import * as workspace from "../src/workspace";
 import { startHost } from "./fixture-host";
 import { isAuthor } from "../../../packages/channel/src/room";
 import { plantNested } from "../../../packages/channel/tests/helpers";
@@ -299,6 +300,105 @@ test("a cloud move and a review count the worktree a channel was given, wherever
 		await expect(validateNative(record.id, prepared, true)).rejects.toThrow("The review source has uncommitted or untracked paths");
 	} finally {
 		catalog.write({ ...catalog.read(record.id), isolated: undefined });
+	}
+});
+
+test("a hosted workspace requires isolates and refuses to convert a channel to host folders", async () => {
+	const { home, project, record } = await local();
+	const hosted = { ...config, hosted: true };
+	expect(() => configure(hosted)).toThrow("isolates");
+	const isolates = join(home, "isolates");
+	await mkdir(isolates);
+	expect(() => configure({ ...config, isolates, guestRuntime: "kvm" })).toThrow("hosted Linux");
+	expect(() => configure({ ...hosted, isolates, guestRuntime: "native" })).toThrow();
+	const select = () => configure({ ...hosted, isolates, guestRuntime: "kvm" });
+	if (process.platform === "linux") expect(select().guestRuntime).toBe("kvm");
+	else expect(select).toThrow("hosted Linux");
+	configure({ ...hosted, isolates });
+	expect(JSON.parse(process.env[CONFIG_VARIABLE]!)).toMatchObject({ hosted: true, isolates });
+	const created = catalog.create(project, undefined, "hosted");
+	expect(created.isolated).toBe(true);
+	await expect(leaveIsolates(created.id)).rejects.toThrow("host folders");
+	expect(catalog.read(created.id)).toEqual(created);
+
+	// A restored channel that ran in host folders must stay untouched.
+	await expect(Connection.open(record.id)).rejects.toThrow("isolated");
+	await expect(archive(record.id, true)).rejects.toThrow("isolated");
+	await expect(remove(record.id)).rejects.toThrow("isolated");
+	expect(catalog.read(record.id)).toEqual(record);
+	expect(existsSync(catalog.paths(record.id).log)).toBe(false);
+});
+
+test("a hosted workspace cannot resume or serve legacy compute and workspace links", async () => {
+	const { home, record } = await local();
+	const isolates = join(home, "isolates");
+	await mkdir(isolates);
+	configure({ ...config, hosted: true, isolates });
+	const hosted = "https://legacy.example.invalid";
+	await expect(Connection.hosted(hosted, record.id)).rejects.toThrow("delegate");
+	for (const saved of [{ hosted }, { compute: true }, { moving: { to: hosted } }] as const) {
+		const stale = { ...record, isolated: true, busy: true, ...saved } as const;
+		catalog.write(stale);
+		try {
+			workspace.sync();
+			await expect(Connection.open(record.id)).rejects.toThrow("isolated");
+			expect(catalog.read(record.id)).toEqual(stale);
+		} finally {
+			await workspace.close();
+		}
+	}
+});
+
+for (const isolated of [false, true]) test(`a hosted worker refuses ${isolated ? "failed VM recovery" : "a nonisolated channel"} before opening its store`, async () => {
+	const { home, record } = await local();
+	const isolates = join(home, "isolates");
+	await mkdir(isolates);
+	// No command in this worker may reach the machine's real container service.
+	const bin = join(home, "bin");
+	await mkdir(bin);
+	for (const name of ["container", "docker"]) await writeFile(join(bin, name), "#!/bin/sh\necho 'VM service unavailable' >&2\nexit 1\n", { mode: 0o700 });
+	configure({ ...config, hosted: true, isolates, environment: { PATH: bin } });
+	const saved = isolated ? { ...record, isolated: true as const, busy: true } : record;
+	catalog.write(saved);
+	const worker = Bun.spawnSync([process.execPath, "--no-env-file", join(import.meta.dir, "worker.ts"), record.id], {
+		env: { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, ACE_HOME: home, [CONFIG_VARIABLE]: process.env[CONFIG_VARIABLE] },
+		timeout: 10_000,
+	});
+	expect(worker.exitCode, worker.stderr.toString()).toBe(1);
+	const log = await readFile(join(home, "logs", `channel-${record.id}.jsonl`), "utf8");
+	if (isolated) {
+		expect(log).toContain("isolate.recover.failed");
+		expect(log).toContain("VM service unavailable");
+	} else {
+		expect(log).toContain("worker.refused");
+		expect(log).not.toContain("worker.start");
+	}
+	const paths = catalog.paths(record.id);
+	for (const path of [paths.storage, paths.socket, paths.pid]) expect(existsSync(path)).toBe(false);
+	expect(catalog.read(record.id)).toEqual(isolated ? { ...saved, busy: false } : saved);
+});
+
+test("a hosted worker serves the channel but cannot read the host's checkout when a guest fails", async () => {
+	const { home, project } = await local();
+	const isolates = join(home, "isolates");
+	await mkdir(isolates);
+	// Recovery succeeds, then the runtime fails on inspection of the requested chat.
+	await writeFile(join(isolates, "docker"), '#!/bin/sh\n[ "$2" = ps ] && exit 0\nexit 1\n', { mode: 0o700 });
+	await writeFile(join(isolates, "container"), '#!/bin/sh\n[ "$1" = list ] && echo "[]" && exit 0\nexit 1\n', { mode: 0o700 });
+	configure({ ...config, hosted: true, isolates,
+		worker: [process.execPath, "--no-env-file", join(import.meta.dir, "worker.ts")],
+		environment: { HOME: home, PATH: `${isolates}:${process.env.PATH}` },
+	});
+	const { id } = catalog.create(project, undefined, "hosted");
+	const connection = await Connection.open(id);
+	try {
+		expect((await connection.request<ChannelInfo>({ op: "info" })).isolated).toBe(true);
+		await expect(connection.request({ op: "chat-file", chat: ROOT_CONVERSATION_ID, path: join(project, "README.md") })).rejects.toThrow("isolate could not start");
+		expect(await readFile(join(home, "logs", `channel-${id}.jsonl`), "utf8")).toContain("isolate.unavailable");
+		expect(catalog.read(id).isolated).toBe(true);
+	} finally {
+		await connection.request({ op: "kill", author: "owner" });
+		await connection.closed;
 	}
 });
 

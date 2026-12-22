@@ -6,6 +6,7 @@ import { z } from "zod";
 import { ModelRefSchema } from "@ace/channel/parse";
 import { Identity, Starter } from "@neuve/records-core/capture";
 
+import type { Listing } from "./catalog";
 import { secretName } from "./plugin-manifest";
 
 /** An absolute directory that already exists, by its real path; nothing is created here. */
@@ -31,6 +32,8 @@ export const LanesDirectory = directory("lanes");
 export const separateDirectories = (first: string, second: string) =>
 	!inside(first, second) && !inside(second, first);
 
+const MISSING_ISOLATES = "A hosted workspace requires a VM runtime and its isolates directory";
+
 /**
  * What a host and its channel workers run with. Every path comes from the validated storage
  * profile (scripts/pi-storage.ts); the host has no default location and creates neither root.
@@ -46,6 +49,10 @@ export const HostConfigSchema = z.strictObject({
 	home: directory("home"),
 	app: directory("app").optional(),
 	channelScope: z.enum(["local", "tailnet"]).default("local"),
+	/** This service owns shared channels and never runs a chat on the host. */
+	hosted: z.boolean().optional(),
+	/** Acceleration for a Linux service that runs its own per-chat VMs. */
+	guestRuntime: z.literal("kvm").optional(),
 	/** The already validated storage-profile volume; project admission cannot cross it. */
 	volume: directory("volume").optional(),
 	/** Default clone destination parent from the validated storage profile. */
@@ -87,6 +94,12 @@ export const HostConfigSchema = z.strictObject({
 }).refine(
 	({ home, lanes }) => separateDirectories(home, lanes),
 	"The host's home and lanes directories must be separate",
+).refine(
+	({ hosted, isolates }) => !hosted || !!isolates,
+	MISSING_ISOLATES,
+).refine(
+	({ hosted, guestRuntime }) => !guestRuntime || (!!hosted && process.platform === "linux"),
+	"Selecting guest acceleration requires a hosted Linux workspace",
 );
 
 export type HostConfig = z.output<typeof HostConfigSchema>;
@@ -96,6 +109,18 @@ export const CONFIG_VARIABLE = "NEUVE_HOST_CONFIG";
 
 /** Set once per process, by `startHost` or `runWorker`, before any module reads it. */
 export const config = {} as HostConfig;
+
+/** A legacy hosted channel delegates authority to another service, even if it once used isolates. */
+export function isolatedRecord(record: Listing): boolean {
+	return record.isolated === true && record.hosted === undefined && record.compute === undefined && record.moving === undefined;
+}
+
+export function requireHostedIsolation(record: Listing): void {
+	if (config.hosted && (!config.isolates || !isolatedRecord(record))) {
+		throw new Error("Hosted work requires an isolated channel owned by this service");
+	}
+}
+
 import { config as ace } from "./config";
 const originalApp = ace.app;
 const originalWebPort = ace.webPort;
@@ -136,6 +161,7 @@ export function configure(value: unknown): HostConfig {
  */
 export function settleIsolates(): void {
 	if (config.isolates) return;
+	if (config.hosted) throw new Error(MISSING_ISOLATES);
 	const isolates = runtimeHooks().isolates?.();
 	if (!isolates) return;
 	config.isolates = isolates;

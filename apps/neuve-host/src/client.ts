@@ -10,7 +10,7 @@ import { credential } from "@ace/directory/credential";
 
 import * as catalog from "./catalog";
 import { config } from "./config";
-import { settleIsolates } from "./host-config";
+import { config as host, requireHostedIsolation, settleIsolates } from "./host-config";
 import type { Watch } from "./gateway-client";
 import { key, workerEnv } from "./keys";
 import { lines } from "./lines";
@@ -92,6 +92,7 @@ export async function serviceAuth(secret: string): Promise<Record<string, string
 }
 
 export async function hostedSocket(base: string, path: string): Promise<WebSocket> {
+	if (host.hosted) throw new Error("This workspace cannot delegate a channel to another service");
 	const socket = new WebSocket(`${base.replace(/^http/, "ws")}${path}`, {
 		headers: await hostedAuth(),
 	} as unknown as string[]);
@@ -168,6 +169,7 @@ export class Connection {
 
 	static async open(id: string): Promise<Connection> {
 		const record = catalog.read(id);
+		requireHostedIsolation(record);
 		if (record.moving) throw new Error("The channel is moving");
 		if (record.hosted) return Connection.hosted(record.hosted, id);
 		const { socket } = catalog.paths(id);
