@@ -664,7 +664,18 @@ test("production sources save the default Claude account's chat limit", async ()
 });
 
 // A hosted worker must never move a queued or saved turn to another endpoint or a personal account.
-test("hosted workers keep queued work bound when a managed model is withdrawn", async () => {
+test(
+  "hosted workers keep queued work bound when a managed model is withdrawn",
+  () => checkWithdrawal(false),
+  20000,
+);
+test(
+  "hosted workers recover pending work only on its original managed model",
+  () => checkWithdrawal(true),
+  20000,
+);
+
+async function checkWithdrawal(restartPending: boolean) {
   const at = temporary();
   const home = spyOn(os, "homedir").mockReturnValue(at.home);
   const previousConfig = { ...config };
@@ -673,9 +684,20 @@ test("hosted workers keep queued work bound when a managed model is withdrawn", 
   const finish = Promise.withResolvers<void>();
   const transport = spyOn(globalThis, "fetch").mockImplementation(
     Object.assign(
-      async () => {
+      async (_url: string | URL | globalThis.Request, init?: RequestInit) => {
         started.resolve();
-        await finish.promise;
+        const signal = init?.signal;
+        if (signal && restartPending) {
+          signal.throwIfAborted();
+          await Promise.race([
+            finish.promise,
+            new Promise<never>((_, reject) => {
+              signal.addEventListener("abort", () => reject(signal.reason), {
+                once: true,
+              });
+            }),
+          ]);
+        } else await finish.promise;
         const delta = { role: "assistant", content: "Answered" };
         const choices = [{ index: 0, delta, finish_reason: "stop" }];
         const usage = {
@@ -842,10 +864,37 @@ test("hosted workers keep queued work bound when a managed model is withdrawn", 
     routes.policy.defaultModel = replacement;
     routes.policy.allowedModels = [replacement];
     writeFileSync(managed, JSON.stringify(routes));
+    const firstUrl = endpoint.baseUrl + "/chat/completions";
+    const restore = () => {
+      routes.policy.defaultModel = model;
+      routes.policy.allowedModels = [model];
+      writeFileSync(managed, JSON.stringify(routes));
+    };
+    if (restartPending) {
+      await channel!.close();
+      finish.resolve();
+      await open();
+      expect(await request({ op: "wait", ...first })).toBe("unanswered");
+      await expect(ask("Do not switch")).rejects.toMatchObject({
+        reason: "routing_hold",
+      });
+      expect(destinations()).toEqual([firstUrl]);
+      restore();
+      const resumed = await ask("Resume on this account");
+      expect(await request({ op: "wait", ...resumed })).toBe("done");
+      expect(await request({ op: "wait", ...queued })).toBe("done");
+      expect(destinations()).toEqual([firstUrl, firstUrl, firstUrl]);
+      const body = await new Request(...transport.mock.calls[1]!).text();
+      expect(body).toContain("Stay on this account");
+      expect(body).not.toContain("Do not switch");
+      const last = await new Request(...transport.mock.calls[2]!).text();
+      expect(last).toContain("Resume on this account");
+      expect(last).not.toContain("Do not switch");
+      return;
+    }
     finish.resolve();
     expect(await request({ op: "wait", ...first })).toBe("done");
     expect(await request({ op: "wait", ...queued })).toBe("unanswered");
-    const firstUrl = endpoint.baseUrl + "/chat/completions";
     expect(destinations()).toEqual([firstUrl]);
     expect((await channel!.info()).automatic).toEqual(replacement);
 
@@ -945,6 +994,19 @@ test("hosted workers keep queued work bound when a managed model is withdrawn", 
     expect(await new Request(...transport.mock.calls[2]!).text()).not.toContain(
       "Keep this private",
     );
+
+    restore();
+    const resumed = await ask("Resume on this account");
+    expect(await request({ op: "wait", ...resumed })).toBe("done");
+    expect(destinations()).toEqual([
+      firstUrl,
+      other.baseUrl + "/chat/completions",
+      other.baseUrl + "/chat/completions",
+      firstUrl,
+    ]);
+    const restoredBody = await new Request(...transport.mock.calls[3]!).text();
+    expect(restoredBody).toContain("Resume on this account");
+    expect(restoredBody).not.toContain("Do not switch");
   } finally {
     finish.resolve();
     try {
@@ -962,7 +1024,7 @@ test("hosted workers keep queued work bound when a managed model is withdrawn", 
       at.close();
     }
   }
-}, 20000);
+}
 
 // Reason: the production registry and disk status source must drive the worker's real bridge, and sign-out must stop requests.
 test("production sources deliver a worker chat through a fake Claude executable and reject the signed-out account", async () => {
