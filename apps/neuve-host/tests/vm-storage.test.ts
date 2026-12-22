@@ -129,7 +129,7 @@ esac`, { mode: 0o700 });
 	await expect(checkVmStorage(false)).rejects.toThrow("budget is full");
 	await configureVm({ op: "vm-configure", budgetBytes: bytes + 1 });
 	await checkVmStorage(false);
-	await rm(bin, { recursive: true });
+	for (const cli of ["container", "docker"]) await writeFile(join(bin, cli), "#!/bin/sh\nexit 1\n");
 	await expect(checkVmStorage(false)).rejects.toThrow("Cannot verify");
 	await configureVm({ op: "vm-configure", budgetBytes: null });
 	await checkVmStorage(false);

@@ -71,6 +71,12 @@ class Isolation(unittest.TestCase):
         with redirect_stdout(io.StringIO()) as output:
             guest.run(command + ["list", "channel"])
         self.assertEqual(json.loads(output.getvalue())[0]["configuration"]["id"], self.name)
+        with chdir(external), patch.dict(os.environ, NEUVE_GUEST_ROOT=str(self.root)):
+            with patch.object(guest.socket, "socketpair", side_effect=RuntimeError("ready for QEMU")):
+                with self.assertRaisesRegex(RuntimeError, "ready for QEMU"):
+                    guest.boot()
+            with patch.dict(os.environ, NEUVE_GUEST_ROOT=str(storage)), self.assertRaises(ValueError):
+                guest.boot()
         storage.chmod(0o755)
         with self.assertRaises(ValueError):
             guest.run(command + ["remove", self.name])

@@ -180,7 +180,8 @@ def qemu(path, mounts, fd, console):
 def boot():
     """Pass the virtio-serial connection to OpenSSH once the guest has opened its endpoint."""
     path = Path.cwd()
-    mounts = shares(path.parent.parent, path.name, agent_disk(path))
+    # The controller supplies the trusted exports root independently of the guest's disk.
+    mounts = shares(Path(os.environ["NEUVE_GUEST_ROOT"]), path.name, agent_disk(path))
     client, device = socket.socketpair()
     log, console = socket.socketpair()
     with device, console:
@@ -201,7 +202,7 @@ def boot():
         log.close()
 
 
-def start(path, owner):
+def start(root, path, owner):
     # Descriptor 3 is the engine's connected grant. Only this launcher retains it across a worker crash.
     grant = socket.socket(fileno=3)
     worker = os.pidfd_open(owner)
@@ -222,7 +223,8 @@ def start(path, owner):
     # The detached master must never hold the caller's stdout or stderr pipe open.
     with tempfile.TemporaryFile(dir=path) as log:
         try:
-            subprocess.run(master, cwd=path, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            subprocess.run(master, cwd=path, env={**os.environ, "NEUVE_GUEST_ROOT": str(root)},
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                            stderr=log, timeout=130, check=True)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
             stop(path)
@@ -337,7 +339,7 @@ def run(argv):
         print(json.dumps([inspect(path)]))
     elif action == "start":
         owner, = rest
-        start(path, int(owner))
+        start(root, path, int(owner))
     elif action == "exec":
         os.chdir(path)
         # With no control socket the only possible connection attempt runs /usr/bin/false.
