@@ -131,7 +131,7 @@ test("the hosted launcher opens only its project on the managed model without re
       home: expect.stringMatching(/\/neuve-hosted$/),
       project: source,
       model: ref,
-      models: [{ ...ref, efforts: [] }],
+      models: { defaultModel: ref, models: [{ ...ref, efforts: [] }] },
       workerSecret: false,
     });
     expect(ready).toEqual({

@@ -759,7 +759,7 @@ async function workspace(args: readonly string[]): Promise<number> {
       host = await startHost({
         config: configuration,
         hosted,
-        models: () => hostedModels().models,
+        models: hostedModels,
       });
       writeSync(
         1,
