@@ -16,7 +16,7 @@ const load = () => void import("./app").then(({ App }) => root.render(<App />));
 async function start() {
 	let entered: boolean;
 	try {
-		entered = await enter();
+		entered = await enter(() => root.unmount());
 	} catch {
 		root.render(<Unreachable />);
 		setTimeout(start, RETRY);

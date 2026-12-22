@@ -35,7 +35,7 @@ import { useAgentAvatar } from "./agent-avatar";
 import { mentionable } from "./build-card";
 import { agentMode, askMode, useChatMode } from "./composer-mode";
 import { host } from "./host";
-import { agentError, hosted, NO_TEAM_MODEL } from "./hosted";
+import { agentError, hosted, NO_TEAM_MODEL, ownScope } from "./hosted";
 import { attachments } from "./attachments";
 import { key } from "./listed-models";
 import { requireTeamModel, useModelChoice, useModels } from "./model-choice";
@@ -172,7 +172,7 @@ export function Composer(
 	const typed = useRef(0);
 	const [pending, setPending] = useState(false);
 	const [attached, setAttached] = useState<Attachment[]>([]);
-	const scope = `/channels/${channel.id}`;
+	const scope = ownScope(`/channels/${channel.id}`);
 	// Kept so a deliberate mode survives relaunch; until one is chosen here, the chat's own.
 	const [stored, changeMode] = useChatMode(channel.id, id, chatMode);
 	const [, setLast] = useLocalStorage(LAST_MODEL, "auto");

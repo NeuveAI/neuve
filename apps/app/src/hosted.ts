@@ -12,6 +12,19 @@ const OWNER = "ace:hosted-user";
 /** Settled by `enter` before the app loads, so the app's modules can read it as they load. */
 export let hosted = false;
 
+/** Whose page this is, by the ID the service gave when it loaded. The browser's stores are theirs alone. */
+export let account: string | undefined;
+
+/**
+ * Where a composer keeps what its person types: `scope`, and on a hosted service theirs alone. A tab
+ * can outlive its session, and what it still saves must never be found by whoever signed in since.
+ */
+export function ownScope(scope: string): string {
+	return hosted ? `${account}:${scope}` : scope;
+}
+
+let unmount = () => {};
+
 /**
  * Whether the names people have here are GitHub logins. False on a hosted service people enter with
  * their company's account: a name there is a label and must never reach GitHub. Any sign-in the
@@ -31,9 +44,9 @@ export function unnamed(user: string): string {
 
 export const NO_TEAM_MODEL = "The team's model account isn't available.";
 
-/** An agent's error as this person can act on it: the provider key a hosted service lacks isn't theirs to add. */
+/** An agent's error as this person can act on it: a hosted service's missing model or key isn't theirs to fix. */
 export function agentError(message: string): string {
-	return hosted && /provider key/i.test(message) ? `${NO_TEAM_MODEL} Chat is still available.` : message;
+	return hosted && /provider key|hosted models are unavailable/i.test(message) ? `${NO_TEAM_MODEL} Chat is still available.` : message;
 }
 
 /** The picture GitHub serves for `name`, or none where names aren't GitHub logins. */
@@ -50,12 +63,14 @@ export function signedOut(response: Response): boolean {
 /**
  * Whether the app can load: always on a person's own host, and on a hosted service once the browser
  * holds a session. Before it answers for a hosted service, the browser holds nothing of anyone but
- * the person the service names. Throws, changing nothing, while the server can't say.
+ * the person the service names. Throws, changing nothing, while the server can't say. `leave`
+ * unmounts the page, for `restart`.
  */
-export async function enter(): Promise<boolean> {
-	const response = await fetch(PROBE, { cache: "no-store" });
-	if (response.status >= 500) throw new Error(`The server answered HTTP ${response.status}`);
+export async function enter(leave: () => void): Promise<boolean> {
+	unmount = leave;
+	const response = await ask();
 	hosted = response.headers.get("x-neuve-hosted") === "1";
+	account = undefined;
 	githubNames = !hosted || !response.headers.has("x-neuve-login");
 	if (!hosted) return true;
 	if (signedOut(response)) {
@@ -67,11 +82,38 @@ export async function enter(): Promise<boolean> {
 	const user = response.headers.get("x-neuve-user");
 	if (!user) throw new Error(`The server answered HTTP ${response.status} without saying who signed in`);
 	keepFor(user);
+	account = user;
 	// Another tab signed in as someone else, or signed out, while this one still shows its person.
 	window.addEventListener("storage", (event) => {
-		if (event.key === OWNER) location.reload();
+		if (event.key === OWNER) restart();
 	});
 	return true;
+}
+
+/**
+ * The service's answer to who is signed in. One that would drop somebody's work may be late, with
+ * that person signed in since it was given, so it stands only once a second says the same and the
+ * stores haven't changed hands meanwhile.
+ */
+async function ask(): Promise<Response> {
+	for (let before: string | undefined;;) {
+		const response = await fetch(PROBE, { cache: "no-store" });
+		if (response.status >= 500) throw new Error(`The server answered HTTP ${response.status}`);
+		const user = signedOut(response) ? "" : response.headers.get("x-neuve-user");
+		const owners = [localStorage, sessionStorage].map((store) => store.getItem(OWNER));
+		const now = JSON.stringify([user, owners]);
+		if (user === null || now === before || owners.every((owner) => !owner || owner === user)) return response;
+		before = now;
+	}
+}
+
+/**
+ * Loads the page again for whoever is signed in now. It unmounts first: the browser keeps this one
+ * until the next answers, and its drafts would go on saving, by then among the next person's.
+ */
+export function restart() {
+	unmount();
+	location.reload();
 }
 
 /**

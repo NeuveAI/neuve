@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { ChatComposer, type ChatComposerHandle, serialize, toast, useMedia } from "@ace/ui";
 
 import { host } from "./host";
+import { ownScope } from "./hosted";
 
 type Props = {
 	channel: string;
@@ -40,7 +41,7 @@ export function EditMessage({ channel, chat, user, entry, text, onDone }: Props)
 	return (
 		<ChatComposer
 			ref={composer}
-			scope={`/channels/${channel}/${chat}/edit`}
+			scope={ownScope(`/channels/${channel}/${chat}/edit`)}
 			tools={!phone}
 			placeholder="Edit your message"
 			editing

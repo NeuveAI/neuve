@@ -75,7 +75,7 @@ import {
 	useDirectory,
 	Welcome,
 } from "./onboarding";
-import { teamLink } from "./team-link";
+import { linkedChannel, teamLink } from "./team-link";
 import { TEAM_SETUP, TeamSetup, TeamSetupItem } from "./team-setup";
 import { UpdateNotice } from "./updates";
 import { useWindowStorage } from "./window-storage";
@@ -464,11 +464,7 @@ export function App() {
 
 	useEffect(() => {
 		if (status !== "open") return;
-		host.request<Hello>({ op: "hello" }).then((next) => {
-			// The session became someone else's, whose page must hold nothing of this person's.
-			if (hosted && hello.user && next.user !== hello.user) return location.reload();
-			setHello(next);
-		}, () => {});
+		host.request<Hello>({ op: "hello" }).then(setHello, () => {});
 	}, [status]);
 
 	// Until this host names itself and lists its projects, its own channels read as a teammate's.
@@ -482,7 +478,7 @@ export function App() {
 	const initialAddress = new URL(location.href);
 	// Until the channel a hosted service's address names opens, no other channel stands in for it: a
 	// message typed there would reach people the link didn't name.
-	const [link, setLink] = useState<"opening" | "missing" | undefined>(
+	const [link, setLink] = useState<"opening" | "missing" | "invalid" | undefined>(
 		() => hosted && initialAddress.searchParams.has("channel") ? "opening" : undefined,
 	);
 	const initialSelection = useRef<URL | undefined>(
@@ -492,8 +488,18 @@ export function App() {
 	useEffect(() => {
 		if (!loaded || !initialSelection.current) return;
 		const url = initialSelection.current;
-		const channelId = url.searchParams.get("channel");
+		const channelId = hosted ? linkedChannel(url.search) : url.searchParams.get("channel") || undefined;
 		const path = url.searchParams.get("project");
+		// The channel left open here last isn't what the link asked for; its draft stays with it.
+		const refuse = (why: "missing" | "invalid") => {
+			initialSelection.current = undefined;
+			history.replaceState(null, "", teamLink(location.origin));
+			setSelected({});
+			setPage("channels");
+			setAll(false);
+			setLink(why);
+		};
+		if (channelId === null) return refuse("invalid");
 		const wanted = channelId ? channels.find((value) => value.id === channelId) : undefined;
 		const chosen = wanted ? channelProject(wanted) : initialProject(available, hello.host, path)?.id;
 		if (channelId && !wanted) {
@@ -502,13 +508,7 @@ export function App() {
 			let current = true;
 			host.request<Listing[]>({ op: "channels" }).then((values) => {
 				if (!current || values.some((value) => value.id === channelId)) return;
-				initialSelection.current = undefined;
-				history.replaceState(null, "", teamLink(location.origin));
-				// The channel left open here last isn't what the link asked for; its draft stays with it.
-				setSelected({});
-				setPage("channels");
-				setAll(false);
-				setLink("missing");
+				refuse("missing");
 			}, () => {});
 			return () => {
 				current = false;
@@ -625,10 +625,10 @@ export function App() {
 		people,
 	);
 	// A window that never chose a project, such as one a sign-in link opened, starts at a run that
-	// needs you instead of the first project's Dashboard.
-	const landed = useRef(false);
+	// needs you instead of the first project's Dashboard. One an address sent to a channel doesn't.
+	const landed = useRef(!!link);
 	useEffect(() => {
-		if (landed.current || link || project !== undefined || !hello.host) return;
+		if (landed.current || project !== undefined || !hello.host) return;
 		const waiting = channels.find((value) => {
 			const mark = attention.get(value.id)?.mark;
 			return mark === "question" || mark === "failed";
@@ -1321,7 +1321,9 @@ export function App() {
 								<div className="flex min-h-full flex-col items-center justify-center gap-4 px-5 py-10 text-center">
 									<IconHash className="size-6 text-muted-foreground" aria-hidden />
 									<h1 className="text-base font-medium" role={link && "alert"}>
-										{link
+										{link === "invalid"
+											? "This channel link isn't valid"
+											: link
 											? "This channel isn't available"
 											: allProjects
 											? "Choose a channel from any project"
@@ -1329,7 +1331,9 @@ export function App() {
 									</h1>
 									{link && (
 										<p className="max-w-[34rem] text-sm text-muted-foreground">
-											It was deleted, or it isn't shared with your account. Choose another
+											{link === "invalid"
+												? "It's cut short or names more than one channel. Ask whoever sent it for the whole link, or choose a"
+												: "It was deleted, or it isn't shared with your account. Choose another"}{" "}
 											channel{startable && ", or start a new one"}.
 										</p>
 									)}

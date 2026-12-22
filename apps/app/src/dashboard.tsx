@@ -35,7 +35,7 @@ import type { Attention } from "./attention";
 import { LAST_MODEL, Notice, TeamNotice } from "./composer";
 import { key, listed } from "./listed-models";
 import { desktop, here } from "./desktop";
-import { githubPicture, hosted, NO_TEAM_MODEL, unnamed } from "./hosted";
+import { githubPicture, hosted, NO_TEAM_MODEL, ownScope, unnamed } from "./hosted";
 import { itemRef, prompt, StateIcon } from "./github";
 import { useGithub } from "./github-cache";
 import { host } from "./host";
@@ -50,7 +50,7 @@ import { byBranch, pickBackUp, type Work } from "./work";
  * keeps them. Earlier versions scoped each to one checkout; the first one found moves over once.
  */
 function adopt(project: AppProject): string {
-	const scope = `/projects/${project.id}/dashboard`;
+	const scope = ownScope(`/projects/${project.id}/dashboard`);
 	for (const kind of ["draft", "history"]) {
 		const key = `ace:${kind}:${scope}`;
 		try {
@@ -58,7 +58,7 @@ function adopt(project: AppProject): string {
 			const stores = kind === "draft" ? [localStorage, sessionStorage] : [localStorage];
 			if (stores.some((store) => store.getItem(key) !== null)) continue;
 			for (const checkout of project.checkouts) {
-				const legacy = `ace:${kind}:/projects/${checkout}/dashboard`;
+				const legacy = `ace:${kind}:${ownScope(`/projects/${checkout}/dashboard`)}`;
 				const store = legacy !== key && stores.find((store) => store.getItem(legacy) !== null);
 				if (!store) continue;
 				// A failed write throws before the legacy copy is removed.
