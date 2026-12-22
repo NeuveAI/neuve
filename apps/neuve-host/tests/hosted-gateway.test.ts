@@ -3,11 +3,12 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { once } from "node:events";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { createConnection } from "node:net";
 import { join } from "node:path";
 import type WebSocket from "ws";
 import * as catalog from "../src/catalog";
 import { Connection } from "../src/client";
-import { startHost, type HostedPrincipal } from "../src/host";
+import { startHost, type HostedPrincipal, type HostOptions } from "../src/host";
 import { parseHostFrame } from "../src/host-frame";
 import type { HostFrame, Listing, Project } from "../src/protocol";
 import { testTemporaryDirectory } from "./fixtures/temporary";
@@ -48,7 +49,9 @@ async function browser(origin: string, cookie: string) {
 	};
 }
 
-async function fixture() {
+const models: HostOptions["models"] = () => [{ provider: "faux", modelId: "coder", efforts: ["off"], account: "private account" }];
+
+async function fixture(available = models, approvalCommand?: string) {
 	const root = await realpath(await mkdtemp(join(testTemporaryDirectory(), "hg-")));
 	cleanup.push(() => rm(root, { force: true, recursive: true }));
 	const [home, project, lanes, isolates, app, bin] = ["h", "private-checkout", "lanes", "isolates", "app", "bin"].map(dir => join(root, dir));
@@ -57,6 +60,15 @@ async function fixture() {
 	await writeFile(join(app, "index.html"), "signed-out shell");
 	await writeFile(join(app, "assets/main.js"), "public script");
 	await writeFile(join(root, "private"), "not public");
+	const script = join(root, "responses.json");
+	if (approvalCommand) {
+		await writeFile(script, JSON.stringify([
+			{ tool: "bash", id: "first", args: { command: approvalCommand } },
+			{ text: "Done" },
+			{ tool: "bash", id: "second", args: { command: approvalCommand } },
+		]));
+		await writeFile(`${script}.cursor`, "0");
+	}
 	await symlink(join(root, "private"), join(app, "assets/escape"));
 	for (const args of [["init", "-q", "-b", "main"], ["commit", "--allow-empty", "-qm", "initial"]]) {
 		const git = Bun.spawnSync(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-C", project, ...args], {
@@ -78,17 +90,20 @@ async function fixture() {
 	const launch = () => startHost({
 		config: {
 			home, app, isolates, hosted: true, lanes, user: "service", port: 0,
-			environment: { PATH: `${bin}:${process.env.PATH}`, HOME: home, TMPDIR: root },
+			environment: { PATH: `${bin}:${process.env.PATH}`, HOME: home, TMPDIR: root, NEUVE_TEST_SCRIPT: script },
 			worker: [process.execPath, "--no-env-file",
-				"--preload", process.env.NEUVE_TEST_PRELOAD!, join(import.meta.dir, "worker.ts")],
+				"--preload", process.env.NEUVE_TEST_PRELOAD!,
+				...(approvalCommand ? ["--preload", join(import.meta.dir, "fixtures/hosted-approvals.ts")] : []),
+				join(import.meta.dir, "worker.ts")],
 		},
-		models: () => [{ provider: "faux", modelId: "coder", efforts: ["off"], account: "private account" }],
+		models: available,
 		hosted: {
 			origin: "https://team.example", port: 0, project,
 			people: () => ({ "user-300": "offline-teammate" }),
 			async authorize(request) {
+				if (request.headers.has("x-test-auth-error")) throw new Error("Cannot read /private/hosted-settings.json");
 				if (new URL(request.url).pathname === "/auth/login") return new Response("sign in");
-				if (request.headers.has("origin")) return new Response(null, { status: 403 });
+				if (request.headers.has("origin")) return new Response(null, { status: 403, headers: { "X-Neuve-User": "unverified" } });
 				return sessions.get(request.headers.get("cookie") ?? "");
 			},
 		},
@@ -126,6 +141,7 @@ test("the public listener only serves the app shell and static assets before aut
 		const response = await get("/ws", headers);
 		expect(response.status).toBe(status);
 		expect(response.headers.get("X-Neuve-Hosted")).toBe("1");
+		expect(response.headers.get("X-Neuve-User")).toBe(status === 200 ? "user-100" : null);
 	}
 	for (const path of ["/callback", "/health", "/directory", "/review", "/files/alien", "/images/alien"]) {
 		expect((await get(path, { cookie })).status).toBe(404);
@@ -179,6 +195,8 @@ test("verified people see one project and keep channel permissions through recon
 		{ op: "channel", channel, request: { op: "desktop", author: "user-100", enabled: true } },
 		{ op: "channel", channel, request: { op: "kill", author: "user-100" } },
 		{ op: "channel", channel, request: { op: "fetch" } },
+		{ op: "channel", channel, request: { op: "chat-file", chat: 1, path: "README.md" } },
+		{ op: "channel", channel, request: { op: "tool-image", chat: 1, call: "tool", index: 0 } },
 	]) expect(await first.send(request)).toMatchObject({ ok: false });
 	expect(JSON.stringify(second.frames)).not.toContain(root);
 	expect(JSON.stringify(second.frames)).not.toContain(local.id);
@@ -227,15 +245,16 @@ test("chat assets require a live project session both before and after the worke
 	// Hold only the guest's data reply so revocation can race the real HTTP listener.
 	const reading = Promise.withResolvers<void>();
 	const result = Promise.withResolvers<{ status: 200; data: string }>();
+	const bytes = "image bytes".repeat(12_000);
 	const transport: { request: typeof Connection.prototype.request<unknown> } = Connection.prototype;
 	const request = spyOn(transport, "request")
-		.mockResolvedValueOnce({ mimeType: "image/png", data: btoa("image bytes") })
+		.mockResolvedValueOnce({ mimeType: "image/png", data: btoa(bytes) })
 		.mockImplementationOnce(() => { reading.resolve(); return result.promise; });
 	try {
 		const response = await fetch(image, { headers });
 		expect(response.status).toBe(200);
 		expect(response.headers.get("cache-control")).toContain("no-store");
-		expect(await response.text()).toBe("image bytes");
+		expect(await response.text()).toBe(bytes);
 		const file = fetch(`${origin}/files/${id}/1/README.md`, { headers });
 		await reading.promise;
 		user.revoke();
@@ -263,3 +282,109 @@ test("reopening the same storage privately excludes the service's channel from r
 	expect(catalog.list().map(record => record.id)).toEqual([local.id]);
 	expect(catalog.owns(shared.id)).toBe(false);
 });
+
+test("a failed live model lookup refuses each request without exposing the provider error or closing the socket", async () => {
+	let available = true;
+	const { origin, signIn } = await fixture(() => {
+		if (!available) throw new Error("Cannot read /private/managed-policy.json");
+		return models();
+	});
+	const client = await browser(origin, signIn("user-100", "alice").cookie);
+	const model = { provider: "faux", modelId: "coder" };
+	const create = { op: "create", project: "workspace", model };
+	const { id: channel } = await client.value<Listing>(create);
+	available = false;
+	for (const request of [
+		create, { op: "models" },
+		{ op: "channel", channel, request: { op: "models" } },
+		{ op: "channel", channel, request: { op: "select", author: "alice", model } },
+		{ op: "channel", channel, request: { op: "ask", author: "alice", model, text: "do not run" } },
+	]) expect(await client.send(request)).toMatchObject({ ok: false, error: "Hosted models are unavailable. Try again later." });
+	expect(await client.value({ op: "hello" })).toMatchObject({ user: "user-100" });
+	available = true;
+	expect(await client.value({ op: "models" })).toEqual([{ ...model, efforts: ["off"] }]);
+	expect(await client.value<Listing[]>({ op: "channels" })).toMatchObject([{ id: channel, state: "dormant" }]);
+}, 20_000);
+
+test.each(["revoke", "expire"] as const)("a hosted session ending mid-transfer cuts off a paused socket (%s)", async endSession => {
+	const { host, origin, signIn } = await fixture();
+	const user = signIn("user-100", "alice");
+	const client = await browser(origin, user.cookie);
+	const { id } = await client.value<Listing>({ op: "create", project: "workspace", name: "transfer" });
+	// Match the workspace's largest file. Only the worker's bounded bytes are a fixture.
+	const size = 32 * 1024 * 1024;
+	const data = Buffer.alloc(size, 65).toString("base64");
+	const file = endSession === "revoke";
+	const path = file ? `/files/${id}/1/proof.txt` : `/images/${id}/1/tool/0`;
+	const request = spyOn(Connection.prototype, "request")
+		.mockResolvedValueOnce(file ? { status: 200, data } : { mimeType: "image/png", data });
+	const socket = createConnection({ host: "127.0.0.1", port: host.hostedPort! });
+	try {
+		await once(socket, "connect");
+		let received = 0;
+		let headers = "";
+		const closed = once(socket, "close");
+		socket.on("data", chunk => {
+			if (received) { received += chunk.length; return; }
+			const prefix = headers + chunk.toString("latin1");
+			const end = prefix.indexOf("\r\n\r\n");
+			if (end === -1 || !prefix.includes("AAAA", end + 4)) { headers = prefix; return; }
+			headers = prefix.slice(0, end);
+			received = prefix.length - end - 4;
+			socket.pause();
+			user[endSession]();
+			socket.resume();
+		});
+		socket.write(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:${host.hostedPort}\r\nCookie: ${user.cookie}\r\nConnection: close\r\n\r\n`);
+		await closed;
+		expect(headers).toStartWith("HTTP/1.1 200");
+		expect(received).toBeGreaterThan(0);
+		expect(received).toBeLessThan(size);
+	} finally {
+		socket.destroy();
+		request.mockRestore();
+	}
+}, 25_000);
+
+test("authorization errors return the hosted sign-in marker without exposing the failure", async () => {
+	const { origin } = await fixture();
+	const response = await fetch(origin + "/ws", { headers: { "x-test-auth-error": "1" } });
+	expect(response.status).toBe(403);
+	expect(response.headers.get("X-Neuve-Hosted")).toBe("1");
+	expect(response.headers.get("X-Neuve-User")).toBeNull();
+	expect(await response.text()).not.toContain("private");
+});
+
+test("teammates can ask, deny a command and stop a run without seeing host folders", async () => {
+	const command = "git push origin main";
+	const { origin, root, signIn } = await fixture(models, command);
+	const owner = await browser(origin, signIn("user-100", "alice").cookie);
+	const peer = await browser(origin, signIn("user-200", "bob").cookie);
+	const { id: channel } = await owner.value<Listing>({ op: "create", project: "workspace", name: "approvals" });
+	const call = (request: object) => ({ op: "channel", channel, request });
+	await owner.value(call({ op: "share", author: "user-200", shared: true }));
+	const watch = call({ op: "watch", chat: 1, approvals: true });
+	await owner.value(watch);
+	const ask = call({ op: "ask", author: "user-100", attended: true, text: "Please publish" });
+	const { submission } = await peer.value<{ submission: number }>(ask);
+	await owner.frame(frame => "event" in frame && frame.event.kind === "message" && frame.event.author === "user-200");
+	const pending = await owner.frame(frame => "event" in frame && frame.event.kind === "approval-requests"
+		&& frame.event.requests.some(request => request.callId === "first" && request.state.kind === "open"));
+	if (!("event" in pending) || pending.event.kind !== "approval-requests") throw new Error("Missing approval");
+	const request = pending.event.requests[0];
+	await peer.value(watch);
+	await peer.frame(frame => "event" in frame && frame.event.kind === "approval-requests" && frame.event.requests.length === 1);
+	await peer.value(call({ op: "approval-answer", requestId: request.requestId, author: "user-100", decision: "deny" }));
+	await owner.frame(frame => "event" in frame && frame.event.kind === "approval-requests"
+		&& frame.event.requests.some(request => request.state.kind === "answered" && request.state.by === "user-200"));
+	expect(await peer.value(call({ op: "wait", submission }))).toBe("done");
+	await peer.value(ask);
+	await peer.frame(frame => "event" in frame && frame.event.kind === "approval-requests"
+		&& frame.event.requests.some(request => request.callId === "second" && request.state.kind === "open"));
+	await peer.value(call({ op: "stop", author: "user-100" }));
+	await owner.frame(frame => "event" in frame && frame.event.kind === "approval-requests"
+		&& frame.event.requests.some(request => request.callId === "second" && request.state.kind === "closed" && request.state.reason === "stopped"));
+	expect(request.asked).toMatchObject({ kind: "command", command, folder: "workspace/chat-1" });
+	expect(request.input).toMatchObject({ command, folder: "workspace/chat-1" });
+	expect(JSON.stringify([owner.frames, peer.frames])).not.toContain(root);
+}, 35_000);

@@ -9,7 +9,7 @@ import { parseHostEnvelope, Refused } from "./parse";
 import { dispatchGateway } from "./gateway-extensions";
 import type { HostedAccess } from "./host";
 import { HostConfigSchema } from "./host-config";
-import { active, hostedListing, hostedModels, permitsHosted, type HostedSession } from "./hosted-access";
+import { active, hostedApprovals, hostedListing, hostedModels, requireHostedAccess, type HostedSession } from "./hosted-access";
 import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { watchCatalog } from "./catalog-watch";
 import { catalogChanges } from "./catalog-changes";
@@ -665,6 +665,7 @@ async function serveChatAsset(
 		pathname,
 		(channel, request) => channelRequest(client, { op: "channel", channel, request }, undefined, trace),
 		corsOrigin,
+		client.hosted,
 	);
 	pending.add(serving);
 	try {
@@ -1051,7 +1052,12 @@ async function handle(
 			// Only a watch streams; other requests must not leave watchers behind in relays.
 			const watch: Watch | undefined = request.request.op === "watch"
 				? {
-					event: (event) => send({ id, event }),
+					event: (event) => {
+						if (client.hosted && event.kind === "approval-requests" && event.requests.length) {
+							event = { ...event, requests: hostedApprovals(client.hosted, catalog.paths(request.channel).lanes, event.requests) };
+						}
+						send({ id, event });
+					},
 					// After the accepted reply, a failure for the same id tells the client its watch ended.
 					closed: (error) => {
 						log("debug", "gateway.watch.closed", {
@@ -1136,10 +1142,6 @@ function websocket(): Bun.WebSocketHandler<Client> {
 				return;
 			}
 			const { id, trace: given, ...request } = parsed;
-			if (socket.data.hosted && !permitsHosted(socket.data.hosted, request, name)) {
-				socket.send(JSON.stringify({ id, ok: false, error: "This action is unavailable in the hosted workspace." } satisfies HostFrame));
-				return;
-			}
 			// A peer host's trace continues here, so one request reads across both machines' logs.
 			const trace = (!socket.data.hosted && given) || crypto.randomUUID().slice(0, 8);
 			const send = (frame: HostFrame) =>
@@ -1161,11 +1163,12 @@ function websocket(): Bun.WebSocketHandler<Client> {
 				|| request.op === "terminal-resize"
 				|| (request.op === "channel"
 					&& ["watch", "history", "info", "models", "typing"].includes(request.request.op));
-			const handling = closing || (updating && request.op !== "update-cancel")
-				? Promise.reject(new Error("Neuve is pausing or shutting down"))
-				: dispatchGateway(socket.data, request, trace, (channel) => connection(socket.data, channel), (native) => handle(socket, native, send, id, trace), socket.data.disconnected.signal);
-			if (request.op !== "review-requests") pending.add(handling);
+			let handling: Promise<unknown> | undefined;
 			try {
+				if (closing || (updating && request.op !== "update-cancel")) throw new Error("Neuve is pausing or shutting down");
+				if (socket.data.hosted) requireHostedAccess(socket.data.hosted, request, name);
+				handling = dispatchGateway(socket.data, request, trace, (channel) => connection(socket.data, channel), (native) => handle(socket, native, send, id, trace), socket.data.disconnected.signal);
+				if (request.op !== "review-requests") pending.add(handling);
 				const value = await handling;
 				const refusal = ReviewRefusalSchema.safeParse(value);
 				if (refusal.success) log("info", "gateway.refused", { ...fields, ms: Date.now() - start, reason: refusal.data.reason, message: refusal.data.detail });
@@ -1176,7 +1179,7 @@ function websocket(): Bun.WebSocketHandler<Client> {
 				else log("warn", "gateway.failed", { ...fields, ms: Date.now() - start, ...failure(error) });
 				send(errorFrame(id, error));
 			} finally {
-				pending.delete(handling);
+				if (handling) pending.delete(handling);
 			}
 		},
 		close(socket, code) {
@@ -1246,14 +1249,20 @@ async function shared(access: HostedAccess): Promise<Server<Client>> {
 	const marker = { "X-Neuve-Hosted": "1", "Cache-Control": "no-store" };
 	return Bun.serve<Client>({
 		port: access.port,
-		hostname: "0.0.0.0",
+		hostname: access.bind ?? "127.0.0.1",
 		development: false,
 		async fetch(request, server) {
-			const principal = await access.authorize(request);
+			let principal;
+			try {
+				principal = await access.authorize(request);
+			} catch {
+				return new Response(null, { status: 403, headers: marker });
+			}
 			const url = new URL(request.url);
 			if (principal instanceof Response) {
 				if (url.pathname === "/ws") {
 					const headers = new Headers(principal.headers);
+					headers.delete("X-Neuve-User");
 					headers.set("X-Neuve-Hosted", "1");
 					headers.set("Cache-Control", "no-store");
 					return new Response(principal.body, { status: principal.status, headers });
@@ -1274,13 +1283,18 @@ async function shared(access: HostedAccess): Promise<Server<Client>> {
 			const browser = client(principal.user, true);
 			browser.hosted = session;
 			if (url.pathname === "/ws") {
-				if (!request.headers.has("upgrade")) return new Response(null, { headers: marker });
+				if (!request.headers.has("upgrade")) {
+					return new Response(null, { headers: { ...marker, "X-Neuve-User": principal.user } });
+				}
 				return server.upgrade(request, { data: browser }) ? undefined : new Response(null, { status: 400, headers: marker });
 			}
 			if (!isChatAssetPath(url.pathname)) return new Response(null, { status: 404 });
 			server.timeout(request, 120);
 			const response = await serveChatAsset(request, url.pathname, browser);
-			if (!active(session)) return new Response(null, { status: 401, headers: marker });
+			if (!active(session)) {
+				await response.body?.cancel().catch(() => {});
+				return new Response(null, { status: 401, headers: marker });
+			}
 			response.headers.set("Cache-Control", "private, no-store");
 			return response;
 		},

@@ -20,6 +20,8 @@ export type HostedPrincipal = {
 export type HostedAccess = {
 	origin: string;
 	port: number;
+	/** Same-host proxies use loopback. A pod reached over the service network opts in explicitly. */
+	bind?: "127.0.0.1" | "0.0.0.0";
 	project: string;
 	/** Verified authors already admitted to this project, keyed by their stable user names. */
 	people?(): Record<string, string>;
