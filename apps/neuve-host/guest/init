@@ -27,4 +27,4 @@ exec 3<>/dev/vport0p1
     -o AuthorizedKeysFile=/run/authorized_keys -o AuthenticationMethods=publickey \
     -o PasswordAuthentication=no -o PermitRootLogin=prohibit-password \
     -o DisableForwarding=yes -o PermitTTY=no -o PermitUserEnvironment=no \
-    -o MaxSessions=64 <&3 >&3 3>&-
+    -o SetEnv=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bun-node-fallback-bin <&3 >&3 3>&-

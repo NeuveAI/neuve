@@ -110,7 +110,7 @@ def qemu(path, mounts, fd):
 
     args = [
         QEMU, "-nodefaults", "-no-user-config", "-display", "none", "-serial", "null", "-nic", "none",
-        "-no-reboot", "-daemonize", "-pidfile", str(path / "pid"), "-name", path.name,
+        "-no-reboot", "-pidfile", str(path / "pid"), "-name", path.name,
         "-machine", "q35,accel=kvm", "-cpu", "host", "-smp", "2", "-m", "8G",
         "-kernel", str(BUNDLE / "vmlinuz"), "-initrd", str(BUNDLE / "initrd"),
         "-append", "root=/dev/vda rw rootfstype=ext4 init=/sbin/neuve-init console=ttyS0 panic=1",
@@ -132,14 +132,18 @@ def boot():
     mounts = shares(path.parent.parent, path.name, json.loads((path / "machine.json").read_text()))
     client, device = socket.socketpair()
     with device:
-        subprocess.run(qemu(path, mounts, device.fileno()), pass_fds=(device.fileno(),),
-                       stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL, check=True, timeout=30)
-    with client, socket.socket(fileno=1) as ssh:
-        client.settimeout(90)
-        if not client.recv(1, socket.MSG_PEEK):
-            raise ValueError("Guest stopped before opening its command port")
-        client.setblocking(True)
-        socket.send_fds(ssh, [b"\x00"], [client.fileno()])
+        vm = subprocess.Popen(qemu(path, mounts, device.fileno()), pass_fds=(device.fileno(),),
+                              stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL, start_new_session=True)
+    try:
+        with client, socket.socket(fileno=1) as ssh:
+            client.settimeout(90)
+            if not client.recv(1, socket.MSG_PEEK):
+                raise ValueError(f"Guest stopped before opening its command port (QEMU exit {vm.wait(timeout=3)})")
+            client.setblocking(True)
+            socket.send_fds(ssh, [b"\x00"], [client.fileno()])
+    except Exception:
+        vm.terminate()
+        raise
 
 
 def start(path):
