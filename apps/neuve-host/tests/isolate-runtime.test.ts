@@ -11,6 +11,7 @@ import { bringIn } from "../src/arrivals";
 import { isolateName, isolates, teardownChannel } from "../src/isolate";
 import { isolateRuntime } from "../src/isolate-runtime";
 import { isInactive } from "../src/protocol";
+import { tail } from "../src/tail";
 
 const guest = { name: isolateName("channel", 1), memory: "8G", channel: "channel", chat: 1, image: "image", mounts: [] };
 
@@ -374,3 +375,50 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 	}
 	// Two new guests, one resume and two snapshot boots can take over ten minutes under nested KVM.
 }, 15 * 60_000);
+
+// Exercise the controller's real Unix socket and process pipes without booting a VM.
+test.skipIf(process.env.NEUVE_TEST_CONTROLLER !== "initial")("a free agent place survives repeated idle child exits", async () => {
+	const directory = await realpath(await mkdtemp(join(tmpdir(), "idle-")));
+	const previous = process.env.NEUVE_BUDGET_DIRECTORY;
+	const engine = await hostBudget({ directory, threads: 2 });
+	if (!engine) throw new Error("Missing test agent pool");
+	process.env.NEUVE_BUDGET_DIRECTORY = directory;
+	onTestFinished(async () => {
+		await engine.close();
+		if (previous === undefined) delete process.env.NEUVE_BUDGET_DIRECTORY;
+		else process.env.NEUVE_BUDGET_DIRECTORY = previous;
+		await rm(directory, { recursive: true, force: true });
+	});
+	const signal = new AbortController().signal;
+	// A missed wake-up will follow the next timer's deadline, whichever duration we choose.
+	for (const interval of [701, 1409]) {
+		const longest = { inspect: 0, admission: 0, handoff: 0, release: 0 };
+		let wakes = 0;
+		for (let i = 0; i < 128; i++) {
+			const timer = setTimeout(() => { wakes++; }, interval);
+			const start = performance.now();
+			const inspect = Bun.spawn(["/usr/bin/true"], { signal, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+			await Promise.all([tail(inspect.stdout), tail(inspect.stderr), inspect.exited]);
+			const request = performance.now();
+			const grant = await acquireAgent({ folder: directory, command: "handoff", signal });
+			if (grant?.descriptor === undefined) throw new Error("Missing guest grant");
+			const admitted = performance.now();
+			try {
+				const child = Bun.spawn(["python3", "-I", "-c", "import socket; assert socket.socket(fileno=3).getpeername()"],
+					{ stdio: ["ignore", "ignore", "pipe", grant.descriptor] });
+				const [, code] = await Promise.all([tail(child.stderr), child.exited]);
+				expect(code).toBe(0);
+			} finally {
+				const finished = performance.now();
+				await grant.release();
+				clearTimeout(timer);
+				longest.inspect = Math.max(longest.inspect, Math.round(request - start));
+				longest.admission = Math.max(longest.admission, Math.round(admitted - request));
+				longest.handoff = Math.max(longest.handoff, Math.round(finished - admitted));
+				longest.release = Math.max(longest.release, Math.round(performance.now() - finished));
+			}
+		}
+		expect((await engine.scheduler.observe()).agentHeld).toBe(0);
+		console.info("Longest idle controller stages in ms", { interval, wakes, ...longest });
+	}
+}, 120_000);

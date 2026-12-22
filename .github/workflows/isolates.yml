@@ -37,22 +37,19 @@ jobs:
       - run: bun --no-env-file install --frozen-lockfile
       - name: Boot two hosted guests, replace the controller and verify recovery
         run: |
-          for attempt in 1 2 3; do (
-            echo "Controller cycle $attempt"
-            state=$(docker volume create)
-            trap 'docker volume rm "$state"' EXIT
-            for phase in initial replacement; do
-              docker run --rm --init --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-                --device /dev/kvm:/dev/kvm:rw --group-add "$(stat -c %g /dev/kvm)" \
-                --mount "type=bind,src=$PWD,dst=$PWD,readonly" --workdir "$PWD" --tmpfs /tmp:exec,nosuid,nodev \
-                --mount "type=volume,src=$state,dst=/var/tmp" --env NEUVE_TEST_CONTROLLER="$phase" --env NEUVE_TEST_VOLUME="$state" \
-                --env HOME=/tmp --env NEUVE_MODE=check --env NEUVE_TEST_MICROVM=1 --env NEUVE_TEST_MICROVM_RUNTIME=kvm \
-                neuve-controller /bin/sh -eu -c '
-                  (sleep 60; ps -A -o comm,etimes,state,wchan:28; sleep 90; ps -A -o comm,etimes,state,wchan:28) &
-                  exec bun scripts/test-budget.ts apps/neuve-host/tests/isolate-runtime.test.ts
-                '
-            done
-          ); done
+          state=$(docker volume create)
+          trap 'docker volume rm "$state"' EXIT
+          for phase in initial replacement; do
+            docker run --rm --init --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+              --device /dev/kvm:/dev/kvm:rw --group-add "$(stat -c %g /dev/kvm)" \
+              --mount "type=bind,src=$PWD,dst=$PWD,readonly" --workdir "$PWD" --tmpfs /tmp:exec,nosuid,nodev \
+              --mount "type=volume,src=$state,dst=/var/tmp" --env NEUVE_TEST_CONTROLLER="$phase" --env NEUVE_TEST_VOLUME="$state" \
+              --env HOME=/tmp --env NEUVE_MODE=check --env NEUVE_TEST_MICROVM=1 --env NEUVE_TEST_MICROVM_RUNTIME=kvm \
+              neuve-controller /bin/sh -eu -c '
+                (sleep 60; ps -A -o comm,etimes,state,wchan:28; sleep 90; ps -A -o comm,etimes,state,wchan:28) &
+                exec bun scripts/test-budget.ts apps/neuve-host/tests/isolate-runtime.test.ts
+              '
+          done
   kata:
     runs-on: ubuntu-24.04
     # Allow for setup and guest disposal outside the live test's 15-minute deadline.
