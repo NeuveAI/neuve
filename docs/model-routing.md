@@ -4,26 +4,40 @@
 
 ## Connect a server
 
-Enter the API base URL, served model and limits of the running deployment. Include the API prefix and omit `/chat/completions`. Use HTTPS, or HTTP on loopback.
+In **Servers**, choose **Connect a server**. Use an OpenAI-compatible server that accepts Chat Completions.
+
+1. Paste the API base URL, such as `https://models.example.org/v1` or `http://127.0.0.1:8080/v1`. Include the API prefix and omit `/models` and `/chat/completions`. A server on another machine needs HTTPS, even on a private network.
+2. Choose **This machine** only when all inference stays on this computer. For a server elsewhere on your tailnet, keep **Remote or gateway**. If the server requires a key, select **API key** and enter it here.
+3. Choose **List models**. Ace asks that server for its [model list](https://developers.openai.com/api/reference/resources/models/methods/list). Listing sends no prompt. Pick the served model or enter its exact name if the server has no list.
+4. Check the name, context window and output cap. Ace fills in the window when the server reports `max_model_len`. Otherwise, enter the context available to one request. The output cap must leave room for the prompt.
+5. **Testing can incur charges.** Choose **Test and save**. Once the tool check passes, open a new chat and select the model by its served name and connection name.
+
+Use **Add model** on a saved server to connect another model at that address. Give it a distinct name and test it separately. Each name has its own keychain entry, so enter the key again if required. Existing chats keep their original deployment.
+
+### Server settings
 
 - [llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) serves a loaded model such as Llama or Qwen. Use the served alias and the context available to one request.
 - [vLLM](https://docs.vllm.ai/en/stable/serving/online_serving/) needs the model's matching chat template and [tool parser](https://docs.vllm.ai/en/stable/features/tool_calling/) for agent work.
 - [Ollama](https://docs.ollama.com/api/openai-compatibility) accepts Chat Completions through its `/v1` prefix. Include the tag shown by the server.
 - [LiteLLM](https://docs.litellm.ai/docs/simple_proxy) accepts a gateway alias. A proxy on this machine can send data to a hosted model. Choose remote unless every upstream and [fallback](https://docs.litellm.ai/docs/proxy/reliability) stays local. Use a fixed upstream for reviews.
 
-List the models or enter a name directly.
+### Connect from the command line
+
+Request the names and any reported context windows. Omit `details` to get just the names.
 
 ```sh
 neuve ace routing discover <<'JSON'
-{"endpointId":"studio","baseUrl":"http://127.0.0.1:8080/v1","auth":"none"}
+{"baseUrl":"http://127.0.0.1:8080/v1","auth":"none","details":true}
 JSON
 ```
 
-**Testing can incur charges.** The host first checks the window against the served model's `max_model_len` when available. Otherwise it relies on the limits you enter. Synthetic prompts check streamed text, a tool round trip, per-call token counts and a JSON schema. The test makes up to four calls of 192 output tokens each. If reasoning consumes the allowance, it can repeat once with reasoning off. It does not measure model quality.
+**Testing can incur charges.** The host checks the context window against the server's reported limit when available. Synthetic prompts check streamed text, a tool round trip, per-call token counts and a JSON schema. The test makes up to four calls of 192 output tokens each. If reasoning consumes the allowance, it can repeat once with reasoning off. It does not measure model quality.
+
+Replace `my-model` with the served name and set the limits for that deployment. Use `createOnly` to keep an existing connection with the same name intact.
 
 ```sh
 neuve ace routing connect <<'JSON'
-{"endpoint":{"id":"studio","baseUrl":"http://127.0.0.1:8080/v1","modelId":"my-model",
+{"createOnly":true,"endpoint":{"id":"studio","baseUrl":"http://127.0.0.1:8080/v1","modelId":"my-model",
 "location":"local","auth":"none","contextWindow":32768,"maxOutputTokens":2048}}
 JSON
 ```
