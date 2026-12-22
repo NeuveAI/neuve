@@ -4,13 +4,13 @@
 
 ## Connect a server
 
-In **Servers**, choose **Connect a server**. Use an OpenAI-compatible server that accepts Chat Completions.
+Choose **Servers → Connect a server**. You can also reach the server list from **Settings → Providers → Open Servers**. Use an OpenAI-compatible server that accepts Chat Completions.
 
-1. Paste the API base URL, such as `https://models.example.org/v1` or `http://127.0.0.1:8080/v1`. Include the API prefix and omit `/models` and `/chat/completions`. A server on another machine needs HTTPS, even on a private network.
+1. Paste the API base URL, such as `models.example.org/v1` or `http://127.0.0.1:8080/v1`. Include the API prefix and omit `/models` and `/chat/completions`. Ace assumes HTTPS when you leave out the scheme. A server on another machine needs HTTPS, even on a private network.
 2. Choose **This machine** only when all inference stays on this computer. For a server elsewhere on your tailnet, keep **Remote or gateway**. If the server requires a key, select **API key** and enter it here.
-3. Choose **List models**. Ace asks that server for its [model list](https://developers.openai.com/api/reference/resources/models/methods/list). Listing sends no prompt. Pick the served model or enter its exact name if the server has no list.
-4. Check the name, context window and output cap. Ace fills in the window when the server reports `max_model_len`. Otherwise, enter the context available to one request. The output cap must leave room for the prompt.
-5. **Testing can incur charges.** Choose **Test and save**. Once the tool check passes, open a new chat and select the model by its served name and connection name.
+3. Choose **List models**. Ace asks that server for its [model list](https://developers.openai.com/api/reference/resources/models/methods/list). Listing sends no prompt. Pick a model or enter its exact name if the server has no list. Ace selects a single result for a new connection and lets you search long lists.
+4. Check the suggested name, context window and output cap. When the server reports a window, Ace fills it in and suggests an output cap of up to 4,096 tokens. Otherwise, enter the context available to one request and an output cap that leaves room for the prompt.
+5. **Testing can incur charges.** Choose **Test and save**. Once the tool check passes, open a new chat and select the model by its served name and connection name. A model without verified tool calls stays out of the agent picker. You can still route captions and recaps to it.
 
 Use **Add model** on a saved server to connect another model at that address. Give it a distinct name and test it separately. Each name has its own keychain entry, so enter the key again if required. Existing chats keep their original deployment.
 
@@ -19,11 +19,12 @@ Use **Add model** on a saved server to connect another model at that address. Gi
 - [llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) serves a loaded model such as Llama or Qwen. Use the served alias and the context available to one request.
 - [vLLM](https://docs.vllm.ai/en/stable/serving/online_serving/) needs the model's matching chat template and [tool parser](https://docs.vllm.ai/en/stable/features/tool_calling/) for agent work.
 - [Ollama](https://docs.ollama.com/api/openai-compatibility) accepts Chat Completions through its `/v1` prefix. Include the tag shown by the server.
+- Servers can report a window as `max_model_len` or `context_length`. If a gateway also reports [provider limits as OpenRouter does](https://openrouter.ai/docs/guides/overview/models#top-provider-object), Ace uses the smaller window and respects the provider's output limit.
 - [LiteLLM](https://docs.litellm.ai/docs/simple_proxy) accepts a gateway alias. A proxy on this machine can send data to a hosted model. Choose remote unless every upstream and [fallback](https://docs.litellm.ai/docs/proxy/reliability) stays local. Use a fixed upstream for reviews.
 
 ### Connect from the command line
 
-Request the names and any reported context windows. Omit `details` to get just the names.
+Request the names and any reported token limits. Omit `details` to get just the names.
 
 ```sh
 neuve ace routing discover <<'JSON'
