@@ -348,7 +348,9 @@ export class ModelSettings {
 			if (required) task.effort = required;
 			if (selection.images?.length) task.images = true;
 			const preferred = pin || bound ? undefined : inherited ? current : model ?? await this.#preferred(config);
-			decision = await this.#decide(config, task, { pin, bound, preferred, current });
+			// An owner can replace a remembered model before the first turn. select checks for a run or transcript.
+			const serverChoice = endpoint(selection.model) && !state.inherited && !task.role;
+			decision = await this.#decide(config, task, { pin, bound, preferred, current: serverChoice ? undefined : current });
 			model = this.#chatModel(routeOrThrow(decision));
 		}
 		if (!model) throw new Error("Choose a model before invoking the agent.");

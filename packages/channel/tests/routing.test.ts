@@ -340,15 +340,54 @@ test("an explicitly free response and a metered caption retain their combined pr
 	expect((await run.channel.info()).chats[0]?.usage).toEqual(full);
 });
 
-test("an allowed endpoint cannot replace a runtime that controls its own tools", async () => {
-	const { run, config } = await setup();
+test("the owner can pick a server before an empty chat uses its remembered runtime", async () => {
+	const remembered = { provider: "agent", modelId: "unlisted" };
+	const { run, config, server, wait } = await setup({ model: remembered, ownTools: provider => provider === remembered.provider });
+	config.policy.enabled = false;
+	expect((await run.channel.info()).automatic).toEqual(MODEL);
+	expect(await run.request({ op: "models" })).toContainEqual(expect.objectContaining(route));
+	const pick = { op: "select", author: OWNER, model: route } as const;
+	await expect(run.request({ ...pick, author: "member" })).rejects.toThrow("owner");
+	config.policy.allowedModels = [MODEL];
+	await expect(run.request(pick)).rejects.toThrow("policy");
+	delete config.policy.allowedModels;
+	expect(await run.request(pick)).toMatchObject({ model: route });
+	await run.restart();
+	server.setResponses([fauxAssistantMessage("Checked")]);
+	expect(await wait(await run.request(ask))).toBe("done");
+	const info = await run.channel.info();
+	expect(info.automatic).toEqual(MODEL);
+	expect(info.chats[0]).toMatchObject({ model: route, decision: { source: "pin", model: route } });
+	expect(server.state.callCount).toBe(1);
+	expect(run.faux.state.callCount).toBe(0);
+});
+
+test("a server can take a fresh chat's first input but cannot take over a conversation", async () => {
+	const { run, server, wait } = await setup({ model: MODEL, ownTools: provider => provider === MODEL.provider });
+	run.script(fauxAssistantMessage("Keep this here"));
+	expect(await wait(await run.request(ask))).toBe("done");
+	await expect(run.request({ op: "select", author: OWNER, model: route })).rejects.toThrow("This provider needs a new chat");
+	await expect(run.request({ ...ask, model: route })).rejects.toThrow("This provider needs a new chat");
+	expect((await run.channel.info()).chats[0]?.model).toEqual(MODEL);
+	expect(server.state.callCount).toBe(0);
+	const { chat } = await run.request<{ chat: number }>({ op: "chat", author: OWNER });
+	server.setResponses([fauxAssistantMessage("Checked")]);
+	expect(await wait(await run.request({ ...ask, chat, model: route }))).toBe("done");
+	expect(server.state.callCount).toBe(1);
+});
+
+test("Automatic and child pins cannot replace a runtime that controls its own tools", async () => {
 	const native = { provider: "agent", modelId: "native" };
+	const ownTools = (provider: string) => provider === native.provider;
+	const { run, config, server } = await setup({ model: native, ownTools });
 	run.scripted.models.setProvider(fauxProvider({
 		provider: native.provider, api: "neuve-runtime", models: [{ id: native.modelId }],
 	}).provider);
-	const settings = new ModelSettings({
-		models: run.scripted.models, routing: () => config, ownTools: provider => provider === native.provider,
-	}, () => undefined);
+	config.policy.automatic = [route];
+	await expect(run.request({ op: "select", author: OWNER, automatic: true })).rejects.toMatchObject({ reason: "routing_hold" });
+	expect((await run.channel.info()).chats[0]?.model).toEqual(native);
+	expect(server.state.callCount).toBe(0);
+	const settings = new ModelSettings({ models: run.scripted.models, routing: () => config, ownTools }, () => undefined);
 	await settings.checkPin(route);
 	await settings.checkPin(native, native);
 	await expect(settings.checkPin(route, native)).rejects.toThrow("unavailable");
