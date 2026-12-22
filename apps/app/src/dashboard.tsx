@@ -358,7 +358,8 @@ export function Dashboard(
 		onOpen?: () => void;
 		onClone?: () => void;
 		onChannel: (channel: Listing) => void;
-		onCreate: (text?: string, onCreated?: () => void, cloud?: boolean, items?: GitHubExternalRef[]) => Promise<void>;
+		/** `pick` is the model the picker shows, on a hosted service, which starts the channel on it or refuses. */
+		onCreate: (text?: string, onCreated?: () => void, cloud?: boolean, items?: GitHubExternalRef[], pick?: string) => Promise<void>;
 		/** Absent where the person can't set up a model provider. */
 		onProviders?: () => void;
 		/** The models a hosted service offers new channels, and how to ask it again. */
@@ -425,11 +426,19 @@ export function Dashboard(
 	// A hosted service refuses a channel it has no model for, even one opened only to chat.
 	const startable = connected && !busy && (!hosted || !!models?.length);
 	// `create` starts a local channel on this pick, which a pick in any chat's composer also sets.
-	const [stored, setModel] = useLocalStorage(LAST_MODEL, "auto");
+	const [stored, store] = useLocalStorage(LAST_MODEL, "auto");
+	// On a hosted service the choice first shown stays until the person makes another, so neither
+	// another tab's pick nor the team withdrawing it sends their words to a model they didn't see.
+	const [held, hold] = useState<string>();
 	const accounts = useSyncExternalStore(host.subscribe, () => host.accounts);
-	const { rows, picked } = listed(place === "local" && models || [], stored, accounts);
-	// A hosted service starts a channel on Automatic once the team withdraws the picked model.
-	const model = hosted && !rows.some((value) => key(value) === picked) ? "auto" : picked;
+	const { rows, picked } = listed(place === "local" && models || [], held ?? stored, accounts);
+	// A pick the team withdrew before it was shown here starts as Automatic.
+	const model = hosted && !held && !rows.some((value) => key(value) === picked) ? "auto" : picked;
+	if (hosted && !held && rows.length) hold(model);
+	const setModel = (next: string) => {
+		if (hosted) hold(next);
+		store(next);
+	};
 	const choices = rows.length
 		? rows.map(pickerChoice)
 		: undefined;
@@ -450,7 +459,7 @@ export function Dashboard(
 				const input = composer.current;
 				const doc = input?.get();
 				if (input && doc && serialize(doc) === text) input.clear();
-			}, cloud && place === "cloud");
+			}, cloud && place === "cloud", undefined, hosted ? model : undefined);
 		} finally {
 			setBusy(false);
 		}
