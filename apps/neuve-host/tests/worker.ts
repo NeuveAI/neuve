@@ -25,6 +25,7 @@ import { runWorker } from "../src/worker-runtime";
 import { fauxNonTurnModels } from "./fixtures/non-turn-models";
 
 export type Step =
+	| { users: true }
 	| { text: string }
 	| { tool: string; args: JsonObject; id: string }
 	| { error: string };
@@ -58,6 +59,7 @@ const next: FauxResponseStep = ({ messages }) => {
 	writeFileSync(cursor(), String(used + 1));
 	const step = steps[used];
 	if (!step) return fauxAssistantMessage("The script has no more steps");
+	if ("users" in step) return fauxAssistantMessage(JSON.stringify(messages.filter(message => message.role === "user").map(message => message.content)));
 	if ("text" in step) return fauxAssistantMessage(step.text);
 	if ("error" in step) return fauxAssistantMessage("", { stopReason: "error", errorMessage: step.error });
 	return fauxAssistantMessage(fauxToolCall(step.tool, step.args, { id: step.id }), { stopReason: "toolUse" });

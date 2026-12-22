@@ -151,8 +151,7 @@ export function messaging(directory: Directory, people?: room.People): Extension
 					);
 					if (!agents && !people) return;
 					const names = agents ? await senders(directory, context) : undefined;
-					const name = (author: string) => names?.get(author) ?? room.display(author, people);
-					return { messages: messages.map(message => room.attributed(message, name)) };
+					return { messages: messages.map(message => room.attributed(message, !!people, names)) };
 				},
 			}),
 		],

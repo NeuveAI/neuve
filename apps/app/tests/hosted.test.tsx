@@ -1522,6 +1522,124 @@ test("a pick in a tab without the draft's words leaves the draft and its model a
 	}
 });
 
+const garbled: [string, unknown][] = [["an empty string", ""], ["a number", 5], ["an object", { provider: STUDIO }], ["null", null], ["no provider or name", "/"], ["blanks", " / "], ["no slash", "garbage"], ["no name", `${STUDIO}/`]];
+const saved = () => JSON.parse(window.localStorage.getItem(DRAFT)!);
+
+test.each(garbled)("a draft from before drafts kept a model opens on Automatic when the remembered pick is %s", async (_, value) => {
+	models = [PRIMARY, SECONDARY];
+	remember(PRIMARY);
+	window.localStorage.setItem(`ace:last-model:${host.url}`, JSON.stringify(value));
+	window.localStorage.setItem(DRAFT, doc("add the export"));
+	expect((await reopen()).textContent).toContain("add the export");
+	expect(shown()).toBe("Automatic");
+	expect(document.body.textContent).not.toContain("no longer offers");
+	expect(await sendDraft()).toBeUndefined();
+});
+
+// A draft that says it had a model, though not which, must not quietly take any other.
+test.each(garbled)("a draft whose own model is %s keeps its words and starts nothing until the person chooses", async (_, value) => {
+	models = [PRIMARY, SECONDARY];
+	remember(PRIMARY);
+	window.localStorage.setItem(DRAFT, JSON.stringify({ ...JSON.parse(doc("add the export")), model: value }));
+	await reopen();
+	// Neither opening it nor writing more settles it.
+	await paste(" today");
+	const editor = await reopen();
+	expect(editor.textContent).toContain("add the export");
+	expect(editor.textContent).toContain("today");
+	expect(shown()).toBe("Choose a model");
+	expect(document.body.textContent).toContain("The model saved with this draft can't be read.");
+	expect(document.body.textContent).not.toContain("no longer offers");
+	asked = [];
+	await act(async () => {
+		button("Send")!.click();
+		button("New channel")!.click();
+		editor.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+	});
+	await settle();
+	expect(creates()).toEqual([]);
+	await choose(label(SECONDARY));
+	expect(document.body.textContent).not.toContain("can't be read");
+	expect(saved().model).toBe(`${STUDIO}/secondary`);
+	expect(await sendDraft()).toEqual(named(SECONDARY));
+	expect(sent("ask")!.request!.text).toContain("today");
+});
+
+test("Use Automatic settles a draft whose own model can't be read", async () => {
+	models = [PRIMARY, SECONDARY];
+	remember(PRIMARY);
+	window.localStorage.setItem(DRAFT, JSON.stringify({ ...JSON.parse(doc("add the export")), model: null }));
+	await reopen();
+	await act(async () => button("Use Automatic")!.click());
+	expect(saved().model).toBe("auto");
+	remember(PRIMARY);
+	await reopen();
+	expect(shown()).toBe("Automatic");
+	expect(await sendDraft()).toBeUndefined();
+});
+
+/** A second page of ana's over the same stores, whose team's models arrive when `list` says so. */
+async function tab(first?: typeof models) {
+	const element = document.createElement("div");
+	document.body.append(element);
+	const page = createRoot(element);
+	const list = (models?: typeof PRIMARY[]) => act(async () => page.render(<Dashboard project={shop()} repos={[]} channels={[]} user={ana.user} people={{}} presence={undefined} attention={new Map()} local connected onInit={async () => {}} onProject={() => {}} onRemove={() => {}} onChannel={() => {}} onCreate={async () => {}} team={{ models: models as never, check() {} }} />));
+	await list(first as never);
+	const picker = () => element.querySelector<HTMLElement>("button[role=combobox]");
+	return {
+		list,
+		shows: () => picker()?.textContent,
+		words: () => element.querySelector(".ProseMirror")!.textContent,
+		async type(words: string) {
+			const paste = new window.Event("paste", { bubbles: true, cancelable: true });
+			Object.assign(paste, { clipboardData: { getData: (type: string) => type === "text/plain" ? words : "", files: [], items: [], types: ["text/plain"] } });
+			await act(async () => void element.querySelector(".ProseMirror")!.dispatchEvent(paste));
+		},
+		async choose(name: string) {
+			await act(async () => picker()!.click());
+			await until(() => document.querySelector("[role=option]"));
+			await act(async () => [...document.querySelectorAll<HTMLElement>("[role=option]")].find((option) => option.textContent === name)!.click());
+			await until(() => picker()!.textContent === name && !document.querySelector("[role=option]"));
+		},
+		close: () => act(async () => page.unmount()),
+	};
+}
+
+test.each([["without that model", [PRIMARY]], ["with it", [PRIMARY, SECONDARY]]])("a tab whose first list arrives late, %s, leaves the model chosen for the same words in another", async (_, late) => {
+	remember(PRIMARY);
+	const first = await tab();
+	await first.type("add the export");
+	const second = await tab([PRIMARY, SECONDARY]);
+	expect(second.words()).toContain("add the export");
+	await second.choose(label(SECONDARY));
+	await first.list(late);
+	await until(() => first.shows());
+	expect(second.shows()).toBe(label(SECONDARY));
+	expect(saved().model).toBe(`${STUDIO}/secondary`);
+	await first.close();
+	await second.close();
+	models = late;
+	expect((await reopen()).textContent).toContain("add the export");
+	expect(shown()).toBe(late.includes(SECONDARY) ? label(SECONDARY) : `${label(SECONDARY)} (earlier setup)`);
+});
+
+test("the last tab in which a model is chosen for the same words decides it, by the picker or Use Automatic", async () => {
+	remember(PRIMARY);
+	const first = await tab([PRIMARY, SECONDARY]);
+	await first.type("add the export");
+	const second = await tab([PRIMARY, SECONDARY]);
+	await second.choose(label(SECONDARY));
+	await first.choose("Automatic");
+	expect(saved().model).toBe("auto");
+	await second.choose(label(PRIMARY));
+	expect(saved().model).toBe(`${STUDIO}/primary`);
+	await second.list([SECONDARY]);
+	await act(async () => button("Use Automatic")!.click());
+	expect(saved().model).toBe("auto");
+	await first.close();
+	await second.close();
+});
+
 test("on a person's own host the picker still follows their latest pick in any tab, whatever a draft was written for", async () => {
 	models = [PRIMARY, SECONDARY];
 	probe = () => new Response("ok");
