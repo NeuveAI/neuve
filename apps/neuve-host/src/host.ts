@@ -32,8 +32,6 @@ export type HostedAccess = {
 
 export type HostOptions = NativeReviewCallbacks & {
 	config: unknown;
-	hosted?: HostedAccess;
-	models(): ModelOption[];
 	routing?: {
 		reviewModels(config: RoutingConfig): readonly RouteCandidate[];
 		previewReview(config: RoutingConfig, task: RoutingTask): RouteDecision;
@@ -44,7 +42,10 @@ export type HostOptions = NativeReviewCallbacks & {
 	reviewLink?(project: string, reference: string): Promise<string>;
 	reviewHistory?(query: ReviewHistoryQuery): Promise<ReviewReceipt[]>;
 	loopback?: boolean;
-};
+} & (
+	| { hosted?: never; models(): ModelOption[] }
+	| { hosted: HostedAccess; models(): { defaultModel: RouteRef; models: ModelOption[] } }
+);
 export type Host = { url: string; port: number; hostedPort?: number; token: string; close(): Promise<void> };
 
 /** Configuration and ownership precede imports that initialize the native catalog. */
@@ -56,7 +57,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
 	const loopback = !!config.hosted || !!options.loopback;
 
 	const release = acquireHome(config.home);
-	configureRuntime({host: options, modelAvailability: options.models,
+	configureRuntime({host: options, modelAvailability: options.hosted ? () => options.models().models : options.models,
 		onFork: async (source, child) => (await import("./fork-origin")).forkOrigin(source, child),
 		listening(port) {
 		config.port = port;

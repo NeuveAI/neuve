@@ -1,4 +1,6 @@
 import "./fixtures/memory-secrets";
+import type { ModelOption } from "@ace/channel";
+import type { ApprovalRequest } from "@ace/channel/protocol";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { once } from "node:events";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
@@ -7,7 +9,8 @@ import { join } from "node:path";
 import type WebSocket from "ws";
 import * as catalog from "../src/catalog";
 import { Connection } from "../src/client";
-import { startHost, type HostedPrincipal, type HostOptions } from "../src/host";
+import { startHost, type HostedPrincipal } from "../src/host";
+import { hostedApprovals } from "../src/hosted-access";
 import { parseHostFrame } from "../src/host-frame";
 import type { HostFrame, Listing, Project } from "../src/protocol";
 import { testTemporaryDirectory } from "./fixtures/temporary";
@@ -48,9 +51,12 @@ async function browser(origin: string, cookie: string) {
 	};
 }
 
-const models: HostOptions["models"] = () => [{ provider: "faux", modelId: "coder", efforts: ["off"], account: "private account" }];
+const teamModel = { provider: "faux", modelId: "coder" };
+function models(defaultModel = teamModel, models: ModelOption[] = [{ ...defaultModel, efforts: ["off"], account: "private account" }]) {
+	return { defaultModel, models };
+}
 
-async function fixture(available = models, approvalCommand?: string, login?: "oidc") {
+async function fixture(available: () => ReturnType<typeof models> = models, approvalCommand?: string, login?: "oidc") {
 	const root = await realpath(await mkdtemp(join(testTemporaryDirectory(), "hg-")));
 	cleanup.push(() => rm(root, { force: true, recursive: true }));
 	const [home, project, lanes, isolates, app, bin] = ["h", "private-checkout", "lanes", "isolates", "app", "bin"].map(dir => join(root, dir));
@@ -119,6 +125,28 @@ async function fixture(available = models, approvalCommand?: string, login?: "oi
 	}
 	return { root, project, app, host, origin, signIn, restart };
 }
+
+test("hosted approvals project the same files in the card and raw details without editing the grant", () => {
+	const principal = { user: "member", revoked: new AbortController().signal, valid: () => true };
+	const session = { principal, checkout: "/repo", project: { path: "workspace", name: "Team" } };
+	const common = { callId: "call", openedAt: 1, state: { kind: "open" } } as const;
+	const requests = (root: string, lane: string): ApprovalRequest[] => [{
+		...common, requestId: "edit", work: "file-change",
+		asked: { kind: "file-change", changes: [{ kind: "update", path: root + "/a", newPath: lane + "/b", diff: "/repo/a" }] },
+		input: { changes: [{ path: root + "/a", kind: { type: "update", move_path: lane + "/b" }, diff: "/repo/a" }] },
+	}, {
+		...common, requestId: "files", work: "tool",
+		asked: { kind: "wider-access", folder: root, network: null, reason: "/repo/a",
+			paths: [{ access: "write", target: { kind: "glob", pattern: lane + "/*" } },
+				{ access: "read", target: { kind: "path", path: root + "/a" } }] },
+		input: { cwd: root, permissions: { fileSystem: { read: [root + "/a", "/repo-other/a"], write: [lane],
+			entries: [{ access: "write", path: { type: "glob_pattern", pattern: lane + "/*" } }] } },
+			command: "/repo/command", reason: "/repo/a", metadata: { path: "/repo/a" } },
+	}];
+	const original = requests("/repo", "/lanes/topic");
+	expect(hostedApprovals(session, "/lanes", original)).toEqual(requests("workspace", "workspace/topic"));
+	expect(original).toEqual(requests("/repo", "/lanes/topic"));
+});
 
 test("the public listener only serves the app shell and static assets before authentication", async () => {
 	const { origin, app, host, signIn } = await fixture();
@@ -337,6 +365,46 @@ test("a failed live model lookup refuses each request without exposing the provi
 	available = true;
 	expect(await client.value({ op: "models" })).toEqual([{ ...model, efforts: ["off"] }]);
 	expect(await client.value<Listing[]>({ op: "channels" })).toMatchObject([{ id: channel, state: "dormant" }]);
+}, 20_000);
+
+test("new channels take the current team default without a service restart", async () => {
+	let policy = models();
+	const { origin, signIn } = await fixture(() => policy);
+	const client = await browser(origin, signIn("user-100", "alice").cookie);
+	const create = { op: "create", project: "workspace" };
+	const next = { provider: "another", modelId: "new" };
+	policy = models(next);
+	expect(await client.value({ op: "models" })).toEqual([{ ...next, efforts: ["off"] }]);
+	expect(await client.send({ ...create, model: teamModel })).toMatchObject({ ok: false });
+	expect(await client.value<Listing>(create)).toMatchObject({ project: "workspace" });
+}, 20_000);
+
+test.each(["empty", "unreadable", "replaced"] as const)("an implicit run cannot use a withdrawn team model (%s)", async state => {
+	let withdrawn = false;
+	const { origin, signIn, root } = await fixture(() => {
+		if (!withdrawn) return models();
+		if (state === "unreadable") throw new Error("Missing team policy");
+		return models(teamModel, state === "empty" ? [] : [{ provider: "another", modelId: "new", efforts: [] }]);
+	}, "git status");
+	const client = await browser(origin, signIn("user-100", "alice").cookie);
+	const create = { op: "create", project: "workspace" };
+	const { id: channel } = await client.value<Listing>(create);
+	const call = (request: object) => ({ op: "channel", channel, request: { author: "alice", ...request } });
+	await client.value({ op: "channel", channel, request: { op: "watch", chat: 1 } });
+	await client.value(call({ op: "select", model: { provider: "faux", modelId: "coder" } }));
+	withdrawn = true;
+	for (const request of [
+		create, call({ op: "ask", text: "saved" }), call({ op: "ask", automatic: true, text: "automatic" }),
+		call({ op: "chat" }), call({ op: "select", automatic: true }),
+		call({ op: "plan-approve", plan: "draft", hash: "a".repeat(64) }),
+		call({ op: "plan-comments-send", plan: "draft" }), call({ op: "say", text: "wake", agents: [1] }),
+	]) expect(await client.send(request)).toMatchObject({ ok: false, error: expect.stringMatching(/model.*(?:unavailable|no longer available)/i) });
+	await client.value(call({ op: "say", text: "Still here" }));
+	await client.frame(frame => "event" in frame && frame.event.kind === "message" && frame.event.text === "Still here");
+	expect(await Bun.file(join(root, "responses.json.cursor")).text()).toBe("0");
+	expect(await client.value({ op: "channels" })).toHaveLength(1);
+	withdrawn = false;
+	expect(await client.value({ op: "channel", channel, request: { op: "models" } })).toHaveLength(1);
 }, 20_000);
 
 test.each(["revoke", "expire"] as const)("a hosted session ending mid-transfer fails the download (%s)", async endSession => {
