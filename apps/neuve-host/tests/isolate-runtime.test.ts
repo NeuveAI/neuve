@@ -199,6 +199,16 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 	const options = { root, project, channel, container, ...(container ? { admit } : {}), log: console.info, door: {
 		async arrived(arrival: Parameters<typeof bringIn>[2]) { await bringIn(project, channel, arrival); },
 	} };
+	const checkIdle = async () => {
+		if (!engine) return;
+		expect((await engine.scheduler.observe()).agentHeld).toBe(0);
+		// In the disposable controller a lost PID file must not hide a second, still running VM.
+		if (phase) {
+			const ps = Bun.spawnSync(["ps", "-eo", "state=,comm="]);
+			expect(ps.success).toBe(true);
+			expect(ps.stdout.toString().split("\n").some(line => /^[^Z]\s+qemu-system/.test(line.trim()))).toBe(false);
+		}
+	};
 	let set = isolates(options);
 	const exec = async (chat: number, shell: string) => {
 		let output = "";
@@ -240,6 +250,7 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 		await set.idle(1);
 		expect(await teardownChannel(options)).toEqual(new Map());
 		expect(await state(1)).toBe("missing");
+		await checkIdle();
 		return;
 	}
 	await mkdir(project);
@@ -308,7 +319,7 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 	if (container) {
 		await set.idle(1);
 		expect(await state(1)).toBe("stopped");
-		expect((await engine?.scheduler.observe())?.agentHeld).toBe(0);
+		await checkIdle();
 		console.info("Both guests stopped and returned their places");
 		await set.close();
 		set = isolates(options);
@@ -344,6 +355,7 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 	const saved = git("rev-parse", snapshots[0] + ":deps/lib");
 	expect(git("-C", "deps/lib", "show", saved + ":work")).toBe("inner");
 	for (const chat of [1, 2]) expect(await state(chat)).toBe("missing");
+	await checkIdle();
 	if (container) {
 		expect(git("rev-parse", snapshots[0] + ":draft.bin")).toBe(large);
 		await set.close();
