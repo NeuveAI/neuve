@@ -113,7 +113,7 @@ test("disabled routing keeps manual endpoint guardrails without changing Automat
 	config.endpoints = [local];
 	run.scripted.models.deleteProvider(MODEL.provider);
 	await expect(choose(run.scripted.models)).rejects.toThrow("provider key");
-	await expect(run.request(ask)).rejects.toThrow("provider key");
+	await expect(run.request(ask)).rejects.toThrow("Select a model from a connected server");
 	server.setResponses([fauxAssistantMessage("Manual")]);
 	expect(await wait(await run.request({ ...ask, model: route }))).toBe("done");
 	expect((await run.channel.info()).chats[0]?.decision).toMatchObject({ source: "pin", model: route });

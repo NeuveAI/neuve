@@ -74,7 +74,7 @@ export async function choose(models: Models): Promise<ModelRef> {
 	const selected = (await available(models)).find(model => !isEndpoint(model.provider));
 	if (!selected) {
 		throw new Error(
-			"Add a provider key for this channel before invoking an agent. Chat is still available.",
+			"Select a model from a connected server or add a provider key in Settings. You can still chat without an agent.",
 		);
 	}
 	return { provider: selected.provider, modelId: selected.modelId };
