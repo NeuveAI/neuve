@@ -104,6 +104,7 @@ The boundary rules that hold today:
 - `packages/ui/src/components/timeline/timeline.tsx`
 - `packages/ui/src/components/user-menu/user-menu.tsx`
 - `packages/ui/src/hooks/use-dictation.ts`
+- `packages/ui/src/hooks/use-draft.ts`
 - `packages/ui/src/index.ts`
 - `packages/ui/src/lib/highlighter.ts`
 - `packages/ui/src/lib/markdown.ts`

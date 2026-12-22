@@ -959,7 +959,9 @@ test.each(["file", "directory"])(
             fetch,
             team.dir,
           ),
-        ).toThrow();
+        ).toThrow(
+          "Could not sync the directory containing github-members.json.",
+        );
     } finally {
       fault.mockRestore();
     }

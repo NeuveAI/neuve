@@ -430,7 +430,7 @@ test("a new channel starts on the picked model while the team offers it", async 
 	expect((await start()).model).toEqual({ provider: "anthropic", modelId: "claude-opus-5-6" });
 });
 
-test("a new channel starts on Automatic once the team withdraws the picked model", async () => {
+test("with no draft, a new channel starts on Automatic once the team withdraws the picked model", async () => {
 	pick("anthropic/withdrawn");
 	await open("/");
 	await until(() => document.body.textContent!.includes("Automatic"));
@@ -1331,7 +1331,7 @@ test("a prompt goes to the shown model when the team's models can't be read agai
 	expect(creates().map((value) => value.model)).toEqual([named(PRIMARY)]);
 });
 
-test("a pick withdrawn before the page opened shows Automatic, and the prompt stays on it once shown", async () => {
+test("with no draft, a pick withdrawn before the page opened shows Automatic, and a prompt then written stays on it", async () => {
 	models = [SECONDARY];
 	await prompt(PRIMARY, "Automatic");
 	expect(document.body.textContent).not.toContain("primary");
@@ -1364,11 +1364,170 @@ test("a pick in another tab leaves a prompt under way on its own model", async (
 	expect(creates().map((value) => value.model)).toEqual([named(PRIMARY)]);
 });
 
-test("on a person's own host the picker still follows their latest pick in any tab", async () => {
+/** What the Dashboard's draft is saved as. */
+const DRAFT = `ace:draft:${ana.user}:/projects/${shop().id}/dashboard`;
+const WITHDRAWN_PICK = `${label(PRIMARY)} (earlier setup)`;
+const NOTICE = "The team no longer offers primary · studio.";
+/** Remembers `model` in a browser that is already ana's, so opening a page keeps it. */
+function remember(model: typeof PRIMARY) {
+	window.localStorage.setItem(OWNER, ana.user);
+	pick(`${model.provider}/${model.modelId}`);
+}
+/** Loads the Dashboard as a reload does, once its picker shows. */
+async function reopen() {
+	const editor = await visit(ana, "/");
+	await until(() => document.querySelector("button[role=combobox]"));
+	return editor;
+}
+const shown = () => document.querySelector("button[role=combobox]")?.textContent;
+async function choose(name: string) {
+	await act(async () => document.querySelector<HTMLElement>("button[role=combobox]")!.click());
+	await until(() => document.querySelector("[role=option]"));
+	await act(async () => [...document.querySelectorAll<HTMLElement>("[role=option]")].find((option) => option.textContent === name)!.click());
+	await until(() => shown() === name && !document.querySelector("[role=option]"));
+}
+async function sendDraft() {
+	await until(() => !button("Send")!.hasAttribute("disabled"));
+	asked = [];
+	await submit();
+	await until(() => creates().length);
+	await settle();
+	return creates()[0]!.model;
+}
+
+// Words and the model they were written for come back together, whatever changed in between.
+test.each(["another choice", "Automatic"])("a draft whose model the team withdrew comes back on that model, is refused with its words kept, and sends on %s", async (choice) => {
+	models = [PRIMARY, SECONDARY];
+	remember(PRIMARY);
+	await reopen();
+	await paste();
+	expect(document.body.textContent).not.toContain(NOTICE);
+	models = [SECONDARY];
+	const editor = await reopen();
+	expect(editor.textContent).toContain("add the export");
+	expect(shown()).toBe(WITHDRAWN_PICK);
+	expect(document.body.textContent).toContain(NOTICE);
+	expect(await sendDraft()).toEqual(named(PRIMARY));
+	expect(document.body.textContent).toContain(WITHDRAWAL);
+	expect(sent("ask")).toBeUndefined();
+	// A refused send changes nothing: the next reload still finds both.
+	expect((await reopen()).textContent).toContain("add the export");
+	expect(shown()).toBe(WITHDRAWN_PICK);
+	if (choice === "Automatic") await act(async () => button("Use Automatic")!.click());
+	else await choose(label(SECONDARY));
+	expect(document.body.textContent).not.toContain(NOTICE);
+	expect(document.querySelector(".ProseMirror")!.textContent).toContain("add the export");
+	expect(await sendDraft()).toEqual(choice === "Automatic" ? undefined : named(SECONDARY));
+	expect(sent("ask")!.request!.text).toContain("add the export");
+	expect(window.localStorage.getItem(DRAFT)).toBeNull();
+});
+
+test("a draft keeps its model when another tab changes the start for new channels", async () => {
+	models = [PRIMARY, SECONDARY];
+	remember(PRIMARY);
+	await reopen();
+	await paste();
+	remember(SECONDARY);
+	expect((await reopen()).textContent).toContain("add the export");
+	expect(shown()).toBe(label(PRIMARY));
+	// Leaving for a channel and coming back opens the Dashboard anew.
+	await act(async () => channelRow("billing").click());
+	await until(() => sent("watch"));
+	await act(async () => document.querySelector<HTMLElement>('a[href="#dashboard"]')!.click());
+	await until(() => shown() === label(PRIMARY));
+	await act(async () => sockets.at(-1)!.end());
+	await until(() => host.status === "open");
+	expect(shown()).toBe(label(PRIMARY));
+	expect(await sendDraft()).toEqual(named(PRIMARY));
+});
+
+test("a model picked after the words, or Automatic chosen for them, comes back with them", async () => {
+	models = [PRIMARY, SECONDARY];
+	remember(PRIMARY);
+	await reopen();
+	await paste();
+	await choose(label(SECONDARY));
+	remember(PRIMARY);
+	await reopen();
+	expect(shown()).toBe(label(SECONDARY));
+	await choose("Automatic");
+	remember(PRIMARY);
+	await reopen();
+	expect(shown()).toBe("Automatic");
+	expect(await sendDraft()).toBeUndefined();
+});
+
+test("words typed before the models are listed belong to the model then shown", async () => {
+	models = [PRIMARY, SECONDARY];
+	remember(PRIMARY);
+	withheld = "models";
+	const waiting: (() => void)[] = unsaid = [];
+	await visit(ana, "/");
+	await paste();
+	expect(shown()).toBeUndefined();
+	expect(JSON.parse(window.localStorage.getItem(DRAFT)!).model).toBeUndefined();
+	unsaid = undefined;
+	withheld = "hello";
+	await act(async () => waiting.forEach((reply) => reply()));
+	await until(() => shown() === label(PRIMARY));
+	remember(SECONDARY);
+	await reopen();
+	expect(shown()).toBe(label(PRIMARY));
+});
+
+test.each([["cleared", ""], ["replaced by a space", "\u00a0"]])("once its words are %s a draft holds no model, and an empty start stays on what the team offers", async (_, left) => {
+	models = [PRIMARY, SECONDARY];
+	remember(PRIMARY);
+	const editor = await reopen();
+	await paste();
+	// The editor reads what a person deletes from its own DOM.
+	const line = document.createElement("p");
+	line.textContent = left;
+	await act(async () => editor.replaceChildren(line));
+	await until(() => window.localStorage.getItem(DRAFT) === null);
+	models = [SECONDARY];
+	await reopen();
+	expect(shown()).toBe("Automatic");
+	expect(document.body.textContent).not.toContain(NOTICE);
+	asked = [];
+	await act(async () => button("New channel")!.click());
+	await until(() => creates().length);
+	expect(creates().map((value) => value.model)).toEqual([undefined]);
+});
+
+test("a draft saved before drafts kept a model comes back on the remembered pick, even one withdrawn", async () => {
+	models = [SECONDARY];
+	remember(PRIMARY);
+	window.localStorage.setItem(DRAFT, doc("add the export"));
+	expect((await reopen()).textContent).toContain("add the export");
+	expect(shown()).toBe(WITHDRAWN_PICK);
+	expect(document.body.textContent).toContain(NOTICE);
+	expect(await sendDraft()).toEqual(named(PRIMARY));
+	expect(document.querySelector(".ProseMirror")!.textContent).toContain("add the export");
+});
+
+// A person's tabs share the draft, so a tab may only rebind the words it shows.
+test("a pick in a tab without the draft's words leaves the draft and its model alone", async () => {
+	models = [PRIMARY, SECONDARY];
+	remember(PRIMARY);
+	const newer = JSON.stringify({ ...JSON.parse(doc("newer words")), model: `${STUDIO}/primary` });
+	for (const words of ["", "older words"]) {
+		window.localStorage.removeItem(DRAFT);
+		await reopen();
+		if (words) await paste(words);
+		window.localStorage.setItem(DRAFT, newer);
+		await choose(label(SECONDARY));
+		expect(window.localStorage.getItem(DRAFT)).toBe(newer);
+		remember(PRIMARY);
+	}
+});
+
+test("on a person's own host the picker still follows their latest pick in any tab, whatever a draft was written for", async () => {
 	models = [PRIMARY, SECONDARY];
 	probe = () => new Response("ok");
 	expect(await enter(leave)).toBe(true);
 	pick(`${STUDIO}/primary`);
+	window.localStorage.setItem(`ace:draft:/projects/${shop().id}/dashboard`, JSON.stringify({ ...JSON.parse(doc("add the export")), model: `${STUDIO}/secondary` }));
 	const element = document.createElement("div");
 	document.body.append(element);
 	root = createRoot(element);
@@ -1376,6 +1535,7 @@ test("on a person's own host the picker still follows their latest pick in any t
 	await until(() => button(label(PRIMARY)));
 	await pickElsewhere(SECONDARY);
 	await until(() => button(label(SECONDARY)));
+	expect(document.querySelector(".ProseMirror")!.textContent).toContain("add the export");
 });
 
 test("the dashboard says who reads a new channel and lists the team's one model", async () => {
