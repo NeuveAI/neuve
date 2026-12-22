@@ -47,7 +47,9 @@ Enter keys on the host. For CLI clients, pipe `{"endpoint":{…,"auth":"key"},"k
 
 ## Choose where work runs
 
-Pick a model for one chat or set the default for new chats in General. If you remove a saved server, new chats wait for you to choose a replacement or reset the default to Automatic.
+To use a connected server for one chat, choose its model in the composer before the first message. This leaves the dashboard choice and the default in **General** unchanged. Once a conversation has started, open a fresh chat to change providers.
+
+Set the default for new chats in **General**. If you remove the server that supplies the default, new chats wait for you to choose a replacement or reset the default to Automatic.
 
 For task-specific choices, open Routing. Order your rules and preview them before saving. For example, choose a local model for recaps or move new work off a subscription when less than 20% remains. Enabling a routing default or Automatic pool supersedes the General default. With rules alone, the General default still handles unmatched chats.
 

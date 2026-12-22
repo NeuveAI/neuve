@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { toast } from "@ace/ui";
 import type { Effort, ModelOption, ModelRef, PendingModel } from "@ace/channel/protocol";
@@ -113,7 +113,8 @@ const id = (model?: ModelRef) => model ? key(model) : "auto";
 /**
  * A chat's model and effort as one picker shows and sets them: the composer's, and its agent's line.
  * `next` is what the chat's next run uses, the pending change over the running value; `running`
- * is there only while a pending change differs from it.
+ * is there only while a pending change differs from it. `choosing` holds while the latest pick
+ * awaits the chat's answer, and only the latest pick's answer or failure applies.
  */
 export function useModelChoice(
 	channel: string,
@@ -132,6 +133,8 @@ export function useModelChoice(
 	// A pick shows until the chat reports a change, which follows the pick's own answer.
 	const chosen = `${id(target.model)} ${target.effort}`;
 	const [picking, setPicking] = useState<{ model: string; effort?: Effort; from: string; pending?: boolean }>();
+	const [choosing, setChoosing] = useState(false);
+	const latest = useRef(0);
 	if (picking && picking.from !== chosen) setPicking(undefined);
 	const list = models || [];
 	const next = shown(list, picking?.model || id(target.model), picking?.effort || target.effort, accounts, automatic);
@@ -141,7 +144,9 @@ export function useModelChoice(
 
 	async function pick(model: string, effort?: Effort) {
 		const from = chosen;
+		const attempt = ++latest.current;
 		setPicking({ model, effort, from });
+		setChoosing(true);
 		const [provider, ...rest] = model.split("/");
 		try {
 			const answer = await host.channel<Answer>(channel, {
@@ -153,6 +158,7 @@ export function useModelChoice(
 					: { model: { provider: provider!, modelId: rest.join("/") } }),
 				...(effort ? { effort } : {}),
 			});
+			if (attempt !== latest.current) return;
 			// A busy chat keeps the change pending, which is what its next run uses.
 			setPicking({
 				model: key(answer.pending?.model ?? answer.model),
@@ -162,6 +168,7 @@ export function useModelChoice(
 			});
 			options.onPicked?.(model);
 		} catch (error) {
+			if (attempt !== latest.current) return;
 			setPicking(undefined);
 			const { message } = error as Error;
 			const { onProviders } = options;
@@ -171,8 +178,10 @@ export function useModelChoice(
 					? { action: { label: "Providers", onClick: onProviders } }
 					: {}),
 			});
+		} finally {
+			if (attempt === latest.current) setChoosing(false);
 		}
 	}
 
-	return { next, running, pick };
+	return { next, running, pick, choosing };
 }

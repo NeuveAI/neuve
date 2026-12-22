@@ -416,7 +416,7 @@ export function Dashboard(
 	}, [local, connected, settingsVersion]);
 	// A cloud channel runs on the service's credentials, not this host's.
 	const unprovided = models?.length === 0 && place === "local";
-	// `create` starts a local channel on this pick, which a pick in any chat's composer also sets.
+	// `create` starts a local channel on this pick, which a chat's pick of a model that is not a server's also sets.
 	const [stored, setModel] = useLocalStorage(LAST_MODEL, "auto");
 	const accounts = useSyncExternalStore(host.subscribe, () => host.accounts);
 	const { rows, picked: model } = listed(place === "local" && models || [], stored, accounts);
