@@ -8,7 +8,7 @@ import { acquireAgent } from "../../../packages/harness/src/budget/pool";
 import { bringIn } from "../src/arrivals";
 import * as catalog from "../src/catalog";
 import { configure } from "../src/host-config";
-import { isolateName, isolates } from "../src/isolate";
+import { isolateName, isolates, teardownChannel } from "../src/isolate";
 import { isolateRuntime } from "../src/isolate-runtime";
 import { cleanupVms } from "../src/manage";
 import { HostRequestSchema } from "../src/parse";
@@ -187,6 +187,90 @@ esac`, { mode: 0o700 });
 	await discardGuest(store, name, false);
 });
 
+async function emptyEngine(bin: string, name: string) {
+	await writeFile(join(bin, "container"), `#!/bin/sh
+case "$1" in
+list) echo '[]';;
+inspect) echo 'not found' >&2; exit 1;;
+*) exit 1;;
+esac`, { mode: 0o700 });
+	await writeFile(join(bin, "docker"), `#!/bin/sh
+case "$2/$4" in
+ps/*) exit 0;;
+container/--format) echo 'No such container: ${name}' >&2; exit 1;;
+*) exit 1;;
+esac`, { mode: 0o700 });
+}
+
+test("a former drive can be disconnected after its last guest and clone list have gone", async () => {
+	const { root, project, bin, state } = await setup();
+	const store = await mkdtemp(join(root, "Neuve VMs-"));
+	saveVmPreferences({ store });
+	const record = catalog.create(project);
+	const name = isolateName(record.id, 1);
+	await emptyEngine(bin, name);
+	await rename(store, store + ".offline");
+	await configureVm({ op: "vm-configure", budgetBytes: 512 });
+	await expect(checkVmStorage()).rejects.toThrow("Cannot verify");
+	await configureVm({ op: "vm-configure", folder: null });
+	await mkdir(join(state, "clones"));
+	const clone = join(state, "clones", name);
+	await writeFile(clone, project);
+	await expect(checkVmStorage()).rejects.toThrow("Cannot verify");
+	await rm(clone);
+	await checkVmStorage();
+	expect((await teardownChannel({
+		root: state, project, channel: record.id, container: channelContainer(record), log: console.info,
+	})).size).toBe(0);
+});
+
+test("resuming a guest cancels an earlier removal and keeps later work if its engine forgets it", async () => {
+	const { root, project, bin } = await setup();
+	const store = await mkdtemp(join(root, "Neuve VMs-"));
+	saveVmPreferences({ store });
+	const record = catalog.create(project);
+	const runtime = isolateRuntime(channelContainer(record));
+	const name = isolateName(record.id, 1);
+	const base = join(store, name);
+	const file = runtime.kata ? "cache/draft" : "rootfs.ext4";
+	const start = () => runtime.kata ? kataVolumes(store, name, "/work/lanes") : stageAppleDisk(store, name);
+	await emptyEngine(bin, name);
+	await start();
+	await writeFile(join(base, file), "old");
+	if (!runtime.kata) {
+		const bundle = join(root, "containers", name);
+		await mkdir(bundle, { recursive: true });
+		await symlink(join(base, file), join(bundle, file));
+	}
+	await publishGuest(store, name);
+	await markRemoval(store, name, runtime.kata);
+	const labels = { "neuve.channel": record.id, "neuve.chat": "1", "neuve.store": storeLabel(store) };
+	const info = runtime.kata ? { name, labels, runtime: "kata", state: "exited" }
+		: [{ configuration: { id: name, labels }, status: { state: "stopped" } }];
+	await runtime.state(name, record.id, 1, async argv => ({
+		code: 0, stdout: JSON.stringify(argv.includes("system") ? { paths: { appRoot: root } } : info), stderr: "",
+	}));
+	expect(pendingGuest(store, name)).toBeUndefined();
+	await writeFile(join(base, file), "newer work");
+	const before = await vmStorage();
+	expect(before.guests).toMatchObject([{ state: "kept", folder: base }]);
+	expect(before.bytes).toBeGreaterThan(0);
+	expect((await cleanupVms({ op: "vm-cleanup", action: "purge", targets: [before.guests[0]!.key], confirm: true })).removed).toBe(0);
+	await start();
+	expect(pendingGuest(store, name)).toBe("starting");
+	await discardGuest(store, name, runtime.kata);
+	const after = await vmStorage();
+	expect(after.guests).toMatchObject([{ state: "kept" }]);
+	expect(after.guests[0]!.folder).toContain(".kept-");
+	expect(await readFile(join(after.guests[0]!.folder, file), "utf8")).toBe("newer work");
+	await mkdir(base, { mode: 0o700 });
+	await writeFile(join(base, ".DS_Store"), "metadata");
+	await start();
+	await discardGuest(store, name, runtime.kata);
+	expect(await readFile(join(base, ".DS_Store"), "utf8")).toBe("metadata");
+	expect((await vmStorage()).guests).toHaveLength(1);
+});
+
 test("the owner can retry after the engine is gone, even after a partial removal", async () => {
 	const { root, project, bin } = await setup();
 	const store = await mkdtemp(join(root, "Neuve VMs-"));
@@ -209,18 +293,7 @@ test("the owner can retry after the engine is gone, even after a partial removal
 	if (kata) await rm(join(base, "lanes"), { recursive: true });
 	await rename(disk, disk + ".saved");
 	await symlink(other, disk);
-	await writeFile(join(bin, "container"), `#!/bin/sh
-case "$1" in
-list) echo '[]';;
-inspect) echo 'not found' >&2; exit 1;;
-*) exit 1;;
-esac`, { mode: 0o700 });
-	await writeFile(join(bin, "docker"), `#!/bin/sh
-case "$2/$4" in
-ps/*) exit 0;;
-container/--format) echo 'No such container: ${name}' >&2; exit 1;;
-*) exit 1;;
-esac`, { mode: 0o700 });
+	await emptyEngine(bin, name);
 	const clean = async () => {
 		const view = await vmStorage();
 		expect(view.problem).toBeUndefined();
@@ -491,4 +564,12 @@ test.skipIf(!process.env.NEUVE_TEST_VM_FOLDER)("concurrent real guests share a b
 	await set.close();
 	expect((await cleanupVms({ op: "vm-cleanup", action: "purge", confirm: true, targets: await preview() })).removed).toBe(1);
 	expect(await readFile(join(project, "draft"), "utf8").catch(() => undefined)).toBeUndefined();
+	await configureVm({ op: "vm-configure", budgetBytes: 512 });
+	await rename(record.vmStore!, record.vmStore! + ".offline");
+	try {
+		await checkVmStorage();
+		expect((await teardownChannel(options)).size).toBe(0);
+	} finally {
+		await rename(record.vmStore! + ".offline", record.vmStore!);
+	}
 }, 900_000);

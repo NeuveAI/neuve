@@ -34,7 +34,12 @@ function total(guests: VmGuest[]) {
 	return `${size(known.reduce((sum, bytes) => sum + bytes, 0))}${known.length < guests.length ? "+" : ""}`;
 }
 
-const states: Record<VmGuest["state"], string> = { starting: "Starting · ", running: "Running · ", stopped: "" };
+const states: Record<VmGuest["state"], string> = {
+	starting: "Starting · ",
+	running: "Running · ",
+	stopped: "",
+	kept: "Container gone · Files kept · ",
+};
 
 const count = (value: number) => `${value} ${value === 1 ? "sandbox" : "sandboxes"}`;
 
@@ -101,6 +106,7 @@ export function Sandboxes({ active, offline }: { active: boolean; offline: boole
 	const inState = (state: VmGuest["state"]) => storage?.guests.filter((guest) => guest.state === state).length ?? 0;
 	const starting = inState("starting");
 	const running = inState("running");
+	const kept = inState("kept");
 
 	async function toggle(enabled: boolean) {
 		setAction({ busy: true });
@@ -156,6 +162,7 @@ export function Sandboxes({ active, offline }: { active: boolean; offline: boole
 					storage.guests.length ? count(storage.guests.length) : !storage.problem && "No sandboxes",
 					starting > 0 && `${starting} starting`,
 					running > 0 && `${running} running`,
+					kept > 0 && `${kept} with files kept`,
 				].filter(Boolean).join(" · ")}
 				footer={
 					<>
@@ -374,8 +381,11 @@ function Pick({ label, detail, strong, checked, partly, disabled, onChange }: {
 				disabled={disabled}
 				onChange={(event) => onChange(event.target.checked)}
 			/>
-			<span className="min-w-0 flex-1 wrap-anywhere">{label}</span>
-			<span className="shrink-0 whitespace-nowrap tabular-nums">{detail}</span>
+			<span className="min-w-0 flex-1 wrap-anywhere">
+				{/* A path breaks after a slash before it breaks inside a name. */}
+				{label.split("/").flatMap((part, index) => index ? ["/", <wbr key={index} />, part] : part)}
+			</span>
+			<span className="max-w-1/2 shrink-0 text-right tabular-nums sm:max-w-none">{detail}</span>
 		</label>
 	);
 }

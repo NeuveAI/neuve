@@ -28,9 +28,10 @@ A chat uses the location its channel was given. When the storage budget prevents
 
 ## Gotchas
 
-- Choosing a new folder for sandboxes does not move earlier ones. Keep their drives connected until you have saved the work and removed the sandboxes.
+- Choosing a new folder leaves earlier sandboxes in place. You can disconnect an earlier drive after removing its last sandbox. To start another sandbox in a channel pinned to that drive, reconnect it.
 - While a disk is being prepared, **Manage…** marks the sandbox **Starting**. Only stopped sandboxes can be selected for cleanup.
 - If cleanup stops after removing the guest, **Manage…** still counts the remaining files. Retry cleanup or return to the chat to finish freeing the space.
+- If another tool removes a container, **Manage…** shows any files left in your chosen folder. They still count toward the budget. Neuve leaves them for recovery and starts the next sandbox separately.
 - A budget checks starts. A running sandbox can grow beyond it. Shared images, host projects and the team directory have their own storage.
 - On a Mac, choose an APFS volume for sparse disks. With Kata on Linux, the selected folder holds work lanes and caches. Docker manages images and container layers.
 - Both cleanup actions discard caches and ignored files. Save anything you want to keep in Git first. A running sandbox or one whose work cannot be saved stays in place.

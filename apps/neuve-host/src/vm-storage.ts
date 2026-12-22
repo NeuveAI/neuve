@@ -1,18 +1,19 @@
 import { createHash } from "node:crypto";
-import { lstat } from "node:fs/promises";
+import { lstat, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 
 import { SharedWork } from "@neuve/records-core/shared-work";
 import * as catalog from "./catalog";
 import { config } from "./host-config";
-import { isolateName, type TeardownOptions } from "./isolate";
+import { clonedChats, isolateName, type TeardownOptions } from "./isolate";
 import { type Container, isolateRuntime, localContainer } from "./isolate-runtime";
 import { log } from "./log";
 import { saveVmPreferences, vmPreferences } from "./preferences";
 import { storageParent } from "./projects";
 import type { HostRequest, VmGuest, VmStorage } from "./extension-protocol";
-import { appleContainers, appleDisk, checkStore, guestFolder, makeStore, pendingGuest, pendingGuests, storeLabel } from "./vm-disks";
+import { privateFolder } from "./storage-folder";
+import { appleContainers, appleDisk, checkStore, guestFolder, hasGuestData, makeStore, missingStore, pendingGuest, storeLabel } from "./vm-disks";
 
 type Configure = Extract<HostRequest, { op: "vm-configure" }>;
 type Disk = { record: catalog.Listing; guest: VmGuest; unmanaged: boolean; pending?: boolean };
@@ -108,29 +109,41 @@ async function measure(record: catalog.Listing, name: string, containers?: strin
 	};
 }
 
-/** Native engines lose their labels before their private disk or mounts are unlinked. */
+/** A disconnected former volume with no clones or engine entries no longer affects other channels. */
+async function unused(store: string, records: catalog.Listing[]) {
+	if (!await missingStore(store)) return false;
+	for (const record of records) {
+		if (record.vmStore === store && (await clonedChats(config.isolates!, record.id)).length) return false;
+	}
+	return true;
+}
+
+/** An engine can lose a guest before cleanup, or independently of Neuve. Only marked files can be reclaimed. */
 async function leftovers(records: catalog.Listing[], listed: Set<string>, exclusive: boolean): Promise<Disk[]> {
 	const byName = new Map(records.filter(r => r.vmStore).map(r => [isolateName(r.id, 0).slice(0, -1), r]));
 	const result: Disk[] = [];
 	for (const store of new Set([...byName.values()].map(r => r.vmStore!))) {
-		for (const name of await pendingGuests(store)) {
-			if (listed.has(name)) continue;
+		if (await unused(store, records)) continue;
+		for (const entry of await readdir(await checkStore(store))) {
+			if (listed.has(entry)) continue;
+			const name = entry.replace(/\.kept-[0-9a-f-]{36}$/, "");
 			const index = name.lastIndexOf("-") + 1;
 			const record = byName.get(name.slice(0, index)), chat = Number(name.slice(index));
-			if (!record || record.vmStore !== store || !Number.isSafeInteger(chat) || isolateName(record.id, chat) !== name) continue;
-			const phase = pendingGuest(store, name);
-			if (!phase) continue;
-			const path = join(store, name);
+			if (!record || record.vmStore !== store || !Number.isSafeInteger(chat) || chat < 1 || isolateName(record.id, chat) !== name) continue;
+			const path = join(store, entry);
+			const phase = entry === name ? pendingGuest(store, name) : undefined;
 			try {
-				const info = await lstat(join(path, "." + phase));
+				if (!privateFolder(path, entry)) throw new Error("Unexpected microVM storage path.");
+				if (!phase && !await hasGuestData(path)) continue;
+				const info = await lstat(phase ? join(path, "." + phase) : path);
 				const bytes = await allocated(path);
 				const key = diskKey(path, phase, info.dev, info.ino, info.birthtimeMs);
-				result.push({ record, unmanaged: false, pending: true, guest: {
-					key, channel: record.name, chat, folder: dirname(store), bytes,
-					state: phase === "starting" && !exclusive && catalog.isWorkerAlive(record.id) ? "starting" : "stopped",
+				result.push({ record, unmanaged: !phase, pending: true, guest: {
+					key, channel: record.name, chat, folder: phase ? dirname(store) : path, bytes,
+					state: !phase ? "kept" : phase === "starting" && !exclusive && catalog.isWorkerAlive(record.id) ? "starting" : "stopped",
 				} });
 			} catch (error) {
-				if (pendingGuest(store, name)) throw error;
+				if (phase ? pendingGuest(store, name) : !await missingStore(path)) throw error;
 			}
 		}
 	}
@@ -145,7 +158,10 @@ async function scan(records: catalog.Listing[], exclusive = false): Promise<Inve
 	const roots = new Set(config.guestRuntime ? [...byId.values()].map(record => record.vmStore) : [undefined]);
 	for (const store of roots) {
 		try {
-			if (store) await checkStore(store);
+			if (store) {
+				if (await unused(store, [...byId.values()])) continue;
+				await checkStore(store);
+			}
 			const runtime = isolateRuntime(channelContainer({ vmStore: store }));
 			const call = (args: string[]) => command([...runtime.cli, ...args]);
 			const machines = await runtime.list(call);

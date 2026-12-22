@@ -52,6 +52,8 @@ let storage: VmStorage;
 let cleaned: VmCleanup;
 /** What the host answers an operation with instead of doing it. */
 let refusing: Record<string, string> = {};
+/** What the host's folder dialog answers; null is Cancel. */
+let picked: string | null = null;
 const listeners = new Set<() => void>();
 const host = {
 	status: "open",
@@ -72,7 +74,7 @@ const host = {
 			storage = { ...storage, ...change };
 		}
 		if (request.op === "folder") return "~/code";
-		if (request.op === "folders") return { path: "/Volumes/Work", parent: "/Volumes", folders: [] };
+		if (request.op === "folder-pick") return picked;
 		if (request.op === "settings") {
 			return { providers: [], models: [], plugins: [], model: null, lanesFolder: "", branchPrefix: "neuve" };
 		}
@@ -90,6 +92,7 @@ let root: ReturnType<typeof createRoot> | undefined;
 beforeEach(() => {
 	sent = [];
 	refusing = {};
+	picked = null;
 	host.status = "open";
 	cleaned = { removed: 0, kept: [] };
 	storage = {
@@ -196,18 +199,19 @@ test("without a VM runtime sandboxes can only be turned off, the budget saved an
 	expect(button("Purge…").disabled).toBe(true);
 });
 
-test("the storage folder is browsed for, and returns to the default without typing", async () => {
+test("the storage folder is picked, and returns to the default without typing", async () => {
 	await open();
 	expect(find("Use default")).toBeUndefined();
 	await click("Choose storage folder…");
-	await click("Cancel");
+	expect(of("folder-pick")).toEqual([{}]);
 	expect(of("vm-configure")).toEqual([]);
+	picked = "/Volumes/Work";
 	refusing = { "vm-configure": "Choose an APFS volume" };
 	await click("Choose storage folder…");
-	await click("Choose Work");
 	expect(alert()).toBe("Choose an APFS volume");
 	refusing = {};
-	await click("Choose Work");
+	await click("Choose storage folder…");
+	expect(alert()).toBeUndefined();
 	expect(of("vm-configure").at(-1)).toEqual({ folder: "/Volumes/Work" });
 	await click("Use default");
 	expect(of("vm-configure").at(-1)).toEqual({ folder: null });
@@ -304,6 +308,35 @@ test("a starting sandbox is shown and can't be cleaned until it stops", async ()
 	await click("Refresh");
 	expect(box("#billing").disabled).toBe(false);
 	expect(box("#billing").checked).toBe(false);
+});
+
+test("files whose container is gone count as used, say why they are kept and are never cleaned", async () => {
+	const files = "/Volumes/Work/Neuve VMs-1/search";
+	const row = (name: string) => box(name).closest("label")!.textContent;
+	storage = { ...storage, budgetBytes: 5 * GIB, guests: [A, B, RUNNING] };
+	await open();
+	await click("Manage…");
+	await click(box("/Volumes/Work"));
+	expect(text()).toContain("2 selected, 3 GiB");
+	// The engine loses one that was already picked.
+	storage = { ...storage, guests: [A, RUNNING, { ...B, state: "kept", folder: files }] };
+	await click("Refresh");
+	expect(text()).toContain("5 GiB of 5 GiB · 3 sandboxes · 1 running · 1 with files kept");
+	expect(text()).toContain("The budget is full.");
+	expect(row(files)).toBe(`${files}1 GiB`);
+	expect(row("#search")).toBe("#searchContainer gone · Files kept · 1 GiB");
+	for (const name of [files, "#search"]) {
+		expect(box(name).disabled).toBe(true);
+		expect(box(name).checked).toBe(false);
+	}
+	expect(text()).toContain("1 selected, 2 GiB");
+	await click("Prune");
+	await click("Purge…");
+	await click("Purge 1 sandbox");
+	expect(of("vm-cleanup")).toEqual([
+		{ action: "prune", targets: [A.key] },
+		{ action: "purge", targets: [A.key], confirm: true },
+	]);
 });
 
 test("disks are measured on opening General, and never for another section", async () => {

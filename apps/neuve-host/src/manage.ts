@@ -342,6 +342,7 @@ export async function cleanupVms({ targets, action, confirm }: Extract<HostReque
 	const result: VmCleanup = { removed: 0, kept: [] };
 	for (const { guest: { channel, chat, key, state }, record, unmanaged } of entries) {
 		try {
+			if (state === "kept") throw new Error("The runtime no longer has this guest. Its files have been kept for recovery.");
 			if (state !== "stopped") throw new Error(`This guest is ${state}.`);
 			if (unmanaged) throw new Error("The disk was moved outside Neuve. Its files have been left in place.");
 			const { outcome } = await cleaning.run({

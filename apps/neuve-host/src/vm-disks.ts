@@ -45,6 +45,8 @@ export async function checkStore(store: string): Promise<string> {
 	throw new Error(`The microVM folder at ${dirname(store)} is unavailable. Reconnect the drive and check its permissions.`);
 }
 
+export const missingStore = async (store: string) => !await optionalStat(store);
+
 type Call = (args: string[]) => Promise<string>;
 const system = z.object({ paths: z.object({ appRoot: z.string().refine(isAbsolute) }) });
 
@@ -68,15 +70,24 @@ export function pendingGuest(store: string, name: string) {
 }
 
 export async function pendingGuests(store: string) {
+	if (await missingStore(store)) return [];
 	return (await readdir(await checkStore(store))).filter(name => pendingGuest(store, name));
+}
+
+/** An engine can lose a guest outside Neuve. A directory with its data is never safe to reuse. */
+export async function hasGuestData(base: string) {
+	return (await readdir(base)).some(entry => ["lanes", "cache", "rootfs.ext4"].includes(entry));
 }
 
 async function beginGuest(store: string, name: string) {
 	const base = join(await checkStore(store), name);
 	if (!guestName.test(name)) throw new Error("Unexpected microVM name.");
-	// A crash can leave an empty base just before the first or just after the last operation.
-	if (privateFolder(base, name)) await removeEmpty(base);
-	await mkdir(base, { mode: 0o700 });
+	if (privateFolder(base, name)) {
+		if (pendingGuest(store, name)) throw new Error("The earlier sandbox still needs cleanup.");
+		if (await hasGuestData(base)) await rename(base, `${base}.kept-${randomUUID()}`);
+	}
+	// Finder can leave a .DS_Store in an otherwise empty directory.
+	if (!privateFolder(base, name)) await mkdir(base, { mode: 0o700 });
 	try {
 		await mkdir(staging(store, name), { mode: 0o700 });
 	} catch (error) {
@@ -95,6 +106,11 @@ export async function publishGuest(store: string, name: string) {
 export async function markRemoval(store: string, name: string, kata: boolean) {
 	const base = await guestFolder(store, name, kata);
 	if (!pendingGuest(store, name)) await mkdir(join(base, ".removing"), { mode: 0o700 });
+}
+
+/** A saved teardown never authorizes removing work from a later run of the same guest. */
+export async function cancelRemoval(store: string, name: string) {
+	if (pendingGuest(store, name) === "removing") await rmdir(join(store, name, ".removing"));
 }
 
 /**

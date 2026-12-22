@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { localDocker } from "@neuve/runtime/local-docker";
 import { z } from "zod";
 import {
-	appleContainers, appleDisk, checkStore, discardGuest, guestFolder, kataVolumes, markRemoval,
+	appleContainers, appleDisk, cancelRemoval, checkStore, discardGuest, guestFolder, kataVolumes, markRemoval,
 	pendingGuest, pendingGuests, publishGuest, stageAppleDisk, storeLabel,
 } from "./vm-disks";
 
@@ -127,6 +127,9 @@ export function isolateRuntime(container: Container = localContainer) {
 		async removing(name: string) {
 			if (store && !kvm) await markRemoval(store, name, kata);
 		},
+		async retained(name: string) {
+			if (store && !kvm) await cancelRemoval(store, name);
+		},
 		/** Native engines remove their own bundle only. KVM removes the whole guest with its disk. */
 		async discard(name: string) {
 			if (store && !kvm) await discardGuest(store, name, kata);
@@ -149,6 +152,7 @@ export function isolateRuntime(container: Container = localContainer) {
 				const starting = pendingGuest(store, name) === "starting";
 				if (!kata) await appleDisk(await appleContainers(async args => (await run([...cli, ...args])).stdout), name, store, starting);
 				if (starting) return "unplaced";
+				await cancelRemoval(store, name);
 			}
 			return status.state;
 		},

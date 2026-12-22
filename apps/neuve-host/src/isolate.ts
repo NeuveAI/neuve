@@ -33,7 +33,7 @@ import { SharedWork } from "@neuve/records-core/shared-work";
 
 import { agentRef, type DoorResult, receiveFromIsolate } from "./door";
 import { type Container, hostedContainer, isolateRuntime, localContainer } from "./isolate-runtime";
-import { pendingGuest } from "./vm-disks";
+import { missingStore, pendingGuest } from "./vm-disks";
 import { tail } from "./tail";
 
 import { MAX_LINE, MAX_NEUVE_LINE } from "./isolate-wire";
@@ -782,6 +782,7 @@ export async function teardown({ root, channel, project, chat, lanes, admit, cle
 		const deleted = !absent ? await run([...cli, ...runtime.remove(name)], undefined, signal) : { code: 0, stderr: "" };
 		if (deleted.code !== 0 && !runtime.missing(deleted.stderr)) {
 			await stop().catch(() => {});
+			await runtime.retained(name);
 			throw new Error(`container delete failed: ${deleted.stderr.trim() || `exit ${deleted.code}`}`);
 		}
 		if (!absent) await runtime.discard(name);
@@ -801,15 +802,23 @@ export async function teardown({ root, channel, project, chat, lanes, admit, cle
 	return {};
 }
 
+/** A clone list pins the guest's storage even when the engine can no longer see that guest. */
+export async function clonedChats(root: string, channel: string) {
+	const prefix = isolateName(channel, 0).slice(0, -1);
+	const names = await readdir(join(root, "clones")).catch((error: NodeJS.ErrnoException) => {
+		if (error.code === "ENOENT") return [];
+		throw error;
+	});
+	return names.filter(name => name.startsWith(prefix) && /^\d+$/.test(name.slice(prefix.length)))
+		.map(name => Number(name.slice(prefix.length)));
+}
+
 /** Every folder a channel's chats cloned into their isolates, by chat, from the host's clone lists under `root`. */
 export async function clonedFolders(root: string, channel: string): Promise<{ chat: number; cwd: string }[]> {
-	const prefix = isolateName(channel, 0).slice(0, -1);
 	const found: { chat: number; cwd: string }[] = [];
-	for (const name of await readdir(join(root, "clones")).catch(() => [] as string[])) {
-		const chat = name.slice(prefix.length);
-		if (!name.startsWith(prefix) || !/^\d+$/.test(chat)) continue;
-		const listed = await readFile(join(root, "clones", name), "utf8");
-		for (const cwd of new Set(listed.split("\0").filter(Boolean))) found.push({ chat: Number(chat), cwd });
+	for (const chat of await clonedChats(root, channel)) {
+		const listed = await readFile(clonesOf(root, isolateName(channel, chat)), "utf8");
+		for (const cwd of new Set(listed.split("\0").filter(Boolean))) found.push({ chat, cwd });
 	}
 	return found;
 }
@@ -852,12 +861,12 @@ export async function teardownChannel(options: Omit<TeardownOptions, "chat">): P
 	const kept = new Map<number, string>();
 	/** The chats whose work is saved, each kept only for its VM. */
 	const waiting = new Map<number, string>();
-	const prefix = isolateName(options.channel, 0).slice(0, -1);
-	const listed = (await readdir(join(options.root, "clones")).catch(() => [] as string[]))
-		.filter((name) => name.startsWith(prefix) && /^\d+$/.test(name.slice(prefix.length))).map((name) => Number(name.slice(prefix.length)));
+	const listed = await clonedChats(options.root, options.channel);
 	const container = options.container ?? localContainer;
-	const running = options.absent ? [] : await channelChats(options.channel, container, false, options.signal);
-	const pending = options.absent ? [] : await pendingChats(options.channel, isolateRuntime(container));
+	const runtime = isolateRuntime(container);
+	const empty = !listed.length && runtime.kvm && runtime.store && await missingStore(runtime.store);
+	const running = options.absent || empty ? [] : await channelChats(options.channel, container, false, options.signal);
+	const pending = options.absent ? [] : await pendingChats(options.channel, runtime);
 	for (const chat of new Set([...running, ...listed, ...pending])) {
 		const { kept: reason, saved } = await teardown({ ...options, chat });
 		if (reason) (saved ? waiting : kept).set(chat, reason);

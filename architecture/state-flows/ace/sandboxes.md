@@ -26,7 +26,7 @@ flowchart TD
 
 | Stage | Receives | Produces | Passes on | What changes the path |
 | --- | --- | --- | --- | --- |
-| Pick | The current folder or home | The system’s selection, cancellation or notice that no dialog is available | A selected folder for validation | Only a host without a graphical picker offers the selection control. Cancelling leaves the previous choice |
+| Pick | The current folder or home | The system’s selection, cancellation or notice that no dialog is available | A selected folder for validation | Only the window that opened a dialog can apply its answer. Cancellation keeps the old choice. A headless host uses the [shared command palette](../../../packages/ui/src/components/command-palette/command-palette.tsx) to select a folder |
 | Choose | A folder and its intended use | A checked location | The project action, setting or directory service | A clone keeps the repository name. An explicit choice in Settings saves immediately |
 | Serve or move | A local host's choice and, on a move, its current directory | A private SQLite database containing the current listings and shares | One workspace entry, replaced after verification | A missing drive leaves the entry in place. A failed copy keeps the original authoritative |
 | Stop while disconnected | An explicit confirmation that the selected database is missing | The host stops serving and removes only its link | The choice to serve a new directory | A drive that returned, a replaced file or a mismatched confirmation interrupts the stop |
@@ -65,6 +65,7 @@ flowchart TD
 | Place | The workspace kind and current choices | A channel with its own execution mode and optional store | The same location on each resume | Hosted execution requires isolation. A personal workspace that loses its runtime follows the [existing fallback](../../../apps/neuve-host/src/manage.ts) |
 | Measure | Engine inventory and channel records, including earlier stores | Per-chat usage and a total, or unknown usage | A start decision and the owner's storage view | Sparse disks count allocated blocks. Kata adds the writable layer to its private work and cache data |
 | Reconcile | A shared reading taken while guests start or disappear | A fresh reading if the new guest is missing | A budget check including that guest | Confirmed removals and disappearing cache files can be skipped. An unreadable guest leaves the total unknown |
+| Disconnect | A former storage folder is missing | The host checks guest records and clone lists | A usable budget if neither points to work on that drive | The current folder must still be available. Each earlier channel needs its own drive to start again |
 | Prepare | A new Apple guest and a selected volume | The initial disk copied into its private folder | A verified disk for the guest to use | During the copy, the initial disk counts once. The guest shows as starting even while the engine has stopped it |
 | Start | A stopped or new guest with an agent grant | A resumed or verified new guest | Its clone to the chat | A full budget blocks cold starts. An over-budget creation is undone before cloning. Running work continues |
 
@@ -85,6 +86,8 @@ stateDiagram-v2
     Starting --> Interrupted: worker exits before a clone attaches
     Running --> Stopped: guest idles
     Stopped --> Running: admitted start
+    Stopped --> FilesKept: engine loses the container
+    FilesKept --> Starting: leave existing files aside
     Stopped --> Selected: host picks this guest
     Selected --> Stopped: cancel
     Selected --> Checking: prune or confirm purge
@@ -94,6 +97,7 @@ stateDiagram-v2
     Checking --> Removing: clean guest
     Saved --> Removing: work preserved
     Removing --> Interrupted: engine gone but files remain
+    Removing --> Stopped: engine refused deletion
     Removing --> Removed: managed files gone
     Interrupted --> Checking: retry under the channel owner
     Checking --> Removing: verified partial copy or saved files
@@ -104,11 +108,12 @@ stateDiagram-v2
 
 | Stage | Receives | Produces | Passes on | What changes the path |
 | --- | --- | --- | --- | --- |
-| Select | A current inventory grouped by folder | The selected guest identities | A prune request or a separate purge confirmation | Running and starting guests cannot be selected. A changed identity invalidates the choice |
+| Select | A current inventory grouped by folder | The selected guest identities | A prune request or a separate purge confirmation | Only stopped guests can be selected. A changed identity invalidates the choice |
 | Recheck | A selected identity and action | The owning worker or the dormant channel's existing claim | A stopped guest to the snapshot checks | A busy channel, changed disk or unrelated machine stays untouched |
 | Save | The chat's clone list and Git work | Clean state, verified snapshot refs or a reason to keep the guest | Permission to remove only safe guests | Prune skips work that needs saving. Purge keeps any guest whose work cannot be saved |
 | Reclaim | A verified guest and its managed paths | Removed count and reasons for any skips | Refreshed usage and saved work for the next start | A failed removal is reported. Caches and ignored files are outside Git recovery |
 | Retry | A private folder left by a failed start or removal | The channel owner checks the engine and the state of the clone | A fresh start or the remaining cleanup | A partial copy cannot replace a live disk. A recorded clone, changed ownership or an unexpected link protects the guest from automatic removal |
+| Keep | Private files without a matching container or verified cleanup | Their location and size in the owner's view | A separate folder for the next guest | A failed delete or resumed guest cancels permission to remove its files. Cleanup cannot select these files |
 
 | Behaviour | How to reach it | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- | --- |
