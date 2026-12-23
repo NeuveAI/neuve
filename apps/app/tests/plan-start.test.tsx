@@ -2,6 +2,7 @@ import { afterEach, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
 
 import { unavailableBuildReason, type Build, type Plan } from "@ace/channel/protocol";
+import type { PlanStarts } from "../src/plan-card";
 
 // A DOM for the real Plan panel; React reads these globals when it loads.
 const dom = new JSDOM("<!doctype html><body></body>", { url: "https://example.com" });
@@ -42,7 +43,7 @@ mock.module("../src/agent-avatar", () => ({ useAgentAvatar: () => "" }));
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { publish } = await import("../src/details");
-const { mayStartPlans, planView } = await import("../src/plan-card");
+const { planView } = await import("../src/plan-card");
 const { Plan: PlanPanel } = await import("../src/panels/plan");
 
 const REASON = unavailableBuildReason({ kind: "unavailable", reason: "shared" });
@@ -53,30 +54,47 @@ const build = (state: Build["state"], hash = HASH): Build => ({
 });
 const HELD: Build["state"] = { kind: "unavailable", reason: "shared" };
 
+const STARTS: PlanStarts = { builds: [build(HELD)], channel: { owner: "me", state: "running" }, user: "me", shared: false };
+const view = (patch: Partial<PlanStarts> = {}, value = plan()) => planView(value, (name) => name, { ...STARTS, ...patch });
+const MINE = plan({ approved: { by: "me", at: 0 } });
+
 // Why: starting work is the owner's authority over a plan someone else approved. Offered to anyone
 // else, or for a plan that is replaced, already started or held back for another reason, the button
-// would promise what the host refuses or start work nobody asked for.
-test("only the owner may start a held-back plan, and only while Agent access is known to be off", () => {
-	const channel = { owner: "me", state: "running" } as Parameters<typeof mayStartPlans>[0];
-	expect(mayStartPlans(channel, "me", false)).toBe(true);
-	expect(mayStartPlans(channel, "me", true)).toBe(false);
-	expect(mayStartPlans(channel, "me", undefined)).toBe(false);
-	expect(mayStartPlans(channel, "teammate", false)).toBe(false);
-	expect(mayStartPlans({ ...channel, state: "archived" }, "me", false)).toBe(false);
+// or the hint would promise what the host refuses or start work nobody asked for.
+test("a held-back plan tells each person how it can start, and only its owner may start it", () => {
+	expect(view()).toMatchObject({ startable: true, notStarted: REASON });
+	expect(view().meta).toStartWith("teammate · ");
+	const hinted: [Partial<PlanStarts>, Plan, string][] = [
+		[{ user: "teammate" }, plan(), "The channel owner can start it with Agent access off."],
+		[{ user: "teammate", shared: true }, plan(), "The channel owner can start it with Agent access off."],
+		[{ shared: true }, plan(), "You can start it with Agent access off."],
+		[{ shared: true }, MINE, "Turning Agent access off can start it."],
+	];
+	for (const [starts, value, hint] of hinted) {
+		expect(view(starts, value).notStarted).toBe(`${REASON} ${hint}`);
+		expect(view(starts, value).startable).toBeUndefined();
+	}
 });
 
-test("a plan is startable only while it is the current one and sharing alone held it back", () => {
-	const view = (value: Plan, builds: Build[], mayStart = true) => planView(value, (name) => name, { builds, mayStart });
-	expect(view(plan(), [build(HELD)])).toMatchObject({ startable: true, notStarted: REASON });
-	expect(view(plan(), [build(HELD)]).meta).toStartWith("teammate · ");
-	expect(view(plan(), [build(HELD)], false)).toMatchObject({ notStarted: REASON });
-	const refused: [Plan, Build[], boolean?][] = [
-		[plan(), [build(HELD)], false],
-		[plan({ state: "replaced" }), [build(HELD)]],
+test("a plan nobody is known to be able to start keeps its reason alone, and one not held back has none", () => {
+	for (const user of ["me", "teammate"]) {
+		for (const [starts, value] of [
+			[{ shared: undefined }, plan()],
+			[{ channel: { owner: "me", state: "archived" } }, plan()],
+			[{}, plan({ state: "replaced" })],
+			[{ shared: true }, plan({ state: "replaced" })],
+		] as [Partial<PlanStarts>, Plan][]) {
+			expect(view({ user, ...starts }, value).notStarted).toBe(REASON);
+			expect(view({ user, ...starts }, value).startable).toBeUndefined();
+		}
+		const hosted: Build["state"] = { kind: "unavailable", reason: "hosted" };
+		expect(view({ user, builds: [build(hosted)] }).notStarted).toBe(unavailableBuildReason(hosted));
+		expect(view({ user, builds: [build(hosted)] }).startable).toBeUndefined();
+	}
+	const others: [Plan, Build[]][] = [
 		[plan({ state: "draft", approved: undefined }), [build(HELD)]],
 		[plan(), []],
 		[plan(), [build(HELD, "b".repeat(64))]],
-		[plan(), [build({ kind: "unavailable", reason: "hosted" })]],
 		[plan(), [build({ kind: "starting" })]],
 		[plan(), [build({ kind: "started" })]],
 		[plan(), [build({ kind: "delivered", to: "1:c" })]],
@@ -84,8 +102,10 @@ test("a plan is startable only while it is the current one and sharing alone hel
 		[plan(), [build({ kind: "stopped", by: "me", at: 0 })]],
 		[plan(), [build({ kind: "failed", detail: "No worktree." })]],
 	];
-	for (const [value, builds, mayStart] of refused) expect(view(value, builds, mayStart).startable).toBeUndefined();
-	expect(view(plan({ state: "replaced" }), [build(HELD)]).notStarted).toBe(REASON);
+	for (const [value, builds] of others) {
+		expect(view({ builds }, value).notStarted).toBeUndefined();
+		expect(view({ builds }, value).startable).toBeUndefined();
+	}
 });
 
 let root: ReturnType<typeof createRoot> | undefined;
@@ -134,5 +154,5 @@ test("a refused start says why, and the action goes once Agent access is back on
 	expect(button()!.textContent).toBe("Start work");
 	act(() => publish("c1", { shared: true }));
 	expect(button()).toBeNull();
-	expect(footer()!.textContent).toBe(`Not started. ${REASON}`);
+	expect(footer()!.textContent).toBe(`Not started. ${REASON} You can start it with Agent access off.`);
 });

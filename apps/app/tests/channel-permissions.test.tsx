@@ -54,11 +54,11 @@ const listing = { id: CHANNEL, name: "exports", owner: "me", host: "mac", state:
 const DEFAULT: ChannelPermissions = { mode: "default", allow: ["git status *"], ask: [], deny: [] };
 
 let root: ReturnType<typeof createRoot> | undefined;
-async function render(user: string) {
+async function render(user: string, id = CHANNEL) {
 	const element = document.createElement("div");
 	document.body.append(element);
 	root = createRoot(element);
-	await act(async () => root!.render(<ChannelAccess channel={listing as never} user={user} />));
+	await act(async () => root!.render(<ChannelAccess channel={{ ...listing, id } as never} user={user} />));
 }
 
 const button = () => document.querySelector<HTMLButtonElement>("button[aria-label^='Permissions']")!;
@@ -245,6 +245,25 @@ test("an empty dialog shows the owner example patterns and anyone else none", as
 });
 
 const agentAccess = () => document.querySelector<HTMLButtonElement>("button[aria-label='Agent access']")!;
+
+// Why: turning access off asks for no confirmation, so the control itself must say beforehand that
+// work may start, and only to the owner, whose approved plans start, while there is access to turn off.
+test("before turning agent access off, the owner alone reads that work may resume or start", async () => {
+	const warned = async (user: string, shared: boolean | undefined) => {
+		// An undefined field keeps its last value, as an unread setting does, so it needs a channel of its own.
+		const id = shared === undefined ? "unread" : CHANNEL;
+		await render(user, id);
+		if (shared !== undefined) await act(async () => publish(CHANNEL, { shared }));
+		const text = agentAccess().getAttribute("aria-description")!;
+		await act(async () => root?.unmount());
+		document.body.replaceChildren();
+		return text.includes("Paused work may resume, and plans you approved may start.");
+	};
+	expect(await warned("me", true)).toBe(true);
+	expect(await warned("me", false)).toBe(false);
+	expect(await warned("me", undefined)).toBe(false);
+	expect(await warned("guest", true)).toBe(false);
+});
 
 test("turning on agent access under Full access names the access that was confirmed", async () => {
 	const full = { ...DEFAULT, mode: "full-access" as const };

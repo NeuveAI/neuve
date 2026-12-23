@@ -449,16 +449,16 @@ test("the owner starts the plan a teammate approved, and can try again after a r
 });
 
 test.each([
-	["the owner while Agent access is on", { user: "github-2", github: "ben" }, true],
-	["a teammate once it is off", { user: "github-42", github: "ana" }, false],
-])("%s reads why the approved plan has not started and is offered no start", async (_, who, access) => {
+	["the owner while Agent access is on", { user: "github-2", github: "ben" }, true, "You can start it with Agent access off."],
+	["a teammate once it is off", { user: "github-42", github: "ana" }, false, "The channel owner can start it with Agent access off."],
+])("%s reads why the approved plan has not started and who can start it, and is offered no start", async (_, who, access, hint) => {
 	member = who;
 	shared = access;
 	said = heldBack();
 	refusing = ["plan"];
 	await open(`/?channel=${LINKED}`);
 	await until(() => planCard() && document.querySelector("section[aria-label=Build]"));
-	expect(document.querySelector("section[aria-label=Build]")!.textContent).toContain(unavailableBuildReason({ kind: "unavailable", reason: "shared" }));
+	expect(document.querySelector("section[aria-label=Build]")!.textContent).toContain(`${unavailableBuildReason({ kind: "unavailable", reason: "shared" })} ${hint}`);
 	expect(startWork()).toBeUndefined();
 });
 

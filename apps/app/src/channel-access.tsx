@@ -84,6 +84,9 @@ function reach(
 	};
 }
 
+/** What else the owner's turning agent access off can do, read while it is on. */
+const TURNING_OFF = "Paused work may resume, and plans you approved may start.";
+
 /** What a guest reads about agent access: `on` only while the channel is known to allow it. */
 function guestAgents(shared: boolean | undefined, on: string): string {
 	if (shared) return on;
@@ -147,6 +150,7 @@ function AccessToggle({ label, value, live, owner, pending, description, childre
 							variant="ghost"
 							size="icon-sm"
 							aria-label={label}
+							aria-description={description}
 							aria-pressed={value === undefined ? "mixed" : value}
 							disabled={!owner || !live || pending}
 							className="text-muted-foreground aria-pressed:bg-primary/10 aria-pressed:text-primary"
@@ -292,7 +296,7 @@ export function ChannelAccess({ channel, user }: { channel: Listing; user: strin
 				live={sharedLive}
 				owner={owner}
 				pending={sharing}
-				description={owner ? copy.agents : guestAgents(shared, copy.agents)}
+				description={owner ? `${copy.agents}${shared ? ` ${TURNING_OFF}` : ""}` : guestAgents(shared, copy.agents)}
 				onClick={() => shared ? share() : setConfirming({ access })}
 			>
 				<IconBot aria-hidden />

@@ -326,7 +326,7 @@ export type PlanCardView = {
 	state: "draft" | "approved" | "replaced";
 	/** Who approved it and when. */
 	meta?: string;
-	/** Why no agent was started for it once it was approved. */
+	/** Why no agent was started for it once it was approved, then who can get it started, where that is known. */
 	notStarted?: string;
 	/** Whether this person may start it now, on the approval it already has. */
 	startable?: boolean;

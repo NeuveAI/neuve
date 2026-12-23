@@ -9,7 +9,7 @@ import { usePlanReturn } from "../composer-mode";
 import { useDetails } from "../details";
 import { host } from "../host";
 import { unnamed } from "../hosted";
-import { mayStartPlans, planView } from "../plan-card";
+import { planView } from "../plan-card";
 import { planCommentViews } from "../plan-comments";
 
 type Props = { channel: Listing; chat: number; user: string; plan?: string };
@@ -65,7 +65,9 @@ export function Plan({ channel, chat, user, plan }: Props) {
 	const stale = !current && loaded?.plan === shown.id ? loaded : undefined;
 	const view = planView(shown, (author) => author === user ? "you" : people[author] || unnamed(author), {
 		builds: builds?.list.filter((build) => build.chat === chat) ?? [],
-		mayStart: mayStartPlans(channel, user, shared),
+		channel,
+		user,
+		shared,
 	});
 	const mayApprove = channel.owner === user || shared !== false;
 	const blocked = !mayApprove

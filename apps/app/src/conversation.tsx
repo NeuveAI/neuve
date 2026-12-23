@@ -31,7 +31,7 @@ import { githubNames, githubPicture, hosted, unnamed } from "./hosted";
 import { MessageQueue } from "./message-queue";
 import { OfflineHost, useRoster } from "./onboarding";
 import { present } from "./presence";
-import { mayStartPlans, planCards } from "./plan-card";
+import { planCards } from "./plan-card";
 import { commentSends, commentWords } from "./plan-comments";
 import { mergePlan, readAgain, usePulls } from "./pull";
 import { pendingQuestion, Question } from "./question";
@@ -140,15 +140,14 @@ export function Conversation(
 	const mayAsk = channel.owner === user || transcript.shared !== false;
 	// The builds this chat planned: whether its plans started, their cards' pull requests, and what their agents wait on.
 	const started = useMemo(() => transcript.builds.filter((build) => build.chat === id), [transcript.builds, id]);
-	const mayStart = mayStartPlans(channel, user, transcript.shared);
 	const plans = useMemo(
 		() =>
 			planCards(
 				transcript.plans,
 				(author) => author === user ? "you" : people[author] || unnamed(author),
-				{ builds: started, mayStart },
+				{ builds: started, channel, user, shared: transcript.shared },
 			),
-		[transcript.plans, user, people, started, mayStart],
+		[transcript.plans, user, people, started, channel, transcript.shared],
 	);
 	const planned = transcript.plans.length > 0;
 	const agents = useMemo(() => agentAuthors(transcript.builds), [transcript.builds]);
@@ -168,8 +167,8 @@ export function Conversation(
 		// `moved` is the part of `started` that can change a pull request.
 	}, [moved, channel.repo]);
 	const builds = useMemo(
-		() => buildCards(started, id, (author) => author === user ? "you" : people[author] || unnamed(author), pulls),
-		[started, id, user, people, pulls],
+		() => buildCards(started, id, (author) => author === user ? "you" : people[author] || unnamed(author), pulls, plans),
+		[started, id, user, people, pulls, plans],
 	);
 	const asking = useMemo(
 		() =>
