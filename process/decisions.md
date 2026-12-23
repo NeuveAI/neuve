@@ -1108,7 +1108,7 @@ The owner ruled on the design for recording disagreements between an implementer
 
 | # | Decision | Consequence |
 | --- | --- | --- |
-| 17.235 | The interface library is built on [Vercel's UI SDK](https://ui-sdk.dev), and the work for Ace's new design settles primitives and data structures, not only its look (owner, 23 December 2026, on preparing that design for implementation: "consider if there's need for consolidation on the briefing. Are we duplicating features? Are we using more than one cannon implementation? We are to use UI SDK and can port the UI lib to it even shadcn itself now supports it. The primitives and data structures need to be done right to support this properly. So it is not just a cosmetic change.") | Ace's components run on Base UI and the review desk's on Radix today; the port replaces them. The design brief names, for each job, the one implementation that stays and what it removes. |
+| 17.235 | The interface library is built on [Vercel's UI SDK](https://ui-sdk.dev), and the work for Ace's new design settles primitives and data structures, not only its look (owner, 23 December 2026, on preparing that design for implementation: "consider if there's need for consolidation on the briefing. Are we duplicating features? Are we using more than one cannon implementation? We are to use UI SDK and can port the UI lib to it even shadcn itself now supports it. The primitives and data structures need to be done right to support this properly. So it is not just a cosmetic change.") | Ace's components move from Base UI to the UI SDK. The review desk's run on Radix; whether and when they move too is open. The design brief names, for each job, the one implementation that stays and what it removes. |
 
 ### Still open for the owner
 
