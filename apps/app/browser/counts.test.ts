@@ -12,6 +12,8 @@ import { describeAce } from "./setup";
 
 /** Times each interaction is repeated. */
 const REPEATS = 5;
+/** While an agent works its clock redraws each second, so typing repeats until some fall between. */
+const TYPING_REPEATS = 15;
 /** Pointer moves in one drag. */
 const MOVES = 10;
 
@@ -34,9 +36,9 @@ function hold(interactions: { [name in keyof typeof LIMITS]?: Counts[] }) {
 }
 
 /** Repeats one interaction in a page; what `before` does each time is left out of the count. */
-async function repeat(page: Page, interaction: (turn: number) => Promise<unknown>, before?: () => Promise<unknown>): Promise<Counts[]> {
+async function repeat(page: Page, interaction: (turn: number) => Promise<unknown>, before?: () => Promise<unknown>, times = REPEATS): Promise<Counts[]> {
 	const runs: Counts[] = [];
-	for (let turn = 0; turn < REPEATS; turn++) {
+	for (let turn = 0; turn < times; turn++) {
 		await before?.();
 		runs.push(await page.cost(() => interaction(turn)));
 	}
@@ -108,7 +110,7 @@ describeAce("What Ace's interactions cost", (use, ace) => {
 			type: await repeat(page, async () => {
 				await stream();
 				await page.type("x");
-			}),
+			}, undefined, TYPING_REPEATS),
 		});
 	}));
 });
