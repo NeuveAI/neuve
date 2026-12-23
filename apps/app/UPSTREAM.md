@@ -139,6 +139,7 @@ The boundary rules that hold today:
 
 Removed from the pin:
 
+- `packages/ui/src/assets/ace-avatar.svg`
 - `packages/ui/src/components/app-layout/panel.tsx`
 - `packages/ui/src/components/appearance.tsx`
 - `packages/ui/src/components/blocks/system-context.ts`

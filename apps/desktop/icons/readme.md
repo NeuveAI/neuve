@@ -2,9 +2,8 @@
 
 `ace.icon` (green: stable and development) and `canary.icon` (yellow) are Icon Composer documents
 and the source of truth. Both use `mark.svg`, Ace's mark as the site shows it: the `AceAvatar`
-hypotrochoid at the shape `ace-avatar.svg` uses (`d` 3.175, scale 5.515), stroke 6.4, and tilted 7°
-counter-clockwise. It was rendered at 8× and traced into one filled path with potrace, so Icon
-Composer can fill it. `ace-avatar.svg`'s 360-segment polyline facets at icon sizes.
+hypotrochoid at `d` 3.175 and scale 5.515, stroke 6.4, and tilted 7° counter-clockwise. It was
+rendered at 8× and traced into one filled path with potrace, so Icon Composer can fill it.
 
 Electrobun compiles an `.iconset` with `iconutil`, so each PNG is rendered from the `.icon` with
 Icon Composer's `ictool` at 824/1024 of the PNG's size. It's then centred with a soft shadow
