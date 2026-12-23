@@ -27,6 +27,7 @@ The agent takes the request in [a thread](work-in-a-thread.md). Its shell and fi
 
 ## Gotchas
 
+- Check the mode before sending a draft you reopened. To talk to teammates without asking the agent, choose **Chat** from the menu. Ace remembers that choice for this chat. Switching to Chat with **Escape** lasts only for this visit.
 - Returning to sign-in clears local message drafts, even if you sign back in with the same account. Teammates see [plan comments](../../state-flows/ace/hosted-workspace.md#a-hosted-turn) as soon as you choose **Comment**.
 - A link grants no access. With **Agent access** off, teammates can still read and chat. Turning it off leaves active turns running.
 - Local projects and personal subscriptions stay on your machine. The team supplies the models. If none are available, use **Chat** in an existing channel and choose **Check again** on the dashboard when the operator restores access.
