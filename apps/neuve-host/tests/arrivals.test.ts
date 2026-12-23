@@ -606,6 +606,60 @@ test.each(["refused", "unreadable tip", "before dispatch", "accepted", "newer up
 	});
 });
 
+test.each(["unchanged", "teammate"])("a plain push racing an accepted force continues from the accepted tip (%s)", async remoteState => {
+	await pushFixture(async ({ project, clone, remote, outbox, branch, laneRef, arrive, send, forward }) => {
+		await arrive();
+		send();
+		await forward();
+		git(clone, "commit", "-q", "--amend", "--allow-empty", "-m", "amended");
+		const accepted = await arrive();
+		send(laneRef, true);
+		git(clone, "commit", "-q", "--allow-empty", "-m", "child");
+		const hook = join(remote, "hooks", "pre-receive");
+		await writeFile(hook, `#!/bin/sh\nexec env -i PATH="$PATH" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C ${quote(clone)} push -q ${quote(outbox)} HEAD:${laneRef}\n`, { mode: 0o755 });
+		expect(await forward()).toEqual([pushedLine(branch)]);
+		await rm(hook);
+		expect(git(remote, "rev-parse", laneRef)).toBe(accepted);
+		const child = await arrive();
+		if (remoteState === "teammate") {
+			const teammate = git(project, "commit-tree", `${accepted}^{tree}`, "-p", accepted, "-m", "teammate");
+			pushedElsewhere(project, remote, laneRef, teammate);
+			expect(await forward()).toEqual([expect.stringMatching(/could not push/i)]);
+			expect(git(remote, "rev-parse", laneRef)).toBe(teammate);
+		} else {
+			expect(await forward()).toEqual([pushedLine(branch)]);
+			expect(git(remote, "rev-parse", laneRef)).toBe(child);
+		}
+	});
+});
+
+test("a plain push racing a refused force cannot use its lease on the next live call", async () => {
+	await pushFixture(async ({ project, clone, remote, branch, laneRef, arrive, send, forward }) => {
+		const before = await arrive();
+		send();
+		await forward();
+		git(clone, "commit", "-q", "--amend", "--allow-empty", "-m", "amended");
+		await arrive();
+		send(laneRef, true);
+		const hook = join(remote, "hooks", "pre-receive");
+		await writeFile(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+		await forward(undefined, () => {
+			git(clone, "commit", "-q", "--allow-empty", "-m", "child");
+			send();
+		});
+		await rm(hook);
+		const teammate = git(project, "commit-tree", `${before}^{tree}`, "-p", before, "-m", "teammate");
+		pushedElsewhere(project, remote, laneRef, teammate);
+		const child = await arrive();
+		const message = await forward();
+		expect(git(remote, "rev-parse", laneRef)).toBe(teammate);
+		expect(message).toEqual([expect.stringMatching(/force push.*push again/i)]);
+		send(laneRef, true);
+		expect(await forward()).toEqual([pushedLine(branch)]);
+		expect(git(remote, "rev-parse", laneRef)).toBe(child);
+	});
+});
+
 test.each(["read", "write"])("a force push stays local when Git cannot %s the attempt marker", async failure => {
 	await pushFixture(async ({ clone, remote, outbox, laneRef, arrive, send, forward }) => {
 		const before = await arrive();

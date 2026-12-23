@@ -880,7 +880,7 @@ async function pushOutcomeSession(root: string) {
 	return { session, chat, reopen };
 }
 
-test("a worker restart reports an interrupted force push once without overwriting a teammate", async () => {
+test.each(["rejected", "unread", "before lease", "plain during", "plain after", "explicit retry", "unpublished", "first publication", "fast-forward", "accepted", "incomplete reflog"])("a worker restart refuses only stale force pushes before the first command (%s)", async scenario => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
 		const { session, chat, reopen } = await pushOutcomeSession(root);
@@ -890,10 +890,25 @@ test("a worker restart reports an interrupted force push once without overwritin
 		git(folder, "init", "-q", "--bare", remote);
 		git(folder, "remote", "add", "origin", remote);
 		git(folder, "branch", branch);
-		git(folder, "push", "-q", "origin", branch);
+		const unpublished = scenario === "first publication" || scenario === "unpublished";
+		if (!unpublished) git(folder, "push", "-q", "origin", branch);
 		const hook = join(remote, "hooks", "pre-receive");
 		const marker = join(root, "closing");
-		await writeFile(hook, `#!/bin/sh\ntouch ${quote(marker)}\nexit 1\n`, { mode: 0o755 });
+		const during = scenario === "plain during";
+		const refusedPush = scenario === "rejected" || scenario === "plain after";
+		let racing: string | undefined;
+		if (during) {
+			racing = git(folder, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "teammate");
+			git(folder, "push", "-q", remote, `${racing}:refs/elsewhere/racing`);
+			const receive = join(root, "receive-pack");
+			await writeFile(receive, [
+				"#!/bin/sh", `git --git-dir=${quote(remote)} update-ref refs/heads/${branch} ${racing}`,
+				`touch ${quote(marker)}`, 'exec git receive-pack "$@"',
+			].join("\n"), { mode: 0o755 });
+			git(folder, "config", "remote.origin.receivepack", quote(receive));
+		}
+		if (refusedPush) await writeFile(hook, `#!/bin/sh\ntouch ${quote(marker)}\nexit 1\n`, { mode: 0o755 });
+		if (scenario === "before lease") await writeFile(marker, "");
 		const make = (history: typeof session) => {
 			const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: {
 				async arrived(arrival) { await bringIn(folder, "c", arrival); },
@@ -904,29 +919,61 @@ test("a worker restart reports an interrupted force push once without overwritin
 			return set;
 		};
 		const set = make(session);
+		const ordinary = scenario === "fast-forward";
+		const accepted = scenario === "accepted";
+		const retry = scenario === "explicit retry" || scenario === "first publication";
 		try {
-			expect((await set.env(path, chat).exec("git commit -q --amend --allow-empty -m revised && git push --force", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
-			expect(existsSync(marker)).toBe(true);
+			const env = set.env(path, chat);
+			if (refusedPush || during || scenario === "before lease" || accepted) {
+				expect((await env.exec("git commit -q --amend --allow-empty -m revised && git push --force", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+				expect(existsSync(marker)).toBe(!accepted);
+			} else {
+				expect((await env.exec("true", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+				// Stop between a real guest push and the host's first read, even before its commit arrives.
+				if (unpublished) git(path, "push", "-q");
+				git(path, "commit", "-q", ...(ordinary ? [] : ["--amend"]), "--allow-empty", "-m", "queued");
+				git(path, "push", "-q", ...(ordinary ? [] : ["--force"]));
+				expect(git(path, "rev-parse", "HEAD")).not.toBe(git(folder, "rev-parse", set.ref(chat, path)));
+			}
 			expect(await pushOutcomeLog(session).owed(chat)).toEqual([]);
 		} finally {
 			await set.close();
 			await session.close(BACKGROUND_CONTEXT);
 		}
-		await rm(hook);
-		await rm(marker);
-		git(folder, "commit", "-q", "--allow-empty", "-m", "teammate");
-		git(folder, "push", "-q", remote, `HEAD:refs/heads/${branch}`);
+		if (refusedPush) await rm(hook);
+		if (during) git(folder, "config", "--unset", "remote.origin.receivepack");
+		if (existsSync(marker)) await rm(marker);
+		const queued = git(path, "rev-parse", "HEAD");
+		if (unpublished) expect(git(remote, "for-each-ref")).toBe("");
+		else expect(git(remote, "rev-parse", branch)).toBe(accepted ? queued : racing ?? git(folder, "rev-parse", "HEAD"));
+		if (!ordinary && !during) {
+			git(folder, "commit", "-q", "--allow-empty", "-m", "teammate");
+			git(folder, "push", "-q", "--force", remote, `HEAD:refs/heads/${branch}`);
+		}
 		const history = await reopen();
 		const restarted = make(history);
 		try {
 			const env = restarted.env(path, chat);
-			expect((await env.exec("true", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
-			expect(git(remote, "rev-parse", branch)).toBe(git(folder, "rev-parse", "HEAD"));
-			expect(await pushOutcomeLog(history).owed(chat)).toHaveLength(1);
+			if (scenario === "incomplete reflog") {
+				const file = join(path, ".git", "neuve-outbox", "logs", "refs", "heads", branch);
+				const entries = await readFile(file, "utf8");
+				await writeFile(file, entries + "incomplete");
+				expect((await env.exec("true", {}, BACKGROUND_CONTEXT)).ok).toBe(false);
+				await writeFile(file, entries);
+			}
+			const command = scenario.startsWith("plain") ? "git commit -q --allow-empty -m child && git push" : retry ? "git push --force" : "true";
+			expect((await env.exec(command, {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+			const expected = ordinary || retry ? queued : racing ?? git(folder, "rev-parse", "HEAD");
+			expect(git(remote, "rev-parse", branch)).toBe(expected);
+			const refused = !ordinary && !accepted;
+			expect(await pushOutcomeLog(history).owed(chat)).toHaveLength(refused ? 1 : 0);
 			let output = "";
 			await env.exec("true", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
-			expect(output).toMatch(/force push.*push again/i);
+			expect(output.includes(`Force push refused. The request to replace ${branch} was still pending when this lane resumed.`)).toBe(refused);
+			expect(output.includes("push again")).toBe(refused);
+			expect(output.includes(pushedLine(branch))).toBe(ordinary || retry);
 			expect(await pushOutcomeLog(history).owed(chat)).toEqual([]);
+			expect(git(remote, "rev-parse", branch)).toBe(expected);
 		} finally {
 			await restarted.close();
 			await history.close(BACKGROUND_CONTEXT);
