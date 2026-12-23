@@ -151,7 +151,7 @@ test("a pushed submodule bump to a commit the host lacks arrives, and no submodu
 async function pushFixture(run: (fixture: {
 	project: string; clone: string; remote: string; outbox: string; branch: string; laneRef: string;
 	arrive(): Promise<string>; send(ref?: string, force?: boolean): void;
-	forward(entries?: string, beforeMove?: () => void): Promise<string[]>;
+	forward(entries?: string, beforeMove?: (text: string) => void, resuming?: boolean): Promise<string[]>;
 	hold(chat: number | undefined | "unreadable"): void;
 	coordinate(value: boolean): void;
 	closing(check: () => boolean): void;
@@ -183,11 +183,11 @@ async function pushFixture(run: (fixture: {
 		let closing = () => false;
 		let holder: number | undefined | "unreadable" = 1;
 		const hold = (chat: typeof holder) => { holder = chat; };
-		const forward = async (entries?: string, beforeMove?: () => void) => {
-			const scanned = shell(OUTBOX_SCRIPT);
+		const forward = async (entries?: string, beforeMove?: (text: string) => void, resuming = false) => {
+			const scanned = shell(OUTBOX_SCRIPT, ...(resuming ? ["", laneRef] : []));
 			if (!scanned.success) throw new Error(scanned.stderr.toString());
 			return forwardOutbox({
-				project, channel: "c", lanes, chat: 1, cwd, lines: entries ?? scanned.stdout.toString(), log: () => {},
+				project, channel: "c", lanes, chat: 1, cwd, resuming, lines: entries ?? scanned.stdout.toString(), log: () => {},
 				closing: () => closing(),
 				coordinates: chat => coordinator && chat === 1,
 				async holder(path) {
@@ -195,10 +195,10 @@ async function pushFixture(run: (fixture: {
 					return path === cwd ? holder : undefined;
 				},
 				async beginForce(ref, tip) { return shell(BEGIN_FORCE_SCRIPT, ref, tip).success; },
-				async mark(ref, tip) {
-					if (!shell(MARK_OUTBOX_SCRIPT, ref, tip).success) throw new Error("The outbox update could not be marked.");
+				async mark(ref, tip, lockedAt) {
+					if (!shell(MARK_OUTBOX_SCRIPT, ref, tip, lockedAt ?? "").success) throw new Error("The outbox update could not be marked.");
 				},
-				async refused() { beforeMove?.(); },
+				async refused(text) { beforeMove?.(text); },
 				async recover(tip, branch) {
 					const saved = shell(RECOVER_OUTBOX_SCRIPT, tip, branch);
 					if (!saved.success) throw new Error(saved.stderr.toString());
@@ -277,6 +277,58 @@ test("the relay removes refused refs and never ships a deletion or a commit that
 	}, "build-plan");
 });
 
+test.each(["conflict", "shutdown", "interrupted notice"])("a locked reopen retries an interrupted recovery after %s", async failure => {
+	await pushFixture(async ({ clone, outbox, remote, laneRef, send, arrive, forward, closing }) => {
+		const accepted = await arrive();
+		send();
+		await forward();
+		git(clone, "commit", "-q", "--allow-empty", "-m", "queued");
+		send();
+		const queued = git(outbox, "rev-parse", laneRef);
+		const branch = "neuve-recovered-" + queued;
+		git(clone, "commit", "-q", "--amend", "--allow-empty", "-m", "revised");
+		const head = git(clone, "rev-parse", "HEAD");
+		const log = join(outbox, "logs", laneRef);
+		await writeFile(log, (await readFile(log, "utf8")).slice(0, -16));
+		const lock = join(outbox, laneRef + ".lock");
+		await writeFile(lock, "in use");
+		const resume = () => forward(undefined, undefined, true);
+		if (failure === "conflict") {
+			git(clone, "branch", branch);
+			await expect(resume()).rejects.toThrow();
+			expect(git(clone, "rev-parse", branch)).toBe(head);
+			git(clone, "branch", "-m", branch, "other");
+		} else {
+			let stopped = failure === "shutdown";
+			closing(() => stopped);
+			expect(await forward(undefined, () => { stopped = true; }, true)).toEqual([]);
+			closing(() => false);
+		}
+		expect(git(outbox, "rev-parse", laneRef)).toBe(queued);
+		expect(await readFile(lock, "utf8")).toBe("in use");
+		await rm(lock);
+		expect(await resume()).toEqual([expect.stringContaining(branch)]);
+		expect(git(clone, "rev-parse", branch)).toBe(queued);
+		expect(git(clone, "rev-parse", "HEAD")).toBe(head);
+		expect(await resume()).toEqual([]);
+		expect(git(remote, "rev-parse", laneRef)).toBe(accepted);
+	});
+});
+
+test("rejecting another branch keeps its amended commit in the guest only", async () => {
+	await pushFixture(async ({ clone, outbox, remote, send, arrive, forward }) => {
+		const queued = await arrive();
+		send("refs/heads/another");
+		git(clone, "commit", "-q", "--amend", "--allow-empty", "-m", "different work");
+		await arrive();
+		const branch = "neuve-recovered-" + queued;
+		expect(await forward()).toEqual([expect.stringContaining(branch)]);
+		expect(git(clone, "rev-parse", branch)).toBe(queued);
+		expect(git(outbox, "for-each-ref")).toBe("");
+		expect(git(remote, "for-each-ref")).toBe("");
+	});
+});
+
 test("a conflicting recovery branch leaves the rejected commit queued until it can be saved", async () => {
 	await pushFixture(async ({ clone, remote, outbox, laneRef, arrive, send, forward }) => {
 		const accepted = await arrive();
@@ -289,7 +341,9 @@ test("a conflicting recovery branch leaves the rejected commit queued until it c
 		const head = await arrive();
 		const branch = "neuve-recovered-" + queued;
 		git(clone, "branch", branch);
-		await expect(forward()).rejects.toThrow();
+		const notices: string[] = [];
+		await expect(forward(undefined, text => notices.push(text))).rejects.toThrow();
+		expect(notices).toEqual([expect.stringContaining(branch)]);
 		expect(git(clone, "rev-parse", branch)).toBe(head);
 		expect(git(outbox, "rev-parse", laneRef)).toBe(queued);
 		git(clone, "branch", "-m", branch, "other");

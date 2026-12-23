@@ -119,13 +119,13 @@ export type Outbox = {
 	resuming?: boolean;
 	/** Saves an outbox refusal before it is reported. */
 	refused?(text: string): void | Promise<void>;
-	/** Keeps a refused lane tip outside HEAD on a local branch before its outbox ref can move. */
+	/** Keeps a refused branch tip outside HEAD on a local branch before its outbox ref can move. */
 	recover(tip: string, branch: string): Promise<boolean>;
 	move(ref: string, expected: string, next?: string): Promise<boolean>;
 	/** Records this force attempt before the host reads its lease. A repeated or unreadable update cannot proceed. */
 	beginForce(ref: string, tip: string): Promise<boolean>;
-	/** Marks a forwarded or rolled-back update as handled, so it is never read again. */
-	mark(ref: string, tip: string): Promise<void>;
+	/** A stopped writer's log boundary takes effect only after its work and refusal have been saved. */
+	mark(ref: string, tip: string, lockedAt?: string): Promise<void>;
 };
 
 /** The name the door gives a chat's clone of `cwd`, unique across the project's channels. */
@@ -525,7 +525,7 @@ export const WORK_SCRIPT = [
 ].join("\n");
 
 // A new reflog entry may be joined to a torn line. Only trust bytes after this boundary.
-const lockedMark = 'size=0; [ ! -f "$log" ] || size=$(wc -c < "$log") || exit 1; last="locked $((size + 1))"';
+const lockedOffset = 'size=0; [ ! -f "$log" ] || size=$(wc -c < "$log") || exit 1; offset=$((size + 1))';
 
 /**
  * Prints each outbox ref, its tip, and its tip when the host last forwarded it (or, before that,
@@ -546,9 +546,8 @@ export const OUTBOX_SCRIPT = [
 	'report_interruption() {',
 	'	state=incomplete',
 	'	if [ -f "$lock" ] && [ ! -L "$lock" ]; then',
-	lockedMark,
-	'		git --git-dir="$outbox" config --local "neuve.$ref.forwarded" "$last" || exit 1',
-	'		state=locked-$state',
+	lockedOffset,
+	'		state=locked-$offset',
 	'	fi',
 	'	printf "%s %s %s\\n" "$ref" "$tip" "$state"',
 	'}',
@@ -675,12 +674,17 @@ export const MARK_OUTBOX_SCRIPT = [
 	'set -e',
 	'cd "$1"',
 	'outbox=.git/neuve-outbox',
+	'if [ -n "${4-}" ]; then',
+	'	git --git-dir="$outbox" config --local "neuve.$2.forwarded" "locked $4"',
+	'	exit 0',
+	'fi',
 	'log="$outbox/logs/$2"',
 	'last=$(grep -E "^[^ ]+ $3 " "$log" | tail -n 1)',
 	'if [ -z "$last" ]; then',
 	'	mark=$(git --git-dir="$outbox" config --local --get "neuve.$2.forwarded")',
 	'	[ "${mark#locked }" != "$mark" ] && [ -f "$log" ] && [ ! -L "$log" ] || exit 1',
-	lockedMark,
+	lockedOffset,
+	'	last="locked $offset"',
 	'	[ "$(git --git-dir="$outbox" show-ref --verify --hash "$2")" = "$3" ] || exit 1',
 	'fi',
 	'git --git-dir="$outbox" config "neuve.$2.forwarded" "$last"',
@@ -2204,8 +2208,8 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				},
 				beginForce: async (ref, tip) =>
 					(await run([...cli, "exec", this.name, "sh", "-c", BEGIN_FORCE_SCRIPT, "sh", cwd, ref, tip], undefined, signal)).code === 0,
-				mark: async (ref, tip) => {
-					const marked = await run([...cli, "exec", this.name, "sh", "-c", MARK_OUTBOX_SCRIPT, "sh", cwd, ref, tip], undefined, signal);
+				mark: async (ref, tip, lockedAt) => {
+					const marked = await run([...cli, "exec", this.name, "sh", "-c", MARK_OUTBOX_SCRIPT, "sh", cwd, ref, tip, lockedAt ?? ""], undefined, signal);
 					if (marked.code !== 0) {
 						log("warn", "isolate.outbox.unmarked", { chat: this.chat, cwd, ref, stderr: marked.stderr.trim() });
 						if (resuming) throw new Error("Could not mark a pending force push as handled before resuming the lane.");

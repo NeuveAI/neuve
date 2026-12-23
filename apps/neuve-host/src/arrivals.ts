@@ -81,9 +81,14 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 		// A channel that closes during Git or while recording the refusal cannot tell the chat to retry.
 		const refuse = async (target: string, message: string, rejected?: string, rollback?: string) => {
 			if (closing?.()) return;
-			if (branch && target === `refs/heads/${branch}` && tip && !zero.test(tip)) {
+			if (target.startsWith("refs/heads/") && tip && !zero.test(tip)) {
 				const saved = `neuve-recovered-${tip}`;
-				if (await recover(tip, saved)) message += ` Its commit is on the local branch ${saved}.`;
+				try {
+					if (await recover(tip, saved)) message += ` Its commit is on the local branch ${saved}.`;
+				} catch (error) {
+					if (!closing?.()) await refused?.(`Push refused. The guest could not save ${tip} on ${saved}. Keep the outbox and ask the operator to check that branch before retrying.`);
+					throw error;
+				}
 			}
 			if (closing?.()) return;
 			await refused?.(message);
@@ -94,8 +99,8 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 			// A plain push from a changed base need not descend from the rejected commit.
 			if (moved && rollback && (resuming || rollback !== old)) await mark(target, rollback);
 		};
-		const locked = resuming && old === "locked-incomplete";
-		const interrupted = resuming && (locked || old === "incomplete");
+		const lockedAt = resuming ? /^locked-([1-9]\d*)$/.exec(old ?? "")?.[1] : undefined;
+		const interrupted = resuming && (lockedAt !== undefined || old === "incomplete");
 		if (!ref?.startsWith("refs/") || /[\s\p{Cc}]/u.test(ref) || !tip || !old || extra !== undefined || !oid.test(tip) || (!interrupted && (!oid.test(old) || tip.length !== old.length))) {
 			await refuse("", "Push refused. The outbox returned an invalid ref update.");
 			continue;
@@ -105,8 +110,9 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 			continue;
 		}
 		if (interrupted) {
-			if (locked) {
+			if (lockedAt) {
 				await refuse(ref, `Push refused. The last push to ${branch} was interrupted. Wait for Git to finish. If the lock remains, have the operator confirm it is stale before removing .git/neuve-outbox/${ref}.lock in the guest. Integrate remote changes, then push again from this lane.`);
+				if (!closing?.()) await mark(ref, tip, lockedAt);
 			} else {
 				await refuse(ref, `Push refused. The last push to ${branch} has an incomplete record. Check the remote branch, then push again.`, tip);
 			}

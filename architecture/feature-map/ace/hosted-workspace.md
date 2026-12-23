@@ -31,7 +31,7 @@ The agent takes the request in [a thread](work-in-a-thread.md). Its shell and fi
 - Returning to sign-in clears local message drafts, even if you sign back in with the same account. Teammates see [plan comments](../../state-flows/ace/hosted-workspace.md#a-hosted-turn) as soon as you choose **Comment**.
 - A link grants no access. With **Agent access** off, teammates can still read and chat. Turning it off leaves active turns running.
 - Local projects and personal subscriptions stay on your machine. The team supplies the models. If none are available, use **Chat** in an existing channel and choose **Check again** on the dashboard when the operator restores access.
-- If a push refusal names a [local recovery branch](../../../docs/hosted-workspace.md#review-and-publication), ask the chat to compare it with the current work before retrying. That branch holds the earlier commit even after an amendment.
+- If a push refusal names a [local recovery branch](../../../docs/hosted-workspace.md#review-and-publication), ask the chat to compare it with the current work before retrying. It keeps the earlier commit even after an amendment. Recover the work on the chat’s own lane. A push to a different branch still cannot publish it.
 - The hosted workspace has no local desktop tools, channel archive, review cards or pull request controls. [Plan and build](plan-and-build.md#how-a-person-reaches-it) explains how the channel owner starts a plan a teammate approved.
 
 ## Flows behind it
