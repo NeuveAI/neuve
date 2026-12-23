@@ -96,8 +96,9 @@ type Start = {
 type StoredBuild = {
 	build: Build;
 	starts: Record<string, Start>;
+	approvedLabel?: string;
 	revision?: { requests: Record<string, string> };
-	stopping?: { chat: ConversationId; running: boolean }[];
+	stopping?: { chat: ConversationId; running: boolean; label?: string }[];
 };
 
 type StoredMessage = {
@@ -107,7 +108,7 @@ type StoredMessage = {
 	failure?: AgentFailure;
 	deliveryFailed?: true;
 };
-export type Mention = { thread: ConversationId; requestId: string; author: string; text: string; agents: ConversationId[] };
+export type Mention = { thread: ConversationId; requestId: string; author: string; label?: string; text: string; agents: ConversationId[] };
 type PendingMention = Omit<Mention, "author" | "text"> & {
 	entry?: EntryId;
 	author?: string;
@@ -229,6 +230,7 @@ function compactMention(mentions: StoredMention[], index: number, mention: Pendi
 		mentions[index] = { entry: mention.entry!, agents: [...mention.agents] };
 	} else {
 		delete mention.author;
+		delete mention.label;
 		delete mention.text;
 	}
 }
@@ -459,7 +461,7 @@ export class Builds {
 		canInvoke(author: string, shared: boolean): boolean;
 		admit: Admission["serialize"];
 		submitInput: Channel["submitInput"];
-		stop(chat: ConversationId, by: string, at: number, requestId?: string): Promise<void>;
+		stop(chat: ConversationId, by: string, at: number, requestId?: string, label?: string): Promise<void>;
 		host?: BuildHost;
 	}) {}
 
@@ -850,7 +852,7 @@ export class Builds {
 		return resumed;
 	}
 
-	async stop(id: string, by: string) {
+	async stop(id: string, by: string, label?: string) {
 		const stopping = await this.harness.commit(async tx => {
 			const record = (await tx.doc(BuildsDoc)).records[id];
 			if (!record) throw new Error("This plan has no agents to stop.");
@@ -861,7 +863,7 @@ export class Builds {
 				const chat = agent.chat as ConversationId;
 				const running = !!(await tx.doc(LiveDoc, chat)).run;
 				if (running || agent.state === "running" || agent.state === "waiting" || agent.state === "queued") agent.state = "stopped";
-				record.stopping.push({ chat, running });
+				record.stopping.push({ chat, running, ...(running && label && { label }) });
 			}
 			return true;
 		}, context);
@@ -878,10 +880,10 @@ export class Builds {
 			const finish = async () => {
 				const current = this.#document?.records[build.id];
 				if (current?.build.state.kind !== "stopped" || current.build.state.at !== at || !current.stopping) return;
-				await Promise.all(current.stopping.map(async ({ chat, running }) => {
+				await Promise.all(current.stopping.map(async ({ chat, running, label }) => {
 					// Drain admission before aborting, without holding it while tools finish.
 					await this.options.admit(chat, async () => {});
-					await this.options.stop(chat, by, at, running ? `neuve.build:${build.id}:stop:${chat}:${at}` : undefined);
+					await this.options.stop(chat, by, at, running ? `neuve.build:${build.id}:stop:${chat}:${at}` : undefined, label);
 					// A stopped plan is closed, so its agents are done.
 					if (this.options.host?.isolates) await this.#tearDown(build.id, chat);
 				}));
@@ -1076,7 +1078,7 @@ export class Builds {
 		}, context);
 	}
 
-	async approve(tx: Tx, chat: ConversationId, hash: string, fresh?: { stored: StoredPlan; approved: Build["approved"] }) {
+	async approve(tx: Tx, chat: ConversationId, hash: string, fresh?: { stored: StoredPlan; approved: Build["approved"]; label?: string }) {
 		const id = buildId(chat, hash);
 		if (!fresh && !this.#document?.records[id]) return;
 		const { records } = await tx.doc(BuildsDoc);
@@ -1093,6 +1095,7 @@ export class Builds {
 				state: refusal ? { kind: "unavailable", reason: refusal } : { kind: "starting" },
 				plan: { id: plan.id, hash, title: plan.title, call: plan.call },
 			} };
+			if (fresh.label) record.approvedLabel = fresh.label;
 		}
 		if (!refusal) await this.#admit(tx, records, record);
 		records[id] ??= record;
@@ -1666,7 +1669,7 @@ export class Builds {
 				await this.#resumePending(host, build, requestId, async () => {
 					if (!pending()) return;
 					const submission = await this.#send(build, chat, {
-						type: "input", whenBusy: "steer", requestId, content: content(author, text),
+						type: "input", whenBusy: "steer", requestId, content: content(author, text, undefined, mention.label),
 					});
 					if (submission === undefined) return;
 					await this.harness.commit(async tx => {
@@ -1897,25 +1900,26 @@ export class Builds {
 
 	async #deliverRevision(build: Build, target: StoredBuild): Promise<void> {
 		const recipients = await this.harness.commit(async tx => {
-			const pending = (await tx.doc(BuildsDoc)).records[build.id]?.revision;
-			if (!pending) return;
+			const record = (await tx.doc(BuildsDoc)).records[build.id];
+			if (!record?.revision) return;
+			const { revision: pending, approvedLabel } = record;
 			const fresh = !Object.keys(pending.requests).length;
 			return Object.values(target.starts).flatMap(({ state, brief }) => {
 				if (state.kind !== "started" || !brief) return [];
 				const { chat } = brief;
 				if (fresh) pending.requests[chat] = `neuve.build:revision:${build.id}:${chat}`;
 				const requestId = pending.requests[chat];
-				return requestId ? [{ chat, requestId }] : [];
+				return requestId ? [{ chat, requestId, approvedLabel }] : [];
 			});
 		}, context);
 		if (!recipients) return;
 		const plans = await this.harness.snapshot(PlansDoc, context);
 		const { text } = findPlan(plans?.chats[build.chat], build.plan.id);
 		const checked = await checkedPlanText(build.plan.hash, text);
-		for (const { chat, requestId } of recipients) {
+		for (const { chat, requestId, approvedLabel } of recipients) {
 			const submission = await this.#send(target.build.id, chat, {
 				type: "input", whenBusy: "steer", requestId,
-				content: content(build.approved.by, checked),
+				content: content(build.approved.by, checked, undefined, approvedLabel),
 			});
 			if (submission === undefined) return;
 			this.log("info", "build.revision.submitted", { build: build.id, chat, submission });
