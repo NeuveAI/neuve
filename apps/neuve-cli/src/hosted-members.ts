@@ -71,10 +71,12 @@ export function readPrivate<A>(
   watched?: Stats,
   label = "hosted settings",
 ) {
-  for (let attempt = 0; attempt < 5; attempt++) {
+  // A rename can outlast several reads. Bound the synchronous wait on a busy directory.
+  const deadline = performance.now() + 50;
+  do {
     const result = readPrivateOnce(path, schema, watched, label);
     if (result !== "replaced") return result;
-  }
+  } while (performance.now() < deadline);
   throw new Error(
     `Provide a valid private ${label} file owned by the service user or root.`,
   );
@@ -105,19 +107,17 @@ function readPrivateOnce<A>(
       )
         throw new Error();
       if (
-        file.isFile() &&
-        current.isFile() &&
-        file.dev === current.dev &&
-        file.nlink <= 1 &&
-        current.nlink === 1 &&
-        file.ino !== current.ino
+        !file.isFile() ||
+        !current.isFile() ||
+        file.dev !== current.dev ||
+        file.nlink > 1 ||
+        current.nlink > 1
       )
+        throw new Error();
+      // During rename both observations may refer to the same unlinked file.
+      if (file.nlink === 0 || current.nlink === 0 || file.ino !== current.ino)
         return "replaced" as const;
       if (
-        file.dev !== current.dev ||
-        file.ino !== current.ino ||
-        !file.isFile() ||
-        file.nlink !== 1 ||
         file.mode & 0o077 ||
         (file.uid !== 0 && file.uid !== process.getuid?.()) ||
         file.size > maxFileSize
