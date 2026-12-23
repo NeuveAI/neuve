@@ -184,6 +184,9 @@ class Isolation(unittest.TestCase):
         self.assertEqual((self.path / "disk.qcow2").read_bytes(), b"draft")
 
     def test_forced_boot_cleanup_keeps_the_original_diagnostic(self):
+        disk = self.path / "disk.qcow2"
+        disk.write_bytes(b"draft")
+
         def fail_boot(*args, **kwargs):
             if kwargs.get("check"):
                 kwargs["stderr"].write(b"boot diagnostic")
@@ -198,6 +201,15 @@ class Isolation(unittest.TestCase):
             grant.return_value.family = guest.socket.AF_UNIX
             with self.assertRaisesRegex(guest.ForcedStop, "boot diagnostic.*forced"):
                 guest.start(self.path, os.getppid())
+        log = (self.root / f"{self.name}.monitor.jsonl").read_text()
+        self.assertNotIn("boot diagnostic", log)
+        incident = json.loads(log)
+        self.assertEqual(incident["event"], "isolate.stop.forced")
+        self.assertEqual(incident["caller"], "launcher")
+        self.assertEqual(incident["pid"], os.getpid())
+        self.assertEqual(incident["worker"], os.getppid())
+        self.assertEqual(incident["disk"], f"{disk.stat().st_dev}:{disk.stat().st_ino}")
+        self.assertEqual(disk.read_bytes(), b"draft")
 
     def simulate_loss(self, first, waits, replace=False):
         """Stand in for the kernel, SSH and fork while the monitor handles a real guest directory."""
@@ -207,6 +219,8 @@ class Isolation(unittest.TestCase):
 
         def ready(read, write, error, timeout=None):
             if timeout is None:
+                if first == "error":
+                    raise OSError("cannot wait for guest")
                 if replace:
                     self.path.rename(self.root / "previous")
                     self.path.mkdir()
@@ -227,9 +241,11 @@ class Isolation(unittest.TestCase):
             grant.return_value.family = guest.socket.AF_UNIX
             with self.assertRaises(SystemExit):
                 guest.start(self.path, os.getppid())
-        if first == "vm":
+        if first in ("vm", "error"):
             os.close(vm)
-        self.assertEqual(controls, [] if first == "vm" else [b"draft"])
+            self.assertEqual(controls, [])
+        else:
+            self.assertEqual(controls, [b"draft"])
         self.assertEqual([call.args for call in send.call_args_list], [(vm, sig) for sig in expected])
         return exited.call_args.args[0]
 
@@ -244,13 +260,16 @@ class Isolation(unittest.TestCase):
         self.assertEqual(self.simulate_loss("worker", [False, True]), 4)
         self.assertEqual(self.simulate_loss("grant", [False, False, True]), 4)
         self.assertEqual(self.simulate_loss("grant", [False, False, False]), 1)
+        self.assertEqual(self.simulate_loss("error", []), 1)
         self.assertEqual(self.simulate_loss("grant", [True]), 0)
         lines = [json.loads(line) for line in log.read_text().splitlines()]
         self.assertEqual([line["event"] for line in lines],
-                         ["isolate.stop.forced", "isolate.stop.forced", "isolate.stop.failed"])
+                         ["isolate.stop.forced", "isolate.stop.forced", "isolate.stop.failed", "isolate.stop.failed"])
         for line in lines:
             self.assertRegex(line["t"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$")
             self.assertEqual(line["isolate"], self.name)
+            self.assertEqual(line["caller"], "monitor")
+            self.assertEqual(line["pid"], os.getpid())
             self.assertEqual(line["worker"], os.getppid())
             self.assertEqual(line["disk"], f"{original.st_dev}:{original.st_ino}")
         self.assertEqual(log.stat().st_mode & 0o077, 0)
@@ -261,6 +280,13 @@ class Isolation(unittest.TestCase):
             guest.run([str(self.root), "kvm", "remove", self.name])
         self.assertFalse(self.path.exists())
         self.assertEqual([json.loads(line) for line in log.read_text().splitlines()], lines)
+
+    def test_monitor_fails_if_it_cannot_record_a_forced_stop(self):
+        disk = self.path / "disk.qcow2"
+        disk.write_bytes(b"draft")
+        with patch("os.write", return_value=0):
+            self.assertEqual(self.simulate_loss("worker", [False, True]), 1)
+        self.assertEqual(disk.read_bytes(), b"draft")
 
     def test_monitor_stays_with_its_disk_when_a_guest_at_the_same_name_replaces_it(self):
         disk = self.path / "disk.qcow2"
@@ -298,8 +324,9 @@ class Isolation(unittest.TestCase):
 
     def test_forced_stop_reports_an_unclean_exit_and_keeps_the_disk(self):
         disk = self.path / "disk.qcow2"
-        for signals in [[signal.SIGTERM], [signal.SIGTERM, signal.SIGKILL]]:
-            with self.subTest(signals=signals):
+        log = self.root / f"{self.name}.monitor.jsonl"
+        for action, signals in [("stop", [signal.SIGTERM]), ("remove", [signal.SIGTERM, signal.SIGKILL])]:
+            with self.subTest(action=action):
                 self.path.mkdir(exist_ok=True)
                 (self.path / "machine.json").write_text(json.dumps(dict(self.spec, user="agent")))
                 disk.write_bytes(b"draft")
@@ -308,9 +335,32 @@ class Isolation(unittest.TestCase):
                 with patch.object(guest, "process", return_value=fd), patch("subprocess.run"), \
                      patch("select.select", side_effect=waits), patch.object(signal, "pidfd_send_signal", create=True) as send:
                     with self.assertRaisesRegex(guest.ForcedStop, "forced"):
-                        guest.run([str(self.root), "kvm", "remove", self.name])
+                        guest.run([str(self.root), "kvm", action, self.name])
                 self.assertEqual([call.args for call in send.call_args_list], [(fd, sig) for sig in signals])
                 self.assertEqual(disk.read_bytes(), b"draft")
+                self.assertEqual(self.simulate_loss("vm", []), 0)
+                incident = json.loads(log.read_text())
+                self.assertEqual(incident["event"], "isolate.stop.forced")
+                self.assertEqual(incident["caller"], action)
+                self.assertEqual(incident["pid"], os.getpid())
+                self.assertNotIn("worker", incident)
+                self.assertEqual(incident["disk"], f"{disk.stat().st_dev}:{disk.stat().st_ino}")
+                log.unlink()
+
+    def test_forced_stop_attempts_exit_even_if_the_log_cannot_be_opened(self):
+        disk = self.path / "disk.qcow2"
+        disk.write_bytes(b"draft")
+        (self.path / "machine.json").write_text(json.dumps(dict(self.spec, user="agent")))
+        log = self.root / f"{self.name}.monitor.jsonl"
+        log.symlink_to(disk)
+        fd = os.open(disk, os.O_RDONLY)
+        with patch.object(guest, "process", return_value=fd), patch("subprocess.run"), \
+             patch("select.select", side_effect=[([], [], []), ([fd], [], [])]), \
+             patch.object(signal, "pidfd_send_signal", create=True) as send:
+            with self.assertRaises(OSError):
+                guest.run([str(self.root), "kvm", "remove", self.name])
+        send.assert_called_once_with(fd, signal.SIGTERM)
+        self.assertEqual(disk.read_bytes(), b"draft")
 
     def test_inventory_does_not_read_another_channels_incomplete_guest(self):
         # A previous controller could leave a partially deleted guest under its live name.
