@@ -1,15 +1,20 @@
-import { expect } from "storybook/test"
+import { expect, fireEvent, screen, userEvent, waitFor } from "storybook/test"
 import type { Meta, StoryObj } from "@storybook/react-vite"
 
+import { Rename } from "../../../../../app/src/layout/rename"
 import aceCss from "../../../../../app/src/styles.css?inline"
 import {
   parseSegments,
   text,
+  tool,
 } from "../../../../../../packages/ui/src/components/blocks"
+import { ToolProvider } from "../../../../../../packages/ui/src/components/blocks/tool-context"
 import { AttachmentList } from "../../../../../../packages/ui/src/components/composer/attachment-list"
+import { RowMenu } from "../../../../../../packages/ui/src/components/session-item/session-item-actions"
 import {
   Button,
   buttonVariants,
+  CommandPalette,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -17,9 +22,14 @@ import {
   Input,
   Layout,
   type LayoutEdge,
+  RichText,
   SessionDetailsView,
   Spinner,
+  ThemeProvider,
+  Waveform,
 } from "../../../../../../packages/ui/src/index"
+
+type RowMenuData = Parameters<typeof RowMenu>[0]["data"]
 
 const EDGES: (LayoutEdge | undefined)[] = [
   undefined,
@@ -58,6 +68,15 @@ type Story = StoryObj<typeof meta>
 
 /** The element holding Ace's own sheet, beside the desk's and Storybook's. */
 const aceStyle = () => [...document.head.querySelectorAll("style")].at(-1)!
+
+const WIDTH = 420
+
+/** Loads a message's text the way a chat draws it. */
+const prose = async (markdown: string) => {
+  const [part] = await parseSegments(markdown)
+  if (part?.kind !== "text") throw new Error("The prose did not parse")
+  return { prose: text(part.raw, undefined, false, false, part.blocks) }
+}
 
 /** The window's edge for each cause that lights it, and unlit. */
 export const Edge: Story = {
@@ -174,8 +193,21 @@ export const FocusDark: Story = { ...Focus, globals: { theme: "dark" } }
 
 /** Controls at the edge of a part that clips its content: each ring is drawn whole. */
 export const FocusAtEdge: Story = {
-  render: () => (
+  loaders: [() => prose("[The notes](https://neuve.ai) say why.")],
+  render: (_, { loaded }) => (
     <div className="flex h-96 w-80 flex-col gap-4">
+      <div className="shrink-0">
+        {loaded.prose.render(WIDTH)}
+        <ToolProvider value={() => {}}>
+          {tool({
+            id: "read",
+            name: "read",
+            status: "success",
+            args: "notes.txt",
+            result: "Notes",
+          }).render(WIDTH)}
+        </ToolProvider>
+      </div>
       <AttachmentList
         attachments={[{ id: "notes", name: "notes.txt", type: "text/plain" }]}
         onRemove={() => {}}
@@ -188,8 +220,12 @@ export const FocusAtEdge: Story = {
     </div>
   ),
   play: async ({ canvas }) => {
-    for (const name of [/^Remove attachment/, /^Changes/]) {
-      const part = await canvas.findByRole("button", { name })
+    for (const part of [
+      canvas.getByRole("link", { name: "The notes" }),
+      canvas.getByRole("button", { name: /^read/i }),
+      canvas.getByRole("button", { name: /^Remove attachment/ }),
+      canvas.getByRole("button", { name: /^Changes/ }),
+    ]) {
       part.focus()
       const { outlineOffset, outlineWidth } = getComputedStyle(part)
       const reach = parseFloat(outlineOffset) + parseFloat(outlineWidth)
@@ -211,36 +247,99 @@ export const FocusAtEdge: Story = {
   },
 }
 
-/** A field and a menu's rows as a finger finds them: at least 44px high. */
+/** Lets a coarse pointer's rules through, which a desktop's never matches, then measures each part. */
+const reaches = async (parts: () => Iterable<HTMLElement>) => {
+  const open = (rules: CSSRuleList) => {
+    for (const rule of rules) {
+      if (
+        rule instanceof CSSMediaRule &&
+        /pointer: ?coarse/.test(rule.conditionText)
+      )
+        rule.media.mediaText = "all"
+      if ("cssRules" in rule) open((rule as CSSGroupingRule).cssRules)
+    }
+  }
+  open(aceStyle().sheet!.cssRules)
+  const found = await waitFor(() => {
+    const list = [...parts()]
+    if (!list.length) throw new Error("Nothing to measure")
+    return list
+  })
+  for (const part of found)
+    await expect(part.offsetHeight).toBeGreaterThanOrEqual(44)
+}
+
+/** A field and a menu's rows as a finger meets them. */
 export const Touch: Story = {
   render: () => (
     <div className="flex flex-col gap-4">
-      <Input aria-label="Field" data-reach />
+      <Input aria-label="Field" />
       <DropdownMenu defaultOpen>
         <DropdownMenuTrigger>Menu</DropdownMenuTrigger>
         <DropdownMenuContent>
-          <DropdownMenuItem data-reach>Rename</DropdownMenuItem>
+          <DropdownMenuItem>Rename</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
   ),
   play: async () => {
-    // A desktop's pointer is never coarse, so the rules for one are let through.
-    const open = (rules: CSSRuleList) => {
-      for (const rule of rules) {
-        if (
-          rule instanceof CSSMediaRule &&
-          /pointer: ?coarse/.test(rule.conditionText)
-        )
-          rule.media.mediaText = "all"
-        if ("cssRules" in rule) open((rule as CSSGroupingRule).cssRules)
-      }
-    }
-    open(aceStyle().sheet!.cssRules)
-    const parts = [...document.querySelectorAll<HTMLElement>("[data-reach]")]
-    await expect(parts.length).toBe(2)
-    for (const part of parts)
-      await expect(part.offsetHeight).toBeGreaterThanOrEqual(44)
+    await reaches(() => [screen.getByLabelText("Field")])
+    await reaches(() => screen.getAllByRole("menuitem"))
+  },
+}
+
+/** A channel's own menu as a finger meets it. */
+export const TouchChannelMenu: Story = {
+  render: () => (
+    <RowMenu
+      data={{ uid: "port", name: "port" } as RowMenuData}
+      onRename={() => {}}
+      onArchive={() => {}}
+    >
+      <p>port</p>
+    </RowMenu>
+  ),
+  play: async ({ canvas }) => {
+    await fireEvent.contextMenu(canvas.getByText("port"))
+    await reaches(() => screen.getAllByRole("menuitem"))
+  },
+}
+
+/** What the message box suggests while typing, as a finger meets it. */
+export const TouchSuggestions: Story = {
+  render: () => <RichText aria-label="Message" mentions={[{ name: "port" }]} />,
+  play: async ({ canvasElement }) => {
+    const box = canvasElement.querySelector<HTMLElement>("[contenteditable]")!
+    await userEvent.click(box)
+    await userEvent.type(box, "@")
+    await reaches(() => screen.getAllByRole("button", { name: /port/ }))
+  },
+}
+
+/** The command palette's rows as a finger meets them. */
+export const TouchPalette: Story = {
+  render: () => (
+    <CommandPalette
+      open
+      items={[
+        { kind: "command", id: "new", label: "New channel", group: "Go" },
+      ]}
+      onOpenChange={() => {}}
+      onSelect={() => {}}
+    />
+  ),
+  play: async () => {
+    await reaches(() => screen.getAllByRole("option"))
+  },
+}
+
+/** The rename field as a finger meets it. */
+export const TouchRename: Story = {
+  render: () => (
+    <Rename open name="port" onSave={() => {}} onCancel={() => {}} />
+  ),
+  play: async () => {
+    await reaches(() => [screen.getByLabelText("Tab name")])
   },
 }
 
@@ -273,26 +372,44 @@ export const WorkingStill: Story = {
   },
 }
 
+/** A level that never repeats, so bars that follow it never rest. */
+const NOISE = {
+  frequencyBinCount: 32,
+  getByteFrequencyData: (data: Uint8Array) => {
+    data.forEach((_, i) => (data[i] = Math.random() * 255))
+  },
+} as AnalyserNode
+
+/** Under reduced motion the recording bars stand still, whatever the microphone hears. */
+export const RecordingStill: Story = {
+  render: () => (
+    <ThemeProvider defaultTheme="light">
+      <Waveform analyser={NOISE} data-testid="bars" />
+    </ThemeProvider>
+  ),
+  globals: { reducedMotion: "reduce" },
+  play: async ({ canvas }) => {
+    const bars = [...canvas.getByTestId("bars").children]
+    const seen = new Set<string>()
+    for (let frame = 0; frame < 60; frame++) {
+      await new Promise(requestAnimationFrame)
+      seen.add(bars.map((bar) => getComputedStyle(bar).clipPath).join())
+    }
+    await expect(seen.size).toBe(1)
+  },
+}
+
 const PROSE =
   "Run `bun run dev` first: it starts the app and `scripts/dev.ts` waits for the port. ".repeat(
     6
   )
-const WIDTH = 420
 
 /**
  * A chat places each message by the height worked out for its text before it is drawn, and cuts off
  * what is taller, so inline code may not stretch a line.
  */
 export const CodeInProse: Story = {
-  loaders: [
-    async () => {
-      const [part] = await parseSegments(PROSE)
-      if (part?.kind !== "text") throw new Error("The prose did not parse")
-      return {
-        prose: text(part.raw, undefined, false, false, part.blocks),
-      }
-    },
-  ],
+  loaders: [() => prose(PROSE)],
   render: (_, { loaded }) => (
     <div data-prose style={{ width: WIDTH }}>
       {loaded.prose.render(WIDTH)}

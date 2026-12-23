@@ -244,6 +244,8 @@ hr.stream-token {
 /* Text blocks are measured in fixed pixels (parse.ts, constants.ts), so their sizes that affect
    line width stay in px instead of following the root font size like the composer's. */
 .content.measured {
+	--focus-offset: -2px;
+
 	ul,
 	ol {
 		padding-inline-start: 20px; /* LIST_INDENT */

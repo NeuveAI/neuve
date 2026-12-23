@@ -41,7 +41,7 @@ function ToolView(
 	let total = ROW_HEIGHT + (open ? height + (images?.measure(width).height || 0) : 0);
 
 	return (
-		<div className="overflow-hidden" style={{ blockSize: total }}>
+		<div className="overflow-hidden [--focus-offset:-2px]" style={{ blockSize: total }}>
 			<ToolHeader data={data} expanded={expanded} settling={settling} open={open} />
 			{open && height > 0 && (
 				subagent && preview
