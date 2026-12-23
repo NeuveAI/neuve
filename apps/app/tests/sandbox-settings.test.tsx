@@ -625,6 +625,29 @@ test("worktrees show where and whose they are, even when sandboxes can't be read
 	expect(button("Prune").disabled).toBe(false);
 });
 
+test("worktrees under 1 MiB show their real size in each row, folder and total", async () => {
+	const KIB = 2 ** 10;
+	const earlier = "/Users/ana/lanes";
+	const small = (digit: string, folder: string, kib: number) =>
+		worktree(digit, `w${digit}`, { channel: `c${digit}`, folder, path: `${folder}/w${digit}`, bytes: kib * KIB });
+	lanes = {
+		...lanes,
+		worktrees: [small("4", LANES, 8), small("5", LANES, 8), small("6", LANES, 8), small("7", earlier, 12), small("8", earlier, 12)],
+	};
+	storage = { ...storage, guests: [{ ...A, bytes: KIB * KIB }] };
+	await open();
+	await click(MANAGE);
+	expect(row("#c4", "Worktrees")).toBe("#c4, chat 1shop · neuve/deploy/w48 KiB");
+	expect(row("#c7", "Worktrees")).toBe("#c7, chat 1shop · neuve/deploy/w712 KiB");
+	expect(row(LANES, "Worktrees")).toBe(`${LANES}24 KiB`);
+	expect(row(earlier, "Worktrees")).toBe(`${earlier}24 KiB`);
+	expect(listed("Worktrees").textContent).toStartWith("Worktrees48 KiB");
+	expect(row("#deploy")).toBe("#deploy, chat 11 MiB");
+	await click(box(LANES, "Worktrees"));
+	await click(box(earlier, "Worktrees"));
+	expect(text()).toContain("5 selected, 48 KiB");
+});
+
 test("only ready worktrees can be picked, and one that comes into use is dropped", async () => {
 	const states = ["busy", "external", "locked", "changed", "missing"] as const;
 	lanes = {

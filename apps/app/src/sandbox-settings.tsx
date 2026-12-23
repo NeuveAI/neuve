@@ -30,9 +30,10 @@ const GIB = 2 ** 30;
 const rounded = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 
 function size(bytes: number) {
-	return !bytes || bytes >= GIB
-		? `${rounded.format(bytes / GIB)} GiB`
-		: `${Math.max(1, Math.round(bytes / 2 ** 20))} MiB`;
+	if (!bytes || bytes >= GIB) return `${rounded.format(bytes / GIB)} GiB`;
+	return bytes >= 2 ** 20
+		? `${Math.round(bytes / 2 ** 20)} MiB`
+		: `${Math.max(1, Math.round(bytes / 2 ** 10))} KiB`;
 }
 
 /** What `items` hold together, with a plus when some were not measured. */
