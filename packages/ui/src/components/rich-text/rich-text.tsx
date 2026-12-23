@@ -25,7 +25,7 @@ import type { AgentLineView } from "../../types";
 import { Popover, PopoverPopup, PopoverPortal, PopoverPositioner } from "../../ui/popover";
 import { AgentLine } from "../agents/agents";
 
-import { schema } from "./schema";
+import { readSaved, schema } from "./schema";
 import {
 	backspaceCodeBlock,
 	codeBlockRule,
@@ -434,7 +434,7 @@ function useEditor(
 
 		initEmoji();
 
-		let doc = initial ? schema.nodeFromJSON(initial) : undefined;
+		let doc = initial ? readSaved(initial) : undefined;
 		let parser: ReturnType<typeof createParser> | null = null;
 		let ready = getHighlighter().then(h => {
 			parser = createParser(h, { theme: "ace" });

@@ -112,6 +112,7 @@ The boundary rules that hold today:
 - `packages/ui/src/components/turn-summary/layout.ts`
 - `packages/ui/src/components/typing-dots/typing-dots.tsx`
 - `packages/ui/src/hooks/use-dictation.ts`
+- `packages/ui/src/hooks/use-history.ts`
 - `packages/ui/src/hooks/use-mic.ts`
 - `packages/ui/src/icons.tsx`
 - `packages/ui/src/index.ts`
