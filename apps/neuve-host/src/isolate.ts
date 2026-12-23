@@ -1062,6 +1062,7 @@ async function channelChats(channel: string, container: Container, running: bool
 }
 
 class InvalidGuest extends Error {}
+class UnrecoveredPush extends Error {}
 class ForcedStop extends Error {}
 
 function guestStops(runtime: ReturnType<typeof isolateRuntime>, channel: string, log: Log, forced?: Set<number>) {
@@ -1095,7 +1096,8 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 	const { noteForced, stopGuest } = guestStops(runtime, channel, log, forced);
 
 	const hosted = typeof container === "object";
-	const unavailable = "This chat's isolate could not start, so nothing ran. " + (hosted
+	const unavailable = (error: unknown) => error instanceof UnrecoveredPush ? error.message
+		: "This chat's isolate could not start, so nothing ran. " + (hosted
 		? "Check the hosted VM runtime." : container === "docker"
 		? "Check local Docker, Kata Containers and KVM."
 		: "Apple's container has to be running: container system start");
@@ -1844,7 +1846,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					if (!ready.value) throw new Error("The isolate has no clone for this chat.");
 				} catch (error) {
 					log("error", "isolate.unavailable", { chat: this.chat, isolate: this.name, method: "executor", message: String(error) });
-					return ws.close(1011, unavailable);
+					return ws.close(1011, unavailable(error));
 				}
 				if (ws.data.closed) return;
 				const child = Bun.spawn([...cli, "exec", "--interactive", this.name, "codex", "exec-server", "--listen", "stdio"], {
@@ -2187,8 +2189,11 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 						log("warn", "isolate.push.outcomes.unsaved", { chat: this.chat, cwd, message: String(error) });
 					}
 				},
-				recover: async (tip, branch) =>
-					(await must([...cli, "exec", this.name, "sh", "-c", RECOVER_OUTBOX_SCRIPT, "sh", cwd, tip, branch], undefined, signal)) === "recovered",
+				recover: async (tip, branch) => {
+					const saved = await run([...cli, "exec", this.name, "sh", "-c", RECOVER_OUTBOX_SCRIPT, "sh", cwd, tip, branch], undefined, signal);
+					if (saved.code !== 0) throw new UnrecoveredPush(`Nothing ran. Ask the operator to check ${branch}.`);
+					return saved.stdout.trim() === "recovered";
+				},
 				move: async (ref, expected, next) => {
 					const command = [...cli, "exec", this.name, "sh", "-c", MOVE_OUTBOX_SCRIPT, "sh", cwd, ref, expected, next ?? ""];
 					let moved = await run(command);
@@ -2330,7 +2335,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				log("error", "isolate.unavailable", { chat: target.chat, isolate: target.name, method, message: error instanceof Error ? error.message : String(error) });
 				return refused(error instanceof InvalidGuest
 					? "This chat’s guest could not be verified, so nothing ran. Its disk was kept. Ask the workspace operator to recover it."
-					: unavailable);
+					: unavailable(error));
 			}
 			return await work();
 		} finally {

@@ -86,8 +86,9 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 				try {
 					if (await recover(tip, saved)) message += ` Its commit is on the local branch ${saved}.`;
 				} catch (error) {
-					if (!closing?.()) await refused?.(`Push refused. The guest could not save ${tip} on ${saved}. Keep the outbox and ask the operator to check that branch before retrying.`);
-					throw error;
+					if (resuming) throw error;
+					message = `Push refused. The guest could not save ${tip} on ${saved}. Keep the outbox and ask the operator to check that branch before retrying.`;
+					rejected = undefined;
 				}
 			}
 			if (closing?.()) return;

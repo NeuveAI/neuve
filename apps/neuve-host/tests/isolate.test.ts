@@ -1061,7 +1061,11 @@ test.each([
 					expect(result.ok).toBe(false);
 					expect(existsSync(join(path, "read-back"))).toBe(false);
 					expect(git(outbox, "rev-parse", ref)).toBe(queued);
-					if (orphan) expect(git(path, "rev-parse", recovered)).toBe(head);
+					if (orphan) {
+						expect(git(path, "rev-parse", recovered)).toBe(head);
+						expect(!result.ok && result.error.message).toContain(recovered);
+						expect(await pushOutcomeLog(history).owed(chat)).toEqual([]);
+					}
 					return;
 				}
 				expect(result).toMatchObject({ ok: true, value: { exitCode: 0 } });

@@ -315,17 +315,24 @@ test.each(["conflict", "shutdown", "interrupted notice"])("a locked reopen retri
 	});
 });
 
-test("rejecting another branch keeps its amended commit in the guest only", async () => {
-	await pushFixture(async ({ clone, outbox, remote, send, arrive, forward }) => {
+test("a conflicting recovery name for another branch leaves the lane free to push", async () => {
+	await pushFixture(async ({ clone, outbox, remote, laneRef, send, arrive, forward }) => {
 		const queued = await arrive();
 		send("refs/heads/another");
 		git(clone, "commit", "-q", "--amend", "--allow-empty", "-m", "different work");
-		await arrive();
+		const head = await arrive();
 		const branch = "neuve-recovered-" + queued;
+		git(clone, "branch", branch);
+		send();
+		expect(await forward()).toEqual([expect.stringContaining(branch), expect.stringContaining("The host pushed")]);
+		expect(git(outbox, "rev-parse", "refs/heads/another")).toBe(queued);
+		expect(git(clone, "rev-parse", branch)).toBe(head);
+		expect(git(remote, "rev-parse", laneRef)).toBe(head);
+		git(clone, "branch", "-m", branch, "other");
 		expect(await forward()).toEqual([expect.stringContaining(branch)]);
 		expect(git(clone, "rev-parse", branch)).toBe(queued);
-		expect(git(outbox, "for-each-ref")).toBe("");
-		expect(git(remote, "for-each-ref")).toBe("");
+		expect(git(outbox, "for-each-ref", "--format=%(refname)")).toBe(laneRef);
+		expect(git(remote, "for-each-ref", "--format=%(refname)")).toBe(laneRef);
 	});
 });
 
@@ -342,8 +349,9 @@ test("a conflicting recovery branch leaves the rejected commit queued until it c
 		const branch = "neuve-recovered-" + queued;
 		git(clone, "branch", branch);
 		const notices: string[] = [];
-		await expect(forward(undefined, text => notices.push(text))).rejects.toThrow();
+		const messages = await forward(undefined, text => notices.push(text));
 		expect(notices).toEqual([expect.stringContaining(branch)]);
+		expect(messages).toEqual(notices);
 		expect(git(clone, "rev-parse", branch)).toBe(head);
 		expect(git(outbox, "rev-parse", laneRef)).toBe(queued);
 		git(clone, "branch", "-m", branch, "other");
