@@ -88,7 +88,7 @@ import { metadata, MetadataDoc, validateName } from "./metadata";
 import { sameModel } from "./models";
 import { measuredContext, ModelSettings, OwnerInputDoc, PendingModelDoc, type ModelSelection, type ModelSettingsOptions } from "./model-settings";
 import { modelNamedByOwner, modelTool } from "./model-tool";
-import { storageTool, type ManageStorage } from "./storage-tool";
+import { STORAGE_TOOL, storageTool, type ManageStorage } from "./storage-tool";
 import { Plans, PlansDoc, type PlanCommentReceipt, type PlanFiles, type PlansState } from "./plan";
 import {
 	changePlanComment, discardPlanCommentBatch, keepPlanComment, KEPT_PLAN_REPLIES_REASON, planCommentAnswers, planCommentBatch,
@@ -2158,6 +2158,8 @@ export class Channel {
 		const { people } = this.#options;
 		const messages = people ? view.messages.map(message => room.attributed(message, true)) : view.messages;
 		for (const segment of segments(messages, !!live?.run)) {
+			// Caption and recap models see tool status only. A declined storage request also completes successfully.
+			if (segment.groups.some(group => group.calls.some(call => call.name === STORAGE_TOOL))) continue;
 			for (const [index, group] of segment.groups.entries()) {
 				const key = group.calls[0]!.id;
 				if (!isStale(group, captions[key])) continue;

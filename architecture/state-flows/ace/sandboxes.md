@@ -107,6 +107,7 @@ sequenceDiagram
 | Behaviour | How to reach it | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- | --- |
 | Inspection grants no write | Ask about storage, deny a proposed budget, then approve a fresh request | Settings changes only after the second answer | [Chat integration tests](../../../apps/neuve-host/tests/chat-lanes.test.ts) check the owner and reject an unverified answer | [The gateway](../../../apps/neuve-host/src/gateway.ts) verifies the caller. [The channel tool](../../../packages/channel/src/storage-tool.ts) checks the turn and [approval state](../../../packages/channel/src/approvals.ts) |
+| The approval card records each decision | Request a folder and budget in the same message | Each change has its own card. The chat shows the host decisions and the agent's answer | [Routing tests](../../../packages/channel/tests/routing.test.ts) check that storage calls stay out of automatic captions and recaps | [The channel](../../../packages/channel/src/channel.ts) skips summaries for a turn with storage calls because tool status alone cannot tell whether a change was approved |
 | The main agent reaches the same operations as the owner | Ask to prune one worktree | The chosen checkout disappears and the branch stays | [The runtime handoff](../../../packages/harness/tests/chat-runtime/runtime-tools.test.ts) checks tool availability with native agents | [The host adapter](../../../apps/neuve-host/src/storage.ts) uses [the Settings dispatch](../../../apps/neuve-host/src/gateway-extensions.ts) |
 
 ## Starting a guest

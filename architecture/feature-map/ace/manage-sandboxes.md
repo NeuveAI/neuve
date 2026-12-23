@@ -20,7 +20,7 @@ See which chats use space on each drive. Choose where new work goes, limit sandb
 
 ## How an agent reaches it
 
-In an attended main chat on your own host, with teammate agent access off, ask “Which worktrees and sandboxes are using space on my external drive?” The main agent can inspect both lists, explain why an item is protected and propose changes. Ask “Set the sandbox budget to 40 GiB” or “Prune the clean worktrees for this project.” Review the host's description of the change and choose **Allow** or **Deny**. Each change needs its own answer.
+In an attended main chat on your own host, with teammate agent access off, ask “Which worktrees and sandboxes are using space on my external drive?” The main agent can inspect both lists, explain why an item is protected and propose changes. Ask “Set the sandbox budget to 40 GiB” or “Prune the clean worktrees for this project.” Review the host's description of the change and choose **Allow** or **Deny**. Each change needs its own answer. The approval cards show your decisions alongside the agent's reply.
 
 Use a private project for storage questions. Anyone who can read the chat can also read storage details in its history, including paths and branch names from other projects.
 

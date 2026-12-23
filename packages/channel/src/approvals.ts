@@ -8,6 +8,7 @@ import type { PersonWaits } from "./questions";
 import { commandDecision } from "./permissions";
 import type { Log } from "./log";
 import { isAgent } from "./room";
+import { STORAGE_TOOL } from "./storage-tool";
 
 export const ATTENDED_SECTION = "neuve.chat.request-attended";
 export const ApprovalRequestsDoc = defineDoc<ApprovalRequestsState>(ApprovalRequestsDefinition);
@@ -172,7 +173,7 @@ export class Approvals {
 				doc.requests.push({
 					requestId, callId, input, openedAt: Date.now(), state: { kind: "open" },
 					...("message" in input
-						? { toolName: "manage_storage", asked: { kind: "server-prompt", server: "Storage", ...input } as const }
+						? { toolName: STORAGE_TOOL, asked: { kind: "server-prompt", server: "Storage", ...input } as const }
 						: { work: "command" as const, asked: { kind: "command", ...input } as const }),
 				});
 			}, context);

@@ -5,7 +5,7 @@ import type { Approvals } from "./approvals";
 import { activeInput, OwnerInputDoc } from "./model-settings";
 import { toolArguments } from "./tool-arguments";
 
-const name = "manage_storage";
+export const STORAGE_TOOL = "manage_storage";
 const location = z.enum(["worktrees", "sandboxes", "projects", "team"]);
 const selection = {
 	kind: z.enum(["worktrees", "sandboxes"]),
@@ -33,11 +33,11 @@ export function storageTool(manage: ManageStorage, approvals: Approvals, private
 				if (api.conversationId === ROOT_CONVERSATION_ID && privateChat()
 					&& (await api.snapshot(OwnerInputDoc, api.conversationId, context))?.input?.localOwner) return;
 				return { messages: messages.map(message => message.role === "system" && message.toolsAdded
-					? { ...message, toolsAdded: message.toolsAdded.filter(tool => tool.name !== name) } : message) };
+					? { ...message, toolsAdded: message.toolsAdded.filter(tool => tool.name !== STORAGE_TOOL) } : message) };
 			},
 		})],
 		tools: [defineTool({
-			...toolArguments(name, schema),
+			...toolArguments(STORAGE_TOOL, schema),
 			description: "Inspect this host's worktrees and microVM sandboxes, choose storage folders, set a sandbox budget, turn microVMs on or off, prune clean items or purge after saving drafts. Inspect before cleanup. Only request changes the local owner asks for. Each change needs their approval. Report kept items and partial measurements. Never retry a declined action.",
 			executionMode: "sequential",
 			replay: "unsafe",
