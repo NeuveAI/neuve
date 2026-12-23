@@ -1080,6 +1080,30 @@ test.each(["worktrees", "isolates"] as const)("scope reads with %s reach the hos
 	}
 });
 
+async function approveRevisionDuringWork(run: Awaited<ReturnType<typeof setup>>, chat: number) {
+	const live = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	try {
+		run.fixture.script(async () => {
+			live.resolve();
+			await release.promise;
+			return fauxAssistantMessage("Ready for fixes.");
+		});
+		const submission = await wake(run, "Review requested changes.", chat);
+		await live.promise;
+		const revision = await run.draft(revisedText);
+		await run.approve(revision);
+		const first = await buildAt(run.watch, 0, "started");
+		expect((await buildAt(run.watch, 1, "delivered")).state).toMatchObject({ to: first.id });
+		release.resolve();
+		await run.fixture.request({ op: "wait", submission });
+		await until(() => run.fixture.channel.isIdle());
+		return revision;
+	} finally {
+		release.resolve();
+	}
+}
+
 // An agent can read again in the same round or during fixes after a plan revision.
 test("later and fix-round reads name the approved plan again", async () => {
 	const named: string[] = [];
@@ -1093,30 +1117,13 @@ test("later and fix-round reads name the approved plan again", async () => {
 	expect((await askScope(run, chat, "First read")).error).toBe(false);
 	await writeFile(originalPath!, "Changed outside the channel.");
 	expect((await askScope(run, chat, "Later read")).error).toBe(false);
-	const live = Promise.withResolvers<void>();
-	const release = Promise.withResolvers<void>();
-	try {
-		run.fixture.script(async () => {
-			live.resolve();
-			await release.promise;
-			return fauxAssistantMessage("Ready for fixes.");
-		});
-		const submission = await wake(run, "Review requested changes.", chat);
-		await live.promise;
-		const revision = await run.draft(revisedText);
-		await run.approve(revision);
-		release.resolve();
-		await run.fixture.request({ op: "wait", submission });
-		await until(() => run.fixture.channel.isIdle());
-		const result = await askScope(run, chat, "Fix-round read");
-		expect(result.error).toBe(false);
-		const label = `${plan.title} (${plan.hash})`;
-		expect(JSON.parse(result.text).scope).toEqual([{ title: label, ref: { path: label } }]);
-		expect(result.text).not.toContain(run.plans);
-		expect(named).toEqual([planText, planText, revisedText]);
-	} finally {
-		release.resolve();
-	}
+	await approveRevisionDuringWork(run, chat);
+	const result = await askScope(run, chat, "Fix-round read");
+	expect(result.error).toBe(false);
+	const label = `${plan.title} (${plan.hash})`;
+	expect(JSON.parse(result.text).scope).toEqual([{ title: label, ref: { path: label } }]);
+	expect(result.text).not.toContain(run.plans);
+	expect(named).toEqual([planText, planText, revisedText]);
 });
 
 // Closing after the memo commit but before the tool result forces pi to re-enter the original call.
@@ -2352,7 +2359,31 @@ test("with isolates, agent_land refuses an agent's ref that does not descend fro
 	expect(doors.landed).toEqual([]);
 });
 
-test("a hosted plan retries a failed landing push and gives its reviewer the landed branch and proof range", async () => {
+test("an older hosted branch cannot be retried through a different plan's implementer", async () => {
+	const doors = door();
+	const run = await setup({ isolates: doors.isolates, people: () => ({ [OWNER]: "Casey Lee" }) });
+	const { fixture } = run;
+	const { chat, plan } = await startBuild(run);
+	const { branch } = run.worktrees[0]!;
+	const next = await run.draft(revisedText);
+	fixture.script(fauxAssistantMessage("Ready."));
+	await run.approve(next);
+	const other = await buildAt(run.watch, 1, "started");
+	await until(() => fixture.channel.isIdle());
+	expect(other.branch).not.toBe(branch);
+	const head = await doors.commit(fixture.project, chat, branch, "README.md", "First plan\n");
+	fixture.script(tool("agent_land", {}, "first"), fauxAssistantMessage("Noted."), fauxAssistantMessage("Noted."));
+	await fixture.request({ op: "wait", submission: await wake(run, "Land.", chat) });
+	const notice = await run.watch.until("message", event => event.text.includes("could not push"));
+	expect(notice.text).toContain(`branch ${branch} after landing ${head}`);
+	expect(notice.text).toContain(JSON.stringify(plan.title));
+	expect(notice.text).not.toContain(JSON.stringify(next.title));
+	expect(notice.text).toContain("different branch");
+	expect(notice.text).not.toContain("agent_message");
+	expect(git(fixture.project, "rev-parse", branch).trim()).toBe(head);
+});
+
+test.each(["original plan", "approved revision"])("a hosted plan retries a failed landing push and gives its reviewer the landed branch and proof range (%s)", async mode => {
 	const doors = door();
 	const run = await setup({
 		isolates: doors.isolates, people: () => ({ [OWNER]: "Casey Lee" }),
@@ -2372,6 +2403,7 @@ test("a hosted plan retries a failed landing push and gives its reviewer the lan
 	expect(brief).toContain("agent_land");
 	expect(brief).toContain("agent_start");
 	expect(brief).not.toMatch(/pull request|Load the Neuve skill|git push/i);
+	const approved = mode === "approved revision" ? await approveRevisionDuringWork(run, chat) : plan;
 	const { branch } = run.worktrees[0]!;
 	const privateMarker = "private-controller-origin";
 	const origin = join(fixture.root, privateMarker);
@@ -2387,7 +2419,7 @@ test("a hosted plan retries a failed landing push and gives its reviewer the lan
 	const notice = await run.watch.until("message", event => event.text.includes("could not push"));
 	expect(notice.text).toContain(`branch ${branch} after landing ${head}`);
 	expect(notice.text).not.toContain(privateMarker);
-	expect(notice.text).toContain(`this chat's approved plan ${JSON.stringify(plan.title)}`);
+	expect(notice.text).toContain(`this chat's approved plan ${JSON.stringify(approved.title)}`);
 	expect(notice.text).toContain("latest approved plan");
 	expect(notice.text).toContain("agent_message");
 	expect(notice.text).toContain("agent_land");

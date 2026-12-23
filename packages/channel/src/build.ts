@@ -351,8 +351,18 @@ function buildRefusal(state: Build["state"]["kind"]): string | undefined {
 
 const refusedBySharing = (state: Build["state"]) => state.kind === "unavailable" && state.reason === "shared";
 
+function latestApproval(plans: readonly StoredPlan[] | undefined) {
+	return plans?.findLast(({ plan }) => plan.state === "approved");
+}
+
+/** An approved revision can share the running build's branch and agents. */
+function buildForPlan(records: BuildsState["records"], chat: ConversationId, hash: string) {
+	const record = records[buildId(chat, hash)];
+	return record?.build.state.kind === "delivered" ? records[record.build.state.to] : record;
+}
+
 async function approvedPlan(plans: readonly StoredPlan[] | undefined) {
-	const stored = plans!.findLast(({ plan }) => plan.state === "approved")!;
+	const stored = latestApproval(plans)!;
 	const { file, plan: { title, hash }, text } = stored;
 	return { file, title, hash, text: await checkedPlanText(hash, text) };
 }
@@ -882,7 +892,7 @@ export class Builds {
 		for (const record of Object.values(records)) {
 			const { build } = record;
 			if (!refusedBySharing(build.state)) continue;
-			const current = (await tx.doc(PlansDoc)).chats[build.chat]?.findLast(({ plan }) => plan.state === "approved")?.plan;
+			const current = latestApproval((await tx.doc(PlansDoc)).chats[build.chat])?.plan;
 			if (current?.hash !== build.plan.hash || !current.approved || !this.options.canInvoke(current.approved.by, shared)) continue;
 			await this.#admit(tx, records, record);
 			resumed.push(build.id);
@@ -1222,10 +1232,9 @@ export class Builds {
 			if (!caller) {
 				const plans = (await tx.doc(PlansDoc)).chats[chat];
 				if (!plans?.length) return { refusal: "Only the chat that drafted a plan, or one of its agents, can ask the host to start another agent." };
-				const approved = plans.findLast(({ plan }) => plan.state === "approved");
+				const approved = latestApproval(plans);
 				if (!approved) return { refusal: "A person must approve the plan before the host starts any agent for it." };
-				record = records[buildId(chat, approved.plan.hash)];
-				if (record?.build.state.kind === "delivered") record = records[record.build.state.to];
+				record = buildForPlan(records, chat, approved.plan.hash);
 			}
 			if (!record) return { refusal: "The host could not find the plan's build." };
 			const { build, starts } = record;
@@ -1439,16 +1448,24 @@ export class Builds {
 			const planningChat = chat as ConversationId;
 			const requestId = `${messagePrefix}push-failed:${JSON.stringify([build, branch, head])}`;
 			await this.harness.commit(async tx => {
-				const { messages } = await tx.doc(BuildsDoc);
+				const { messages, records } = await tx.doc(BuildsDoc);
 				if (messages.some(row => row.requestId === requestId)) return;
-				const part = this.agent(from)?.part;
-				const text = `Git could not push branch ${branch} after landing ${head}.\n` +
-					`This branch holds work from this chat's approved plan ${JSON.stringify(record.build.plan.title)}.\n${detail}\n` +
-					(this.options.hosted
-						? `If this is still the latest approved plan after the operator restores access, use ${AGENT_MESSAGE_TOOL} to ask the implementer${part ? ` for ${JSON.stringify(part)}` : ""} to call ${AGENT_LAND_TOOL} again.`
-						: "The host retries the push after each turn by this plan's agents. " +
-							"Once the person restores this project's access to its GitHub remote, message any of them with agent_message. " +
-							"The push and draft pull request follow that turn. Do not push the branch from a shell.");
+				let text = `Git could not push branch ${branch} after landing ${head}.\n`;
+				if (this.options.hosted) {
+					const approved = latestApproval((await tx.doc(PlansDoc)).chats[planningChat])?.plan;
+					if (approved && buildForPlan(records, planningChat, approved.hash)?.build.id === build) {
+						const part = this.agent(from)?.part;
+						text += `This branch belongs to this chat's approved plan ${JSON.stringify(approved.title)}.\n${detail}\n` +
+							`If the latest approved plan still uses this branch after the operator restores access, use ${AGENT_MESSAGE_TOOL} to ask the implementer${part ? ` for ${JSON.stringify(part)}` : ""} to call ${AGENT_LAND_TOOL} again.`;
+					} else {
+						text += `This branch began with the earlier approved plan ${JSON.stringify(record.build.plan.title)}.\n${detail}\n` +
+							"Do not ask the implementer on a different branch to retry. Have the operator check this branch and commit.";
+					}
+				} else {
+					text += `${detail}\nThe host retries the push after each turn by this plan's agents. ` +
+						"Once the person restores this project's access to its GitHub remote, message any of them with agent_message. " +
+						"The push and draft pull request follow that turn. Do not push the branch from a shell.";
+				}
 				messages.push({ requestId, message: { build, from, to: planningChat, at: Date.now(), text } });
 			}, context);
 			const delivery = this.#track(host.share(requestId, () => this.#deliverMessage(requestId)).catch(error =>
@@ -1512,10 +1529,8 @@ export class Builds {
 			if (existing) return { build: existing.message.build };
 			const sender = this.agent(from);
 			const plans = sender ? undefined : (await tx.doc(PlansDoc)).chats[from];
-			const latest = (plans?.findLast(({ plan }) => plan.state === "approved") ?? plans?.at(-1))?.plan;
-			let record = sender ? records[sender.build] : latest && records[buildId(from, latest.hash)];
-			// Approved revisions reuse the preceding build's agents, as recorded at approval.
-			if (!sender && record?.build.state.kind === "delivered") record = records[record.build.state.to];
+			const latest = (latestApproval(plans) ?? plans?.at(-1))?.plan;
+			const record = sender ? records[sender.build] : latest && buildForPlan(records, from, latest.hash);
 			if (!record && (sender || !latest)) return { refusal: "Only the chat that drafted a plan, or one of its agents, can message that plan's agents." };
 			const blocked = record && buildRefusal(record.build.state.kind);
 			if (blocked) return { refusal: blocked };
