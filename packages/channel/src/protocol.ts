@@ -467,6 +467,7 @@ export const AGENT_LAND_TOOL = "agent_land";
 /** The tool by which a build's agent or its planning chat sends free text to its agents. */
 export const AGENT_MESSAGE_TOOL = "agent_message";
 export const AGENT_MODEL_TOOL = "set_agent_model";
+export const STORAGE_TOOL = "manage_storage";
 
 /**
  * What `AGENT_MESSAGE_TOOL` takes: the recipient by its role and part within the sender's build

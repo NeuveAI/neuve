@@ -3,9 +3,9 @@ import { z } from "zod";
 
 import type { Approvals } from "./approvals";
 import { activeInput, OwnerInputDoc } from "./model-settings";
+import { STORAGE_TOOL } from "./protocol";
 import { toolArguments } from "./tool-arguments";
 
-export const STORAGE_TOOL = "manage_storage";
 const location = z.enum(["worktrees", "sandboxes", "projects", "team"]);
 const selection = {
 	kind: z.enum(["worktrees", "sandboxes"]),

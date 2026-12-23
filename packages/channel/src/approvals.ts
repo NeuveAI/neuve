@@ -3,12 +3,11 @@ import type { Context } from "@earendil-works/chord";
 import type { SystemMessage } from "@earendil-works/pi-ai";
 import type { SessionPolicy } from "@neuve/runtime";
 import { AgentDoc, ToolTask, defineDoc, defineExtension, GenerationTask, hook, type ConversationId, type Harness } from "@earendil-works/pi-durable";
-import { ApprovalRequestsDefinition, ChannelRefusal, type ApprovalRequest, type ApprovalRequestsState, type ChannelPermissions, type Event, type Request } from "./protocol";
+import { ApprovalRequestsDefinition, ChannelRefusal, STORAGE_TOOL, type ApprovalRequest, type ApprovalRequestsState, type ChannelPermissions, type Event, type Request } from "./protocol";
 import type { PersonWaits } from "./questions";
 import { commandDecision } from "./permissions";
 import type { Log } from "./log";
 import { isAgent } from "./room";
-import { STORAGE_TOOL } from "./storage-tool";
 
 export const ATTENDED_SECTION = "neuve.chat.request-attended";
 export const ApprovalRequestsDoc = defineDoc<ApprovalRequestsState>(ApprovalRequestsDefinition);
