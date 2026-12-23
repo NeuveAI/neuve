@@ -101,7 +101,7 @@ export type IsolateOptions = {
 	door?: {
 		/** Called after each push that left the chat's ref in the mirror, so commits a failed call left behind arrive with the next. */
 		arrived(push: Arrival): Promise<void>;
-		/** Forwards the outbox after the chat's commits have reached the project. */
+		/** Refuses old rewrites on resume. Forwards new pushes after the chat's commits reach the project. */
 		outbox?(outbox: Outbox): Promise<string[]>;
 	};
 	log: Log;
@@ -115,12 +115,14 @@ export type Outbox = {
 	chat: number;
 	cwd: string;
 	lines: string;
+	/** Only refuse a previous worker's pending forced update, before the chat can issue a fresh push. */
+	resuming?: boolean;
 	/** Saves an outbox refusal before it is reported. */
 	refused?(text: string): void | Promise<void>;
 	move(ref: string, expected: string, next?: string): Promise<boolean>;
 	/** Records this force attempt before the host reads its lease. A repeated or unreadable update cannot proceed. */
 	beginForce(ref: string, tip: string): Promise<boolean>;
-	/** Marks the update that set `ref` to `tip` as forwarded, so it is never read again. */
+	/** Marks a forwarded or rolled-back update as handled, so it is never read again. */
 	mark(ref: string, tip: string): Promise<void>;
 };
 
@@ -502,7 +504,8 @@ export const WORK_SCRIPT = [
  * when the clone was made or first pushed), so every push since counts, not only the last. A ref
  * that moved during the read waits for the next call, as does a clone whose HEAD no longer matches
  * the commit sent through the door. An update the host already forwarded, marked by
- * MARK_OUTBOX_SCRIPT, is never printed again.
+ * MARK_OUTBOX_SCRIPT, is never printed again. On resume, print only a pending rewrite of the lane
+ * in "$3". Its commit may still be in the guest alone, so check ancestry there before any shell runs.
  */
 export const OUTBOX_SCRIPT = [
 	"set -e",
@@ -511,14 +514,15 @@ export const OUTBOX_SCRIPT = [
 	"refs=$(git --git-dir=\"$outbox\" for-each-ref --format='%(refname) %(objectname)')",
 	'entries=$(printf "%s\\n" "$refs" | while read -r ref tip; do',
 	'	[ -n "$ref" ] || continue',
+	'	[ -z "${3-}" ] || [ "$ref" = "$3" ] || continue',
 	'	log="$outbox/logs/$ref"',
 	'	if [ -s "$log" ]; then',
-	'		last=$(tail -n 1 "$log") || continue',
+	'		last=$(tail -n 1 "$log") || exit 1',
 	'		read -r old new rest <<EOF',
 	'$last',
 	'EOF',
-	'		[ "$new" = "$tip" ] || continue',
-	'		mark=$(git --git-dir="$outbox" config --get "neuve.$ref.forwarded" || true)',
+	'		[ "$new" = "$tip" ] || { [ -z "${3-}" ] && continue; exit 1; }',
+	'		mark=$(git --git-dir="$outbox" config --local --default "" --get "neuve.$ref.forwarded")',
 	'		[ "$last" != "$mark" ] || continue',
 	'		at=$([ -n "$mark" ] && grep -nxF -- "$mark" "$log" | tail -n 1 | cut -d: -f1 || true)',
 	'		if [ -n "$at" ]; then from=$(sed -n "${at}p" "$log"); else from=$(head -n 1 "$log"); fi',
@@ -529,11 +533,20 @@ export const OUTBOX_SCRIPT = [
 	'	else',
 	'		old=$(printf "%0*d" "${#tip}" 0)',
 	'	fi',
+	'	if [ -n "${3-}" ]; then',
+	'		[ -n "$(printf %s "$old" | tr -d 0)" ] || continue',
+	'		git --no-replace-objects --git-dir="$outbox" merge-base --is-ancestor "$old" "$tip" && continue',
+	'		[ "$?" = 1 ] || exit 1',
+	'	fi',
 	'	printf "%s %s %s\\n" "$ref" "$tip" "$old"',
 	'done)',
 	'[ -z "${2-}" ] || [ "$(git rev-parse --verify HEAD)" = "$2" ] || exit 0',
 	'[ -z "$entries" ] || printf "%s\\n" "$entries"',
 ].join("\n");
+
+const pendingForce = 'pending=$(git --git-dir="$outbox" config --local --default "" --get "neuve.$2.force")';
+// Only consume the attempt we saw. Git exits 5 when the value has already changed or gone.
+const clearForce = 'if [ -n "$pending" ]; then git --git-dir="$outbox" config --local --fixed-value --unset "neuve.$2.force" "$pending" || [ "$?" = 5 ]; fi';
 
 /** Updates or deletes an unchanged outbox ref. Exit status 2 means the rollback commit is missing. */
 export const MOVE_OUTBOX_SCRIPT = [
@@ -541,42 +554,46 @@ export const MOVE_OUTBOX_SCRIPT = [
 	'cd "$1"',
 	'outbox=.git/neuve-outbox',
 	'[ -d "$outbox" ] || exit 1',
+	pendingForce,
 	'if [ -n "$4" ]; then',
 	'	git --git-dir="$outbox" cat-file -e "$4^{commit}" 2>/dev/null || exit 2',
 	'	git --git-dir="$outbox" update-ref --no-deref -- "$2" "$4" "$3"',
 	'else',
 	'	git --git-dir="$outbox" update-ref --no-deref -d -- "$2" "$3"',
 	'fi',
+	clearForce,
 ].join("\n");
 
 /**
- * A rollback and a fresh push can produce identical reflog lines in the same second.
- * Only a later position in this outbox's reflog can start another force attempt.
+ * Until a force attempt is accepted or rolled back, a plain push can extend it in the guest.
+ * Neither that commit nor any descendant implies a new request to replace the remote's history.
  */
 export const BEGIN_FORCE_SCRIPT = [
 	'set -e',
 	'cd "$1"',
 	'outbox=.git/neuve-outbox',
-	'key="neuve.$2.force"',
-	'bytes=$(wc -c < "$outbox/logs/$2")',
-	'previous=$(git --git-dir="$outbox" config --local --type=int --default 0 --get "$key")',
-	'[ "$previous" -ge 0 ] && [ "$bytes" -gt "$previous" ] || exit 1',
+	pendingForce,
+	'if [ -n "$pending" ]; then',
+	'	case "$pending" in *[!0-9a-f]*) exit 1 ;; esac',
+	'	[ "${#pending}" = "${#3}" ] || exit 1',
+	'	git --no-replace-objects --git-dir="$outbox" merge-base --is-ancestor "$pending" "$3" && exit 1',
+	'	[ "$?" = 1 ] || exit 1',
+	'fi',
 	'current=$(git --git-dir="$outbox" show-ref --verify --hash "$2")',
 	'[ "$current" = "$3" ] || exit 1',
-	'git --git-dir="$outbox" config --local --type=int "$key" "$bytes"',
+	'git --git-dir="$outbox" config --local "neuve.$2.force" "$3"',
 ].join("\n");
 
-/** Marks the outbox update that set `$2` to `$3` as forwarded, unless a newer push replaced it. */
+/** Mark the handled tip even when a newer push arrived while the host was waiting for the remote. */
 export const MARK_OUTBOX_SCRIPT = [
 	'set -e',
 	'cd "$1"',
 	'outbox=.git/neuve-outbox',
-	'last=$(tail -n 1 "$outbox/logs/$2")',
-	'read -r old new rest <<EOF',
-	'$last',
-	'EOF',
-	'[ "$new" = "$3" ] || exit 0',
+	'last=$(grep -E "^[^ ]+ $3 " "$outbox/logs/$2" | tail -n 1)',
+	'[ -n "$last" ] || exit 1',
 	'git --git-dir="$outbox" config "neuve.$2.forwarded" "$last"',
+	'pending=$3',
+	clearForce,
 ].join("\n");
 
 /** The file calls that can change what a clone's working tree holds. */
@@ -1253,6 +1270,14 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			const there = (await run([...cli, "exec", this.name, "test", "-e", `${cwd}/.git`], undefined, signal)).code === 0;
 			const plan = hosted && cwd !== project && planRef?.(this.chat, cwd);
 			if (there && plan) await fetchInto(this.mirror, project, signal, `+${plan}:${plan}`);
+			const push = pushBranch(lanes, cwd);
+			const forward = door?.outbox;
+			if (there && push && forward) {
+				const output: PushLine[] = [];
+				await this.#queuePush(cwd, () => this.#forwardOutbox(cwd, { resume: push }, output, forward));
+				this.#keepPushText(cwd, output);
+				signal.throwIfAborted();
+			}
 			const found = await saved(snapshotKey(lanes, channel, this.chat, cwd));
 			if (there && !found) return false;
 			// A clone restored from that snapshot holds its work, so the snapshot is not left behind.
@@ -1274,7 +1299,6 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			if (hosted && branch && plan !== `refs/heads/${branch}`) heads.push(`+${commit}:refs/heads/${branch}`);
 			await fetchInto(mirror, from, signal, `+${hosted ? commit : "HEAD"}:refs/neuve/isolates/${this.name}`, ...heads);
 			let published: Parameters<typeof cloneScript>[1];
-			const push = pushBranch(lanes, cwd);
 			if (push) {
 				const tracking = `refs/remotes/origin/${push}`;
 				const { stdout } = await run(["git", "-C", project, "rev-parse", "--verify", "--quiet", `${tracking}^{commit}`], undefined, signal);
@@ -1914,7 +1938,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				if (after !== undefined) await door.arrived({ ...result, chat: this.chat, cwd, mirror, after });
 				stage = "outbox";
 				signal.throwIfAborted();
-				if (after !== undefined && door.outbox) await this.#forwardOutbox(cwd, after, output, door.outbox);
+				if (after !== undefined && door.outbox) await this.#forwardOutbox(cwd, { head: after }, output, door.outbox);
 				signal.throwIfAborted();
 				stage = "work";
 				report(refusal);
@@ -1931,11 +1955,14 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			}
 		}
 
-		async #forwardOutbox(cwd: string, head: string, output: PushLine[], forward: (outbox: Outbox) => Promise<string[]>) {
+		async #forwardOutbox(cwd: string, scan: { head: string } | { resume: string }, output: PushLine[], forward: (outbox: Outbox) => Promise<string[]>) {
 			const signal = this.#cut.signal;
-			const result = await run([...cli, "exec", this.name, "sh", "-c", OUTBOX_SCRIPT, "sh", cwd, head], undefined, signal);
+			const resuming = "resume" in scan;
+			const args = resuming ? ["", `refs/heads/${scan.resume}`] : [scan.head];
+			const result = await run([...cli, "exec", this.name, "sh", "-c", OUTBOX_SCRIPT, "sh", cwd, ...args], undefined, signal);
 			if (result.code !== 0) {
 				log("warn", "isolate.outbox.unread", { chat: this.chat, cwd, stderr: result.stderr.trim() });
+				if (resuming) throw new Error("Could not check pending pushes before resuming the lane.");
 				output.push({ text: "\nCould not read the push outbox.\n" });
 				return;
 			}
@@ -1946,6 +1973,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				cwd,
 				chat: this.chat,
 				lines: result.stdout,
+				resuming,
 				refused: async (reason) => {
 					if (refusals.has(reason)) return;
 					const text = `\n${boundPushOutput(redactNeuveOutput(reason, store ? [store.directory] : []), "", 1998)}\n`;
@@ -1960,7 +1988,8 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				move: async (ref, expected, next) => {
 					const command = [...cli, "exec", this.name, "sh", "-c", MOVE_OUTBOX_SCRIPT, "sh", cwd, ref, expected, next ?? ""];
 					let moved = await run(command);
-					if (moved.code === 2 && next) {
+					// A resume rollback uses the guest's own base. It must never fetch a guest-supplied object from the host.
+					if (!resuming && moved.code === 2 && next) {
 						const tracking = `refs/remotes/origin/${ref.slice("refs/heads/".length)}`;
 						try {
 							await fetchInto(this.mirror, project, closing.signal, `+${next}:${tracking}`);
@@ -1970,13 +1999,17 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 						}
 					}
 					if (moved.code !== 0) log("debug", "isolate.outbox.not-moved", { cwd, ref, stderr: moved.stderr.trim() });
+					if (resuming && moved.code !== 0) throw new Error("Could not roll back a pending force push before resuming the lane.");
 					return moved.code === 0;
 				},
 				beginForce: async (ref, tip) =>
 					(await run([...cli, "exec", this.name, "sh", "-c", BEGIN_FORCE_SCRIPT, "sh", cwd, ref, tip], undefined, signal)).code === 0,
 				mark: async (ref, tip) => {
 					const marked = await run([...cli, "exec", this.name, "sh", "-c", MARK_OUTBOX_SCRIPT, "sh", cwd, ref, tip], undefined, signal);
-					if (marked.code !== 0) log("warn", "isolate.outbox.unmarked", { chat: this.chat, cwd, ref, stderr: marked.stderr.trim() });
+					if (marked.code !== 0) {
+						log("warn", "isolate.outbox.unmarked", { chat: this.chat, cwd, ref, stderr: marked.stderr.trim() });
+						if (resuming) throw new Error("Could not mark a pending force push as handled before resuming the lane.");
+					}
 				},
 			}).catch((error: unknown) => {
 				output.push(...refusals.values());

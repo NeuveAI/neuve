@@ -62,10 +62,10 @@ async function remoteTip(project: string, ref: string, tracking: string): Promis
 }
 
 /** Forwards only the arrived commits of the lane this chat holds and rolls refused updates back to the remote tip. */
-export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines, move, beginForce, mark, refused, log, holder, closing, coordinates }: ForwardOutbox): Promise<string[]> {
+export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines, resuming, move, beginForce, mark, refused, log, holder, closing, coordinates }: ForwardOutbox): Promise<string[]> {
 	if (closing?.()) return [];
 	const branch = pushBranch(lanes, cwd);
-	const held = branch === undefined ? undefined : await holder(cwd).then(held => ({ held }), () => undefined);
+	const held = resuming || branch === undefined ? undefined : await holder(cwd).then(held => ({ held }), () => undefined);
 	const arrived = chatRefs(channel, chat, cwd).head;
 	const ancestor = async (before: string, after: string) =>
 		(await hostGit(project, ["merge-base", "--is-ancestor", before, after], undefined, gitEnv)).status === 0;
@@ -75,12 +75,14 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 		output.push(message);
 	};
 	// A channel that closes during Git or while recording the refusal cannot tell the chat to retry.
-	const refuse = async (ref: string, message: string, tip?: string, forwarded?: string) => {
+	const refuse = async (ref: string, message: string, tip?: string, rollback?: string) => {
 		if (closing?.()) return;
 		await refused?.(message);
 		if (closing?.()) return;
 		report(false, ref, message);
-		if (tip) await move(ref, tip, forwarded);
+		if (!tip) return;
+		const moved = await move(ref, tip, rollback);
+		if (resuming && moved && rollback) await mark(ref, rollback);
 	};
 	for (const line of lines.trimEnd().split("\n")) {
 		if (closing?.()) break;
@@ -99,6 +101,11 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 		const forwarded = await acceptedTip();
 		if (tip === forwarded) {
 			await mark(ref, tip);
+			continue;
+		}
+		if (resuming) {
+			// Restore the guest's base even when its first push and amendment both predate publication.
+			await refuse(ref, `Force push refused. The request to replace ${branch} was still pending when this lane resumed. Check the remote branch, then push again if you still intend to replace its history.`, tip, old);
 			continue;
 		}
 		if (held?.held !== chat) {
