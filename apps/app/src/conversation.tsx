@@ -36,7 +36,7 @@ import { commentSends, commentWords } from "./plan-comments";
 import { mergePlan, readAgain, usePulls } from "./pull";
 import { pendingQuestion, Question } from "./question";
 import { newestReview, reviewActions, reviewTab, finishedReviews, withCards } from "./review-card";
-import { AGENT, credit, linkedFile, sources, toEvents } from "./timeline";
+import { AGENT, chatNames, credit, linkedFile, sources, toEvents } from "./timeline";
 import { type TurnRetry, useTranscript, useTyping } from "./transcript";
 import { Usage } from "./usage";
 
@@ -110,6 +110,7 @@ export function Conversation(
 	const locked = beside || readOnly(id, chat, transcript.live ? transcript.builds : known?.list ?? []);
 	const model = chat?.model || channel.model;
 	const people = useSyncExternalStore(host.subscribe, () => host.people);
+	const names = useMemo(() => chatNames(transcript.items, people), [transcript.items, people]);
 	// This app's own host, or the peer host relaying this channel to it, stopped answering.
 	const stalled = useSyncExternalStore(host.subscribe, () => host.stalled);
 	const notice = stalled
@@ -144,10 +145,10 @@ export function Conversation(
 		() =>
 			planCards(
 				transcript.plans,
-				(author) => author === user ? "you" : people[author] || unnamed(author),
+				(author) => author === user ? "you" : names[author] || unnamed(author),
 				{ builds: started, channel, user, shared: transcript.shared },
 			),
-		[transcript.plans, user, people, started, channel, transcript.shared],
+		[transcript.plans, user, names, started, channel, transcript.shared],
 	);
 	const planned = transcript.plans.length > 0;
 	const agents = useMemo(() => agentAuthors(transcript.builds), [transcript.builds]);
@@ -167,8 +168,8 @@ export function Conversation(
 		// `moved` is the part of `started` that can change a pull request.
 	}, [moved, channel.repo]);
 	const builds = useMemo(
-		() => buildCards(started, id, (author) => author === user ? "you" : people[author] || unnamed(author), pulls, plans),
-		[started, id, user, people, pulls, plans],
+		() => buildCards(started, id, (author) => author === user ? "you" : names[author] || unnamed(author), pulls, plans),
+		[started, id, user, names, pulls, plans],
 	);
 	const asking = useMemo(
 		() =>
@@ -182,9 +183,9 @@ export function Conversation(
 	const approvals = useMemo(
 		() =>
 			shownApprovals(transcript.approvals, transcript.items, transcript.older).map((request) =>
-				approvalView(request, (author) => author === user ? "you" : people[author] || unnamed(author))
+				approvalView(request, (author) => author === user ? "you" : names[author] || unnamed(author))
 			),
-		[transcript.approvals, transcript.items, transcript.older, user, people],
+		[transcript.approvals, transcript.items, transcript.older, user, names],
 	);
 	const sends = useMemo(() => commentSends(transcript.planComments), [transcript.planComments]);
 	const said = useMemo(
@@ -202,12 +203,12 @@ export function Conversation(
 						text: transcript.draft,
 						model: model?.modelId,
 					},
-					people,
+					names,
 					senders,
 					transcript.captions,
 					transcript.recaps,
 					transcript.reactions,
-					(asker) => credit(asker, channel, user, people, senders),
+					(asker) => credit(asker, channel, user, names, senders),
 					reviews,
 					said,
 					agents,
@@ -228,7 +229,7 @@ export function Conversation(
 			transcript.busy,
 			transcript.draft,
 			model,
-			people,
+			names,
 			senders,
 			transcript.captions,
 			transcript.recaps,
@@ -378,6 +379,14 @@ export function Conversation(
 		() => ({ ...avatars, [AGENT]: agentAvatar }),
 		[avatars, agentAvatar],
 	);
+	// A name saved with a message can match someone else's login, so a hosted sender's picture goes by ID.
+	const senderAvatars = useMemo(
+		() =>
+			hosted
+				? Object.fromEntries(Object.entries(timelineAvatars).filter(([key]) => key === AGENT || people[key]))
+				: timelineAvatars,
+		[timelineAvatars, people],
+	);
 	const roles = useMemo(
 		() => Object.fromEntries([...agents].map(([author, agent]) => [author, agent.role])),
 		[agents],
@@ -406,7 +415,7 @@ export function Conversation(
 			.map((name) => ({ name, avatar: avatars[name] }));
 	}, [people, user, presence, channel, transcript.items, roster, avatars]);
 	const typing = useTyping(transcript.typing).filter((author) => author !== user)
-		.map((author) => people[author] || unnamed(author));
+		.map((author) => names[author] || unnamed(author));
 	const results = useMemo(
 		() =>
 			transcript.items.reduce(
@@ -513,7 +522,7 @@ export function Conversation(
 										editable={editable}
 										editing={edited?.key}
 										onEdit={setEditing}
-										avatars={timelineAvatars}
+										avatars={senderAvatars}
 										mentions={mentions}
 										openSender={(sender) => {
 											const source = senders.get(sender);
@@ -615,7 +624,7 @@ export function Conversation(
 					<MessageQueue
 						messages={transcript.queue}
 						said={sends}
-						people={people}
+						people={names}
 						channels={senders}
 						agents={agents}
 						locked={locked}

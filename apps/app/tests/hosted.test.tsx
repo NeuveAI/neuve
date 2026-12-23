@@ -231,7 +231,8 @@ window.history.replaceState(null, "", `/?channel=${LINKED}#token=${"a".repeat(64
 const { App } = await import("../src/app");
 const { host, refused } = await import("../src/host");
 const { SignIn } = await import("../src/sign-in");
-const { credit } = await import("../src/timeline");
+const { chatNames, credit, toEvents } = await import("../src/timeline");
+const { apply } = await import("../src/transcript");
 const { pulse } = await import("../src/pulse");
 const { placement } = await import("../src/placement");
 const { Dashboard } = await import("../src/dashboard");
@@ -492,7 +493,7 @@ test("an account outside the team reads why, and can sign in again to the same c
 	document.body.append(element);
 	root = createRoot(element);
 	await act(async () => root!.render(<SignIn />));
-	expect(document.querySelector("[role=alert]")!.textContent).toContain("isn't a member of this team");
+	expect(document.querySelector("[role=alert]")!.textContent).toBe("That GitHub account isn't a member of this team. Ask the team owner or workspace operator to add it.");
 	expect(button("Continue with GitHub")!.getAttribute("href")).toBe(`/auth/login?channel=${LINKED}`);
 });
 
@@ -1116,7 +1117,7 @@ test("a company's sign-in names the company account, keeps the channel and never
 	expect(await enter(leave)).toBe(false);
 	await load(`/?channel=${LINKED}&denied=1`);
 	expect(button("Continue with your company account")!.getAttribute("href")).toBe(`/auth/login?channel=${LINKED}`);
-	expect(document.querySelector("[role=alert]")!.textContent).toContain("isn't a member of this team");
+	expect(document.querySelector("[role=alert]")!.textContent).toBe("That company account isn't a member of this team. Ask the team owner or workspace operator to add it.");
 	expect(document.body.textContent).not.toContain("GitHub");
 	await github();
 });
@@ -1341,6 +1342,79 @@ test("someone the service no longer names goes by a neutral label, never an ID o
 	expect(rows.map(({ id, login }) => [id, login])).toEqual([["github-7", "Teammate"], ["github-8", "Teammate"]]);
 	expect(githubPicture(rows[0]!.login, 40)).toBeUndefined();
 	expect(unnamed("agent@exports")).toBe("agent@exports");
+});
+
+/** A message as the service replays it, with the name it verified for the sender, if it saved one. */
+const post = (entry: number, author: string, label?: unknown) =>
+	({ kind: "message", chat: 1, entry, at: Date.now(), author, ...(label !== undefined && { label }), text: `note ${entry}`, invoked: false });
+/** Who a replayed chat says sent each message, and the ID each stays attributed to. */
+function senders(events: unknown[], people: Record<string, string>) {
+	const { items } = (events as Parameters<typeof apply>[1][]).reduce(apply, { items: [], typing: {} } as unknown as Parameters<typeof apply>[0]);
+	return toEvents(items, LINKED, false, { text: "" }, chatNames(items, people), new Map(), {}, {}, {}, () => undefined, {})
+		.map((event) => "sender" in event && typeof event.sender === "object" ? [event.sender.value, event.sender.display] : []);
+}
+
+// Why: a restarted service names only who has been back, while its history holds everyone. A saved
+// name may only fill that gap: it must not replace a current one or stand in for the sender's ID.
+test("an absent sender goes by the name saved with their message, and a current name comes first", async () => {
+	const history = [
+		post(1, "oidc-dead", "Carol Reyes"),
+		{ kind: "edited", chat: 1, entry: 1, at: Date.now(), text: "note 1, corrected" },
+		post(2, "oidc-77c1", "Benjamin"),
+		post(3, "oidc-old"),
+		post(4, "oidc-blank", " "),
+		post(5, "agent@exports", "Carol Reyes"),
+	];
+	const people = { "oidc-77c1": "Ben" };
+	expect(senders(history, people)).toEqual([
+		["oidc-dead", "Carol Reyes"], ["oidc-77c1", "Ben"], ["oidc-old", "Teammate"], ["oidc-blank", "Teammate"], ["agent@exports", "agent@exports"],
+	]);
+	expect(people).toEqual({ "oidc-77c1": "Ben" });
+	// Once they are back, their current name takes over, and one person never goes by two names.
+	expect(senders(history, { ...people, "oidc-dead": "Carol Lima" })[0]).toEqual(["oidc-dead", "Carol Lima"]);
+	expect(senders([post(1, "oidc-dead", "Carol Reyes"), post(2, "oidc-dead", "Carol Lima")], {}).map(([, name]) => name)).toEqual(["Carol Lima", "Carol Lima"]);
+	// A person's own host knows people by their logins and takes no name from a message.
+	probe = () => new Response("ok");
+	try {
+		expect(await enter(leave)).toBe(true);
+		expect(senders([post(1, "carol@example.com", "Someone Else")], {})).toEqual([["carol@example.com", "carol"]]);
+	} finally {
+		probe = signedIn;
+		await enterAs();
+	}
+});
+
+test("a name saved with a company message shows in the chat and is asked of no one", async () => {
+	said = [post(1, "oidc-dead", "Carol Reyes")];
+	try {
+		await company("/#dashboard");
+		await act(async () => channelRow("exports").click());
+		await until(() => document.body.textContent!.includes("Carol Reyes"));
+		const read = [...document.querySelectorAll("[title], [aria-label]")].flatMap((element) => [element.getAttribute("title"), element.getAttribute("aria-label")]);
+		expect([document.body.textContent, ...read].filter((words) => words?.includes("oidc-"))).toEqual([]);
+		expect(elsewhere()).toEqual([]);
+	} finally {
+		await github();
+	}
+});
+
+test("a saved name that matches a teammate's login never takes that teammate's picture", async () => {
+	people = { "github-2": "ben" };
+	// A chat opened again first draws what it last held, so each wait is for words only its own message has.
+	said = [post(7, "github-9", "ben")];
+	await open("/");
+	act(() => sockets.at(-1)!.push({ people: { [member.user]: "ana", ...people } }));
+	await act(async () => channelRow("exports").click());
+	const lane = () => document.querySelector("[data-hover-message-id]");
+	await until(() => lane()?.textContent!.includes("note 7"));
+	expect(lane()!.textContent).toContain("ben");
+	expect(lane()!.querySelector("img")).toBeNull();
+	// The teammate's own message still has it.
+	await close();
+	said = [post(8, "github-2", "ben")];
+	await open(`/?channel=${LINKED}`);
+	await until(() => lane()?.textContent!.includes("note 8"));
+	expect(lane()!.querySelector("img")!.getAttribute("src")).toBe("https://github.com/ben.png?size=64");
 });
 
 // A team's models are always connected servers', whose saved picks a person's own host keeps even unlisted.

@@ -4,7 +4,7 @@ import type { Event } from "@ace/ui";
 
 import { AGENT_ALIAS, withAgentMention } from "./agent-mention";
 import { agentAuthor, agentName, mentionName } from "./build-card";
-import { agentError, unnamed } from "./hosted";
+import { agentError, hosted, unnamed } from "./hosted";
 import { placement } from "./placement";
 import { planTool } from "./plan-card";
 import { commentWords, type Said } from "./plan-comments";
@@ -68,6 +68,22 @@ export function authorName(
 	if (source) return `#${source.name}`;
 	if (author.startsWith("agent@")) return author;
 	return people[author] || unnamed(author).split("@")[0]!;
+}
+
+/**
+ * What to call each person in a chat: their current name, else on a hosted service the one verified
+ * with their newest message here. For display only: a saved name says nothing about who can be
+ * mentioned, whose picture to show or who may act.
+ */
+export function chatNames(items: Item[], people: People): People {
+	if (!hosted) return people;
+	const saved: People = {};
+	for (const item of items) {
+		if (item.kind !== "message" || people[item.author] || item.author.startsWith("agent@")) continue;
+		const label = item.label?.trim();
+		if (label) saved[item.author] = label;
+	}
+	return Object.keys(saved).length ? { ...people, ...saved } : people;
 }
 
 /**

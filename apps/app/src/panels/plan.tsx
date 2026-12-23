@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import type { PlanComment, PlanCommentsSent, Request } from "@ace/channel/protocol";
 import type { Listing } from "@ace/host/protocol";
@@ -11,6 +11,7 @@ import { host } from "../host";
 import { unnamed } from "../hosted";
 import { planView } from "../plan-card";
 import { planCommentViews } from "../plan-comments";
+import { chatNames } from "../timeline";
 
 type Props = { channel: Listing; chat: number; user: string; plan?: string };
 
@@ -21,7 +22,7 @@ const NEWER = "The plan changed; its new version is loading";
 
 /** The chat's plan, at `plan` or its newest, read through the channel since its file is the host's. */
 export function Plan({ channel, chat, user, plan }: Props) {
-	const { plans, planComments, shared, builds } = useDetails(channel.id);
+	const { plans, planComments, shared, builds, items } = useDetails(channel.id);
 	const agentAvatar = useAgentAvatar();
 	const [sending, setSending] = useState(false);
 	const [sendError, setSendError] = useState<string>();
@@ -31,6 +32,7 @@ export function Plan({ channel, chat, user, plan }: Props) {
 	// come first, and until then the words still look unsent and must not be offered again.
 	const [awaiting, setAwaiting] = useState<{ submission: number; ids: string[]; before: string }>();
 	const people = useSyncExternalStore(host.subscribe, () => host.people);
+	const names = useMemo(() => chatNames(items ?? [], people), [items, people]);
 	const list = plans?.chat === chat ? plans.list : undefined;
 	// The channel shows one chat's plans; a tab saved for another chat's plan cannot read it here.
 	const elsewhere = !!plans && plans.chat !== chat;
@@ -63,7 +65,7 @@ export function Plan({ channel, chat, user, plan }: Props) {
 	const current = loaded?.plan === shown.id && loaded.listed === shown.hash ? loaded : undefined;
 	// While a revision loads, the version read before stays in the pane, so the pane keeps its place.
 	const stale = !current && loaded?.plan === shown.id ? loaded : undefined;
-	const view = planView(shown, (author) => author === user ? "you" : people[author] || unnamed(author), {
+	const view = planView(shown, (author) => author === user ? "you" : names[author] || unnamed(author), {
 		builds: builds?.list.filter((build) => build.chat === chat) ?? [],
 		channel,
 		user,
@@ -133,7 +135,7 @@ export function Plan({ channel, chat, user, plan }: Props) {
 				? { onApprove: () => void approve(), approving, blocked, error }
 				: undefined}
 			comments={{
-				list: planCommentViews(comments, shown.id, user, (author) => people[author] || unnamed(author)),
+				list: planCommentViews(comments, shown.id, user, (author) => names[author] || unnamed(author)),
 				agentAvatar,
 				...(mayApprove && !replaced ? actions : {}),
 			}}
