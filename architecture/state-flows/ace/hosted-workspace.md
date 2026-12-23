@@ -28,7 +28,7 @@ stateDiagram-v2
 | The local app opens the same destination without handing over local access | Paste a link on Welcome or in Team settings | A separate browser page opens at the team's address | [Team link checks](../../../apps/app/tests/team-link.test.tsx) cover rejected links and the browser opener | [`parseTeamLink`](../../../apps/app/src/team-link.ts) and [OpenTeamLink](../../../apps/app/src/team-setup.tsx) |
 | Account names and links grant nothing | Try a different account, then return to the same link | Only the admitted identity sees the channel | [Callback and identity checks][login-tests] and [linked channel and draft checks][app-tests] | [`hostedAccess`][login] and [`enter` in the browser](../../../apps/app/src/hosted.ts) |
 | The team owner confirms the account before admitting a person | Choose **Invite teammate**, find the GitHub account and confirm it | Membership survives restart. A reused username inherits no access | [Confirmation and removal checks](../../../apps/app/tests/team-members.test.tsx) and [roster checks][login-tests] | [`githubMembers`](../../../apps/neuve-cli/src/hosted-members.ts) binds the roster to owner, origin and project |
-| Revocation reaches open pages | Remove a teammate in Ace or replace the operator's membership list | That person's sockets close. Other members stay connected | [Session replacement and expiry checks][login-tests] | [`refresh`][login] and [gateway session checks][gateway] |
+| Revocation reaches open pages | Remove a teammate in Ace or atomically replace the operator's membership list | Only the removed person's sockets close on a valid update. An invalid settings file ends all sessions | [Replacement and expiry checks][login-tests] | [`readPrivate`](../../../apps/neuve-cli/src/hosted-members.ts) retries a file replaced during a read. [`refresh`][login] rechecks sessions |
 
 ## A hosted turn
 
@@ -59,6 +59,7 @@ flowchart TD
 | Behaviour | How to reach it | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- | --- |
 | Membership and Agent access are separate | As a teammate, ask before and after the owner enables Agent access | Chat works both times. Asking, stopping and answering require access | [Verified author, command denial and stop checks][gateway-tests] | [`requireHostedAccess`](../../../apps/neuve-host/src/hosted-access.ts) and [`#mayInvoke` in the channel](../../../packages/channel/src/channel.ts) |
+| Pending plan messages keep their speaker | Resume an interrupted mention, plan revision or stop | The agent sees the original name or "A teammate" for older messages without a name | [Speaker and stop checks][build-tests] | [Plan delivery][build] and [message labels](../../../packages/channel/src/room.ts) |
 | Personal accounts never supply a missing team model | Withdraw an endpoint, then restore policy and choose **Check again** | A refused prompt stays editable. Further tool rounds cannot use the withdrawn route | [Model checks](../../../apps/neuve-cli/tests/workspace-models.test.ts), [dispatch checks](../../../packages/channel/tests/routing.test.ts) and [draft checks][app-tests] | [Managed routes](../../decisions/0008-model-routes-and-budgets.md#choose-a-deployment) |
 | An accepted turn outlives the browser | Close the last page during work and reopen the same channel link | The result or pending request appears in the same conversation | A premature `worker.exit` with reason `idle` while work is live. [Gateway checks][gateway-tests] exercise replay and permissions on reconnect | [`serve` and idle retirement][worker]. The [deployment check](../../../docs/hosted-workspace.md#linux-service) exercises the whole route |
 
@@ -69,7 +70,8 @@ stateDiagram-v2
     [*] --> Waiting : first call
     Waiting --> Running : grant and verified boot
     Waiting --> Failed : guest cannot start
-    Running --> Stopped : idle after the last call
+    Running --> Saving : idle after the last call
+    Saving --> Stopped : save settles or shutdown cuts it short
     Stopped --> Waiting : next call reuses disk
     Stopped --> Removed : teardown saves work
     Stopped --> Kept : work cannot be saved
@@ -78,14 +80,18 @@ stateDiagram-v2
 | Stage | Receives | Produces | Passes on | What changes the path |
 | --- | --- | --- | --- | --- |
 | Start | Calls for one chat | One guest after an agent pool grant | Tools operate on the assigned checkout or lane | Concurrent starts share the guest. Failure runs no command in a host folder |
-| Save | Shell completion or the end of the turn | Commits and a working tree sent through the door | Git refs for the chat and its Diff | Idle stops the VM and retains its disk. [Lane teardown](ace.md#work-lanes) removes it only after saving work |
+| Save | Shell completion or the end of the turn | Commits and a working tree sent through the door | Git refs for the chat and its Diff | Idle stops the VM and retains its disk. Shutdown waits a limited time for a pending save. An interrupted save can leave the latest draft only on disk |
+| Land | A plan implementer's `agent_land` | The controller's plan branch includes the commit | The host refreshes the plan's mirrors and attempts the remote push | If the lane diverged, fetch the plan branch from `origin`, merge `FETCH_HEAD` into the lane, rerun checks, record proof and land again |
 | Recover | Retained project, refs, channel state and disks | One controller with the same history | A new worker stops leftover guests before serving the channel | Failed recovery stops that worker. [Controller replacement](../../../docs/hosted-workspace.md#replace-or-roll-back-the-controller) requires a drain and fresh sign-in |
 
 | Behaviour | How to reach it | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- | --- |
 | Guest tools stay isolated | Start two chats on the [Linux service](../../../docs/hosted-workspace.md#linux-service) | Separate guests with no network or controller credentials. No host fallback | [Guest and boot checks][runtime-tests] and [refused host conversion](../../../apps/neuve-host/tests/chat-lanes.test.ts) | [Guest launcher](../../../apps/neuve-host/guest/guest.py) and [`requireHostedIsolation`](../../../apps/neuve-host/src/host-config.ts) |
 | A hosted agent can read scope and record proof for its lane | Run `neuve query`, `neuve proof record` or `neuve proof list` there | The controller handles the request. [Final review belongs to the operator](../../../docs/hosted-workspace.md#review-and-publication). Guest review and feedback commands are unavailable | [Guest command checks][guest-tests] | [`answerNeuve`](../../../apps/neuve-host/src/isolate-neuve.ts) |
-| Idle and replacement preserve files | Edit a file, let the guest stop and resume the chat | The file returns on the next boot. A refused snapshot leaves the disk in place, including when a linked checkout could hold more work | [Idle and snapshot checks][guest-tests], [replacement check][runtime-tests], `isolate.kept` or `isolate.recover.failed` | [`idle`, `teardown` and `recover`](../../../apps/neuve-host/src/isolate.ts) and [worker startup][worker] |
+| A hosted plan agent can fetch later landings | Open its assigned lane or fetch the plan branch after a landing | The implementer or reviewer sees the plan's head. Its mirror receives no unrelated plan update | [Late start and reopen checks][guest-tests] and [plan membership checks][build-tests] | [`isolatePlanRef`][build] and [clone and landing updates][isolate] |
+| Arrival on the controller and delivery to the remote are separate | After a refusal, restore access and [retry the lane or plan push](../../../docs/hosted-workspace.md#review-and-publication) | `isolate.arrived` records arrival. `isolate.outbox.pushed` or `build.plan.pushed` confirms the push | [Lane push checks][guest-tests] and [plan push and reviewer handoff checks][build-tests] | [`bringIn` and `forwardOutbox`](../../../apps/neuve-host/src/arrivals.ts) and [`landAgent`][build] |
+| Idle stop keeps the disk | Edit a file, let the guest stop and reopen the chat | The draft returns. A clean exit alone cannot confirm the controller received it | [Shutdown checks][guest-tests], [replacement check][runtime-tests], `isolate.cut`, `isolate.work.unsent` or `isolate.recover.failed` | [`idle`, `close` and `recover`][isolate] and [worker startup][worker] |
+| [Teardown](ace.md#work-lanes) keeps work a snapshot cannot hold | Stop a plan with a linked worktree in a clone or submodule, or a removed submodule whose Git repository remains | The host stops the guest and keeps its disk and mirrors | [Linked worktree and submodule checks][guest-tests] and `isolate.kept` | [`teardown` and the snapshot script][isolate] |
 
 [login]: ../../../apps/neuve-cli/src/hosted-access.ts
 [login-tests]: ../../../apps/neuve-cli/tests/hosted-access.test.ts
@@ -93,5 +99,8 @@ stateDiagram-v2
 [gateway]: ../../../apps/neuve-host/src/gateway.ts
 [gateway-tests]: ../../../apps/neuve-host/tests/hosted-gateway.test.ts
 [worker]: ../../../apps/neuve-host/src/worker.ts
+[build]: ../../../packages/channel/src/build.ts
+[build-tests]: ../../../packages/channel/tests/build.test.ts
+[isolate]: ../../../apps/neuve-host/src/isolate.ts
 [guest-tests]: ../../../apps/neuve-host/tests/isolate.test.ts
 [runtime-tests]: ../../../apps/neuve-host/tests/isolate-runtime.test.ts

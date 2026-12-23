@@ -10,9 +10,18 @@ After sending a task you can close the browser or turn off your computer. Reopen
 
 1. **Admit the person.** In the hosted workspace, the team owner opens the account menu and chooses **Invite teammate**. Enter the GitHub username, choose **Find**, check the profile and confirm **Add** for that username. For an operator-managed team, ask the operator to add the account.
 2. **Send the link.** Choose **Copy link** in the invite dialog or **Copy channel link** in the channel header. Send it to the teammate on the team's network. A link grants no access. Membership covers the project and all its hosted channels.
-3. **Allow agent work if needed.** The creator of each channel controls **Agent access** there. With it off, teammates can still read and chat. Turning it off leaves active turns running.
+3. **Allow agent work if needed.** The channel creator controls **Agent access**. With it off, teammates can still read and chat. Turning it off leaves active turns running and can [start a plan the channel owner approved](#start-an-approved-plan).
 
 **Remove from team** closes the person's sessions and blocks sign-in. Work already running continues. The [access flow](../architecture/state-flows/ace/hosted-workspace.md#sign-in-and-membership) shows which changes require a fresh session.
+
+## Start an approved plan
+
+With **Agent access** on, a person can approve a plan, but the card reads **Not started**. The reason describes the setting at approval time.
+
+- If you own the channel and approved the current plan, turn **Agent access** off to let work start.
+- If a teammate approved it, turning access off leaves the plan waiting. As channel owner, read the approved version and choose **Start work** on its card or in the **Plan** tab. The teammate's approval stays on the plan.
+
+Turning access on during a build pauses new tool calls by the plan's agents. A call in progress can finish. Turning access off clears the pause and lets pending work continue. The [channel's shell rules](../apps/neuve-cli/SETUP.md#channel-permissions) still apply.
 
 ## Set up one deployment
 
@@ -44,7 +53,7 @@ Register a dedicated client with one provider. Set its callback to `https://team
 }
 ```
 
-For operator-managed membership, atomically replace the settings file in the same directory with an updated `members` value. Removed members lose their sessions. Updating an init container's inputs requires rerunning it. Restart the service to change the provider, client credentials, origin or membership mode. Membership lists are separate. Check the admitted accounts before switching modes. Sessions live in memory for up to eight hours. A restart requires sign-in again.
+For operator-managed membership, atomically replace the settings file in the same directory with an updated `members` value. Members who remain on a valid list stay connected. Removed members lose their sessions. An unreadable or invalid replacement ends all sessions. Updating an init container's inputs requires rerunning it. Restart the service to change the provider, client credentials, origin or membership mode. Membership lists are separate. Check the admitted accounts before switching modes. Sessions live in memory for up to eight hours. A restart requires sign-in again.
 
 ### Team model and Git
 
@@ -54,7 +63,7 @@ If the team model is unavailable, you can still open existing channels and send 
 
 Clone the trusted project, including its submodules, to `/state/project` and set a Git author on that checkout. Sign-in grants no Git access. Provision any required repository access separately on the controller. Check branch permissions before enabling pushes.
 
-Before starting the controller, run the matching CLI as the service user with the retained home mounted at `/state`. [Set up the repository](../apps/neuve-cli/SETUP.md#set-up-a-repository) and install Git capture hooks so the operator can review the work. The guest uses the controller's Records.
+Before starting the controller, run the matching CLI as the service user with the retained home mounted at `/state`. [Set up the repository](../apps/neuve-cli/SETUP.md#set-up-a-repository) and install Git capture hooks so the operator can review the work. The controller handles the guest's scope and proof commands alongside Records.
 
 ```sh
 neuve setup --repo /state/project --agents none --no-skills </dev/null
@@ -63,9 +72,14 @@ neuve setup hooks --repo /state/project --agents none </dev/null
 
 ### Review and publication
 
-The hosted agent can read scope and record or list proof for its own lane. Hand the committed base and head to the trusted operator. The operator [configures a review route](model-routing.md#review-a-change) and requests final review on the controller alongside Records. A managed endpoint used for reviews needs an immutable revision and a separate check for structured output. Chat alone does not establish that the endpoint can review.
+Check the controller's push result. A successful `git push` inside the guest only confirms delivery to its outbox. If the remote refuses a push, check access on the controller. Hosted agents see the branch and recovery step without the remote's error output.
 
-Landing a plan can push its branch if the controller has Git access. If the push fails, the local landing stays on the controller. After restoring access, the implementer calls `agent_land` again. The operator handles pull requests and publication after review. A push grants no approval.
+- **Chat lane.** Ask the chat that holds the lane to repeat its `git push` after you restore access.
+- **Plan branch.** The landing stays on the controller. Ask the implementer to call `agent_land` again. If the lane diverged from the plan branch before landing, follow the [merge and retry steps](../architecture/state-flows/ace/hosted-workspace.md#the-chats-guest).
+
+Hosted agents can read scope and record or list proof for their own lanes. The plan's reviewer checks the landed work and reruns the checks. On approval, the reviewer gives the operator the branch, exact `<base>..<head>` and proof.
+
+The operator [configures a review route](model-routing.md#review-a-change) and requests final review on the controller alongside Records. A managed endpoint used for reviews needs an immutable revision and a separate check for structured output. The operator handles pull requests and publication after review. A push grants no approval.
 
 ### Linux service
 
@@ -98,6 +112,7 @@ Use the same revision for the [guest and controller](../apps/neuve-host/guest/Co
 - Set `terminationGracePeriodSeconds: 180` on the pod. This gives the [worker shutdown](../apps/neuve-cli/src/workspace-runtime.ts) up to 130 seconds and leaves time for the rest of the [termination sequence](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination-flow).
 - Ask the team to finish work. Check all channels for running and queued turns and resolve pending approvals. Block new connections at the workspace route and close remaining browser connections. Check again for active work before stopping the pod.
 - Wait for a clean exit and back up the stopped volume, including Git refs, work lanes, Records, channel logs and guest disks. Check the backup before using it. Never start a second controller against this state. [ReadWriteOnce permits multiple pods on the same node](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#access-modes).
+- A clean exit alone cannot confirm a draft reached the controller. Check the worker log for `isolate.cut` and `isolate.work.unsent`. If a save failed or was interrupted, keep the disk and inspect the affected guest's work before proceeding. A [refused snapshot](../architecture/state-flows/ace/hosted-workspace.md#the-chats-guest) also leaves the disk in place.
 - A guest disk made for a different login user needs its original controller. Save each such guest's work with the old build and verify that the host has the commits and drafts before retiring the guest. If a save fails, keep the disk and stop the upgrade.
 - Start the new controller with the same project. Restrict access to the operator while checking history, a saved draft and a resumed run. Reopen the route only when those checks pass.
 - To roll back, drain and stop the replacement using the same steps. Preserve its volume separately. Restore the original image with its matching volume and repeat the checks with the route restricted.
