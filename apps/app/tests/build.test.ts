@@ -210,6 +210,17 @@ const scoped = (patch: Partial<Build> = {}) =>
 	});
 const card = (value: Build) => buildCards([value], 1, (name) => name).get("c1")!;
 
+// Why: the card is where a person learns why an approved plan has no agents, so each blocked state must
+// give the reason the CLI and the agent give, and must not blame hosted channels, which can run agents.
+test("a plan that cannot start says why on its card", () => {
+	const blocked = (reason: "shared" | "hosted") => card(build({ state: { kind: "unavailable", reason }, agents: [] }));
+	expect(blocked("shared")).toMatchObject({
+		title: "Not started",
+		meta: "Plan agents cannot start while Agent access is on.",
+	});
+	expect(blocked("hosted")).toMatchObject({ title: "Not started", meta: "This host cannot start plan agents." });
+});
+
 // Why: a held start has no chat yet, and without its row a person cannot see that the plan still
 // has work to start, nor why it has not; the agents keep their own rows and captions ahead of it.
 test("a held start is a row after the agents that names what it needs", () => {

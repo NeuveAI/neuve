@@ -205,8 +205,8 @@ const CARDS: { label: string; build: Build; pull?: GithubPull; asks?: boolean; h
 			],
 		}),
 	},
-	{ label: "Shared channel", build: build({ state: { kind: "unavailable", reason: "shared" }, agents: [] }) },
-	{ label: "Hosted channel", build: build({ state: { kind: "unavailable", reason: "hosted" }, agents: [] }) },
+	{ label: "Not started, Agent access is on", build: build({ state: { kind: "unavailable", reason: "shared" }, agents: [] }) },
+	{ label: "Not started, host cannot start plan agents", build: build({ state: { kind: "unavailable", reason: "hosted" }, agents: [] }) },
 	{
 		label: "Paused, an agent waiting on the person",
 		build: build({
