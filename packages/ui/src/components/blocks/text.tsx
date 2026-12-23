@@ -717,10 +717,9 @@ function NodeStream({ node, fonts, path, track, width }: {
 	}
 }
 
-function Stream({ blocks, fonts, compact, raw, active, height, width }: {
+function Stream({ blocks, fonts, raw, active, height, width }: {
 	blocks: BlockNode[];
 	fonts: FontConfig;
-	compact: boolean;
 	raw: string;
 	active: boolean;
 	height: number;
@@ -728,7 +727,7 @@ function Stream({ blocks, fonts, compact, raw, active, height, width }: {
 }) {
 	let edge = useRef(raw.length);
 	let track = { raw, edge: edge.current, cursor: 0, active };
-	let cls = compact ? "content measured thinking streaming" : "content measured streaming";
+	let cls = "content measured streaming";
 	if (active) cls += " streaming-live";
 
 	useEffect(() => {
@@ -754,10 +753,9 @@ function Stream({ blocks, fonts, compact, raw, active, height, width }: {
 	);
 }
 
-function TextView({ blocks, fonts, compact, raw, streaming, height, width }: {
+function TextView({ blocks, fonts, raw, streaming, height, width }: {
 	blocks: BlockNode[];
 	fonts: FontConfig;
-	compact: boolean;
 	raw: string;
 	streaming: boolean;
 	height: number;
@@ -781,7 +779,6 @@ function TextView({ blocks, fonts, compact, raw, streaming, height, width }: {
 			<Stream
 				blocks={blocks}
 				fonts={fonts}
-				compact={compact}
 				raw={raw}
 				active={streaming}
 				height={height}
@@ -792,7 +789,7 @@ function TextView({ blocks, fonts, compact, raw, streaming, height, width }: {
 
 	return (
 		<div
-			className={compact ? "content measured thinking" : "content measured"}
+			className="content measured"
 			style={boxStyle(fonts, height)}
 		>
 			{blocks.map((node, i) => (
@@ -899,13 +896,12 @@ function TableView({ rows, fonts }: { rows: TableRow[]; fonts: FontConfig }) {
 function text(
 	raw: string,
 	mentions?: Mention[],
-	compact = false,
 	streaming = false,
 	parsed?: BlockNode[],
 	plan = false,
 	named?: string[],
 ): Block {
-	let fonts = blockFonts(compact);
+	let fonts = blockFonts();
 	let blocks = parsed || fallback(raw, mentions, fonts, plan, named);
 	let sizes = new Map<number, { height: number; fit: number }>();
 	let size = (width: number) => {
@@ -927,7 +923,6 @@ function text(
 				<TextView
 					blocks={blocks}
 					fonts={fonts}
-					compact={compact}
 					raw={raw}
 					streaming={block.streaming}
 					height={height}

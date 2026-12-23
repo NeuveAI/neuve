@@ -42,10 +42,6 @@ import {
 	INLINE_CODE_PADDING,
 	LINE_HEIGHT,
 	SANS,
-	SMALL_CODE_FONT,
-	SMALL_EMOJI_SIZE,
-	SMALL_FONT,
-	SMALL_LINE_HEIGHT,
 } from "./constants";
 
 type FontConfig = { font: string; codeFont: string; lineHeight: number; emojiSize: number };
@@ -67,12 +63,6 @@ const DEFAULT_FONTS: FontConfig = {
 	codeFont: CODE_FONT,
 	lineHeight: LINE_HEIGHT,
 	emojiSize: EMOJI_SIZE,
-};
-const COMPACT_FONTS: FontConfig = {
-	font: SMALL_FONT,
-	codeFont: SMALL_CODE_FONT,
-	lineHeight: SMALL_LINE_HEIGHT,
-	emojiSize: SMALL_EMOJI_SIZE,
 };
 
 type Link = { lastIndex: number; raw: string; text: string; url: string };
@@ -219,8 +209,8 @@ type Marks = {
 	plan?: boolean;
 };
 
-function fonts(compact = false): FontConfig {
-	return compact ? COMPACT_FONTS : DEFAULT_FONTS;
+function fonts(): FontConfig {
+	return DEFAULT_FONTS;
 }
 
 function font(mark: Marks, base: string): string {

@@ -3,25 +3,13 @@ import { clearCache, layout, prepare } from "@chenglou/pretext";
 
 import {
 	buildCard as buildCardBlock,
-	call as callBlock,
 	code as codeBlock,
-	commit as commitBlock,
 	diff as diffBlock,
-	exec as execBlock,
 	file as fileBlock,
 	grid as gridBlock,
 	image as imageBlock,
-	issueComment as issueCommentBlock,
-	issueOpened as issueOpenedBlock,
-	issueUpdate as issueUpdateBlock,
 	type Mention,
 	planCard as planCardBlock,
-	pr as prBlock,
-	prComment as prCommentBlock,
-	presence as presenceBlock,
-	prReview as prReviewBlock,
-	prReviewComment as prReviewCommentBlock,
-	prUpdate as prUpdateBlock,
 	reviewCard as reviewCardBlock,
 	reviewNewCommits as reviewNewCommitsBlock,
 	reviewTold as reviewToldBlock,
@@ -33,7 +21,7 @@ import { ROW_HEIGHT as TOOL_ROW_HEIGHT } from "../blocks/tool-layout";
 import { measureReactions } from "../reactions/measure";
 import { TURN_SUMMARY_CARD_GAP, turnSummaryHeight } from "../turn-summary/layout";
 import type { Block, Measurement } from "../../lib/block";
-import { isCommentChunk, turnKey } from "../../lib/timeline";
+import { turnKey } from "../../lib/timeline";
 import type { Chunk, TimelineItem, ToolNode, WorkingItem } from "../../lib/timeline";
 
 // -- Layout constants --
@@ -49,9 +37,6 @@ const AVATAR_NUDGE = 2;
 const CONTENT_GAP = 4;
 const TURN_GAP = TURN_SUMMARY_CARD_GAP;
 const HEADER_GAP = 4;
-const PR_COMMENT_GAP = HEADER_GAP;
-const PR_COMMENT_BODY_GAP = 12;
-const PR_COMMENT_BUBBLE_PAD_BOTTOM = 10;
 const BUBBLE_GAP = 2;
 const BUBBLE_BORDER = 1;
 const BUBBLE_PAD_X = 12;
@@ -177,50 +162,6 @@ function key(
 					settling.has(t.id),
 				]),
 			);
-		case "commit":
-			return joinKey("commit", mode, chunk.sha, chunk.message, chunk.url);
-		case "pr":
-			return joinKey("pr", mode, chunk.pr, chunk.title, chunk.url);
-		case "pr-update":
-			return joinKey("pru", mode, chunk.pr, chunk.value, chunk.title, chunk.url);
-		case "pr-comment":
-			return joinKey("prc", mode, chunk.pr, chunk.author, chunk.url);
-		case "pr-review":
-			return joinKey("prr", mode, chunk.pr, chunk.action, chunk.reviewer, chunk.url, chunk.bubble);
-		case "pr-review-comment":
-			return joinKey(
-				"prrc",
-				mode,
-				chunk.pr,
-				chunk.author,
-				chunk.path,
-				chunk.line,
-				chunk.url,
-				chunk.bubble,
-			);
-		case "issue":
-			return joinKey("iss", mode, chunk.issue, chunk.author, chunk.url);
-		case "issue-comment":
-			return joinKey("issc", mode, chunk.issue, chunk.author, chunk.url);
-		case "issue-update":
-			return joinKey("issu", mode, chunk.issue, chunk.value, chunk.url);
-		case "exec":
-			return joinKey(
-				"exec",
-				mode,
-				chunk.id,
-				chunk.input,
-				chunk.cwd,
-				chunk.exitCode,
-				chunk.aborted,
-				expanded.has(chunk.id),
-				chunk.stdout,
-				chunk.stderr,
-			);
-		case "presence":
-			return joinKey("pres", mode, chunk.action, chunk.sender);
-		case "call":
-			return joinKey("call", mode, chunk.action, chunk.sender);
 		case "review-card":
 			return joinKey("review", mode, chunk.call, JSON.stringify(chunk.card));
 		case "plan-card":
@@ -283,53 +224,6 @@ function build(
 			return [fileBlock(chunk.name, chunk.text)];
 		case "tool-group":
 			return tools(chunk.tools, expanded, expandedResults, settling);
-		case "commit":
-			return [commitBlock(chunk.sha, chunk.message, chunk.url)];
-		case "pr":
-			return [prBlock(chunk.pr, chunk.title, chunk.url)];
-		case "pr-update":
-			return [prUpdateBlock(chunk.pr, chunk.url, chunk.value, chunk.title)];
-		case "pr-comment":
-			return [prCommentBlock(chunk.pr, chunk.author, chunk.url, BYLINE_HEIGHT)];
-		case "pr-review":
-			return [prReviewBlock(
-				chunk.pr,
-				chunk.action,
-				chunk.reviewer,
-				chunk.url,
-				chunk.bubble ? BYLINE_HEIGHT : undefined,
-			)];
-		case "pr-review-comment":
-			return [prReviewCommentBlock(
-				chunk.author,
-				chunk.path,
-				chunk.line,
-				chunk.url,
-				chunk.bubble ? BYLINE_HEIGHT : undefined,
-			)];
-		case "issue":
-			return [issueOpenedBlock(chunk.issue, chunk.author, chunk.url, BYLINE_HEIGHT)];
-		case "issue-comment":
-			return [issueCommentBlock(chunk.issue, chunk.author, chunk.url, BYLINE_HEIGHT)];
-		case "issue-update":
-			return [issueUpdateBlock(chunk.issue, chunk.url, chunk.value)];
-		case "exec":
-			return [
-				execBlock(
-					chunk.id,
-					chunk.input,
-					chunk.exitCode,
-					chunk.aborted,
-					chunk.stdout,
-					chunk.stderr,
-					expanded.has(chunk.id),
-					chunk.cwd,
-				),
-			];
-		case "presence":
-			return [presenceBlock(chunk.action, chunk.sender)];
-		case "call":
-			return [callBlock(chunk.action, chunk.sender)];
 		case "review-card":
 			return [reviewCardBlock(chunk.call, chunk.card)];
 		case "plan-card":
@@ -350,16 +244,14 @@ type Request = {
 	mentions?: Mention[];
 	named?: string[];
 	plan: boolean;
-	compact: boolean;
 	streaming: boolean;
 	slot?: string;
 };
 
-function parseKey(raw: string, sig: string, compact: boolean, streaming: boolean): string {
+function parseKey(raw: string, sig: string, streaming: boolean): string {
 	return [
 		"comark",
 		VERSION,
-		compact ? "compact" : "regular",
 		streaming ? "stream" : "settled",
 		sig,
 		raw,
@@ -377,7 +269,7 @@ async function parse(req: Request): Promise<Block[]> {
 	let parts = await parseSegments(
 		req.raw,
 		req.mentions,
-		fonts(req.compact),
+		fonts(),
 		req.streaming,
 		undefined,
 		req.plan,
@@ -387,7 +279,7 @@ async function parse(req: Request): Promise<Block[]> {
 	for (let part of parts) {
 		if (part.kind === "text") {
 			blocks.push(
-				textBlock(part.raw, req.mentions, req.compact, req.streaming, part.blocks, req.plan, req.named),
+				textBlock(part.raw, req.mentions, req.streaming, part.blocks, req.plan, req.named),
 			);
 		} else if (part.kind === "diff") {
 			blocks.push(diffBlock(part.patch, req.streaming));
@@ -431,7 +323,6 @@ function start(req: Request): Promise<Block[]> {
 				req.mentions,
 				req.plan,
 				req.sig,
-				req.compact,
 				req.streaming,
 				req.named,
 			);
@@ -463,18 +354,17 @@ function placeholder(
 	mentions: Mention[] | undefined,
 	plan: boolean,
 	sig: string,
-	compact: boolean,
 	streaming: boolean,
 	named?: string[],
 ): Block[] {
-	let k = "placeholder\0" + parseKey(raw, sig, compact, streaming);
+	let k = "placeholder\0" + parseKey(raw, sig, streaming);
 	let hit = cache.get(k);
 	if (hit) {
 		sync(hit, streaming);
 		bump(cache, k, hit, CACHE_MAX);
 		return hit;
 	}
-	let blocks = [textBlock(raw, mentions, compact, streaming, undefined, plan, named)];
+	let blocks = [textBlock(raw, mentions, streaming, undefined, plan, named)];
 	bump(cache, k, blocks, CACHE_MAX);
 	return blocks;
 }
@@ -483,7 +373,6 @@ function textBlocks(
 	chunk: Extract<Chunk, { kind: "text" }>,
 	mentions: Mention[] | undefined,
 	sig: string,
-	compact: boolean,
 	streaming: boolean,
 	slot: string,
 	prev: Map<string, Slot>,
@@ -494,7 +383,7 @@ function textBlocks(
 ): Block[] {
 	let named = chunk.mentions;
 	if (named) sig = `${sig}\0@${named.join(" ")}`;
-	let k = parseKey(chunk.raw, sig, compact, streaming);
+	let k = parseKey(chunk.raw, sig, streaming);
 	let old = prev.get(slot);
 	if (!streaming && old?.parsed && old.raw === chunk.raw && old.sig === sig) {
 		sync(old.blocks, streaming);
@@ -512,12 +401,12 @@ function textBlocks(
 	// Queue in-flight parses too: start() reuses their promise, and this render's tick must not
 	// depend on an earlier render whose effect may already have been cancelled.
 	if (!seen.has(k)) {
-		jobs.push({ key: k, raw: chunk.raw, sig, mentions, named, plan, compact, streaming, slot });
+		jobs.push({ key: k, raw: chunk.raw, sig, mentions, named, plan, streaming, slot });
 		seen.add(k);
 	}
 
 	let keep = old;
-	let blocks = keep?.blocks || placeholder(chunk.raw, mentions, plan, sig, compact, streaming, named);
+	let blocks = keep?.blocks || placeholder(chunk.raw, mentions, plan, sig, streaming, named);
 	sync(blocks, streaming);
 	next.set(slot, {
 		raw: chunk.raw,
@@ -588,70 +477,6 @@ function mentionsSig(mentions?: Mention[]): string {
 	return s;
 }
 
-function eventTextCompact(chunks: Chunk[]): boolean {
-	return !isCommentChunk(chunks[0]?.kind);
-}
-
-async function parseBlockMap(
-	timeline: TimelineItem[],
-	mentions?: Mention[],
-	expanded: Set<string> = new Set(),
-	expandedResults: Set<string> = new Set(),
-	settling: Set<string> = new Set(),
-	plan = false,
-): Promise<Map<string, Block[]>> {
-	let jobs: Promise<readonly [string, Block[]]>[] = [];
-	let sig = mentionsSig(mentions) + (plan ? "\0plan" : "");
-
-	let convert = async (chunks: Chunk[], id: string, compact = false, streaming = false) => {
-		let parts = await Promise.all(chunks.map(async chunk => {
-			if (chunk.kind !== "text") {
-				return toBlocks(chunk, expanded, expandedResults, settling, streaming);
-			}
-			let key = parseKey(chunk.raw, sig, compact, streaming);
-			let blocks = parsed.get(key)?.blocks || await start({
-				key,
-				raw: chunk.raw,
-				sig,
-				mentions,
-				plan,
-				compact,
-				streaming,
-			});
-			sync(blocks, streaming);
-			return blocks;
-		}));
-		return [id, parts.flat()] as const;
-	};
-
-	for (let item of timeline) {
-		if (item.kind === "day" || item.kind === "new") continue;
-		if (item.kind === "event") {
-			jobs.push(convert(item.row.chunks, item.row.uid, eventTextCompact(item.row.chunks)));
-			continue;
-		}
-
-		let { group, turn } = item;
-		if (turn) {
-			for (let w of turn.working) {
-				if (w.type === "text") jobs.push(convert(w.chunks, w.id));
-				else {
-					jobs.push(
-						Promise.resolve([w.id, tools(w.tools, expanded, expandedResults, settling)]),
-					);
-				}
-			}
-			if (turn.final) {
-				jobs.push(convert(turn.final.chunks, turn.final.uid, false, !!turn.final.streaming));
-			}
-		} else {
-			for (let row of group.rows) jobs.push(convert(row.chunks, row.uid));
-		}
-	}
-
-	return new Map(await Promise.all(jobs));
-}
-
 function useBlockMap(
 	timeline: TimelineItem[],
 	mentions?: Mention[],
@@ -673,7 +498,6 @@ function useBlockMap(
 		let convert = (
 			chunks: Chunk[],
 			id: string,
-			compact = false,
 			streaming = false,
 		): Block[] => {
 			let out: Block[] = [];
@@ -684,9 +508,8 @@ function useBlockMap(
 						chunk,
 						mentions,
 						sig,
-						compact,
 						streaming,
-						`${id}:${i}:${compact ? "1" : "0"}`,
+						`${id}:${i}`,
 						prev.current,
 						next,
 						jobs,
@@ -703,14 +526,7 @@ function useBlockMap(
 		for (let item of timeline) {
 			if (item.kind === "day" || item.kind === "new") continue;
 			if (item.kind === "event") {
-				map.set(
-					item.row.uid,
-					convert(
-						item.row.chunks,
-						item.row.uid,
-						eventTextCompact(item.row.chunks),
-					),
-				);
+				map.set(item.row.uid, convert(item.row.chunks, item.row.uid));
 				continue;
 			}
 
@@ -725,7 +541,7 @@ function useBlockMap(
 				if (turn.final) {
 					map.set(
 						turn.final.uid,
-						convert(turn.final.chunks, turn.final.uid, false, !!turn.final.streaming),
+						convert(turn.final.chunks, turn.final.uid, !!turn.final.streaming),
 					);
 				}
 			} else {
@@ -782,16 +598,6 @@ function itemHeight(
 		let b = blocks.get(item.row.uid);
 		let content = width - PAD * 2 - AVATAR - AVATAR_GAP;
 		if (!b) return AVATAR + AVATAR_NUDGE;
-		if (isCommentChunk(item.row.chunks[0]?.kind) && b.length > 1) {
-			let head = b[0]!;
-			let body = b.slice(1);
-			let inner = content - BUBBLE_PAD_X * 2;
-			let height = measureRow([head], content).height;
-			let bodyHeight = measureRow(body, inner).height;
-			if (body.length > 1) bodyHeight += (body.length - 1) * PR_COMMENT_BODY_GAP;
-			height += PR_COMMENT_GAP + bodyHeight + BUBBLE_PAD_Y + PR_COMMENT_BUBBLE_PAD_BOTTOM;
-			return Math.max(height, AVATAR + AVATAR_NUDGE);
-		}
 		let height = measureRow(b, content).height;
 		if (b.length > 1) height += (b.length - 1) * CONTENT_GAP;
 		return Math.max(height, AVATAR + AVATAR_NUDGE);
@@ -944,10 +750,6 @@ export {
 	LINE,
 	measureRow,
 	PAD,
-	parseBlockMap,
-	PR_COMMENT_BODY_GAP,
-	PR_COMMENT_BUBBLE_PAD_BOTTOM,
-	PR_COMMENT_GAP,
 	REACTION_GAP,
 	STAMP,
 	summaryId,

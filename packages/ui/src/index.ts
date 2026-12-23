@@ -131,8 +131,6 @@ export {
 export { onResolvedTheme, ThemeProvider, useResolvedTheme, useTheme } from "./components/theme";
 export {
 	Timeline,
-	type TimelineExec,
-	type TimelineExecAction,
 	type TimelineProps,
 	type TimelineVisibility,
 } from "./components/timeline/timeline";

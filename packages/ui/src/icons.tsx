@@ -62,14 +62,12 @@ import {
 	ListTree,
 	Loader,
 	Lock,
-	LogIn,
 	LogOut,
 	type LucideIcon,
 	type LucideProps,
 	Maximize2,
 	MessageCircle,
 	MessageSquareDiff,
-	MessageSquareShare,
 	Mic,
 	Monitor,
 	MousePointer2,
@@ -154,7 +152,6 @@ export const IconConsole = outline(SquareTerminal);
 export const IconCopy = outline(Copy);
 export const IconDatabase = outline(Database);
 export const IconDots = outline(Ellipsis);
-export const IconEnter = outline(LogIn);
 export const IconExit = outline(LogOut);
 export const IconExpand = outline(Maximize2);
 export const IconExpandVertical = outline(UnfoldVertical);
@@ -185,7 +182,6 @@ export const IconLoader = outline(Loader);
 export const IconLock = outline(Lock);
 export const IconMerge = outline(GitMerge);
 export const IconMessage = outline(MessageCircle);
-export const IconMessageForward = outline(MessageSquareShare);
 export const IconUsers = outline(Users);
 export const IconMonitor = outline(Monitor);
 export const IconMusic = outline(Music);
@@ -200,7 +196,6 @@ export const IconPullRequest = outline(GitPullRequest);
 export const IconPullRequestClosed = outline(GitPullRequestClosed);
 export const IconPush = outline(ArrowUpFromLine);
 export const IconReact = outline(FaceSlightlySmilingPlus);
-export const IconRecord = outline(CircleDot);
 export const IconReview = outline(MessageSquareDiff);
 export const IconRotate = outline(RotateCw);
 export const IconRows = outline(Rows2);

@@ -1,6 +1,5 @@
-import type { BuildCardView, Event, PlanCardView, REPO, ReviewCardView } from "../types";
+import type { BuildCardView, Event, PlanCardView, ReviewCardView } from "../types";
 
-import { normalizeGithubComment } from "./github-comment";
 import {
 	captionTools,
 	createsFile,
@@ -47,62 +46,11 @@ type Chunk =
 	| { kind: "image-grid"; images: ImageNode[] }
 	| { kind: "file"; name: string; url: string; text?: string }
 	| { kind: "tool-group"; tools: ToolNode[] }
-	| { kind: "commit"; sha: string; message: string; authors: string[]; url?: string }
-	| { kind: "pr"; pr: string; url: string; title: string; draft: boolean }
-	| { kind: "pr-update"; pr: string; url?: string; value?: string; title?: string; body?: string }
-	| { kind: "pr-comment"; pr: string; author: string; url?: string }
-	| {
-		kind: "pr-review";
-		pr: string;
-		action: "approved" | "commented" | "changes_requested" | "dismissed";
-		reviewer: string;
-		url?: string;
-		/** Whether a markdown body follows (renders as a bubble). */
-		bubble: boolean;
-	}
-	| {
-		kind: "pr-review-comment";
-		pr: string;
-		author: string;
-		path: string;
-		line?: number;
-		url?: string;
-		/** Whether a markdown body follows (renders as a bubble). */
-		bubble: boolean;
-	}
-	| { kind: "issue"; issue: string; author: string; url?: string }
-	| { kind: "issue-comment"; issue: string; author: string; url?: string }
-	| { kind: "issue-update"; issue: string; url?: string; value: "open" | "closed" }
-	| {
-		kind: "exec";
-		id: string;
-		input: string;
-		cwd?: string;
-		pid?: number;
-		stdout?: string;
-		stderr?: string;
-		exitCode?: number | string;
-		ms?: number | string;
-		aborted?: boolean;
-		target?: { uid: string; input: string };
-	}
-	| { kind: "presence"; action: "join" | "leave"; sender: string }
-	| { kind: "call"; action: "start" | "end"; sender: string }
 	| { kind: "review-card"; call: string; card: ReviewCardView }
 	| { kind: "plan-card"; card: PlanCardView }
 	| { kind: "build-card"; card: BuildCardView }
 	| { kind: "review-new-commits"; review: string; branch: string; head: string; label: string }
 	| { kind: "review-told"; review: string; phase: "finished" | "stopped" | null };
-
-/**
- * Whether a chunk is a GitHub comment-style header (PR conversation comment,
- * review summary, or inline review comment) — these render their markdown body
- * in a bubble below a compact byline.
- */
-export function isCommentChunk(kind: Chunk["kind"] | undefined): boolean {
-	return kind === "pr-comment" || kind === "pr-review" || kind === "pr-review-comment"
-		|| kind === "issue" || kind === "issue-comment";
-}
 
 /**
  * What a person opens in a turn is kept under its final reply, which stays as older steps join the
@@ -253,18 +201,6 @@ function repoPath(path: string): string | undefined {
 	return p;
 }
 
-function commitUrl(project: REPO | undefined, sha: string): string | undefined {
-	return project ? `https://github.com/${project}/commit/${sha}` : undefined;
-}
-
-function prUrl(project: REPO | undefined, pr: string): string | undefined {
-	return project ? `https://github.com/${project}/pull/${pr.replace(/^#/, "")}` : undefined;
-}
-
-function issueUrl(project: REPO | undefined, issue: string): string | undefined {
-	return project ? `https://github.com/${project}/issues/${issue.replace(/^#/, "")}` : undefined;
-}
-
 // -- Content → Chunk[] --
 
 /** Structure a single message's content array into chunks. */
@@ -344,7 +280,7 @@ function merge(chunks: Chunk[]): Chunk[] {
 // -- Event → Row --
 
 /** Convert a single event into a Row, or null if unhandled. */
-function eventToRow(event: Event, project?: REPO, aborted = false): Row | null {
+function eventToRow(event: Event): Row | null {
 	let base = { uid: event.uid, ts: event.created_at, edited: event.last_updated, grouped: false };
 
 	switch (event.type) {
@@ -367,220 +303,6 @@ function eventToRow(event: Event, project?: REPO, aborted = false): Row | null {
 				reactions: event.reactions,
 			};
 		}
-
-		// Git: new commit with sha, message, and co-authors.
-		case "git:commit":
-			return {
-				...base,
-				role: "system",
-				chunks: [{
-					kind: "commit",
-					sha: event.sha,
-					message: event.message,
-					authors: event.authors,
-					url: commitUrl(project, event.sha),
-				}],
-			};
-
-		// Git: new pull request opened.
-		case "git:pr:new":
-			return {
-				...base,
-				role: "system",
-				chunks: [{
-					kind: "pr",
-					pr: event.pr,
-					url: event.url,
-					title: event.title,
-					draft: event.draft,
-				}],
-			};
-
-		// Git: pull request state changed (merged, closed, draft, ready).
-		case "git:pr:state":
-			return {
-				...base,
-				role: "system",
-				chunks: [{
-					kind: "pr-update",
-					pr: event.pr,
-					url: prUrl(project, event.pr),
-					value: event.value,
-				}],
-			};
-
-		// Git: pull request title or body edited.
-		case "git:pr:edit":
-			return {
-				...base,
-				role: "system",
-				chunks: [{
-					kind: "pr-update",
-					pr: event.pr,
-					url: prUrl(project, event.pr),
-					title: event.title,
-					body: event.body,
-				}],
-			};
-
-		// Shell command executed by a user.
-		case "exec":
-			return {
-				...base,
-				role: "system",
-				sender: event.sender.value,
-				chunks: [{
-					kind: "exec",
-					id: event.uid,
-					input: event.input,
-					cwd: event.cwd,
-					pid: event.pid,
-					stdout: event.stdout,
-					stderr: event.stderr,
-					exitCode: event.exitCode,
-					ms: event.executionTimeMs,
-					aborted,
-				}],
-			};
-
-		// Shell command aborted by a user.
-		case "exec:abort":
-			return {
-				...base,
-				role: "system",
-				sender: event.sender.value,
-				chunks: [{
-					kind: "exec",
-					id: event.uid,
-					input: event.target.input,
-					aborted: true,
-					target: event.target,
-				}],
-			};
-
-		case "git:pr:comment": {
-			let comment = normalizeGithubComment(event.body);
-			return {
-				...base,
-				role: "system",
-				chunks: [
-					{ kind: "pr-comment", pr: event.pr, author: event.author, url: event.url },
-					...(comment.body ? [{ kind: "text" as const, raw: comment.body }] : []),
-				],
-			};
-		}
-
-		// Git: pull request review summary (approved / changes requested / etc).
-		case "git:pr:review": {
-			let comment = normalizeGithubComment(event.body ?? "");
-			let bubble = !!comment.body;
-			return {
-				...base,
-				role: "system",
-				chunks: [
-					{
-						kind: "pr-review",
-						pr: event.pr,
-						action: event.action,
-						reviewer: event.reviewer,
-						url: prUrl(project, event.pr),
-						bubble,
-					},
-					...(bubble ? [{ kind: "text" as const, raw: comment.body }] : []),
-				],
-			};
-		}
-
-		// Git: inline (code-line) review comment.
-		case "git:pr:review:comment": {
-			let comment = normalizeGithubComment(event.body);
-			let bubble = !!comment.body;
-			return {
-				...base,
-				role: "system",
-				chunks: [
-					{
-						kind: "pr-review-comment",
-						pr: event.pr,
-						author: event.author,
-						path: event.path,
-						line: event.line,
-						url: event.url,
-						bubble,
-					},
-					...(bubble ? [{ kind: "text" as const, raw: comment.body }] : []),
-				],
-			};
-		}
-
-		// Git: entry-point issue opened (title + body imported as a bubble).
-		case "git:issue:new": {
-			let title = event.title?.trim();
-			let body = normalizeGithubComment(event.body ?? "").body;
-			let raw = title ? (body ? `**${title}**\n\n${body}` : `**${title}**`) : body;
-			return {
-				...base,
-				role: "system",
-				chunks: [
-					{ kind: "issue", issue: event.issue, author: event.author, url: event.url },
-					...(raw ? [{ kind: "text" as const, raw }] : []),
-				],
-			};
-		}
-
-		// Git: comment on the entry-point issue.
-		case "git:issue:comment": {
-			let comment = normalizeGithubComment(event.body);
-			return {
-				...base,
-				role: "system",
-				chunks: [
-					{ kind: "issue-comment", issue: event.issue, author: event.author, url: event.url },
-					...(comment.body ? [{ kind: "text" as const, raw: comment.body }] : []),
-				],
-			};
-		}
-
-		// Git: entry-point issue closed or reopened.
-		case "git:issue:state":
-			return {
-				...base,
-				role: "system",
-				chunks: [{
-					kind: "issue-update",
-					issue: event.issue,
-					url: event.url ?? issueUrl(project, event.issue),
-					value: event.value,
-				}],
-			};
-
-		// User joined or left the channel.
-		case "user:join":
-			return {
-				...base,
-				role: "system",
-				chunks: [{ kind: "presence", action: "join", sender: event.sender.display }],
-			};
-		case "user:leave":
-			return {
-				...base,
-				role: "system",
-				chunks: [{ kind: "presence", action: "leave", sender: event.sender.display }],
-			};
-
-		// Voice/video call started or ended.
-		case "call:start":
-			return {
-				...base,
-				role: "system",
-				chunks: [{ kind: "call", action: "start", sender: String(event.sender) }],
-			};
-		case "call:end":
-			return {
-				...base,
-				role: "system",
-				chunks: [{ kind: "call", action: "end", sender: String(event.sender) }],
-			};
 
 		// Neuve: a review's card, under the turn whose tool call started it.
 		case "neuve:review:card":
@@ -1143,18 +865,12 @@ function buildTurn(group: Group, working: boolean): AgentTurn {
 function compile(
 	events: Event[],
 	working: TimelineWorking = false,
-	project?: REPO,
 	unread?: string,
 ): TimelineItem[] {
 	let items: TimelineItem[] = [];
 	let current: { group: Group; ts: number } | null = null;
 	let ts = 0;
 	let lastDay: number | null = null;
-	let aborted = new Set<string>();
-
-	for (let event of events) {
-		if (event.type === "exec:abort") aborted.add(event.target.uid);
-	}
 
 	let flush = (active = false) => {
 		if (!current) return;
@@ -1167,7 +883,7 @@ function compile(
 	};
 
 	for (let event of events) {
-		let row = eventToRow(event, project, event.type === "exec" && aborted.has(event.uid));
+		let row = eventToRow(event);
 		if (!row) continue;
 		ts = event.created_at;
 
