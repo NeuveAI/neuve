@@ -925,6 +925,65 @@ test("a coordinator in a fresh isolate forwards an amendment to its previously p
 	});
 });
 
+test.each(["free", "locked"])("a restart recovers a refused tip after the host learned a teammate's commit (%s)", async state => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const lanes = { lanes: join(root, "lanes"), name: "channel" };
+		const { branch, path } = lanePlace(lanes, "chat-1");
+		const ref = "refs/heads/" + branch;
+		const remote = join(root, "origin.git");
+		git(folder, "init", "-q", "--bare", remote);
+		git(folder, "remote", "add", "origin", remote);
+		git(folder, "branch", branch);
+		git(folder, "push", "-q", "origin", branch);
+		const make = () => isolates({ root, channel: "c", project: folder, lanes, container, log, door: {
+			async arrived(arrival) { await bringIn(folder, "c", arrival); },
+			outbox: outbox => forwardOutbox({ ...outbox, project: folder, channel: "c", lanes, log, holder: async () => outbox.chat }),
+		} });
+		let set = make();
+		const run = async (command: string) => {
+			let output = "";
+			const result = await set.env(path, 1).exec(command, { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+			expect(result, output).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			return output;
+		};
+		try {
+			await run("git commit -q --allow-empty -m local");
+			const tip = git(path, "rev-parse", "HEAD");
+			const saved = "neuve-recovered-" + tip;
+			git(path, "branch", saved, "HEAD^");
+			const teammate = git(folder, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "teammate");
+			git(folder, "push", "-q", remote, `${teammate}:${ref}`);
+			expect(await run("git push -q")).toContain("could not save");
+			await set.close();
+			git(folder, "fetch", "-q", "origin");
+			expect(git(folder, "rev-parse", "refs/remotes/origin/" + branch)).toBe(teammate);
+			expect(() => git(path, "cat-file", "-e", teammate)).toThrow();
+			git(path, "branch", "-m", saved, "other");
+			const outbox = join(path, ".git", "neuve-outbox");
+			const lock = join(outbox, ref + ".lock");
+			if (state === "locked") await writeFile(lock, "in use");
+
+			set = make();
+			await run("git status --short");
+			expect(git(path, "rev-parse", saved)).toBe(tip);
+			if (state === "locked") {
+				expect(await readFile(lock, "utf8")).toBe("in use");
+				expect(git(outbox, "rev-parse", ref)).toBe(tip);
+				await rm(lock);
+				await run("git status --short");
+			}
+			expect(git(outbox, "rev-parse", ref)).toBe(teammate);
+			expect(git(remote, "rev-parse", ref)).toBe(teammate);
+			expect(await run(`git merge --no-edit -q ${teammate} && git push -q`)).toContain(pushedLine(branch));
+			expect(git(remote, "rev-parse", ref + "^1")).toBe(tip);
+			expect(git(remote, "rev-parse", ref + "^2")).toBe(teammate);
+		} finally {
+			await set.close();
+		}
+	});
+});
+
 async function pushOutcomeSession(root: string) {
 	const reopen = async () => createSession(await openNodeSqliteStorage(join(root, "channel.sqlite")));
 	const session = await reopen();

@@ -555,13 +555,17 @@ export const OUTBOX_SCRIPT = [
 	'entries=$(printf "%s\\n" "$refs" | while read -r ref tip; do',
 	'	[ -n "$ref" ] || continue',
 	'	[ -z "${3-}" ] || [ "$ref" = "$3" ] || continue',
-	'	refused=$(git for-each-ref --format="%(objectname)" "refs/neuve/refused/${ref#refs/heads/}") || exit 1',
-	'	if [ "$refused" = "$tip" ]; then',
-	'		printf "%s %s refused\\n" "$ref" "$tip"',
-	'		continue',
-	'	fi',
 	'	log="$outbox/logs/$ref"',
 	'	lock="$outbox/$ref.lock"',
+	'	refused=$(git for-each-ref --format="%(objectname)" "refs/neuve/refused/${ref#refs/heads/}") || exit 1',
+	'	if [ "$refused" = "$tip" ]; then',
+	'		if [ -f "$lock" ] && [ ! -L "$lock" ]; then',
+	'			[ -z "${3-}" ] || report_interruption',
+	'		else',
+	'			printf "%s %s refused\\n" "$ref" "$tip"',
+	'		fi',
+	'		continue',
+	'	fi',
 	'	mark=$(git --git-dir="$outbox" config --local --default "" --get "neuve.$ref.forwarded") || exit 1',
 	'	offset=${mark#locked }',
 	'	if [ -n "${3-}" ] || [ -s "$log" ] || [ "$offset" != "$mark" ]; then',
@@ -2242,18 +2246,19 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				move: async (ref, expected, next) => {
 					const command = [...cli, "exec", this.name, "sh", "-c", MOVE_OUTBOX_SCRIPT, "sh", cwd, ref, expected, next ?? ""];
 					let moved = await run(command);
-					// A resume rollback uses the guest's own base. It must never fetch a guest-supplied object from the host.
-					if (!resuming && moved.code === 2 && next) {
-						const tracking = `refs/remotes/origin/${ref.slice("refs/heads/".length)}`;
+					// The host can learn a teammate's commit while the guest is stopped. Fetch only
+					// the lane's tracking ref, never an object named by the guest.
+					if (moved.code === 2 && next) {
+						const tracking = `refs/remotes/origin/${resuming ? scan.resume : ref.slice("refs/heads/".length)}`;
 						try {
-							await fetchInto(this.mirror, project, closing.signal, `+${next}:${tracking}`);
+							await fetchInto(this.mirror, project, closing.signal, `+${tracking}:${tracking}`);
 							moved = await run(command);
 						} catch (error) {
 							log("warn", "isolate.outbox.reset.failed", { chat: this.chat, cwd, ref, message: String(error) });
 						}
 					}
 					if (moved.code !== 0) log("debug", "isolate.outbox.not-moved", { cwd, ref, stderr: moved.stderr.trim() });
-					if (resuming && moved.code !== 0) throw new Error("Could not roll back a pending force push before resuming the lane.");
+					if (resuming && moved.code !== 0) throw new Error("Could not roll back a pending push before resuming the lane.");
 					return moved.code === 0;
 				},
 				beginForce: async (ref, tip) =>
