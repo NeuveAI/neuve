@@ -1,5 +1,6 @@
 // The real pipe and socket must enforce each chat's boundary without an Apple container.
 import { expect, spyOn, test, vi } from "bun:test";
+import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -878,6 +879,60 @@ async function pushOutcomeSession(root: string) {
 	const { id: chat } = await session.commit(tx => tx.createConversation({ ownership: { kind: "ownerless" } }), BACKGROUND_CONTEXT);
 	return { session, chat, reopen };
 }
+
+test("a worker restart reports an interrupted force push once without overwriting a teammate", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const { session, chat, reopen } = await pushOutcomeSession(root);
+		const lanes = { lanes: join(root, "lanes"), name: "channel" };
+		const { branch, path } = lanePlace(lanes, `chat-${chat}`);
+		const remote = join(root, "origin.git");
+		git(folder, "init", "-q", "--bare", remote);
+		git(folder, "remote", "add", "origin", remote);
+		git(folder, "branch", branch);
+		git(folder, "push", "-q", "origin", branch);
+		const hook = join(remote, "hooks", "pre-receive");
+		const marker = join(root, "closing");
+		await writeFile(hook, `#!/bin/sh\ntouch ${quote(marker)}\nexit 1\n`, { mode: 0o755 });
+		const make = (history: typeof session) => {
+			const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: {
+				async arrived(arrival) { await bringIn(folder, "c", arrival); },
+				outbox: outbox => forwardOutbox({ ...outbox, project: folder, channel: "c", lanes, log,
+					closing: () => existsSync(marker), coordinates: () => true, holder: async () => chat }),
+			} });
+			set.bindPushOutcomes(history);
+			return set;
+		};
+		const set = make(session);
+		try {
+			expect((await set.env(path, chat).exec("git commit -q --amend --allow-empty -m revised && git push --force", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+			expect(existsSync(marker)).toBe(true);
+			expect(await pushOutcomeLog(session).owed(chat)).toEqual([]);
+		} finally {
+			await set.close();
+			await session.close(BACKGROUND_CONTEXT);
+		}
+		await rm(hook);
+		await rm(marker);
+		git(folder, "commit", "-q", "--allow-empty", "-m", "teammate");
+		git(folder, "push", "-q", remote, `HEAD:refs/heads/${branch}`);
+		const history = await reopen();
+		const restarted = make(history);
+		try {
+			const env = restarted.env(path, chat);
+			expect((await env.exec("true", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+			expect(git(remote, "rev-parse", branch)).toBe(git(folder, "rev-parse", "HEAD"));
+			expect(await pushOutcomeLog(history).owed(chat)).toHaveLength(1);
+			let output = "";
+			await env.exec("true", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+			expect(output).toMatch(/force push.*push again/i);
+			expect(await pushOutcomeLog(history).owed(chat)).toEqual([]);
+		} finally {
+			await restarted.close();
+			await history.close(BACKGROUND_CONTEXT);
+		}
+	});
+});
 
 test.each(["shell output", "system note"] as const)("a guest outbox value cannot become host %s after restart", async (carrier) => {
 	await fixture(async ({ root, folder, container }) => {
