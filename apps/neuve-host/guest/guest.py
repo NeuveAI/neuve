@@ -1,5 +1,7 @@
 """One private KVM disk and one SSH command stream for each hosted chat."""
 
+from contextlib import chdir
+from datetime import UTC, datetime
 import errno
 import fcntl
 import hashlib
@@ -13,6 +15,7 @@ import shlex
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -266,6 +269,47 @@ def start(path, owner):
             or select.select([grant, worker], [], [], 0)[0]):
         raise ValueError("The guest has no live worker and agent grant")
     available()
+    # Keep diagnostics outside the guest so they survive cleanup. Pin the original control socket's
+    # directory before forking, even if a new guest later takes this name.
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_SYNC
+    fd = os.open(path.parent.parent / f"{path.name}.monitor.jsonl", flags, 0o600)
+    with os.fdopen(fd, "ab", buffering=0) as incidents, chdir(path):
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_mode & 0o077:
+            raise ValueError("Guest monitor log is not a private file")
+        vm = launch(path)
+        try:
+            disk = os.stat("disk.qcow2")
+            monitor = os.fork()
+        except OSError:
+            stop(Path("."), vm)
+            raise
+        if monitor:
+            return
+
+        try:
+            os.setsid()
+            os.closerange(0, 3)
+            # A normal stop frees the monitor. Losing the worker or engine first must stop this exact VM.
+            if vm not in select.select([vm, worker, grant], [], [])[0]:
+                stop(Path("."), vm)
+        except ForcedStop:
+            code = 4
+        except (OSError, ValueError, subprocess.SubprocessError):
+            code = 1
+        else:
+            os._exit(0)
+        try:
+            event = "isolate.stop.forced" if code == 4 else "isolate.stop.failed"
+            incident = {"t": datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+                        "event": event, "worker": owner, "isolate": path.name, "disk": f"{disk.st_dev}:{disk.st_ino}"}
+            incidents.write((json.dumps(incident) + "\n").encode())
+        finally:
+            os._exit(code)
+
+
+def launch(path):
+    """Boot the SSH master and return the process handle for this guest's QEMU."""
     (path / "control").unlink(missing_ok=True)
     master = SSH + [
         "-M", "-N", "-f", "-oIdentitiesOnly=yes", "-i", "client", "-oStrictHostKeyChecking=yes",
@@ -288,21 +332,7 @@ def start(path, owner):
     vm = process(path)
     if vm is None:
         raise ValueError("Guest exited during boot")
-    try:
-        monitor = os.fork()
-    except OSError:
-        stop(path, vm)
-        raise
-    if monitor:
-        return
-    try:
-        os.setsid()
-        os.closerange(0, 3)
-        # A normal stop frees the monitor. Losing the worker or engine first must stop this exact VM.
-        if vm not in select.select([vm, worker, grant], [], [])[0]:
-            stop(path, vm)
-    finally:
-        os._exit(0)
+    return vm
 
 
 def stop(path, fd=None):
