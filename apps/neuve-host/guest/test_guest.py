@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shlex
 import signal
+import socket
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -182,6 +183,72 @@ class Isolation(unittest.TestCase):
                 finally:
                     record.chmod(0o600)
         self.assertEqual((self.path / "disk.qcow2").read_bytes(), b"draft")
+
+    def test_boot_proxy_hands_off_the_greeting_or_records_only_a_forced_child_exit(self):
+        disk = self.path / "disk.qcow2"
+        disk.write_bytes(b"draft")
+        original = disk.stat()
+        (self.path / "machine.json").write_text(json.dumps(dict(self.spec, user="agent")))
+        log = self.root / f"{self.name}.monitor.jsonl"
+
+        for case in ("ready", "exited", "reused", "silent"):
+            with self.subTest(case=case):
+                client, device = socket.socketpair()
+                console, output = socket.socketpair()
+                proxy, master = socket.socketpair()
+                master.settimeout(1)
+                if case == "ready":
+                    peer = device.dup()
+                    self.addCleanup(peer.close)
+                    peer.sendall(b"SSH")
+
+                def wait(read, write, error, timeout):
+                    if timeout == 90 and case == "silent":
+                        self.path.rename(self.root / "previous")
+                        self.path.mkdir()
+                        disk.write_bytes(b"replacement")
+                    ready = (timeout == 90 and case != "silent") or (timeout == 0 and case == "exited") or timeout == 5
+                    return (read if ready else []), [], []
+
+                def signal_child(fd, sig):
+                    self.assertEqual(os.fstat(fd).st_ino, original.st_ino)
+                    self.assertNotEqual(proxy.fileno(), -1)
+
+                with chdir(self.path), master, patch.object(guest, "running", return_value=False), \
+                     patch.object(guest, "process", side_effect=AssertionError), patch("subprocess.Popen") as spawn, \
+                     patch("socket.socketpair", side_effect=[(client, device), (console, output)]), \
+                     patch("socket.socket", return_value=proxy), patch("select.select", side_effect=wait), \
+                     patch.object(os, "pidfd_open", side_effect=lambda pid: os.open("disk.qcow2", os.O_RDONLY), create=True) as pin, \
+                     patch.object(signal, "pidfd_send_signal", side_effect=signal_child, create=True) as send, \
+                     patch("subprocess.run", side_effect=AssertionError):
+                    spawn.return_value.pid = 52
+                    spawn.return_value.poll.return_value = 0 if case in ("exited", "reused") else None
+                    if case == "ready":
+                        guest.run(["boot"])
+                        marker, (fd,), _, _ = socket.recv_fds(master, 1, 1)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "Guest did not open its command port"):
+                            guest.run(["boot"])
+                if case == "ready":
+                    with socket.socket(fileno=fd) as stream:
+                        stream.settimeout(1)
+                        self.assertEqual(marker, b"\x00")
+                        self.assertEqual(stream.recv(3), b"SSH")
+                if case != "silent":
+                    send.assert_not_called()
+                    self.assertFalse(log.exists() and log.read_bytes())
+                    continue
+                self.assertTrue(log.is_file() and log.read_bytes(), "silent guest forced off without a record")
+                pin.assert_called_once_with(52)
+                self.assertEqual([call.args[1] for call in send.call_args_list], [signal.SIGTERM])
+                incident = json.loads(log.read_text())
+                self.assertEqual(incident["event"], "isolate.stop.forced")
+                self.assertEqual(incident["caller"], "boot")
+                self.assertEqual(incident["pid"], os.getpid())
+                self.assertNotIn("worker", incident)
+                self.assertEqual(incident["disk"], f"{original.st_dev}:{original.st_ino}")
+                self.assertEqual((self.root / "previous" / "disk.qcow2").read_bytes(), b"draft")
+                self.assertEqual(disk.read_bytes(), b"replacement")
 
     def test_forced_boot_cleanup_keeps_the_original_diagnostic(self):
         disk = self.path / "disk.qcow2"
