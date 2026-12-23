@@ -24,6 +24,7 @@ function ContextMenuTrigger({ className, ...props }: ContextMenuPrimitive.Trigge
 function ContextMenuContent({
 	align = "start",
 	alignOffset = 0,
+	anchor,
 	side = "bottom",
 	sideOffset = 4,
 	className,
@@ -32,7 +33,7 @@ function ContextMenuContent({
 	& ContextMenuPrimitive.Popup.Props
 	& Pick<
 		ContextMenuPrimitive.Positioner.Props,
-		"align" | "alignOffset" | "side" | "sideOffset"
+		"align" | "alignOffset" | "anchor" | "side" | "sideOffset"
 	>)
 {
 	return (
@@ -41,6 +42,7 @@ function ContextMenuContent({
 				className="isolate z-50 outline-none"
 				align={align}
 				alignOffset={alignOffset}
+				anchor={anchor}
 				side={side}
 				sideOffset={sideOffset}
 			>
