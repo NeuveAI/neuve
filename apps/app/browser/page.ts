@@ -130,6 +130,7 @@ export class Page {
 			awaitPromise: true,
 			returnByValue: true,
 		})) as { result: { value?: unknown } };
+		await this.tab.send("Runtime.releaseObject", { objectId: object.objectId });
 		return result.value;
 	}
 

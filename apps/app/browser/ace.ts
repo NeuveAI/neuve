@@ -74,10 +74,12 @@ export interface Ace {
 	readonly stop: () => Promise<void>;
 }
 
-/** Builds Ace as a release does and serves it until stopped. */
+/** Builds Ace as a release does and serves it until stopped; if it fails to start, nothing of it is left. */
 export async function startAce(): Promise<Ace> {
+	await using owned = new AsyncDisposableStack();
 	// Short: a channel's socket path must fit in 104 bytes.
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "a")));
+	owned.defer(() => rmSync(root, { recursive: true, force: true }));
 	const project = join(root, "project");
 	const dist = join(root, "dist");
 	for (const folder of ["state", "lanes", "project", "home"]) mkdirSync(join(root, folder));
@@ -130,15 +132,16 @@ export async function startAce(): Promise<Ace> {
 	void child.exited.then((code) => ready.reject(new Error(`Ace's host exited ${code} before it was ready`)));
 	const kill = () => child.kill("SIGTERM");
 	process.once("exit", kill);
+	owned.defer(async () => {
+		process.off("exit", kill);
+		kill();
+		await child.exited;
+	});
 	const { url, token } = await ready.promise;
+	const release = owned.move();
 	return {
 		url: `${url}#token=${token}`,
 		reply: (piece) => appendFileSync(replies, `${JSON.stringify(piece)}\n`),
-		async stop() {
-			process.off("exit", kill);
-			child.kill("SIGTERM");
-			await child.exited;
-			rmSync(root, { recursive: true, force: true });
-		},
+		stop: () => release.disposeAsync(),
 	};
 }

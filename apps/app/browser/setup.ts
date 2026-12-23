@@ -23,8 +23,13 @@ export function describeAce(name: string, tests: (use: (body: (page: Page) => Pr
 		let ace: Ace | undefined;
 		let browser: Browser | undefined;
 		beforeAll(async () => {
-			[ace, browser] = await Promise.all([startAce(), launchChrome(chrome!)]);
-			for (let tab = 0; tab < OTHERS; tab++) await Page.open(browser, ace.url);
+			// Both settle first, so that `afterAll` stops the one that started when the other fails.
+			const started = await Promise.allSettled([
+				startAce().then((value) => (ace = value)),
+				launchChrome(chrome!).then((value) => (browser = value)),
+			]);
+			for (const start of started) if (start.status === "rejected") throw start.reason;
+			for (let tab = 0; tab < OTHERS; tab++) await Page.open(browser!, ace!.url);
 		});
 		afterAll(async () => {
 			await browser?.close();
