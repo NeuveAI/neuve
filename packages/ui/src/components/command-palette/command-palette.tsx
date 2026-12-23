@@ -191,7 +191,7 @@ function Palette({ items, onOpenChange, onSelect, placeholder, emptyLabel, title
 										onClick={() => choose(item)}
 										onPointerEnter={() => !item.disabled && setSelected(item.id)}
 										className={cn(
-											"group grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-md px-2 py-1.5 text-left text-sm/5 outline-none transition-[background-color,color] duration-150 ease-out",
+											"group grid w-full touch:min-h-touch grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-md px-2 py-1.5 text-left text-sm/5 outline-none transition-[background-color,color] duration-150 ease-out",
 											selected && "bg-accent text-accent-foreground",
 											!selected && "text-foreground",
 											item.disabled && "cursor-not-allowed opacity-45",

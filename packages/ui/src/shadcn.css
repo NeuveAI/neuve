@@ -211,6 +211,9 @@
 	--font-sans: "Geist Variable", "Geist", system-ui, sans-serif;
 	--font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, monospace;
 
+	/* The least height of a field, a select or a menu row on a touch screen. */
+	--spacing-touch: 2.75rem;
+
 	--text-*: initial;
 	--text-2xs: 0.6875rem;
 	--text-2xs--line-height: 1rem;
@@ -720,7 +723,7 @@
 	}
 
 	/* The window's edge: a flat 4px line, always here and lit by its cause, so only its colour
-	   changes. High contrast draws even a clear border, so there an unlit edge is taken away. */
+	   changes. A failed run is dashed too, so it is told from a finished one without colour. High contrast draws even a clear border, so there an unlit edge is taken away. */
 	.layout\:edge {
 		position: absolute;
 		inset: 0;
@@ -744,6 +747,7 @@
 
 		&[data-edge="failed"] {
 			border-color: var(--destructive);
+			border-style: dashed;
 		}
 
 		&[data-edge="person"] {

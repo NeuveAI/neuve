@@ -392,6 +392,10 @@
 		& * {
 			color: inherit;
 		}
+
+		&:focus-visible {
+			outline-color: SelectedItemText;
+		}
 	}
 }
 

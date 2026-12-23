@@ -275,6 +275,31 @@ describe.each(THEMES)("%s theme", (theme, t) => {
     expect(failing).toEqual([])
   })
 
+  test("fields' edges and scrollbar thumbs reach 3.05:1 on what they sit on", () => {
+    const surfaces = ["bg", "surface", "raised"]
+    expect(
+      worst(
+        "control",
+        Object.fromEntries(surfaces.map((bg) => [bg, color(bg)]))
+      )
+    ).toBeGreaterThanOrEqual(NON_TEXT)
+  })
+
+  test("the merged ink and the ink on a destructive fill reach 4.55:1", () => {
+    const failing = [
+      ["merged", "bg"],
+      ["merged", "surface"],
+      ["merged", "raised"],
+      ["on-del", "del-fg"],
+    ]
+      .map(([fg, bg]) => ({
+        pair: `${fg} on ${bg}`,
+        ratio: Number(contrast(color(fg!), color(bg!)).toFixed(2)),
+      }))
+      .filter(({ ratio }) => ratio < TEXT)
+    expect(failing).toEqual([])
+  })
+
   test("inverse surfaces take the inverse ring, at 3.05:1 on the dock, its hover and the player", () => {
     // data-surface="inverse" swaps both the focus token and shadcn's --ring.
     // A dock button's ring never sits on its own hover fill: the house

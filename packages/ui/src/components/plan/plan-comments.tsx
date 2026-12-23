@@ -379,7 +379,7 @@ export function CommentComposer(
 				value={text}
 				rows={2}
 				aria-label={action}
-				className="min-h-10 w-full resize-none bg-transparent px-1 pt-0.5 pb-2 text-ui text-foreground outline-none placeholder:text-muted-foreground"
+				className="min-h-10 touch:min-h-touch w-full resize-none bg-transparent px-1 pt-0.5 pb-2 text-ui text-foreground outline-none placeholder:text-muted-foreground"
 				onChange={(event) => setText(event.target.value)}
 				onKeyDown={(event) => {
 					if (event.key === "Escape") setClosing(true);

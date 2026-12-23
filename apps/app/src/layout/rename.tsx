@@ -91,7 +91,7 @@ export function Rename(
 						autoCorrect="off"
 						autoCapitalize="off"
 						spellCheck={false}
-						className="h-8 w-full min-w-0 rounded-md border border-input bg-card px-2 text-base transition-colors placeholder:text-muted-foreground md:text-xs/relaxed"
+						className="h-8 touch:h-touch w-full min-w-0 rounded-md border border-input bg-card px-2 text-base transition-colors placeholder:text-muted-foreground md:text-xs/relaxed"
 					/>
 					{error && <p role="alert" className="text-xs text-destructive">{error}</p>}
 					<DialogFooter>

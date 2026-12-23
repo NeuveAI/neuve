@@ -341,7 +341,7 @@ export function Segmented<T extends string>({ value, options, onChange, ...props
 export function Select({ className, ...props }: ComponentProps<"select">) {
 	return (
 		<select
-			className={`h-7 touch:h-11 max-w-full min-w-28 rounded-md border border-input bg-background px-2 text-xs text-foreground transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+			className={`h-7 touch:h-touch max-w-full min-w-28 rounded-md border border-input bg-background px-2 text-xs text-foreground transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
 				className || ""
 			}`}
 			{...props}

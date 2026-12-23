@@ -1659,7 +1659,7 @@ function ComposerLink({ state }: { state: ComposerState }) {
 										}
 									}}
 									placeholder="https://example.com"
-									className="h-8 rounded-md border border-input bg-background px-3 text-sm touch:h-11"
+									className="h-8 rounded-md border border-input bg-background px-3 text-sm touch:h-touch"
 								/>
 							</label>
 							<label className="flex flex-col gap-1">
@@ -1678,7 +1678,7 @@ function ComposerLink({ state }: { state: ComposerState }) {
 										}
 									}}
 									placeholder="Link label"
-									className="h-8 rounded-md border border-input bg-background px-3 text-sm touch:h-11"
+									className="h-8 rounded-md border border-input bg-background px-3 text-sm touch:h-touch"
 								/>
 							</label>
 							<div className="flex justify-end gap-2">

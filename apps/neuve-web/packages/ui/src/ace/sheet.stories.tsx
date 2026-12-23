@@ -9,6 +9,11 @@ import {
 import {
   Button,
   buttonVariants,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  Input,
   Layout,
   type LayoutEdge,
   Spinner,
@@ -24,8 +29,10 @@ const EDGES: (LayoutEdge | undefined)[] = [
 
 const meta = {
   title: "Ace/Sheet",
-  // Ace's own sheet, only while an Ace story is shown.
-  beforeEach: () => {
+  // Ace's own sheet, only while an Ace story is shown, in the story's theme: Storybook sets the
+  // theme only once a story's checks have run.
+  beforeEach: ({ globals }) => {
+    document.documentElement.classList.toggle("dark", globals.theme === "dark")
     const style = document.createElement("style")
     style.textContent = aceCss
     document.head.append(style)
@@ -42,6 +49,9 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
+/** The element holding Ace's own sheet, beside the desk's and Storybook's. */
+const aceStyle = () => [...document.head.querySelectorAll("style")].at(-1)!
+
 /** The window's edge for each cause that lights it, and unlit. */
 export const Edge: Story = {
   render: () => (
@@ -55,6 +65,23 @@ export const Edge: Story = {
       ))}
     </div>
   ),
+  play: async ({ canvasElement }) => {
+    const looks = [
+      ...canvasElement.querySelectorAll<HTMLElement>("[data-edge]"),
+    ].map((edge) => {
+      edge.getAnimations().forEach((fade) => fade.finish())
+      const { borderTopColor, borderTopStyle } = getComputedStyle(edge)
+      return { cause: edge.dataset.edge, borderTopColor, borderTopStyle }
+    })
+    await expect(looks.map(({ cause }) => cause)).toEqual(EDGES.slice(1))
+    const colours = looks.map(({ borderTopColor }) => borderTopColor)
+    await expect(new Set(colours).size).toBe(looks.length)
+    await expect(colours).not.toContain("rgba(0, 0, 0, 0)")
+    // Colour alone must not tell a failed run from a finished one.
+    const style = (cause: LayoutEdge) =>
+      looks.find((look) => look.cause === cause)!.borderTopStyle
+    await expect(style("failed")).not.toBe(style("done"))
+  },
 }
 
 export const EdgeDark: Story = { ...Edge, globals: { theme: "dark" } }
@@ -88,7 +115,6 @@ export const Buttons: Story = {
     </div>
   ),
   play: async () => {
-    const sheet = [...document.head.querySelectorAll("style")].at(-1)!
     const names = new Set(
       VARIANTS.flatMap((variant) =>
         SIZES.flatMap((size) => buttonVariants({ variant, size }).split(" "))
@@ -97,13 +123,80 @@ export const Buttons: Story = {
     const missing = [...names].filter(
       (name) =>
         !name.startsWith("group/") &&
-        !sheet.textContent.includes(`.${CSS.escape(name)}`)
+        !aceStyle().textContent.includes(`.${CSS.escape(name)}`)
     )
     await expect(missing).toEqual([])
   },
 }
 
 export const ButtonsDark: Story = { ...Buttons, globals: { theme: "dark" } }
+
+/** The one mark for what the keyboard is on. */
+export const Focus: Story = {
+  render: () => (
+    <div className="flex gap-4">
+      <Button variant="outline">Button</Button>
+      <a href="#focus">Link</a>
+    </div>
+  ),
+  play: async ({ canvasElement, userEvent }) => {
+    const others = [...document.styleSheets].filter(
+      (sheet) => sheet !== aceStyle().sheet
+    )
+    for (const part of canvasElement.querySelectorAll("button, a")) {
+      await userEvent.tab()
+      await expect(part).toHaveFocus()
+      const probe = document.createElement("i")
+      probe.style.color = "var(--ring)"
+      part.append(probe)
+      // The desk's sheet draws a ring of its own, so only Ace's is read.
+      others.forEach((sheet) => (sheet.disabled = true))
+      part.getAnimations().forEach((fade) => fade.finish())
+      const { outlineStyle, outlineWidth, outlineColor } =
+        getComputedStyle(part)
+      const drawn = [outlineStyle, outlineWidth, outlineColor]
+      const ring = getComputedStyle(probe).color
+      others.forEach((sheet) => (sheet.disabled = false))
+      probe.remove()
+      await expect(drawn).toEqual(["solid", "2px", ring])
+    }
+  },
+}
+
+export const FocusDark: Story = { ...Focus, globals: { theme: "dark" } }
+
+/** A field and a menu's rows as a finger finds them: at least 44px high. */
+export const Touch: Story = {
+  render: () => (
+    <div className="flex flex-col gap-4">
+      <Input aria-label="Field" data-reach />
+      <DropdownMenu defaultOpen>
+        <DropdownMenuTrigger>Menu</DropdownMenuTrigger>
+        <DropdownMenuContent>
+          <DropdownMenuItem data-reach>Rename</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  ),
+  play: async () => {
+    // A desktop's pointer is never coarse, so the rules for one are let through.
+    const open = (rules: CSSRuleList) => {
+      for (const rule of rules) {
+        if (
+          rule instanceof CSSMediaRule &&
+          /pointer: ?coarse/.test(rule.conditionText)
+        )
+          rule.media.mediaText = "all"
+        if ("cssRules" in rule) open((rule as CSSGroupingRule).cssRules)
+      }
+    }
+    open(aceStyle().sheet!.cssRules)
+    const parts = [...document.querySelectorAll<HTMLElement>("[data-reach]")]
+    await expect(parts.length).toBe(2)
+    for (const part of parts)
+      await expect(part.offsetHeight).toBeGreaterThanOrEqual(44)
+  },
+}
 
 /** Work in progress, in the colour and size of the text around it. */
 export const Working: Story = {
@@ -120,6 +213,19 @@ export const Working: Story = {
 }
 
 export const WorkingDark: Story = { ...Working, globals: { theme: "dark" } }
+
+/** Under reduced motion the spinner stands still. */
+export const WorkingStill: Story = {
+  ...Working,
+  globals: { reducedMotion: "reduce" },
+  play: async ({ canvasElement }) => {
+    const turning = [...canvasElement.querySelectorAll("svg")].map(
+      (mark) => getComputedStyle(mark).animationName
+    )
+    await expect(turning.length).toBeGreaterThan(0)
+    await expect(new Set(turning)).toEqual(new Set(["none"]))
+  },
+}
 
 const PROSE =
   "Run `bun run dev` first: it starts the app and `scripts/dev.ts` waits for the port. ".repeat(
