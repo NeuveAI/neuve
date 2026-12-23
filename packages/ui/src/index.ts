@@ -3,7 +3,6 @@ export { AceAvatar, type AceAvatarProps } from "./components/ace-avatar/ace-avat
 export { Nav } from "./components/app-layout/nav";
 export { NavList } from "./components/app-layout/nav-list";
 export { NavListLink } from "./components/app-layout/nav-list-link";
-export { Panel } from "./components/app-layout/panel";
 export { AppearanceProvider, useAppearance } from "./components/appearance";
 export { ChatStatus, type ChatStatusProps } from "./components/chat-status/chat-status";
 export { Code, type CodeProps } from "./components/code/code";
@@ -52,8 +51,6 @@ export {
 } from "./components/layout/layout";
 export { LayoutBackground } from "./components/layout/layout-background";
 export { LayoutCanvas } from "./components/layout/layout-canvas";
-export { Logo, type LogoProps } from "./components/logo/logo";
-export { MarqueeText } from "./components/marquee/marquee-text";
 export { RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, StatePill } from "./components/requests/card";
 export {
 	type QuestionDraft,
@@ -131,14 +128,6 @@ export {
 	type SessionSidebarProps,
 	type SessionSidebarRepo,
 } from "./components/session-sidebar/session-sidebar";
-export {
-	type SessionSidebarRepoToggle,
-	SessionSidebarUnified,
-	type SessionSidebarUnifiedGroup,
-	type SessionSidebarUnifiedGroupId,
-	type SessionSidebarUnifiedProps,
-	type SessionSidebarUnifiedRepoSection,
-} from "./components/session-sidebar/session-sidebar-unified";
 export { onResolvedTheme, ThemeProvider, useResolvedTheme, useTheme } from "./components/theme";
 export {
 	Timeline,
@@ -192,14 +181,6 @@ export {
 	DropdownMenuShortcut,
 	DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
-export {
-	Empty,
-	EmptyContent,
-	EmptyDescription,
-	EmptyHeader,
-	EmptyMedia,
-	EmptyTitle,
-} from "./ui/empty";
 export { Field, FieldGroup, FieldLabel } from "./ui/field";
 export { Input } from "./ui/input";
 export {
@@ -222,7 +203,6 @@ export { useHistory } from "./hooks/use-history";
 export { useLocalStorage } from "./hooks/use-local-storage";
 export { useMedia } from "./hooks/use-media";
 export { useMic, useMicLevel } from "./hooks/use-mic";
-export { useResizing } from "./hooks/use-resizing";
 export { useSuppressMotion } from "./hooks/use-suppress-motion";
 export { agentColor, agentLabel } from "./lib/agent";
 export { aceAvatar, aceLogo } from "./lib/emoji";

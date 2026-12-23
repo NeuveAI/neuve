@@ -106,4 +106,11 @@ The boundary rules that hold today:
 
 Removed from the pin:
 
+- `packages/ui/src/components/app-layout/panel.tsx`
+- `packages/ui/src/components/logo/logo.tsx`
+- `packages/ui/src/components/marquee/marquee-text.tsx`
 - `packages/ui/src/components/requests/approval.tsx`
+- `packages/ui/src/components/session-sidebar/session-sidebar-unified.tsx`
+- `packages/ui/src/hooks/use-hotkey.ts`
+- `packages/ui/src/hooks/use-resizing.ts`
+- `packages/ui/src/ui/empty.tsx`

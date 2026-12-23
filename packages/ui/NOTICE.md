@@ -11,7 +11,7 @@ third-party material below, which keeps its own license.
 | [Lucide](https://lucide.dev) icons, through `lucide-react` and `lucide-static` | `src/icons.tsx`              | [ISC](https://github.com/lucide-icons/lucide/blob/main/LICENSE), © Lucide Icons and Contributors; portions © Cole Bemis (Feather, MIT) |
 
 Lucide is the only icon set included. The Ace logo, avatar, and emoji glyph
-(`src/assets/ace-*`, `src/components/logo`, `src/ui/emoji-picker.tsx`) are Ace's own; the MIT license
+(`src/assets/ace-*`, `src/ui/emoji-picker.tsx`) are Ace's own; the MIT license
 does not grant trademark rights to the Ace name or marks.
 
 ## Fonts
