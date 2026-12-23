@@ -2065,6 +2065,39 @@ done
 	},
 );
 
+test.each(["finishes", "stalls"])("shutdown stops the guest after an idle draft save %s", async (outcome) => {
+	await fixture(async ({ root, folder, container, calls }) => {
+		const { git } = await project(root, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const arrived = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		let saved: string | undefined;
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log,
+			admit: async () => ({ release() {
+				saved = git(folder, "for-each-ref", "--format=%(objectname)", set.work(1, lane.path));
+			} }),
+			door: { async arrived() { arrived.resolve(); await release.promise; } },
+		});
+		const note = join(lane.path, "note");
+		expect((await set.env(lane.path, 1).writeFile(note, "draft", BACKGROUND_CONTEXT)).ok).toBe(true);
+		const idle = set.idle(1);
+		try {
+			await arrived.promise;
+			const closing = set.close();
+			if (outcome === "finishes") release.resolve();
+			await closing;
+			expect((await calls()).filter(call => call === "stop")).toHaveLength(1);
+			if (outcome === "finishes") expect(saved && git(folder, "show", `${saved}:note`)).toBe("draft");
+			else expect(await readFile(note, "utf8")).toBe("draft");
+		} finally {
+			release.resolve();
+			await idle;
+		}
+	});
+});
+
 test("idle leaves the VM running when a new relay connects while its push is pending", async () => {
 	await fixture(async ({ root, folder, container, calls }) => {
 		await project(root, folder);

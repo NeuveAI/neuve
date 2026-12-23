@@ -2139,9 +2139,13 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		async close() {
 			closing.abort(new Error("the isolates were closed"));
 			for (const each of chats.values()) each.closeRelays();
-			await Promise.all([...chats.values()].map((each) => each.stop(true).catch((error: unknown) => {
-				log("warn", "isolate.stop.failed", { chat: each.chat, isolate: each.name, message: String(error) });
-			})));
+			const deadline = AbortSignal.timeout(STOP_WAIT);
+			await Promise.all([...chats.values()].map(async (each) => {
+				await until(each.settled(), deadline).catch(() => each.cutOff("its final push stalled during shutdown"));
+				await each.stop(true).catch((error: unknown) => {
+					log("warn", "isolate.stop.failed", { chat: each.chat, isolate: each.name, message: String(error) });
+				});
+			}));
 		},
 		repository: project,
 		ref: (chat, cwd) => chatRefs(channel, chat, cwd).head,
