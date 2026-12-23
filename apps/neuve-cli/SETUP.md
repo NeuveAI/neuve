@@ -101,6 +101,8 @@ Use **Choose…** beside **Storage folder** to select a mounted drive or a folde
 
 Set **Storage budget (GiB)** for the workspace or clear it for no limit. New starts stop when the budget is full or usage cannot be checked. Running sandboxes can exceed it. **Manage…** shows usage by folder and chat. Select stopped sandboxes to **Prune** those with no work to save. **Purge…** also removes sandboxes with pending Git work after confirmation and a successful snapshot. The next start restores that work. Both actions discard caches and ignored files. Check the [cleanup flow](../../architecture/state-flows/ace/sandboxes.md#reclaiming-space) for reasons a guest may be kept.
 
+From another device on your tailnet, use **Open folder…** or **Choose…** to select project and lane folders from the host in the command palette. Manage sandbox and team directory storage on the host itself.
+
 For a team directory served on your own machine, use **Settings → Team** to choose its folder at creation or move it later. Listings and project shares move with the directory. Reconnect a missing drive to use the directory again. If it is gone for good, confirm **Stop serving** to disconnect the directory. Its files stay on the drive and its shares stop working. A remote directory's storage is managed on its server.
 
 ## Channel permissions

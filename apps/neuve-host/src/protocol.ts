@@ -360,6 +360,8 @@ export type PluginSettings = {
 };
 
 export type Settings = {
+	/** Only the local operator can manage sandboxes, even when the owner opens projects from another device. */
+	canManageSandboxes?: boolean;
 	providers: ProviderSettings[];
 	plugins: PluginSettings[];
 	lanesFolder: string;

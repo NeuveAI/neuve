@@ -861,7 +861,7 @@ async function handle(
 				void Promise.resolve().then(() => runtimeHooks().checkAccounts?.())
 					.catch((error) => log("warn", "settings.accounts.check.failed", failure(error)));
 			}
-			return settings(request.fresh);
+			return { ...await settings(request.fresh), canManageSandboxes: client.local };
 		case "diagnostics":
 			return diagnostics(request.sync, client.local && !client.peer);
 		case "key-set":

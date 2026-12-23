@@ -34,11 +34,12 @@ export async function dispatchGateway(
 	settingsChanged?: () => void,
 ): Promise<unknown> {
 	const options: Partial<HostOptions> = runtimeHooks().host || {};
-	if (request.op.startsWith("routing") && (!client.local || client.peer || client.user !== catalog.user)) {
+	const owner = !client.peer && client.user === catalog.user;
+	if (request.op.startsWith("routing") && (!client.local || !owner)) {
 		throw new Error("Only this host's owner can use routing and usage from the local app.");
 	}
 	const requireOwner = () => {
-		if (!client.local || client.peer || client.user !== catalog.user) throw new Error("This action is available only to this host's authenticated local owner");
+		if (!client.local || !owner) throw new Error("This action is available only to this host's authenticated local owner");
 	};
 	if (request.op === "channel") {
 		const extension = ExtensionRequestSchema.safeParse(request.request);
@@ -77,12 +78,11 @@ export async function dispatchGateway(
 		return assigned ?? value;
 	}
 	if (NativeOperations.has(request.op)) return native(NativeHostRequestSchema.parse(request));
+	// Like project-open, browsing is available on the owner's other devices. A dialog opens only here.
+	if (owner && request.op === "folders") return await projects.folders(request.path);
+	if (owner && request.op === "folder-pick") return client.local && await projects.pickFolder(request.path, signal);
 	requireOwner();
 	switch (request.op) {
-		case "folders":
-			return await projects.folders(request.path);
-		case "folder-pick":
-			return await projects.pickFolder(request.path, signal);
 		case "directory-storage":
 			await served.relocate(request.folder);
 			return settingsChanged?.();

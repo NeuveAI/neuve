@@ -112,9 +112,9 @@ test("the gateway resolves authors and rechecks a peer's channel access after un
 		if (!message || !connected || !close) throw new Error("Gateway did not register its WebSocket handler");
 		type Client = NonNullable<NonNullable<Parameters<Gateway["server"]["upgrade"]>[1]>["data"]>;
 		let id = 0;
-		const socket = (user: string, peer: boolean) => {
+		const socket = (user: string, peer: boolean, local = !peer) => {
 			const send = mock((frame: string) => frame.length);
-			const data: Client = {user, peer, local: !peer, disconnected: new AbortController(),
+			const data: Client = {user, peer, local, disconnected: new AbortController(),
 				channels: new Map(), remotes: new Map(), terminals: new Map(), pulls: new Map()};
 			const connection = {data, send, readyState: WebSocket.OPEN};
 			return {connection, async request(request: GatewayRequest) {
@@ -128,6 +128,25 @@ test("the gateway resolves authors and rechecks a peer's channel access after un
 		const peer = socket(person, true);
 		await Reflect.apply(connected, handler, [peer.connection]);
 		closePeer = () => Reflect.apply(close, handler, [peer.connection, 1000, ""]);
+
+		// The owner's other device can open a project without launching a dialog on the host.
+		const other = socket(machine.login, false, false);
+		const prompt = spyOn(await import("../src/projects"), "pickFolder").mockRejectedValue(new Error("Unexpected native dialog"));
+		mocks.push(prompt);
+		const pick = {op: "folder-pick", path: project} as const;
+		const folders = {op: "folders", path: project} as const;
+		expect(await other.request(pick)).toMatchObject({ok: true, value: false});
+		expect(await other.request(folders)).toMatchObject({ok: true, value: {path: project, folders: []}});
+		expect(await other.request({op: "project-open", path: project})).toMatchObject({ok: true, value: {path: project}});
+		for (const denied of [peer, socket(machine.login, true), socket(person, false, false)]) {
+			expect(await denied.request(pick)).toMatchObject({ok: false});
+			expect(await denied.request(folders)).toMatchObject({ok: false});
+		}
+		expect(prompt).not.toHaveBeenCalled();
+		expect(await owner.request({op: "settings"})).toMatchObject({ok: true, value: {canManageSandboxes: true}});
+		expect(await other.request({op: "settings"})).toMatchObject({ok: true, value: {canManageSandboxes: false}});
+		expect(await other.request({op: "vm-storage"})).toMatchObject({ok: false});
+		expect(await other.request({op: "vm-configure", enabled: false})).toMatchObject({ok: false});
 
 		const channel = catalog.create(project).id;
 		const share = {op: "project-share", project: projectId(machine.name, project), person, shared: true} satisfies HostRequest;
@@ -147,6 +166,7 @@ test("the gateway resolves authors and rechecks a peer's channel access after un
 		expect(previous).toMatchObject([{ person, project: share.project }]);
 		const move = {op: "directory-storage", folder: null} as const;
 		expect(await peer.request(move)).toMatchObject({ok: false});
+		expect(await other.request(move)).toMatchObject({ok: false});
 		expect(await owner.request({...move, folder: join(root, "missing")})).toMatchObject({ok: false});
 		const activeFile = await realpath(join(root, "home", "directory.sqlite"));
 		await rename(activeFile, activeFile + ".original");

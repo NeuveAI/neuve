@@ -482,7 +482,9 @@ export function Settings(
 													}}
 												/>
 											</Group>
-											<Sandboxes active={section === "general"} offline={offline} />
+											{result.settings?.canManageSandboxes && (
+												<Sandboxes active={section === "general"} offline={offline} />
+											)}
 											<Group title="Models">
 												<DefaultModel settings={result.settings} disabled={offline} onRouting={() => show("routing")} />
 											</Group>

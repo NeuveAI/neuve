@@ -54,6 +54,7 @@ let cleaned: VmCleanup;
 let refusing: Record<string, string> = {};
 /** What the host's folder dialog answers; null is Cancel. */
 let picked: string | null = null;
+let canManageSandboxes: boolean | undefined;
 const listeners = new Set<() => void>();
 const host = {
 	status: "open",
@@ -76,7 +77,7 @@ const host = {
 		if (request.op === "folder") return "~/code";
 		if (request.op === "folder-pick") return picked;
 		if (request.op === "settings") {
-			return { providers: [], models: [], plugins: [], model: null, lanesFolder: "", branchPrefix: "neuve" };
+			return { providers: [], models: [], plugins: [], model: null, lanesFolder: "", branchPrefix: "neuve", canManageSandboxes };
 		}
 	},
 };
@@ -93,6 +94,7 @@ beforeEach(() => {
 	sent = [];
 	refusing = {};
 	picked = null;
+	canManageSandboxes = true;
 	host.status = "open";
 	cleaned = { removed: 0, kept: [] };
 	storage = {
@@ -348,6 +350,27 @@ test("disks are measured on opening General, and never for another section", asy
 	expect(of("vm-storage")).toHaveLength(1);
 	await click("General");
 	expect(of("vm-storage")).toHaveLength(2);
+});
+
+test("on another device the projects folder can be chosen, and sandboxes are neither shown nor measured", async () => {
+	for (const answer of [undefined, false]) {
+		canManageSandboxes = answer;
+		await open();
+		await changed("closed");
+		await changed();
+		expect(toggle()).toBeNull();
+		expect(find("Choose storage folder…")).toBeUndefined();
+		expect(document.querySelector(`input[aria-label='${BUDGET}']`)).toBeNull();
+		expect(text()).not.toContain("Sandboxes");
+		expect(alert()).toBeUndefined();
+		picked = "/Volumes/Work";
+		await click("Choose projects folder…");
+		expect(of("preferences").at(-1)).toEqual({ folder: "/Volumes/Work" });
+		await act(async () => root?.unmount());
+		document.body.replaceChildren();
+	}
+	expect(of("preferences")).toHaveLength(2);
+	expect(of("vm-storage")).toEqual([]);
 });
 
 test("a failed cleanup says why and can be tried again", async () => {
