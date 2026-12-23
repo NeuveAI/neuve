@@ -100,7 +100,7 @@ function Item(
 					type="button"
 					aria-label="Remove attachment"
 					onClick={() => onRemove(attachment.id)}
-					className="absolute top-0 right-0 flex size-10 items-start justify-end p-0.5 -outline-offset-2 notouch:opacity-0 notouch:transition-opacity notouch:duration-75 notouch:group-hover:opacity-100 notouch:focus-visible:opacity-100"
+					className="absolute top-0 right-0 flex size-10 items-start justify-end rounded-tr-lg p-0.5 -outline-offset-2 notouch:opacity-0 notouch:transition-opacity notouch:duration-75 notouch:group-hover:opacity-100 notouch:focus-visible:opacity-100"
 				>
 					<span className="flex size-5 items-center justify-center rounded-md bg-foreground/70 text-xs text-background">
 						&times;
