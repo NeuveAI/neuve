@@ -467,13 +467,17 @@ describe("inherited Git state", () => {
 describe("retained lane names", () => {
 	test("a deleted channel's name returns with new branches while its dirty work is saved and old branches survive", async () => {
 		const at = await setup([
+			{ text: "ready" },
 			{ tool: "lane", args: { action: "start", name: "feature" }, id: "call-lane" },
 			{ text: "started" },
 		]);
 		const client = await connect(await host(at));
-		const first = await createLane(client, { op: "create", project: at.project, name: "demo" });
+		const first = await client.request<ChannelRecord>({ op: "create", project: at.project, name: "demo" });
 		expect(first.prefix).toBe("neuve/demo");
-		const kept = join(at.lanes, first.id, "work");
+		const { submission } = await client.channel<{ submission: number }>(first.id, { op: "ask", author: OWNER, text: "start work" });
+		expect(await client.channel(first.id, { op: "wait", submission })).toBe("done");
+		const name = `chat-${ROOT_CONVERSATION_ID}`;
+		const kept = join(at.lanes, first.id, name);
 		await writeFile(join(kept, "committed.txt"), "committed\n");
 		await git(kept, "add", "committed.txt");
 		await git(kept, "commit", "-q", "-m", "work worth keeping");
@@ -498,8 +502,8 @@ describe("retained lane names", () => {
 		expect(await git(at.project, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads/neuve/demo/")).toBe(heads);
 		// Deleting the channel saved the dirty lane's draft as a snapshot on its last commit, then removed it.
 		await expect(readdir(kept)).rejects.toMatchObject({ code: "ENOENT" });
-		const snapshot = "refs/neuve/snapshots/neuve/demo/work";
-		expect(await git(at.project, "rev-parse", `${snapshot}^`)).toBe(await git(at.project, "rev-parse", "refs/heads/neuve/demo/work"));
+		const snapshot = `refs/neuve/snapshots/neuve/demo/${name}`;
+		expect(await git(at.project, "rev-parse", `${snapshot}^`)).toBe(await git(at.project, "rev-parse", `refs/heads/neuve/demo/${name}`));
 		expect(await git(at.project, "show", `${snapshot}:draft.txt`)).toBe("uncommitted");
 		await expect(readdir(old)).rejects.toMatchObject({ code: "ENOENT" });
 
