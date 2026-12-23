@@ -693,7 +693,10 @@ async function sentSnapshot(project: string, channel: string, chat: number, cwd:
  * deleted. The teardown with the container back replaces that snapshot with the VM's own. A folder whose unlanded commits came without their working tree, or whose work holds a
  * submodule, keeps the chat's refs too, since only the VM has the rest.
  */
-export async function teardown({ root, channel, project, chat, lanes, admit, container = localContainer, absent = false, left = false, log, signal }: TeardownOptions): Promise<Teardown> {
+export async function teardown(
+	{ root, channel, project, chat, lanes, admit, container = localContainer, absent = false, left = false, log, signal }: TeardownOptions,
+	worker?: { forced: Set<number>; retain(place: AgentPlace): void },
+): Promise<Teardown> {
 	const name = isolateName(channel, chat);
 	const mirror = mirrorOf(root, project, container, name);
 	/** The submodule mirrors this teardown saved into, whose chat refs go with the project's. */
@@ -706,12 +709,41 @@ export async function teardown({ root, channel, project, chat, lanes, admit, con
 	const place = state && state !== "missing" && state !== "running"
 		? await admit?.({ chat, folder: project, command: `${runtime.name} start ${name}`, signal: signal ?? new AbortController().signal })
 		: undefined;
-	await using _place = place && { [Symbol.asyncDispose]: async () => place.release() };
+	const { noteForced, forcedExit, stopGuest } = guestStops(runtime, channel, log, worker?.forced);
+	let needsExitCheck = false;
+	await using _place = { async [Symbol.asyncDispose]() {
+		// A failed launch or cleanup can leave QEMU running. The worker's next stop owns its place.
+		if (needsExitCheck) {
+			const after = await inspect().catch(() => undefined);
+			if (after !== "stopped" && after !== "missing") {
+				log("warn", "isolate.stop.failed", { chat, isolate: name, message: "Could not confirm guest exit during teardown." });
+				if (worker && place) return worker.retain(place);
+			}
+		}
+		await place?.release();
+	} };
 	// A stopped guest can disappear or be replaced while its snapshot waits for capacity.
 	if (place) state = await inspect();
 	if (state !== "missing") {
-		if (!absent && state !== "running") await guestCall(runtime, ["start", name], place, signal);
-		const stop = async () => { if (!absent) await must([...cli, "stop", "--time", "1", name], undefined, signal); };
+		needsExitCheck = runtime.kvm && !absent;
+		if (!absent && state !== "running") {
+			try {
+				await guestCall(runtime, ["start", name], place, signal);
+			} catch (error) {
+				if (error instanceof ForcedStop) {
+					noteForced(chat);
+					needsExitCheck = false;
+				}
+				throw error;
+			}
+		}
+		let stopAttempted = false;
+		const stop = async () => {
+			if (absent || stopAttempted) return;
+			stopAttempted = true;
+			await stopGuest(chat, signal);
+			needsExitCheck = false;
+		};
 		const kept = async (reason: string) => {
 			log("warn", "isolate.kept", { chat, isolate: name, reason, ms: Math.round(performance.now() - started) });
 			await stop();
@@ -819,9 +851,11 @@ export async function teardown({ root, channel, project, chat, lanes, admit, con
 		}
 		const deleted = !absent ? await run([...cli, ...runtime.remove(name)], undefined, signal) : { code: 0, stderr: "" };
 		if (deleted.code !== 0 && !runtime.missing(deleted.stderr)) {
-			await stop().catch(() => {});
+			if (forcedExit(chat, deleted.code)) needsExitCheck = false;
+			else await stop().catch(() => {});
 			throw new Error(`container delete failed: ${deleted.stderr.trim() || `exit ${deleted.code}`}`);
 		}
+		needsExitCheck = false;
 	}
 	// A hosted mirror leaves as a whole. A retry can meet a partially removed bare repository.
 	const shared = !absent && typeof container === "object" ? [] : [mirror, ...touched].filter((each) => existsSync(each));
@@ -928,26 +962,35 @@ async function channelChats(channel: string, container: Container, running: bool
 class InvalidGuest extends Error {}
 class ForcedStop extends Error {}
 
+function guestStops(runtime: ReturnType<typeof isolateRuntime>, channel: string, log: Log, forced?: Set<number>) {
+	function noteForced(chat: number) {
+		forced?.add(chat);
+		log("warn", "isolate.stop.forced", { chat, isolate: isolateName(channel, chat) });
+	}
+
+	/** KVM exit 4 confirms exit after escalation. Release its place but fail this worker's receipt. */
+	function forcedExit(chat: number, code: number) {
+		if (!runtime.kvm || code !== 4) return false;
+		noteForced(chat);
+		return true;
+	}
+
+	async function stopGuest(chat: number, signal?: AbortSignal, args = ["stop", "--time", "1", isolateName(channel, chat)]) {
+		const command = [...runtime.cli, ...args];
+		const result = await run(command, undefined, signal);
+		if (forcedExit(chat, result.code)) return false;
+		checked(command, result);
+		return true;
+	}
+
+	return { noteForced, forcedExit, stopGuest };
+}
+
 export function isolates({ root, channel, project, lanes, shared = [], container = localContainer, ping = PING_INTERVAL, door, admit, checkCommand, planRef, neuve, log }: IsolateOptions): Isolates {
 	const runtime = isolateRuntime(container);
 	const { cli } = runtime;
 	const forced = new Set<number>();
-	function noteForced(chat: number) {
-		forced.add(chat);
-		log("warn", "isolate.stop.forced", { chat, isolate: isolateName(channel, chat) });
-	}
-
-	/** KVM exit 4 confirms the guest exited after escalation. Release its place but fail this worker's receipt. */
-	async function stopGuest(chat: number, signal: AbortSignal, args = ["stop", "--time", "1", isolateName(channel, chat)]) {
-		const command = [...cli, ...args];
-		const result = await run(command, undefined, signal);
-		if (runtime.kvm && result.code === 4) {
-			noteForced(chat);
-			return false;
-		}
-		checked(command, result);
-		return true;
-	}
+	const { noteForced, stopGuest } = guestStops(runtime, channel, log, forced);
 
 	const hosted = typeof container === "object";
 	const unavailable = "This chat's isolate could not start, so nothing ran. " + (hosted
@@ -1079,9 +1122,10 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			this.link.detach();
 		}
 
-		/** Runs `work` once every start, stop and teardown queued before it has ended. */
-		serial<T>(work: () => Promise<T>): Promise<T> {
-			return this.#serial(work);
+		teardown(signal: AbortSignal) {
+			return this.#serial(() => teardown({
+				root, channel, project, chat: this.chat, ...(admit ? { admit } : {}), ...(lanes ? { lanes } : {}), container, log, signal,
+			}, { forced, retain: place => { this.#place = place; } }));
 		}
 
 		#serial<T>(work: () => Promise<T>): Promise<T> {
@@ -2302,7 +2346,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				await target.stop(true);
 				// A push still running finishes first, so its commits arrive before the VM goes.
 				await target.settled();
-				const value = await target.serial(() => teardown({ root, channel, project, chat, ...(admit ? { admit } : {}), ...(lanes ? { lanes } : {}), container, log, signal: shared }));
+				const value = await target.teardown(shared);
 				await target.forget();
 				return { kind: "succeeded", value };
 			} });

@@ -8,7 +8,7 @@ import { hostBudget } from "../../../packages/harness/src/budget/local";
 import { acquireAgent } from "../../../packages/harness/src/budget/pool";
 
 import { bringIn } from "../src/arrivals";
-import { isolateName, isolates, teardownChannel } from "../src/isolate";
+import { isolateName, isolates, teardown, teardownChannel, type TeardownOptions } from "../src/isolate";
 import { isolateRuntime } from "../src/isolate-runtime";
 import * as runtimes from "../src/isolate-runtime";
 import { confirmClose, recordClose } from "../src/worker-close";
@@ -167,6 +167,74 @@ test.each(["verification", "idle", "close", "creation", "creation then idle", "b
 	expect(() => confirmClose(root, process.pid)).toThrow(/forced.*chat 1/i);
 	expect(events).toContain("isolate.stop.forced");
 	expect(releases).toBe(1);
+});
+
+test.each(["kept", "verification", "remove", "start", "normal", "unconfirmed", "unconfirmed start", "standalone", "standalone unconfirmed"])("KVM teardown accounts for the guest and its place on %s", async stage => {
+	const root = await realpath(await mkdtemp(join(tmpdir(), "guest-teardown-")));
+	onTestFinished(() => rm(root, { recursive: true, force: true }));
+	const grant = await open(join(root, "grant"), "w+");
+	onTestFinished(() => grant.close());
+	const state = join(root, "state");
+	await writeFile(state, "stopped");
+	const list = join(root, "clones", guest.name);
+	if (stage === "remove") {
+		await mkdir(join(root, "clones"));
+		await writeFile(list, "");
+	}
+	const container = { root, acceleration: "kvm" as const };
+	const runtime = isolateRuntime(container);
+	runtime.state = async () => readFile(state, "utf8");
+	runtime.verify = async () => { if (stage === "verification" || stage.startsWith("standalone")) throw new Error("Guest kernel verification failed"); };
+	runtime.cli = ["sh", "-ec", [
+		'if [ "$3" = start ]; then printf running > "$1"; case "$2" in *start) ;; *) exit 0 ;; esac; fi',
+		'case "$2" in *unconfirmed*) echo "cannot confirm exit" >&2; exit 1 ;; esac',
+		'printf stopped > "$1"',
+		'[ "$2" = normal ] && exit 0',
+		'echo "forced $3" >&2; exit 4',
+	].join("\n"), "controller", state, stage];
+	const mock = spyOn(runtimes, "isolateRuntime").mockReturnValue(runtime);
+	onTestFinished(() => mock.mockRestore());
+	const events: string[] = [];
+	let releases = 0;
+	const options: TeardownOptions = { root, project: root, channel: guest.channel, chat: guest.chat, container,
+		log: (_, event) => { events.push(event); },
+		async admit() { return { descriptor: grant.fd, release() { releases++; } }; },
+	};
+	if (stage.startsWith("standalone")) {
+		await expect(teardown(options)).rejects.toThrow("Guest kernel verification failed");
+		expect(events).toContain(stage === "standalone" ? "isolate.stop.forced" : "isolate.stop.failed");
+		expect(releases).toBe(1);
+		return;
+	}
+	const set = isolates({ ...options, door: { async arrived() {} } });
+	const unknown = stage.startsWith("unconfirmed");
+	const forced = stage !== "normal" && !unknown;
+	const result = set.teardown(guest.chat);
+	if (unknown) await expect(result).rejects.toThrow("cannot confirm exit");
+	else if (stage === "verification") await expect(result).rejects.toThrow("Guest kernel verification failed");
+	else if (stage === "start") await expect(result).rejects.toThrow("forced start");
+	else if (stage === "remove") {
+		await expect(result).rejects.toThrow("forced remove");
+		expect(await readFile(list, "utf8")).toBe("");
+	} else expect((await result).kept).toContain("no list");
+	expect(releases).toBe(unknown ? 0 : 1);
+	expect(events.filter(event => event === "isolate.stop.forced")).toHaveLength(forced ? 1 : 0);
+	expect(events).not.toContain("isolate.torn.down");
+	const retry = stage === "unconfirmed start" || stage === "verification";
+	if (retry) {
+		runtime.cli[5] = "normal";
+		runtime.verify = async () => {};
+		expect((await set.teardown(guest.chat)).kept).toContain("no list");
+		expect(releases).toBe(2);
+	}
+	const errors: unknown[] = [];
+	await set.close(2_000).catch(error => { errors.push(error); });
+	recordClose(root, errors);
+	const confirm = () => confirmClose(root, process.pid);
+	if (forced) expect(confirm).toThrow(/forced.*chat 1/i);
+	else if (stage === "unconfirmed") expect(confirm).toThrow(/could not confirm/i);
+	else confirm();
+	expect(releases).toBe(stage === "unconfirmed" ? 0 : retry ? 2 : 1);
 });
 
 test("recovery continues after a confirmed forced stop but still reports it on close", async () => {
