@@ -7,8 +7,9 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint",
-    "typecheck": "tsgo --noEmit",
-    "test": "bun ../../scripts/test-budget.ts --isolate ./tests"
+    "typecheck": "tsgo --noEmit && tsgo --noEmit -p browser",
+    "test": "bun ../../scripts/test-budget.ts --isolate ./tests",
+    "test:browser": "bun ../../scripts/test-budget.ts ./browser --timeout 120000"
   },
   "dependencies": {
     "@ace/split-tabs": "workspace:*",
