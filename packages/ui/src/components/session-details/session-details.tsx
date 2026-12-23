@@ -99,7 +99,7 @@ export type SessionDetailsViewProps = {
 
 const LINKS = 5;
 const ROW =
-	"-mx-2 flex min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-foreground transition-colors";
+	"-mx-2 flex min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-foreground -outline-offset-2 transition-colors";
 const ACTIVE = "hover:bg-muted/60 focus-visible:bg-muted/60";
 const GLYPH = "size-4 shrink-0";
 

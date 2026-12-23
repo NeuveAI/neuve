@@ -416,7 +416,7 @@ export function Settings(
 					<header className="py-4 pr-12 pl-6">
 						<h2 className="text-base font-semibold">{labels[section]}</h2>
 					</header>
-					<div className="@container min-h-0 overflow-y-auto overscroll-contain px-6 pb-6">
+					<div className="@container -mt-1 min-h-0 overflow-y-auto overscroll-contain px-6 pt-1 pb-6">
 						{visited.has("general") && (
 							<div hidden={section !== "general"}>
 								<Page>

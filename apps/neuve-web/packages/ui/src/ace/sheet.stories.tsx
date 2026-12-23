@@ -6,6 +6,7 @@ import {
   parseSegments,
   text,
 } from "../../../../../../packages/ui/src/components/blocks"
+import { AttachmentList } from "../../../../../../packages/ui/src/components/composer/attachment-list"
 import {
   Button,
   buttonVariants,
@@ -16,6 +17,7 @@ import {
   Input,
   Layout,
   type LayoutEdge,
+  SessionDetailsView,
   Spinner,
 } from "../../../../../../packages/ui/src/index"
 
@@ -32,11 +34,16 @@ const meta = {
   // Ace's own sheet, only while an Ace story is shown, in the story's theme: Storybook sets the
   // theme only once a story's checks have run.
   beforeEach: ({ globals }) => {
-    document.documentElement.classList.toggle("dark", globals.theme === "dark")
+    const page = document.documentElement.classList
+    const dark = page.contains("dark")
+    page.toggle("dark", globals.theme === "dark")
     const style = document.createElement("style")
     style.textContent = aceCss
     document.head.append(style)
-    return () => style.remove()
+    return () => {
+      style.remove()
+      page.toggle("dark", dark)
+    }
   },
   decorators: [
     (Story) => (
@@ -164,6 +171,45 @@ export const Focus: Story = {
 }
 
 export const FocusDark: Story = { ...Focus, globals: { theme: "dark" } }
+
+/** Controls at the edge of a part that clips its content: each ring is drawn whole. */
+export const FocusAtEdge: Story = {
+  render: () => (
+    <div className="flex h-96 w-80 flex-col gap-4">
+      <AttachmentList
+        attachments={[{ id: "notes", name: "notes.txt", type: "text/plain" }]}
+        onRemove={() => {}}
+      />
+      <SessionDetailsView
+        changes={[{ adds: 1, dels: 0, files: 1, lines: true }]}
+        onDiff={() => {}}
+        onClose={() => {}}
+      />
+    </div>
+  ),
+  play: async ({ canvas }) => {
+    for (const name of [/^Remove attachment/, /^Changes/]) {
+      const part = await canvas.findByRole("button", { name })
+      part.focus()
+      const { outlineOffset, outlineWidth } = getComputedStyle(part)
+      const reach = parseFloat(outlineOffset) + parseFloat(outlineWidth)
+      let clip = part.parentElement!
+      while (
+        getComputedStyle(clip).overflow === "visible" &&
+        getComputedStyle(clip).contain === "none"
+      )
+        clip = clip.parentElement!
+      const [ring, edge] = [part, clip].map((e) => e.getBoundingClientRect())
+      const spare = [
+        ring!.top - edge!.top,
+        ring!.left - edge!.left,
+        edge!.right - ring!.right,
+        edge!.bottom - ring!.bottom,
+      ].map((gap) => gap - reach)
+      await expect(Math.min(...spare)).toBeGreaterThan(-0.5)
+    }
+  },
+}
 
 /** A field and a menu's rows as a finger finds them: at least 44px high. */
 export const Touch: Story = {
