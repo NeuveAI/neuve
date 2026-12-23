@@ -962,6 +962,11 @@ async function publishedLane({ root, folder, container }: { root: string; folder
 	};
 	return {
 		git, folder, path, branch, remote, ref, original, run,
+		async blocked(command: string) {
+			const result = await set.env(path, chat).exec(command, {}, BACKGROUND_CONTEXT);
+			if (result.ok) throw new Error("Expected push recovery to block the command");
+			return result.error.message;
+		},
 		marker: join(mirror, agentName("c", chat, path) + ".refused"),
 		async owed() {
 			await set.waitPushAcknowledgements(chat);
@@ -1197,6 +1202,38 @@ test.each(["holder change", "coordinator change"])("a plain push on a refused re
 		expect(git(path, "rev-parse", "neuve-recovered-" + child + "^")).toBe(tip);
 		expect(await run("git push -q --force")).toContain(pushedLine(branch));
 		expect(git(remote, "rev-parse", ref)).toBe(child);
+	});
+});
+
+test.each(["live", "restart"])("a missing push reply stays unconfirmed when the recovery branch is taken (%s)", async state => {
+	await withPublishedLane(async lane => {
+		const { git, folder, remote, branch, path, ref, original, run } = lane;
+		await run("git commit -q --allow-empty -m queued");
+		const tip = git(path, "rev-parse", "HEAD");
+		const saved = "neuve-recovered-" + tip;
+		git(path, "branch", saved, original);
+		git(path, "push", "-q");
+		await writeFile(lane.marker, ref + " " + tip);
+		// The receiver accepted the push before the host could update its tracking branch.
+		git(path, "push", "-q", remote, "HEAD:" + ref);
+		expect(git(folder, "rev-parse", "refs/remotes/origin/" + branch)).toBe(original);
+		expect(git(remote, "rev-parse", ref)).toBe(tip);
+		if (state === "restart") await lane.restart();
+		const command = "echo checked > checked";
+		const result = state === "restart" ? await lane.blocked(command) : await run(command);
+		expect(existsSync(join(path, "checked"))).toBe(state === "live");
+		expect(result).toContain(`The host could not confirm the push to ${branch}. Check the remote branch first.`);
+		expect(result).not.toContain("Push refused");
+		expect(result).toContain(state === "restart" ? "Nothing ran." : "could not save");
+		expect(result).toContain(saved);
+		expect(git(path, "rev-parse", saved)).toBe(original);
+		expect(await readFile(lane.marker, "utf8")).toBe(ref + " " + tip);
+		git(path, "branch", "-m", saved, "other");
+		const receipt = await run("git status --short");
+		expect(receipt).toContain("Only push again if the commit is missing");
+		expect(git(path, "rev-parse", saved)).toBe(tip);
+		expect(git(remote, "rev-parse", ref)).toBe(tip);
+		expect(git(folder, "rev-parse", "refs/remotes/origin/" + branch)).toBe(original);
 	});
 });
 

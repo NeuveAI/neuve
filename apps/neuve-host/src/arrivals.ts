@@ -14,7 +14,7 @@ import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
 import { RecordEvent } from "@neuve/records-schema";
 import { Identity, mintUlid, resolveStoreLocation, Spool, Starter } from "@neuve/records-core/capture";
 
-import { chatRefs, type Arrival, type Outbox } from "./isolate";
+import { chatRefs, UnrecoveredPush, type Arrival, type Outbox } from "./isolate";
 import { config } from "./host-config";
 import { git as hostGit } from "./projects";
 
@@ -78,6 +78,8 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 		if (closing?.()) break;
 		if (!line) continue;
 		const [ref, tip, old, extra] = line.split(" ");
+		const unconfirmed = old === "refused" && ref === lane
+			? `The host could not confirm the push to ${branch}. Check the remote branch first.` : undefined;
 		// A channel that closes during Git or while recording the refusal cannot tell the chat to retry.
 		const refuse = async (target: string, message: string, rejected?: string, rollback?: string) => {
 			if (closing?.()) return;
@@ -87,8 +89,9 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 					await recover(tip, saved);
 					message += ` Its commit is on the local branch ${saved}.`;
 				} catch (error) {
+					if (resuming && unconfirmed && error instanceof UnrecoveredPush) throw new UnrecoveredPush(`${unconfirmed} ${error.message}`);
 					if (resuming) throw error;
-					message = `Push refused. The guest could not save ${tip} on ${saved}. Keep the outbox and ask the operator to check that branch before retrying.`;
+					message = `${unconfirmed ?? "Push refused."} The guest could not save ${tip} on ${saved}. Keep the outbox and ask the operator to check that branch before retrying.`;
 					rejected = undefined;
 				}
 			}
@@ -139,8 +142,8 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 				: held.held === undefined ? `Push refused. No chat holds ${branch} now.` : `Push refused. Another chat holds ${branch} now.`, tip, forwarded);
 			continue;
 		}
-		if (old === "refused") {
-			await refuse(ref, `The host could not confirm the push to ${branch}. Check the remote branch, then push again.`, tip, forwarded);
+		if (unconfirmed) {
+			await refuse(ref, `${unconfirmed} Only push again if the commit is missing and you still want to publish it.`, tip, forwarded);
 			continue;
 		}
 		if (resuming) {

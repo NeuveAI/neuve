@@ -1129,7 +1129,7 @@ async function channelChats(channel: string, container: Container, running: bool
 }
 
 class InvalidGuest extends Error {}
-class UnrecoveredPush extends Error {}
+export class UnrecoveredPush extends Error {}
 class ForcedStop extends Error {}
 
 function guestStops(runtime: ReturnType<typeof isolateRuntime>, channel: string, log: Log, forced?: Set<number>) {
