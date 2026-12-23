@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -152,7 +153,7 @@ async function pushFixture(run: (fixture: {
 	forward(entries?: string, beforeMove?: () => void): Promise<string[]>;
 	hold(chat: number | undefined | "unreadable"): void;
 	coordinate(value: boolean): void;
-	closing(value: boolean): void;
+	closing(check: () => boolean): void;
 }) => Promise<void>, name = "chat-1") {
 	await fixture(async ({ project, mirror, clone }) => {
 		const root = dirname(project);
@@ -178,7 +179,7 @@ async function pushFixture(run: (fixture: {
 		const shell = (script: string, ...args: string[]) =>
 			Bun.spawnSync(["sh", "-c", script, "sh", clone, ...args], { env, stdout: "pipe", stderr: "pipe" });
 		let coordinator = true;
-		let closing = false;
+		let closing = () => false;
 		let holder: number | undefined | "unreadable" = 1;
 		const hold = (chat: typeof holder) => { holder = chat; };
 		const forward = async (entries?: string, beforeMove?: () => void) => {
@@ -186,7 +187,7 @@ async function pushFixture(run: (fixture: {
 			if (!scanned.success) throw new Error(scanned.stderr.toString());
 			return forwardOutbox({
 				project, channel: "c", lanes, chat: 1, cwd, lines: entries ?? scanned.stdout.toString(), log: () => {},
-				closing: () => closing,
+				closing: () => closing(),
 				coordinates: chat => coordinator && chat === 1,
 				async holder(path) {
 					if (holder === "unreadable") throw new Error("The lanes could not be read.");
@@ -195,8 +196,8 @@ async function pushFixture(run: (fixture: {
 				async mark(ref, tip) {
 					if (!shell(MARK_OUTBOX_SCRIPT, ref, tip).success) throw new Error("The outbox update could not be marked.");
 				},
+				async refused() { beforeMove?.(); },
 				async move(ref, expected, next) {
-					beforeMove?.();
 					return shell(MOVE_OUTBOX_SCRIPT, ref, expected, next ?? "").success;
 				},
 			});
@@ -507,15 +508,60 @@ test("shutdown leaves a push for the next turn even when its lane check fails as
 		send();
 		hold("unreadable");
 		const checking = forward();
-		closing(true);
+		closing(() => true);
 		expect(await checking).toEqual([]);
 		hold(1);
 		expect(await forward()).toEqual([]);
 		expect(git(outbox, "rev-parse", laneRef)).toBe(tip);
 		expect(git(remote, "for-each-ref")).toBe("");
-		closing(false);
+		closing(() => false);
 		expect(await forward()).toEqual([expect.stringMatching(/pushed/)]);
 		expect(git(remote, "rev-parse", laneRef)).toBe(tip);
+	});
+});
+
+test.each(["refused push", "unreadable remote tip", "accepted push"])("shutdown during a Git request retries only unfinished updates (%s)", async outcome => {
+	await pushFixture(async ({ project, clone, remote, outbox, branch, laneRef, arrive, send, forward, closing }) => {
+		const force = outcome === "unreadable remote tip";
+		const accepted = outcome === "accepted push";
+		let before = "";
+		if (force) {
+			before = await arrive();
+			send();
+			await forward();
+			git(clone, "commit", "-q", "--amend", "--allow-empty", "-m", "amended work");
+		}
+		const tip = await arrive();
+		send(laneRef, force);
+		const marker = join(dirname(remote), "closing");
+		const hook = force ? join(dirname(remote), "upload-pack") : join(remote, "hooks", "pre-receive");
+		await writeFile(hook, `#!/bin/sh\ntouch ${quote(marker)}\nexit ${accepted ? 0 : 1}\n`, { mode: 0o755 });
+		if (force) git(project, "config", "remote.origin.uploadpack", quote(hook));
+		closing(() => existsSync(marker));
+		expect(await forward()).toEqual(accepted ? [pushedLine(branch)] : []);
+		expect(existsSync(marker)).toBe(true);
+		expect(git(outbox, "rev-parse", laneRef)).toBe(tip);
+		expect(git(remote, "for-each-ref", "--format=%(objectname)", laneRef)).toBe(accepted ? tip : before);
+
+		if (force) git(project, "config", "--unset", "remote.origin.uploadpack");
+		else await rm(hook);
+		closing(() => false);
+		expect(await forward()).toEqual(accepted ? [] : [pushedLine(branch)]);
+		expect(git(remote, "rev-parse", laneRef)).toBe(tip);
+		expect(await forward()).toEqual([]);
+	});
+});
+
+test("shutdown while recording a refusal leaves the update for a live channel", async () => {
+	await pushFixture(async ({ outbox, laneRef, arrive, send, forward, closing, hold }) => {
+		const tip = await arrive();
+		send();
+		hold("unreadable");
+		expect(await forward(undefined, () => closing(() => true))).toEqual([]);
+		expect(git(outbox, "rev-parse", laneRef)).toBe(tip);
+		closing(() => false);
+		expect(await forward()).toEqual([expect.stringMatching(/could not check/)]);
+		expect(git(outbox, "for-each-ref")).toBe("");
 	});
 });
 

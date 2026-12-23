@@ -74,9 +74,13 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 		log(accepted ? "info" : "warn", accepted ? "isolate.outbox.pushed" : "isolate.outbox.refused", { chat, cwd, ref, message });
 		output.push(message);
 	};
-	const refuse = async (ref: string, message: string) => {
+	// A channel that closes during Git or while recording the refusal cannot tell the chat to retry.
+	const refuse = async (ref: string, message: string, tip?: string, forwarded?: string) => {
+		if (closing?.()) return;
 		await refused?.(message);
+		if (closing?.()) return;
 		report(false, ref, message);
+		if (tip) await move(ref, tip, forwarded);
 	};
 	for (const line of lines.trimEnd().split("\n")) {
 		if (closing?.()) break;
@@ -87,8 +91,7 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 			continue;
 		}
 		if (zero.test(tip) || !branch || ref !== `refs/heads/${branch}`) {
-			await refuse(ref, zero.test(tip) ? `Push refused. Deleting ${ref} is not allowed.` : `Push refused. ${ref} is not this chat's pushable lane.`);
-			await move(ref, tip);
+			await refuse(ref, zero.test(tip) ? `Push refused. Deleting ${ref} is not allowed.` : `Push refused. ${ref} is not this chat's pushable lane.`, tip);
 			continue;
 		}
 		const tracking = `refs/remotes/origin/${branch}`;
@@ -101,28 +104,25 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 		if (held?.held !== chat) {
 			await refuse(ref, !held
 				? `Push refused. The host could not check that this chat still holds ${branch}.`
-				: held.held === undefined ? `Push refused. No chat holds ${branch} now.` : `Push refused. Another chat holds ${branch} now.`);
-			await move(ref, tip, forwarded);
+				: held.held === undefined ? `Push refused. No chat holds ${branch} now.` : `Push refused. Another chat holds ${branch} now.`, tip, forwarded);
 			continue;
 		}
 		if (!await ancestor(tip, arrived)) {
-			await refuse(ref, `Push refused. The commit for ${branch} has not arrived from this chat.`);
-			await move(ref, tip, forwarded);
+			await refuse(ref, `Push refused. The commit for ${branch} has not arrived from this chat.`, tip, forwarded);
 			continue;
 		}
 		// The chat forced when its pushes since the last forwarded one don't amount to a fast-forward.
 		const force = !zero.test(old) && !await ancestor(old, tip);
+		if (closing?.()) break;
 		let lease = forwarded;
 		if (force && !coordinates?.(chat)) {
-			await refuse(ref, "Push refused. Only the coordinator of an approved plan can force-push. Integrate the remote changes and push normally.");
-			await move(ref, tip, forwarded);
+			await refuse(ref, "Push refused. Only the coordinator of an approved plan can force-push. Integrate the remote changes and push normally.", tip, forwarded);
 			continue;
 		}
 		const remoteFailure = async (message: string, detail: string) => {
 			await refuse(ref, config.hosted
 				? `${message}. The host operator can check the project's remote. When it is available, repeat your \`git push\` command in this lane.`
-				: `${message}:\n${detail}`);
-			await move(ref, tip, forwarded);
+				: `${message}:\n${detail}`, tip, forwarded);
 		};
 		if (force) {
 			// As a forced push from a checkout that just fetched: the lease is the branch's tip on the
