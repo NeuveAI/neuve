@@ -20,7 +20,7 @@ Install with `--with ace` and start `neuve workspace --loopback --repo "$PWD"`. 
 
 If there is no graphical opener or the browser doesn't open, run `neuve ace open link` in a private terminal. Paste the entire link into a browser on the same machine. It grants owner access. Keep it out of logs, chat and screenshots. The command refuses redirected input or output and `--json`.
 
-For a separate micro-VM per chat, [configure Kata Containers](#isolates) before creating the channel. Without it commands and edits run in host worktrees with your Linux user permissions. Only give trusted people access.
+For a separate micro-VM per chat, [configure Kata Containers](#isolates) before creating the channel. Without Kata, commands and edits use host worktrees with your Linux user permissions by default. Only give trusted people access.
 
 Use `neuve auth list` to check accounts. Run `neuve ace models` while the workspace is running to include its signed-in accounts. On a headless server the standalone command can fail if it cannot read the desktop keyring. Reading or saving keys there requires libsecret and an unlocked Secret Service on the session bus.
 
@@ -81,15 +81,17 @@ cat /proc/sys/kernel/random/boot_id
 docker --host=unix:///var/run/docker.sock run --rm --runtime=kata oven/bun:1.4.4 cat /proc/sys/kernel/random/boot_id
 ```
 
-Run `neuve doctor` to check registration, then restart the workspace and create a new channel. Existing host channels stay in their worktrees. If the runtime is unavailable at workspace startup, chats use host worktrees with your permissions, including previously isolated channels when their workers start. Only work already sent to the host can move. An isolated chat whose VM fails to boot or shares the host's kernel runs no command. Check the workspace log for `isolate.unavailable` and correct the runtime before retrying.
+Run `neuve doctor` to check registration, then restart the workspace and create a new channel. An isolated chat whose VM fails to boot or shares the host's kernel runs no command. Check the workspace log for `isolate.unavailable` and correct the runtime before retrying.
 
-On a Mac with Apple silicon and macOS 26 or later, setup and `neuve setup upgrade` offer, once per machine, to install Apple's `container` with Homebrew and start it (`container system start --enable-kernel-install`), or only to start it when it is installed. Without Homebrew, setup names its signed package at <https://github.com/apple/container/releases>. By default, when the container answers as `neuve workspace` starts (started first when it is installed but stopped), each chat's commands and file edits run in its own isolate, a micro-VM with its own clone of the chat's folder. Declined, missing, or on a Mac that can't run it, chats work in the Mac's folders. `neuve doctor` lists the step while it waits for an answer.
+On a Mac with Apple silicon and macOS 26 or later, setup and `neuve setup upgrade` offer, once per machine, to install Apple's `container` with Homebrew and start it (`container system start --enable-kernel-install`), or only to start it when it is installed. Without Homebrew, setup names its signed package at <https://github.com/apple/container/releases>. By default, when the container answers as `neuve workspace` starts (started first when it is installed but stopped), each chat's commands and file edits run in its own isolate, a micro-VM with its own clone of the chat's folder. `neuve doctor` lists the step while it waits for an answer.
 
 ### Manage sandboxes
 
-Open **Settings → General → Sandboxes** on the host. **Run agents in sandboxes** follows runtime availability until you choose. Turning it off gives new personal channels and forks host worktrees with your account's permissions. Existing channels keep their placement. A [hosted workspace](../../docs/hosted-workspace.md#manage-sandbox-storage) pauses new agent work when off.
+Open **Settings → General → Sandboxes** on the host. **Run agents in sandboxes** controls new personal channels and forks. By default they use sandboxes when the runtime is available and host worktrees with your permissions otherwise. If you turn the switch on and the runtime later becomes unavailable, restore it and restart the workspace or turn the switch off before creating a channel or fork.
 
-Use **Choose…** beside **Storage folder** to put new channels on another disk. The system opens its folder dialog. On a host without one, select from the folders on that host. Choose a writable local folder outside the project, work lanes and workspace state. Neuve creates a private subfolder. Keep earlier volumes mounted for existing channels.
+Changing the switch leaves existing channels where they are. If a personal workspace starts without a runtime, previously sandboxed channels move to host worktrees when their workers start. Only work already sent to the host can move. A [hosted workspace](../../docs/hosted-workspace.md#manage-sandbox-storage) always requires isolation. Turning the switch off there pauses new agent starts while team chat continues.
+
+Use **Choose…** beside **Storage folder** to select a mounted drive or a folder on it. For Apple guests on a drive without sparse files, select a mounted APFS disk image. A host without a system dialog lists its folders in the command palette. Choose a writable local folder outside the project, work lanes and workspace state. Neuve creates a private subfolder. Keep earlier volumes mounted for existing channels.
 
 | Runtime | What the selected folder holds | What remains elsewhere |
 | --- | --- | --- |

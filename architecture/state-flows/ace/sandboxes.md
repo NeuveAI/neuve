@@ -42,7 +42,8 @@ flowchart TD
 ```mermaid
 flowchart TD
     A["Create or fork a channel"] -->|Host choice and runtime availability| B{"Where will this channel work?"}
-    B -->|Personal, off| C["Host work lanes"]
+    B -->|Personal, off or automatic without a runtime| C["Host work lanes"]
+    B -->|Personal, explicitly on without a runtime| L["Refuse creation until the runtime returns or the operator switches off"]
     B -->|Hosted, paused| D["Refuse a new agent start"]
     B -->|Sandbox| E["Record the store with the channel"]
     E -->|Chat requests work| F{"Guest already running?"}
@@ -62,7 +63,7 @@ flowchart TD
 | Stage | Receives | Produces | Passes on | What changes the path |
 | --- | --- | --- | --- | --- |
 | Configure | A switch, parent folder or positive GiB amount | A saved choice and a byte limit, or no limit | Current preferences to the host and workers | Without a choice, personal channels follow runtime availability. Explicitly enabling an unavailable runtime fails |
-| Place | The workspace kind and current choices | A channel with its own execution mode and optional store | The same location on each resume | Hosted execution requires isolation. A personal workspace that loses its runtime follows the [existing fallback](../../../apps/neuve-host/src/manage.ts) |
+| Place | The workspace kind and current choices | A channel with its own execution mode and optional store | The chosen location on resume | Hosted execution requires isolation. When a personal workspace starts without a runtime, [existing sandboxed channels move to host worktrees](../../../apps/neuve-host/src/manage.ts) as their workers start. Only work already sent to the host can move |
 | Measure | Engine inventory and channel records, including earlier stores | Per-chat usage and a total, or unknown usage | A start decision and the owner's storage view | Sparse disks count allocated blocks. Kata adds the writable layer to its private work and cache data |
 | Reconcile | A shared reading taken while guests start or disappear | A fresh reading if the new guest is missing | A budget check including that guest | Confirmed removals and disappearing cache files can be skipped. An unreadable guest leaves the total unknown. Its name alone cannot authorize cleanup |
 | Disconnect | A former storage folder is missing | The host checks guest records and clone lists | A usable budget if neither points to work on that drive | The current folder must still be available. Each earlier channel needs its own drive to start again |
@@ -72,6 +73,7 @@ flowchart TD
 | Behaviour | How to reach it | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- | --- |
 | Only new channels follow a change of folder or personal mode | Toggle the switch, fork and reopen the earlier channel | The earlier channel retains its location. The fork follows the new choice | [Storage tests](../../../apps/neuve-host/tests/vm-storage.test.ts) compare the two records across configuration changes | [catalog.draft](../../../apps/neuve-host/src/catalog.ts) and [sandbox preferences](../../../apps/neuve-host/src/preferences.ts) |
+| A saved choice to use sandboxes survives a missing runtime | Turn the switch on and restart a personal workspace without the runtime | New channels and forks are refused. Restoring the runtime or switching off allows creation | [Storage tests](../../../apps/neuve-host/tests/vm-storage.test.ts) exercise the refusal and the switch back to host worktrees | The [channel catalog](../../../apps/neuve-host/src/catalog.ts) checks the saved choice before creation |
 | A hosted pause preserves team chat and isolation | Turn off sandboxes and send a message in an existing channel | The message arrives and agent starts are refused until resumed | [Hosted gateway tests](../../../apps/neuve-host/tests/hosted-gateway.test.ts) catch a start or lost isolation | [Hosted model admission](../../../apps/neuve-host/src/hosted-access.ts) |
 | A limit applies to stopped and running guests together | Lower the budget during a run, then let that guest idle and resume | The live call continues. A cold start reports `vm.budget.refused`. Clearing the budget restores access | [Real guest test](../../../apps/neuve-host/tests/vm-storage.test.ts) checks boot identity and draft contents | [checkVmStorage](../../../apps/neuve-host/src/vm-storage.ts) and [guest startup](../../../apps/neuve-host/src/isolate.ts) |
 | Data survives a controller replacement | Restart the service with its state and selected storage attached | The draft returns from the selected disk. Trusted exports still come from the controller | [Hosted guest tests](../../../apps/neuve-host/tests/isolate-runtime.test.ts) and [launcher tests](../../../apps/neuve-host/guest/test_guest.py) exercise both paths | [Guest launcher](../../../apps/neuve-host/guest/guest.py) and [disk placement](../../../apps/neuve-host/src/vm-disks.ts) |

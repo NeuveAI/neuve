@@ -28,13 +28,14 @@ A chat uses the location its channel was given. When the storage budget prevents
 
 ## Gotchas
 
+- If you turned sandboxes on and the runtime becomes unavailable, restore it or turn sandboxes off before creating a personal channel or fork. The [setup guide](../../../apps/neuve-cli/SETUP.md#manage-sandboxes) explains when existing personal channels move to host worktrees.
 - Choosing a new folder leaves earlier sandboxes in place. You can disconnect an earlier drive after removing its last sandbox. To start another sandbox in a channel pinned to that drive, reconnect it.
 - While a disk is being prepared, **Manage…** marks the sandbox **Starting**. Only stopped sandboxes can be selected for cleanup.
 - If cleanup stops after removing the guest, **Manage…** still counts the remaining files. Retry cleanup or return to the chat to finish freeing the space.
 - If another tool removes a container, **Manage…** shows any files left in your chosen folder. They still count toward the budget. Neuve starts the next sandbox separately. Move the kept files somewhere safe before deleting their channel. If the check fails, check the drive and its permissions, then try again.
 - A budget checks starts. A running sandbox can grow beyond it. If a sandbox cannot be verified, the total is unknown and a budget blocks new starts. Shared images, host projects and the team directory have their own storage.
 - A sandbox stays in place if it holds the only copy of a queued Git push. Resolve the push before retrying cleanup.
-- On a Mac, choose an APFS volume for sparse disks. With Kata on Linux, the selected folder holds work lanes and caches. Docker manages images and container layers.
+- On a Mac, choose an APFS volume or a mounted APFS disk image for sparse disks. With Kata on Linux, the selected folder holds work lanes and caches. Docker manages images and container layers.
 - Both cleanup actions discard caches and ignored files. Save anything you want to keep in Git first. A running sandbox or one whose work cannot be saved stays in place.
 
 ## Flows behind it
