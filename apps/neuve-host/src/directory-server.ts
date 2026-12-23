@@ -65,7 +65,7 @@ type Socket = Bun.ServerWebSocket<{ lobby?: Seat }>;
 
 type Publication = { login: string; github?: string; address?: string; channels: { id: string }[] };
 
-let db: { handle: Database; path: string; dev: number; ino: number } | undefined;
+let db: { path: string; identity: string; local?: Database } | undefined;
 const seated = new Map<string, Set<Socket>>();
 
 const placements = new SharedWork<void>();
@@ -89,28 +89,31 @@ function location(): string {
 }
 
 function check(path: string) {
-	const file = lstatSync(path, { throwIfNoEntry: false });
+	const file = lstatSync(path, { bigint: true, throwIfNoEntry: false });
 	if ((path !== entry() && !privateFolder(dirname(path), prefix))
 		|| !file?.isFile()) {
 		throw new Error("Team directory storage is unavailable. Reconnect the drive and check its permissions.");
 	}
-	// SQLite may still hold the original file open after a disk or its folder has been replaced.
-	if (db && (db.path !== path || db.dev !== file.dev || db.ino !== file.ino)) {
+	// A remount can change the device number. Without a birth time, keep requiring the same device.
+	const origin = path !== entry() && file.birthtimeNs > 0n ? `born:${file.birthtimeNs}` : `device:${file.dev}`;
+	const identity = `${origin}:${file.ino}`;
+	if (db && (db.path !== path || db.identity !== identity)) {
 		throw new Error("The team directory file changed. Reconnect the original drive before continuing.");
 	}
-	return file;
+	return identity;
 }
 
 function missing(path: string) {
 	return path !== entry() && (!db || db.path === path) && !lstatSync(path, { throwIfNoEntry: false });
 }
 
-function connect(path: string, create = false) {
-	const sql = new Database(path, { create, readwrite: true, strict: true });
+function connect(path: string, mode: "serve" | "new" | "copy" = "serve") {
+	const sql = new Database(path, { create: mode === "new", readwrite: true, strict: true });
 	try {
-		sql.run("PRAGMA journal_mode = WAL");
+		// A move renames one file. Keep its changes in that file until the serving connection opens.
+		sql.run(mode === "serve" ? "PRAGMA journal_mode = WAL" : "PRAGMA journal_mode = DELETE");
 		const version = sql.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version;
-		sql.transaction(() => {
+		if (version < MIGRATIONS.length) sql.transaction(() => {
 			for (const migration of MIGRATIONS.slice(version)) sql.run(migration);
 			sql.run(`PRAGMA user_version = ${MIGRATIONS.length}`);
 		})();
@@ -121,11 +124,19 @@ function connect(path: string, create = false) {
 	}
 }
 
-function open(): Database {
+/** Keep the default database open. A selected volume must be ejectable between requests. */
+function withDirectory<T>(use: (sql: Database) => T): T {
 	const path = location();
-	const { dev, ino } = check(path);
-	db ??= { handle: connect(path), path, dev, ino };
-	return db.handle;
+	const identity = check(path);
+	if (db?.local) return use(db.local);
+	const sql = connect(path);
+	db ??= { path, identity };
+	if (path === entry()) {
+		db.local = sql;
+		return use(sql);
+	}
+	using external = sql;
+	return use(external);
 }
 
 function clearSidecars(path: string) {
@@ -155,9 +166,9 @@ function place(parent: string | null, source?: string) {
 	try {
 		if (!privateFolder(store, prefix)) throw new Error("Choose a private, writable folder on a local disk.");
 		if (source) snapshot(source, target);
-		connect(target, !source).close();
+		connect(target, source ? "copy" : "new").close();
 		if (parent) symlinkSync(target, stage);
-		db?.handle.close();
+		db?.local?.close();
 		db = undefined;
 		// A crash after switching away can leave an earlier default database's WAL here.
 		if (!parent) clearSidecars(base);
@@ -168,9 +179,9 @@ function place(parent: string | null, source?: string) {
 		throw error;
 	}
 	try {
-		if (!parent) rmdirSync(store);
 		if (source === base) clearSidecars(base);
-		if (source && source !== base) forget(source);
+		else if (source) forget(source);
+		if (!parent) rmdirSync(store);
 	} catch (error) {
 		log("warn", "directory.cleanup.failed", { message: (error as Error).message });
 	}
@@ -193,8 +204,7 @@ async function choose(folder: string | null, creating: boolean) {
 /** Start serving or rejoin an existing directory. Only an explicit move changes an existing location. */
 export async function create(folder?: string) {
 	if (folder || !isServing()) await choose(folder ?? null, true);
-	open();
-	log("info", "directory.serve", {});
+	withDirectory(() => log("info", "directory.serve", {}));
 }
 
 export const relocate = (folder: string | null) => choose(folder, false);
@@ -208,7 +218,7 @@ export function remove(forgetMissing = false): void {
 	} else check(path);
 	for (const sockets of seated.values()) for (const socket of sockets) socket.close(1001, "gone");
 	seated.clear();
-	db?.handle.close();
+	db?.local?.close();
 	db = undefined;
 	if (!forgetMissing) forget(path);
 	if (path !== entry()) rmSync(entry());
@@ -229,7 +239,7 @@ export function status(owner: boolean) {
 			storage.storageFolder = path === entry() ? null : dirname(dirname(path));
 			if (missing(path)) storage.storageMissing = true;
 		}
-		return { serving: true, shares: shares(open()), ...storage };
+		return { serving: true, shares: withDirectory(shares), ...storage };
 	} catch (error) {
 		return { serving: true, shares: [], ...storage, ...(owner ? { storageError: (error as Error).message } : {}) };
 	}
@@ -246,7 +256,7 @@ export async function handle(
 	members: () => void,
 ): Promise<Response> {
 	if (!isServing()) return new Response("This host serves no directory", { status: 404 });
-	if (path === "/" && request.method === "GET") return Response.json(read(open()));
+	if (path === "/" && request.method === "GET") return Response.json(withDirectory(read));
 	const host = HOST.exec(path)?.[1];
 	if (host && request.method === "PUT") {
 		const publication = await request.json() as Publication;
@@ -254,9 +264,11 @@ export async function handle(
 		if (host !== caller.host || publication.login !== caller.login) {
 			return new Response("Hosts publish only as themselves", { status: 403 });
 		}
-		const sql = open();
-		const known = sql.query("SELECT 1 FROM hosts WHERE name = ?").get(host);
-		publish(sql, host, publication);
+		const known = withDirectory((sql) => {
+			const existing = sql.query("SELECT 1 FROM hosts WHERE name = ?").get(host);
+			publish(sql, host, publication);
+			return existing;
+		});
 		if (!known) members();
 		return new Response(null, { status: 204 });
 	}
@@ -264,11 +276,10 @@ export async function handle(
 		if (host !== caller.host) {
 			return new Response("Hosts leave only as themselves", { status: 403 });
 		}
-		const sql = open();
-		sql.transaction(() => {
+		withDirectory((sql) => sql.transaction(() => {
 			sql.run("DELETE FROM hosts WHERE name = ?", [host]);
 			sql.run("DELETE FROM channels WHERE host = ?", [host]);
-		})();
+		})());
 		members();
 		return new Response(null, { status: 204 });
 	}
@@ -277,17 +288,10 @@ export async function handle(
 			shared: boolean;
 		};
 		if (by !== caller.login) return new Response("Share only as yourself", { status: 403 });
-		const sql = open();
-		if (shared) {
-			sql.run("INSERT OR REPLACE INTO shares VALUES (?, ?, ?, ?)", [
-				project,
-				person,
-				by,
-				Date.now(),
-			]);
-		} else {
-			sql.run("DELETE FROM shares WHERE project = ? AND person = ?", [project, person]);
-		}
+		withDirectory((sql) => {
+			if (shared) sql.run("INSERT OR REPLACE INTO shares VALUES (?, ?, ?, ?)", [project, person, by, Date.now()]);
+			else sql.run("DELETE FROM shares WHERE project = ? AND person = ?", [project, person]);
+		});
 		return new Response(null, { status: 204 });
 	}
 	return new Response("Not found", { status: 404 });
@@ -324,7 +328,7 @@ function publish(sql: Database, name: string, { channels, ...rest }: Publication
 			JSON.stringify({ ...rest, name, seen: Date.now() }),
 		]);
 		sql.run("DELETE FROM channels WHERE host = ?", [name]);
-		const insert = sql.prepare("INSERT OR REPLACE INTO channels VALUES (?, ?, ?)");
+		using insert = sql.prepare("INSERT OR REPLACE INTO channels VALUES (?, ?, ?)");
 		for (const channel of channels) insert.run(channel.id, name, JSON.stringify(channel));
 	})();
 }
@@ -355,7 +359,7 @@ export function received(socket: Socket, raw: string | Buffer) {
 				old.close(1000, "replaced");
 			}
 		}
-		replay(socket, seat.project, up.since);
+		withDirectory((sql) => replay(sql, socket, seat.project, up.since));
 		return send(socket, { kind: "presence", people: people(seat.project) });
 	}
 	if (!seat.host) return socket.close(1008, "hello first");
@@ -364,9 +368,8 @@ export function received(socket: Socket, raw: string | Buffer) {
 		return broadcast(seat.project, { kind: "presence", people: people(seat.project) });
 	}
 	const event = { ...up.event, host: seat.host };
-	const sql = open();
 	const now = Date.now();
-	const seq = sql.transaction(() => {
+	const seq = withDirectory((sql) => sql.transaction(() => {
 		const next = latest(sql, seat.project) + 1;
 		sql.run("INSERT OR REPLACE INTO lobbies VALUES (?, ?)", [seat.project, next]);
 		sql.run("INSERT INTO events VALUES (?, ?, ?, ?)", [
@@ -381,7 +384,7 @@ export function received(socket: Socket, raw: string | Buffer) {
 			next - CAP,
 		]);
 		return next;
-	})();
+	})());
 	broadcast(seat.project, { kind: "lifecycle", seq, event });
 }
 
@@ -406,8 +409,7 @@ function people(project: string): Presence[] {
 }
 
 /** Sends the events after `since`, or asks the host to read listings again when they are gone. */
-function replay(socket: Socket, project: string, since: number | undefined) {
-	const sql = open();
+function replay(sql: Database, socket: Socket, project: string, since: number | undefined) {
 	const last = latest(sql, project);
 	const oldest = sql.query<{ seq: number | null }, [string]>(
 		"SELECT min(seq) AS seq FROM events WHERE project = ?",

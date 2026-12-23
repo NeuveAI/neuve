@@ -1,6 +1,7 @@
 import "./fixtures/memory-secrets";
 import {expect, mock, spyOn, test} from "bun:test";
-import {mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile} from "node:fs/promises";
+import {Database} from "bun:sqlite";
+import {mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {configure, bindConfiguredCatalog} from "../src/host-config";
@@ -169,6 +170,12 @@ test("the gateway resolves authors and rechecks a peer's channel access after un
 		expect(await other.request(move)).toMatchObject({ok: false});
 		expect(await owner.request({...move, folder: join(root, "missing")})).toMatchObject({ok: false});
 		const activeFile = await realpath(join(root, "home", "directory.sqlite"));
+		// Taking the drive offline needs the idle server to release its SQLite connection.
+		{
+			using maintenance = new Database(activeFile, {readwrite: true});
+			maintenance.run("PRAGMA locking_mode = EXCLUSIVE");
+			expect(maintenance.query("SELECT person FROM shares").all()).toEqual([{person}]);
+		}
 		await rename(activeFile, activeFile + ".original");
 		try {
 			await writeFile(activeFile, "replacement");
@@ -192,10 +199,13 @@ test("the gateway resolves authors and rechecks a peer's channel access after un
 			await rename(folder + ".offline", folder);
 		}
 		expect(await owner.request(disconnect)).toMatchObject({ok: false});
+		expect(team.status(true)).toMatchObject({storageFolder: folder, shares: previous});
 		const base = join(root, "home", "directory.sqlite");
 		await writeFile(base + "-wal", "old log");
 		expect(await owner.request(move)).toMatchObject({ok: true});
 		expect(team.status(true)).toMatchObject({storageFolder: null, shares: previous});
+		await expect(realpath(activeFile)).rejects.toMatchObject({code: "ENOENT"});
+		expect((await readdir(join(root, "home"))).filter(name => name.startsWith("Neuve team-"))).toEqual([]);
 		expect(await owner.request({...move, folder})).toMatchObject({ok: true});
 		await expect(readFile(base + "-wal")).rejects.toThrow();
 		expect(team.status(true)).toMatchObject({storageFolder: folder, shares: previous});
