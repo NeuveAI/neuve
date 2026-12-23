@@ -140,6 +140,16 @@ test("changed, busy, replaced and locked worktrees survive cleanup even after be
 	git(project, "worktree", "add", path, branch);
 	await expect(cleanup([initial.key], "purge")).rejects.toThrow("changed");
 	expect(existsSync(path)).toBe(true);
+	const fresh = (await mapped()).worktrees[0]!;
+	const link = join(path, ".git");
+	const pointer = await readFile(link, "utf8");
+	try {
+		await writeFile(link, `gitdir: ${join(project, ".git")}\n`);
+		await expect(cleanup([fresh.key], "purge")).rejects.toThrow("changed");
+		const swapped = (await mapped()).worktrees[0]!;
+		expect((await cleanup([swapped.key], "purge")).removed).toBe(0);
+		expect(existsSync(path)).toBe(true);
+	} finally { await writeFile(link, pointer); }
 });
 
 test("lane preferences choose new worktree locations and branch namespaces without moving old lanes", async () => {
@@ -541,6 +551,7 @@ for (const hosted of [true, false]) test(`a ${hosted ? "hosted" : "personal"} wo
 		expect(await connection.request({ op: "wait", submission })).toBe("done");
 		const { tools, results } = JSON.parse(await readFile(offered, "utf8"));
 		for (const tool of ["read", "write", "bash"]) expect(tools).toContain(tool);
+		expect(tools).not.toContain("manage_storage");
 		for (const tool of ["desktop_inspect", "browser_tabs", "tabs", "neuve_review_branch"]) expect(tools.includes(tool)).toBe(!hosted);
 		expect(existsSync(join(home, "plugin-started"))).toBe(!hosted);
 		expect(results).toContainEqual({ name: "message", failed: hosted });
@@ -1108,6 +1119,144 @@ test("a caller-supplied explicit chat-* worktree is not host disposal authority"
 	expect(git(record.project, "for-each-ref", "refs/neuve/snapshots/")).toBe("");
 });
 
+async function storageHost(place: Awaited<ReturnType<typeof setup>>, script: string) {
+	const host = await startHost({ models: () => [{ provider: "faux", modelId: "coder", efforts: ["off"] }], config: {
+		home: place.home, lanes: place.lanes, user: "owner", port: 0,
+		environment: { ...Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)), ACE_CONFIG_HOME: join(place.home, "settings"), NEUVE_TEST_SCRIPT: script, NEUVE_TEST_OFFERED_TOOLS: script + ".tools" },
+		worker: [process.execPath, "--preload", join(import.meta.dir, "fixtures/memory-secrets.ts"), ...(process.env.NEUVE_TEST_TSCONFIG ? ["--tsconfig-override", process.env.NEUVE_TEST_TSCONFIG] : []), join(import.meta.dir, "worker.ts")],
+	} });
+	const client = new GatewayClient(host.url, host.token);
+	await new Promise<void>(resolve => {
+		const stop = client.subscribe(() => { if (client.status === "open") { stop(); resolve(); } });
+		if (client.status === "open") { stop(); resolve(); }
+	});
+	return { host, client };
+}
+
+test("a named worktree follows its chat and restores its draft when the same chat returns after purge", async () => {
+	const place = await setup();
+	const script = join(place.root, "lanes.json");
+	await writeFile(script, JSON.stringify([
+		{ tool: "lane", args: { action: "start", name: "notes" }, id: "switch" },
+		{ tool: "write", args: { path: "notes.txt", content: "Remember the draft" }, id: "write" },
+		{ text: "Ready" },
+		{ tool: "read", args: { path: "notes.txt" }, id: "read" },
+		{ text: "Restored" },
+	]));
+	await writeFile(script + ".cursor", "0");
+	const { host, client } = await storageHost(place, script);
+	try {
+		const { id, prefix } = catalog.create(place.project, undefined, "notes");
+		const turn = async () => {
+			const { submission } = await client.channel<{ submission: number }>(id, { op: "ask", author: "owner", text: "Check notes", attended: true });
+			expect(await client.channel(id, { op: "wait", submission })).toBe("done");
+		};
+		await turn();
+		const path = join(place.lanes, id, "notes");
+		const draft = join(path, "notes.txt");
+		expect(await readFile(draft, "utf8")).toBe("Remember the draft");
+		await kill(id);
+		const view = await mapped();
+		expect(view.problem).toBeUndefined();
+		expect(view.worktrees).toHaveLength(2);
+		const picked = view.worktrees.find(item => item.path === path)!;
+		expect(picked).toMatchObject({ chat: ROOT_CONVERSATION_ID, branch: prefix + "/notes", state: "ready" });
+		expect((await cleanup([picked.key], "purge")).removed).toBe(1);
+		expect(existsSync(path)).toBe(false);
+		await turn();
+		expect(await readFile(draft, "utf8")).toBe("Remember the draft");
+		expect(git(path, "status", "--porcelain")).toBe("?? notes.txt");
+		expect((await mapped()).worktrees.find(item => item.path === path)?.key).not.toBe(picked.key);
+	} finally { client.close(); await host.close(); }
+}, 60_000);
+
+test("only the local owner's attended main chat can manage storage and each change needs its own answer", async () => {
+	const place = await setup();
+	const script = join(place.root, "storage.json");
+	const chosen = join(place.root, "Work trees");
+	await mkdir(chosen);
+	const { host, client } = await storageHost(place, script);
+	try {
+		const old = catalog.create(place.project, undefined, "old");
+		const lane = owned(old);
+		const key = (await mapped()).worktrees[0]!.key;
+		const record = catalog.create(place.project, undefined, "agent");
+		const tool = "manage_storage";
+		const run = async (args: unknown, attended: boolean, chat?: number) => {
+			await writeFile(script, JSON.stringify([{ tool, args, id: crypto.randomUUID() }, { text: "Done" }]));
+			await writeFile(script + ".cursor", "0");
+			const { submission } = await client.channel<{ submission: number }>(record.id, {
+				op: "ask", author: "owner", text: "Help with storage", attended, ...(chat && { chat }),
+			});
+			return client.channel(record.id, { op: "wait", submission });
+		};
+		const readOffer = async () => JSON.parse(await readFile(script + ".tools", "utf8"));
+		const events: Event[] = [];
+		type Prompt = Extract<Event, { kind: "approval-requests" }>["requests"][number];
+		let next = Promise.withResolvers<Prompt>();
+		await client.channel(record.id, { op: "watch", approvals: true }, { event(value) {
+			events.push(value);
+			if (value.kind !== "approval-requests") return;
+			const open = value.requests.find(request => request.state.kind === "open");
+			if (open) next.resolve(open);
+		} });
+		const decide = async (args: unknown, description: string, decision: "allow" | "deny") => {
+			next = Promise.withResolvers<Prompt>();
+			const done = run(args, true);
+			const prompt = await Promise.race([next.promise, done.then(() => { throw new Error("Missing storage approval"); })]);
+			expect(prompt.asked).toMatchObject({ kind: "server-prompt", server: "Storage" });
+			if (prompt.asked.kind !== "server-prompt") throw new Error("Missing storage question");
+			expect(prompt.asked.message).toContain(description);
+			const answer = { op: "approval-answer" as const, author: "owner", requestId: prompt.requestId, decision };
+			const other = await Connection.running(record.id);
+			try { await expect(other!.request(answer)).rejects.toThrow("local owner"); }
+			finally { other?.close(); }
+			await client.channel(record.id, answer);
+			expect(await done).toBe("done");
+		};
+		const budget = { action: "budget", gib: 4 };
+		expect(HostRequestSchema.safeParse({ op: "channel", channel: record.id,
+			request: { op: "ask", author: "owner", attended: true, text: "spoof", localOwner: true } }).success).toBe(false);
+		expect(await run({ action: "inspect" }, true)).toBe("done");
+		expect((await readOffer()).tools).toContain(tool);
+		const result = events.find(event => event.kind === "result");
+		expect(result?.error).toBe(false);
+		expect(result?.text).toContain(lane.path);
+		expect(result?.text).toContain("budgetBytes");
+		expect((await mapped()).worktrees).toContainEqual(expect.objectContaining({ channel: record.name, chat: ROOT_CONVERSATION_ID, state: "busy" }));
+		const usage = () => client.request<{ enabled: boolean; budgetBytes: number | null }>({ op: "vm-storage" });
+		await decide(budget, "4 GiB", "deny");
+		expect((await usage()).budgetBytes).toBeNull();
+		await decide(budget, "4 GiB", "allow");
+		expect((await usage()).budgetBytes).toBe(4 * 1024 ** 3);
+		await decide({ action: "microvms", enabled: false }, "Turn off microVMs", "allow");
+		expect((await usage()).enabled).toBe(false);
+		await decide({ action: "folder", kind: "projects", folder: chosen }, chosen, "deny");
+		expect(await client.request({ op: "folder" })).toBe("~/code");
+		await decide({ action: "folder", kind: "projects", folder: chosen }, chosen, "allow");
+		expect(await client.request({ op: "folder" })).toBe(chosen);
+		await decide({ action: "folder", kind: "projects", folder: null }, "default folder", "allow");
+		expect(await client.request({ op: "folder" })).toBe("~/code");
+		await decide({ action: "folder", kind: "worktrees", folder: chosen }, chosen, "allow");
+		expect(lanePreferences().lanesFolder).toBe(chosen);
+		await decide({ action: "purge", kind: "worktrees", targets: [key] }, lane.branch, "deny");
+		expect(existsSync(lane.path)).toBe(true);
+		await decide({ action: "prune", kind: "worktrees", targets: [key] }, lane.branch, "allow");
+		expect(existsSync(lane.path)).toBe(false);
+		expect(await run({ action: "purge", kind: "worktrees", targets: [key] }, true)).toBe("done");
+		expect(events.findLast(event => event.kind === "result")?.text).toContain("selection changed");
+		expect(await run({ action: "budget", gib: null }, false)).toBe("done");
+		expect((await readOffer()).tools).not.toContain(tool);
+		const { chat: child } = await client.channel<{ chat: number }>(record.id, { op: "chat", author: "owner" });
+		expect(await run({ action: "budget", gib: null }, true, child)).toBe("done");
+		expect((await readOffer()).tools).not.toContain(tool);
+		await client.channel(record.id, { op: "share", author: "owner", shared: true });
+		expect(await run({ action: "budget", gib: null }, true)).toBe("done");
+		expect((await readOffer()).tools).not.toContain(tool);
+		expect((await usage()).budgetBytes).toBe(4 * 1024 ** 3);
+	} finally { client.close(); await host.close(); }
+}, 60_000);
+
 test("native catalog creation reaches shell/files on first worker turn; archive/unarchive restores work, history and the Diff base", async () => {
 	const place = await setup();
 	const custom = join(place.root, "custom");
@@ -1122,18 +1271,9 @@ test("native catalog creation reaches shell/files on first worker turn; archive/
 		{ text: "Reopened successfully" },
 	]));
 	await writeFile(`${script}.cursor`, "0");
-	const host = await startHost({ models: () => [{ provider: "faux", modelId: "coder", efforts: ["off"] }], config: {
-		home: place.home, lanes: place.lanes, user: "owner", port: 0,
-		environment: { ...Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)), ACE_CONFIG_HOME: join(place.home, "settings"), NEUVE_TEST_SCRIPT: script },
-		worker: [process.execPath, "--preload", join(import.meta.dir, "fixtures/memory-secrets.ts"), ...(process.env.NEUVE_TEST_TSCONFIG ? ["--tsconfig-override", process.env.NEUVE_TEST_TSCONFIG] : []), join(import.meta.dir, "worker.ts")],
-	} });
-	const client = new GatewayClient(host.url, host.token);
+	const { host, client } = await storageHost(place, script);
 	let record: catalog.Listing | undefined;
 	try {
-		await new Promise<void>(resolve => {
-			const stop = client.subscribe(() => { if (client.status === "open") { stop(); resolve(); } });
-			if (client.status === "open") { stop(); resolve(); }
-		});
 		expect(await client.request<Settings>({ op: "settings" })).toMatchObject({ lanesFolder: place.lanes, branchPrefix: "neuve" });
 		await client.request({ op: "preferences", lanesFolder: custom, branchPrefix: "worker.Test" });
 		expect(await client.request<Settings>({ op: "settings" })).toMatchObject({ lanesFolder: custom, branchPrefix: "worker.Test" });

@@ -199,12 +199,12 @@ export class Connection {
 		request: Request | WorkerRequest,
 		watch?: Watch,
 		trace?: string,
-		people?: People,
+		origin?: { people?: People; localOwner?: true },
 	): Promise<T> {
 		if (this.#released) return Promise.reject(new Error(CHANNEL_CLOSED));
 		const id = this.#next++;
 		if (watch || request.op === "watch") this.#watchers.set(id, watch);
-		this.#transport.write(JSON.stringify({ id, ...(trace ? { trace } : {}), ...request, people }));
+		this.#transport.write(JSON.stringify({ id, ...(trace ? { trace } : {}), ...request, ...origin }));
 		return new Promise((resolve, reject) =>
 			this.#pending.set(id, { resolve: resolve as (value: unknown) => void, reject })
 		);

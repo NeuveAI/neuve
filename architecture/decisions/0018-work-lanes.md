@@ -42,6 +42,10 @@ The [host's choice](../../process/decisions.md#choosing-folders-and-managing-san
 
 The [channel catalog](../../apps/neuve-host/src/catalog.ts) keeps the chosen store with the channel, like the lanes folder. The host retains its trusted metadata, read-only exports and credentials separately. The [storage flow](../state-flows/ace/sandboxes.md) accounts for guests on earlier volumes as well. A budget controls cold starts. Removing a disk requires the channel's existing worker or exclusive ownership of the dormant channel, the runtime's matching guest identity and successful [snapshot checks](../../apps/neuve-host/src/isolate.ts). A cleanup never asks the engine to prune globally.
 
+The [worktree inventory](../../apps/neuve-host/src/worktree-storage.ts) joins Git's registrations to the channel's original folder and the most recent chat assignment in pi. A branch name alone cannot authorize removal. A selected item identifies that checkout at its current commit. Under the channel's existing claim, [cleanup](../../apps/neuve-host/src/manage.ts) rechecks the registration and reuses the archive snapshot and removal path without archiving the chat. [Restoring a lane](../../packages/channel/src/external-lanes.ts) applies its snapshot only on its original commit.
+
+[Storage in chat](../state-flows/ace/sandboxes.md#managing-storage-in-chat) uses the same host operations. The gateway vouches for the local owner and the channel binds that authority to the current attended main-chat turn. The host describes a proposed change and the ordinary approval card records a separate answer for it. The model cannot confirm its own request.
+
 ## Consequences
 
 - Code that asks whether a folder is a lane uses Git's worktree list, the channel's lanes folder and the worktree the channel was given, and nothing else. The namespace that Codex's grants need decides how far a grant reaches, not whether a folder is a lane.

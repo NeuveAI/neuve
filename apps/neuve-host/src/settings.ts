@@ -33,6 +33,7 @@ import { pluginOAuth, type PluginOAuth } from "./plugin-oauth";
 import { defaultModel, models, parseModel } from "./manage";
 import { canonical } from "./move";
 import {
+	DEFAULT_PROJECTS_FOLDER,
 	isModel,
 	lanePreferences,
 	preference,
@@ -299,7 +300,7 @@ function fullFolder(value: string, example: string): string {
 }
 
 export function setFolder(value: string): void {
-	saveFolder(fullFolder(value, "~/code"));
+	saveFolder(fullFolder(value, DEFAULT_PROJECTS_FOLDER));
 }
 
 export async function setLanePreferences({ lanesFolder, branchPrefix }: {

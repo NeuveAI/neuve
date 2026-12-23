@@ -1,4 +1,4 @@
-# Folders and sandboxes
+# Folders, worktrees and sandboxes
 
 The [feature map](../../feature-map/ace/manage-sandboxes.md) gives the entry points. The authenticated operator of each host chooses its own storage. A team member's session cannot browse or clean the host, even when that person manages membership.
 
@@ -38,6 +38,75 @@ flowchart TD
 | Live updates resume after reconnecting the directory drive | Join a shared project while the drive is missing, then reconnect it | The teammate appears without restarting either host | The [live connection test](../../../apps/neuve-host/tests/directory-lobby.test.ts) waits for the teammate’s presence on a new socket | The [directory server](../../../apps/neuve-host/src/directory-server.ts) closes a failed connection so the [existing client](../../../apps/neuve-host/src/lobby.ts) rejoins and resends pending changes |
 | The owner can open a project from another device | Use **Open folder…** over the tailnet | The owner's browser lists host folders without opening a window on the host. Sandbox settings stay hidden | [Gateway tests](../../../apps/neuve-host/tests/dispatch.test.ts) exercise the owner, a peer and another user. [Settings tests](../../../apps/app/tests/sandbox-settings.test.tsx) check that no storage request is sent | The [gateway](../../../apps/neuve-host/src/gateway.ts) verifies the owner and reports whether the connection can manage sandboxes |
 | Only the local operator can manage hosted storage | Choose a folder through the operator connection, then try through the team connection as owner or member | The operator can choose. The host refuses team requests before opening a dialog | [Hosted gateway tests](../../../apps/neuve-host/tests/hosted-gateway.test.ts) exercise both listeners | [Hosted access](../../../apps/neuve-host/src/hosted-access.ts) and [owner checks](../../../apps/neuve-host/src/gateway-extensions.ts) |
+
+## Mapping and reclaiming worktrees
+
+**General → Storage → Manage storage…** shows worktrees and sandboxes together. Each kind has its own total, load state and errors. The host measures Git checkouts only when requested. A failed read clears the affected selection. A selection that becomes ineligible stays cleared after refresh. A mixed cleanup sends the worktree and sandbox requests in sequence because they can belong to the same channel.
+
+```mermaid
+flowchart TD
+    Open["Open storage or ask the main agent"] --> List["List Git worktrees once per project"]
+    List --> Map["Match the original lanes folder, supplied worktree and recorded chat"]
+    Map -->|No safe match, lock or active use| Keep["Show the reason and keep the checkout"]
+    Map -->|Idle and managed| Pick["Select individual worktrees or a folder"]
+    Pick -->|Prune or confirmed purge| Claim["Claim the dormant channel and check the same registration"]
+    Claim -->|Busy, moved or replaced| Keep
+    Claim -->|Clean| Remove["Git removes the checkout and keeps the branch"]
+    Claim -->|Draft on prune or unsafe Git state| Keep
+    Claim -->|Draft on purge| Save["Save the work on its current commit"]
+    Save -->|Verified| Remove
+    Save -->|Unable to preserve work| Keep
+    Remove --> Return["On return, create the worktree from the branch"]
+    Return -->|Same commit| Restore["Restore the draft as uncommitted files"]
+    Return -->|Branch advanced| Retain["Keep the saved work separate"]
+```
+
+| Stage | Receives | Produces | Passes on | What changes the path |
+| --- | --- | --- | --- | --- |
+| Identify | Git registrations and the channel's original folder | A path, branch and last recorded chat per worktree | A selection tied to that checkout and commit | A supplied worktree stays read-only. A plan with only a branch has no host checkout to count |
+| Measure | Current and earlier locations | Allocated bytes or an unknown size | Per-folder totals outside the sandbox budget | A missing drive leaves the channel's location intact |
+| Recheck | A chosen worktree and the channel claim | The same idle checkout or a reason to keep it | The existing lane removal operation | A live worker, terminal, validation workspace or Git lock prevents removal |
+| Resume | A recorded chat and its branch | A fresh checkout of that branch | Saved changes when the commit matches | A newer tip keeps its contents and leaves the snapshot in Git |
+
+| Behaviour | How to reach it | Shows it working | Shows it broken | Rests on |
+| --- | --- | --- | --- | --- |
+| Earlier work stays discoverable | Choose a new lanes folder, create a channel and open **Paths** | Both locations appear under Worktrees | [Host mapping tests](../../../apps/neuve-host/tests/chat-lanes.test.ts) exercise supplied, changed, locked and replaced checkouts | [Git registrations](../../../apps/neuve-host/src/projects.ts) and [the read-only chat projection](../../../apps/neuve-host/src/worktree-storage.ts) identify each item |
+| A protected selection stays cleared | Refresh as a selected item becomes busy, then idle | Cleaning requires a new selection | [Storage tests](../../../apps/app/tests/sandbox-settings.test.tsx) exercise partial reads and confirmation | [The shared list](../../../apps/app/src/sandbox-settings.tsx) presents both kinds of storage |
+| A draft survives a purge | Change worktrees in a chat, write a draft, close its worker, purge and return | The file is uncommitted in that same chat | [The worker round trip](../../../apps/neuve-host/tests/chat-lanes.test.ts) checks the restored file and branch | [The host](../../../apps/neuve-host/src/manage.ts) saves work for [lane restoration](../../../packages/channel/src/external-lanes.ts) |
+
+## Managing storage in chat
+
+```mermaid
+sequenceDiagram
+    actor Owner
+    participant Chat as Main chat
+    participant Host
+    Owner->>Chat: Ask about storage in an attended local turn
+    Chat->>Host: Inspect worktrees and sandboxes
+    Host-->>Chat: Locations, usage, current identities and problems
+    Owner->>Chat: Request a change
+    Chat->>Host: Propose the action and selected items
+    Host-->>Owner: Describe the exact change on an approval card
+    alt Owner allows this request in the same turn
+        Owner->>Chat: Allow
+        Chat->>Host: Use the Settings operation
+        Host-->>Chat: Applied change, removed count or reasons for keeping items
+    else Denied, dismissed or stopped
+        Chat-->>Owner: Leave the selection unchanged
+    end
+```
+
+| Stage | Receives | Produces | Passes on | What changes the path |
+| --- | --- | --- | --- | --- |
+| Admit | A request stamped by the local gateway | The owner's accepted turn in the main chat | Permission to inspect | A remote client, background run, team agent, child chat or shared agent session cannot grant access |
+| Propose | A specific budget, switch, folder or selection | The host's description of the change | One approval card for that action | A stale or busy selection needs another inspection. A folder choice can use the native picker after approval |
+| Decide | The local owner's answer | A recorded decision bound to the current turn | An ordinary host request only when allowed | Closing the request, denying it or cancelling the picker makes no change |
+| Apply | The Settings operation | The actual result from the host | Updated settings and a chat response | Cleanup checks each item's identity again and reports retained work |
+
+| Behaviour | How to reach it | Shows it working | Shows it broken | Rests on |
+| --- | --- | --- | --- | --- |
+| Inspection grants no write | Ask about storage, deny a proposed budget, then approve a fresh request | Settings changes only after the second answer | [Chat integration tests](../../../apps/neuve-host/tests/chat-lanes.test.ts) check the owner and reject an unverified answer | [The gateway](../../../apps/neuve-host/src/gateway.ts) verifies the caller. [The channel tool](../../../packages/channel/src/storage-tool.ts) checks the turn and [approval state](../../../packages/channel/src/approvals.ts) |
+| The main agent reaches the same operations as the owner | Ask to prune one worktree | The chosen checkout disappears and the branch stays | [The runtime handoff](../../../packages/harness/tests/chat-runtime/runtime-tools.test.ts) checks tool availability with native agents | [The host adapter](../../../apps/neuve-host/src/storage.ts) uses [the Settings dispatch](../../../apps/neuve-host/src/gateway-extensions.ts) |
 
 ## Starting a guest
 

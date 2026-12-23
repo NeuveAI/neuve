@@ -124,7 +124,7 @@ A new run starts in an agent's chat when a person mentions it or another agent m
 
 ## Work lanes
 
-The [folder and sandbox flows](sandboxes.md) describe how the channel chooses a location and how cleanup saves a stopped guest's work before releasing its disk.
+The [storage flows](sandboxes.md) show how the host maps worktrees and sandboxes to chats and saves their work before cleanup from Settings or chat.
 
 ```mermaid
 stateDiagram-v2

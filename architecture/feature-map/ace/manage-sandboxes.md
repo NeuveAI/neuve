@@ -1,39 +1,43 @@
-# Choose folders and manage sandboxes
+# Manage worktrees and sandboxes
 
-The host chooses where new work runs and how much space sandboxes can use. A person can choose any folder without typing its path.
+See which chats use space on each drive. Choose where new work goes, limit sandbox storage and reclaim space from Settings or the main chat.
 
 ## Sub-features
 
 - **Folders.** Choose where to clone projects, keep work lanes, store sandboxes or serve a team directory. Opening a project and choosing a clone destination use the same picker.
+- **Worktrees.** See the project, branch, channel and last recorded chat for a Git worktree. Open **Paths** to see its location. Earlier channels keep their original lanes folder.
 - **Sandboxes.** On a personal workspace, choose whether agents in new channels run in microVMs or with your permissions on this host. A hosted workspace always isolates agents. Switching off pauses new agent starts there. Teammates can still talk.
 - **Storage budget.** See how much space running and stopped sandboxes use across folders. Set a limit for starting sandboxes, or leave it empty for no limit.
-- **Prune and purge.** Select stopped sandboxes individually or by folder. Prune keeps any that need a snapshot. Purge asks for confirmation and saves the work before removing the sandbox.
+- **Prune and purge.** Select idle worktrees and stopped sandboxes, individually or by folder. Prune skips work that needs saving. Purge asks for confirmation and saves drafts in Git before removing the selected items.
 
 ## How a person reaches it
 
-- In **Settings → General**, use **Choose…** beside **Projects folder**, **Lanes folder** or **Storage folder**. The system dialog lets you choose a folder on a mounted drive, including when you host a team on this machine. If the host has no dialog, choose from its folders in the command palette. Cancel keeps the current folder.
+- In **Settings → General**, use **Choose…** beside **Projects folder**, **Lanes folder** or **Sandbox folder**. The system dialog lets you choose a folder on a mounted drive, including when you host a team on this machine. If the host has no dialog, choose from its folders in the command palette. Cancel keeps the current folder.
 - From another device on your tailnet, the command palette lets you open a project, choose a clone destination or change project and lane folders on your own host. It opens no window on that machine. Manage sandboxes and team directory storage on the host itself.
-- In **General → Sandboxes**, set **Run agents in sandboxes** and **Storage budget (GiB)**. Next to **Storage used**, open **Manage…** to select stopped sandboxes and choose **Prune** or **Purge…**.
+- In **General → Storage**, set **Run agents in sandboxes** and **Sandbox budget (GiB)**. The budget counts only sandboxes. Open **Manage storage…** to see both kinds of storage by folder. Select what to **Prune** or **Purge…**. Nothing starts selected.
 - When creating a team directory on **This Mac**, choose its storage folder before pressing **Create**. To move it later, use **Settings → Team → Directory storage folder** on the serving machine. Its listings and shares move together. If the drive goes missing, reconnect it to resume live updates or use **Stop serving** to disconnect the directory. Disconnecting leaves the files on that drive and ends access through its shares.
 - A [hosted workspace operator](../../../docs/hosted-workspace.md#manage-sandbox-storage) opens General on the controller. Teammates have no access to the controller's folders or storage controls.
 
 ## How an agent reaches it
 
-A chat uses the location its channel was given. When the storage budget prevents a start, the agent receives the reason. Only the host can change settings or reclaim space.
+In an attended main chat on your own host, with teammate agent access off, ask “Which worktrees and sandboxes are using space on my external drive?” The main agent can inspect both lists, explain why an item is protected and propose changes. Ask “Set the sandbox budget to 40 GiB” or “Prune the clean worktrees for this project.” Review the host's description of the change and choose **Allow** or **Deny**. Each change needs its own answer.
+
+The [chat permission flow](../../state-flows/ace/sandboxes.md#managing-storage-in-chat) keeps these actions out of background runs, plan agents, other chats and team sessions. Use the operator connection for a hosted server.
 
 ## What shows it worked
 
 - Reopen settings. The chosen folder and budget are still there. A long path shows the folder name at the end.
 - A new channel uses the new choice. An earlier one returns to its own sandbox, even on a different drive.
-- After cleanup the list shows what remains. A kept sandbox has a reason. Returning to a purged chat restores saved work through [the chat's work lane](work-in-a-thread.md).
+- After cleanup the list shows what remains and explains why an item was kept. Returning to a purged chat restores saved work through [the chat's work lane](work-in-a-thread.md).
 
 ## Gotchas
 
-- If you turned sandboxes on and the runtime becomes unavailable, restore it or turn sandboxes off before creating a personal channel or fork. The [setup guide](../../../apps/neuve-cli/SETUP.md#manage-sandboxes) explains when existing personal channels move to host worktrees.
+- Worktrees you supplied, locks, open terminals, workers and running validation workspaces can prevent cleanup. Close the work and use **Refresh**. A selection that becomes unavailable must be made again.
+- If you turned sandboxes on and the runtime becomes unavailable, restore it or turn sandboxes off before creating a personal channel or fork. The [setup guide](../../../apps/neuve-cli/SETUP.md#manage-storage) explains when existing personal channels move to host worktrees.
 - Choosing a new folder leaves earlier sandboxes in place. You can disconnect an earlier drive after removing its last sandbox. To start another sandbox in a channel pinned to that drive, reconnect it. If you erase a drive, choose a different folder on it for new sandboxes. Neuve keeps the old location reserved for channels that still use it.
-- While a disk is being prepared, **Manage…** marks the sandbox **Starting**. Only stopped sandboxes can be selected for cleanup.
-- If cleanup stops after removing the guest, **Manage…** still counts the remaining files. Retry cleanup or return to the chat to finish freeing the space.
-- If another tool removes a container, **Manage…** shows any files left in your chosen folder. They still count toward the budget. Neuve starts the next sandbox separately. Move the kept files somewhere safe before deleting their channel. If the check fails, check the drive and its permissions, then try again.
+- While a disk is being prepared, **Manage storage…** marks the sandbox **Starting**. Only stopped sandboxes can be selected for cleanup.
+- If cleanup stops after removing the guest, **Manage storage…** still counts the remaining files. Retry cleanup or return to the chat to finish freeing the space.
+- If another tool removes a container, **Manage storage…** shows any files left in your chosen folder. They still count toward the budget. Neuve starts the next sandbox separately. Move the kept files somewhere safe before deleting their channel. If the check fails, check the drive and its permissions, then try again.
 - A budget checks starts. A running sandbox can grow beyond it. If a sandbox cannot be verified, the total is unknown and a budget blocks new starts. Shared images, host projects and the team directory have their own storage.
 - A sandbox stays in place if it holds the only copy of a queued Git push. Resolve the push before retrying cleanup.
 - On a Mac, choose an APFS volume or a mounted APFS disk image for sparse disks. With Kata on Linux, the selected folder holds work lanes and caches. Docker manages images and container layers.
@@ -41,4 +45,4 @@ A chat uses the location its channel was given. When the storage budget prevents
 
 ## Flows behind it
 
-[Choosing folders](../../state-flows/ace/sandboxes.md#choosing-a-folder) covers browsing and moving the team directory. [Starting a guest](../../state-flows/ace/sandboxes.md#starting-a-guest) and [reclaiming space](../../state-flows/ace/sandboxes.md#reclaiming-space) explain placement, the budget and recovery.
+[Choosing folders](../../state-flows/ace/sandboxes.md#choosing-a-folder) covers browsing and moving the team directory. [Worktree cleanup](../../state-flows/ace/sandboxes.md#mapping-and-reclaiming-worktrees), [starting a guest](../../state-flows/ace/sandboxes.md#starting-a-guest) and [reclaiming space](../../state-flows/ace/sandboxes.md#reclaiming-space) explain placement, the budget and recovery.

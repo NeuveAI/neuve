@@ -5,6 +5,7 @@ import { RequestSchema as NativeChannelRequestSchema } from "@ace/channel/parse"
 const parseNativeChannelRequest = (value: unknown) => NativeChannelRequestSchema.parse(value);
 import { openChannel, workerStorage, extensionRequest } from "./worker-runtime";
 import { parseWorkerEnvelope } from "./parse";
+import { manageStorage } from "./storage";
 import { existsSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -170,7 +171,7 @@ const pushOutcomes = isolated && pushNotes(isolated, () => {
 let people: People = {};
 const channel: Channel = await openChannel({
 	id,
-	...(config.hosted ? { people: () => people } : {}),
+	...(config.hosted ? { people: () => people } : { manageStorage }),
 	name: record.name,
 	prefix: record.prefix,
 	named: record.named,
@@ -302,7 +303,7 @@ function serve(socket: Socket) {
 	lines(socket, async (line) => {
 		let frame: number | undefined;
 		try {
-			const {id: parsedId, trace, people: names, ...body} = parseWorkerEnvelope(line);
+			const {id: parsedId, trace, people: names, localOwner, ...body} = parseWorkerEnvelope(line);
 			if (config.hosted && names) people = names;
 			frame = parsedId;
 			if (body.op === "worker") {
@@ -330,7 +331,7 @@ function serve(socket: Socket) {
 					return send({ id: frame, ok: true, value: released });
 				}
 				const extension = await extensionRequest(channel, body, !!catalog.read(id).archived);
-				value = extension.handled ? extension.value : await channel.handle(parseNativeChannelRequest(body), (event) => send({ id: parsedId, event }), trace);
+				value = extension.handled ? extension.value : await channel.handle({ ...parseNativeChannelRequest(body), ...(localOwner && { localOwner }) }, (event) => send({ id: parsedId, event }), trace);
 			} finally {
 				if (admitted && !--admitting) {
 					drained.resolve();

@@ -85,13 +85,13 @@ Run `neuve doctor` to check registration, then restart the workspace and create 
 
 On a Mac with Apple silicon and macOS 26 or later, setup and `neuve setup upgrade` offer, once per machine, to install Apple's `container` with Homebrew and start it (`container system start --enable-kernel-install`), or only to start it when it is installed. Without Homebrew, setup names its signed package at <https://github.com/apple/container/releases>. By default, when the container answers as `neuve workspace` starts (started first when it is installed but stopped), each chat's commands and file edits run in its own isolate, a micro-VM with its own clone of the chat's folder. `neuve doctor` lists the step while it waits for an answer.
 
-### Manage sandboxes
+### Manage storage
 
-Open **Settings → General → Sandboxes** on the host. **Run agents in sandboxes** controls new personal channels and forks. By default they use sandboxes when the runtime is available and host worktrees with your permissions otherwise. If you turn the switch on and the runtime later becomes unavailable, restore it and restart the workspace or turn the switch off before creating a channel or fork.
+Open **Settings → General → Storage** on the host. **Run agents in sandboxes** controls new personal channels and forks. By default they use sandboxes when the runtime is available and host worktrees with your permissions otherwise. If you turn the switch on and the runtime later becomes unavailable, restore it and restart the workspace or turn the switch off before creating a channel or fork.
 
 Changing the switch leaves existing channels where they are. If a personal workspace starts without a runtime, previously sandboxed channels move to host worktrees when their workers start. Only work already sent to the host can move. A [hosted workspace](../../docs/hosted-workspace.md#manage-sandbox-storage) always requires isolation. Turning the switch off there pauses new agent starts while team chat continues.
 
-Use **Choose…** beside **Storage folder** to select a mounted drive or a folder on it. For Apple guests on a drive without sparse files, select a mounted APFS disk image. A host without a system dialog lists its folders in the command palette. Choose a writable local folder outside the project, work lanes and workspace state. Neuve creates a private subfolder. Keep earlier volumes mounted for existing channels. If you erase a drive, choose a different folder on it for new sandboxes. Neuve keeps the old location reserved for channels that still use it.
+Use **Choose…** beside **Sandbox folder** to select a mounted drive or a folder on it. For Apple guests on a drive without sparse files, select a mounted APFS disk image. A host without a system dialog lists its folders in the command palette. Choose a writable local folder outside the project, work lanes and workspace state. Neuve creates a private subfolder. Keep earlier volumes mounted for existing channels. If you erase a drive, choose a different folder on it for new sandboxes. Neuve keeps the old location reserved for channels that still use it.
 
 | Runtime | What the selected folder holds | What remains elsewhere |
 | --- | --- | --- |
@@ -99,7 +99,11 @@ Use **Choose…** beside **Storage folder** to select a mounted drive or a folde
 | Docker with Kata | Each new guest's writable work lanes and cache | Docker retains images and the writable container layer |
 | Hosted KVM | The guest directory including its writable disk | The controller retains its credentials, project and read-only exports |
 
-Set **Storage budget (GiB)** for the workspace or clear it for no limit. New starts stop when the budget is full or usage cannot be checked. Running sandboxes can exceed it. **Manage…** shows usage by folder and chat. Select stopped sandboxes to **Prune** those with no work to save. **Purge…** also removes sandboxes with pending Git work after confirmation and a successful snapshot. The next start restores that work. Both actions discard caches and ignored files. Check the [cleanup flow](../../architecture/state-flows/ace/sandboxes.md#reclaiming-space) for reasons a guest may be kept.
+Set **Sandbox budget (GiB)** for the workspace or clear it for no limit. New starts stop when the budget is full or usage cannot be checked. Running sandboxes can exceed it. Host worktrees have a separate usage total.
+
+**Lanes folder** sets where new channels keep Git worktrees. Open **Manage storage…** to see both worktrees and sandboxes by location and chat. Expand **Paths** to distinguish checkouts. Select idle worktrees or stopped sandboxes. **Prune** skips work that needs saving. **Purge…** confirms first and includes drafts once Git saves them. Branches stay. Both actions discard caches and ignored files. [Worktree recovery](../../architecture/state-flows/ace/sandboxes.md#mapping-and-reclaiming-worktrees) and [guest cleanup](../../architecture/state-flows/ace/sandboxes.md#reclaiming-space) explain what returns when a chat resumes.
+
+In a local main chat with teammate agent access off, ask “Show storage by drive” or “Prune the clean worktrees in this folder.” The main agent can also help set or clear the sandbox budget, change where new work goes and switch microVMs on or off. Each change requires **Allow** on the host's approval card. A refusal leaves that change unapplied.
 
 From another device on your tailnet, use **Open folder…** or **Choose…** to select project and lane folders from the host in the command palette. Manage sandbox and team directory storage on the host itself.
 

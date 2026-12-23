@@ -35,7 +35,7 @@ Every Neuve feature touches at least one of the three parts. Underneath, all of 
 | [Work together in a hosted workspace](ace/hosted-workspace.md) (crosses into Neuve) | Teammates return to the same conversation and work keeps running on the team's server |
 | [Plan work and have agents build it](ace/plan-and-build.md) (crosses into Neuve) | Agents land work on the plan's branch for review |
 | [Work with an agent in a thread](ace/work-in-a-thread.md) | An agent works in its own work lane and asks the person when it must |
-| [Choose folders and manage sandboxes](ace/manage-sandboxes.md) | The host chooses where new work runs, budgets disk space and reclaims stopped sandboxes |
+| [Manage worktrees and sandboxes](ace/manage-sandboxes.md) | Find a chat's work on disk, choose folders, budget sandbox space and clean up from Settings or the main chat |
 
 [Journeys](journeys.md) follows the paths that cross features, and marks the ones that cross both products.
 

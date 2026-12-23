@@ -214,7 +214,7 @@ export async function checkVmRemoval(record: catalog.Listing) {
 	const { disks, problem } = await scan([record], true);
 	if (problem) throw new Error(`Could not verify this channel’s sandbox storage. ${problem}`);
 	if (disks.some(d => d.guest.state === "kept")) {
-		throw new Error("A lost sandbox left files behind. Move them to safety before deleting the channel. Find them in General → Sandboxes → Manage.");
+		throw new Error("A lost sandbox left files behind. Move them to safety before deleting the channel. Find them in General → Storage → Manage storage.");
 	}
 }
 

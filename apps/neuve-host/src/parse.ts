@@ -16,8 +16,8 @@ import { PluginPreferences } from "./plugin-manifest";
 
 const channel = z.string();
 const folderPath = z.string().min(1).max(4096).regex(/^[^\0\r\n]+$/);
-const vmKey = z.string().regex(/^[a-f0-9]{64}$/);
-const vmAction = z.enum(["prune", "purge"]);
+const storageKey = z.string().regex(/^[a-f0-9]{64}$/);
+const cleanupAction = z.enum(["prune", "purge"]);
 const terminal = z.string();
 const pullBranch = z.string().min(1).max(1024);
 const pullSubscription = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
@@ -161,8 +161,8 @@ z.strictObject({
 }).refine(value => value.enabled !== undefined || value.folder !== undefined || value.budgetBytes !== undefined),
 z.strictObject({
 	op: z.literal(["vm-cleanup", "worktree-cleanup"]),
-	action: vmAction,
-	targets: z.array(vmKey).min(1).max(4096),
+	action: cleanupAction,
+	targets: z.array(storageKey).min(1).max(4096),
 	confirm: z.literal(true).optional(),
 }).refine(value => value.action !== "purge" || value.confirm === true, "Confirm the purge first."),
 z.strictObject({ op: z.literal("review-link"), channel, chat }),
@@ -229,15 +229,15 @@ export function parseHostEnvelope(text: string, author: string | ((claim: string
 	return { id, ...(trace === undefined ? {} : { trace }), ...request };
 }
 
-const WorkerEnvelopeSchema = EnvelopeSchema.extend({ people: z.record(z.string(), z.string()).optional() });
+const WorkerEnvelopeSchema = EnvelopeSchema.extend({ localOwner: z.literal(true).optional(), people: z.record(z.string(), z.string()).optional() });
 
 /** Worker IPC is private, but still an untrusted JSON boundary. */
-export function parseWorkerEnvelope(text: string): { id: number; trace?: string; people?: import("./protocol").People } & (WorkerRequest | import("@ace/channel/protocol").Request | import("@ace/channel/operations-protocol").ExtensionRequest | import("./native-source-protocol").NativeSourceRequest) {
-	const { id, trace, people, ...body } = WorkerEnvelopeSchema.parse(JSON.parse(text));
+export function parseWorkerEnvelope(text: string): { id: number; trace?: string; localOwner?: true; people?: import("./protocol").People } & (WorkerRequest | import("@ace/channel/protocol").Request | import("@ace/channel/operations-protocol").ExtensionRequest | import("./native-source-protocol").NativeSourceRequest) {
+	const { id, trace, people, localOwner, ...body } = WorkerEnvelopeSchema.parse(JSON.parse(text));
 	const parsed = z.union([z.strictObject({ op: z.literal("worker") }), z.strictObject({op: z.literal("freeze")}), z.strictObject({op: z.literal("export")}),
-		z.strictObject({ op: z.literal("release-vm"), chat: z.int().positive(), key: vmKey, action: vmAction }),
+		z.strictObject({ op: z.literal("release-vm"), chat: z.int().positive(), key: storageKey, action: cleanupAction }),
 		RequestSchema, ExtensionRequestSchema, NativeSourceRequestSchema]).parse(body);
-	return { id, ...(trace === undefined ? {} : { trace }), ...(people && { people }), ...parsed };
+	return { id, ...(trace === undefined ? {} : { trace }), ...(people && { people }), ...(localOwner && { localOwner }), ...parsed };
 }
 
 export {parseHostFrame} from "./host-frame";

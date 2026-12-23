@@ -615,10 +615,13 @@ async function channelRequest(
 			}
 			if ("author" in request.request && request.request.op !== "typing") {
 				const people = runtimeHooks().host?.hosted?.people?.() ?? {};
-				return target.request(request.request, watch, trace, people);
+				return target.request(request.request, watch, trace, { people });
 			}
 		}
-		return target.request(request.request, watch, trace);
+		const body = request.request;
+		const owner = client.local && !client.hosted && !client.peer && client.user === catalog.user
+			&& (body.op === "ask" || body.op === "approval-answer") && body.author === client.user;
+		return target.request(body, watch, trace, owner ? { localOwner: true } : undefined);
 	}
 	// A hosted channel outlives its host's reachability, so connect to its service directly rather than
 	// through the host. A reachable host's listing is current; otherwise the directory or that host's

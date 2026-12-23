@@ -26,6 +26,7 @@ import { forkLane } from "./fork-origin";
 import { refusal } from "./http";
 import { models as providers } from "./keys";
 import { preference } from "./preferences";
+import { verifyWorktree } from "./channel-create";
 import { checkout, git, workLanes } from "./projects";
 import { isInactive, type HostRequest, type VmCleanup, type WorktreeCleanup } from "./extension-protocol";
 import { failure, log } from "./log";
@@ -334,32 +335,64 @@ async function releaseVm(id: string, chat: number, key: string, action: "prune" 
 	}
 }
 
-/** An old preview can never select a newly created guest, even one in the same chat. */
-export async function cleanupVms({ targets, action, confirm }: Extract<HostRequest, { op: "vm-cleanup" }>): Promise<VmCleanup> {
+type CleanupRequest = Extract<HostRequest, { op: "vm-cleanup" | "worktree-cleanup" }>;
+
+/** Check the whole selection before removing anything. Concurrent callers share the result for each generation. */
+async function cleanupSelected<T, Label extends object>(
+	{ op, action, confirm, targets }: CleanupRequest,
+	read: () => Promise<T[]>,
+	identify: (entry: T) => { key: string; label: Label },
+	release: (entry: T) => Promise<Teardown>,
+) {
 	if (action === "purge" && !confirm) throw new Error("Confirm the purge first.");
-	const { disks } = await inventory();
 	const selected = new Set(targets);
-	const entries = disks.filter(({ guest }) => selected.has(guest.key));
-	if (selected.size !== entries.length) throw new Error("Storage has changed. Refresh and check the selected guests again.");
-	const result: VmCleanup = { removed: 0, kept: [] };
-	for (const { guest: { channel, chat, key, state }, record, unmanaged } of entries) {
+	const entries = (await read()).filter(entry => selected.has(identify(entry).key));
+	if (selected.size !== entries.length) throw new Error("Storage has changed. Refresh and check the selection again.");
+	const kept: (Label & { reason: string })[] = [];
+	let removed = 0;
+	for (const entry of entries) {
+		const { key, label } = identify(entry);
 		try {
+			const { outcome } = await cleaning.run({
+				scope: op, key: `${action}:${key}`,
+				run: async () => ({ kind: "succeeded", value: await release(entry) }),
+			});
+			if (outcome.kind === "failed") throw outcome.error;
+			if (outcome.value.kept) kept.push({ ...label, reason: outcome.value.kept });
+			else removed++;
+		} catch (error) {
+			kept.push({ ...label, reason: error instanceof Error ? error.message : "Could not remove this item." });
+		}
+	}
+	log("info", op === "vm-cleanup" ? "vm.cleanup" : "worktree.cleanup", { action, removed, kept: kept.length });
+	return { removed, kept };
+}
+
+export function cleanupVms(request: Extract<CleanupRequest, { op: "vm-cleanup" }>): Promise<VmCleanup> {
+	return cleanupSelected(request, async () => (await inventory()).disks,
+		({ guest: { key, channel, chat } }) => ({ key, label: { channel, chat } }),
+		async ({ guest: { state, chat, key }, record, unmanaged }) => {
 			if (state === "kept") throw new Error("The runtime no longer has this guest. Its files have been kept for recovery.");
 			if (state !== "stopped") throw new Error(`This guest is ${state}.`);
 			if (unmanaged) throw new Error("The disk was moved outside Neuve. Its files have been left in place.");
-			const { outcome } = await cleaning.run({
-				scope: "vm-cleanup", key: `${action}:${key}`,
-				run: async () => ({ kind: "succeeded", value: await releaseVm(record.id, chat, key, action) }),
-			});
-			if (outcome.kind === "failed") throw outcome.error;
-			if (outcome.value.kept) result.kept.push({ channel, chat, reason: outcome.value.kept });
-			else result.removed++;
-		} catch (error) {
-			result.kept.push({ channel, chat, reason: error instanceof Error ? error.message : "Could not remove this guest." });
-		}
-	}
-	log("info", "vm.cleanup", { action, removed: result.removed, kept: result.kept.length });
-	return result;
+			return releaseVm(record.id, chat, key, request.action);
+		});
+}
+
+/** The channel claim excludes a worker starting between the final check and Git's removal. */
+export function cleanupWorktrees(request: Extract<CleanupRequest, { op: "worktree-cleanup" }>): Promise<WorktreeCleanup> {
+	return cleanupSelected(request, async () => (await worktreeInventory(false)).entries,
+		({ item: { key, path } }) => ({ key, label: { path } }),
+		async ({ id, item: { state, key } }) => {
+			if (state !== "ready") throw new Error(`The worktree is ${state}.`);
+			if (!catalog.lock(id)) throw new Error("This channel is busy.");
+			try {
+				const record = catalog.read(id);
+				const lane = await selectedLane(record, key);
+				await disposeLane(record, lane, request.action);
+				return {};
+			} finally { catalog.unlock(id); }
+		});
 }
 
 async function stopChannelLaneWorkspaces(record: catalog.Listing, stop = stopLaneWorkspaces): Promise<void> {
@@ -397,6 +430,7 @@ async function disposeLanes(record: catalog.Listing): Promise<string[]> {
 async function disposeLane(record: catalog.Listing, { name, path, branch, locked }: Awaited<ReturnType<typeof workLanes>>[number], action: "prune" | "purge") {
 	if (locked) throw new Error("This worktree is locked.");
 	if (branch !== `${record.prefix}/${name}`) throw new Error("The work lane's Git registration changed, so it was kept");
+	await verifyWorktree(record.project, path, branch);
 	// A merge, cherry-pick or revert in progress lives in Git's own state, which removal would drop, even with no file changed.
 	for (const ref of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"]) {
 		if ((await git(path, ["rev-parse", "--quiet", "--verify", ref])).status === 0) throw new Error(`The lane has a ${ref.split("_")[0]!.toLowerCase().replace("cherry", "cherry-pick")} in progress, so it was kept`);
@@ -420,38 +454,6 @@ async function disposeLane(record: catalog.Listing, { name, path, branch, locked
 	}
 	if (existsSync(path)) throw new Error("Git reported removal but the work lane folder remains");
 	log("info", "lane.removed", { channel: record.id, path, branch, ...(snapshot ? { snapshot } : {}) });
-}
-
-/** The channel claim excludes a worker starting between the final check and Git's removal. */
-export async function cleanupWorktrees({ targets, action, confirm }: Extract<HostRequest, { op: "worktree-cleanup" }>): Promise<WorktreeCleanup> {
-	if (action === "purge" && !confirm) throw new Error("Confirm the purge first.");
-	const selected = new Set(targets);
-	const entries = (await worktreeInventory(false)).entries.filter(({ item }) => selected.has(item.key));
-	if (selected.size !== entries.length) throw new Error("Storage has changed. Check the selected worktrees again.");
-	const result: WorktreeCleanup = { removed: 0, kept: [] };
-	for (const { id, item: { key, path, state } } of entries) {
-		try {
-			if (state !== "ready") throw new Error(`The worktree is ${state}.`);
-			const { outcome } = await cleaning.run({
-				scope: "worktree-cleanup", key: `${action}:${key}`,
-				run: async () => {
-					if (!catalog.lock(id)) throw new Error("This channel is busy.");
-					try {
-						const record = catalog.read(id);
-						const lane = await selectedLane(record, key);
-						await disposeLane(record, lane, action);
-						return { kind: "succeeded", value: {} };
-					} finally { catalog.unlock(id); }
-				},
-			});
-			if (outcome.kind === "failed") throw outcome.error;
-			result.removed++;
-		} catch (error) {
-			result.kept.push({ path, reason: error instanceof Error ? error.message : "Could not remove this worktree." });
-		}
-	}
-	log("info", "worktree.cleanup", { action, removed: result.removed, kept: result.kept.length });
-	return result;
 }
 
 /**

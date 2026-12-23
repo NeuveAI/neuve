@@ -18,6 +18,19 @@ async function output(dir: string, args: GitCommand): Promise<string> {
 const common = async (dir: string) =>
 	realpathSync(await output(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]));
 
+/** Check the checkout itself. Git's list can still contain a registration for a replaced folder. */
+export async function verifyWorktree(project: string, path: string, branch?: string) {
+	if (realpathSync(await output(path, ["rev-parse", "--show-toplevel"])) !== path) {
+		throw new Error(`${path} is not the top of a Git worktree`);
+	}
+	if (await common(path) !== await common(project)) {
+		throw new Error(`${path} is not a worktree of ${project}`);
+	}
+	if (branch && await output(path, ["symbolic-ref", "HEAD"]) !== `refs/heads/${branch}`) {
+		throw new Error("The checkout is on a different branch.");
+	}
+}
+
 /** A branch's full ref name, or else the commit `revision` names. */
 async function base(dir: string, revision: string): Promise<string> {
 	const full = await git(dir, ["rev-parse", "--verify", "--symbolic-full-name", "--end-of-options", revision]);
@@ -48,12 +61,7 @@ export async function lane(
 		throw new Error("A lane must be a worktree outside the project checkout");
 	}
 	if (inside(path, config.home)) throw new Error("A lane can't be inside the host's state");
-	if (realpathSync(await output(path, ["rev-parse", "--show-toplevel"])) !== path) {
-		throw new Error(`${requested.path} is not the top of a Git worktree`);
-	}
-	if (await common(path) !== await common(record.project)) {
-		throw new Error(`${requested.path} is not a worktree of ${record.project}`);
-	}
+	await verifyWorktree(record.project, path);
 	const taken = catalog.list().find((other) => other.lane?.path === path);
 	if (taken) throw new Error(`Channel ${taken.name} already started in ${requested.path}`);
 	return { name: requested.name, path, base: against };
