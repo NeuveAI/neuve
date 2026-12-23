@@ -76,7 +76,9 @@ neuve setup hooks --repo /state/project --agents none </dev/null
 
 Check the controller's push result. A successful `git push` inside the guest only confirms delivery to its outbox. If the remote refuses a push, check access on the controller. Hosted agents see the branch and recovery step without the remote's error output.
 
-- **Chat lane.** After restoring access, ask the chat holding the lane to repeat its ordinary `git push`. The host cannot reuse a force request after restart. If the chat sees **Force push refused**, check the named branch on the project's remote. Ask the approved plan's coordinator to force-push again only if you still intend to replace that history.
+- **Chat lane.** After restoring access, ask the chat holding the lane to repeat its ordinary `git push`. For either notice below, check the named branch on the project's remote first.
+  - **Incomplete record.** Ask the chat to inspect any local `neuve-recovered-<commit>` branch named in the notice. The chat should bring the intended changes into its original lane in the guest and push from there.
+  - **Force push refused.** The host cannot reuse a force request after restart. Ask the approved plan's coordinator to force-push again only if you still intend to replace that history.
 - **Plan branch.** The landing stays on the controller. Ask the implementer to call `agent_land` again. If the lane diverged from the plan branch before landing, follow the [merge and retry steps](../architecture/state-flows/ace/hosted-workspace.md#the-chats-guest).
 
 Hosted agents can read scope and record or list proof for their own lanes. The plan's reviewer checks the landed work and reruns the checks. On approval, the reviewer gives the operator the branch, exact `<base>..<head>` and proof.

@@ -509,6 +509,8 @@ export const WORK_SCRIPT = [
  * the commit sent through the door. An update the host already forwarded, marked by
  * MARK_OUTBOX_SCRIPT, is never printed again. On resume, print only a pending rewrite of the lane
  * in "$3". Its commit may still be in the guest alone, so check ancestry there before any shell runs.
+ * A torn or missing last update has no trustworthy base. Report it as incomplete, or recovered
+ * when a local branch was needed to keep the commit before the outbox ref can be dropped.
  */
 export const OUTBOX_SCRIPT = [
 	"set -e",
@@ -519,12 +521,33 @@ export const OUTBOX_SCRIPT = [
 	'	[ -n "$ref" ] || continue',
 	'	[ -z "${3-}" ] || [ "$ref" = "$3" ] || continue',
 	'	log="$outbox/logs/$ref"',
-	'	if [ -s "$log" ]; then',
-	'		last=$(tail -n 1 "$log") || exit 1',
+	'	if [ -n "${3-}" ] || [ -s "$log" ]; then',
+	'		if [ -f "$log" ] && [ ! -L "$log" ]; then',
+	'			last=$(tail -n 1 "$log") || exit 1',
+	'			[ -z "${3-}" ] || end=$(tail -c 1 "$log") || exit 1',
+	'		else',
+	// A failed shell test cannot distinguish a missing log from a permission error.
+	`			bun --no-env-file -e 'if (require("fs").lstatSync(process.argv[1], { throwIfNoEntry: false })) process.exit(1)' -- "$log" 2>/dev/null || exit 1`,
+	'			last= end=',
+	'		fi',
 	'		read -r old new rest <<EOF',
 	'$last',
 	'EOF',
-	'		[ "$new" = "$tip" ] || { [ -z "${3-}" ] && continue; exit 1; }',
+	'		if [ -n "${3-}" ]; then',
+	'			if [ "$new" != "$tip" ] || [ -n "$end" ]; then',
+	'				state=incomplete',
+	'				git --no-replace-objects merge-base --is-ancestor "$tip" HEAD || {',
+	'					[ "$?" = 1 ] || exit 1',
+	// Teardown already keeps a clone with unpublished work on another branch.
+	'					save="refs/heads/neuve-recovered-$tip"',
+	'					git update-ref --no-deref "$save" "$tip" "" || [ "$(git show-ref --verify --hash "$save")" = "$tip" ] || exit 1',
+	'					state=recovered',
+	'				}',
+	'				printf "%s %s %s\\n" "$ref" "$tip" "$state"',
+	'				continue',
+	'			fi',
+	'		fi',
+	'		[ "$new" = "$tip" ] || continue',
 	'		mark=$(git --git-dir="$outbox" config --local --default "" --get "neuve.$ref.forwarded")',
 	'		[ "$last" != "$mark" ] || continue',
 	'		at=$([ -n "$mark" ] && grep -nxF -- "$mark" "$log" | tail -n 1 | cut -d: -f1 || true)',
