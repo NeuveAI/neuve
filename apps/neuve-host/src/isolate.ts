@@ -2208,8 +2208,18 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			const signal = this.#cut.signal;
 			const resuming = "resume" in scan;
 			const args = resuming ? ["", `refs/heads/${scan.resume}`] : [scan.head, ""];
-			let refused = await pushLog?.refusal(this.chat, cwd);
-			const result = await run([...cli, "exec", this.name, "sh", "-c", OUTBOX_SCRIPT, "sh", cwd, ...args, refused ?? ""], undefined, signal);
+			// A clone's pushes are serialized. Its mirror survives the worker and is read-only to the guest.
+			const marker = join(this.mirror, agentName(channel, this.chat, cwd) + ".refused");
+			let refused = await readFile(marker, "utf8").catch((error: NodeJS.ErrnoException) => {
+				if (error.code !== "ENOENT") throw error;
+				return "";
+			});
+			const clearRefusal = async (ref: string) => {
+				if (!refused.startsWith(ref + " ")) return;
+				await rm(marker, { force: true });
+				refused = "";
+			};
+			const result = await run([...cli, "exec", this.name, "sh", "-c", OUTBOX_SCRIPT, "sh", cwd, ...args, refused], undefined, signal);
 			if (result.code !== 0) {
 				log("warn", "isolate.outbox.unread", { chat: this.chat, cwd, stderr: result.stderr.trim() });
 				if (resuming) throw new Error("Could not check pending pushes before resuming the lane.");
@@ -2219,6 +2229,14 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			if (!result.stdout.trim()) return;
 			const store = await Effect.runPromise(resolveStoreLocation(project)).catch(() => undefined);
 			const refusals = new Map<string, PushLine>();
+			const mark = async (ref: string, tip: string, lockedAt?: string) => {
+				const marked = await run([...cli, "exec", this.name, "sh", "-c", MARK_OUTBOX_SCRIPT, "sh", cwd, ref, tip, lockedAt ?? ""], undefined, signal);
+				if (marked.code !== 0) {
+					log("warn", "isolate.outbox.unmarked", { chat: this.chat, cwd, ref, stderr: marked.stderr.trim() });
+					if (resuming) throw new Error("Could not mark a pending force push as handled before resuming the lane.");
+				} else if (!lockedAt) await clearRefusal(ref);
+			};
+			let unsaved = false;
 			const lines = await forward({
 				cwd,
 				chat: this.chat,
@@ -2236,13 +2254,23 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					}
 				},
 				recover: async (tip, branch, ref) => {
-					// Git may be unable to write any ref in the guest. Keep the refusal on the controller first.
 					if (ref && refused !== `${ref} ${tip}`) {
 						refused = `${ref} ${tip}`;
-						await pushLog?.refuse(this.chat, cwd, refused);
+						try {
+							await writeFile(marker + ".tmp", refused, { mode: 0o600, flush: true });
+							await rename(marker + ".tmp", marker);
+						} catch (error) {
+							// The guest can still save the commit and roll back its outbox.
+							unsaved = true;
+							log("warn", "isolate.outbox.refusal.unsaved", { chat: this.chat, cwd, ref, message: String(error) });
+						}
 					}
 					const saved = await run([...cli, "exec", this.name, "sh", "-c", RECOVER_OUTBOX_SCRIPT, "sh", cwd, tip, branch], undefined, signal);
-					if (saved.code !== 0) throw new UnrecoveredPush(`Nothing ran. Ask the operator to check ${branch}.`);
+					if (saved.code !== 0) {
+						// If neither copy can be saved, consume this request and leave its commit in the outbox.
+						if (unsaved && ref) await mark(ref, tip);
+						throw new UnrecoveredPush(`Nothing ran. Ask the operator to check ${branch}.`);
+					}
 				},
 				move: async (ref, expected, next) => {
 					const command = [...cli, "exec", this.name, "sh", "-c", MOVE_OUTBOX_SCRIPT, "sh", cwd, ref, expected, next ?? ""];
@@ -2260,18 +2288,13 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					}
 					if (moved.code !== 0) log("debug", "isolate.outbox.not-moved", { cwd, ref, stderr: moved.stderr.trim() });
 					if (resuming && moved.code !== 0) throw new Error("Could not roll back a pending push before resuming the lane.");
-					if (moved.code === 0 && refused === `${ref} ${expected}`) await pushLog?.rolledBack(this.chat, cwd, refused);
+					if (moved.code === 0) await clearRefusal(ref);
+					else if (unsaved && refused === `${ref} ${expected}`) await mark(ref, expected);
 					return moved.code === 0;
 				},
-				beginForce: async (ref, tip) =>
-					(await run([...cli, "exec", this.name, "sh", "-c", BEGIN_FORCE_SCRIPT, "sh", cwd, ref, tip], undefined, signal)).code === 0,
-				mark: async (ref, tip, lockedAt) => {
-					const marked = await run([...cli, "exec", this.name, "sh", "-c", MARK_OUTBOX_SCRIPT, "sh", cwd, ref, tip, lockedAt ?? ""], undefined, signal);
-					if (marked.code !== 0) {
-						log("warn", "isolate.outbox.unmarked", { chat: this.chat, cwd, ref, stderr: marked.stderr.trim() });
-						if (resuming) throw new Error("Could not mark a pending force push as handled before resuming the lane.");
-					}
-				},
+				// A plain push can extend a rewrite that was refused before a force attempt was recorded.
+				beginForce: async (ref, tip) => !refused && (await run([...cli, "exec", this.name, "sh", "-c", BEGIN_FORCE_SCRIPT, "sh", cwd, ref, tip], undefined, signal)).code === 0,
+				mark,
 			}).catch((error: unknown) => {
 				output.push(...refusals.values());
 				throw error;

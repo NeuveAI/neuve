@@ -926,7 +926,7 @@ test("a coordinator in a fresh isolate forwards an amendment to its previously p
 });
 
 async function publishedLane({ root, folder, container }: { root: string; folder: string; container: string }) {
-	const { git } = await project(root, folder);
+	const { git, mirror } = await project(root, folder);
 	const { session, chat, reopen } = await pushOutcomeSession(root);
 	let history = session;
 	const lanes = { lanes: join(root, "lanes"), name: "channel" };
@@ -962,9 +962,14 @@ async function publishedLane({ root, folder, container }: { root: string; folder
 	};
 	return {
 		git, folder, path, branch, remote, ref, original, run,
+		marker: join(mirror, agentName("c", chat, path) + ".refused"),
 		async owed() {
 			await set.waitPushAcknowledgements(chat);
 			return pushOutcomeLog(history).owed(chat);
+		},
+		failWrites() {
+			const writes = spyOn(history, "commit").mockRejectedValue(new Error("Channel storage unavailable"));
+			return () => writes.mockRestore();
 		},
 		handoff() { holder = chat + 1; },
 		reclaim(replace: boolean) { holder = chat; coordinator = replace; },
@@ -1024,6 +1029,78 @@ test.each(["same worker", "restart", "coordinator change", "holder change"])("a 
 		expect(git(join(path, ".git", "neuve-outbox"), "rev-parse", ref)).toBe(original);
 		expect(await run(push)).toContain(pushedLine(branch));
 		expect(git(remote, "rev-parse", ref)).toBe(tip);
+	});
+});
+
+test.each(["same worker", "restart", "both unavailable", "both at shutdown"])("a failed channel write cannot reissue a refusal (%s)", async state => {
+	await withPublishedLane(async lane => {
+		const { git, remote, path, ref, original, branch, run } = lane;
+		await run("git commit -q --allow-empty -m local");
+		const tip = git(path, "rev-parse", "HEAD");
+		const saved = "neuve-recovered-" + tip;
+		const blocked = state.startsWith("both");
+		if (blocked) git(path, "branch", saved, original);
+		lane.handoff();
+		const restore = lane.failWrites();
+		const result = await run("git push -q");
+		if (state === "both at shutdown") await lane.restart();
+		restore();
+		expect(result).toContain(blocked ? "could not save" : "Another chat holds");
+		expect(git(path, "rev-parse", saved)).toBe(blocked ? original : tip);
+		if (blocked) git(path, "branch", "-m", saved, "other");
+		lane.reclaim(false);
+		if (state === "restart") await lane.restart();
+		await run("git status --short");
+		expect(git(remote, "rev-parse", ref)).toBe(original);
+		expect(git(path, "rev-parse", saved)).toBe(tip);
+		expect(await run("git push -q")).toContain(pushedLine(branch));
+		expect(git(remote, "rev-parse", ref)).toBe(tip);
+	});
+});
+
+test.each(["free", "occupied"])("a failed mirror write leaves a refused update unpublished (%s recovery branch)", async state => {
+	await withPublishedLane(async lane => {
+		const { git, remote, path, ref, original, marker, run } = lane;
+		await run("git commit -q --allow-empty -m local");
+		const tip = git(path, "rev-parse", "HEAD");
+		const name = "neuve-recovered-" + tip;
+		const blocked = state === "occupied";
+		if (blocked) git(path, "branch", name, original);
+		await mkdir(marker + ".tmp");
+		lane.handoff();
+		expect(await run("git push -q")).toContain(blocked ? "could not save" : "Another chat holds");
+		expect(git(path, "rev-parse", name)).toBe(blocked ? original : tip);
+		expect(git(join(path, ".git", "neuve-outbox"), "rev-parse", ref)).toBe(blocked ? tip : original);
+		await rm(marker + ".tmp", { recursive: true });
+		await lane.restart();
+		lane.reclaim(false);
+		await run("git status --short");
+		expect(git(remote, "rev-parse", ref)).toBe(original);
+		expect(git(join(path, ".git", "neuve-outbox"), "rev-parse", ref)).toBe(blocked ? tip : original);
+	});
+});
+
+test.each(["holder change", "coordinator change"])("a plain push on a refused rewrite cannot replace history after a %s", async state => {
+	await withPublishedLane(async lane => {
+		const { git, remote, path, ref, original, branch, run } = lane;
+		await run("git commit -q --amend --allow-empty -m rewrite");
+		const tip = git(path, "rev-parse", "HEAD");
+		const name = "neuve-recovered-" + tip;
+		git(path, "branch", name, original);
+		if (state === "holder change") {
+			lane.reclaim(true);
+			lane.handoff();
+		}
+		expect(await run("git push -q --force")).toContain("could not save");
+		lane.reclaim(true);
+		const result = await run("git commit -q --allow-empty -m child && git push -q");
+		const child = git(path, "rev-parse", "HEAD");
+		expect(git(remote, "rev-parse", ref)).toBe(original);
+		expect(result).toMatch(/force push.*push again/i);
+		expect(git(path, "rev-parse", name)).toBe(original);
+		expect(git(path, "rev-parse", "neuve-recovered-" + child + "^")).toBe(tip);
+		expect(await run("git push -q --force")).toContain(pushedLine(branch));
+		expect(git(remote, "rev-parse", ref)).toBe(child);
 	});
 });
 

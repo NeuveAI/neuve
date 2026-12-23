@@ -195,9 +195,10 @@ async function pushFixture(run: (fixture: {
 					if (holder === "unreadable") throw new Error("The lanes could not be read.");
 					return path === cwd ? holder : undefined;
 				},
-				async beginForce(ref, tip) { return shell(BEGIN_FORCE_SCRIPT, ref, tip).success; },
+				async beginForce(ref, tip) { return !refused && shell(BEGIN_FORCE_SCRIPT, ref, tip).success; },
 				async mark(ref, tip, lockedAt) {
 					if (!shell(MARK_OUTBOX_SCRIPT, ref, tip, lockedAt ?? "").success) throw new Error("The outbox update could not be marked.");
+					if (!lockedAt && ref === laneRef) refused = "";
 				},
 				async refused(text) { beforeMove?.(text); },
 				async recover(tip, branch, ref) {
