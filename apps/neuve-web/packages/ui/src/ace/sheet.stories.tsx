@@ -247,6 +247,33 @@ export const FocusAtEdge: Story = {
   },
 }
 
+/** A control resting on a scroller's fold: focus scrolls far enough to show its whole ring. */
+export const FocusAtFold: Story = {
+  render: () => (
+    <div data-testid="scroller" className="h-40 overflow-y-auto">
+      <div className="h-80" />
+      <Button>Allow</Button>
+      <div className="h-4" />
+    </div>
+  ),
+  play: async ({ canvas }) => {
+    const part = canvas.getByRole("button", { name: "Allow" })
+    const scroller = canvas.getByTestId("scroller")
+    scroller.scrollTop =
+      part.getBoundingClientRect().bottom -
+      scroller.getBoundingClientRect().bottom
+    part.focus()
+    const { outlineOffset, outlineWidth } = getComputedStyle(part)
+    const ring =
+      part.getBoundingClientRect().bottom +
+      parseFloat(outlineOffset) +
+      parseFloat(outlineWidth)
+    await expect(ring).toBeLessThanOrEqual(
+      scroller.getBoundingClientRect().bottom + 0.5
+    )
+  },
+}
+
 /** Lets a coarse pointer's rules through, which a desktop's never matches, then measures each part. */
 const reaches = async (parts: () => Iterable<HTMLElement>) => {
   const open = (rules: CSSRuleList) => {
