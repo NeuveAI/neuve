@@ -165,7 +165,7 @@ class Socket extends EventTarget {
 		asked.push(request);
 		const reply = () => setTimeout(() => {
 			if (this.readyState !== 1) return;
-			if (!ALLOWED.has(request.op) || ["changes", ...refusing].includes(request.request?.op ?? request.op)) return this.push({ id, ok: false, error: because ?? `Refused ${request.request?.op ?? request.op}` });
+			if (!ALLOWED.has(request.op) || ["changes", ...refusing].includes(request.request?.op ?? request.op) || (request.request?.op === "plan" && !planRead(request))) return this.push({ id, ok: false, error: because ?? `Refused ${request.request?.op ?? request.op}` });
 			// As the service does, it takes a new channel's model only while the team offers it.
 			const named = request.op === "create" && request.model as { provider: string; modelId: string } | undefined;
 			if (named && !models.some((model) => model.provider === named.provider && model.modelId === named.modelId)) return this.push({ id, ok: false, error: WITHDRAWAL });
@@ -207,7 +207,7 @@ function answer(request: Asked): unknown {
 		}
 	}
 	const inner = request.request?.op;
-	return inner === "info" ? { chats: [{ id: 1, busy: false }] } : inner === "models" ? models : null;
+	return inner === "info" ? { chats: [{ id: 1, busy: false }] } : inner === "models" ? models : inner === "plan" ? planRead(request) : null;
 }
 
 const native = { fetch: globalThis.fetch, WebSocket: globalThis.WebSocket };
@@ -406,7 +406,10 @@ test("a refused share says so, still shows the real access and can be tried agai
 	expect(button("Agent access")!.getAttribute("aria-pressed")).toBe("true");
 });
 
+/** Holds the plan tests' plans, since the app remembers a channel's plans for as long as the page lives. */
+const PLANNED = "00000000000000bb";
 const PLAN_HASH = "a".repeat(64);
+const PLAN_TEXT = "Try each export five times.";
 /** A plan ana approved in ben's channel while Agent access was on, so no agent was started for it. */
 const heldBack = () => {
 	const approved = { by: "github-42", at: Date.now() };
@@ -421,6 +424,18 @@ const heldBack = () => {
 		] },
 	];
 };
+/** Opens ben's channel that holds the plan. */
+async function openPlanned() {
+	said = heldBack();
+	channels = [listing(PLANNED, "retries", "github-2")];
+	await open(`/?channel=${PLANNED}`);
+}
+/** What a plan read gives, or nothing when its channel and chat don't hold that plan. */
+function planRead({ channel, request }: Asked) {
+	const plans = said.flatMap((event) => event.kind === "plans" && event.chat === request!.chat ? event.plans as { id: string; hash: string }[] : []);
+	const plan = channel === PLANNED ? plans.find(({ id }) => id === request!.plan) : undefined;
+	return plan && { hash: plan.hash, text: PLAN_TEXT };
+}
 /** The plan's card in the chat, which the Plan tab shares its name with but not its Open plan button. */
 const planCard = () => [...document.querySelectorAll<HTMLElement>("section[aria-label=Plan]")]
 	.find((card) => [...card.querySelectorAll("button")].some((value) => value.textContent === "Open plan"));
@@ -432,9 +447,8 @@ test("the owner starts the plan a teammate approved, and can try again after a r
 	member = { user: "github-2", github: "ben" };
 	people = { "github-42": "ana" };
 	shared = false;
-	said = heldBack();
 	refusing = ["plan", "plan-approve"];
-	await open(`/?channel=${LINKED}`);
+	await openPlanned();
 	await until(startWork);
 	expect(planCard()!.textContent).toContain("ana");
 	await act(async () => startWork()!.click());
@@ -448,15 +462,25 @@ test("the owner starts the plan a teammate approved, and can try again after a r
 	expect(sent("plan-approve")!.request).toEqual({ op: "plan-approve", chat: 1, author: "github-2", plan: "p1", hash: PLAN_HASH });
 });
 
+// Why: people decide on a plan from what its tab shows, so a refused read must say so there.
+test("a plan's text loads, and a refused read on the next visit says so", async () => {
+	await openPlanned();
+	await until(() => document.body.textContent!.includes(PLAN_TEXT));
+	await close();
+	refusing = ["plan"];
+	await openPlanned();
+	await until(() => document.querySelector("section[aria-label=Plan] [role=alert]")?.textContent === "Refused plan");
+	expect(document.body.textContent).not.toContain(PLAN_TEXT);
+});
+
 test.each([
 	["the owner while Agent access is on", { user: "github-2", github: "ben" }, true, "You can start it with Agent access off."],
 	["a teammate once it is off", { user: "github-42", github: "ana" }, false, "The channel owner can start it with Agent access off."],
 ])("%s reads why the approved plan has not started and who can start it, and is offered no start", async (_, who, access, hint) => {
 	member = who;
 	shared = access;
-	said = heldBack();
 	refusing = ["plan"];
-	await open(`/?channel=${LINKED}`);
+	await openPlanned();
 	await until(() => planCard() && document.querySelector("section[aria-label=Build]"));
 	expect(document.querySelector("section[aria-label=Build]")!.textContent).toContain(`${unavailableBuildReason({ kind: "unavailable", reason: "shared" })} ${hint}`);
 	expect(startWork()).toBeUndefined();
