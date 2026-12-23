@@ -862,6 +862,8 @@ export type Event =
 		entry: EntryId;
 		at: number;
 		author: string;
+		/** The hosted display name saved when the author sent this message. */
+		label?: string;
 		text: string;
 		images?: Image[];
 		files?: TextFile[];

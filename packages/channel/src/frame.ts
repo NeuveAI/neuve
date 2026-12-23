@@ -7,7 +7,7 @@ import type { ReviewCard } from "./review-cards";
 
 import { EffortSchema } from "./effort";
 import { ApprovalAnswerSchema, ChannelPermissionsSchema, ChatModeSchema, ModelRefSchema } from "./parse";
-import { CHANNEL_REFUSAL_REASONS, ChannelRefusal, type AgentFailure, type ApprovalRequest, type Build, type ErrorFrame, type Event, type Frame, type Plan, type PlanComment, type WorkMessage } from "./protocol";
+import { CHANNEL_REFUSAL_REASONS, ChannelRefusal, PERSON_LABEL, type AgentFailure, type ApprovalRequest, type Build, type ErrorFrame, type Event, type Frame, type Plan, type PlanComment, type WorkMessage } from "./protocol";
 
 export { ApprovalAsked as ApprovalAskedSchema };
 
@@ -178,6 +178,7 @@ export const EventSchema = z.discriminatedUnion("kind", [
 		kind: z.literal("message"),
 		...message,
 		author: text,
+		label: text.regex(PERSON_LABEL).optional(),
 		images,
 		files,
 		invoked: z.boolean(),

@@ -279,6 +279,7 @@ function split(content: UserMessage["content"]): { body: string } & Attached {
 
 export type Human = {
 	author: string;
+	label?: string;
 	text: string;
 	images?: Image[];
 	files?: TextFile[];
@@ -290,6 +291,8 @@ export type Human = {
 export function human(entry: EntryRecord): Human | undefined {
 	const user = entry.model?.[0];
 	if (user?.role !== "user") return;
+	const label = savedDisplay(user.content);
+	const metadata = { at: user.timestamp, ...(label && { label }) };
 	if (MessageEntry.is(entry)) {
 		const attached = images(user);
 		const { files } = split(user.content);
@@ -297,16 +300,16 @@ export function human(entry: EntryRecord): Human | undefined {
 			...entry.data,
 			...(attached ? { images: attached } : {}),
 			...(files ? { files } : {}),
-			at: user.timestamp,
+			...metadata,
 			invoked: false,
 		};
 	}
 	if (entry.kind !== "pi.user") return;
-	return { ...input(user.content), at: user.timestamp, invoked: true };
+	return { ...input(user.content), ...metadata, invoked: true };
 }
 
 /** The author prefix is shared by queued inputs and their eventual transcript entries. */
-export function input(content: UserMessage["content"]): Omit<Human, "at" | "invoked"> {
+export function input(content: UserMessage["content"]): Omit<Human, "at" | "invoked" | "label"> {
 	const user: UserMessage = { role: "user", content, timestamp: 0 };
 	const attached = images(user);
 	const { body, files } = split(content);
