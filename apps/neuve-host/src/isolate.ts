@@ -664,12 +664,14 @@ export const BEGIN_FORCE_SCRIPT = [
 	'cd "$1"',
 	'outbox=.git/neuve-outbox',
 	pendingForce,
-	'if [ -n "$pending" ]; then',
-	'	case "$pending" in *[!0-9a-f]*) exit 1 ;; esac',
-	'	[ "${#pending}" = "${#3}" ] || exit 1',
-	'	git --no-replace-objects --git-dir="$outbox" merge-base --is-ancestor "$pending" "$3" && exit 1',
+	// Permission to coordinate can change after a refusal and before any force attempt was recorded.
+	'for prior in "$pending" "${4#* }"; do',
+	'	[ -n "$prior" ] || continue',
+	'	case "$prior" in *[!0-9a-f]*) exit 1 ;; esac',
+	'	[ "${#prior}" = "${#3}" ] || exit 1',
+	'	git --no-replace-objects --git-dir="$outbox" merge-base --is-ancestor "$prior" "$3" && exit 1',
 	'	[ "$?" = 1 ] || exit 1',
-	'fi',
+	'done',
 	'current=$(git --git-dir="$outbox" show-ref --verify --hash "$2")',
 	'[ "$current" = "$3" ] || exit 1',
 	'git --git-dir="$outbox" config --local "neuve.$2.force" "$3"',
@@ -2292,8 +2294,8 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					else if (unsaved && refused === `${ref} ${expected}`) await mark(ref, expected);
 					return moved.code === 0;
 				},
-				// A plain push can extend a rewrite that was refused before a force attempt was recorded.
-				beginForce: async (ref, tip) => !refused && (await run([...cli, "exec", this.name, "sh", "-c", BEGIN_FORCE_SCRIPT, "sh", cwd, ref, tip], undefined, signal)).code === 0,
+				beginForce: async (ref, tip) =>
+					(await run([...cli, "exec", this.name, "sh", "-c", BEGIN_FORCE_SCRIPT, "sh", cwd, ref, tip, refused], undefined, signal)).code === 0,
 				mark,
 			}).catch((error: unknown) => {
 				output.push(...refusals.values());
