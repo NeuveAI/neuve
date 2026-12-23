@@ -1306,6 +1306,8 @@ test.each([
 				const head = git(path, "rev-parse", "HEAD");
 				const remoteTip = () => git(remote, "for-each-ref", "--format=%(objectname)", ref);
 				const teammate = remoteTip();
+				// The rollback target may have arrived while the guest was down, with no entry in its log.
+				if (scenario === "torn reflog") git(folder, "fetch", "-q", "--no-tags", "--no-write-fetch-head", remote, `+${ref}:refs/remotes/origin/${branch}`);
 				await writeFile(join(path, "draft"), "unsent");
 				const result = await env.exec("cat draft > read-back", {}, BACKGROUND_CONTEXT);
 				expect(remoteTip()).toBe(teammate);
@@ -1330,6 +1332,16 @@ test.each([
 				expect(output).toContain(scenario === "torn reflog" ? `The host could not confirm the push to ${branch}.` : "Push refused.");
 				expect(output).toContain("push again");
 				expect(await pushOutcomeLog(history).owed(chat)).toEqual([]);
+				if (scenario === "torn reflog") {
+					expect(git(path, "rev-parse", recovered)).toBe(queued);
+					expect(git(outbox, "rev-parse", ref)).toBe(teammate);
+					await restarted.close();
+					restarted = make(history);
+					env = restarted.env(path, chat);
+					expect((await env.exec("true", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+					expect(await pushOutcomeLog(history).owed(chat)).toEqual([]);
+					expect(git(outbox, "rev-parse", ref)).toBe(teammate);
+				}
 				if (locked) {
 					expect(output).toContain(".git/neuve-outbox/" + ref + ".lock");
 					expect(output).toContain("stale");
@@ -1398,10 +1410,6 @@ test.each([
 				}
 				const plain = await env.exec("git commit -q --allow-empty -m child && git push", {}, BACKGROUND_CONTEXT);
 				expect(plain).toMatchObject({ ok: true, value: { exitCode: scenario === "torn reflog" ? 1 : 0 } });
-				if (scenario === "torn reflog") {
-					expect(git(path, "rev-parse", recovered)).toBe(queued);
-					expect(git(outbox, "rev-parse", ref)).toBe(git(folder, "rev-parse", `refs/remotes/origin/${branch}`));
-				}
 				expect(git(remote, "rev-parse", ref)).toBe(teammate);
 				if (scenario === "missing reflog") {
 					// The host rolled back to the queued tip. Two different children of it are both plain pushes.
