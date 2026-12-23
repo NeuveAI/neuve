@@ -133,9 +133,18 @@ async function historyCard(canvasElement: HTMLElement) {
   return floatingCard(canvasElement)
 }
 
-/** Chooses a file in Find: it comes into view with nothing over it, and its header has the keys. */
+const sheet = () => document.querySelector("aside[data-source-sheet]")
+
+/** Chooses a file in Find: it comes into view with nothing over it, and its header takes focus once, for good, never while hidden from assistive technology. */
 async function chooseFile(canvasElement: HTMLElement) {
+  const focused: Array<string> = []
+  const note = ({ target }: FocusEvent) => {
+    if (!(target instanceof Element) || target.closest("[data-find]")) return
+    const hidden = target.closest("[aria-hidden=true]") ? ", hidden" : ""
+    focused.push(`${target.getAttribute("aria-label")}${hidden}`)
+  }
   await find("access-policy")
+  document.addEventListener("focusin", note)
   await userEvent.keyboard("{Enter}")
   await closed()
   const file = fileCard(canvasElement, "src/sharing/access-policy.ts")
@@ -151,6 +160,10 @@ async function chooseFile(canvasElement: HTMLElement) {
     },
     { timeout: 3000 }
   )
+  await waitFor(() => expect(sheet()).toBeNull())
+  await frames()
+  document.removeEventListener("focusin", note)
+  await expect(focused).toEqual(["Collapse access-policy.ts"])
 }
 
 const overview = (data: BatchOverviewData) => (
@@ -444,7 +457,6 @@ export const OverTheSourceSheet: Story = {
   play: async ({ canvasElement }) => {
     const card = await historyCard(canvasElement)
     const trigger = card.querySelector<HTMLElement>("[data-source-trigger]")!
-    const sheet = () => document.querySelector("aside[data-source-sheet]")
     const openSheet = async () => {
       await userEvent.click(trigger)
       // The sheet fades in and out on drawn frames, which a busy browser can hold back for longer than a wait lasts.
@@ -464,13 +476,7 @@ export const OverTheSourceSheet: Story = {
 
     await openSheet()
     await chooseFile(canvasElement)
-    await waitFor(() => expect(sheet()).toBeNull())
     await expect(openCard(canvasElement)).toBeNull()
-    await frames()
-    await expect(
-      document.activeElement?.closest("[data-file-card]"),
-      "The closed sheet leaves focus on the file"
-    ).toBe(fileCard(canvasElement, "src/sharing/access-policy.ts"))
   },
 }
 
@@ -478,6 +484,64 @@ export const OverTheSourceSheet: Story = {
 export const PhoneOverTheSourceSheet: Story = {
   ...OverTheSourceSheet,
   globals: { viewport: { value: "phone390" } },
+}
+
+/** The briefing's citation outlives the sheet it opens: Escape and Back return to it, and a file chosen over the sheet doesn't. */
+export const OverACitedSource: Story = {
+  render: () => (
+    <DeskAt
+      {...deskAt({
+        ...reviewDeskFixture,
+        unit: {
+          ...reviewDeskFixture.unit,
+          briefing: [
+            {
+              kind: "cite",
+              label: "History",
+              markerKey: "history",
+              ariaLabel: "History, INC-41",
+              presentation: "source-sheet",
+            },
+          ],
+        },
+      })}
+    />
+  ),
+  play: async ({ canvas, canvasElement }) => {
+    await diffRoot(canvasElement)
+    const citation = canvas.getByRole("button", { name: "History, INC-41" })
+    const onBack = () =>
+      waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "Back to unit" })
+        ).toHaveFocus()
+      )
+    citation.focus()
+    for (const [way, key] of [
+      ["Escape", "{Escape}"],
+      ["Back to unit", "{Enter}"],
+    ] as const) {
+      await userEvent.keyboard("{Enter}")
+      await onBack()
+      await find("access-policy")
+      await userEvent.keyboard("{Escape}")
+      await closed()
+      await onBack()
+      await userEvent.keyboard(key)
+      await waitFor(() => expect(sheet()).toBeNull())
+      await waitFor(() => expect(citation, way).toHaveFocus())
+    }
+
+    await userEvent.keyboard("{Enter}")
+    await onBack()
+    await chooseFile(canvasElement)
+    await userEvent.keyboard("{Enter}")
+    await frames()
+    await expect(sheet(), "Enter is the file's").toBeNull()
+    await expect(
+      canvas.getByRole("button", { name: "Expand access-policy.ts" })
+    ).toHaveFocus()
+  },
 }
 
 /** On a phone the panel fits the window, long paths wrap inside it, and its close button is the next stop after the field. */

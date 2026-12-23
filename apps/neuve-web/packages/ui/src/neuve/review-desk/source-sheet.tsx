@@ -8,6 +8,7 @@
  *          ease-out, opacity only)
  *  close   sheet slides out x → 24, fades (sheetExit 200ms, accelerate);
  *          scrim fades; focus returns to "Open source", card stays open
+ *  file    chosen in Find: at once, with no exit; focus goes to the file
  *
  * Reduced motion: opacity-only 150ms; the pulse becomes a static tint.
  * ───────────────────────────────────────────────────────── */
@@ -48,6 +49,7 @@ import {
   sheetMarkerAtom,
 } from "@workspace/ui/neuve/review-desk/atoms"
 import { SOURCE_SHEET_ATTRIBUTE } from "@workspace/ui/neuve/review-desk/floating"
+import { landingAtom } from "@workspace/ui/neuve/review-desk/landing"
 import { editorHref } from "@workspace/ui/neuve/shared/editor-links"
 import { HighlightedCode } from "@workspace/ui/neuve/shared/highlighted-code"
 import {
@@ -450,6 +452,9 @@ export function SourceSheet({
   /** The element that had focus when the sheet opened: focus goes back to it. */
   const opener = React.useRef<HTMLElement | null>(null)
   const reduce = useReducedMotion()
+  const landing = useAtomValue(landingAtom)
+  // A file about to take focus replaces the sheet: its exit would keep the file hidden from assistive technology, then give focus back to the opener.
+  if (landing?.focus) return null
   const marker = sheetKey ? markers[sheetKey] : undefined
   const source = marker?.source
   const tie = marker?.reference

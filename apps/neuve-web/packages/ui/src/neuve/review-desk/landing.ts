@@ -39,7 +39,7 @@ export interface LandingTarget {
    * lines only take the tint.
    */
   scroll?: "if-needed" | "none"
-  /** Landing on the file header also focuses it: the control that asked is gone. */
+  /** Landing on the file header also focuses it: the control that asked is gone, and an open source sheet leaves at once. */
   focus?: boolean
   /** Strictly increasing per session, so a repeat request is never mistaken for one already handled. */
   nonce: number
