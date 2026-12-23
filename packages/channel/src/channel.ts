@@ -173,7 +173,7 @@ export type Options = ModelSettingsOptions & {
 	 * The lane a forked channel's root chat starts in, recorded only in the commit that creates the
 	 * root chat, so reopening never moves a chat that has since switched lanes.
 	 */
-	lane?: { name: string; path: string; base: string };
+	lane?: { name: string; path: string; base: string; hostCreated?: true };
 	/**
 	 * For a copy restored into another project: every chat moves to the project checkout and the
 	 * original's lanes, which are worktrees of the original project, are forgotten before work resumes.
@@ -525,7 +525,8 @@ export class Channel {
 			...(lane
 				? {
 					init: async (tx, chat) => {
-						(await tx.doc(LanesDoc)).lanes[lane.name] = { chat, path: lane.path, base: lane.base };
+						const { name, ...assigned } = lane;
+						(await tx.doc(LanesDoc)).lanes[name] = { chat, ...assigned };
 					},
 				}
 				: {}),

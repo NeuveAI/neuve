@@ -60,7 +60,7 @@ async function channelEntries(record: catalog.Listing, listed: Awaited<ReturnTyp
 		const saved = record.chatLanes?.[name];
 		const given = record.lane?.path === path;
 		const managed = dirname(path) === folder && !supplied.has(path)
-			&& (given && record.lane?.managed || saved?.path === path || holder?.path === path);
+			&& (given && record.lane?.hostCreated || saved?.path === path || holder?.path === path);
 		const chat = holder?.path === path ? holder.chat : given ? ROOT_CONVERSATION_ID
 			: saved?.path === path && /^chat-[1-9]\d*$/.test(name) ? Number(name.slice(5)) : null;
 		const info = await lstat(path).catch(() => undefined);
@@ -78,7 +78,7 @@ async function channelEntries(record: catalog.Listing, listed: Awaited<ReturnTyp
 }
 
 export const suppliedPaths = (records: catalog.Listing[]) =>
-	new Set(records.flatMap(record => record.lane && !record.lane.managed ? [record.lane.path] : []));
+	new Set(records.flatMap(record => record.lane && !record.lane.hostCreated ? [record.lane.path] : []));
 
 /** One Git listing per project, including previous lane locations. Never size a tree during VM admission. */
 export async function worktreeInventory(measure: boolean): Promise<Inventory> {

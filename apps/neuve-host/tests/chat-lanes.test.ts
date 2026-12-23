@@ -1144,11 +1144,11 @@ async function storageHost(place: Awaited<ReturnType<typeof setup>>, script: str
 	return { host, client };
 }
 
-test("a named worktree follows its chat and restores its draft when the same chat returns after purge", async () => {
+for (const fork of [false, true]) test(`a ${fork ? "forked" : "named"} worktree follows its chat and restores its draft when the same chat returns after purge`, async () => {
 	const place = await setup();
 	const script = join(place.root, "lanes.json");
 	await writeFile(script, JSON.stringify([
-		{ tool: "lane", args: { action: "start", name: "notes" }, id: "switch" },
+		fork ? { text: "Source" } : { tool: "lane", args: { action: "start", name: "notes" }, id: "switch" },
 		{ tool: "write", args: { path: "notes.txt", content: "Remember the draft" }, id: "write" },
 		{ text: "Ready" },
 		{ tool: "read", args: { path: "notes.txt" }, id: "read" },
@@ -1157,13 +1157,16 @@ test("a named worktree follows its chat and restores its draft when the same cha
 	await writeFile(script + ".cursor", "0");
 	const { host, client } = await storageHost(place, script);
 	try {
-		const { id, prefix } = catalog.create(place.project, undefined, "notes");
-		const turn = async () => {
+		const source = catalog.create(place.project, undefined, "notes");
+		const turn = async (id: string) => {
 			const { submission } = await client.channel<{ submission: number }>(id, { op: "ask", author: "owner", text: "Check notes", attended: true });
 			expect(await client.channel(id, { op: "wait", submission })).toBe("done");
 		};
-		await turn();
-		const path = join(place.lanes, id, "notes");
+		if (fork) await turn(source.id);
+		const { id, prefix } = fork ? await client.request<catalog.Listing>({ op: "fork", channel: source.id }) : source;
+		await turn(id);
+		const name = fork ? `chat-${ROOT_CONVERSATION_ID}` : "notes";
+		const path = join(place.lanes, id, name);
 		const draft = join(path, "notes.txt");
 		expect(await readFile(draft, "utf8")).toBe("Remember the draft");
 		await kill(id);
@@ -1171,10 +1174,10 @@ test("a named worktree follows its chat and restores its draft when the same cha
 		expect(view.problem).toBeUndefined();
 		expect(view.worktrees).toHaveLength(2);
 		const picked = view.worktrees.find(item => item.path === path)!;
-		expect(picked).toMatchObject({ chat: ROOT_CONVERSATION_ID, branch: prefix + "/notes", state: "ready" });
+		expect(picked).toMatchObject({ chat: ROOT_CONVERSATION_ID, branch: `${prefix}/${name}`, state: "ready" });
 		expect((await cleanup([picked.key], "purge")).removed).toBe(1);
 		expect(existsSync(path)).toBe(false);
-		await turn();
+		await turn(id);
 		expect(await readFile(draft, "utf8")).toBe("Remember the draft");
 		expect(git(path, "status", "--porcelain")).toBe("?? notes.txt");
 		expect((await mapped()).worktrees.find(item => item.path === path)?.key).not.toBe(picked.key);

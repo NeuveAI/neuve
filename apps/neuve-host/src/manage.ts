@@ -147,7 +147,7 @@ export async function fork(id: string, author: string): Promise<catalog.Listing>
 		? {
 			name: changes.lane,
 			path,
-			managed: true as const,
+			hostCreated: true as const,
 			// The source's comparison base includes its work in the fork's Diff.
 			base: changes.against ?? changes.base,
 		}

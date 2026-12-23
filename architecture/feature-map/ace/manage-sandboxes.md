@@ -22,6 +22,8 @@ See which chats use space on each drive. Choose where new work goes, limit sandb
 
 In an attended main chat on your own host, with teammate agent access off, ask “Which worktrees and sandboxes are using space on my external drive?” The main agent can inspect both lists, explain why an item is protected and propose changes. Ask “Set the sandbox budget to 40 GiB” or “Prune the clean worktrees for this project.” Review the host's description of the change and choose **Allow** or **Deny**. Each change needs its own answer.
 
+Use a private project for storage questions. Anyone who can read the chat can also read storage details in its history, including paths and branch names from other projects.
+
 The [chat permission flow](../../state-flows/ace/sandboxes.md#managing-storage-in-chat) keeps these actions out of background runs, plan agents, other chats and team sessions. Use the operator connection for a hosted server.
 
 ## What shows it worked

@@ -13,7 +13,7 @@ import {
 import { userInfo } from "node:os";
 import { join } from "node:path";
 
-import { channelNameFromPrefix, type Metadata, type ModelRef, type PlanSummary, type RunEnd, type Said, validateName } from "@ace/channel";
+import { channelNameFromPrefix, type Metadata, type ModelRef, type Options, type PlanSummary, type RunEnd, type Said, validateName } from "@ace/channel";
 import { gitArgs } from "@ace/channel/git";
 import { Starter } from "@neuve/records-core/capture";
 
@@ -51,8 +51,8 @@ export type Listing = {
 	/** An external VM store belongs to the channel until its last guest is removed. */
 	vmStore?: string;
 	model?: ModelRef;
-	/** A fork's starting lane, which its root chat records only when its pi state is created. */
-	lane?: { name: string; path: string; base: string; managed?: true };
+	/** Only a starting worktree created by the host can be removed and restored. */
+	lane?: Options["lane"];
 	/** Only worktrees the host provisioned for chat admission; archive may remove these folders. */
 	chatLanes?: Record<string, { path: string; branch: string; base: string }>;
 	created: number;
