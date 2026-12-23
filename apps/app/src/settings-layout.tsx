@@ -80,8 +80,8 @@ export function TextRow({ label, description, saved, onSave, field: Field = Inpu
 		saved?: string;
 		onSave: (value: string) => Promise<void>;
 		field?: ComponentType<ComponentProps<typeof Input>>;
-		/** Another way to set the value; `save` saves what it is given and rejects if that fails. */
-		control?: (save: (value: string) => Promise<void>) => ReactNode;
+		/** Another way to set the value; `save` saves what it is given, and the row shows why if that fails. */
+		control?: (save: (value: string) => Promise<void>, locked: boolean) => ReactNode;
 		footer?: ReactNode;
 	})
 {
@@ -89,18 +89,14 @@ export function TextRow({ label, description, saved, onSave, field: Field = Inpu
 	const [action, setAction] = useState<{ busy?: boolean; error?: string }>({});
 	const value = draft ?? (saved || "");
 	const dirty = draft !== undefined && draft.trim() !== (saved || "");
-	const locked = saved === undefined || disabled || action.busy;
+	const locked = saved === undefined || !!disabled || !!action.busy;
 
 	async function save(value: string) {
-		await onSave(value);
-		setDraft(undefined);
-		setAction({});
-	}
-
-	async function submit() {
 		setAction({ busy: true });
 		try {
-			await save(value.trim());
+			await onSave(value);
+			setDraft(undefined);
+			setAction({});
 		} catch (error) {
 			setAction({ error: (error as Error).message });
 		}
@@ -111,7 +107,7 @@ export function TextRow({ label, description, saved, onSave, field: Field = Inpu
 			className="flex max-w-full min-w-0 gap-2"
 			onSubmit={(event) => {
 				event.preventDefault();
-				void submit();
+				void save(value.trim());
 			}}
 		>
 			<Field
@@ -149,7 +145,7 @@ export function TextRow({ label, description, saved, onSave, field: Field = Inpu
 					// Beside the label, extra controls wrap before they squeeze it.
 					<div className="flex min-w-0 flex-wrap items-center gap-2 @md:max-w-84 @md:justify-end @min-[40rem]:max-w-none">
 						{form}
-						{control(save)}
+						{control(save, locked)}
 					</div>
 				)
 				: form}

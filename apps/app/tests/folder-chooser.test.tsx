@@ -85,6 +85,7 @@ const useDesktop = (project?: () => Promise<string | null>) =>
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { ThemeProvider } = await import("@ace/ui");
+const { FolderRow } = await import("../src/folder-chooser");
 const { Settings } = await import("../src/settings");
 const { SetupProject } = await import("../src/setup-project");
 
@@ -275,6 +276,44 @@ test("clearing Lanes folder still returns it to the default", async () => {
 	await type(document.querySelector<HTMLInputElement>("input[aria-label='Lanes folder']")!, "");
 	await click("Save");
 	expect(saves()).toEqual([{ op: "preferences", lanesFolder: "" }]);
+});
+
+test("a folder being saved locks its whole row, and a refused save keeps the draft and can be tried again", async () => {
+	const saved: string[] = [];
+	let saving = later<void>();
+	await show(
+		<FolderRow
+			label="Storage folder"
+			reset
+			saved="/Volumes/Work"
+			onSave={async (value) => {
+				saved.push(value);
+				await saving.promise;
+				if (refusal) throw new Error(refusal);
+			}}
+		/>,
+	);
+	const field = () => document.querySelector<HTMLInputElement>("input[aria-label='Storage folder']")!;
+	const locked = () => [field(), find("Choose storage folder…")!, find("Use default")!].map(({ disabled }) => disabled);
+	await type(field(), "/Volumes/Draft");
+	picked = "/Volumes/LaCie Blu";
+	await click("Choose storage folder…");
+	expect(saved).toEqual(["/Volumes/LaCie Blu"]);
+	expect(locked()).toEqual([true, true, true]);
+	refusal = "Not a folder";
+	await saving.release();
+	expect([...document.querySelectorAll("[role=alert]")].map((value) => value.textContent)).toEqual(["Not a folder"]);
+	expect(field().value).toBe("/Volumes/Draft");
+	expect(locked()).toEqual([false, false, false]);
+	refusal = undefined;
+	saving = later<void>();
+	await click("Use default");
+	expect(saved).toEqual(["/Volumes/LaCie Blu", ""]);
+	expect(locked()).toEqual([true, true, true]);
+	await saving.release();
+	expect(alert()).toBeUndefined();
+	expect(field().value).toBe("/Volumes/Work");
+	expect(locked()).toEqual([false, false, false]);
 });
 
 test.each([["the system dialog", "/"], ["the list", false]] as const)(

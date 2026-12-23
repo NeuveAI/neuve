@@ -176,26 +176,20 @@ export function FolderRow({ footer, onSave, reset, ...props }:
 				setError("");
 				await onSave(value);
 			}}
-			control={(save) => (
+			control={(save, locked) => (
 				<>
 					<ChooseFolder
 						title={props.label}
 						aria-label={`Choose ${props.label.toLowerCase()}…`}
 						start={props.saved}
-						disabled={props.saved === undefined || props.disabled}
+						disabled={locked}
 						onChoose={save}
 						onError={setError}
 					>
 						Choose…
 					</ChooseFolder>
 					{reset && props.saved && (
-						<Button
-							variant="ghost"
-							disabled={props.disabled}
-							onClick={() => void save("").catch((error: Error) => setError(error.message))}
-						>
-							Use default
-						</Button>
+						<Button variant="ghost" disabled={locked} onClick={() => void save("")}>Use default</Button>
 					)}
 				</>
 			)}
