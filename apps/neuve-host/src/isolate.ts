@@ -608,6 +608,10 @@ export const OUTBOX_SCRIPT = [
 	'		fi',
 	'		if [ -n "$mark" ] && grep -qxF -- "$mark" "$log"; then',
 	'			old=$base',
+	'		elif [ -n "$mark" ]; then',
+	// A saved commit alone can suppress a replay. Only a matching log entry can establish a rewrite.
+	'			[ "$mark" != "tip $tip" ] || continue',
+	'			old=$(printf "%0*d" "${#tip}" 0)',
 	'		else',
 	'			read -r first next rest <<EOF',
 	'$(head -n 1 "$log")',

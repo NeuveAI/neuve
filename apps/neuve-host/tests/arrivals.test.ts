@@ -577,7 +577,7 @@ test.each(["locked config", "partial update"])("an interrupted Git write keeps t
 });
 
 // A no-op shell call after the remote moved must not send an already forwarded forced push again.
-test("a forwarded forced push is never replayed over a later commit", async () => {
+test.each(["log entry", "commit only"])("a forwarded forced push is never replayed over a later commit (%s)", async marker => {
 	await pushFixture(async ({ project, clone, remote, outbox, laneRef, arrive, send, forward }) => {
 		await arrive();
 		send();
@@ -586,6 +586,7 @@ test("a forwarded forced push is never replayed over a later commit", async () =
 		const rewritten = await arrive();
 		send(laneRef, true);
 		expect(await forward()).toEqual([expect.stringMatching(/pushed/)]);
+		if (marker === "commit only") git(outbox, "config", `neuve.${laneRef}.forwarded`, `tip ${rewritten}`);
 		const other = git(project, "commit-tree", `${rewritten}^{tree}`, "-p", rewritten, "-m", "pushed by someone else");
 		pushedElsewhere(project, remote, laneRef, other);
 		git(project, "fetch", "-q", "origin");
