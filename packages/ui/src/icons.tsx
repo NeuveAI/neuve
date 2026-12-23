@@ -101,17 +101,6 @@ import {
 	X,
 	Zap,
 } from "lucide-react";
-import {
-	Clock as ClockSvg,
-	FaceSlightlySmiling as FaceSvg,
-	Flag as FlagSvg,
-	Globe as GlobeSvg,
-	Hamburger as HamburgerSvg,
-	Hash as HashSvg,
-	Leaf as LeafSvg,
-	Lightbulb as LightbulbSvg,
-	Volleyball as VolleyballSvg,
-} from "lucide-static";
 
 // Every icon the package renders is imported here so the icon pack can be swapped in one file.
 
@@ -240,15 +229,43 @@ export const IconTextMicro = micro(Baseline);
 export const IconUnderlineMicro = micro(Underline);
 export const IconXMicro = micro(X);
 
-/** SVG markup for emoji-mart's category navigation, which only accepts strings. */
+function svg(name: string, body: string) {
+	return `<svg class="lucide lucide-${name}" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+}
+
+/** Lucide's SVG markup for emoji-mart's category navigation, which only accepts strings. */
 export const emojiCategoryIcons = {
-	frequent: ClockSvg,
-	people: FaceSvg,
-	nature: LeafSvg,
-	foods: HamburgerSvg,
-	activity: VolleyballSvg,
-	places: GlobeSvg,
-	objects: LightbulbSvg,
-	symbols: HashSvg,
-	flags: FlagSvg,
+	frequent: svg("clock", '<circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" />'),
+	people: svg(
+		"face-slightly-smiling",
+		'<path d="M15 10V9" /><path d="M16.472 15a6 6 0 01-8.943 0" /><path d="M9 10V9" /><circle cx="12" cy="12" r="10" />',
+	),
+	nature: svg(
+		"leaf",
+		'<path d="M11 20a10 10 0 0010-10 25.9 25.9 0 00-1.04-7.281 1 1 0 00-1.755-.325C15.833 5.5 13 5.5 9.8 6.1A7 7 0 0011 20" /><path d="M2 21a5 5 0 012.911-4.544C7.613 15.212 8.351 15.24 11 13" />',
+	),
+	foods: svg(
+		"hamburger",
+		'<path d="M12 16H4a2 2 0 1 1 0-4h16a2 2 0 1 1 0 4h-4.25" /><path d="M5 12a2 2 0 0 1-2-2 9 7 0 0 1 18 0 2 2 0 0 1-2 2" /><path d="M5 16a2 2 0 0 0-2 2 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 2 2 0 0 0-2-2q0 0 0 0" /><path d="m6.67 12 6.13 4.6a2 2 0 0 0 2.8-.4l3.15-4.2" />',
+	),
+	activity: svg(
+		"volleyball",
+		'<path d="M11 7a16 16 20 0 1 10.98 4.362" /><path d="M12 12a13 13 0 0 1-8.66 5" /><path d="M16.83 13.634a16 16 0 0 1-9.267 7.328" /><path d="M20.66 17A13 13 0 0 0 12 12a13 13 0 0 1 0-10" /><path d="M8.17 15.366a16 16 0 0 1-1.713-11.69" /><circle cx="12" cy="12" r="10" />',
+	),
+	places: svg(
+		"globe",
+		'<circle cx="12" cy="12" r="10" /><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" /><path d="M2 12h20" />',
+	),
+	objects: svg(
+		"lightbulb",
+		'<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5" /><path d="M9 18h6" /><path d="M10 22h4" />',
+	),
+	symbols: svg(
+		"hash",
+		'<line x1="4" x2="20" y1="9" y2="9" /><line x1="4" x2="20" y1="15" y2="15" /><line x1="10" x2="8" y1="3" y2="21" /><line x1="16" x2="14" y1="3" y2="21" />',
+	),
+	flags: svg(
+		"flag",
+		'<path d="M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528" />',
+	),
 };

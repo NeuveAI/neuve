@@ -10,6 +10,7 @@ import { Presence, SessionItem } from "../session-item/session-item";
 import type { MoveTarget, SidebarRow } from "../session-item/session-item.types";
 import { middle } from "../../lib/truncate";
 import { cn } from "../../lib/utils";
+import { SMALL_FONT } from "../blocks/constants";
 import { Avatar, AvatarFallback, AvatarImage } from "../../ui/avatar";
 import { Button } from "../../ui/button";
 import {
@@ -128,7 +129,6 @@ const GROUP_TRANSITION = { duration: 0.18, ease: "easeOut" as const };
 const GROUP_TRANSITION_REDUCED = { duration: 0, ease: "easeOut" as const };
 const PANE_TRANSITION = { type: "spring" as const, duration: 0.28, bounce: 0 };
 const PANE_TRANSITION_REDUCED = { duration: 0 };
-const REPO_NAME_FONT = "12px Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
 
 function count(groups: SessionSidebarGroup[]) {
 	return groups.reduce((total, group) => total + group.rows.length, 0);
@@ -178,8 +178,8 @@ function RepoName({ name, title }: { name: string; title?: string }) {
 			let outer = root.current;
 			if (!outer) return;
 			let font = typeof getComputedStyle === "undefined"
-				? REPO_NAME_FONT
-				: getComputedStyle(outer).font || REPO_NAME_FONT;
+				? SMALL_FONT
+				: getComputedStyle(outer).font || SMALL_FONT;
 			setLabel(middle(name, outer.clientWidth, font));
 		}
 
