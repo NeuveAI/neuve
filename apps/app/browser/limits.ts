@@ -13,8 +13,8 @@ export interface Limit extends Counts {
  */
 export const LIMITS = {
 	open: {
-		parts: 3_980, changed: 1_350, layouts: 14, nodes: 870,
-		why: "One screen of messages, the channel's header and its message box. The rest of a long history must add nothing: leaving for a two-message channel costs almost the same.",
+		parts: 4_825, changed: 1_365, layouts: 18, nodes: 870,
+		why: "The first time a page shows the channel: one screen of messages, the channel's header and its message box. The rest of a long history must add nothing: leaving for a two-message channel costs almost the same.",
 	},
 	away: {
 		parts: 3_730, changed: 1_230, layouts: 14, nodes: 750,
@@ -22,7 +22,7 @@ export const LIMITS = {
 	},
 	back: {
 		parts: 3_980, changed: 1_350, layouts: 14, nodes: 870,
-		why: "No more than opening it, however often a person returns: the history kept from last time must not be drawn again.",
+		why: "Less than opening it, however often a person returns: the history kept from last time must not be drawn again.",
 	},
 	type: {
 		parts: 915, changed: 36, layouts: 3, nodes: 890,

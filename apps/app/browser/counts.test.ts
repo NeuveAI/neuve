@@ -66,7 +66,12 @@ describeAce("What Ace's interactions cost", (use, ace) => {
 	test("opening a channel with a long history", async () => {
 		const runs: Counts[] = [];
 		for (let turn = 0; turn < REPEATS; turn++)
-			await use(async (page) => void runs.push(await page.cost(() => openLong(page))))();
+			await use(async (page) => {
+				runs.push(await page.cost(() => openLong(page)));
+				// A new window starts in the channel used last, and the next page must not have shown the long one.
+				await openShort(page);
+				await page.rest();
+			})();
 		hold({ open: runs });
 	});
 
