@@ -62,7 +62,7 @@ function HeaderSkeleton({ page }: { page: "reviews" | "batch" }) {
       {batch && (
         <Skeleton className="h-[34px] w-[224px] rounded-[9px] max-[600px]:w-[110px]" />
       )}
-      <Skeleton className="h-8 w-[95px] rounded-lg max-[600px]:w-8" />
+      <Skeleton className="h-8 w-[121px] rounded-lg max-[600px]:w-8" />
       <Skeleton className="size-9 rounded-lg" />
       <Skeleton className="size-9 rounded-lg" />
     </header>

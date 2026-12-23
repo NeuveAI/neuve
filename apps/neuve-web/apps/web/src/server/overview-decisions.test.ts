@@ -423,6 +423,7 @@ test("the other lanes show the review that stands: the agent's, unless a person'
       id: agentic.unitId,
       title: "agentic",
       lane: "agentic-review",
+      paths: [],
       review: {
         actor: {
           kind: "agent",
@@ -440,6 +441,7 @@ test("the other lanes show the review that stands: the agent's, unless a person'
       id: overridden.unitId,
       title: "overridden",
       lane: "human-suggested",
+      paths: [],
       review: {
         actor: {
           kind: "person",
@@ -449,7 +451,12 @@ test("the other lanes show the review that stands: the agent's, unless a person'
         verdict: "changes_requested",
       },
     },
-    { id: undecided.unitId, title: "undecided", lane: "agentic-review" },
+    {
+      id: undecided.unitId,
+      title: "undecided",
+      lane: "agentic-review",
+      paths: [],
+    },
   ])
   // Nothing on these lanes waits on the person.
   expect(overview.needYou).toBe(0)

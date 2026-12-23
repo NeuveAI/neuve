@@ -3,7 +3,9 @@
 // Chrome against the built desk: many pages open, one tab through many pages with Back and
 // Forward, a change reaching the page in front and a page returned to, and the page comparing
 // the stream's mark with the one its own data was read at. The waiting card's heading sits centred
-// against Open next at desktop and phone widths: only a laid-out page shows where it sits.
+// against Open next at desktop and phone widths: only a laid-out page shows where it sits. Find
+// is worked by real key presses through the app's own router, Records and diff: a link that goes
+// nowhere or a file that never scrolls into view shows only here.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 
 import { findChrome, launchChrome } from "./chrome"
@@ -63,6 +65,81 @@ const open = async (path: string, what: string) => {
   const tab = await browser!.open(new URL(path, desk.url).href, WATCH)
   await tab.until(SETTLED, what)
   return tab
+}
+
+/** ⌘ on a Mac and Ctrl elsewhere, as Chrome numbers modifiers. */
+const MOD = process.platform === "darwin" ? 4 : 2
+const FIELD = `document.querySelector("[role=dialog] [role=combobox]")`
+/** Each result's title, its first line. */
+const ROWS = `[...document.querySelectorAll("[role=option]")].map((row) => row.innerText.split("\\n")[0])`
+/** The result the field announces as highlighted: the one Enter opens. */
+const ACTIVE = `document.getElementById(${FIELD}?.getAttribute("aria-activedescendant"))`
+const highlighted = (text: string) =>
+  `${ACTIVE}?.ariaSelected === "true" && ${ACTIVE}.textContent.includes(${JSON.stringify(text)})`
+/** A batch overview has settled, with Find closed. */
+const BATCH = `${SETTLED} && !${FIELD} && location.pathname.includes("/batch/")`
+/** The desk of the unit titled `title` has settled, with Find closed. */
+const deskOf = (title: string) =>
+  `${SETTLED} && !${FIELD} && document.querySelector("main h1")?.textContent.includes(${JSON.stringify(title)})`
+
+/** Opens the newest review's batch and works Find there by real key presses. */
+const openToFind = async () => {
+  const tab = await open("?filter=all", "the reviews load")
+  await tab.send("Emulation.setFocusEmulationEnabled", { enabled: true })
+  await tab.evaluate(
+    `document.querySelector("#reviews a[href*='/batch/']").click()`
+  )
+  // Only a header React has taken over says Live, so from here it answers keys.
+  await tab.until(`${BATCH} && ${LIVE}`, "the newest review's batch is live")
+  const press = async (key: string, code: number, modifiers = 0) => {
+    const event = { key, windowsVirtualKeyCode: code, modifiers }
+    await tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...event })
+    if (key === "Enter" && modifiers === 0)
+      await tab.send("Input.dispatchKeyEvent", {
+        type: "char",
+        ...event,
+        text: "\r",
+      })
+    await tab.send("Input.dispatchKeyEvent", { type: "keyUp", ...event })
+  }
+  const type = (text: string) => tab.send("Input.insertText", { text })
+  /** Opens Find with its shortcut and searches for `text`. */
+  const search = async (text: string) => {
+    await press("k", 75, MOD)
+    await tab.until(
+      `${FIELD} && document.activeElement === ${FIELD}`,
+      "the shortcut opens Find with focus in its field"
+    )
+    await type(text)
+    await tab.until(
+      `${FIELD}.value === ${JSON.stringify(text)}`,
+      "the field takes the text"
+    )
+  }
+  /** As `search`, until the row holding `row` is the one Enter opens. */
+  const find = async (text: string, row: string) => {
+    await search(text)
+    await tab.until(highlighted(row), `${row} is highlighted`)
+  }
+  /** Presses the highlighted result with the pointer. */
+  const click = async (modifiers = 0) => {
+    const POINT = `(({ x, y }) => ({ x: x + 20, y: y + 10 }))(${ACTIVE}.getBoundingClientRect())`
+    // A page still arriving takes no press.
+    await tab.until(
+      `(({ x, y }) => document.elementFromPoint(x, y)?.closest("[role=option]"))(${POINT})`,
+      "the pointer reaches the result"
+    )
+    const at = await tab.evaluate<{ x: number; y: number }>(POINT)
+    for (const step of ["mousePressed", "mouseReleased"])
+      await tab.send("Input.dispatchMouseEvent", {
+        type: step,
+        ...at,
+        button: "left",
+        clickCount: 1,
+        modifiers,
+      })
+  }
+  return { tab, press, type, search, find, click }
 }
 
 describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
@@ -266,5 +343,325 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
       })
       if (width === 300) expect(at.lines).toBe(2)
     }
+  }, 120_000)
+
+  test("Find opens a unit by its file, then lands on a file of the unit on the desk", async () => {
+    await fresh()
+    const [expiry, list, zone] = [
+      "src/share/expiry.ts",
+      "src/share/list.ts",
+      "src/time/zone.ts",
+    ]
+    await repository.commit([expiry, list, zone], 120)
+    await repository.land([
+      {
+        title: "Links expire",
+        lane: "human-required",
+        paths: [expiry, list],
+        lines: 120,
+      },
+      {
+        title: "Dates take a time zone",
+        lane: "agentic",
+        paths: [zone],
+        lines: 120,
+      },
+    ])
+    landed += 1
+
+    const { tab, press, type, search, find, click } = await openToFind()
+    await find("src/", "Links expire")
+    // As Chrome gives them to assistive technology.
+    const { nodes } = (await tab.send("Accessibility.getFullAXTree")) as {
+      nodes: Array<{
+        role?: { value: string }
+        name?: { value: string }
+        properties?: Array<{ name: string; value: { value?: unknown } }>
+      }>
+    }
+    const read = (role: string) => {
+      const node = nodes.find((each) => each.role?.value === role)
+      const state = (name: string) =>
+        node?.properties?.find((each) => each.name === name)?.value.value
+      return [node?.name?.value, state("expanded"), state("autocomplete")]
+    }
+    expect(read("combobox")).toEqual(["Find", true, "list"])
+    expect(read("listbox")[0]).toBe("Results")
+    const CLOSE = `document.activeElement.getAttribute("aria-label") === "Close Find"`
+    await press("Tab", 9)
+    await tab.until(CLOSE, "Tab leaves the field for the close button")
+    await press("Tab", 9)
+    await tab.until(
+      `document.activeElement === ${FIELD}`,
+      "the next Tab returns to the field, past every result"
+    )
+    await press("ArrowDown", 40)
+    await tab.until(
+      highlighted("Dates take a time zone"),
+      "an arrow moves the highlight, and what is announced"
+    )
+    await press("Enter", 13)
+    await tab.until(deskOf("Dates take a time zone"), "the unit's desk opens")
+    await find("links expire", "Links expire")
+    await press("Enter", 13)
+    await tab.until(deskOf("Links expire"), "another unit opens from the desk")
+
+    const address = await tab.evaluate<string>("location.href")
+    const card = (path: string) =>
+      `document.querySelector('[data-file-card="${path}"]')`
+    const top = (path: string) =>
+      `(${card(path)}.getBoundingClientRect().top - document.querySelector("[data-desk-scroll]").getBoundingClientRect().top)`
+    const shows = (path: string) =>
+      `!${FIELD} && ${top(path)} > -2 && ${top(path)} < innerHeight / 2`
+    const hasKeys = (path: string) =>
+      `document.activeElement === ${card(path)}.querySelector("[data-file-header] button")`
+    await tab.until(
+      `${card(list)} && ${top(list)} > innerHeight`,
+      "the second file starts below the view"
+    )
+    await find("list.ts", "list.ts")
+    await press("Enter", 13)
+    await tab.until(shows(list), "the chosen file scrolls into view")
+
+    /** The line whose number has focus, inside the diff's shadow root. */
+    const LINE = `document.activeElement.shadowRoot?.activeElement?.getAttribute("data-column-number")`
+    const toThirdLine = async () => {
+      await tab.evaluate(
+        `${card(list)}.querySelector("diffs-container").shadowRoot.querySelector('[data-column-number="1"]').focus()`
+      )
+      await press("ArrowDown", 40)
+      await press("ArrowDown", 40)
+      await tab.until(`${LINE} === "3"`, "the arrows move to the third line")
+    }
+    await toThirdLine()
+    await search("list.ts")
+    await press("Escape", 27)
+    await tab.until(
+      `!${FIELD} && ${LINE} === "3"`,
+      "Escape gives focus back to the same line"
+    )
+    await search("list.ts")
+    // Sent together, as presses queue while a page is busy.
+    await Promise.all([press("Escape", 27), press("k", 75, MOD)])
+    await tab.until(
+      `${FIELD}?.value === "" && document.activeElement === ${FIELD}`,
+      "Find opened again as it closes has focus in its field"
+    )
+    await press("Escape", 27)
+    await tab.until(
+      `!${FIELD} && ${LINE} === "3"`,
+      "Find closed and opened again still returns to that line"
+    )
+
+    await find("expiry.ts", "expiry.ts")
+    await press("Enter", 13)
+    await tab.until(shows(expiry), "a file chosen from the line shows")
+    await press("ArrowDown", 40)
+    expect(
+      await tab.evaluate(`[${LINE} ?? null, ${hasKeys(expiry)}]`),
+      "The line left behind takes no key; the file shown does"
+    ).toEqual([null, true])
+
+    await toThirdLine()
+    await press("Enter", 13)
+    const NOTE = `document.querySelector('[role=dialog][aria-label^="New review comment"] textarea')`
+    await tab.until(
+      `${NOTE} && document.activeElement === ${NOTE}`,
+      "Enter on a line opens a comment"
+    )
+    await type("Unfinished note.")
+    await find("expiry.ts", "expiry.ts")
+    await click()
+    await tab.until(
+      `${shows(expiry)} && ${hasKeys(expiry)} && !${NOTE}`,
+      "a file clicked in Find sets the comment aside"
+    )
+    await type("q")
+    const DRAFT = `document.querySelector("button[aria-label^='Draft comment on']")`
+    await tab.until(DRAFT, "the comment waits as a draft on its line")
+    await tab.evaluate(`${DRAFT}.click()`)
+    await tab.until(
+      `document.activeElement === ${NOTE} && ${NOTE}?.value === "Unfinished note."`,
+      "the draft opens with its text as it was left"
+    )
+    await press("Escape", 27)
+    await tab.until(`!${NOTE}`, "Escape sets it aside again")
+
+    const SETTINGS = `document.querySelector("header a[aria-label=Settings]")`
+    await tab.evaluate(`${SETTINGS}.focus()`)
+    await find("time/zone", "Dates take a time zone")
+    await press("Tab", 9)
+    await tab.until(CLOSE, "Tab reaches the close button on the desk")
+    await press("[", 219)
+    await press("Escape", 27)
+    await tab.until(
+      `!${FIELD} && document.activeElement === ${SETTINGS}`,
+      "Escape gives focus back"
+    )
+    expect(await tab.evaluate<string>("location.href")).toBe(address)
+    const RAIL = `document.querySelector("[aria-label='Expand sidebar']")`
+    expect(await tab.evaluate(`${RAIL} === null`)).toBe(true)
+    await press("[", 219)
+    await tab.until(RAIL, "the same key on the desk collapses the sidebar")
+  }, 120_000)
+
+  test("Find lists each unit once, follows the page's data, and never decides", async () => {
+    await fresh()
+    const paths = ["src/keys/issue.ts", "src/keys/revoke.ts"]
+    await repository.commit(paths, 20)
+    const units = [
+      { title: "Keys rotate", lane: "human-required", paths, lines: 20 },
+    ]
+    await repository.land(units)
+    const cycle = await repository.land(units)
+    landed += 2
+    const { tab, press, type, search, find, click } = await openToFind()
+
+    // One review's page, and a batch that isn't here.
+    for (const path of [
+      `/cycles/${cycle}`,
+      "/batch/01MAFWDPEQM0AJE2W71Q3Q1NEZ",
+    ]) {
+      const HERE = `location.pathname.endsWith("${path}")`
+      await tab.evaluate(
+        `void window.__TSR_ROUTER__.navigate({ to: "${path}" })`
+      )
+      await tab.until(`${SETTLED} && ${HERE}`, `${path} opens`)
+      await search("reviews")
+      expect(await tab.evaluate<string[]>(ROWS), path).toEqual(["Reviews"])
+      await press("Enter", 13)
+      await tab.until(
+        `${SETTLED} && !${FIELD} && !${HERE} && ${radio("All")}`,
+        `${path} leads to every review`
+      )
+    }
+    await tab.evaluate(`${radio("All")}.click()`)
+    await tab.until(
+      `${SETTLED} && location.search === "?filter=all"`,
+      "every review is listed"
+    )
+
+    await search("Review")
+    const listed = await tab.evaluate<string[]>(ROWS)
+    expect(listed).not.toContain("Reviews")
+    const first = await tab.evaluate<string>(`${ACTIVE}.pathname`)
+    await repository.land(units)
+    landed += 1
+    await tab.until(
+      `${ROWS}.length === ${listed.length + 1} && ${FIELD}.value === "Review"`,
+      "a review landing while Find is open joins its results"
+    )
+    const links = await tab.evaluate<string[]>(
+      `[...document.querySelectorAll("[role=option]")].map((row) => row.pathname)`
+    )
+    expect(links.indexOf(first)).toBe(1)
+    expect(await tab.evaluate<string>(`${ACTIVE}.pathname`)).toBe(first)
+    // Sent together, as presses queue while a page is busy.
+    await Promise.all([
+      press("ArrowDown", 40),
+      press("ArrowDown", 40),
+      press("ArrowUp", 38),
+    ])
+    const address = links[2]
+    await tab.until(
+      `${ACTIVE}.pathname === ${JSON.stringify(address)}`,
+      "quick arrows each move one review"
+    )
+    await repository.land(units)
+    landed += 1
+    await tab.until(
+      `${ROWS}.length === ${listed.length + 2}`,
+      "another review joins above the one moved to"
+    )
+    await press("Enter", 13)
+    await tab.until(BATCH, "Enter opens a review")
+    expect(await tab.evaluate<string>("location.pathname")).toBe(address)
+
+    await search("src/keys")
+    expect(await tab.evaluate<string[]>(ROWS)).toEqual(["Keys rotate"])
+    await type("/absent")
+    await tab.until(
+      `document.querySelector("[role=dialog]").textContent.includes("No matches for “src/keys/absent”")`,
+      "a search nothing matches says so"
+    )
+    const batch = await tab.evaluate<string>("location.href")
+    await press("Enter", 13)
+    await tab.until(FIELD, "Enter leaves Find open")
+    expect(await tab.evaluate<string>("location.href")).toBe(batch)
+    await press("Escape", 27)
+    const ON_BUTTON = `!${FIELD} && document.activeElement === document.querySelector("button[data-find]")`
+    await tab.until(ON_BUTTON, "Escape closes Find")
+
+    await search("settings")
+    await tab.evaluate(
+      `addEventListener("click", (event) => { window.__toBrowser = !event.defaultPrevented }, { once: true })`
+    )
+    await click(MOD)
+    await tab.until(
+      `${ON_BUTTON} && window.__toBrowser`,
+      "a click for a new tab is left to the browser, and closes Find where it was"
+    )
+    expect(await tab.evaluate<string>("location.href")).toBe(batch)
+
+    await search("settings")
+    await tab.evaluate(`document.querySelector("[role=option]").click()`)
+    await tab.until(
+      `${SETTLED} && !${FIELD} && location.pathname.endsWith("/settings")`,
+      "a click opens Settings"
+    )
+    await search("")
+    expect(await tab.evaluate<string[]>(ROWS)).toEqual(["Reviews"])
+    await press("Escape", 27)
+    await tab.until(`!${FIELD}`, "Escape closes Find")
+    await tab.go(-1)
+    await tab.until(BATCH, "Back returns to the batch")
+
+    await find("rotate", "Keys rotate")
+    await press("Enter", 13)
+    await tab.until(deskOf("Keys rotate"), "the unit's desk opens")
+    await tab.evaluate(
+      `[...document.querySelectorAll("[data-decision-dock] button")].find((b) => b.textContent.startsWith("Request changes")).click()`
+    )
+    const TEXT = `document.querySelector("[data-decision-dock] textarea")`
+    // Focus comes while React still sets the request up, and text typed then is lost. The effects that keep it also start its rise.
+    await tab.until(
+      `document.activeElement === ${TEXT} && getComputedStyle(${TEXT}.closest("[role=dialog]")).opacity === "1"`,
+      "the request for changes has risen, with focus in its text"
+    )
+    await type("Half a thought")
+    expect(await tab.evaluate<string>(`${TEXT}.value`)).toBe("Half a thought")
+    await tab.evaluate(`(() => {
+      window.__sent = []
+      const native = window.fetch
+      window.fetch = (input, init) => {
+        const { method, url } = new Request(input, init)
+        if (method !== "GET") window.__sent.push(method + " " + url)
+        return native(input, init)
+      }
+    })()`)
+    await find("rotate", "Keys rotate")
+    const here = await tab.evaluate<string>("location.href")
+    // The desk takes Enter with either ⌘ or Ctrl as its decision.
+    for (const [name, modifier] of [
+      ["⌘", 4],
+      ["Ctrl", 2],
+    ] as const) {
+      await press("Enter", 13, modifier)
+      expect(
+        await tab.evaluate<unknown>(
+          `[document.activeElement === ${FIELD}, ${FIELD}?.value, location.href, window.__sent]`
+        ),
+        `${name} and Enter leave Find as it was`
+      ).toEqual([true, "rotate", here, []])
+    }
+    await press("Escape", 27)
+    await tab.until(
+      `!${FIELD} && document.activeElement === ${TEXT} && ${TEXT}.value === "Half a thought"`,
+      "the request is still being written"
+    )
+    expect(await tab.evaluate<string[]>("window.__sent")).toEqual([])
+    // The same keys in the request itself send it.
+    await press("Enter", 13, MOD)
+    await tab.until("window.__sent.length > 0", "the request is sent")
   }, 120_000)
 })

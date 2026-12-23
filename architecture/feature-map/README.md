@@ -18,7 +18,7 @@ Each Neuve feature is tagged with the parts of Neuve it touches: the **command**
 | [Read scope before starting work](neuve/read-scope.md) | An agent or a person knows what the work touches and what it will be judged against | Yes | | Yes |
 | [Record proof of a change](neuve/record-proof.md) | What an implementer observed counts in the review | Yes | Yes | |
 | [Start a review and get review units to decide](neuve/start-a-review.md) | A commit range becomes batches of review units, each in a review lane | Yes | Yes | Yes |
-| [See what a batch needs](neuve/see-what-a-batch-needs.md) | A person knows what a batch holds and what waits on them | Yes | Yes | |
+| [See what a batch needs](neuve/see-what-a-batch-needs.md) | A person sees what waits on them and can find a unit by title or file path | Yes | Yes | |
 | [Assess a review unit and record a disposition](neuve/decide-a-review-unit.md) | A unit is decided by the one its lane names | Yes | Yes | |
 | [Review again after changes](neuve/review-again-after-changes.md) | Fixes get a new cycle, and a person is not asked again about unchanged work without a reason | Yes | Yes | |
 | **Running Neuve** | | | | |

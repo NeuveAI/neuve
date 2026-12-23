@@ -65,7 +65,7 @@ export const Tab: Story = {
     const row = canvas.getByRole("banner")
     await expect(row).toHaveTextContent(reviewDeskLiveFixture.branch)
     await expect(row.getBoundingClientRect().height).toBeLessThanOrEqual(40)
-    await expect(canvas.queryByRole("button", { name: "Find" })).toBeNull()
+    await expect(canvas.queryByRole("button", { name: /^Find/ })).toBeNull()
     await expect(rail(canvas)).not.toHaveAttribute("data-collapsed")
   },
 }

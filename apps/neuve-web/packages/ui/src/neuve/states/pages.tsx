@@ -89,6 +89,7 @@ export function ReviewsPage({
         key={startKey(start)}
         onStartReview={onStartReview}
         start={start}
+        current="reviews"
         focusTitle={focusTitle}
       />
     )

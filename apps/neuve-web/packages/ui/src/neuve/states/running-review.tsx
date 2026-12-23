@@ -234,14 +234,18 @@ const shortSubject = (subject: string) =>
  */
 export function RunningReviewEmpty({
   run,
+  current,
   focusTitle,
 }: {
   run: RunningReview
+  /** Set when it stands in for the Reviews page. */
+  current?: "reviews"
   /** The reader just pressed "Start a review": the heading takes focus. */
   focusTitle?: boolean
 }) {
   return (
     <EmptyPage
+      current={current}
       focusTitle={focusTitle}
       icon={GitCommitHorizontalIcon}
       title={`Reviewing ${shortSubject(run.subject)}`}
