@@ -139,3 +139,22 @@ test("a send that keeps replies back says so and waits for its own event", async
 	// The held reply is still kept, so the control is back for it.
 	expect(state()).toBe("Send 1 comment");
 });
+
+// Why: Split view shows the same plan in two tabs. State kept once for the page, not once per tab,
+// would show one tab's refused send in the other, and still be there when a tab opens again.
+test("two tabs on one plan keep their own send, and a tab opened again starts afresh", async () => {
+	await open([comment()]);
+	const first = root!;
+	const refused = "Nothing was sent.";
+	await press();
+	await answered(new Error(refused));
+	expect(line()).toContain(refused);
+	await open([comment()]);
+	const lines = () => [...document.querySelectorAll("section[aria-label=Plan] footer")].map((element) => element.textContent?.includes(refused));
+	expect(lines()).toEqual([true, false]);
+	act(() => first.unmount());
+	expect(lines()).toEqual([false]);
+	await open([comment()]);
+	expect(lines()).toEqual([false, false]);
+	act(() => root!.unmount());
+});
