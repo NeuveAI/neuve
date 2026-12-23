@@ -466,10 +466,17 @@ def run(argv):
         raise ValueError("Guest not found")
     if action in ("start", "exec", "remove"):
         agent_disk(path)
-    elif action == "stop":
+    elif action in ("stop", "wait"):
         machine(path)
     if action == "inspect":
         print(json.dumps([inspect(path)]))
+    elif action == "wait":
+        fd = process(path)
+        if fd is not None:
+            try:
+                select.select([fd], [], [])
+            finally:
+                os.close(fd)
     elif action == "start":
         owner, = rest
         if running(path):

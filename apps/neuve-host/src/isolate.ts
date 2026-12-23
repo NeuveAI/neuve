@@ -122,11 +122,13 @@ export type Outbox = {
 	resuming?: boolean;
 	/** Saves an outbox refusal before it is reported. */
 	refused?(text: string): void | Promise<void>;
+	/** Records the refusal for the live ref and saves its tip on a local branch before rollback. */
+	recover(tip: string, branch: string, ref?: string): Promise<void>;
 	move(ref: string, expected: string, next?: string): Promise<boolean>;
 	/** Records this force attempt before the host reads its lease. A repeated or unreadable update cannot proceed. */
 	beginForce(ref: string, tip: string): Promise<boolean>;
-	/** Marks a forwarded or rolled-back update as handled, so it is never read again. */
-	mark(ref: string, tip: string): Promise<void>;
+	/** A stopped writer's log boundary takes effect only after its work and refusal have been saved. */
+	mark(ref: string, tip: string, lockedAt?: string): Promise<void>;
 };
 
 /** The name the door gives a chat's clone of `cwd`, unique across the project's channels. */
@@ -538,17 +540,17 @@ export const WORK_SCRIPT = [
 ].join("\n");
 
 // A new reflog entry may be joined to a torn line. Only trust bytes after this boundary.
-const lockedMark = 'size=0; [ ! -f "$log" ] || size=$(wc -c < "$log") || exit 1; last="locked $((size + 1))"';
+const lockedOffset = 'size=0; [ ! -f "$log" ] || size=$(wc -c < "$log") || exit 1; offset=$((size + 1))';
 
 /**
  * Prints each outbox ref, its tip, and its tip when the host last forwarded it (or, before that,
  * when the clone was made or first pushed), so every push since counts, not only the last. A ref
  * that moved during the read waits for the next call, as does a clone whose HEAD no longer matches
  * the commit sent through the door. An update the host already forwarded, marked by
- * MARK_OUTBOX_SCRIPT, is never printed again. On resume, print only a pending rewrite of the lane
- * in "$3". Its commit may still be in the guest alone, so check ancestry there before any shell runs.
- * A torn or missing last update has no trustworthy base. Report it as incomplete, or recovered
- * when a local branch was needed to keep the commit before the outbox ref can be dropped.
+ * MARK_OUTBOX_SCRIPT, is never printed again. Resume checks the lane in "$3" before any shell runs.
+ * An earlier refusal can still need saving and rollback. A pending rewrite can exist only in the
+ * guest, so check its ancestry there.
+ * A torn or missing last update has no trustworthy base. Report it as incomplete.
  * A Git writer may still own the ref lock. Leave it alone and only relay a new log entry
  * after the lock clears, without granting force from the interrupted history.
  */
@@ -559,17 +561,9 @@ export const OUTBOX_SCRIPT = [
 	"refs=$(git --git-dir=\"$outbox\" for-each-ref --format='%(refname) %(objectname)')",
 	'report_interruption() {',
 	'	state=incomplete',
-	'	git --no-replace-objects merge-base --is-ancestor "$tip" HEAD || {',
-	'		[ "$?" = 1 ] || exit 1',
-	// Teardown already keeps a clone with unpublished work on another branch.
-	'		save="refs/heads/neuve-recovered-$tip"',
-	'		git update-ref --no-deref "$save" "$tip" "" || [ "$(git show-ref --verify --hash "$save")" = "$tip" ] || exit 1',
-	'		state=recovered',
-	'	}',
 	'	if [ -f "$lock" ] && [ ! -L "$lock" ]; then',
-	lockedMark,
-	'		git --git-dir="$outbox" config --local "neuve.$ref.forwarded" "$last" || exit 1',
-	'		state=locked-$state',
+	lockedOffset,
+	'		state=locked-$offset',
 	'	fi',
 	'	printf "%s %s %s\\n" "$ref" "$tip" "$state"',
 	'}',
@@ -578,6 +572,15 @@ export const OUTBOX_SCRIPT = [
 	'	[ -z "${3-}" ] || [ "$ref" = "$3" ] || continue',
 	'	log="$outbox/logs/$ref"',
 	'	lock="$outbox/$ref.lock"',
+	'	refused=$(git for-each-ref --format="%(objectname)" "refs/neuve/refused/${ref#refs/heads/}") || exit 1',
+	'	if [ "$refused" = "$tip" ]; then',
+	'		if [ -f "$lock" ] && [ ! -L "$lock" ]; then',
+	'			[ -z "${3-}" ] || report_interruption',
+	'		else',
+	'			printf "%s %s refused\\n" "$ref" "$tip"',
+	'		fi',
+	'		continue',
+	'	fi',
 	'	mark=$(git --git-dir="$outbox" config --local --default "" --get "neuve.$ref.forwarded") || exit 1',
 	'	offset=${mark#locked }',
 	'	if [ -n "${3-}" ] || [ -s "$log" ] || [ "$offset" != "$mark" ]; then',
@@ -639,6 +642,16 @@ const pendingForce = 'pending=$(git --git-dir="$outbox" config --local --default
 // Only consume the attempt we saw. Git exits 5 when the value has already changed or gone.
 const clearForce = 'if [ -n "$pending" ]; then git --git-dir="$outbox" config --local --fixed-value --unset "neuve.$2.force" "$pending" || [ "$?" = 5 ]; fi';
 
+/** Even HEAD can be amended after a refusal. Never replace an existing branch. */
+export const RECOVER_OUTBOX_SCRIPT = [
+	"set -e",
+	'cd "$1"',
+	// The outbox config may itself be locked. Keep the refusal independent of the recovery branch.
+	'if [ -n "${4-}" ]; then git update-ref --no-deref "refs/neuve/refused/${4#refs/heads/}" "$2"; fi',
+	'save="refs/heads/$3"',
+	'git update-ref --no-deref "$save" "$2" "" || git --no-replace-objects merge-base --is-ancestor "$2" "$save"',
+].join("\n");
+
 /** Updates or deletes an unchanged outbox ref. Exit status 2 means the rollback commit is missing. */
 export const MOVE_OUTBOX_SCRIPT = [
 	'set -e',
@@ -657,6 +670,8 @@ export const MOVE_OUTBOX_SCRIPT = [
 	'		git --git-dir="$outbox" config --local --fixed-value --unset "neuve.$2.forwarded" "$mark" || [ "$?" = 5 ]',
 	'	fi',
 	'fi',
+	'refused="refs/neuve/refused/${2#refs/heads/}"',
+	'if [ "$(git for-each-ref --format="%(objectname)" "$refused")" = "$3" ]; then git update-ref --no-deref -d "$refused" "$3"; fi',
 	clearForce,
 ].join("\n");
 
@@ -685,12 +700,17 @@ export const MARK_OUTBOX_SCRIPT = [
 	'set -e',
 	'cd "$1"',
 	'outbox=.git/neuve-outbox',
+	'if [ -n "${4-}" ]; then',
+	'	git --git-dir="$outbox" config --local "neuve.$2.forwarded" "locked $4"',
+	'	exit 0',
+	'fi',
 	'log="$outbox/logs/$2"',
 	'last=$(grep -E "^[^ ]+ $3 " "$log" | tail -n 1)',
 	'if [ -z "$last" ]; then',
 	'	mark=$(git --git-dir="$outbox" config --local --get "neuve.$2.forwarded")',
 	'	[ "${mark#locked }" != "$mark" ] && [ -f "$log" ] && [ ! -L "$log" ] || exit 1',
-	lockedMark,
+	lockedOffset,
+	'	last="locked $offset"',
 	'	[ "$(git --git-dir="$outbox" show-ref --verify --hash "$2")" = "$3" ] || exit 1',
 	'fi',
 	'git --git-dir="$outbox" config "neuve.$2.forwarded" "$last"',
@@ -770,6 +790,18 @@ async function sentSnapshot(project: string, channel: string, chat: number, cwd:
 	return { head, snapshot };
 }
 
+const controllerCleanups = new SharedWork<Teardown, unknown>();
+
+/** A failed exit check keeps its place for the next cleanup of this guest. */
+type ControllerPlace = { place: AgentPlace; waiting: boolean };
+const controllerPlaces = new Map<string, ControllerPlace>();
+
+async function releaseControllerPlace(key: string, held?: ControllerPlace) {
+	if (!held || controllerPlaces.get(key) !== held) return;
+	controllerPlaces.delete(key);
+	await held.place.release();
+}
+
 /**
  * Tears down a chat's isolate. First the work of each folder cloned into it leaves through the door
  * as a snapshot commit on its HEAD, when it holds uncommitted work, a HEAD no branch in the project
@@ -788,7 +820,18 @@ async function sentSnapshot(project: string, channel: string, chat: number, cwd:
  * deleted. The teardown with the container back replaces that snapshot with the VM's own. A folder whose unlanded commits came without their working tree, or whose work holds a
  * submodule, keeps the chat's refs too, since only the VM has the rest.
  */
-export async function teardown(
+export async function teardown(options: TeardownOptions): Promise<Teardown> {
+	if (options.absent || !isolateRuntime(options.container).kvm) return teardownGuest(options);
+	const { outcome } = await controllerCleanups.run({
+		scope: options.root, key: isolateName(options.channel, options.chat),
+		...(options.signal ? { signal: options.signal } : {}),
+		run: async signal => ({ kind: "succeeded", value: await teardownGuest({ ...options, signal }) }),
+	});
+	if (outcome.kind === "failed") throw outcome.error;
+	return outcome.value;
+}
+
+async function teardownGuest(
 	{ root, channel, project, chat, lanes, admit, cleanup, container = localContainer, absent = false, left = false, log, signal }: TeardownOptions,
 	worker?: { forced: Set<number>; retain(place: AgentPlace): void },
 ): Promise<Teardown> {
@@ -801,6 +844,9 @@ export async function teardown(
 	const { cli } = runtime;
 	const inspect = () => runtime.state(name, channel, chat, argv => run(argv, undefined, signal));
 	let state = absent ? undefined : await inspect();
+	const key = join(root, name);
+	const retained = !worker && runtime.kvm && !absent ? controllerPlaces.get(key) : undefined;
+	if (state === "stopped" || state === "missing") await releaseControllerPlace(key, retained);
 	if (state === "unplaced" || state === "residue") {
 		if (cleanup && !await cleanup.unchanged()) return { kept: "The guest changed. Refresh storage and try again." };
 		state = await recoverGuest(runtime, root, name, state, signal);
@@ -813,14 +859,27 @@ export async function teardown(
 	const { noteForced, forcedExit, stopGuest } = guestStops(runtime, channel, log, worker?.forced);
 	let needsExitCheck = false;
 	await using _place = { async [Symbol.asyncDispose]() {
-		// A failed launch or cleanup can leave QEMU running. The worker's next stop owns its place.
 		if (needsExitCheck) {
 			const after = await inspect().catch(() => undefined);
 			if (after !== "stopped" && after !== "missing") {
 				log("warn", "isolate.stop.failed", { chat, isolate: name, message: "Could not confirm guest exit during teardown." });
-				if (worker && place) return worker.retain(place);
+				if (worker) return place && worker.retain(place);
+				const held = place ? { place, waiting: false } : controllerPlaces.get(key);
+				if (!held || held.waiting) return;
+				// A direct cleanup has no worker to retry the stop. Wait for the pinned guest, even after cancellation.
+				held.waiting = true;
+				controllerPlaces.set(key, held);
+				void run([...cli, "wait", name]).then(result => {
+					if (result.code !== 0 && !runtime.missing(result.stderr)) throw new Error(result.stderr || "Guest exit unknown");
+					return releaseControllerPlace(key, held);
+				}).catch(error => {
+					held.waiting = false;
+					log("warn", "isolate.stop.wait.failed", { chat, isolate: name, message: String(error) });
+				});
+				return;
 			}
 		}
+		await releaseControllerPlace(key, retained);
 		await place?.release();
 	} };
 	// A stopped guest can disappear or be replaced while its snapshot waits for capacity.
@@ -1101,6 +1160,7 @@ async function channelChats(channel: string, container: Container, running: bool
 }
 
 class InvalidGuest extends Error {}
+class UnrecoveredPush extends Error {}
 class ForcedStop extends Error {}
 
 function guestStops(runtime: ReturnType<typeof isolateRuntime>, channel: string, log: Log, forced?: Set<number>) {
@@ -1134,7 +1194,8 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 	const { noteForced, stopGuest } = guestStops(runtime, channel, log, forced);
 
 	const hosted = hostedContainer(container);
-	const unavailable = "This chat's isolate could not start, so nothing ran. " + (hosted
+	const unavailable = (error: unknown) => error instanceof UnrecoveredPush ? error.message
+		: "This chat's isolate could not start, so nothing ran. " + (hosted
 		? "Check the hosted VM runtime." : runtime.kata
 		? "Check local Docker, Kata Containers and KVM."
 		: "Apple's container has to be running: container system start");
@@ -1265,7 +1326,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 
 		teardown(signal: AbortSignal, cleanup?: TeardownOptions["cleanup"]) {
 			return this.#serial(async () => {
-				const result = await teardown({
+				const result = await teardownGuest({
 					root, channel, project, chat: this.chat, ...(admit ? { admit } : {}), ...(lanes ? { lanes } : {}),
 					...(cleanup ? { cleanup } : {}), container, log, signal,
 				}, { forced, retain: place => { this.#place = place; } });
@@ -1907,7 +1968,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					if (!ready.value) throw new Error("The isolate has no clone for this chat.");
 				} catch (error) {
 					log("error", "isolate.unavailable", { chat: this.chat, isolate: this.name, method: "executor", message: String(error) });
-					return ws.close(1011, unavailable);
+					return ws.close(1011, unavailable(error));
 				}
 				if (ws.data.closed) return;
 				const child = Bun.spawn([...cli, "exec", "--interactive", this.name, "codex", "exec-server", "--listen", "stdio"], {
@@ -2250,27 +2311,32 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 						log("warn", "isolate.push.outcomes.unsaved", { chat: this.chat, cwd, message: String(error) });
 					}
 				},
+				recover: async (tip, branch, ref) => {
+					const saved = await run([...cli, "exec", this.name, "sh", "-c", RECOVER_OUTBOX_SCRIPT, "sh", cwd, tip, branch, ref ?? ""], undefined, signal);
+					if (saved.code !== 0) throw new UnrecoveredPush(`Nothing ran. Ask the operator to check ${branch}.`);
+				},
 				move: async (ref, expected, next) => {
 					const command = [...cli, "exec", this.name, "sh", "-c", MOVE_OUTBOX_SCRIPT, "sh", cwd, ref, expected, next ?? ""];
 					let moved = await run(command);
-					// A resume rollback uses the guest's own base. It must never fetch a guest-supplied object from the host.
-					if (!resuming && moved.code === 2 && next) {
-						const tracking = `refs/remotes/origin/${ref.slice("refs/heads/".length)}`;
+					// The host can learn a teammate's commit while the guest is stopped. Fetch only
+					// the lane's tracking ref, never an object named by the guest.
+					if (moved.code === 2 && next) {
+						const tracking = `refs/remotes/origin/${resuming ? scan.resume : ref.slice("refs/heads/".length)}`;
 						try {
-							await fetchInto(this.mirror, project, closing.signal, `+${next}:${tracking}`);
+							await fetchInto(this.mirror, project, closing.signal, `+${tracking}:${tracking}`);
 							moved = await run(command);
 						} catch (error) {
 							log("warn", "isolate.outbox.reset.failed", { chat: this.chat, cwd, ref, message: String(error) });
 						}
 					}
 					if (moved.code !== 0) log("debug", "isolate.outbox.not-moved", { cwd, ref, stderr: moved.stderr.trim() });
-					if (resuming && moved.code !== 0) throw new Error("Could not roll back a pending force push before resuming the lane.");
+					if (resuming && moved.code !== 0) throw new Error("Could not roll back a pending push before resuming the lane.");
 					return moved.code === 0;
 				},
 				beginForce: async (ref, tip) =>
 					(await run([...cli, "exec", this.name, "sh", "-c", BEGIN_FORCE_SCRIPT, "sh", cwd, ref, tip], undefined, signal)).code === 0,
-				mark: async (ref, tip) => {
-					const marked = await run([...cli, "exec", this.name, "sh", "-c", MARK_OUTBOX_SCRIPT, "sh", cwd, ref, tip], undefined, signal);
+				mark: async (ref, tip, lockedAt) => {
+					const marked = await run([...cli, "exec", this.name, "sh", "-c", MARK_OUTBOX_SCRIPT, "sh", cwd, ref, tip, lockedAt ?? ""], undefined, signal);
 					if (marked.code !== 0) {
 						log("warn", "isolate.outbox.unmarked", { chat: this.chat, cwd, ref, stderr: marked.stderr.trim() });
 						if (resuming) throw new Error("Could not mark a pending force push as handled before resuming the lane.");
@@ -2391,7 +2457,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				log("error", "isolate.unavailable", { chat: target.chat, isolate: target.name, method, message: error instanceof Error ? error.message : String(error) });
 				return refused(error instanceof InvalidGuest
 					? "This chat’s guest could not be verified, so nothing ran. Its disk was kept. Ask the workspace operator to recover it."
-					: unavailable);
+					: unavailable(error));
 			}
 			return await work();
 		} finally {

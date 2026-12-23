@@ -1,5 +1,5 @@
 import { realpathSync, statSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 import { z } from "zod";
 
@@ -128,7 +128,6 @@ import { config as ace } from "./config";
 const originalApp = ace.app;
 const originalWebPort = ace.webPort;
 import { configureRuntime, runtimeHooks } from "./runtime-hooks";
-import { join } from "node:path";
 
 export function workspaceSettingsEnvironment(home: string, environment: NodeJS.ProcessEnv = {}) {
 	return {

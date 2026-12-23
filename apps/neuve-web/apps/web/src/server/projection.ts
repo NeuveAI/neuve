@@ -2478,12 +2478,22 @@ const notReadOf = (
     ]
   })
 
-const batchUnits = (batch: Batch): Array<BatchUnit> =>
+const listedUnit = (
+  batch: Batch,
+  unit: Unit,
+  lane: ReviewLane,
+  hunks: HunkHeaders | undefined
+) => ({
+  id: unit.unitId,
+  title: titleOf(batch, unit),
+  lane,
+  paths: unitFiles(unit, hunks),
+})
+
+const batchUnits = (batch: Batch, hunks: HunkHeaders): Array<BatchUnit> =>
   batch.units.flatMap((unit) => {
     const lane = laneOf(unit)
-    return lane === undefined
-      ? []
-      : [{ id: unit.unitId, title: titleOf(batch, unit), lane }]
+    return lane === undefined ? [] : [listedUnit(batch, unit, lane, hunks)]
   })
 
 const railUnits = (
@@ -2773,9 +2783,7 @@ export const overviewData = (
     const untitled = untitledOf(unit, facts, context.hunks)
     const excluded = facts.excluded(unit)
     const entry = {
-      id: unit.unitId,
-      title: titleOf(batch, unit),
-      lane,
+      ...listedUnit(batch, unit, lane, context.hunks),
       ...(untitled ? { untitled } : {}),
       ...unitLaneFacts(unit, lane, facts),
       ...(excluded ? { excluded } : {}),
@@ -3602,7 +3610,7 @@ export const deskData = (
     ...(carried.length > 0 ? { carriedUnits: carried } : {}),
     elsewhere: elsewhereOf(batch, agents, facts, headersOf(sources), human),
     ...(notRead.length > 0 ? { notReadUnits: notRead } : {}),
-    batchUnits: batchUnits(batch),
+    batchUnits: batchUnits(batch, headersOf(sources)),
     agents: EMPTY_AGENTS,
     markers: { ...markers, ...targets.extra },
     files,

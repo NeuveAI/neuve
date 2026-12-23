@@ -7,6 +7,7 @@ A person opens the batch overview and sees what one batch holds and what waits o
 ## Sub-features
 
 - **The Reviews list.** The reviews of the repository, with those that wait on the person first to hand. *(Web app)*
+- **Find a review unit.** A title or file path finds units in the current batch, even in a collapsed lane. Matching pages such as Settings follow the units. *(Web app)*
 - **The batch digest.** What the batch changes and why it is one batch. *(Web app)*
 - **The lane bar.** The batch's units counted by review lane, and how many wait on the person. *(Web app)*
 - **What waits.** A human-required unit waits on the person while no person has a current decision on it and its work is neither merged nor rewritten. *(Web app)*
@@ -15,6 +16,7 @@ A person opens the batch overview and sees what one batch holds and what waits o
 ## How a person reaches it
 
 - Run `neuve review desk` and open the address it prints. The Reviews list is the first page, and a batch opens its overview.
+- On the overview, choose **Find** or press **Command+K** or **Ctrl+K**. Type part of a title or path. Select a result to [open that unit on the desk](decide-a-review-unit.md#how-a-person-reaches-it).
 - Follow the cycle's link that a review request printed. It opens that review's page: its batches, its lane counts, and, while a unit waits, "Open next", which goes to the first human-required unit that waits, else the first unit that waits.
 
 ## How an agent reaches it
@@ -27,6 +29,7 @@ A person opens the batch overview and sees what one batch holds and what waits o
 - The lane bar's counts match the units listed, and its "waiting on you" count falls when the person decides a unit.
 - A unit an agent's disposition closed does not wait. A human-required unit waits until a person decides it, or until its work is merged or rewritten; then its review asks for nothing more.
 - The Reviews list's tabs and its count of what waits read the same reviews.
+- If two units own different lines in the same file, its path finds both. Each unit appears once. Units with the same title in one lane also show their place in it.
 - The header reads "Live" while the page follows changes, and "Reconnecting" when updates have stopped.
 
 ## Gotchas
@@ -41,4 +44,5 @@ A person opens the batch overview and sees what one batch holds and what waits o
 ## Flows behind it
 
 - [Opening the desk](../../state-flows/neuve/review-desk.md#opening-the-desk) and [Batch overview](../../state-flows/neuve/review-desk.md#batch-overview).
+- [Find on the current page](../../state-flows/neuve/review-desk.md#find-on-the-current-page) for the order of results and what each opens.
 - [Dispositions](../../state-flows/neuve/records.md#dispositions) for what makes a unit wait.

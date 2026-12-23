@@ -35,6 +35,7 @@ export function NoBatchEmpty({
   onStartReview,
   startReviewState,
   start,
+  current,
   focusTitle,
 }: {
   onStartReview?: StartReviewHandler
@@ -42,14 +43,26 @@ export function NoBatchEmpty({
   startReviewState?: StartReviewState
   /** What the host loaded for "Start a review". */
   start?: ReviewStart
+  /** Set when it stands in for the Reviews page. */
+  current?: "reviews"
   /** The reader just pressed "Start a review": focus the running state's heading. */
   focusTitle?: boolean
 }) {
   if (start?.status === "running")
-    return <RunningReviewEmpty run={start.run} focusTitle={focusTitle} />
+    return (
+      <RunningReviewEmpty
+        run={start.run}
+        current={current}
+        focusTitle={focusTitle}
+      />
+    )
   if (!onStartReview) {
     return (
-      <EmptyPage icon={GitCommitHorizontalIcon} title="No review batch yet">
+      <EmptyPage
+        current={current}
+        icon={GitCommitHorizontalIcon}
+        title="No review batch yet"
+      >
         A review batch appears when a commit is registered for review.
       </EmptyPage>
     )
@@ -62,6 +75,7 @@ export function NoBatchEmpty({
         : startReviewState
   return (
     <EmptyPage
+      current={current}
       icon={GitCommitHorizontalIcon}
       title="No review batch yet"
       actionSlot={

@@ -52,6 +52,7 @@ const overviewUnit = (unit: ScenarioUnit): OverviewUnit => ({
   id: unit.id,
   title: unit.title,
   lane: unit.lane,
+  paths: [unit.path],
   ...(unit.raisedFrom ? { raisedFrom: unit.raisedFrom } : {}),
   ...(unit.noAgentDecision ? { noAgentDecision: true as const } : {}),
   ...(unit.untitled ? { untitled: unit.untitled } : {}),

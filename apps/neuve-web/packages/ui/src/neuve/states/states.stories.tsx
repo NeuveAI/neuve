@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite"
 import * as React from "react"
 import { Provider, atom, useAtomValue, useSetAtom } from "jotai"
-import { expect, fn, waitFor, within } from "storybook/test"
+import { expect, fn, screen, waitFor, within } from "storybook/test"
 
 import {
   REVIEWS_NOW,
@@ -27,6 +27,7 @@ import {
   startPreviewFixture,
   startRefusedFixture,
 } from "@workspace/ui/fixtures/review-start.fixtures"
+import { HomePage } from "@workspace/ui/neuve/home/home-screen"
 import {
   NoBatchEmpty,
   NoDecisionEmpty,
@@ -522,10 +523,19 @@ export const LongBranchKeepsTheRows: Story = {
   },
 }
 
+/** Opens Find from the header and reads the pages it lists. */
+async function findLists(user: {
+  click: (element: Element) => Promise<unknown>
+}) {
+  await user.click(screen.getByRole("button", { name: /^Find/ }))
+  const rows = await screen.findAllByRole("option")
+  return rows.map((row) => row.innerText)
+}
+
 /** No review batch yet, on the desk and lineage (no action). */
 export const NoReviewBatch: Story = {
   render: () => <NoBatchEmpty />,
-  play: async ({ canvas }) => {
+  play: async ({ canvas, userEvent }) => {
     await waitFor(() =>
       expect(
         canvas.getByRole("heading", { level: 1, name: "No review batch yet" })
@@ -534,7 +544,27 @@ export const NoReviewBatch: Story = {
     await expect(
       canvas.queryAllByRole("link", { name: /Batch overview/ })
     ).toHaveLength(0)
+    await expect(await findLists(userEvent)).toEqual(["Reviews", "Settings"])
   },
+}
+
+/** The Reviews page itself with no review yet, idle and while its first one runs: Find leaves out the page it is on. */
+export const ReviewsPageEmpty: Story = {
+  render: () => <HomePage load={{ status: "empty" }} filter="waiting" />,
+  play: async ({ userEvent }) => {
+    await expect(await findLists(userEvent)).toEqual(["Settings"])
+  },
+}
+
+export const ReviewsPageRunning: Story = {
+  render: () => (
+    <HomePage
+      load={{ status: "empty" }}
+      filter="waiting"
+      start={runningQueuedFixture}
+    />
+  ),
+  play: ReviewsPageEmpty.play,
 }
 
 /** (a) No units need your decision → "Open other review lanes". */

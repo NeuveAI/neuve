@@ -925,6 +925,65 @@ test("a coordinator in a fresh isolate forwards an amendment to its previously p
 	});
 });
 
+test.each(["free", "locked"])("a restart recovers a refused tip after the host learned a teammate's commit (%s)", async state => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const lanes = { lanes: join(root, "lanes"), name: "channel" };
+		const { branch, path } = lanePlace(lanes, "chat-1");
+		const ref = "refs/heads/" + branch;
+		const remote = join(root, "origin.git");
+		git(folder, "init", "-q", "--bare", remote);
+		git(folder, "remote", "add", "origin", remote);
+		git(folder, "branch", branch);
+		git(folder, "push", "-q", "origin", branch);
+		const make = () => isolates({ root, channel: "c", project: folder, lanes, container, log, door: {
+			async arrived(arrival) { await bringIn(folder, "c", arrival); },
+			outbox: outbox => forwardOutbox({ ...outbox, project: folder, channel: "c", lanes, log, holder: async () => outbox.chat }),
+		} });
+		let set = make();
+		const run = async (command: string) => {
+			let output = "";
+			const result = await set.env(path, 1).exec(command, { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+			expect(result, output).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			return output;
+		};
+		try {
+			await run("git commit -q --allow-empty -m local");
+			const tip = git(path, "rev-parse", "HEAD");
+			const saved = "neuve-recovered-" + tip;
+			git(path, "branch", saved, "HEAD^");
+			const teammate = git(folder, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "teammate");
+			git(folder, "push", "-q", remote, `${teammate}:${ref}`);
+			expect(await run("git push -q")).toContain("could not save");
+			await set.close();
+			git(folder, "fetch", "-q", "origin");
+			expect(git(folder, "rev-parse", "refs/remotes/origin/" + branch)).toBe(teammate);
+			expect(() => git(path, "cat-file", "-e", teammate)).toThrow();
+			git(path, "branch", "-m", saved, "other");
+			const outbox = join(path, ".git", "neuve-outbox");
+			const lock = join(outbox, ref + ".lock");
+			if (state === "locked") await writeFile(lock, "in use");
+
+			set = make();
+			await run("git status --short");
+			expect(git(path, "rev-parse", saved)).toBe(tip);
+			if (state === "locked") {
+				expect(await readFile(lock, "utf8")).toBe("in use");
+				expect(git(outbox, "rev-parse", ref)).toBe(tip);
+				await rm(lock);
+				await run("git status --short");
+			}
+			expect(git(outbox, "rev-parse", ref)).toBe(teammate);
+			expect(git(remote, "rev-parse", ref)).toBe(teammate);
+			expect(await run(`git merge --no-edit -q ${teammate} && git push -q`)).toContain(pushedLine(branch));
+			expect(git(remote, "rev-parse", ref + "^1")).toBe(tip);
+			expect(git(remote, "rev-parse", ref + "^2")).toBe(teammate);
+		} finally {
+			await set.close();
+		}
+	});
+});
+
 async function pushOutcomeSession(root: string) {
 	const reopen = async () => createSession(await openNodeSqliteStorage(join(root, "channel.sqlite")));
 	const session = await reopen();
@@ -1061,7 +1120,11 @@ test.each([
 					expect(result.ok).toBe(false);
 					expect(existsSync(join(path, "read-back"))).toBe(false);
 					expect(git(outbox, "rev-parse", ref)).toBe(queued);
-					if (orphan) expect(git(path, "rev-parse", recovered)).toBe(head);
+					if (orphan) {
+						expect(git(path, "rev-parse", recovered)).toBe(head);
+						expect(!result.ok && result.error.message).toContain(recovered);
+						expect(await pushOutcomeLog(history).owed(chat)).toEqual([]);
+					}
 					return;
 				}
 				expect(result).toMatchObject({ ok: true, value: { exitCode: 0 } });
@@ -1748,6 +1811,28 @@ test.each(["amended", "missing reflog", "inaccessible outbox", "chat ref", "head
 				expect(git(outbox, "rev-parse", ref)).toBe(tip);
 				expect(git(path, "rev-parse", "HEAD")).toBe(head);
 				expect(await readdir(join(root, "clones"))).not.toEqual([]);
+				if (scenario === "amended" || scenario === "missing reflog") {
+					const recovered = "neuve-recovered-" + tip;
+					let output = "";
+					const env = set.env(path, 1);
+					const read = await env.exec("git status --short", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+					expect(read).toMatchObject({ ok: true, value: { exitCode: 0 } });
+					expect(await set.teardown(1)).toMatchObject({ kept: expect.stringContaining("another branch") });
+					for (const action of ["prune", "purge"] as const) {
+						const cleanup = await set.teardown(1, { action, unchanged: async () => true });
+						expect(cleanup.kept).toContain("another branch");
+					}
+					expect(output).toContain(recovered);
+					expect(git(path, "rev-parse", recovered)).toBe(tip);
+					expect(git(path, "rev-parse", "HEAD")).toBe(head);
+					expect(git(remote, "for-each-ref")).toBe(before);
+					const merged = await set.env(path, 1).exec("git merge --no-edit " + recovered, {}, BACKGROUND_CONTEXT);
+					expect(merged).toMatchObject({ ok: true, value: { exitCode: 0 } });
+					expect(await set.teardown(1)).toEqual({});
+					const saved = git(folder, "for-each-ref", "--format=%(refname)", "refs/neuve/snapshots");
+					expect(git(folder, "rev-parse", saved + "^^2")).toBe(tip);
+					expect(git(remote, "for-each-ref")).toBe(before);
+				}
 			} else {
 				expect(result).toEqual({});
 				const saved = git(folder, "for-each-ref", "--format=%(refname)", "refs/neuve/snapshots");
@@ -2379,7 +2464,7 @@ done
 			const forwardingStarted = Promise.withResolvers<void>();
 			let refusals = 0;
 			const remoteFailed = outcome.startsWith("late forward failure");
-			const forwardLine = hostRefused ? "Push refused. refs/heads/experiment is not this chat's pushable lane."
+			const forwardLine = hostRefused ? `Push refused. refs/heads/experiment is not this chat's pushable lane. Its commit is on the local branch neuve-recovered-${git(folder, "rev-parse", "HEAD")}.`
 				: remoteFailed ? "The host could not push main to the project's remote." : pushedLine("main");
 			const arrivalReasons = ["The project rejected the fetch.", "The project could not update its ref."];
 			let arrivals = 0;

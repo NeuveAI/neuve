@@ -62,9 +62,10 @@ async function remoteTip(project: string, ref: string, tracking: string): Promis
 }
 
 /** Forwards only the arrived commits of the lane this chat holds and rolls refused updates back to the remote tip. */
-export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines, resuming, move, beginForce, mark, refused, log, holder, closing, coordinates }: ForwardOutbox): Promise<string[]> {
+export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines, resuming, recover, move, beginForce, mark, refused, log, holder, closing, coordinates }: ForwardOutbox): Promise<string[]> {
 	if (closing?.()) return [];
 	const branch = pushBranch(lanes, cwd);
+	const lane = branch && `refs/heads/${branch}`;
 	const held = resuming || branch === undefined ? undefined : await holder(cwd).then(held => ({ held }), () => undefined);
 	const arrived = chatRefs(channel, chat, cwd).head;
 	const ancestor = async (before: string, after: string) =>
@@ -79,51 +80,67 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 		if (!line) continue;
 		const [ref, tip, old, extra] = line.split(" ");
 		// A channel that closes during Git or while recording the refusal cannot tell the chat to retry.
-		const refuse = async (ref: string, message: string, tip?: string, rollback?: string) => {
+		const refuse = async (target: string, message: string, rejected?: string, rollback?: string) => {
+			if (closing?.()) return;
+			if (target.startsWith("refs/heads/") && tip && !zero.test(tip)) {
+				const saved = `neuve-recovered-${tip}`;
+				try {
+					await recover(tip, saved, !resuming && target === lane ? target : undefined);
+					message += ` Its commit is on the local branch ${saved}.`;
+				} catch (error) {
+					if (resuming) throw error;
+					message = `Push refused. The guest could not save ${tip} on ${saved}. Keep the outbox and ask the operator to check that branch before retrying.`;
+					rejected = undefined;
+				}
+			}
 			if (closing?.()) return;
 			await refused?.(message);
 			if (closing?.()) return;
-			report(false, ref, message);
-			if (!tip) return;
-			const moved = await move(ref, tip, rollback);
+			report(false, target, message);
+			if (!rejected) return;
+			const moved = await move(target, rejected, rollback);
 			// A plain push from a changed base need not descend from the rejected commit.
-			if (moved && rollback && (resuming || rollback !== old)) await mark(ref, rollback);
+			if (moved && rollback && (resuming || rollback !== old)) await mark(target, rollback);
 		};
-		const locked = resuming && (old === "locked-incomplete" || old === "locked-recovered");
-		const interrupted = resuming && (locked || old === "incomplete" || old === "recovered");
-		if (!ref?.startsWith("refs/") || /[\s\p{Cc}]/u.test(ref) || !tip || !old || extra !== undefined || !oid.test(tip) || (!interrupted && (!oid.test(old) || tip.length !== old.length))) {
+		const lockedAt = resuming ? /^locked-([1-9]\d*)$/.exec(old ?? "")?.[1] : undefined;
+		const interrupted = resuming && (lockedAt !== undefined || old === "incomplete");
+		if (!ref?.startsWith("refs/") || /[\s\p{Cc}]/u.test(ref) || !tip || !old || extra !== undefined || !oid.test(tip) || (!interrupted && old !== "refused" && (!oid.test(old) || tip.length !== old.length))) {
 			await refuse("", "Push refused. The outbox returned an invalid ref update.");
 			continue;
 		}
-		if (zero.test(tip) || !branch || ref !== `refs/heads/${branch}`) {
+		if (zero.test(tip) || !branch || ref !== lane) {
 			await refuse(ref, zero.test(tip) ? `Push refused. Deleting ${ref} is not allowed.` : `Push refused. ${ref} is not this chat's pushable lane.`, tip);
 			continue;
 		}
 		if (interrupted) {
-			const saved = old.endsWith("recovered") ? ` Its commit is on the local branch neuve-recovered-${tip}.` : "";
-			if (locked) {
-				await refuse(ref, `Push refused. The last push to ${branch} was interrupted.${saved} Wait for Git to finish. If the lock remains, have the operator confirm it is stale before removing .git/neuve-outbox/${ref}.lock in the guest. Integrate remote changes, then push again from this lane.`);
+			if (lockedAt) {
+				await refuse(ref, `Push refused. The last push to ${branch} was interrupted. Wait for Git to finish. If the lock remains, have the operator confirm it is stale before removing .git/neuve-outbox/${ref}.lock in the guest. Integrate remote changes, then push again from this lane.`);
+				if (!closing?.()) await mark(ref, tip, lockedAt);
 			} else {
-				await refuse(ref, `Push refused. The last push to ${branch} has an incomplete record.${saved} Check the remote branch, then push again.`, tip);
+				await refuse(ref, `Push refused. The last push to ${branch} has an incomplete record. Check the remote branch, then push again.`, tip);
 			}
 			continue;
 		}
 		const tracking = `refs/remotes/origin/${branch}`;
 		const acceptedTip = async () => (await hostGit(project, ["show-ref", "--hash", "--verify", tracking], undefined, gitEnv)).stdout.trim() || undefined;
 		const forwarded = await acceptedTip();
-		if (tip === forwarded) {
+		if (old !== "refused" && tip === forwarded) {
 			await mark(ref, tip);
+			continue;
+		}
+		if (!resuming && held?.held !== chat) {
+			await refuse(ref, !held
+				? `Push refused. The host could not check that this chat still holds ${branch}.`
+				: held.held === undefined ? `Push refused. No chat holds ${branch} now.` : `Push refused. Another chat holds ${branch} now.`, tip, forwarded);
+			continue;
+		}
+		if (old === "refused") {
+			await refuse(ref, `The host already refused the push to ${branch}. Check the remote branch, then push again.`, tip, forwarded);
 			continue;
 		}
 		if (resuming) {
 			// Restore the guest's base even when its first push and amendment both predate publication.
 			await refuse(ref, `Force push refused. The request to replace ${branch} was still pending when this lane resumed. Check the remote branch, then push again if you still intend to replace its history.`, tip, old);
-			continue;
-		}
-		if (held?.held !== chat) {
-			await refuse(ref, !held
-				? `Push refused. The host could not check that this chat still holds ${branch}.`
-				: held.held === undefined ? `Push refused. No chat holds ${branch} now.` : `Push refused. Another chat holds ${branch} now.`, tip, forwarded);
 			continue;
 		}
 		if (!await ancestor(tip, arrived)) {

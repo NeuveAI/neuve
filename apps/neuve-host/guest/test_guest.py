@@ -120,6 +120,20 @@ class Isolation(unittest.TestCase):
             guest.run([*command, "remove", self.name])
         self.assertEqual(disk.read_bytes(), b"only copy")
 
+    def test_wait_observes_only_the_pinned_guest_and_never_asks_it_to_stop(self):
+        (self.path / "machine.json").write_text(json.dumps(self.spec))
+        command = [str(self.root), "kvm", "wait", self.name]
+        with patch.object(guest, "process", side_effect=[71, None]) as identify, \
+             patch.object(guest.select, "select", return_value=([71], [], [])) as wait, \
+             patch.object(guest.os, "close") as close, patch.object(guest, "stop") as stop:
+            guest.run(command)
+            guest.run(command)
+            self.assertEqual(identify.call_count, 2)
+            identify.assert_called_with(self.path)
+            wait.assert_called_once_with([71], [], [])
+            close.assert_called_once_with(71)
+            stop.assert_not_called()
+
     def test_a_recycled_thread_id_is_not_a_live_vm_but_other_kernel_errors_propagate(self):
         (self.path / "pid").write_text("123")
         for error in [errno.ESRCH, errno.EINVAL, errno.ENOENT, errno.EPERM]:
@@ -159,7 +173,7 @@ class Isolation(unittest.TestCase):
                               for item in json.loads(output.getvalue())}
                     self.assertEqual(states, {self.name: "unavailable", other.name: "stopped"})
                     for action in (["inspect", self.name], ["start", self.name, "1"],
-                                   ["exec", self.name, "true"], ["stop", self.name], ["remove", self.name],
+                                   ["exec", self.name, "true"], ["stop", self.name], ["wait", self.name], ["remove", self.name],
                                    ["create", self.name, json.dumps(spec)]):
                         with self.assertRaisesRegex(ValueError, "guest disk"):
                             guest.run([*command, *action])

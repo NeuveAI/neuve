@@ -2,6 +2,8 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import type { LandedUnit } from "./land-review"
+
 /**
  * The built desk for the browser tests: a production build of this app,
  * served by `serve.ts` as Ace and `neuve review desk` serve it, over a
@@ -55,13 +57,27 @@ export async function scratchRepository() {
   await git("commit", "--quiet", "--allow-empty", "-m", "start")
   return {
     directory,
-    /** Appends one reviewed cycle from its own process and returns its ID. */
-    land: () =>
+    /** Commits files of `lines` numbered lines each. */
+    async commit(paths: Array<string>, lines: number) {
+      const text = Array.from(
+        { length: lines },
+        (_, index) => `export const value${index + 1} = ${index + 1}\n`
+      ).join("")
+      for (const path of paths) await Bun.write(join(directory, path), text)
+      await git("add", ...paths)
+      await git("commit", "--quiet", "-m", "files")
+    },
+    /**
+     * Appends one reviewed cycle from its own process and returns its ID: of
+     * one unit with no diff, or of `units` over the last commit.
+     */
+    land: (units?: Array<LandedUnit>) =>
       run(
         [
           process.execPath,
           "--no-env-file",
           join(import.meta.dir, "land-review.ts"),
+          ...(units ? [JSON.stringify(units)] : []),
           directory,
         ],
         WEB
