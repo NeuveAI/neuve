@@ -485,6 +485,14 @@ export const SNAPSHOT_SCRIPT = [
 	'printf "%s\\n%s\\n%s\\n%s\\n" "$(git symbolic-ref --short -q HEAD || true)" "$head" "$snapshot" "$(cat "$git_dir/neuve-restored" 2>/dev/null || true)"',
 ].join("\n");
 
+// A push can be followed by an amendment before delivery. Only the outbox ref identifies
+// its tip reliably: the reflog can be torn and the clone's tracking ref can already point at it.
+const QUEUED_PUSH = [
+	'outbox="$1/.git/neuve-outbox"',
+	'[ -e "$outbox" ] || [ -L "$outbox" ] || exit 0',
+	'git --no-replace-objects --git-dir="$outbox" for-each-ref --count=1 --no-merged="$2" --format="%(refname) %(objectname)" "$3"',
+].join("\n");
+
 /**
  * Prints one commit, on the clone's HEAD, of the working tree at "$1": its tracked and untracked
  * files, without ignored ones. It starts from a copy of the clone's index, so only changed files
@@ -866,6 +874,21 @@ export async function teardown(
 				if (!head || !snapshot) {
 					log("warn", "isolate.clone.gone", { chat, isolate: name, cwd });
 					continue;
+				}
+				const push = pushBranch(lanes, cwd);
+				if (push) {
+					const lane = `refs/heads/${push}`;
+					const queued = await run([...cli, "exec", name, "sh", "-c", QUEUED_PUSH, "sh", cwd, head, lane], undefined, signal);
+					if (queued.code !== 0 || queued.stderr.trim()) return await kept(`Its clone of ${cwd} could not check its queued push.`);
+					const [target, tip] = queued.stdout.trim().split(" ");
+					// The controller can already hold a forwarded tip outside the guest's mirror.
+					if (target === lane) {
+						const held = tip && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(tip) && await run([
+							"env", "GIT_NO_LAZY_FETCH=1", "git", "-C", project, "--no-replace-objects", "for-each-ref", "--count=1",
+							`--contains=${tip}`, "refs/heads", "refs/remotes", "refs/tags",
+						], undefined, signal);
+						if (!held || held.code !== 0 || !held.stdout.trim()) return await kept(`Its clone of ${cwd} may hold the only copy of a queued push to ${push}.`);
+					}
 				}
 				const pushed = await receiveFromIsolate({
 					isolate: name, clone: cwd, container, repository: mirror, chat: agentName(channel, chat, cwd), revision: snapshot,
