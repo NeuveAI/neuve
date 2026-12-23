@@ -5,6 +5,14 @@ import type { EditorView } from "prosemirror-view";
 /** Every open composer, told which draft's words were accepted. */
 const open = new Set<(key: string, doc: Node) => void>();
 
+/** What the person wrote, by each document in which the composer has since changed only the mode's marker. */
+const written = new WeakMap<Node, Node>();
+
+/** `doc` as the person wrote it, before the composer fitted its marker to a mode. */
+function words(doc: Node): Node {
+	return written.get(doc) ?? doc;
+}
+
 /** Storage can be full or unavailable; a failed write must never break editor input. */
 function attempt(fn: () => void): boolean {
 	try {
@@ -57,21 +65,23 @@ function read(key: string): Record<string, unknown> | undefined {
  * other. `model` is undefined when no picker showed one, and from drafts of earlier versions; any
  * other value is as it was stored, for the caller to check.
  *
- * `onAccepted` runs when any composer's `accepted` names this draft. What it changes in the editor is
- * not saved, since another tab may have saved newer words.
+ * `onAccepted` gets the words of a sent message once any composer settles them for this draft. What
+ * it changes in the editor is not saved, since another tab may have saved newer words.
  */
 function useDraft(scope?: string, onAccepted?: (doc: Node) => void) {
 	let k = `ace:draft:${scope || location.pathname}`;
 	let initial = useMemo(() => read(k), [k]);
-	let forgetting = useRef(false);
-	let forget = useEffectEvent((key: string, doc: Node) => {
-		if (key !== k) return;
-		forgetting.current = true;
+	let quiet = useRef(false);
+	function quietly(change: () => void) {
+		quiet.current = true;
 		try {
-			onAccepted?.(doc);
+			change();
 		} finally {
-			forgetting.current = false;
+			quiet.current = false;
 		}
+	}
+	let forget = useEffectEvent((key: string, doc: Node) => {
+		if (key === k) quietly(() => onAccepted?.(doc));
 	});
 	useEffect(() => {
 		let listener = (key: string, doc: Node) => forget(key, doc);
@@ -81,9 +91,19 @@ function useDraft(scope?: string, onAccepted?: (doc: Node) => void) {
 
 	/** Save the document and its model. Removes the key when blank, as nothing blank can be sent. */
 	function save(view: EditorView, model?: string) {
-		if (forgetting.current) return;
+		if (quiet.current) return;
 		if (!view.state.doc.textContent.trim()) return remove(k);
 		attempt(() => localStorage.setItem(k, JSON.stringify({ ...view.state.doc.toJSON(), model })));
+	}
+
+	/**
+	 * Fit the mode's marker to the words. `change` is the composer's, so the draft stays saved as the
+	 * person wrote it, and each composer that opens it adds or drops its own marker.
+	 */
+	function mark(view: EditorView, change: () => void) {
+		let before = words(view.state.doc);
+		quietly(change);
+		if (view.state.doc !== before) written.set(view.state.doc, before);
 	}
 
 	/**
@@ -94,7 +114,7 @@ function useDraft(scope?: string, onAccepted?: (doc: Node) => void) {
 		attempt(() => {
 			let saved = read(k);
 			if (!saved || (!chose && saved.model !== undefined)) return;
-			if (!doc.type.schema.nodeFromJSON(saved).eq(doc)) return;
+			if (!doc.type.schema.nodeFromJSON(saved).eq(words(doc))) return;
 			localStorage.setItem(k, JSON.stringify({ ...saved, model }));
 		});
 	}
@@ -109,14 +129,15 @@ function useDraft(scope?: string, onAccepted?: (doc: Node) => void) {
 	 * Works after the sender closed. Newer words stay as they were saved, with their model.
 	 */
 	function accepted(doc: Node) {
+		let sent = words(doc);
 		attempt(() => {
 			let saved = read(k);
-			if (saved && doc.type.schema.nodeFromJSON(saved).eq(doc)) remove(k);
+			if (saved && doc.type.schema.nodeFromJSON(saved).eq(sent)) remove(k);
 		});
-		for (let listener of open) listener(k, doc);
+		for (let listener of open) listener(k, sent);
 	}
 
-	return { defaultValue: initial, model: initial?.model, save, bind, clear, accepted };
+	return { defaultValue: initial, model: initial?.model, save, mark, bind, clear, accepted };
 }
 
-export { useDraft };
+export { useDraft, words };

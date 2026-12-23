@@ -19,7 +19,7 @@ import type { EditorView } from "prosemirror-view";
 import { toast } from "sonner";
 
 import { canDictate, useDictation } from "../../hooks/use-dictation";
-import { useDraft } from "../../hooks/use-draft";
+import { useDraft, words } from "../../hooks/use-draft";
 import { useHistory } from "../../hooks/use-history";
 import { useMic } from "../../hooks/use-mic";
 import { lookupCustomEmoji } from "../../lib/emoji";
@@ -658,9 +658,10 @@ function useComposer({
 	let [link, setLinkState] = useState<LinkState>(EMPTY_LINK);
 	let [emoji, setEmoji] = useState<EmojiState>(EMPTY_EMOJI);
 
-	let draft = useDraft(scope, (doc) => {
+	let draft = useDraft(scope, (sent) => {
+		let v = view.current;
 		// An edit closes when accepted, and the next edit may already show the same words.
-		if (!latest.current.editing && view.current?.state.doc.eq(doc)) wipe();
+		if (v && !latest.current.editing && words(v.state.doc).eq(sent)) wipe();
 	});
 	// The saved draft is the scope's and the mode the chat's, so a restored draft moves no mode.
 	let restoring = useRef(!!draft.defaultValue);
@@ -826,10 +827,12 @@ function useComposer({
 
 	/** Drops other modes' markers: a leading one goes, a later one becomes plain text. */
 	function unmark(v: EditorView, mode: string) {
-		for (let m of latest.current.modes) {
-			if (m.id === mode || !m.mention) continue;
-			demoteMentions(v, m.mention, m.mentionAliases);
-		}
+		draft.mark(v, () => {
+			for (let m of latest.current.modes) {
+				if (m.id === mode || !m.mention) continue;
+				demoteMentions(v, m.mention, m.mentionAliases);
+			}
+		});
 	}
 
 	// Sync mention-modes: keep the doc in sync with the active mode.
@@ -857,9 +860,9 @@ function useComposer({
 		if (!target?.mention) return;
 		let entry = latest.current.mentions?.find(x => x.name === target.mention);
 		if (!entry || hasMention(v, entry.name, target.mentionAliases)) return;
-		if (promoteMention(v, entry, target.mentionAliases)) return;
-
-		insertModeMention(v, entry);
+		draft.mark(v, () => {
+			if (!promoteMention(v, entry, target.mentionAliases)) insertModeMention(v, entry);
+		});
 	}
 
 	function run(cmd: Command) {
@@ -1026,9 +1029,11 @@ function useComposer({
 			if (updateMode({ kind: "escape", double })) {
 				esc.current = 0;
 				e.preventDefault();
-				if (cur?.mention) {
-					demoteMentions(v, cur.mention, cur.mentionAliases)
-						|| demoteLeadingMention(v, cur.mention, cur.mentionAliases);
+				let { mention, mentionAliases } = cur ?? {};
+				if (mention) {
+					draft.mark(v, () => {
+						if (!demoteMentions(v, mention, mentionAliases)) demoteLeadingMention(v, mention, mentionAliases);
+					});
 				}
 				return true;
 			}

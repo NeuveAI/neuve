@@ -86,3 +86,76 @@ test("a message accepted after its composer moved to another scope leaves that s
 	expect(localStorage.getItem("ace:draft:/channels/c2")).toBe(newer);
 	act(() => root.unmount());
 });
+
+const MODES = [
+	{ id: "chat", name: "Chat", placeholder: "" },
+	{ id: "plan", name: "Plan", placeholder: "" },
+	{ id: "ace", name: "Neuve", placeholder: "", mention: "neuve" },
+];
+const MENTIONS = [{ name: "neuve" }, { name: "ben" }];
+const MODE_DRAFT = "ace:draft:/channels/modes";
+/** Opens a composer on one channel's draft in `mode`, as each of its chats does. */
+function mount(mode: string) {
+	const element = document.createElement("div");
+	document.body.append(element);
+	const root = createRoot(element);
+	const ref = createRef<Handle>();
+	const show = (mode: string) =>
+		act(() => root.render(<ChatComposer ref={ref} scope="/channels/modes" modes={MODES} mode={mode} mentions={MENTIONS} onModeChange={() => {}} onSend={() => {}} />));
+	show(mode);
+	return { ref, show, text: () => ref.current!.get()!.textContent, close: () => act(() => root.unmount()) };
+}
+
+// Why: chats of one channel share a draft but not a mode, so the composer that opens a sent message
+// before it is accepted fits its own marker to it. The words are still the sent ones.
+test.each([["chat", "ace"], ["ace", "chat"], ["ace", "plan"], ["chat", "plan"]])("a message sent in %s and opened in %s before it is accepted leaves the composer and the draft", (from, to) => {
+	for (const stays of [true, false]) {
+		localStorage.clear();
+		const sender = mount(from);
+		act(() => sender.ref.current!.insert("neuve asks for a review"));
+		const { accepted, get } = sender.ref.current!;
+		const doc = get()!;
+		sender.close();
+		const next = mount(to);
+		expect(next.text()).toContain("asks");
+		if (!stays) next.close();
+		act(() => accepted(doc));
+		expect(localStorage.getItem(MODE_DRAFT)).toBeNull();
+		if (!stays) continue;
+		expect(next.text()).not.toContain("asks");
+		next.close();
+	}
+});
+
+test("a message whose mode was chosen after it was written is forgotten once accepted", () => {
+	localStorage.clear();
+	const sender = mount("chat");
+	act(() => sender.ref.current!.insert("sent words"));
+	sender.show("ace");
+	expect(sender.text()).toBe("@neuve sent words");
+	act(() => sender.ref.current!.accepted(sender.ref.current!.get()!));
+	expect(sender.text()).not.toContain("sent words");
+	expect(localStorage.getItem(MODE_DRAFT)).toBeNull();
+	sender.close();
+});
+
+test.each([
+	["asks the agent", "sent words", "@neuve sent words"],
+	["names a person", "ask ben", "ask @ben"],
+	["has other formatting", "sent words", "sent **words**"],
+])("a draft changed to one that %s outlasts the sent message", (_, sent, changed) => {
+	localStorage.clear();
+	const sender = mount("chat");
+	act(() => sender.ref.current!.set(sent));
+	const { accepted, get } = sender.ref.current!;
+	const doc = get()!;
+	sender.close();
+	const next = mount("ace");
+	act(() => next.ref.current!.set(changed));
+	const [shown, saved] = [next.ref.current!.get()!, localStorage.getItem(MODE_DRAFT)];
+	expect(saved).not.toBeNull();
+	act(() => accepted(doc));
+	expect(next.ref.current!.get()!.eq(shown)).toBe(true);
+	expect(localStorage.getItem(MODE_DRAFT)).toBe(saved);
+	next.close();
+});
