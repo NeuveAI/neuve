@@ -38,7 +38,7 @@ export function storageTool(manage: ManageStorage, approvals: Approvals, private
 		})],
 		tools: [defineTool({
 			...toolArguments(STORAGE_TOOL, schema),
-			description: "Inspect this host's worktrees and microVM sandboxes, choose storage folders, set a sandbox budget, turn microVMs on or off, prune clean items or purge after saving drafts. Inspect before cleanup. Only request changes the local owner asks for. Each change needs their approval. Report kept items and partial measurements. Never retry a declined action.",
+			description: "Inspect this host's worktrees and microVM sandboxes, choose storage folders, set a sandbox budget, turn microVMs on or off, prune clean items or purge after saving drafts. Only sandboxes count toward the budget. At the limit or with unknown usage, new sandbox starts are blocked. Running sandboxes can grow. Nothing is deleted automatically. Inspect before cleanup. Only request changes the local owner asks for. Each change needs their approval. Report kept items and partial measurements. Never retry a declined action.",
 			executionMode: "sequential",
 			replay: "unsafe",
 			async execute(command, api, context) {
