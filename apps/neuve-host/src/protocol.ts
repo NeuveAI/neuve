@@ -284,6 +284,30 @@ export type ProjectAccess = { direct: boolean; shares: Share[]; people: Person[]
 /** A host directory and the names of its immediate subfolders. Only the root has no parent. */
 export type FolderListing = { path: string; parent: string | null; folders: string[] };
 
+/** Git's registered folder and branch, matched to a work lane on this host. */
+export type StoredWorktree = {
+	key: string;
+	project: string;
+	channel: string;
+	chat: number | null;
+	folder: string;
+	path: string;
+	branch: string | null;
+	state: "ready" | "busy" | "external" | "locked" | "changed" | "missing";
+	bytes: number | null;
+};
+
+export type WorktreeStorage = {
+	folder: string | null;
+	worktrees: StoredWorktree[];
+	problem?: string;
+};
+
+export type WorktreeCleanup = {
+	removed: number;
+	kept: { path: string; reason: string }[];
+};
+
 export type VmGuest = {
 	/** Identifies this particular guest for cleanup, including its creation. */
 	key: string;

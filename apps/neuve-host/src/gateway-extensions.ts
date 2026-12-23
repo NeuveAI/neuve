@@ -17,7 +17,8 @@ import * as github from "./review-github";
 import { handoff, nativeHandoff, validateNative, pullHandoff } from "./review";
 import { failure, log } from "./log";
 import { runtimeHooks } from "./runtime-hooks";
-import { cleanupVms } from "./manage";
+import { cleanupVms, cleanupWorktrees } from "./manage";
+import { worktreeStorage } from "./worktree-storage";
 import { configureVm, vmStorage } from "./vm-storage";
 
 function owned(channel: string): void {
@@ -86,13 +87,16 @@ export async function dispatchGateway(
 		case "directory-storage":
 			await served.relocate(request.folder);
 			return settingsChanged?.();
+		case "worktree-storage":
+			return await worktreeStorage();
 		case "vm-storage":
 			return await vmStorage();
 		case "vm-configure":
 			await configureVm(request);
 			return settingsChanged?.();
+		case "worktree-cleanup":
 		case "vm-cleanup": {
-			const result = await cleanupVms(request);
+			const result = await (request.op === "vm-cleanup" ? cleanupVms(request) : cleanupWorktrees(request));
 			settingsChanged?.();
 			return result;
 		}

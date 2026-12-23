@@ -80,8 +80,8 @@ async function command(argv: string[]) {
 
 const dockerDisk = z.object({ id: z.string().min(1), bytes: z.int().nonnegative(), stopped: z.string() });
 
-const allocated = async (path: string) => z.int().nonnegative().parse(Number((await command(["du", "-sk", path])).split(/\s/)[0]) * 1024);
-const diskKey = (...identity: unknown[]) => createHash("sha256").update(JSON.stringify(identity)).digest("hex");
+export const allocated = async (path: string) => z.int().nonnegative().parse(Number((await command(["du", "-sk", path])).split(/\s/)[0]) * 1024);
+export const diskKey = (...identity: unknown[]) => createHash("sha256").update(JSON.stringify(identity)).digest("hex");
 
 /** Count allocated disk blocks, never the capacity advertised by a sparse disk. */
 async function measure(record: catalog.Listing, name: string, containers?: string) {

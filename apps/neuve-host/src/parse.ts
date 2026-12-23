@@ -151,6 +151,7 @@ const ExtensionHostRequestSchema = z.discriminatedUnion("op", [
 z.strictObject({ op: z.literal("folders"), path: folderPath.optional() }),
 z.strictObject({ op: z.literal("folder-pick"), path: folderPath.optional() }),
 z.strictObject({ op: z.literal("directory-storage"), folder: folderPath.nullable() }),
+z.strictObject({ op: z.literal("worktree-storage") }),
 z.strictObject({ op: z.literal("vm-storage") }),
 z.strictObject({
 	op: z.literal("vm-configure"),
@@ -159,7 +160,7 @@ z.strictObject({
 	budgetBytes: z.int().positive().nullable().optional(),
 }).refine(value => value.enabled !== undefined || value.folder !== undefined || value.budgetBytes !== undefined),
 z.strictObject({
-	op: z.literal("vm-cleanup"),
+	op: z.literal(["vm-cleanup", "worktree-cleanup"]),
 	action: vmAction,
 	targets: z.array(vmKey).min(1).max(4096),
 	confirm: z.literal(true).optional(),

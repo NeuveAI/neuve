@@ -17,7 +17,9 @@ import { open as openLog } from "../src/log";
 import { move, targets } from "../src/move";
 import { lanePreferences, saveCompute, saveLanePreferences } from "../src/preferences";
 import { GatewayClient } from "../src/private-gateway-client";
-import type { Settings } from "../src/protocol";
+import type { Settings, WorktreeStorage, WorktreeCleanup } from "../src/protocol";
+import { dispatchGateway } from "../src/gateway-extensions";
+import { HostRequestSchema } from "../src/parse";
 import { chatRefs, isolateName, leftBehind } from "../src/isolate";
 import { nativeHandoff, validateNative } from "../src/review";
 import { validatePath } from "../src/review-projects";
@@ -60,6 +62,85 @@ function owned(record: catalog.Listing, name = `chat-${ROOT_CONVERSATION_ID}`) {
 	catalog.write({ ...catalog.read(record.id), chatLanes: { ...catalog.read(record.id).chatLanes, [name]: lane } });
 	return lane;
 }
+
+const localOwner = { local: true, peer: false, user: "owner" };
+const storageCall = <T>(request: unknown, client = localOwner) => dispatchGateway(
+	client, HostRequestSchema.parse(request), "storage",
+	async () => { throw new Error("Reading storage must not start a worker."); },
+	async () => { throw new Error("Storage is a host operation."); },
+) as Promise<T>;
+const mapped = () => storageCall<WorktreeStorage>({ op: "worktree-storage" });
+const cleanup = (targets: string[], action: "prune" | "purge" = "prune") =>
+	storageCall<WorktreeCleanup>({ op: "worktree-cleanup", action, targets, ...(action === "purge" && { confirm: true }) });
+
+test("worktree storage maps the old and new folders with no VM, and never offers a supplied worktree for removal", async () => {
+	const { record, root, lanes, project } = await local();
+	const first = owned(record);
+	const folder = join(root, "new worktrees");
+	await mkdir(folder);
+	await setLanePreferences({ lanesFolder: folder });
+	const later = catalog.create(project, undefined, "later");
+	const second = owned(later, "chat-2");
+	const outside = join(root, "their worktree");
+	git(project, "worktree", "add", "-b", "someone/else", outside);
+	const given = await assign(catalog.create(project, undefined, "borrowed"), { name: "work", path: outside });
+	const data = await mapped();
+	expect(data.folder).toBe(folder);
+	expect(data.worktrees).toHaveLength(3);
+	const at = (path: string) => data.worktrees.find(item => item.path === path)!;
+	expect(at(first.path)).toMatchObject({ project, branch: first.branch, channel: record.name, chat: ROOT_CONVERSATION_ID, state: "ready", folder: lanes });
+	expect(at(first.path).bytes).toBeGreaterThan(0);
+	expect(at(second.path)).toMatchObject({ channel: later.name, chat: 2, state: "ready", folder });
+	expect(at(outside)).toMatchObject({ channel: given.name, state: "external", branch: "someone/else" });
+	expect((await cleanup([at(outside).key], "purge")).removed).toBe(0);
+	expect((await cleanup([at(first.path).key])).removed).toBe(1);
+	expect(existsSync(first.path)).toBe(false);
+	expect(git(project, "rev-parse", first.branch)).toBe(first.base);
+	expect(existsSync(second.path)).toBe(true);
+	expect(existsSync(outside)).toBe(true);
+	for (const client of [{ ...localOwner, peer: true }, { ...localOwner, local: false }, { ...localOwner, user: "member" }]) {
+		await expect(storageCall({ op: "worktree-storage" }, client)).rejects.toThrow("local owner");
+		await expect(storageCall({ op: "worktree-cleanup", targets: [at(second.path).key], action: "prune" }, client)).rejects.toThrow("local owner");
+	}
+});
+
+test("prune leaves a worktree draft and only a confirmed purge snapshots it, keeping the channel and branch", async () => {
+	const { record, project } = await local();
+	const { path, branch } = owned(record);
+	await writeFile(join(path, "draft"), "unsaved");
+	const { key } = (await mapped()).worktrees[0]!;
+	expect(HostRequestSchema.safeParse({ op: "worktree-cleanup", action: "purge", targets: [key] }).success).toBe(false);
+	expect(HostRequestSchema.safeParse({ op: "worktree-cleanup", action: "prune", targets: [path] }).success).toBe(false);
+	expect(await cleanup([key])).toMatchObject({ removed: 0, kept: [{ path }] });
+	expect(await readFile(join(path, "draft"), "utf8")).toBe("unsaved");
+	expect(git(project, "for-each-ref", "refs/neuve/snapshots/")).toBe("");
+	expect(await cleanup([key, key], "purge")).toEqual({ removed: 1, kept: [] });
+	expect(existsSync(path)).toBe(false);
+	expect(catalog.read(record.id).archived).toBeUndefined();
+	expect(git(project, "show", `refs/neuve/snapshots/${branch}:draft`)).toBe("unsaved");
+	expect(git(project, "rev-parse", `refs/neuve/snapshots/${branch}^`)).toBe(git(project, "rev-parse", branch));
+});
+
+test("changed, busy, replaced and locked worktrees survive cleanup even after being selected", async () => {
+	const { record, project } = await local();
+	const { path, branch } = owned(record);
+	const initial = (await mapped()).worktrees[0]!;
+	expect(catalog.lock(record.id)).toBe(true);
+	try {
+		expect((await mapped()).worktrees[0]?.state).toBe("busy");
+		expect((await cleanup([initial.key])).removed).toBe(0);
+	} finally { catalog.unlock(record.id); }
+	git(project, "worktree", "lock", path);
+	expect((await mapped()).worktrees[0]?.state).toBe("locked");
+	expect((await cleanup([initial.key], "purge")).removed).toBe(0);
+	git(project, "worktree", "unlock", path);
+	git(path, "switch", "-c", "another");
+	expect((await mapped()).worktrees[0]?.state).toBe("changed");
+	git(project, "worktree", "remove", path);
+	git(project, "worktree", "add", path, branch);
+	await expect(cleanup([initial.key], "purge")).rejects.toThrow("changed");
+	expect(existsSync(path)).toBe(true);
+});
 
 test("lane preferences choose new worktree locations and branch namespaces without moving old lanes", async () => {
 	const { record, root, lanes, project, home } = await local();

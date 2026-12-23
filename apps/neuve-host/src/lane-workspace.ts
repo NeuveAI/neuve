@@ -261,6 +261,17 @@ export async function stopLaneWorkspace(
 	});
 }
 
+/** A separate workspace can still be using a dormant channel's worktree. */
+export async function workspaceLanes() {
+	const paths = new Set<string>();
+	const root = await validationRoot();
+	if (root) for (const scratch of await workspaceDirectories(root)) {
+		const state = await readLaneWorkspace(root, scratch);
+		if (state) paths.add(state.lane);
+	}
+	return paths;
+}
+
 export async function stopLaneWorkspaces(lanes: readonly string[], onError?: (error: unknown) => void): Promise<void> {
 	if (lanes.length === 0) return;
 	const root = await validationRoot();

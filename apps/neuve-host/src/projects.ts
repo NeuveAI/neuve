@@ -64,25 +64,32 @@ export async function git(dir: string, args: GitCommand, config?: readonly strin
 	}
 }
 
-/** A channel's lanes in Git's worktree list: those in its lanes folder, and the worktree it was given. */
-export async function workLanes(project: string, folder: string | undefined, given?: { name: string; path: string }) {
-	const parent = folder === undefined ? undefined : await realpath(folder).catch((error: NodeJS.ErrnoException) => {
-		if (error.code !== "ENOENT") throw error;
-	});
-	if (parent === undefined && !given) return [];
+/** Git is the authority for the path, checked-out branch, and lock. Preserve paths containing newlines. */
+export async function gitWorktrees(project: string) {
 	const listed = await git(project, ["worktree", "list", "--porcelain", "-z"]);
 	if (listed.status !== 0) throw new Error(listed.stderr.trim() || "Could not read Git worktrees");
 	return listed.stdout.split("\0\0").flatMap(block => {
 		const [worktree, ...fields] = block.split("\0");
 		if (!worktree?.startsWith("worktree ")) return [];
-		const path = worktree.slice("worktree ".length);
-		const lane = path === given?.path ? given : folder !== undefined && dirname(path) === parent ? { name: basename(path), path: join(folder, basename(path)) } : undefined;
-		if (!lane) return [];
 		return [{
-			...lane,
+			path: worktree.slice("worktree ".length),
 			head: fields.find(field => field.startsWith("HEAD "))?.slice("HEAD ".length),
 			branch: fields.find(field => field.startsWith("branch refs/heads/"))?.slice("branch refs/heads/".length),
+			...(fields.some(field => field === "locked" || field.startsWith("locked ")) && { locked: true }),
 		}];
+	});
+}
+
+/** A channel's lanes in Git's worktree list: those in its lanes folder, and the worktree it was given. */
+export async function workLanes(project: string, folder: string | undefined, given?: { name: string; path: string }, listed?: Awaited<ReturnType<typeof gitWorktrees>>) {
+	const parent = folder === undefined ? undefined : await realpath(folder).catch((error: NodeJS.ErrnoException) => {
+		if (error.code !== "ENOENT") throw error;
+	});
+	if (parent === undefined && !given && !listed) return [];
+	return (listed ?? await gitWorktrees(project)).flatMap(({ path, ...registration }) => {
+		const lane = path === given?.path ? given : folder !== undefined && dirname(path) === (parent ?? folder)
+			? { name: basename(path), path: join(folder, basename(path)) } : undefined;
+		return lane ? [{ ...lane, ...registration }] : [];
 	});
 }
 

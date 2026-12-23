@@ -52,7 +52,7 @@ export type Listing = {
 	vmStore?: string;
 	model?: ModelRef;
 	/** A fork's starting lane, which its root chat records only when its pi state is created. */
-	lane?: { name: string; path: string; base: string };
+	lane?: { name: string; path: string; base: string; managed?: true };
 	/** Only worktrees the host provisioned for chat admission; archive may remove these folders. */
 	chatLanes?: Record<string, { path: string; branch: string; base: string }>;
 	created: number;

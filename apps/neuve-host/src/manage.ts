@@ -27,9 +27,10 @@ import { refusal } from "./http";
 import { models as providers } from "./keys";
 import { preference } from "./preferences";
 import { checkout, git, workLanes } from "./projects";
-import { isInactive, type HostRequest, type VmCleanup } from "./extension-protocol";
+import { isInactive, type HostRequest, type VmCleanup, type WorktreeCleanup } from "./extension-protocol";
 import { failure, log } from "./log";
 import { stopLaneWorkspaces } from "./lane-workspace";
+import { worktreeInventory, selectedLane } from "./worktree-storage";
 
 export function parseModel(value: string): ModelRef {
 	const split = value.indexOf("/");
@@ -145,6 +146,7 @@ export async function fork(id: string, author: string): Promise<catalog.Listing>
 		? {
 			name: changes.lane,
 			path,
+			managed: true as const,
 			// The source's comparison base includes its work in the fork's Diff.
 			base: changes.against ?? changes.base,
 		}
@@ -384,37 +386,72 @@ async function disposeLanes(record: catalog.Listing): Promise<string[]> {
 		retained(folder, error);
 		return [];
 	});
-	for (const { name, path, branch } of lanes) {
-		if (!existsSync(path)) continue;
-		try {
-			if (branch !== `${record.prefix}/${name}`) throw new Error("The work lane's Git registration changed, so it was kept");
-			// A merge, cherry-pick or revert in progress lives in Git's own state, which removal would drop, even with no file changed.
-			for (const ref of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"]) {
-				if ((await git(path, ["rev-parse", "--quiet", "--verify", ref])).status === 0) throw new Error(`The lane has a ${ref.split("_")[0]!.toLowerCase().replace("cherry", "cherry-pick")} in progress, so it was kept`);
-			}
-			// A cherry-pick or revert series paused between commits, or a stopped git am, keeps only a folder in Git's state.
-			for (const state of ["sequencer", "rebase-apply"]) {
-				const found = await git(path, ["rev-parse", "--path-format=absolute", "--git-path", state]);
-				if (found.status !== 0 || existsSync(found.stdout.trim())) throw new Error("The lane has a cherry-pick, revert or git am in progress, so it was kept");
-			}
-			// Do not let status.showUntrackedFiles=no hide work from Git's removal check.
-			const visible = ["status.showUntrackedFiles=normal"];
-			const status = await git(path, ["status", "--porcelain", "--untracked-files=all"], visible);
-			if (status.status !== 0) throw new Error(status.stderr.trim() || "Git could not read the work lane's status");
-			const snapshot = status.stdout.trim() ? await snapshotLane(record.project, path, branch) : undefined;
-			const removed = await git(record.project, ["worktree", "remove", ...(snapshot ? ["--force"] : []), "--", path], visible);
-			if (removed.status !== 0) {
-				// The work is still in the lane, so its snapshot is not needed.
-				if (snapshot) await git(record.project, ["update-ref", "-d", `refs/neuve/snapshots/${branch}`, snapshot]);
-				throw new Error((removed.stderr || removed.stdout).trim() || "Git could not remove the work lane");
-			}
-			if (existsSync(path)) throw new Error("Git reported removal but the work lane folder remains");
-			log("info", "lane.removed", { channel: record.id, path, branch, ...(snapshot ? { snapshot } : {}) });
-		} catch (error) {
-			retained(path, error);
-		}
+	for (const lane of lanes) {
+		if (!existsSync(lane.path)) continue;
+		try { await disposeLane(record, lane, "purge"); }
+		catch (error) { retained(lane.path, error); }
 	}
 	return kept;
+}
+
+async function disposeLane(record: catalog.Listing, { name, path, branch, locked }: Awaited<ReturnType<typeof workLanes>>[number], action: "prune" | "purge") {
+	if (locked) throw new Error("This worktree is locked.");
+	if (branch !== `${record.prefix}/${name}`) throw new Error("The work lane's Git registration changed, so it was kept");
+	// A merge, cherry-pick or revert in progress lives in Git's own state, which removal would drop, even with no file changed.
+	for (const ref of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"]) {
+		if ((await git(path, ["rev-parse", "--quiet", "--verify", ref])).status === 0) throw new Error(`The lane has a ${ref.split("_")[0]!.toLowerCase().replace("cherry", "cherry-pick")} in progress, so it was kept`);
+	}
+	// A cherry-pick or revert series paused between commits, or a stopped git am, keeps only a folder in Git's state.
+	for (const state of ["sequencer", "rebase-apply"]) {
+		const found = await git(path, ["rev-parse", "--path-format=absolute", "--git-path", state]);
+		if (found.status !== 0 || existsSync(found.stdout.trim())) throw new Error("The lane has a cherry-pick, revert or git am in progress, so it was kept");
+	}
+	// Do not let status.showUntrackedFiles=no hide work from Git's removal check.
+	const visible = ["status.showUntrackedFiles=normal"];
+	const status = await git(path, ["status", "--porcelain", "--untracked-files=all"], visible);
+	if (status.status !== 0) throw new Error(status.stderr.trim() || "Git could not read the work lane's status");
+	if (action === "prune" && status.stdout.trim()) throw new Error("The worktree has unsaved changes. Purge can save them first.");
+	const snapshot = status.stdout.trim() ? await snapshotLane(record.project, path, branch) : undefined;
+	const removed = await git(record.project, ["worktree", "remove", ...(snapshot ? ["--force"] : []), "--", path], visible);
+	if (removed.status !== 0) {
+		// The work is still in the lane, so its snapshot is not needed.
+		if (snapshot) await git(record.project, ["update-ref", "-d", `refs/neuve/snapshots/${branch}`, snapshot]);
+		throw new Error((removed.stderr || removed.stdout).trim() || "Git could not remove the work lane");
+	}
+	if (existsSync(path)) throw new Error("Git reported removal but the work lane folder remains");
+	log("info", "lane.removed", { channel: record.id, path, branch, ...(snapshot ? { snapshot } : {}) });
+}
+
+/** The channel claim excludes a worker starting between the final check and Git's removal. */
+export async function cleanupWorktrees({ targets, action, confirm }: Extract<HostRequest, { op: "worktree-cleanup" }>): Promise<WorktreeCleanup> {
+	if (action === "purge" && !confirm) throw new Error("Confirm the purge first.");
+	const selected = new Set(targets);
+	const entries = (await worktreeInventory(false)).entries.filter(({ item }) => selected.has(item.key));
+	if (selected.size !== entries.length) throw new Error("Storage has changed. Check the selected worktrees again.");
+	const result: WorktreeCleanup = { removed: 0, kept: [] };
+	for (const { id, item: { key, path, state } } of entries) {
+		try {
+			if (state !== "ready") throw new Error(`The worktree is ${state}.`);
+			const { outcome } = await cleaning.run({
+				scope: "worktree-cleanup", key: `${action}:${key}`,
+				run: async () => {
+					if (!catalog.lock(id)) throw new Error("This channel is busy.");
+					try {
+						const record = catalog.read(id);
+						const lane = await selectedLane(record, key);
+						await disposeLane(record, lane, action);
+						return { kind: "succeeded", value: {} };
+					} finally { catalog.unlock(id); }
+				},
+			});
+			if (outcome.kind === "failed") throw outcome.error;
+			result.removed++;
+		} catch (error) {
+			result.kept.push({ path, reason: error instanceof Error ? error.message : "Could not remove this worktree." });
+		}
+	}
+	log("info", "worktree.cleanup", { action, removed: result.removed, kept: result.kept.length });
+	return result;
 }
 
 /**
