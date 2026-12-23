@@ -572,7 +572,7 @@ export const OUTBOX_SCRIPT = [
 	'	if [ -n "${3-}" ] || [ -s "$log" ] || [ "$offset" != "$mark" ]; then',
 	'		if [ -f "$log" ] && [ ! -L "$log" ]; then',
 	'			last=$(tail -n 1 "$log") || exit 1',
-	'			[ -z "${3-}" ] || end=$(tail -c 1 "$log") || exit 1',
+	'			end=$(tail -c 1 "$log") || exit 1',
 	'		else',
 	// A failed shell test cannot distinguish a missing log from a permission error.
 	`			bun --no-env-file -e 'if (require("fs").lstatSync(process.argv[1], { throwIfNoEntry: false })) process.exit(1)' -- "$log" 2>/dev/null || exit 1`,
@@ -590,7 +590,7 @@ export const OUTBOX_SCRIPT = [
 	'$last',
 	'EOF',
 	// Git can append a rollback to a torn line, then fail to save the confirmation in config.
-	'		if [ -z "${end-}" ]; then',
+	'		if [ -z "${3-}" ] || [ -z "$end" ]; then',
 	'			if [ "${last##*\tneuve rollback }" = "$tip" ]; then continue; fi',
 	'			if [ "$new" = "$tip" ]; then case "$mark" in ("$last"*) continue ;; esac; fi',
 	'		fi',
@@ -601,7 +601,7 @@ export const OUTBOX_SCRIPT = [
 	'			fi',
 	'		fi',
 	// A complete push can follow a torn entry on the same line. Save it and ask for a retry.
-	'		if [ "$new" != "$tip" ]; then',
+	'		if [ "$new" != "$tip" ] || [ -n "$end" ]; then',
 	'			case "$last" in',
 	'				(*" $tip "*"\tpush") [ -e "$lock" ] || [ -L "$lock" ] || printf "%s %s refused\\n" "$ref" "$tip" ;;',
 	'			esac',
@@ -613,24 +613,20 @@ export const OUTBOX_SCRIPT = [
 	'			printf "%s %s %0*d\\n" "$ref" "$tip" "${#tip}" 0',
 	'			continue',
 	'		fi',
-	// Only a rollback after the confirmed entry can change the base for a later push.
-	`		base=$(LC_ALL=C MARK="$mark" awk '
-			$0 == ENVIRON["MARK"] { base = $2 }
-			(base != "" || ENVIRON["MARK"] == "") && /\tneuve rollback [0-9a-f]+$/ { base = $NF }
-			END { print base }
+	// A rewrite needs an unbroken run of receive-pack's "push" entries from a known base.
+	// An update-ref (including a torn rollback) is never itself a push.
+	'		case "$last" in (*"\tpush") ;; (*) continue ;; esac',
+	'		[ "$mark" != "tip $tip" ] || continue',
+	`		old=$(LC_ALL=C MARK="$mark" TIP="$tip" awk '
+			BEGIN { mark = ENVIRON["MARK"]; tip = ENVIRON["TIP"] }
+			(mark != "" && $0 == mark) || (NR == 1 && mark == "" && $1 ~ /^0+$/) { known = 1; base = prev = $2 }
+			known && length($NF) == length(tip) && /\tneuve rollback [0-9a-f]+$/ { base = prev = $NF; next }
+			!known || NR == 1 || (mark != "" && $0 == mark) { next }
+			$1 != prev || length($2) != length(tip) || !/^[^\t]*\tpush$/ { base = "" }
+			{ prev = $2 }
+			END { if (prev == tip) print base }
 		' "$log") || exit 1`,
-	'		if [ -n "$base" ]; then',
-	'			old=$base',
-	'		elif [ -n "$mark" ]; then',
-	// A saved commit alone can suppress a replay. Only a matching log entry can establish a rewrite.
-	'			[ "$mark" != "tip $tip" ] || continue',
-	'			old=$(printf "%0*d" "${#tip}" 0)',
-	'		else',
-	'			read -r first next rest <<EOF',
-	'$(head -n 1 "$log")',
-	'EOF',
-	'			if [ -n "$(printf %s "$first" | tr -d 0)" ]; then old=$first; else old=$next; fi',
-	'		fi',
+	'		[ -n "$old" ] || old=$(printf "%0*d" "${#tip}" 0)',
 	'	else',
 	'		old=$(printf "%0*d" "${#tip}" 0)',
 	'	fi',

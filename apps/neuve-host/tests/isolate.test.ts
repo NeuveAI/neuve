@@ -990,30 +990,47 @@ async function withPublishedLane(check: (lane: Awaited<ReturnType<typeof publish
 	});
 }
 
-test.each(["status", "push"])("a rollback supersedes an older confirmation even when Git config is locked (%s)", async state => {
+test.each([
+	["intact", "status"], ["intact", "push"],
+	["torn", "status"], ["torn", "two pushes"], ["missing newline", "two pushes"],
+	["first torn", "status"], ["first torn", "two pushes"],
+])("a rollback with Git config locked cannot authorize a rewrite (%s, %s)", async (record, operation) => {
 	await withPublishedLane(async lane => {
 		const { git, remote, folder, path, branch, ref, original, run } = lane;
 		lane.reclaim(true);
-		await run("git commit -qm accepted --allow-empty && git push -q");
-		expect(git(remote, "rev-parse", ref)).not.toBe(original);
-		const changed = git(folder, "commit-tree", original + "^{tree}", "-p", original, "-m", "teammate rewrite");
+		if (record === "first torn") {
+			await run("printf 'in use' > .git/neuve-outbox/config.lock");
+		} else {
+			await run("git commit -qm accepted --allow-empty && git push -q");
+			expect(git(remote, "rev-parse", ref)).not.toBe(original);
+		}
+		const changed = git(folder, "commit-tree", original + "^{tree}", "-m", "teammate rewrite");
 		git(folder, "push", "-q", "--force", "origin", changed + ":" + ref);
 		expect(git(folder, "rev-parse", "refs/remotes/origin/" + branch)).toBe(changed);
 		const outbox = join(path, ".git", "neuve-outbox");
 		const lock = join(outbox, "config.lock");
-		await writeFile(lock, "in use");
+		if (record === "first torn") expect(git(outbox, "config", "--default", "", "--get", "neuve." + ref + ".forwarded")).toBe("");
+		else await writeFile(lock, "in use");
 		const first = await run("git commit -qm rejected --allow-empty && git push -q");
 		expect(first).toContain("The host could not push");
 		expect(git(outbox, "rev-parse", ref)).toBe(changed);
 		expect(await readFile(lock, "utf8")).toBe("in use");
 		await rm(lock);
+		if (record !== "intact") {
+			const file = join(outbox, "logs", ref);
+			const log = await readFile(file, "utf8");
+			const suffix = " " + changed + "\n";
+			expect(log).toEndWith("\tneuve rollback" + suffix);
+			await writeFile(file, log.slice(0, record === "missing newline" ? -1 : -suffix.length));
+		}
 		const later = git(folder, "commit-tree", original + "^{tree}", "-p", changed, "-m", "teammate advances");
 		git(folder, "push", "-q", "origin", later + ":" + ref);
-		const command = state === "push" ? "git commit -qm ordinary --allow-empty && git push -q" : "git status --short";
+		const push = "git commit -qm ordinary --allow-empty && git push -q";
+		const command = operation === "status" ? "git status --short" : operation === "push" ? push : push + " && " + push;
 		const output = await run("git reset -q --hard " + changed + " && " + command);
 		expect(git(remote, "rev-parse", ref)).toBe(later);
-		if (state === "push") expect(output).toContain("The host could not push");
-		else expect(output).toBe("");
+		if (operation === "status") expect(output).toBe("");
+		else expect(output).toContain("The host could not push");
 	});
 });
 
