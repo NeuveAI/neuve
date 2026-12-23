@@ -4,7 +4,7 @@ A person writes in a thread and an agent works in the chat's work lane, on the m
 
 ## Sub-features
 
-- **A chat and its work lane.** The lane is a Git worktree on a branch of the channel, started from the checkout's current commit.
+- **A chat and its work lane.** The agent works on its own branch, in a Git worktree or in the chat's own isolate.
 - **Questions.** A run that waits for the person's answer marks the chat, and the channel's row in the sidebar.
 - **Permission requests.** A runtime with tools of its own asks before a piece of its own work, in an attended chat.
 - **Archive and return.** Archiving a channel removes the lanes the host made in it and keeps their branches. Uncommitted work is saved first, and comes back when the channel is unarchived and the chat runs again.
@@ -13,6 +13,7 @@ A person writes in a thread and an agent works in the chat's work lane, on the m
 ## How a person reaches it
 
 - Write in a thread of a coding channel in Ace. Choose the model in the composer.
+- To [work together in a hosted workspace](hosted-workspace.md), open the team's link. Archive and review cards below are available on a personal host.
 - Answer a question or a request on its card in the chat.
 
 ## How an agent reaches it
@@ -22,7 +23,7 @@ A person writes in a thread and an agent works in the chat's work lane, on the m
 
 ## What shows it worked
 
-- The agent's changes are in the lane's worktree, which `git worktree list` shows.
+- The channel's Diff shows the agent's changes. On a host using worktrees, `git worktree list` shows the lane.
 - While a chat waits, its channel's row in the sidebar carries a mark labelled "Needs you: the agent is waiting for your answer". It lifts when the person answers.
 - After a channel is archived, each lane's branch is still there. Once it is unarchived, running a chat again brings its lane back with its uncommitted work.
 
@@ -40,4 +41,5 @@ A person writes in a thread and an agent works in the chat's work lane, on the m
 
 - [Chats, questions and permission requests](../../state-flows/ace/ace.md#chats-questions-and-permission-requests).
 - [Work lanes](../../state-flows/ace/ace.md#work-lanes).
+- [A hosted turn](../../state-flows/ace/hosted-workspace.md#a-hosted-turn).
 - [Accounts and runtimes](../../state-flows/ace/ace.md#accounts-and-runtimes).

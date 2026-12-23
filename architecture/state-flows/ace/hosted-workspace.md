@@ -1,0 +1,97 @@
+# Hosted workspace
+
+[Work together in a hosted workspace](../../feature-map/ace/hosted-workspace.md) follows one project through one team's HTTPS address. The [hosted workspace decision](../../../process/decisions.md#hosted-workspaces) puts the shared sandbox on the server even when just one person is present. The browser watches the work. The channel worker owns the session, agent loop and model calls. Each chat gets its own guest for shell and file tools.
+
+## Sign-in and membership
+
+```mermaid
+stateDiagram-v2
+    [*] --> Checking : open team or channel link
+    Checking --> Connected : valid member session
+    Checking --> SignIn : no session
+    SignIn --> Connected : provider verifies a member
+    SignIn --> Denied : account outside the team
+    Denied --> SignIn : try another account
+    Connected --> Checking : reconnect
+    Connected --> SignIn : sign out, expiry or removal
+```
+
+| Stage | Receives | Produces | Passes on | What changes the path |
+| --- | --- | --- | --- | --- |
+| Open | A browser visit or a link pasted into local Ace | The team's origin and optional channel | The browser checks `/ws` | A hosted sign-in response offers the configured provider. A network failure waits for the server |
+| Admit | A browser-bound callback and a GitHub account number or OpenID Connect issuer and subject | A session for a member | The gateway identifies the person on the socket | A callback is spent once. An unknown account gets no session |
+| Open the project | A live session | This project's hosted channels | The requested channel, or the last one for a plain address | A broken or inaccessible channel link opens nothing. A different person signing in clears the previous person's drafts |
+| Revoke | Sign-out, expiry or a membership change | Closed sockets | Sign-in on the next visit | Sign-out ends one session. Removal ends all sessions for that identity. Restarting the controller ends every session |
+
+| Behaviour | How to reach it | Shows it working | Shows it broken | Rests on |
+| --- | --- | --- | --- | --- |
+| The local app opens the same destination without handing over local access | Paste a link on Welcome or in Team settings | A separate browser page opens at the team's address | [Team link checks](../../../apps/app/tests/team-link.test.tsx) cover rejected links and the browser opener | [`parseTeamLink`](../../../apps/app/src/team-link.ts) and [OpenTeamLink](../../../apps/app/src/team-setup.tsx) |
+| Account names and links grant nothing | Try a different account, then return to the same link | Only the admitted identity sees the channel | [Callback and identity checks][login-tests] and [linked channel and draft checks][app-tests] | [`hostedAccess`][login] and [`enter` in the browser](../../../apps/app/src/hosted.ts) |
+| The team owner confirms the account before admitting a person | Choose **Invite teammate**, find the GitHub account and confirm it | Membership survives restart. A reused username inherits no access | [Confirmation and removal checks](../../../apps/app/tests/team-members.test.tsx) and [roster checks][login-tests] | [`githubMembers`](../../../apps/neuve-cli/src/hosted-members.ts) binds the roster to owner, origin and project |
+| Revocation reaches open pages | Remove a teammate in Ace or replace the operator's membership list | That person's sockets close. Other members stay connected | [Session replacement and expiry checks][login-tests] | [`refresh`][login] and [gateway session checks][gateway] |
+
+## A hosted turn
+
+```mermaid
+flowchart TD
+    A["Signed-in member"] -->|message| B{"Asks an agent?"}
+    B -->|Chat only| C["Channel history"]
+    B -->|request| D["Check channel access and team model"]
+    D -->|refusal| E["Keep the draft"]
+    D -->|accepted turn| F["Channel worker"]
+    F -->|unattended command needs permission| I["Skip command"]
+    I -->|explain why| F
+    F -->|question or attended approval| G["Waiting for an answer"]
+    G -->|permitted answer| F
+    F -->|shell or file call| H["Chat's guest"]
+    H -->|tool result| F
+    F -->|events and result| C
+    C -->|history on reconnect| A
+```
+
+| Stage | Receives | Produces | Passes on | What changes the path |
+| --- | --- | --- | --- | --- |
+| Authorize | A session and an action on a channel | A request attributed to the verified person | The channel checks who may act | The creator owns the channel. Only the owner can change Agent access. Teammates can always use Chat |
+| Choose a model | A requested model or the team default | An allowed endpoint | The worker checks the route again before dispatch | A missing policy or withdrawn route blocks model work. Chat history remains available |
+| Run | An admitted request | Events in the channel log | Updates to everyone watching | An attended turn can wait for a decision. [Unattended agents skip commands that need permission](../../../packages/channel/src/approvals.ts). Turning off Agent access restricts the next action. [Plan starts](ace.md#the-agents-of-an-approved-plan) have a separate rule |
+| Disconnect | A closed connection | Its watches stop | A member reconnects to the stored history and live updates | The worker retires only when idle. Reopening a channel submits no new turn |
+
+| Behaviour | How to reach it | Shows it working | Shows it broken | Rests on |
+| --- | --- | --- | --- | --- |
+| Membership and Agent access are separate | As a teammate, ask before and after the owner enables Agent access | Chat works both times. Asking, stopping and answering require access | [Verified author, command denial and stop checks][gateway-tests] | [`requireHostedAccess`](../../../apps/neuve-host/src/hosted-access.ts) and [`#mayInvoke` in the channel](../../../packages/channel/src/channel.ts) |
+| Personal accounts never supply a missing team model | Withdraw an endpoint, then restore policy and choose **Check again** | A refused prompt stays editable. Further tool rounds cannot use the withdrawn route | [Model checks](../../../apps/neuve-cli/tests/workspace-models.test.ts), [dispatch checks](../../../packages/channel/tests/routing.test.ts) and [draft checks][app-tests] | [Managed routes](../../decisions/0008-model-routes-and-budgets.md#choose-a-deployment) |
+| An accepted turn outlives the browser | Close the last page during work and reopen the same channel link | The result or pending request appears in the same conversation | A premature `worker.exit` with reason `idle` while work is live. [Gateway checks][gateway-tests] exercise replay and permissions on reconnect | [`serve` and idle retirement][worker]. The [deployment check](../../../docs/hosted-workspace.md#linux-service) exercises the whole route |
+
+## The chat's guest
+
+```mermaid
+stateDiagram-v2
+    [*] --> Waiting : first call
+    Waiting --> Running : grant and verified boot
+    Waiting --> Failed : guest cannot start
+    Running --> Stopped : idle after the last call
+    Stopped --> Waiting : next call reuses disk
+    Stopped --> Removed : teardown saves work
+    Stopped --> Kept : work cannot be saved
+```
+
+| Stage | Receives | Produces | Passes on | What changes the path |
+| --- | --- | --- | --- | --- |
+| Start | Calls for one chat | One guest after an agent pool grant | Tools operate on the assigned checkout or lane | Concurrent starts share the guest. Failure runs no command in a host folder |
+| Save | Shell completion or the end of the turn | Commits and a working tree sent through the door | Git refs for the chat and its Diff | Idle stops the VM and retains its disk. [Lane teardown](ace.md#work-lanes) removes it only after saving work |
+| Recover | Retained project, refs, channel state and disks | One controller with the same history | A new worker stops leftover guests before serving the channel | Failed recovery stops that worker. [Controller replacement](../../../docs/hosted-workspace.md#replace-or-roll-back-the-controller) requires a drain and fresh sign-in |
+
+| Behaviour | How to reach it | Shows it working | Shows it broken | Rests on |
+| --- | --- | --- | --- | --- |
+| Guest tools stay isolated | Start two chats on the [Linux service](../../../docs/hosted-workspace.md#linux-service) | Separate guests with no network or controller credentials. No host fallback | [Guest and boot checks][runtime-tests] and [refused host conversion](../../../apps/neuve-host/tests/chat-lanes.test.ts) | [Guest launcher](../../../apps/neuve-host/guest/guest.py) and [`requireHostedIsolation`](../../../apps/neuve-host/src/host-config.ts) |
+| A hosted agent can read scope and record proof for its lane | Run `neuve query`, `neuve proof record` or `neuve proof list` there | The controller handles the request. [Final review belongs to the operator](../../../docs/hosted-workspace.md#review-and-publication). Guest review and feedback commands are unavailable | [Guest command checks][guest-tests] | [`answerNeuve`](../../../apps/neuve-host/src/isolate-neuve.ts) |
+| Idle and replacement preserve files | Edit a file, let the guest stop and resume the chat | The file returns on the next boot. A refused snapshot leaves the disk in place, including when a linked checkout could hold more work | [Idle and snapshot checks][guest-tests], [replacement check][runtime-tests], `isolate.kept` or `isolate.recover.failed` | [`idle`, `teardown` and `recover`](../../../apps/neuve-host/src/isolate.ts) and [worker startup][worker] |
+
+[login]: ../../../apps/neuve-cli/src/hosted-access.ts
+[login-tests]: ../../../apps/neuve-cli/tests/hosted-access.test.ts
+[app-tests]: ../../../apps/app/tests/hosted.test.tsx
+[gateway]: ../../../apps/neuve-host/src/gateway.ts
+[gateway-tests]: ../../../apps/neuve-host/tests/hosted-gateway.test.ts
+[worker]: ../../../apps/neuve-host/src/worker.ts
+[guest-tests]: ../../../apps/neuve-host/tests/isolate.test.ts
+[runtime-tests]: ../../../apps/neuve-host/tests/isolate-runtime.test.ts

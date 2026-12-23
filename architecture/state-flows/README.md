@@ -22,6 +22,7 @@ The flows are grouped by product, as the [feature map](../feature-map/README.md)
 
 | Flow | Covers |
 | --- | --- |
+| [Hosted workspace](ace/hosted-workspace.md) (crosses into Neuve) | Team links, sign-in, membership, Agent access, team models, disconnects and each chat's guest |
 | [Ace](ace/ace.md) (crosses into Neuve) | Plans and their agents, chats, work lanes and the engine. The engine also admits Neuve's heavy work |
 
 ## How to read a part
@@ -59,7 +60,10 @@ Start here when a measurement or a person reports that something got worse. The 
 | A commit was made and the next review has no caller rows or search excerpts | [Start a review](../feature-map/neuve/start-a-review.md) | [Flow from a commit to prepared data](neuve/graph-and-search.md#flow-from-a-commit-to-prepared-data) | A review searches nothing, and a reading waits only so long for relations not yet stored. At commit time relations are skipped off a branch tip, and hybrid preparation is off unless the settings turn it on |
 | "work may have been duplicated" appears | [Run heavy work within capacity](../feature-map/neuve/run-within-capacity.md) | [The boundary to Graph](neuve/graph-and-search.md#the-boundary-to-graph) | The machine's engine could not hold a shared-work claim. The work ran anyway |
 | A unit shows as waiting on a person, or stops waiting, with no new decision | [See what a batch needs](../feature-map/neuve/see-what-a-batch-needs.md) | [Batch overview](neuve/review-desk.md#batch-overview), then [Dispositions](neuve/records.md#dispositions) | What waits is read from Records' judgement against the unit's current lane |
-| A plan's agent does not start | [Plan work and have agents build it](../feature-map/ace/plan-and-build.md) | [The agents of an approved plan](ace/ace.md#the-agents-of-an-approved-plan) | Its start is held for work that has not landed, it is queued for a place from the engine, or the channel is shared |
+| A teammate can open the link but cannot see the channel | [Hosted workspace](../feature-map/ace/hosted-workspace.md) | [Sign-in and membership](ace/hosted-workspace.md#sign-in-and-membership) | Opening the link and admission to the project are separate |
+| A member can chat but cannot ask an agent | [Hosted workspace](../feature-map/ace/hosted-workspace.md) | [A hosted turn](ace/hosted-workspace.md#a-hosted-turn) | The channel checks Agent access and the service checks the team model |
+| A hosted agent loses a file after a restart | [Hosted workspace](../feature-map/ace/hosted-workspace.md) | [The chat's guest](ace/hosted-workspace.md#the-chats-guest) | An idle stop keeps the disk. Teardown must save work before removal |
+| A plan's agent does not start | [Plan work and have agents build it](../feature-map/ace/plan-and-build.md) | [The agents of an approved plan](ace/ace.md#the-agents-of-an-approved-plan) | Its start is held for work that has not landed, it is queued for a place from the engine, or Agent access is on |
 | A work lane or its uncommitted work is gone after an archive | [Work with an agent in a thread](../feature-map/ace/work-in-a-thread.md) | [Work lanes](ace/ace.md#work-lanes) | Uncommitted work is saved as a snapshot before a lane is removed, and restored when its chat runs again |
 | Two measurement rounds differ and nobody can say whether it matters | [Start a review](../feature-map/neuve/start-a-review.md) | [Judging a measurement](neuve/review-pipeline.md#judging-a-measurement) | The written rule and main's spread from run to run |
 
