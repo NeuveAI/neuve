@@ -1,5 +1,5 @@
 // The real pipe and socket must enforce each chat's boundary without an Apple container.
-import { expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test, vi } from "bun:test";
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -2193,10 +2193,16 @@ test.each(["finishes", "stalls"])("shutdown stops the guest after an idle draft 
 			await arrived.promise;
 			if (outcome === "finishes") {
 				idle.push(set.idle(1));
-				const closing = set.close(10_000);
-				await Bun.sleep(2_250);
-				release.resolve();
-				await closing;
+				// Cross the server's two-second stop deadline without charging Git for host load.
+				vi.useFakeTimers();
+				try {
+					const closing = set.close(10_000);
+					vi.advanceTimersByTime(2_250);
+					release.resolve();
+					await closing;
+				} finally {
+					vi.useRealTimers();
+				}
 				expect(saved && git(folder, "show", `${saved}:note`)).toBe("draft");
 				expect(warnings).toEqual([]);
 			} else {
