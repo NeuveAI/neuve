@@ -28,7 +28,8 @@ export const MessageEntry = defineEntry<{ author: string; text: string }>("ace.m
  */
 export const StopEntry = defineEntry<{ author: string }>("ace.stopped");
 
-export function stop(author: string, timestamp: number, people?: People) {
+export function stop(author: string, timestamp: number, hosted: boolean, saved?: string) {
+	const name = hosted && !isAgent(author) ? validLabel(saved) ?? unnamed : author;
 	return {
 		kind: StopEntry.kind,
 		data: { author } satisfies JsonObject,
@@ -36,7 +37,7 @@ export function stop(author: string, timestamp: number, people?: People) {
 			{
 				role: "user",
 				content:
-					`[${display(author, people)} stopped your previous run before it finished. Anything it was doing when stopped may not have completed.]`,
+					`[${name} stopped your previous run before it finished. Anything it was doing when stopped may not have completed.]`,
 				timestamp,
 			} satisfies UserMessage,
 		],

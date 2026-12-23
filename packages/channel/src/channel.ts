@@ -311,8 +311,8 @@ export class Channel {
 			canInvoke: (author, shared) => this.#canInvoke(author, shared),
 			admit: (chat, action) => this.#admitted(chat, action),
 			submitInput: this.submitInput.bind(this),
-			stop: async (chat, by, at, requestId) =>
-				this.#stopChat(await this.#conversation(chat), requestId ? { by, at, requestId } : undefined, true),
+			stop: async (chat, by, at, requestId, label) =>
+				this.#stopChat(await this.#conversation(chat), requestId ? { by, at, requestId, label } : undefined, true),
 			host: options.build,
 		});
 		this.#approvals = approvals;
@@ -842,7 +842,8 @@ export class Channel {
 					const plan = await this.#plans.approve(this.#harness, id, request.plan, request.hash, request.author, context,
 						async (tx, stored, approved) => {
 							// Pi publishes the previous settings commit before running this transaction.
-							admission = this.#builds.approve(tx, id, stored.plan.hash, { stored, approved });
+							const label = room.label(approved.by, this.#options.people);
+							admission = this.#builds.approve(tx, id, stored.plan.hash, { stored, approved, ...(label && { label }) });
 							await admission;
 							exit = await requestPlanExit(tx, id, { plan: stored.plan.id, hash: stored.plan.hash });
 						});
@@ -898,7 +899,7 @@ export class Channel {
 				await this.#mayInvoke(request.author);
 				const conversation = await this.#conversation(request.chat);
 				return this.#stopChat(conversation, this.#runs.has(conversation.id)
-					? { by: request.author, at: Date.now() } : undefined);
+					? { by: request.author, at: Date.now(), label: room.label(request.author, this.#options.people) } : undefined);
 			}
 			case "build-merge":
 				this.#author(request.author);
@@ -909,7 +910,7 @@ export class Channel {
 				this.#author(request.author);
 				if (room.isAgent(request.author)) throw new ChannelRefusal("person_required", "Only a person can stop the plan's agents.");
 				await this.#mayInvoke(request.author);
-				return this.#builds.stop(request.build, request.author);
+				return this.#builds.stop(request.build, request.author, room.label(request.author, this.#options.people));
 			case "kill":
 				this.#author(request.author);
 				await this.#mayInvoke(request.author);
@@ -1295,9 +1296,10 @@ export class Channel {
 		await this.#flushPlanDeliveries();
 		if (!author) return;
 		const at = Date.now();
+		const label = room.label(author, this.#options.people);
 		await Promise.all(busy.map(async (chat) => {
 			const conversation = await this.#conversation(chat.id);
-			await conversation.submit({ type: "write", entry: room.stop(author, at, this.#options.people) }, context);
+			await conversation.submit({ type: "write", entry: room.stop(author, at, !!this.#options.people, label) }, context);
 		}));
 	}
 
@@ -1393,11 +1395,11 @@ export class Channel {
 		return conversation;
 	}
 
-	async #stopChat(conversation: Conversation, note?: { by: string; at: number; requestId?: string }, background = false) {
+	async #stopChat(conversation: Conversation, note?: { by: string; at: number; label: string | undefined; requestId?: string }, background = false) {
 		await this.#approvals.stop(conversation.id);
 		await conversation.abort(context, { background });
 		await this.#flushPlanDeliveries();
-		if (note) await conversation.submit({ type: "write", entry: room.stop(note.by, note.at, this.#options.people), requestId: note.requestId }, context);
+		if (note) await conversation.submit({ type: "write", entry: room.stop(note.by, note.at, !!this.#options.people, note.label), requestId: note.requestId }, context);
 	}
 
 	#author(author: string) {
@@ -1433,7 +1435,8 @@ export class Channel {
 		this.#author(request.author);
 		const conversation = await this.#writableChat(request.chat);
 		room.checkAttachments(request);
-		const mention = this.#mention(request, conversation.id);
+		const label = room.label(request.author, this.#options.people);
+		const mention = this.#mention(request, conversation.id, label);
 		const requestId = mention?.requestId ?? request.requestId;
 		const { author, text, images, files, agents } = request;
 		const value = requestId && await digest({ op: "say", author, text, images, files, agents });
@@ -1447,7 +1450,7 @@ export class Channel {
 		if (model && request.files?.length) await this.#options.prepareModels?.();
 		const selected = model && this.#options.models.getModel(model.provider, model.modelId);
 		if (selected) room.checkContext(selected, request);
-		const entry = room.draft(request.author, request.text, Date.now(), request, room.label(request.author, this.#options.people));
+		const entry = room.draft(request.author, request.text, Date.now(), request, label);
 		const existing = await this.#afterMentionStops(() => this.#harness.commit(async tx => {
 			if (requestId && value) {
 				const claimed = await this.#claimMessage(tx, conversation.id, requestId, value, mention);
@@ -1464,9 +1467,9 @@ export class Channel {
 		return this.#messagePosted(submission.id);
 	}
 
-	#mention({ agents, author, text, requestId }: Extract<Request, { op: "say" | "ask" }>, thread: ConversationId): Mention | undefined {
+	#mention({ agents, author, text, requestId }: Extract<Request, { op: "say" | "ask" }>, thread: ConversationId, label?: string): Mention | undefined {
 		if (!agents) return;
-		return { thread, author, text, requestId: requestId ?? crypto.randomUUID(), agents: [...new Set(agents)] as ConversationId[] };
+		return { thread, author, ...(label && { label }), text, requestId: requestId ?? crypto.randomUUID(), agents: [...new Set(agents)] as ConversationId[] };
 	}
 
 	#mentionRefusal(author: string) {
@@ -1684,7 +1687,8 @@ export class Channel {
 		room.checkAttachments(request);
 		if (!request.agents) await this.#mayInvoke(request.author);
 		const conversation = await this.#writableChat(request.chat);
-		const mention = this.#mention(request, conversation.id);
+		const label = room.label(request.author, this.#options.people);
+		const mention = this.#mention(request, conversation.id, label);
 		const requestId = mention?.requestId ?? request.requestId;
 		const { author, text, images, files, model, automatic, effort, mode, attended, agents } = request;
 		let bound: ((tx: Tx) => Promise<void>) | undefined;
@@ -1703,7 +1707,7 @@ export class Channel {
 		if (attended !== undefined && room.isAgent(author)) throw new ChannelRefusal("person_required", "Only a person can set the chat's attendance.");
 		const input: InputSubmissionDraft = {
 			type: "input",
-			content: room.content(request.author, request.text, request, room.label(request.author, this.#options.people)),
+			content: room.content(request.author, request.text, request, label),
 			whenBusy: "steer",
 			...(requestId ? { requestId } : {}),
 		};
