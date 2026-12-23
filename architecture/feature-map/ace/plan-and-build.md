@@ -51,7 +51,7 @@ A person asks for a plan in Plan mode. With **Agent access** off, the channel ow
 - A path scope whose turn ends without landing is marked stopped, and the coordinator is told once. The card's "Stopped" title, with who and when, appears only when a person stops the agents. So stopped does not always mean a person stopped it, which is [open for the owner](../../state-flows/ace/ace.md#open-for-the-owner).
 - An agent waiting for [a place from the engine](../neuve/run-within-capacity.md) reads queued. One whose start waits for other work reads "Needs" with what it needs. Neither is waiting on a person.
 - After a person stops the plan's agents, only a person's mention starts them again.
-- A refused push keeps the landing and tells the coordinator once. In a hosted workspace, ask the operator to restore access and the implementer to call `agent_land` again.
+- A refused push keeps the landing. In a hosted workspace the planning chat gets one notice naming the plan, branch and commit. An approved revision can keep the same implementer. [Check which branch the latest plan uses before retrying](../../../docs/hosted-workspace.md#review-and-publication).
 
 ## Flows behind it
 
