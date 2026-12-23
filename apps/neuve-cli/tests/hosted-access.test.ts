@@ -518,6 +518,34 @@ test("membership replacement ends the socket without the browser making another 
   expect(access.people()).toEqual({});
 });
 
+test("an atomic membership update keeps an existing session", async () => {
+  const { request, login, file, account } = await setup();
+  const cookie = await login();
+  const retained = await request("/ws", cookie);
+  if (!retained || retained instanceof Response)
+    throw new Error("Missing session");
+  account.id = 43;
+  account.login = "Newcomer";
+  const next = join(dirname(dirname(file)), "next");
+  await writeFile(next, JSON.stringify({ ...settings, members: [42, 43] }), {
+    mode: 0o600,
+  });
+  const stat = fs.fstatSync;
+  const swap = spyOn(fs, "fstatSync").mockImplementationOnce(((fd: number) => {
+    fs.renameSync(next, file);
+    return stat(fd);
+  }) as typeof fs.fstatSync);
+  try {
+    const added = await login();
+    expect(await request("/ws", added)).toMatchObject({ github: "Newcomer" });
+    expect(swap).toHaveBeenCalled();
+    expect(retained.revoked.aborted).toBe(false);
+    expect(await request("/ws", cookie)).toBe(retained);
+  } finally {
+    swap.mockRestore();
+  }
+});
+
 test("the public origin is exact, return links stay local and secrets must be private", async () => {
   const { file, stop, begin, request } = await setup();
   const { cookie, path } = await begin("/auth/login?channel=//bad.example");
@@ -529,6 +557,9 @@ test("the public origin is exact, return links stay local and secrets must be pr
   expect(() => hostedAccess(file + ".link", "/project", stop.signal)).toThrow(
     /private/,
   );
+  fs.linkSync(file, file + ".hardlink");
+  expect(open).toThrow(/private/);
+  fs.unlinkSync(file + ".hardlink");
   if (process.getuid && process.getuid() !== 0) {
     const different = spyOn(process, "getuid").mockReturnValue(
       process.getuid() + 1,
