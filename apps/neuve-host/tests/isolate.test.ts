@@ -1058,7 +1058,7 @@ test.each(["same worker", "restart", "both unavailable", "both at shutdown"])("a
 	});
 });
 
-test.each(["free", "occupied"])("a failed mirror write leaves a refused update unpublished (%s recovery branch)", async state => {
+test.each(["free", "occupied"])("a failed mirror write leaves an unchecked update queued (%s recovery branch)", async state => {
 	await withPublishedLane(async lane => {
 		const { git, remote, path, ref, original, marker, run } = lane;
 		await run("git commit -q --allow-empty -m local");
@@ -1068,15 +1068,46 @@ test.each(["free", "occupied"])("a failed mirror write leaves a refused update u
 		if (blocked) git(path, "branch", name, original);
 		await mkdir(marker + ".tmp");
 		lane.handoff();
-		expect(await run("git push -q")).toContain(blocked ? "could not save" : "Another chat holds");
-		expect(git(path, "rev-parse", name)).toBe(blocked ? original : tip);
-		expect(git(join(path, ".git", "neuve-outbox"), "rev-parse", ref)).toBe(blocked ? tip : original);
+		expect(await run("git push -q")).toContain("did not check or send");
+		if (blocked) expect(git(path, "rev-parse", name)).toBe(original);
+		expect(git(join(path, ".git", "neuve-outbox"), "rev-parse", ref)).toBe(tip);
 		await rm(marker + ".tmp", { recursive: true });
 		await lane.restart();
 		lane.reclaim(false);
 		await run("git status --short");
+		expect(git(remote, "rev-parse", ref)).toBe(tip);
+		expect(git(join(path, ".git", "neuve-outbox"), "rev-parse", ref)).toBe(tip);
+	});
+});
+
+test.each(["ordinary", "ordinary after restart", "rewrite", "rewrite after restart"])("an unwritable decision leaves a push unchecked (%s)", async state => {
+	await withPublishedLane(async lane => {
+		const { git, remote, path, ref, original, marker, run } = lane;
+		const rewrite = state.startsWith("rewrite");
+		await run(`git commit -q --allow-empty ${rewrite ? "--amend " : ""}-m queued`);
+		const tip = git(path, "rev-parse", "HEAD");
+		git(path, "branch", "neuve-recovered-" + tip, original);
+		await mkdir(marker + ".tmp");
+		await writeFile(join(path, ".git", "neuve-outbox", "config.lock"), "busy");
+		if (!rewrite) lane.handoff();
+		const result = await run(rewrite ? "git push -q --force" : "git push -q");
+		expect(result).toContain("did not check or send");
+		expect(result).not.toContain("Push refused");
 		expect(git(remote, "rev-parse", ref)).toBe(original);
-		expect(git(join(path, ".git", "neuve-outbox"), "rev-parse", ref)).toBe(blocked ? tip : original);
+		await rm(marker + ".tmp", { recursive: true });
+		await rm(join(path, ".git", "neuve-outbox", "config.lock"));
+		git(path, "branch", "-m", "neuve-recovered-" + tip, "other");
+		lane.reclaim(rewrite);
+		if (state.endsWith("restart")) await lane.restart();
+		await run("git status --short");
+		expect(git(remote, "rev-parse", ref)).toBe(rewrite ? original : tip);
+		if (rewrite) {
+			expect(git(path, "rev-parse", "neuve-recovered-" + tip)).toBe(tip);
+			await run("git status --short");
+			expect(git(remote, "rev-parse", ref)).toBe(original);
+			expect(await run("git push -q --force")).toContain(pushedLine(lane.branch));
+			expect(git(remote, "rev-parse", ref)).toBe(tip);
+		}
 	});
 });
 
@@ -1287,7 +1318,7 @@ test.each([
 				expect(await pushOutcomeLog(history).owed(chat)).toHaveLength(1);
 				let output = "";
 				await env.exec("true", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
-				expect(output).toContain("Push refused.");
+				expect(output).toContain(scenario === "torn reflog" ? `The host could not confirm the push to ${branch}.` : "Push refused.");
 				expect(output).toContain("push again");
 				expect(await pushOutcomeLog(history).owed(chat)).toEqual([]);
 				if (locked) {
@@ -1357,7 +1388,11 @@ test.each([
 					return;
 				}
 				const plain = await env.exec("git commit -q --allow-empty -m child && git push", {}, BACKGROUND_CONTEXT);
-				expect(plain).toMatchObject({ ok: true, value: { exitCode: 0 } });
+				expect(plain).toMatchObject({ ok: true, value: { exitCode: scenario === "torn reflog" ? 1 : 0 } });
+				if (scenario === "torn reflog") {
+					expect(git(path, "rev-parse", recovered)).toBe(queued);
+					expect(git(outbox, "rev-parse", ref)).toBe(git(folder, "rev-parse", `refs/remotes/origin/${branch}`));
+				}
 				expect(git(remote, "rev-parse", ref)).toBe(teammate);
 				if (scenario === "missing reflog") {
 					// The host rolled back to the queued tip. Two different children of it are both plain pushes.
@@ -1379,7 +1414,10 @@ test.each([
 			expect(await pushOutcomeLog(history).owed(chat)).toHaveLength(refused ? 1 : 0);
 			let output = "";
 			await env.exec("true", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
-			expect(output.includes(`Force push refused. The request to replace ${branch} was still pending when this lane resumed.`)).toBe(refused);
+			const reason = refusedPush || during
+				? `The host could not confirm the push to ${branch}.`
+				: `Force push refused. The request to replace ${branch} was still pending when this lane resumed.`;
+			expect(output.includes(reason)).toBe(refused);
 			expect(output.includes("push again")).toBe(refused);
 			expect(output.includes(pushedLine(branch))).toBe(ordinary || retry);
 			expect(await pushOutcomeLog(history).owed(chat)).toEqual([]);

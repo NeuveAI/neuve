@@ -187,22 +187,23 @@ async function pushFixture(run: (fixture: {
 		const forward = async (entries?: string, beforeMove?: (text: string) => void, resuming = false) => {
 			const scanned = shell(OUTBOX_SCRIPT, "", resuming ? laneRef : "", refused);
 			if (!scanned.success) throw new Error(scanned.stderr.toString());
+			const previousRefusal = refused;
 			return forwardOutbox({
 				project, channel: "c", lanes, chat: 1, cwd, resuming, lines: entries ?? scanned.stdout.toString(), log: () => {},
 				closing: () => closing(),
 				coordinates: chat => coordinator && chat === 1,
+				async hold(ref, tip) { refused = `${ref} ${tip}`; return true; },
 				async holder(path) {
 					if (holder === "unreadable") throw new Error("The lanes could not be read.");
 					return path === cwd ? holder : undefined;
 				},
-				async beginForce(ref, tip) { return shell(BEGIN_FORCE_SCRIPT, ref, tip, refused).success; },
+				async beginForce(ref, tip) { return shell(BEGIN_FORCE_SCRIPT, ref, tip, previousRefusal).success; },
 				async mark(ref, tip, lockedAt) {
 					if (!shell(MARK_OUTBOX_SCRIPT, ref, tip, lockedAt ?? "").success) throw new Error("The outbox update could not be marked.");
 					if (!lockedAt && ref === laneRef) refused = "";
 				},
 				async refused(text) { beforeMove?.(text); },
-				async recover(tip, branch, ref) {
-					if (ref) refused = `${ref} ${tip}`;
+				async recover(tip, branch) {
 					const saved = shell(RECOVER_OUTBOX_SCRIPT, tip, branch);
 					if (!saved.success) throw new Error(saved.stderr.toString());
 				},
@@ -692,7 +693,7 @@ test("a push waiting for a Git slot stays local once its channel closes", async 
 	});
 });
 
-test.each(["refused push", "accepted push"])("shutdown retries only an unfinished fast-forward (%s)", async outcome => {
+test.each(["refused push", "accepted push"])("a fast-forward interrupted during shutdown needs a new request unless accepted (%s)", async outcome => {
 	await pushFixture(async ({ remote, outbox, branch, laneRef, arrive, send, forward, closing }) => {
 		const accepted = outcome === "accepted push";
 		const tip = await arrive();
@@ -707,7 +708,12 @@ test.each(["refused push", "accepted push"])("shutdown retries only an unfinishe
 		expect(git(remote, "for-each-ref", "--format=%(objectname)", laneRef)).toBe(accepted ? tip : "");
 		await rm(hook);
 		closing(() => false);
-		expect(await forward()).toEqual(accepted ? [] : [pushedLine(branch)]);
+		expect(await forward()).toEqual(accepted ? [] : [expect.stringMatching(/could not confirm the push.*push again/i)]);
+		if (!accepted) {
+			expect(git(remote, "for-each-ref", "--format=%(objectname)", laneRef)).toBe("");
+			send();
+			expect(await forward()).toEqual([pushedLine(branch)]);
+		}
 		expect(git(remote, "rev-parse", laneRef)).toBe(tip);
 		expect(await forward()).toEqual([]);
 	});
@@ -749,7 +755,7 @@ test.each(["refused", "unreadable tip", "before dispatch", "accepted", "newer up
 			push();
 		});
 		expect(git(remote, "rev-parse", laneRef)).toBe(teammate);
-		expect(message).toEqual(accepted ? [] : [expect.stringMatching(/force push.*push again/i)]);
+		expect(message).toEqual(accepted ? [] : [expect.stringMatching(/could not confirm the push.*push again/i)]);
 		if (accepted) return;
 		if (outcome === "newer update") await arrive();
 		else {
