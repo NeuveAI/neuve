@@ -169,7 +169,7 @@ test.each(["verification", "idle", "close", "creation", "creation then idle", "b
 	expect(releases).toBe(1);
 });
 
-test.each(["kept", "verification", "remove", "start", "normal", "unconfirmed", "unconfirmed start", "standalone", "standalone unconfirmed"])("KVM teardown accounts for the guest and its place on %s", async stage => {
+test.each(["kept", "verification", "remove", "start", "normal", "unconfirmed", "unconfirmed start", "standalone", "standalone unconfirmed", "standalone unconfirmed inspection"])("KVM teardown accounts for the guest and its place on %s", async stage => {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "guest-teardown-")));
 	onTestFinished(() => rm(root, { recursive: true, force: true }));
 	const grant = await open(join(root, "grant"), "w+");
@@ -183,10 +183,15 @@ test.each(["kept", "verification", "remove", "start", "normal", "unconfirmed", "
 	}
 	const container = { root, acceleration: "kvm" as const };
 	const runtime = isolateRuntime(container);
-	runtime.state = async () => readFile(state, "utf8");
+	runtime.state = async () => {
+		const value = await readFile(state, "utf8");
+		if (stage.endsWith("inspection") && value === "running") throw new Error("Cannot inspect guest");
+		return value;
+	};
 	runtime.verify = async () => { if (stage === "verification" || stage.startsWith("standalone")) throw new Error("Guest kernel verification failed"); };
 	runtime.cli = ["sh", "-ec", [
 		'if [ "$3" = start ]; then printf running > "$1"; case "$2" in *start) ;; *) exit 0 ;; esac; fi',
+		'if [ "$3" = wait ] && [ "$2" = "standalone unconfirmed" ]; then printf stopped > "$1"; exit 0; fi',
 		'case "$2" in *unconfirmed*) echo "cannot confirm exit" >&2; exit 1 ;; esac',
 		'printf stopped > "$1"',
 		'[ "$2" = normal ] && exit 0',
@@ -196,13 +201,32 @@ test.each(["kept", "verification", "remove", "start", "normal", "unconfirmed", "
 	onTestFinished(() => mock.mockRestore());
 	const events: string[] = [];
 	let releases = 0;
+	const released = Promise.withResolvers<string>();
+	const releasesAtAdmission: number[] = [];
 	const options: TeardownOptions = { root, project: root, channel: guest.channel, chat: guest.chat, container,
 		log: (_, event) => { events.push(event); },
-		async admit() { return { descriptor: grant.fd, release() { releases++; } }; },
+		async admit() {
+			releasesAtAdmission.push(releases);
+			return { descriptor: grant.fd, release() {
+				releases++;
+				if (stage === "standalone unconfirmed") released.resolve(readFile(state, "utf8"));
+			} };
+		},
 	};
 	if (stage.startsWith("standalone")) {
 		await expect(teardown(options)).rejects.toThrow("Guest kernel verification failed");
 		expect(events).toContain(stage === "standalone" ? "isolate.stop.forced" : "isolate.stop.failed");
+		if (stage.endsWith("inspection")) {
+			expect(releases).toBe(0);
+			await writeFile(state, "stopped");
+			runtime.cli[5] = "normal";
+			runtime.verify = async () => {};
+			expect((await teardown(options)).kept).toContain("no list");
+			expect(releasesAtAdmission).toEqual([0, 1]);
+			expect(releases).toBe(2);
+			return;
+		}
+		if (stage === "standalone unconfirmed") expect(await released.promise).toBe("stopped");
 		expect(releases).toBe(1);
 		return;
 	}

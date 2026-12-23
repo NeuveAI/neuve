@@ -762,6 +762,15 @@ async function sentSnapshot(project: string, channel: string, chat: number, cwd:
 	return { head, snapshot };
 }
 
+/** The controller can retry a failed cleanup before the previous guest's exit reaches it. */
+const controllerPlaces = new Map<string, AgentPlace>();
+
+async function releaseControllerPlace(key: string, place?: AgentPlace) {
+	if (!place || controllerPlaces.get(key) !== place) return;
+	controllerPlaces.delete(key);
+	await place.release();
+}
+
 /**
  * Tears down a chat's isolate. First the work of each folder cloned into it leaves through the door
  * as a snapshot commit on its HEAD, when it holds uncommitted work, a HEAD no branch in the project
@@ -793,20 +802,31 @@ export async function teardown(
 	const { cli } = runtime;
 	const inspect = () => runtime.state(name, channel, chat, argv => run(argv, undefined, signal));
 	let state = absent ? undefined : await inspect();
+	const key = join(root, name);
+	const retained = !worker && runtime.kvm && !absent ? controllerPlaces.get(key) : undefined;
+	if (state === "stopped" || state === "missing") await releaseControllerPlace(key, retained);
 	const place = state && state !== "missing" && state !== "running"
 		? await admit?.({ chat, folder: project, command: `${runtime.name} start ${name}`, signal: signal ?? new AbortController().signal })
 		: undefined;
 	const { noteForced, forcedExit, stopGuest } = guestStops(runtime, channel, log, worker?.forced);
 	let needsExitCheck = false;
 	await using _place = { async [Symbol.asyncDispose]() {
-		// A failed launch or cleanup can leave QEMU running. The worker's next stop owns its place.
 		if (needsExitCheck) {
 			const after = await inspect().catch(() => undefined);
 			if (after !== "stopped" && after !== "missing") {
 				log("warn", "isolate.stop.failed", { chat, isolate: name, message: "Could not confirm guest exit during teardown." });
-				if (worker && place) return worker.retain(place);
+				if (!place) return;
+				if (worker) return worker.retain(place);
+				// A direct cleanup has no worker to retry the stop. Wait for the pinned guest, even after cancellation.
+				controllerPlaces.set(key, place);
+				void run([...cli, "wait", name]).then(result => {
+					if (result.code !== 0 && !runtime.missing(result.stderr)) throw new Error(result.stderr || "Guest exit unknown");
+					return releaseControllerPlace(key, place);
+				}).catch(error => log("warn", "isolate.stop.wait.failed", { chat, isolate: name, message: String(error) }));
+				return;
 			}
 		}
+		await releaseControllerPlace(key, retained);
 		await place?.release();
 	} };
 	// A stopped guest can disappear or be replaced while its snapshot waits for capacity.
