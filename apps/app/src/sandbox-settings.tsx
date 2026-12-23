@@ -331,6 +331,8 @@ export function StorageSettings({ settings, active, offline }: {
 						readOnly={folder === undefined}
 						disabled={offline}
 						onSave={async (value) => {
+							// Enter submits a read-only field too, and an unknown folder is not the default.
+							if (!value && folder === undefined) return;
 							await configure({ folder: value || null });
 							setSavedFolder(value || null);
 						}}
@@ -460,8 +462,8 @@ function Manage({ stores, state, offline }: {
 	}
 
 	async function clean(kind: "prune" | "purge") {
-		// A dismissed question can still be pressed while it fades out.
-		if (kind === "purge" && view.at !== "confirming") return;
+		// A dialog that has closed can still be pressed while it fades out.
+		if (view.at !== (kind === "purge" ? "confirming" : "list")) return;
 		dismiss();
 		setCleanup({ at: "cleaning", action: kind });
 		const results: Result[] = [];
@@ -593,7 +595,7 @@ function Manage({ stores, state, offline }: {
 						<Button
 							variant="destructive"
 							disabled={locked}
-							onClick={() => setView((last) => ({ ...last, at: "confirming" }))}
+							onClick={() => setView((last) => last.at === "list" ? { ...last, at: "confirming" } : last)}
 						>
 							{busy === "purge" ? "Purging…" : "Purge…"}
 						</Button>

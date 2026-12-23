@@ -205,11 +205,14 @@ async function click(target: string | HTMLElement) {
 	await act(async () => (typeof target === "string" ? button(target) : target).click());
 	await settle();
 }
-/** Presses Escape, which closes the topmost dialog. */
-async function escape() {
-	await act(async () => void document.activeElement!.dispatchEvent(
-		new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
-	));
+/** Presses Escape, which closes the topmost dialog, and then `next` before that dialog is gone. */
+async function escape(next?: HTMLElement) {
+	await act(async () => {
+		document.activeElement!.dispatchEvent(
+			new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+		);
+		next?.click();
+	});
 	await settle();
 }
 async function type(label: string, value: string) {
@@ -310,7 +313,9 @@ test("the sandbox folder can be picked before the sandboxes are measured, and a 
 	expect(of("folder-pick")).toEqual([]);
 	await click(FOLDER);
 	expect(of("folder-pick")).toEqual([{}]);
-	// Cancelled, so the folder is still unknown: no default is claimed and none can be restored.
+	// Cancelled, so the folder is still unknown: no default is claimed and none can be restored, by Enter either.
+	await act(async () => field.form!.requestSubmit());
+	await settle();
 	expect(of("vm-configure")).toEqual([]);
 	expect(shown()).toEqual(["", "Loading…", true, false]);
 	picked = "/Volumes/Work";
@@ -410,6 +415,11 @@ test("closing the list ends the selection but not a running purge, which still b
 	expect(text()).toContain("Removed 1 sandbox.");
 	expect(box("#search").disabled).toBe(false);
 	expect(button("Purge…").disabled).toBe(true);
+	// Pressed as the list closes, Purge… neither opens it again nor asks.
+	await click(box("#search"));
+	await escape(button("Purge…"));
+	expect(find("Purge…")).toBeUndefined();
+	expect(find("Cancel")).toBeUndefined();
 	expect(of("vm-cleanup")).toEqual([{ action: "purge", targets: [A.key], confirm: true }]);
 });
 
