@@ -199,8 +199,8 @@ async function pushFixture(run: (fixture: {
 					if (!shell(MARK_OUTBOX_SCRIPT, ref, tip, lockedAt ?? "").success) throw new Error("The outbox update could not be marked.");
 				},
 				async refused(text) { beforeMove?.(text); },
-				async recover(tip, branch) {
-					const saved = shell(RECOVER_OUTBOX_SCRIPT, tip, branch);
+				async recover(tip, branch, ref) {
+					const saved = shell(RECOVER_OUTBOX_SCRIPT, tip, branch, ref ?? "");
 					if (!saved.success) throw new Error(saved.stderr.toString());
 				},
 				async move(ref, expected, next) {
@@ -359,6 +359,40 @@ test("a conflicting recovery branch leaves the rejected commit queued until it c
 		expect(git(outbox, "rev-parse", laneRef)).toBe(accepted);
 		expect(await forward()).toEqual([]);
 		expect(git(remote, "rev-parse", laneRef)).toBe(accepted);
+	});
+});
+
+test.each(["first push", "published lane"])("an occupied recovery branch cannot turn the next command into a push (%s)", async state => {
+	await pushFixture(async ({ clone, remote, outbox, branch, laneRef, arrive, send, forward }) => {
+		const base = await arrive();
+		if (state === "published lane") {
+			send();
+			expect(await forward()).toEqual([pushedLine(branch)]);
+		}
+		const before = git(remote, "for-each-ref");
+		git(clone, "commit", "-q", "--allow-empty", "-m", "queued");
+		const tip = await arrive();
+		const name = "neuve-recovered-" + tip;
+		git(clone, "branch", name, base);
+		const hook = join(remote, "hooks", "pre-receive");
+		await writeFile(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+		send();
+		expect(await forward()).toEqual([expect.stringContaining("could not save")]);
+		await rm(hook);
+
+		expect(await forward()).toEqual([expect.stringContaining("could not save")]);
+		await expect(forward(undefined, undefined, true)).rejects.toThrow();
+		expect(git(clone, "rev-parse", name)).toBe(base);
+		expect(git(outbox, "rev-parse", laneRef)).toBe(tip);
+		git(clone, "branch", "-m", name, "other");
+		expect(await forward(undefined, undefined, true)).toEqual([expect.stringContaining(name)]);
+		expect(git(clone, "rev-parse", name)).toBe(tip);
+		expect(await forward()).toEqual([]);
+		expect(git(remote, "for-each-ref")).toBe(before);
+
+		send();
+		expect(await forward()).toEqual([pushedLine(branch)]);
+		expect(git(remote, "rev-parse", laneRef)).toBe(tip);
 	});
 });
 

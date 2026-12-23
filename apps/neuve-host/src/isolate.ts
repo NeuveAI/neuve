@@ -119,8 +119,8 @@ export type Outbox = {
 	resuming?: boolean;
 	/** Saves an outbox refusal before it is reported. */
 	refused?(text: string): void | Promise<void>;
-	/** Keeps a refused branch tip on a local branch before its outbox ref can move. */
-	recover(tip: string, branch: string): Promise<void>;
+	/** Records the refusal for the live ref and saves its tip on a local branch before rollback. */
+	recover(tip: string, branch: string, ref?: string): Promise<void>;
 	move(ref: string, expected: string, next?: string): Promise<boolean>;
 	/** Records this force attempt before the host reads its lease. A repeated or unreadable update cannot proceed. */
 	beginForce(ref: string, tip: string): Promise<boolean>;
@@ -534,6 +534,7 @@ const lockedOffset = 'size=0; [ ! -f "$log" ] || size=$(wc -c < "$log") || exit 
  * the commit sent through the door. An update the host already forwarded, marked by
  * MARK_OUTBOX_SCRIPT, is never printed again. On resume, print only a pending rewrite of the lane
  * in "$3". Its commit may still be in the guest alone, so check ancestry there before any shell runs.
+ * An earlier refusal can still need saving and rollback. Never deliver that same tip again.
  * A torn or missing last update has no trustworthy base. Report it as incomplete.
  * A Git writer may still own the ref lock. Leave it alone and only relay a new log entry
  * after the lock clears, without granting force from the interrupted history.
@@ -554,6 +555,11 @@ export const OUTBOX_SCRIPT = [
 	'entries=$(printf "%s\\n" "$refs" | while read -r ref tip; do',
 	'	[ -n "$ref" ] || continue',
 	'	[ -z "${3-}" ] || [ "$ref" = "$3" ] || continue',
+	'	refused=$(git --git-dir="$outbox" config --local --default "" --get "neuve.$ref.refused") || exit 1',
+	'	if [ "$refused" = "$tip" ]; then',
+	'		printf "%s %s refused\\n" "$ref" "$tip"',
+	'		continue',
+	'	fi',
 	'	log="$outbox/logs/$ref"',
 	'	lock="$outbox/$ref.lock"',
 	'	mark=$(git --git-dir="$outbox" config --local --default "" --get "neuve.$ref.forwarded") || exit 1',
@@ -621,6 +627,7 @@ const clearForce = 'if [ -n "$pending" ]; then git --git-dir="$outbox" config --
 export const RECOVER_OUTBOX_SCRIPT = [
 	"set -e",
 	'cd "$1"',
+	'if [ -n "${4-}" ]; then git --git-dir=.git/neuve-outbox config --local "neuve.$4.refused" "$2"; fi',
 	'save="refs/heads/$3"',
 	'git update-ref --no-deref "$save" "$2" "" || [ "$(git show-ref --verify --hash "$save")" = "$2" ]',
 ].join("\n");
@@ -643,6 +650,7 @@ export const MOVE_OUTBOX_SCRIPT = [
 	'		git --git-dir="$outbox" config --local --fixed-value --unset "neuve.$2.forwarded" "$mark" || [ "$?" = 5 ]',
 	'	fi',
 	'fi',
+	'git --git-dir="$outbox" config --local --fixed-value --unset "neuve.$2.refused" "$3" || [ "$?" = 5 ]',
 	clearForce,
 ].join("\n");
 
@@ -2225,8 +2233,8 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 						log("warn", "isolate.push.outcomes.unsaved", { chat: this.chat, cwd, message: String(error) });
 					}
 				},
-				recover: async (tip, branch) => {
-					const saved = await run([...cli, "exec", this.name, "sh", "-c", RECOVER_OUTBOX_SCRIPT, "sh", cwd, tip, branch], undefined, signal);
+				recover: async (tip, branch, ref) => {
+					const saved = await run([...cli, "exec", this.name, "sh", "-c", RECOVER_OUTBOX_SCRIPT, "sh", cwd, tip, branch, ref ?? ""], undefined, signal);
 					if (saved.code !== 0) throw new UnrecoveredPush(`Nothing ran. Ask the operator to check ${branch}.`);
 				},
 				move: async (ref, expected, next) => {

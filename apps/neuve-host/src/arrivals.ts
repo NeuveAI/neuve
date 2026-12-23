@@ -84,7 +84,7 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 			if (target.startsWith("refs/heads/") && tip && !zero.test(tip)) {
 				const saved = `neuve-recovered-${tip}`;
 				try {
-					await recover(tip, saved);
+					await recover(tip, saved, resuming ? undefined : target);
 					message += ` Its commit is on the local branch ${saved}.`;
 				} catch (error) {
 					if (resuming) throw error;
@@ -103,7 +103,7 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 		};
 		const lockedAt = resuming ? /^locked-([1-9]\d*)$/.exec(old ?? "")?.[1] : undefined;
 		const interrupted = resuming && (lockedAt !== undefined || old === "incomplete");
-		if (!ref?.startsWith("refs/") || /[\s\p{Cc}]/u.test(ref) || !tip || !old || extra !== undefined || !oid.test(tip) || (!interrupted && (!oid.test(old) || tip.length !== old.length))) {
+		if (!ref?.startsWith("refs/") || /[\s\p{Cc}]/u.test(ref) || !tip || !old || extra !== undefined || !oid.test(tip) || (!interrupted && old !== "refused" && (!oid.test(old) || tip.length !== old.length))) {
 			await refuse("", "Push refused. The outbox returned an invalid ref update.");
 			continue;
 		}
@@ -123,6 +123,10 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 		const tracking = `refs/remotes/origin/${branch}`;
 		const acceptedTip = async () => (await hostGit(project, ["show-ref", "--hash", "--verify", tracking], undefined, gitEnv)).stdout.trim() || undefined;
 		const forwarded = await acceptedTip();
+		if (old === "refused") {
+			await refuse(ref, `The host already refused the push to ${branch}. Check the remote branch, then push again.`, tip, forwarded);
+			continue;
+		}
 		if (tip === forwarded) {
 			await mark(ref, tip);
 			continue;

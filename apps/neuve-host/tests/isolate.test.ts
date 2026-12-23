@@ -2374,7 +2374,7 @@ done
 			const forwardingStarted = Promise.withResolvers<void>();
 			let refusals = 0;
 			const remoteFailed = outcome.startsWith("late forward failure");
-			const forwardLine = hostRefused ? "Push refused. refs/heads/experiment is not this chat's pushable lane."
+			const forwardLine = hostRefused ? `Push refused. refs/heads/experiment is not this chat's pushable lane. Its commit is on the local branch neuve-recovered-${git(folder, "rev-parse", "HEAD")}.`
 				: remoteFailed ? "The host could not push main to the project's remote." : pushedLine("main");
 			const arrivalReasons = ["The project rejected the fetch.", "The project could not update its ref."];
 			let arrivals = 0;
