@@ -375,7 +375,8 @@ function FindPanel({
           }}
           onClick={({ target }) => {
             chosen.current =
-              target instanceof Element && target.closest("[role=option]") !== null
+              target instanceof Element &&
+              target.closest("[role=option]") !== null
           }}
           onEscapeKeyDown={(event) => {
             // The press closes Find alone, or only an input method's candidates.
