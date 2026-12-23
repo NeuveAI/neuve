@@ -49,7 +49,7 @@ const noReactState = {
     schema: [],
     messages: {
       banned:
-        "Keep state in jotai atoms, not useState or useReducer. How: State, under Code, in design/neuve-web/design-system.md.",
+        "Keep state in jotai atoms, not useState or useReducer. How: State, in design/neuve-web/design-system.md.",
       hidden:
         "This hides which of React's exports are used. Import them from react by name, so the ban on useState and useReducer can see them.",
     },
@@ -117,7 +117,10 @@ const noReactState = {
         if (node.source.value === "react") report(node, "hidden")
       },
       ImportExpression(node) {
-        if (nameOf(node.source) === "react") report(node, "hidden")
+        if (nameOf(node.source) !== "react") return
+        const { parent } = /** @type {any} */ (node)
+        if (parent.type === "AwaitExpression") checkReactObject(parent)
+        else report(node, "hidden")
       },
       CallExpression(node) {
         if (
@@ -126,7 +129,7 @@ const noReactState = {
           node.arguments[0] &&
           nameOf(node.arguments[0]) === "react"
         )
-          report(node, "hidden")
+          checkReactObject(node)
       },
       TSExternalModuleReference(/** @type {any} */ node) {
         if (node.expression.value === "react") report(node, "hidden")
@@ -164,29 +167,27 @@ const listedFilesExist = {
 }
 
 /**
- * The state rule alone. A comment in a file cannot switch it off.
+ * The state rule alone, over every script file ESLint would otherwise skip
+ * too, since one could pass a hook on. A comment cannot switch it off.
  *
  * @type {import("eslint").Linter.Config}
  */
 const stateRule = {
+  files: ["**/*.{js,jsx,cjs,mjs,ts,tsx,cts,mts}"],
   plugins: { "neuve-state": { rules: { "no-react-state": noReactState } } },
   linterOptions: { noInlineConfig: true },
   rules: { "neuve-state/no-react-state": "error" },
 }
 
 /**
- * All that Ace's packages lint: the state rule over their source. What they
+ * All that Ace's packages lint: the state rule, and that its list is true. What they
  * still have is counted in each package's eslint-suppressions.json; after
  * removing a use, run `bun run lint --prune-suppressions` there.
  *
  * @type {import("eslint").Linter.Config[]}
  */
 export const aceStateRules = [
-  {
-    ...stateRule,
-    files: ["src/**/*.{js,jsx,ts,tsx}"],
-    languageOptions: { parser: typescriptParser },
-  },
+  { ...stateRule, languageOptions: { parser: typescriptParser } },
   {
     files: ["eslint.config.js"],
     plugins: { "neuve-list": { rules: { "files-exist": listedFilesExist } } },

@@ -268,5 +268,10 @@
     "neuve-state/no-react-state": {
       "count": 1
     }
+  },
+  "tests/composer-mode.test.ts": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
   }
 }

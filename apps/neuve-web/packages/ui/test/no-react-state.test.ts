@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test"
-import { Linter } from "eslint"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { ESLint, Linter } from "eslint"
 
 import { aceStateRules } from "../eslint/neuve-react-rules.js"
 
@@ -34,7 +37,11 @@ test.each([
   ['export * from "react"', 1],
   ['const R = await import("react")', 1],
   ["const R = await import(`react`)", 1],
+  ['const { useState } = await import("react")', 1],
+  ['(await import("react")).useState(1)', 1],
+  ['import("react").then((R) => R.useState(1))', 1],
   ['const R = require("react")', 1],
+  ['require("react").useState(1)', 1],
   ['import R = require("react")', 1],
   ['/* eslint-disable */ import { useState } from "react"; useState(1)', 1],
 ])("a state hook is reported: %s", (code, uses) => {
@@ -45,7 +52,48 @@ test.each([
   'import { useMemo, type ReactNode } from "react"; useMemo(() => 1, [])',
   'import * as React from "react"; const { useRef } = React; const part: React.ReactNode = <React.Fragment><b /></React.Fragment>; React.useMemo(() => part, [])',
   'import type * as React from "react"; type Props = React.ComponentProps<"div">; const part = <b />',
+  'const { act } = await import("react"); act(() => 1)',
   'import { useState } from "./state"; useState(1)',
 ])("other uses of React pass: %s", (code) => {
   expect(reported(code)).toBe(0)
+})
+
+// Why: ESLint skips a file no configuration names, and a hook passed on from
+// one would reach every other file unseen.
+test.each(["src/a.mts", "src/a.cts", "src/a.jsx", "a.ts", "tests/a.tsx"])(
+  "a hook passed on from %s is reported",
+  async (filePath) => {
+    const eslint = new ESLint({
+      overrideConfigFile: true,
+      overrideConfig: aceStateRules,
+    })
+    const [result] = await eslint.lintText('export { useState } from "react"', {
+      filePath,
+    })
+    expect(result?.messages.map((message) => message.ruleId)).toEqual([
+      "neuve-state/no-react-state",
+    ])
+  }
+)
+
+// Why: ESLint itself passes when a listed file is deleted, and a new file of
+// that name would then use up its entry.
+test("a listed file that is gone is reported until the list drops it", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "state-list-"))
+  try {
+    const list = join(cwd, "eslint-suppressions.json")
+    const gone = async (files: object) => {
+      await writeFile(list, JSON.stringify(files))
+      return new Linter({ cwd })
+        .verify("", aceStateRules, join(cwd, "eslint.config.js"))
+        .map((message) => message.message.split(" ")[0])
+    }
+    await writeFile(join(cwd, "kept.ts"), "")
+    expect(await gone({ "kept.ts": {}, "deleted.ts": {} })).toEqual([
+      "deleted.ts",
+    ])
+    expect(await gone({ "kept.ts": {} })).toEqual([])
+  } finally {
+    await rm(cwd, { recursive: true, force: true })
+  }
 })
