@@ -36,7 +36,7 @@ import { NativeStatus } from "./native-settings";
 import { Plugin } from "./plugin-settings";
 import { routeLabel, serverName } from "./route-label";
 import { RoutingSettings } from "./routing-settings";
-import { Sandboxes, Worktrees } from "./sandbox-settings";
+import { StorageSettings } from "./sandbox-settings";
 import {
 	Group,
 	KeyRow,
@@ -462,16 +462,6 @@ export function Settings(
 														await host.request({ op: "preferences", folder: value });
 													}}
 												/>
-												<FolderRow
-													label="Lanes folder"
-													description="Where new channels keep their work lanes"
-													saved={result.settings?.lanesFolder}
-													disabled={offline}
-													onSave={async (value) => {
-														await host.request({ op: "preferences", lanesFolder: value });
-													}}
-												/>
-												{result.settings?.canManageSandboxes && <Worktrees offline={offline} />}
 												<TextRow
 													label="Branch prefix"
 													description="What new channels' branch names start with"
@@ -483,9 +473,11 @@ export function Settings(
 													}}
 												/>
 											</Group>
-											{result.settings?.canManageSandboxes && (
-												<Sandboxes active={section === "general"} offline={offline} />
-											)}
+											<StorageSettings
+												settings={result.settings}
+												active={section === "general"}
+												offline={offline}
+											/>
 											<Group title="Models">
 												<DefaultModel settings={result.settings} disabled={offline} onRouting={() => show("routing")} />
 											</Group>

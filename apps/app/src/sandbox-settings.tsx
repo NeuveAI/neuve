@@ -11,6 +11,7 @@ import {
 	Switch,
 } from "@ace/ui";
 import type {
+	Settings,
 	StoredWorktree,
 	VmCleanup,
 	VmGuest,
@@ -41,14 +42,12 @@ function total(items: { bytes: number | null }[]) {
 	return `${size(known.reduce((sum, bytes) => sum + bytes, 0))}${known.length < items.length ? "+" : ""}`;
 }
 
-const states: Record<VmGuest["state"], string> = {
-	starting: "Starting · ",
-	running: "Running · ",
+/** What the list says of an item's state. One ready to clean needs no word. */
+const states: Record<VmGuest["state"] | StoredWorktree["state"], string> = {
+	starting: "Starting",
+	running: "Running",
 	stopped: "",
-	kept: "Container gone · Files kept · ",
-};
-
-const worktreeStates: Record<StoredWorktree["state"], string> = {
+	kept: "Container gone · Files kept",
 	ready: "",
 	busy: "In use",
 	external: "Not managed by Neuve",
@@ -57,23 +56,21 @@ const worktreeStates: Record<StoredWorktree["state"], string> = {
 	missing: "Folder missing",
 };
 
-/** What the list calls the things it cleans, and what cleaning does to them. */
-type Words = { title: string; one: string; many: string; about: string; purge: string };
+/** What the list calls one kind of stored work, and what purging does to it. */
+type Words = { title: string; one: string; many: string; purge: string };
 
 const sandboxes: Words = {
 	title: "Sandboxes",
 	one: "sandbox",
 	many: "sandboxes",
-	about: "Prune removes those with no unsaved drafts or commits. Purge saves that work in the project first, then removes them too. Both delete ignored files and caches.",
-	purge: "Drafts and commits are saved in the project first. Each chat restores them when it next runs, or says where they are if its branch has moved on. A sandbox whose work can't be saved is kept. Ignored files, caches and everything else in them are lost.",
+	purge: "Drafts and commits in sandboxes are saved in the project first. Each chat restores them when it next runs, or says where they are if its branch has moved on. A sandbox whose work can't be saved is kept. Ignored files, caches and everything else in them are lost.",
 };
 
 const worktrees: Words = {
 	title: "Worktrees",
 	one: "worktree",
 	many: "worktrees",
-	about: "Prune removes those with no uncommitted changes. Purge saves the changes in the project first, then removes them too. Both keep the branches and delete ignored files and caches.",
-	purge: "Uncommitted changes are saved in the project first. Each chat restores them when it next runs, unless its branch has moved on. A worktree whose changes can't be saved is kept. Branches stay. Ignored files and caches are lost.",
+	purge: "Uncommitted changes in worktrees are saved in the project first. Each chat restores them when it next runs, unless its branch has moved on. A worktree whose changes can't be saved is kept. Branches stay. Ignored files and caches are lost.",
 };
 
 const count = (value: number, { one, many }: Words) => `${value} ${value === 1 ? one : many}`;
@@ -103,7 +100,10 @@ const locations: Record<VmStorage["runtime"], string> = {
 	kvm: "For new channels",
 };
 
-/** What the host answers `op` with, measured only while `shown`. A failed read keeps the last answer. */
+/**
+ * What the host answers `op` with, measured only while `shown`, and again whenever the host announces
+ * a change. A failed read keeps the last answer.
+ */
 function useStorage<T extends VmStorage | WorktreeStorage>(op: "vm-storage" | "worktree-storage", shown: boolean) {
 	const status = useSyncExternalStore(host.subscribe, () => host.status);
 	const version = useSyncExternalStore(host.subscribe, () => host.settingsVersion);
@@ -130,13 +130,23 @@ function useStorage<T extends VmStorage | WorktreeStorage>(op: "vm-storage" | "w
 	};
 }
 
-/** Whether agents run in sandboxes, and where those keep their data and how much. */
-export function Sandboxes({ active, offline }: { active: boolean; offline: boolean }) {
-	const { storage, error, reading, refresh, show } = useStorage<VmStorage>("vm-storage", active);
+/**
+ * Where new channels keep their worktrees and sandboxes, and the one list of what every channel
+ * already keeps. Only the host's own operator gets more than the lanes folder.
+ */
+export function StorageSettings({ settings, active, offline }: {
+	settings?: Settings;
+	active: boolean;
+	offline: boolean;
+}) {
+	const operator = !!settings?.canManageSandboxes;
 	const [managing, setManaging] = useState(false);
+	const vm = useStorage<VmStorage>("vm-storage", operator && active);
+	// Sizing worktrees is slow, so they are read only while listed.
+	const lanes = useStorage<WorktreeStorage>("worktree-storage", operator && managing);
 	const [action, setAction] = useState<{ busy?: boolean; error?: string }>({});
+	const { storage, error, reading } = vm;
 	const budget = storage?.budgetBytes ?? null;
-	const retry = !!(error || storage?.problem);
 	const inState = (state: VmGuest["state"]) => storage?.guests.filter((guest) => guest.state === state).length ?? 0;
 	const starting = inState("starting");
 	const running = inState("running");
@@ -144,7 +154,7 @@ export function Sandboxes({ active, offline }: { active: boolean; offline: boole
 
 	async function configure(change: Partial<Pick<VmStorage, "enabled" | "folder" | "budgetBytes">>) {
 		await host.request({ op: "vm-configure", ...change });
-		show(change);
+		vm.show(change);
 	}
 
 	async function toggle(enabled: boolean) {
@@ -157,140 +167,122 @@ export function Sandboxes({ active, offline }: { active: boolean; offline: boole
 		}
 	}
 
-	return (
-		<Group title="Sandboxes">
-			<Row
-				id="sandboxes-label"
-				label="Run agents in sandboxes"
-				description={storage && effect(storage)}
-				footer={action.error && <Problem>{action.error}</Problem>}
-			>
-				<Switch
-					aria-labelledby="sandboxes-label"
-					checked={!!storage?.enabled}
-					// Without a runtime the host refuses on, but always accepts off.
-					disabled={!storage || offline || action.busy || (!storage.available && !storage.enabled)}
-					onCheckedChange={(enabled) => void toggle(enabled)}
-				/>
-			</Row>
-			<FolderRow
-				label="Storage folder"
-				description={storage && locations[storage.runtime]}
-				placeholder="Default"
-				reset
-				saved={storage && (storage.folder ?? "")}
-				disabled={offline}
-				onSave={(value) => configure({ folder: value || null })}
-			/>
-			<TextRow
-				label="Storage budget (GiB)"
-				description="Once it is full, no new sandbox starts. Running ones continue."
-				placeholder="No limit"
-				inputMode="decimal"
-				className="h-7 w-24 text-xs tabular-nums"
-				saved={storage && (budget === null ? "" : String(Number((budget / GIB).toPrecision(6))))}
-				disabled={offline}
-				onSave={async (value) => configure({ budgetBytes: budgetOf(value) })}
-			/>
-			<Row
-				label="Storage used"
-				description={storage && [
-					storage.bytes === null
-						? "Size unknown"
-						: `${size(storage.bytes)}${budget === null ? "" : ` of ${size(budget)}`}`,
-					storage.guests.length ? count(storage.guests.length, sandboxes) : !storage.problem && "No sandboxes",
-					starting > 0 && `${starting} starting`,
-					running > 0 && `${running} running`,
-					kept > 0 && `${kept} with files kept`,
-				].filter(Boolean).join(" · ")}
-				footer={
-					<>
-						{storage && storage.bytes !== null && budget !== null && storage.bytes >= budget && (
-							<p className="text-xs/relaxed text-warning-strong">The budget is full.</p>
-						)}
-						{!storage && reading && !offline && <Status>Loading…</Status>}
-						{storage?.problem && <Problem>{storage.problem}</Problem>}
-						{error && !offline && <Problem>{error}</Problem>}
-					</>
-				}
-			>
-				{!offline && (retry || storage?.guests.length === 0) && (
-					<Button variant="outline" onClick={refresh}>
-						{reading ? "Measuring…" : retry ? "Try again" : "Refresh"}
-					</Button>
-				)}
-				{storage && (
-					<Manage
-						words={sandboxes}
-						button="Manage…"
-						offered={storage.guests.length > 0}
-						items={storage.guests.map((guest) => ({
-							...guest,
-							label: storage.guests.some((other) =>
-									other !== guest && other.folder === guest.folder && other.channel === guest.channel
-								)
-								? `#${guest.channel}, chat ${guest.chat}`
-								: `#${guest.channel}`,
-							detail: `${states[guest.state]}${total([guest])}`,
-							ready: guest.state === "stopped",
-						}))}
-						open={managing}
-						onOpenChange={setManaging}
-						reading={!!reading}
-						error={error}
-						problem={storage.problem}
-						blocked={storage.available ? undefined : "Cleaning needs a working VM runtime."}
-						offline={offline}
-						onRefresh={refresh}
-						onClean={async (request) => {
-							const { removed, kept } = await host.request<VmCleanup>({ op: "vm-cleanup", ...request });
-							return {
-								removed,
-								kept: kept.map(({ channel, chat, reason }) => ({ name: `#${channel}, chat ${chat}`, reason })),
-							};
-						}}
-					/>
-				)}
-			</Row>
-		</Group>
-	);
-}
+	const stores: Store[] = [
+		{
+			...lanes,
+			words: worktrees,
+			problem: lanes.storage?.problem,
+			items: lanes.storage?.worktrees.map((worktree) => ({
+				...worktree,
+				label: `#${worktree.channel}${worktree.chat === null ? "" : `, chat ${worktree.chat}`}`,
+				state: states[worktree.state],
+				about: `${worktree.project.split("/").pop() || worktree.project} · ${worktree.branch ?? "Detached HEAD"}`,
+				ready: worktree.state === "ready",
+			})),
+			clean: async (request) => {
+				const { removed, kept } = await host.request<WorktreeCleanup>({ op: "worktree-cleanup", ...request });
+				return { removed, kept: kept.map(({ path, reason }) => ({ name: path, reason })) };
+			},
+		},
+		{
+			...vm,
+			words: sandboxes,
+			problem: storage?.problem,
+			items: storage?.guests.map((guest) => ({
+				...guest,
+				label: `#${guest.channel}, chat ${guest.chat}`,
+				state: states[guest.state],
+				ready: storage.available && guest.state === "stopped",
+			})),
+			clean: async (request) => {
+				const { removed, kept } = await host.request<VmCleanup>({ op: "vm-cleanup", ...request });
+				return {
+					removed,
+					kept: kept.map(({ channel, chat, reason }) => ({ name: `#${channel}, chat ${chat}`, reason })),
+				};
+			},
+		},
+	];
 
-/** The Git worktrees of this host's channels. Sizing them is slow, so they are read only while listed. */
-export function Worktrees({ offline }: { offline: boolean }) {
-	const [open, setOpen] = useState(false);
-	const { storage, error, reading, refresh } = useStorage<WorktreeStorage>("worktree-storage", open);
 	return (
-		<Row label="Worktrees">
-			<Manage
-				words={worktrees}
-				button="Manage worktrees…"
-				offered
-				items={storage?.worktrees.map((worktree) => ({
-					...worktree,
-					label: worktree.path,
-					about: [
-						worktreeStates[worktree.state],
-						`#${worktree.channel}${worktree.chat === null ? "" : `, chat ${worktree.chat}`}`,
-						worktree.project.split("/").pop() || worktree.project,
-						worktree.branch ?? "Detached HEAD",
-					].filter(Boolean).join(" · "),
-					detail: total([worktree]),
-					ready: worktree.state === "ready",
-				}))}
-				open={open}
-				onOpenChange={setOpen}
-				reading={!!reading}
-				error={error}
-				problem={storage?.problem}
-				offline={offline}
-				onRefresh={refresh}
-				onClean={async (request) => {
-					const { removed, kept } = await host.request<WorktreeCleanup>({ op: "worktree-cleanup", ...request });
-					return { removed, kept: kept.map(({ path, reason }) => ({ name: path, reason })) };
+		<Group
+			title="Storage"
+			action={operator && <Manage stores={stores} open={managing} onOpenChange={setManaging} offline={offline} />}
+		>
+			<FolderRow
+				label="Lanes folder"
+				description="Where new channels keep their worktrees. Existing ones stay where they are."
+				placeholder="Default"
+				saved={settings?.lanesFolder}
+				disabled={offline}
+				onSave={async (value) => {
+					await host.request({ op: "preferences", lanesFolder: value });
 				}}
 			/>
-		</Row>
+			{operator && (
+				<>
+					<Row
+						id="sandboxes-label"
+						label="Run agents in sandboxes"
+						description={storage && effect(storage)}
+						footer={action.error && <Problem>{action.error}</Problem>}
+					>
+						<Switch
+							aria-labelledby="sandboxes-label"
+							checked={!!storage?.enabled}
+							// Without a runtime the host refuses on, but always accepts off.
+							disabled={!storage || offline || action.busy || (!storage.available && !storage.enabled)}
+							onCheckedChange={(enabled) => void toggle(enabled)}
+						/>
+					</Row>
+					<FolderRow
+						label="Sandbox folder"
+						description={storage && locations[storage.runtime]}
+						placeholder="Default"
+						reset
+						saved={storage && (storage.folder ?? "")}
+						disabled={offline}
+						onSave={(value) => configure({ folder: value || null })}
+					/>
+					<TextRow
+						label="Sandbox budget (GiB)"
+						description="Worktrees don't count. Once it is full, no new sandbox starts. Running ones continue."
+						placeholder="No limit"
+						inputMode="decimal"
+						className="h-7 w-24 text-xs tabular-nums"
+						saved={storage && (budget === null ? "" : String(Number((budget / GIB).toPrecision(6))))}
+						disabled={offline}
+						onSave={async (value) => configure({ budgetBytes: budgetOf(value) })}
+					/>
+					<Row
+						label="Sandbox storage used"
+						description={storage && [
+							storage.bytes === null
+								? "Size unknown"
+								: `${size(storage.bytes)}${budget === null ? "" : ` of ${size(budget)}`}`,
+							storage.guests.length ? count(storage.guests.length, sandboxes) : !storage.problem && "No sandboxes",
+							starting > 0 && `${starting} starting`,
+							running > 0 && `${running} running`,
+							kept > 0 && `${kept} with files kept`,
+						].filter(Boolean).join(" · ")}
+						footer={
+							<>
+								{storage && storage.bytes !== null && budget !== null && storage.bytes >= budget && (
+									<p className="text-xs/relaxed text-warning-strong">The budget is full.</p>
+								)}
+								{!storage && reading && !offline && <Status>Loading…</Status>}
+								{storage?.problem && <Problem>{storage.problem}</Problem>}
+								{error && !offline && <Problem>{error}</Problem>}
+							</>
+						}
+					>
+						{!offline && (error || storage?.problem) && (
+							<Button variant="outline" onClick={vm.refresh}>{reading ? "Measuring…" : "Try again"}</Button>
+						)}
+					</Row>
+				</>
+			)}
+		</Group>
 	);
 }
 
@@ -299,53 +291,72 @@ type Item = {
 	key: string;
 	folder: string;
 	label: string;
-	/** A second line under the label. */
+	/** Why it can't be picked, empty when nothing about it stands in the way. */
+	state: string;
+	/** What else identifies it. */
 	about?: string;
-	detail: string;
+	/** Where it is, when `folder` alone doesn't say. */
+	path?: string;
 	ready: boolean;
 	bytes: number | null;
 };
 
 type Cleaned = { removed: number; kept: { name: string; reason: string }[] };
 
-/**
- * Lists sandboxes or worktrees by folder and prunes or purges the ones a person picks. Nothing is
- * picked for them, and only ready ones are ever sent. Closing it stops no cleanup.
- * A failed read locks cleanup, since its list may be old. When only some storage could not be
- * measured, what was measured can still be cleaned.
- */
-function Manage({
-	words, button, offered, items, open, onOpenChange, reading, error, problem, blocked, offline, onRefresh, onClean,
-}: {
+/** One kind of stored work: what its last read found, and how to read and clean it. */
+type Store = {
 	words: Words;
-	button: string;
-	/** Whether the button shows while the list is closed. */
-	offered: boolean;
 	/** Absent until the first read answers. */
 	items?: Item[];
+	reading?: boolean;
+	/** Why the last read failed. The items are then from an earlier one. */
+	error?: string;
+	/** Why some of it could not be measured. */
+	problem?: string;
+	refresh: () => void;
+	clean: (request: { action: "prune" | "purge"; targets: string[]; confirm?: true }) => Promise<Cleaned>;
+};
+
+/** How cleaning one kind ended. */
+type Result = Cleaned & { words: Words; error?: string };
+
+/**
+ * Lists every kind of stored work by folder and prunes or purges the ones a person picks. Nothing is
+ * picked for them, and only ready ones are ever sent. A pick ends when its item can no longer be
+ * cleaned, and doesn't return with it. Closing it stops no cleanup.
+ * A failed read locks its own kind, since that list may be old. When only some storage could not be
+ * measured, what was measured can still be cleaned.
+ */
+function Manage({ stores, open, onOpenChange, offline }: {
+	stores: Store[];
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
-	reading: boolean;
-	error?: string;
-	problem?: string;
-	/** Why nothing can be cleaned at all. */
-	blocked?: string;
 	offline: boolean;
-	onRefresh: () => void;
-	onClean: (request: { action: "prune" | "purge"; targets: string[]; confirm?: true }) => Promise<Cleaned>;
 }) {
 	const [confirming, setConfirming] = useState(false);
 	const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
-	const [action, setAction] = useState<{ busy?: "prune" | "purge"; error?: string; done?: Cleaned }>({});
-	const chosen = items?.filter((item) => item.ready && picked.has(item.key)) ?? [];
-	const locked = offline || reading || !!error || !!blocked || !!action.busy || !chosen.length;
-	const folders = [...new Set(items?.map((item) => item.folder))];
+	const [action, setAction] = useState<{ busy?: "prune" | "purge"; done?: Result[] }>({});
+	const pickable = new Set(
+		stores.flatMap(({ items, error }) => error ? [] : items?.filter((item) => item.ready).map((item) => item.key) ?? []),
+	);
+	const lasting = [...picked].filter((key) => pickable.has(key));
+	// Set while rendering, so no frame shows or sends a pick that has ended.
+	if (lasting.length < picked.size) {
+		setPicked(new Set(lasting));
+		if (!lasting.length) setConfirming(false);
+	}
+	const cleaning = stores.map((store) => ({
+		...store,
+		chosen: store.items?.filter((item) => picked.has(item.key)) ?? [],
+	})).filter(({ chosen }) => chosen.length);
+	const chosen = cleaning.flatMap((store) => store.chosen);
+	const summary = cleaning.map((store) => count(store.chosen.length, store.words)).join(" and ") || "0 items";
+	const locked = offline || !!action.busy || !chosen.length || cleaning.some(({ reading }) => reading);
 
 	function show() {
 		onOpenChange(true);
 		setPicked(new Set());
 		if (!action.busy) setAction({});
-		onRefresh();
 	}
 
 	function pick(values: Item[], on: boolean) {
@@ -362,35 +373,54 @@ function Manage({
 	async function clean(kind: "prune" | "purge") {
 		setConfirming(false);
 		setAction({ busy: kind });
-		try {
-			const done = await onClean({
-				action: kind,
-				targets: chosen.map((item) => item.key),
-				...(kind === "purge" ? { confirm: true as const } : {}),
-			});
-			setAction({ done });
-		} catch (error) {
-			setAction({ error: (error as Error).message });
+		const done: Result[] = [];
+		// One kind at a time, since a channel's worktrees and sandboxes are cleaned under the same claim.
+		for (const { words, chosen, clean, refresh } of cleaning) {
+			try {
+				const cleaned = await clean({
+					action: kind,
+					targets: chosen.map((item) => item.key),
+					...(kind === "purge" ? { confirm: true as const } : {}),
+				});
+				done.push({ words, ...cleaned });
+			} catch (error) {
+				done.push({ words, removed: 0, kept: [], error: (error as Error).message });
+				// The host announces a finished cleanup, which reads everything again, but not a failed one.
+				refresh();
+			}
 		}
-		onRefresh();
+		setAction({ done });
 	}
 
 	return (
 		<>
-			{(offered || open) && <Button variant="outline" onClick={show}>{button}</Button>}
+			<Button variant="outline" onClick={show}>Manage storage…</Button>
 			<Dialog open={open} onOpenChange={onOpenChange}>
-				<DialogContent className="grid-cols-1 gap-3 sm:max-w-md">
+				{/* The list gives up its height first, so the buttons stay in view. Below its minimum the dialog scrolls. */}
+				<DialogContent className="flex flex-col gap-3 sm:max-w-lg">
 					<DialogHeader>
-						<DialogTitle>{words.title}</DialogTitle>
-						<DialogDescription>{words.about}</DialogDescription>
+						<DialogTitle>Manage storage</DialogTitle>
+						<DialogDescription>
+							Prune removes only items with nothing unsaved. Purge saves unsaved work in the project first,
+							then removes those items too. Branches stay. Both delete ignored files and caches.
+						</DialogDescription>
 					</DialogHeader>
-					{items?.length
-						? (
-							<div className="flex max-h-[min(20rem,45dvh)] flex-col gap-2 overflow-y-auto overscroll-contain rounded-md border border-border p-1">
-								{folders.map((folder) => {
-									const values = items.filter((item) => item.folder === folder);
-									const ready = values.filter((item) => item.ready);
+					<div className="flex max-h-96 min-h-32 flex-col gap-3 overflow-y-auto rounded-md border border-border p-1">
+						{stores.map(({ words, items, reading, error, problem }) => (
+							<section key={words.title} aria-label={words.title} className="flex shrink-0 flex-col gap-1">
+								<div className="flex flex-col px-2 pt-1">
+									<div className="flex items-center justify-between gap-2">
+										<h3 className="text-sm font-medium">{words.title}</h3>
+										{!offline && <Status>{reading ? "Measuring…" : !!items?.length && total(items)}</Status>}
+									</div>
+									{!offline && (error || problem) && <Problem>{error || problem}</Problem>}
+									{items && !items.length && !error && !problem && <Status>No {words.many}</Status>}
+								</div>
+								{[...new Set(items?.map((item) => item.folder))].map((folder) => {
+									const values = items?.filter((item) => item.folder === folder) ?? [];
+									const ready = values.filter((item) => pickable.has(item.key));
 									const on = ready.filter((item) => picked.has(item.key)).length;
+									const placed = values.filter((item) => item.path);
 									return (
 										<fieldset key={folder} aria-label={folder} className="min-w-0">
 											<Pick
@@ -406,44 +436,63 @@ function Manage({
 												<Pick
 													key={item.key}
 													label={item.label}
+													state={item.state}
 													about={item.about}
-													detail={item.detail}
-													checked={item.ready && picked.has(item.key)}
-													disabled={!item.ready || !!action.busy}
+													detail={total([item])}
+													checked={picked.has(item.key)}
+													disabled={!pickable.has(item.key) || !!action.busy}
 													onChange={(value) => pick([item], value)}
 												/>
 											))}
+											{placed.length > 0 && (
+												<details className="py-1 pr-2 pl-6 text-xs text-muted-foreground">
+													<summary className="cursor-pointer rounded outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50">
+														Paths
+													</summary>
+													<ul className="mt-1.5 flex flex-col gap-1 wrap-anywhere">
+														{placed.map((item) => <li key={item.key}>{item.label}: {breakable(item.path ?? "")}</li>)}
+													</ul>
+												</details>
+											)}
 										</fieldset>
 									);
 								})}
-							</div>
-						)
-						: items && !problem && <Status>No {words.many}</Status>}
+							</section>
+						))}
+					</div>
 					{action.done && (
-						<div className="flex flex-col gap-1">
-							<Status>
-								Removed {count(action.done.removed, words)}
-								{action.done.kept.length > 0 && `, kept ${action.done.kept.length}`}.
-							</Status>
-							{action.done.kept.length > 0 && (
-								<ul className="text-xs/relaxed wrap-anywhere">
-									{action.done.kept.map(({ name, reason }) => <li key={name}>{name}: {reason}</li>)}
-								</ul>
-							)}
+						<div className="flex max-h-32 shrink-0 flex-col gap-1 overflow-y-auto">
+							{action.done.map(({ words, removed, kept, error }) => (
+								<div key={words.title} className="shrink-0">
+									{error
+										? <Problem>{words.title}: {error}</Problem>
+										: (
+											<Status>
+												Removed {count(removed, words)}
+												{kept.length > 0 && `, kept ${kept.length}`}.
+											</Status>
+										)}
+									{kept.length > 0 && (
+										<ul className="text-xs/relaxed wrap-anywhere">
+											{kept.map(({ name, reason }) => <li key={name}>{breakable(name)}: {reason}</li>)}
+										</ul>
+									)}
+								</div>
+							))}
 						</div>
 					)}
-					{action.error && <Problem>{action.error}</Problem>}
-					{!offline && (error || problem) && <Problem>{error || problem}</Problem>}
 					<DialogFooter className="sm:items-center">
 						<div className="flex items-center gap-2 sm:mr-auto">
-							<Button variant="outline" disabled={offline || !!action.busy} onClick={onRefresh}>Refresh</Button>
+							<Button
+								variant="outline"
+								disabled={offline || !!action.busy}
+								onClick={() => stores.forEach(({ refresh }) => refresh())}
+							>
+								Refresh
+							</Button>
 							<Status>
 								{offline
 									? "Waiting for Neuve Helper…"
-									: blocked
-									? blocked
-									: reading
-									? "Measuring…"
 									: chosen.length > 0 && `${chosen.length} selected, ${total(chosen)}`}
 							</Status>
 						</div>
@@ -458,13 +507,15 @@ function Manage({
 					<Dialog open={confirming} onOpenChange={setConfirming}>
 						<DialogContent className="gap-3 sm:max-w-80" showCloseButton={false}>
 							<DialogHeader>
-								<DialogTitle>Purge {count(chosen.length, words)}?</DialogTitle>
-								<DialogDescription>{words.purge}</DialogDescription>
+								<DialogTitle>Purge {summary}?</DialogTitle>
+								<DialogDescription className="flex flex-col gap-2">
+									{cleaning.map(({ words }) => <span key={words.title}>{words.purge}</span>)}
+								</DialogDescription>
 							</DialogHeader>
 							<DialogFooter>
 								<Button variant="outline" onClick={() => setConfirming(false)}>Cancel</Button>
 								<Button variant="destructive" disabled={locked} onClick={() => void clean("purge")}>
-									Purge {count(chosen.length, words)}
+									Purge {summary}
 								</Button>
 							</DialogFooter>
 						</DialogContent>
@@ -475,9 +526,14 @@ function Manage({
 	);
 }
 
+/** Text whose paths break after a slash before they break inside a name. */
+const breakable = (text: string) =>
+	text.split("/").flatMap((part, index) => index ? ["/", <wbr key={index} />, part] : part);
+
 /** One entry of the list, or in bold the folder that picks all its ready ones. */
-function Pick({ label, about, detail, strong, checked, partly, disabled, onChange }: {
+function Pick({ label, state, about, detail, strong, checked, partly, disabled, onChange }: {
 	label: string;
+	state?: string;
 	about?: string;
 	detail: string;
 	strong?: boolean;
@@ -503,11 +559,16 @@ function Pick({ label, about, detail, strong, checked, partly, disabled, onChang
 				onChange={(event) => onChange(event.target.checked)}
 			/>
 			<span className="min-w-0 flex-1 wrap-anywhere">
-				{/* A path breaks after a slash before it breaks inside a name. */}
-				{label.split("/").flatMap((part, index) => index ? ["/", <wbr key={index} />, part] : part)}
-				{about && <span className="block">{about}</span>}
+				{breakable(label)}
+				{(state || about) && (
+					<span className="block text-muted-foreground">
+						{state && <span className="text-foreground">{state}</span>}
+						{state && about && " · "}
+						{about && breakable(about)}
+					</span>
+				)}
 			</span>
-			<span className="max-w-1/2 shrink-0 text-right tabular-nums sm:max-w-none">{detail}</span>
+			<span className="shrink-0 text-right tabular-nums">{detail}</span>
 		</label>
 	);
 }
