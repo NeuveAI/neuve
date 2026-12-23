@@ -320,7 +320,7 @@ export function input(content: UserMessage["content"]): Omit<Human, "at" | "invo
 
 export type Room = { name: string; project: string };
 
-export function section(room: Room, buildRole: (chat: number) => AgentRole | undefined): PromptSection {
+export function section(room: Room & { people?: People }, buildRole: (chat: number) => AgentRole | undefined): PromptSection {
 	return {
 		key: "ace-channel",
 		render: async (input, context) => {
@@ -364,7 +364,8 @@ export function section(room: Room, buildRole: (chat: number) => AgentRole | und
 					"Your working directory is your current lane.",
 				]),
 				"A work lane is a Git worktree on its own branch. The environment line gives its folder and branch.",
-				"Push the branch for a pull request with `git push -u origin <branch>`.",
+				...(!room.people ? ["Push the branch for a pull request with `git push -u origin <branch>`."]
+					: role ? [] : ["Push only your own lane with `git push -u origin <branch>`. Check the host's push result."]),
 				"Never stage everything with `git add -A`, `git add .`, or `git commit -a`.",
 				"Commit only files you know belong to the work, by path. For the rest, stop, list them, and ask the person.",
 			].join("\n");

@@ -358,7 +358,7 @@ export type BuildState =
 	| { kind: "delivered"; to: string }
 	/**
 	 * No agent was started: `shared` when people other than the owner may ask the channel's agents,
-	 * `hosted` for a hosted or cloud channel.
+	 * `hosted` when the channel has no host that can start plan agents.
 	 */
 	| { kind: "unavailable"; reason: "shared" | "hosted" }
 	/**
@@ -370,6 +370,10 @@ export type BuildState =
 	| { kind: "stopped"; by: string; at: number }
 	/** The host could not start its first agent; `detail` says why in a sentence for the person. */
 	| { kind: "failed"; detail: string };
+
+export function unavailableBuildReason(state: Extract<BuildState, { kind: "unavailable" }>): string {
+	return state.reason === "shared" ? "Plan agents cannot start while Agent access is on." : "This host cannot start plan agents.";
+}
 
 /**
  * The agents the host starts for one approved plan. Every approved plan has one: the host writes it

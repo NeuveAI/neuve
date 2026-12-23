@@ -25,6 +25,7 @@ export function environment(
 		used: (chat: ConversationId, context: Context) => Promise<number | undefined>;
 	},
 	permissions?: () => ChannelPermissions,
+	hosted = false,
 ): PromptSection {
 	return {
 		key: "ace-environment",
@@ -63,12 +64,14 @@ export function environment(
 					: `Execution host: ${host?.host ?? "unknown (host metadata unavailable)"}.`,
 				`Running Ace build: version ${host?.version ?? "unknown"}${buildKind}, commit ${host?.commit ?? "unknown"}.`,
 				...(host?.isolated ? [
-					"The host answers neuve for your lane. Use query, proof record or list, review or review show, vent, --version and --help.",
+					hosted
+						? "The host answers neuve query, proof record, proof list, --version and --help. The host operator runs Neuve reviews."
+						: "The host answers neuve for your lane. Use query, proof record or list, review or review show, vent, --version and --help.",
 					"Leave the VM runtime, the compiled build and other host tools to the host or the person. Say what needs the host and keep going without asking.",
 				] : [`Installed neuve and its version: ${neuve}.`]),
 				`Role: ${role(conversationId)}. Working folder: ${folder ?? "unknown"}. Git branch: ${branch ?? "unknown"}.`,
 				`Model: ${modelName ?? "unknown"}. Effort: ${agent.thinkingLevel ?? "default"}. Context used: ${contextUsage}.`,
-				`Work lane: ${lane?.[0] ?? "none recorded for this folder"}.${lane ? " Load the Neuve skill." : ""} Runtime shell: ${hasShell ? `available (${shell})` : "unavailable"}.`,
+				`Work lane: ${lane?.[0] ?? "none recorded for this folder"}.${lane && !hosted ? " Load the Neuve skill." : ""} Runtime shell: ${hasShell ? `available (${shell})` : "unavailable"}.`,
 				...(rules
 					? [`Channel permissions: ${mode}. Ace checks shell commands and handles permission requests. Run routine work directly. Respect a refusal and continue other allowed work.`]
 					: []),
