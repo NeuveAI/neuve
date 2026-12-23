@@ -132,7 +132,7 @@ const QUESTION: Tool = {
 	},
 };
 
-const CARDS: { label: string; build: Build; pull?: GithubPull; asks?: boolean; height?: number }[] = [
+const CARDS: { label: string; build: Build; pull?: GithubPull; asks?: boolean; mayStart?: boolean; height?: number }[] = [
 	{
 		label: "Draft pull request, checks running",
 		build: build({ branch: BRANCH, agents: [IMPLEMENTER, REVIEWER] }),
@@ -205,7 +205,7 @@ const CARDS: { label: string; build: Build; pull?: GithubPull; asks?: boolean; h
 			],
 		}),
 	},
-	{ label: "Not started, Agent access is on", build: build({ state: { kind: "unavailable", reason: "shared" }, agents: [] }) },
+	{ label: "Not started, Agent access was on", build: build({ state: { kind: "unavailable", reason: "shared" }, agents: [] }) },
 	{ label: "Not started, host cannot start plan agents", build: build({ state: { kind: "unavailable", reason: "hosted" }, agents: [] }) },
 	{
 		label: "Paused, an agent waiting on the person",
@@ -248,6 +248,11 @@ const CARDS: { label: string; build: Build; pull?: GithubPull; asks?: boolean; h
 			held: [{ part: "src/farewell-page.tsx", needs: ["src/farewell-card.ts"] }],
 		}),
 	},
+	{
+		label: "Not started, a teammate approved it and the owner may start it",
+		build: build({ approved: { by: "ana", at: T + 60_000 }, state: { kind: "unavailable", reason: "shared" }, agents: [] }),
+		mayStart: true,
+	},
 ];
 
 const name = (author: string) => author === USER ? "you" : author;
@@ -268,8 +273,9 @@ function items(): Item[] {
 	];
 }
 
-function Chat({ builds, pulls, onOpen = () => {} }: {
+function Chat({ builds, pulls, mayStart = false, onOpen = () => {} }: {
 	builds: Build[];
+	mayStart?: boolean;
 	pulls?: ReadonlyMap<string, GithubPull | null>;
 	onOpen?: (chat?: number) => void;
 }) {
@@ -278,14 +284,14 @@ function Chat({ builds, pulls, onOpen = () => {} }: {
 		toEvents(list, "harness", false, { text: "" }, {}, new Map(), {}, {}, {}, () => undefined, {}),
 		list,
 		{},
-		planCards([plan], name),
+		planCards([{ ...plan, approved: builds[0]?.approved ?? plan.approved }], name, { builds, mayStart }),
 		"harness",
 		false,
 		true,
 		buildCards(builds, 1, name, pulls),
 	);
 	return (
-		<PlanActionsProvider value={{ mayApprove: true, open: () => {}, approve: async () => {} }}>
+		<PlanActionsProvider value={{ mayApprove: true, open: () => {}, approve: () => new Promise((resolve) => setTimeout(resolve, 600)) }}>
 			<BuildActionsProvider
 				value={{
 					mayStop: true,
@@ -625,7 +631,7 @@ function Harness() {
 								height={item.height ?? (item.build.agents.length > 2 || item.pull ? 380 : 300)}
 							>
 								<div className="flex min-h-0 flex-1 flex-col">
-									<Chat builds={[item.build]} pulls={item.pull ? new Map([[BRANCH, item.pull]]) : undefined} />
+									<Chat builds={[item.build]} mayStart={item.mayStart} pulls={item.pull ? new Map([[BRANCH, item.pull]]) : undefined} />
 								</div>
 								{item.asks && <Asks />}
 							</Frame>

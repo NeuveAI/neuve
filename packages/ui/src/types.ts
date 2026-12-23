@@ -326,6 +326,10 @@ export type PlanCardView = {
 	state: "draft" | "approved" | "replaced";
 	/** Who approved it and when. */
 	meta?: string;
+	/** Why no agent was started for it once it was approved. */
+	notStarted?: string;
+	/** Whether this person may start it now, on the approval it already has. */
+	startable?: boolean;
 };
 
 /** The role the host gave an agent it started for an approved plan. */
@@ -352,6 +356,8 @@ export type BuildCardView = {
 	title?: string;
 	/** Who stopped it and when, or why it cannot go on; nothing the plan's card above already says. */
 	meta?: string;
+	/** Whether `meta` wraps to be read whole, as an error's always does; otherwise it is one truncated line. */
+	wrap?: boolean;
 	tone?: "error";
 	agents: AgentLineView[];
 	/** Whether any of its agents can still be stopped. */

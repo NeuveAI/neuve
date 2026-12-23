@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
 
+import { unavailableBuildReason } from "@ace/channel/protocol";
 import type { Listing } from "@ace/host/protocol";
 
 const ORIGIN = "https://team.example.com";
@@ -403,6 +404,62 @@ test("a refused share says so, still shows the real access and can be tried agai
 	await until(() => document.body.textContent!.includes("Refused share"));
 	await until(() => !button("Agent access")!.hasAttribute("disabled"));
 	expect(button("Agent access")!.getAttribute("aria-pressed")).toBe("true");
+});
+
+const PLAN_HASH = "a".repeat(64);
+/** A plan ana approved in ben's channel while Agent access was on, so no agent was started for it. */
+const heldBack = () => {
+	const approved = { by: "github-42", at: Date.now() };
+	const plan = { id: "p1", hash: PLAN_HASH, title: "Retry failed exports", call: "c1" };
+	return [
+		{ kind: "message", chat: 1, entry: 1, at: Date.now(), author: "github-42", text: "plan the retries", invoked: true },
+		{ kind: "tool", chat: 1, at: Date.now(), model: "", call: "c1", name: "plan_write", args: {} },
+		{ kind: "result", chat: 1, call: "c1", error: false, text: "Written." },
+		{ kind: "plans", chat: 1, plans: [{ ...plan, state: "approved", written: 0, approved }] },
+		{ kind: "builds", chat: 1, messages: [], builds: [
+			{ id: `1:${PLAN_HASH}`, chat: 1, plan, approved, state: { kind: "unavailable", reason: "shared" }, agents: [] },
+		] },
+	];
+};
+/** The plan's card in the chat, which the Plan tab shares its name with but not its Open plan button. */
+const planCard = () => [...document.querySelectorAll<HTMLElement>("section[aria-label=Plan]")]
+	.find((card) => [...card.querySelectorAll("button")].some((value) => value.textContent === "Open plan"));
+const startWork = () => [...planCard()?.querySelectorAll("button") ?? []].find((value) => value.textContent === "Start work");
+
+// Why: a teammate's approval never starts work by itself once Agent access is off, so this button is
+// the owner's only way to start the plan both people already agreed on, and a refusal must not end it.
+test("the owner starts the plan a teammate approved, and can try again after a refusal", async () => {
+	member = { user: "github-2", github: "ben" };
+	people = { "github-42": "ana" };
+	shared = false;
+	said = heldBack();
+	refusing = ["plan", "plan-approve"];
+	await open(`/?channel=${LINKED}`);
+	await until(startWork);
+	expect(planCard()!.textContent).toContain("ana");
+	await act(async () => startWork()!.click());
+	await until(() => document.body.textContent!.includes("Refused plan-approve"));
+	expect(document.body.textContent).toContain("Could not start the plan");
+	asked = [];
+	refusing = ["plan"];
+	await until(startWork);
+	await act(async () => startWork()!.click());
+	await until(() => sent("plan-approve"));
+	expect(sent("plan-approve")!.request).toEqual({ op: "plan-approve", chat: 1, author: "github-2", plan: "p1", hash: PLAN_HASH });
+});
+
+test.each([
+	["the owner while Agent access is on", { user: "github-2", github: "ben" }, true],
+	["a teammate once it is off", { user: "github-42", github: "ana" }, false],
+])("%s reads why the approved plan has not started and is offered no start", async (_, who, access) => {
+	member = who;
+	shared = access;
+	said = heldBack();
+	refusing = ["plan"];
+	await open(`/?channel=${LINKED}`);
+	await until(() => planCard() && document.querySelector("section[aria-label=Build]"));
+	expect(document.querySelector("section[aria-label=Build]")!.textContent).toContain(unavailableBuildReason({ kind: "unavailable", reason: "shared" }));
+	expect(startWork()).toBeUndefined();
 });
 
 test("an account outside the team reads why, and can sign in again to the same channel", async () => {

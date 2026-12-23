@@ -193,7 +193,7 @@ function buildView(
 		case "started":
 			return card(waiting ? "Waiting for an answer" : undefined);
 		case "unavailable":
-			return card("Not started", unavailableBuildReason(state));
+			return { ...card("Not started", unavailableBuildReason(state)), wrap: true };
 		case "paused":
 			return card(
 				waiting ? "Paused, waiting for an answer" : "Paused",

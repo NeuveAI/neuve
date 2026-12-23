@@ -31,7 +31,7 @@ import { githubNames, githubPicture, hosted, unnamed } from "./hosted";
 import { MessageQueue } from "./message-queue";
 import { OfflineHost, useRoster } from "./onboarding";
 import { present } from "./presence";
-import { planCards } from "./plan-card";
+import { mayStartPlans, planCards } from "./plan-card";
 import { commentSends, commentWords } from "./plan-comments";
 import { mergePlan, readAgain, usePulls } from "./pull";
 import { pendingQuestion, Question } from "./question";
@@ -138,9 +138,17 @@ export function Conversation(
 	const shown = useMemo(() => ({ newest: newestReview(reviews), finished: finishedReviews(main, reviews) }), [reviews, main]);
 	const connected = !offline && !stalled && !channel.stalled;
 	const mayAsk = channel.owner === user || transcript.shared !== false;
+	// The builds this chat planned: whether its plans started, their cards' pull requests, and what their agents wait on.
+	const started = useMemo(() => transcript.builds.filter((build) => build.chat === id), [transcript.builds, id]);
+	const mayStart = mayStartPlans(channel, user, transcript.shared);
 	const plans = useMemo(
-		() => planCards(transcript.plans, (author) => author === user ? "you" : people[author] || unnamed(author)),
-		[transcript.plans, user, people],
+		() =>
+			planCards(
+				transcript.plans,
+				(author) => author === user ? "you" : people[author] || unnamed(author),
+				{ builds: started, mayStart },
+			),
+		[transcript.plans, user, people, started, mayStart],
 	);
 	const planned = transcript.plans.length > 0;
 	const agents = useMemo(() => agentAuthors(transcript.builds), [transcript.builds]);
@@ -148,8 +156,6 @@ export function Conversation(
 		const agent = agents.get(agentAuthor(id)) ?? chat?.build;
 		return agent && { author: agentAuthor(id), agent };
 	}, [agents, chat?.build, id]);
-	// The builds this chat planned: their cards' pull requests, and what their agents wait on.
-	const started = useMemo(() => transcript.builds.filter((build) => build.chat === id), [transcript.builds, id]);
 	const pulls = usePulls(buildBranches(started, channel.repo));
 	// The worker opens, readies and merges a plan's pull request when its agents' runs end or its
 	// review finishes, so each of those build changes asks the host to read the branch again.
@@ -245,14 +251,17 @@ export function Conversation(
 			mayApprove: mayAsk,
 			open: (plan: string) => openPlan?.(plan),
 			approve: (plan: string, hash: string) => {
-				const returned = returnFromPlan();
+				// Only an approval ends the composer's Plan session; a start may come while a revision is planned.
+				const starting = transcript.plans.some((value) => value.id === plan && value.state === "approved");
+				const returned = starting ? undefined : returnFromPlan();
 				return host.channel(channel.id, { op: "plan-approve", chat: id, author: user, plan, hash }).then(
-					() => returned(),
-					(error: Error) => void toast.error("Could not approve the plan", { description: error.message }),
+					() => returned?.(),
+					(error: Error) =>
+						void toast.error(starting ? "Could not start the plan" : "Could not approve the plan", { description: error.message }),
 				);
 			},
 		}),
-		[mayAsk, openPlan, channel.id, id, user, returnFromPlan],
+		[mayAsk, openPlan, channel.id, id, user, returnFromPlan, transcript.plans],
 	);
 	const buildActions = useMemo(
 		() => ({

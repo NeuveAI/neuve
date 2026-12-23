@@ -9,7 +9,7 @@ import { usePlanReturn } from "../composer-mode";
 import { useDetails } from "../details";
 import { host } from "../host";
 import { unnamed } from "../hosted";
-import { planView } from "../plan-card";
+import { mayStartPlans, planView } from "../plan-card";
 import { planCommentViews } from "../plan-comments";
 
 type Props = { channel: Listing; chat: number; user: string; plan?: string };
@@ -21,7 +21,7 @@ const NEWER = "The plan changed; its new version is loading";
 
 /** The chat's plan, at `plan` or its newest, read through the channel since its file is the host's. */
 export function Plan({ channel, chat, user, plan }: Props) {
-	const { plans, planComments, shared } = useDetails(channel.id);
+	const { plans, planComments, shared, builds } = useDetails(channel.id);
 	const agentAvatar = useAgentAvatar();
 	const [sending, setSending] = useState(false);
 	const [sendError, setSendError] = useState<string>();
@@ -63,6 +63,10 @@ export function Plan({ channel, chat, user, plan }: Props) {
 	const current = loaded?.plan === shown.id && loaded.listed === shown.hash ? loaded : undefined;
 	// While a revision loads, the version read before stays in the pane, so the pane keeps its place.
 	const stale = !current && loaded?.plan === shown.id ? loaded : undefined;
+	const view = planView(shown, (author) => author === user ? "you" : people[author] || unnamed(author), {
+		builds: builds?.list.filter((build) => build.chat === chat) ?? [],
+		mayStart: mayStartPlans(channel, user, shared),
+	});
 	const mayApprove = channel.owner === user || shared !== false;
 	const blocked = !mayApprove
 		? NOT_ALLOWED_TO_APPROVE
@@ -72,12 +76,13 @@ export function Plan({ channel, chat, user, plan }: Props) {
 
 	async function approve() {
 		if (!current?.hash) return;
-		const returned = returnFromPlan();
+		// Only an approval ends the composer's Plan session; a start may come while a revision is planned.
+		const returned = view.startable ? undefined : returnFromPlan();
 		setApproving(true);
 		setError(undefined);
 		try {
 			await host.channel(channel.id, { op: "plan-approve", chat, author: user, plan: shown!.id, hash: current.hash });
-			returned();
+			returned?.();
 		} catch (cause) {
 			setError((cause as Error).message);
 		} finally {
@@ -119,10 +124,10 @@ export function Plan({ channel, chat, user, plan }: Props) {
 
 	return (
 		<PlanView
-			plan={planView(shown, (author) => author === user ? "you" : people[author] || unnamed(author))}
+			plan={view}
 			text={(current ?? stale)?.text}
 			error={current?.error}
-			approve={shown.state === "draft"
+			approve={shown.state === "draft" || view.startable
 				? { onApprove: () => void approve(), approving, blocked, error }
 				: undefined}
 			comments={{
