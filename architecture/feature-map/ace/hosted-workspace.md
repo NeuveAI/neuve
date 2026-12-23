@@ -12,7 +12,7 @@ Team members open the same project in a browser. They can follow a conversation,
 
 ## How a person reaches it
 
-- On the team's network, open the team's HTTPS link in a browser. No installation is needed. From local Ace, paste the same link into **Open your hosted team** on **Welcome to Neuve** with no local project open or under **Settings → Team**. It opens in the browser.
+- On the team's network, open the team's HTTPS link in a browser. No installation is needed. From local Ace, paste the link into **Open your hosted team** under **Settings → Team** or on **Welcome to Neuve** if it’s visible. The same workspace opens in your browser.
 - Sign in with GitHub or your company account. Open a channel or start one. Use **Chat** to talk to people. Mention `@neuve` to ask the agent.
 - To bring someone in, follow [Invite a teammate](../../../docs/hosted-workspace.md#invite-a-teammate). For a teammate who already has access, use **Copy channel link**.
 

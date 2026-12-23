@@ -1,6 +1,6 @@
 # Host a team workspace
 
-Connect to the team's network and open its HTTPS link in a browser. No installation is required. In local Ace with no project open, use **Welcome to Neuve → Open your hosted team**. Otherwise paste the link under **Settings → Team → Open your hosted team**. Both paths open the same workspace in your browser. You can skip the peer directory.
+Connect to the team's network and open its HTTPS link in a browser. No installation is required. In local Ace, paste the link under **Settings → Team → Open your hosted team**. If **Welcome to Neuve** is on screen, you can use **Open your hosted team** there too. Both paths open the same workspace in your browser. You can skip the peer directory.
 
 Sign in with GitHub or your company account. If the account isn't a member, ask the team owner or workspace operator to add it. Open a channel or start one. Use **Chat** for people and mention `@neuve` for an agent. The team supplies the project and model. Personal subscriptions and local files stay on your machine.
 
