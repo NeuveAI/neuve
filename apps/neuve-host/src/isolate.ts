@@ -499,6 +499,9 @@ export const WORK_SCRIPT = [
 	'git commit-tree "$(git write-tree)" -p "$head" -m "Work in $1"',
 ].join("\n");
 
+// A new reflog entry may be joined to a torn line. Only trust bytes after this boundary.
+const lockedMark = 'size=0; [ ! -f "$log" ] || size=$(wc -c < "$log") || exit 1; last="locked $((size + 1))"';
+
 /**
  * Prints each outbox ref, its tip, and its tip when the host last forwarded it (or, before that,
  * when the clone was made or first pushed), so every push since counts, not only the last. A ref
@@ -508,6 +511,8 @@ export const WORK_SCRIPT = [
  * in "$3". Its commit may still be in the guest alone, so check ancestry there before any shell runs.
  * A torn or missing last update has no trustworthy base. Report it as incomplete, or recovered
  * when a local branch was needed to keep the commit before the outbox ref can be dropped.
+ * A Git writer may still own the ref lock. Leave it alone and only relay a new log entry
+ * after the lock clears, without granting force from the interrupted history.
  */
 export const OUTBOX_SCRIPT = [
 	"set -e",
@@ -518,7 +523,10 @@ export const OUTBOX_SCRIPT = [
 	'	[ -n "$ref" ] || continue',
 	'	[ -z "${3-}" ] || [ "$ref" = "$3" ] || continue',
 	'	log="$outbox/logs/$ref"',
-	'	if [ -n "${3-}" ] || [ -s "$log" ]; then',
+	'	lock="$outbox/$ref.lock"',
+	'	mark=$(git --git-dir="$outbox" config --local --default "" --get "neuve.$ref.forwarded") || exit 1',
+	'	offset=${mark#locked }',
+	'	if [ -n "${3-}" ] || [ -s "$log" ] || [ "$offset" != "$mark" ]; then',
 	'		if [ -f "$log" ] && [ ! -L "$log" ]; then',
 	'			last=$(tail -n 1 "$log") || exit 1',
 	'			[ -z "${3-}" ] || end=$(tail -c 1 "$log") || exit 1',
@@ -527,11 +535,19 @@ export const OUTBOX_SCRIPT = [
 	`			bun --no-env-file -e 'if (require("fs").lstatSync(process.argv[1], { throwIfNoEntry: false })) process.exit(1)' -- "$log" 2>/dev/null || exit 1`,
 	'			last= end=',
 	'		fi',
+	'		if [ "$offset" != "$mark" ]; then',
+	'			if [ -n "${3-}" ]; then',
+	'				[ -e "$lock" ] || [ -L "$lock" ] || continue',
+	'			else',
+	'				[ ! -e "$lock" ] && [ ! -L "$lock" ] && [ -f "$log" ] || continue',
+	'				last=$(tail -c "+$offset" "$log" | tail -n 1)',
+	'			fi',
+	'		fi',
 	'		read -r old new rest <<EOF',
 	'$last',
 	'EOF',
 	'		if [ -n "${3-}" ]; then',
-	'			if [ "$new" != "$tip" ] || [ -n "$end" ]; then',
+	'			if [ "$new" != "$tip" ] || [ -n "$end" ] || [ "$offset" != "$mark" ]; then',
 	'				state=incomplete',
 	'				git --no-replace-objects merge-base --is-ancestor "$tip" HEAD || {',
 	'					[ "$?" = 1 ] || exit 1',
@@ -540,12 +556,22 @@ export const OUTBOX_SCRIPT = [
 	'					git update-ref --no-deref "$save" "$tip" "" || [ "$(git show-ref --verify --hash "$save")" = "$tip" ] || exit 1',
 	'					state=recovered',
 	'				}',
+	'				if [ -f "$lock" ] && [ ! -L "$lock" ]; then',
+	lockedMark,
+	'					git --git-dir="$outbox" config --local "neuve.$ref.forwarded" "$last" || exit 1',
+	'					state=locked-$state',
+	'				fi',
 	'				printf "%s %s %s\\n" "$ref" "$tip" "$state"',
 	'				continue',
 	'			fi',
 	'		fi',
 	'		[ "$new" = "$tip" ] || continue',
-	'		mark=$(git --git-dir="$outbox" config --local --default "" --get "neuve.$ref.forwarded")',
+	'		if [ "$offset" != "$mark" ]; then',
+	// The lock owner may just have finished writing the interrupted record.
+	'			[ "${#old}" = "${#tip}" ] || continue',
+	'			printf "%s %s %0*d\\n" "$ref" "$tip" "${#tip}" 0',
+	'			continue',
+	'		fi',
 	'		[ "$last" != "$mark" ] || continue',
 	'		at=$([ -n "$mark" ] && grep -nxF -- "$mark" "$log" | tail -n 1 | cut -d: -f1 || true)',
 	'		if [ -n "$at" ]; then from=$(sed -n "${at}p" "$log"); else from=$(head -n 1 "$log"); fi',
@@ -612,8 +638,14 @@ export const MARK_OUTBOX_SCRIPT = [
 	'set -e',
 	'cd "$1"',
 	'outbox=.git/neuve-outbox',
-	'last=$(grep -E "^[^ ]+ $3 " "$outbox/logs/$2" | tail -n 1)',
-	'[ -n "$last" ] || exit 1',
+	'log="$outbox/logs/$2"',
+	'last=$(grep -E "^[^ ]+ $3 " "$log" | tail -n 1)',
+	'if [ -z "$last" ]; then',
+	'	mark=$(git --git-dir="$outbox" config --local --get "neuve.$2.forwarded")',
+	'	[ "${mark#locked }" != "$mark" ] && [ -f "$log" ] && [ ! -L "$log" ] || exit 1',
+	lockedMark,
+	'	[ "$(git --git-dir="$outbox" show-ref --verify --hash "$2")" = "$3" ] || exit 1',
+	'fi',
 	'git --git-dir="$outbox" config "neuve.$2.forwarded" "$last"',
 	'pending=$3',
 	clearForce,

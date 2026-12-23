@@ -89,7 +89,8 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 			// A plain push from a changed base need not descend from the rejected commit.
 			if (moved && rollback && (resuming || rollback !== old)) await mark(ref, rollback);
 		};
-		const interrupted = resuming && (old === "incomplete" || old === "recovered");
+		const locked = resuming && (old === "locked-incomplete" || old === "locked-recovered");
+		const interrupted = resuming && (locked || old === "incomplete" || old === "recovered");
 		if (!ref?.startsWith("refs/") || /[\s\p{Cc}]/u.test(ref) || !tip || !old || extra !== undefined || !oid.test(tip) || (!interrupted && (!oid.test(old) || tip.length !== old.length))) {
 			await refuse("", "Push refused. The outbox returned an invalid ref update.");
 			continue;
@@ -99,8 +100,12 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 			continue;
 		}
 		if (interrupted) {
-			const saved = old === "recovered" ? ` Its commit is on the local branch neuve-recovered-${tip}.` : "";
-			await refuse(ref, `Push refused. The last push to ${branch} has an incomplete record.${saved} Check the remote branch, then push again.`, tip);
+			const saved = old.endsWith("recovered") ? ` Its commit is on the local branch neuve-recovered-${tip}.` : "";
+			if (locked) {
+				await refuse(ref, `Push refused. The last push to ${branch} was interrupted.${saved} Wait for Git to finish. If the lock remains, have the operator confirm it is stale before removing .git/neuve-outbox/${ref}.lock in the guest. Integrate remote changes, then push again from this lane.`);
+			} else {
+				await refuse(ref, `Push refused. The last push to ${branch} has an incomplete record.${saved} Check the remote branch, then push again.`, tip);
+			}
 			continue;
 		}
 		const tracking = `refs/remotes/origin/${branch}`;
