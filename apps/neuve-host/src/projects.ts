@@ -175,7 +175,7 @@ export async function storageParent(value: string) {
 }
 
 const browsing = new SharedWork<FolderListing>();
-const picking = new SharedWork<string | null>();
+const picking = new SharedWork<string | null | false>();
 
 const chooseFolder = `on run argv
 	activate
@@ -195,20 +195,24 @@ export async function pickFolder(value = "~", signal?: AbortSignal): Promise<str
 	if (process.platform === "darwin" && statSync("/dev/console", { throwIfNoEntry: false })?.uid === process.getuid?.()) {
 		command = ["/usr/bin/osascript", "-e", chooseFolder, start];
 	} else if (process.platform === "linux" && (host.environment.DISPLAY || host.environment.WAYLAND_DISPLAY)) {
-		if (existsSync("/usr/bin/kdialog") && (host.environment.KDE_FULL_SESSION || !existsSync("/usr/bin/zenity"))) {
-			command = ["/usr/bin/kdialog", "--getexistingdirectory", start];
-		} else if (existsSync("/usr/bin/zenity")) {
-			command = ["/usr/bin/zenity", "--file-selection", "--directory", "--filename=" + join(start, "/")];
-		} else return false;
+		const system = { PATH: "/usr/bin:/bin" };
+		const kde = Bun.which("kdialog", system), gtk = Bun.which("zenity", system);
+		if (kde && (!gtk || host.environment.KDE_FULL_SESSION)) command = [kde, "--getexistingdirectory", start];
+		else if (gtk) command = [gtk, "--file-selection", "--directory", "--filename=" + join(start, "/")];
+		else return false;
 	} else return false;
 	// One system dialog per display. Only the window that opened it may apply the answer.
 	let opened = false;
 	const { outcome } = await picking.run({
 		scope: "folder-pick", key: "system", signal, run: async signal => {
 			opened = true;
-			const child = Bun.spawn(command, { signal, stdin: "ignore", stdout: "pipe", stderr: "ignore", env: host.environment });
-			const [code, output] = await Promise.all([child.exited, new Response(child.stdout).text()]);
-			if (code === 1 && process.platform === "linux") return { kind: "succeeded", value: null };
+			const child = Bun.spawn(command, { signal, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: host.environment });
+			const [code, output, error] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+			if (code !== 0 && process.platform === "linux") {
+				// A stale display variable can give the same exit status as Cancel.
+				if (/cannot open display|could not connect to display|failed to create wl_display/i.test(error)) return { kind: "succeeded", value: false };
+				if (code === 1) return { kind: "succeeded", value: null };
+			}
 			if (code !== 0) throw new Error("Could not open the system folder picker.");
 			const choice = output.replace(/\n$/, "");
 			if (choice && (!isAbsolute(choice) || !(await stat(choice)).isDirectory())) throw new Error("Choose an existing folder.");

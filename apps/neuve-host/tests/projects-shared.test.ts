@@ -5,6 +5,7 @@ import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as tailnet from '../src/tailnet';
+import { config } from '../src/host-config';
 // Project probing is independent of this machine's external tailnet account.
 const identity = spyOn(tailnet, 'identity').mockReturnValue({});
 const { checkout, pickFolder } = await import('../src/projects');
@@ -32,6 +33,26 @@ test.skipIf(process.platform !== 'darwin')('one system prompt can only update th
   } finally {
     spawn.mockRestore();
     await rm(folder, { recursive: true });
+  }
+});
+
+test.skipIf(process.platform !== 'linux')('an unreachable display offers host folders, but cancelling the Linux picker does not', async () => {
+  const environment = config.environment;
+  config.environment = { DISPLAY: ':1' };
+  const which = spyOn(Bun, 'which').mockImplementation(name => name === 'zenity' ? '/usr/bin/zenity' : null);
+  const launch = Bun.spawn;
+  const replies = [['/bin/sh', '-c', 'echo "Gtk-WARNING: cannot open display: :1" >&2; exit 1'], ['/bin/false']];
+  const spawn = spyOn(Bun, 'spawn').mockImplementation((command, options) => {
+    expect(command).toEqual(['/usr/bin/zenity', '--file-selection', '--directory', '--filename=/']);
+    return launch(replies.shift()!, options);
+  });
+  try {
+    expect(await pickFolder('/')).toBe(false);
+    expect(await pickFolder('/')).toBeNull();
+  } finally {
+    spawn.mockRestore();
+    which.mockRestore();
+    config.environment = environment;
   }
 });
 

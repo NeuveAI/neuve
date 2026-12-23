@@ -10,7 +10,7 @@ import * as catalog from "../src/catalog";
 import { configure } from "../src/host-config";
 import { isolateName, isolates, teardownChannel } from "../src/isolate";
 import { isolateRuntime } from "../src/isolate-runtime";
-import { cleanupVms } from "../src/manage";
+import { cleanupVms, remove } from "../src/manage";
 import { HostRequestSchema } from "../src/parse";
 import { saveVmPreferences } from "../src/preferences";
 import { appleDisk, checkStore, discardGuest, guestFolder, kataVolumes, markRemoval, pendingGuest, publishGuest, stageAppleDisk, storeLabel } from "../src/vm-disks";
@@ -191,12 +191,13 @@ async function emptyEngine(bin: string, name: string) {
 	await writeFile(join(bin, "container"), `#!/bin/sh
 case "$1" in
 list) echo '[]';;
+image) exit 0;;
 inspect) echo 'not found' >&2; exit 1;;
 *) exit 1;;
 esac`, { mode: 0o700 });
 	await writeFile(join(bin, "docker"), `#!/bin/sh
 case "$2/$4" in
-ps/*) exit 0;;
+ps/*|image/*) exit 0;;
 container/--format) echo 'No such container: ${name}' >&2; exit 1;;
 *) exit 1;;
 esac`, { mode: 0o700 });
@@ -224,8 +225,8 @@ test("a former drive can be disconnected after its last guest and clone list hav
 	})).size).toBe(0);
 });
 
-test("resuming a guest cancels an earlier removal and keeps later work if its engine forgets it", async () => {
-	const { root, project, bin } = await setup();
+test("resumed work survives engine loss and an interrupted replacement can be retried", async () => {
+	const { root, project, bin, state } = await setup();
 	const store = await mkdtemp(join(root, "Neuve VMs-"));
 	saveVmPreferences({ store });
 	const record = catalog.create(project);
@@ -256,9 +257,19 @@ test("resuming a guest cancels an earlier removal and keeps later work if its en
 	expect(before.guests).toMatchObject([{ state: "kept", folder: base }]);
 	expect(before.bytes).toBeGreaterThan(0);
 	expect((await cleanupVms({ op: "vm-cleanup", action: "purge", targets: [before.guests[0]!.key], confirm: true })).removed).toBe(0);
-	await start();
-	expect(pendingGuest(store, name)).toBe("starting");
-	await discardGuest(store, name, runtime.kata);
+	// The engine has lost the old guest, but its clone list and files survived.
+	await mkdir(join(state, "clones"));
+	await writeFile(join(state, "clones", name), project);
+	const options = { root: state, project, channel: record.id, container: channelContainer(record), log: console.info };
+	const set = isolates(options);
+	try {
+		expect((await set.env(project, 1).exec("true", {}, BACKGROUND_CONTEXT)).ok).toBe(false);
+		// A refused Docker create removes the empty mounts. Interrupt the following attempt during placement.
+		if (runtime.kata) await start();
+		expect(pendingGuest(store, name)).toBe("starting");
+		await set.recover();
+		expect(pendingGuest(store, name)).toBeUndefined();
+	} finally { await set.close(); }
 	const after = await vmStorage();
 	expect(after.guests).toMatchObject([{ state: "kept" }]);
 	expect(after.guests[0]!.folder).toContain(".kept-");
@@ -268,7 +279,12 @@ test("resuming a guest cancels an earlier removal and keeps later work if its en
 	await start();
 	await discardGuest(store, name, runtime.kata);
 	expect(await readFile(join(base, ".DS_Store"), "utf8")).toBe("metadata");
+	await expect(remove(record.id)).rejects.toThrow("Move them to safety");
 	expect((await vmStorage()).guests).toHaveLength(1);
+	await rename(after.guests[0]!.folder, join(root, "recovered"));
+	await remove(record.id);
+	expect(await readFile(join(root, "recovered", file), "utf8")).toBe("newer work");
+	expect(catalog.list()).toHaveLength(0);
 });
 
 test("the owner can retry after the engine is gone, even after a partial removal", async () => {

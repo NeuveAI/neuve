@@ -88,6 +88,7 @@ stateDiagram-v2
     Stopped --> Running: admitted start
     Stopped --> FilesKept: engine loses the container
     FilesKept --> Starting: leave existing files aside
+    FilesKept --> Interrupted: replacement start cut short
     Stopped --> Selected: host picks this guest
     Selected --> Stopped: cancel
     Selected --> Checking: prune or confirm purge
@@ -113,7 +114,8 @@ stateDiagram-v2
 | Save | The chat's clone list and Git work | Clean state, verified snapshot refs or a reason to keep the guest | Permission to remove only safe guests | Prune skips work that needs saving. Purge keeps any guest whose work cannot be saved |
 | Reclaim | A verified guest and its managed paths | Removed count and reasons for any skips | Refreshed usage and saved work for the next start | A failed removal is reported. Caches and ignored files are outside Git recovery |
 | Retry | A private folder left by a failed start or removal | The channel owner checks the engine and the state of the clone | A fresh start or the remaining cleanup | A partial copy cannot replace a live disk. A recorded clone, changed ownership or an unexpected link protects the guest from automatic removal |
-| Keep | Private files without a matching container or verified cleanup | Their location and size in the owner's view | A separate folder for the next guest | A failed delete or resumed guest cancels permission to remove its files. Cleanup cannot select these files |
+| Keep | Private files without a matching container or verified cleanup | Their location and size in the owner's view | A separate folder for the next guest | A failed delete or resumed guest cancels permission to remove its files. Cleanup cannot select these files. The channel stays until the host moves them to safety |
+| Replace | The engine confirms a guest is missing | The host clears that guest's old clone list before starting a replacement | A separate list when a clone actually attaches | An interrupted replacement without clones can be retried. The earlier files stay available for recovery |
 
 | Behaviour | How to reach it | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- | --- |

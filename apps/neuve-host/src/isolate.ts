@@ -908,7 +908,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 	const { cli } = runtime;
 	const hosted = hostedContainer(container);
 	const unavailable = "This chat's isolate could not start, so nothing ran. " + (hosted
-		? "Check the hosted VM runtime." : container === "docker"
+		? "Check the hosted VM runtime." : runtime.kata
 		? "Check local Docker, Kata Containers and KVM."
 		: "Apple's container has to be running: container system start");
 	let pushLog: ReturnType<typeof pushOutcomeLog> | undefined;
@@ -1108,6 +1108,11 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 
 		async #create(signal: AbortSignal, place?: AgentPlace): Promise<void> {
 			await prepare(this.mirror, signal);
+			// The engine confirmed absence. An old clone list cannot belong to this unpublished replacement.
+			if (runtime.store && !runtime.kvm) {
+				await rm(clonesOf(root, this.name), { force: true });
+				this.#clones.clear();
+			}
 			const mounts = [
 				{ source: this.mirror, target: MIRROR },
 				{ source: join(root, "server"), target: SERVER_DIR },
@@ -2208,14 +2213,14 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			return outcome.value;
 		},
 		async recover() {
+			for (const chat of await channelChats(channel, container, true, closing.signal)) {
+				await must([...cli, "stop", "--time", "1", isolateName(channel, chat)], undefined, closing.signal);
+				log("info", "isolate.recovered", { chat, isolate: isolateName(channel, chat) });
+			}
 			for (const chat of await pendingChats(channel, runtime)) {
 				const name = isolateName(channel, chat);
 				const state = await runtime.state(name, channel, chat, argv => run(argv, undefined, closing.signal));
 				await recoverGuest(runtime, root, name, state, closing.signal);
-			}
-			for (const chat of await channelChats(channel, container, true, closing.signal)) {
-				await must([...cli, "stop", "--time", "1", isolateName(channel, chat)], undefined, closing.signal);
-				log("info", "isolate.recovered", { chat, isolate: isolateName(channel, chat) });
 			}
 		},
 		async landed(ref) {

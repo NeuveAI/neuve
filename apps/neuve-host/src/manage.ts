@@ -534,6 +534,10 @@ export async function remove(id: string, author?: string): Promise<void> {
 	}
 	try {
 		const base = catalog.dir(id);
+		// Deleting the channel would also drop its retained files from storage accounting.
+		if (record.vmStore && !host.guestRuntime && (await inventory()).disks.some(d => d.record.id === id && d.guest.state === "kept")) {
+			throw new Error("A lost sandbox left files behind. Move them to safety before deleting the channel. Find them in General → Sandboxes → Manage.");
+		}
 		const left = await settled(record);
 		// Removing the channel's folder would take a kept lane inside it.
 		if ((await disposeLanes(left)).some(path => path === base || path.startsWith(`${base}/`))) {
