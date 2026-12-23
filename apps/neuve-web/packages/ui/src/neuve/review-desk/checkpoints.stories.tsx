@@ -235,7 +235,7 @@ async function openRecord(canvasElement: HTMLElement, claim: RegExp) {
 const rowsOf = (list: HTMLElement) =>
   within(list)
     .getAllByRole("listitem")
-    .map((row) => row.textContent ?? "")
+    .map((row) => row.textContent)
 
 /**
  * The card lists the records each checkpoint rests on: the Out of date one
@@ -297,9 +297,9 @@ export const ScreenshotOpens: Story = {
   args: deskAt(provenDesk),
   play: async ({ canvasElement }) => {
     const sheet = await openRecord(canvasElement, /The batch overview opens/)
-    const image = within(sheet).getByRole("img", {
+    const image = within(sheet).getByRole<HTMLImageElement>("img", {
       name: /The batch overview opens/,
-    }) as HTMLImageElement
+    })
     // Loaded and decoded, not a broken image with its alt text.
     await waitFor(() =>
       expect(image.complete && image.naturalWidth).toBeGreaterThan(0)
@@ -435,7 +435,7 @@ export const SheetFromItsTop: Story = {
     )
     const item = within(card)
       .getAllByRole("listitem")
-      .find((li) => li.textContent?.includes("A revoke refuses"))!
+      .find((li) => li.textContent.includes("A revoke refuses"))!
     await userEvent.click(
       within(item).getByRole("button", { name: /viewer-access\.ts/ })
     )

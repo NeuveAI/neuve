@@ -18,7 +18,8 @@ export function codingReturn(value: unknown): string | undefined {
       if (!keys.has(key) || url.searchParams.getAll(key).length !== 1) return
     }
     for (const [key, content] of url.searchParams) {
-      if (!content || /[\u0000-\u001f\u007f]/.test(content)) return
+      if (!content || [...content].some((c) => c < " " || c === "\u007f"))
+        return
       if (
         key === "project" &&
         (!content.startsWith("/") || content.length > 4096)
@@ -48,7 +49,7 @@ export function codingReturn(value: unknown): string | undefined {
 
 export function codingReturnFrom(
   search: string,
-  stored: unknown,
+  stored: unknown
 ): string | undefined {
   const query = new URLSearchParams(search)
   if (!query.has("returnTo")) return codingReturn(stored)

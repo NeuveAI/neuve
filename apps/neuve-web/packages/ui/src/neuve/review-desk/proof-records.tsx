@@ -1,5 +1,5 @@
 import * as React from "react"
-import { useAtomValue, useSetAtom } from "jotai"
+import { atom, useAtom, useAtomValue, useSetAtom } from "jotai"
 import {
   ActivityIcon,
   ClapperboardIcon,
@@ -153,6 +153,7 @@ export function ProofRecordsSheet({
   // Only the sheet scrolls, never the desk under it. Artefacts above the
   // record load after it opens and push it down, so the sheet lands again
   // as they do, until the reader scrolls it themselves.
+  // Effect: follows the sheet's size and the reader's scrolling in the DOM.
   React.useEffect(() => {
     const node = landed.current
     const sheet = node?.closest("aside")
@@ -285,7 +286,10 @@ type TextLoad =
 
 /** A text artefact, read when the sheet shows it. */
 function TextArtefact({ href }: { href: string }) {
-  const [load, setLoad] = React.useState<TextLoad>({ state: "loading" })
+  const [load, setLoad] = useAtom(
+    React.useMemo(() => atom<TextLoad>({ state: "loading" }), [])
+  )
+  // Effect: reads the artefact over the network, and stops when it changes.
   React.useEffect(() => {
     const abort = new AbortController()
     setLoad({ state: "loading" })

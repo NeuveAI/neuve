@@ -26,14 +26,18 @@ const checkout = async (packages: Record<string, object>) => {
   return root;
 };
 
-test("the plan runs each checked package's tests, browser tests and typecheck, holding Mac-only tests off Linux", async () => {
+test("the plan runs each checked package's tests, browser tests, typecheck and lint, holding Mac-only tests off Linux", async () => {
   const root = await checkout({
     "packages/records-core": { name: "@neuve/records-core", scripts: both },
     "apps/neuve-cli": { name: "@neuve/cli", scripts: both },
     "apps/neuve-host": { name: "@ace/host", scripts: both },
     "apps/web": {
       name: "web",
-      scripts: { test: "bun test", "test:browser": "bun test browser" },
+      scripts: {
+        test: "bun test",
+        "test:browser": "bun test browser",
+        lint: "eslint",
+      },
     },
     "packages/graph": { name: "@neuve/graph", scripts: both },
     "packages/other": { name: "other", scripts: both },
@@ -103,6 +107,7 @@ test("the plan runs each checked package's tests, browser tests and typecheck, h
       testArguments: web,
     },
     { id: "test-browser-web", cwd: "apps/web", command: run("test:browser") },
+    { id: "lint-web", cwd: "apps/web", command: run("lint") },
     {
       id: "test-neuve-records-core",
       cwd: "packages/records-core",
