@@ -118,6 +118,8 @@ export type Outbox = {
 	/** Saves an outbox refusal before it is reported. */
 	refused?(text: string): void | Promise<void>;
 	move(ref: string, expected: string, next?: string): Promise<boolean>;
+	/** Records this force attempt before the host reads its lease. A repeated or unreadable update cannot proceed. */
+	beginForce(ref: string, tip: string): Promise<boolean>;
 	/** Marks the update that set `ref` to `tip` as forwarded, so it is never read again. */
 	mark(ref: string, tip: string): Promise<void>;
 };
@@ -545,6 +547,23 @@ export const MOVE_OUTBOX_SCRIPT = [
 	'else',
 	'	git --git-dir="$outbox" update-ref --no-deref -d -- "$2" "$3"',
 	'fi',
+].join("\n");
+
+/**
+ * A rollback and a fresh push can produce identical reflog lines in the same second.
+ * Only a later position in this outbox's reflog can start another force attempt.
+ */
+export const BEGIN_FORCE_SCRIPT = [
+	'set -e',
+	'cd "$1"',
+	'outbox=.git/neuve-outbox',
+	'key="neuve.$2.force"',
+	'bytes=$(wc -c < "$outbox/logs/$2")',
+	'previous=$(git --git-dir="$outbox" config --local --type=int --default 0 --get "$key")',
+	'[ "$previous" -ge 0 ] && [ "$bytes" -gt "$previous" ] || exit 1',
+	'current=$(git --git-dir="$outbox" show-ref --verify --hash "$2")',
+	'[ "$current" = "$3" ] || exit 1',
+	'git --git-dir="$outbox" config --local --type=int "$key" "$bytes"',
 ].join("\n");
 
 /** Marks the outbox update that set `$2` to `$3` as forwarded, unless a newer push replaced it. */
@@ -1953,6 +1972,8 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					if (moved.code !== 0) log("debug", "isolate.outbox.not-moved", { cwd, ref, stderr: moved.stderr.trim() });
 					return moved.code === 0;
 				},
+				beginForce: async (ref, tip) =>
+					(await run([...cli, "exec", this.name, "sh", "-c", BEGIN_FORCE_SCRIPT, "sh", cwd, ref, tip], undefined, signal)).code === 0,
 				mark: async (ref, tip) => {
 					const marked = await run([...cli, "exec", this.name, "sh", "-c", MARK_OUTBOX_SCRIPT, "sh", cwd, ref, tip], undefined, signal);
 					if (marked.code !== 0) log("warn", "isolate.outbox.unmarked", { chat: this.chat, cwd, ref, stderr: marked.stderr.trim() });

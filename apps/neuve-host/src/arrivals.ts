@@ -62,7 +62,7 @@ async function remoteTip(project: string, ref: string, tracking: string): Promis
 }
 
 /** Forwards only the arrived commits of the lane this chat holds and rolls refused updates back to the remote tip. */
-export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines, move, mark, refused, log, holder, closing, coordinates }: ForwardOutbox): Promise<string[]> {
+export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines, move, beginForce, mark, refused, log, holder, closing, coordinates }: ForwardOutbox): Promise<string[]> {
 	if (closing?.()) return [];
 	const branch = pushBranch(lanes, cwd);
 	const held = branch === undefined ? undefined : await holder(cwd).then(held => ({ held }), () => undefined);
@@ -125,6 +125,11 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 				: `${message}:\n${detail}`, tip, forwarded);
 		};
 		if (force) {
+			if (!await beginForce(ref, tip)) {
+				await refuse(ref, `Force push refused. The host could not confirm a new request to replace ${branch}. Check the remote branch, then push again if you intend to replace its history.`, tip, forwarded);
+				continue;
+			}
+			if (closing?.()) break;
 			// As a forced push from a checkout that just fetched: the lease is the branch's tip on the
 			// remote now, so only a commit that lands between this read and the push is kept.
 			const current = await remoteTip(project, ref, tracking);
@@ -138,7 +143,7 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 		const sent = await hostGit(project, [
 			"push", "--no-follow-tags", "--no-recurse-submodules", ...(force ? [`--force-with-lease=${ref}:${lease ?? ""}`] : []),
 			"origin", `${tip}:${ref}`,
-		], [...remoteConfig, "advice.pushUpdateRejected=false"], gitEnv);
+		], [...remoteConfig, "advice.pushUpdateRejected=false"], gitEnv, closing);
 		if (sent.status !== 0) {
 			await remoteFailure(`The host could not push ${branch} to the project's remote`, sent.stderr.trim() || sent.stdout.trim() || "Git gave no reason.");
 			continue;
