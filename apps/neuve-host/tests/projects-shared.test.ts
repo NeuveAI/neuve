@@ -1,6 +1,7 @@
 // Count actual Git launches: concurrent listings share probes and empty folders remain fresh.
 import './fixtures/memory-secrets';
 import { expect, test, spyOn } from 'bun:test';
+import { statSync } from 'node:fs';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,7 +12,7 @@ const identity = spyOn(tailnet, 'identity').mockReturnValue({});
 const { checkout, pickFolder } = await import('../src/projects');
 identity.mockRestore();
 
-test.skipIf(process.platform !== 'darwin')('one system prompt can only update the control that opened it and distinguishes cancellation from failure', async () => {
+test.skipIf(process.platform !== 'darwin' || statSync('/dev/console', { throwIfNoEntry: false })?.uid !== process.getuid?.())('one system prompt can only update the control that opened it and distinguishes cancellation from failure', async () => {
   const folder = await realpath(await mkdtemp(join(tmpdir(), "pick 'quoted' folder ")));
   const launch = Bun.spawn;
   const replies = [['/usr/bin/printf', '%s/\\n', folder], ['/usr/bin/printf', '\\n'], ['/usr/bin/false']];
@@ -36,23 +37,30 @@ test.skipIf(process.platform !== 'darwin')('one system prompt can only update th
   }
 });
 
-test.skipIf(process.platform !== 'linux')('an unreachable display offers host folders, but cancelling the Linux picker does not', async () => {
-  const environment = config.environment;
+test.skipIf(process.platform !== 'linux')('a Linux controller can pick a folder or cancel, and falls back only if the display is unreachable', async () => {
+  const { environment, hosted } = config;
+  config.hosted = true;
   config.environment = { DISPLAY: ':1' };
   const which = spyOn(Bun, 'which').mockImplementation(name => name === 'zenity' ? '/usr/bin/zenity' : null);
   const launch = Bun.spawn;
-  const replies = [['/bin/sh', '-c', 'echo "Gtk-WARNING: cannot open display: :1" >&2; exit 1'], ['/bin/false']];
+  const replies = [
+    ['/usr/bin/printf', '/\\n'],
+    ['/bin/false'],
+    ['/bin/sh', '-c', 'echo "Gtk-WARNING: cannot open display: :1" >&2; exit 1'],
+  ];
   const spawn = spyOn(Bun, 'spawn').mockImplementation((command, options) => {
     expect(command).toEqual(['/usr/bin/zenity', '--file-selection', '--directory', '--filename=/']);
     return launch(replies.shift()!, options);
   });
   try {
-    expect(await pickFolder('/')).toBe(false);
+    expect(await pickFolder('/')).toBe('/');
     expect(await pickFolder('/')).toBeNull();
+    expect(await pickFolder('/')).toBe(false);
   } finally {
     spawn.mockRestore();
     which.mockRestore();
     config.environment = environment;
+    config.hosted = hosted;
   }
 });
 

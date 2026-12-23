@@ -11,7 +11,7 @@ The host chooses where new work runs and how much space sandboxes can use. A per
 
 ## How a person reaches it
 
-- In **Settings → General**, use **Choose…** beside **Projects folder**, **Lanes folder** or **Storage folder**. Choose a folder in the system dialog. On a host without a desktop, pick from the host’s folders using the shared selection control. Cancel leaves the selection alone.
+- In **Settings → General**, use **Choose…** beside **Projects folder**, **Lanes folder** or **Storage folder**. The system dialog lets you choose a folder on a mounted drive, including when you host a team on this machine. If the host has no dialog, choose from its folders in the command palette. Cancel keeps the current folder.
 - In **General → Sandboxes**, set **Run agents in sandboxes** and **Storage budget (GiB)**. Next to **Storage used**, open **Manage…** to select stopped sandboxes and choose **Prune** or **Purge…**.
 - When creating a team directory on **This Mac**, choose its storage folder before pressing **Create**. To move it later, use **Settings → Team → Directory storage folder** on the serving machine. Its listings and shares move together. If the drive goes missing, reconnect it or use **Stop serving** to disconnect the directory. Disconnecting leaves the files on that drive and ends access through its shares.
 - A [hosted workspace operator](../../../docs/hosted-workspace.md#manage-sandbox-storage) opens General on the controller. Teammates have no access to the controller's folders or storage controls.

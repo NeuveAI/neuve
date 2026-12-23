@@ -3,7 +3,7 @@ import type { ModelOption } from "@ace/channel";
 import type { ApprovalRequest } from "@ace/channel/protocol";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { once } from "node:events";
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import type WebSocket from "ws";
@@ -228,13 +228,26 @@ test("only the local operator can browse and manage hosted storage, and pausing 
 	const folders = { op: "folders", path: root };
 	const pick = { op: "folder-pick", path: root };
 	const purge = { op: "vm-cleanup", action: "purge", targets: ["0".repeat(64)], confirm: true };
-	for (const person of [owner, guest]) {
-		for (const request of [read, folders, pick, pause, purge, {op: "directory-storage", folder: root}]) {
-			expect(await person.send(request)).toMatchObject({ ok: false, error: "This action is unavailable in the hosted workspace." });
+	// The controller fixture has no Linux display. On Mac, intercept the native prompt before it opens.
+	const launch = Bun.spawn;
+	const dialog = spyOn(Bun, "spawn").mockImplementation((command, options) => {
+		if (!Array.isArray(command) || command[0] !== "/usr/bin/osascript") throw new Error("Expected the system picker");
+		expect(command.at(-1)).toBe(root);
+		return launch(["/usr/bin/printf", "%s/\n", root], options);
+	});
+	try {
+		for (const person of [owner, guest]) {
+			for (const request of [read, folders, pick, pause, purge, {op: "directory-storage", folder: root}]) {
+				expect(await person.send(request)).toMatchObject({ ok: false, error: "This action is unavailable in the hosted workspace." });
+			}
 		}
+		expect(await operator.value(folders)).toMatchObject({ path: root });
+		expect(dialog).not.toHaveBeenCalled();
+		const desktop = process.platform === "darwin" && (await stat("/dev/console")).uid === process.getuid?.();
+		expect(await operator.value(pick)).toBe(desktop ? root : false);
+	} finally {
+		dialog.mockRestore();
 	}
-	expect(await operator.value(folders)).toMatchObject({ path: root });
-	expect(await operator.value(pick)).toBe(false);
 	expect(await operator.value<VmStorage>(read)).toMatchObject({ hosted: true, enabled: true, guests: [], bytes: 0 });
 	const create = { op: "create", project: "workspace", name: "shared" };
 	const { id } = await owner.value<Listing>(create);

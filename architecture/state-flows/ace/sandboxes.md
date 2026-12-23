@@ -6,8 +6,8 @@ The [feature map](../../feature-map/ace/manage-sandboxes.md) gives the entry poi
 
 ```mermaid
 flowchart TD
-    A["Choose"] -->|Desktop app or local host with a display| B["System folder dialog"]
-    A -->|Headless host| C["Select from host folders with the shared control"]
+    A["Operator chooses a folder"] -->|Desktop app or host with a picker| B["System folder dialog on the host"]
+    A -->|No system picker| C["Select from host folders in the command palette"]
     C -->|Parent or child| C
     B -->|Cancel| D["Keep the current choice"]
     C -->|Cancel| D
@@ -26,7 +26,7 @@ flowchart TD
 
 | Stage | Receives | Produces | Passes on | What changes the path |
 | --- | --- | --- | --- | --- |
-| Pick | The current folder or home | The system’s selection, cancellation or notice that no dialog is available | A selected folder for validation | Only the window that opened a dialog can apply its answer. Cancellation keeps the old choice. A headless host uses the [shared command palette](../../../packages/ui/src/components/command-palette/command-palette.tsx) to select a folder |
+| Pick | The current folder or home | The system’s selection, cancellation or notice that no dialog is available | A selected folder for validation | Personal and hosted workspaces use the same system picker when available. Only the requesting window can apply the choice. Cancel preserves the old value. An unavailable picker opens the [shared command palette](../../../packages/ui/src/components/command-palette/command-palette.tsx) |
 | Choose | A folder and its intended use | A checked location | The project action, setting or directory service | A clone keeps the repository name. An explicit choice in Settings saves immediately |
 | Serve or move | A local host's choice and, on a move, its current directory | A private SQLite database containing the current listings and shares | One workspace entry, replaced after verification | A missing drive leaves the entry in place. A failed copy keeps the original authoritative |
 | Stop while disconnected | An explicit confirmation that the selected database is missing | The host stops serving and removes only its link | The choice to serve a new directory | A drive that returned, a replaced file or a mismatched confirmation interrupts the stop |
@@ -35,7 +35,7 @@ flowchart TD
 | --- | --- | --- | --- | --- |
 | Folder choices require no path entry | Use **Choose…**, select a folder, then cancel a second request | The first selection remains | [Picker tests](../../../apps/app/tests/folder-chooser.test.tsx) cover cancellation and [gateway tests](../../../apps/neuve-host/tests/app-gateway.test.ts) exclude files and unwanted project opens | [The shared picker adapter](../../../apps/app/src/folder-chooser.tsx) uses [the desktop bridge](../../../apps/app/src/desktop.ts) or [a local dialog and headless listings](../../../apps/neuve-host/src/projects.ts) |
 | The serving host can move its team directory without revoking access | Choose **Directory storage folder** in Team, then select **Use default** | The same teammate can read the shared channel after both moves | [Team controls](../../../apps/app/tests/team-directory.test.tsx) catch an unintended stop. [Dispatch checks](../../../apps/neuve-host/tests/dispatch.test.ts) exercise access, a stale confirmation, an unrelated file and a missing drive | [Directory placement](../../../apps/neuve-host/src/directory-server.ts) uses the [verified SQLite snapshot](../../../apps/neuve-host/src/sqlite-snapshot.ts) |
-| Team sessions have no authority over host storage | Ask through the shared listener, including as the team owner | The host refuses before dispatch | [Hosted gateway tests](../../../apps/neuve-host/tests/hosted-gateway.test.ts) fail on any accepted operation | [Hosted access](../../../apps/neuve-host/src/hosted-access.ts) and [owner checks](../../../apps/neuve-host/src/gateway-extensions.ts) |
+| Only the local operator can manage hosted storage | Choose a folder through the operator connection, then try through the team connection as owner or member | The operator can choose. The host refuses team requests before opening a dialog | [Hosted gateway tests](../../../apps/neuve-host/tests/hosted-gateway.test.ts) exercise both listeners | [Hosted access](../../../apps/neuve-host/src/hosted-access.ts) and [owner checks](../../../apps/neuve-host/src/gateway-extensions.ts) |
 
 ## Starting a guest
 

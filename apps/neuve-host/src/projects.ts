@@ -189,7 +189,6 @@ end run`;
 
 /** A browser cannot give the host an absolute path. Null cancels, false means there is no graphical picker. */
 export async function pickFolder(value = "~", signal?: AbortSignal): Promise<string | null | false> {
-	if (host.hosted) return false;
 	const path = expand(value);
 	const start = isAbsolute(path) && await stat(path).then(info => info.isDirectory(), () => false) ? path : homedir();
 	let command: string[];
