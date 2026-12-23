@@ -81,11 +81,11 @@ const noReactState = {
               ? verdict(property.key, property.computed)
               : "hidden"
           )
-      else if (
-        parent.type !== "JSXMemberExpression" &&
-        parent.type !== "TSQualifiedName"
-      )
-        report(node, "hidden")
+      else if (parent.type === "TSQualifiedName") {
+        // A dotted name is a type, except in `import x = React.y`, which takes the value.
+        if (parent.parent.type === "TSImportEqualsDeclaration")
+          report(parent, verdict(parent.right))
+      } else if (parent.type !== "JSXMemberExpression") report(node, "hidden")
     }
     return {
       ImportDeclaration(node) {

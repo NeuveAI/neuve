@@ -43,6 +43,9 @@ test.each([
   ['const R = require("react")', 1],
   ['require("react").useState(1)', 1],
   ['import R = require("react")', 1],
+  ['import * as R from "react"; import s = R.useState; s(1)', 1],
+  ['import R from "react"; export import s = R.useReducer', 1],
+  ['import * as R from "react"; import Q = R; Q.useState(1)', 1],
   ['/* eslint-disable */ import { useState } from "react"; useState(1)', 1],
 ])("a state hook is reported: %s", (code, uses) => {
   expect(reported(code)).toBe(uses)
@@ -52,6 +55,7 @@ test.each([
   'import { useMemo, type ReactNode } from "react"; useMemo(() => 1, [])',
   'import * as React from "react"; const { useRef } = React; const part: React.ReactNode = <React.Fragment><b /></React.Fragment>; React.useMemo(() => part, [])',
   'import type * as React from "react"; type Props = React.ComponentProps<"div">; const part = <b />',
+  'import * as React from "react"; import Props = React.ComponentProps; import El = React.JSX.Element; const p: Props<"b"> = {}',
   'const { act } = await import("react"); act(() => 1)',
   'import { useState } from "./state"; useState(1)',
 ])("other uses of React pass: %s", (code) => {
