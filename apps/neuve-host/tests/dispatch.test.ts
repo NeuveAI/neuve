@@ -87,6 +87,7 @@ test("the gateway resolves authors and rechecks a peer's channel access after un
 		return directory.handle(url.pathname.slice("/directory".length), request, {login: machine.login, host: machine.name}, () => {});
 	}, globalThis.fetch);
 	const mocks: {mockRestore(): void}[] = [open, serve, spyOn(globalThis, "fetch").mockImplementation(fetchDirectory),
+		spyOn(await import("../src/catalog-watch"), "watchCatalog").mockReturnValue({ready: Promise.resolve(), close: async () => {}}),
 		spyOn(tailnet, "self").mockResolvedValue(machine),
 		spyOn(tailnet, "peers").mockResolvedValue([]),
 		spyOn(tailnet, "watch").mockReturnValue(() => {}),
@@ -132,7 +133,8 @@ test("the gateway resolves authors and rechecks a peer's channel access after un
 
 		// The owner's other device can open a project without launching a dialog on the host.
 		const other = socket(machine.login, false, false);
-		const prompt = spyOn(await import("../src/projects"), "pickFolder").mockRejectedValue(new Error("Unexpected native dialog"));
+		const projects = await import("../src/projects");
+		const prompt = spyOn(projects, "pickFolder").mockRejectedValue(new Error("Unexpected native dialog"));
 		mocks.push(prompt);
 		const pick = {op: "folder-pick", path: project} as const;
 		const folders = {op: "folders", path: project} as const;
@@ -254,6 +256,24 @@ test("the gateway resolves authors and rechecks a peer's channel access after un
 		}
 		expect((await readFile(saved)).length).toBeGreaterThan(0);
 		expect(await readFile(unrelated, "utf8")).toBe("unrelated");
+
+		// A listing can still be waiting on Git when the host gives up its home.
+		await closePeer();
+		closePeer = undefined;
+		const reading = Promise.withResolvers<void>();
+		let finished = false;
+		mocks.push(spyOn(Connection, "running").mockResolvedValue(undefined),
+			spyOn(projects, "list").mockImplementationOnce(async () => {
+				reading.resolve();
+				await new Promise<void>(resolve => setImmediate(resolve));
+				finished = true;
+				return [];
+			}));
+		Reflect.apply(connected, handler, [owner.connection]);
+		await reading.promise;
+		Reflect.apply(close, handler, [owner.connection, 1000, ""]);
+		await host.close();
+		expect(finished).toBe(true);
 	} finally {
 		try {
 			await closePeer?.();

@@ -1,4 +1,5 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { atom, useAtom } from "jotai";
+import { useEffect, useEffectEvent, useMemo, useRef } from "react";
 
 import {
 	DropdownMenuItem,
@@ -35,7 +36,7 @@ export function Navigation({ page, user, github, repo, channel, onPage, onSettin
 	onSignOut?: () => void;
 }) {
 	const menu = useRef<HTMLButtonElement>(null);
-	const [inviting, setInviting] = useState(false);
+	const [inviting, setInviting] = useAtom(useMemo(() => atom(false), []));
 	return (
 		<Nav
 			// Until the host names its user, any initials would be a placeholder's, so Neuve's mark holds the place.

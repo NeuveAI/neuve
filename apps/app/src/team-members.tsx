@@ -1,4 +1,5 @@
-import { type FormEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
+import { atom, useAtom } from "jotai";
+import { type FormEvent, type ReactNode, type RefObject, useEffect, useId, useMemo, useRef } from "react";
 
 import { Button, Dialog, DialogContent, Field, FieldLabel, Input } from "@ace/ui";
 
@@ -59,6 +60,31 @@ type Change = { op: "add" | "remove"; person: Person };
 /** `list` puts it by the list of people, rather than by the username. */
 type Note = { text: string; bad?: boolean; list?: boolean };
 
+/**
+ * What the dialog is doing: at rest, with how the last request went, or on one request at a time, so
+ * no answer lands on top of a later one. `ended` is a person who may no longer manage the team.
+ */
+type Doing = { at: "rest"; note?: Note } | { at: Ask["op"] } | { at: "ended" };
+const REST: Doing = { at: "rest" };
+
+/** One open dialog's own state: each makes its own, and it goes when the dialog closes. */
+const dialogState = () => {
+	const doing = atom<Doing>(REST);
+	return {
+		login: atom(""),
+		/** The service's last list, or why it couldn't be read; undefined while it loads. */
+		team: atom<Answer | undefined>(undefined),
+		/** The change waiting for the owner to confirm it, or under way. */
+		change: atom<Change | undefined>(undefined),
+		/** Changes sent without a clear answer, until a list shows them made. */
+		unsure: atom<Change[]>([]),
+		/** Once ended it stays so, whatever a request still under way goes on to say. */
+		doing: atom((get) => get(doing), (get, set, next: Doing) => {
+			if (get(doing).at !== "ended") set(doing, next);
+		}),
+	};
+};
+
 /** Whether the service's list has `change` made. One that doesn't may only be early, so it never shows a change failed. */
 const shows = ({ people }: Answer, { op, person }: Change) => people?.some(({ id }) => id === person.id) === (op === "add");
 
@@ -99,19 +125,18 @@ export function InviteTeammate({ channel, opener, onClose }: {
 	const heading = useRef<HTMLHeadingElement>(null);
 	/** Where leaving a confirmation goes back to. */
 	const back = useRef<HTMLElement>(null);
-	const [login, setLogin] = useState("");
-	const [team, setTeam] = useState<Answer>();
-	const [change, setChange] = useState<Change>();
-	/** Changes sent without a clear answer, until a list shows them made. */
-	const [unsure, setUnsure] = useState<Change[]>([]);
-	/** One request at a time, so no answer lands on top of a later one. */
-	const [busy, setBusy] = useState<Ask["op"]>();
-	const [note, setNote] = useState<Note>();
-	const [lost, setLost] = useState(false);
+	const dialog = useMemo(dialogState, []);
+	const [login, setLogin] = useAtom(dialog.login);
+	const [team, setTeam] = useAtom(dialog.team);
+	const [change, setChange] = useAtom(dialog.change);
+	const [unsure, setUnsure] = useAtom(dialog.unsure);
+	const [doing, setDoing] = useAtom(dialog.doing);
+	const busy = doing.at === "rest" || doing.at === "ended" ? undefined : doing.at;
+	const note = doing.at === "rest" ? doing.note : undefined;
 
 	async function ask(request: Ask): Promise<Answer> {
 		const answer = await send(request);
-		if (answer.status === 401 || answer.status === 403) setLost(true);
+		if (answer.status === 401 || answer.status === 403) setDoing({ at: "ended" });
 		return answer;
 	}
 
@@ -126,38 +151,34 @@ export function InviteTeammate({ channel, opener, onClose }: {
 
 	async function load() {
 		setTeam(undefined);
-		setNote(undefined);
-		setBusy("list");
+		setDoing({ at: "list" });
 		take(await ask({ op: "list" }));
-		setBusy(undefined);
+		setDoing(REST);
 	}
 	useEffect(() => void load(), []);
 
 	function propose(next?: Change, from: HTMLElement | null = field.current) {
 		back.current = from;
 		setChange(next);
-		setNote(undefined);
 	}
 
 	async function find(event: FormEvent) {
 		event.preventDefault();
 		propose();
 		const name = login.trim().replace(/^(@|(https:\/\/)?github\.com\/)/i, "");
-		if (!LOGIN.test(name)) return setNote({ text: "Enter a GitHub username, such as octocat.", bad: true });
-		setBusy("lookup");
+		const say = (text: string, bad?: boolean) => setDoing({ at: "rest", note: { text, bad } });
+		if (!LOGIN.test(name)) return say("Enter a GitHub username, such as octocat.", true);
+		setDoing({ at: "lookup" });
 		const { people: [person] = [], error } = await ask({ op: "lookup", login: name });
-		if (person?.login.toLowerCase() !== name.toLowerCase()) {
-			setBusy(undefined);
-			return setNote({ text: error || UNREADABLE, bad: true });
-		}
+		if (person?.login.toLowerCase() !== name.toLowerCase()) return say(error || UNREADABLE, true);
 		// Another tab may have changed the team since the list on screen.
 		const list = await ask({ op: "list" });
-		setBusy(undefined);
 		take(list);
 		const found: Change = { op: "add", person };
-		if (!list.people) setNote({ text: `Couldn't check whether ${person.login} has access. Try again.`, bad: true });
-		else if (account === `github-${person.id}` || shows(list, found)) setNote({ text: `${named(person)} already has access.` });
-		else propose(found);
+		if (!list.people) return say(`Couldn't check whether ${person.login} has access. Try again.`, true);
+		if (account === `github-${person.id}` || shows(list, found)) return say(`${named(person)} already has access.`);
+		propose(found);
+		setDoing(REST);
 	}
 
 	/**
@@ -167,31 +188,33 @@ export function InviteTeammate({ channel, opener, onClose }: {
 	async function confirm(sent: Change) {
 		const { op, person } = sent;
 		const adding = op === "add";
-		setNote(undefined);
-		setBusy(op);
+		setDoing({ at: op });
 		const answer = await ask(adding ? { op, id: person.id, login: person.login } : { op, id: person.id });
-		if (answer.status === 401 || answer.status === 403) return setBusy(undefined);
+		if (answer.status === 401 || answer.status === 403) return;
 		const refused = answer.status >= 400;
 		// Even a refusal needs the list, since an earlier try may have gone through.
 		const list = answer.people ? answer : await ask({ op: "list" });
-		setBusy(undefined);
 		take(list, refused ? [] : [sent]);
 		setChange(undefined);
+		setDoing(REST);
 		if (refused) {
-			setNote({ text: answer.error, bad: true, list: !adding });
+			setDoing({ at: "rest", note: { text: answer.error, bad: true, list: !adding } });
 			return (adding ? field : heading).current?.focus();
 		}
 		if (!shows(list, sent)) return heading.current?.focus();
 		if (!adding) {
-			setNote({ text: "That account no longer has access.", list: true });
+			setDoing({ at: "rest", note: { text: "That account no longer has access.", list: true } });
 			return heading.current?.focus();
 		}
 		const member = answer.people?.find(({ id }) => id === person.id);
 		setLogin("");
-		setNote({
-			text: member
-				? `${member.login} can sign in now. Send them the link below.`
-				: "That account has access now. Check its GitHub username before you send the link.",
+		setDoing({
+			at: "rest",
+			note: {
+				text: member
+					? `${member.login} can sign in now. Send them the link below.`
+					: "That account has access now. Check its GitHub username before you send the link.",
+			},
 		});
 		copy.current?.focus();
 	}
@@ -227,7 +250,7 @@ export function InviteTeammate({ channel, opener, onClose }: {
 					disabled={!!busy}
 					onClick={() => {
 						setChange(undefined);
-						setNote(undefined);
+						setDoing(REST);
 						back.current?.focus();
 					}}
 				>
@@ -254,7 +277,7 @@ export function InviteTeammate({ channel, opener, onClose }: {
 					title="Invite a teammate"
 					description="People you add can open this project and all its channels. Each channel's agent access is set separately."
 				/>
-				{lost
+				{doing.at === "ended"
 					? (
 						<>
 							<Problem>Your session ended, or you no longer manage this team.</Problem>
@@ -280,6 +303,8 @@ export function InviteTeammate({ channel, opener, onClose }: {
 											onChange={(event) => {
 												setLogin(event.target.value);
 												propose();
+												// Typing is allowed while the list loads, which it doesn't end.
+												if (!busy) setDoing(REST);
 											}}
 										/>
 										<Button type="submit" variant="outline" disabled={!!busy || !login.trim()}>
@@ -325,7 +350,10 @@ export function InviteTeammate({ channel, opener, onClose }: {
 															aria-label={`Remove ${named(person)}`}
 															aria-expanded={removing}
 															disabled={!!busy}
-															onClick={(event) => propose(removing ? undefined : { op: "remove", person }, event.currentTarget)}
+															onClick={(event) => {
+																propose(removing ? undefined : { op: "remove", person }, event.currentTarget);
+																setDoing(REST);
+															}}
 														>
 															Remove
 														</Button>
@@ -348,7 +376,7 @@ export function InviteTeammate({ channel, opener, onClose }: {
 function CopyTeamLink({ link, button }: { link: string; button: RefObject<HTMLButtonElement | null> }) {
 	const id = useId();
 	const field = useRef<HTMLInputElement>(null);
-	const [note, setNote] = useState<Note>();
+	const [note, setNote] = useAtom(useMemo(() => atom<Note | undefined>(undefined), []));
 	async function copy() {
 		try {
 			await navigator.clipboard.writeText(link);

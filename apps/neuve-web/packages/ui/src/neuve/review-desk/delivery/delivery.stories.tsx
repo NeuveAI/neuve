@@ -1,4 +1,5 @@
 import * as React from "react"
+import { atom, useAtom } from "jotai"
 import { atomWithStorage } from "jotai/utils"
 import type { Meta, StoryObj } from "@storybook/react-vite"
 import { expect, userEvent, waitFor, within } from "storybook/test"
@@ -1356,7 +1357,7 @@ function Switcher({
 }: {
   screens: ReadonlyArray<{ name: string; render: () => React.ReactNode }>
 }) {
-  const [at, setAt] = React.useState(0)
+  const [at, setAt] = useAtom(React.useMemo(() => atom(0), []))
   const next = screens[(at + 1) % screens.length]!
   return (
     <>

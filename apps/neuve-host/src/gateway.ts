@@ -300,7 +300,8 @@ let frames = Promise.resolve();
  * took longer must never replace a newer one. A failed frame is logged and never blocks later ones.
  */
 function queue(send: () => Promise<void>): Promise<void> {
-	frames = frames.then(send).catch((error) => log("error", "gateway.frame.failed", failure(error)));
+	frames = frames.then(() => closing ? undefined : send())
+		.catch((error) => log("error", "gateway.frame.failed", failure(error)));
 	return frames;
 }
 
@@ -1602,7 +1603,8 @@ export async function start(port: number, loopback = false, script?: string, man
 		log("info", "host.stop", { pending: pending.size });
 		const cleaning = cleanup.map(async close => close());
 		const listeners = await Promise.allSettled(servers.map((server) => server.stop(true)));
-		await Promise.allSettled(pending);
+		// A listing already reading Git still owns the catalog and log until it settles.
+		await Promise.allSettled([...pending, frames]);
 		const results = await Promise.allSettled([workspace.close(), shutdown(), terminals.closeAll(), ...cleaning]);
 		for (const result of results) {
 			if (result.status === "rejected") {

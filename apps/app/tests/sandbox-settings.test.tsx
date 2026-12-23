@@ -87,6 +87,10 @@ let lanes: WorktreeStorage;
 let lanesCleaned: WorktreeCleanup;
 /** Whether a cleanup is running. As on the host, another one then finds the channel busy. */
 let claimed = false;
+/** What a running cleanup waits for before it ends. */
+let working: Promise<void> | undefined;
+/** What measuring the sandboxes waits for before it answers. */
+let measuring: Promise<void> | undefined;
 /** What the host answers an operation with instead of doing it. */
 let refusing: Record<string, string> = {};
 /** What the host's folder dialog answers; null is Cancel. */
@@ -109,12 +113,17 @@ const host = {
 		sent.push(request);
 		const refusal = refusing[request.op];
 		if (refusal) throw new Error(refusal);
-		if (request.op === "vm-storage") return structuredClone(storage);
+		if (request.op === "vm-storage") {
+			// The host reads its settings before it measures, so a slow answer can hold old ones.
+			const found = structuredClone(storage);
+			await measuring;
+			return found;
+		}
 		if (request.op === "worktree-storage") return structuredClone(lanes);
 		if (request.op === "vm-cleanup" || request.op === "worktree-cleanup") {
 			if (claimed) throw new Error("This channel is busy.");
 			claimed = true;
-			await new Promise((resolve) => setTimeout(resolve, 1));
+			await (working ?? new Promise((resolve) => setTimeout(resolve, 1)));
 			claimed = false;
 			// The host tells every app about a finished cleanup before it answers the one that asked.
 			announce();
@@ -123,6 +132,8 @@ const host = {
 		if (request.op === "vm-configure") {
 			const { op: _, ...change } = request;
 			storage = { ...storage, ...change };
+			// The host tells every app about a saved setting before it answers the one that asked.
+			announce();
 		}
 		if (request.op === "folder") return "~/code";
 		if (request.op === "folder-pick") return picked;
@@ -146,6 +157,8 @@ beforeEach(() => {
 	picked = null;
 	canManageSandboxes = true;
 	claimed = false;
+	working = undefined;
+	measuring = undefined;
 	host.status = "open";
 	cleaned = { removed: 0, kept: [] };
 	lanesCleaned = { removed: 0, kept: [] };
@@ -284,6 +297,33 @@ test("the sandbox folder is picked, and returns to the default without typing", 
 	expect(find("Use default")).toBeUndefined();
 });
 
+test("the sandbox folder can be picked before the sandboxes are measured, and a late measure keeps the choice", async () => {
+	storage = { ...storage, folder: "/Volumes/Old" };
+	let measure = () => {};
+	measuring = new Promise((resolve) => {
+		measure = resolve;
+	});
+	await open();
+	const field = document.querySelector<HTMLInputElement>("input[aria-label='Sandbox folder']")!;
+	const shown = () => [field.value, field.placeholder, field.readOnly, !!find("Use default")];
+	expect(of("vm-storage")).toHaveLength(1);
+	expect(of("folder-pick")).toEqual([]);
+	await click(FOLDER);
+	expect(of("folder-pick")).toEqual([{}]);
+	// Cancelled, so the folder is still unknown: no default is claimed and none can be restored.
+	expect(of("vm-configure")).toEqual([]);
+	expect(shown()).toEqual(["", "Loading…", true, false]);
+	picked = "/Volumes/Work";
+	await click(FOLDER);
+	expect(of("vm-configure")).toEqual([{ folder: "/Volumes/Work" }]);
+	const saved = ["/Volumes/Work", "Default", false, true];
+	expect(shown()).toEqual(saved);
+	measure();
+	await settle();
+	expect(text()).toContain("5 GiB · 4 sandboxes · 1 running");
+	expect(shown()).toEqual(saved);
+});
+
 test("a budget is saved in bytes, cleared as no limit, and never sent when it isn't a size", async () => {
 	await open();
 	for (const wrong of ["0", "-1", "lots", "1e300"]) {
@@ -345,6 +385,63 @@ test("purging waits for its own confirmation and leaves out one that started run
 	await click("Purge 1 sandbox");
 	expect(of("vm-cleanup")).toEqual([{ action: "purge", targets: [B.key], confirm: true }]);
 	expect(text()).toContain("Removed 1 sandbox.");
+});
+
+test("closing the list ends the selection but not a running purge, which still blocks another", async () => {
+	await open();
+	await click(MANAGE);
+	await click(box("#deploy"));
+	await click("Purge…");
+	let finish = () => {};
+	working = new Promise((resolve) => {
+		finish = resolve;
+	});
+	await click("Purge 1 sandbox");
+	await escape();
+	expect(find("Purging…")).toBeUndefined();
+	await click(MANAGE);
+	expect(button("Purging…").disabled).toBe(true);
+	expect(box("#deploy").checked).toBe(false);
+	expect(box("#search").disabled).toBe(true);
+	cleaned = { removed: 1, kept: [] };
+	storage = { ...storage, guests: [B] };
+	finish();
+	await settle();
+	expect(text()).toContain("Removed 1 sandbox.");
+	expect(box("#search").disabled).toBe(false);
+	expect(button("Purge…").disabled).toBe(true);
+	expect(of("vm-cleanup")).toEqual([{ action: "purge", targets: [A.key], confirm: true }]);
+});
+
+test("results that arrive while the list is closed show when it next opens, and only until it closes", async () => {
+	await open();
+	await click(MANAGE);
+	await click(box("#deploy, chat 2", "Worktrees"));
+	await click(box("#search"));
+	let finish = () => {};
+	working = new Promise((resolve) => {
+		finish = resolve;
+	});
+	await click("Prune");
+	await escape();
+	expect(find("Pruning…")).toBeUndefined();
+	lanesCleaned = { removed: 0, kept: [{ path: FIX.path, reason: "It has uncommitted changes." }] };
+	refusing = { "vm-cleanup": "Disconnected from the host" };
+	finish();
+	await settle();
+	await click(MANAGE);
+	expect(text()).toContain("Removed 0 worktrees, kept 1.");
+	expect(text()).toContain(`${FIX.path}: It has uncommitted changes.`);
+	expect(alert()).toBe("Sandboxes: Disconnected from the host");
+	expect(box("#deploy, chat 2", "Worktrees").checked).toBe(false);
+	expect(button("Prune").disabled).toBe(true);
+	await escape();
+	await click(MANAGE);
+	expect(text()).not.toContain("Removed 0 worktrees");
+	expect(text()).not.toContain("It has uncommitted changes.");
+	expect(alert()).toBeUndefined();
+	expect(of("worktree-cleanup")).toHaveLength(1);
+	expect(of("vm-cleanup")).toHaveLength(1);
 });
 
 test("a starting sandbox is shown and can't be cleaned until it stops", async () => {
@@ -460,6 +557,7 @@ test("a failed read can be tried again, and a lost connection locks the settings
 	await open();
 	expect(alert()).toBe("Could not measure the sandboxes");
 	expect(toggle().hasAttribute("data-disabled")).toBe(true);
+	expect(button(FOLDER).disabled).toBe(false);
 	refusing = {};
 	await click("Try again");
 	expect(alert()).toBeUndefined();
@@ -469,6 +567,7 @@ test("a failed read can be tried again, and a lost connection locks the settings
 	await changed("closed");
 	expect(button("Prune").disabled).toBe(true);
 	expect(toggle().hasAttribute("data-disabled")).toBe(true);
+	expect(button(FOLDER).disabled).toBe(true);
 	await changed("open");
 	expect(button("Prune").disabled).toBe(false);
 	expect(toggle().hasAttribute("data-disabled")).toBe(false);

@@ -139,7 +139,7 @@ test("the pushed stream sends current and changed accounts and releases the last
       if (done) throw new Error("Missing accounts event")
       const event = decoder.decode(value)
       if (event.startsWith("event: accounts\n"))
-        return JSON.parse(event.split("data: ")[1]!)
+        return JSON.parse(event.split("data: ")[1])
     }
   }
   try {
@@ -230,7 +230,7 @@ for (const scenario of ["duplicate", "new-tab retry", "current-read retry"]) {
             if (done) return
             const event = new TextDecoder().decode(value)
             if (event.startsWith("event: accounts\n")) {
-              events.push(JSON.parse(event.split("data: ")[1]!))
+              events.push(JSON.parse(event.split("data: ")[1]))
               resolve()
             }
           }

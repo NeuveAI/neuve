@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { atom, useAtom } from "jotai";
+import { memo, useEffect, useMemo } from "react";
 
 import type { PlanComment, PlanCommentsSent, Request } from "@ace/channel/protocol";
-import type { Listing } from "@ace/host/protocol";
+import type { Listing, People } from "@ace/host/protocol";
 import { NOT_ALLOWED_TO_APPROVE, type PlanCommentActions, type PlanSelection, PlanView } from "@ace/ui";
 
 import { useAgentAvatar } from "../agent-avatar";
 import { usePlanReturn } from "../composer-mode";
-import { useDetails } from "../details";
+import { useDetail } from "../details";
 import { host } from "../host";
+import { peopleFact, statusFact, useHostFact } from "../host-facts";
 import { unnamed } from "../hosted";
 import { planView } from "../plan-card";
 import { planCommentViews } from "../plan-comments";
@@ -18,45 +20,74 @@ type Props = { channel: Listing; chat: number; user: string; plan?: string };
 /** A plan's text as the host read it, for the plan and the listed version it was asked for. */
 type Loaded = { plan: string; listed: string; hash?: string; text?: string; error?: string };
 
+/** The last send of the person's comments. */
+type Send =
+	| { at: "rest" }
+	| { at: "sending" }
+	// The channel's answer can come before its comments event shows the outcome. Until then the
+	// words still look unsent and must not be offered again. `before` is how they looked when sent,
+	// and `held` is why the channel kept some replies back.
+	| { at: "answered"; submission: number; ids: string[]; before: string; held?: string }
+	| { at: "refused"; error: string };
+
+/** The person's approval of the plan, until the plan itself shows it. */
+type Approval = { at: "rest" } | { at: "approving" } | { at: "refused"; error: string };
+
+/** One open tab's own state: each tab makes its own, and it goes when the tab closes. */
+const tabState = () => ({
+	loaded: atom<Loaded | undefined>(undefined),
+	send: atom<Send>({ at: "rest" }),
+	approval: atom<Approval>({ at: "rest" }),
+});
+
 const NEWER = "The plan changed; its new version is loading";
 
-/** The chat's plan, at `plan` or its newest, read through the channel since its file is the host's. */
-export function Plan({ channel, chat, user, plan }: Props) {
-	const { plans, planComments, shared, builds, items } = useDetails(channel.id);
+/**
+ * The chat's plan, at `plan` or its newest, read through the channel since its file is the host's.
+ * It draws for what it reads and is given, not each time the channel around it draws.
+ */
+export const Plan = memo(function Plan(props: Props) {
+	const items = useDetail(props.channel.id, "items");
+	const people = useHostFact(peopleFact);
+	// The transcript changes with every word an agent writes, and the names in it almost never. The
+	// same names stay the same object, so only a changed name draws the plan.
+	const named = JSON.stringify(chatNames(items ?? [], people));
+	const names = useMemo(() => JSON.parse(named) as People, [named]);
+	return <NamedPlan {...props} names={names} />;
+});
+
+/** The plan, with `names` for what to call each person in its chat. */
+const NamedPlan = memo(function NamedPlan({ channel, chat, user, plan, names }: Props & { names: People }) {
+	const plans = useDetail(channel.id, "plans");
+	const planComments = useDetail(channel.id, "planComments");
+	const shared = useDetail(channel.id, "shared");
+	const builds = useDetail(channel.id, "builds");
 	const agentAvatar = useAgentAvatar();
-	const [sending, setSending] = useState(false);
-	const [sendError, setSendError] = useState<string>();
-	// Why the last send held some of the person's replies back, as the channel said it.
-	const [held, setHeld] = useState<string>();
-	// The send the channel answered, until its comments event shows the outcome: the answer can
-	// come first, and until then the words still look unsent and must not be offered again.
-	const [awaiting, setAwaiting] = useState<{ submission: number; ids: string[]; before: string }>();
-	const people = useSyncExternalStore(host.subscribe, () => host.people);
-	const names = useMemo(() => chatNames(items ?? [], people), [items, people]);
+	const tab = useMemo(tabState, []);
+	const [loaded, setLoaded] = useAtom(tab.loaded);
+	const [sent, setSent] = useAtom(tab.send);
+	const [approval, setApproval] = useAtom(tab.approval);
 	const list = plans?.chat === chat ? plans.list : undefined;
 	// The channel shows one chat's plans; a tab saved for another chat's plan cannot read it here.
 	const elsewhere = !!plans && plans.chat !== chat;
 	const shown = plan ? list?.find((value) => value.id === plan) : list?.at(-1);
-	const [loaded, setLoaded] = useState<Loaded>();
-	const [approving, setApproving] = useState(false);
-	const [error, setError] = useState<string>();
 	const returnFromPlan = usePlanReturn(channel.id, chat);
 
-	const status = useSyncExternalStore(host.subscribe, () => host.status);
+	const status = useHostFact(statusFact);
 	const id = shown?.id;
 	const listed = shown?.hash;
 	// Read again once the host is back; a dropped connection isn't the plan's failure.
 	useEffect(() => {
 		if (!id || !listed || status !== "open") return;
 		let live = true;
-		setError(undefined);
+		setApproval((last) => last.at === "refused" ? { at: "rest" } : last);
 		host.channel<{ hash: string; text: string }>(channel.id, { op: "plan", chat, plan: id }).then(
 			(value) => live && setLoaded({ plan: id, listed, hash: value.hash, text: value.text }),
 			(cause: Error) =>
 				live && host.status === "open" && setLoaded({ plan: id, listed, error: cause.message }),
 		);
 		return () => void (live = false);
-	}, [channel.id, chat, id, listed, status]);
+	}, [channel.id, chat, id, listed, status, setApproval, setLoaded]);
 
 	if (elsewhere) return <Note>This plan belongs to another chat.</Note>;
 	if (!list) return <Note>Loading the plan…</Note>;
@@ -82,15 +113,13 @@ export function Plan({ channel, chat, user, plan }: Props) {
 		if (!current?.hash) return;
 		// Only an approval ends the composer's Plan session; a start may come while a revision is planned.
 		const returned = view.startable ? undefined : returnFromPlan();
-		setApproving(true);
-		setError(undefined);
+		setApproval({ at: "approving" });
 		try {
 			await host.channel(channel.id, { op: "plan-approve", chat, author: user, plan: shown!.id, hash: current.hash });
+			setApproval({ at: "rest" });
 			returned?.();
 		} catch (cause) {
-			setError((cause as Error).message);
-		} finally {
-			setApproving(false);
+			setApproval({ at: "refused", error: (cause as Error).message });
 		}
 	}
 
@@ -106,23 +135,18 @@ export function Plan({ channel, chat, user, plan }: Props) {
 	const replaced = shown.state === "replaced";
 	const sends = planComments?.chat === chat ? planComments.sends ?? [] : [];
 	// The event showed this send's submission, or changed one of the comments it carried.
-	const settled = !awaiting || sends.includes(awaiting.submission) || carried(comments, awaiting.ids) !== awaiting.before;
+	const waiting = sent.at === "answered" &&
+		!sends.includes(sent.submission) && carried(comments, sent.ids) === sent.before;
 
 	async function send() {
-		setSending(true);
-		setSendError(undefined);
-		setHeld(undefined);
-		setAwaiting(undefined);
+		setSent({ at: "sending" });
 		// The comments as the person saw them when sending; the answer may come after the event.
 		const shownComments = comments;
 		try {
-			const sent = await sendKept();
-			setHeld(sent.keptReplies?.reason);
-			setAwaiting({ submission: sent.submission, ids: sent.comments, before: carried(shownComments, sent.comments) });
+			const { submission, comments: ids, keptReplies } = await sendKept();
+			setSent({ at: "answered", submission, ids, before: carried(shownComments, ids), held: keptReplies?.reason });
 		} catch (cause) {
-			setSendError((cause as Error).message);
-		} finally {
-			setSending(false);
+			setSent({ at: "refused", error: (cause as Error).message });
 		}
 	}
 
@@ -132,17 +156,24 @@ export function Plan({ channel, chat, user, plan }: Props) {
 			text={(current ?? stale)?.text}
 			error={current?.error}
 			approve={shown.state === "draft" || view.startable
-				? { onApprove: () => void approve(), approving, blocked, error }
+				? { onApprove: () => void approve(), approving: approval.at === "approving", blocked, error: approval.at === "refused" ? approval.error : undefined }
 				: undefined}
 			comments={{
 				list: planCommentViews(comments, shown.id, user, (author) => names[author] || unnamed(author)),
 				agentAvatar,
 				...(mayApprove && !replaced ? actions : {}),
 			}}
-			send={mayApprove && !replaced ? { onSend: () => void send(), sending: sending || !settled, error: sendError, note: held } : undefined}
+			send={mayApprove && !replaced
+				? {
+					onSend: () => void send(),
+					sending: sent.at === "sending" || waiting,
+					error: sent.at === "refused" ? sent.error : undefined,
+					note: sent.at === "answered" ? sent.held : undefined,
+				}
+				: undefined}
 		/>
 	);
-}
+});
 
 /** The comments a send carried, as the channel last showed them. */
 function carried(comments: PlanComment[], ids: string[]) {

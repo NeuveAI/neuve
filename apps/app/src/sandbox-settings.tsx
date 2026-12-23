@@ -1,4 +1,5 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { atom, type PrimitiveAtom, useAtom, useAtomValue, type WritableAtom } from "jotai";
+import { useEffect, useMemo } from "react";
 
 import {
 	Button,
@@ -23,6 +24,7 @@ import type {
 import { here } from "./desktop";
 import { FolderRow } from "./folder-chooser";
 import { host } from "./host";
+import { settingsVersionFact, statusFact, useHostFact } from "./host-facts";
 import { decimalNumber } from "./routing-data";
 import { Group, Problem, Row, Status, TextRow } from "./settings-layout";
 
@@ -101,33 +103,123 @@ const locations: Record<VmStorage["runtime"], string> = {
 	kvm: "For new channels",
 };
 
+const worktreeItems = (storage: WorktreeStorage): Item[] =>
+	storage.worktrees.map((worktree) => ({
+		...worktree,
+		label: `#${worktree.channel}${worktree.chat === null ? "" : `, chat ${worktree.chat}`}`,
+		state: states[worktree.state],
+		about: `${worktree.project.split("/").pop() || worktree.project} · ${worktree.branch ?? "Detached HEAD"}`,
+		ready: worktree.state === "ready",
+	}));
+
+const sandboxItems = (storage: VmStorage): Item[] =>
+	storage.guests.map((guest) => ({
+		...guest,
+		label: `#${guest.channel}, chat ${guest.chat}`,
+		state: states[guest.state],
+		ready: storage.available && guest.state === "stopped",
+	}));
+
+/**
+ * Where measuring one kind of storage stands. A read starts once the storage is shown and the host is
+ * connected. Reading again, or failing to, keeps the last answer.
+ */
+type Measure<T> =
+	| { at: "reading"; storage: T | undefined }
+	| { at: "read"; storage: T }
+	| { at: "failed"; storage: T | undefined; error: string };
+
+/**
+ * The list and what is picked in it. The purge question stands over the list, and only while something
+ * is picked. A closed list keeps its picks while it fades out, and opens again with none.
+ */
+type View = { at: "closed" | "list" | "confirming"; picked: ReadonlySet<string> };
+
+/**
+ * The last cleanup sent. Closing the list stops no cleanup and clears only a result it showed, so one
+ * that arrives while the list is closed shows when it next opens.
+ */
+type Cleanup =
+	| { at: "rest" }
+	| { at: "cleaning"; action: "prune" | "purge" }
+	| { at: "done"; results: Result[] };
+
+/** The switch's own save, until the host answers it. */
+type Toggle = { at: "rest" } | { at: "saving" } | { at: "refused"; error: string };
+
+/** The items that can be cleaned. After a failed read there are none, since that list may be old. */
+const readyItems = <T,>(measure: Measure<T>, items: (storage: T) => Item[]) =>
+	measure.at !== "failed" && measure.storage ? items(measure.storage).filter((item) => item.ready) : [];
+
+/** One operator's own state of the storage settings and the list they open. */
+const storageState = () => {
+	const lanes = atom<Measure<WorktreeStorage>>({ at: "reading", storage: undefined });
+	const vm = atom<Measure<VmStorage>>({ at: "reading", storage: undefined });
+	const view = atom<View>({ at: "closed", picked: new Set<string>() });
+	/** The keys that can be picked. */
+	const pickable = atom((get) =>
+		new Set([...readyItems(get(lanes), worktreeItems), ...readyItems(get(vm), sandboxItems)].map((item) => item.key))
+	);
+	/**
+	 * Moves a measure on and ends the picks it leaves uncleanable, with the purge question once none is
+	 * left. It is one write, so nothing shows or sends a pick that has ended.
+	 */
+	const measured = <T,>(measure: PrimitiveAtom<Measure<T>>) =>
+		atom((get) => get(measure), (get, set, next: (last: Measure<T>) => Measure<T>) => {
+			set(measure, next);
+			const { at, picked } = get(view);
+			const left = get(pickable);
+			const lasting = [...picked].filter((key) => left.has(key));
+			if (lasting.length === picked.size) return;
+			set(view, { at: at === "confirming" && !lasting.length ? "list" : at, picked: new Set(lasting) });
+		});
+	return {
+		lanes: measured(lanes),
+		vm: measured(vm),
+		view,
+		pickable,
+		open: atom((get) => get(view).at !== "closed"),
+		cleanup: atom<Cleanup>({ at: "rest" }),
+		toggle: atom<Toggle>({ at: "rest" }),
+		/** The sandbox folder saved here, null for the default. It stands in until the first measure answers. */
+		savedFolder: atom<string | null | undefined>(undefined),
+	};
+};
+
 /**
  * What the host answers `op` with, measured only while `shown`, and again whenever the host announces
- * a change. A failed read keeps the last answer.
+ * a change.
  */
-function useStorage<T extends VmStorage | WorktreeStorage>(op: "vm-storage" | "worktree-storage", shown: boolean) {
-	const status = useSyncExternalStore(host.subscribe, () => host.status);
-	const version = useSyncExternalStore(host.subscribe, () => host.settingsVersion);
-	const [retry, setRetry] = useState(0);
-	const [result, setResult] = useState<{ storage?: T; error?: string; reading?: boolean }>({});
+function useStorage<T extends VmStorage | WorktreeStorage>(
+	op: "vm-storage" | "worktree-storage",
+	shown: boolean,
+	measured: WritableAtom<Measure<T>, [(last: Measure<T>) => Measure<T>], void>,
+) {
+	const status = useHostFact(statusFact);
+	const version = useHostFact(settingsVersionFact);
+	const [measure, setMeasure] = useAtom(measured);
+	/** How often a person asked to measure again. */
+	const [retry, setRetry] = useAtom(useMemo(() => atom(0), []));
 	useEffect(() => {
 		if (!shown || status !== "open") return;
 		let active = true;
-		setResult(({ storage }) => ({ storage, reading: true }));
+		setMeasure(({ storage }) => ({ at: "reading", storage }));
 		host.request<T>({ op }).then(
-			(storage) => active && setResult({ storage }),
-			(error: Error) => active && setResult(({ storage }) => ({ storage, error: error.message })),
+			(storage) => active && setMeasure(() => ({ at: "read", storage })),
+			(error: Error) => active && setMeasure(({ storage }) => ({ at: "failed", storage, error: error.message })),
 		);
 		return () => {
 			active = false;
 		};
-	}, [op, shown, status, version, retry]);
+	}, [op, shown, status, version, retry, measured]);
 	return {
-		...result,
+		storage: measure.storage,
+		reading: measure.at === "reading",
+		error: measure.at === "failed" ? measure.error : undefined,
 		refresh: () => setRetry((value) => value + 1),
 		/** Shows a saved change at once, since measuring again can take a while. */
 		show: (change: Partial<T>) =>
-			setResult((last) => last.storage ? { ...last, storage: { ...last.storage, ...change } } : last),
+			setMeasure((last) => last.storage ? { ...last, storage: { ...last.storage, ...change } } : last),
 	};
 }
 
@@ -141,13 +233,18 @@ export function StorageSettings({ settings, active, offline }: {
 	offline: boolean;
 }) {
 	const operator = !!settings?.canManageSandboxes;
-	const [managing, setManaging] = useState(false);
-	const vm = useStorage<VmStorage>("vm-storage", operator && active);
+	// Made again when the right to manage storage comes or goes, so no pick or question outlasts it.
+	const state = useMemo(storageState, [operator]);
+	const managing = useAtomValue(state.open);
+	const [toggled, setToggled] = useAtom(state.toggle);
+	const [savedFolder, setSavedFolder] = useAtom(state.savedFolder);
+	const vm = useStorage<VmStorage>("vm-storage", operator && active, state.vm);
 	// Sizing worktrees is slow, so they are read only while listed.
-	const lanes = useStorage<WorktreeStorage>("worktree-storage", operator && managing);
-	const [action, setAction] = useState<{ busy?: boolean; error?: string }>({});
+	const lanes = useStorage<WorktreeStorage>("worktree-storage", operator && managing, state.lanes);
 	const { storage, error, reading } = vm;
 	const budget = storage?.budgetBytes ?? null;
+	/** Undefined while unknown, which stops neither choosing another nor saving it. */
+	const folder = storage ? storage.folder : savedFolder;
 	const inState = (state: VmGuest["state"]) => storage?.guests.filter((guest) => guest.state === state).length ?? 0;
 	const starting = inState("starting");
 	const running = inState("running");
@@ -159,12 +256,12 @@ export function StorageSettings({ settings, active, offline }: {
 	}
 
 	async function toggle(enabled: boolean) {
-		setAction({ busy: true });
+		setToggled({ at: "saving" });
 		try {
 			await configure({ enabled });
-			setAction({});
+			setToggled({ at: "rest" });
 		} catch (error) {
-			setAction({ error: (error as Error).message });
+			setToggled({ at: "refused", error: (error as Error).message });
 		}
 	}
 
@@ -173,13 +270,7 @@ export function StorageSettings({ settings, active, offline }: {
 			...lanes,
 			words: worktrees,
 			problem: lanes.storage?.problem,
-			items: lanes.storage?.worktrees.map((worktree) => ({
-				...worktree,
-				label: `#${worktree.channel}${worktree.chat === null ? "" : `, chat ${worktree.chat}`}`,
-				state: states[worktree.state],
-				about: `${worktree.project.split("/").pop() || worktree.project} · ${worktree.branch ?? "Detached HEAD"}`,
-				ready: worktree.state === "ready",
-			})),
+			items: lanes.storage && worktreeItems(lanes.storage),
 			clean: async (request) => {
 				const { removed, kept } = await host.request<WorktreeCleanup>({ op: "worktree-cleanup", ...request });
 				return { removed, kept: kept.map(({ path, reason }) => ({ name: path, reason })) };
@@ -189,12 +280,7 @@ export function StorageSettings({ settings, active, offline }: {
 			...vm,
 			words: sandboxes,
 			problem: storage?.problem,
-			items: storage?.guests.map((guest) => ({
-				...guest,
-				label: `#${guest.channel}, chat ${guest.chat}`,
-				state: states[guest.state],
-				ready: storage.available && guest.state === "stopped",
-			})),
+			items: storage && sandboxItems(storage),
 			clean: async (request) => {
 				const { removed, kept } = await host.request<VmCleanup>({ op: "vm-cleanup", ...request });
 				return {
@@ -208,7 +294,7 @@ export function StorageSettings({ settings, active, offline }: {
 	return (
 		<Group
 			title="Storage"
-			action={operator && <Manage stores={stores} open={managing} onOpenChange={setManaging} offline={offline} />}
+			action={operator && <Manage stores={stores} state={state} offline={offline} />}
 		>
 			<FolderRow
 				label="Lanes folder"
@@ -226,24 +312,28 @@ export function StorageSettings({ settings, active, offline }: {
 						id="sandboxes-label"
 						label="Run agents in sandboxes"
 						description={storage && effect(storage)}
-						footer={action.error && <Problem>{action.error}</Problem>}
+						footer={toggled.at === "refused" && <Problem>{toggled.error}</Problem>}
 					>
 						<Switch
 							aria-labelledby="sandboxes-label"
 							checked={!!storage?.enabled}
 							// Without a runtime the host refuses on, but always accepts off.
-							disabled={!storage || offline || action.busy || (!storage.available && !storage.enabled)}
+							disabled={!storage || offline || toggled.at === "saving" || (!storage.available && !storage.enabled)}
 							onCheckedChange={(enabled) => void toggle(enabled)}
 						/>
 					</Row>
 					<FolderRow
 						label="Sandbox folder"
 						description={storage && locations[storage.runtime]}
-						placeholder="Default"
+						placeholder={folder !== undefined ? "Default" : error ? "Unknown" : "Loading…"}
 						reset
-						saved={storage && (storage.folder ?? "")}
+						saved={folder ?? ""}
+						readOnly={folder === undefined}
 						disabled={offline}
-						onSave={(value) => configure({ folder: value || null })}
+						onSave={async (value) => {
+							await configure({ folder: value || null });
+							setSavedFolder(value || null);
+						}}
 					/>
 					<TextRow
 						label="Sandbox budget (GiB)"
@@ -328,53 +418,53 @@ type Result = Cleaned & { words: Words; error?: string };
  * A failed read locks its own kind, since that list may be old. When only some storage could not be
  * measured, what was measured can still be cleaned.
  */
-function Manage({ stores, open, onOpenChange, offline }: {
+function Manage({ stores, state, offline }: {
 	stores: Store[];
-	open: boolean;
-	onOpenChange: (open: boolean) => void;
+	state: ReturnType<typeof storageState>;
 	offline: boolean;
 }) {
-	const [confirming, setConfirming] = useState(false);
-	const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
-	const [action, setAction] = useState<{ busy?: "prune" | "purge"; done?: Result[] }>({});
-	const pickable = new Set(
-		stores.flatMap(({ items, error }) => error ? [] : items?.filter((item) => item.ready).map((item) => item.key) ?? []),
-	);
-	const lasting = [...picked].filter((key) => pickable.has(key));
-	// Set while rendering, so no frame shows or sends a pick that has ended.
-	if (lasting.length < picked.size) {
-		setPicked(new Set(lasting));
-		if (!lasting.length) setConfirming(false);
-	}
+	const [view, setView] = useAtom(state.view);
+	const [cleanup, setCleanup] = useAtom(state.cleanup);
+	const pickable = useAtomValue(state.pickable);
+	const { picked } = view;
+	const busy = cleanup.at === "cleaning" ? cleanup.action : undefined;
 	const cleaning = stores.map((store) => ({
 		...store,
 		chosen: store.items?.filter((item) => picked.has(item.key)) ?? [],
 	})).filter(({ chosen }) => chosen.length);
 	const chosen = cleaning.flatMap((store) => store.chosen);
 	const summary = cleaning.map((store) => count(store.chosen.length, store.words)).join(" and ") || "0 items";
-	const locked = offline || !!action.busy || !chosen.length || cleaning.some(({ reading }) => reading);
+	const locked = offline || !!busy || !chosen.length || cleaning.some(({ reading }) => reading);
 
 	function show() {
-		onOpenChange(true);
-		setPicked(new Set());
-		if (!action.busy) setAction({});
+		setView({ at: "list", picked: new Set<string>() });
 	}
 
+	function close() {
+		setView((last) => ({ ...last, at: "closed" }));
+		if (cleanup.at === "done") setCleanup({ at: "rest" });
+	}
+
+	/** Takes the purge question away. A list that has closed stays closed. */
+	const dismiss = () => setView((last) => last.at === "confirming" ? { ...last, at: "list" } : last);
+
 	function pick(values: Item[], on: boolean) {
-		setPicked((last) => {
-			const next = new Set(last);
+		setView((last) => {
+			const next = new Set(last.picked);
 			for (const { key } of values) {
 				if (on) next.add(key);
 				else next.delete(key);
 			}
-			return next;
+			return { ...last, picked: next };
 		});
 	}
 
 	async function clean(kind: "prune" | "purge") {
-		setConfirming(false);
-		setAction({ busy: kind });
-		const done: Result[] = [];
+		// A dismissed question can still be pressed while it fades out.
+		if (kind === "purge" && view.at !== "confirming") return;
+		dismiss();
+		setCleanup({ at: "cleaning", action: kind });
+		const results: Result[] = [];
 		// One kind at a time, since a channel's worktrees and sandboxes are cleaned under the same claim.
 		for (const { words, chosen, clean, refresh } of cleaning) {
 			try {
@@ -383,20 +473,20 @@ function Manage({ stores, open, onOpenChange, offline }: {
 					targets: chosen.map((item) => item.key),
 					...(kind === "purge" ? { confirm: true as const } : {}),
 				});
-				done.push({ words, ...cleaned });
+				results.push({ words, ...cleaned });
 			} catch (error) {
-				done.push({ words, removed: 0, kept: [], error: (error as Error).message });
+				results.push({ words, removed: 0, kept: [], error: (error as Error).message });
 				// The host announces a finished cleanup, which reads everything again, but not a failed one.
 				refresh();
 			}
 		}
-		setAction({ done });
+		setCleanup({ at: "done", results });
 	}
 
 	return (
 		<>
 			<Button variant="outline" onClick={show}>Manage storage…</Button>
-			<Dialog open={open} onOpenChange={onOpenChange}>
+			<Dialog open={view.at !== "closed"} onOpenChange={(open) => open || close()}>
 				{/* The list gives up its height first, so the buttons stay in view. Below its minimum the dialog scrolls. */}
 				<DialogContent className="flex flex-col gap-3 sm:max-w-lg">
 					<DialogHeader>
@@ -430,7 +520,7 @@ function Manage({ stores, open, onOpenChange, offline }: {
 												strong
 												checked={on > 0 && on === ready.length}
 												partly={on > 0 && on < ready.length}
-												disabled={!ready.length || !!action.busy}
+												disabled={!ready.length || !!busy}
 												onChange={(value) => pick(ready, value)}
 											/>
 											{values.map((item) => (
@@ -441,7 +531,7 @@ function Manage({ stores, open, onOpenChange, offline }: {
 													about={item.about}
 													detail={total([item])}
 													checked={picked.has(item.key)}
-													disabled={!pickable.has(item.key) || !!action.busy}
+													disabled={!pickable.has(item.key) || !!busy}
 													onChange={(value) => pick([item], value)}
 												/>
 											))}
@@ -461,9 +551,9 @@ function Manage({ stores, open, onOpenChange, offline }: {
 							</section>
 						))}
 					</div>
-					{action.done && (
+					{cleanup.at === "done" && (
 						<div className="flex max-h-32 shrink-0 flex-col gap-1 overflow-y-auto">
-							{action.done.map(({ words, removed, kept, error }) => (
+							{cleanup.results.map(({ words, removed, kept, error }) => (
 								<div key={words.title} className="shrink-0">
 									{error
 										? <Problem>{words.title}: {error}</Problem>
@@ -486,7 +576,7 @@ function Manage({ stores, open, onOpenChange, offline }: {
 						<div className="flex items-center gap-2 sm:mr-auto">
 							<Button
 								variant="outline"
-								disabled={offline || !!action.busy}
+								disabled={offline || !!busy}
 								onClick={() => stores.forEach(({ refresh }) => refresh())}
 							>
 								Refresh
@@ -498,14 +588,18 @@ function Manage({ stores, open, onOpenChange, offline }: {
 							</Status>
 						</div>
 						<Button variant="outline" disabled={locked} onClick={() => void clean("prune")}>
-							{action.busy === "prune" ? "Pruning…" : "Prune"}
+							{busy === "prune" ? "Pruning…" : "Prune"}
 						</Button>
-						<Button variant="destructive" disabled={locked} onClick={() => setConfirming(true)}>
-							{action.busy === "purge" ? "Purging…" : "Purge…"}
+						<Button
+							variant="destructive"
+							disabled={locked}
+							onClick={() => setView((last) => ({ ...last, at: "confirming" }))}
+						>
+							{busy === "purge" ? "Purging…" : "Purge…"}
 						</Button>
 					</DialogFooter>
 					{/* Inside the list's dialog, so Escape closes only the question. */}
-					<Dialog open={confirming} onOpenChange={setConfirming}>
+					<Dialog open={view.at === "confirming"} onOpenChange={(open) => open || dismiss()}>
 						<DialogContent className="gap-3 sm:max-w-80" showCloseButton={false}>
 							<DialogHeader>
 								<DialogTitle>Purge {summary}?</DialogTitle>
@@ -514,7 +608,7 @@ function Manage({ stores, open, onOpenChange, offline }: {
 								</DialogDescription>
 							</DialogHeader>
 							<DialogFooter>
-								<Button variant="outline" onClick={() => setConfirming(false)}>Cancel</Button>
+								<Button variant="outline" onClick={dismiss}>Cancel</Button>
 								<Button variant="destructive" disabled={locked} onClick={() => void clean("purge")}>
 									Purge {summary}
 								</Button>

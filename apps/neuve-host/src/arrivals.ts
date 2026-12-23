@@ -62,11 +62,10 @@ async function remoteTip(project: string, ref: string, tracking: string): Promis
 }
 
 /** Forwards only the arrived commits of the lane this chat holds and rolls refused updates back to the remote tip. */
-export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines, resuming, recover, move, beginForce, mark, refused, log, holder, closing, coordinates }: ForwardOutbox): Promise<string[]> {
+export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines, resuming, hold, recover, move, beginForce, mark, refused, log, holder, closing, coordinates }: ForwardOutbox): Promise<string[]> {
 	if (closing?.()) return [];
 	const branch = pushBranch(lanes, cwd);
 	const lane = branch && `refs/heads/${branch}`;
-	const held = resuming || branch === undefined ? undefined : await holder(cwd).then(held => ({ held }), () => undefined);
 	const arrived = chatRefs(channel, chat, cwd).head;
 	const ancestor = async (before: string, after: string) =>
 		(await hostGit(project, ["merge-base", "--is-ancestor", before, after], undefined, gitEnv)).status === 0;
@@ -85,7 +84,7 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 			if (target.startsWith("refs/heads/") && tip && !zero.test(tip)) {
 				const saved = `neuve-recovered-${tip}`;
 				try {
-					await recover(tip, saved, !resuming && target === lane ? target : undefined);
+					await recover(tip, saved);
 					message += ` Its commit is on the local branch ${saved}.`;
 				} catch (error) {
 					if (resuming) throw error;
@@ -124,10 +123,16 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 		const tracking = `refs/remotes/origin/${branch}`;
 		const acceptedTip = async () => (await hostGit(project, ["show-ref", "--hash", "--verify", tracking], undefined, gitEnv)).stdout.trim() || undefined;
 		const forwarded = await acceptedTip();
-		if (old !== "refused" && tip === forwarded) {
+		if (closing?.()) break;
+		if (tip === forwarded) {
 			await mark(ref, tip);
 			continue;
 		}
+		if (!resuming && old !== "refused" && !await hold(ref, tip)) {
+			output.push(`The host could not record the push to ${branch}, so it did not check or send it. It stays queued.`);
+			continue;
+		}
+		const held = resuming ? undefined : await holder(cwd).then(held => ({ held }), () => undefined);
 		if (!resuming && held?.held !== chat) {
 			await refuse(ref, !held
 				? `Push refused. The host could not check that this chat still holds ${branch}.`
@@ -135,7 +140,7 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 			continue;
 		}
 		if (old === "refused") {
-			await refuse(ref, `The host already refused the push to ${branch}. Check the remote branch, then push again.`, tip, forwarded);
+			await refuse(ref, `The host could not confirm the push to ${branch}. Check the remote branch, then push again.`, tip, forwarded);
 			continue;
 		}
 		if (resuming) {

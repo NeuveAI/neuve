@@ -245,7 +245,7 @@ test("the harness's grade is filled from the packet when visible, never from the
       readAt: "2026-10-23T12:00:00.000Z",
     })
   )
-  const answers = exported.answers as Record<string, Record<string, unknown>>
+  const answers = exported.answers
   expect(answers[`reference:${shown.id}`]).toMatchObject({
     first: "irrelevant",
     final: "useful",

@@ -265,6 +265,7 @@ function CodingReturnLink() {
   const search = useLocation({ select: (location) => location.searchStr })
   const target = useAtomValue(codingReturnAtom)
   const setTarget = useSetAtom(codingReturnAtom)
+  // Effect: session storage is outside React, and the server can't read it.
   React.useEffect(() => {
     let stored: unknown
     try {

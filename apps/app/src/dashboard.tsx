@@ -1,3 +1,4 @@
+import { atom, useAtom } from "jotai";
 import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import {
@@ -433,20 +434,23 @@ export function Dashboard(
 	// A saved draft brings back the model it was written for; one without any, the remembered pick; and
 	// one whose model can't be read, "", which starts nothing until the person chooses.
 	const draft = useDraft(scope);
-	const [held, hold] = useState(() => {
-		if (!hosted || !draft.defaultValue) return;
-		if (draft.model === undefined) return stored;
-		return isPick(draft.model) ? draft.model : "";
-	});
+	const [kept, keep] = useAtom(useMemo(() => {
+		const first = draft.model === undefined ? stored : isPick(draft.model) ? draft.model : "";
+		return atom<string | undefined>(hosted && draft.defaultValue ? first : undefined);
+	}, []));
 	// A hosted service refuses a channel it has no model for, even one opened only to chat.
-	const startable = connected && !busy && (!hosted || (!!models?.length && held !== ""));
+	const startable = connected && !busy && (!hosted || (!!models?.length && kept !== ""));
 	const accounts = useSyncExternalStore(host.subscribe, () => host.accounts);
-	const { rows, picked } = listed(place === "local" && models || [], held ?? stored, accounts);
+	const { rows, picked } = listed(place === "local" && models || [], kept ?? stored, accounts);
 	// With no draft to belong to, a pick the team withdrew before it was shown here starts as Automatic.
-	const model = hosted && held === undefined && !rows.some((value) => key(value) === picked) ? "auto" : picked;
-	if (hosted && held === undefined && rows.length) hold(model);
+	const model = hosted && kept === undefined && !rows.some((value) => key(value) === picked) ? "auto" : picked;
+	// The first choice shown is the one kept, unless the person has already made another.
+	const held = kept ?? (hosted && rows.length ? model : undefined);
+	useEffect(() => {
+		if (held !== undefined) keep((now) => now ?? held);
+	}, [held, keep]);
 	const setModel = (next: string) => {
-		if (hosted) hold(next);
+		if (hosted) keep(next);
 		const doc = composer.current?.get();
 		if (doc) draft.bind(doc, next, true);
 		store(next);

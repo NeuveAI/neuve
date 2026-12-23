@@ -18,13 +18,14 @@
     "workspace": "bun --no-env-file ./apps/neuve-cli/src/cli.ts workspace",
     "format": "prettier --write scripts tests package.json tsconfig.json tsconfig.base.json && bun run --filter @neuve/cli format && bun run --filter @neuve/graph-client format && bun run --filter @neuve/records-schema format && bun run --filter @neuve/records-core format && bun run --filter @neuve/harness format && bun run --filter @neuve/review-rules format && bun run --filter @neuve/runtime format && bun run --filter @neuve/runtime-claude format && bun run --filter @neuve/runtime-codex format && bun run --filter @neuve/website format",
     "format:check": "prettier --check scripts tests package.json tsconfig.json tsconfig.base.json && bun run --filter @neuve/cli format:check && bun run --filter @neuve/graph-client format:check && bun run --filter @neuve/records-schema format:check && bun run --filter @neuve/records-core format:check && bun run --filter @neuve/harness format:check && bun run --filter @neuve/review-rules format:check && bun run --filter @neuve/runtime format:check && bun run --filter @neuve/runtime-claude format:check && bun run --filter @neuve/runtime-codex format:check && bun run --filter @neuve/website format:check",
-    "check": "bun ./apps/neuve-cli/scripts/check-receipt.ts start && NEUVE_MODE=check bun run --sequential --no-exit-on-error check:graph check:lookups typecheck check:ace && bun ./apps/neuve-cli/scripts/check-receipt.ts finish",
+    "check": "bun ./apps/neuve-cli/scripts/check-receipt.ts start && NEUVE_MODE=check bun run --sequential --no-exit-on-error check:graph check:lookups typecheck lint check:ace && bun ./apps/neuve-cli/scripts/check-receipt.ts finish",
     "check:graph": "bun ./scripts/check-graph.ts",
     "check:lookups": "bun ./scripts/check-source-lookups.ts",
     "check:installed": "bun ./apps/neuve-cli/src/installed-copy.ts",
     "typecheck": "NEUVE_MODE=check bun run build:ace-types && NEUVE_MODE=check bun run --parallel --no-exit-on-error typecheck:root typecheck:workspaces",
     "typecheck:root": "tsc --noEmit -p tsconfig.json",
     "typecheck:workspaces": "bun run --filter '@neuve/*' --filter '!@neuve/graph' --filter '@workspace/*' --filter web --filter '@ace/*' typecheck",
+    "lint": "bun run --filter '@workspace/*' --filter web --filter '@ace/*' lint",
     "test:root": "bun scripts/test-budget.ts ./tests --path-ignore-patterns='tests/release/**'",
     "setup:graph": "bun ./scripts/setup-graph-workspace.ts",
     "install:cli": "bun ./apps/neuve-cli/scripts/install-local.ts",
@@ -59,6 +60,10 @@
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3"
   },
+  "trustedDependencies": [
+    "esbuild",
+    "workerd"
+  ],
   "patchedDependencies": {
     "@aliou/sh@0.4.1": "patches/aliou-sh-0.4.1.patch"
   },

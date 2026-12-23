@@ -1,5 +1,5 @@
 [install]
-# The global ~/.bunfig.toml enforces a 10-day minimumReleaseAge.
+# The repository's own bunfig.toml sets the ten-day wait before a version can be installed.
 # Manually approved exceptions (user-approved 2026-10-03):
 #   effect — v4.0.0 (published 2026-10-01) is required for the Effect backend.
 minimumReleaseAgeExcludes = ["effect"]
