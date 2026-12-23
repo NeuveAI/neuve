@@ -6,15 +6,24 @@ import type { Tool } from "./transcript";
 
 const TIME = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
 
-/** The builds of the chat whose plans are shown, and whether this person may start one that sharing held back. */
-export type PlanStarts = { builds: readonly Build[]; mayStart: boolean };
+/** The builds of the chat whose plans are shown, who reads them, and whether Agent access is on, once known. */
+export type PlanStarts = {
+	builds: readonly Build[];
+	channel: Pick<Listing, "owner" | "state">;
+	user: string;
+	shared: boolean | undefined;
+};
 
 /**
- * Whether `user` may start an approved plan that sharing held back: only the channel's owner, and
- * only while Agent access is known to be off and the channel takes requests.
+ * How the current plan, which sharing held back, can still be started: by this person now, or as
+ * `hint` says. Only the channel's owner can start it, and only with Agent access off, which by
+ * itself starts a plan the owner approved. Says nothing while access is unknown or the channel is archived.
  */
-export function mayStartPlans(channel: Pick<Listing, "owner" | "state">, user: string, shared: boolean | undefined) {
-	return channel.owner === user && shared === false && channel.state !== "archived";
+function heldStart(plan: Plan, { channel, user, shared }: PlanStarts): { startable?: boolean; hint?: string } {
+	if (plan.state !== "approved" || shared === undefined || channel.state === "archived") return {};
+	if (channel.owner !== user) return { hint: "The channel owner can start it with Agent access off." };
+	if (!shared) return { startable: true };
+	return { hint: plan.approved?.by === user ? "Turning Agent access off can start it." : "You can start it with Agent access off." };
 }
 
 /**
@@ -24,14 +33,15 @@ export function mayStartPlans(channel: Pick<Listing, "owner" | "state">, user: s
 export function planView(plan: Plan, name: (author: string) => string, starts?: PlanStarts): PlanCardView {
 	const state = plan.state === "draft" ? undefined : starts?.builds.find((build) => build.plan.hash === plan.hash)?.state;
 	const blocked = state?.kind === "unavailable" ? state : undefined;
+	const held = starts && blocked?.reason === "shared" ? heldStart(plan, starts) : undefined;
 	return {
 		plan: plan.id,
 		hash: plan.hash,
 		title: plan.title,
 		state: plan.state,
 		...(plan.approved ? { meta: `${name(plan.approved.by)} · ${TIME.format(plan.approved.at)}` } : {}),
-		...(blocked ? { notStarted: unavailableBuildReason(blocked) } : {}),
-		...(starts?.mayStart && plan.state === "approved" && blocked?.reason === "shared" ? { startable: true } : {}),
+		...(blocked ? { notStarted: [unavailableBuildReason(blocked), held?.hint].filter(Boolean).join(" ") } : {}),
+		...(held?.startable ? { startable: true } : {}),
 	};
 }
 

@@ -11,7 +11,7 @@ import {
 	type GithubPull,
 	type WorkMessage,
 } from "@ace/channel/protocol";
-import type { AgentLineView, BuildCardView, DetailsPlan, Event, Mention } from "@ace/ui";
+import type { AgentLineView, BuildCardView, DetailsPlan, Event, Mention, PlanCardView } from "@ace/ui";
 
 import { AGENT_ALIAS } from "./agent-mention";
 import { reviewEntry } from "./review-card";
@@ -147,6 +147,7 @@ function buildView(
 	build: Build,
 	name: (author: string) => string,
 	pull?: GithubPull | null,
+	plan?: PlanCardView,
 ): BuildCardView | undefined {
 	const { state, agents, merged } = build;
 	const review = build.review && reviewView(build.review, pull);
@@ -193,11 +194,11 @@ function buildView(
 		case "started":
 			return card(waiting ? "Waiting for an answer" : undefined);
 		case "unavailable":
-			return { ...card("Not started", unavailableBuildReason(state)), wrap: true };
+			return { ...card("Not started", plan?.notStarted ?? unavailableBuildReason(state)), wrap: true };
 		case "paused":
 			return card(
 				waiting ? "Paused, waiting for an answer" : "Paused",
-				"Other people can now ask this channel's agents",
+				"Can resume with Agent access off",
 			);
 		case "stopped":
 			return card("Stopped", `${name(state.by)} · ${TIME.format(state.at)}`);
@@ -208,17 +209,19 @@ function buildView(
 
 /**
  * The cards of the builds whose plans were approved in chat `chat`, by the call that wrote each
- * plan, each with its branch's pull request from `pulls`.
+ * plan, each with its branch's pull request from `pulls`. One whose plan is in `plans` says why it has
+ * not started in that plan's own words.
  */
 export function buildCards(
 	builds: Build[],
 	chat: ChatId,
 	name: (author: string) => string,
 	pulls: ReadonlyMap<string, GithubPull | null> = new Map(),
+	plans: ReadonlyMap<string, PlanCardView> = new Map(),
 ) {
 	return new Map(
 		builds.flatMap((build) => {
-			const view = build.chat === chat && buildView(build, name, build.branch ? pulls.get(build.branch) : undefined);
+			const view = build.chat === chat && buildView(build, name, build.branch ? pulls.get(build.branch) : undefined, plans.get(build.plan.call));
 			return view ? [[build.plan.call, view] as const] : [];
 		}),
 	);

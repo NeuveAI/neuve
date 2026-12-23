@@ -132,7 +132,10 @@ const QUESTION: Tool = {
 	},
 };
 
-const CARDS: { label: string; build: Build; pull?: GithubPull; asks?: boolean; mayStart?: boolean; height?: number }[] = [
+/** Who reads the cards, in a channel USER owns, and whether Agent access is on. */
+type Viewer = { user: string; shared: boolean };
+
+const CARDS: { label: string; build: Build; pull?: GithubPull; asks?: boolean; viewer?: Viewer; height?: number }[] = [
 	{
 		label: "Draft pull request, checks running",
 		build: build({ branch: BRANCH, agents: [IMPLEMENTER, REVIEWER] }),
@@ -205,7 +208,11 @@ const CARDS: { label: string; build: Build; pull?: GithubPull; asks?: boolean; m
 			],
 		}),
 	},
-	{ label: "Not started, Agent access was on", build: build({ state: { kind: "unavailable", reason: "shared" }, agents: [] }) },
+	{
+		label: "Not started, Agent access is on, to the owner who approved it",
+		build: build({ state: { kind: "unavailable", reason: "shared" }, agents: [] }),
+		viewer: { user: USER, shared: true },
+	},
 	{ label: "Not started, host cannot start plan agents", build: build({ state: { kind: "unavailable", reason: "hosted" }, agents: [] }) },
 	{
 		label: "Paused, an agent waiting on the person",
@@ -251,7 +258,17 @@ const CARDS: { label: string; build: Build; pull?: GithubPull; asks?: boolean; m
 	{
 		label: "Not started, a teammate approved it and the owner may start it",
 		build: build({ approved: { by: "ana", at: T + 60_000 }, state: { kind: "unavailable", reason: "shared" }, agents: [] }),
-		mayStart: true,
+		viewer: { user: USER, shared: false },
+	},
+	{
+		label: "Not started, Agent access is on, to the owner when a teammate approved it",
+		build: build({ approved: { by: "ana", at: T + 60_000 }, state: { kind: "unavailable", reason: "shared" }, agents: [] }),
+		viewer: { user: USER, shared: true },
+	},
+	{
+		label: "Not started, to a teammate",
+		build: build({ approved: { by: "ana", at: T + 60_000 }, state: { kind: "unavailable", reason: "shared" }, agents: [] }),
+		viewer: { user: "ben", shared: false },
 	},
 ];
 
@@ -273,22 +290,27 @@ function items(): Item[] {
 	];
 }
 
-function Chat({ builds, pulls, mayStart = false, onOpen = () => {} }: {
+function Chat({ builds, pulls, viewer, onOpen = () => {} }: {
 	builds: Build[];
-	mayStart?: boolean;
+	viewer?: Viewer;
 	pulls?: ReadonlyMap<string, GithubPull | null>;
 	onOpen?: (chat?: number) => void;
 }) {
 	let list = items();
+	let plans = planCards(
+		[{ ...plan, approved: builds[0]?.approved ?? plan.approved }],
+		name,
+		viewer && { builds, channel: { owner: USER, state: "running" }, ...viewer },
+	);
 	let events = withCards(
 		toEvents(list, "harness", false, { text: "" }, {}, new Map(), {}, {}, {}, () => undefined, {}),
 		list,
 		{},
-		planCards([{ ...plan, approved: builds[0]?.approved ?? plan.approved }], name, { builds, mayStart }),
+		plans,
 		"harness",
 		false,
 		true,
-		buildCards(builds, 1, name, pulls),
+		buildCards(builds, 1, name, pulls, plans),
 	);
 	return (
 		<PlanActionsProvider value={{ mayApprove: true, open: () => {}, approve: () => new Promise((resolve) => setTimeout(resolve, 600)) }}>
@@ -631,7 +653,7 @@ function Harness() {
 								height={item.height ?? (item.build.agents.length > 2 || item.pull ? 380 : 300)}
 							>
 								<div className="flex min-h-0 flex-1 flex-col">
-									<Chat builds={[item.build]} mayStart={item.mayStart} pulls={item.pull ? new Map([[BRANCH, item.pull]]) : undefined} />
+									<Chat builds={[item.build]} viewer={item.viewer} pulls={item.pull ? new Map([[BRANCH, item.pull]]) : undefined} />
 								</div>
 								{item.asks && <Asks />}
 							</Frame>
