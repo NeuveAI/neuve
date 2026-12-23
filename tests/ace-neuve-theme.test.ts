@@ -16,7 +16,9 @@ const sheet = read("packages/ui/src/shadcn.css");
 
 /** The `--nv-*` names a sheet gives a value of its own; pointing one at another is not one. */
 const declared = (css: string) =>
-  [...css.matchAll(/^\s*(--nv-[\w-]+):(?!\s*var\(--nv-)/gm)].map((match) => match[1]!);
+  [...css.matchAll(/^\s*(--nv-[\w-]+):(?!\s*var\(--nv-)/gm)].map(
+    (match) => match[1]!,
+  );
 
 test.each([
   ["the desk", desk, "./colour.css"],

@@ -128,7 +128,6 @@ The boundary rules that hold today:
 - `packages/ui/src/index.ts`
 - `packages/ui/src/lib/button-variants.ts`
 - `packages/ui/src/lib/highlighter.ts`
-- `packages/ui/src/lib/hit-area.ts`
 - `packages/ui/src/lib/markdown.ts`
 - `packages/ui/src/lib/scroll.ts`
 - `packages/ui/src/lib/timeline.ts`
@@ -166,3 +165,4 @@ Removed from the pin:
 - `packages/ui/src/components/requests/approval.tsx`
 - `packages/ui/src/lib/dither.ts`
 - `packages/ui/src/lib/glow.ts`
+- `packages/ui/src/lib/hit-area.ts`

@@ -1,11 +1,9 @@
 import { cva } from "class-variance-authority";
-import { hitArea } from "./hit-area";
 import { cn } from "./utils";
 
 export const buttonVariants = cva(
 	cn(
-		hitArea,
-		"group/button inline-flex shrink-0 items-center justify-center rounded-md text-xs/relaxed font-medium whitespace-nowrap transition-[background-color,color,box-shadow] duration-150 ease-out select-none contain-layout disabled:pointer-events-none disabled:opacity-50 aria-invalid:ring-2 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 **:data-[slot=kbd]:hidden **:[@media(hover:hover)]:data-[slot=kbd]:inline-flex **:data-[slot=kbd]:size-4 **:data-[slot=kbd]:items-center **:data-[slot=kbd]:justify-center **:data-[slot=kbd]:rounded-sm **:data-[slot=kbd]:bg-current/10 **:data-[slot=kbd]:text-2xs **:data-[slot=kbd]:font-medium **:data-[slot=kbd]:leading-4 **:data-[slot=kbd]:opacity-60",
+		"group/button inline-flex shrink-0 items-center justify-center rounded-md text-xs/relaxed font-medium whitespace-nowrap transition-[background-color,color,box-shadow] duration-150 ease-out select-none contain-layout disabled:pointer-events-none disabled:opacity-50 aria-invalid:ring-2 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 **:data-[slot=kbd]:hidden **:[@media(hover:hover)]:data-[slot=kbd]:inline-flex **:data-[slot=kbd]:size-4 **:data-[slot=kbd]:items-center **:data-[slot=kbd]:justify-center **:data-[slot=kbd]:rounded-sm **:data-[slot=kbd]:bg-current/10 **:data-[slot=kbd]:text-2xs **:data-[slot=kbd]:font-medium **:data-[slot=kbd]:leading-4",
 	),
 	{
 		variants: {

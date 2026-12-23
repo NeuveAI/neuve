@@ -7,6 +7,8 @@ import {
   text,
 } from "../../../../../../packages/ui/src/components/blocks"
 import {
+  Button,
+  buttonVariants,
   Layout,
   type LayoutEdge,
   Spinner,
@@ -56,6 +58,52 @@ export const Edge: Story = {
 }
 
 export const EdgeDark: Story = { ...Edge, globals: { theme: "dark" } }
+
+const VARIANTS = [
+  "default",
+  "outline",
+  "secondary",
+  "ghost",
+  "destructive",
+  "link",
+] as const
+const SIZES = ["sm", "default", "lg", "icon-sm", "icon", "icon-lg"] as const
+
+/** Every button in every size. The sheet must hold each class they name. */
+export const Buttons: Story = {
+  render: () => (
+    <div className="flex flex-col gap-4">
+      {VARIANTS.map((variant) => (
+        <div key={variant} className="flex items-center gap-4">
+          {SIZES.map((size) => (
+            <Button key={size} variant={variant} size={size}>
+              {size.startsWith("icon") ? "A" : variant}
+            </Button>
+          ))}
+          <Button variant={variant} disabled>
+            {variant}
+          </Button>
+        </div>
+      ))}
+    </div>
+  ),
+  play: async () => {
+    const sheet = [...document.head.querySelectorAll("style")].at(-1)!
+    const names = new Set(
+      VARIANTS.flatMap((variant) =>
+        SIZES.flatMap((size) => buttonVariants({ variant, size }).split(" "))
+      )
+    )
+    const missing = [...names].filter(
+      (name) =>
+        !name.startsWith("group/") &&
+        !sheet.textContent.includes(`.${CSS.escape(name)}`)
+    )
+    await expect(missing).toEqual([])
+  },
+}
+
+export const ButtonsDark: Story = { ...Buttons, globals: { theme: "dark" } }
 
 /** Work in progress, in the colour and size of the text around it. */
 export const Working: Story = {

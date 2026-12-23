@@ -183,8 +183,7 @@
 	color: var(--popover-foreground);
 }
 
-@source "../**/*.tsx";
-@source "./ui/popup.ts";
+@source "../**/*.{ts,tsx}";
 
 :root {
 	/* The timeline lays out text in fixed pixels at this width (LANE in timeline/layout.ts). */
