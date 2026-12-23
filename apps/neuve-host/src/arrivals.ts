@@ -38,6 +38,8 @@ type ForwardOutbox = Outbox & {
 	project: string; channel: string; lanes?: Pick<Place, "lanes" | "name">; log: Log;
 	/** The chat that holds the lane at `cwd` now; a chat that no longer holds it may not push it. */
 	holder(cwd: string): Promise<number | undefined>;
+	/** Leave pending pushes in the guest when the channel is closing and cannot confirm its lanes. */
+	closing?(): boolean;
 	coordinates?(chat: number): boolean;
 };
 
@@ -60,7 +62,8 @@ async function remoteTip(project: string, ref: string, tracking: string): Promis
 }
 
 /** Forwards only the arrived commits of the lane this chat holds and rolls refused updates back to the remote tip. */
-export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines, move, mark, refused, log, holder, coordinates }: ForwardOutbox): Promise<string[]> {
+export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines, move, mark, refused, log, holder, closing, coordinates }: ForwardOutbox): Promise<string[]> {
+	if (closing?.()) return [];
 	const branch = pushBranch(lanes, cwd);
 	const held = branch === undefined ? undefined : await holder(cwd).then(held => ({ held }), () => undefined);
 	const arrived = chatRefs(channel, chat, cwd).head;
@@ -76,6 +79,7 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 		report(false, ref, message);
 	};
 	for (const line of lines.trimEnd().split("\n")) {
+		if (closing?.()) break;
 		if (!line) continue;
 		const [ref, tip, old, extra] = line.split(" ");
 		if (!ref?.startsWith("refs/") || /[\s\p{Cc}]/u.test(ref) || !tip || !old || extra !== undefined || !oid.test(tip) || !oid.test(old) || tip.length !== old.length) {
@@ -130,6 +134,7 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 			}
 			lease = current;
 		}
+		if (closing?.()) break;
 		const sent = await hostGit(project, [
 			"push", "--no-follow-tags", "--no-recurse-submodules", ...(force ? [`--force-with-lease=${ref}:${lease ?? ""}`] : []),
 			"origin", `${tip}:${ref}`,

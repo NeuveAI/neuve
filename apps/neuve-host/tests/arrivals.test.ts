@@ -152,6 +152,7 @@ async function pushFixture(run: (fixture: {
 	forward(entries?: string, beforeMove?: () => void): Promise<string[]>;
 	hold(chat: number | undefined | "unreadable"): void;
 	coordinate(value: boolean): void;
+	closing(value: boolean): void;
 }) => Promise<void>, name = "chat-1") {
 	await fixture(async ({ project, mirror, clone }) => {
 		const root = dirname(project);
@@ -177,6 +178,7 @@ async function pushFixture(run: (fixture: {
 		const shell = (script: string, ...args: string[]) =>
 			Bun.spawnSync(["sh", "-c", script, "sh", clone, ...args], { env, stdout: "pipe", stderr: "pipe" });
 		let coordinator = true;
+		let closing = false;
 		let holder: number | undefined | "unreadable" = 1;
 		const hold = (chat: typeof holder) => { holder = chat; };
 		const forward = async (entries?: string, beforeMove?: () => void) => {
@@ -184,6 +186,7 @@ async function pushFixture(run: (fixture: {
 			if (!scanned.success) throw new Error(scanned.stderr.toString());
 			return forwardOutbox({
 				project, channel: "c", lanes, chat: 1, cwd, lines: entries ?? scanned.stdout.toString(), log: () => {},
+				closing: () => closing,
 				coordinates: chat => coordinator && chat === 1,
 				async holder(path) {
 					if (holder === "unreadable") throw new Error("The lanes could not be read.");
@@ -198,7 +201,7 @@ async function pushFixture(run: (fixture: {
 				},
 			});
 		};
-		await run({ project, clone, remote, outbox, branch, laneRef, arrive, send, forward, hold, coordinate: value => { coordinator = value; } });
+		await run({ project, clone, remote, outbox, branch, laneRef, arrive, send, forward, hold, coordinate: value => { coordinator = value; }, closing: value => { closing = value; } });
 	});
 }
 
@@ -495,6 +498,24 @@ test("a forced push followed by a plain one in the same call is forwarded forced
 		const head = await arrive();
 		expect(await forward()).toEqual([expect.stringMatching(/pushed/)]);
 		expect(git(remote, "rev-parse", laneRef)).toBe(head);
+	});
+});
+
+test("shutdown leaves a push for the next turn even when its lane check fails as the channel closes", async () => {
+	await pushFixture(async ({ remote, outbox, laneRef, arrive, send, forward, hold, closing }) => {
+		const tip = await arrive();
+		send();
+		hold("unreadable");
+		const checking = forward();
+		closing(true);
+		expect(await checking).toEqual([]);
+		hold(1);
+		expect(await forward()).toEqual([]);
+		expect(git(outbox, "rev-parse", laneRef)).toBe(tip);
+		expect(git(remote, "for-each-ref")).toBe("");
+		closing(false);
+		expect(await forward()).toEqual([expect.stringMatching(/pushed/)]);
+		expect(git(remote, "rev-parse", laneRef)).toBe(tip);
 	});
 });
 

@@ -2178,7 +2178,9 @@ test.each(["finishes", "stalls"])("shutdown stops the guest after an idle draft 
 		const arrived = Promise.withResolvers<void>();
 		const release = Promise.withResolvers<void>();
 		let saved: string | undefined;
-		const set = isolates({ root, channel: "c", project: folder, lanes, container, log,
+		const warnings: unknown[] = [];
+		const set = isolates({ root, channel: "c", project: folder, lanes, container,
+			log(level, event, fields) { if (level === "warn") warnings.push({ event, ...fields }); },
 			admit: async () => ({ release() {
 				saved = git(folder, "for-each-ref", "--format=%(objectname)", set.work(1, lane.path));
 			} }),
@@ -2186,18 +2188,38 @@ test.each(["finishes", "stalls"])("shutdown stops the guest after an idle draft 
 		});
 		const note = join(lane.path, "note");
 		expect((await set.env(lane.path, 1).writeFile(note, "draft", BACKGROUND_CONTEXT)).ok).toBe(true);
-		const idle = set.idle(1);
+		const idle = [set.idle(1)];
 		try {
 			await arrived.promise;
-			const closing = set.close();
-			if (outcome === "finishes") release.resolve();
-			await closing;
+			if (outcome === "finishes") {
+				idle.push(set.idle(1));
+				const closing = set.close(10_000);
+				await Bun.sleep(2_250);
+				release.resolve();
+				await closing;
+				expect(saved && git(folder, "show", `${saved}:note`)).toBe("draft");
+				expect(warnings).toEqual([]);
+			} else {
+				const started = performance.now();
+				await expect(set.close(1_000)).rejects.toThrow(/draft.*reopen/i);
+				expect(performance.now() - started).toBeLessThan(1_500);
+				expect(warnings).toContainEqual(expect.objectContaining({ event: "isolate.cut", chat: 1, reason: expect.stringMatching(/draft.*reopen/i) }));
+				expect(saved).toBe("");
+			}
 			expect((await calls()).filter(call => call === "stop")).toHaveLength(1);
-			if (outcome === "finishes") expect(saved && git(folder, "show", `${saved}:note`)).toBe("draft");
-			else expect(await readFile(note, "utf8")).toBe("draft");
 		} finally {
 			release.resolve();
-			await idle;
+			await Promise.all(idle);
+		}
+		if (outcome === "stalls") {
+			const next = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
+			try {
+				expect(await next.env(lane.path, 1).readTextFile(note, BACKGROUND_CONTEXT)).toEqual({ ok: true, value: "draft" });
+				await next.idle(1);
+				expect(git(folder, "show", `${next.work(1, lane.path)}:note`)).toBe("draft");
+			} finally {
+				await next.close();
+			}
 		}
 	});
 });

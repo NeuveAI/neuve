@@ -34,6 +34,7 @@ import { SharedWork } from "@neuve/records-core/shared-work";
 import { agentRef, type DoorResult, receiveFromIsolate } from "./door";
 import { type Container, isolateRuntime, localContainer } from "./isolate-runtime";
 import { tail } from "./tail";
+import { workerCloseTimeout } from "./worker-close";
 
 import { MAX_LINE, MAX_NEUVE_LINE } from "./isolate-wire";
 import { answerNeuve, NeuveCall, redactNeuveOutput, type NeuveHost } from "./isolate-neuve";
@@ -226,8 +227,8 @@ export type Isolates = {
 	untold(chat: number, take?: (failure: PushFailure) => boolean): PushFailure[];
 	/** Waits for the chat's in-flight push acknowledgements to settle. */
 	waitPushAcknowledgements(chat: number): Promise<void>;
-	/** Stop every isolate this host started. */
-	close(): Promise<void>;
+	/** Stop every guest, allowing active idle saves part of the worker's remaining close budget. */
+	close(remainingMs?: number): Promise<void>;
 	/** The project's repository, where a chat's commits arrive and a plan's branch moves. */
 	repository: string;
 	/** Where the chat's commits from its clone of `cwd` arrive, in the mirror and in the project. */
@@ -1895,6 +1896,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				stage = "outbox";
 				signal.throwIfAborted();
 				if (after !== undefined && door.outbox) await this.#forwardOutbox(cwd, after, output, door.outbox);
+				signal.throwIfAborted();
 				stage = "work";
 				report(refusal);
 				await this.#pushWork(cwd);
@@ -1992,13 +1994,18 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			if (held !== pushed.after) await must(["git", "-C", project, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", mirror, `+${ref}:${ref}`], undefined, signal);
 		}
 
+		/** The latest idle save includes earlier ones through each clone's push queue. */
+		saving?: Promise<void[]>;
+
 		/** Sends every clone's commits and working tree through the door, while the VM still runs. */
 		async pushAll(): Promise<void> {
 			if (!this.link.attached) return;
-			await Promise.all([...this.#clones].map((cwd) => this.push(cwd, {
+			const saving = this.saving = Promise.all([...this.#clones].map((cwd) => this.push(cwd, {
 				say: (text) => log("info", "isolate.push.output", { chat: this.chat, isolate: this.name, cwd, text: text.trim() }),
 			}, true)
 				.catch((error: unknown) => log("warn", "isolate.push.failed", { chat: this.chat, isolate: this.name, cwd, message: String(error) }))));
+			await saving;
+			if (this.saving === saving) this.saving = undefined;
 		}
 
 		async #release() {
@@ -2142,16 +2149,28 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		async executor(cwd, chat) {
 			return isolate(chat).executor(cwd);
 		},
-		async close() {
+		async close(remainingMs = workerCloseTimeout()) {
 			closing.abort(new Error("the isolates were closed"));
 			for (const each of chats.values()) each.closeRelays();
-			const deadline = AbortSignal.timeout(STOP_WAIT);
+			// Guests stop in parallel. Reserve the other half for server exit, VM shutdown and the close receipt.
+			const wait = Math.max(0, Math.floor(remainingMs / 2));
+			const saveBy = AbortSignal.timeout(wait);
+			const stopBy = AbortSignal.timeout(Math.min(wait, STOP_WAIT));
+			const failures: string[] = [];
 			await Promise.all([...chats.values()].map(async (each) => {
-				await until(each.settled(), deadline).catch(() => each.cutOff("its final push stalled during shutdown"));
+				const { saving } = each;
+				const pending = saving ? until(saving, saveBy) : until(each.settled(), stopBy);
+				await pending.catch(() => {
+					if (!saving) return each.cutOff("its final push stalled during shutdown");
+					const message = `Timed out saving the draft for chat ${each.chat}. Keep the guest disk and reopen the chat to retry the save.`;
+					failures.push(message);
+					each.cutOff(message);
+				});
 				await each.stop(true).catch((error: unknown) => {
 					log("warn", "isolate.stop.failed", { chat: each.chat, isolate: each.name, message: String(error) });
 				});
 			}));
+			if (failures.length) throw new Error(failures.join(" "));
 		},
 		repository: project,
 		ref: (chat, cwd) => chatRefs(channel, chat, cwd).head,
