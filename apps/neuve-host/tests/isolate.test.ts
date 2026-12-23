@@ -934,7 +934,7 @@ async function pushOutcomeSession(root: string) {
 
 test.each([
 	"rejected", "unread", "before lease", "plain during", "plain after", "explicit retry", "unpublished", "first publication", "fast-forward", "accepted",
-	"missing reflog", "torn reflog", "absent reflog", "unreadable reflog", "orphan reflog", "preserved reflog", "conflict reflog", "locked reflog", "locked update reflog", "locked writer reflog",
+	"missing reflog", "torn reflog", "absent reflog", "unreadable reflog", "orphan reflog", "preserved reflog", "conflict reflog", "locked reflog", "locked update reflog", "locked writer reflog", "locked publication reflog", "locked force reflog",
 ])("a worker restart checks pending pushes before the first command (%s)", async scenario => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
@@ -945,7 +945,9 @@ test.each([
 		git(folder, "init", "-q", "--bare", remote);
 		git(folder, "remote", "add", "origin", remote);
 		git(folder, "branch", branch);
-		const unpublished = scenario === "first publication" || scenario === "unpublished";
+		const publication = scenario === "locked publication reflog";
+		const complete = scenario === "locked force reflog";
+		const unpublished = scenario === "first publication" || scenario === "unpublished" || publication;
 		if (!unpublished) git(folder, "push", "-q", "origin", branch);
 		const hook = join(remote, "hooks", "pre-receive");
 		const marker = join(root, "closing");
@@ -974,7 +976,7 @@ test.each([
 			return set;
 		};
 		const set = make(session);
-		const ordinary = scenario === "fast-forward";
+		const ordinary = scenario === "fast-forward" || publication;
 		const accepted = scenario === "accepted";
 		const retry = scenario === "explicit retry" || scenario === "first publication";
 		try {
@@ -985,7 +987,7 @@ test.each([
 			} else {
 				expect((await env.exec("true", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 				// Stop between a real guest push and the host's first read, even before its commit arrives.
-				if (unpublished) git(path, "push", "-q");
+				if (unpublished && !publication) git(path, "push", "-q");
 				git(path, "commit", "-q", ...(ordinary ? [] : ["--amend"]), "--allow-empty", "-m", "queued");
 				git(path, "push", "-q", ...(ordinary ? [] : ["--force"]));
 				expect(git(path, "rev-parse", "HEAD")).not.toBe(git(folder, "rev-parse", set.ref(chat, path)));
@@ -1023,12 +1025,14 @@ test.each([
 					git(path, "fetch", "-q", "--no-tags", remote, ref);
 					git(path, "merge", "--allow-unrelated-histories", "--no-edit", "-q", "FETCH_HEAD");
 				};
-				if (scenario === "locked update reflog" || writer) {
+				if (complete) {
+					await writeFile(lock, "");
+				} else if (scenario === "locked update reflog" || writer || publication) {
 					if (writer) integrate();
 					else git(path, "commit", "-q", "--allow-empty", "-m", "unapplied");
 					git(outbox, "fetch", "-q", "--no-tags", path, "HEAD");
 					const next = git(path, "rev-parse", "HEAD");
-					await writeFile(file, entries + (writer ? queued[0] : entry(next)));
+					await writeFile(file, entries + (writer || publication ? queued[0] : entry(next)));
 					await writeFile(lock, next + "\n");
 				} else if (scenario === "absent reflog" || scenario === "unreadable reflog") {
 					await rm(file);
@@ -1046,10 +1050,11 @@ test.each([
 				if (scenario === "conflict reflog") git(path, "branch", recovered);
 				if (scenario === "locked reflog") await writeFile(lock, "");
 				const head = git(path, "rev-parse", "HEAD");
-				const teammate = git(remote, "rev-parse", ref);
+				const remoteTip = () => git(remote, "for-each-ref", "--format=%(objectname)", ref);
+				const teammate = remoteTip();
 				await writeFile(join(path, "draft"), "unsent");
 				const result = await env.exec("cat draft > read-back", {}, BACKGROUND_CONTEXT);
-				expect(git(remote, "rev-parse", ref)).toBe(teammate);
+				expect(remoteTip()).toBe(teammate);
 				expect(git(path, "rev-parse", "HEAD")).toBe(head);
 				expect(await readFile(join(path, "draft"), "utf8")).toBe("unsent");
 				if (scenario === "conflict reflog" || scenario === "unreadable reflog") {
@@ -1070,9 +1075,21 @@ test.each([
 				if (locked) {
 					expect(output).toContain(".git/neuve-outbox/" + ref + ".lock");
 					expect(output).toContain("stale");
-					expect(await readFile(lock, "utf8")).toBe(scenario === "locked reflog" ? "" : head + "\n");
+					expect(await readFile(lock, "utf8")).toBe(scenario === "locked reflog" || complete ? "" : head + "\n");
 					expect(git(outbox, "rev-parse", ref)).toBe(queued);
-					expect(git(remote, "rev-parse", ref)).toBe(teammate);
+					expect(remoteTip()).toBe(teammate);
+					if (complete) {
+						await restarted.close();
+						restarted = make(history);
+						env = restarted.env(path, chat);
+						output = "";
+						const again = await env.exec("cat draft", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+						expect(again).toMatchObject({ ok: true, value: { exitCode: 0 } });
+						expect(output).toContain("unsent");
+						expect(output).toContain(".git/neuve-outbox/" + ref + ".lock");
+						expect(await readFile(lock, "utf8")).toBe("");
+						expect(remoteTip()).toBe(teammate);
+					}
 					if (writer) {
 						// A live writer finishes an update that even a plain push could publish.
 						await writeFile(file, entry(head).slice(1), { flag: "a" });
@@ -1090,12 +1107,24 @@ test.each([
 							expect(plain).toMatchObject({ ok: true, value: { exitCode: 0 } });
 							expect(git(remote, "rev-parse", ref)).toBe(teammate);
 						}
-						integrate();
+						if (publication) {
+							await writeFile(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+							output = "";
+							const refused = await env.exec("git push", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+							expect(refused).toMatchObject({ ok: true, value: { exitCode: 0 } });
+							expect(output).toContain("The host could not push");
+							expect(remoteTip()).toBe("");
+							expect(existsSync(file)).toBe(false);
+							await rm(hook);
+						} else integrate();
 					}
-					const retry = await env.exec("git push", {}, BACKGROUND_CONTEXT);
+					output = "";
+					const retry = await env.exec("git push", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
 					expect(retry).toMatchObject({ ok: true, value: { exitCode: 0 } });
 					const sent = git(path, "rev-parse", "HEAD");
-					expect(git(remote, "rev-parse", ref)).toBe(sent);
+					if (publication) expect(sent).toBe(head);
+					expect(remoteTip()).toBe(sent);
+					expect(output).toContain(pushedLine(branch));
 					expect(await readFile(join(path, "draft"), "utf8")).toBe("unsent");
 					const next = Bun.spawnSync(["sh", "-c", OUTBOX_SCRIPT, "sh", path, sent], { stdout: "pipe" });
 					expect(next.exitCode).toBe(0);
