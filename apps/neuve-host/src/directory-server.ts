@@ -13,7 +13,7 @@ import type { LobbyDown, LobbyUp, Presence, Share } from "@ace/directory/protoco
 import { PING, PONG } from "@ace/directory/protocol";
 
 import * as catalog from "./catalog";
-import { log } from "./log";
+import { failure, log } from "./log";
 import { snapshot } from "./sqlite-snapshot";
 import { storageParent } from "./projects";
 import { privateFolder } from "./storage-folder";
@@ -341,6 +341,16 @@ export function opened(socket: Socket) {
 }
 
 export function received(socket: Socket, raw: string | Buffer) {
+	try {
+		receive(socket, raw);
+	} catch (error) {
+		// A failed replay or write needs a fresh hello so the client resends unacknowledged events.
+		socket.close(1011, "Directory unavailable");
+		log("warn", "directory.lobby.failed", failure(error));
+	}
+}
+
+function receive(socket: Socket, raw: string | Buffer) {
 	const seat = socket.data.lobby!;
 	const text = String(raw);
 	if (text === PING) return void socket.send(PONG);

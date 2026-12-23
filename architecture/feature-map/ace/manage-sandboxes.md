@@ -14,7 +14,7 @@ The host chooses where new work runs and how much space sandboxes can use. A per
 - In **Settings → General**, use **Choose…** beside **Projects folder**, **Lanes folder** or **Storage folder**. The system dialog lets you choose a folder on a mounted drive, including when you host a team on this machine. If the host has no dialog, choose from its folders in the command palette. Cancel keeps the current folder.
 - From another device on your tailnet, the command palette lets you open a project, choose a clone destination or change project and lane folders on your own host. It opens no window on that machine. Manage sandboxes and team directory storage on the host itself.
 - In **General → Sandboxes**, set **Run agents in sandboxes** and **Storage budget (GiB)**. Next to **Storage used**, open **Manage…** to select stopped sandboxes and choose **Prune** or **Purge…**.
-- When creating a team directory on **This Mac**, choose its storage folder before pressing **Create**. To move it later, use **Settings → Team → Directory storage folder** on the serving machine. Its listings and shares move together. If the drive goes missing, reconnect it or use **Stop serving** to disconnect the directory. Disconnecting leaves the files on that drive and ends access through its shares.
+- When creating a team directory on **This Mac**, choose its storage folder before pressing **Create**. To move it later, use **Settings → Team → Directory storage folder** on the serving machine. Its listings and shares move together. If the drive goes missing, reconnect it to resume live updates or use **Stop serving** to disconnect the directory. Disconnecting leaves the files on that drive and ends access through its shares.
 - A [hosted workspace operator](../../../docs/hosted-workspace.md#manage-sandbox-storage) opens General on the controller. Teammates have no access to the controller's folders or storage controls.
 
 ## How an agent reaches it
@@ -30,7 +30,7 @@ A chat uses the location its channel was given. When the storage budget prevents
 ## Gotchas
 
 - If you turned sandboxes on and the runtime becomes unavailable, restore it or turn sandboxes off before creating a personal channel or fork. The [setup guide](../../../apps/neuve-cli/SETUP.md#manage-sandboxes) explains when existing personal channels move to host worktrees.
-- Choosing a new folder leaves earlier sandboxes in place. You can disconnect an earlier drive after removing its last sandbox. To start another sandbox in a channel pinned to that drive, reconnect it.
+- Choosing a new folder leaves earlier sandboxes in place. You can disconnect an earlier drive after removing its last sandbox. To start another sandbox in a channel pinned to that drive, reconnect it. If you erase a drive, choose a different folder on it for new sandboxes. Neuve keeps the old location reserved for channels that still use it.
 - While a disk is being prepared, **Manage…** marks the sandbox **Starting**. Only stopped sandboxes can be selected for cleanup.
 - If cleanup stops after removing the guest, **Manage…** still counts the remaining files. Retry cleanup or return to the chat to finish freeing the space.
 - If another tool removes a container, **Manage…** shows any files left in your chosen folder. They still count toward the budget. Neuve starts the next sandbox separately. Move the kept files somewhere safe before deleting their channel. If the check fails, check the drive and its permissions, then try again.

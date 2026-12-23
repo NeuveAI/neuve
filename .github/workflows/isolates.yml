@@ -5,6 +5,7 @@ on:
       - ".github/workflows/isolates.yml"
       - "apps/neuve-*/src/isolate*.ts"
       - "apps/neuve-host/src/vm-*.ts"
+      - "apps/neuve-host/src/storage-folder.ts"
       - "apps/neuve-host/tests/vm-storage.test.ts"
       - "apps/neuve-cli/src/apple-container.ts"
       - "apps/neuve-cli/tests/ace-isolation.test.ts"

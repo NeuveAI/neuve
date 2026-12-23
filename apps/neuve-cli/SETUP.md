@@ -91,7 +91,7 @@ Open **Settings → General → Sandboxes** on the host. **Run agents in sandbox
 
 Changing the switch leaves existing channels where they are. If a personal workspace starts without a runtime, previously sandboxed channels move to host worktrees when their workers start. Only work already sent to the host can move. A [hosted workspace](../../docs/hosted-workspace.md#manage-sandbox-storage) always requires isolation. Turning the switch off there pauses new agent starts while team chat continues.
 
-Use **Choose…** beside **Storage folder** to select a mounted drive or a folder on it. For Apple guests on a drive without sparse files, select a mounted APFS disk image. A host without a system dialog lists its folders in the command palette. Choose a writable local folder outside the project, work lanes and workspace state. Neuve creates a private subfolder. Keep earlier volumes mounted for existing channels.
+Use **Choose…** beside **Storage folder** to select a mounted drive or a folder on it. For Apple guests on a drive without sparse files, select a mounted APFS disk image. A host without a system dialog lists its folders in the command palette. Choose a writable local folder outside the project, work lanes and workspace state. Neuve creates a private subfolder. Keep earlier volumes mounted for existing channels. If you erase a drive, choose a different folder on it for new sandboxes. Neuve keeps the old location reserved for channels that still use it.
 
 | Runtime | What the selected folder holds | What remains elsewhere |
 | --- | --- | --- |
@@ -103,7 +103,7 @@ Set **Storage budget (GiB)** for the workspace or clear it for no limit. New sta
 
 From another device on your tailnet, use **Open folder…** or **Choose…** to select project and lane folders from the host in the command palette. Manage sandbox and team directory storage on the host itself.
 
-For a team directory served on your own machine, use **Settings → Team** to choose its folder at creation or move it later. Listings and project shares move with the directory. Reconnect a missing drive to use the directory again. If it is gone for good, confirm **Stop serving** to disconnect the directory. Its files stay on the drive and its shares stop working. A remote directory's storage is managed on its server.
+For a team directory served on your own machine, use **Settings → Team** to choose its folder at creation or move it later. Listings and project shares move with the directory. When you reconnect a missing drive, live updates resume automatically. If it is gone for good, confirm **Stop serving** to disconnect the directory. Its files stay on the drive and its shares stop working. A remote directory's storage is managed on its server.
 
 ## Channel permissions
 

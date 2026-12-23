@@ -19,8 +19,8 @@ flowchart TD
     H -->|Valid database| I["Switch the workspace entry"]
     E -->|Rejected| J["Keep the old location and show why"]
     H -->|Copy failed| J
-    H -->|Drive missing| K["Reconnect or confirm Stop serving"]
-    K -->|Reconnected| H
+    I -->|Drive missing| K["Reconnect or confirm Stop serving"]
+    K -->|Original drive returns| M["Reopen the directory and resume live updates"]
     K -->|Still missing and confirmed| L["Disconnect and leave the files on the drive"]
 ```
 
@@ -35,6 +35,7 @@ flowchart TD
 | --- | --- | --- | --- | --- |
 | Folder choices require no path entry | Use **Choose…**, select a folder, then cancel a second request | The first selection remains | [Picker tests](../../../apps/app/tests/folder-chooser.test.tsx) cover cancellation and retry after a refused save. The [gateway tests](../../../apps/neuve-host/tests/app-gateway.test.ts) exclude files and unwanted project opens | [The shared picker adapter](../../../apps/app/src/folder-chooser.tsx) uses [the desktop bridge](../../../apps/app/src/desktop.ts) or [a local dialog and headless listings](../../../apps/neuve-host/src/projects.ts) |
 | The serving host can move its team directory without revoking access | Choose **Directory storage folder** in Team, then select **Use default** | The same teammate can read the shared channel after both moves | [Team controls](../../../apps/app/tests/team-directory.test.tsx) catch an unintended stop. [Dispatch checks](../../../apps/neuve-host/tests/dispatch.test.ts) exercise access, a stale confirmation, an unrelated file and a missing drive | [Directory placement](../../../apps/neuve-host/src/directory-server.ts) uses the [verified SQLite snapshot](../../../apps/neuve-host/src/sqlite-snapshot.ts) |
+| Live updates resume after reconnecting the directory drive | Join a shared project while the drive is missing, then reconnect it | The teammate appears without restarting either host | The [live connection test](../../../apps/neuve-host/tests/directory-lobby.test.ts) waits for the teammate’s presence on a new socket | The [directory server](../../../apps/neuve-host/src/directory-server.ts) closes a failed connection so the [existing client](../../../apps/neuve-host/src/lobby.ts) rejoins and resends pending changes |
 | The owner can open a project from another device | Use **Open folder…** over the tailnet | The owner's browser lists host folders without opening a window on the host. Sandbox settings stay hidden | [Gateway tests](../../../apps/neuve-host/tests/dispatch.test.ts) exercise the owner, a peer and another user. [Settings tests](../../../apps/app/tests/sandbox-settings.test.tsx) check that no storage request is sent | The [gateway](../../../apps/neuve-host/src/gateway.ts) verifies the owner and reports whether the connection can manage sandboxes |
 | Only the local operator can manage hosted storage | Choose a folder through the operator connection, then try through the team connection as owner or member | The operator can choose. The host refuses team requests before opening a dialog | [Hosted gateway tests](../../../apps/neuve-host/tests/hosted-gateway.test.ts) exercise both listeners | [Hosted access](../../../apps/neuve-host/src/hosted-access.ts) and [owner checks](../../../apps/neuve-host/src/gateway-extensions.ts) |
 
