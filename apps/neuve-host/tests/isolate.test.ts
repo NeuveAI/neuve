@@ -1,5 +1,5 @@
 // The real pipe and socket must enforce each chat's boundary without an Apple container.
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,6 +22,7 @@ import { BudgetRefused } from "../../../packages/harness/src/budget/local.ts";
 import { Scheduler, type Request } from "../../../packages/harness/src/budget/scheduler.ts";
 import { answerNeuve, neuveAdmission } from "../src/isolate-neuve";
 import { config } from "../src/host-config";
+import * as runtimes from "../src/isolate-runtime";
 import { type Arrival, agentName, chatRefs, cloneScript, isolateName, isolates, leftBehind, OUTBOX_SCRIPT, teardown, teardownChannel } from "../src/isolate";
 import { MAX_LINE } from "../src/isolate-wire";
 import { bringIn, forwardOutbox, pushedLine } from "../src/arrivals";
@@ -735,6 +736,109 @@ test("a clone's working tree arrives in the project as one commit on its HEAD af
 	});
 });
 
+test.each(["hosted", "personal"])("a late %s lane can fetch its plan and later landings", async mode => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const lanes = { lanes: join(root, "lanes"), name: "channel" };
+		const lane = lanePlace(lanes, "build-reviewer");
+		const plan = "refs/heads/channel/build-plan";
+		const other = "refs/heads/channel/build-other";
+		const advance = (ref: string) => {
+			const head = git(folder, "commit-tree", "HEAD^{tree}", "-p", ref, "-m", ref);
+			git(folder, "update-ref", ref, head);
+			return head;
+		};
+		git(folder, "branch", lane.branch);
+		for (const ref of [plan, other]) git(folder, "update-ref", ref, "HEAD");
+		const first = advance(plan);
+		const privateHead = advance(other);
+		const hosted = mode === "hosted";
+		if (hosted) process.env.MIRROR = join(root, "mirrors", isolateName("c", 1) + ".git");
+		const standIn = runtimes.isolateRuntime(container);
+		const runtime = spyOn(runtimes, "isolateRuntime").mockReturnValue(standIn);
+		const set = isolates({
+			root, channel: "c", project: folder, lanes, container: hosted ? { root } : container, log,
+			planRef: (chat, cwd) => chat === 1 && (!cwd || cwd === lane.path) ? plan : undefined,
+			neuve: {
+				command: [], admit: async () => undefined, reviews: () => [],
+				async lane(chat, cwd) {
+					if (chat === 1 && cwd === lane.path) return { branch: lane.branch, base: undefined, refs: { head: "" } };
+				},
+			},
+		});
+		const fetch = async () => {
+			let output = "";
+			const result = await set.env(lane.path, 1).exec("git fetch -q origin channel/build-plan && git rev-parse FETCH_HEAD", {
+				onOutput: text => { output += text; },
+			}, BACKGROUND_CONTEXT);
+			expect(result, output).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			return output.trim();
+		};
+		try {
+			await set.landed(plan);
+			expect(await fetch()).toBe(first);
+			const next = advance(plan);
+			await set.landed(plan);
+			expect(await fetch()).toBe(next);
+			await set.landed(other);
+			const heads = git(lane.path, "ls-remote", "--heads", "origin");
+			if (hosted) {
+				expect(heads.split("\n").map(line => line.split("\t")[1])).toEqual([plan, `refs/heads/${lane.branch}`]);
+				await set.idle(1);
+				const missed = advance(plan);
+				expect(await fetch()).toBe(missed);
+			} else expect(heads).toContain(other);
+			expect(Bun.spawnSync(["git", "-C", lane.path, "cat-file", "-e", privateHead]).success).toBe(!hosted);
+		} finally {
+			await set.close();
+			runtime.mockRestore();
+		}
+	});
+});
+
+test("a hosted chat can retry a refused lane push without seeing the private remote", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const lanes = { lanes: join(root, "lanes"), name: "channel" };
+		const { branch, path } = lanePlace(lanes, "chat-1");
+		const remote = join(root, "private-controller-origin");
+		git(folder, "remote", "add", "origin", remote);
+		git(folder, "branch", branch);
+		const previous = config.hosted;
+		config.hosted = true;
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: {
+			async arrived(arrival) { await bringIn(folder, "c", arrival); },
+			outbox: outbox => forwardOutbox({ ...outbox, project: folder, channel: "c", lanes, log, holder: async () => 1, coordinates: () => true }),
+		} });
+		const shell = async (command: string) => {
+			let output = "";
+			const result = await set.env(path, 1).exec(command, { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+			expect(result, output).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			return output;
+		};
+		try {
+			const failure = await shell(`git commit -q --allow-empty -m work && git push -u origin ${branch}`);
+			expect(failure).not.toMatch(/private-controller-origin|fatal:/);
+			expect(failure).toContain(branch);
+			expect(failure).toContain("host operator");
+			expect(failure).toContain("git push");
+			git(folder, "init", "-q", "--bare", remote);
+			expect(await shell(`git push -u origin ${branch}`)).toContain("The host pushed");
+			expect(git(remote, "rev-parse", branch)).toBe(git(path, "rev-parse", "HEAD"));
+			git(folder, "remote", "set-url", "origin", remote + "-missing");
+			const amended = await shell("git commit -q --allow-empty --amend -m revised && git push --force");
+			expect(amended).not.toMatch(/private-controller-origin|fatal:/);
+			expect(amended).toContain("host operator");
+			git(folder, "remote", "set-url", "origin", remote);
+			expect(await shell("git push --force")).toContain("The host pushed");
+			expect(git(remote, "rev-parse", branch)).toBe(git(path, "rev-parse", "HEAD"));
+		} finally {
+			if (previous === undefined) delete config.hosted; else config.hosted = previous;
+			await set.close();
+		}
+	});
+});
+
 // A fresh isolate must have the last accepted tip to recognize a force push on a previously pushed lane.
 test("a coordinator in a fresh isolate forwards an amendment to its previously pushed lane and reports it in the shell output", async () => {
 	await fixture(async ({ root, folder, container }) => {
@@ -1050,11 +1154,11 @@ test("teardown sends a lane's uncommitted work and unlanded commits through the 
 });
 
 /** Adds to `folder` a submodule at `graph`, from a repository of its own with one commit, the way a person sets one up. */
-function submodule(git: (cwd: string, ...args: string[]) => string, folder: string) {
+function submodule(git: (cwd: string, ...args: string[]) => string, folder: string, name = "graph") {
 	const upstream = join(folder, "..", "graph-upstream");
 	git(join(folder, ".."), "init", "-q", "-b", "main", upstream);
 	git(upstream, "-c", "user.name=a", "-c", "user.email=a@b", "commit", "-q", "--allow-empty", "-m", "graph first");
-	git(folder, "-c", "protocol.file.allow=always", "submodule", "add", "-q", upstream, "graph");
+	git(folder, "-c", "protocol.file.allow=always", "submodule", "add", "-q", "--name", name, upstream, "graph");
 	git(folder, "commit", "-q", "-m", "graph");
 	return git(folder, "rev-parse", "HEAD:graph");
 }
@@ -1117,6 +1221,29 @@ for (const repo of [".", "graph"]) test(`teardown keeps a linked worktree outsid
 	});
 });
 
+for (const [change, command] of [
+	["deinitialized with a linked draft", 'git -C graph worktree add -q --detach "$PWD/../linked" HEAD && echo draft > ../linked/note && git submodule deinit -q -- graph'],
+	["removed in a commit with a stash", "echo draft > graph/note && git -C graph add note && git -C graph -c user.name=a -c user.email=a@b stash -q && git rm -q graph && git commit -qm remove"],
+] as const) test(`teardown keeps the Git repository of a submodule ${change}`, async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		submodule(git, folder, "vendor/graph");
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
+		expect(await set.env(lane.path, 1).exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+
+		expect(await set.teardown(1)).toEqual({ kept: `Its clone of ${lane.path} has a submodule repository that a snapshot cannot save.` });
+		expect(await readFile(join(root, "..", "vm"), "utf8")).toBe("stopped\n");
+		expect(await readdir(join(root, "clones"))).toEqual([isolateName("c", 1)]);
+		expect(git(folder, "for-each-ref", "refs/neuve/snapshots")).toBe("");
+		if (change === "deinitialized with a linked draft") expect(await readFile(join(lane.path, "..", "linked", "note"), "utf8")).toBe("draft\n");
+		else expect(git(lane.path, "--git-dir=.git/modules/vendor/graph", "--work-tree=.", "show", "stash:note")).toBe("draft");
+		await set.close();
+	});
+});
+
 test("a submodule commit made in the isolate is kept by a snapshot when the lane's commit that points at it has landed", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
@@ -1146,17 +1273,17 @@ test("a submodule commit made in the isolate is kept by a snapshot when the lane
 test("a clone gets the submodules the person set up from their mirror, and an untouched one leaves nothing behind", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git, mirror } = await project(root, folder);
-		const linked = submodule(git, folder);
+		const linked = submodule(git, folder, "vendor/graph");
 		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
 		const lane = lanePlace(lanes, "build-part");
 		git(folder, "branch", lane.branch);
 		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
 		expect((await set.env(lane.path, 1).exec("git submodule status", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 		expect(git(join(lane.path, "graph"), "rev-parse", "HEAD")).toBe(linked);
-		expect(await readFile(join(lane.path, ".git", "modules", "graph", "objects", "info", "alternates"), "utf8")).toBe(`${join(mirror, "modules", "graph", "objects")}\n`);
+		expect(await readFile(join(lane.path, ".git", "modules", "vendor/graph", "objects", "info", "alternates"), "utf8")).toBe(`${join(mirror, "modules", "vendor/graph", "objects")}\n`);
 
 		expect(await set.teardown(1)).toEqual({});
-		for (const repository of [folder, join(folder, ".git", "modules", "graph")]) {
+		for (const repository of [folder, join(folder, ".git", "modules", "vendor/graph")]) {
 			expect(git(repository, "for-each-ref", "--format=%(refname)", "refs/neuve")).toBe("");
 		}
 		await set.close();
@@ -2068,6 +2195,39 @@ done
 		});
 	},
 );
+
+test.each(["finishes", "stalls"])("shutdown stops the guest after an idle draft save %s", async (outcome) => {
+	await fixture(async ({ root, folder, container, calls }) => {
+		const { git } = await project(root, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const arrived = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		let saved: string | undefined;
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log,
+			admit: async () => ({ release() {
+				saved = git(folder, "for-each-ref", "--format=%(objectname)", set.work(1, lane.path));
+			} }),
+			door: { async arrived() { arrived.resolve(); await release.promise; } },
+		});
+		const note = join(lane.path, "note");
+		expect((await set.env(lane.path, 1).writeFile(note, "draft", BACKGROUND_CONTEXT)).ok).toBe(true);
+		const idle = set.idle(1);
+		try {
+			await arrived.promise;
+			const closing = set.close();
+			if (outcome === "finishes") release.resolve();
+			await closing;
+			expect((await calls()).filter(call => call === "stop")).toHaveLength(1);
+			if (outcome === "finishes") expect(saved && git(folder, "show", `${saved}:note`)).toBe("draft");
+			else expect(await readFile(note, "utf8")).toBe("draft");
+		} finally {
+			release.resolve();
+			await idle;
+		}
+	});
+});
 
 test("idle leaves the VM running when a new relay connects while its push is pending", async () => {
 	await fixture(async ({ root, folder, container, calls }) => {

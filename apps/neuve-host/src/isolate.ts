@@ -92,6 +92,8 @@ export type IsolateOptions = {
 	checkStorage?: (created?: string) => Promise<void>;
 	/** Recheck a remote command when it starts outside the folder Codex reported to its hook. */
 	checkCommand?(chat: number, lane: string, command: string, folder: string, call: string, signal: AbortSignal): Promise<string | undefined>;
+	/** The plan ref this chat may fetch, scoped to its lane when opening a clone. */
+	planRef?(chat: number, cwd?: string): string | undefined;
 	neuve?: NeuveHost;
 	/** The native container command or a hosted workspace's VM selection. */
 	container?: Container;
@@ -249,7 +251,7 @@ export type Isolates = {
 	work(chat: number, cwd: string): string;
 	/** The branch whose pushes from this lane can reach the project's remote. */
 	pushBranch(cwd: string): string | undefined;
-	/** Passes a ref the host moved in the project on to the mirror, so every clone can fetch it. */
+	/** Passes the landed ref to the plan's hosted agents or the personal workspace's shared mirror. */
 	landed(ref: string): Promise<void>;
 	/** Tears the chat's isolate down, as `teardown` says, once its calls are cut off. */
 	teardown(chat: number, cleanup?: TeardownOptions["cleanup"]): Promise<Teardown>;
@@ -464,7 +466,19 @@ export const SNAPSHOT_SCRIPT = [
 	'export GIT_INDEX_FILE="$scratch/index"',
 	"git read-tree HEAD",
 	"git add -A",
-	'while [ $# -ge 2 ]; do git update-index --add --cacheinfo "160000,$2,$1"; shift 2; done',
+	// A removed or deinitialised submodule can leave its whole repository behind. Prune only
+	// the Git directories of checkouts already saved, whose names can differ from their paths.
+	'remaining=$#',
+	'while [ "$remaining" -ge 2 ]; do',
+	'	git update-index --add --cacheinfo "160000,$2,$1"',
+	'	saved="$(git rev-parse --resolve-git-dir "$1/.git")"',
+	'	shift 2; remaining=$((remaining - 2))',
+	'	set -- "$@" -samefile "$saved" -prune -o',
+	'done',
+	'if [ -e "$git_dir/modules" ] || [ -L "$git_dir/modules" ]; then',
+	'	find "$git_dir/modules" "$@" ! -type d -print -quit > "$scratch/unsaved"',
+	'	[ ! -s "$scratch/unsaved" ] || { echo "has a submodule repository that a snapshot cannot save" >&2; exit 3; }',
+	'fi',
 	'tree="$(git write-tree)"',
 	'head="$(git rev-parse --verify HEAD)"',
 	"export GIT_AUTHOR_NAME=Neuve GIT_AUTHOR_EMAIL=neuve@localhost GIT_COMMITTER_NAME=Neuve GIT_COMMITTER_EMAIL=neuve@localhost",
@@ -909,7 +923,7 @@ async function channelChats(channel: string, container: Container, running: bool
 	});
 }
 
-export function isolates({ root, channel, project, lanes, shared = [], container = localContainer, ping = PING_INTERVAL, door, admit, checkCommand, checkStorage, neuve, log }: IsolateOptions): Isolates {
+export function isolates({ root, channel, project, lanes, shared = [], container = localContainer, ping = PING_INTERVAL, door, admit, checkCommand, checkStorage, planRef, neuve, log }: IsolateOptions): Isolates {
 	const runtime = isolateRuntime(container);
 	const { cli } = runtime;
 	const hosted = hostedContainer(container);
@@ -1282,6 +1296,8 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		 */
 		async #clone(cwd: string, signal: AbortSignal): Promise<boolean> {
 			const there = (await run([...cli, "exec", this.name, "test", "-e", `${cwd}/.git`], undefined, signal)).code === 0;
+			const plan = hosted && cwd !== project && planRef?.(this.chat, cwd);
+			if (there && plan) await fetchInto(this.mirror, project, signal, `+${plan}:${plan}`);
 			const found = await saved(snapshotKey(lanes, channel, this.chat, cwd));
 			if (there && !found) return false;
 			// A clone restored from that snapshot holds its work, so the snapshot is not left behind.
@@ -1298,7 +1314,9 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				(await run(["git", "-C", config, "config", "--get", key])).stdout.trim()));
 			const { mirror } = this;
 			await prepare(mirror, signal);
-			const heads = hosted ? (branch ? [`+${commit}:refs/heads/${branch}`] : []) : ["+refs/heads/*:refs/heads/*"];
+			const heads = hosted ? [] : ["+refs/heads/*:refs/heads/*"];
+			if (plan) heads.push(`+${plan}:${plan}`);
+			if (hosted && branch && plan !== `refs/heads/${branch}`) heads.push(`+${commit}:refs/heads/${branch}`);
 			await fetchInto(mirror, from, signal, `+${hosted ? commit : "HEAD"}:refs/neuve/isolates/${this.name}`, ...heads);
 			let published: Parameters<typeof cloneScript>[1];
 			const push = pushBranch(lanes, cwd);
@@ -2192,9 +2210,13 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		async close() {
 			closing.abort(new Error("the isolates were closed"));
 			for (const each of chats.values()) each.closeRelays();
-			await Promise.all([...chats.values()].map((each) => each.stop(true).catch((error: unknown) => {
-				log("warn", "isolate.stop.failed", { chat: each.chat, isolate: each.name, message: String(error) });
-			})));
+			const deadline = AbortSignal.timeout(STOP_WAIT);
+			await Promise.all([...chats.values()].map(async (each) => {
+				await until(each.settled(), deadline).catch(() => each.cutOff("its final push stalled during shutdown"));
+				await each.stop(true).catch((error: unknown) => {
+					log("warn", "isolate.stop.failed", { chat: each.chat, isolate: each.name, message: String(error) });
+				});
+			}));
 		},
 		repository: project,
 		ref: (chat, cwd) => chatRefs(channel, chat, cwd).head,
@@ -2230,7 +2252,8 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			}
 		},
 		async landed(ref) {
-			const targets = hosted ? (await channelChats(channel, container, false, closing.signal)).map(chat => isolateName(channel, chat)) : [""];
+			const targets = hosted ? (await channelChats(channel, container, false, closing.signal))
+				.filter(chat => planRef?.(chat) === ref).map(chat => isolateName(channel, chat)) : [""];
 			for (const name of targets) {
 				const mirror = mirrorFor(name);
 				await prepare(mirror, closing.signal);

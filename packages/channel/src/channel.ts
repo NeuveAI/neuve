@@ -307,6 +307,7 @@ export class Channel {
 		this.#settings = settings;
 		this.#plans = plans;
 		this.#builds = new Builds(harness, log, {
+			hosted: !!options.people,
 			shared: () => this.#settings.shared,
 			canInvoke: (author, shared) => this.#canInvoke(author, shared),
 			admit: (chat, action) => this.#admitted(chat, action),
@@ -407,6 +408,7 @@ export class Channel {
 					options.ownTools,
 					{ models: options.models, used: async (id, scope) => contextTokens((await channel.#activeContext(id, scope))?.messages) },
 					() => channel.#accessSettings().permissions,
+					!!options.people,
 				),
 				instructions(options.models, options.skills),
 			] }),
@@ -1366,6 +1368,8 @@ export class Channel {
 	}
 
 	coordinates(chat: number) { return this.#builds.coordinates(chat); }
+
+	isolatePlanRef(chat: number, cwd?: string) { return this.#builds.isolatePlanRef(chat, cwd); }
 
 	/** The same command policy for the runtime hook and the isolate's execution server. */
 	commandPermissions(chat: number, lane: string) { return this.#approvals.commands(chat as ConversationId, lane); }

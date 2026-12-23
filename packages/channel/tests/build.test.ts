@@ -95,7 +95,8 @@ async function setup(options: {
 			const result = await (options.isolates && typeof target === "string" ? buildBranch : buildWorktree)({
 				name: "one", project: fixture.project, lanes: fixture.lanes, env: cwd => scratchEnv(cwd, fixture.root),
 			}, name, context, source, recorded);
-			worktrees.push(result);
+			// Looking up an existing branch-only lane on a later turn does not create another lane.
+			if (!named) worktrees.push(result);
 			return result;
 		},
 		...(options.withoutQuery ? {} : { query: { sessionId: "one", read: request => read(request) } }),
@@ -2065,6 +2066,8 @@ test("with isolates, a plan's lanes are only branches: nothing is checked out on
 	const doors = door();
 	const run = await setup({ isolates: doors.isolates });
 	const { plan, lane, scoped } = await startPathScope(run);
+	expect(run.fixture.channel.isolatePlanRef(scoped, lane.path)).toBe(`refs/heads/${plan.branch}`);
+	expect(run.fixture.channel.isolatePlanRef(scoped, plan.path)).toBeUndefined();
 	for (const each of [plan, lane]) {
 		expect(await fs.stat(each.path).catch(() => undefined)).toBeUndefined();
 		expect(git(run.fixture.project, "rev-parse", "--verify", `refs/heads/${each.branch}`).trim())
@@ -2293,6 +2296,66 @@ test("with isolates, agent_land refuses an agent's ref that does not descend fro
 	expect(doors.landed).toEqual([]);
 });
 
+test("a hosted plan retries a failed landing push and gives its reviewer the landed branch and proof range", async () => {
+	const doors = door();
+	const run = await setup({
+		isolates: doors.isolates, people: () => ({ [OWNER]: "Casey Lee" }),
+		query: async ({ revision }) => ({ source: { revision } }),
+	});
+	const { fixture } = run;
+	const { project } = fixture;
+	const base = git(project, "rev-parse", "HEAD").trim();
+	let prompt = "";
+	const { chat, agent } = await startBuild(run, request => {
+		prompt = getCurrentSystemPrompt(request.messages);
+		return fauxAssistantMessage("Ready.");
+	});
+	expect(prompt).not.toContain("git push");
+	const brief = (await agent.until("message")).text;
+	expect(brief).toContain("neuve proof record");
+	expect(brief).toContain("agent_land");
+	expect(brief).toContain("agent_start");
+	expect(brief).not.toMatch(/pull request|Load the Neuve skill|git push/i);
+	const { branch } = run.worktrees[0]!;
+	const privateMarker = "private-controller-origin";
+	const origin = join(fixture.root, privateMarker);
+	git(project, "remote", "add", "origin", origin);
+	const head = await doors.commit(project, chat, branch, "README.md", "Hosted work\n");
+	fixture.script(tool("agent_land", {}, "first"), fauxAssistantMessage("Noted."), fauxAssistantMessage("Noted."));
+	await fixture.request({ op: "wait", submission: await wake(run, "Land.", chat) });
+	await until(() => fixture.channel.isIdle());
+	const failure = await agent.until("result", event => event.call === "first");
+	expect(failure.text).toStartWith(`Landed ${head} on ${branch}. The push failed.`);
+	expect(failure.text).not.toContain(privateMarker);
+	expect(failure.text).toContain("agent_land");
+	const notice = await run.watch.until("message", event => event.text.includes("could not push"));
+	expect(notice.text).toContain(`branch ${branch} after landing ${head}`);
+	expect(notice.text).not.toContain(privateMarker);
+	expect(notice.text).toContain("agent_land");
+	expect(notice.text).not.toMatch(/pull request|after each turn/i);
+
+	git(fixture.root, "init", "--bare", "-q", origin);
+	fixture.script(tool("agent_land", {}, "retry"), tool("agent_start", { role: "reviewer" }, "review"),
+		fauxAssistantMessage("Started."), fauxAssistantMessage("Reviewing."));
+	await fixture.request({ op: "wait", submission: await wake(run, "Try again and start the reviewer.", chat) });
+	expect((await agent.until("result", event => event.call === "retry")).text).toBe(`Landed ${head} on ${branch}.`);
+	expect(git(origin, "rev-parse", `refs/heads/${branch}`).trim()).toBe(head);
+	const { builds: [build] } = await run.watch.until("builds", event => event.builds[0]?.agents.length === 2);
+	const reviewer = build!.agents[1]!.chat;
+	const review = (await (await fixture.watch({ op: "watch", chat: reviewer })).until("message")).text;
+	expect(review).toContain(branch);
+	expect(review).toContain("source.revision");
+	expect(review).toContain("neuve proof list");
+	expect(review).toContain("independently");
+	expect(review).toContain("operator");
+	expect(fixture.channel.isolatePlanRef(reviewer, run.worktrees[1]!.path)).toBe(`refs/heads/${branch}`);
+	expect(fixture.channel.isolatePlanRef(reviewer)).toBe(`refs/heads/${branch}`);
+	expect(fixture.channel.isolatePlanRef(ROOT_CONVERSATION_ID)).toBeUndefined();
+	expect(review).not.toMatch(/pull request|Load the Neuve skill|git push|request a fresh Neuve review/i);
+	expect(git(project, "rev-parse", `refs/heads/${run.worktrees[1]!.branch}`).trim()).toBe(head);
+	expect(JSON.parse((await askScope(run, reviewer, "review-base")).text).source.revision).toBe(base);
+});
+
 test("with isolates, the first implementer is told to land, lands its own work on the plan's branch, and reads scope from the host's repository", async () => {
 	const doors = door();
 	const run = await setup({ isolates: doors.isolates });
@@ -2345,6 +2408,7 @@ test("with isolates, stopping a plan tears down each agent's isolate, and the pl
 	const { chat: planning, messages } = await run.watch.until("builds", event => event.messages.some(message => message.text === notice));
 	expect(messages.filter(message => message.text === notice)).toEqual([{ build, from: scoped, to: planning, at: expect.any(Number), text: notice }]);
 	expect(doors.torn.toSorted()).toEqual([planner, scoped].toSorted());
+	expect(run.fixture.channel.isolatePlanRef(scoped)).toBeUndefined();
 });
 
 async function finishLaneReview(run: Awaited<ReturnType<typeof setup>>, reviewer: number, branch: string, base: string, head: string) {
@@ -2397,6 +2461,7 @@ test("agent_land refuses to land on or push a branch this channel did not make",
 		const run = await setup({ isolates: doors.isolates, branches });
 		const { project } = run.fixture;
 		const { scoped, plan, lane, origin, land } = await startPathScope(run);
+		expect(run.fixture.channel.isolatePlanRef(scoped, lane.path)).toBeUndefined();
 		const ref = `refs/heads/${plan.branch}`;
 		const before = git(project, "rev-parse", ref).trim();
 		const remoteHead = git(origin, "rev-parse", ref).trim();
@@ -2569,16 +2634,22 @@ test("agent start refuses the planning chat of an unapproved plan", async () => 
 	expect(watch.of("builds").at(-1)?.builds).toEqual([]);
 });
 
-// A shared channel can record approval without taking any agent starts.
-test("agent start refuses the planning chat of an unavailable build", async () => {
-	const run = await setup();
+// A hosted worker can build plans. An approval alone grants neither a missing host nor an exception to Agent access.
+test.each([
+	["shared", "Plan agents cannot start while Agent access is on."],
+	["hosted", "This host cannot start plan agents."],
+] as const)("agent start explains an unavailable build (%s) and leaves the plan alone", async (reason, refusal) => {
+	const run = await setup(reason === "shared"
+		? { isolates: door().isolates, people: () => ({ [OWNER]: "Casey Lee" }) }
+		: { hosted: true });
 	const plan = await run.draft(planText);
-	await run.fixture.request({ op: "share", author: OWNER, shared: true });
+	if (reason === "shared") await run.fixture.request({ op: "share", author: OWNER, shared: true });
 	await run.approve(plan);
 	const build = await buildAt(run.watch, 0, "unavailable");
+	expect(build.state).toEqual({ kind: "unavailable", reason });
 	const before = (await run.harness.snapshot(BuildsDoc, context))!.records[build.id]!.starts;
 	expect(await askPlanningStart(run, "unavailable-start", { role: "implementer", part: "README.md", brief: "Document retries." })).toMatchObject({
-		error: true, text: "The host cannot start agents in a shared or hosted channel.",
+		error: true, text: refusal,
 	});
 	expect((await run.harness.snapshot(BuildsDoc, context))!.records[build.id]!.starts).toEqual(before);
 });

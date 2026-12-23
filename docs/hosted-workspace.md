@@ -1,14 +1,18 @@
 # Host a team workspace
 
-Connect to the team's network. Open the team's HTTPS address in a browser, or paste it into **Settings → Team → Open your hosted team** in local Ace. Sign in, open the project and create a channel. The owner can turn on **Agent access** for teammates and copy the channel link. A teammate can read and chat with agent access off. Turning it off leaves active runs running.
+Connect to the team's network and open its HTTPS link in a browser. No installation is required. In local Ace with no project open, use **Welcome to Neuve → Open your hosted team**. Otherwise paste the link under **Settings → Team → Open your hosted team**. Both paths open the same workspace in your browser. You can skip the peer directory.
 
-Both routes open the same workspace. You can close the browser or turn off the Mac. A run that needs a decision will wait. The team pays for the configured model. Personal subscriptions and local projects stay on each person's machine.
+Sign in with GitHub or your company account. Open a channel or start one. Use **Chat** for people and mention `@neuve` for an agent. The team supplies the project and model. Personal subscriptions and local files stay on your machine.
+
+After sending a task you can close the browser or turn off your computer. Reopen the channel link to see progress or answer a request. [What works in the hosted workspace](../architecture/feature-map/ace/hosted-workspace.md#gotchas) covers plans, reviews and local tools.
 
 ## Invite a teammate
 
-If you manage the team in Ace, open your account menu in the hosted workspace and choose **Invite teammate**. Enter their GitHub username, choose **Find**, check the account and confirm. Use **Copy link** to share the workspace. A channel link takes them straight to that conversation after sign-in. They need access to the team's network. A link alone grants no access.
+1. **Admit the person.** In the hosted workspace, the team owner opens the account menu and chooses **Invite teammate**. Enter the GitHub username, choose **Find**, check the profile and confirm **Add** for that username. For an operator-managed team, ask the operator to add the account.
+2. **Send the link.** Choose **Copy link** in the invite dialog or **Copy channel link** in the channel header. Send it to the teammate on the team's network. A link grants no access. Membership covers the project and all its hosted channels.
+3. **Allow agent work if needed.** The creator of each channel controls **Agent access** there. With it off, teammates can still read and chat. Turning it off leaves active turns running.
 
-Membership covers the project and its hosted channels. Each channel owner controls **Agent access** separately. **Remove from team** closes the person's sessions and blocks sign-in. Work already running continues. On an operator-managed deployment, ask the operator to change membership.
+**Remove from team** closes the person's sessions and blocks sign-in. Work already running continues. The [access flow](../architecture/state-flows/ace/hosted-workspace.md#sign-in-and-membership) shows which changes require a fresh session.
 
 ## Set up one deployment
 
@@ -50,6 +54,19 @@ If the team model is unavailable, you can still open existing channels and send 
 
 Clone the trusted project, including its submodules, to `/state/project` and set a Git author on that checkout. Sign-in grants no Git access. Provision any required repository access separately on the controller. Check branch permissions before enabling pushes.
 
+Before starting the controller, run the matching CLI as the service user with the retained home mounted at `/state`. [Set up the repository](../apps/neuve-cli/SETUP.md#set-up-a-repository) and install Git capture hooks so the operator can review the work. The guest uses the controller's Records.
+
+```sh
+neuve setup --repo /state/project --agents none --no-skills </dev/null
+neuve setup hooks --repo /state/project --agents none </dev/null
+```
+
+### Review and publication
+
+The hosted agent can read scope and record or list proof for its own lane. Hand the committed base and head to the trusted operator. The operator [configures a review route](model-routing.md#review-a-change) and requests final review on the controller alongside Records. A managed endpoint used for reviews needs an immutable revision and a separate check for structured output. Chat alone does not establish that the endpoint can review.
+
+Landing a plan can push its branch if the controller has Git access. If the push fails, the local landing stays on the controller. After restoring access, the implementer calls `agent_land` again. The operator handles pull requests and publication after review. A push grants no approval.
+
 ### Linux service
 
 Build both stages from the same revision. From the repository root, put the [matching Linux release](development.md#rehearse-a-release) archives `neuve-linux-x64.tar.gz`, `neuve-ace-linux-x64.tar.gz` and their trusted `SHA256SUMS` in an otherwise empty directory named by `release`.
@@ -72,7 +89,7 @@ neuve workspace --repo /state/project --hosted /run/neuve/hosted.json \
 
 - Mount a retained, writable private home at `/state`, private settings at `/run/neuve` and a writable `/tmp`. Keep the image read-only, drop capabilities and disable privilege escalation. Allow the service user access to the KVM device through a [device plugin](https://kubernetes.io/docs/concepts/extend-kubernetes/compute-storage-net/device-plugins/). The guest has its own disk and kernel and no network interface. Each active guest uses up to 8 GiB. The image sets the agent pool to two. Leave room for the controller, Git and the operating system.
 - Terminate TLS at the team's gateway. Preserve the public Host and Origin, forward WebSocket upgrades at `/ws`, allow long connections and keep the backend private. Keep query strings, cookies and authorization headers out of logs. Probe `/` with the public Host. An unauthenticated GET to `/ws` must return 401.
-- Verify with two accounts. Share a channel, ask the agent to run a test, disconnect and reopen the same link. Turn agent access off and check that the guest can chat but cannot start work. Remove the guest from membership and confirm the open session closes.
+- Verify with two accounts. Share a channel, ask the agent to run a test, disconnect and reopen the same link. Turn Agent access off and check that the teammate can chat but cannot start an agent in that channel. Remove the test account from membership and confirm its open session closes.
 
 ### Manage sandbox storage
 

@@ -1,6 +1,7 @@
 import {
 	buildPathScopes,
 	failureCaption,
+	unavailableBuildReason,
 	type AgentName,
 	type Build,
 	type BuildAgent,
@@ -192,12 +193,7 @@ function buildView(
 		case "started":
 			return card(waiting ? "Waiting for an answer" : undefined);
 		case "unavailable":
-			return card(
-				"Not started",
-				state.reason === "shared"
-					? "Other people can ask this channel's agents"
-					: "Agents don't start in a hosted or cloud channel",
-			);
+			return card("Not started", unavailableBuildReason(state));
 		case "paused":
 			return card(
 				waiting ? "Paused, waiting for an answer" : "Paused",

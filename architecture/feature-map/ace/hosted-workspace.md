@@ -1,0 +1,37 @@
+# Work together in a hosted workspace
+
+Team members open the same project in a browser. They can follow a conversation, ask an agent to work on the team's server and return to the result after turning off their own computers.
+
+**Crosses both products.** Hosted agents can [read scope](../neuve/read-scope.md) and [record proof](../neuve/record-proof.md) with Neuve. The [operator handles final review and publication](../../../docs/hosted-workspace.md#review-and-publication).
+
+## Sub-features
+
+- **Membership.** The team owner or operator admits people to the project and its hosted channels.
+- **Channel links.** A link takes a member to a conversation after sign-in. Anyone in the channel can copy it.
+- **Agent access.** The person who created the channel decides whether teammates can ask its agents to work, answer requests and stop runs.
+
+## How a person reaches it
+
+- On the team's network, open the team's HTTPS link in a browser. No installation is needed. From local Ace, paste the same link into **Open your hosted team** on **Welcome to Neuve** with no local project open or under **Settings → Team**. It opens in the browser.
+- Sign in with GitHub or your company account. Open a channel or start one. Use **Chat** to talk to people. Mention `@neuve` to ask the agent.
+- To bring someone in, follow [Invite a teammate](../../../docs/hosted-workspace.md#invite-a-teammate). For a teammate who already has access, use **Copy channel link**.
+
+## How an agent reaches it
+
+The agent takes the request in [a thread](work-in-a-thread.md). Its shell and file tools work in the chat's own work lane on the server. It cannot admit people or change Agent access.
+
+## What shows it worked
+
+- Both people see who sent each message, what the agent did and any request waiting for an answer.
+- Reopen the channel link after disconnecting. The same turn may still be running, waiting for a decision or finished. There is no need to send it again.
+
+## Gotchas
+
+- A link grants no access. With **Agent access** off, teammates can still read and chat. Turning it off leaves active turns running.
+- Local projects and personal subscriptions stay on your machine. The team supplies the models. If none are available, use **Chat** in an existing channel and choose **Check again** on the dashboard when the operator restores access.
+- The hosted workspace has no local desktop tools, channel archive, review cards or pull request controls. [Plan and build](plan-and-build.md#gotchas) explains when plan agents can start.
+
+## Flows behind it
+
+- [Sign-in and membership](../../state-flows/ace/hosted-workspace.md#sign-in-and-membership).
+- [A hosted turn](../../state-flows/ace/hosted-workspace.md#a-hosted-turn) and [the chat's guest](../../state-flows/ace/hosted-workspace.md#the-chats-guest).

@@ -1,10 +1,10 @@
 # Ace
 
-Ace is the coding app Neuve ships: a host on the person's machine, channels with their chats, plans a person approves, the agents the host starts for an approved plan, and the work lanes those agents work in. The [work lanes record](../../decisions/0018-work-lanes.md) says how a lane is made and found, the [agent control record](../../decisions/0019-agent-control-plane.md) says how the engine admits heavy work, and the [runtime contract record](../../decisions/0017-runtime-contract-and-accounts.md) says how accounts and runtimes are named. This part states what a person or an agent can observe.
+Ace runs on a personal host or in a [hosted workspace](hosted-workspace.md). The host keeps channels and chats and starts agents in work lanes for an approved plan. The [work lanes record](../../decisions/0018-work-lanes.md) says how a lane is made and found, the [agent control record](../../decisions/0019-agent-control-plane.md) says how the engine admits heavy work, and the [runtime contract record](../../decisions/0017-runtime-contract-and-accounts.md) says how accounts and runtimes are named. This part states what a person or an agent can observe.
 
 **Crosses both products.** The engine in this flow also admits Neuve's heavy work, and the `neuve` command shows its grants; what a person does with it is in [Run heavy work within the machine's capacity](../../feature-map/neuve/run-within-capacity.md). It lives here because the agent control record places it with Ace's agents.
 
-Reach the behaviours here in a channel of the running Ace build. The channel's worker keeps a private log per channel; "worker log" below names an event in it. `ace watch <channel>` prints a channel's plans and agents from a shell.
+Reach the behaviours here in a channel of the running Ace build. The channel's worker keeps a private log per channel; "worker log" below names an event in it. On a personal host, `ace watch <channel>` prints a channel's plans and agents from a shell.
 
 ## Flow from a plan to a merged pull request
 
@@ -12,12 +12,14 @@ Reach the behaviours here in a channel of the running Ace build. The channel's w
 flowchart TD
     A["A person chooses Plan, or agrees when the agent asks"] --> B["Plan mode: the agent drafts a plan"]
     B -- "the draft" --> C{"A person approves it?"}
-    C -- "yes, in a channel only they use, on this machine" --> D["The host starts the first implementer in a new work lane"]
-    C -- "yes, in a shared or hosted channel" --> X["No agents start, and the card says why"]
+    C -- "approved, Agent access off and a build host present" --> D["The host starts the first implementer in a new work lane"]
+    C -- "approved, Agent access on or no build host" --> X["No plan agents start, and the card says why"]
     D -- "the plan's branch" --> E["The coordinator may split the plan into path scopes"]
     E -- "one implementer per path scope, each in its own lane" --> F["A path scope's implementer commits and lands on the plan's branch"]
-    D -- "the plan's branch, pushed by the first implementer itself" --> G["Draft pull request"]
-    F -- "the plan's branch, pushed by the host after a landing" --> G
+    D -- "first implementer's push or landing" --> P["Plan branch"]
+    F -- "landed changes" --> P
+    P -- "pushed head where pull requests are enabled" --> G["Draft pull request"]
+    P -- "hosted workspace" --> K["Work stays on the branch"]
     G --> H["The reviewer's Neuve review of the pull request's head"]
     H -- "a finished review of that head" --> I["Pull request marked ready"]
     I --> J["A person merges"]
@@ -27,10 +29,10 @@ flowchart TD
 | --- | --- | --- | --- | --- |
 | Plan mode | The person's choice of Plan, or their yes to the agent's request | A draft plan, written only through the plan tool | The draft to the person | Only a person's own top-level chat can enter. The chat is read-only while it plans |
 | Approval | A person's approval of the plan as it currently reads | An approved plan and a record of the agents to start | The plan to the host | A plan that changed since it was read is refused. An agent cannot approve. Approving approves no work |
-| First implementer | The approved plan | A work lane cut from the checkout's current commit, a chat no person owns, and a brief | The plan's branch | A shared or hosted channel starts nothing. A live earlier start for the same chat receives the revision instead |
+| First implementer | The approved plan | A work lane cut from the checkout's current commit, a chat no person owns, and a brief | The plan's branch | Agent access must be off and the channel must have a build host. A live earlier start for the same chat receives the revision instead |
 | Path scopes | The coordinator's request to start an implementer for a path scope | One implementer and lane per path scope | Each lane's commits | A start that names other path scopes is held until they have landed |
-| Landing | The commits of a path scope's implementer in its lane. The first implementer never lands: it works on the plan's branch and pushes it itself | The plan's branch moved forward to the lane's head, then pushed | Held starts are checked again | When the plan's branch has moved on, the landing is refused and the implementer merges the plan's branch in and asks again |
-| Pull request | The plan's branch on origin, pushed by the first implementer or by the host after a landing | A draft, then ready once the reviewer's review covers its head | The pull request to the person | New commits past the reviewed head make it a draft again |
+| Landing | A path scope's commits or the isolated first implementer's commits. A first implementer in a host worktree pushes the plan's branch directly | The plan's branch moved forward to the lane's head, then pushed | Held starts are checked again | When the plan's branch has moved on, the landing is refused and the implementer merges the plan's branch in and asks again |
+| Pull request | The plan's branch on origin, pushed by the first implementer or by the host after a landing | A draft, then ready once the reviewer's review covers its head | The pull request to the person | The [hosted worker](../../../apps/neuve-host/src/worker-runtime.ts) supplies a build host without pull requests. Where enabled, new commits past the reviewed head make a pull request a draft again |
 | Merge | A person's merge | The merged pull request; lanes at the merged head are removed | Nothing | Merge is refused until the reviewer has finished a review of that head |
 
 ## A plan
@@ -79,12 +81,12 @@ A new run starts in an agent's chat when a person mentions it or another agent m
 | --- | --- | --- | --- |
 | On approval the host starts one implementer, in a chat no person owns, with a brief naming its branch and lane | Worker log `build.started`; a branch for the plan | [`build.test.ts`]: "approval starts one ownerless implementer with the marked brief and write access" | `firstStart` and `briefText` in [`build.ts`] |
 | A new plan's lane starts from the checkout's current commit | The branch's first parent | [`build.test.ts`]: "a new plan starts from the checkout's HEAD, even when origin's default branch is elsewhere" | `buildWorktree` in [`external-lanes.ts`] |
-| No agents start in a shared or hosted channel. Turning sharing off starts them | The card reads "Not started" with the reason | [`build.test.ts`]: "approval records the unavailable build in a ${mode} channel"; "unsharing starts the build approved while shared and sends one brief" | `approve` and `share` in [`build.ts`] |
+| A plan waits while Agent access is on. Turning it off can start the current plan approved by the owner. A channel without a build host cannot start it | The card reads "Not started" with the reason | [`build.test.ts`]: "approval records the unavailable build in a ${mode} channel"; "unsharing leaves a teammate's build unavailable until the owner approves identical text" | `approve` and `share` in [`build.ts`] |
 | The coordinator may split an approved plan into path scopes. Nobody outside the plan can ask for an agent, and nobody can before approval | "The implementer for … started." | [`build.test.ts`]: "agent start lets the planning chat split an approved plan"; "agent start refuses the planning chat of an unapproved plan" | `startAgent` in [`build.ts`] |
 | A later implementer starts from the plan's branch | Its lane's first commit | [`build.test.ts`]: "a second implementer starts from the plan's branch with the approved settings and its own brief" | `startAgent` in [`build.ts`] |
 | A start that names other path scopes is held until they land, and released when they do | Worker log `build.agent.held`, then `build.agent.released`. The card reads "Needs …" | [`build.test.ts`]: "the builds watch shows a path scope held, then started with its needs at the landed head"; "a failed need holds its dependent while independent work starts and releases it after landing" | `startAgent` in [`build.ts`] |
 | A path scope lands by moving the plan's branch forward to its lane's head, once | "Landed … on …" | [`build.test.ts`]: "agent_land fast-forwards the plan worktree, pushes the branch, and records the landing once" | `landAgent` in [`build.ts`] |
-| With isolates, a plan's lanes are only branches, and a path scope lands by a compare-and-swap of the plan's branch to the agent's ref that checks nothing out | "Landed … on …" | [`build.test.ts`]: "with isolates, a plan's lanes are only branches: nothing is checked out on the host"; "with isolates, agent_land moves the plan's branch to the agent's ref by compare-and-swap and pushes it"; "with isolates, landing runs nothing the agent's commit names: a filter driver the host has configured never runs" | `landAgent` in [`build.ts`]; `buildBranch` in [`external-lanes.ts`] |
+| With isolates, every implementer lands by compare-and-swap of the plan's branch to the agent's ref. No plan worktree is checked out on the host | "Landed … on …" | [`build.test.ts`]: "with isolates, a plan's lanes are only branches: nothing is checked out on the host"; "with isolates, agent_land moves the plan's branch to the agent's ref by compare-and-swap and pushes it"; "with isolates, landing runs nothing the agent's commit names: a filter driver the host has configured never runs" | `landAgent` in [`build.ts`]; `buildBranch` in [`external-lanes.ts`] |
 | A lane that has diverged from the plan's branch is refused until its implementer merges the plan's branch in | "Merge … into your lane and ask again." | [`build.test.ts`]: "agent_land refuses a divergent lane until its implementer merges the plan branch" | `landAgent` in [`build.ts`] |
 | The host pushes the plan's branch after a landing. A refused push keeps the landing and tells the coordinator once | Worker log `build.plan.pushed` or `build.plan.push.failed` | [`build.test.ts`]: "agent_land keeps a landing when origin refuses the push and tells the planning chat once" | `landAgent` in [`build.ts`] |
 | A path scope whose turn ends without landing is stopped, and the coordinator is told once | "Its work has not landed on the plan's branch." | [`build.test.ts`]: "an unlanded path scope tells the planning chat once per turn" | `endRun` in [`build.ts`] |
@@ -156,6 +158,8 @@ stateDiagram-v2
 | A place is given back when its holder's connection closes, however the holder ended | The next waiter starts | [`machine-budget.test.ts`]: "engine jobs keep their declarations until their connections close" | [`local.ts`] |
 
 ## Accounts and runtimes
+
+These account choices belong to a personal host. A [hosted turn](hosted-workspace.md#a-hosted-turn) uses the team's managed endpoints.
 
 | Behaviour | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- |

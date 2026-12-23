@@ -32,6 +32,7 @@ Every Neuve feature touches at least one of the three parts. Underneath, all of 
 
 | Feature | The outcome |
 | --- | --- |
+| [Work together in a hosted workspace](ace/hosted-workspace.md) (crosses into Neuve) | Teammates return to the same conversation and work keeps running on the team's server |
 | [Plan work and have agents build it](ace/plan-and-build.md) (crosses into Neuve) | An approved plan becomes a pull request ready to merge |
 | [Work with an agent in a thread](ace/work-in-a-thread.md) | An agent works in its own work lane and asks the person when it must |
 | [Choose folders and manage sandboxes](ace/manage-sandboxes.md) | The host chooses where new work runs, budgets disk space and reclaims stopped sandboxes |
@@ -60,6 +61,7 @@ The feature files use the [product vocabulary](../../vocabulary.md)'s terms. The
 | Reviews list | The desk's first page | Nothing |
 | Follow-on run | The run that takes up what a cut-off left | Nothing |
 | Path scope, channel | A plan's part with its own implementer; where Ace's chats live | Used in the text of other entries, with no entries of their own |
+| Hosted workspace | The [owner's decision on where a team works](../../process/decisions.md#hosted-workspaces) | The Sandbox entry covers where tools run |
 | Agent session | What proof, vents and commits are tied to | Nothing |
 | Chat, review card | What a person and an agent write in, inside a thread; the card a review shows as in a chat | "Chat" is used in many entries, with no entry of its own |
 | Sign-in, skill | What a route needs before a review runs; the instructions Neuve ships for agents | Nothing |
