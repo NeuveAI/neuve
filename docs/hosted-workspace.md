@@ -6,7 +6,7 @@ Sign in with GitHub or your company account. If the account isn't a member, ask 
 
 After sending a task you can close the browser or turn off your computer. Reopen the channel link to see progress or answer a request. [What works in the hosted workspace](../architecture/feature-map/ace/hosted-workspace.md#gotchas) covers plans, reviews and local tools.
 
-On a shared browser, sign out before handing it over. Ace clears unsent text when it returns to sign-in after sign-out, session expiry, removal from the team or a controller restart. Posted messages and the agent's saved files stay on the server.
+On a shared browser, sign out before handing it over. Ace clears local message drafts when it returns to sign-in after sign-out, session expiry, removal from the team or a controller restart. Posted messages and the agent's saved files stay on the server. Teammates can see comments you save on a plan before you send them to the agent.
 
 ## Invite a teammate
 
@@ -76,8 +76,9 @@ neuve setup hooks --repo /state/project --agents none </dev/null
 
 Check the controller's push result. A successful `git push` inside the guest only confirms delivery to its outbox. If the remote refuses a push, check access on the controller. Hosted agents see the branch and recovery step without the remote's error output.
 
-- **Chat lane.** After restoring access, ask the chat holding the lane to repeat its ordinary `git push`. For either notice below, check the named branch on the project's remote first.
-  - **Incomplete record.** Ask the chat to inspect any local `neuve-recovered-<commit>` branch named in the notice. The chat should bring the intended changes into its original lane in the guest and push from there.
+- **Chat lane.** After restoring access, ask the chat holding the lane to repeat its ordinary `git push`. Check the named branch on the project's remote before retrying a refused push.
+  - **Interrupted push with a lock.** The lane still opens. Wait for Git to finish. If the operator confirms that `.git/neuve-outbox/refs/heads/<lane branch>.lock` in the guest is stale, they can remove that lock alone. Once it clears, follow the steps below for an incomplete record.
+  - **Incomplete record.** Ask the chat to inspect any local `neuve-recovered-<commit>` branch named in the notice. Bring the intended commits and any newer remote changes into the original lane in the guest, then run `git push` from there.
   - **Force push refused.** The host cannot reuse a force request after restart. Ask the approved plan's coordinator to force-push again only if you still intend to replace that history.
 - **Plan branch.** The landing stays on the controller. Ask the implementer to call `agent_land` again. If the lane diverged from the plan branch before landing, follow the [merge and retry steps](../architecture/state-flows/ace/hosted-workspace.md#the-chats-guest).
 
@@ -114,7 +115,7 @@ neuve workspace --repo /state/project --hosted /run/neuve/hosted.json \
 Use the same revision for the [guest and controller](../apps/neuve-host/guest/Containerfile) and the CLI release. The service build rejects a dirty or mismatched release. Keep both image digests with the backup.
 
 - Set `terminationGracePeriodSeconds: 180` on the pod. This gives the [worker shutdown](../apps/neuve-cli/src/workspace-runtime.ts) up to 130 seconds and leaves time for the rest of the [termination sequence](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination-flow).
-- Ask the team to finish work and copy any unsent text they need. Check all channels for running and queued turns and resolve pending approvals. Block new connections at the workspace route and close remaining browser connections. Check again for active work before stopping the pod.
+- Ask the team to finish work and copy any message drafts they need. Check all channels for running and queued turns and resolve pending approvals. Block new connections at the workspace route and close remaining browser connections. Check again for active work before stopping the pod.
 - Wait for the controller to exit. Check `neuve-hosted/logs/channel-*.jsonl` and the [shutdown receipt](../apps/neuve-host/src/worker-close.ts) in `neuve-hosted/channels/<channel>/worker-close.json` before the next worker clears it. Look for `isolate.push.failed`, `isolate.work.unsent` or `isolate.cut` even after a clean exit.
 - Check for `isolate.stop.forced` even at startup or while idle. It confirms the guest exited. For `isolate.stop.failed`, verify the guest has stopped before proceeding. At shutdown, the worker logs `worker.isolates.close.failed` and sets `ok` to false if a stop was forced, a draft timed out or a stop remains unconfirmed.
 - Back up the stopped volume, including Git refs, work lanes, Records, channel logs and guest disks. Check the backup before using it. Never start a second controller against this state. [ReadWriteOnce permits multiple pods on the same node](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#access-modes).

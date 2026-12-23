@@ -1,7 +1,7 @@
 // The real pipe and socket must enforce each chat's boundary without an Apple container.
 import { expect, spyOn, test, vi } from "bun:test";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -934,7 +934,7 @@ async function pushOutcomeSession(root: string) {
 
 test.each([
 	"rejected", "unread", "before lease", "plain during", "plain after", "explicit retry", "unpublished", "first publication", "fast-forward", "accepted",
-	"missing reflog", "torn reflog", "absent reflog", "unreadable reflog", "orphan reflog", "preserved reflog", "conflict reflog", "locked reflog",
+	"missing reflog", "torn reflog", "absent reflog", "unreadable reflog", "orphan reflog", "preserved reflog", "conflict reflog", "locked reflog", "locked update reflog", "locked writer reflog",
 ])("a worker restart checks pending pushes before the first command (%s)", async scenario => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
@@ -1006,16 +1006,31 @@ test.each([
 			git(folder, "push", "-q", "--force", remote, `HEAD:refs/heads/${branch}`);
 		}
 		const history = await reopen();
-		const restarted = make(history);
+		let restarted = make(history);
 		try {
-			const env = restarted.env(path, chat);
+			let env = restarted.env(path, chat);
 			if (scenario.endsWith("reflog")) {
 				const outbox = join(path, ".git", "neuve-outbox");
 				const ref = `refs/heads/${branch}`;
 				const file = join(outbox, "logs", ref);
 				const entries = await readFile(file, "utf8");
 				const start = entries.trimEnd().lastIndexOf("\n") + 1;
-				if (scenario === "absent reflog" || scenario === "unreadable reflog") {
+				const locked = scenario.startsWith("locked");
+				const lock = join(outbox, ref + ".lock");
+				const writer = scenario === "locked writer reflog";
+				const entry = (next: string) => entries.slice(start).replace(/^[a-f0-9]+ [a-f0-9]+/, queued + " " + next);
+				const integrate = () => {
+					git(path, "fetch", "-q", "--no-tags", remote, ref);
+					git(path, "merge", "--allow-unrelated-histories", "--no-edit", "-q", "FETCH_HEAD");
+				};
+				if (scenario === "locked update reflog" || writer) {
+					if (writer) integrate();
+					else git(path, "commit", "-q", "--allow-empty", "-m", "unapplied");
+					git(outbox, "fetch", "-q", "--no-tags", path, "HEAD");
+					const next = git(path, "rev-parse", "HEAD");
+					await writeFile(file, entries + (writer ? queued[0] : entry(next)));
+					await writeFile(lock, next + "\n");
+				} else if (scenario === "absent reflog" || scenario === "unreadable reflog") {
 					await rm(file);
 					if (scenario === "unreadable reflog") await mkdir(file);
 				} else {
@@ -1029,7 +1044,7 @@ test.each([
 				if (orphan) git(path, "commit", "-q", "--amend", "--allow-empty", "-m", "different work");
 				if (scenario === "preserved reflog") git(path, "branch", recovered, queued);
 				if (scenario === "conflict reflog") git(path, "branch", recovered);
-				if (scenario === "locked reflog") await writeFile(join(outbox, ref + ".lock"), "");
+				if (scenario === "locked reflog") await writeFile(lock, "");
 				const head = git(path, "rev-parse", "HEAD");
 				const teammate = git(remote, "rev-parse", ref);
 				await writeFile(join(path, "draft"), "unsent");
@@ -1037,7 +1052,7 @@ test.each([
 				expect(git(remote, "rev-parse", ref)).toBe(teammate);
 				expect(git(path, "rev-parse", "HEAD")).toBe(head);
 				expect(await readFile(join(path, "draft"), "utf8")).toBe("unsent");
-				if (scenario === "locked reflog" || scenario === "conflict reflog" || scenario === "unreadable reflog") {
+				if (scenario === "conflict reflog" || scenario === "unreadable reflog") {
 					expect(result.ok).toBe(false);
 					expect(existsSync(join(path, "read-back"))).toBe(false);
 					expect(git(outbox, "rev-parse", ref)).toBe(queued);
@@ -1052,6 +1067,41 @@ test.each([
 				expect(output).toContain("Push refused.");
 				expect(output).toContain("push again");
 				expect(await pushOutcomeLog(history).owed(chat)).toEqual([]);
+				if (locked) {
+					expect(output).toContain(".git/neuve-outbox/" + ref + ".lock");
+					expect(output).toContain("stale");
+					expect(await readFile(lock, "utf8")).toBe(scenario === "locked reflog" ? "" : head + "\n");
+					expect(git(outbox, "rev-parse", ref)).toBe(queued);
+					expect(git(remote, "rev-parse", ref)).toBe(teammate);
+					if (writer) {
+						// A live writer finishes an update that even a plain push could publish.
+						await writeFile(file, entry(head).slice(1), { flag: "a" });
+						await rename(lock, join(outbox, ref));
+						expect((await env.exec("true", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+						expect(git(remote, "rev-parse", ref)).toBe(teammate);
+						git(path, "commit", "-q", "--allow-empty", "-m", "approved child");
+					} else {
+						await rm(lock);
+						if (scenario === "locked update reflog") {
+							await restarted.close();
+							restarted = make(history);
+							env = restarted.env(path, chat);
+							const plain = await env.exec("git commit -q --allow-empty -m child && git push", {}, BACKGROUND_CONTEXT);
+							expect(plain).toMatchObject({ ok: true, value: { exitCode: 0 } });
+							expect(git(remote, "rev-parse", ref)).toBe(teammate);
+						}
+						integrate();
+					}
+					const retry = await env.exec("git push", {}, BACKGROUND_CONTEXT);
+					expect(retry).toMatchObject({ ok: true, value: { exitCode: 0 } });
+					const sent = git(path, "rev-parse", "HEAD");
+					expect(git(remote, "rev-parse", ref)).toBe(sent);
+					expect(await readFile(join(path, "draft"), "utf8")).toBe("unsent");
+					const next = Bun.spawnSync(["sh", "-c", OUTBOX_SCRIPT, "sh", path, sent], { stdout: "pipe" });
+					expect(next.exitCode).toBe(0);
+					expect(next.stdout.toString()).toBe("");
+					return;
+				}
 				if (orphan) {
 					expect(output).toContain(recovered);
 					expect(git(path, "rev-parse", recovered)).toBe(queued);
