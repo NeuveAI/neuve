@@ -47,13 +47,13 @@ flowchart TD
 
 Choose **Find**, press **Command+K** on Mac or press **Ctrl+K** elsewhere. In Ace's Review tab, Ace owns the shortcut.
 
-On Reviews, Find searches the published batches on the current page by batch or review title. On an overview, it starts with every lane in the batch. On the desk, files in the open diff precede the batch's units. Batches in the same review follow the units. Links to other pages such as Settings come last. Even if a batch is missing, Find offers a way back to Reviews.
+On Reviews, Find searches the published batches on the current page by batch or review title. On an overview, it starts with every lane in the batch. On the desk, files in the open diff precede the batch's units. When Guided replaces the diff with a check, the units come first. Batches in the same review follow the units. Links to other pages such as Settings come last. Even if a batch is missing, Find offers a way back to Reviews.
 
 [`findQueryAtom`](../../../apps/neuve-web/packages/ui/src/neuve/shared/find.tsx) holds the query while Find is open. An empty string lists everything on offer. Closing Find sets it to `null`. The page supplies the groups on each render.
 
 Typing highlights the first match. If a new review arrives above the highlighted result, the highlight follows that result. If it disappears, Find highlights the first remaining match. With no matches, Enter in the field does nothing. If you tab to Close, new matches leave focus there.
 
-Only plain Enter in the field opens a result. The desk's shortcut for sending a decision has no effect in Find. Escape returns you to an unfinished request for changes with its text intact.
+Only plain Enter in the field opens a result. The desk's shortcut for sending a decision has no effect in Find. Escape returns focus to the previous control and keeps an unfinished request for changes intact. If that control has gone away, focus returns to the Find button.
 
 ```mermaid
 stateDiagram-v2

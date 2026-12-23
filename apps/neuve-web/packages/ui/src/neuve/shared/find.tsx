@@ -327,13 +327,22 @@ function FindResults({
 function FindPanel({
   groups,
   query,
+  button,
 }: {
   groups: ReadonlyArray<FindGroup>
   query: string
+  /** Takes focus on a close with nothing chosen when what had it can't: it has left the page, or nothing had it. */
+  button: React.RefObject<HTMLButtonElement | null>
 }) {
   const reduce = useReducedMotion()
-  // What had focus as the panel opened, read before the field takes it.
-  const opener = React.useRef(document.activeElement)
+  // What had focus as the panel opened, read before the field takes it. A menu closes as its row loses focus, so a row is on its way out.
+  const opener = React.useRef(
+    document.activeElement?.closest("[role=menu]")
+      ? null
+      : document.activeElement
+  )
+  /** Whether a result was chosen: its page or file is what comes next. */
+  const chosen = React.useRef(false)
   return (
     <Dialog.Portal>
       <Dialog.Overlay
@@ -361,6 +370,12 @@ function FindPanel({
             // A file chosen on the desk is scrolling into view meanwhile.
             if (opener.current instanceof HTMLElement)
               opener.current.focus({ preventScroll: true })
+            if (document.activeElement === document.body && !chosen.current)
+              button.current?.focus({ preventScroll: true })
+          }}
+          onClick={({ target }) => {
+            chosen.current =
+              target instanceof Element && target.closest("[role=option]") !== null
           }}
           onEscapeKeyDown={(event) => {
             // The press closes Find alone, or only an input method's candidates.
@@ -402,21 +417,19 @@ export function Find({ groups }: { groups: () => ReadonlyArray<FindGroup> }) {
   const query = useAtomValue(findQueryAtom)
   const setQuery = useSetAtom(findQueryAtom)
   const apple = useApple()
+  const button = React.useRef<HTMLButtonElement>(null)
   useFindShortcut()
   return (
     <>
       <button
+        ref={button}
         type="button"
         data-find=""
         aria-haspopup="dialog"
         aria-keyshortcuts={apple ? "Meta+K" : "Control+K"}
         // A press leaves focus where it was, as the shortcut does: closing returns there.
         onMouseDown={(event) => event.preventDefault()}
-        onClick={(event) => {
-          if (document.activeElement === document.body)
-            event.currentTarget.focus()
-          setQuery("")
-        }}
+        onClick={() => setQuery("")}
         // One width for either shortcut, the one the loading header reserves (skeletons.tsx): the platform is known only once the page runs.
         className="inline-flex h-8 w-[121px] items-center gap-2 rounded-lg border-0 bg-raised pr-2 pl-2.5 text-[12.5px] whitespace-nowrap text-ink-muted transition-colors duration-surface-tone ease-standard hover:bg-raised-2 hover:text-ink motion-reduce:transition-none max-[600px]:w-8 max-[600px]:justify-center max-[600px]:px-0"
       >
@@ -432,7 +445,9 @@ export function Find({ groups }: { groups: () => ReadonlyArray<FindGroup> }) {
           if (!open) setQuery(null)
         }}
       >
-        {query !== null && <FindPanel groups={groups()} query={query} />}
+        {query !== null && (
+          <FindPanel groups={groups()} query={query} button={button} />
+        )}
       </Dialog.Root>
     </>
   )

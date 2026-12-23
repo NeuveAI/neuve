@@ -325,6 +325,65 @@ export const KeepsTheCard: Story = {
   },
 }
 
+/** With nothing left to return to, as from a row of the batch menu, which closes under Find, or from the page itself, closing gives focus to the Find button. Choosing a result doesn't. */
+export const OpenerGone: Story = {
+  render: () => overview(linkExpiryWholeOverviewFixture),
+  play: async ({ canvas }) => {
+    const button = canvas.getByRole("button", { name: /^Find/ })
+    const menu = canvas.getByRole("button", { name: /batch 1 of 3/ })
+    // Under Find it is hidden from assistive technology before it is gone.
+    const menuGone = () =>
+      waitFor(() =>
+        expect(screen.queryByRole("menu", { hidden: true })).toBeNull()
+      )
+    const fromMenuRow = async () => {
+      menu.focus()
+      await userEvent.keyboard("{Enter}")
+      await screen.findByRole("menu")
+      await userEvent.keyboard("{ArrowDown}")
+      await waitFor(() =>
+        expect(document.activeElement).toHaveAttribute("role", "menuitem")
+      )
+      await withKeys()
+      await waitFor(async () => expect(await field()).toHaveFocus())
+    }
+    await fromMenuRow()
+    await menuGone()
+    await userEvent.keyboard("{Escape}")
+    await closed()
+    await waitFor(() => expect(button).toHaveFocus())
+    await userEvent.tab()
+    await expect(canvas.getByRole("link", { name: "Settings" })).toHaveFocus()
+
+    await fromMenuRow()
+    await userEvent.keyboard("{Escape}")
+    await closed()
+    await menuGone()
+    await frames()
+    await expect(button, "Closed while the menu still fades").toHaveFocus()
+
+    button.blur()
+    await find(EXPIRY_PATH)
+    await userEvent.keyboard("{Escape}")
+    await closed()
+    await waitFor(() => expect(button, "Opened from the page").toHaveFocus())
+
+    menu.focus()
+    await find(EXPIRY_PATH)
+    await userEvent.keyboard("{Escape}")
+    await closed()
+    await waitFor(() => expect(menu, "Still there").toHaveFocus())
+
+    menu.blur()
+    await find(EXPIRY_PATH)
+    await userEvent.keyboard("{Enter}")
+    await closed()
+    await frames()
+    await expect(opened).toHaveBeenCalledOnce()
+    await expect(button, "A result was chosen").not.toHaveFocus()
+  },
+}
+
 /** Over a source sheet opened from its card, Escape closes Find first and the sheet next. */
 export const OverTheSourceSheet: Story = {
   render: () => <DeskAt {...deskAt("revoke-live", { open: "history" })} />,
