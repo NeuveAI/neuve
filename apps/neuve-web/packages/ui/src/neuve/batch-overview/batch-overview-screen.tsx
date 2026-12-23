@@ -5,7 +5,10 @@ import { MotionConfig } from "motion/react"
 
 import { BatchHero } from "@workspace/ui/neuve/batch-overview/batch-hero"
 import { SourceSheet } from "@workspace/ui/neuve/review-desk/source-sheet"
-import { isSettled } from "@workspace/ui/neuve/batch-overview/decision-panel"
+import {
+  humanRequired,
+  isSettled,
+} from "@workspace/ui/neuve/batch-overview/decision-panel"
 import { LaneBar } from "@workspace/ui/neuve/batch-overview/lane-bar"
 import { UnitList } from "@workspace/ui/neuve/batch-overview/unit-list"
 import { batchOverviewHydration } from "@workspace/ui/neuve/batch-overview/atoms"
@@ -20,6 +23,10 @@ import type { AgentConnector } from "@workspace/ui/neuve/agents/atoms"
 import type { StartReviewHandler } from "@workspace/ui/neuve/states/start-review"
 import type { ReviewStart } from "@workspace/ui/neuve/states/review-start"
 import { AppHeader } from "@workspace/ui/neuve/shared/app-header"
+import {
+  batchesToFind,
+  unitsToFind,
+} from "@workspace/ui/neuve/shared/find-matches"
 import { regionTransition } from "@workspace/ui/neuve/shared/view-transitions"
 import type { BatchOverviewData } from "@workspace/ui/neuve/types"
 
@@ -63,6 +70,10 @@ function BatchOverview({
         branch={data.branch}
         commit={data.revision.slice(0, 12)}
         batches={data.batches}
+        find={() => [
+          unitsToFind(data.units ?? humanRequired(data)),
+          batchesToFind(data.batches, data.batches?.current),
+        ]}
       />
       <main className="mx-auto box-border flex max-w-[1180px] content-fade flex-col gap-14 px-6 pt-14 pb-24">
         <div {...regionTransition("overview-hero", 1)}>

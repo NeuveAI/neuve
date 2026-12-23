@@ -1115,12 +1115,16 @@ function useLanding({
     const range = target.range
     if (!range) {
       const el = cardEl.current
-      requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (target.focus)
+          el?.querySelector<HTMLElement>("[data-file-header] button")?.focus({
+            preventScroll: true,
+          })
         el?.scrollIntoView({
           block: "start",
           behavior: reducedMotion() ? "auto" : "smooth",
         })
-      )
+      })
       return
     }
     if (view && !whole) {

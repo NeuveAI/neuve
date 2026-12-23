@@ -1,11 +1,6 @@
 import * as React from "react"
 import { motion, useReducedMotion } from "motion/react"
-import {
-  ArrowLeftIcon,
-  ArrowRightIcon,
-  SearchIcon,
-  SettingsIcon,
-} from "lucide-react"
+import { ArrowLeftIcon, ArrowRightIcon, SettingsIcon } from "lucide-react"
 
 import { buttonVariants } from "@workspace/ui/components/button"
 import { TIMING, ms, EASE, OPACITY } from "@workspace/ui/lib/motion"
@@ -20,6 +15,11 @@ import {
 } from "@workspace/ui/neuve/shared/batch-menu"
 import { BrandMark } from "@workspace/ui/neuve/shared/brand-mark"
 import { useEmbedded } from "@workspace/ui/neuve/shared/embedded"
+import { Find } from "@workspace/ui/neuve/shared/find"
+import type {
+  FindGroup,
+  FindItem,
+} from "@workspace/ui/neuve/shared/find-matches"
 import { NeuveLink } from "@workspace/ui/neuve/shared/nav-link"
 import type { NeuveDestination } from "@workspace/ui/neuve/shared/nav-link"
 import { ThemeToggle } from "@workspace/ui/neuve/shared/theme-toggle"
@@ -177,7 +177,7 @@ function LiveIndicator() {
 }
 
 export type AppHeaderProps = {
-  /** Absent when there is no review batch yet: brand and theme only. */
+  /** Absent when there is no review batch yet: the header shows no breadcrumb. */
   repo?: string
   branch?: string
   /** Commit chip text, e.g. "a3f9c2e" or "b71e5aa · cycle 3". */
@@ -186,6 +186,10 @@ export type AppHeaderProps = {
   batches?: ReviewBatches
   /** The header destination this page is (marks its link current). */
   current?: "settings" | "reviews"
+  /** It shows only part of `current`, so Find still offers the whole. */
+  partial?: boolean
+  /** What Find offers on this page, ahead of the app's other pages. Read only while Find is open. */
+  find?: () => ReadonlyArray<FindGroup>
 }
 
 /**
@@ -288,14 +292,14 @@ export function EmbeddedRow({
 /**
  * The one header for every screen: logo + logotype (to the Reviews page),
  * the branch, the commit chip, the batch menu when the review has several
- * batches (published or still being reviewed), the Agents control, Find ⌘K,
- * Settings and the theme toggle. The live status follows the commit chip.
+ * batches (published or still being reviewed), the Agents control, Find
+ * (find.tsx), Settings and the theme toggle. The live status follows the commit chip.
  * The human gate and Units/Files live in the unit column, not here.
  *
  * On a phone (600px and narrower) the bar takes two rows: the logomark and
  * the controls, then the breadcrumb on one line, where the
  * branch shortens before anything wraps. The agents' avatars and Find's
- * label and ⌘K give way, and the logotype below 360px; each control keeps
+ * label and shortcut give way, and the logotype below 360px; each control keeps
  * its name, and the agents' count and the batch menu stay. Several batches
  * put the menu on a line of its own below.
  *
@@ -318,12 +322,20 @@ export function AppHeader(props: AppHeaderProps) {
   )
 }
 
+/** The pages Find offers from anywhere else in the app. */
+const PAGES: ReadonlyArray<FindItem> = [
+  { id: "reviews", title: "Reviews", open: { to: "reviews" } },
+  { id: "settings", title: "Settings", open: { to: "settings" } },
+]
+
 function FullHeader({
   repo,
   branch,
   commit,
   batches,
   current,
+  partial = false,
+  find,
 }: AppHeaderProps) {
   const embedded = useEmbedded()
   return (
@@ -393,18 +405,17 @@ function FullHeader({
       {/* Takes the room the breadcrumb leaves: the controls end the row. */}
       <div className="ml-auto max-[600px]:hidden" />
       <AgentsControl />
-      {repo && (
-        <button
-          type="button"
-          aria-keyshortcuts="Meta+K"
-          className="inline-flex h-8 items-center gap-2 rounded-lg border-0 bg-raised pr-2 pl-2.5 text-[12.5px] text-ink-muted transition-colors duration-surface-tone ease-standard hover:bg-raised-2 hover:text-ink motion-reduce:transition-none max-[600px]:w-8 max-[600px]:justify-center max-[600px]:px-0"
-        >
-          <SearchIcon aria-hidden="true" className="size-3.5" />
-          <span className="max-[600px]:sr-only">Find</span>
-          <kbd className="rounded-sm bg-raised-2 px-[5px] py-px font-mono text-[10.5px] text-ink-2 max-[600px]:hidden">
-            ⌘K
-          </kbd>
-        </button>
+      {/* Embedded, its shortcut is Ace's own. */}
+      {!embedded && (
+        <Find
+          groups={() => [
+            ...(find?.() ?? []),
+            {
+              label: "Go to",
+              items: PAGES.filter((page) => partial || page.id !== current),
+            },
+          ]}
+        />
       )}
       <NeuveLink
         destination={{ to: "settings" }}
