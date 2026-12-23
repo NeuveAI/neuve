@@ -7,7 +7,7 @@ import type { AgentLineView } from "../../types";
 import { isPlan } from "./references";
 import { schema } from "./schema";
 
-/** Shared state shape for mention and slash suggestion plugins. */
+/** Shared state shape for the mention suggestion plugin. */
 type SuggestState = {
 	active: boolean;
 	range: { from: number; to: number } | null;

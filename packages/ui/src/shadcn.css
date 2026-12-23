@@ -184,8 +184,10 @@
 
 @source "../**/*.tsx";
 @source "./ui/popup.ts";
-/* The small icon button's size, which only lib/button-variants.ts names and the .tsx scan misses. */
+/* Button sizes that only lib/button-variants.ts names and the .tsx scan misses: the small icon
+   button, and the icon in a large or link-styled button. */
 @source inline("size-6.5");
+@source inline("[&_svg:not([class*='size-'])]:size-4");
 
 :root {
 	--r-sm: 0.25rem;
