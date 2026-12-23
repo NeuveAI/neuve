@@ -13,7 +13,7 @@
  */
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { appendFile, lstat, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { appendFile, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -145,6 +145,20 @@ const mirrorOf = (root: string, project: string, container: Container, name: str
 	join(root, "mirrors", `${hostedContainer(container) ? name : digest(project)}.git`);
 /** Where the host lists the folders it cloned into an isolate, NUL-separated, so any process can tear it down. */
 const clonesOf = (root: string, isolate: string) => join(root, "clones", isolate);
+const readClones = async (file: string) => new Set((await readFile(file, "utf8")).split("\0").filter(Boolean));
+const refusalOf = (mirror: string, channel: string, chat: number, cwd: string) =>
+	join(mirror, agentName(channel, chat, cwd) + ".refused");
+
+/** Once the guest is gone, its outbox decisions must not apply to a new clone in the same lane. */
+async function forgetClones(root: string, channel: string, chat: number, mirror: string, known?: Set<string>) {
+	const file = clonesOf(root, isolateName(channel, chat));
+	const folders = known ?? await readClones(file).catch((error: NodeJS.ErrnoException) => {
+		if (error.code !== "ENOENT") throw error;
+	});
+	if (!folders) return;
+	for (const cwd of folders) await rm(refusalOf(mirror, channel, chat, cwd), { force: true });
+	await rm(file, { force: true });
+}
 
 /** Under the channel's claim, resume only an unpublished guest or the files left by a saved teardown. */
 async function recoverGuest(runtime: ReturnType<typeof isolateRuntime>, root: string, name: string, state: string, signal?: AbortSignal) {
@@ -583,6 +597,9 @@ export const OUTBOX_SCRIPT = [
 	'		continue',
 	'	fi',
 	'	mark=$(git --git-dir="$outbox" config --local --default "" --get "neuve.$ref.forwarded") || exit 1',
+	'	if [ "$mark" = "tip $tip" ]; then',
+	'		[ -n "${3-}" ] && [ -f "$lock" ] && [ ! -L "$lock" ] || continue',
+	'	fi',
 	'	offset=${mark#locked }',
 	'	if [ -n "${3-}" ] || [ -s "$log" ] || [ "$offset" != "$mark" ]; then',
 	'		if [ -f "$log" ] && [ ! -L "$log" ]; then',
@@ -618,12 +635,17 @@ export const OUTBOX_SCRIPT = [
 	'			continue',
 	'		fi',
 	'		[ "$last" != "$mark" ] || continue',
-	'		at=$([ -n "$mark" ] && grep -nxF -- "$mark" "$log" | tail -n 1 | cut -d: -f1 || true)',
-	'		if [ -n "$at" ]; then from=$(sed -n "${at}p" "$log"); else from=$(head -n 1 "$log"); fi',
-	'		read -r first next rest <<EOF',
-	'$from',
+	// Older outboxes stored the whole reflog entry. It only counts while it is still in this log.
+	'		if [ "${mark#tip }" != "$mark" ] || { [ -n "$mark" ] && grep -qxF -- "$mark" "$log"; }; then',
+	'			read -r first old rest <<EOF',
+	'$mark',
 	'EOF',
-	'		if [ -z "$at" ] && [ -n "$(printf %s "$first" | tr -d 0)" ]; then old=$first; else old=$next; fi',
+	'		else',
+	'			read -r first next rest <<EOF',
+	'$(head -n 1 "$log")',
+	'EOF',
+	'			if [ -n "$(printf %s "$first" | tr -d 0)" ]; then old=$first; else old=$next; fi',
+	'		fi',
 	'	else',
 	'		old=$(printf "%0*d" "${#tip}" 0)',
 	'	fi',
@@ -664,8 +686,8 @@ export const MOVE_OUTBOX_SCRIPT = [
 	'else',
 	'	mark=$(git --git-dir="$outbox" config --local --default "" --get "neuve.$2.forwarded")',
 	'	git --git-dir="$outbox" update-ref --no-deref -d -- "$2" "$3"',
-	// Git deleted this ref's log. Its byte offset cannot apply to the next publication.
-	'	if [ "${mark#locked }" != "$mark" ]; then',
+	// A new publication must not inherit the deleted ref's base or its byte offset.
+	'	if [ -n "$mark" ]; then',
 	'		git --git-dir="$outbox" config --local --fixed-value --unset "neuve.$2.forwarded" "$mark" || [ "$?" = 5 ]',
 	'	fi',
 	'fi',
@@ -703,16 +725,8 @@ export const MARK_OUTBOX_SCRIPT = [
 	'	git --git-dir="$outbox" config --local "neuve.$2.forwarded" "locked $4"',
 	'	exit 0',
 	'fi',
-	'log="$outbox/logs/$2"',
-	'last=$(grep -E "^[^ ]+ $3 " "$log" | tail -n 1)',
-	'if [ -z "$last" ]; then',
-	'	mark=$(git --git-dir="$outbox" config --local --get "neuve.$2.forwarded")',
-	'	[ "${mark#locked }" != "$mark" ] && [ -f "$log" ] && [ ! -L "$log" ] || exit 1',
-	lockedOffset,
-	'	last="locked $offset"',
-	'	[ "$(git --git-dir="$outbox" show-ref --verify --hash "$2")" = "$3" ] || exit 1',
-	'fi',
-	'git --git-dir="$outbox" config "neuve.$2.forwarded" "$last"',
+	// Git can append a rollback to a torn line. The confirmed commit is the base of later pushes.
+	'git --git-dir="$outbox" config --local "neuve.$2.forwarded" "tip $3"',
 	'pending=$3',
 	clearForce,
 ].join("\n");
@@ -836,6 +850,7 @@ async function teardownGuest(
 ): Promise<Teardown> {
 	const name = isolateName(channel, chat);
 	const mirror = mirrorOf(root, project, container, name);
+	let listed: Set<string> | undefined;
 	/** The submodule mirrors this teardown saved into, whose chat refs go with the project's. */
 	const touched = new Set<string>();
 	const started = performance.now();
@@ -914,10 +929,10 @@ async function teardownGuest(
 		type Saved = { cwd: string; branch: string; ref: string; snapshot: string; restored: string; repository: string };
 		try {
 			if (!absent) await runtime.verify(name, args => must([...cli, ...args], undefined, signal));
-			const listed = await readFile(clonesOf(root, name), "utf8").catch(() => undefined);
+			listed = await readClones(clonesOf(root, name)).catch(() => undefined);
 			if (listed === undefined) return await kept("The host has no list of the folders cloned into it, so their work can't be saved.");
 			const saves: Saved[] = [];
-			for (const cwd of new Set(listed.split("\0").filter(Boolean))) {
+			for (const cwd of listed) {
 				const ref = snapshotRef(left ? agentName(channel, chat, cwd) : snapshotKey(lanes, channel, chat, cwd));
 				// Each submodule leaves first, as its own snapshot, and the folder's snapshot points at it.
 				const links: string[] = [];
@@ -1048,7 +1063,7 @@ async function teardownGuest(
 	}
 	if (absent) return { kept: `Its VM can only be removed with ${runtime.name}, which isn't running.`, saved: true };
 	if (hostedContainer(container)) await rm(mirror, { recursive: true, force: true });
-	await rm(clonesOf(root, name), { force: true });
+	await forgetClones(root, channel, chat, mirror, listed);
 	log("info", "isolate.torn.down", { chat, isolate: name, ms: Math.round(performance.now() - started) });
 	return {};
 }
@@ -1068,8 +1083,8 @@ export async function clonedChats(root: string, channel: string) {
 export async function clonedFolders(root: string, channel: string): Promise<{ chat: number; cwd: string }[]> {
 	const found: { chat: number; cwd: string }[] = [];
 	for (const chat of await clonedChats(root, channel)) {
-		const listed = await readFile(clonesOf(root, isolateName(channel, chat)), "utf8");
-		for (const cwd of new Set(listed.split("\0").filter(Boolean))) found.push({ chat, cwd });
+		const listed = await readClones(clonesOf(root, isolateName(channel, chat)));
+		for (const cwd of listed) found.push({ chat, cwd });
 	}
 	return found;
 }
@@ -1194,7 +1209,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 
 	const hosted = hostedContainer(container);
 	const unavailable = (error: unknown) => error instanceof StorageRefusal ? error.forChat
-		: error instanceof UnrecoveredPush ? error.message
+		: error instanceof UnrecoveredPush ? `Nothing ran. ${error.message}`
 		: "This chat's isolate could not start, so nothing ran. " + (hosted
 		? "Check the hosted VM runtime." : runtime.kata
 		? "Check local Docker, Kata Containers and KVM."
@@ -1420,7 +1435,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			await prepare(this.mirror, signal);
 			// The engine confirmed absence. An old clone list cannot belong to this unpublished replacement.
 			if (runtime.store && !runtime.kvm) {
-				await rm(clonesOf(root, this.name), { force: true });
+				await forgetClones(root, channel, this.chat, this.mirror);
 				this.#clones.clear();
 			}
 			const mounts = [
@@ -1580,7 +1595,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		/** Lists `cwd` among the isolate's clones, once, so a teardown finds it. */
 		async #remember(cwd: string): Promise<void> {
 			const file = clonesOf(root, this.name);
-			if ((await readFile(file, "utf8").catch(() => "")).split("\0").includes(cwd)) return;
+			if ((await readClones(file).catch(() => undefined))?.has(cwd)) return;
 			await mkdir(join(root, "clones"), { recursive: true });
 			await appendFile(file, `${cwd}\0`);
 		}
@@ -2276,7 +2291,10 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					report(refusal ?? (stage === "receive"
 						? `\nYour commits did not reach the host:\n${reason}\n`
 						: `\nYour commits reached the door but were not brought into the host's project:\n${reason}\n`));
-				} else if (stage === "outbox") report(refusal);
+				} else if (stage === "outbox") {
+					if (error instanceof UnrecoveredPush) output.push({ text: `\nThe push is still queued. ${error.message}\n`, notify: true });
+					report(refusal);
+				}
 				await this.#dropWork(cwd);
 				throw error;
 			}
@@ -2294,7 +2312,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			const resuming = "resume" in scan;
 			const args = resuming ? ["", `refs/heads/${scan.resume}`] : [scan.head, ""];
 			// A clone's pushes are serialized. Its mirror survives the worker and is read-only to the guest.
-			const marker = join(this.mirror, agentName(channel, this.chat, cwd) + ".refused");
+			const marker = refusalOf(this.mirror, channel, this.chat, cwd);
 			let refused = await readFile(marker, "utf8").catch((error: NodeJS.ErrnoException) => {
 				if (error.code !== "ENOENT") throw error;
 				return "";
@@ -2332,6 +2350,8 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					try {
 						await writeFile(marker + ".tmp", `${ref} ${tip}`, { mode: 0o600, flush: true });
 						await rename(marker + ".tmp", marker);
+						await using directory = await open(this.mirror, "r");
+						await directory.sync();
 						refused = `${ref} ${tip}`;
 						return true;
 					} catch (error) {
@@ -2353,7 +2373,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				},
 				recover: async (tip, branch) => {
 					const saved = await run([...cli, "exec", this.name, "sh", "-c", RECOVER_OUTBOX_SCRIPT, "sh", cwd, tip, branch], undefined, signal);
-					if (saved.code !== 0) throw new UnrecoveredPush(`Nothing ran. Ask the operator to check ${branch}.`);
+					if (saved.code !== 0) throw new UnrecoveredPush(`Ask the operator to check ${branch}.`);
 				},
 				move: async (ref, expected, next) => {
 					const command = [...cli, "exec", this.name, "sh", "-c", MOVE_OUTBOX_SCRIPT, "sh", cwd, ref, expected, next ?? ""];

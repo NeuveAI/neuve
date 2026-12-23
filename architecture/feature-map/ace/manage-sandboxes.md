@@ -43,7 +43,7 @@ The [chat permission flow](../../state-flows/ace/sandboxes.md#managing-storage-i
 - If another tool removes a container, **Manage storage…** shows any files left in your chosen folder. They still count toward the budget. Neuve starts the next sandbox separately. Move the kept files somewhere safe before deleting their channel. If the check fails, check the drive and its permissions, then try again.
 - The host checks the budget before starting a sandbox. A running sandbox can grow beyond it. If a sandbox cannot be verified, the total is unknown and a budget blocks new starts. Shared images, host projects and the team directory have their own storage.
 - Closing the list lets cleanup continue. Reopen it in the same settings session to see what finished while it was closed.
-- A sandbox stays in place if it holds the only copy of a queued Git push. Resolve the push before retrying cleanup.
+- A sandbox stays in place if it holds the only copy of a queued Git push. Resolve the push before retrying cleanup. Restoring a saved commit never pushes it.
 - On a Mac, choose an APFS volume or a mounted APFS disk image for sparse disks. With Kata on Linux, the selected folder holds work lanes and caches. Docker manages images and container layers.
 - Both cleanup actions discard caches and ignored files. Save anything you want to keep in Git first. A running sandbox or one whose work cannot be saved stays in place.
 
