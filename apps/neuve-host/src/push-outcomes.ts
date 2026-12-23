@@ -2,14 +2,34 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { defineDoc, type ConversationId, type Session } from "@earendil-works/pi-durable";
 
 type Outcome = { cwd: string; text: string };
-const PushOutcomesDoc = defineDoc<{ owed: Record<string, Outcome> }>({
+type PushOutcomes = {
+	owed: Record<string, Outcome>;
+	/** Acknowledging a notice does not authorize the queued update. Each folder has one pushable ref. */
+	refused?: Record<string, string>;
+};
+const PushOutcomesDoc = defineDoc<PushOutcomes>({
 	kind: "neuve.push-outcomes", version: 1, scope: "conversation", history: "latest", fork: "initial",
 	initial: () => ({ owed: {} }),
 });
 
-/** Records undelivered outbox refusals in the channel's conversation history. */
+/** Keeps refused updates and their undelivered notices in the channel's conversation history. */
 export function pushOutcomeLog(harness: Pick<Session, "commit" | "snapshot">) {
 	return {
+		async refusal(chat: ConversationId, cwd: string) {
+			return (await harness.snapshot(PushOutcomesDoc, chat, context))?.refused?.[cwd];
+		},
+		async refuse(chat: ConversationId, cwd: string, update: string) {
+			await harness.commit(async tx => {
+				const doc = await tx.doc(PushOutcomesDoc, chat);
+				doc.refused = { ...doc.refused, [cwd]: update };
+			}, context);
+		},
+		async rolledBack(chat: ConversationId, cwd: string, update: string) {
+			await harness.commit(async tx => {
+				const { refused } = await tx.doc(PushOutcomesDoc, chat);
+				if (refused?.[cwd] === update) delete refused[cwd];
+			}, context);
+		},
 		async owed(chat: ConversationId) {
 			const doc = await harness.snapshot(PushOutcomesDoc, chat, context);
 			return Object.entries(doc?.owed ?? {}).map(([id, outcome]) => ({ id, ...outcome }));

@@ -3,7 +3,7 @@ import { expect, spyOn, test, vi } from "bun:test";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
@@ -925,62 +925,140 @@ test("a coordinator in a fresh isolate forwards an amendment to its previously p
 	});
 });
 
-test.each(["free", "locked"])("a restart recovers a refused tip after the host learned a teammate's commit (%s)", async state => {
-	await fixture(async ({ root, folder, container }) => {
-		const { git } = await project(root, folder);
-		const lanes = { lanes: join(root, "lanes"), name: "channel" };
-		const { branch, path } = lanePlace(lanes, "chat-1");
-		const ref = "refs/heads/" + branch;
-		const remote = join(root, "origin.git");
-		git(folder, "init", "-q", "--bare", remote);
-		git(folder, "remote", "add", "origin", remote);
-		git(folder, "branch", branch);
-		git(folder, "push", "-q", "origin", branch);
-		const make = () => isolates({ root, channel: "c", project: folder, lanes, container, log, door: {
+async function publishedLane({ root, folder, container }: { root: string; folder: string; container: string }) {
+	const { git } = await project(root, folder);
+	const { session, chat, reopen } = await pushOutcomeSession(root);
+	let history = session;
+	const lanes = { lanes: join(root, "lanes"), name: "channel" };
+	const { branch, path } = lanePlace(lanes, `chat-${chat}`);
+	const ref = "refs/heads/" + branch;
+	const remote = join(root, "origin.git");
+	git(folder, "init", "-q", "--bare", remote);
+	git(folder, "remote", "add", "origin", remote);
+	git(folder, "branch", branch);
+	git(folder, "push", "-q", "origin", branch);
+	const original = git(remote, "rev-parse", ref);
+	let coordinator = false;
+	let holder = chat;
+	const make = () => {
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: {
 			async arrived(arrival) { await bringIn(folder, "c", arrival); },
-			outbox: outbox => forwardOutbox({ ...outbox, project: folder, channel: "c", lanes, log, holder: async () => outbox.chat }),
+			outbox: outbox => forwardOutbox({ ...outbox, project: folder, channel: "c", lanes, log,
+				coordinates: () => coordinator, holder: async () => holder }),
 		} });
-		let set = make();
-		const run = async (command: string) => {
-			let output = "";
-			const result = await set.env(path, 1).exec(command, { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
-			expect(result, output).toMatchObject({ ok: true, value: { exitCode: 0 } });
-			return output;
-		};
-		try {
-			await run("git commit -q --allow-empty -m local");
-			const tip = git(path, "rev-parse", "HEAD");
-			const saved = "neuve-recovered-" + tip;
-			git(path, "branch", saved, "HEAD^");
-			const teammate = git(folder, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "teammate");
-			git(folder, "push", "-q", remote, `${teammate}:${ref}`);
-			expect(await run("git push -q")).toContain("could not save");
-			await set.close();
-			git(folder, "fetch", "-q", "origin");
-			expect(git(folder, "rev-parse", "refs/remotes/origin/" + branch)).toBe(teammate);
-			expect(() => git(path, "cat-file", "-e", teammate)).toThrow();
-			git(path, "branch", "-m", saved, "other");
-			const outbox = join(path, ".git", "neuve-outbox");
-			const lock = join(outbox, ref + ".lock");
-			if (state === "locked") await writeFile(lock, "in use");
-
+		set.bindPushOutcomes(history);
+		return set;
+	};
+	let set = make();
+	const run = async (command: string) => {
+		let output = "";
+		const result = await set.env(path, chat).exec(command, { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+		expect(result, output).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		return output;
+	};
+	const close = async () => {
+		await set.close();
+		await history.close(BACKGROUND_CONTEXT);
+	};
+	return {
+		git, folder, path, branch, remote, ref, original, run,
+		async owed() {
+			await set.waitPushAcknowledgements(chat);
+			return pushOutcomeLog(history).owed(chat);
+		},
+		handoff() { holder = chat + 1; },
+		reclaim(replace: boolean) { holder = chat; coordinator = replace; },
+		async restart() {
+			await close();
+			history = await reopen();
 			set = make();
-			await run("git status --short");
-			expect(git(path, "rev-parse", saved)).toBe(tip);
-			if (state === "locked") {
-				expect(await readFile(lock, "utf8")).toBe("in use");
-				expect(git(outbox, "rev-parse", ref)).toBe(tip);
-				await rm(lock);
-				await run("git status --short");
-			}
-			expect(git(outbox, "rev-parse", ref)).toBe(teammate);
-			expect(git(remote, "rev-parse", ref)).toBe(teammate);
-			expect(await run(`git merge --no-edit -q ${teammate} && git push -q`)).toContain(pushedLine(branch));
-			expect(git(remote, "rev-parse", ref + "^1")).toBe(tip);
-			expect(git(remote, "rev-parse", ref + "^2")).toBe(teammate);
-		} finally {
-			await set.close();
+		},
+		close,
+	};
+}
+
+async function withPublishedLane(check: (lane: Awaited<ReturnType<typeof publishedLane>>) => Promise<void>) {
+	await fixture(async paths => {
+		const lane = await publishedLane(paths);
+		try { await check(lane); }
+		finally { await lane.close(); }
+	});
+}
+
+test.each(["same worker", "restart", "coordinator change", "holder change"])("a refused push stays refused when the guest cannot write either ref (%s)", async state => {
+	await withPublishedLane(async lane => {
+		const { git, remote, path, ref, original, branch, run } = lane;
+		const replace = state === "coordinator change";
+		await run(`git commit -q ${replace ? "--amend" : ""} --allow-empty -m local`);
+		const tip = git(path, "rev-parse", "HEAD");
+		const name = "neuve-recovered-" + tip;
+		const locks = [
+			join(path, ".git", "refs", "heads", name + ".lock"),
+			join(path, ".git", "refs", "neuve", "refused", branch + ".lock"),
+		];
+		for (const lock of locks) {
+			await mkdir(dirname(lock), { recursive: true });
+			await writeFile(lock, "in use");
 		}
+		const hook = join(remote, "hooks", "pre-receive");
+		if (state === "holder change") lane.handoff();
+		else if (!replace) await writeFile(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+		const push = replace ? "git push -q --force" : "git push -q";
+		expect(await run(push)).toContain("could not save");
+		if (!replace && state !== "holder change") await rm(hook);
+		lane.reclaim(replace);
+		expect(await lane.owed()).toEqual([]);
+		if (state === "restart") {
+			await lane.restart();
+		} else {
+			await run("git status --short");
+			expect(git(remote, "rev-parse", ref)).toBe(original);
+		}
+		for (const lock of locks) {
+			expect(await readFile(lock, "utf8")).toBe("in use");
+			await rm(lock);
+		}
+		await run("git status --short");
+		expect(git(remote, "rev-parse", ref)).toBe(original);
+		expect(git(path, "rev-parse", name)).toBe(tip);
+		expect(git(join(path, ".git", "neuve-outbox"), "rev-parse", ref)).toBe(original);
+		expect(await run(push)).toContain(pushedLine(branch));
+		expect(git(remote, "rev-parse", ref)).toBe(tip);
+	});
+});
+
+test.each(["free", "locked"])("a restart recovers a refused tip after the host learned a teammate's commit (%s)", async state => {
+	await withPublishedLane(async lane => {
+		const { git, folder, remote, path, ref, branch, run } = lane;
+		await run("git commit -q --allow-empty -m local");
+		const tip = git(path, "rev-parse", "HEAD");
+		const saved = "neuve-recovered-" + tip;
+		git(path, "branch", saved, "HEAD^");
+		const teammate = git(folder, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "teammate");
+		git(folder, "push", "-q", remote, `${teammate}:${ref}`);
+		expect(await run("git push -q")).toContain("could not save");
+		await lane.restart();
+		git(folder, "fetch", "-q", "origin");
+		expect(git(folder, "rev-parse", "refs/remotes/origin/" + branch)).toBe(teammate);
+		expect(() => git(path, "cat-file", "-e", teammate)).toThrow();
+		git(path, "branch", "-m", saved, "other");
+		const outbox = join(path, ".git", "neuve-outbox");
+		const lock = join(outbox, ref + ".lock");
+		if (state === "locked") await writeFile(lock, "in use");
+
+		await run("git status --short");
+		expect(git(path, "rev-parse", saved)).toBe(tip);
+		if (state === "locked") {
+			expect(await readFile(lock, "utf8")).toBe("in use");
+			expect(git(outbox, "rev-parse", ref)).toBe(tip);
+			await rm(lock);
+			await run("git status --short");
+		}
+		expect(git(outbox, "rev-parse", ref)).toBe(teammate);
+		expect(git(remote, "rev-parse", ref)).toBe(teammate);
+		expect(await run(`git merge --no-edit -q ${teammate} && git push -q`)).toContain(pushedLine(branch));
+		expect(git(remote, "rev-parse", ref + "^1")).toBe(tip);
+		expect(git(remote, "rev-parse", ref + "^2")).toBe(teammate);
 	});
 });
 

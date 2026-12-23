@@ -533,7 +533,7 @@ const lockedOffset = 'size=0; [ ! -f "$log" ] || size=$(wc -c < "$log") || exit 
  * that moved during the read waits for the next call, as does a clone whose HEAD no longer matches
  * the commit sent through the door. An update the host already forwarded, marked by
  * MARK_OUTBOX_SCRIPT, is never printed again. Resume checks the lane in "$3" before any shell runs.
- * An earlier refusal can still need saving and rollback. A pending rewrite can exist only in the
+ * The controller supplies any refusal awaiting recovery in "$4". A pending rewrite can exist only in the
  * guest, so check its ancestry there.
  * A torn or missing last update has no trustworthy base. Report it as incomplete.
  * A Git writer may still own the ref lock. Leave it alone and only relay a new log entry
@@ -557,8 +557,7 @@ export const OUTBOX_SCRIPT = [
 	'	[ -z "${3-}" ] || [ "$ref" = "$3" ] || continue',
 	'	log="$outbox/logs/$ref"',
 	'	lock="$outbox/$ref.lock"',
-	'	refused=$(git for-each-ref --format="%(objectname)" "refs/neuve/refused/${ref#refs/heads/}") || exit 1',
-	'	if [ "$refused" = "$tip" ]; then',
+	'	if [ "${4-}" = "$ref $tip" ]; then',
 	'		if [ -f "$lock" ] && [ ! -L "$lock" ]; then',
 	'			[ -z "${3-}" ] || report_interruption',
 	'		else',
@@ -631,8 +630,6 @@ const clearForce = 'if [ -n "$pending" ]; then git --git-dir="$outbox" config --
 export const RECOVER_OUTBOX_SCRIPT = [
 	"set -e",
 	'cd "$1"',
-	// The outbox config may itself be locked. Keep the refusal independent of the recovery branch.
-	'if [ -n "${4-}" ]; then git update-ref --no-deref "refs/neuve/refused/${4#refs/heads/}" "$2"; fi',
 	'save="refs/heads/$3"',
 	'git update-ref --no-deref "$save" "$2" "" || git --no-replace-objects merge-base --is-ancestor "$2" "$save"',
 ].join("\n");
@@ -655,8 +652,6 @@ export const MOVE_OUTBOX_SCRIPT = [
 	'		git --git-dir="$outbox" config --local --fixed-value --unset "neuve.$2.forwarded" "$mark" || [ "$?" = 5 ]',
 	'	fi',
 	'fi',
-	'refused="refs/neuve/refused/${2#refs/heads/}"',
-	'if [ "$(git for-each-ref --format="%(objectname)" "$refused")" = "$3" ]; then git update-ref --no-deref -d "$refused" "$3"; fi',
 	clearForce,
 ].join("\n");
 
@@ -2212,8 +2207,9 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		async #forwardOutbox(cwd: string, scan: { head: string } | { resume: string }, output: PushLine[], forward: (outbox: Outbox) => Promise<string[]>) {
 			const signal = this.#cut.signal;
 			const resuming = "resume" in scan;
-			const args = resuming ? ["", `refs/heads/${scan.resume}`] : [scan.head];
-			const result = await run([...cli, "exec", this.name, "sh", "-c", OUTBOX_SCRIPT, "sh", cwd, ...args], undefined, signal);
+			const args = resuming ? ["", `refs/heads/${scan.resume}`] : [scan.head, ""];
+			let refused = await pushLog?.refusal(this.chat, cwd);
+			const result = await run([...cli, "exec", this.name, "sh", "-c", OUTBOX_SCRIPT, "sh", cwd, ...args, refused ?? ""], undefined, signal);
 			if (result.code !== 0) {
 				log("warn", "isolate.outbox.unread", { chat: this.chat, cwd, stderr: result.stderr.trim() });
 				if (resuming) throw new Error("Could not check pending pushes before resuming the lane.");
@@ -2240,7 +2236,12 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					}
 				},
 				recover: async (tip, branch, ref) => {
-					const saved = await run([...cli, "exec", this.name, "sh", "-c", RECOVER_OUTBOX_SCRIPT, "sh", cwd, tip, branch, ref ?? ""], undefined, signal);
+					// Git may be unable to write any ref in the guest. Keep the refusal on the controller first.
+					if (ref && refused !== `${ref} ${tip}`) {
+						refused = `${ref} ${tip}`;
+						await pushLog?.refuse(this.chat, cwd, refused);
+					}
+					const saved = await run([...cli, "exec", this.name, "sh", "-c", RECOVER_OUTBOX_SCRIPT, "sh", cwd, tip, branch], undefined, signal);
 					if (saved.code !== 0) throw new UnrecoveredPush(`Nothing ran. Ask the operator to check ${branch}.`);
 				},
 				move: async (ref, expected, next) => {
@@ -2259,6 +2260,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					}
 					if (moved.code !== 0) log("debug", "isolate.outbox.not-moved", { cwd, ref, stderr: moved.stderr.trim() });
 					if (resuming && moved.code !== 0) throw new Error("Could not roll back a pending push before resuming the lane.");
+					if (moved.code === 0 && refused === `${ref} ${expected}`) await pushLog?.rolledBack(this.chat, cwd, refused);
 					return moved.code === 0;
 				},
 				beginForce: async (ref, tip) =>

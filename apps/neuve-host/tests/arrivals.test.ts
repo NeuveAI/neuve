@@ -179,12 +179,13 @@ async function pushFixture(run: (fixture: {
 		const send = (target = laneRef, force = false) => git(clone, "push", "-q", ...(force ? ["--force"] : []), outbox, `HEAD:${target}`);
 		const shell = (script: string, ...args: string[]) =>
 			Bun.spawnSync(["sh", "-c", script, "sh", clone, ...args], { env, stdout: "pipe", stderr: "pipe" });
+		let refused = "";
 		let coordinator = true;
 		let closing = () => false;
 		let holder: number | undefined | "unreadable" = 1;
 		const hold = (chat: typeof holder) => { holder = chat; };
 		const forward = async (entries?: string, beforeMove?: (text: string) => void, resuming = false) => {
-			const scanned = shell(OUTBOX_SCRIPT, ...(resuming ? ["", laneRef] : []));
+			const scanned = shell(OUTBOX_SCRIPT, "", resuming ? laneRef : "", refused);
 			if (!scanned.success) throw new Error(scanned.stderr.toString());
 			return forwardOutbox({
 				project, channel: "c", lanes, chat: 1, cwd, resuming, lines: entries ?? scanned.stdout.toString(), log: () => {},
@@ -200,11 +201,14 @@ async function pushFixture(run: (fixture: {
 				},
 				async refused(text) { beforeMove?.(text); },
 				async recover(tip, branch, ref) {
-					const saved = shell(RECOVER_OUTBOX_SCRIPT, tip, branch, ref ?? "");
+					if (ref) refused = `${ref} ${tip}`;
+					const saved = shell(RECOVER_OUTBOX_SCRIPT, tip, branch);
 					if (!saved.success) throw new Error(saved.stderr.toString());
 				},
 				async move(ref, expected, next) {
-					return shell(MOVE_OUTBOX_SCRIPT, ref, expected, next ?? "").success;
+					const moved = shell(MOVE_OUTBOX_SCRIPT, ref, expected, next ?? "").success;
+					if (moved && refused === `${ref} ${expected}`) refused = "";
+					return moved;
 				},
 			});
 		};
@@ -397,7 +401,6 @@ test.each(["first push", "published lane", "locked outbox config", "another hold
 		expect(git(clone, "rev-parse", name)).toBe(tip);
 		expect(await forward()).toEqual([]);
 		expect(git(remote, "for-each-ref")).toBe(before);
-		expect(git(clone, "for-each-ref", "refs/neuve/refused")).toBe("");
 
 		send();
 		expect(await forward()).toEqual([pushedLine(branch)]);
