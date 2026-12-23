@@ -123,11 +123,11 @@ export function CardBackButton({ back }: { back: CardBack }) {
 const TABBABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
-/** The event came from the source sheet opened from this card. */
-function fromSourceSheet(event: { target: EventTarget | null }): boolean {
+/** The event came from a layer over this card: its source sheet, or Find. */
+function fromLayerAbove(event: { target: EventTarget | null }): boolean {
   return (
     event.target instanceof Element &&
-    event.target.closest(`[${SOURCE_SHEET_ATTRIBUTE}]`) !== null
+    event.target.closest(`[${SOURCE_SHEET_ATTRIBUTE}], [data-find]`) !== null
   )
 }
 
@@ -220,14 +220,14 @@ export function FloatingCard({
         onFocus={() => {
           leftByPointerOrFocus.current = false
         }}
-        // The source sheet opened from this card is not outside it: pressing
-        // or focusing there must not dismiss the card.
+        // A layer opened over this card is not outside it: pressing or
+        // focusing there must not dismiss the card.
         onPointerDownOutside={(event) => {
-          if (fromSourceSheet(event)) event.preventDefault()
+          if (fromLayerAbove(event)) event.preventDefault()
           else leftByPointerOrFocus.current = true
         }}
         onFocusOutside={(event) => {
-          if (fromSourceSheet(event)) event.preventDefault()
+          if (fromLayerAbove(event)) event.preventDefault()
           else leftByPointerOrFocus.current = true
         }}
         onCloseAutoFocus={(event) => {

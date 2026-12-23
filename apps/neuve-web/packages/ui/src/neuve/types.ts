@@ -700,6 +700,8 @@ export type ResponsibilityPresentation =
 export type BatchUnit = ResponsibilityPresentation & {
   id: string
   title: string
+  /** The files it owns lines in, as the diff names them. */
+  paths?: Array<string>
 }
 
 /**
@@ -1205,6 +1207,8 @@ export interface OverviewUnit extends UnitLaneFacts {
   id: string
   title: string
   lane: ReviewLane
+  /** The files it owns lines in, as the diff names them. */
+  paths?: Array<string>
   /** As on `LaneUnit`: set only when the unit has no written title. */
   untitled?: { files: Array<UntitledFile> }
   review?: {

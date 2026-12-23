@@ -28,7 +28,7 @@ import { deskLoad, overviewLoad, recordLineComment } from "./desk.server"
 import { writeRecords } from "./records.server"
 
 // Loaded at run time only: the harness's own project typechecks its fixtures.
-const harnessFixture: string =
+const harnessFixture =
   "../../../../../../packages/harness/tests/fixtures/pi-review"
 const { runReview, toolTurn } = await import(harnessFixture)
 
@@ -171,10 +171,16 @@ const pages = () =>
   )
 
 const shownFile = async (path: string) => {
-  for (const page of await pages()) {
+  const loaded = await pages()
+  for (const page of loaded) {
     const file = page.data.files.find((entry) => entry.path === path)
     if (file)
-      return { ...page, file, revision: file.responsibility!.revisionId }
+      return {
+        ...page,
+        file,
+        revision: file.responsibility!.revisionId,
+        loaded,
+      }
   }
   throw new Error(`no unit page shows ${path}`)
 }
@@ -213,8 +219,10 @@ test("a file ending in a lone CR loads and keeps a line comment", async () => {
   await comment("src/cr.ts", "additions", 1)
 })
 
-test("a renamed file counts as one file and its hunks once", async () => {
-  const { data, unitId } = await shownFile("src/new-name.ts")
+test("the overview and desk list a renamed file once by its displayed path", async () => {
+  const path = "src/new-name.ts"
+  const { data, unitId, loaded } = await shownFile(path)
+  const otherDesk = loaded.find((page) => page.unitId !== unitId)!.data
   const overview = await overviewLoad(undefined)
   if (overview.status !== "ready") throw new Error(overview.status)
   // One unit per file here: this one's single hunk is in one renamed file.
@@ -226,9 +234,13 @@ test("a renamed file counts as one file and its hunks once", async () => {
     page: data.unit.hunkCount,
   }).toEqual({ overview: [1, 1], rail: 1, page: 1 })
   for (const row of [listed, rail])
-    expect(row.untitled!.files.map((file) => file.path)).toEqual([
-      "src/new-name.ts",
-    ])
+    expect(row.untitled!.files.map((file) => file.path)).toEqual([path])
+  expect(
+    overview.data.units?.find((unit) => unit.id === unitId)?.paths
+  ).toEqual([path])
+  expect(
+    otherDesk.batchUnits.find((unit) => unit.id === unitId)?.paths
+  ).toEqual([path])
 })
 
 /** Comments on one changed line as the desk does, then reads it back from the page. */

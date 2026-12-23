@@ -1,10 +1,10 @@
 /**
  * Appends one published review to a repository's Records from its own
  * process, as the worker does: a cycle with one batch of one human-required
- * unit, its packet and the request whose run lists it on the Reviews page.
- * Creates the store when there is none. Prints the cycle's ID.
+ * unit or of the units given, its packet and the request whose run lists it on
+ * the Reviews page. Creates the store when there is none. Prints the cycle's ID.
  *
- *   bun land-review.ts <repository>
+ *   bun land-review.ts [<units, a JSON array of LandedUnit>] <repository>
  */
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem"
 import { Effect, Layer } from "effect"
@@ -35,66 +35,83 @@ const event = (
   payload,
 })
 
+/** A unit to land: it owns the first `lines` new lines of each file it names. */
+export interface LandedUnit {
+  title: string
+  lane: string
+  paths: Array<string>
+  lines: number
+}
+
 const repository = process.argv.at(-1) ?? "."
-// The repository's own commit, so the page can read the range from Git.
-const head = Bun.spawnSync(["git", "-C", repository, "rev-parse", "HEAD"])
-  .stdout.toString()
-  .trim()
+const given =
+  process.argv.length > 3
+    ? (JSON.parse(process.argv[2]) as Array<LandedUnit>)
+    : undefined
+// The repository's own commits, so the page can read the range from Git.
+const commit = (name: string) =>
+  Bun.spawnSync(["git", "-C", repository, "rev-parse", name])
+    .stdout.toString()
+    .trim()
 const cycleId = mintUlid()
 const batchId = mintUlid()
-const unitId = mintUlid()
 const runId = mintUlid()
 const range = {
   baseRef: "refs/heads/main",
-  baseOid: head,
-  headOid: head,
+  // The units given are the last commit's changes; the default has none.
+  baseOid: commit(given ? "HEAD^" : "HEAD"),
+  headOid: commit("HEAD"),
 }
-const unit = [
-  event(
-    "unit.recorded@2",
-    `unit:${unitId}`,
-    { cycleId, batchId, unitIds: [unitId] },
-    {
-      title: "Unit",
-      ownedRanges: [
-        {
+const units = (
+  given ?? [
+    { title: "Unit", lane: "human-required", paths: ["src/a.ts"], lines: 9 },
+  ]
+).map(({ title, lane, paths, lines }) => {
+  const unitId = mintUlid()
+  const events = [
+    event(
+      "unit.recorded@2",
+      `unit:${unitId}`,
+      { cycleId, batchId, unitIds: [unitId] },
+      {
+        title,
+        ownedRanges: paths.map((path) => ({
           kind: "lines",
-          path: "src/a.ts",
+          path,
           side: "new",
           startLine: 1,
-          endLine: 9,
-        },
-      ],
-      grouping: { gapLines: 20 },
-    }
-  ),
-  event(
-    "assessment.recorded@3",
-    `assessment:${unitId}`,
-    { cycleId, unitIds: [unitId] },
-    {
-      lane: "human-required",
-      quadrant: "low-easy",
-      complexity: { level: "low", factors: [] },
-      easeOfValidation: { level: "easy", requirements: [] },
-      movement: [],
-      gaps: [],
-      rationale: "A person decides it.",
-    }
-  ),
-]
+          endLine: lines,
+        })),
+        grouping: { gapLines: 20 },
+      }
+    ),
+    event(
+      "assessment.recorded@3",
+      `assessment:${unitId}`,
+      { cycleId, unitIds: [unitId] },
+      {
+        lane,
+        quadrant: "low-easy",
+        complexity: { level: "low", factors: [] },
+        easeOfValidation: { level: "easy", requirements: [] },
+        movement: [],
+        gaps: [],
+        rationale: "A person decides it.",
+      }
+    ),
+  ]
+  return { unitId, events }
+})
 const manifest = canonicalJson({
   batches: [
     {
       batch: "b1",
       batchId,
-      units: [
-        {
-          unit: "b1.u1",
-          unitId,
-          events: unit.map(({ kind, id }) => ({ kind, id })),
-        },
-      ],
+      units: units.map(({ unitId, events }, index) => ({
+        unit: `b1.u${index + 1}`,
+        unitId,
+        events: events.map(({ kind, id }) => ({ kind, id })),
+      })),
       events: [],
     },
   ],
@@ -124,15 +141,15 @@ await Effect.runPromise(
           { cycleId, batchId },
           { title: `Review ${cycleId}`, focus: "Focus" }
         ),
-        ...unit,
+        ...units.flatMap(({ events }) => events),
         {
           ...event("packet.published@1", `review:${runId}:packet`, run, {
             complete: true,
             counts: {
               batches: 1,
-              units: 1,
+              units: units.length,
               contextReferences: 0,
-              assessments: 1,
+              assessments: units.length,
               deliveries: 0,
               dispositions: 0,
               comments: 0,

@@ -454,8 +454,8 @@ describe.each(THEMES)("%s theme: desk chrome", (_theme, t) => {
         ["surface"],
       ],
       [
-        "neuve/shared/app-header.tsx",
-        "\n            ⌘K\n",
+        "neuve/shared/find.tsx",
+        '{apple ? "⌘K" : "Ctrl K"}',
         "Find ⌘K",
         ["raised-2"],
       ],

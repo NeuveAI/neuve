@@ -174,6 +174,8 @@ This opens the batch overview and the review desk for the repository you're in, 
 
 Each repository has one desk. If its desk is already open, `neuve review desk` prints that desk's address. While the desk is open, `neuve review` prints a link to the review. Otherwise it says to run `neuve review desk`.
 
+Choose **Find** or press **Command+K** on Mac or **Ctrl+K** elsewhere. On a batch overview, type part of a unit title or file path to find the units that own those changes. On the desk, you can also jump to a file in the open diff. The current page's matches come before links to other pages. Use the arrow keys and **Enter** to open a result or **Escape** to cancel.
+
 The desk is installed with the CLI, in `<prefix>/lib/neuve/desk/`, and runs inside `neuve`, so it needs no Bun. If that folder is missing, incomplete or from another version, the command stops and names the command that installs it again. To run `neuve` from a Neuve checkout without installing it, set `NEUVE_DESK_DIR` to a built desk folder, such as the `lib/neuve/desk` folder of an install.
 
 ## Check what's missing

@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite"
-import { expect, userEvent, waitFor, within } from "storybook/test"
+import { expect, fireEvent, userEvent, waitFor, within } from "storybook/test"
 
 import {
   batchOverviewFixture,
@@ -40,7 +40,12 @@ async function expectThinRow(canvas: ReturnType<typeof within>) {
     batchOverviewFixture.revision.slice(0, 12)
   )
   await expect(row.getBoundingClientRect().height).toBeLessThanOrEqual(40)
-  await expect(canvas.queryByRole("button", { name: "Find" })).toBeNull()
+  await expect(canvas.queryByRole("button", { name: /^Find/ })).toBeNull()
+  // The hidden header leaves Ace its shortcuts: a key it claimed is prevented.
+  for (const held of [{ metaKey: true }, { ctrlKey: true }])
+    await expect(fireEvent.keyDown(document.body, { key: "k", ...held })).toBe(
+      true
+    )
   await expect(
     canvas.queryByRole("button", { name: /Switch to (dark|light) theme/ })
   ).toBeNull()
