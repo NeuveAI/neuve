@@ -76,6 +76,14 @@ const loginSeconds = 10 * 60;
 const sessionSeconds = 8 * 60 * 60;
 
 function readSettings(path: string, watched?: Stats) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const result = readSettingsOnce(path, watched);
+    if (result !== "replaced") return result;
+  }
+  throw new Error("The private hosted settings file kept changing.");
+}
+
+function readSettingsOnce(path: string, watched?: Stats) {
   try {
     const parent = dirname(path);
     if (realpathSync(parent) !== parent) throw new Error();
@@ -91,7 +99,19 @@ function readSettings(path: string, watched?: Stats) {
       if (
         !directory.isDirectory() ||
         (watched &&
-          (directory.dev !== watched.dev || directory.ino !== watched.ino)) ||
+          (directory.dev !== watched.dev || directory.ino !== watched.ino))
+      )
+        throw new Error();
+      if (
+        file.isFile() &&
+        current.isFile() &&
+        file.dev === current.dev &&
+        file.nlink <= 1 &&
+        current.nlink === 1 &&
+        file.ino !== current.ino
+      )
+        return "replaced" as const;
+      if (
         file.dev !== current.dev ||
         file.ino !== current.ino ||
         !file.isFile() ||
