@@ -762,13 +762,16 @@ async function sentSnapshot(project: string, channel: string, chat: number, cwd:
 	return { head, snapshot };
 }
 
-/** The controller can retry a failed cleanup before the previous guest's exit reaches it. */
-const controllerPlaces = new Map<string, AgentPlace>();
+const controllerCleanups = new SharedWork<Teardown, unknown>();
 
-async function releaseControllerPlace(key: string, place?: AgentPlace) {
-	if (!place || controllerPlaces.get(key) !== place) return;
+/** A failed exit check keeps its place for the next cleanup of this guest. */
+type ControllerPlace = { place: AgentPlace; waiting: boolean };
+const controllerPlaces = new Map<string, ControllerPlace>();
+
+async function releaseControllerPlace(key: string, held?: ControllerPlace) {
+	if (!held || controllerPlaces.get(key) !== held) return;
 	controllerPlaces.delete(key);
-	await place.release();
+	await held.place.release();
 }
 
 /**
@@ -789,7 +792,18 @@ async function releaseControllerPlace(key: string, place?: AgentPlace) {
  * deleted. The teardown with the container back replaces that snapshot with the VM's own. A folder whose unlanded commits came without their working tree, or whose work holds a
  * submodule, keeps the chat's refs too, since only the VM has the rest.
  */
-export async function teardown(
+export async function teardown(options: TeardownOptions): Promise<Teardown> {
+	if (options.absent || !isolateRuntime(options.container).kvm) return teardownGuest(options);
+	const { outcome } = await controllerCleanups.run({
+		scope: options.root, key: isolateName(options.channel, options.chat),
+		...(options.signal ? { signal: options.signal } : {}),
+		run: async signal => ({ kind: "succeeded", value: await teardownGuest({ ...options, signal }) }),
+	});
+	if (outcome.kind === "failed") throw outcome.error;
+	return outcome.value;
+}
+
+async function teardownGuest(
 	{ root, channel, project, chat, lanes, admit, container = localContainer, absent = false, left = false, log, signal }: TeardownOptions,
 	worker?: { forced: Set<number>; retain(place: AgentPlace): void },
 ): Promise<Teardown> {
@@ -815,14 +829,19 @@ export async function teardown(
 			const after = await inspect().catch(() => undefined);
 			if (after !== "stopped" && after !== "missing") {
 				log("warn", "isolate.stop.failed", { chat, isolate: name, message: "Could not confirm guest exit during teardown." });
-				if (!place) return;
-				if (worker) return worker.retain(place);
+				if (worker) return place && worker.retain(place);
+				const held = place ? { place, waiting: false } : controllerPlaces.get(key);
+				if (!held || held.waiting) return;
 				// A direct cleanup has no worker to retry the stop. Wait for the pinned guest, even after cancellation.
-				controllerPlaces.set(key, place);
+				held.waiting = true;
+				controllerPlaces.set(key, held);
 				void run([...cli, "wait", name]).then(result => {
 					if (result.code !== 0 && !runtime.missing(result.stderr)) throw new Error(result.stderr || "Guest exit unknown");
-					return releaseControllerPlace(key, place);
-				}).catch(error => log("warn", "isolate.stop.wait.failed", { chat, isolate: name, message: String(error) }));
+					return releaseControllerPlace(key, held);
+				}).catch(error => {
+					held.waiting = false;
+					log("warn", "isolate.stop.wait.failed", { chat, isolate: name, message: String(error) });
+				});
 				return;
 			}
 		}
@@ -1247,7 +1266,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		}
 
 		teardown(signal: AbortSignal) {
-			return this.#serial(() => teardown({
+			return this.#serial(() => teardownGuest({
 				root, channel, project, chat: this.chat, ...(admit ? { admit } : {}), ...(lanes ? { lanes } : {}), container, log, signal,
 			}, { forced, retain: place => { this.#place = place; } }));
 		}
