@@ -518,33 +518,49 @@ test("membership replacement ends the socket without the browser making another 
   expect(access.people()).toEqual({});
 });
 
-test("an atomic membership update keeps an existing session", async () => {
-  const { request, login, file, account } = await setup();
-  const cookie = await login();
-  const retained = await request("/ws", cookie);
-  if (!retained || retained instanceof Response)
-    throw new Error("Missing session");
-  account.id = 43;
-  account.login = "Newcomer";
-  const next = join(dirname(dirname(file)), "next");
-  await writeFile(next, JSON.stringify({ ...settings, members: [42, 43] }), {
-    mode: 0o600,
-  });
-  const stat = fs.fstatSync;
-  const swap = spyOn(fs, "fstatSync").mockImplementationOnce(((fd: number) => {
-    fs.renameSync(next, file);
-    return stat(fd);
-  }) as typeof fs.fstatSync);
-  try {
-    const added = await login();
-    expect(await request("/ws", added)).toMatchObject({ github: "Newcomer" });
-    expect(swap).toHaveBeenCalled();
-    expect(retained.revoked.aborted).toBe(false);
-    expect(await request("/ws", cookie)).toBe(retained);
-  } finally {
-    swap.mockRestore();
-  }
-});
+test.each(["new file", "unlinked inode"])(
+  "an atomic membership update keeps an existing session when the path shows the %s",
+  async (pathState) => {
+    const { request, login, file, account } = await setup();
+    const cookie = await login();
+    const retained = await request("/ws", cookie);
+    if (!retained || retained instanceof Response)
+      throw new Error("Missing session");
+    account.id = 43;
+    account.login = "Newcomer";
+    const next = join(dirname(dirname(file)), "next");
+    await writeFile(next, JSON.stringify({ ...settings, members: [42, 43] }), {
+      mode: 0o600,
+    });
+    const stat = fs.fstatSync;
+    const lookup = spyOn(fs, "lstatSync");
+    const swap = spyOn(fs, "fstatSync").mockImplementationOnce(((
+      fd: number,
+    ) => {
+      fs.renameSync(next, file);
+      const opened = stat(fd);
+      if (pathState === "unlinked inode") {
+        // Linux can still report the unlinked inode by name during rename.
+        expect(opened.nlink).toBe(0);
+        lookup.mockImplementationOnce(((path: fs.PathLike) => {
+          expect(path).toBe(file);
+          return opened;
+        }) as typeof fs.lstatSync);
+      }
+      return opened;
+    }) as typeof fs.fstatSync);
+    try {
+      const added = await login();
+      expect(await request("/ws", added)).toMatchObject({ github: "Newcomer" });
+      expect(swap).toHaveBeenCalled();
+      expect(retained.revoked.aborted).toBe(false);
+      expect(await request("/ws", cookie)).toBe(retained);
+    } finally {
+      swap.mockRestore();
+      lookup.mockRestore();
+    }
+  },
+);
 
 test("the public origin is exact, return links stay local and secrets must be private", async () => {
   const { file, stop, begin, request } = await setup();
