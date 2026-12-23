@@ -990,6 +990,33 @@ async function withPublishedLane(check: (lane: Awaited<ReturnType<typeof publish
 	});
 }
 
+test.each(["status", "push"])("a rollback supersedes an older confirmation even when Git config is locked (%s)", async state => {
+	await withPublishedLane(async lane => {
+		const { git, remote, folder, path, branch, ref, original, run } = lane;
+		lane.reclaim(true);
+		await run("git commit -qm accepted --allow-empty && git push -q");
+		expect(git(remote, "rev-parse", ref)).not.toBe(original);
+		const changed = git(folder, "commit-tree", original + "^{tree}", "-p", original, "-m", "teammate rewrite");
+		git(folder, "push", "-q", "--force", "origin", changed + ":" + ref);
+		expect(git(folder, "rev-parse", "refs/remotes/origin/" + branch)).toBe(changed);
+		const outbox = join(path, ".git", "neuve-outbox");
+		const lock = join(outbox, "config.lock");
+		await writeFile(lock, "in use");
+		const first = await run("git commit -qm rejected --allow-empty && git push -q");
+		expect(first).toContain("The host could not push");
+		expect(git(outbox, "rev-parse", ref)).toBe(changed);
+		expect(await readFile(lock, "utf8")).toBe("in use");
+		await rm(lock);
+		const later = git(folder, "commit-tree", original + "^{tree}", "-p", changed, "-m", "teammate advances");
+		git(folder, "push", "-q", "origin", later + ":" + ref);
+		const command = state === "push" ? "git commit -qm ordinary --allow-empty && git push -q" : "git status --short";
+		const output = await run("git reset -q --hard " + changed + " && " + command);
+		expect(git(remote, "rev-parse", ref)).toBe(later);
+		if (state === "push") expect(output).toContain("The host could not push");
+		else expect(output).toBe("");
+	});
+});
+
 test.each(["same worker", "restart", "coordinator change", "holder change"])("a refused push stays refused when the guest cannot write either ref (%s)", async state => {
 	await withPublishedLane(async lane => {
 		const { git, remote, path, ref, original, branch, run } = lane;
@@ -1080,7 +1107,7 @@ test.each(["free", "occupied"])("a failed mirror write leaves an unchecked updat
 	});
 });
 
-test.each(["ordinary", "ordinary after restart", "rewrite", "rewrite after restart"])("an unwritable decision leaves a push unchecked (%s)", async state => {
+test.each(["ordinary", "ordinary after restart", "unreadable log", "rewrite", "rewrite after restart"])("an unwritable decision leaves a push unchecked (%s)", async state => {
 	await withPublishedLane(async lane => {
 		const { git, remote, path, ref, original, marker, run } = lane;
 		const rewrite = state.startsWith("rewrite");
@@ -1096,6 +1123,18 @@ test.each(["ordinary", "ordinary after restart", "rewrite", "rewrite after resta
 		expect(git(remote, "rev-parse", ref)).toBe(original);
 		await rm(marker + ".tmp", { recursive: true });
 		await rm(join(path, ".git", "neuve-outbox", "config.lock"));
+		if (state === "unreadable log") {
+			const file = join(path, ".git", "neuve-outbox", "logs", ref);
+			await rename(file, file + ".saved");
+			await mkdir(file);
+			const retry = await run("echo command-complete");
+			expect(retry).toContain("command-complete");
+			expect(retry).toContain("Could not read the push outbox");
+			expect(retry).not.toContain("Nothing ran");
+			expect(git(remote, "rev-parse", ref)).toBe(original);
+			await rm(file, { recursive: true });
+			await rename(file + ".saved", file);
+		}
 		if (state === "rewrite") {
 			const retry = await run("echo command-complete");
 			expect(retry).toContain("command-complete");
@@ -1316,6 +1355,7 @@ test.each([
 				if (scenario === "conflict reflog" || scenario === "unreadable reflog") {
 					expect(result.ok).toBe(false);
 					expect(existsSync(join(path, "read-back"))).toBe(false);
+					if (scenario === "unreadable reflog") expect(!result.ok && result.error.message).toContain("Nothing ran. Could not read the push outbox");
 					expect(git(outbox, "rev-parse", ref)).toBe(queued);
 					if (orphan) {
 						expect(git(path, "rev-parse", recovered)).toBe(head);

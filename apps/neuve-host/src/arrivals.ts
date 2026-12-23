@@ -129,7 +129,7 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 			continue;
 		}
 		if (!resuming && old !== "refused" && !await hold(ref, tip)) {
-			output.push(`The host could not record the push to ${branch}, so it did not check or send it. It stays queued.`);
+			output.push(`The host could not record the push to ${branch}, so it did not check or send it. The next check may send it or ask you to push again.`);
 			continue;
 		}
 		const held = resuming ? undefined : await holder(cwd).then(held => ({ held }), () => undefined);

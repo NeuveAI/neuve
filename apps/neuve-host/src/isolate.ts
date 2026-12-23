@@ -589,24 +589,37 @@ export const OUTBOX_SCRIPT = [
 	'		read -r old new rest <<EOF',
 	'$last',
 	'EOF',
-	// Git may append a rollback to a partial line. Its message names the base of this exact entry.
-	'		base=${mark##*\tneuve rollback }',
-	'		if [ "$base" = "$mark" ]; then base=${mark#* }; base=${base%% *}; fi',
-	'		if [ "$last" = "$mark" ] && [ "$base" = "$tip" ] && [ -z "${end-}" ]; then continue; fi',
+	// Git can append a rollback to a torn line, then fail to save the confirmation in config.
+	'		if [ -z "${end-}" ]; then',
+	'			if [ "${last##*\tneuve rollback }" = "$tip" ]; then continue; fi',
+	'			if [ "$new" = "$tip" ]; then case "$mark" in ("$last"*) continue ;; esac; fi',
+	'		fi',
 	'		if [ -n "${3-}" ]; then',
 	'			if [ "$new" != "$tip" ] || [ -n "$end" ] || [ "$offset" != "$mark" ]; then',
 	'				report_interruption',
 	'				continue',
 	'			fi',
 	'		fi',
-	'		[ "$new" = "$tip" ] || continue',
+	// A complete push can follow a torn entry on the same line. Save it and ask for a retry.
+	'		if [ "$new" != "$tip" ]; then',
+	'			case "$last" in',
+	'				(*" $tip "*"\tpush") [ -e "$lock" ] || [ -L "$lock" ] || printf "%s %s refused\\n" "$ref" "$tip" ;;',
+	'			esac',
+	'			continue',
+	'		fi',
 	'		if [ "$offset" != "$mark" ]; then',
 	// The lock owner may just have finished writing the interrupted record.
 	'			[ "${#old}" = "${#tip}" ] || continue',
 	'			printf "%s %s %0*d\\n" "$ref" "$tip" "${#tip}" 0',
 	'			continue',
 	'		fi',
-	'		if [ -n "$mark" ] && grep -qxF -- "$mark" "$log"; then',
+	// Only a rollback after the confirmed entry can change the base for a later push.
+	`		base=$(LC_ALL=C MARK="$mark" awk '
+			$0 == ENVIRON["MARK"] { base = $2 }
+			(base != "" || ENVIRON["MARK"] == "") && /\tneuve rollback [0-9a-f]+$/ { base = $NF }
+			END { print base }
+		' "$log") || exit 1`,
+	'		if [ -n "$base" ]; then',
 	'			old=$base',
 	'		elif [ -n "$mark" ]; then',
 	// A saved commit alone can suppress a replay. Only a matching log entry can establish a rewrite.
@@ -2246,7 +2259,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			const result = await run([...cli, "exec", this.name, "sh", "-c", OUTBOX_SCRIPT, "sh", cwd, ...args, refused], undefined, signal);
 			if (result.code !== 0) {
 				log("warn", "isolate.outbox.unread", { chat: this.chat, cwd, stderr: result.stderr.trim() });
-				if (resuming) throw new Error("Could not check pending pushes before resuming the lane.");
+				if (resuming) throw new UnrecoveredPush("Could not read the push outbox. Ask the operator to check it.");
 				output.push({ text: "\nCould not read the push outbox.\n" });
 				return;
 			}
