@@ -16,17 +16,20 @@ const REPEATS = 5;
 const STEPS = 10;
 
 /**
- * Holds the repeats to a limit. The lowest of each count is the interaction's own: a presence
- * update or a late page of history that lands in one repeat only adds to it, and work the
- * interaction causes is in every one.
+ * Holds each named interaction's repeats to its limit, and reports every one that is over. The
+ * lowest of each count is the interaction's own: a presence update or a late page of history that
+ * lands in one repeat only adds to it, and work the interaction causes is in every one.
  */
-function hold(name: string, runs: Counts[], { why: _, ...limit }: Limit) {
-	console.log(`[counts] ${name} ${runs.map((run) => JSON.stringify(run)).join(" ")}`);
-	const lowest = (key: keyof Counts) => Math.min(...runs.map((run) => run[key]));
-	// A counter that stopped counting would sit under every limit.
-	const wrong = (Object.keys(limit) as (keyof Counts)[])
-		.filter((key) => lowest(key) === 0 || lowest(key) > limit[key])
-		.map((key) => `${key}: ${lowest(key)}, not from 1 to ${limit[key]}`);
+function hold(interactions: { [name in keyof typeof LIMITS]?: Counts[] }) {
+	const wrong = Object.entries(interactions).flatMap(([name, runs]) => {
+		console.log(`[counts] ${name} ${runs.map((run) => JSON.stringify(run)).join(" ")}`);
+		const { why: _, ...limit }: Limit = LIMITS[name as keyof typeof LIMITS];
+		return (Object.keys(limit) as (keyof Counts)[]).flatMap((key) => {
+			const lowest = Math.min(...runs.map((run) => run[key]));
+			// A counter that stopped counting would sit under every limit.
+			return lowest === 0 || lowest > limit[key] ? `${name} ${key}: ${lowest}, not from 1 to ${limit[key]}` : [];
+		});
+	});
 	expect(wrong).toEqual([]);
 }
 
@@ -59,29 +62,28 @@ describeAce("What Ace's interactions cost", (use, ace) => {
 		const runs: Counts[] = [];
 		for (let turn = 0; turn < REPEATS; turn++)
 			await use(async (page) => void runs.push(await page.cost(() => openLong(page))))();
-		hold("open", runs, LIMITS.open);
+		hold({ open: runs });
 	});
 
 	test("switching away from a long channel and back", use(async (page) => {
 		await openLong(page);
 		const away: Counts[] = [];
 		const back = await repeat(page, () => openLong(page), async () => void away.push(await page.cost(() => openShort(page))));
-		hold("away", away, LIMITS.away);
-		hold("back", back, LIMITS.back);
+		hold({ away, back });
 	}));
 
 	test("opening a menu", use(async (page) => {
-		hold("menu", await repeat(page, () => page.press("button", "New tab"), () => page.key("Escape")), LIMITS.menu);
+		hold({ menu: await repeat(page, () => page.press("button", "New tab"), () => page.key("Escape")) });
 	}));
 
 	test("opening the command palette", use(async (page) => {
-		hold("palette", await repeat(page, () => page.palette(), () => page.key("Escape")), LIMITS.palette);
+		hold({ palette: await repeat(page, () => page.palette(), () => page.key("Escape")) });
 	}));
 
 	test("dragging a pane's edge", use(async (page) => {
 		await page.press("button", "Split right");
 		await page.find("tab", "Blank");
-		hold("drag", await repeat(page, (turn) => page.drag("separator", "Resize columns", turn % 2 ? -4 : 4, STEPS)), LIMITS.drag);
+		hold({ drag: await repeat(page, (turn) => page.drag("separator", "Resize columns", turn % 2 ? -4 : 4, STEPS)) });
 	}));
 
 	// Last: the reply it starts streams until Ace stops.
@@ -102,11 +104,12 @@ describeAce("What Ace's interactions cost", (use, ace) => {
 			await Bun.sleep(200);
 			return page.tab.evaluate<boolean>(`document.body.textContent.includes("start")`);
 		});
-		hold("type", await repeat(page, async () => {
+		const type = await repeat(page, async () => {
 			for (let step = 0; step < STEPS; step++) {
 				await stream();
 				await page.type("x");
 			}
-		}), LIMITS.type);
+		});
+		hold({ type });
 	}));
 });

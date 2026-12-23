@@ -208,8 +208,13 @@ export class Page {
 		return { ...last, nodes };
 	}
 
-	/** What `interaction` costs, from one rest to the next. */
+	/**
+	 * What `interaction` costs, from one rest to the next. Chrome runs the page four times slower
+	 * from here on: React draws an extra frame between two updates only where the processor is quick
+	 * enough, and the count must not depend on that.
+	 */
 	async cost(interaction: () => Promise<unknown>): Promise<Counts> {
+		await this.tab.send("Emulation.setCPUThrottlingRate", { rate: 4 });
 		const before = await this.rest();
 		await interaction();
 		const after = await this.rest();

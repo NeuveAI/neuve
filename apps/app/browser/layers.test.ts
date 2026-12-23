@@ -46,6 +46,7 @@ describeAce("Ace's layers", (use) => {
 		await page.press("button", "Channel other");
 		await page.gone("menu");
 		await page.focuses("button", "New tab");
+		await page.rest();
 		expect(await page.all("tab", "short")).toHaveLength(1);
 	}));
 
@@ -96,6 +97,7 @@ describeAce("Ace's layers", (use) => {
 		await openPermissions(page);
 		await page.press("button", "Close toast");
 		await page.gone("button", "Close toast");
+		await page.rest();
 		expect(await page.all("dialog", "Permissions")).toHaveLength(1);
 	}));
 
