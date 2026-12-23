@@ -134,18 +134,27 @@ export function useFolderPicker({ title, start, onChoose, onError }: FolderChoic
 			}}
 		/>
 	);
-	return { pick, palette };
+	return { pick, palette, close };
 }
 
-/** A button that asks for a folder on the host. */
-export function ChooseFolder({ title, start, onChoose, onError, ...props }:
+/** A button that asks for a folder on the host. Disabling it drops an answer still to come. */
+export function ChooseFolder({ title, start, onChoose, onError, disabled, ...props }:
 	& Omit<ComponentProps<typeof Button>, "title" | "onClick" | "onError">
 	& FolderChoice)
 {
-	const { pick, palette } = useFolderPicker({ title, start, onChoose, onError });
+	const { pick, palette, close } = useFolderPicker({ title, start, onChoose, onError });
+	useEffect(() => {
+		if (disabled) close();
+	}, [disabled]);
 	return (
 		<>
-			<Button type="button" variant="outline" onClick={(event) => void pick(event.currentTarget)} {...props} />
+			<Button
+				type="button"
+				variant="outline"
+				disabled={disabled}
+				onClick={(event) => void pick(event.currentTarget)}
+				{...props}
+			/>
 			{palette}
 		</>
 	);

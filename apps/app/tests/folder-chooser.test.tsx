@@ -316,6 +316,34 @@ test("a folder being saved locks its whole row, and a refused save keeps the dra
 	expect(locked()).toEqual([false, false, false]);
 });
 
+test.each([["a folder", "/Volumes/LaCie Blu"], ["no display", false]] as const)(
+	"a reset made while the system dialog is open stands when the dialog later answers with %s",
+	async (_, late) => {
+		const answer = later<string | false>();
+		picked = answer.promise;
+		const saved: string[] = [];
+		const saving = later<void>();
+		await show(
+			<FolderRow
+				label="Storage folder"
+				reset
+				saved="/Volumes/Work"
+				onSave={async (value) => {
+					saved.push(value);
+					await saving.promise;
+				}}
+			/>,
+		);
+		await click("Choose storage folder…");
+		await click("Use default");
+		await answer.release(late);
+		await saving.release();
+		expect(saved).toEqual([""]);
+		expect(at()).toBeUndefined();
+		expect(asked("folders")).toEqual([]);
+	},
+);
+
 test.each([["the system dialog", "/"], ["the list", false]] as const)(
 	"a clone's folder chosen in %s keeps the repository's name and waits for Clone",
 	async (_, answer) => {
