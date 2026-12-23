@@ -3546,8 +3546,11 @@ for (const legacy of [false, true]) {
 		await agent.until("message", event => event.text === text);
 		await until(() => fixture.channel.isIdle());
 		const messages = agent.of("message").filter(event => event.text === text);
-		expect(messages).toEqual([expect.objectContaining({ author: OWNER })]);
-		expect(JSON.stringify([build, messages])).not.toContain("Ánh Nguyễn");
+		expect(messages).toHaveLength(1);
+		const { label, ...message } = messages[0]!;
+		expect(message.author).toBe(OWNER);
+		expect(label).toBe(legacy ? undefined : "Ánh Nguyễn");
+		expect(JSON.stringify([build, message])).not.toMatch(/Ánh Nguyễn|New name/);
 		expect(seen.filter(prompt => prompt.endsWith(": " + text))).toEqual([(legacy ? "A teammate" : "Ánh Nguyễn") + ": " + text]);
 	});
 }
