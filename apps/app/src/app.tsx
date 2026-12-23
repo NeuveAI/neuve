@@ -1,3 +1,4 @@
+import { atom, useAtom } from "jotai";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import {
@@ -379,7 +380,7 @@ export function App() {
 	const [pins, setPins] = useLocalStorage<string[]>("ace:pinned-channels", []);
 	// Welcome shows once on first run.
 	const [offered, setOffered] = useLocalStorage("ace:team-setup", false);
-	const [welcoming, setWelcoming] = useState(false);
+	const [welcoming, setWelcoming] = useAtom(useMemo(() => atom(false), []));
 	// Joining or inviting to a deployed directory, which needs the team secret.
 	const [teaming, setTeaming] = useState<boolean | "inviting" | Invite>(false);
 	const [returning, setReturning] = useState<Section>();
@@ -479,9 +480,10 @@ export function App() {
 	const initialAddress = new URL(location.href);
 	// Until the channel a hosted service's address names opens, no other channel stands in for it: a
 	// message typed there would reach people the link didn't name.
-	const [link, setLink] = useState<"opening" | "missing" | "invalid" | undefined>(
-		() => hosted && initialAddress.searchParams.has("channel") ? "opening" : undefined,
-	);
+	const [link, setLink] = useAtom(useMemo(() =>
+		atom<"opening" | "missing" | "invalid" | undefined>(
+			hosted && initialAddress.searchParams.has("channel") ? "opening" : undefined,
+		), []));
 	const initialSelection = useRef<URL | undefined>(
 		initialAddress.searchParams.has("project") || initialAddress.searchParams.has("channel") || ["#dashboard", "#channels", "#issues", "#prs"].includes(initialAddress.hash)
 			? initialAddress : undefined,
@@ -529,7 +531,7 @@ export function App() {
 		setAll(false);
 		setLink(undefined);
 		initialSelection.current = undefined;
-	}, [loaded, available, channels, hello.host, setProject, setSelected, setPage, setAll]);
+	}, [loaded, available, channels, hello.host, setProject, setSelected, setPage, setAll, setLink]);
 	const listings = new Map(channels.map((channel) => [channel.id, channel]));
 	const byId = useMemo(() => {
 		const values = new Map<string, AppProject>();
@@ -589,7 +591,7 @@ export function App() {
 	// them, since its fields hold unsaved input.
 	const covered = !!settings || !!teaming || directoryDialog || teammate;
 	const welcome = !hosted && !offered && connected && !current && (welcoming || !covered);
-	if (welcoming !== welcome) setWelcoming(welcome);
+	useEffect(() => setWelcoming(welcome), [welcome, setWelcoming]);
 	const teamModels = useTeamModels(connected);
 	const modelless = hosted && teamModels.models?.length === 0;
 	const startable = connected && (!hosted || !!teamModels.models?.length);
@@ -1509,7 +1511,7 @@ export function App() {
 						onClose={() => setSettings(false)}
 					/>
 				)}
-				{welcoming && (
+				{welcome && (
 					<Welcome
 						github={hello.github}
 						onClose={() => setOffered(true)}

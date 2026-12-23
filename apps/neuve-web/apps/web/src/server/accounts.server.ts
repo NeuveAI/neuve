@@ -2,8 +2,10 @@ import { AccountStore, type AccountStatus } from "@neuve/runtime"
 
 /** The full set now, then the full set on each change. */
 export interface AccountStatusSource {
-  current(): readonly AccountStatus[]
-  subscribe(listener: (statuses: readonly AccountStatus[]) => void): () => void
+  current: () => readonly AccountStatus[]
+  subscribe: (
+    listener: (statuses: readonly AccountStatus[]) => void
+  ) => () => void
 }
 
 const empty: AccountStatusSource = {

@@ -324,6 +324,9 @@ test("a first run keeps what it holds while Settings opens over it", async () =>
 	await settle();
 	expect(layers()).toEqual(["Welcome to Neuve", "Settings"]);
 	expect(document.activeElement?.closest("[aria-hidden=true]")).toBeNull();
+	// Settings shows the same row, which holds its own words.
+	expect([...document.querySelectorAll<HTMLInputElement>("input[placeholder='https://team.example.com']")].map(({ value }) => value).sort())
+		.toEqual(["", "https://team.exam"]);
 	await click("Close");
 	await settle();
 	expect(layers()).toEqual(["Welcome to Neuve"]);
