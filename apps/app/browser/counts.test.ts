@@ -21,16 +21,18 @@ const MOVES = 10;
  * Holds each named interaction's repeats to its limit, and reports every one that is over. The
  * lowest of each count is the interaction's own: a presence update or a late page of history that
  * lands in one repeat only adds to it, and work the interaction causes is in every one. Only the
- * later half is judged, so a cost that grows with each repeat is seen grown.
+ * later half is judged, so a cost that grows with each repeat is seen grown. Nodes do not vary, so
+ * their highest is held.
  */
 function hold(interactions: { [name in keyof typeof LIMITS]?: Counts[] }) {
 	const wrong = Object.entries(interactions).flatMap(([name, runs]) => {
 		console.log(`[counts] ${name} ${runs.map((run) => JSON.stringify(run)).join(" ")}`);
 		const { why: _, ...limit }: Limit = LIMITS[name as keyof typeof LIMITS];
 		return (Object.keys(limit) as (keyof Counts)[]).flatMap((key) => {
-			const lowest = Math.min(...runs.slice(runs.length / 2).map((run) => run[key]));
+			const counts = runs.map((run) => run[key]);
+			const count = key === "nodes" ? Math.max(...counts) : Math.min(...counts.slice(counts.length / 2));
 			// A counter that stopped counting would sit under every limit.
-			return lowest === 0 || lowest > limit[key] ? `${name} ${key}: ${lowest}, not from 1 to ${limit[key]}` : [];
+			return count === 0 || count > limit[key] ? `${name} ${key}: ${count}, not from 1 to ${limit[key]}` : [];
 		});
 	});
 	expect(wrong).toEqual([]);

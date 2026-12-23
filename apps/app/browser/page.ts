@@ -35,8 +35,8 @@ export class Page {
 	private constructor(readonly tab: Tab) {}
 
 	/**
-	 * Opens Ace signed in and at rest, with the short channel in front. The window's size is fixed,
-	 * so no screen enters a count.
+	 * Opens Ace signed in and at rest, with the short channel in front. The window's size and
+	 * the motion preference are fixed, so neither the screen nor the system's settings enter a count.
 	 */
 	static async open(browser: Browser, url: string): Promise<Page> {
 		const tab = await browser.open("about:blank", `${HOST};${COUNTER}`);
@@ -53,6 +53,7 @@ export class Page {
 		tab.on("Network.dataReceived", ({ requestId, dataLength }) => {
 			if (code.has(requestId)) page.loaded += Number(dataLength);
 		});
+		await tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
 		await page.size(800);
 		await tab.navigate(url);
 		await page.press("link", "Channels");
