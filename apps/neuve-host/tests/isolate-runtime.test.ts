@@ -1,6 +1,6 @@
 import { expect, onTestFinished, spyOn, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -116,6 +116,81 @@ test.each(["pid", "machine.json"])("a damaged KVM %s blocks its own chat without
 	if (!call.ok) expect(call.error.message).toMatch(/guest.*nothing ran.*disk.*operator/i);
 	await expect(set.close()).rejects.toThrow(/chat 1/i);
 	expect(await readFile(join(broken, "disk.qcow2"), "utf8")).toBe("only draft");
+});
+
+test.each(["verification", "idle", "close", "creation", "creation then idle", "boot", "boot then idle"])("a confirmed forced KVM stop at %s releases the place and fails the close receipt", async stage => {
+	const root = await realpath(await mkdtemp(join(tmpdir(), "guest-place-")));
+	onTestFinished(() => rm(root, { recursive: true, force: true }));
+	await mkdir(join(root, ".git"));
+	const container = { root, acceleration: "kvm" as const };
+	const runtime = isolateRuntime(container);
+	const creating = stage.startsWith("creation");
+	let inspected = false;
+	runtime.state = async () => {
+		if (stage === "boot then idle" && inspected) throw new Error("Cannot verify the guest exited");
+		inspected = true;
+		return creating ? "missing" : stage.startsWith("boot") ? "stopped" : "running";
+	};
+	runtime.verify = async () => { throw new Error("Guest kernel verification failed"); };
+	const forced = "echo 'forced' >&2; exit 4";
+	const immediate = ["verification", "creation", "boot"].includes(stage);
+	const stop = immediate ? forced : "exit 1";
+	runtime.cli = ["sh", "-c", creating ? 'case "$0" in create|start) exit 0 ;; esac; ' + stop : stop];
+	const mock = spyOn(runtimes, "isolateRuntime").mockReturnValue(runtime);
+	onTestFinished(() => mock.mockRestore());
+	const events: string[] = [];
+	const grant = await open("/dev/null", "r");
+	onTestFinished(() => grant.close());
+	let releases = 0;
+	let refusal: unknown;
+	const set = isolates({ root, project: root, channel: "channel", container,
+		log: (_, event, fields) => {
+			events.push(event);
+			if (event === "isolate.unavailable") refusal = fields?.message;
+		},
+		async admit() { return { descriptor: grant.fd, release() { releases++; } }; },
+	});
+	expect((await set.env(root, 1).exec("false", {}, BACKGROUND_CONTEXT)).ok).toBe(false);
+	expect(refusal).toContain(stage.startsWith("boot") ? "Guest launch failed" : "Guest kernel verification failed");
+	if (stage === "boot") expect(refusal).toContain("forced");
+	expect(releases).toBe(immediate ? 1 : 0);
+	runtime.cli[2] = forced;
+	if (stage.endsWith("idle")) {
+		runtime.state = async () => "running";
+		await set.idle(1);
+		expect(releases).toBe(1);
+	}
+	if (stage !== "close") runtime.state = async () => "stopped";
+	const errors: unknown[] = [];
+	await set.close(2_000).catch(error => { errors.push(error); });
+	recordClose(root, errors);
+	expect(() => confirmClose(root, process.pid)).toThrow(/forced.*chat 1/i);
+	expect(events).toContain("isolate.stop.forced");
+	expect(releases).toBe(1);
+});
+
+test("recovery continues after a confirmed forced stop but still reports it on close", async () => {
+	const root = await realpath(await mkdtemp(join(tmpdir(), "guest-resume-")));
+	onTestFinished(() => rm(root, { recursive: true, force: true }));
+	const channel = "channel";
+	const container = { root, acceleration: "kvm" as const };
+	const runtime = isolateRuntime(container);
+	runtime.list = async () => [1, 2].map(chat => ({
+		configuration: { id: isolateName(channel, chat), labels: { "neuve.channel": channel, "neuve.chat": String(chat) } },
+		status: { state: "running" },
+	}));
+	runtime.cli = ["sh", "-c", 'case "$3" in *-1) exit 4 ;; *-2) exit 0 ;; *) exit 1 ;; esac'];
+	const mock = spyOn(runtimes, "isolateRuntime").mockReturnValue(runtime);
+	onTestFinished(() => mock.mockRestore());
+	const events: string[] = [];
+	const set = isolates({ root, project: root, channel, container, log: (_, event, fields) => { events.push(event + ":" + fields?.chat); } });
+	await set.recover();
+	expect(events).toEqual(["isolate.stop.forced:1", "isolate.recovered:2"]);
+	await expect(set.close(2_000)).rejects.toThrow(/forced.*chat 1/i);
+	runtime.cli[2] = "exit 1";
+	const next = isolates({ root, project: root, channel, container, log() {} });
+	await expect(next.recover()).rejects.toThrow();
+	await next.close(2_000);
 });
 
 test.each(["refused", "timed out"])("a KVM stop that %s cannot produce a clean worker receipt", async outcome => {

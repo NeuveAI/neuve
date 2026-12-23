@@ -285,7 +285,10 @@ async function run(argv: string[], cwd?: string, signal?: AbortSignal): Promise<
 
 
 async function must(argv: string[], cwd?: string, signal?: AbortSignal): Promise<string> {
-	const result = await run(argv, cwd, signal);
+	return checked(argv, await run(argv, cwd, signal));
+}
+
+function checked(argv: string[], result: Run): string {
 	if (result.code !== 0) {
 		throw new Error(`${argv.slice(0, 3).join(" ")} failed: ${result.stderr.trim() || `exit ${result.code}`}`);
 	}
@@ -300,7 +303,10 @@ async function guestCall(runtime: ReturnType<typeof isolateRuntime>, args: strin
 	if (place?.descriptor === undefined) throw new Error("A hosted guest requires an agent grant.");
 	const child = Bun.spawn([...command, String(process.pid)], { stdio: ["ignore", "ignore", "pipe", place.descriptor] });
 	const [stderr, code] = await Promise.all([tail(child.stderr), child.exited]);
-	if (code !== 0) throw new Error(`Guest launch failed: ${stderr.trim() || `exit ${code}`}`);
+	if (code !== 0) {
+		const message = `Guest launch failed: ${stderr.trim() || `exit ${code}`}`;
+		throw code === 4 ? new ForcedStop(message) : new Error(message);
+	}
 	return "";
 }
 
@@ -381,8 +387,8 @@ export function cloneScript(mirror: string, published?: { branch: string; tip: s
 	].join("\n");
 }
 
-// Git can skip inaccessible directories or ignore rules and still succeed. Keep ignored folders out of the scan.
-const CHECK_WORK_ACCESS = 'git ls-files --others --ignored --exclude-standard --directory > /dev/null 2> "$scratch/error" && [ ! -s "$scratch/error" ] || { cat "$scratch/error" >&2; exit 1; }';
+// Git can skip an untracked directory or reuse a tracked blob on denied access. Check both scans before staging.
+const CHECK_WORK_ACCESS = '{ git ls-files --others --ignored --exclude-standard --directory && git diff-files --name-only; } > /dev/null 2> "$scratch/error" && [ ! -s "$scratch/error" ] || { cat "$scratch/error" >&2; exit 1; }';
 
 /**
  * The shell script that saves the clone at `$1`, whose host mirror is mounted at `$2`, as one commit
@@ -920,10 +926,29 @@ async function channelChats(channel: string, container: Container, running: bool
 }
 
 class InvalidGuest extends Error {}
+class ForcedStop extends Error {}
 
 export function isolates({ root, channel, project, lanes, shared = [], container = localContainer, ping = PING_INTERVAL, door, admit, checkCommand, planRef, neuve, log }: IsolateOptions): Isolates {
 	const runtime = isolateRuntime(container);
 	const { cli } = runtime;
+	const forced = new Set<number>();
+	function noteForced(chat: number) {
+		forced.add(chat);
+		log("warn", "isolate.stop.forced", { chat, isolate: isolateName(channel, chat) });
+	}
+
+	/** KVM exit 4 confirms the guest exited after escalation. Release its place but fail this worker's receipt. */
+	async function stopGuest(chat: number, signal: AbortSignal, args = ["stop", "--time", "1", isolateName(channel, chat)]) {
+		const command = [...cli, ...args];
+		const result = await run(command, undefined, signal);
+		if (runtime.kvm && result.code === 4) {
+			noteForced(chat);
+			return false;
+		}
+		checked(command, result);
+		return true;
+	}
+
 	const hosted = typeof container === "object";
 	const unavailable = "This chat's isolate could not start, so nothing ran. " + (hosted
 		? "Check the hosted VM runtime." : container === "docker"
@@ -1083,7 +1108,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				const started = performance.now();
 				const signal = AbortSignal.any([this.#cut.signal, closing.signal]);
 				const place = this.#place ?? await admit?.({ chat: this.chat, folder: project, command: `${runtime.name} exec ${this.name}`, signal });
-				let state: string;
+				let state: string | undefined;
 				try {
 					signal.throwIfAborted();
 					state = await this.#state(signal);
@@ -1092,6 +1117,14 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					else if (state !== "running") await guestCall(runtime, ["start", this.name], place, signal);
 					this.#place = place;
 				} catch (error) {
+					if (error instanceof ForcedStop) {
+						noteForced(this.chat);
+						this.#place = undefined;
+					} else if (runtime.kvm && state === "stopped") {
+						// A failed boot may leave QEMU running if its cleanup could not confirm exit.
+						const after = await this.#state(signal).catch(() => undefined);
+						this.#place = after === "missing" || after === "stopped" ? undefined : place;
+					}
 					// A later inspection failure does not release a VM still serving another call.
 					if (!this.#place) await place?.release();
 					throw error;
@@ -1100,7 +1133,9 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					try {
 						if (state !== "missing") await runtime.verify(this.name, args => must([...cli, ...args], undefined, signal));
 					} catch (error) {
-						await must([...cli, "stop", "--time", "1", this.name], undefined, signal).then(() => this.#release(), () => {});
+						await stopGuest(this.chat, signal).then(() => this.#release(), failure => {
+							log("warn", "isolate.stop.failed", { chat: this.chat, isolate: this.name, message: String(failure) });
+						});
 						throw error;
 					}
 					// A VM made by an earlier build lacks this build's server script.
@@ -1135,7 +1170,14 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				...shared.filter(({ source }) => existsSync(source)),
 			];
 			await runtime.create(root, { name: this.name, memory: MEMORY, channel, chat: this.chat, image, mounts },
-				(args, cleanup) => guestCall(runtime, args, place, cleanup ?? signal));
+				async (args, cleanup) => {
+					if (!runtime.kvm || !cleanup) return guestCall(runtime, args, place, cleanup ?? signal);
+					// A failed creation keeps its place until removal confirms the new guest exited.
+					this.#place = place;
+					await stopGuest(this.chat, cleanup, args);
+					this.#place = undefined;
+					return "";
+				});
 			log("info", "isolate.create", { chat: this.chat, isolate: this.name, image, runtime: runtime.name });
 		}
 
@@ -2096,8 +2138,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 						if (await Promise.race([child.exited.then(() => true), Bun.sleep(STOP_WAIT).then(() => false)]) === false) child.kill();
 					}
 					// A server that died leaves its VM running, so the VM's own state decides.
-					if (await this.#state(this.#cut.signal) === "running") {
-						await must([...cli, "stop", "--time", "1", this.name], undefined, this.#cut.signal);
+					if (await this.#state(this.#cut.signal) === "running" && await stopGuest(this.chat, this.#cut.signal)) {
 						log("info", "isolate.stop", { chat: this.chat, isolate: this.name, ms: Math.round(performance.now() - started) });
 					}
 					await this.#release();
@@ -2247,6 +2288,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					if (runtime.kvm) failures.push(`Could not confirm a clean stop for chat ${each.chat}. Keep the guest disk and verify its drafts.`);
 				}
 			}));
+			for (const chat of forced) failures.push(`Forced stop for chat ${chat}. Keep the guest disk and verify its drafts.`);
 			if (failures.length) throw new Error(failures.join(" "));
 		},
 		repository: project,
@@ -2269,8 +2311,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		},
 		async recover() {
 			for (const chat of await channelChats(channel, container, true, closing.signal, log)) {
-				await must([...cli, "stop", "--time", "1", isolateName(channel, chat)], undefined, closing.signal);
-				log("info", "isolate.recovered", { chat, isolate: isolateName(channel, chat) });
+				if (await stopGuest(chat, closing.signal)) log("info", "isolate.recovered", { chat, isolate: isolateName(channel, chat) });
 			}
 		},
 		async landed(ref) {

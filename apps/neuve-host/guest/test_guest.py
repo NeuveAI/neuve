@@ -164,6 +164,41 @@ class Isolation(unittest.TestCase):
             (proc / "cmdline").write_bytes(b"qemu\0-pidfile\0/not-this-guest/pid\0")
             self.assertEqual(guest.inspect(self.path)["status"]["state"], "stopped")
 
+    @unittest.skipIf(os.geteuid() == 0, "root can read files regardless of mode")
+    def test_denied_metadata_only_blocks_its_own_chat(self):
+        machine = self.path / "machine.json"
+        machine.write_text(json.dumps(dict(self.spec, user="agent")))
+        (self.path / "disk.qcow2").write_bytes(b"draft")
+        for record in [machine, self.path / "pid"]:
+            with self.subTest(record=record.name):
+                record.touch()
+                record.chmod(0)
+                try:
+                    with redirect_stdout(io.StringIO()) as output:
+                        guest.run([str(self.root), "kvm", "list", "channel"])
+                    self.assertEqual(json.loads(output.getvalue())[0]["status"]["state"], "unavailable")
+                    with self.assertRaises(guest.InvalidGuest):
+                        guest.run([str(self.root), "kvm", "remove", self.name])
+                finally:
+                    record.chmod(0o600)
+        self.assertEqual((self.path / "disk.qcow2").read_bytes(), b"draft")
+
+    def test_forced_boot_cleanup_keeps_the_original_diagnostic(self):
+        def fail_boot(*args, **kwargs):
+            if kwargs.get("check"):
+                kwargs["stderr"].write(b"boot diagnostic")
+                raise guest.subprocess.CalledProcessError(1, args[0])
+
+        fd = os.open(self.path, os.O_RDONLY)
+        waits = [([], [], []), ([], [], []), ([fd], [], [])]
+        with patch.object(guest, "process", return_value=fd), patch.object(guest, "available"), \
+             patch("socket.socket") as grant, patch.object(os, "pidfd_open", create=True), \
+             patch("subprocess.run", side_effect=fail_boot), patch("select.select", side_effect=waits), \
+             patch.object(signal, "pidfd_send_signal", create=True):
+            grant.return_value.family = guest.socket.AF_UNIX
+            with self.assertRaisesRegex(guest.ForcedStop, "boot diagnostic.*forced"):
+                guest.start(self.path, os.getppid())
+
     def test_inventory_propagates_unrelated_kernel_failures(self):
         (self.path / "machine.json").write_text(json.dumps(self.spec))
         (self.path / "pid").write_text("123")
@@ -182,7 +217,7 @@ class Isolation(unittest.TestCase):
                 waits = [([], [], [])] * len(signals) + [([fd], [], [])]
                 with patch.object(guest, "process", return_value=fd), patch("subprocess.run"), \
                      patch("select.select", side_effect=waits), patch.object(signal, "pidfd_send_signal", create=True) as send:
-                    with self.assertRaisesRegex(ValueError, "forced"):
+                    with self.assertRaisesRegex(guest.ForcedStop, "forced"):
                         guest.run([str(self.root), "kvm", "remove", self.name])
                 self.assertEqual([call.args for call in send.call_args_list], [(fd, sig) for sig in signals])
                 self.assertEqual(disk.read_bytes(), b"draft")

@@ -709,6 +709,13 @@ test.skipIf(process.getuid?.() === 0)("an unreadable draft is reported and retri
 			await run("chmod 000 ignored");
 			expect(git(folder, "show", ref + ":drafts/tracked")).toBe("old");
 			expect(warnings).toEqual([]);
+			await run("git config core.autocrlf input && printf 'first\\r\\nsecond\\r\\n' > drafts/tracked && chmod 644 drafts");
+			expect(warnings).toEqual([expect.stringContaining("drafts/tracked")]);
+			expect(git(folder, "for-each-ref", "--format=%(refname)", ref)).toBe("");
+			await run("chmod 700 drafts");
+			expect(git(folder, "show", ref + ":drafts/tracked")).toBe("first\nsecond");
+			expect(warnings).toHaveLength(1);
+			warnings.length = 0;
 			await run("echo edited > drafts/tracked && echo new > drafts/new && chmod 000 drafts");
 			expect(warnings).toEqual([expect.stringContaining("drafts")]);
 			expect(git(folder, "for-each-ref", "--format=%(refname)", ref)).toBe("");
