@@ -510,6 +510,7 @@ export function HomePage({
         key={startKey(start)}
         onStartReview={onStartReview}
         start={start}
+        current="reviews"
         focusTitle={focusTitle}
       />
     )

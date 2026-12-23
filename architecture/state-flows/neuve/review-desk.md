@@ -47,11 +47,13 @@ flowchart TD
 
 Choose **Find**, press **Command+K** on Mac or press **Ctrl+K** elsewhere. In Ace's Review tab, Ace owns the shortcut.
 
-On Reviews, Find searches the published batches on the current page by batch or review title. On an overview, it starts with every lane in the batch. On the desk, files in the open diff precede the batch's units. Batches in the same review follow the units. Links to other pages such as Settings come last.
+On Reviews, Find searches the published batches on the current page by batch or review title. On an overview, it starts with every lane in the batch. On the desk, files in the open diff precede the batch's units. Batches in the same review follow the units. Links to other pages such as Settings come last. Even if a batch is missing, Find offers a way back to Reviews.
 
 [`findQueryAtom`](../../../apps/neuve-web/packages/ui/src/neuve/shared/find.tsx) holds the query while Find is open. An empty string lists everything on offer. Closing Find sets it to `null`. The page supplies the groups on each render.
 
-Typing highlights the first match. If a new review arrives above the highlighted result, the highlight follows that result. If it disappears, Find highlights the first remaining match. With no matches, Enter does nothing.
+Typing highlights the first match. If a new review arrives above the highlighted result, the highlight follows that result. If it disappears, Find highlights the first remaining match. With no matches, Enter in the field does nothing. If you tab to Close, new matches leave focus there.
+
+Only plain Enter in the field opens a result. The desk's shortcut for sending a decision has no effect in Find. Escape returns you to an unfinished request for changes with its text intact.
 
 ```mermaid
 stateDiagram-v2
@@ -60,8 +62,8 @@ stateDiagram-v2
     Searching --> Searching: Edit the query, move the selection or receive fresh page data
     Searching --> NoMatches: Nothing matches
     NoMatches --> Searching: The query or page data changes and a match appears
-    NoMatches --> Closed: Escape returns focus
-    Searching --> Closed: Escape returns focus
+    NoMatches --> Closed: Escape or Close returns focus
+    Searching --> Closed: Escape or Close returns focus
     Searching --> Closed: Choose a file to reveal it in this diff
     Searching --> Closed: Follow a unit or page link
 ```

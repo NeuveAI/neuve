@@ -215,10 +215,40 @@ export const UnitsLeave: Story = {
     await expect(highlighted()).toEqual([first])
     await expect(input).toHaveValue(EXPIRY_PATH)
     await expect(input).toHaveFocus()
+    for (const modifier of ["Meta", "Control", "Alt", "Shift"]) {
+      await userEvent.keyboard(`{${modifier}>}{Enter}{/${modifier}}`)
+      await expect(opened, `${modifier} and Enter`).not.toHaveBeenCalled()
+      await expect(input).toHaveFocus()
+    }
     await userEvent.keyboard("{Enter}")
     await expect(opened.mock.calls).toEqual([
       [{ to: "unit", unitId: EXPIRED_UNIT_ID }],
     ])
+  },
+}
+
+/** Results that arrive for a search with none leave focus on the close button, and Enter there closes Find. */
+export const ResultsArrive: Story = {
+  render: () => <LiveOverview />,
+  beforeEach: () =>
+    live.set(liveAtom, { ...linkExpiryWholeOverviewFixture, units: [] }),
+  play: async () => {
+    const input = await find(EXPIRY_PATH)
+    await userEvent.keyboard("{ArrowDown}{ArrowUp}")
+    await expect(highlighted()).toEqual([])
+    await userEvent.tab()
+    const close = screen.getByRole("button", { name: "Close Find" })
+    await expect(close).toHaveFocus()
+    live.set(liveAtom, linkExpiryWholeOverviewFixture)
+    await frames()
+    await expect(highlighted()).toEqual(["Expired links refuse new sessions"])
+    await expect(input).toHaveAttribute("aria-expanded", "true")
+    await expect(close).toHaveFocus()
+    await userEvent.keyboard("{Meta>}{Enter}{/Meta}{Control>}{Enter}{/Control}")
+    await expect(close, "Only Enter alone presses it").toHaveFocus()
+    await userEvent.keyboard("{Enter}")
+    await closed()
+    await expect(opened).not.toHaveBeenCalled()
   },
 }
 

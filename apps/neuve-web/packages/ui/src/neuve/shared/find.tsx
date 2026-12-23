@@ -205,7 +205,8 @@ function FindResults({
     setHighlightedIndex,
   } = useCombobox({
     items: keys,
-    isOpen: keys.length > 0,
+    // Open as long as the panel is, matches or none: the primitive takes focus to the field each time it opens.
+    isOpen: true,
     inputValue: query,
     selectedItem: null,
     initialHighlightedIndex: 0,
@@ -234,6 +235,10 @@ function FindResults({
         <input
           {...getInputProps({
             "aria-label": "Find",
+            ...(keys.length === 0 && {
+              "aria-expanded": false,
+              "aria-activedescendant": undefined,
+            }),
             type: "text",
             autoCapitalize: "none",
             autoCorrect: "off",
@@ -338,6 +343,19 @@ function FindPanel({
         <Dialog.Content
           asChild
           aria-describedby={undefined}
+          onKeyDownCapture={(event) => {
+            // With a modifier, Enter is the page's decision, never a result or a button here.
+            if (event.key !== "Enter" || isComposing(event.nativeEvent)) return
+            if (
+              !event.metaKey &&
+              !event.ctrlKey &&
+              !event.altKey &&
+              !event.shiftKey
+            )
+              return
+            event.preventDefault()
+            event.stopPropagation()
+          }}
           onCloseAutoFocus={(event) => {
             event.preventDefault()
             // A file chosen on the desk is scrolling into view meanwhile.

@@ -60,10 +60,10 @@ function Hydrate({
 }
 
 /**
- * A page with nothing to show yet: the app header (just the brand and theme
- * when there is no batch), then one centred empty state — an icon, a title,
- * one line saying why, and at most one action. The heading is the page's
- * h1; no live region (an empty state is a page, not an update).
+ * A page with nothing to show yet: the app header, then one centred empty
+ * state with an icon, a title, one line saying why, and at most one action.
+ * The title is the page's h1. There is no live region, because an empty
+ * state is a page, not an update.
  */
 export function EmptyPage({
   batch,

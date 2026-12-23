@@ -431,19 +431,24 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
     landed += 2
     const { tab, press, type, search, find } = await openToFind()
 
-    await tab.evaluate(
-      `void window.__TSR_ROUTER__.navigate({ to: "/cycles/$cycle", params: { cycle: "${cycle}" } })`
-    )
-    await tab.until(
-      `${SETTLED} && location.pathname.includes("/cycles/")`,
-      "the review's own page opens"
-    )
-    await find("reviews", "Reviews")
-    await press("Enter", 13)
-    await tab.until(
-      `${SETTLED} && !${FIELD} && !location.pathname.includes("/cycles/") && ${radio("All")}`,
-      "one review's page leads to every review"
-    )
+    // One review's page, and a batch that isn't here.
+    for (const path of [
+      `/cycles/${cycle}`,
+      "/batch/01MAFWDPEQM0AJE2W71Q3Q1NEZ",
+    ]) {
+      const HERE = `location.pathname.endsWith("${path}")`
+      await tab.evaluate(
+        `void window.__TSR_ROUTER__.navigate({ to: "${path}" })`
+      )
+      await tab.until(`${SETTLED} && ${HERE}`, `${path} opens`)
+      await search("reviews")
+      expect(await tab.evaluate<string[]>(ROWS), path).toEqual(["Reviews"])
+      await press("Enter", 13)
+      await tab.until(
+        `${SETTLED} && !${FIELD} && !${HERE} && ${radio("All")}`,
+        `${path} leads to every review`
+      )
+    }
     await tab.evaluate(`${radio("All")}.click()`)
     await tab.until(
       `${SETTLED} && location.search === "?filter=all"`,
@@ -559,8 +564,21 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
         return native(input, init)
       }
     })()`)
-    await search("rotate")
-    await press("Enter", 13, MOD)
+    await find("rotate", "Keys rotate")
+    const here = await tab.evaluate<string>("location.href")
+    // The desk takes Enter with either ⌘ or Ctrl as its decision.
+    for (const [name, modifier] of [
+      ["⌘", 4],
+      ["Ctrl", 2],
+    ] as const) {
+      await press("Enter", 13, modifier)
+      expect(
+        await tab.evaluate<unknown>(
+          `[document.activeElement === ${FIELD}, ${FIELD}?.value, location.href, window.__sent]`
+        ),
+        `${name} and Enter leave Find as it was`
+      ).toEqual([true, "rotate", here, []])
+    }
     await press("Escape", 27)
     await tab.until(
       `!${FIELD} && document.activeElement === ${TEXT} && ${TEXT}.value === "Half a thought"`,

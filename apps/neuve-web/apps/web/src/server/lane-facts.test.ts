@@ -296,13 +296,13 @@ test("a unit no agent decided is human-required work with no review, named by it
 
   // Multiple ranges name a file once per unit. Units sharing a file keep their own entry.
   for (const units of [data.units, desk.batchUnits]) {
-    expect(units?.find((unit) => unit.id === "u-schedule")?.paths).toEqual([
+    expect(units?.find((entry) => entry.id === "u-schedule")?.paths).toEqual([
       "src/sharing/schedule.ts",
     ])
-    const sharing = units?.filter((unit) =>
-      unit.paths?.includes("src/sharing/expiry.ts")
+    const sharing = units?.filter((entry) =>
+      entry.paths?.includes("src/sharing/expiry.ts")
     )
-    expect(sharing?.map((unit) => unit.id).toSorted()).toEqual([
+    expect(sharing?.map((entry) => entry.id).toSorted()).toEqual([
       "u-expiry",
       "u-rename",
       "u-time-zone",
