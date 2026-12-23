@@ -77,7 +77,7 @@ async function channelEntries(record: catalog.Listing, listed: Awaited<ReturnTyp
 	}));
 }
 
-const suppliedPaths = (records: catalog.Listing[]) =>
+export const suppliedPaths = (records: catalog.Listing[]) =>
 	new Set(records.flatMap(record => record.lane && !record.lane.managed ? [record.lane.path] : []));
 
 /** One Git listing per project, including previous lane locations. Never size a tree during VM admission. */

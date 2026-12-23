@@ -31,7 +31,7 @@ import { checkout, git, workLanes } from "./projects";
 import { isInactive, type HostRequest, type VmCleanup, type WorktreeCleanup } from "./extension-protocol";
 import { failure, log } from "./log";
 import { stopLaneWorkspaces } from "./lane-workspace";
-import { worktreeInventory, selectedLane } from "./worktree-storage";
+import { selectedLane, suppliedPaths, worktreeInventory } from "./worktree-storage";
 
 export function parseModel(value: string): ModelRef {
 	const split = value.indexOf("/");
@@ -419,8 +419,13 @@ async function disposeLanes(record: catalog.Listing): Promise<string[]> {
 		retained(folder, error);
 		return [];
 	});
+	const supplied = suppliedPaths(catalog.list());
 	for (const lane of lanes) {
 		if (!existsSync(lane.path)) continue;
+		if (supplied.has(lane.path)) {
+			kept.push(lane.path);
+			continue;
+		}
 		try { await disposeLane(record, lane, "purge"); }
 		catch (error) { retained(lane.path, error); }
 	}

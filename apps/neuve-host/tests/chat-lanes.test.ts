@@ -1095,21 +1095,32 @@ test("archive keeps lanes paused in a cherry-pick or revert series, or a stopped
 	}
 });
 
-test("deleting a forked channel removes the lane the host made for the fork", async () => {
-	const { record, project } = await local();
-	const path = join(catalog.paths(record.id).lanes, "work"), branch = `${record.prefix}/work`;
-	git(project, "worktree", "add", "-b", branch, path, "HEAD");
-	catalog.write({ ...catalog.read(record.id), lane: { name: "work", path, base: git(project, "rev-parse", "HEAD") } });
-	await remove(record.id);
-	expect(existsSync(path)).toBe(false);
-	expect(git(project, "rev-parse", `refs/heads/${branch}`)).toBeTruthy();
-});
+test("deleting a fork removes only the worktree the host made for the fork", async () => {
+	const place = await setup();
+	const { client, host } = await storageHost(place, join(place.root, "fork.json"));
+	try {
+		const path = join(place.root, "original");
+		git(place.project, "worktree", "add", "-b", "caller/original", path);
+		const source = await assign(catalog.create(place.project, undefined, "original"), { name: "work", path });
+		const fork = await client.request<catalog.Listing>({ op: "fork", channel: source.id });
+		await kill(fork.id);
+		const item = (await mapped()).worktrees.find(row => row.channel === fork.name);
+		expect(item).toMatchObject({ state: "ready", path: fork.lane!.path, branch: `${fork.prefix}/work` });
+		await remove(fork.id);
+		expect(existsSync(fork.lane!.path)).toBe(false);
+		expect(git(place.project, "rev-parse", `refs/heads/${fork.prefix}/work`)).toBeTruthy();
+		expect(existsSync(path)).toBe(true);
+	} finally { client.close(); await host.close(); }
+}, 60_000);
 
 test("a caller-supplied explicit chat-* worktree is not host disposal authority", async () => {
 	const { record } = await local();
 	const name = `chat-${ROOT_CONVERSATION_ID}`, path = join(catalog.paths(record.id).lanes, name);
-	git(record.project, "worktree", "add", "-b", "caller/chat", path, "HEAD");
+	git(record.project, "worktree", "add", "-b", `${record.prefix}/${name}`, path, "HEAD");
 	await assign(record, { name, path, base: "HEAD" });
+	const item = (await mapped()).worktrees[0]!;
+	expect(item.state).toBe("external");
+	expect((await cleanup([item.key], "purge")).removed).toBe(0);
 	await writeFile(join(path, "given.txt"), "the person's work");
 	await archive(record.id, true);
 	expect(existsSync(path)).toBe(true);
