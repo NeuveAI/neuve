@@ -19,6 +19,7 @@ import { EventSchema } from "../src/frame";
 import { quote } from "../src/git";
 import { LanesDoc } from "../src/lanes";
 import { PlansDoc } from "../src/plan";
+import { text as messageText } from "../src/room";
 import { ReviewCardsDoc, type ReviewCard } from "../src/review-cards";
 import type { AgentStartArgs, Build, Changes, Plan, Request, RunEnd, Said } from "../src/protocol";
 import { Fixture, git, MODEL, OWNER, scratchEnv, until, type Watch } from "./helpers";
@@ -42,6 +43,7 @@ const fixtures: Fixture[] = [];
 afterEach(async () => { for (const fixture of fixtures.splice(0)) await fixture.dispose(); });
 
 async function setup(options: {
+	people?: Fixture["options"]["people"];
 	hosted?: boolean;
 	withoutQuery?: boolean;
 	query?: Parameters<typeof planScopeRead>[2];
@@ -105,6 +107,7 @@ async function setup(options: {
 			async read(file, _hash, bytes) { return files.get(file) ?? bytes; },
 		},
 		build: options.hosted ? undefined : host,
+		...(options.people && { people: options.people }),
 		extension: { extensions: [], attach(value, admission) {
 			harness = value;
 			admission.onApprovalAnswer?.(async (_chat, _answer, record) => { await record(); return true; });
@@ -3370,6 +3373,83 @@ test("a queued ask publishes its agent list and delivers the mention only when i
 	} finally {
 		finish.resolve();
 	}
+});
+
+// A worker can close after a person commits a mention or approval but before the agent reads it.
+for (const legacy of [false, true]) {
+	test.each(["ask", "say", "revision"] as const)(`hosted plan agent resumes %s with its original speaker (legacy: ${legacy})`, async action => {
+		const closing = Promise.withResolvers<Promise<void>>();
+		const worktree = Promise.withResolvers<void>();
+		const revision = action === "revision";
+		const run = await setup({
+			people: legacy ? undefined : () => ({ [OWNER]: "Ánh Nguyễn" }),
+			async beforeWorktree() { if (revision) await worktree.promise; },
+			onStep(step) {
+				if (step === (revision ? "build.worktree" : "build.mention.recorded")) closing.resolve(run.fixture.channel.close());
+			},
+		});
+		const { fixture } = run;
+		const text = revision ? revisedText : "Pick up after reopening.";
+		try {
+			if (revision) {
+				await run.approve(await run.draft(planText));
+				const approved = await run.approve(await run.draft(revisedText));
+				expect(approved.approved).toEqual({ by: OWNER, at: expect.any(Number) });
+				await buildAt(run.watch, 1, "delivered");
+			} else {
+				const { chat } = await startBuild(run);
+				await fixture.request({ op: action, author: OWNER, text, agents: [chat] });
+			}
+		} finally {
+			worktree.resolve();
+		}
+		await closing.promise;
+		fixture.options.people = () => ({ [OWNER]: "New name" });
+		const seen: string[] = [];
+		const answer: FauxResponseStep = request => {
+			const prompts = request.messages.filter(message => message.role === "user").map(messageText);
+			if (prompts.some(prompt => prompt.includes("Implement this plan."))) seen.push(...prompts);
+			return fauxAssistantMessage("Read.");
+		};
+		fixture.script(answer, answer, answer);
+		await fixture.restart();
+		const builds = await fixture.watch({ op: "watch", builds: true });
+		const build = await buildAt(builds, 0, "started");
+		const agent = await fixture.watch({ op: "watch", chat: build.agents[0]!.chat });
+		await agent.until("message", event => event.text === text);
+		await until(() => fixture.channel.isIdle());
+		const messages = agent.of("message").filter(event => event.text === text);
+		expect(messages).toEqual([expect.objectContaining({ author: OWNER })]);
+		expect(JSON.stringify([build, messages])).not.toContain("Ánh Nguyễn");
+		expect(seen.filter(prompt => prompt.endsWith(": " + text))).toEqual([(legacy ? "A teammate" : "Ánh Nguyễn") + ": " + text]);
+	});
+}
+
+test.each([{ legacy: false }, { legacy: true }])("hosted interrupted plan stop names its original sender (legacy: $legacy)", async ({ legacy }) => {
+	const run = await setup({ people: legacy ? undefined : () => ({ [OWNER]: "Casey Lee" }) });
+	const { fixture } = run;
+	const { chat, agent, build } = await startBuild(run);
+	fixture.script(question("stop-here"));
+	await wake(run, "Pause for a question.", chat);
+	await agent.until("tool", event => event.call === "stop-here");
+	const lookup = spyOn(run.harness, "conversation").mockRejectedValueOnce(new Error("worker interrupted"));
+	try {
+		await expect(fixture.request({ op: "build-stop", author: OWNER, build: build.id })).rejects.toThrow("worker interrupted");
+	} finally {
+		lookup.mockRestore();
+	}
+	fixture.options.people = () => ({ [OWNER]: "New name" });
+	await fixture.restart();
+	await until(() => fixture.channel.isIdle());
+	const prompts: string[] = [];
+	fixture.script(request => {
+		prompts.push(...request.messages.filter(message => message.role === "user").map(messageText));
+		return fauxAssistantMessage("Ready again.");
+	});
+	await fixture.request({ op: "say", author: OWNER, agents: [chat], text: "Resume." });
+	await until(() => fixture.channel.isIdle());
+	const notice = prompts.find(text => text.includes("stopped your previous run"));
+	expect(notice).toStartWith(legacy ? "[A teammate stopped your previous run" : "[Casey Lee stopped your previous run");
 });
 
 // The thread can post while the worker is closing, before the mention is linked or delivered.

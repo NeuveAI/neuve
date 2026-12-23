@@ -71,6 +71,21 @@ export function readPrivate<A>(
   watched?: Stats,
   label = "hosted settings",
 ) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const result = readPrivateOnce(path, schema, watched, label);
+    if (result !== "replaced") return result;
+  }
+  throw new Error(
+    `Provide a valid private ${label} file owned by the service user or root.`,
+  );
+}
+
+function readPrivateOnce<A>(
+  path: string,
+  schema: z.ZodType<A>,
+  watched?: Stats,
+  label = "hosted settings",
+) {
   try {
     const parent = dirname(path);
     if (realpathSync(parent) !== parent) throw new Error();
@@ -86,7 +101,19 @@ export function readPrivate<A>(
       if (
         !directory.isDirectory() ||
         (watched &&
-          (directory.dev !== watched.dev || directory.ino !== watched.ino)) ||
+          (directory.dev !== watched.dev || directory.ino !== watched.ino))
+      )
+        throw new Error();
+      if (
+        file.isFile() &&
+        current.isFile() &&
+        file.dev === current.dev &&
+        file.nlink <= 1 &&
+        current.nlink === 1 &&
+        file.ino !== current.ino
+      )
+        return "replaced" as const;
+      if (
         file.dev !== current.dev ||
         file.ino !== current.ino ||
         !file.isFile() ||
