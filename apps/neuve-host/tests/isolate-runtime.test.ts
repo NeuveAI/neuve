@@ -1,4 +1,4 @@
-import { expect, onTestFinished, test } from "bun:test";
+import { expect, onTestFinished, spyOn, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
@@ -10,6 +10,8 @@ import { acquireAgent } from "../../../packages/harness/src/budget/pool";
 import { bringIn } from "../src/arrivals";
 import { isolateName, isolates, teardownChannel } from "../src/isolate";
 import { isolateRuntime } from "../src/isolate-runtime";
+import * as runtimes from "../src/isolate-runtime";
+import { confirmClose, recordClose } from "../src/worker-close";
 import { isInactive } from "../src/protocol";
 
 const guest = { name: isolateName("channel", 1), memory: "8G", channel: "channel", chat: 1, image: "image", mounts: [] };
@@ -78,6 +80,62 @@ test("the hosted KVM runtime never consults a Docker socket or retries a failed 
 	const missing = (stderr: string) => runtime.state(name, "channel", 1, async () => ({ code: 1, stdout: "", stderr }));
 	expect(await missing("Guest not found")).toBe("missing");
 	await expect(missing("KVM device not found")).rejects.toThrow("KVM device not found");
+});
+
+test.each(["pid", "machine.json"])("a damaged KVM %s blocks its own chat without preventing recovery", async file => {
+	const root = await realpath(await mkdtemp(join(tmpdir(), "guest-recovery-")));
+	onTestFinished(() => rm(root, { recursive: true, force: true }));
+	const project = join(root, "project");
+	await mkdir(join(project, ".git"), { recursive: true });
+	const container = { root, acceleration: "kvm" as const };
+	const runtime = isolateRuntime(container);
+	runtime.cli.splice(0, 3, "python3", "-I", join(import.meta.dir, "../guest/guest.py"));
+	const mock = spyOn(runtimes, "isolateRuntime").mockReturnValue(runtime);
+	onTestFinished(() => mock.mockRestore());
+	const channel = "channel";
+	const broken = join(root, "guests", guest.name);
+	for (const chat of [1, 2]) {
+		const name = isolateName(channel, chat);
+		const path = join(root, "guests", name);
+		await mkdir(path, { recursive: true });
+		await writeFile(join(path, "machine.json"), JSON.stringify({ ...guest, name, chat, user: "agent" }));
+		await writeFile(join(path, "disk.qcow2"), "only draft");
+	}
+	await writeFile(join(broken, file), file === "pid" ? "" : '{"chat":');
+	const events: string[] = [];
+	const set = isolates({ root, project, channel, container, log: (_, event) => { events.push(event); } });
+	await set.recover();
+	expect(events).toContain("isolate.recover.unavailable");
+	const healthy = await runtime.state(isolateName(channel, 2), channel, 2, async argv => {
+		const result = Bun.spawnSync(argv);
+		return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
+	});
+	expect(healthy).toBe("stopped");
+	const call = await set.env(project, 1).exec("false", {}, BACKGROUND_CONTEXT);
+	expect(call.ok).toBe(false);
+	if (!call.ok) expect(call.error.message).toMatch(/guest.*nothing ran.*disk.*operator/i);
+	await expect(set.close()).rejects.toThrow(/chat 1/i);
+	expect(await readFile(join(broken, "disk.qcow2"), "utf8")).toBe("only draft");
+});
+
+test.each(["refused", "timed out"])("a KVM stop that %s cannot produce a clean worker receipt", async outcome => {
+	const root = await realpath(await mkdtemp(join(tmpdir(), "guest-close-")));
+	onTestFinished(() => rm(root, { recursive: true, force: true }));
+	const container = { root, acceleration: "kvm" as const };
+	const runtime = isolateRuntime(container);
+	runtime.state = async () => "running";
+	runtime.cli = ["sh", "-c", outcome === "refused" ? "exit 1" : "exec sleep 2"];
+	const mock = spyOn(runtimes, "isolateRuntime").mockReturnValue(runtime);
+	onTestFinished(() => mock.mockRestore());
+	const events: string[] = [];
+	const set = isolates({ root, project: root, channel: "channel", container, log: (_, event) => { events.push(event); } });
+	set.env(root, 1);
+	const errors: unknown[] = [];
+	await set.close(outcome === "refused" ? 10_000 : 100).catch(error => { errors.push(error); });
+	recordClose(root, errors);
+	expect(() => confirmClose(root, process.pid)).toThrow(/chat 1.*guest disk/i);
+	expect(events).toContain("isolate.stop.failed");
+	if (outcome === "timed out") expect(events).toContain("isolate.cut");
 });
 
 // A Docker name is shared with every other workload on the machine. Only the matching Kata VM may be resumed.

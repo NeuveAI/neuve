@@ -683,6 +683,51 @@ test("an aborted shell output leaves the last delivered failure as the repeat ba
 	});
 });
 
+test.skipIf(process.getuid?.() === 0)("an unreadable draft is reported and retried without copying ignored files", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const drafts = join(folder, "drafts");
+		const ignored = join(folder, "ignored");
+		await mkdir(drafts);
+		await mkdir(ignored);
+		await writeFile(join(drafts, "tracked"), "old\n");
+		await writeFile(join(ignored, "secret"), "local\n");
+		await writeFile(join(folder, ".gitignore"), "ignored/\n");
+		git(folder, "add", ".");
+		git(folder, "commit", "-qm", "before");
+		const warnings: string[] = [];
+		const set = isolates({ root, channel: "c", project: folder, container,
+			log: (_, event, fields) => { if (event === "isolate.work.unsent") warnings.push(String(fields?.stderr)); },
+			door: { async arrived(arrival) { await bringIn(folder, "c", arrival); } },
+		});
+		const ref = set.work(1, folder);
+		const env = set.env(folder, 1);
+		const run = async (command: string) => {
+			expect(await env.exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		};
+		try {
+			await run("chmod 000 ignored");
+			expect(git(folder, "show", ref + ":drafts/tracked")).toBe("old");
+			expect(warnings).toEqual([]);
+			await run("echo edited > drafts/tracked && echo new > drafts/new && chmod 000 drafts");
+			expect(warnings).toEqual([expect.stringContaining("drafts")]);
+			expect(git(folder, "for-each-ref", "--format=%(refname)", ref)).toBe("");
+			await set.idle(1);
+			expect(warnings).toHaveLength(2);
+			expect(git(folder, "for-each-ref", "--format=%(refname)", ref)).toBe("");
+			await run("chmod 700 drafts");
+			expect(git(folder, "show", ref + ":drafts/tracked")).toBe("edited");
+			expect(git(folder, "show", ref + ":drafts/new")).toBe("new");
+			expect(git(folder, "ls-tree", "-r", "--name-only", ref)).not.toContain("ignored");
+			expect(warnings).toHaveLength(2);
+		} finally {
+			await chmod(drafts, 0o700);
+			await chmod(ignored, 0o700);
+			await set.close();
+		}
+	});
+});
+
 test("a clone's working tree arrives in the project as one commit on its HEAD after each shell call and when the turn ends, a file edit drops the stale one, and its own index is untouched", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
