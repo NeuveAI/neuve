@@ -75,6 +75,9 @@ const LOOK_MS = 50
 /** How long one look waits for the page to answer. */
 const LOOK_ANSWER_MS = 2_000
 
+/** How long Chrome's helpers get to exit after it. */
+const HELPERS_EXIT_MS = 2_000
+
 /** Starts a headless Chrome; if it fails to start, what it had opened is released. */
 export async function launchChrome(executable: string): Promise<Browser> {
   // Released in reverse order: the socket, the exit hook, Chrome, its profile.
@@ -91,6 +94,8 @@ export async function launchChrome(executable: string): Promise<Browser> {
       "--no-default-browser-check",
       "--disable-extensions",
       "--window-size=1280,800",
+      // A machine with no mouse, such as a CI runner, would tell pages it is a touch screen.
+      "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
       // Linux runners refuse Chrome's user-namespace sandbox; the page is this app on loopback.
       ...(process.platform === "linux" ? ["--no-sandbox"] : []),
       "about:blank",
@@ -116,7 +121,9 @@ export async function launchChrome(executable: string): Promise<Browser> {
   })()
   owned.defer(async () => {
     chrome.kill()
-    await Promise.all([chrome.exited, drained])
+    await chrome.exited
+    // Google's updater, which Chrome starts on a Mac, holds the pipe for half a minute longer.
+    await Promise.race([drained, Bun.sleep(HELPERS_EXIT_MS)])
   })
   const stop = () => chrome.kill()
   process.once("exit", stop)
@@ -228,7 +235,10 @@ export async function launchChrome(executable: string): Promise<Browser> {
       go: async (delta) => {
         const { currentIndex, entries } = (await call(
           "Page.getNavigationHistory"
-        )) as { currentIndex: number; entries: Array<{ id: number }> }
+        )) as {
+          currentIndex: number
+          entries: Array<{ id: number } | undefined>
+        }
         const entry = entries[currentIndex + delta]
         if (entry === undefined) throw new Error("No history entry there")
         void call("Page.navigateToHistoryEntry", { entryId: entry.id }).catch(

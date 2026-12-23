@@ -73,7 +73,7 @@ const WIDTH = 420
 
 /** Loads a message's text the way a chat draws it. */
 const prose = async (markdown: string) => {
-  const [part] = await parseSegments(markdown)
+  const part = (await parseSegments(markdown)).at(0)
   if (part?.kind !== "text") throw new Error("The prose did not parse")
   return { prose: text(part.raw, undefined, false, false, part.blocks) }
 }
@@ -237,10 +237,10 @@ export const FocusAtEdge: Story = {
         clip = clip.parentElement!
       const [ring, edge] = [part, clip].map((e) => e.getBoundingClientRect())
       const spare = [
-        ring!.top - edge!.top,
-        ring!.left - edge!.left,
-        edge!.right - ring!.right,
-        edge!.bottom - ring!.bottom,
+        ring.top - edge.top,
+        ring.left - edge.left,
+        edge.right - ring.right,
+        edge.bottom - ring.bottom,
       ].map((gap) => gap - reach)
       await expect(Math.min(...spare)).toBeGreaterThan(-0.5)
     }

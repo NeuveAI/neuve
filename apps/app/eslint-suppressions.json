@@ -1,0 +1,277 @@
+{
+  "src/app.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 20
+    }
+  },
+  "src/approval-harness.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 3
+    }
+  },
+  "src/approval.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 2
+    }
+  },
+  "src/attention.ts": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
+  },
+  "src/build-harness.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 3
+    }
+  },
+  "src/channel-access.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 4
+    }
+  },
+  "src/channel-permissions.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 5
+    }
+  },
+  "src/channel.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 3
+    }
+  },
+  "src/command-settings.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 2
+    }
+  },
+  "src/composer-mode.ts": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
+  },
+  "src/composer.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 2
+    }
+  },
+  "src/compute.ts": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
+  },
+  "src/connect.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
+  },
+  "src/conversation.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 2
+    }
+  },
+  "src/dashboard.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 6
+    }
+  },
+  "src/delete-channel.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
+  },
+  "src/directory-settings.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 6
+    }
+  },
+  "src/edit-message.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
+  },
+  "src/folder.ts": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
+  },
+  "src/github.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 5
+    }
+  },
+  "src/host-settings.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 7
+    }
+  },
+  "src/layout/layout.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 11
+    }
+  },
+  "src/layout/rename.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 2
+    }
+  },
+  "src/layout/use-dnd.ts": {
+    "neuve-state/no-react-state": {
+      "count": 2
+    }
+  },
+  "src/layout/use-resize.ts": {
+    "neuve-state/no-react-state": {
+      "count": 2
+    }
+  },
+  "src/model-choice.ts": {
+    "neuve-state/no-react-state": {
+      "count": 4
+    }
+  },
+  "src/native-settings.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 3
+    }
+  },
+  "src/onboarding.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 13
+    }
+  },
+  "src/open-project.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 4
+    }
+  },
+  "src/palette.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 2
+    }
+  },
+  "src/panels/diff.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 5
+    }
+  },
+  "src/panels/live.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
+  },
+  "src/panels/review.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 3
+    }
+  },
+  "src/panels/terminal.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 4
+    }
+  },
+  "src/plan-harness.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 6
+    }
+  },
+  "src/plugin-settings.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 3
+    }
+  },
+  "src/pull.ts": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
+  },
+  "src/question.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 3
+    }
+  },
+  "src/remove-project.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 2
+    }
+  },
+  "src/review-cards-harness.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 2
+    }
+  },
+  "src/routing-policy.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 6
+    }
+  },
+  "src/routing-servers.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 10
+    }
+  },
+  "src/routing-settings.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 8
+    }
+  },
+  "src/routing-usage-chart.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
+  },
+  "src/routing-usage.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 7
+    }
+  },
+  "src/settings-layout.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 6
+    }
+  },
+  "src/settings.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 9
+    }
+  },
+  "src/setup-project.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 5
+    }
+  },
+  "src/share-project.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 4
+    }
+  },
+  "src/team-asks.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 3
+    }
+  },
+  "src/team-setup.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 20
+    }
+  },
+  "src/transcript.ts": {
+    "neuve-state/no-react-state": {
+      "count": 10
+    }
+  },
+  "src/updates.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 2
+    }
+  },
+  "src/window-storage.ts": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
+  },
+  "tests/composer-mode.test.ts": {
+    "neuve-state/no-react-state": {
+      "count": 3
+    }
+  }
+}

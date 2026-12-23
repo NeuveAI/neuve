@@ -11,6 +11,7 @@
     "./review-link": "./src/lib/review-link.ts"
   },
   "scripts": {
+    "lint": "eslint",
     "typecheck": "tsgo --noEmit --skipLibCheck",
     "test": "bun ../../scripts/test-budget.ts ./tests"
   },
@@ -58,6 +59,7 @@
     "@types/markdown-it": "14.1.2",
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
+    "eslint": "10.11.0",
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "@typescript/native-preview": "7.0.0-dev.20260304.1"

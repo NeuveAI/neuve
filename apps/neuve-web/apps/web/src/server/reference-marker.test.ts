@@ -113,7 +113,7 @@ test("a supporting reference leads with its stance and drops internal labels", (
   expect(marker.source.path).toBe("src/lib/b.ts")
   expect(marker.source.chips).toEqual([])
   expect(marker.source.facts).toEqual([])
-  const [block] = marker.source.blocks
+  const block = marker.source.blocks.at(0)
   if (block?.kind !== "code") throw new Error("Expected a code block")
   expect(block.caption).toBe("Lines 20–30, after this change")
   expect(block.lines.at(0)?.number).toBe(14)
@@ -132,7 +132,7 @@ test("an unresolved reference at the base says so, and an unknown grade is left 
   )
   expect(marker.reference?.grade).toBeUndefined()
   expect(marker.meta).toBe("Unclear fit")
-  const [block] = marker.source.blocks
+  const block = marker.source.blocks.at(0)
   if (block?.kind !== "code") throw new Error("Expected a code block")
   expect(block.caption).toBe("Lines 2–3, before this change")
   // Context stops at the file's edges.
@@ -146,7 +146,7 @@ test("a citation past the sheet's bound stops at its last shown line", () => {
     new Map(),
     sourcesWith(blobOf(500))
   )
-  const [block] = marker.source.blocks
+  const block = marker.source.blocks.at(0)
   if (block?.kind !== "code") throw new Error("Expected a code block")
   // The caption names the whole citation and says how much of it is shown.
   expect(block.caption).toBe(

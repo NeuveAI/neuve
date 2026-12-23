@@ -348,7 +348,7 @@ export const ManyProviders: Story = {
     await expect(rows(true)).toHaveLength(0)
     await lit()
 
-    const shown = rows(false)[0]!
+    const shown = rows(false)[0]
     await userEvent.click(shown)
     await more()
     await lit(series(shown))
@@ -467,7 +467,7 @@ export const NarrowPinned: Story = {
     )
     await expect(getComputedStyle(tip()).visibility).toBe("visible")
     // Scrolled to a model row, pressing it closes the detail; the row stays under the press and opens on release.
-    const row = within(models).getAllByRole("button", { expanded: false })[0]!
+    const row = within(models).getAllByRole("button", { expanded: false })[0]
     row.scrollIntoView({ block: "center" })
     await new Promise(requestAnimationFrame)
     await expect(chart.querySelector("time")).not.toBeNull()

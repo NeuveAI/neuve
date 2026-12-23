@@ -25,12 +25,12 @@ const PAGE = `<script>
   for (const [name, payload] of events) for (const handler of handlers[name] ?? []) handler(payload)
 </script>`
 
-let browser: Browser
+let browser: Browser | undefined
 let tab: Tab
-let server: ReturnType<typeof Bun.serve>
+let server: ReturnType<typeof Bun.serve> | undefined
 
 const verdictAfter = async (events: Array<[string, unknown]>) => {
-  const url = new URL(`http://127.0.0.1:${server.port}/iframe.html`)
+  const url = new URL(`http://127.0.0.1:${server!.port}/iframe.html`)
   url.searchParams.set("id", "a--story")
   url.searchParams.set("events", JSON.stringify(events))
   await tab.navigate(url.href)

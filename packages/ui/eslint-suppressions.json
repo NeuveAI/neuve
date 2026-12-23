@@ -1,0 +1,207 @@
+{
+  "src/components/blocks/code-view.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
+  },
+  "src/components/blocks/file-view.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
+  },
+  "src/components/blocks/image-view.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 2
+    }
+  },
+  "src/components/blocks/review-row.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
+  },
+  "src/components/blocks/text.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
+  },
+  "src/components/blocks/tool-view.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
+  },
+  "src/components/code/code.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
+  },
+  "src/components/command-palette/command-palette.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 2
+    }
+  },
+  "src/components/composer/chat-composer.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 10
+    }
+  },
+  "src/components/composer/composer-actions.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 2
+    }
+  },
+  "src/components/composer/composer-submit.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
+  },
+  "src/components/composer/composer.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 2
+    }
+  },
+  "src/components/composer/model-picker.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 3
+    }
+  },
+  "src/components/composer/use-attachments.ts": {
+    "neuve-state/no-react-state": {
+      "count": 3
+    }
+  },
+  "src/components/diff/diff-view.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 4
+    }
+  },
+  "src/components/diff/diff.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
+  },
+  "src/components/file-path/file-path.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
+  },
+  "src/components/file/file-view.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 2
+    }
+  },
+  "src/components/layout/layout.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 4
+    }
+  },
+  "src/components/marquee/marquee-text.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 2
+    }
+  },
+  "src/components/message-toolbar/message-toolbar.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 3
+    }
+  },
+  "src/components/plan/plan-comments.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 6
+    }
+  },
+  "src/components/plan/plan-view.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 2
+    }
+  },
+  "src/components/reactions/reactions.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
+  },
+  "src/components/requests/build.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 2
+    }
+  },
+  "src/components/requests/plan.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
+  },
+  "src/components/requests/question.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 2
+    }
+  },
+  "src/components/requests/review.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
+  },
+  "src/components/rich-text/rich-text.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 3
+    }
+  },
+  "src/components/scroll-view/scroll-view.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 2
+    }
+  },
+  "src/components/session-details/session-details.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 4
+    }
+  },
+  "src/components/session-item/session-item-actions.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 4
+    }
+  },
+  "src/components/session-item/session-item-loading.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 2
+    }
+  },
+  "src/components/session-item/session-item.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
+  },
+  "src/components/session-sidebar/session-sidebar.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 2
+    }
+  },
+  "src/components/theme.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
+  },
+  "src/components/timeline/layout.ts": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
+  },
+  "src/components/timeline/timeline.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 9
+    }
+  },
+  "src/hooks/use-mic.ts": {
+    "neuve-state/no-react-state": {
+      "count": 2
+    }
+  },
+  "src/ui/emoji-picker.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
+  },
+  "src/ui/waveform.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
+  }
+}
