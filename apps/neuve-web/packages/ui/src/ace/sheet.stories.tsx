@@ -141,7 +141,7 @@ export const Focus: Story = {
   ),
   play: async ({ canvasElement, userEvent }) => {
     const others = [...document.styleSheets].filter(
-      (sheet) => sheet !== aceStyle().sheet
+      (sheet) => !sheet.disabled && sheet !== aceStyle().sheet
     )
     for (const part of canvasElement.querySelectorAll("button, a")) {
       await userEvent.tab()

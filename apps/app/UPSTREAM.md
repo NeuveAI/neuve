@@ -9,7 +9,7 @@ The app is called Neuve, with Ace credited (decision 12.18 of the [design decisi
 
 The boundary rules that hold today:
 
-- Colours, type, corners and focus come from Neuve's sheet, not Ace's: `packages/ui/src/styles/neuve.css` gives Ace's names Neuve's colours from [the file the review desk also imports](../neuve-web/packages/ui/src/styles/colour.css), and `packages/ui/src/shadcn.css` holds the sizes. Neither names a colour of its own.
+- Colours, type, corners and focus come from Neuve's sheet, not Ace's: `packages/ui/src/styles/neuve.css` gives Ace's names Neuve's colours from [the file the review desk also imports](../neuve-web/packages/ui/src/styles/colour.css), and `packages/ui/src/shadcn.css` holds the sizes. `neuve.css` adds the colours only Ace has: its agents, its shadows, the primary button's dark hover and the text on an accent fill. The only colour `shadcn.css` draws of its own is the black of a few shadows.
 - Ace's protocol types come from `@ace/channel/protocol` and `@ace/host/protocol`. Neuve's host requests come from `@ace/host/extension-protocol`. The browser's client is `@ace/host/gateway-client`; the server's token-holding client never reaches the app.
 - Desktop protocol types come from `@ace/desktop/protocol`.
 - Upstream's Base UI dependency patch is not applied.

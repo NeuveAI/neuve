@@ -2,12 +2,14 @@
  * Neuve's colours, shadows and motion on Ace.
  *
  * The app imports this sheet right after Ace's own (`@ace/ui/css`), which holds the type, corner
- * and layout rules and names no colour. Rules here are unlayered: they beat Ace's layered
- * utilities, and the `:root` prefix outranks Ace's own unlayered component sheets, which load
- * later.
+ * and layout rules and, but for the black of a few shadows, takes its colours from the names set
+ * here. Rules here are unlayered: they beat Ace's layered utilities, and the `:root` prefix
+ * outranks Ace's own unlayered component sheets, which load later.
  *
  * The `--nv-*` colours and the motion tokens are the desk's own files, imported by relative path
- * because @workspace/ui does not export them, so each value has one copy.
+ * because @workspace/ui does not export them, so each value has one copy. This sheet adds the
+ * colours only Ace has: its agents, its shadows, the primary button's dark hover and the text on
+ * an accent fill.
  */
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
