@@ -22,11 +22,12 @@ The agent takes the request in [a thread](work-in-a-thread.md). Its shell and fi
 
 ## What shows it worked
 
-- Both people see who sent each message, what the agent did and any request waiting for an answer.
+- Both people see the same messages, agent work and requests waiting for an answer. Older messages can show **Teammate** if Ace has no name for the sender.
 - Reopen the channel link after disconnecting. The same turn may still be running, waiting for a decision or finished. There is no need to send it again.
 
 ## Gotchas
 
+- Returning to sign-in clears unsent text from the browser, even if you sign back in with the same account.
 - A link grants no access. With **Agent access** off, teammates can still read and chat. Turning it off leaves active turns running.
 - Local projects and personal subscriptions stay on your machine. The team supplies the models. If none are available, use **Chat** in an existing channel and choose **Check again** on the dashboard when the operator restores access.
 - The hosted workspace has no local desktop tools, channel archive, review cards or pull request controls. [Plan and build](plan-and-build.md#how-a-person-reaches-it) explains how the channel owner starts a plan a teammate approved.

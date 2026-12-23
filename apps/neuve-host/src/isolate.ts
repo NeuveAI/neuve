@@ -381,6 +381,9 @@ export function cloneScript(mirror: string, published?: { branch: string; tip: s
 	].join("\n");
 }
 
+// Git can skip inaccessible directories or ignore rules and still succeed. Keep ignored folders out of the scan.
+const CHECK_WORK_ACCESS = 'git ls-files --others --ignored --exclude-standard --directory > /dev/null 2> "$scratch/error" && [ ! -s "$scratch/error" ] || { cat "$scratch/error" >&2; exit 1; }';
+
 /**
  * The shell script that saves the clone at `$1`, whose host mirror is mounted at `$2`, as one commit
  * on top of its HEAD, as archiving a lane does: its tracked and untracked files, without ignored
@@ -431,8 +434,7 @@ export const SNAPSHOT_SCRIPT = [
 	`git --git-dir="$mirror" for-each-ref --format='^%(objectname)' refs/heads refs/remotes > "$scratch/held"`,
 	'extra="$(git rev-list -1 --stdin --branches --tags ^HEAD < "$scratch/held")"',
 	`if [ -n "$extra" ]; then echo "has commits on another branch or a tag that the host's repository does not hold" >&2; exit 3; fi`,
-	// Git warns and succeeds if it cannot read the ignore rules. Do not copy ignored files out.
-	'git ls-files --others --ignored --exclude-standard --directory > /dev/null 2> "$scratch/error" && [ ! -s "$scratch/error" ] || { cat "$scratch/error" >&2; exit 1; }',
+	CHECK_WORK_ACCESS,
 	// Git can omit a nested repository from the index if its .git is inaccessible, an ancestor
 	// is ignored or the parent tracks files there. Only submodules already saved may leave.
 	'if [ -s "$scratch/markers" ]; then',
@@ -493,7 +495,8 @@ export const WORK_SCRIPT = [
 	'if [ -f "$index" ]; then cp "$index" "$scratch/index"; fi',
 	'export GIT_INDEX_FILE="$scratch/index"',
 	'[ -f "$scratch/index" ] || git read-tree "$head"',
-	"git add -A 2>/dev/null",
+	CHECK_WORK_ACCESS,
+	"git add -A",
 	"export GIT_AUTHOR_NAME=Neuve GIT_AUTHOR_EMAIL=neuve@localhost GIT_COMMITTER_NAME=Neuve GIT_COMMITTER_EMAIL=neuve@localhost",
 	'export GIT_AUTHOR_DATE="@0 +0000" GIT_COMMITTER_DATE="@0 +0000"',
 	'git commit-tree "$(git write-tree)" -p "$head" -m "Work in $1"',
@@ -901,16 +904,22 @@ export async function teardownChannel(options: Omit<TeardownOptions, "chat">): P
 }
 
 /** The chats whose isolates `channel` has, by its VMs' labels; with `running`, only those running. */
-async function channelChats(channel: string, container: Container, running: boolean, signal?: AbortSignal): Promise<number[]> {
+async function channelChats(channel: string, container: Container, running: boolean, signal?: AbortSignal, log?: Log): Promise<number[]> {
 	const runtime = isolateRuntime(container);
 	const listed = await runtime.list(args => must([...runtime.cli, ...args], undefined, signal), channel);
 	return listed.flatMap(({ configuration: { id, labels }, status }) => {
 		const chat = labels["neuve.chat"];
 		if (labels["neuve.channel"] !== channel || !chat || !/^[1-9]\d*$/.test(chat) || !Number.isSafeInteger(Number(chat))) return [];
-		if (id !== isolateName(channel, Number(chat)) || (running && status.state !== "running")) return [];
+		if (id !== isolateName(channel, Number(chat))) return [];
+		if (runtime.kvm && status.state === "unavailable") {
+			log?.("warn", "isolate.recover.unavailable", { chat: Number(chat), isolate: id });
+		}
+		if (running && status.state !== "running") return [];
 		return [Number(chat)];
 	});
 }
+
+class InvalidGuest extends Error {}
 
 export function isolates({ root, channel, project, lanes, shared = [], container = localContainer, ping = PING_INTERVAL, door, admit, checkCommand, planRef, neuve, log }: IsolateOptions): Isolates {
 	const runtime = isolateRuntime(container);
@@ -1110,7 +1119,12 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		}
 
 		#state(signal: AbortSignal): Promise<string> {
-			return runtime.state(this.name, channel, this.chat, argv => run(argv, undefined, signal));
+			return runtime.state(this.name, channel, this.chat, async argv => {
+				const result = await run(argv, undefined, signal);
+				// The KVM launcher reserves exit 3 for a retained guest whose identity cannot be verified.
+				if (runtime.kvm && result.code === 3) throw new InvalidGuest(result.stderr.trim());
+				return result;
+			});
 		}
 
 		async #create(signal: AbortSignal, place?: AgentPlace): Promise<void> {
@@ -2125,7 +2139,9 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			} catch (error) {
 				if (error instanceof FileReadError) throw error;
 				log("error", "isolate.unavailable", { chat: target.chat, isolate: target.name, method, message: error instanceof Error ? error.message : String(error) });
-				return refused(unavailable);
+				return refused(error instanceof InvalidGuest
+					? "This chat’s guest could not be verified, so nothing ran. Its disk was kept. Ask the workspace operator to recover it."
+					: unavailable);
 			}
 			return await work();
 		} finally {
@@ -2210,6 +2226,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			const wait = Math.max(0, Math.floor(remainingMs / 2));
 			const saveBy = AbortSignal.timeout(wait);
 			const stopBy = AbortSignal.timeout(Math.min(wait, STOP_WAIT));
+			const closeBy = runtime.kvm ? AbortSignal.timeout(Math.max(0, Math.floor(remainingMs))) : undefined;
 			const failures: string[] = [];
 			await Promise.all([...chats.values()].map(async (each) => {
 				const { saving } = each;
@@ -2220,9 +2237,15 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					failures.push(message);
 					each.cutOff(message);
 				});
-				await each.stop(true).catch((error: unknown) => {
+				try {
+					closeBy?.throwIfAborted();
+					const stopped = each.stop(true);
+					await (closeBy ? until(stopped, closeBy) : stopped);
+				} catch (error) {
+					if (closeBy?.aborted) each.cutOff("its guest did not stop in time");
 					log("warn", "isolate.stop.failed", { chat: each.chat, isolate: each.name, message: String(error) });
-				});
+					if (runtime.kvm) failures.push(`Could not confirm a clean stop for chat ${each.chat}. Keep the guest disk and verify its drafts.`);
+				}
 			}));
 			if (failures.length) throw new Error(failures.join(" "));
 		},
@@ -2245,7 +2268,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			return outcome.value;
 		},
 		async recover() {
-			for (const chat of await channelChats(channel, container, true, closing.signal)) {
+			for (const chat of await channelChats(channel, container, true, closing.signal, log)) {
 				await must([...cli, "stop", "--time", "1", isolateName(channel, chat)], undefined, closing.signal);
 				log("info", "isolate.recovered", { chat, isolate: isolateName(channel, chat) });
 			}

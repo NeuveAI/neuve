@@ -18,6 +18,7 @@ import sys
 import tempfile
 
 BUNDLE = Path("/opt/neuve/guest")
+PROC = Path("/proc")
 QEMU = "/usr/bin/qemu-system-x86_64"
 USER = "agent"
 DESTINATION = f"{USER}@guest"
@@ -41,11 +42,45 @@ def available():
             raise ValueError("Unsupported KVM API")
 
 
+class InvalidGuest(ValueError):
+    """Only a damaged per-chat record may be isolated from the rest of the inventory."""
+
+    def __init__(self, path, record):
+        super().__init__(f"Cannot verify {path.name}: invalid {record}. Keep the guest disk for recovery.")
+
+
+def identity(name, spec):
+    if (not isinstance(spec, dict) or not isinstance(spec.get("channel"), str)
+            or type(spec.get("chat")) is not int or not isinstance(spec.get("mounts"), list)):
+        raise ValueError("Invalid guest identity")
+    channel = hashlib.sha256(spec["channel"].encode()).hexdigest()[:12]
+    if spec.get("name") != name or name != f"neuve-{channel}-{spec['chat']}" or spec.get("memory") != "8G":
+        raise ValueError("The VM identity or resources do not match")
+
+
+def machine(path):
+    try:
+        spec = json.loads((path / "machine.json").read_bytes())
+        identity(path.name, spec)
+        return spec
+    except (FileNotFoundError, ValueError, RecursionError) as error:
+        raise InvalidGuest(path, "machine.json") from error
+
+
+def guest_pid(path):
+    """A stopped VM may have no pidfile. An existing incomplete one cannot prove it stopped."""
+    try:
+        raw = (path / "pid").read_bytes()
+    except FileNotFoundError:
+        return None
+    if not re.fullmatch(rb"[1-9][0-9]{0,6}\n?", raw):
+        raise InvalidGuest(path, "pid")
+    return int(raw)
+
+
 def shares(root, name, spec):
     """The VM sees its own export, the controller's public scripts and optional installed skills."""
-    channel = hashlib.sha256(spec["channel"].encode()).hexdigest()[:12]
-    if spec["name"] != name or name != f"neuve-{channel}-{spec['chat']}" or spec["memory"] != "8G":
-        raise ValueError("The VM identity or resources do not match")
+    identity(name, spec)
     allowed = [(root / "mirrors" / f"{name}.git", "/neuve/mirror"), (root / "server", "/neuve/server")]
     mounts = spec["mounts"]
     if len(mounts) == 3:
@@ -86,7 +121,7 @@ def create(root, path, spec):
 
 def agent_disk(path):
     """The disk retains its own init and account database across controller upgrades."""
-    spec = json.loads((path / "machine.json").read_text())
+    spec = machine(path)
     if spec.get("user") != USER:
         raise ValueError("Incompatible guest disk. Use the previous controller to save and verify drafts before upgrading.")
     if not os.access(path / "disk.qcow2", os.R_OK | os.W_OK):
@@ -125,32 +160,44 @@ def reclaim(guests):
 
 def process(path):
     """Return a live pidfd only for this disk's QEMU, including after a controller restart."""
-    try:
-        pid = int((path / "pid").read_text())
-    except FileNotFoundError:
-        return None
-    fd = live(pid)
-    if fd is None:
-        return None
-    proc = Path("/proc") / str(pid)
-    try:
-        if ((proc / "exe").samefile(QEMU)
-                and os.fsencode(path / "pid") in (proc / "cmdline").read_bytes().split(b"\0")):
-            return fd
-    except (FileNotFoundError, ProcessLookupError):
-        pass
-    os.close(fd)
+    def owns(proc):
+        return ((proc / "exe").samefile(QEMU)
+                and os.fsencode(path / "pid") in (proc / "cmdline").read_bytes().split(b"\0"))
+
+    pid = guest_pid(path)
+    fd = live(pid) if pid is not None else None
+    if fd is not None:
+        try:
+            if owns(PROC / str(pid)):
+                return fd
+        except (FileNotFoundError, ProcessLookupError):
+            pass
+        os.close(fd)
+
+    # QEMU may still own the disk if its pidfile disappeared or was cut short at a valid number.
+    # A match without the pidfile can veto reuse, never authorize a signal.
+    for proc in PROC.glob("[0-9]*"):
+        try:
+            if (proc / "comm").read_bytes().startswith(b"qemu-system-") and owns(proc):
+                raise InvalidGuest(path, "pid")
+        except (FileNotFoundError, ProcessLookupError):
+            continue
     return None
 
 
-def inspect(path):
-    spec = json.loads((path / "machine.json").read_text())
-    labels = {"neuve.channel": spec["channel"], "neuve.chat": str(spec["chat"])}
+def running(path):
     fd = process(path)
-    if fd is not None:
-        os.close(fd)
+    if fd is None:
+        return False
+    os.close(fd)
+    return True
+
+
+def inspect(path):
+    spec = machine(path)
+    labels = {"neuve.channel": spec["channel"], "neuve.chat": str(spec["chat"])}
     return {"configuration": {"id": path.name, "labels": labels},
-            "status": {"state": "running" if fd is not None else "stopped"}}
+            "status": {"state": "running" if running(path) else "stopped"}}
 
 
 def qemu(path, mounts, fd, console):
@@ -181,6 +228,8 @@ def boot():
     """Pass the virtio-serial connection to OpenSSH once the guest has opened its endpoint."""
     path = Path.cwd()
     mounts = shares(path.parent.parent, path.name, agent_disk(path))
+    if running(path):
+        raise ValueError("Guest already running")
     client, device = socket.socketpair()
     log, console = socket.socketpair()
     with device, console:
@@ -209,10 +258,6 @@ def start(path, owner):
             or select.select([grant, worker], [], [], 0)[0]):
         raise ValueError("The guest has no live worker and agent grant")
     available()
-    fd = process(path)
-    if fd is not None:
-        os.close(fd)
-        raise ValueError("Guest already running")
     (path / "control").unlink(missing_ok=True)
     master = SSH + [
         "-M", "-N", "-f", "-oIdentitiesOnly=yes", "-i", "client", "-oStrictHostKeyChecking=yes",
@@ -266,6 +311,7 @@ def stop(path, fd=None):
                 signal.pidfd_send_signal(fd, signal.SIGKILL)
                 if not select.select([fd], [], [], 5)[0]:
                     raise ValueError("Guest failed to stop, retaining its disk")
+            raise ValueError("Guest needed a forced stop. Keep the guest disk and verify its drafts.")
     finally:
         os.close(fd)
 
@@ -298,10 +344,13 @@ def run(argv):
                 continue
             try:
                 machines.append(inspect(path))
-            except FileNotFoundError:
+            except InvalidGuest:
                 # Removal can commit between enumeration and inspection.
-                if path.exists():
-                    raise
+                if not path.exists():
+                    continue
+                labels = {"neuve.channel": args[0], "neuve.chat": path.name.rsplit("-", 1)[1]} if args else {}
+                machines.append({"configuration": {"id": path.name, "labels": labels},
+                                 "status": {"state": "unavailable"}})
         print(json.dumps(machines))
         return
     prefix = ""
@@ -320,18 +369,26 @@ def run(argv):
     if path.resolve() != path:
         raise ValueError("Invalid guest directory")
     if action == "create":
+        if path.exists():
+            raise ValueError("Guest already exists. Keep the existing guest disk.")
         create(root, path, json.loads(rest[0]))
         return
     if not path.is_dir():
         raise ValueError("Guest not found")
     if action in ("start", "exec", "remove"):
         agent_disk(path)
+    elif action == "stop":
+        machine(path)
     if action == "inspect":
         print(json.dumps([inspect(path)]))
     elif action == "start":
         owner, = rest
+        if running(path):
+            raise ValueError("Guest already running")
         start(path, int(owner))
     elif action == "exec":
+        if not running(path):
+            raise ValueError("Guest is not running")
         os.chdir(path)
         # With no control socket the only possible connection attempt runs /usr/bin/false.
         os.execv(SSH[0], SSH + ["-oProxyCommand=false", DESTINATION, prefix + "exec " + shlex.join(rest)])
@@ -350,5 +407,8 @@ if __name__ == "__main__":
     os.environ.update(PATH="/usr/bin:/bin", SHELL="/bin/sh", LC_ALL="C.UTF-8")
     try:
         run(sys.argv[1:])
+    except InvalidGuest as error:
+        print(error, file=sys.stderr)
+        sys.exit(3)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         sys.exit(str(error))

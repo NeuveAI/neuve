@@ -21,7 +21,7 @@ export function SignIn() {
 			</div>
 			{new URLSearchParams(location.search).has("denied") && (
 				<p role="alert" className="text-sm leading-6 text-destructive">
-					That {githubNames ? "GitHub" : "company"} account isn't a member of this team. Ask whoever sent you the link to add it.
+					That {githubNames ? "GitHub" : "company"} account isn't a member of this team. Ask the team owner or workspace operator to add it.
 				</p>
 			)}
 			<a

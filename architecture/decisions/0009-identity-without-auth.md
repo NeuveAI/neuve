@@ -13,4 +13,5 @@ Agents run in their own sessions in external harnesses and give Neuve a fingerpr
 ## Consequences
 
 - Keep provider credentials and browser sessions outside Records and outside agents' guests. The [hosted workspace guide](../../docs/hosted-workspace.md) describes the operator's role in granting and revoking access.
+- A hosted message can carry the [display name saved when it was sent](../../packages/channel/src/room.ts). The channel checks the author's account for [edits and deletions](../../packages/channel/src/messages.ts).
 - Actor identity is for attribution, not access control. Actor kind (agent or human) still enforces review-workflow rules, such as an agent never approving a human-required unit (4.5). Those are rules about who decides in a lane, not security checks.

@@ -165,7 +165,7 @@ class Socket extends EventTarget {
 		asked.push(request);
 		const reply = () => setTimeout(() => {
 			if (this.readyState !== 1) return;
-			if (!ALLOWED.has(request.op) || ["changes", ...refusing].includes(request.request?.op ?? request.op)) return this.push({ id, ok: false, error: because ?? `Refused ${request.request?.op ?? request.op}` });
+			if (!ALLOWED.has(request.op) || ["changes", ...refusing].includes(request.request?.op ?? request.op) || (request.request?.op === "plan" && !planRead(request))) return this.push({ id, ok: false, error: because ?? `Refused ${request.request?.op ?? request.op}` });
 			// As the service does, it takes a new channel's model only while the team offers it.
 			const named = request.op === "create" && request.model as { provider: string; modelId: string } | undefined;
 			if (named && !models.some((model) => model.provider === named.provider && model.modelId === named.modelId)) return this.push({ id, ok: false, error: WITHDRAWAL });
@@ -207,7 +207,7 @@ function answer(request: Asked): unknown {
 		}
 	}
 	const inner = request.request?.op;
-	return inner === "info" ? { chats: [{ id: 1, busy: false }] } : inner === "models" ? models : null;
+	return inner === "info" ? { chats: [{ id: 1, busy: false }] } : inner === "models" ? models : inner === "plan" ? planRead(request) : null;
 }
 
 const native = { fetch: globalThis.fetch, WebSocket: globalThis.WebSocket };
@@ -231,7 +231,8 @@ window.history.replaceState(null, "", `/?channel=${LINKED}#token=${"a".repeat(64
 const { App } = await import("../src/app");
 const { host, refused } = await import("../src/host");
 const { SignIn } = await import("../src/sign-in");
-const { credit } = await import("../src/timeline");
+const { chatNames, credit, toEvents } = await import("../src/timeline");
+const { apply } = await import("../src/transcript");
 const { pulse } = await import("../src/pulse");
 const { placement } = await import("../src/placement");
 const { Dashboard } = await import("../src/dashboard");
@@ -406,7 +407,10 @@ test("a refused share says so, still shows the real access and can be tried agai
 	expect(button("Agent access")!.getAttribute("aria-pressed")).toBe("true");
 });
 
+/** Holds the plan tests' plans, since the app remembers a channel's plans for as long as the page lives. */
+const PLANNED = "00000000000000bb";
 const PLAN_HASH = "a".repeat(64);
+const PLAN_TEXT = "Try each export five times.";
 /** A plan ana approved in ben's channel while Agent access was on, so no agent was started for it. */
 const heldBack = () => {
 	const approved = { by: "github-42", at: Date.now() };
@@ -421,6 +425,18 @@ const heldBack = () => {
 		] },
 	];
 };
+/** Opens ben's channel that holds the plan. */
+async function openPlanned() {
+	said = heldBack();
+	channels = [listing(PLANNED, "retries", "github-2")];
+	await open(`/?channel=${PLANNED}`);
+}
+/** What a plan read gives, or nothing when its channel and chat don't hold that plan. */
+function planRead({ channel, request }: Asked) {
+	const plans = said.flatMap((event) => event.kind === "plans" && event.chat === request!.chat ? event.plans as { id: string; hash: string }[] : []);
+	const plan = channel === PLANNED ? plans.find(({ id }) => id === request!.plan) : undefined;
+	return plan && { hash: plan.hash, text: PLAN_TEXT };
+}
 /** The plan's card in the chat, which the Plan tab shares its name with but not its Open plan button. */
 const planCard = () => [...document.querySelectorAll<HTMLElement>("section[aria-label=Plan]")]
 	.find((card) => [...card.querySelectorAll("button")].some((value) => value.textContent === "Open plan"));
@@ -432,9 +448,8 @@ test("the owner starts the plan a teammate approved, and can try again after a r
 	member = { user: "github-2", github: "ben" };
 	people = { "github-42": "ana" };
 	shared = false;
-	said = heldBack();
 	refusing = ["plan", "plan-approve"];
-	await open(`/?channel=${LINKED}`);
+	await openPlanned();
 	await until(startWork);
 	expect(planCard()!.textContent).toContain("ana");
 	await act(async () => startWork()!.click());
@@ -448,15 +463,25 @@ test("the owner starts the plan a teammate approved, and can try again after a r
 	expect(sent("plan-approve")!.request).toEqual({ op: "plan-approve", chat: 1, author: "github-2", plan: "p1", hash: PLAN_HASH });
 });
 
+// Why: people decide on a plan from what its tab shows, so a refused read must say so there.
+test("a plan's text loads, and a refused read on the next visit says so", async () => {
+	await openPlanned();
+	await until(() => document.body.textContent!.includes(PLAN_TEXT));
+	await close();
+	refusing = ["plan"];
+	await openPlanned();
+	await until(() => document.querySelector("section[aria-label=Plan] [role=alert]")?.textContent === "Refused plan");
+	expect(document.body.textContent).not.toContain(PLAN_TEXT);
+});
+
 test.each([
 	["the owner while Agent access is on", { user: "github-2", github: "ben" }, true, "You can start it with Agent access off."],
 	["a teammate once it is off", { user: "github-42", github: "ana" }, false, "The channel owner can start it with Agent access off."],
 ])("%s reads why the approved plan has not started and who can start it, and is offered no start", async (_, who, access, hint) => {
 	member = who;
 	shared = access;
-	said = heldBack();
 	refusing = ["plan"];
-	await open(`/?channel=${LINKED}`);
+	await openPlanned();
 	await until(() => planCard() && document.querySelector("section[aria-label=Build]"));
 	expect(document.querySelector("section[aria-label=Build]")!.textContent).toContain(`${unavailableBuildReason({ kind: "unavailable", reason: "shared" })} ${hint}`);
 	expect(startWork()).toBeUndefined();
@@ -468,7 +493,7 @@ test("an account outside the team reads why, and can sign in again to the same c
 	document.body.append(element);
 	root = createRoot(element);
 	await act(async () => root!.render(<SignIn />));
-	expect(document.querySelector("[role=alert]")!.textContent).toContain("isn't a member of this team");
+	expect(document.querySelector("[role=alert]")!.textContent).toBe("That GitHub account isn't a member of this team. Ask the team owner or workspace operator to add it.");
 	expect(button("Continue with GitHub")!.getAttribute("href")).toBe(`/auth/login?channel=${LINKED}`);
 });
 
@@ -1092,7 +1117,7 @@ test("a company's sign-in names the company account, keeps the channel and never
 	expect(await enter(leave)).toBe(false);
 	await load(`/?channel=${LINKED}&denied=1`);
 	expect(button("Continue with your company account")!.getAttribute("href")).toBe(`/auth/login?channel=${LINKED}`);
-	expect(document.querySelector("[role=alert]")!.textContent).toContain("isn't a member of this team");
+	expect(document.querySelector("[role=alert]")!.textContent).toBe("That company account isn't a member of this team. Ask the team owner or workspace operator to add it.");
 	expect(document.body.textContent).not.toContain("GitHub");
 	await github();
 });
@@ -1317,6 +1342,79 @@ test("someone the service no longer names goes by a neutral label, never an ID o
 	expect(rows.map(({ id, login }) => [id, login])).toEqual([["github-7", "Teammate"], ["github-8", "Teammate"]]);
 	expect(githubPicture(rows[0]!.login, 40)).toBeUndefined();
 	expect(unnamed("agent@exports")).toBe("agent@exports");
+});
+
+/** A message as the service replays it, with the name it verified for the sender, if it saved one. */
+const post = (entry: number, author: string, label?: unknown) =>
+	({ kind: "message", chat: 1, entry, at: Date.now(), author, ...(label !== undefined && { label }), text: `note ${entry}`, invoked: false });
+/** Who a replayed chat says sent each message, and the ID each stays attributed to. */
+function senders(events: unknown[], people: Record<string, string>) {
+	const { items } = (events as Parameters<typeof apply>[1][]).reduce(apply, { items: [], typing: {} } as unknown as Parameters<typeof apply>[0]);
+	return toEvents(items, LINKED, false, { text: "" }, chatNames(items, people), new Map(), {}, {}, {}, () => undefined, {})
+		.map((event) => "sender" in event && typeof event.sender === "object" ? [event.sender.value, event.sender.display] : []);
+}
+
+// Why: a restarted service names only who has been back, while its history holds everyone. A saved
+// name may only fill that gap: it must not replace a current one or stand in for the sender's ID.
+test("an absent sender goes by the name saved with their message, and a current name comes first", async () => {
+	const history = [
+		post(1, "oidc-dead", "Carol Reyes"),
+		{ kind: "edited", chat: 1, entry: 1, at: Date.now(), text: "note 1, corrected" },
+		post(2, "oidc-77c1", "Benjamin"),
+		post(3, "oidc-old"),
+		post(4, "oidc-blank", " "),
+		post(5, "agent@exports", "Carol Reyes"),
+	];
+	const people = { "oidc-77c1": "Ben" };
+	expect(senders(history, people)).toEqual([
+		["oidc-dead", "Carol Reyes"], ["oidc-77c1", "Ben"], ["oidc-old", "Teammate"], ["oidc-blank", "Teammate"], ["agent@exports", "agent@exports"],
+	]);
+	expect(people).toEqual({ "oidc-77c1": "Ben" });
+	// Once they are back, their current name takes over, and one person never goes by two names.
+	expect(senders(history, { ...people, "oidc-dead": "Carol Lima" })[0]).toEqual(["oidc-dead", "Carol Lima"]);
+	expect(senders([post(1, "oidc-dead", "Carol Reyes"), post(2, "oidc-dead", "Carol Lima")], {}).map(([, name]) => name)).toEqual(["Carol Lima", "Carol Lima"]);
+	// A person's own host knows people by their logins and takes no name from a message.
+	probe = () => new Response("ok");
+	try {
+		expect(await enter(leave)).toBe(true);
+		expect(senders([post(1, "carol@example.com", "Someone Else")], {})).toEqual([["carol@example.com", "carol"]]);
+	} finally {
+		probe = signedIn;
+		await enterAs();
+	}
+});
+
+test("a name saved with a company message shows in the chat and is asked of no one", async () => {
+	said = [post(1, "oidc-dead", "Carol Reyes")];
+	try {
+		await company("/#dashboard");
+		await act(async () => channelRow("exports").click());
+		await until(() => document.body.textContent!.includes("Carol Reyes"));
+		const read = [...document.querySelectorAll("[title], [aria-label]")].flatMap((element) => [element.getAttribute("title"), element.getAttribute("aria-label")]);
+		expect([document.body.textContent, ...read].filter((words) => words?.includes("oidc-"))).toEqual([]);
+		expect(elsewhere()).toEqual([]);
+	} finally {
+		await github();
+	}
+});
+
+test("a saved name that matches a teammate's login never takes that teammate's picture", async () => {
+	people = { "github-2": "ben" };
+	// A chat opened again first draws what it last held, so each wait is for words only its own message has.
+	said = [post(7, "github-9", "ben")];
+	await open("/");
+	act(() => sockets.at(-1)!.push({ people: { [member.user]: "ana", ...people } }));
+	await act(async () => channelRow("exports").click());
+	const lane = () => document.querySelector("[data-hover-message-id]");
+	await until(() => lane()?.textContent!.includes("note 7"));
+	expect(lane()!.textContent).toContain("ben");
+	expect(lane()!.querySelector("img")).toBeNull();
+	// The teammate's own message still has it.
+	await close();
+	said = [post(8, "github-2", "ben")];
+	await open(`/?channel=${LINKED}`);
+	await until(() => lane()?.textContent!.includes("note 8"));
+	expect(lane()!.querySelector("img")!.getAttribute("src")).toBe("https://github.com/ben.png?size=64");
 });
 
 // A team's models are always connected servers', whose saved picks a person's own host keeps even unlisted.

@@ -97,6 +97,96 @@ class Isolation(unittest.TestCase):
                 else:
                     self.assertIsNone(guest.process(self.path))
 
+    def test_damaged_guest_is_unavailable_without_hiding_its_peers_or_touching_its_disk(self):
+        command = [str(self.root), "kvm"]
+        disk = self.path / "disk.qcow2"
+        disk.write_bytes(b"only copy")
+        machine = self.path / "machine.json"
+        pid = self.path / "pid"
+        spec = dict(self.spec, user="agent")
+        other = self.path.with_name(self.name[:-1] + "3")
+        other.mkdir()
+        (other / "machine.json").write_text(json.dumps(dict(spec, name=other.name, chat=3)))
+        for file, data in [(machine, None), (machine, b""), (machine, b'{"chat":'), (machine, b"null"),
+                           (machine, b"{}"), (machine, json.dumps(dict(spec, chat=3)).encode()),
+                           (pid, b""), (pid, b"12x"), (pid, b"0"), (pid, b"-1"), (pid, b"\xff")]:
+            with self.subTest(file=file.name, data=data):
+                machine.write_text(json.dumps(spec))
+                pid.unlink(missing_ok=True)
+                if data is None:
+                    file.unlink()
+                else:
+                    file.write_bytes(data)
+                with patch.object(guest, "live", return_value=None) as live, patch.object(guest, "start") as launch, \
+                     patch.object(guest, "available") as create, patch("os.execv") as execute, \
+                     patch.object(guest.signal, "pidfd_send_signal", create=True) as send:
+                    with redirect_stdout(io.StringIO()) as output:
+                        guest.run([*command, "list", "channel"])
+                    states = {item["configuration"]["id"]: item["status"]["state"]
+                              for item in json.loads(output.getvalue())}
+                    self.assertEqual(states, {self.name: "unavailable", other.name: "stopped"})
+                    for action in (["inspect", self.name], ["start", self.name, "1"],
+                                   ["exec", self.name, "true"], ["stop", self.name], ["remove", self.name],
+                                   ["create", self.name, json.dumps(spec)]):
+                        with self.assertRaisesRegex(ValueError, "guest disk"):
+                            guest.run([*command, *action])
+                    for operation in (live, launch, create, execute, send):
+                        operation.assert_not_called()
+                self.assertEqual(disk.read_bytes(), b"only copy")
+
+    def test_lost_or_truncated_pid_cannot_hide_a_running_guest(self):
+        (self.path / "machine.json").write_text(json.dumps(dict(self.spec, user="agent")))
+        disk = self.path / "disk.qcow2"
+        disk.write_bytes(b"only copy")
+        pid = self.path / "pid"
+        proc = self.root / "proc" / "12345"
+        proc.mkdir(parents=True)
+        (proc / "comm").write_bytes(b"qemu-system-x86\n")
+        (proc / "exe").touch()
+        (proc / "cmdline").write_bytes(b"qemu\0-pidfile\0" + os.fsencode(pid) + b"\0")
+        with patch.object(guest, "PROC", proc.parent, create=True), patch.object(guest, "QEMU", proc / "exe"), \
+             patch.object(guest, "live", return_value=None), patch.object(guest, "start") as launch, \
+             patch("os.execv") as execute, patch.object(signal, "pidfd_send_signal", create=True) as send:
+            for content in [None, "123"]:
+                if content:
+                    pid.write_text(content)
+                with self.subTest(pid=content):
+                    with redirect_stdout(io.StringIO()) as output:
+                        guest.run([str(self.root), "kvm", "list", "channel"])
+                    self.assertEqual(json.loads(output.getvalue())[0]["status"]["state"], "unavailable")
+                    for action in (["start", self.name, "1"], ["exec", self.name, "true"],
+                                   ["stop", self.name], ["remove", self.name]):
+                        with self.assertRaisesRegex(ValueError, "invalid pid"):
+                            guest.run([str(self.root), "kvm", *action])
+                    self.assertEqual(disk.read_bytes(), b"only copy")
+            for operation in (launch, execute, send):
+                operation.assert_not_called()
+            (proc / "cmdline").write_bytes(b"qemu\0-pidfile\0/not-this-guest/pid\0")
+            self.assertEqual(guest.inspect(self.path)["status"]["state"], "stopped")
+
+    def test_inventory_propagates_unrelated_kernel_failures(self):
+        (self.path / "machine.json").write_text(json.dumps(self.spec))
+        (self.path / "pid").write_text("123")
+        with patch.object(guest, "live", side_effect=PermissionError(errno.EPERM, "pidfd_open")):
+            with self.assertRaises(PermissionError):
+                guest.run([str(self.root), "kvm", "list", "channel"])
+
+    def test_forced_stop_reports_an_unclean_exit_and_keeps_the_disk(self):
+        disk = self.path / "disk.qcow2"
+        for signals in [[signal.SIGTERM], [signal.SIGTERM, signal.SIGKILL]]:
+            with self.subTest(signals=signals):
+                self.path.mkdir(exist_ok=True)
+                (self.path / "machine.json").write_text(json.dumps(dict(self.spec, user="agent")))
+                disk.write_bytes(b"draft")
+                fd = os.open(disk, os.O_RDONLY)
+                waits = [([], [], [])] * len(signals) + [([fd], [], [])]
+                with patch.object(guest, "process", return_value=fd), patch("subprocess.run"), \
+                     patch("select.select", side_effect=waits), patch.object(signal, "pidfd_send_signal", create=True) as send:
+                    with self.assertRaisesRegex(ValueError, "forced"):
+                        guest.run([str(self.root), "kvm", "remove", self.name])
+                self.assertEqual([call.args for call in send.call_args_list], [(fd, sig) for sig in signals])
+                self.assertEqual(disk.read_bytes(), b"draft")
+
     def test_inventory_does_not_read_another_channels_incomplete_guest(self):
         # A previous controller could leave a partially deleted guest under its live name.
         with redirect_stdout(io.StringIO()) as output:
@@ -156,7 +246,7 @@ class Isolation(unittest.TestCase):
         command = ["printf", "%s", "$(id)\n\"'"]
         (self.path / "machine.json").write_text(json.dumps(dict(self.spec, user="agent")))
         (self.path / "disk.qcow2").write_bytes(b"disk")
-        with chdir(self.root), patch("os.execv") as launch:
+        with chdir(self.root), patch.object(guest, "running", return_value=True), patch("os.execv") as launch:
             guest.run([str(self.root), "kvm", "exec", "-i", "-w", folder, self.name, *command])
             self.assertEqual(Path.cwd(), self.path)
         executable, argv = launch.call_args.args
