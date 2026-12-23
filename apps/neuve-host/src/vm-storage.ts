@@ -13,7 +13,7 @@ import { saveVmPreferences, vmPreferences } from "./preferences";
 import { storageParent } from "./projects";
 import type { HostRequest, VmGuest, VmStorage } from "./extension-protocol";
 import { privateFolder } from "./storage-folder";
-import { appleContainers, appleDisk, checkStore, guestFolder, hasGuestData, makeStore, missingStore, pendingGuest, storeLabel } from "./vm-disks";
+import { appleContainers, appleDisk, checkStore, guestFolder, hasGuestData, makeStore, missingStore, pendingGuest, StorageRefusal, storeLabel } from "./vm-disks";
 
 type Configure = Extract<HostRequest, { op: "vm-configure" }>;
 type Disk = { record: catalog.Listing; guest: VmGuest; unmanaged: boolean; pending?: boolean };
@@ -257,13 +257,13 @@ export async function vmStorage(created?: string): Promise<VmStorage> {
 /** Unlimited workspaces do no accounting on the execution path. Recovery is never subject to a budget. */
 export async function checkVmStorage(created?: string) {
 	const { enabled, budgetBytes } = vmPreferences();
-	if (config.hosted && enabled === false) throw new Error("The host has paused microVMs.");
+	if (config.hosted && enabled === false) throw new StorageRefusal("Sandboxes are paused. The owner can turn them back on in General → Storage.");
 	if (!budgetBytes) return;
 	const { bytes } = await vmStorage(created);
 	if (bytes === null || bytes > budgetBytes || (!created && bytes === budgetBytes)) {
 		log("warn", "vm.budget.refused", { bytes, budgetBytes, created: !!created });
-		throw new Error(bytes === null ? "Cannot verify the microVM storage budget. Check storage on the host."
-			: "The microVM storage budget is full. Free up space or raise the budget in General.");
+		throw new StorageRefusal(bytes === null ? "Cannot verify the sandbox budget. The owner can check usage in General → Storage."
+			: "The sandbox budget is full. The owner can free up space or raise it in General → Storage.");
 	}
 }
 

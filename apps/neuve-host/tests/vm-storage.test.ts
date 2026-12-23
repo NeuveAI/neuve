@@ -220,6 +220,21 @@ test("a former drive can be disconnected after its last guest and clone list hav
 	const clone = join(state, "clones", name);
 	await writeFile(clone, project);
 	await expect(checkVmStorage()).rejects.toThrow("Cannot verify");
+	// The disconnected drive blocks its own channel and prevents a budget check for channels elsewhere.
+	const blocked = async (item: catalog.Listing) => {
+		const set = isolates({ root: state, project, channel: item.id, container: channelContainer(item), checkStorage: checkVmStorage, log: () => {} });
+		try {
+			const result = await set.env(project, 1).exec("true", {}, BACKGROUND_CONTEXT);
+			if (result.ok) throw new Error("The sandbox started");
+			expect(result.error.message).not.toContain(root);
+			return result.error.message;
+		} finally { await set.close(); }
+	};
+	expect(await blocked(record)).toContain("reconnect the drive");
+	const other = catalog.create(project);
+	await emptyEngine(bin, isolateName(other.id, 1));
+	expect(await blocked(other)).toContain("Cannot verify");
+	await emptyEngine(bin, name);
 	await rm(clone);
 	await checkVmStorage();
 	expect((await teardownChannel({
@@ -591,7 +606,9 @@ test.skipIf(!process.env.NEUVE_TEST_VM_FOLDER)("concurrent real guests share a b
 	await configureVm({ op: "vm-configure", budgetBytes: 1, folder: null });
 	expect(await exec(boot)).toBe(first);
 	await set.idle(1);
-	expect((await set.env(project, 1).exec("true", {}, BACKGROUND_CONTEXT)).ok).toBe(false);
+	const blocked = await set.env(project, 1).exec("true", {}, BACKGROUND_CONTEXT);
+	if (blocked.ok) throw new Error("The sandbox started over budget");
+	expect(blocked.error.message).toContain("budget is full");
 	await configureVm({ op: "vm-configure", budgetBytes: null });
 	const resumed = await exec("cat draft && " + boot);
 	expect(resumed).toStartWith("retained\n");
