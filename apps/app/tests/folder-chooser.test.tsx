@@ -278,6 +278,24 @@ test("clearing Lanes folder still returns it to the default", async () => {
 	expect(saves()).toEqual([{ op: "preferences", lanesFolder: "" }]);
 });
 
+test("Choose shows that it waits for the system dialog, keeps the focus and asks only once", async () => {
+	const answer = later<null>();
+	picked = answer.promise;
+	await settings();
+	const choose = () => find(PROJECTS)!;
+	await click(PROJECTS);
+	await click(PROJECTS);
+	expect(asked("folder-pick")).toHaveLength(1);
+	expect(choose().getAttribute("aria-busy")).toBe("true");
+	expect(choose().hasAttribute("data-disabled")).toBe(true);
+	expect(document.activeElement).toBe(choose());
+	await answer.release(null);
+	expect(choose().hasAttribute("aria-busy")).toBe(false);
+	expect(choose().hasAttribute("data-disabled")).toBe(false);
+	expect(document.activeElement).toBe(choose());
+	expect(saves()).toEqual([]);
+});
+
 test("a folder being saved locks its whole row, and a refused save keeps the draft and can be tried again", async () => {
 	const saved: string[] = [];
 	let saving = later<void>();

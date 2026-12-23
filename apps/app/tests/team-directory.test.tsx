@@ -84,7 +84,7 @@ mock.module("../src/host", () => ({
 	},
 }));
 /** What the native folder dialog answers; null is Cancel. */
-let picked: string | null;
+let picked: string | null | Promise<string | null>;
 const useDesktop = (native: boolean) =>
 	mock.module("../src/desktop", () => ({
 		desktop: native ? { project: async () => picked } : undefined,
@@ -168,6 +168,20 @@ test("Use default drops the chosen folder", async () => {
 	await click("Use default");
 	expect(text()).not.toContain(DRIVE);
 	expect(find("Use default")).toBeUndefined();
+	await click("Create");
+	expect(changes()).toStrictEqual([{ op: "directory-serve", serve: true }]);
+});
+
+test("Use default stands when a folder dialog still open answers after it", async () => {
+	await create();
+	await click(CHOOSE);
+	let answer!: (path: string) => void;
+	picked = new Promise<string>((resolve) => answer = resolve);
+	await click(CHOOSE);
+	await click("Use default");
+	answer("/Volumes/Late");
+	await settle();
+	expect(text()).not.toContain("/Volumes/Late");
 	await click("Create");
 	expect(changes()).toStrictEqual([{ op: "directory-serve", serve: true }]);
 });

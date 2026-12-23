@@ -1,4 +1,5 @@
-import { useEffect, useId, useState, useSyncExternalStore } from "react";
+import { atom, useAtom } from "jotai";
+import { useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
 
 import { Button, Dialog, DialogContent, Input, Tooltip, TooltipContent, TooltipTrigger } from "@ace/ui";
 import { IconCheck, IconDatabase, IconLaptop, IconLoader, IconX } from "@ace/ui/icons";
@@ -424,7 +425,8 @@ export function CreateDirectory({ onAdd, onClose }: { onAdd: () => void; onClose
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
 	const [url, setUrl] = useState("");
-	const [folder, setFolder] = useState<string>();
+	/** The folder chosen for it, or undefined for the default. */
+	const [folder, setFolder] = useAtom(useMemo(() => atom<string | undefined>(undefined), []));
 	/** A directory this host already serves keeps its folder; Settings moves it. */
 	const placed = useDirectory()?.serving;
 	const roster = useRoster();
@@ -492,12 +494,10 @@ export function CreateDirectory({ onAdd, onClose }: { onAdd: () => void; onClose
 										disabled={busy}
 										onChoose={place}
 										onError={setError}
+										onReset={folder ? () => place() : undefined}
 									>
 										Choose…
 									</ChooseFolder>
-									{folder && (
-										<Button variant="ghost" disabled={busy} onClick={() => place()}>Use default</Button>
-									)}
 								</Row>
 							</div>
 						)}

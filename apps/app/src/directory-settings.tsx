@@ -1,4 +1,5 @@
-import { type ReactNode, useState } from "react";
+import { atom, useAtom } from "jotai";
+import { type ReactNode, useMemo, useState } from "react";
 
 import { Button, Input } from "@ace/ui";
 import { type Diagnostics, type Share, TEAM } from "@ace/host/protocol";
@@ -220,6 +221,14 @@ type Action = {
 	joined?: boolean;
 };
 
+/** One Team page's own question about its directory, and the last move of it. */
+const directoryState = () => ({
+	/** The one question being asked. */
+	confirm: atom<"leave" | "forget" | "stop" | "disconnect" | undefined>(undefined),
+	/** Where the last move put the directory, shown until the host reports again. */
+	moved: atom<{ from: Diagnostics["directory"]; folder: string | null } | undefined>(undefined),
+});
+
 const link =
 	"rounded-sm underline outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30";
 
@@ -227,18 +236,18 @@ const link =
 function TeamDirectory(
 	{ directory, onChange }: { directory: Diagnostics["directory"]; onChange: () => void },
 ) {
+	const state = useMemo(directoryState, []);
 	const [editing, setEditing] = useState(false);
 	const [url, setUrl] = useState("");
 	const [secret, setSecret] = useState("");
-	const [confirm, setConfirm] = useState<"leave" | "forget" | "stop" | "disconnect">();
+	const [confirm, setConfirm] = useAtom(state.confirm);
 	/** Stopping deletes the shares, or leaves them on a missing drive. A question about one never answers the other. */
 	const stop = directory.storageMissing ? "disconnect" : "stop";
 	const tailnet = served(directory);
 	const [action, setAction] = useState<Action>({});
 	const saved = directory.secret.source === "keychain" || directory.secret.source === "environment";
 	const movable = directory.serving && directory.storageFolder !== undefined;
-	/** Where the last move put the directory, shown until the host reports again. */
-	const [moved, setMoved] = useState<{ from: typeof directory; folder: string | null }>();
+	const [moved, setMoved] = useAtom(state.moved);
 	const folder = moved?.from === directory ? moved.folder : directory.storageFolder;
 
 	async function run(

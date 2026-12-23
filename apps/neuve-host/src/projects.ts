@@ -179,7 +179,9 @@ const browsing = new SharedWork<FolderListing>();
 const picking = new SharedWork<string | null | false>();
 
 const chooseFolder = `on run argv
-	activate
+	ignoring application responses
+		activate
+	end ignoring
 	try
 		return POSIX path of (choose folder default location (POSIX file (item 1 of argv)))
 	on error number -128
@@ -190,7 +192,8 @@ end run`;
 /** A browser cannot give the host an absolute path. Null cancels, false means there is no graphical picker. */
 export async function pickFolder(value = "~", signal?: AbortSignal): Promise<string | null | false> {
 	const path = expand(value);
-	const start = isAbsolute(path) && await stat(path).then(info => info.isDirectory(), () => false) ? path : homedir();
+	const home = homedir();
+	const start = path !== home && isAbsolute(path) && await stat(path).then(info => info.isDirectory(), () => false) ? path : home;
 	let command: string[];
 	if (process.platform === "darwin" && statSync("/dev/console", { throwIfNoEntry: false })?.uid === process.getuid?.()) {
 		command = ["/usr/bin/osascript", "-e", chooseFolder, start];

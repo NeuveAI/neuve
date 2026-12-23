@@ -4,6 +4,8 @@ The [feature map](../../feature-map/ace/manage-sandboxes.md) gives the entry poi
 
 ## Choosing a folder
 
+Once the host confirms who can manage storage, **Choose…** works while the host measures the disks. If the saved folder is still unknown, the picker starts at home. The button shows that the request is in progress and keeps keyboard focus. A late reading cannot replace a folder the host has since saved. The [sandbox settings tests](../../../apps/app/tests/sandbox-settings.test.tsx) cover slow and failed readings.
+
 ```mermaid
 flowchart TD
     A["Owner chooses a folder"] -->|On the host with a system picker| B["System folder dialog on the host"]
@@ -81,6 +83,8 @@ flowchart TD
 | Data survives a controller replacement | Restart the service with its state and selected storage attached | The draft returns from the selected disk. Trusted exports still come from the controller | [Hosted guest tests](../../../apps/neuve-host/tests/isolate-runtime.test.ts) and [launcher tests](../../../apps/neuve-host/guest/test_guest.py) exercise both paths | [Guest launcher](../../../apps/neuve-host/guest/guest.py) and [disk placement](../../../apps/neuve-host/src/vm-disks.ts) |
 
 ## Reclaiming space
+
+Closing the list clears the selection. A cleanup already sent to the host continues and prevents another cleanup until it finishes. If the result arrives while the list is closed, the next open shows the counts, any reasons for keeping items and any error. Closing the list after seeing the result clears it. [Storage settings tests](../../../apps/app/tests/sandbox-settings.test.tsx) cover both orders of closing and receiving a result.
 
 ```mermaid
 stateDiagram-v2

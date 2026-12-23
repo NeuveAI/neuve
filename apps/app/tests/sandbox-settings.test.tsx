@@ -49,7 +49,9 @@ const RUNNING = guest("d", "billing", { state: "running" });
 type Sent = { op: string; [key: string]: unknown };
 let sent: Sent[] = [];
 let storage: VmStorage;
-let cleaned: VmCleanup;
+/** Holds the host's measure, which has already read its settings, until released. */
+let measuring: Promise<void> | undefined;
+let cleaned: VmCleanup | Promise<VmCleanup>;
 /** What the host answers an operation with instead of doing it. */
 let refusing: Record<string, string> = {};
 /** What the host's folder dialog answers; null is Cancel. */
@@ -68,11 +70,18 @@ const host = {
 		sent.push(request);
 		const refusal = refusing[request.op];
 		if (refusal) throw new Error(refusal);
-		if (request.op === "vm-storage") return structuredClone(storage);
+		if (request.op === "vm-storage") {
+			const measured = structuredClone(storage);
+			await measuring;
+			return measured;
+		}
 		if (request.op === "vm-cleanup") return cleaned;
 		if (request.op === "vm-configure") {
 			const { op: _, ...change } = request;
 			storage = { ...storage, ...change };
+			// The host tells its apps that settings changed before it answers.
+			host.settingsVersion++;
+			for (const listener of listeners) listener();
 		}
 		if (request.op === "folder") return "~/code";
 		if (request.op === "folder-pick") return picked;
@@ -94,6 +103,7 @@ beforeEach(() => {
 	sent = [];
 	refusing = {};
 	picked = null;
+	measuring = undefined;
 	canManageSandboxes = true;
 	host.status = "open";
 	cleaned = { removed: 0, kept: [] };
@@ -218,6 +228,37 @@ test("the storage folder is picked, and returns to the default without typing", 
 	await click("Use default");
 	expect(of("vm-configure").at(-1)).toEqual({ folder: null });
 	expect(find("Use default")).toBeUndefined();
+});
+
+test("the storage folder can be picked while the sandboxes are still measured, and a late measure keeps it", async () => {
+	const field = () => document.querySelector<HTMLInputElement>("input[aria-label='Storage folder']")!;
+	/** Holds the measures asked from now on. */
+	const hold = () => {
+		let release!: () => void;
+		measuring = new Promise<void>((resolve) => release = resolve);
+		return async () => (release(), settle());
+	};
+	const before = hold();
+	storage = { ...storage, folder: "/Volumes/Old" };
+	await open();
+	expect(of("folder-pick")).toEqual([]);
+	expect(field().placeholder).toBe("Loading…");
+	expect(find("Use default")).toBeUndefined();
+	// Enter in the read-only field, then Cancel in the dialog.
+	await act(async () => field().form!.requestSubmit());
+	await click("Choose storage folder…");
+	expect(of("folder-pick")).toEqual([{}]);
+	expect(of("vm-configure")).toEqual([]);
+	const after = hold();
+	picked = "/Volumes/Work";
+	await click("Choose storage folder…");
+	expect(of("vm-configure")).toEqual([{ folder: "/Volumes/Work" }]);
+	expect(field().value).toBe("/Volumes/Work");
+	await after();
+	expect(text()).toContain("5 GiB · 4 sandboxes");
+	// The first measure read the old folder and answers last.
+	await before();
+	expect(field().value).toBe("/Volumes/Work");
 });
 
 test("a budget is saved in bytes, cleared as no limit, and never sent when it isn't a size", async () => {
@@ -390,11 +431,65 @@ test("a failed cleanup says why and can be tried again", async () => {
 	]);
 });
 
+/** Closes the sandbox list, leaving Settings open behind it. */
+const closeList = () =>
+	click(
+		[...document.querySelectorAll("[role=dialog]")]
+			.find((value) => !value.hasAttribute("data-closed") && value.textContent!.startsWith("Sandboxes"))!
+			.querySelector<HTMLElement>("[data-slot=dialog-close]")!,
+	);
+
+test("a cleanup that ends while the list is closed says what it kept on the next open, and only then", async () => {
+	let finish!: (result: VmCleanup) => void;
+	cleaned = new Promise<VmCleanup>((resolve) => finish = resolve);
+	await open();
+	await click("Manage…");
+	await click(box("#search"));
+	await click("Prune");
+	await closeList();
+	// Opening it early neither ends the wait nor lets the cleanup be sent again.
+	await click("Manage…");
+	expect(button("Pruning…").disabled).toBe(true);
+	await closeList();
+	finish({ removed: 0, kept: [{ channel: "search", chat: 1, reason: "It has an unsaved draft." }] });
+	await settle();
+	await click("Manage…");
+	expect(text()).toContain("Removed 0 sandboxes, kept 1.");
+	expect(text()).toContain("#search, chat 1: It has an unsaved draft.");
+	await closeList();
+	await click("Manage…");
+	expect(text()).not.toContain("It has an unsaved draft.");
+	expect(of("vm-cleanup")).toHaveLength(1);
+});
+
+test("a cleanup that empties the list while it is closed can still be read, once", async () => {
+	let finish!: (result: VmCleanup) => void;
+	cleaned = new Promise<VmCleanup>((resolve) => finish = resolve);
+	storage = { ...storage, guests: [A] };
+	await open();
+	await click("Manage…");
+	await click(box("#deploy"));
+	await click("Prune");
+	await closeList();
+	storage = { ...storage, bytes: 0, guests: [] };
+	finish({ removed: 1, kept: [] });
+	await settle();
+	await click("Manage…");
+	expect(text()).toContain("Removed 1 sandbox.");
+	await closeList();
+	expect(find("Manage…")).toBeUndefined();
+});
+
 test("a failed read can be tried again, and a lost connection locks the settings until it returns", async () => {
 	refusing = { "vm-storage": "Could not measure the sandboxes" };
 	await open();
 	expect(alert()).toBe("Could not measure the sandboxes");
 	expect(toggle().hasAttribute("data-disabled")).toBe(true);
+	// Picking a folder needs the connection, not the measure.
+	expect(button("Choose storage folder…").disabled).toBe(false);
+	await changed("closed");
+	expect(button("Choose storage folder…").disabled).toBe(true);
+	await changed("open");
 	refusing = {};
 	await click("Try again");
 	expect(alert()).toBeUndefined();

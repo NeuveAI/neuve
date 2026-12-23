@@ -1,4 +1,5 @@
-import { type ComponentProps, useEffect, useRef, useState } from "react";
+import { atom, useAtom, useSetAtom } from "jotai";
+import { type ComponentProps, useEffect, useMemo } from "react";
 
 import { Button, CommandPalette, type CommandPaletteItem, Input } from "@ace/ui";
 import type { FolderListing } from "@ace/host/protocol";
@@ -62,20 +63,42 @@ type FolderChoice = {
 	onError: (message: string) => void;
 };
 
+/** How far one picker has got. */
+type Phase =
+	| { at: "rest" }
+	/** Waiting for the system dialog's answer or the first list, with nothing to show yet. */
+	| { at: "asking" }
+	| { at: "listing"; listing: FolderListing }
+	/** Another folder is on its way. The last one still shows, and nothing in it can be chosen. */
+	| { at: "loading"; listing: FolderListing };
+
+const REST: Phase = { at: "rest" };
+
+/** One picker's own state. */
+const pickerState = () => {
+	const phase = atom<Phase>(REST);
+	return {
+		phase,
+		/** Moves on from the very phase that asked. Once anything has replaced it, the answer is late and refused. */
+		answer: atom(null, (get, set, asked: Phase, next: Phase) => {
+			if (get(phase) !== asked) return false;
+			set(phase, next);
+			return true;
+		}),
+	};
+};
+
 /**
  * Asks for a folder on the host in its system dialog and hands it to `onChoose`. A host with no
  * display lists its folders in `palette` instead. Cancelling calls nothing.
  */
 export function useFolderPicker({ title, start, onChoose, onError }: FolderChoice) {
-	const [listing, setListing] = useState<FolderListing & { loading?: true }>();
-	/** The latest request. An answer to an earlier one, or after unmounting, is dropped. */
-	const latest = useRef(0);
-	useEffect(() => () => void latest.current++, []);
-
-	function close() {
-		latest.current++;
-		setListing(undefined);
-	}
+	const state = useMemo(pickerState, []);
+	const [phase, setPhase] = useAtom(state.phase);
+	const answer = useSetAtom(state.answer);
+	/** Closes the list and drops an answer still to come. */
+	const close = () => setPhase(REST);
+	useEffect(() => close, []);
 
 	async function choose(path: string) {
 		try {
@@ -85,16 +108,14 @@ export function useFolderPicker({ title, start, onChoose, onError }: FolderChoic
 		}
 	}
 
-	async function show(next: Promise<FolderListing>) {
-		const request = ++latest.current;
-		setListing((last) => last && { ...last, loading: true });
+	/** Lists the folder on its way, over the one in `last` when a list is already open. */
+	async function show(next: Promise<FolderListing>, last?: FolderListing) {
+		const asked: Phase = last ? { at: "loading", listing: last } : { at: "asking" };
+		setPhase(asked);
 		try {
-			const listing = await next;
-			if (request === latest.current) setListing(listing);
+			answer(asked, { at: "listing", listing: await next });
 		} catch (error) {
-			if (request !== latest.current) return;
-			close();
-			onError((error as Error).message);
+			if (answer(asked, REST)) onError((error as Error).message);
 		}
 	}
 
@@ -102,22 +123,24 @@ export function useFolderPicker({ title, start, onChoose, onError }: FolderChoic
 	async function pick(from?: Element) {
 		if (picking) return;
 		picking = true;
-		const request = ++latest.current;
+		const asked: Phase = { at: "asking" };
+		setPhase(asked);
 		try {
 			const path = desktop
 				? await desktop.project()
 				: await host.request<string | null | false>({ op: "folder-pick", ...(start && { path: start }) });
-			if (request !== latest.current) return;
+			if (!answer(asked, REST)) return;
 			if (path) void choose(path);
 			// A start on a missing drive still leaves the home folder to begin from.
 			else if (path === false && !from?.closest("[hidden]")) void show(list(start).catch(() => list()));
 		} catch (error) {
-			if (request === latest.current) onError((error as Error).message);
+			if (answer(asked, REST)) onError((error as Error).message);
 		} finally {
 			picking = false;
 		}
 	}
 
+	const listing = phase.at === "listing" || phase.at === "loading" ? phase.listing : undefined;
 	const palette = listing && (
 		<CommandPalette
 			open
@@ -125,24 +148,28 @@ export function useFolderPicker({ title, start, onChoose, onError }: FolderChoic
 			description={listing.path}
 			placeholder={listing.path}
 			emptyLabel="No matching folders"
-			items={items(listing, !!listing.loading)}
+			items={items(listing, phase.at === "loading")}
 			onOpenChange={(open) => open || close()}
 			onSelect={({ id, label }) => {
 				if (id === "current") return void choose(listing.path);
-				void show(list(id === "parent" ? listing.parent! : inside(listing.path, label)));
+				void show(list(id === "parent" ? listing.parent! : inside(listing.path, label)), listing);
 				return false;
 			}}
 		/>
 	);
-	return { pick, palette, close };
+	return { pick, palette, close, asking: phase.at === "asking" };
 }
 
-/** A button that asks for a folder on the host. Disabling it drops an answer still to come. */
-export function ChooseFolder({ title, start, onChoose, onError, disabled, ...props }:
+/**
+ * A button that asks for a folder on the host. Disabling it drops an answer still to come, and so
+ * does the way back to the default that `onReset` adds beside it.
+ */
+export function ChooseFolder({ title, start, onChoose, onError, onReset, disabled, ...props }:
 	& Omit<ComponentProps<typeof Button>, "title" | "onClick" | "onError">
-	& FolderChoice)
+	& FolderChoice
+	& { onReset?: (() => void) | undefined })
 {
-	const { pick, palette, close } = useFolderPicker({ title, start, onChoose, onError });
+	const { pick, palette, close, asking } = useFolderPicker({ title, start, onChoose, onError });
 	useEffect(() => {
 		if (disabled) close();
 	}, [disabled]);
@@ -151,10 +178,27 @@ export function ChooseFolder({ title, start, onChoose, onError, disabled, ...pro
 			<Button
 				type="button"
 				variant="outline"
-				disabled={disabled}
+				disabled={disabled || asking}
+				// The focus stays while the host is asked, for the answer to come back to.
+				focusableWhenDisabled={asking}
+				aria-busy={asking || undefined}
+				className="data-disabled:opacity-50"
 				onClick={(event) => void pick(event.currentTarget)}
 				{...props}
 			/>
+			{onReset && (
+				<Button
+					type="button"
+					variant="ghost"
+					disabled={disabled}
+					onClick={() => {
+						close();
+						onReset();
+					}}
+				>
+					Use default
+				</Button>
+			)}
 			{palette}
 		</>
 	);
@@ -168,7 +212,8 @@ export function FolderRow({ footer, onSave, reset, ...props }:
 	& Omit<ComponentProps<typeof TextRow>, "control" | "field">
 	& { reset?: boolean })
 {
-	const [error, setError] = useState("");
+	/** Why the last pick gave no folder, or empty. The row itself says why a save was refused. */
+	const [error, setError] = useAtom(useMemo(() => atom(""), []));
 	return (
 		<TextRow
 			{...props}
@@ -186,21 +231,17 @@ export function FolderRow({ footer, onSave, reset, ...props }:
 				await onSave(value);
 			}}
 			control={(save, locked) => (
-				<>
-					<ChooseFolder
-						title={props.label}
-						aria-label={`Choose ${props.label.toLowerCase()}…`}
-						start={props.saved}
-						disabled={locked}
-						onChoose={save}
-						onError={setError}
-					>
-						Choose…
-					</ChooseFolder>
-					{reset && props.saved && (
-						<Button variant="ghost" disabled={locked} onClick={() => void save("")}>Use default</Button>
-					)}
-				</>
+				<ChooseFolder
+					title={props.label}
+					aria-label={`Choose ${props.label.toLowerCase()}…`}
+					start={props.saved}
+					disabled={locked}
+					onChoose={save}
+					onError={setError}
+					onReset={reset && props.saved ? () => void save("") : undefined}
+				>
+					Choose…
+				</ChooseFolder>
 			)}
 		/>
 	);

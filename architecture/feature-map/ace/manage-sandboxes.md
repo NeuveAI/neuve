@@ -34,7 +34,8 @@ A chat uses the location its channel was given. When the storage budget prevents
 - While a disk is being prepared, **Manage…** marks the sandbox **Starting**. Only stopped sandboxes can be selected for cleanup.
 - If cleanup stops after removing the guest, **Manage…** still counts the remaining files. Retry cleanup or return to the chat to finish freeing the space.
 - If another tool removes a container, **Manage…** shows any files left in your chosen folder. They still count toward the budget. Neuve starts the next sandbox separately. Move the kept files somewhere safe before deleting their channel. If the check fails, check the drive and its permissions, then try again.
-- A budget checks starts. A running sandbox can grow beyond it. If a sandbox cannot be verified, the total is unknown and a budget blocks new starts. Shared images, host projects and the team directory have their own storage.
+- The host checks the budget before starting a sandbox. A running sandbox can grow beyond it. If a sandbox cannot be verified, the total is unknown and a budget blocks new starts. Shared images, host projects and the team directory have their own storage.
+- Closing the list lets cleanup continue. Reopen it in the same settings session to see what finished while it was closed.
 - A sandbox stays in place if it holds the only copy of a queued Git push. Resolve the push before retrying cleanup.
 - On a Mac, choose an APFS volume or a mounted APFS disk image for sparse disks. With Kata on Linux, the selected folder holds work lanes and caches. Docker manages images and container layers.
 - Both cleanup actions discard caches and ignored files. Save anything you want to keep in Git first. A running sandbox or one whose work cannot be saved stays in place.

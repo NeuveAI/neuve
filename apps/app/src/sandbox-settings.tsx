@@ -1,4 +1,5 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { atom, useAtom } from "jotai";
+import { useEffect, useMemo } from "react";
 
 import {
 	Button,
@@ -15,6 +16,7 @@ import type { VmCleanup, VmGuest, VmStorage } from "@ace/host/protocol";
 import { here } from "./desktop";
 import { FolderRow } from "./folder-chooser";
 import { host } from "./host";
+import { settingsVersionFact, statusFact, useHostFact } from "./host-facts";
 import { decimalNumber } from "./routing-data";
 import { Group, Problem, Row, Status, TextRow } from "./settings-layout";
 
@@ -68,39 +70,70 @@ const locations: Record<VmStorage["runtime"], string> = {
 	kvm: "For new channels",
 };
 
-/** The host's sandbox settings and usage, measured only while `shown`. A failed read keeps the last one. */
+/**
+ * Where measuring the storage stands. Reading again, or failing to, keeps the last measure.
+ * `folder` is one saved here before there was any measure to show it in.
+ */
+type Measure = { storage: VmStorage | undefined; folder?: string | null | undefined } & (
+	| { at: "reading" }
+	| { at: "read" }
+	| { at: "failed"; error: string }
+);
+
+/** The host's sandbox settings and usage, measured only while `shown`. */
 function useSandboxes(shown: boolean) {
-	const status = useSyncExternalStore(host.subscribe, () => host.status);
-	const version = useSyncExternalStore(host.subscribe, () => host.settingsVersion);
-	const [retry, setRetry] = useState(0);
-	const [result, setResult] = useState<{ storage?: VmStorage; error?: string; reading?: boolean }>({});
+	const status = useHostFact(statusFact);
+	const version = useHostFact(settingsVersionFact);
+	const state = useMemo(() => ({
+		measure: atom<Measure>({ at: "reading", storage: undefined }),
+		/** How often a person asked to measure again. */
+		retries: atom(0),
+	}), []);
+	const [measure, setMeasure] = useAtom(state.measure);
+	const [retry, setRetry] = useAtom(state.retries);
 	useEffect(() => {
 		if (!shown || status !== "open") return;
 		let active = true;
-		setResult(({ storage }) => ({ storage, reading: true }));
+		setMeasure(({ storage, folder }) => ({ at: "reading", storage, folder }));
 		host.request<VmStorage>({ op: "vm-storage" }).then(
-			(storage) => active && setResult({ storage }),
-			(error: Error) => active && setResult(({ storage }) => ({ storage, error: error.message })),
+			(storage) => active && setMeasure({ at: "read", storage }),
+			(error: Error) =>
+				active && setMeasure(({ storage, folder }) => ({ at: "failed", storage, folder, error: error.message })),
 		);
 		return () => {
 			active = false;
 		};
 	}, [shown, status, version, retry]);
 	return {
-		...result,
+		measure,
 		refresh: () => setRetry((value) => value + 1),
-		/** Saves one setting and shows it at once, since measuring again can take a while. */
+		/**
+		 * Saves one setting and shows it at once, since measuring again can take a while. The host tells
+		 * its apps before it answers, which drops a read asked before the save.
+		 */
 		async configure(change: Partial<Pick<VmStorage, "enabled" | "folder" | "budgetBytes">>) {
 			await host.request({ op: "vm-configure", ...change });
-			setResult((last) => last.storage ? { ...last, storage: { ...last.storage, ...change } } : last);
+			setMeasure((last) =>
+				last.storage
+					? { ...last, storage: { ...last.storage, ...change } }
+					: { ...last, folder: change.folder }
+			);
 		},
 	};
 }
 
+/** The switch's own save, until the host answers it. */
+type Toggle = { at: "rest" } | { at: "saving" } | { at: "refused"; error: string };
+
 /** Whether agents run in sandboxes, and where those keep their data and how much. */
 export function Sandboxes({ active, offline }: { active: boolean; offline: boolean }) {
-	const { storage, error, reading, refresh, configure } = useSandboxes(active);
-	const [action, setAction] = useState<{ busy?: boolean; error?: string }>({});
+	const { measure, refresh, configure } = useSandboxes(active);
+	const [toggled, setToggled] = useAtom(useMemo(() => atom<Toggle>({ at: "rest" }), []));
+	const { storage } = measure;
+	/** Null is the default, and undefined isn't known yet. */
+	const folder = storage ? storage.folder : measure.folder;
+	const reading = measure.at === "reading";
+	const error = measure.at === "failed" ? measure.error : undefined;
 	const budget = storage?.budgetBytes ?? null;
 	const retry = !!(error || storage?.problem);
 	const inState = (state: VmGuest["state"]) => storage?.guests.filter((guest) => guest.state === state).length ?? 0;
@@ -109,12 +142,12 @@ export function Sandboxes({ active, offline }: { active: boolean; offline: boole
 	const kept = inState("kept");
 
 	async function toggle(enabled: boolean) {
-		setAction({ busy: true });
+		setToggled({ at: "saving" });
 		try {
 			await configure({ enabled });
-			setAction({});
+			setToggled({ at: "rest" });
 		} catch (error) {
-			setAction({ error: (error as Error).message });
+			setToggled({ at: "refused", error: (error as Error).message });
 		}
 	}
 
@@ -124,24 +157,29 @@ export function Sandboxes({ active, offline }: { active: boolean; offline: boole
 				id="sandboxes-label"
 				label="Run agents in sandboxes"
 				description={storage && effect(storage)}
-				footer={action.error && <Problem>{action.error}</Problem>}
+				footer={toggled.at === "refused" && <Problem>{toggled.error}</Problem>}
 			>
 				<Switch
 					aria-labelledby="sandboxes-label"
 					checked={!!storage?.enabled}
 					// Without a runtime the host refuses on, but always accepts off.
-					disabled={!storage || offline || action.busy || (!storage.available && !storage.enabled)}
+					disabled={!storage || offline || toggled.at === "saving" || (!storage.available && !storage.enabled)}
 					onCheckedChange={(enabled) => void toggle(enabled)}
 				/>
 			</Row>
 			<FolderRow
 				label="Storage folder"
 				description={storage && locations[storage.runtime]}
-				placeholder="Default"
+				placeholder={folder !== undefined ? "Default" : reading && !offline ? "Loading…" : "Unknown"}
 				reset
-				saved={storage && (storage.folder ?? "")}
+				// A folder can be picked before the disks are measured, but not typed over one not known yet.
+				saved={folder ?? ""}
+				readOnly={folder === undefined}
 				disabled={offline}
-				onSave={(value) => configure({ folder: value || null })}
+				onSave={async (value) => {
+					// Enter submits a read-only field too, and its empty value would mean the default.
+					if (value || folder !== undefined) await configure({ folder: value || null });
+				}}
 			/>
 			<TextRow
 				label="Storage budget (GiB)"
@@ -181,12 +219,27 @@ export function Sandboxes({ active, offline }: { active: boolean; offline: boole
 					</Button>
 				)}
 				{storage && (
-					<Manage storage={storage} reading={!!reading} error={error} offline={offline} onRefresh={refresh} />
+					<Manage storage={storage} reading={reading} error={error} offline={offline} onRefresh={refresh} />
 				)}
 			</Row>
 		</Group>
 	);
 }
+
+/** The last cleanup sent from the list, at rest once the person has closed the list on its result. */
+type Cleanup =
+	| { at: "rest" }
+	| { at: "cleaning"; kind: "prune" | "purge" }
+	| { at: "cleaned"; result: VmCleanup }
+	| { at: "refused"; error: string };
+
+/** One Manage button's own state. */
+const manageState = () => ({
+	/** The purge question is asked over the list, never without it. */
+	view: atom<"closed" | "list" | "confirming">("closed"),
+	picked: atom<ReadonlySet<string>>(new Set<string>()),
+	cleanup: atom<Cleanup>({ at: "rest" }),
+});
 
 /**
  * Lists the sandboxes by storage folder and prunes or purges the ones a person picks. Nothing is
@@ -201,21 +254,31 @@ function Manage({ storage, reading, error, offline, onRefresh }: {
 	offline: boolean;
 	onRefresh: () => void;
 }) {
-	const [open, setOpen] = useState(false);
-	const [confirming, setConfirming] = useState(false);
-	const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
-	const [action, setAction] = useState<{ busy?: "prune" | "purge"; error?: string; done?: VmCleanup }>({});
+	const state = useMemo(manageState, []);
+	const [view, setView] = useAtom(state.view);
+	const [picked, setPicked] = useAtom(state.picked);
+	const [cleanup, setCleanup] = useAtom(state.cleanup);
+	const open = view !== "closed";
+	const cleaning = cleanup.at === "cleaning" ? cleanup.kind : undefined;
 	const { guests, available } = storage;
 	const chosen = guests.filter((guest) => guest.state === "stopped" && picked.has(guest.key));
-	const locked = offline || reading || !!error || !available || !!action.busy || !chosen.length;
+	const locked = offline || reading || !!error || !available || !!cleaning || !chosen.length;
 	const folders = [...new Set(guests.map((guest) => guest.folder))];
 
 	function show() {
-		setOpen(true);
-		setPicked(new Set());
-		if (!action.busy) setAction({});
+		setView("list");
+		setPicked(new Set<string>());
 		onRefresh();
 	}
+
+	/** Closes the list with the result it shows. One still to come waits for the list to open again. */
+	function close() {
+		setView("closed");
+		if (!cleaning) setCleanup({ at: "rest" });
+	}
+
+	/** Takes the purge question away. A list that has closed stays closed. */
+	const dismiss = () => setView((last) => last === "confirming" ? "list" : last);
 
 	function pick(values: VmGuest[], on: boolean) {
 		setPicked((last) => {
@@ -229,26 +292,26 @@ function Manage({ storage, reading, error, offline, onRefresh }: {
 	}
 
 	async function clean(kind: "prune" | "purge") {
-		setConfirming(false);
-		setAction({ busy: kind });
+		dismiss();
+		setCleanup({ at: "cleaning", kind });
 		try {
-			const done = await host.request<VmCleanup>({
+			const result = await host.request<VmCleanup>({
 				op: "vm-cleanup",
 				action: kind,
 				targets: chosen.map((guest) => guest.key),
 				...(kind === "purge" ? { confirm: true as const } : {}),
 			});
-			setAction({ done });
+			setCleanup({ at: "cleaned", result });
 		} catch (error) {
-			setAction({ error: (error as Error).message });
+			setCleanup({ at: "refused", error: (error as Error).message });
 		}
 		onRefresh();
 	}
 
 	return (
 		<>
-			{(guests.length > 0 || open) && <Button variant="outline" onClick={show}>Manage…</Button>}
-			<Dialog open={open} onOpenChange={setOpen}>
+			{(guests.length > 0 || open || cleanup.at !== "rest") && <Button variant="outline" onClick={show}>Manage…</Button>}
+			<Dialog open={open} onOpenChange={(next) => next || close()}>
 				<DialogContent className="grid-cols-1 gap-3 sm:max-w-md">
 					<DialogHeader>
 						<DialogTitle>Sandboxes</DialogTitle>
@@ -272,7 +335,7 @@ function Manage({ storage, reading, error, offline, onRefresh }: {
 												strong
 												checked={on > 0 && on === stopped.length}
 												partly={on > 0 && on < stopped.length}
-												disabled={!stopped.length || !!action.busy}
+												disabled={!stopped.length || !!cleaning}
 												onChange={(value) => pick(stopped, value)}
 											/>
 											{values.map((guest) => (
@@ -283,7 +346,7 @@ function Manage({ storage, reading, error, offline, onRefresh }: {
 														: `#${guest.channel}`}
 													detail={`${states[guest.state]}${total([guest])}`}
 													checked={guest.state === "stopped" && picked.has(guest.key)}
-													disabled={guest.state !== "stopped" || !!action.busy}
+													disabled={guest.state !== "stopped" || !!cleaning}
 													onChange={(value) => pick([guest], value)}
 												/>
 											))}
@@ -293,26 +356,26 @@ function Manage({ storage, reading, error, offline, onRefresh }: {
 							</div>
 						)
 						: !storage.problem && <Status>No sandboxes</Status>}
-					{action.done && (
+					{cleanup.at === "cleaned" && (
 						<div className="flex flex-col gap-1">
 							<Status>
-								Removed {count(action.done.removed)}
-								{action.done.kept.length > 0 && `, kept ${action.done.kept.length}`}.
+								Removed {count(cleanup.result.removed)}
+								{cleanup.result.kept.length > 0 && `, kept ${cleanup.result.kept.length}`}.
 							</Status>
-							{action.done.kept.length > 0 && (
+							{cleanup.result.kept.length > 0 && (
 								<ul className="text-xs/relaxed wrap-anywhere">
-									{action.done.kept.map(({ channel, chat, reason }) => (
+									{cleanup.result.kept.map(({ channel, chat, reason }) => (
 										<li key={`${channel}/${chat}`}>#{channel}, chat {chat}: {reason}</li>
 									))}
 								</ul>
 							)}
 						</div>
 					)}
-					{action.error && <Problem>{action.error}</Problem>}
+					{cleanup.at === "refused" && <Problem>{cleanup.error}</Problem>}
 					{!offline && (error || storage.problem) && <Problem>{error || storage.problem}</Problem>}
 					<DialogFooter className="sm:items-center">
 						<div className="flex items-center gap-2 sm:mr-auto">
-							<Button variant="outline" disabled={offline || !!action.busy} onClick={onRefresh}>Refresh</Button>
+							<Button variant="outline" disabled={offline || !!cleaning} onClick={onRefresh}>Refresh</Button>
 							<Status>
 								{offline
 									? "Waiting for Neuve Helper…"
@@ -324,14 +387,14 @@ function Manage({ storage, reading, error, offline, onRefresh }: {
 							</Status>
 						</div>
 						<Button variant="outline" disabled={locked} onClick={() => void clean("prune")}>
-							{action.busy === "prune" ? "Pruning…" : "Prune"}
+							{cleaning === "prune" ? "Pruning…" : "Prune"}
 						</Button>
-						<Button variant="destructive" disabled={locked} onClick={() => setConfirming(true)}>
-							{action.busy === "purge" ? "Purging…" : "Purge…"}
+						<Button variant="destructive" disabled={locked} onClick={() => setView("confirming")}>
+							{cleaning === "purge" ? "Purging…" : "Purge…"}
 						</Button>
 					</DialogFooter>
 					{/* Inside the list's dialog, so Escape closes only the question. */}
-					<Dialog open={confirming} onOpenChange={setConfirming}>
+					<Dialog open={view === "confirming"} onOpenChange={(next) => next || dismiss()}>
 						<DialogContent className="gap-3 sm:max-w-80" showCloseButton={false}>
 							<DialogHeader>
 								<DialogTitle>Purge {count(chosen.length)}?</DialogTitle>
@@ -342,7 +405,7 @@ function Manage({ storage, reading, error, offline, onRefresh }: {
 								</DialogDescription>
 							</DialogHeader>
 							<DialogFooter>
-								<Button variant="outline" onClick={() => setConfirming(false)}>Cancel</Button>
+								<Button variant="outline" onClick={dismiss}>Cancel</Button>
 								<Button variant="destructive" disabled={locked} onClick={() => void clean("purge")}>
 									Purge {count(chosen.length)}
 								</Button>

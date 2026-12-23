@@ -1,7 +1,7 @@
 {
   "src/app.tsx": {
     "neuve-state/no-react-state": {
-      "count": 20
+      "count": 19
     }
   },
   "src/approval-harness.tsx": {
@@ -81,7 +81,7 @@
   },
   "src/directory-settings.tsx": {
     "neuve-state/no-react-state": {
-      "count": 6
+      "count": 5
     }
   },
   "src/edit-message.tsx": {
@@ -141,7 +141,7 @@
   },
   "src/open-project.tsx": {
     "neuve-state/no-react-state": {
-      "count": 4
+      "count": 1
     }
   },
   "src/palette.tsx": {
