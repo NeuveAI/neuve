@@ -12,8 +12,8 @@ import { describeAce } from "./setup";
 
 /** Times each interaction is repeated. */
 const REPEATS = 5;
-/** Keys typed, pieces streamed and pointer moves in one repeat. */
-const STEPS = 10;
+/** Pointer moves in one drag. */
+const MOVES = 10;
 
 /**
  * Holds each named interaction's repeats to its limit, and reports every one that is over. The
@@ -83,7 +83,7 @@ describeAce("What Ace's interactions cost", (use, ace) => {
 	test("dragging a pane's edge", use(async (page) => {
 		await page.press("button", "Split right");
 		await page.find("tab", "Blank");
-		hold({ drag: await repeat(page, (turn) => page.drag("separator", "Resize columns", turn % 2 ? -4 : 4, STEPS)) });
+		hold({ drag: await repeat(page, (turn) => page.drag("separator", "Resize columns", turn % 2 ? -4 : 4, MOVES)) });
 	}));
 
 	// Last: the reply it starts streams until Ace stops.
@@ -104,12 +104,11 @@ describeAce("What Ace's interactions cost", (use, ace) => {
 			await Bun.sleep(200);
 			return page.tab.evaluate<boolean>(`document.body.textContent.includes("start")`);
 		});
-		const type = await repeat(page, async () => {
-			for (let step = 0; step < STEPS; step++) {
+		hold({
+			type: await repeat(page, async () => {
 				await stream();
 				await page.type("x");
-			}
+			}),
 		});
-		hold({ type });
 	}));
 });

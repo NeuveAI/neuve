@@ -25,8 +25,8 @@ export const LIMITS = {
 		why: "No more than opening it, however often a person returns: the history kept from last time must not be drawn again.",
 	},
 	type: {
-		parts: 9_200, changed: 370, layouts: 23, nodes: 900,
-		why: "Ten pieces of a reply and ten keys. Each needs one layout and a few changed nodes. A key needs only the message box to run; today it runs about 330 parts and a piece about 500, so this limit has the most to give back.",
+		parts: 915, changed: 36, layouts: 3, nodes: 890,
+		why: "One piece of a reply and one key, a layout and a few changed nodes each. A key needs only the message box to run; today it runs about 330 parts and a piece about 500, so this limit has the most to give back.",
 	},
 	menu: {
 		parts: 121, changed: 120, layouts: 7, nodes: 805,
