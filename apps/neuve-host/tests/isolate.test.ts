@@ -1205,7 +1205,48 @@ test.each(["holder change", "coordinator change"])("a plain push on a refused re
 	});
 });
 
-test.each(["live", "restart"])("a missing push reply stays unconfirmed when the recovery branch is taken (%s)", async state => {
+test.each(["saved", "occupied", "rejected"])("the first push notice distinguishes a missing reply from a rejection (%s)", async state => {
+	await withPublishedLane(async lane => {
+		const { git, folder, remote, branch, path, ref, original, run } = lane;
+		await run("git commit -q --allow-empty -m queued");
+		const tip = git(path, "rev-parse", "HEAD");
+		const saved = "neuve-recovered-" + tip;
+		if (state !== "saved") git(path, "branch", saved, original);
+		// Let Git record the update but drop the reply before it reaches the host.
+		const receive = join(remote, "receive");
+		await writeFile(receive, [
+			"#!/bin/sh", "set -e", 'printf x >> "$0.calls"',
+			'git receive-pack --advertise-refs "$@"',
+			'git receive-pack --stateless-rpc "$@"' + (state === "rejected" ? "" : " >/dev/null"),
+		].join("\n"), { mode: 0o755 });
+		if (state === "rejected") await writeFile(join(remote, "hooks", "pre-receive"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+		git(folder, "config", "remote.origin.receivepack", quote(receive));
+		const result = await run("git push -q && echo command-complete");
+		expect(result).toContain("command-complete");
+		expect(git(remote, "rev-parse", ref)).toBe(state === "rejected" ? original : tip);
+		expect(git(folder, "rev-parse", "refs/remotes/origin/" + branch)).toBe(original);
+		expect(result).toContain(saved);
+		if (state === "rejected") {
+			expect(result).toContain("Push refused.");
+			expect(result).not.toContain("could not confirm");
+			return;
+		}
+		expect(result).toContain(`The host could not confirm the push to ${branch}. Check the remote branch first.`);
+		expect(result).not.toContain("Push refused");
+		if (state === "occupied") {
+			expect(result).toContain("could not save");
+			expect(git(path, "rev-parse", saved)).toBe(original);
+			expect(await readFile(lane.marker, "utf8")).toBe(ref + " " + tip);
+			git(path, "branch", "-m", saved, "other");
+			expect(await run("git status --short")).toContain("Only push again if the commit is missing");
+		} else expect(result).toContain("Only push again if the commit is missing");
+		expect(git(path, "rev-parse", saved)).toBe(tip);
+		await run("git status --short");
+		expect(await readFile(receive + ".calls", "utf8")).toBe("x");
+	});
+});
+
+test.each(["live", "restart", "handoff"])("a missing push reply stays unconfirmed when the recovery branch is taken (%s)", async state => {
 	await withPublishedLane(async lane => {
 		const { git, folder, remote, branch, path, ref, original, run } = lane;
 		await run("git commit -q --allow-empty -m queued");
@@ -1219,12 +1260,14 @@ test.each(["live", "restart"])("a missing push reply stays unconfirmed when the 
 		expect(git(folder, "rev-parse", "refs/remotes/origin/" + branch)).toBe(original);
 		expect(git(remote, "rev-parse", ref)).toBe(tip);
 		if (state === "restart") await lane.restart();
+		if (state === "handoff") lane.handoff();
 		const command = "echo checked > checked";
 		const result = state === "restart" ? await lane.blocked(command) : await run(command);
-		expect(existsSync(join(path, "checked"))).toBe(state === "live");
+		expect(existsSync(join(path, "checked"))).toBe(state !== "restart");
 		expect(result).toContain(`The host could not confirm the push to ${branch}. Check the remote branch first.`);
 		expect(result).not.toContain("Push refused");
 		expect(result).toContain(state === "restart" ? "Nothing ran." : "could not save");
+		if (state === "handoff") expect(result).toContain("Another chat holds");
 		expect(result).toContain(saved);
 		expect(git(path, "rev-parse", saved)).toBe(original);
 		expect(await readFile(lane.marker, "utf8")).toBe(ref + " " + tip);

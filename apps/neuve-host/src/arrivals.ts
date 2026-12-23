@@ -78,10 +78,8 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 		if (closing?.()) break;
 		if (!line) continue;
 		const [ref, tip, old, extra] = line.split(" ");
-		const unconfirmed = old === "refused" && ref === lane
-			? `The host could not confirm the push to ${branch}. Check the remote branch first.` : undefined;
 		// A channel that closes during Git or while recording the refusal cannot tell the chat to retry.
-		const refuse = async (target: string, message: string, rejected?: string, rollback?: string) => {
+		const refuse = async (target: string, message: string, rejected?: string, rollback?: string, unconfirmed?: string) => {
 			if (closing?.()) return;
 			if (target.startsWith("refs/heads/") && tip && !zero.test(tip)) {
 				const saved = `neuve-recovered-${tip}`;
@@ -136,14 +134,19 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 			continue;
 		}
 		const held = resuming ? undefined : await holder(cwd).then(held => ({ held }), () => undefined);
-		if (!resuming && held?.held !== chat) {
-			await refuse(ref, !held
-				? `Push refused. The host could not check that this chat still holds ${branch}.`
-				: held.held === undefined ? `Push refused. No chat holds ${branch} now.` : `Push refused. Another chat holds ${branch} now.`, tip, forwarded);
+		const unavailable = resuming || held?.held === chat ? undefined : !held
+			? `The host could not check that this chat still holds ${branch}.`
+			: held.held === undefined ? `No chat holds ${branch} now.` : `Another chat holds ${branch} now.`;
+		const unconfirmed = (detail?: string) => {
+			const warning = `The host could not confirm the push to ${branch}. Check the remote branch first.${detail ? " " + detail : ""}`;
+			return refuse(ref, `${warning} Only push again if the commit is missing and you still want to publish it.`, tip, forwarded, warning);
+		};
+		if (old === "refused") {
+			await unconfirmed(unavailable);
 			continue;
 		}
-		if (unconfirmed) {
-			await refuse(ref, `${unconfirmed} Only push again if the commit is missing and you still want to publish it.`, tip, forwarded);
+		if (unavailable) {
+			await refuse(ref, `Push refused. ${unavailable}`, tip, forwarded);
 			continue;
 		}
 		if (resuming) {
@@ -185,11 +188,18 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 		}
 		if (closing?.()) break;
 		const sent = await hostGit(project, [
-			"push", "--no-follow-tags", "--no-recurse-submodules", ...(force ? [`--force-with-lease=${ref}:${lease ?? ""}`] : []),
+			"push", "--porcelain", "--no-follow-tags", "--no-recurse-submodules", ...(force ? [`--force-with-lease=${ref}:${lease ?? ""}`] : []),
 			"origin", `${tip}:${ref}`,
 		], [...remoteConfig, "advice.pushUpdateRejected=false"], gitEnv, closing);
 		if (sent.status !== 0) {
-			await remoteFailure(`The host could not push ${branch} to the project's remote`, sent.stderr.trim() || sent.stdout.trim() || "Git gave no reason.");
+			// Git can exit unsuccessfully after the receiver updated the branch. Only a per-ref rejection is conclusive.
+			const prefix = `!\t${tip}:${ref}\t`;
+			const summary = sent.stdout.split("\n").find(line => line.startsWith(prefix))?.slice(prefix.length);
+			if (summary && /^\[(?:remote )?rejected\]/.test(summary)) {
+				await remoteFailure(`The host could not push ${branch} to the project's remote`, [sent.stderr.trim(), summary].filter(Boolean).join("\n"));
+			} else await unconfirmed(config.hosted
+				? "The host operator can check whether your `git push` reached the project's remote."
+				: sent.stderr.trim());
 			continue;
 		}
 		await mark(ref, tip);
