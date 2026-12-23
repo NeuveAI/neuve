@@ -61,6 +61,10 @@ import {
   useViewedFiles,
   viewedKey,
 } from "@workspace/ui/neuve/review-desk/landing"
+import {
+  closeLineAtom,
+  openLineAtom,
+} from "@workspace/ui/neuve/review-desk/marker-atoms"
 import { AppHeader } from "@workspace/ui/neuve/shared/app-header"
 import { batchOverview } from "@workspace/ui/neuve/shared/batch-menu"
 import {
@@ -87,7 +91,9 @@ import {
   decisionPendingAtom,
   decisionErrorAtom,
   clearSelectionAtom,
+  closeCardAtom,
   closeExpandedAtom,
+  closeSheetAtom,
   diffLayoutAtom,
   draftAtom,
   effectiveLayoutAtom,
@@ -864,7 +870,16 @@ function ReviewDesk({
     null
   const scrollRoot = useVirtualizerRoot()
   const measureColumn = useSplitFit()
-  const landOn = useSetAtom(landOnAtom)
+  /** Shows a file found in this unit: what covers the diff closes; a comment being written stays. */
+  const landOnFound = (filePath: string) => {
+    // A closing card or list would take focus back to its pin, away from the file.
+    if (store.get(openMarkerAtom) !== null || store.get(openLineAtom) !== null)
+      notePressOutside()
+    store.set(closeLineAtom)
+    store.set(closeCardAtom)
+    store.set(closeSheetAtom)
+    store.set(landOnAtom, { unitId: data.unit.id, filePath })
+  }
   const startChanges = useSetAtom(startChangesAtom)
   const setDraft = useSetAtom(draftAtom)
   const { markers, commentAnchors, commentRecords, resolvedCount, neighbor } =
@@ -992,7 +1007,7 @@ function ReviewDesk({
                 data,
                 // Guided shows no diff to land in.
                 guidedShowsCheck ? [] : data.files,
-                (filePath) => landOn({ unitId: data.unit.id, filePath })
+                landOnFound
               )
             }
           />

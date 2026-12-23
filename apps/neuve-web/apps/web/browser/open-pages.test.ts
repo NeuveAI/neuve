@@ -351,7 +351,7 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
     ])
     landed += 1
 
-    const { tab, press, find } = await openToFind()
+    const { tab, press, search, find } = await openToFind()
     await find("src/", "Links expire")
     // As Chrome gives them to assistive technology.
     const { nodes } = (await tab.send("Accessibility.getFullAXTree")) as {
@@ -399,6 +399,33 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
     await tab.until(
       `!${FIELD} && ${TOP} > -2 && ${TOP} < innerHeight / 2`,
       "the chosen file scrolls into view"
+    )
+
+    /** The line whose number has focus, inside the diff's shadow root. */
+    const LINE = `document.activeElement.shadowRoot?.activeElement?.getAttribute("data-column-number")`
+    await tab.evaluate(
+      `document.querySelector('[data-file-card="${list}"] diffs-container').shadowRoot.querySelector('[data-column-number][tabindex="0"]').focus()`
+    )
+    await press("ArrowDown", 40)
+    await press("ArrowDown", 40)
+    await tab.until(`${LINE} === "3"`, "the arrows move to the third line")
+    await search("list.ts")
+    await press("Escape", 27)
+    await tab.until(
+      `!${FIELD} && ${LINE} === "3"`,
+      "Escape gives focus back to the same line"
+    )
+    await search("list.ts")
+    // Sent together, as presses queue while a page is busy.
+    await Promise.all([press("Escape", 27), press("k", 75, MOD)])
+    await tab.until(
+      `${FIELD}?.value === "" && document.activeElement === ${FIELD}`,
+      "Find opened again as it closes has focus in its field"
+    )
+    await press("Escape", 27)
+    await tab.until(
+      `!${FIELD} && ${LINE} === "3"`,
+      "Find closed and opened again still returns to that line"
     )
 
     const SETTINGS = `document.querySelector("header a[aria-label=Settings]")`

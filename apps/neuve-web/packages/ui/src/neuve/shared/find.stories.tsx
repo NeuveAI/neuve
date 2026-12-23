@@ -32,8 +32,10 @@ import {
 } from "@workspace/ui/neuve/story-kit/desk"
 import {
   diffRoot,
+  fileCard,
   floatingCard,
   openCard,
+  placedPin,
 } from "@workspace/ui/neuve/story-kit/dom"
 import { frames } from "@workspace/ui/neuve/story-kit/play"
 import type { BatchOverviewData, OverviewUnit } from "@workspace/ui/neuve/types"
@@ -277,7 +279,7 @@ export const LargeBatch: Story = {
   },
 }
 
-/** A comment being written stays as it was, opened over by key or by one press. */
+/** A comment being written stays as it was, opened over by key or by one press, reopened as it closes, or left for a file. */
 export const KeepsTheComposer: Story = {
   render: () => (
     <DeskAt
@@ -306,6 +308,22 @@ export const KeepsTheComposer: Story = {
       await expect(composer()).toHaveValue("Half a thought")
       await waitFor(() => expect(composer()).toHaveFocus())
     }
+
+    const input = await find("policy")
+    // One press right behind the other, before Find has given focus back.
+    await fireEvent.keyDown(input, { key: "Escape" })
+    await fireEvent.keyDown(document.body, { key: "k", metaKey: true })
+    await frames()
+    await expect(await field(), "Open again").toHaveFocus()
+    await expect(await field()).not.toBe(input)
+    await userEvent.keyboard("{Escape}")
+    await closed()
+    await waitFor(() => expect(composer()).toHaveFocus())
+
+    await find("policy")
+    await userEvent.keyboard("{Enter}")
+    await closed()
+    await expect(composer()).toHaveValue("Half a thought")
   },
 }
 
@@ -384,18 +402,23 @@ export const OpenerGone: Story = {
   },
 }
 
-/** Over a source sheet opened from its card, Escape closes Find first and the sheet next. */
+/** Over a source sheet opened from its card, Escape closes Find first and the sheet next. A file chosen there closes both layers and comes into view. */
 export const OverTheSourceSheet: Story = {
   render: () => <DeskAt {...deskAt("revoke-live", { open: "history" })} />,
   play: async ({ canvasElement }) => {
+    await diffRoot(canvasElement)
+    const pin = await placedPin(canvasElement, "history")
+    pin.scrollIntoView({ block: "center" })
     const card = await floatingCard(canvasElement)
-    await userEvent.click(
-      card.querySelector<HTMLElement>("[data-source-trigger]")!
-    )
+    const trigger = card.querySelector<HTMLElement>("[data-source-trigger]")!
     const sheet = () => document.querySelector("aside[data-source-sheet]")
-    // The sheet fades in and out on drawn frames, which a busy browser can hold back for longer than a wait lasts.
-    await frames()
-    await waitFor(() => expect(sheet()).toBeVisible())
+    const openSheet = async () => {
+      await userEvent.click(trigger)
+      // The sheet fades in and out on drawn frames, which a busy browser can hold back for longer than a wait lasts.
+      await frames()
+      await waitFor(() => expect(sheet()).toBeVisible())
+    }
+    await openSheet()
     await find("policy")
     await userEvent.keyboard("{Escape}")
     await closed()
@@ -404,7 +427,36 @@ export const OverTheSourceSheet: Story = {
     await userEvent.keyboard("{Escape}")
     await frames()
     await waitFor(() => expect(sheet()).toBeNull())
+    await waitFor(() => expect(trigger, "The card is back").toHaveFocus())
+
+    await openSheet()
+    await find("access-policy")
+    await userEvent.keyboard("{Enter}")
+    await closed()
+    await waitFor(() => {
+      expect(sheet()).toBeNull()
+      expect(openCard(canvasElement)).toBeNull()
+    })
+    const file = fileCard(canvasElement, "src/sharing/access-policy.ts")
+    const path = file.querySelector("[data-path]")!
+    await waitFor(
+      () => {
+        const { left, top } = path.getBoundingClientRect()
+        expect(
+          file.contains(document.elementFromPoint(left + 4, top + 4)),
+          "The file is in view, with nothing over it"
+        ).toBe(true)
+      },
+      { timeout: 3000 }
+    )
+    await expect(pin, "The card's pin is left behind").not.toHaveFocus()
   },
+}
+
+/** On a phone the sheet covers the whole page, so the file shows only once it has closed. */
+export const PhoneOverTheSourceSheet: Story = {
+  ...OverTheSourceSheet,
+  globals: { viewport: { value: "phone390" } },
 }
 
 /** On a phone the panel fits the window, long paths wrap inside it, and its close button is the next stop after the field. */

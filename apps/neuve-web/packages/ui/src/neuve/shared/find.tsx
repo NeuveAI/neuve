@@ -14,7 +14,7 @@
 import * as React from "react"
 import { useCombobox } from "downshift"
 import type { UseComboboxPropGetters } from "downshift"
-import { atom, useAtomValue, useSetAtom } from "jotai"
+import { atom, useAtomValue, useSetAtom, useStore } from "jotai"
 import { motion, useReducedMotion } from "motion/react"
 import { CheckIcon, SearchIcon, XIcon } from "lucide-react"
 import { Dialog } from "radix-ui"
@@ -52,12 +52,20 @@ const useApple = () =>
 const isComposing = (event: KeyboardEvent) =>
   event.isComposing || event.keyCode === 229
 
+/** What has focus, inside shadow roots too, as a diff's line numbers are. For a menu's row it is the page: the menu closes as the row loses focus. */
+function focusedElement() {
+  let element = document.activeElement
+  while (element?.shadowRoot?.activeElement)
+    element = element.shadowRoot.activeElement
+  return element?.closest("[role=menu]") ? document.body : element
+}
+
 /**
  * Opens and closes Find with ⌘K on a Mac and Ctrl+K elsewhere: Ctrl+K on a
  * Mac deletes to the end of the line in a text field. A native modal dialog
- * on the page keeps the keys to itself.
+ * on the page keeps the keys to itself. Opening notes the `opener`.
  */
-function useFindShortcut() {
+function useFindShortcut(opener: React.RefObject<Element | null>) {
   const setQuery = useSetAtom(findQueryAtom)
   // Effect: subscribes to document keyboard events (an external system), and closes Find as its header leaves. A layout effect, so a header on screen always answers its shortcut.
   React.useLayoutEffect(() => {
@@ -70,14 +78,16 @@ function useFindShortcut() {
       if (isComposing(event)) return
       if (document.querySelector("dialog:modal")) return
       event.preventDefault()
-      if (!event.repeat) setQuery((query) => (query === null ? "" : null))
+      if (event.repeat) return
+      opener.current ??= focusedElement()
+      setQuery((query) => (query === null ? "" : null))
     }
     document.addEventListener("keydown", onKeyDown)
     return () => {
       document.removeEventListener("keydown", onKeyDown)
       setQuery(null)
     }
-  }, [setQuery])
+  }, [setQuery, opener])
 }
 
 const escaped = (term: string) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -327,20 +337,18 @@ function FindResults({
 function FindPanel({
   groups,
   query,
+  opener,
   button,
 }: {
   groups: ReadonlyArray<FindGroup>
   query: string
+  /** Has focus back on a close, and is then let go. */
+  opener: React.RefObject<Element | null>
   /** Takes focus on a close with nothing chosen when what had it can't: it has left the page, or nothing had it. */
   button: React.RefObject<HTMLButtonElement | null>
 }) {
   const reduce = useReducedMotion()
-  // What had focus as the panel opened, read before the field takes it. A menu closes as its row loses focus, so a row is on its way out.
-  const opener = React.useRef(
-    document.activeElement?.closest("[role=menu]")
-      ? null
-      : document.activeElement
-  )
+  const store = useStore()
   /** Whether a result was chosen: its page or file is what comes next. */
   const chosen = React.useRef(false)
   return (
@@ -367,9 +375,12 @@ function FindPanel({
           }}
           onCloseAutoFocus={(event) => {
             event.preventDefault()
+            // This runs after the panel has gone: Find opened again by then has focus, and its own close gives it back.
+            if (store.get(findQueryAtom) !== null) return
             // A file chosen on the desk is scrolling into view meanwhile.
             if (opener.current instanceof HTMLElement)
               opener.current.focus({ preventScroll: true })
+            opener.current = null
             if (document.activeElement === document.body && !chosen.current)
               button.current?.focus({ preventScroll: true })
           }}
@@ -419,7 +430,9 @@ export function Find({ groups }: { groups: () => ReadonlyArray<FindGroup> }) {
   const setQuery = useSetAtom(findQueryAtom)
   const apple = useApple()
   const button = React.useRef<HTMLButtonElement>(null)
-  useFindShortcut()
+  /** What had focus before Find took it, kept until a close gives it back. */
+  const opener = React.useRef<Element>(null)
+  useFindShortcut(opener)
   return (
     <>
       <button
@@ -430,7 +443,10 @@ export function Find({ groups }: { groups: () => ReadonlyArray<FindGroup> }) {
         aria-keyshortcuts={apple ? "Meta+K" : "Control+K"}
         // A press leaves focus where it was, as the shortcut does: closing returns there.
         onMouseDown={(event) => event.preventDefault()}
-        onClick={() => setQuery("")}
+        onClick={() => {
+          opener.current ??= focusedElement()
+          setQuery("")
+        }}
         // One width for either shortcut, the one the loading header reserves (skeletons.tsx): the platform is known only once the page runs.
         className="inline-flex h-8 w-[121px] items-center gap-2 rounded-lg border-0 bg-raised pr-2 pl-2.5 text-[12.5px] whitespace-nowrap text-ink-muted transition-colors duration-surface-tone ease-standard hover:bg-raised-2 hover:text-ink motion-reduce:transition-none max-[600px]:w-8 max-[600px]:justify-center max-[600px]:px-0"
       >
@@ -447,7 +463,12 @@ export function Find({ groups }: { groups: () => ReadonlyArray<FindGroup> }) {
         }}
       >
         {query !== null && (
-          <FindPanel groups={groups()} query={query} button={button} />
+          <FindPanel
+            groups={groups()}
+            query={query}
+            opener={opener}
+            button={button}
+          />
         )}
       </Dialog.Root>
     </>

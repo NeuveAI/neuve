@@ -53,7 +53,9 @@ On Reviews, Find searches the published batches on the current page by batch or 
 
 Typing highlights the first match. If a new review arrives above the highlighted result, the highlight follows that result. If it disappears, Find highlights the first remaining match. With no matches, Enter in the field does nothing. If you tab to Close, new matches leave focus there.
 
-Only plain Enter in the field opens a result. The desk's shortcut for sending a decision has no effect in Find. Escape returns focus to the previous control and keeps an unfinished request for changes intact. If that control has gone away, focus returns to the Find button.
+Only plain Enter in the field opens a result. The desk's shortcut for sending a decision has no effect in Find. Escape returns focus to the previous control, even a line number in the diff. It leaves an unfinished request for changes intact. If the control has gone away, focus returns to the Find button.
+
+With a source sheet open, Escape closes only Find. Choosing a file closes the sheet so you can see the file in the diff.
 
 ```mermaid
 stateDiagram-v2
