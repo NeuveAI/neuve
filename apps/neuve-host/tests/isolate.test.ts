@@ -1096,6 +1096,15 @@ test.each(["ordinary", "ordinary after restart", "rewrite", "rewrite after resta
 		expect(git(remote, "rev-parse", ref)).toBe(original);
 		await rm(marker + ".tmp", { recursive: true });
 		await rm(join(path, ".git", "neuve-outbox", "config.lock"));
+		if (state === "rewrite") {
+			const retry = await run("echo command-complete");
+			expect(retry).toContain("command-complete");
+			expect(retry).toContain("push is still queued");
+			expect(retry).toContain("neuve-recovered-" + tip);
+			expect(retry).not.toContain("Nothing ran");
+			expect(git(path, "rev-parse", "neuve-recovered-" + tip)).toBe(original);
+			expect(git(remote, "rev-parse", ref)).toBe(original);
+		}
 		git(path, "branch", "-m", "neuve-recovered-" + tip, "other");
 		lane.reclaim(rewrite);
 		if (state.endsWith("restart")) await lane.restart();

@@ -13,7 +13,7 @@
  */
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { appendFile, lstat, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { appendFile, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -1145,7 +1145,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 	const { noteForced, stopGuest } = guestStops(runtime, channel, log, forced);
 
 	const hosted = typeof container === "object";
-	const unavailable = (error: unknown) => error instanceof UnrecoveredPush ? error.message
+	const unavailable = (error: unknown) => error instanceof UnrecoveredPush ? `Nothing ran. ${error.message}`
 		: "This chat's isolate could not start, so nothing ran. " + (hosted
 		? "Check the hosted VM runtime." : container === "docker"
 		? "Check local Docker, Kata Containers and KVM."
@@ -2203,7 +2203,10 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					report(refusal ?? (stage === "receive"
 						? `\nYour commits did not reach the host:\n${reason}\n`
 						: `\nYour commits reached the door but were not brought into the host's project:\n${reason}\n`));
-				} else if (stage === "outbox") report(refusal);
+				} else if (stage === "outbox") {
+					if (error instanceof UnrecoveredPush) output.push({ text: `\nThe push is still queued. ${error.message}\n`, notify: true });
+					report(refusal);
+				}
 				await this.#dropWork(cwd);
 				throw error;
 			}
@@ -2259,6 +2262,8 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					try {
 						await writeFile(marker + ".tmp", `${ref} ${tip}`, { mode: 0o600, flush: true });
 						await rename(marker + ".tmp", marker);
+						await using directory = await open(this.mirror, "r");
+						await directory.sync();
 						refused = `${ref} ${tip}`;
 						return true;
 					} catch (error) {
@@ -2280,7 +2285,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				},
 				recover: async (tip, branch) => {
 					const saved = await run([...cli, "exec", this.name, "sh", "-c", RECOVER_OUTBOX_SCRIPT, "sh", cwd, tip, branch], undefined, signal);
-					if (saved.code !== 0) throw new UnrecoveredPush(`Nothing ran. Ask the operator to check ${branch}.`);
+					if (saved.code !== 0) throw new UnrecoveredPush(`Ask the operator to check ${branch}.`);
 				},
 				move: async (ref, expected, next) => {
 					const command = [...cli, "exec", this.name, "sh", "-c", MOVE_OUTBOX_SCRIPT, "sh", cwd, ref, expected, next ?? ""];
