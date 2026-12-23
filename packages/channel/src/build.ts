@@ -523,6 +523,18 @@ export class Builds {
 
 	agent(chat: number) { return this.#agents.get(chat); }
 
+	/** The approved plan ref this agent can fetch in its own isolate. This grants no push permission. */
+	isolatePlanRef(chat: number, cwd?: string): string | undefined {
+		const agent = this.agent(chat);
+		const host = this.options.host;
+		if (!agent || !host?.isolates || !this.#canSend(agent.build)) return;
+		const record = this.#document!.records[agent.build]!;
+		const lane = record.starts[agentKey(agent.role, agent.part)]?.worktree;
+		if (!lane || (cwd !== undefined && cwd !== lane.path)) return;
+		const target = landingRefs(record, host.isolates);
+		if (target?.branch.startsWith(`${host.branches}/`)) return target.planRef;
+	}
+
 	/** The branch an active implementer was instructed to push from this worktree. */
 	planBranch(chat: number, folder: string): string | undefined {
 		const agent = this.agent(chat);

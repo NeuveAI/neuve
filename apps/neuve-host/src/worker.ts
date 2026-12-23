@@ -110,6 +110,7 @@ const isolated = isolatesRoot ? isolates({
 	...(config.hosted ? { container: { root: isolatesRoot, acceleration: config.guestRuntime } } : {}),
 	channel: id,
 	project: record.project,
+	planRef: (chat, cwd) => channel.isolatePlanRef(chat, cwd),
 	checkCommand: (chat, lane, command, folder, call, signal) =>
 		channel.commandPermissions(chat, lane).check(command, folder, call, signal),
 	...(isolationLanes ? { lanes: isolationLanes } : {}),

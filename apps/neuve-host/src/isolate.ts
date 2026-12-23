@@ -89,6 +89,8 @@ export type IsolateOptions = {
 	admit?: AdmitIsolate;
 	/** Recheck a remote command when it starts outside the folder Codex reported to its hook. */
 	checkCommand?(chat: number, lane: string, command: string, folder: string, call: string, signal: AbortSignal): Promise<string | undefined>;
+	/** The plan ref this chat may fetch, scoped to its lane when opening a clone. */
+	planRef?(chat: number, cwd?: string): string | undefined;
 	neuve?: NeuveHost;
 	/** The native container command or a hosted workspace's VM selection. */
 	container?: Container;
@@ -234,7 +236,7 @@ export type Isolates = {
 	work(chat: number, cwd: string): string;
 	/** The branch whose pushes from this lane can reach the project's remote. */
 	pushBranch(cwd: string): string | undefined;
-	/** Passes a ref the host moved in the project on to the mirror, so every clone can fetch it. */
+	/** Passes the landed ref to the plan's hosted agents or the personal workspace's shared mirror. */
 	landed(ref: string): Promise<void>;
 	/** Tears the chat's isolate down, as `teardown` says, once its calls are cut off. */
 	teardown(chat: number): Promise<Teardown>;
@@ -861,7 +863,7 @@ async function channelChats(channel: string, container: Container, running: bool
 	});
 }
 
-export function isolates({ root, channel, project, lanes, shared = [], container = localContainer, ping = PING_INTERVAL, door, admit, checkCommand, neuve, log }: IsolateOptions): Isolates {
+export function isolates({ root, channel, project, lanes, shared = [], container = localContainer, ping = PING_INTERVAL, door, admit, checkCommand, planRef, neuve, log }: IsolateOptions): Isolates {
 	const runtime = isolateRuntime(container);
 	const { cli } = runtime;
 	const hosted = typeof container === "object";
@@ -1217,6 +1219,8 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		 */
 		async #clone(cwd: string, signal: AbortSignal): Promise<boolean> {
 			const there = (await run([...cli, "exec", this.name, "test", "-e", `${cwd}/.git`], undefined, signal)).code === 0;
+			const plan = hosted && cwd !== project && planRef?.(this.chat, cwd);
+			if (there && plan) await fetchInto(this.mirror, project, signal, `+${plan}:${plan}`);
 			const found = await saved(snapshotKey(lanes, channel, this.chat, cwd));
 			if (there && !found) return false;
 			// A clone restored from that snapshot holds its work, so the snapshot is not left behind.
@@ -1233,7 +1237,9 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				(await run(["git", "-C", config, "config", "--get", key])).stdout.trim()));
 			const { mirror } = this;
 			await prepare(mirror, signal);
-			const heads = hosted ? (branch ? [`+${commit}:refs/heads/${branch}`] : []) : ["+refs/heads/*:refs/heads/*"];
+			const heads = hosted ? [] : ["+refs/heads/*:refs/heads/*"];
+			if (plan) heads.push(`+${plan}:${plan}`);
+			if (hosted && branch && plan !== `refs/heads/${branch}`) heads.push(`+${commit}:refs/heads/${branch}`);
 			await fetchInto(mirror, from, signal, `+${hosted ? commit : "HEAD"}:refs/neuve/isolates/${this.name}`, ...heads);
 			let published: Parameters<typeof cloneScript>[1];
 			const push = pushBranch(lanes, cwd);
@@ -2156,7 +2162,8 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			}
 		},
 		async landed(ref) {
-			const targets = hosted ? (await channelChats(channel, container, false, closing.signal)).map(chat => isolateName(channel, chat)) : [""];
+			const targets = hosted ? (await channelChats(channel, container, false, closing.signal))
+				.filter(chat => planRef?.(chat) === ref).map(chat => isolateName(channel, chat)) : [""];
 			for (const name of targets) {
 				const mirror = mirrorFor(name);
 				await prepare(mirror, closing.signal);

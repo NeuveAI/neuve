@@ -1,5 +1,5 @@
 // The real pipe and socket must enforce each chat's boundary without an Apple container.
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,6 +22,7 @@ import { BudgetRefused } from "../../../packages/harness/src/budget/local.ts";
 import { Scheduler, type Request } from "../../../packages/harness/src/budget/scheduler.ts";
 import { answerNeuve, neuveAdmission } from "../src/isolate-neuve";
 import { config } from "../src/host-config";
+import * as runtimes from "../src/isolate-runtime";
 import { type Arrival, agentName, chatRefs, cloneScript, isolateName, isolates, leftBehind, OUTBOX_SCRIPT, teardown, teardownChannel } from "../src/isolate";
 import { MAX_LINE } from "../src/isolate-wire";
 import { bringIn, forwardOutbox, pushedLine } from "../src/arrivals";
@@ -732,6 +733,109 @@ test("a clone's working tree arrives in the project as one commit on its HEAD af
 		expect((await env.exec("true", { onOutput }, BACKGROUND_CONTEXT)).ok).toBe(true);
 		expect(output.trim()).toBe("The commit push failed again.");
 		await set.close();
+	});
+});
+
+test.each(["hosted", "personal"])("a late %s lane can fetch its plan and later landings", async mode => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const lanes = { lanes: join(root, "lanes"), name: "channel" };
+		const lane = lanePlace(lanes, "build-reviewer");
+		const plan = "refs/heads/channel/build-plan";
+		const other = "refs/heads/channel/build-other";
+		const advance = (ref: string) => {
+			const head = git(folder, "commit-tree", "HEAD^{tree}", "-p", ref, "-m", ref);
+			git(folder, "update-ref", ref, head);
+			return head;
+		};
+		git(folder, "branch", lane.branch);
+		for (const ref of [plan, other]) git(folder, "update-ref", ref, "HEAD");
+		const first = advance(plan);
+		const privateHead = advance(other);
+		const hosted = mode === "hosted";
+		if (hosted) process.env.MIRROR = join(root, "mirrors", isolateName("c", 1) + ".git");
+		const standIn = runtimes.isolateRuntime(container);
+		const runtime = spyOn(runtimes, "isolateRuntime").mockReturnValue(standIn);
+		const set = isolates({
+			root, channel: "c", project: folder, lanes, container: hosted ? { root } : container, log,
+			planRef: (chat, cwd) => chat === 1 && (!cwd || cwd === lane.path) ? plan : undefined,
+			neuve: {
+				command: [], admit: async () => undefined, reviews: () => [],
+				async lane(chat, cwd) {
+					if (chat === 1 && cwd === lane.path) return { branch: lane.branch, base: undefined, refs: { head: "" } };
+				},
+			},
+		});
+		const fetch = async () => {
+			let output = "";
+			const result = await set.env(lane.path, 1).exec("git fetch -q origin channel/build-plan && git rev-parse FETCH_HEAD", {
+				onOutput: text => { output += text; },
+			}, BACKGROUND_CONTEXT);
+			expect(result, output).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			return output.trim();
+		};
+		try {
+			await set.landed(plan);
+			expect(await fetch()).toBe(first);
+			const next = advance(plan);
+			await set.landed(plan);
+			expect(await fetch()).toBe(next);
+			await set.landed(other);
+			const heads = git(lane.path, "ls-remote", "--heads", "origin");
+			if (hosted) {
+				expect(heads.split("\n").map(line => line.split("\t")[1])).toEqual([plan, `refs/heads/${lane.branch}`]);
+				await set.idle(1);
+				const missed = advance(plan);
+				expect(await fetch()).toBe(missed);
+			} else expect(heads).toContain(other);
+			expect(Bun.spawnSync(["git", "-C", lane.path, "cat-file", "-e", privateHead]).success).toBe(!hosted);
+		} finally {
+			await set.close();
+			runtime.mockRestore();
+		}
+	});
+});
+
+test("a hosted chat can retry a refused lane push without seeing the private remote", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const lanes = { lanes: join(root, "lanes"), name: "channel" };
+		const { branch, path } = lanePlace(lanes, "chat-1");
+		const remote = join(root, "private-controller-origin");
+		git(folder, "remote", "add", "origin", remote);
+		git(folder, "branch", branch);
+		const previous = config.hosted;
+		config.hosted = true;
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: {
+			async arrived(arrival) { await bringIn(folder, "c", arrival); },
+			outbox: outbox => forwardOutbox({ ...outbox, project: folder, channel: "c", lanes, log, holder: async () => 1, coordinates: () => true }),
+		} });
+		const shell = async (command: string) => {
+			let output = "";
+			const result = await set.env(path, 1).exec(command, { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+			expect(result, output).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			return output;
+		};
+		try {
+			const failure = await shell(`git commit -q --allow-empty -m work && git push -u origin ${branch}`);
+			expect(failure).not.toMatch(/private-controller-origin|fatal:/);
+			expect(failure).toContain(branch);
+			expect(failure).toContain("host operator");
+			expect(failure).toContain("git push");
+			git(folder, "init", "-q", "--bare", remote);
+			expect(await shell(`git push -u origin ${branch}`)).toContain("The host pushed");
+			expect(git(remote, "rev-parse", branch)).toBe(git(path, "rev-parse", "HEAD"));
+			git(folder, "remote", "set-url", "origin", remote + "-missing");
+			const amended = await shell("git commit -q --allow-empty --amend -m revised && git push --force");
+			expect(amended).not.toMatch(/private-controller-origin|fatal:/);
+			expect(amended).toContain("host operator");
+			git(folder, "remote", "set-url", "origin", remote);
+			expect(await shell("git push --force")).toContain("The host pushed");
+			expect(git(remote, "rev-parse", branch)).toBe(git(path, "rev-parse", "HEAD"));
+		} finally {
+			if (previous === undefined) delete config.hosted; else config.hosted = previous;
+			await set.close();
+		}
 	});
 });
 
