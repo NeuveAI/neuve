@@ -241,24 +241,27 @@ def boot():
     mounts = shares(path.parent.parent, path.name, agent_disk(path))
     if running(path):
         raise ValueError("Guest already running")
-    client, device = socket.socketpair()
-    log, console = socket.socketpair()
-    with device, console:
-        fds = (device.fileno(), console.fileno())
-        vm = subprocess.Popen(qemu(path, mounts, *fds), pass_fds=fds,
-                              stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL, start_new_session=True)
-    try:
-        with client, socket.socket(fileno=1) as ssh:
-            if not select.select([client], [], [], 90)[0] or not client.recv(1, socket.MSG_PEEK):
-                # Retain only bounded, private boot diagnostics. The console closes before any guest command.
-                output = log.recv(65536) if select.select([log], [], [], 1)[0] else b""
-                raise ValueError(f"Guest did not open its command port. Console: {output[-720:]!r}")
-            socket.send_fds(ssh, [b"\x00"], [client.fileno()])
-    except Exception:
-        vm.terminate()
-        raise
-    finally:
-        log.close()
+    # Keep the proxy open until cleanup finishes so the launcher cannot race the child's stop.
+    with socket.socket(fileno=1) as ssh, stop_log(path) as report:
+        client, device = socket.socketpair()
+        log, console = socket.socketpair()
+        with device, console:
+            fds = (device.fileno(), console.fileno())
+            vm = subprocess.Popen(qemu(path, mounts, *fds), pass_fds=fds,
+                                  stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL, start_new_session=True)
+        try:
+            with client, log:
+                if not select.select([client], [], [], 90)[0] or not client.recv(1, socket.MSG_PEEK):
+                    # Retain only bounded, private boot diagnostics. The console closes before any guest command.
+                    output = log.recv(65536) if select.select([log], [], [], 1)[0] else b""
+                    raise ValueError(f"Guest did not open its command port. Console: {output[-720:]!r}")
+                socket.send_fds(ssh, [b"\x00"], [client.fileno()])
+        except Exception as error:
+            try:
+                stop(path, "boot", report=report, child=vm)
+            except ForcedStop as forced:
+                raise ForcedStop(f"{error} {forced}") from error
+            raise
 
 
 @contextmanager
@@ -352,20 +355,27 @@ def launch(path, report):
     return vm
 
 
-def stop(path, caller, fd=None, report=None):
+def stop(path, caller, fd=None, report=None, *, child=None):
     """Stop only the pinned guest. A direct stop must attempt shutdown even if logging fails."""
-    if fd is None:
+    if fd is None and child is None:
         fd = process(path)
-    if fd is None:
-        return
+        if fd is None:
+            return
     event = "isolate.stop.failed"
     try:
-        # Closing the single stream asks PID 1 to sync and power off.
-        try:
-            subprocess.run(SSH + ["-O", "exit", "-oProxyCommand=false", DESTINATION], cwd=Path("."),
-                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
+        if child is not None:
+            # The proxy already closed its stream. Pin its child before checking for exit or PID reuse.
+            fd = live(child.pid)
+            if fd is None or child.poll() is not None:
+                event = None
+                return
+        else:
+            # Closing the single stream asks PID 1 to sync and power off.
+            try:
+                subprocess.run(SSH + ["-O", "exit", "-oProxyCommand=false", DESTINATION], cwd=Path("."),
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
         if not select.select([fd], [], [], 8)[0]:
             signal.pidfd_send_signal(fd, signal.SIGTERM)
             if not select.select([fd], [], [], 5)[0]:
@@ -376,7 +386,8 @@ def stop(path, caller, fd=None, report=None):
             raise ForcedStop("Guest needed a forced stop. Keep the guest disk and verify its drafts.")
         event = None
     finally:
-        os.close(fd)
+        if fd is not None:
+            os.close(fd)
         if event:
             if report is None:
                 with stop_log(path) as direct:

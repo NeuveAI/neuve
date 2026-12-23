@@ -387,6 +387,10 @@ export function cloneScript(mirror: string, published?: { branch: string; tip: s
 	].join("\n");
 }
 
+// A failed shell test can mean EACCES, and Git can silently skip refs it cannot enumerate.
+const CHECK_ABSENT = `bun --no-env-file -e 'if (require("fs").lstatSync(process.argv[1], { throwIfNoEntry: false })) process.exit(1)' --`;
+const CHECK_DIRECTORIES = '-type d -exec sh -ec \'for d; do [ -r "$d" ] && [ -x "$d" ] || { echo "cannot inspect directory $d" >&2; exit 1; }; done\' sh {} +';
+
 // Git can skip an untracked directory or reuse a tracked blob on denied access. Check both scans before staging.
 const CHECK_WORK_ACCESS = '{ git ls-files --others --ignored --exclude-standard --directory && git diff-files --name-only; } > /dev/null 2> "$scratch/error" && [ ! -s "$scratch/error" ] || { cat "$scratch/error" >&2; exit 1; }';
 
@@ -408,9 +412,8 @@ export const SNAPSHOT_SCRIPT = [
 	"set -e",
 	'place="$1" mirror="$2"',
 	"shift 2",
-	// A failed shell test can mean EACCES. Only a genuinely absent clone may be skipped.
 	'if [ ! -e "$place/.git" ]; then',
-	`	bun --no-env-file -e 'if (require("fs").lstatSync(process.argv[1], { throwIfNoEntry: false })) process.exit(1)' -- "$place/.git" 2>/dev/null || { echo "cannot inspect the clone" >&2; exit 3; }`,
+	`	${CHECK_ABSENT} "$place/.git" 2>/dev/null || { echo "cannot inspect the clone" >&2; exit 3; }`,
 	'	echo gone; exit 0',
 	'fi',
 	'cd "$place"',
@@ -428,7 +431,7 @@ export const SNAPSHOT_SCRIPT = [
 	'trap \'rm -rf "$scratch"\' EXIT',
 	// Git can silently skip inaccessible directories and reuse old blobs. Check search as well as
 	// read access, including loose ref directories. Prune Git metadata and keep nested markers.
-	'find . "$git_dir/refs" -path ./.git -prune -o -name .git -prune -print0 -o -type d -exec sh -ec \'for d; do [ -r "$d" ] && [ -x "$d" ] || { echo "cannot inspect directory $d" >&2; exit 1; }; done\' sh {} + > "$scratch/markers"',
+	`find . "$git_dir/refs" -path ./.git -prune -o -name .git -prune -print0 -o ${CHECK_DIRECTORIES} > "$scratch/markers"`,
 	'git diff --cached --name-only > "$scratch/staged"',
 	'if [ -s "$scratch/staged" ] && git diff --name-only | grep -qxFf "$scratch/staged"; then echo "has staged changes that differ from its files" >&2; exit 3; fi',
 	'git diff --cached --no-renames --diff-filter=D --name-only -z | xargs -0 -r sh -c \'for path; do if [ -e "$path" ] || [ -L "$path" ]; then exit 1; fi; done\' sh || { echo "has a file staged for removal that is still on disk" >&2; exit 3; }',
@@ -488,8 +491,11 @@ export const SNAPSHOT_SCRIPT = [
 // A push can be followed by an amendment before delivery. Only the outbox ref identifies
 // its tip reliably: the reflog can be torn and the clone's tracking ref can already point at it.
 const QUEUED_PUSH = [
+	"set -e",
 	'outbox="$1/.git/neuve-outbox"',
-	'[ -e "$outbox" ] || [ -L "$outbox" ] || exit 0',
+	`if [ ! -e "$outbox" ]; then exec ${CHECK_ABSENT} "$outbox"; fi`,
+	'[ ! -L "$outbox" ] || exit 1',
+	`find "$outbox/refs" -type l -exec false {} + -o ${CHECK_DIRECTORIES}`,
 	'git --no-replace-objects --git-dir="$outbox" for-each-ref --count=1 --no-merged="$2" --format="%(refname) %(objectname)" "$3"',
 ].join("\n");
 
