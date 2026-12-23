@@ -65,6 +65,7 @@ async function remoteTip(project: string, ref: string, tracking: string): Promis
 export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines, resuming, recover, move, beginForce, mark, refused, log, holder, closing, coordinates }: ForwardOutbox): Promise<string[]> {
 	if (closing?.()) return [];
 	const branch = pushBranch(lanes, cwd);
+	const lane = branch && `refs/heads/${branch}`;
 	const held = resuming || branch === undefined ? undefined : await holder(cwd).then(held => ({ held }), () => undefined);
 	const arrived = chatRefs(channel, chat, cwd).head;
 	const ancestor = async (before: string, after: string) =>
@@ -84,7 +85,7 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 			if (target.startsWith("refs/heads/") && tip && !zero.test(tip)) {
 				const saved = `neuve-recovered-${tip}`;
 				try {
-					await recover(tip, saved, resuming ? undefined : target);
+					await recover(tip, saved, !resuming && target === lane ? target : undefined);
 					message += ` Its commit is on the local branch ${saved}.`;
 				} catch (error) {
 					if (resuming) throw error;
@@ -107,7 +108,7 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 			await refuse("", "Push refused. The outbox returned an invalid ref update.");
 			continue;
 		}
-		if (zero.test(tip) || !branch || ref !== `refs/heads/${branch}`) {
+		if (zero.test(tip) || !branch || ref !== lane) {
 			await refuse(ref, zero.test(tip) ? `Push refused. Deleting ${ref} is not allowed.` : `Push refused. ${ref} is not this chat's pushable lane.`, tip);
 			continue;
 		}
@@ -123,23 +124,23 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 		const tracking = `refs/remotes/origin/${branch}`;
 		const acceptedTip = async () => (await hostGit(project, ["show-ref", "--hash", "--verify", tracking], undefined, gitEnv)).stdout.trim() || undefined;
 		const forwarded = await acceptedTip();
-		if (old === "refused") {
-			await refuse(ref, `The host already refused the push to ${branch}. Check the remote branch, then push again.`, tip, forwarded);
+		if (old !== "refused" && tip === forwarded) {
+			await mark(ref, tip);
 			continue;
 		}
-		if (tip === forwarded) {
-			await mark(ref, tip);
+		if (!resuming && held?.held !== chat) {
+			await refuse(ref, !held
+				? `Push refused. The host could not check that this chat still holds ${branch}.`
+				: held.held === undefined ? `Push refused. No chat holds ${branch} now.` : `Push refused. Another chat holds ${branch} now.`, tip, forwarded);
+			continue;
+		}
+		if (old === "refused") {
+			await refuse(ref, `The host already refused the push to ${branch}. Check the remote branch, then push again.`, tip, forwarded);
 			continue;
 		}
 		if (resuming) {
 			// Restore the guest's base even when its first push and amendment both predate publication.
 			await refuse(ref, `Force push refused. The request to replace ${branch} was still pending when this lane resumed. Check the remote branch, then push again if you still intend to replace its history.`, tip, old);
-			continue;
-		}
-		if (held?.held !== chat) {
-			await refuse(ref, !held
-				? `Push refused. The host could not check that this chat still holds ${branch}.`
-				: held.held === undefined ? `Push refused. No chat holds ${branch} now.` : `Push refused. Another chat holds ${branch} now.`, tip, forwarded);
 			continue;
 		}
 		if (!await ancestor(tip, arrived)) {

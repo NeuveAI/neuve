@@ -532,9 +532,9 @@ const lockedOffset = 'size=0; [ ! -f "$log" ] || size=$(wc -c < "$log") || exit 
  * when the clone was made or first pushed), so every push since counts, not only the last. A ref
  * that moved during the read waits for the next call, as does a clone whose HEAD no longer matches
  * the commit sent through the door. An update the host already forwarded, marked by
- * MARK_OUTBOX_SCRIPT, is never printed again. On resume, print only a pending rewrite of the lane
- * in "$3". Its commit may still be in the guest alone, so check ancestry there before any shell runs.
- * An earlier refusal can still need saving and rollback. Never deliver that same tip again.
+ * MARK_OUTBOX_SCRIPT, is never printed again. Resume checks the lane in "$3" before any shell runs.
+ * An earlier refusal can still need saving and rollback. A pending rewrite can exist only in the
+ * guest, so check its ancestry there.
  * A torn or missing last update has no trustworthy base. Report it as incomplete.
  * A Git writer may still own the ref lock. Leave it alone and only relay a new log entry
  * after the lock clears, without granting force from the interrupted history.
@@ -555,7 +555,7 @@ export const OUTBOX_SCRIPT = [
 	'entries=$(printf "%s\\n" "$refs" | while read -r ref tip; do',
 	'	[ -n "$ref" ] || continue',
 	'	[ -z "${3-}" ] || [ "$ref" = "$3" ] || continue',
-	'	refused=$(git --git-dir="$outbox" config --local --default "" --get "neuve.$ref.refused") || exit 1',
+	'	refused=$(git for-each-ref --format="%(objectname)" "refs/neuve/refused/${ref#refs/heads/}") || exit 1',
 	'	if [ "$refused" = "$tip" ]; then',
 	'		printf "%s %s refused\\n" "$ref" "$tip"',
 	'		continue',
@@ -627,9 +627,10 @@ const clearForce = 'if [ -n "$pending" ]; then git --git-dir="$outbox" config --
 export const RECOVER_OUTBOX_SCRIPT = [
 	"set -e",
 	'cd "$1"',
-	'if [ -n "${4-}" ]; then git --git-dir=.git/neuve-outbox config --local "neuve.$4.refused" "$2"; fi',
+	// The outbox config may itself be locked. Keep the refusal independent of the recovery branch.
+	'if [ -n "${4-}" ]; then git update-ref --no-deref "refs/neuve/refused/${4#refs/heads/}" "$2"; fi',
 	'save="refs/heads/$3"',
-	'git update-ref --no-deref "$save" "$2" "" || [ "$(git show-ref --verify --hash "$save")" = "$2" ]',
+	'git update-ref --no-deref "$save" "$2" "" || git --no-replace-objects merge-base --is-ancestor "$2" "$save"',
 ].join("\n");
 
 /** Updates or deletes an unchanged outbox ref. Exit status 2 means the rollback commit is missing. */
@@ -650,7 +651,8 @@ export const MOVE_OUTBOX_SCRIPT = [
 	'		git --git-dir="$outbox" config --local --fixed-value --unset "neuve.$2.forwarded" "$mark" || [ "$?" = 5 ]',
 	'	fi',
 	'fi',
-	'git --git-dir="$outbox" config --local --fixed-value --unset "neuve.$2.refused" "$3" || [ "$?" = 5 ]',
+	'refused="refs/neuve/refused/${2#refs/heads/}"',
+	'if [ "$(git for-each-ref --format="%(objectname)" "$refused")" = "$3" ]; then git update-ref --no-deref -d "$refused" "$3"; fi',
 	clearForce,
 ].join("\n");
 

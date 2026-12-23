@@ -362,8 +362,8 @@ test("a conflicting recovery branch leaves the rejected commit queued until it c
 	});
 });
 
-test.each(["first push", "published lane"])("an occupied recovery branch cannot turn the next command into a push (%s)", async state => {
-	await pushFixture(async ({ clone, remote, outbox, branch, laneRef, arrive, send, forward }) => {
+test.each(["first push", "published lane", "locked outbox config", "another holder"])("an occupied recovery branch cannot turn the next command into a push (%s)", async state => {
+	await pushFixture(async ({ clone, remote, outbox, branch, laneRef, arrive, send, forward, hold }) => {
 		const base = await arrive();
 		if (state === "published lane") {
 			send();
@@ -377,8 +377,16 @@ test.each(["first push", "published lane"])("an occupied recovery branch cannot 
 		const hook = join(remote, "hooks", "pre-receive");
 		await writeFile(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
 		send();
+		const lock = join(outbox, "config.lock");
+		if (state === "another holder") hold(2);
+		if (state === "locked outbox config") await writeFile(lock, "in use");
 		expect(await forward()).toEqual([expect.stringContaining("could not save")]);
+		if (state === "locked outbox config") {
+			expect(await readFile(lock, "utf8")).toBe("in use");
+			await rm(lock);
+		}
 		await rm(hook);
+		hold(1);
 
 		expect(await forward()).toEqual([expect.stringContaining("could not save")]);
 		await expect(forward(undefined, undefined, true)).rejects.toThrow();
@@ -389,10 +397,26 @@ test.each(["first push", "published lane"])("an occupied recovery branch cannot 
 		expect(git(clone, "rev-parse", name)).toBe(tip);
 		expect(await forward()).toEqual([]);
 		expect(git(remote, "for-each-ref")).toBe(before);
+		expect(git(clone, "for-each-ref", "refs/neuve/refused")).toBe("");
 
 		send();
 		expect(await forward()).toEqual([pushedLine(branch)]);
 		expect(git(remote, "rev-parse", laneRef)).toBe(tip);
+	});
+});
+
+test("a recovery branch that advanced still protects its original commit", async () => {
+	await pushFixture(async ({ clone, outbox, remote, arrive, send, forward, hold }) => {
+		const tip = await arrive();
+		send();
+		const name = "neuve-recovered-" + tip;
+		const later = git(clone, "commit-tree", "HEAD^{tree}", "-p", tip, "-m", "preserve this work too");
+		git(clone, "branch", name, later);
+		hold(2);
+		expect(await forward()).toEqual([expect.stringContaining("on the local branch " + name)]);
+		expect(git(clone, "rev-parse", name)).toBe(later);
+		expect(git(outbox, "for-each-ref")).toBe("");
+		expect(git(remote, "for-each-ref")).toBe("");
 	});
 });
 
