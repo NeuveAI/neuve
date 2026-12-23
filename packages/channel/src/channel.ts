@@ -1369,6 +1369,8 @@ export class Channel {
 
 	coordinates(chat: number) { return this.#builds.coordinates(chat); }
 
+	isolatePlanRef(chat: number, cwd?: string) { return this.#builds.isolatePlanRef(chat, cwd); }
+
 	/** The same command policy for the runtime hook and the isolate's execution server. */
 	commandPermissions(chat: number, lane: string) { return this.#approvals.commands(chat as ConversationId, lane); }
 

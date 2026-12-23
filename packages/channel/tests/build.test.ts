@@ -95,7 +95,8 @@ async function setup(options: {
 			const result = await (options.isolates && typeof target === "string" ? buildBranch : buildWorktree)({
 				name: "one", project: fixture.project, lanes: fixture.lanes, env: cwd => scratchEnv(cwd, fixture.root),
 			}, name, context, source, recorded);
-			worktrees.push(result);
+			// Looking up an existing branch-only lane on a later turn does not create another lane.
+			if (!named) worktrees.push(result);
 			return result;
 		},
 		...(options.withoutQuery ? {} : { query: { sessionId: "one", read: request => read(request) } }),
@@ -2065,6 +2066,8 @@ test("with isolates, a plan's lanes are only branches: nothing is checked out on
 	const doors = door();
 	const run = await setup({ isolates: doors.isolates });
 	const { plan, lane, scoped } = await startPathScope(run);
+	expect(run.fixture.channel.isolatePlanRef(scoped, lane.path)).toBe(`refs/heads/${plan.branch}`);
+	expect(run.fixture.channel.isolatePlanRef(scoped, plan.path)).toBeUndefined();
 	for (const each of [plan, lane]) {
 		expect(await fs.stat(each.path).catch(() => undefined)).toBeUndefined();
 		expect(git(run.fixture.project, "rev-parse", "--verify", `refs/heads/${each.branch}`).trim())
@@ -2345,6 +2348,9 @@ test("a hosted plan retries a failed landing push and gives its reviewer the lan
 	expect(review).toContain("neuve proof list");
 	expect(review).toContain("independently");
 	expect(review).toContain("operator");
+	expect(fixture.channel.isolatePlanRef(reviewer, run.worktrees[1]!.path)).toBe(`refs/heads/${branch}`);
+	expect(fixture.channel.isolatePlanRef(reviewer)).toBe(`refs/heads/${branch}`);
+	expect(fixture.channel.isolatePlanRef(ROOT_CONVERSATION_ID)).toBeUndefined();
 	expect(review).not.toMatch(/pull request|Load the Neuve skill|git push|request a fresh Neuve review/i);
 	expect(git(project, "rev-parse", `refs/heads/${run.worktrees[1]!.branch}`).trim()).toBe(head);
 	expect(JSON.parse((await askScope(run, reviewer, "review-base")).text).source.revision).toBe(base);
@@ -2402,6 +2408,7 @@ test("with isolates, stopping a plan tears down each agent's isolate, and the pl
 	const { chat: planning, messages } = await run.watch.until("builds", event => event.messages.some(message => message.text === notice));
 	expect(messages.filter(message => message.text === notice)).toEqual([{ build, from: scoped, to: planning, at: expect.any(Number), text: notice }]);
 	expect(doors.torn.toSorted()).toEqual([planner, scoped].toSorted());
+	expect(run.fixture.channel.isolatePlanRef(scoped)).toBeUndefined();
 });
 
 async function finishLaneReview(run: Awaited<ReturnType<typeof setup>>, reviewer: number, branch: string, base: string, head: string) {
@@ -2454,6 +2461,7 @@ test("agent_land refuses to land on or push a branch this channel did not make",
 		const run = await setup({ isolates: doors.isolates, branches });
 		const { project } = run.fixture;
 		const { scoped, plan, lane, origin, land } = await startPathScope(run);
+		expect(run.fixture.channel.isolatePlanRef(scoped, lane.path)).toBeUndefined();
 		const ref = `refs/heads/${plan.branch}`;
 		const before = git(project, "rev-parse", ref).trim();
 		const remoteHead = git(origin, "rev-parse", ref).trim();

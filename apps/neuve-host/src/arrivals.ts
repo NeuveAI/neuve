@@ -15,6 +15,7 @@ import { RecordEvent } from "@neuve/records-schema";
 import { Identity, mintUlid, resolveStoreLocation, Spool, Starter } from "@neuve/records-core/capture";
 
 import { chatRefs, type Arrival, type Outbox } from "./isolate";
+import { config } from "./host-config";
 import { git as hostGit } from "./projects";
 
 const FIELD = "%x00";
@@ -113,13 +114,18 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 			await move(ref, tip, forwarded);
 			continue;
 		}
+		const remoteFailure = async (message: string, detail: string) => {
+			await refuse(ref, config.hosted
+				? `${message}. The host operator can check the project's remote. When it is available, repeat your \`git push\` command in this lane.`
+				: `${message}:\n${detail}`);
+			await move(ref, tip, forwarded);
+		};
 		if (force) {
 			// As a forced push from a checkout that just fetched: the lease is the branch's tip on the
 			// remote now, so only a commit that lands between this read and the push is kept.
 			const current = await remoteTip(project, ref, tracking);
 			if (typeof current !== "string" && current !== undefined) {
-				await refuse(ref, `The host could not read ${branch} on the project's remote:\n${current.error}`);
-				await move(ref, tip, forwarded);
+				await remoteFailure(`The host could not read ${branch} on the project's remote`, current.error);
 				continue;
 			}
 			lease = current;
@@ -129,8 +135,7 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 			"origin", `${tip}:${ref}`,
 		], [...remoteConfig, "advice.pushUpdateRejected=false"], gitEnv);
 		if (sent.status !== 0) {
-			await refuse(ref, `The host could not push ${branch} to the project's remote:\n${sent.stderr.trim() || sent.stdout.trim() || "Git gave no reason."}`);
-			await move(ref, tip, forwarded);
+			await remoteFailure(`The host could not push ${branch} to the project's remote`, sent.stderr.trim() || sent.stdout.trim() || "Git gave no reason.");
 			continue;
 		}
 		await mark(ref, tip);
