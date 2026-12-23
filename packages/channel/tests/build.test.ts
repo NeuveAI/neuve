@@ -2362,7 +2362,7 @@ test("a hosted plan retries a failed landing push and gives its reviewer the lan
 	const { project } = fixture;
 	const base = git(project, "rev-parse", "HEAD").trim();
 	let prompt = "";
-	const { chat, agent } = await startBuild(run, request => {
+	const { chat, agent, plan } = await startBuild(run, request => {
 		prompt = getCurrentSystemPrompt(request.messages);
 		return fauxAssistantMessage("Ready.");
 	});
@@ -2387,15 +2387,23 @@ test("a hosted plan retries a failed landing push and gives its reviewer the lan
 	const notice = await run.watch.until("message", event => event.text.includes("could not push"));
 	expect(notice.text).toContain(`branch ${branch} after landing ${head}`);
 	expect(notice.text).not.toContain(privateMarker);
+	expect(notice.text).toContain(`this chat's approved plan ${JSON.stringify(plan.title)}`);
+	expect(notice.text).toContain("latest approved plan");
+	expect(notice.text).toContain("agent_message");
 	expect(notice.text).toContain("agent_land");
 	expect(notice.text).not.toMatch(/pull request|after each turn/i);
 
 	git(fixture.root, "init", "--bare", "-q", origin);
-	fixture.script(tool("agent_land", {}, "retry"), tool("agent_start", { role: "reviewer" }, "review"),
-		fauxAssistantMessage("Started."), fauxAssistantMessage("Reviewing."));
-	await fixture.request({ op: "wait", submission: await wake(run, "Try again and start the reviewer.", chat) });
+	const retry: FauxResponseStep = ({ messages }) => messages.at(-1)?.role === "user"
+		? tool("agent_land", {}, "retry") : fauxAssistantMessage("Asked.");
+	fixture.script(tool("agent_message", { to: "implementer", text: "Retry the landing." }, "ask-retry"),
+		retry, retry, fauxAssistantMessage("Landed."));
+	await fixture.request({ op: "wait", submission: await wake(run, "The remote is available.", ROOT_CONVERSATION_ID) });
+	await until(() => fixture.channel.isIdle());
 	expect((await agent.until("result", event => event.call === "retry")).text).toBe(`Landed ${head} on ${branch}.`);
 	expect(git(origin, "rev-parse", `refs/heads/${branch}`).trim()).toBe(head);
+	fixture.script(tool("agent_start", { role: "reviewer" }, "review"), fauxAssistantMessage("Started."), fauxAssistantMessage("Reviewing."));
+	await fixture.request({ op: "wait", submission: await wake(run, "Start the reviewer.", chat) });
 	const { builds: [build] } = await run.watch.until("builds", event => event.builds[0]?.agents.length === 2);
 	const reviewer = build!.agents[1]!.chat;
 	const review = (await (await fixture.watch({ op: "watch", chat: reviewer })).until("message")).text;

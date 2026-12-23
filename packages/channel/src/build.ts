@@ -1442,9 +1442,10 @@ export class Builds {
 				const { messages } = await tx.doc(BuildsDoc);
 				if (messages.some(row => row.requestId === requestId)) return;
 				const part = this.agent(from)?.part;
-				const text = `Git could not push branch ${branch} after landing ${head}.\n${detail}\n` +
+				const text = `Git could not push branch ${branch} after landing ${head}.\n` +
+					`This branch holds work from this chat's approved plan ${JSON.stringify(record.build.plan.title)}.\n${detail}\n` +
 					(this.options.hosted
-						? `When the remote is available, use ${AGENT_MESSAGE_TOOL} to ask the implementer${part ? ` for ${JSON.stringify(part)}` : ""} to call ${AGENT_LAND_TOOL} again.`
+						? `If this is still the latest approved plan after the operator restores access, use ${AGENT_MESSAGE_TOOL} to ask the implementer${part ? ` for ${JSON.stringify(part)}` : ""} to call ${AGENT_LAND_TOOL} again.`
 						: "The host retries the push after each turn by this plan's agents. " +
 							"Once the person restores this project's access to its GitHub remote, message any of them with agent_message. " +
 							"The push and draft pull request follow that turn. Do not push the branch from a shell.");
