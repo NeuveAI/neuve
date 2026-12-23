@@ -55,7 +55,7 @@ Typing highlights the first match. If a new review arrives above the highlighted
 
 Only plain Enter in the field opens a result. The desk's shortcut for sending a decision has no effect in Find. Escape returns focus to the previous control, even a line number in the diff. It leaves an unfinished request for changes intact. If the control has gone away, focus returns to the Find button.
 
-With a source sheet open, Escape closes only Find. Choosing a file closes the sheet so you can see the file in the diff.
+With a source sheet open, Escape closes only Find. Choosing a file closes the sheet and moves focus to the file header in the diff. If you were writing a line comment, choose the Draft pin on that line to resume writing.
 
 ```mermaid
 stateDiagram-v2
@@ -152,7 +152,7 @@ stateDiagram-v2
 | The rail switches between units and files, and collapses | "Units" and "Files" | **None today** | `UnitRail` in [`unit-rail.tsx`] |
 | The review delivery stops a unit offers are the ones it has content for. A stop not offered cannot be picked | Disabled choices on the dial | [`delivery-stops.test.ts`]: "a unit with only Facts offers Facts alone"; [`delivery-dial.test.ts`]: "stops not offered are disabled radios; offered ones are not" | `deliveryStopsOf` in [`projection.ts`] |
 | On human-required work at the guided stop, the dock offers the suggested review and the person sends it as their own | "… suggested by the harness, sent by you" | **None today** for sending it. [`section-verdicts.test.ts`]: "a section the desk marks undecided gets no suggestion, even when one is written for it" covers what is suggested | `DockSuggestedRest` in [`decision-dock.tsx`] |
-| A comment set aside is kept as a draft until the page is left | A "Draft" pin | **None today** | `parkedDraftsAtom` in [`atoms.ts`] |
+| A comment set aside is kept as a draft until the page is left | A "Draft" pin | [The Chrome test](../../../apps/neuve-web/apps/web/browser/open-pages.test.ts) chooses a file in Find, types a letter and reopens the draft with its original text | `parkedDraftsAtom` in [`atoms.ts`] |
 | A file marked viewed folds, and the mark is kept in the browser only | "Viewed" | **None today** for the fold and for where the mark is kept. [`landing.test.ts`]: "marks and unmarks" covers switching the mark on and off | `viewedFilesAtom` and `nextViewedFiles` in [`landing.ts`] |
 | The feedback controls show only when the person turns feedback on in Settings. The server takes feedback either way. The browser cannot send the harness's own grade | The feedback controls | **None today** for the setting. [`feedback-grade.test.ts`]: "the browser cannot send the harness's grade: the command's schema refuses it" | `feedbackSettingAtom` in [`feedback/atoms.ts`]; `sendFeedback` in [`feedback.ts`] |
 

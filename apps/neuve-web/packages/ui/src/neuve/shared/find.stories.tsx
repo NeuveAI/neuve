@@ -7,6 +7,7 @@ import {
   screen,
   userEvent,
   waitFor,
+  within,
 } from "storybook/test"
 
 import { linkExpiryWholeOverviewFixture } from "@workspace/ui/fixtures/lanes-overview.fixtures"
@@ -32,6 +33,7 @@ import {
 } from "@workspace/ui/neuve/story-kit/desk"
 import {
   diffRoot,
+  expectOnScreen,
   fileCard,
   floatingCard,
   openCard,
@@ -121,6 +123,34 @@ async function find(text: string, open: () => Promise<unknown> = withKeys) {
   await waitFor(() => expect(input).toHaveFocus())
   await userEvent.type(input, text)
   return input
+}
+
+/** The desk's history card, with its pin scrolled into view: a pin out of view hides its card. */
+async function historyCard(canvasElement: HTMLElement) {
+  await diffRoot(canvasElement)
+  const pin = await placedPin(canvasElement, "history")
+  pin.scrollIntoView({ block: "center" })
+  return floatingCard(canvasElement)
+}
+
+/** Chooses a file in Find: it comes into view with nothing over it, and its header has the keys. */
+async function chooseFile(canvasElement: HTMLElement) {
+  await find("access-policy")
+  await userEvent.keyboard("{Enter}")
+  await closed()
+  const file = fileCard(canvasElement, "src/sharing/access-policy.ts")
+  const path = file.querySelector("[data-path]")!
+  await waitFor(
+    () => {
+      const { left, top } = path.getBoundingClientRect()
+      expect(
+        file.contains(document.elementFromPoint(left + 4, top + 4)),
+        "The file is in view, with nothing over it"
+      ).toBe(true)
+      expect(file.querySelector("[data-file-header] button")).toHaveFocus()
+    },
+    { timeout: 3000 }
+  )
 }
 
 const overview = (data: BatchOverviewData) => (
@@ -279,7 +309,7 @@ export const LargeBatch: Story = {
   },
 }
 
-/** A comment being written stays as it was, opened over by key or by one press, reopened as it closes, or left for a file. */
+/** A comment being written stays as it was, opened over by key or by one press, or reopened as it closes. Choosing a file sets it aside as a draft. */
 export const KeepsTheComposer: Story = {
   render: () => (
     <DeskAt
@@ -320,9 +350,15 @@ export const KeepsTheComposer: Story = {
     await closed()
     await waitFor(() => expect(composer()).toHaveFocus())
 
-    await find("policy")
-    await userEvent.keyboard("{Enter}")
-    await closed()
+    await chooseFile(canvasElement)
+    await waitFor(() => expect(composer()).toBeNull())
+    await userEvent.keyboard("q")
+    await userEvent.click(
+      await within(canvasElement).findByRole("button", {
+        name: /^Draft comment on/,
+      })
+    )
+    await waitFor(() => expect(composer()).toHaveFocus())
     await expect(composer()).toHaveValue("Half a thought")
   },
 }
@@ -331,14 +367,14 @@ export const KeepsTheComposer: Story = {
 export const KeepsTheCard: Story = {
   render: () => <DeskAt {...deskAt("revoke-live", { open: "history" })} />,
   play: async ({ canvasElement }) => {
-    await floatingCard(canvasElement)
+    await historyCard(canvasElement)
     for (const open of [withKeys, withButton]) {
       await find("policy", open)
-      await expect(openCard(canvasElement)).toBeTruthy()
+      expectOnScreen(openCard(canvasElement))
       await userEvent.click(screen.getByRole("button", { name: "Close Find" }))
       await closed()
       await frames()
-      await expect(openCard(canvasElement)).toBeTruthy()
+      expectOnScreen(openCard(canvasElement))
     }
   },
 }
@@ -406,10 +442,7 @@ export const OpenerGone: Story = {
 export const OverTheSourceSheet: Story = {
   render: () => <DeskAt {...deskAt("revoke-live", { open: "history" })} />,
   play: async ({ canvasElement }) => {
-    await diffRoot(canvasElement)
-    const pin = await placedPin(canvasElement, "history")
-    pin.scrollIntoView({ block: "center" })
-    const card = await floatingCard(canvasElement)
+    const card = await historyCard(canvasElement)
     const trigger = card.querySelector<HTMLElement>("[data-source-trigger]")!
     const sheet = () => document.querySelector("aside[data-source-sheet]")
     const openSheet = async () => {
@@ -430,26 +463,14 @@ export const OverTheSourceSheet: Story = {
     await waitFor(() => expect(trigger, "The card is back").toHaveFocus())
 
     await openSheet()
-    await find("access-policy")
-    await userEvent.keyboard("{Enter}")
-    await closed()
-    await waitFor(() => {
-      expect(sheet()).toBeNull()
-      expect(openCard(canvasElement)).toBeNull()
-    })
-    const file = fileCard(canvasElement, "src/sharing/access-policy.ts")
-    const path = file.querySelector("[data-path]")!
-    await waitFor(
-      () => {
-        const { left, top } = path.getBoundingClientRect()
-        expect(
-          file.contains(document.elementFromPoint(left + 4, top + 4)),
-          "The file is in view, with nothing over it"
-        ).toBe(true)
-      },
-      { timeout: 3000 }
-    )
-    await expect(pin, "The card's pin is left behind").not.toHaveFocus()
+    await chooseFile(canvasElement)
+    await waitFor(() => expect(sheet()).toBeNull())
+    await expect(openCard(canvasElement)).toBeNull()
+    await frames()
+    await expect(
+      document.activeElement?.closest("[data-file-card]"),
+      "The closed sheet leaves focus on the file"
+    ).toBe(fileCard(canvasElement, "src/sharing/access-policy.ts"))
   },
 }
 
@@ -468,7 +489,8 @@ export const Phone: Story = {
     const panel = screen.getByRole("dialog", { name: "Find" })
     await waitFor(() => {
       const { left, right } = panel.getBoundingClientRect()
-      expect([left, right]).toEqual([16, 304])
+      const { clientWidth } = document.documentElement
+      expect([left, clientWidth - right], "Both gutters").toEqual([16, 16])
     })
     const list = screen.getByRole("listbox")
     await expect(list.scrollWidth).toBe(list.clientWidth)

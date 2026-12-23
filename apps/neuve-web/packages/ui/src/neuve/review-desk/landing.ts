@@ -9,8 +9,8 @@ import type { LineRange } from "@workspace/ui/neuve/types"
  *
  * Owners:
  *
- *   landingAtom      written by briefing citation chips, briefing phrases and
- *                    the rail Files tab;
+ *   landingAtom      written by briefing citation chips, briefing phrases, the
+ *                    rail Files tab and a file chosen in Find;
  *                    consumed by the diff, which scrolls the target below the
  *                    sticky file header and tints the range once, then clears it
  *   currentFileAtom  written by the diff (the file whose header is stuck or
@@ -39,6 +39,8 @@ export interface LandingTarget {
    * lines only take the tint.
    */
   scroll?: "if-needed" | "none"
+  /** Landing on the file header also focuses it: the control that asked is gone. */
+  focus?: boolean
   /** Strictly increasing per session, so a repeat request is never mistaken for one already handled. */
   nonce: number
 }

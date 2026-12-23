@@ -137,9 +137,11 @@ function FindRow({
     // A link is a tab stop of its own; the field keeps focus for its options.
     tabIndex: -1,
     "aria-current": item.current ? "page" : undefined,
-    onClick: () => {
+    onClick: (event) => {
       setQuery(null)
-      if (typeof open === "function") open()
+      if (typeof open !== "function") return
+      event.preventDefault()
+      open()
     },
     className:
       "grid cursor-pointer grid-cols-[16px_minmax(0,1fr)] gap-x-2 rounded-lg px-2.5 py-2 text-ink no-underline outline-hidden hover:text-ink aria-selected:bg-raised-2",
@@ -342,9 +344,9 @@ function FindPanel({
 }: {
   groups: ReadonlyArray<FindGroup>
   query: string
-  /** Has focus back on a close, and is then let go. */
+  /** Has focus back on a close with nothing chosen. Either way it is then let go. */
   opener: React.RefObject<Element | null>
-  /** Takes focus on a close with nothing chosen when what had it can't: it has left the page, or nothing had it. */
+  /** Takes focus on such a close when the opener can't: it has left the page, or nothing had focus. */
   button: React.RefObject<HTMLButtonElement | null>
 }) {
   const reduce = useReducedMotion()
@@ -376,18 +378,19 @@ function FindPanel({
           onCloseAutoFocus={(event) => {
             event.preventDefault()
             // This runs after the panel has gone: Find opened again by then has focus, and its own close gives it back.
-            if (store.get(findQueryAtom) !== null) return
-            // A file chosen on the desk is scrolling into view meanwhile.
+            if (chosen.current || store.get(findQueryAtom) !== null) return
             if (opener.current instanceof HTMLElement)
               opener.current.focus({ preventScroll: true })
             opener.current = null
-            if (document.activeElement === document.body && !chosen.current)
+            if (document.activeElement === document.body)
               button.current?.focus({ preventScroll: true })
           }}
-          onClick={({ target }) => {
-            chosen.current =
-              target instanceof Element &&
-              target.closest("[role=option]") !== null
+          onClick={({ target, defaultPrevented }) => {
+            // A result opened in a new tab is the browser's to open: this page stays, as on a close.
+            if (!defaultPrevented || !(target instanceof Element)) return
+            if (!target.closest("[role=option]")) return
+            chosen.current = true
+            opener.current = null
           }}
           onEscapeKeyDown={(event) => {
             // The press closes Find alone, or only an input method's candidates.
@@ -422,15 +425,16 @@ function FindPanel({
  *
  * `data-find` marks the button and the panel: a page's layers don't take a
  * press there as outside them, so Find opens over a layer in one press and
- * closing it leaves the layer, and the focus in it, as they were. A page's own
- * keys stop at the panel (`data-find="panel"`).
+ * closing it leaves the layer, and the focus in it, as they were. A chosen
+ * result never gives focus back: what it opens decides where keys go next. A
+ * page's own keys stop at the panel (`data-find="panel"`).
  */
 export function Find({ groups }: { groups: () => ReadonlyArray<FindGroup> }) {
   const query = useAtomValue(findQueryAtom)
   const setQuery = useSetAtom(findQueryAtom)
   const apple = useApple()
   const button = React.useRef<HTMLButtonElement>(null)
-  /** What had focus before Find took it, kept until a close gives it back. */
+  /** What had focus before Find took it, kept until a close gives it back or a result is chosen. */
   const opener = React.useRef<Element>(null)
   useFindShortcut(opener)
   return (

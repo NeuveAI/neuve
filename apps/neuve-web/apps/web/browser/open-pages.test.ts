@@ -121,7 +121,25 @@ const openToFind = async () => {
     await search(text)
     await tab.until(highlighted(row), `${row} is highlighted`)
   }
-  return { tab, press, type, search, find }
+  /** Presses the highlighted result with the pointer. */
+  const click = async (modifiers = 0) => {
+    const POINT = `(({ x, y }) => ({ x: x + 20, y: y + 10 }))(${ACTIVE}.getBoundingClientRect())`
+    // A page still arriving takes no press.
+    await tab.until(
+      `(({ x, y }) => document.elementFromPoint(x, y)?.closest("[role=option]"))(${POINT})`,
+      "the pointer reaches the result"
+    )
+    const at = await tab.evaluate<{ x: number; y: number }>(POINT)
+    for (const step of ["mousePressed", "mouseReleased"])
+      await tab.send("Input.dispatchMouseEvent", {
+        type: step,
+        ...at,
+        button: "left",
+        clickCount: 1,
+        modifiers,
+      })
+  }
+  return { tab, press, type, search, find, click }
 }
 
 describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
@@ -351,7 +369,7 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
     ])
     landed += 1
 
-    const { tab, press, search, find } = await openToFind()
+    const { tab, press, type, search, find, click } = await openToFind()
     await find("src/", "Links expire")
     // As Chrome gives them to assistive technology.
     const { nodes } = (await tab.send("Accessibility.getFullAXTree")) as {
@@ -389,26 +407,33 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
     await tab.until(deskOf("Links expire"), "another unit opens from the desk")
 
     const address = await tab.evaluate<string>("location.href")
-    const TOP = `(document.querySelector('[data-file-card="${list}"]').getBoundingClientRect().top - document.querySelector("[data-desk-scroll]").getBoundingClientRect().top)`
+    const card = (path: string) =>
+      `document.querySelector('[data-file-card="${path}"]')`
+    const top = (path: string) =>
+      `(${card(path)}.getBoundingClientRect().top - document.querySelector("[data-desk-scroll]").getBoundingClientRect().top)`
+    const shows = (path: string) =>
+      `!${FIELD} && ${top(path)} > -2 && ${top(path)} < innerHeight / 2`
+    const hasKeys = (path: string) =>
+      `document.activeElement === ${card(path)}.querySelector("[data-file-header] button")`
     await tab.until(
-      `document.querySelector('[data-file-card="${list}"]') && ${TOP} > innerHeight`,
+      `${card(list)} && ${top(list)} > innerHeight`,
       "the second file starts below the view"
     )
     await find("list.ts", "list.ts")
     await press("Enter", 13)
-    await tab.until(
-      `!${FIELD} && ${TOP} > -2 && ${TOP} < innerHeight / 2`,
-      "the chosen file scrolls into view"
-    )
+    await tab.until(shows(list), "the chosen file scrolls into view")
 
     /** The line whose number has focus, inside the diff's shadow root. */
     const LINE = `document.activeElement.shadowRoot?.activeElement?.getAttribute("data-column-number")`
-    await tab.evaluate(
-      `document.querySelector('[data-file-card="${list}"] diffs-container').shadowRoot.querySelector('[data-column-number][tabindex="0"]').focus()`
-    )
-    await press("ArrowDown", 40)
-    await press("ArrowDown", 40)
-    await tab.until(`${LINE} === "3"`, "the arrows move to the third line")
+    const toThirdLine = async () => {
+      await tab.evaluate(
+        `${card(list)}.querySelector("diffs-container").shadowRoot.querySelector('[data-column-number="1"]').focus()`
+      )
+      await press("ArrowDown", 40)
+      await press("ArrowDown", 40)
+      await tab.until(`${LINE} === "3"`, "the arrows move to the third line")
+    }
+    await toThirdLine()
     await search("list.ts")
     await press("Escape", 27)
     await tab.until(
@@ -427,6 +452,40 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
       `!${FIELD} && ${LINE} === "3"`,
       "Find closed and opened again still returns to that line"
     )
+
+    await find("expiry.ts", "expiry.ts")
+    await press("Enter", 13)
+    await tab.until(shows(expiry), "a file chosen from the line shows")
+    await press("ArrowDown", 40)
+    expect(
+      await tab.evaluate(`[${LINE} ?? null, ${hasKeys(expiry)}]`),
+      "The line left behind takes no key; the file shown does"
+    ).toEqual([null, true])
+
+    await toThirdLine()
+    await press("Enter", 13)
+    const NOTE = `document.querySelector('[role=dialog][aria-label^="New review comment"] textarea')`
+    await tab.until(
+      `${NOTE} && document.activeElement === ${NOTE}`,
+      "Enter on a line opens a comment"
+    )
+    await type("Unfinished note.")
+    await find("expiry.ts", "expiry.ts")
+    await click()
+    await tab.until(
+      `${shows(expiry)} && ${hasKeys(expiry)} && !${NOTE}`,
+      "a file clicked in Find sets the comment aside"
+    )
+    await type("q")
+    const DRAFT = `document.querySelector("button[aria-label^='Draft comment on']")`
+    await tab.until(DRAFT, "the comment waits as a draft on its line")
+    await tab.evaluate(`${DRAFT}.click()`)
+    await tab.until(
+      `document.activeElement === ${NOTE} && ${NOTE}?.value === "Unfinished note."`,
+      "the draft opens with its text as it was left"
+    )
+    await press("Escape", 27)
+    await tab.until(`!${NOTE}`, "Escape sets it aside again")
 
     const SETTINGS = `document.querySelector("header a[aria-label=Settings]")`
     await tab.evaluate(`${SETTINGS}.focus()`)
@@ -456,7 +515,7 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
     await repository.land(units)
     const cycle = await repository.land(units)
     landed += 2
-    const { tab, press, type, search, find } = await openToFind()
+    const { tab, press, type, search, find, click } = await openToFind()
 
     // One review's page, and a batch that isn't here.
     for (const path of [
@@ -530,30 +589,17 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
     await tab.until(FIELD, "Enter leaves Find open")
     expect(await tab.evaluate<string>("location.href")).toBe(batch)
     await press("Escape", 27)
-    await tab.until(`!${FIELD}`, "Escape closes Find")
+    const ON_BUTTON = `!${FIELD} && document.activeElement === document.querySelector("button[data-find]")`
+    await tab.until(ON_BUTTON, "Escape closes Find")
 
     await search("settings")
-    const POINT = `(({ x, y }) => ({ x: x + 20, y: y + 10 }))(${ACTIVE}.getBoundingClientRect())`
-    // A page still arriving takes no press.
-    await tab.until(
-      `(({ x, y }) => document.elementFromPoint(x, y)?.closest("[role=option]"))(${POINT})`,
-      "the pointer reaches the result"
-    )
     await tab.evaluate(
       `addEventListener("click", (event) => { window.__toBrowser = !event.defaultPrevented }, { once: true })`
     )
-    const at = await tab.evaluate<{ x: number; y: number }>(POINT)
-    for (const step of ["mousePressed", "mouseReleased"])
-      await tab.send("Input.dispatchMouseEvent", {
-        type: step,
-        ...at,
-        button: "left",
-        clickCount: 1,
-        modifiers: MOD,
-      })
+    await click(MOD)
     await tab.until(
-      `!${FIELD} && window.__toBrowser`,
-      "a click for a new tab is left to the browser, and closes Find"
+      `${ON_BUTTON} && window.__toBrowser`,
+      "a click for a new tab is left to the browser, and closes Find where it was"
     )
     expect(await tab.evaluate<string>("location.href")).toBe(batch)
 

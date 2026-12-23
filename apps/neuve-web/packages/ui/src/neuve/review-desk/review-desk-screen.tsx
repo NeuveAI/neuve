@@ -61,10 +61,7 @@ import {
   useViewedFiles,
   viewedKey,
 } from "@workspace/ui/neuve/review-desk/landing"
-import {
-  closeLineAtom,
-  openLineAtom,
-} from "@workspace/ui/neuve/review-desk/marker-atoms"
+import { openLineAtom } from "@workspace/ui/neuve/review-desk/marker-atoms"
 import { AppHeader } from "@workspace/ui/neuve/shared/app-header"
 import { batchOverview } from "@workspace/ui/neuve/shared/batch-menu"
 import {
@@ -91,7 +88,6 @@ import {
   decisionPendingAtom,
   decisionErrorAtom,
   clearSelectionAtom,
-  closeCardAtom,
   closeExpandedAtom,
   closeSheetAtom,
   diffLayoutAtom,
@@ -870,15 +866,18 @@ function ReviewDesk({
     null
   const scrollRoot = useVirtualizerRoot()
   const measureColumn = useSplitFit()
-  /** Shows a file found in this unit: what covers the diff closes; a comment being written stays. */
+  /**
+   * Shows a file found in this unit and gives its header the keys. What is
+   * open over the diff closes as on a press outside it: a comment being
+   * written is set aside as a draft.
+   */
   const landOnFound = (filePath: string) => {
     // A closing card or list would take focus back to its pin, away from the file.
     if (store.get(openMarkerAtom) !== null || store.get(openLineAtom) !== null)
       notePressOutside()
-    store.set(closeLineAtom)
-    store.set(closeCardAtom)
+    store.set(closeExpandedAtom)
     store.set(closeSheetAtom)
-    store.set(landOnAtom, { unitId: data.unit.id, filePath })
+    store.set(landOnAtom, { unitId: data.unit.id, filePath, focus: true })
   }
   const startChanges = useSetAtom(startChangesAtom)
   const setDraft = useSetAtom(draftAtom)
