@@ -36,7 +36,6 @@ import {
 } from "@workspace/ui/neuve/review-desk/scroll-arrival"
 
 declare module "react" {
-  // eslint-disable-next-line @typescript-eslint/no-namespace
   namespace JSX {
     interface IntrinsicElements {
       /** Host element of the @workspace/diffs renderer (shadow DOM). */

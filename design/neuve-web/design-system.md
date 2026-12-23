@@ -365,10 +365,20 @@ This is a log, by theme, of the directions the user gave in conversation, each w
 
 Paths here are relative to `apps/neuve-web`.
 - **Skills.** For UI and motion work, load `/interface-craft`, `/interface-design-guardrails` and `/neuve-motion`. Use `/shadcn-ui` primitives for layers, popovers and tooltips. Load `modern-web-guidance` for any web task. Put the same instructions in every brief to an agent doing UI work.
-- **State.** No `useState`; use jotai. `useEffect` only where React's "You Might Not Need an Effect" justifies it, with a `// Effect:` comment.
-- **Bun** as package manager and runtime, with the global 10-day minimum release age. Exceptions need the user's approval.
+- **State** lives in jotai atoms, as [State](#state) describes. `useEffect` only where React's "You Might Not Need an Effect" justifies it, with a `// Effect:` comment.
+- **Bun** as package manager and runtime, with the ten-day minimum release age and the short list of packages that may run install scripts, both set at the repository root ([`bunfig.toml`](../../bunfig.toml) and `trustedDependencies` in [`package.json`](../../package.json)). Exceptions need the user's approval.
 - **Storybook** validates every state. Fixtures live in `packages/ui/src/fixtures`. Stories reuse the shared compositions in `packages/ui/src/neuve/story-kit` instead of rebuilding layouts. Plays exercise keyboard and pointer paths, including focus rings.
 - **Scope.** UI work stays in the frontend and the BFF (`apps/web/src`) unless the user widens it.
+
+#### State
+
+These hold for the desk and for Ace. [The lint rule](../../apps/neuve-web/packages/ui/eslint/neuve-react-rules.js) bans `useState` and `useReducer`. A ref with a forced redraw, or a new hand-written store, is the same defect, and only review catches it. Copy from [Ace's Plan tab](../../apps/app/src/panels/plan.tsx).
+
+- **A part's own state belongs to that copy of the part.** Make its atoms inside it, with `useMemo(() => atom(…), [])`. An atom made at the top of a file is one value for the whole page: two split tabs would share it, and it would still hold its last value when the part opens again. Atoms made in the part go when it does.
+- **One state is one atom.** Values that only make sense together, such as sending, failed and why, are one atom that holds one named state at a time.
+- **What the host tells Ace** is read with `useHostFact`, one atom per fact, all in [`host-facts.ts`](../../apps/app/src/host-facts.ts). Read only the facts the part shows: it draws again when one of those changes and not for the others.
+- **A shared part** in [`packages/ui`](../../packages/ui) takes its values and actions from outside. It imports nothing from the app or its host.
+- **A write before the part has mounted** can be missed: `useAtomValue` subscribes after the first draw and does not look again. Where something outside React can write that early, read with `useAtomValueRawSync` from `jotai/react`, as `useHostFact` does.
 
 #### Figma
 

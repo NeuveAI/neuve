@@ -49,20 +49,20 @@ const allShows = (count: number) =>
   `${radio("All")}?.textContent === "All, ${count}"`
 const LIVE = `[...document.querySelectorAll("[role=status]")].some((s) => s.textContent.includes("Live"))`
 
-let desk: Desk
-let repository: Awaited<ReturnType<typeof scratchRepository>>
+let desk: Desk | undefined
+let repository: Awaited<ReturnType<typeof scratchRepository>> | undefined
 let browser: Browser | undefined
 /** Reviews landed so far: what the All filter counts. */
 let landed = 0
 
 const land = async () => {
-  await repository.land()
+  await repository!.land()
   landed += 1
 }
 
 /** Opens `path`, read against the desk's address, in a new tab in front and waits for it to settle. */
 const open = async (path: string, what: string) => {
-  const tab = await browser!.open(new URL(path, desk.url).href, WATCH)
+  const tab = await browser!.open(new URL(path, desk!.url).href, WATCH)
   await tab.until(SETTLED, what)
   return tab
 }
@@ -194,13 +194,13 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
       `[...document.querySelectorAll("#reviews a")].map((a) => a.getAttribute("href"))`
     )
     const pages = [
-      desk.url,
-      `${desk.url}?filter=all`,
-      ...links.map((href) => new URL(href, desk.url).href),
+      desk!.url,
+      `${desk!.url}?filter=all`,
+      ...links.map((href) => new URL(href, desk!.url).href),
     ]
-    const visited = [`${desk.url}?filter=all`]
+    const visited = [`${desk!.url}?filter=all`]
     for (let step = 0; visited.length < 15; step += 1) {
-      const url = pages[step % pages.length]!
+      const url = pages[step % pages.length]
       await tab.navigate(url)
       await tab.until(
         `location.href === ${JSON.stringify(url)} && ${SETTLED}`,
@@ -294,7 +294,7 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
       Bun.spawnSync([
         "git",
         "-C",
-        repository.directory,
+        repository!.directory,
         "-c",
         "user.name=Test",
         "-c",
@@ -352,8 +352,8 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
       "src/share/list.ts",
       "src/time/zone.ts",
     ]
-    await repository.commit([expiry, list, zone], 120)
-    await repository.land([
+    await repository!.commit([expiry, list, zone], 120)
+    await repository!.land([
       {
         title: "Links expire",
         lane: "human-required",
@@ -508,12 +508,12 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
   test("Find lists each unit once, follows the page's data, and never decides", async () => {
     await fresh()
     const paths = ["src/keys/issue.ts", "src/keys/revoke.ts"]
-    await repository.commit(paths, 20)
+    await repository!.commit(paths, 20)
     const units = [
       { title: "Keys rotate", lane: "human-required", paths, lines: 20 },
     ]
-    await repository.land(units)
-    const cycle = await repository.land(units)
+    await repository!.land(units)
+    const cycle = await repository!.land(units)
     landed += 2
     const { tab, press, type, search, find, click } = await openToFind()
 
@@ -545,7 +545,7 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
     const listed = await tab.evaluate<string[]>(ROWS)
     expect(listed).not.toContain("Reviews")
     const first = await tab.evaluate<string>(`${ACTIVE}.pathname`)
-    await repository.land(units)
+    await repository!.land(units)
     landed += 1
     await tab.until(
       `${ROWS}.length === ${listed.length + 1} && ${FIELD}.value === "Review"`,
@@ -567,7 +567,7 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
       `${ACTIVE}.pathname === ${JSON.stringify(address)}`,
       "quick arrows each move one review"
     )
-    await repository.land(units)
+    await repository!.land(units)
     landed += 1
     await tab.until(
       `${ROWS}.length === ${listed.length + 2}`,

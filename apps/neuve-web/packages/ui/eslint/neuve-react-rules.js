@@ -1,8 +1,14 @@
 // @ts-check
+import { existsSync, readFileSync } from "node:fs"
+import { join } from "node:path"
+
+import typescriptParser from "@typescript-eslint/parser"
+
 /**
- * Neuve React rules, shared by every package in this monorepo.
+ * Neuve React rules, shared by the review desk's packages. Ace takes only the
+ * first one, through `aceStateRules`.
  *
- * 1. useState is banned: all state lives in jotai atoms.
+ * 1. useState and useReducer are banned: all state lives in jotai atoms.
  * 2. Every useEffect / useLayoutEffect needs a one-line justification comment
  *    directly above it, starting with "Effect:", that cites why React's
  *    "You Might Not Need an Effect" guidance allows it (for example,
@@ -12,12 +18,185 @@
  *    (`neuveStoryAllowances`).
  */
 
-const STATE_MESSAGE =
-  "useState is banned in Neuve: keep state in jotai atoms (see packages/ui/src/neuve/*/atoms.ts)."
+const STATE_HOOKS = new Set(["useState", "useReducer"])
+
+/**
+ * The name a property, import or export is taken by, or undefined when it is
+ * worked out at run time.
+ *
+ * @param {any} key
+ * @param {boolean} [computed]
+ */
+function nameOf(key, computed = false) {
+  if (key.type === "Identifier" && !computed) return key.name
+  if (key.type === "Literal") return String(key.value)
+  if (key.type === "TemplateLiteral" && key.expressions.length === 0)
+    return key.quasis[0].value.cooked
+  return undefined
+}
+
+/**
+ * Bans React's state hooks however they are reached: by name, under another
+ * name, off the React object, or passed on to another file. It reports each
+ * use, not each import, so a suppressed count goes up with a new use.
+ *
+ * @type {import("eslint").Rule.RuleModule}
+ */
+const noReactState = {
+  meta: {
+    type: "problem",
+    docs: { description: "Ban React's useState and useReducer." },
+    schema: [],
+    messages: {
+      banned:
+        "Keep state in jotai atoms, not useState or useReducer. How: State, under Code, in design/neuve-web/design-system.md.",
+      hidden:
+        "This hides which of React's exports are used. Import them from react by name, so the ban on useState and useReducer can see them.",
+    },
+  },
+  create(context) {
+    /** @param {any} key @param {boolean} [computed] */
+    const verdict = (key, computed) => {
+      const name = nameOf(key, computed)
+      if (name === undefined || name === "default") return "hidden"
+      return STATE_HOOKS.has(name) ? "banned" : undefined
+    }
+    /** @param {any} node @param {"banned" | "hidden" | undefined} messageId */
+    const report = (node, messageId) => {
+      if (messageId) context.report({ node, messageId })
+    }
+    /** @param {any} node the React object, where it is used */
+    const checkReactObject = (node) => {
+      const { parent } = node
+      if (parent.type === "MemberExpression" && parent.object === node)
+        report(parent, verdict(parent.property, parent.computed))
+      else if (
+        parent.type === "VariableDeclarator" &&
+        parent.id.type === "ObjectPattern"
+      )
+        for (const property of parent.id.properties)
+          report(
+            property,
+            property.type === "Property"
+              ? verdict(property.key, property.computed)
+              : "hidden"
+          )
+      else if (
+        parent.type !== "JSXMemberExpression" &&
+        parent.type !== "TSQualifiedName"
+      )
+        report(node, "hidden")
+    }
+    return {
+      ImportDeclaration(node) {
+        if (node.source.value !== "react") return
+        for (const specifier of node.specifiers) {
+          const name =
+            specifier.type === "ImportSpecifier"
+              ? nameOf(specifier.imported)
+              : "default"
+          if (name !== "default" && !STATE_HOOKS.has(name ?? "")) continue
+          for (const variable of context.sourceCode.getDeclaredVariables(
+            specifier
+          ))
+            for (const { identifier } of variable.references) {
+              // The TypeScript parser counts JSX as a use, on the import itself.
+              if (variable.identifiers.some((own) => own === identifier))
+                continue
+              if (name === "default") checkReactObject(identifier)
+              else report(identifier, "banned")
+            }
+        }
+      },
+      ExportNamedDeclaration(node) {
+        if (node.source?.value !== "react") return
+        for (const specifier of node.specifiers)
+          report(specifier, verdict(specifier.local))
+      },
+      ExportAllDeclaration(node) {
+        if (node.source.value === "react") report(node, "hidden")
+      },
+      ImportExpression(node) {
+        if (nameOf(node.source) === "react") report(node, "hidden")
+      },
+      CallExpression(node) {
+        if (
+          node.callee.type === "Identifier" &&
+          node.callee.name === "require" &&
+          node.arguments[0] &&
+          nameOf(node.arguments[0]) === "react"
+        )
+          report(node, "hidden")
+      },
+      TSExternalModuleReference(/** @type {any} */ node) {
+        if (node.expression.value === "react") report(node, "hidden")
+      },
+    }
+  },
+}
+
+/**
+ * Reports each file in a package's eslint-suppressions.json that is gone:
+ * ESLint keeps its entry, which a new file of that name would then use up.
+ *
+ * @type {import("eslint").Rule.RuleModule}
+ */
+const listedFilesExist = {
+  meta: {
+    type: "problem",
+    docs: { description: "Take deleted files off the suppressions list." },
+    schema: [],
+    messages: {
+      gone: "{{file}} is gone but still in eslint-suppressions.json. Run `bun run lint --prune-suppressions` in this package.",
+    },
+  },
+  create(context) {
+    return {
+      Program(node) {
+        const list = join(context.cwd, "eslint-suppressions.json")
+        if (!existsSync(list)) return
+        for (const file of Object.keys(JSON.parse(readFileSync(list, "utf8"))))
+          if (!existsSync(join(context.cwd, file)))
+            context.report({ node, messageId: "gone", data: { file } })
+      },
+    }
+  },
+}
+
+/**
+ * The state rule alone. A comment in a file cannot switch it off.
+ *
+ * @type {import("eslint").Linter.Config}
+ */
+const stateRule = {
+  plugins: { "neuve-state": { rules: { "no-react-state": noReactState } } },
+  linterOptions: { noInlineConfig: true },
+  rules: { "neuve-state/no-react-state": "error" },
+}
+
+/**
+ * All that Ace's packages lint: the state rule over their source. What they
+ * still have is counted in each package's eslint-suppressions.json; after
+ * removing a use, run `bun run lint --prune-suppressions` there.
+ *
+ * @type {import("eslint").Linter.Config[]}
+ */
+export const aceStateRules = [
+  {
+    ...stateRule,
+    files: ["src/**/*.{js,jsx,ts,tsx}"],
+    languageOptions: { parser: typescriptParser },
+  },
+  {
+    files: ["eslint.config.js"],
+    plugins: { "neuve-list": { rules: { "files-exist": listedFilesExist } } },
+    rules: { "neuve-list/files-exist": "error" },
+  },
+]
 
 const EFFECT_HOOKS = new Set(["useEffect", "useLayoutEffect"])
 
-/** @param {import("estree").CallExpression} node */
+/** @param {any} node */
 function effectName(node) {
   const callee = node.callee
   if (callee.type === "Identifier" && EFFECT_HOOKS.has(callee.name))
@@ -51,16 +230,14 @@ const effectJustification = {
       CallExpression(node) {
         const name = effectName(node)
         if (!name) return
-        /** @type {import("estree").Node} */
+        /** @type {any} */
         let statement = node
         // Walk up to the enclosing statement so the comment can sit above it.
-        // @ts-expect-error parent is added by ESLint
         while (
           statement.parent &&
           statement.parent.type !== "BlockStatement" &&
           statement.parent.type !== "Program"
         ) {
-          // @ts-expect-error parent is added by ESLint
           statement = statement.parent
         }
         const comments = source.getCommentsBefore(statement)
@@ -145,26 +322,13 @@ export const neuveStoryAllowances = [
 
 /** @type {import("eslint").Linter.Config[]} */
 export const neuveReactRules = [
+  stateRule,
   {
     plugins: {
       neuve: { rules: { "effect-justification": effectJustification } },
     },
     rules: {
       "neuve/effect-justification": "error",
-      // Selectors (not no-restricted-imports) so `import * as React` stays legal.
-      "no-restricted-syntax": [
-        "error",
-        {
-          selector:
-            "ImportDeclaration[source.value='react'] > ImportSpecifier[imported.name='useState']",
-          message: STATE_MESSAGE,
-        },
-        {
-          selector:
-            "MemberExpression[object.name='React'][property.name='useState']",
-          message: STATE_MESSAGE,
-        },
-      ],
     },
   },
   ...neuveImportGuards,
