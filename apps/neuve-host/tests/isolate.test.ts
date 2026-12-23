@@ -1023,11 +1023,11 @@ test("teardown sends a lane's uncommitted work and unlanded commits through the 
 });
 
 /** Adds to `folder` a submodule at `graph`, from a repository of its own with one commit, the way a person sets one up. */
-function submodule(git: (cwd: string, ...args: string[]) => string, folder: string) {
+function submodule(git: (cwd: string, ...args: string[]) => string, folder: string, name = "graph") {
 	const upstream = join(folder, "..", "graph-upstream");
 	git(join(folder, ".."), "init", "-q", "-b", "main", upstream);
 	git(upstream, "-c", "user.name=a", "-c", "user.email=a@b", "commit", "-q", "--allow-empty", "-m", "graph first");
-	git(folder, "-c", "protocol.file.allow=always", "submodule", "add", "-q", upstream, "graph");
+	git(folder, "-c", "protocol.file.allow=always", "submodule", "add", "-q", "--name", name, upstream, "graph");
 	git(folder, "commit", "-q", "-m", "graph");
 	return git(folder, "rev-parse", "HEAD:graph");
 }
@@ -1090,6 +1090,29 @@ for (const repo of [".", "graph"]) test(`teardown keeps a linked worktree outsid
 	});
 });
 
+for (const [change, command] of [
+	["deinitialized with a linked draft", 'git -C graph worktree add -q --detach "$PWD/../linked" HEAD && echo draft > ../linked/note && git submodule deinit -q -- graph'],
+	["removed in a commit with a stash", "echo draft > graph/note && git -C graph add note && git -C graph -c user.name=a -c user.email=a@b stash -q && git rm -q graph && git commit -qm remove"],
+] as const) test(`teardown keeps the Git repository of a submodule ${change}`, async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		submodule(git, folder, "vendor/graph");
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
+		expect(await set.env(lane.path, 1).exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+
+		expect(await set.teardown(1)).toEqual({ kept: `Its clone of ${lane.path} has a submodule repository that a snapshot cannot save.` });
+		expect(await readFile(join(root, "..", "vm"), "utf8")).toBe("stopped\n");
+		expect(await readdir(join(root, "clones"))).toEqual([isolateName("c", 1)]);
+		expect(git(folder, "for-each-ref", "refs/neuve/snapshots")).toBe("");
+		if (change === "deinitialized with a linked draft") expect(await readFile(join(lane.path, "..", "linked", "note"), "utf8")).toBe("draft\n");
+		else expect(git(lane.path, "--git-dir=.git/modules/vendor/graph", "--work-tree=.", "show", "stash:note")).toBe("draft");
+		await set.close();
+	});
+});
+
 test("a submodule commit made in the isolate is kept by a snapshot when the lane's commit that points at it has landed", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
@@ -1119,17 +1142,17 @@ test("a submodule commit made in the isolate is kept by a snapshot when the lane
 test("a clone gets the submodules the person set up from their mirror, and an untouched one leaves nothing behind", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git, mirror } = await project(root, folder);
-		const linked = submodule(git, folder);
+		const linked = submodule(git, folder, "vendor/graph");
 		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
 		const lane = lanePlace(lanes, "build-part");
 		git(folder, "branch", lane.branch);
 		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
 		expect((await set.env(lane.path, 1).exec("git submodule status", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 		expect(git(join(lane.path, "graph"), "rev-parse", "HEAD")).toBe(linked);
-		expect(await readFile(join(lane.path, ".git", "modules", "graph", "objects", "info", "alternates"), "utf8")).toBe(`${join(mirror, "modules", "graph", "objects")}\n`);
+		expect(await readFile(join(lane.path, ".git", "modules", "vendor/graph", "objects", "info", "alternates"), "utf8")).toBe(`${join(mirror, "modules", "vendor/graph", "objects")}\n`);
 
 		expect(await set.teardown(1)).toEqual({});
-		for (const repository of [folder, join(folder, ".git", "modules", "graph")]) {
+		for (const repository of [folder, join(folder, ".git", "modules", "vendor/graph")]) {
 			expect(git(repository, "for-each-ref", "--format=%(refname)", "refs/neuve")).toBe("");
 		}
 		await set.close();
