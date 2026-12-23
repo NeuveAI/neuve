@@ -762,6 +762,18 @@ async function sentSnapshot(project: string, channel: string, chat: number, cwd:
 	return { head, snapshot };
 }
 
+const controllerCleanups = new SharedWork<Teardown, unknown>();
+
+/** A failed exit check keeps its place for the next cleanup of this guest. */
+type ControllerPlace = { place: AgentPlace; waiting: boolean };
+const controllerPlaces = new Map<string, ControllerPlace>();
+
+async function releaseControllerPlace(key: string, held?: ControllerPlace) {
+	if (!held || controllerPlaces.get(key) !== held) return;
+	controllerPlaces.delete(key);
+	await held.place.release();
+}
+
 /**
  * Tears down a chat's isolate. First the work of each folder cloned into it leaves through the door
  * as a snapshot commit on its HEAD, when it holds uncommitted work, a HEAD no branch in the project
@@ -780,7 +792,18 @@ async function sentSnapshot(project: string, channel: string, chat: number, cwd:
  * deleted. The teardown with the container back replaces that snapshot with the VM's own. A folder whose unlanded commits came without their working tree, or whose work holds a
  * submodule, keeps the chat's refs too, since only the VM has the rest.
  */
-export async function teardown(
+export async function teardown(options: TeardownOptions): Promise<Teardown> {
+	if (options.absent || !isolateRuntime(options.container).kvm) return teardownGuest(options);
+	const { outcome } = await controllerCleanups.run({
+		scope: options.root, key: isolateName(options.channel, options.chat),
+		...(options.signal ? { signal: options.signal } : {}),
+		run: async signal => ({ kind: "succeeded", value: await teardownGuest({ ...options, signal }) }),
+	});
+	if (outcome.kind === "failed") throw outcome.error;
+	return outcome.value;
+}
+
+async function teardownGuest(
 	{ root, channel, project, chat, lanes, admit, container = localContainer, absent = false, left = false, log, signal }: TeardownOptions,
 	worker?: { forced: Set<number>; retain(place: AgentPlace): void },
 ): Promise<Teardown> {
@@ -793,20 +816,36 @@ export async function teardown(
 	const { cli } = runtime;
 	const inspect = () => runtime.state(name, channel, chat, argv => run(argv, undefined, signal));
 	let state = absent ? undefined : await inspect();
+	const key = join(root, name);
+	const retained = !worker && runtime.kvm && !absent ? controllerPlaces.get(key) : undefined;
+	if (state === "stopped" || state === "missing") await releaseControllerPlace(key, retained);
 	const place = state && state !== "missing" && state !== "running"
 		? await admit?.({ chat, folder: project, command: `${runtime.name} start ${name}`, signal: signal ?? new AbortController().signal })
 		: undefined;
 	const { noteForced, forcedExit, stopGuest } = guestStops(runtime, channel, log, worker?.forced);
 	let needsExitCheck = false;
 	await using _place = { async [Symbol.asyncDispose]() {
-		// A failed launch or cleanup can leave QEMU running. The worker's next stop owns its place.
 		if (needsExitCheck) {
 			const after = await inspect().catch(() => undefined);
 			if (after !== "stopped" && after !== "missing") {
 				log("warn", "isolate.stop.failed", { chat, isolate: name, message: "Could not confirm guest exit during teardown." });
-				if (worker && place) return worker.retain(place);
+				if (worker) return place && worker.retain(place);
+				const held = place ? { place, waiting: false } : controllerPlaces.get(key);
+				if (!held || held.waiting) return;
+				// A direct cleanup has no worker to retry the stop. Wait for the pinned guest, even after cancellation.
+				held.waiting = true;
+				controllerPlaces.set(key, held);
+				void run([...cli, "wait", name]).then(result => {
+					if (result.code !== 0 && !runtime.missing(result.stderr)) throw new Error(result.stderr || "Guest exit unknown");
+					return releaseControllerPlace(key, held);
+				}).catch(error => {
+					held.waiting = false;
+					log("warn", "isolate.stop.wait.failed", { chat, isolate: name, message: String(error) });
+				});
+				return;
 			}
 		}
+		await releaseControllerPlace(key, retained);
 		await place?.release();
 	} };
 	// A stopped guest can disappear or be replaced while its snapshot waits for capacity.
@@ -1227,7 +1266,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		}
 
 		teardown(signal: AbortSignal) {
-			return this.#serial(() => teardown({
+			return this.#serial(() => teardownGuest({
 				root, channel, project, chat: this.chat, ...(admit ? { admit } : {}), ...(lanes ? { lanes } : {}), container, log, signal,
 			}, { forced, retain: place => { this.#place = place; } }));
 		}
