@@ -200,6 +200,16 @@ async function scan(records: catalog.Listing[], exclusive = false): Promise<Inve
 	return { disks, ...(problem ? { problem } : {}) };
 }
 
+/** The channel is held for deletion. Only its own disks matter, and an incomplete scan cannot clear them. */
+export async function checkVmRemoval(record: catalog.Listing) {
+	if (!record.vmStore || !config.isolates || config.guestRuntime) return;
+	const { disks, problem } = await scan([record], true);
+	if (problem) throw new Error(`Could not verify this channel’s sandbox storage. ${problem}`);
+	if (disks.some(d => d.guest.state === "kept")) {
+		throw new Error("A lost sandbox left files behind. Move them to safety before deleting the channel. Find them in General → Sandboxes → Manage.");
+	}
+}
+
 /** Scope a machine-wide listing to this operator's catalog, including channels on earlier volumes. */
 export async function inventory(): Promise<Inventory> {
 	if (!config.isolates) return { disks: [], problem: "The microVM runtime is unavailable." };

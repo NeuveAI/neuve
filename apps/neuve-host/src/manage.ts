@@ -20,7 +20,7 @@ import { frozen } from "./compute";
 import { config } from "./config";
 import { config as host, requireHostedIsolation, settleIsolates } from "./host-config";
 import { chatRefs, clonedFolders, teardown, teardownChannel, type Teardown } from "./isolate";
-import { channelContainer, cleanupCheck, inventory } from "./vm-storage";
+import { channelContainer, checkVmRemoval, cleanupCheck, inventory } from "./vm-storage";
 import { acquireAgent } from "../../../packages/harness/src/budget/pool.ts";
 import { forkLane } from "./fork-origin";
 import { refusal } from "./http";
@@ -534,11 +534,8 @@ export async function remove(id: string, author?: string): Promise<void> {
 	}
 	try {
 		const base = catalog.dir(id);
-		// Deleting the channel would also drop its retained files from storage accounting.
-		if (record.vmStore && !host.guestRuntime && (await inventory()).disks.some(d => d.record.id === id && d.guest.state === "kept")) {
-			throw new Error("A lost sandbox left files behind. Move them to safety before deleting the channel. Find them in General → Sandboxes → Manage.");
-		}
 		const left = await settled(record);
+		await checkVmRemoval(left);
 		// Removing the channel's folder would take a kept lane inside it.
 		if ((await disposeLanes(left)).some(path => path === base || path.startsWith(`${base}/`))) {
 			throw new Error("A work lane in the channel's folder holds work that could not be saved, so the channel was kept");

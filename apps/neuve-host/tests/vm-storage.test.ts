@@ -75,6 +75,7 @@ test("only new channels and forks follow the operator's saved mode and storage",
 	expect(catalog.read(plain.id).isolated).toBeUndefined();
 	start(false);
 	expect(await vmStorage()).toMatchObject({ enabled: true, available: false, bytes: null, budgetBytes: null });
+	await remove(next.id);
 	expect(() => catalog.create(project)).toThrow("runtime is unavailable");
 	await configureVm({ op: "vm-configure", enabled: false });
 	await expect(configureVm({ op: "vm-configure", enabled: true })).rejects.toThrow("No microVM runtime");
@@ -281,6 +282,14 @@ test("resumed work survives engine loss and an interrupted replacement can be re
 	expect(await readFile(join(base, ".DS_Store"), "utf8")).toBe("metadata");
 	await expect(remove(record.id)).rejects.toThrow("Move them to safety");
 	expect((await vmStorage()).guests).toHaveLength(1);
+	// A failed size check is not evidence that the disk has gone.
+	await writeFile(join(bin, "du"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+	expect((await vmStorage()).bytes).toBeNull();
+	await expect(remove(record.id)).rejects.toThrow("Could not verify");
+	expect(catalog.read(record.id).vmStore).toBe(store);
+	const empty = catalog.create(project);
+	await remove(empty.id);
+	await rm(join(bin, "du"));
 	await rename(after.guests[0]!.folder, join(root, "recovered"));
 	await remove(record.id);
 	expect(await readFile(join(root, "recovered", file), "utf8")).toBe("newer work");
