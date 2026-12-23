@@ -36,7 +36,7 @@ const checked = (name: string) =>
 
 /**
  * The plan CI runs on Linux for the checkout at `root`: the root tests and typecheck, each workspace
- * package's `test` and `typecheck` scripts in path order, and the Ace and source lookup checks.
+ * package's `test`, `typecheck` and `lint` scripts in path order, and the Ace and source lookup checks.
  */
 export const ciPlan = async (root: string): Promise<Part[]> => {
   const { workspaces } = (await Bun.file(`${root}/package.json`).json()) as {
@@ -100,6 +100,12 @@ export const ciPlan = async (root: string): Promise<Part[]> => {
         id: id("typecheck"),
         cwd,
         command: ["bun", "--no-env-file", "run", "typecheck"],
+      });
+    if (pkg.scripts?.lint)
+      plan.push({
+        id: id("lint"),
+        cwd,
+        command: ["bun", "--no-env-file", "run", "lint"],
       });
   }
   plan.push({

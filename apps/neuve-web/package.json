@@ -16,7 +16,7 @@
     "prettier": "^3.9.9",
     "prettier-plugin-tailwindcss": "^0.8.1",
     "typescript": "^6.0.2",
-    "jotai": "^3.0.0"
+    "jotai": "3.0.0"
   },
   "packageManager": "bun@1.4.4",
   "engines": {

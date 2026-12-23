@@ -176,7 +176,8 @@ export const entryUnitOf = (
       asks(standing)(unit) && markOf(standing, unit.unitId) === "waiting"
   )
   return (
-    waiting.find((unit) => laneOf(unit.lane) === "human-required") ?? waiting[0]
+    waiting.find((unit) => laneOf(unit.lane) === "human-required") ??
+    waiting.at(0)
   )?.unitId
 }
 
@@ -539,7 +540,7 @@ export async function reviewsLoad(options: {
 }
 
 /** Git's word, or none when git can't say: nothing replaced, nothing ended. */
-export const orNone = <A>(read: Promise<A>, none: A, what: string) =>
+export const orNone = <T>(read: Promise<T>, none: T, what: string) =>
   read.catch((error: unknown) => {
     console.warn(`the Reviews load could not read ${what} from git`, error)
     return none

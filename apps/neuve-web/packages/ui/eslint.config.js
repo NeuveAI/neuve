@@ -23,10 +23,20 @@ export default [
       "pnpm/json-enforce-catalog": "off",
     },
   },
+  // Adding an element to React's JSX types takes a namespace.
+  {
+    files: ["src/neuve/review-desk/diff-surface.tsx"],
+    rules: { "@typescript-eslint/no-namespace": "off" },
+  },
   // Story-only imports (DialKit, the story kit) are banned in product code
   // by neuveReactRules; stories, the kit and its shims are allowed here.
   ...neuveStoryAllowances,
   {
-    ignores: ["eslint.config.js", "eslint/**", ".prettierrc", "storybook-static/**"],
+    ignores: [
+      "eslint.config.js",
+      "eslint/**",
+      ".prettierrc",
+      "storybook-static/**",
+    ],
   },
 ]
