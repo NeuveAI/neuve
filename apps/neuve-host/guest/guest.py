@@ -1,5 +1,7 @@
 """One private KVM disk and one SSH command stream for each hosted chat."""
 
+from contextlib import chdir, contextmanager
+from datetime import UTC, datetime
 import errno
 import fcntl
 import hashlib
@@ -13,6 +15,7 @@ import shlex
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -258,6 +261,32 @@ def boot():
         log.close()
 
 
+@contextmanager
+def stop_log(path, owner=None):
+    """Pin the private log and disk identity across a fork and any later reuse of the guest name."""
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_SYNC
+    fd = os.open(path.parent.parent / f"{path.name}.monitor.jsonl", flags, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_mode & 0o077:
+            raise ValueError("Guest monitor log is not a private file")
+        disk = os.stat("disk.qcow2")
+
+        def report(caller, event):
+            incident = {"t": datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+                        "event": event, "caller": caller, "pid": os.getpid(),
+                        "isolate": path.name, "disk": f"{disk.st_dev}:{disk.st_ino}"}
+            if owner is not None:
+                incident["worker"] = owner
+            line = (json.dumps(incident) + "\n").encode()
+            if os.write(fd, line) != len(line):
+                raise OSError("Could not record the guest stop")
+
+        yield report
+    finally:
+        os.close(fd)
+
+
 def start(path, owner):
     # Descriptor 3 is the engine's connected grant. Only this launcher retains it across a worker crash.
     grant = socket.socket(fileno=3)
@@ -266,6 +295,38 @@ def start(path, owner):
             or select.select([grant, worker], [], [], 0)[0]):
         raise ValueError("The guest has no live worker and agent grant")
     available()
+    with chdir(path), stop_log(path, owner) as report:
+        vm = launch(path, report)
+        try:
+            monitor = os.fork()
+        except OSError:
+            stop(path, "launcher", vm, report)
+            raise
+        if monitor:
+            return
+
+        try:
+            os.setsid()
+            os.closerange(0, 3)
+            ready = select.select([vm, worker, grant], [], [])[0]
+        except (OSError, ValueError):
+            try:
+                report("monitor", "isolate.stop.failed")
+            finally:
+                os._exit(1)
+        try:
+            # A normal stop frees the monitor. Losing the worker or engine first must stop this exact VM.
+            if vm not in ready:
+                stop(path, "monitor", vm, report)
+        except ForcedStop:
+            os._exit(4)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            os._exit(1)
+        os._exit(0)
+
+
+def launch(path, report):
+    """Boot the SSH master and return the process handle for this guest's QEMU."""
     (path / "control").unlink(missing_ok=True)
     master = SSH + [
         "-M", "-N", "-f", "-oIdentitiesOnly=yes", "-i", "client", "-oStrictHostKeyChecking=yes",
@@ -281,39 +342,27 @@ def start(path, owner):
             log.seek(0)
             message = "Guest boot failed: " + log.read(1024).decode(errors="replace").strip()
             try:
-                stop(path)
+                stop(path, "launcher", report=report)
             except ForcedStop as forced:
                 raise ForcedStop(f"{message} {forced}") from error
             raise ValueError(message) from error
     vm = process(path)
     if vm is None:
         raise ValueError("Guest exited during boot")
-    try:
-        monitor = os.fork()
-    except OSError:
-        stop(path, vm)
-        raise
-    if monitor:
-        return
-    try:
-        os.setsid()
-        os.closerange(0, 3)
-        # A normal stop frees the monitor. Losing the worker or engine first must stop this exact VM.
-        if vm not in select.select([vm, worker, grant], [], [])[0]:
-            stop(path, vm)
-    finally:
-        os._exit(0)
+    return vm
 
 
-def stop(path, fd=None):
+def stop(path, caller, fd=None, report=None):
+    """Stop only the pinned guest. A direct stop must attempt shutdown even if logging fails."""
     if fd is None:
         fd = process(path)
     if fd is None:
         return
+    event = "isolate.stop.failed"
     try:
         # Closing the single stream asks PID 1 to sync and power off.
         try:
-            subprocess.run(SSH + ["-O", "exit", "-oProxyCommand=false", DESTINATION], cwd=path,
+            subprocess.run(SSH + ["-O", "exit", "-oProxyCommand=false", DESTINATION], cwd=Path("."),
                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
         except (OSError, subprocess.TimeoutExpired):
             pass
@@ -323,9 +372,17 @@ def stop(path, fd=None):
                 signal.pidfd_send_signal(fd, signal.SIGKILL)
                 if not select.select([fd], [], [], 5)[0]:
                     raise ValueError("Guest failed to stop, retaining its disk")
+            event = "isolate.stop.forced"
             raise ForcedStop("Guest needed a forced stop. Keep the guest disk and verify its drafts.")
+        event = None
     finally:
         os.close(fd)
+        if event:
+            if report is None:
+                with stop_log(path) as direct:
+                    direct(caller, event)
+            else:
+                report(caller, event)
 
 
 def run(argv):
@@ -405,7 +462,8 @@ def run(argv):
         # With no control socket the only possible connection attempt runs /usr/bin/false.
         os.execv(SSH[0], SSH + ["-oProxyCommand=false", DESTINATION, prefix + "exec " + shlex.join(rest)])
     elif action in ("stop", "remove"):
-        stop(path)
+        with chdir(path):
+            stop(path, action)
         if action == "remove":
             with staging(guests) as tmp:
                 path.rename(tmp)

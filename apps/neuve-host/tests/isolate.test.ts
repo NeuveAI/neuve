@@ -1650,6 +1650,70 @@ test("teardown keeps an isolate whose work only its own repository holds, and sa
 	}
 });
 
+test.each(["amended", "missing reflog", "chat ref", "head", "descendant", "host branch", "seeded", "forwarded", "absent", "plan lane"])("teardown protects queued work outside the lane snapshot (%s)", async scenario => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const lanes = { lanes: join(root, "lanes"), name: "channel" };
+		const { path, branch } = lanePlace(lanes, scenario === "plan lane" ? "build-part" : "chat-1");
+		const remote = join(root, "origin.git");
+		const ref = "refs/heads/" + branch;
+		const tracking = "refs/remotes/origin/" + branch;
+		git(folder, "init", "-q", "--bare", remote);
+		git(folder, "remote", "add", "origin", remote);
+		git(folder, "branch", branch);
+		if (scenario === "seeded") {
+			git(folder, "commit", "-q", "--allow-empty", "-m", "published");
+			git(folder, "push", "-q", "origin", "HEAD:" + ref);
+		}
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: {
+			async arrived(arrival) { await bringIn(folder, "c", arrival); },
+			outbox: outbox => forwardOutbox({ ...outbox, project: folder, channel: "c", lanes, log, holder: async () => 1 }),
+		} });
+		try {
+			const command = scenario === "forwarded" ? "git commit -qm sent --allow-empty && git push" : "true";
+			expect(await set.env(path, 1).exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			const outbox = join(path, ".git", "neuve-outbox");
+			if (scenario === "absent") {
+				await rename(outbox, join(root, "absent"));
+				expect(await set.teardown(1)).toEqual({});
+				return;
+			}
+			if (scenario !== "seeded" && scenario !== "forwarded") {
+				// Stop after a real guest push, before the host reads the outbox.
+				git(path, "commit", "-q", "--allow-empty", "-m", "pending");
+				git(path, "push", "-q");
+			}
+			const tip = git(outbox, "rev-parse", ref);
+			expect(git(path, "rev-parse", tracking)).toBe(tip);
+			if (scenario === "missing reflog") await rm(join(outbox, "logs", ref));
+			if (scenario === "chat ref" || scenario === "host branch") {
+				const held = scenario === "chat ref" ? set.ref(1, path) : "refs/heads/held";
+				git(folder, "fetch", "-q", "--no-tags", "--no-write-fetch-head", path, "+HEAD:" + held);
+			}
+			if (scenario !== "head") git(path, "commit", "-q", "--allow-empty", ...(scenario === "descendant" ? [] : ["--amend"]), "-m", "current");
+			const head = git(path, "rev-parse", "HEAD");
+			const before = git(remote, "for-each-ref");
+			if (scenario === "seeded" || scenario === "forwarded") expect(git(folder, "rev-parse", tracking)).toBe(tip);
+			else expect(before).toBe("");
+			const result = await set.teardown(1);
+			expect(git(remote, "for-each-ref")).toBe(before);
+			if (scenario === "amended" || scenario === "missing reflog" || scenario === "chat ref") {
+				expect(result).toMatchObject({ kept: expect.stringContaining("queued push") });
+				expect(git(outbox, "rev-parse", ref)).toBe(tip);
+				expect(git(path, "rev-parse", "HEAD")).toBe(head);
+				expect(await readdir(join(root, "clones"))).not.toEqual([]);
+			} else {
+				expect(result).toEqual({});
+				const saved = git(folder, "for-each-ref", "--format=%(refname)", "refs/neuve/snapshots");
+				expect(git(folder, "rev-parse", saved + "^")).toBe(head);
+				if (scenario === "descendant") expect(git(folder, "rev-parse", saved + "^^")).toBe(tip);
+			}
+		} finally {
+			await set.close();
+		}
+	});
+});
+
 test("a side branch's commits that only the chat's own ref in the mirror holds, as after a failed last push, keep the isolate", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git, mirror } = await project(root, folder);
