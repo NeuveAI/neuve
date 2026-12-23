@@ -84,7 +84,8 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 			if (target.startsWith("refs/heads/") && tip && !zero.test(tip)) {
 				const saved = `neuve-recovered-${tip}`;
 				try {
-					if (await recover(tip, saved)) message += ` Its commit is on the local branch ${saved}.`;
+					await recover(tip, saved);
+					message += ` Its commit is on the local branch ${saved}.`;
 				} catch (error) {
 					if (resuming) throw error;
 					message = `Push refused. The guest could not save ${tip} on ${saved}. Keep the outbox and ask the operator to check that branch before retrying.`;

@@ -392,7 +392,7 @@ test.each(["empty", "unreadable", "replaced"] as const)("an implicit run cannot 
 		if (!withdrawn) return models();
 		if (state === "unreadable") throw new Error("Missing team policy");
 		return models(teamModel, state === "empty" ? [] : [{ provider: "another", modelId: "new", efforts: [] }]);
-	}, "git status");
+	}, [{ tool: "bash", id: "withdrawn", args: { command: "git status" } }]);
 	const client = await browser(origin, signIn("user-100", "alice").cookie);
 	const create = { op: "create", project: "workspace" };
 	const { id: channel } = await client.value<Listing>(create);

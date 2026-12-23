@@ -119,8 +119,8 @@ export type Outbox = {
 	resuming?: boolean;
 	/** Saves an outbox refusal before it is reported. */
 	refused?(text: string): void | Promise<void>;
-	/** Keeps a refused branch tip outside HEAD on a local branch before its outbox ref can move. */
-	recover(tip: string, branch: string): Promise<boolean>;
+	/** Keeps a refused branch tip on a local branch before its outbox ref can move. */
+	recover(tip: string, branch: string): Promise<void>;
 	move(ref: string, expected: string, next?: string): Promise<boolean>;
 	/** Records this force attempt before the host reads its lease. A repeated or unreadable update cannot proceed. */
 	beginForce(ref: string, tip: string): Promise<boolean>;
@@ -617,15 +617,12 @@ const pendingForce = 'pending=$(git --git-dir="$outbox" config --local --default
 // Only consume the attempt we saw. Git exits 5 when the value has already changed or gone.
 const clearForce = 'if [ -n "$pending" ]; then git --git-dir="$outbox" config --local --fixed-value --unset "neuve.$2.force" "$pending" || [ "$?" = 5 ]; fi';
 
-/** Teardown already keeps unpublished work on another branch. Never replace an existing branch. */
+/** Even HEAD can be amended after a refusal. Never replace an existing branch. */
 export const RECOVER_OUTBOX_SCRIPT = [
 	"set -e",
 	'cd "$1"',
-	'git --no-replace-objects merge-base --is-ancestor "$2" HEAD && exit 0',
-	'[ "$?" = 1 ] || exit 1',
 	'save="refs/heads/$3"',
 	'git update-ref --no-deref "$save" "$2" "" || [ "$(git show-ref --verify --hash "$save")" = "$2" ]',
-	'echo recovered',
 ].join("\n");
 
 /** Updates or deletes an unchanged outbox ref. Exit status 2 means the rollback commit is missing. */
@@ -2231,7 +2228,6 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				recover: async (tip, branch) => {
 					const saved = await run([...cli, "exec", this.name, "sh", "-c", RECOVER_OUTBOX_SCRIPT, "sh", cwd, tip, branch], undefined, signal);
 					if (saved.code !== 0) throw new UnrecoveredPush(`Nothing ran. Ask the operator to check ${branch}.`);
-					return saved.stdout.trim() === "recovered";
 				},
 				move: async (ref, expected, next) => {
 					const command = [...cli, "exec", this.name, "sh", "-c", MOVE_OUTBOX_SCRIPT, "sh", cwd, ref, expected, next ?? ""];

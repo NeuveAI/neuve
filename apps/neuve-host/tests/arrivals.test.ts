@@ -202,7 +202,6 @@ async function pushFixture(run: (fixture: {
 				async recover(tip, branch) {
 					const saved = shell(RECOVER_OUTBOX_SCRIPT, tip, branch);
 					if (!saved.success) throw new Error(saved.stderr.toString());
-					return saved.stdout.toString().trim() === "recovered";
 				},
 				async move(ref, expected, next) {
 					return shell(MOVE_OUTBOX_SCRIPT, ref, expected, next ?? "").success;
@@ -363,20 +362,25 @@ test("a conflicting recovery branch leaves the rejected commit queued until it c
 	});
 });
 
-test("amending after a remote refusal reports nothing until the chat pushes again", async () => {
+test("a refusal preserves the original commit through a later amendment and waits for a new push", async () => {
 	await pushFixture(async ({ clone, remote, outbox, branch, laneRef, arrive, send, forward }) => {
 		const accepted = await arrive();
 		send();
 		await forward();
 		git(clone, "commit", "-q", "--allow-empty", "-m", "retry me");
-		await arrive();
+		const original = await arrive();
 		const hook = join(remote, "hooks", "pre-receive");
 		await writeFile(hook, "#!/bin/sh\necho 'Try again' >&2\nexit 1\n", { mode: 0o755 });
 		send();
-		expect((await forward()).join("\n")).toContain("Try again");
+		const refusal = (await forward()).join("\n");
+		expect(refusal).toContain("Try again");
 		expect(git(remote, "rev-parse", laneRef)).toBe(accepted);
 		git(clone, "commit", "-q", "--amend", "--allow-empty", "-m", "amended without pushing");
 		const newer = await arrive();
+		const saved = "neuve-recovered-" + original;
+		expect(refusal).toContain(saved);
+		expect(git(clone, "rev-parse", saved)).toBe(original);
+		expect(git(clone, "rev-parse", "HEAD")).toBe(newer);
 		expect(await forward()).toEqual([]);
 		expect(git(outbox, "rev-parse", laneRef)).toBe(accepted);
 		await rm(hook);
