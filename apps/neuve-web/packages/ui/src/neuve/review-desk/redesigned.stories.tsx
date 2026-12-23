@@ -369,7 +369,7 @@ export const MixedSectionVerdicts: Story = {
       atFacts[1],
       "locate in records.server.ts: 2 lines added and 1 removed."
     )
-    await expect(within(atFacts[1]!).queryByRole("listitem")).toBeNull()
+    await expect(within(atFacts[1]).queryByRole("listitem")).toBeNull()
     // At Guided, the unit's suggestion the harness wrote: its mark in
     // the card, and its words only on the rows, said once.
     await chooseStop(canvasElement, "guided")
@@ -556,7 +556,7 @@ const twoClaimsPerSection = {
     sections: briefedPerSectionDeskFixture.unit.sections!.map((section) => ({
       ...section,
       briefing: [
-        ...(section.briefing ?? []),
+        ...section.briefing,
         { kind: "text" as const, text: "\n\n" },
         ...(section.facts ?? []),
       ],

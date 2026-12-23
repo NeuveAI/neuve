@@ -76,6 +76,7 @@ const { createRoot } = await import("react-dom/client");
 const { Layout } = await import("@ace/ui");
 const { enter } = await import("../src/hosted");
 const { Navigation } = await import("../src/navigation");
+const { InviteTeammate } = await import("../src/team-members");
 
 let root: ReturnType<typeof createRoot> | undefined;
 const settle = (ms = 20) => act(async () => void await new Promise((resolve) => setTimeout(resolve, ms)));
@@ -475,6 +476,62 @@ test.each([401, 403])("a page whose person may no longer manage the team (%i) dr
 	expect(document.querySelector("[role=dialog]")!.textContent).not.toMatch(/ben|cleo/);
 	await press("Reload");
 	expect(reload).toHaveBeenCalled();
+});
+
+// Why: a search goes on to say how it went after the service has refused the person. Were that to
+// replace the end of their session, the page would offer them the team again.
+test.each([401, 403])("a search refused because the person may no longer manage the team (%i) stays ended", async (status) => {
+	await invite();
+	faults = [() => refusal(status, "Refused")];
+	await find("ben");
+	await says("you no longer manage this team");
+	expect(field()).toBeNull();
+	expect(asks.map(({ op }) => op)).toEqual(["list", "lookup"]);
+	asks = [];
+	await press("Close");
+	await press("Open account menu");
+	await until(() => button("Invite teammate…"));
+	await press("Invite teammate…");
+	await until(() => names().length);
+	expect(asks).toEqual([{ op: "list" }]);
+});
+
+// Why: the username can be typed while the list loads. Were typing to end that request, a second one
+// could start and the slower answer would land on top of the newer.
+test("typing while the list loads starts nothing until the list is there", async () => {
+	let answer!: () => void;
+	faults = [(obey) => new Promise((resolve) => answer = () => resolve(obey()))];
+	await invite();
+	await find("ben");
+	expect(field().value).toBe("ben");
+	expect((button("Find") as HTMLButtonElement).disabled).toBe(true);
+	expect(asks).toEqual([{ op: "list" }]);
+	await act(async () => answer());
+	await until(() => names().length);
+	await press("Find");
+	await until(() => button("Add ben"));
+});
+
+// Why: state kept once for the page, not once per dialog, would put one search's words and outcome in
+// another, and could offer an account nobody looked up there.
+test("two dialogs keep their own username, outcome and list", async () => {
+	await enter(() => {});
+	const roots = [0, 1].map(() => createRoot(document.body.appendChild(document.createElement("div"))));
+	try {
+		for (const made of roots) await act(async () => made.render(<InviteTeammate opener={{ current: null }} onClose={() => {}} />));
+		await until(() => names().length === 2);
+		await find("nobody");
+		await says("No GitHub user has that name.");
+		const dialogs = [...document.querySelectorAll("[role=dialog]")];
+		expect(dialogs.map((dialog) => dialog.querySelector<HTMLInputElement>("input[placeholder=octocat]")!.value)).toEqual(["nobody", ""]);
+		expect(dialogs.map((dialog) => dialog.textContent!.includes("No GitHub user has that name."))).toEqual([true, false]);
+		admitted = [];
+		await find("ben");
+		expect(dialogs.map((dialog) => dialog.textContent!.includes("Nobody yet."))).toEqual([true, false]);
+		expect(dialogs.map((dialog) => dialog.textContent!.includes("Add ben"))).toEqual([true, false]);
+	} finally {
+		await act(async () => roots.forEach((made) => made.unmount()));
+	}
 });
 
 test("once someone else takes this browser, a late answer shows no name or picture and nothing more is asked", async () => {

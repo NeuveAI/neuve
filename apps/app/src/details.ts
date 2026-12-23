@@ -100,6 +100,11 @@ export function useDetails(channel: string): Details {
 	return useSyncExternalStore(subscribe, () => values.get(channel) || EMPTY);
 }
 
+/** One of the channel's details, for a part that should draw only when that one changes. */
+export function useDetail<Key extends keyof Details>(channel: string, key: Key): Details[Key] {
+	return useSyncExternalStore(subscribe, () => values.get(channel)?.[key]);
+}
+
 /** The id of the chat's newest plan, once the chat's transcript has loaded and it has one. */
 export function useNewestPlan(channel: string, chat: number): string | undefined {
 	return useSyncExternalStore(subscribe, () => {

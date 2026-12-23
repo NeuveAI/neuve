@@ -1,8 +1,9 @@
 import { afterEach, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
 
-import { unavailableBuildReason, type Build, type Plan } from "@ace/channel/protocol";
+import { unavailableBuildReason, type Build, type Plan, type PlanComment } from "@ace/channel/protocol";
 import type { PlanStarts } from "../src/plan-card";
+import type { Item } from "../src/transcript";
 
 // A DOM for the real Plan panel; React reads these globals when it loads.
 const dom = new JSDOM("<!doctype html><body></body>", { url: "https://example.com" });
@@ -12,6 +13,7 @@ Object.assign(globalThis, {
 	document: window.document,
 	navigator: window.navigator,
 	localStorage: window.localStorage,
+	sessionStorage: window.sessionStorage,
 	getSelection: () => window.getSelection(),
 	getComputedStyle: window.getComputedStyle.bind(window),
 	requestAnimationFrame: (callback: () => void) => setTimeout(callback, 0),
@@ -39,10 +41,13 @@ mock.module("../src/host", () => ({
 	},
 	onOpen: () => () => {},
 }));
-mock.module("../src/agent-avatar", () => ({ useAgentAvatar: () => "" }));
+// The panel asks for the agent's picture once each time it draws.
+let draws = 0;
+mock.module("../src/agent-avatar", () => ({ useAgentAvatar: () => (draws++, "") }));
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { publish } = await import("../src/details");
+const { enter } = await import("../src/hosted");
 const { planView } = await import("../src/plan-card");
 const { Plan: PlanPanel } = await import("../src/panels/plan");
 
@@ -155,4 +160,41 @@ test("a refused start says why, and the action goes once Agent access is back on
 	act(() => publish("c1", { shared: true }));
 	expect(button()).toBeNull();
 	expect(footer()!.textContent).toBe(`Not started. ${REASON} You can start it with Agent access off.`);
+});
+
+// Why: a hosted plan names people from the chat's transcript, which changes with every word an agent
+// writes. The tab must name who approved and commented, and never draw a long plan for those words.
+test("a hosted plan names people the service no longer lists, and draws only when a name changes", async () => {
+	const native = globalThis.fetch;
+	const answers = (headers: Record<string, string>) => Object.assign(globalThis, { fetch: async () => new Response("ok", { headers }) });
+	const post = (entry: number, author: string, label?: string): Item => ({ kind: "message", key: `e${entry}`, entry, at: 0, author, label, text: "hi", invoked: false });
+	const note = (id: string, author: string): PlanComment => ({
+		id, plan: "p", author, at: 0, text: "Why five?", placement: { kind: "stays", hash: HASH, lines: [{ line: 3, text: "Five times." }] }, replies: [],
+		anchor: { hash: HASH, lines: [{ line: 3, text: "Five times." }], quote: "Five" },
+	});
+	try {
+		answers({ "x-neuve-hosted": "1", "x-neuve-user": "me" });
+		expect(await enter(() => {})).toBe(true);
+		const said = [post(1, "oidc-dead", "Carol Reyes"), post(2, "oidc-old")];
+		const list = [plan({ approved: { by: "oidc-dead", at: 0 } })];
+		publish("c1", { items: said, planComments: { chat: 1, list: [note("a", "oidc-dead"), note("b", "oidc-old")] } });
+		await open(false);
+		act(() => publish("c1", { plans: { chat: 1, list } }));
+		const text = () => document.querySelector("section[aria-label=Plan]")!.textContent!;
+		expect(text()).toContain("Carol Reyes");
+		// Each comment starts with its author's initial: Carol's, and that of a Teammate nobody can name.
+		expect(text()).toContain("CWhy five?");
+		expect(text()).toContain("TWhy five?");
+		draws = 0;
+		for (let entry = 3; entry < 23; entry++) act(() => publish("c1", { items: [...said, post(entry, "agent@exports")] }));
+		expect(draws).toBe(0);
+		act(() => publish("c1", { items: [...said, post(23, "oidc-dead", "Carol Lima")] }));
+		expect(draws).toBe(1);
+		expect(text()).toContain("Carol Lima");
+		expect(text()).not.toContain("Carol Reyes");
+	} finally {
+		answers({});
+		await enter(() => {});
+		Object.assign(globalThis, { fetch: native });
+	}
 });

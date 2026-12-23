@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { atom, useAtom } from "jotai";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { toast } from "@ace/ui";
 import type { Effort, ModelOption, ModelRef, PendingModel } from "@ace/channel/protocol";
@@ -34,18 +35,19 @@ function ask(channel: string): Promise<ModelOption[]> {
 }
 
 /**
- * Counts returns to this window on a hosted service, which never says that the team's models
- * changed. A person's own host does, so there it stays 0.
+ * Counts the times to ask for models again: each call of `again` and, on a hosted service, each
+ * return to this window, since the service never says that the team's models changed. A person's own
+ * host does say.
  */
-function useReturns(): number {
-	const [returns, setReturns] = useState(0);
+function useAsks(): [asks: number, again: () => void] {
+	const [asks, setAsks] = useAtom(useMemo(() => atom(0), []));
+	const again = useCallback(() => setAsks((count) => count + 1), [setAsks]);
 	useEffect(() => {
 		if (!hosted) return;
-		const back = () => setReturns((count) => count + 1);
-		window.addEventListener("focus", back);
-		return () => window.removeEventListener("focus", back);
-	}, []);
-	return returns;
+		window.addEventListener("focus", again);
+		return () => window.removeEventListener("focus", again);
+	}, [again]);
+	return [asks, again];
 }
 
 /**
@@ -67,9 +69,8 @@ async function teamModels(): Promise<ModelOption[]> {
  * asked.
  */
 export function useTeamModels(connected: boolean): { models?: ModelOption[]; check: () => void } {
-	const [models, setModels] = useState<ModelOption[]>();
-	const [checks, setChecks] = useState(0);
-	const returns = useReturns();
+	const [models, setModels] = useAtom(useMemo(() => atom<ModelOption[] | undefined>(undefined), []));
+	const [asks, check] = useAsks();
 	useEffect(() => {
 		if (!hosted || !connected) return;
 		let active = true;
@@ -77,8 +78,8 @@ export function useTeamModels(connected: boolean): { models?: ModelOption[]; che
 		return () => {
 			active = false;
 		};
-	}, [connected, checks, returns]);
-	return { models, check: () => setChecks((count) => count + 1) };
+	}, [connected, asks, setModels]);
+	return { models, check };
 }
 
 /**
@@ -99,7 +100,7 @@ export function useModels(channel: Listing, enabled: boolean) {
 	const [error, setError] = useState<string>();
 	const status = useSyncExternalStore(host.subscribe, () => host.status);
 	const settingsVersion = useSyncExternalStore(host.subscribe, () => host.settingsVersion);
-	const returns = useReturns();
+	const [asks] = useAsks();
 	// An offline channel can't answer; the conversation already says so.
 	const offline = channel.state === "offline";
 	useEffect(() => {
@@ -120,7 +121,7 @@ export function useModels(channel: Listing, enabled: boolean) {
 		return () => {
 			active = false;
 		};
-	}, [channel.id, enabled, status, settingsVersion, returns, offline]);
+	}, [channel.id, enabled, status, settingsVersion, asks, offline]);
 	return { models, error };
 }
 

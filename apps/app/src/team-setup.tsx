@@ -1,4 +1,5 @@
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { atom, useAtom } from "jotai";
+import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 
 import {
 	Button,
@@ -298,7 +299,7 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
  */
 export function OpenTeamLink() {
 	const id = useId();
-	const [text, setText] = useState("");
+	const [text, setText] = useAtom(useMemo(() => atom(""), []));
 	const link = parseTeamLink(text);
 	return (
 		<Row

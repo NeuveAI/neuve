@@ -110,9 +110,9 @@ test("state, note and number pass through as Records gives them", () => {
       }),
     ])
   )
-  expect(conflicting!.marker.tone).toBe("checkpoint")
-  expect(conflicting!.marker.key).toBe(`checkpoint:${UNIT}:2`)
-  expect(conflicting!.marker.checkpoint).toEqual({
+  expect(conflicting.marker.tone).toBe("checkpoint")
+  expect(conflicting.marker.key).toBe(`checkpoint:${UNIT}:2`)
+  expect(conflicting.marker.checkpoint).toEqual({
     number: 2,
     requirement: "A busy database is retried three times.",
     proof: "conflicting",
@@ -148,8 +148,8 @@ test("a checkpoint anchored to the unit as a whole has one marker and no line", 
     unit([checkpoint({ anchors: [], cites: [{ ref: `event:${AT_40}` }] })])
   )
   expect(marks).toHaveLength(1)
-  expect(marks[0]!.anchor).toBeUndefined()
-  expect(marks[0]!.marker.meta).toBe("This unit as a whole")
+  expect(marks[0].anchor).toBeUndefined()
+  expect(marks[0].marker.meta).toBe("This unit as a whole")
 })
 
 test("unmet is Records' rule: Missing, Out of date or Conflicting", () => {
