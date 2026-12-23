@@ -18,8 +18,8 @@ After sending a task you can close the browser or turn off your computer. Reopen
 
 With **Agent access** on, a person can approve a plan, but the card reads **Not started**. The reason describes the setting at approval time.
 
-- If you own the channel and approved the current plan, turn **Agent access** off to let work start.
-- If a teammate approved it, turning access off leaves the plan waiting. As channel owner, read the approved version and choose **Start work** on its card or in the **Plan** tab. The teammate's approval stays on the plan.
+- When you turn **Agent access** off, only you as channel owner can still ask agents to work. A current plan you approved can start automatically.
+- A plan a teammate approved still waits. As channel owner, read the approved version and choose **Start work** on its card or in the **Plan** tab. The teammate's approval stays on the plan.
 
 Turning access on during a build pauses new tool calls by the plan's agents. A call in progress can finish. Turning access off clears the pause and lets pending work continue. The [channel's shell rules](../apps/neuve-cli/SETUP.md#channel-permissions) still apply.
 
@@ -112,8 +112,9 @@ Use the same revision for the [guest and controller](../apps/neuve-host/guest/Co
 - Set `terminationGracePeriodSeconds: 180` on the pod. This gives the [worker shutdown](../apps/neuve-cli/src/workspace-runtime.ts) up to 130 seconds and leaves time for the rest of the [termination sequence](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination-flow).
 - Ask the team to finish work. Check all channels for running and queued turns and resolve pending approvals. Block new connections at the workspace route and close remaining browser connections. Check again for active work before stopping the pod.
 - Wait for a clean exit and back up the stopped volume, including Git refs, work lanes, Records, channel logs and guest disks. Check the backup before using it. Never start a second controller against this state. [ReadWriteOnce permits multiple pods on the same node](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#access-modes).
-- A clean exit alone cannot confirm a draft reached the controller. Check the worker log for `isolate.cut` and `isolate.work.unsent`. If a save failed or was interrupted, keep the disk and inspect the affected guest's work before proceeding. A [refused snapshot](../architecture/state-flows/ace/hosted-workspace.md#the-chats-guest) also leaves the disk in place.
-- A guest disk made for a different login user needs its original controller. Save each such guest's work with the old build and verify that the host has the commits and drafts before retiring the guest. If a save fails, keep the disk and stop the upgrade.
+- Before restarting, check `neuve-hosted/logs/channel-*.jsonl` for `isolate.push.failed`, `isolate.work.unsent` or `isolate.cut` even after a clean exit. A draft save that times out also logs `worker.isolates.close.failed` and sets `ok` to false in the channel's [shutdown receipt](../apps/neuve-host/src/worker-close.ts), `worker-close.json`. The next worker clears it.
+- If a save failed or timed out, pause the upgrade and keep the guest disk. With the route restricted, reopen the chat on the original controller. Ask the agent to read the draft and let the turn finish to retry the save. A disk made for a different login user also needs its original controller.
+- Before retiring the guest, verify its commits and drafts on the controller. A closing worker can leave [pending lane pushes in the guest's outbox](../architecture/state-flows/ace/hosted-workspace.md#the-chats-guest) for the next turn. Check the remote branch separately. If you restarted the original controller for recovery, drain it, stop it and back up the volume again.
 - Start the new controller with the same project. Restrict access to the operator while checking history, a saved draft and a resumed run. Reopen the route only when those checks pass.
 - To roll back, drain and stop the replacement using the same steps. Preserve its volume separately. Restore the original image with its matching volume and repeat the checks with the route restricted.
 - **A backup can restore access you revoked.** Before reopening a restored workspace, compare [membership and Agent access](#invite-a-teammate) with the team and channel owners’ current decisions. Reapply any revocations made since the backup. Keep the route restricted if you cannot verify access.
