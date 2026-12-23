@@ -235,7 +235,10 @@ export async function launchChrome(executable: string): Promise<Browser> {
       go: async (delta) => {
         const { currentIndex, entries } = (await call(
           "Page.getNavigationHistory"
-        )) as { currentIndex: number; entries: Array<{ id: number }> }
+        )) as {
+          currentIndex: number
+          entries: Array<{ id: number } | undefined>
+        }
         const entry = entries[currentIndex + delta]
         if (entry === undefined) throw new Error("No history entry there")
         void call("Page.navigateToHistoryEntry", { entryId: entry.id }).catch(

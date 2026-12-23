@@ -104,17 +104,17 @@ const patchIds = async (
   })
 }
 
-const ok = <A>(value: A): SharedOutcome<A, never> => ({
+const ok = <T>(value: T): SharedOutcome<T, never> => ({
   kind: "succeeded",
   value,
 })
 
-const shared = async <A>(
-  work: SharedWork<A>,
+const shared = async <T>(
+  work: SharedWork<T>,
   scope: string,
   key: string,
-  compute: () => Promise<A>
-): Promise<A> => {
+  compute: () => Promise<T>
+): Promise<T> => {
   const result = await work.run({
     scope,
     key,
@@ -125,14 +125,14 @@ const shared = async <A>(
 }
 
 /** Only successful reads enter the caller's bounded memo. */
-const once = async <A>(
-  work: SharedWork<A>,
+const once = async <T>(
+  work: SharedWork<T>,
   scope: string,
   key: string,
-  memo: Map<string, A>,
-  compute: () => Promise<A>
-): Promise<A> => {
-  if (memo.has(key)) return memo.get(key) as A
+  memo: Map<string, T>,
+  compute: () => Promise<T>
+): Promise<T> => {
+  if (memo.has(key)) return memo.get(key) as T
   const value = await shared(work, scope, key, compute)
   memo.set(key, value)
   return value
@@ -398,15 +398,17 @@ const changeOf = (at: string, from: string, tip: string, memo: TipMemo) =>
         await maybe(at, ["merge-base", "--end-of-options", from, tip])
       )[0]
       if (!fork) return undefined
-      const [change] = await patchIds(at, [
-        "diff",
-        "--no-color",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--end-of-options",
-        fork,
-        from,
-      ])
+      const change = (
+        await patchIds(at, [
+          "diff",
+          "--no-color",
+          "--no-ext-diff",
+          "--no-textconv",
+          "--end-of-options",
+          fork,
+          from,
+        ])
+      ).at(0)
       return change && { fork, patch: change.patch }
     }
   )

@@ -96,7 +96,9 @@ const serve = (dir: string) =>
   })
 
 type Viewport = { value?: string; isRotated?: boolean } | string | undefined
-type Options = Record<string, { styles?: { width?: string; height?: string } }>
+type Options = Partial<
+  Record<string, { styles?: { width?: string; height?: string } }>
+>
 
 /**
  * The size Storybook's toolbar would give the story's frame. A name its options
@@ -252,7 +254,7 @@ export const start = async (
     if (launch.status === "rejected") throw launch.reason
     return launch.value
   })
-  const stories = (await readStories(tabs[0]!, origin)).filter(
+  const stories = (await readStories(tabs[0], origin)).filter(
     (_, index) => index % of === part - 1
   )
   const verdicts = new Map(

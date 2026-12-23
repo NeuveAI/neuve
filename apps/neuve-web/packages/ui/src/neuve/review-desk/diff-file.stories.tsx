@@ -216,14 +216,14 @@ const notified = { count: 0 }
 /** Counts every store notification its subscribers receive from now on. */
 function CountNotifications() {
   const store = useStore()
-  React.useState(() => {
+  React.useMemo(() => {
     const subscribe = store.sub.bind(store)
     store.sub = (anAtom, listener) =>
       subscribe(anAtom, () => {
         notified.count += 1
         listener()
       })
-  })
+  }, [store])
   return null
 }
 

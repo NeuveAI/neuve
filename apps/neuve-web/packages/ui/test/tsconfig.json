@@ -4,7 +4,9 @@
   // `project: true` picks this file for everything under test/.
   "extends": "../tsconfig.json",
   "compilerOptions": {
-    "types": ["bun"]
+    "types": ["bun"],
+    // The lint rules under test are JavaScript.
+    "allowJs": true
   },
   // vite/client: the source under test imports `?worker` modules.
   "include": [".", "../.storybook/env.d.ts"],
