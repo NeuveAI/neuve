@@ -1865,7 +1865,4 @@ function Timeline(input: TimelineProps) {
 
 export {
 	Timeline,
-	type TimelineIntro,
-	type TimelineProps,
-	type TimelineVisibility,
 };

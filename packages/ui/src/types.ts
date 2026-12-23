@@ -7,7 +7,7 @@ export type ULID = string;
 /** UNIX seconds */
 export type UNIX = number;
 
-export type AgentMode = "interactive" | "plan" | "autopilot";
+type AgentMode = "interactive" | "plan" | "autopilot";
 
 export type AgentSelection = {
 	mode: AgentMode;

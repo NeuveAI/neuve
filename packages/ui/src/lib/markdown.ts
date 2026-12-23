@@ -296,4 +296,4 @@ function mentionedAgents(doc: PMNode): number[] {
 	return [...chats];
 }
 
-export { mentionedAgents, parse, serialize, serializer };
+export { mentionedAgents, parse, serialize };

@@ -11,7 +11,7 @@ import type { MoveTarget, SidebarRow } from "./session-item.types";
 const PRESENCE_CAP = 3;
 const PRESENCE_SIZE = 20;
 
-export type SessionItemProps = ComponentPropsWithRef<"button"> & {
+type SessionItemProps = ComponentPropsWithRef<"button"> & {
 	data: SidebarRow;
 	selected?: boolean;
 	pinned?: boolean;

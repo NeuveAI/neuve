@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
  *
  * @example
  * let analyser = useMic(recording);
- * // Pass to <Waveform analyser={analyser} /> or useMicLevel(analyser)
+ * // Pass to <Waveform analyser={analyser} />
  */
 function useMic(active: boolean): AnalyserNode | null {
 	let [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
@@ -58,41 +58,4 @@ function useMic(active: boolean): AnalyserNode | null {
 	return analyser;
 }
 
-/**
- * Derive a 0–1 amplitude scalar from an AnalyserNode each frame.
- * Uses frequency data for built-in smoothing via the analyser's smoothingTimeConstant.
- *
- * @param gain - Sensitivity multiplier (default 3).
- *
- * @example
- * let level = useMicLevel(analyser);
- * // Use to drive glow opacity, scale, etc.
- */
-function useMicLevel(analyser: AnalyserNode | null, gain = 3): number {
-	let [level, setLevel] = useState(0);
-	let raf = useRef(0);
-
-	useEffect(() => {
-		if (!analyser) {
-			setLevel(0);
-			return;
-		}
-
-		let data = new Uint8Array(analyser.frequencyBinCount);
-
-		function tick() {
-			analyser!.getByteFrequencyData(data);
-			let sum = 0;
-			for (let i = 0; i < data.length; i++) sum += data[i];
-			setLevel(Math.min(1, sum / data.length / 255 * gain));
-			raf.current = requestAnimationFrame(tick);
-		}
-
-		raf.current = requestAnimationFrame(tick);
-		return () => cancelAnimationFrame(raf.current);
-	}, [analyser, gain]);
-
-	return level;
-}
-
-export { useMic, useMicLevel };
+export { useMic };

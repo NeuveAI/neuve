@@ -90,4 +90,3 @@ function SplitButton({
 }
 
 export { SplitButton };
-export type { SplitButtonProps };

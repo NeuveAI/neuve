@@ -43,7 +43,6 @@ const BUBBLE_PAD_X = 12;
 const BUBBLE_PAD_Y = 5;
 // Bubbles in a message group leave room beside them for an earlier message's time.
 const STAMP = 52;
-const FILES_HEIGHT = 20;
 const TOOL_GROUP_ROW_HEIGHT = TOOL_ROW_HEIGHT;
 const TOOL_GROUP_PAD_Y = 6;
 const TOOL_LIST_INDENT = 12;
@@ -741,7 +740,6 @@ export {
 	BYLINE_HEIGHT,
 	CONTENT_GAP,
 	DAY_HEIGHT,
-	FILES_HEIGHT,
 	GAP,
 	HEADER_GAP,
 	itemHeight,
@@ -753,7 +751,6 @@ export {
 	STAMP,
 	summaryId,
 	TAIL,
-	textBlocks,
 	TOOL_GROUP_PAD_Y,
 	TOOL_GROUP_ROW_HEIGHT,
 	TOOL_LIST_INDENT,

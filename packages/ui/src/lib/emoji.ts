@@ -3,7 +3,6 @@ import { init } from "emoji-mart";
 
 // Resolved relative to this module so the package needs no bundler-specific asset imports.
 const aceLogo = new URL("../assets/ace-logo.png", import.meta.url).href;
-const aceAvatar = new URL("../assets/ace-avatar.svg", import.meta.url).href;
 
 // TODO(@terkelg): Make custom emojis user/team-configurable. Could live in the
 // repo (e.g. `.github/emojis/`) so teams can add their own and they sync via git.
@@ -51,10 +50,7 @@ function customEmojiSrc(id: string): string | undefined {
 }
 
 export {
-	aceAvatar,
-	aceLogo,
 	CUSTOM,
-	type CustomEmoji,
 	customEmojiSrc,
 	initEmoji,
 	lookupCustomEmoji,
