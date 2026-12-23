@@ -74,26 +74,33 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 		log(accepted ? "info" : "warn", accepted ? "isolate.outbox.pushed" : "isolate.outbox.refused", { chat, cwd, ref, message });
 		output.push(message);
 	};
-	// A channel that closes during Git or while recording the refusal cannot tell the chat to retry.
-	const refuse = async (ref: string, message: string, tip?: string, rollback?: string) => {
-		if (closing?.()) return;
-		await refused?.(message);
-		if (closing?.()) return;
-		report(false, ref, message);
-		if (!tip) return;
-		const moved = await move(ref, tip, rollback);
-		if (resuming && moved && rollback) await mark(ref, rollback);
-	};
 	for (const line of lines.trimEnd().split("\n")) {
 		if (closing?.()) break;
 		if (!line) continue;
 		const [ref, tip, old, extra] = line.split(" ");
-		if (!ref?.startsWith("refs/") || /[\s\p{Cc}]/u.test(ref) || !tip || !old || extra !== undefined || !oid.test(tip) || !oid.test(old) || tip.length !== old.length) {
+		// A channel that closes during Git or while recording the refusal cannot tell the chat to retry.
+		const refuse = async (ref: string, message: string, tip?: string, rollback?: string) => {
+			if (closing?.()) return;
+			await refused?.(message);
+			if (closing?.()) return;
+			report(false, ref, message);
+			if (!tip) return;
+			const moved = await move(ref, tip, rollback);
+			// A plain push from a changed base need not descend from the rejected commit.
+			if (moved && rollback && (resuming || rollback !== old)) await mark(ref, rollback);
+		};
+		const interrupted = resuming && (old === "incomplete" || old === "recovered");
+		if (!ref?.startsWith("refs/") || /[\s\p{Cc}]/u.test(ref) || !tip || !old || extra !== undefined || !oid.test(tip) || (!interrupted && (!oid.test(old) || tip.length !== old.length))) {
 			await refuse("", "Push refused. The outbox returned an invalid ref update.");
 			continue;
 		}
 		if (zero.test(tip) || !branch || ref !== `refs/heads/${branch}`) {
 			await refuse(ref, zero.test(tip) ? `Push refused. Deleting ${ref} is not allowed.` : `Push refused. ${ref} is not this chat's pushable lane.`, tip);
+			continue;
+		}
+		if (interrupted) {
+			const saved = old === "recovered" ? ` Its commit is on the local branch neuve-recovered-${tip}.` : "";
+			await refuse(ref, `Push refused. The last push to ${branch} has an incomplete record.${saved} Check the remote branch, then push again.`, tip);
 			continue;
 		}
 		const tracking = `refs/remotes/origin/${branch}`;
