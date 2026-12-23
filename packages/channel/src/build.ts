@@ -15,7 +15,7 @@ import { LanesDoc } from "./lanes";
 import { failure, type Log } from "./log";
 import { PendingModelDoc } from "./model-settings";
 import { checkedPlanText, findPlan, PlansDoc, type StoredPlan } from "./plan";
-import { AGENT_LAND_TOOL, AGENT_MESSAGE_TOOL, AGENT_START_TOOL, buildId, ChannelRefusal, failureCaption, type AgentFailure, type AgentMessage, type AgentMessageArgs, type AgentRole, type AgentStartArgs, type Build, type BuildAgent, type BuildReview, type Effort, type ModelRef, type PlanSummary, type Request, type WorkMessage } from "./protocol";
+import { AGENT_LAND_TOOL, AGENT_MESSAGE_TOOL, AGENT_START_TOOL, buildId, ChannelRefusal, failureCaption, unavailableBuildReason, type AgentFailure, type AgentMessage, type AgentMessageArgs, type AgentRole, type AgentStartArgs, type Build, type BuildAgent, type BuildReview, type Effort, type ModelRef, type PlanSummary, type Request, type WorkMessage } from "./protocol";
 import { ReviewCardsDoc } from "./review-cards";
 import { content, draft, text as messageText } from "./room";
 
@@ -398,14 +398,37 @@ async function nextPlanBranch(pulls: NonNullable<BuildHost["pulls"]>, base: stri
 	}
 }
 
-function briefText(plan: ScopeRead["plan"], { path, branch }: Worktree, start: Start, query: boolean, planBranch: string, isolated: boolean): string {
+function hostedHandoff(start: Start, branch: string, query: boolean): string[] {
+	const range = [
+		query ? "Use source.revision from neuve_query as the base."
+			: start.role === "implementer" ? "Save your starting commit as the base." : "Get the base commit from the implementer.",
+		"Use full Git IDs for <base>..<head>. Read the head with `git rev-parse HEAD`.",
+	];
+	if (start.role === "reviewer") return [
+		...range,
+		`Review ${start.source.branch} at your starting HEAD. For later landings, fetch ${start.source.branch} from origin and fast-forward to FETCH_HEAD.`,
+		"Read the diff, inspect `neuve proof list <base>..<head> --path <file>` and independently rerun the checks. Send defects to the implementer.",
+		start.part ? `Report your findings for ${start.part} to the implementer.`
+			: `On approval, give the host operator ${start.source.branch}, the exact <base>..<head> and the evidence in your reply for Neuve review.`,
+	];
+	return [
+		...range,
+		"Commit, test and record results with `neuve proof record <base>..<head>` (see `neuve proof record --help`). Check them with `neuve proof list <base>..<head>`.",
+		`Use ${AGENT_LAND_TOOL} to land your commit on ${branch}. Check the host's push result.`,
+		`If asked to merge, fetch ${branch} from origin, merge FETCH_HEAD, then test, record proof and land again.`,
+		...(start.part ? [] : [`After landing, use ${AGENT_START_TOOL} to start the plan's reviewer. Use ${AGENT_MESSAGE_TOOL} for later heads.`]),
+	];
+}
+
+function briefText(plan: ScopeRead["plan"], { path, branch }: Worktree, start: Start, query: boolean, planBranch: string, isolated?: "hosted" | "personal"): string {
 	const scoped = "text" in start;
 	const lands = isolated && start.role === "implementer";
+	const hosted = isolated === "hosted";
 	const reference = [
 		`Approved plan "${plan.title}" (${plan.hash}).`,
 		`Work on branch ${branch} in the worktree at ${path}.`,
-		"Load the Neuve skill.",
-		...(scoped ? [
+		...(hosted ? [] : ["Load the Neuve skill."]),
+		...(hosted ? hostedHandoff(start, planBranch, query) : scoped ? [
 			`Commit your work in this lane. Use ${AGENT_LAND_TOOL} to land it on ${planBranch}.`,
 			`If ${AGENT_LAND_TOOL} asks you to merge, merge ${planBranch} into your lane and call it again.`,
 		] : lands ? [
@@ -429,7 +452,9 @@ function briefText(plan: ScopeRead["plan"], { path, branch }: Worktree, start: S
 	const source = start.role === "reviewer" ? start.source.branch : undefined;
 	return [
 		...reference,
-		source ? `Review the implementer's work on branch ${source}. If asked to review a new head, review it and request a fresh Neuve review once you approve it.` : "Implement this plan.",
+		...(!source ? ["Implement this plan."] : hosted ? [] : [
+			`Review the implementer's work on branch ${source}. If asked to review a new head, review it and request a fresh Neuve review once you approve it.`,
+		]),
 		"Use agent_message to message another agent of this plan.",
 	].join("\n");
 }
@@ -457,6 +482,7 @@ export class Builds {
 	#closing = false;
 
 	constructor(private readonly harness: Harness, private readonly log: Log, private readonly options: {
+		hosted: boolean;
 		shared(): boolean;
 		canInvoke(author: string, shared: boolean): boolean;
 		admit: Admission["serialize"];
@@ -1198,7 +1224,7 @@ export class Builds {
 			if (blocked) return { refusal: blocked };
 			if (build.state.kind === "failed") return { refusal: "The host couldn't finish starting the plan's implementer." };
 			if (!caller && build.state.kind !== "started") {
-				if (build.state.kind === "unavailable") return { refusal: "The host cannot start agents in a shared or hosted channel." };
+				if (build.state.kind === "unavailable") return { refusal: unavailableBuildReason(build.state) };
 				return { refusal: "Ask again once the first implementer has started." };
 			}
 			if (existing) {
@@ -1347,7 +1373,8 @@ export class Builds {
 		const snapshot = await api.snapshot(BuildsDoc, context);
 		const notice = snapshot?.messages.find(row => row.requestId === failed.requestId);
 		const delivery = notice?.submission === undefined ? "The notice for the planning chat is recorded." : "The planning chat was told.";
-		return answer(`${landed} The push failed.\n${failed.detail}\n${delivery}`);
+		const retry = this.options.hosted ? ` When the remote is available, call ${AGENT_LAND_TOOL} again.` : "";
+		return answer(`${landed} The push failed.\n${failed.detail}\n${delivery}${retry}`);
 	}
 
 	/**
@@ -1393,17 +1420,22 @@ export class Builds {
 				this.log("info", "build.plan.pushed", { build, branch, head });
 				return { branch, pull, pushed: true };
 			}
-			const detail = push.stderr.trim() || push.stdout.trim() || "Git could not push the plan's branch.";
-			this.log("warn", "build.plan.push.failed", { build, branch, head, error: detail });
+			const error = push.stderr.trim() || push.stdout.trim() || "Git could not push the plan's branch.";
+			this.log("warn", "build.plan.push.failed", { build, branch, head, error });
+			// Git can include a private remote URL or controller path in its output.
+			const detail = this.options.hosted ? "The host operator can check the project's remote." : error;
 			const planningChat = chat as ConversationId;
 			const requestId = `${messagePrefix}push-failed:${JSON.stringify([build, branch, head])}`;
 			await this.harness.commit(async tx => {
 				const { messages } = await tx.doc(BuildsDoc);
 				if (messages.some(row => row.requestId === requestId)) return;
+				const part = this.agent(from)?.part;
 				const text = `Git could not push branch ${branch} after landing ${head}.\n${detail}\n` +
-					"The host retries the push after each turn by this plan's agents. " +
-					"Once the person restores this project's access to its GitHub remote, message any of them with agent_message. " +
-					"The push and draft pull request follow that turn. Do not push the branch from a shell.";
+					(this.options.hosted
+						? `When the remote is available, use ${AGENT_MESSAGE_TOOL} to ask the implementer${part ? ` for ${JSON.stringify(part)}` : ""} to call ${AGENT_LAND_TOOL} again.`
+						: "The host retries the push after each turn by this plan's agents. " +
+							"Once the person restores this project's access to its GitHub remote, message any of them with agent_message. " +
+							"The push and draft pull request follow that turn. Do not push the branch from a shell.");
 				messages.push({ requestId, message: { build, from, to: planningChat, at: Date.now(), text } });
 			}, context);
 			const delivery = this.#track(host.share(requestId, () => this.#deliverMessage(requestId)).catch(error =>
@@ -1857,7 +1889,8 @@ export class Builds {
 				type: "input", whenBusy: "followUp", requestId: brief.requestId,
 				content: async () => briefText(
 					await approvedPlan((await this.harness.snapshot(PlansDoc, context))?.chats[record.build.chat]),
-					worktree, start, host.query !== undefined, planBranch ?? worktree.branch, host.isolates !== undefined,
+					worktree, start, host.query !== undefined, planBranch ?? worktree.branch,
+					host.isolates && (this.options.hosted ? "hosted" : "personal"),
 				),
 			});
 			if (submission === undefined) return;
