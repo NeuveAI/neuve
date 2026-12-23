@@ -27,7 +27,7 @@ The agent takes the request in [a thread](work-in-a-thread.md). Its shell and fi
 
 ## Gotchas
 
-- Returning to sign-in clears unsent text from the browser, even if you sign back in with the same account.
+- Returning to sign-in clears local message drafts, even if you sign back in with the same account. Teammates see [plan comments](../../state-flows/ace/hosted-workspace.md#a-hosted-turn) as soon as you choose **Comment**.
 - A link grants no access. With **Agent access** off, teammates can still read and chat. Turning it off leaves active turns running.
 - Local projects and personal subscriptions stay on your machine. The team supplies the models. If none are available, use **Chat** in an existing channel and choose **Check again** on the dashboard when the operator restores access.
 - The hosted workspace has no local desktop tools, channel archive, review cards or pull request controls. [Plan and build](plan-and-build.md#how-a-person-reaches-it) explains how the channel owner starts a plan a teammate approved.
