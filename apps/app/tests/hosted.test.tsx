@@ -236,6 +236,7 @@ const { apply } = await import("../src/transcript");
 const { pulse } = await import("../src/pulse");
 const { placement } = await import("../src/placement");
 const { Dashboard } = await import("../src/dashboard");
+const { EditMessage } = await import("../src/edit-message");
 const { projects } = await import("../src/projects");
 
 const settle = (ms = 60) => act(async () => void await new Promise((resolve) => setTimeout(resolve, ms)));
@@ -775,7 +776,7 @@ async function visit(who: typeof member, path: string) {
 	asked = [];
 	await load(path);
 	entered = who.user;
-	await until(() => document.querySelector(".ProseMirror") && (path === "/" || sent("watch")));
+	await until(() => document.querySelector(".ProseMirror") && (!path.includes("channel=") || sent("watch")));
 	await settle();
 	return document.querySelector<HTMLElement>(".ProseMirror")!;
 }
@@ -842,6 +843,131 @@ test("a person's tabs share one draft, and sending it clears it from all of them
 });
 
 const shop = () => projects([{ path: PROJECT, name: "shop", repo: PROJECT }], [], HOST)[0]!;
+
+/** Each composer that keeps a sent message until it is accepted: its page, its draft's scope, and the request that is held and sent. */
+const SENDERS = [
+	["a channel", `/?channel=${LINKED}`, `/channels/${LINKED}`, "channel", "ask"],
+	["the Dashboard", "/#dashboard", `/projects/${shop().id}/dashboard`, "create", "create"],
+] as const;
+const kept = (scope: string, user = ana.user) => window.localStorage.getItem(`ace:draft:${user}:${scope}`);
+/** Sends ana's words, and returns what lets the service answer them. */
+async function sendHeld([, path, scope, held, op]: (typeof SENDERS)[number]) {
+	await visit(ana, path);
+	await paste("ana's words");
+	await until(() => button("Send") && !button("Send")!.hasAttribute("disabled"));
+	withheld = held;
+	const waiting: (() => void)[] = unsaid = [];
+	await act(async () => button("Send")!.click());
+	await until(() => asked.some((value) => (value.request?.op ?? value.op) === op));
+	unsaid = undefined;
+	expect(kept(scope)).toContain("ana's words");
+	return async () => {
+		await act(async () => waiting.forEach((reply) => reply()));
+		await settle();
+	};
+}
+
+test.each(SENDERS)("a message from %s accepted after its sender left is not their draft, and they can recall it", async (...sender) => {
+	const [, path, scope] = sender;
+	const answer = await sendHeld(sender);
+	await close();
+	await answer();
+	await until(() => !kept(scope));
+	const again = await visit(ana, path);
+	expect(again.textContent).not.toContain("ana's words");
+	await recall(again);
+	expect(again.textContent).toContain("ana's words");
+});
+
+test.each(SENDERS)("a message from %s refused after its sender left is still their draft", async (...sender) => {
+	refusing = [sender[4]];
+	const answer = await sendHeld(sender);
+	await close();
+	await answer();
+	expect((await visit(ana, sender[1])).textContent).toContain("ana's words");
+});
+
+test.each(SENDERS)("a message from %s that is never answered is still their draft", async (...sender) => {
+	await sendHeld(sender);
+	await act(async () => sockets.at(-1)!.end());
+	await until(() => host.status === "open");
+	expect((await visit(ana, sender[1])).textContent).toContain("ana's words");
+});
+
+test.each(SENDERS)("a message from %s accepted once its sender is back leaves their open composer", async (...sender) => {
+	const [, path, scope] = sender;
+	const answer = await sendHeld(sender);
+	const again = await visit(ana, path);
+	expect(again.textContent).toContain("ana's words");
+	await answer();
+	await until(() => !again.textContent!.includes("ana's words"));
+	expect(kept(scope)).toBeNull();
+});
+
+test.each(SENDERS)("a message from %s accepted once its sender is back and writing keeps what they wrote", async (...sender) => {
+	const [, path, scope] = sender;
+	const answer = await sendHeld(sender);
+	const again = await visit(ana, path);
+	await paste("newer ");
+	const newer = kept(scope);
+	expect(newer).toContain("newer ");
+	await answer();
+	expect(again.textContent).toContain("newer ");
+	expect(kept(scope)).toBe(newer);
+});
+
+test.each(SENDERS)("a message accepted in %s still open leaves another tab's newer draft and its model", async (...sender) => {
+	const [, path, scope] = sender;
+	const answer = await sendHeld(sender);
+	const newer = JSON.stringify({ ...JSON.parse(doc("newer words")), model: "anthropic/claude-opus-5-6" });
+	window.localStorage.setItem(`ace:draft:${ana.user}:${scope}`, newer);
+	await answer();
+	await until(() => !document.querySelector(".ProseMirror")?.textContent?.includes("ana's words"));
+	expect(kept(scope)).toBe(newer);
+	expect((await visit(ana, path)).textContent).toContain("newer words");
+});
+
+test("a message accepted after its sender left clears neither newer words nor the next person's draft", async () => {
+	const [channel] = SENDERS;
+	let answer = await sendHeld(channel);
+	await close();
+	drafted("newer words", ana.user);
+	await answer();
+	expect((await visit(ana, channel[1])).textContent).toContain("newer words");
+	become({});
+	answer = await sendHeld(channel);
+	await close();
+	become({ [OWNER]: ben.user });
+	drafted("ben's own words", ben.user);
+	await answer();
+	expect((await visit(ben, channel[1])).textContent).toContain("ben's own words");
+	expect(JSON.stringify({ ...window.localStorage })).not.toContain("ana's words");
+});
+
+test("an edit accepted after it was cancelled leaves the next edit open with its words", async () => {
+	await until(() => host.status === "open");
+	const element = document.createElement("div");
+	document.body.append(element);
+	root = createRoot(element);
+	const done = mock(() => {});
+	const edit = (entry: number, text: string) =>
+		act(async () => root!.render(<EditMessage key={entry} channel={LINKED} chat={1} user={ana.user} entry={entry} text={text} onDone={done} />));
+	await edit(1, "first");
+	await paste("changed ");
+	withheld = "channel";
+	const waiting: (() => void)[] = unsaid = [];
+	await act(async () => button("Save edit")!.click());
+	await until(() => sent("edit"));
+	unsaid = undefined;
+	await edit(2, "second");
+	const next = kept(`/channels/${LINKED}/1/edit`);
+	expect(next).toContain("second");
+	await act(async () => waiting.forEach((reply) => reply()));
+	await settle();
+	expect(done).not.toHaveBeenCalled();
+	expect(document.querySelector(".ProseMirror")!.textContent).toContain("second");
+	expect(kept(`/channels/${LINKED}/1/edit`)).toBe(next);
+});
 
 test("words that don't say whose they are, from any earlier version, are never taken up", async () => {
 	for (const scope of [`/channels/${LINKED}`, ...[shop().id, ...shop().checkouts].map((id) => `/projects/${id}/dashboard`)]) {

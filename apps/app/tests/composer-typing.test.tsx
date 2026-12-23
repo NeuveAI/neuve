@@ -65,3 +65,24 @@ test("typing a long message quickly commits every keystroke without an update lo
 	expect(composer.current!.get()?.textContent).toBe("a".repeat(80));
 	act(() => root.unmount());
 });
+
+// Why: a sent message can be accepted after its composer moved on, and must not clear what it holds now.
+test("a message accepted after its composer moved to another scope leaves that scope's draft", () => {
+	const element = document.createElement("div");
+	document.body.append(element);
+	const root = createRoot(element);
+	const composer = createRef<Handle>();
+	const show = (scope: string) => act(() => root.render(<ChatComposer ref={composer} scope={scope} onSend={() => {}} />));
+	show("/channels/c1");
+	act(() => composer.current!.insert("sent words"));
+	const sender = composer.current!;
+	const doc = sender.get()!;
+	expect(localStorage.getItem("ace:draft:/channels/c1")).toContain("sent words");
+	show("/channels/c2");
+	const newer = JSON.stringify({ ...doc.toJSON(), model: "newer" });
+	localStorage.setItem("ace:draft:/channels/c2", newer);
+	act(() => sender.accepted(doc));
+	expect(localStorage.getItem("ace:draft:/channels/c1")).toBeNull();
+	expect(localStorage.getItem("ace:draft:/channels/c2")).toBe(newer);
+	act(() => root.unmount());
+});

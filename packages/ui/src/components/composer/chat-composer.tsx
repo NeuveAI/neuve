@@ -140,7 +140,11 @@ type ChatComposerHandle = {
 	focus: () => void;
 	/** Read the current document without changing the editor or its saved draft. */
 	get: () => ProseMirrorNode | undefined;
-	clear: () => void;
+	/**
+	 * Forget a sent document once it is accepted, wherever its draft is still shown or saved. Keep the
+	 * handle that sent it: it still works after its composer closes or moves to another scope.
+	 */
+	accepted: (doc: ProseMirrorNode) => void;
 	set: (text: string) => void;
 	insert: (text: string) => void;
 };
@@ -654,7 +658,10 @@ function useComposer({
 	let [link, setLinkState] = useState<LinkState>(EMPTY_LINK);
 	let [emoji, setEmoji] = useState<EmojiState>(EMPTY_EMOJI);
 
-	let draft = useDraft(scope);
+	let draft = useDraft(scope, (doc) => {
+		// An edit closes when accepted, and the next edit may already show the same words.
+		if (!latest.current.editing && view.current?.state.doc.eq(doc)) wipe();
+	});
 	// The saved draft is the scope's and the mode the chat's, so a restored draft moves no mode.
 	let restoring = useRef(!!draft.defaultValue);
 	let history = useHistory(scope);
@@ -757,7 +764,8 @@ function useComposer({
 		latest.current.onAgentChange?.(next);
 	}
 
-	function clear() {
+	/** Empties the editor down to its mode's marker. */
+	function wipe() {
 		let v = view.current;
 		if (!v) return;
 		let mode = latest.current.modes.find(m => m.id === modeRef.current);
@@ -771,8 +779,12 @@ function useComposer({
 			tr = tr.setSelection(TextSelection.atEnd(tr.doc));
 		}
 		v.dispatch(tr);
-		draft.clear();
 		type(false);
+	}
+
+	function clear() {
+		wipe();
+		draft.clear();
 	}
 
 	function cancel() {
@@ -790,7 +802,7 @@ function useComposer({
 	useImperativeHandle(ref, () => ({
 		focus: () => view.current?.focus(),
 		get: () => view.current?.state.doc,
-		clear,
+		accepted: draft.accepted,
 		set: (text: string) => {
 			let v = view.current;
 			if (!v) return;
