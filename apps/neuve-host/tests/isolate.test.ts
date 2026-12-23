@@ -1721,6 +1721,24 @@ test.each(["amended", "missing reflog", "inaccessible outbox", "chat ref", "head
 				expect(git(outbox, "rev-parse", ref)).toBe(tip);
 				expect(git(path, "rev-parse", "HEAD")).toBe(head);
 				expect(await readdir(join(root, "clones"))).not.toEqual([]);
+				if (scenario === "amended" || scenario === "missing reflog") {
+					const recovered = "neuve-recovered-" + tip;
+					let output = "";
+					const env = set.env(path, 1);
+					const read = await env.exec("git status --short", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+					expect(read).toMatchObject({ ok: true, value: { exitCode: 0 } });
+					expect(await set.teardown(1)).toMatchObject({ kept: expect.stringContaining("another branch") });
+					expect(output).toContain(recovered);
+					expect(git(path, "rev-parse", recovered)).toBe(tip);
+					expect(git(path, "rev-parse", "HEAD")).toBe(head);
+					expect(git(remote, "for-each-ref")).toBe(before);
+					const merged = await set.env(path, 1).exec("git merge --no-edit " + recovered, {}, BACKGROUND_CONTEXT);
+					expect(merged).toMatchObject({ ok: true, value: { exitCode: 0 } });
+					expect(await set.teardown(1)).toEqual({});
+					const saved = git(folder, "for-each-ref", "--format=%(refname)", "refs/neuve/snapshots");
+					expect(git(folder, "rev-parse", saved + "^^2")).toBe(tip);
+					expect(git(remote, "for-each-ref")).toBe(before);
+				}
 			} else {
 				expect(result).toEqual({});
 				const saved = git(folder, "for-each-ref", "--format=%(refname)", "refs/neuve/snapshots");

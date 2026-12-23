@@ -8,7 +8,7 @@ import { quote } from "@ace/channel/git";
 import { Identity } from "@neuve/records-core/capture";
 
 import { bringIn, forwardOutbox, pushedLine } from "../src/arrivals";
-import { BEGIN_FORCE_SCRIPT, chatRefs, MARK_OUTBOX_SCRIPT, MOVE_OUTBOX_SCRIPT, OUTBOX_SCRIPT } from "../src/isolate";
+import { BEGIN_FORCE_SCRIPT, chatRefs, MARK_OUTBOX_SCRIPT, MOVE_OUTBOX_SCRIPT, OUTBOX_SCRIPT, RECOVER_OUTBOX_SCRIPT } from "../src/isolate";
 import { git as hostGit } from "../src/projects";
 
 const env = {
@@ -199,6 +199,11 @@ async function pushFixture(run: (fixture: {
 					if (!shell(MARK_OUTBOX_SCRIPT, ref, tip).success) throw new Error("The outbox update could not be marked.");
 				},
 				async refused() { beforeMove?.(); },
+				async recover(tip, branch) {
+					const saved = shell(RECOVER_OUTBOX_SCRIPT, tip, branch);
+					if (!saved.success) throw new Error(saved.stderr.toString());
+					return saved.stdout.toString().trim() === "recovered";
+				},
 				async move(ref, expected, next) {
 					return shell(MOVE_OUTBOX_SCRIPT, ref, expected, next ?? "").success;
 				},
@@ -270,6 +275,30 @@ test("the relay removes refused refs and never ships a deletion or a commit that
 		expect(git(outbox, "for-each-ref")).toBe("");
 		expect(git(remote, "for-each-ref")).toBe("");
 	}, "build-plan");
+});
+
+test("a conflicting recovery branch leaves the rejected commit queued until it can be saved", async () => {
+	await pushFixture(async ({ clone, remote, outbox, laneRef, arrive, send, forward }) => {
+		const accepted = await arrive();
+		send();
+		await forward();
+		git(clone, "commit", "-q", "--allow-empty", "-m", "queued");
+		send();
+		const queued = git(outbox, "rev-parse", laneRef);
+		git(clone, "commit", "-q", "--amend", "--allow-empty", "-m", "new work");
+		const head = await arrive();
+		const branch = "neuve-recovered-" + queued;
+		git(clone, "branch", branch);
+		await expect(forward()).rejects.toThrow();
+		expect(git(clone, "rev-parse", branch)).toBe(head);
+		expect(git(outbox, "rev-parse", laneRef)).toBe(queued);
+		git(clone, "branch", "-m", branch, "other");
+		expect(await forward()).toEqual([expect.stringContaining(branch)]);
+		expect(git(clone, "rev-parse", branch)).toBe(queued);
+		expect(git(outbox, "rev-parse", laneRef)).toBe(accepted);
+		expect(await forward()).toEqual([]);
+		expect(git(remote, "rev-parse", laneRef)).toBe(accepted);
+	});
 });
 
 test("amending after a remote refusal reports nothing until the chat pushes again", async () => {

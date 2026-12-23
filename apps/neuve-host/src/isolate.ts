@@ -119,6 +119,8 @@ export type Outbox = {
 	resuming?: boolean;
 	/** Saves an outbox refusal before it is reported. */
 	refused?(text: string): void | Promise<void>;
+	/** Keeps a refused lane tip outside HEAD on a local branch before its outbox ref can move. */
+	recover(tip: string, branch: string): Promise<boolean>;
 	move(ref: string, expected: string, next?: string): Promise<boolean>;
 	/** Records this force attempt before the host reads its lease. A repeated or unreadable update cannot proceed. */
 	beginForce(ref: string, tip: string): Promise<boolean>;
@@ -532,8 +534,7 @@ const lockedMark = 'size=0; [ ! -f "$log" ] || size=$(wc -c < "$log") || exit 1;
  * the commit sent through the door. An update the host already forwarded, marked by
  * MARK_OUTBOX_SCRIPT, is never printed again. On resume, print only a pending rewrite of the lane
  * in "$3". Its commit may still be in the guest alone, so check ancestry there before any shell runs.
- * A torn or missing last update has no trustworthy base. Report it as incomplete, or recovered
- * when a local branch was needed to keep the commit before the outbox ref can be dropped.
+ * A torn or missing last update has no trustworthy base. Report it as incomplete.
  * A Git writer may still own the ref lock. Leave it alone and only relay a new log entry
  * after the lock clears, without granting force from the interrupted history.
  */
@@ -544,13 +545,6 @@ export const OUTBOX_SCRIPT = [
 	"refs=$(git --git-dir=\"$outbox\" for-each-ref --format='%(refname) %(objectname)')",
 	'report_interruption() {',
 	'	state=incomplete',
-	'	git --no-replace-objects merge-base --is-ancestor "$tip" HEAD || {',
-	'		[ "$?" = 1 ] || exit 1',
-	// Teardown already keeps a clone with unpublished work on another branch.
-	'		save="refs/heads/neuve-recovered-$tip"',
-	'		git update-ref --no-deref "$save" "$tip" "" || [ "$(git show-ref --verify --hash "$save")" = "$tip" ] || exit 1',
-	'		state=recovered',
-	'	}',
 	'	if [ -f "$lock" ] && [ ! -L "$lock" ]; then',
 	lockedMark,
 	'		git --git-dir="$outbox" config --local "neuve.$ref.forwarded" "$last" || exit 1',
@@ -623,6 +617,17 @@ export const OUTBOX_SCRIPT = [
 const pendingForce = 'pending=$(git --git-dir="$outbox" config --local --default "" --get "neuve.$2.force")';
 // Only consume the attempt we saw. Git exits 5 when the value has already changed or gone.
 const clearForce = 'if [ -n "$pending" ]; then git --git-dir="$outbox" config --local --fixed-value --unset "neuve.$2.force" "$pending" || [ "$?" = 5 ]; fi';
+
+/** Teardown already keeps unpublished work on another branch. Never replace an existing branch. */
+export const RECOVER_OUTBOX_SCRIPT = [
+	"set -e",
+	'cd "$1"',
+	'git --no-replace-objects merge-base --is-ancestor "$2" HEAD && exit 0',
+	'[ "$?" = 1 ] || exit 1',
+	'save="refs/heads/$3"',
+	'git update-ref --no-deref "$save" "$2" "" || [ "$(git show-ref --verify --hash "$save")" = "$2" ]',
+	'echo recovered',
+].join("\n");
 
 /** Updates or deletes an unchanged outbox ref. Exit status 2 means the rollback commit is missing. */
 export const MOVE_OUTBOX_SCRIPT = [
@@ -2178,6 +2183,8 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 						log("warn", "isolate.push.outcomes.unsaved", { chat: this.chat, cwd, message: String(error) });
 					}
 				},
+				recover: async (tip, branch) =>
+					(await must([...cli, "exec", this.name, "sh", "-c", RECOVER_OUTBOX_SCRIPT, "sh", cwd, tip, branch], undefined, signal)) === "recovered",
 				move: async (ref, expected, next) => {
 					const command = [...cli, "exec", this.name, "sh", "-c", MOVE_OUTBOX_SCRIPT, "sh", cwd, ref, expected, next ?? ""];
 					let moved = await run(command);
