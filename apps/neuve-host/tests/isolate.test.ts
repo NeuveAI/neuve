@@ -963,6 +963,15 @@ async function publishedLane({ root, folder, container }: { root: string; folder
 	return {
 		git, folder, path, branch, remote, ref, original, run,
 		marker: join(mirror, agentName("c", chat, path) + ".refused"),
+		async purgeAfterPrune() {
+			const unchanged = async () => true;
+			await set.idle(chat);
+			expect((await set.teardown(chat, { action: "prune", unchanged })).kept).toContain("snapshot");
+			expect(existsSync(this.marker)).toBe(true);
+			expect(await set.teardown(chat, { action: "purge", unchanged })).toEqual({});
+			expect(existsSync(this.marker)).toBe(false);
+			await rename(path, path + "-old");
+		},
 		async owed() {
 			await set.waitPushAcknowledgements(chat);
 			return pushOutcomeLog(history).owed(chat);
@@ -990,7 +999,7 @@ async function withPublishedLane(check: (lane: Awaited<ReturnType<typeof publish
 	});
 }
 
-test.each(["same worker", "restart", "coordinator change", "holder change"])("a refused push stays refused when the guest cannot write either ref (%s)", async state => {
+test.each(["same worker", "restart", "coordinator change", "holder change", "purge"])("a refused push stays refused when the guest cannot write either ref (%s)", async state => {
 	await withPublishedLane(async lane => {
 		const { git, remote, path, ref, original, branch, run } = lane;
 		const replace = state === "coordinator change";
@@ -1013,6 +1022,13 @@ test.each(["same worker", "restart", "coordinator change", "holder change"])("a 
 		if (!replace && state !== "holder change") await rm(hook);
 		lane.reclaim(replace);
 		expect(await lane.owed()).toEqual([]);
+		if (state === "purge") {
+			await lane.purgeAfterPrune();
+			expect(git(remote, "rev-parse", ref)).toBe(original);
+			expect(await run(push)).toContain(pushedLine(branch));
+			expect(git(remote, "rev-parse", ref)).toBe(tip);
+			return;
+		}
 		if (state === "restart") {
 			await lane.restart();
 		} else {

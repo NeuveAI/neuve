@@ -145,6 +145,20 @@ const mirrorOf = (root: string, project: string, container: Container, name: str
 	join(root, "mirrors", `${hostedContainer(container) ? name : digest(project)}.git`);
 /** Where the host lists the folders it cloned into an isolate, NUL-separated, so any process can tear it down. */
 const clonesOf = (root: string, isolate: string) => join(root, "clones", isolate);
+const readClones = async (file: string) => new Set((await readFile(file, "utf8")).split("\0").filter(Boolean));
+const refusalOf = (mirror: string, channel: string, chat: number, cwd: string) =>
+	join(mirror, agentName(channel, chat, cwd) + ".refused");
+
+/** Once the guest is gone, its outbox decisions must not apply to a new clone in the same lane. */
+async function forgetClones(root: string, channel: string, chat: number, mirror: string, known?: Set<string>) {
+	const file = clonesOf(root, isolateName(channel, chat));
+	const folders = known ?? await readClones(file).catch((error: NodeJS.ErrnoException) => {
+		if (error.code !== "ENOENT") throw error;
+	});
+	if (!folders) return;
+	for (const cwd of folders) await rm(refusalOf(mirror, channel, chat, cwd), { force: true });
+	await rm(file, { force: true });
+}
 
 /** Under the channel's claim, resume only an unpublished guest or the files left by a saved teardown. */
 async function recoverGuest(runtime: ReturnType<typeof isolateRuntime>, root: string, name: string, state: string, signal?: AbortSignal) {
@@ -836,6 +850,7 @@ async function teardownGuest(
 ): Promise<Teardown> {
 	const name = isolateName(channel, chat);
 	const mirror = mirrorOf(root, project, container, name);
+	let listed: Set<string> | undefined;
 	/** The submodule mirrors this teardown saved into, whose chat refs go with the project's. */
 	const touched = new Set<string>();
 	const started = performance.now();
@@ -914,10 +929,10 @@ async function teardownGuest(
 		type Saved = { cwd: string; branch: string; ref: string; snapshot: string; restored: string; repository: string };
 		try {
 			if (!absent) await runtime.verify(name, args => must([...cli, ...args], undefined, signal));
-			const listed = await readFile(clonesOf(root, name), "utf8").catch(() => undefined);
+			listed = await readClones(clonesOf(root, name)).catch(() => undefined);
 			if (listed === undefined) return await kept("The host has no list of the folders cloned into it, so their work can't be saved.");
 			const saves: Saved[] = [];
-			for (const cwd of new Set(listed.split("\0").filter(Boolean))) {
+			for (const cwd of listed) {
 				const ref = snapshotRef(left ? agentName(channel, chat, cwd) : snapshotKey(lanes, channel, chat, cwd));
 				// Each submodule leaves first, as its own snapshot, and the folder's snapshot points at it.
 				const links: string[] = [];
@@ -1048,7 +1063,7 @@ async function teardownGuest(
 	}
 	if (absent) return { kept: `Its VM can only be removed with ${runtime.name}, which isn't running.`, saved: true };
 	if (hostedContainer(container)) await rm(mirror, { recursive: true, force: true });
-	await rm(clonesOf(root, name), { force: true });
+	await forgetClones(root, channel, chat, mirror, listed);
 	log("info", "isolate.torn.down", { chat, isolate: name, ms: Math.round(performance.now() - started) });
 	return {};
 }
@@ -1068,8 +1083,8 @@ export async function clonedChats(root: string, channel: string) {
 export async function clonedFolders(root: string, channel: string): Promise<{ chat: number; cwd: string }[]> {
 	const found: { chat: number; cwd: string }[] = [];
 	for (const chat of await clonedChats(root, channel)) {
-		const listed = await readFile(clonesOf(root, isolateName(channel, chat)), "utf8");
-		for (const cwd of new Set(listed.split("\0").filter(Boolean))) found.push({ chat, cwd });
+		const listed = await readClones(clonesOf(root, isolateName(channel, chat)));
+		for (const cwd of listed) found.push({ chat, cwd });
 	}
 	return found;
 }
@@ -1419,7 +1434,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			await prepare(this.mirror, signal);
 			// The engine confirmed absence. An old clone list cannot belong to this unpublished replacement.
 			if (runtime.store && !runtime.kvm) {
-				await rm(clonesOf(root, this.name), { force: true });
+				await forgetClones(root, channel, this.chat, this.mirror);
 				this.#clones.clear();
 			}
 			const mounts = [
@@ -1579,7 +1594,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		/** Lists `cwd` among the isolate's clones, once, so a teardown finds it. */
 		async #remember(cwd: string): Promise<void> {
 			const file = clonesOf(root, this.name);
-			if ((await readFile(file, "utf8").catch(() => "")).split("\0").includes(cwd)) return;
+			if ((await readClones(file).catch(() => undefined))?.has(cwd)) return;
 			await mkdir(join(root, "clones"), { recursive: true });
 			await appendFile(file, `${cwd}\0`);
 		}
@@ -2296,7 +2311,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			const resuming = "resume" in scan;
 			const args = resuming ? ["", `refs/heads/${scan.resume}`] : [scan.head, ""];
 			// A clone's pushes are serialized. Its mirror survives the worker and is read-only to the guest.
-			const marker = join(this.mirror, agentName(channel, this.chat, cwd) + ".refused");
+			const marker = refusalOf(this.mirror, channel, this.chat, cwd);
 			let refused = await readFile(marker, "utf8").catch((error: NodeJS.ErrnoException) => {
 				if (error.code !== "ENOENT") throw error;
 				return "";
