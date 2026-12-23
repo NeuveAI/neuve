@@ -12,7 +12,8 @@
  * ───────────────────────────────────────────────────────── */
 
 import * as React from "react"
-import { Autocomplete } from "@base-ui/react/autocomplete"
+import { useCombobox } from "downshift"
+import type { UseComboboxPropGetters } from "downshift"
 import { atom, useAtomValue, useSetAtom } from "jotai"
 import { motion, useReducedMotion } from "motion/react"
 import { CheckIcon, SearchIcon, XIcon } from "lucide-react"
@@ -47,6 +48,10 @@ const unchanging = () => () => {}
 const useApple = () =>
   React.useSyncExternalStore(unchanging, isApple, () => true)
 
+/** Whether an input method takes this press. Safari marks the press that ends a composition by its key code alone. */
+const isComposing = (event: KeyboardEvent) =>
+  event.isComposing || event.keyCode === 229
+
 /**
  * Opens and closes Find with ⌘K on a Mac and Ctrl+K elsewhere: Ctrl+K on a
  * Mac deletes to the end of the line in a text field. A native modal dialog
@@ -62,6 +67,7 @@ function useFindShortcut() {
         : [event.ctrlKey, event.metaKey]
       if (event.key.toLowerCase() !== "k" || !wanted || other) return
       if (event.shiftKey || event.altKey || event.defaultPrevented) return
+      if (isComposing(event)) return
       if (document.querySelector("dialog:modal")) return
       event.preventDefault()
       if (!event.repeat) setQuery((query) => (query === null ? "" : null))
@@ -103,31 +109,33 @@ function Marked({
 function FindRow({
   match,
   terms,
+  index,
+  getItemProps,
 }: {
   match: FindMatch
   terms: ReadonlyArray<string>
+  /** Its place among every group's results. */
+  index: number
+  getItemProps: UseComboboxPropGetters<string>["getItemProps"]
 }) {
   const setQuery = useSetAtom(findQueryAtom)
   const { item, path } = match
   const { open } = item
   const others = (item.paths?.length ?? 0) - 1
-  return (
-    <Autocomplete.Item
-      value={match}
-      // A link is a tab stop of its own; the field keeps focus for its options.
-      tabIndex={-1}
-      aria-current={item.current ? "page" : undefined}
-      render={
-        typeof open === "function" ? undefined : (
-          <NeuveLink destination={open} />
-        )
-      }
-      onClick={() => {
-        setQuery(null)
-        if (typeof open === "function") open()
-      }}
-      className="grid cursor-pointer grid-cols-[16px_minmax(0,1fr)] gap-x-2 rounded-lg px-2.5 py-2 text-ink no-underline outline-hidden hover:text-ink data-highlighted:bg-raised-2"
-    >
+  const row = getItemProps({
+    index,
+    // A link is a tab stop of its own; the field keeps focus for its options.
+    tabIndex: -1,
+    "aria-current": item.current ? "page" : undefined,
+    onClick: () => {
+      setQuery(null)
+      if (typeof open === "function") open()
+    },
+    className:
+      "grid cursor-pointer grid-cols-[16px_minmax(0,1fr)] gap-x-2 rounded-lg px-2.5 py-2 text-ink no-underline outline-hidden hover:text-ink aria-selected:bg-raised-2",
+  })
+  const content = (
+    <>
       <span className="flex h-5 items-center justify-center">
         {item.current ? (
           <CheckIcon
@@ -158,7 +166,156 @@ function FindRow({
           </span>
         )}
       </span>
-    </Autocomplete.Item>
+    </>
+  )
+  return typeof open === "function" ? (
+    <div {...row}>{content}</div>
+  ) : (
+    <NeuveLink destination={open} {...row}>
+      {content}
+    </NeuveLink>
+  )
+}
+
+/**
+ * The field, its close button and the results. A new query highlights its
+ * first result. When the page's data moves the results under one query, the
+ * highlight stays on its result, or goes to the first once that one has left.
+ */
+function FindResults({
+  groups,
+  query,
+}: {
+  groups: ReadonlyArray<FindGroup>
+  query: string
+}) {
+  const setQuery = useSetAtom(findQueryAtom)
+  const labels = React.useId()
+  const terms = findTerms(query)
+  const matches = findMatches(groups, terms)
+  // An item's id is unique only in its group.
+  const keys = matches.flatMap(({ label, items }) =>
+    items.map(({ item }) => JSON.stringify([label, item.id]))
+  )
+  const {
+    getInputProps,
+    getMenuProps,
+    getItemProps,
+    highlightedIndex,
+    setHighlightedIndex,
+  } = useCombobox({
+    items: keys,
+    isOpen: keys.length > 0,
+    inputValue: query,
+    selectedItem: null,
+    initialHighlightedIndex: 0,
+    defaultHighlightedIndex: 0,
+    // The highlight stays when the pointer leaves the list or focus leaves the field.
+    stateReducer: ({ highlightedIndex: held }, { changes }) =>
+      changes.highlightedIndex === -1
+        ? { ...changes, highlightedIndex: held }
+        : changes,
+  })
+  const shown = React.useRef({ query, keys })
+  // Effect: the primitive holds its highlight by position, so when the page's data moves the results this sets it to the same result's new place, before the browser paints.
+  React.useLayoutEffect(() => {
+    const before = shown.current
+    shown.current = { query, keys }
+    if (query !== before.query) return
+    const held = before.keys[highlightedIndex] ?? ""
+    const next = Math.max(0, keys.indexOf(held))
+    if (next !== highlightedIndex) setHighlightedIndex(next)
+  })
+  let place = 0
+  return (
+    <>
+      <div className="flex shrink-0 items-center gap-2.5 border-b border-line pr-1.5 pl-4">
+        <SearchIcon aria-hidden="true" className="size-4 shrink-0 text-ink-2" />
+        <input
+          {...getInputProps({
+            "aria-label": "Find",
+            type: "text",
+            autoCapitalize: "none",
+            autoCorrect: "off",
+            spellCheck: false,
+            placeholder: groups.some(({ items }) =>
+              items.some((item) => item.paths)
+            )
+              ? "Title or file path"
+              : "Title",
+            onChange: (event) => setQuery(event.currentTarget.value),
+            onKeyDown: (event) => {
+              // Home and End are the text's own, and Enter presses the highlighted link, so it opens as a click does.
+              const composing = isComposing(event.nativeEvent)
+              if (!composing && !["Home", "End", "Enter"].includes(event.key))
+                return
+              Object.assign(event.nativeEvent, {
+                preventDownshiftDefault: true,
+              })
+              if (composing || event.key !== "Enter") return
+              event.preventDefault()
+              const row = event.currentTarget.getAttribute(
+                "aria-activedescendant"
+              )
+              if (row) document.getElementById(row)?.click()
+            },
+            className:
+              "h-12 min-w-0 flex-auto border-0 bg-transparent p-0 text-[15px] text-ink outline-none placeholder:text-ink-muted max-[600px]:text-base",
+          })}
+        />
+        <Dialog.Close asChild>
+          <Button
+            type="button"
+            variant="quiet"
+            size="icon-nav"
+            aria-label="Close Find"
+            className="relative after:absolute after:-inset-1.5"
+          >
+            <XIcon aria-hidden="true" className="size-4" />
+          </Button>
+        </Dialog.Close>
+      </div>
+      {/* Always here, so a screen reader hears its text arrive. */}
+      <div
+        role="status"
+        aria-atomic="true"
+        className="px-4 py-8 text-center wrap-anywhere text-ink-2 empty:p-0"
+      >
+        {keys.length === 0 && <>No matches for “{query.trim()}”</>}
+      </div>
+      <div
+        {...getMenuProps({
+          "aria-label": "Results",
+          className:
+            "min-h-0 scroll-py-1 overflow-y-auto overscroll-contain p-1 empty:p-0",
+        })}
+      >
+        {matches.map((group, at) => (
+          <div
+            key={group.label}
+            role="group"
+            aria-labelledby={`${labels}-${at}`}
+            className="pb-1"
+          >
+            <div
+              id={`${labels}-${at}`}
+              className="px-2.5 pt-2.5 pb-1.5 label-mono"
+            >
+              {group.label}
+            </div>
+            {group.items.map((match) => (
+              <FindRow
+                key={match.item.id}
+                match={match}
+                terms={terms}
+                index={place++}
+                getItemProps={getItemProps}
+              />
+            ))}
+          </div>
+        ))}
+      </div>
+    </>
   )
 }
 
@@ -169,11 +326,9 @@ function FindPanel({
   groups: ReadonlyArray<FindGroup>
   query: string
 }) {
-  const setQuery = useSetAtom(findQueryAtom)
   const reduce = useReducedMotion()
-  const opener = React.useRef<Element | null>(null)
-  const terms = findTerms(query)
-  const matches = findMatches(groups, terms)
+  // What had focus as the panel opened, read before the field takes it.
+  const opener = React.useRef(document.activeElement)
   return (
     <Dialog.Portal>
       <Dialog.Overlay
@@ -183,9 +338,6 @@ function FindPanel({
         <Dialog.Content
           asChild
           aria-describedby={undefined}
-          onOpenAutoFocus={() => {
-            opener.current = document.activeElement
-          }}
           onCloseAutoFocus={(event) => {
             event.preventDefault()
             // A file chosen on the desk is scrolling into view meanwhile.
@@ -195,7 +347,7 @@ function FindPanel({
           onEscapeKeyDown={(event) => {
             // The press closes Find alone, or only an input method's candidates.
             event.stopPropagation()
-            if (event.isComposing) event.preventDefault()
+            if (isComposing(event)) event.preventDefault()
           }}
         >
           <motion.div
@@ -210,73 +362,7 @@ function FindPanel({
             className="flex max-h-[min(560px,76svh)] w-full max-w-[600px] flex-col overflow-hidden rounded-xl bg-surface font-sans text-sm text-ink shadow-card outline-none"
           >
             <Dialog.Title className="sr-only">Find</Dialog.Title>
-            <Autocomplete.Root
-              inline
-              open
-              mode="none"
-              autoHighlight="always"
-              keepHighlight
-              items={matches}
-              value={query}
-              onValueChange={(next) => setQuery(next)}
-            >
-              <div className="flex shrink-0 items-center gap-2.5 border-b border-line pr-1.5 pl-4">
-                <SearchIcon
-                  aria-hidden="true"
-                  className="size-4 shrink-0 text-ink-2"
-                />
-                {/* Inline, the primitive leaves out the list's state and the
-                filtering done here. */}
-                <Autocomplete.Input
-                  aria-label="Find"
-                  aria-autocomplete="list"
-                  aria-expanded={matches.length > 0}
-                  placeholder={
-                    groups.some(({ items }) => items.some((item) => item.paths))
-                      ? "Title or file path"
-                      : "Title"
-                  }
-                  className="h-12 min-w-0 flex-auto border-0 bg-transparent p-0 text-[15px] text-ink outline-none placeholder:text-ink-muted max-[600px]:text-base"
-                />
-                <Dialog.Close asChild>
-                  <Button
-                    type="button"
-                    variant="quiet"
-                    size="icon-nav"
-                    aria-label="Close Find"
-                    className="relative after:absolute after:-inset-1.5"
-                  >
-                    <XIcon aria-hidden="true" className="size-4" />
-                  </Button>
-                </Dialog.Close>
-              </div>
-              <Autocomplete.Empty className="px-4 py-8 text-center wrap-anywhere text-ink-2 empty:p-0">
-                No matches for “{query.trim()}”
-              </Autocomplete.Empty>
-              <Autocomplete.List
-                aria-label="Results"
-                className="min-h-0 scroll-py-1 overflow-y-auto overscroll-contain p-1 data-empty:p-0"
-              >
-                {matches.map((group) => (
-                  <Autocomplete.Group
-                    key={group.label}
-                    items={group.items}
-                    className="pb-1"
-                  >
-                    <Autocomplete.GroupLabel className="px-2.5 pt-2.5 pb-1.5 label-mono">
-                      {group.label}
-                    </Autocomplete.GroupLabel>
-                    {group.items.map((match) => (
-                      <FindRow
-                        key={match.item.id}
-                        match={match}
-                        terms={terms}
-                      />
-                    ))}
-                  </Autocomplete.Group>
-                ))}
-              </Autocomplete.List>
-            </Autocomplete.Root>
+            <FindResults groups={groups} query={query} />
           </motion.div>
         </Dialog.Content>
       </Dialog.Overlay>

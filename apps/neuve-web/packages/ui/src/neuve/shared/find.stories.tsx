@@ -1,6 +1,13 @@
 import type { Decorator, Meta, StoryObj } from "@storybook/react-vite"
 import { atom, createStore, useAtomValue } from "jotai"
-import { expect, fn, screen, userEvent, waitFor } from "storybook/test"
+import {
+  expect,
+  fireEvent,
+  fn,
+  screen,
+  userEvent,
+  waitFor,
+} from "storybook/test"
 
 import { linkExpiryWholeOverviewFixture } from "@workspace/ui/fixtures/lanes-overview.fixtures"
 import {
@@ -91,11 +98,15 @@ const closed = () =>
   waitFor(() =>
     expect(screen.queryByRole("dialog", { name: "Find" })).toBeNull()
   )
-const highlighted = () =>
-  screen
-    .getAllByRole("option")
-    .filter((option) => option.hasAttribute("data-highlighted"))
-    .map((option) => option.innerText.split("\n")[0])
+/** The highlighted result's title, once the field announces that same result. */
+const highlighted = () => {
+  const rows = screen.queryAllByRole("option", { selected: true })
+  const announced = screen
+    .getByRole("combobox", { name: "Find" })
+    .getAttribute("aria-activedescendant")
+  expect(announced || undefined).toBe(rows[0]?.id)
+  return rows.map((row) => row.innerText.split("\n")[0])
+}
 
 const withKeys = () => userEvent.keyboard("{Meta>}k{/Meta}")
 const withButton = () =>
@@ -140,23 +151,70 @@ function LiveOverview() {
   return overview(useAtomValue(liveAtom, { store: live }))
 }
 
-/** Units that leave the page while Find is open leave its results too. */
+/** As the page's units change, the highlight stays on its result, moved to or not; when that one leaves, or the search changes, it returns to the first. */
 export const UnitsLeave: Story = {
   render: () => <LiveOverview />,
   beforeEach: () => live.set(liveAtom, linkExpiryWholeOverviewFixture),
   play: async () => {
+    const units = linkExpiryWholeOverviewFixture.units!
+    const reversed = [...units].reverse()
+    const show = async (next: Array<OverviewUnit>) => {
+      live.set(liveAtom, (data) => ({ ...data, units: next }))
+      await frames()
+    }
+    const [first, second, third] = [
+      "Expired links refuse new sessions",
+      "Expiry dates accept a time zone",
+      "Rename the expiry constants",
+    ]
     const input = await find(EXPIRY_PATH)
+    await expect(highlighted()).toEqual([first])
+    await show(reversed)
+    await expect(highlighted(), "The first stays, unmoved").toEqual([first])
+    await show(units)
     await userEvent.keyboard("{ArrowDown}{ArrowDown}")
-    await expect(highlighted()).toEqual(["Rename the expiry constants"])
-    live.set(liveAtom, (data) => ({
-      ...data,
-      units: data.units!.filter((unit) => unit.id === EXPIRED_UNIT_ID),
-    }))
-    await waitFor(() =>
-      expect(highlighted()).toEqual(["Expired links refuse new sessions"])
-    )
-    await expect(screen.getAllByRole("option")).toHaveLength(1)
+    await expect(highlighted()).toEqual([third])
+
+    await show(reversed)
+    await expect(highlighted(), "It moves with its row").toEqual([third])
+    await userEvent.keyboard("{ArrowDown}")
+    await expect(highlighted(), "Arrows go on from there").toEqual([second])
+    await show(reversed.filter((unit) => unit.title !== second))
+    await expect(highlighted(), "Its row left").toEqual([third])
+    await show(units.filter((unit) => unit.title === second))
+    await expect(highlighted(), "It left with others").toEqual([second])
+
+    await show(units)
+    await userEvent.keyboard("{Home}")
+    await expect(input).toHaveProperty("selectionStart", 0)
+    await userEvent.keyboard("{End}")
+    await expect(input).toHaveProperty("selectionStart", EXPIRY_PATH.length)
+    await expect(highlighted(), "Only the caret moved").toEqual([second])
+    await userEvent.keyboard(" ")
+    await expect(highlighted(), "A new search").toEqual([first])
+    await userEvent.keyboard("{Backspace}{ArrowDown}")
+    // The two ways a browser says an input method takes a press, on simulated events: no input method runs here.
+    for (const taken of [{ isComposing: true }, { keyCode: 229 }]) {
+      for (const key of ["ArrowDown", "Enter", "k"])
+        await expect(
+          fireEvent.keyDown(input, { key, metaKey: key === "k", ...taken }),
+          `${key} is left to the input method, ${JSON.stringify(taken)}`
+        ).toBe(true)
+      await fireEvent.keyDown(input, { key: "Escape", ...taken })
+      await expect(highlighted(), "Find stays as it was").toEqual([second])
+    }
     await expect(input).toHaveValue(EXPIRY_PATH)
+    await expect(opened).not.toHaveBeenCalled()
+
+    await show([])
+    await expect(highlighted()).toEqual([])
+    await expect(input).toHaveAttribute("aria-expanded", "false")
+    await userEvent.keyboard("{Enter}")
+    await expect(opened).not.toHaveBeenCalled()
+    await show(units.filter((unit) => unit.id === EXPIRED_UNIT_ID))
+    await expect(highlighted()).toEqual([first])
+    await expect(input).toHaveValue(EXPIRY_PATH)
+    await expect(input).toHaveFocus()
     await userEvent.keyboard("{Enter}")
     await expect(opened.mock.calls).toEqual([
       [{ to: "unit", unitId: EXPIRED_UNIT_ID }],

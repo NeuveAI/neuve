@@ -49,7 +49,9 @@ Choose **Find**, press **Command+K** on Mac or press **Ctrl+K** elsewhere. In Ac
 
 On Reviews, Find searches the published batches on the current page by batch or review title. On an overview, it starts with every lane in the batch. On the desk, files in the open diff precede the batch's units. Batches in the same review follow the units. Links to other pages such as Settings come last.
 
-[`findQueryAtom`](../../../apps/neuve-web/packages/ui/src/neuve/shared/find.tsx) holds the query while Find is open. An empty string lists everything on offer. Closing Find sets it to `null`. The page supplies the groups on each render, and Base UI Autocomplete keeps the highlighted result in view.
+[`findQueryAtom`](../../../apps/neuve-web/packages/ui/src/neuve/shared/find.tsx) holds the query while Find is open. An empty string lists everything on offer. Closing Find sets it to `null`. The page supplies the groups on each render.
+
+Typing highlights the first match. If a new review arrives above the highlighted result, the highlight follows that result. If it disappears, Find highlights the first remaining match. With no matches, Enter does nothing.
 
 ```mermaid
 stateDiagram-v2
@@ -67,14 +69,14 @@ stateDiagram-v2
 | Stage | Receives | Produces | Passes on | What changes the path |
 | --- | --- | --- | --- | --- |
 | Project | The batch's units and Git's file names | Each listed unit's title, lane and distinct owned paths | The overview and desk | A rename uses the path shown in the diff. Separate units can own lines in the same file |
-| Match | The current page and the query | Each result once, with title matches first in each group | The arrow keys move the selection | A unit's title and any one of its paths can match the words together. With no matches, Enter does nothing |
+| Match | The current page and the query | Each result once, with title matches first in each group | The arrow keys move the selection | A unit's title and any one of its paths can match the words together |
 | Open | A click or Enter | A file in the open diff or a link | The diff or the router | Escape closes Find without leaving the page or acting on the review |
 
 | Behaviour | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- |
 | A path finds every unit that owns changes there, once per unit | A renamed file has the same path on the overview and desk, even with a different unit open | [The real Git rename case](../../../apps/neuve-web/apps/web/src/server/desk-diff-files.test.ts) and [the shared file across lanes](../../../apps/neuve-web/apps/web/src/server/lane-facts.test.ts) | `unitFiles` and `listedUnit` in [`projection.ts`] |
 | The current page comes first, even after a live update | A path can find several units. A unit that disappears can no longer be selected | [The matching tests](../../../apps/neuve-web/packages/ui/test/shared/find-matches.test.ts) check order and duplicates. [The Find stories](../../../apps/neuve-web/packages/ui/src/neuve/shared/find.stories.tsx) change the page data with Find open | [The header](../../../apps/neuve-web/packages/ui/src/neuve/shared/app-header.tsx) adds global links after the page's groups. [`findMatches`](../../../apps/neuve-web/packages/ui/src/neuve/shared/find-matches.ts) derives results from those groups and the current query |
-| A unit opens on the desk. A file opens in the current diff | The file scrolls into view at the same address. Escape returns focus without deciding anything | [The built desk in Chrome](../../../apps/neuve-web/apps/web/browser/open-pages.test.ts) follows links, checks the file's position and keeps an unfinished request for changes | [Find](../../../apps/neuve-web/packages/ui/src/neuve/shared/find.tsx) opens a [page link](../../../apps/neuve-web/packages/ui/src/neuve/shared/nav-link.tsx) or sends a file to `landOnAtom` in [`landing.ts`] |
+| A unit opens on the desk. A file opens in the current diff | The file scrolls into view at the same address. Escape returns focus without deciding anything | [The built desk in Chrome](../../../apps/neuve-web/apps/web/browser/open-pages.test.ts) opens the highlighted review after a new one arrives, checks the file's position and keeps an unfinished request for changes | [Find](../../../apps/neuve-web/packages/ui/src/neuve/shared/find.tsx) opens a [page link](../../../apps/neuve-web/packages/ui/src/neuve/shared/nav-link.tsx) or sends a file to `landOnAtom` in [`landing.ts`] |
 
 ## Starting a review from the Reviews list
 

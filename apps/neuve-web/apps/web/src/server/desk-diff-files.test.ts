@@ -28,7 +28,7 @@ import { deskLoad, overviewLoad, recordLineComment } from "./desk.server"
 import { writeRecords } from "./records.server"
 
 // Loaded at run time only: the harness's own project typechecks its fixtures.
-const harnessFixture: string =
+const harnessFixture =
   "../../../../../../packages/harness/tests/fixtures/pi-review"
 const { runReview, toolTurn } = await import(harnessFixture)
 
@@ -171,10 +171,16 @@ const pages = () =>
   )
 
 const shownFile = async (path: string) => {
-  for (const page of await pages()) {
+  const loaded = await pages()
+  for (const page of loaded) {
     const file = page.data.files.find((entry) => entry.path === path)
     if (file)
-      return { ...page, file, revision: file.responsibility!.revisionId }
+      return {
+        ...page,
+        file,
+        revision: file.responsibility!.revisionId,
+        loaded,
+      }
   }
   throw new Error(`no unit page shows ${path}`)
 }
@@ -214,11 +220,8 @@ test("a file ending in a lone CR loads and keeps a line comment", async () => {
 })
 
 test("the overview and desk list a renamed file once by its displayed path", async () => {
-  const loaded = await pages()
   const path = "src/new-name.ts"
-  const { data, unitId } = loaded.find((page) =>
-    page.data.files.some((file) => file.path === path)
-  )!
+  const { data, unitId, loaded } = await shownFile(path)
   const otherDesk = loaded.find((page) => page.unitId !== unitId)!.data
   const overview = await overviewLoad(undefined)
   if (overview.status !== "ready") throw new Error(overview.status)
@@ -236,7 +239,7 @@ test("the overview and desk list a renamed file once by its displayed path", asy
     overview.data.units?.find((unit) => unit.id === unitId)?.paths
   ).toEqual([path])
   expect(
-    otherDesk.batchUnits?.find((unit) => unit.id === unitId)?.paths
+    otherDesk.batchUnits.find((unit) => unit.id === unitId)?.paths
   ).toEqual([path])
 })
 

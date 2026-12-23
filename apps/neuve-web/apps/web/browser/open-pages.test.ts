@@ -72,9 +72,10 @@ const MOD = process.platform === "darwin" ? 4 : 2
 const FIELD = `document.querySelector("[role=dialog] [role=combobox]")`
 /** Each result's title, its first line. */
 const ROWS = `[...document.querySelectorAll("[role=option]")].map((row) => row.innerText.split("\\n")[0])`
-/** The row holding `text` is the one Enter opens. */
+/** The result the field announces as highlighted: the one Enter opens. */
+const ACTIVE = `document.getElementById(${FIELD}?.getAttribute("aria-activedescendant"))`
 const highlighted = (text: string) =>
-  `document.querySelector("[role=option][data-highlighted]")?.textContent.includes(${JSON.stringify(text)})`
+  `${ACTIVE}?.ariaSelected === "true" && ${ACTIVE}.textContent.includes(${JSON.stringify(text)})`
 /** A batch overview has settled, with Find closed. */
 const BATCH = `${SETTLED} && !${FIELD} && location.pathname.includes("/batch/")`
 /** The desk of the unit titled `title` has settled, with Find closed. */
@@ -368,8 +369,6 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
     }
     expect(read("combobox")).toEqual(["Find", true, "list"])
     expect(read("listbox")[0]).toBe("Results")
-    const ANNOUNCED = `document.getElementById(${FIELD}.getAttribute("aria-activedescendant"))?.innerText`
-    expect(await tab.evaluate<string>(ANNOUNCED)).toStartWith("Links expire")
     const CLOSE = `document.activeElement.getAttribute("aria-label") === "Close Find"`
     await press("Tab", 9)
     await tab.until(CLOSE, "Tab leaves the field for the close button")
@@ -380,7 +379,7 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
     )
     await press("ArrowDown", 40)
     await tab.until(
-      `${highlighted("Dates take a time zone")} && ${ANNOUNCED}.startsWith("Dates take a time zone")`,
+      highlighted("Dates take a time zone"),
       "an arrow moves the highlight, and what is announced"
     )
     await press("Enter", 13)
@@ -427,8 +426,9 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
     const units = [
       { title: "Keys rotate", lane: "human-required", paths, lines: 20 },
     ]
+    await repository.land(units)
     const cycle = await repository.land(units)
-    landed += 1
+    landed += 2
     const { tab, press, type, search, find } = await openToFind()
 
     await tab.evaluate(
@@ -453,14 +453,38 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
     await search("Review")
     const listed = await tab.evaluate<string[]>(ROWS)
     expect(listed).not.toContain("Reviews")
+    const first = await tab.evaluate<string>(`${ACTIVE}.pathname`)
     await repository.land(units)
     landed += 1
     await tab.until(
       `${ROWS}.length === ${listed.length + 1} && ${FIELD}.value === "Review"`,
       "a review landing while Find is open joins its results"
     )
+    const links = await tab.evaluate<string[]>(
+      `[...document.querySelectorAll("[role=option]")].map((row) => row.pathname)`
+    )
+    expect(links.indexOf(first)).toBe(1)
+    expect(await tab.evaluate<string>(`${ACTIVE}.pathname`)).toBe(first)
+    // Sent together, as presses queue while a page is busy.
+    await Promise.all([
+      press("ArrowDown", 40),
+      press("ArrowDown", 40),
+      press("ArrowUp", 38),
+    ])
+    const address = links[2]
+    await tab.until(
+      `${ACTIVE}.pathname === ${JSON.stringify(address)}`,
+      "quick arrows each move one review"
+    )
+    await repository.land(units)
+    landed += 1
+    await tab.until(
+      `${ROWS}.length === ${listed.length + 2}`,
+      "another review joins above the one moved to"
+    )
     await press("Enter", 13)
-    await tab.until(BATCH, "the review that landed opens")
+    await tab.until(BATCH, "Enter opens a review")
+    expect(await tab.evaluate<string>("location.pathname")).toBe(address)
 
     await search("src/keys")
     expect(await tab.evaluate<string[]>(ROWS)).toEqual(["Keys rotate"])
@@ -475,6 +499,31 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
     expect(await tab.evaluate<string>("location.href")).toBe(batch)
     await press("Escape", 27)
     await tab.until(`!${FIELD}`, "Escape closes Find")
+
+    await search("settings")
+    const POINT = `(({ x, y }) => ({ x: x + 20, y: y + 10 }))(${ACTIVE}.getBoundingClientRect())`
+    // A page still arriving takes no press.
+    await tab.until(
+      `(({ x, y }) => document.elementFromPoint(x, y)?.closest("[role=option]"))(${POINT})`,
+      "the pointer reaches the result"
+    )
+    await tab.evaluate(
+      `addEventListener("click", (event) => { window.__toBrowser = !event.defaultPrevented }, { once: true })`
+    )
+    const at = await tab.evaluate<{ x: number; y: number }>(POINT)
+    for (const step of ["mousePressed", "mouseReleased"])
+      await tab.send("Input.dispatchMouseEvent", {
+        type: step,
+        ...at,
+        button: "left",
+        clickCount: 1,
+        modifiers: MOD,
+      })
+    await tab.until(
+      `!${FIELD} && window.__toBrowser`,
+      "a click for a new tab is left to the browser, and closes Find"
+    )
+    expect(await tab.evaluate<string>("location.href")).toBe(batch)
 
     await search("settings")
     await tab.evaluate(`document.querySelector("[role=option]").click()`)

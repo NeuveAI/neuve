@@ -25,7 +25,7 @@ A compiled `neuve workspace` serves the review desk built beside the binary. `bu
 
 [The local Bun server](apps/web/serve.ts) follows Start's [custom Bun hosting contract](https://tanstack.com/start/latest/docs/framework/react/guide/hosting#production-server-with-bun): it serves the built server's `fetch` and client files, binds loopback port zero, and announces its address to the launcher over IPC. Startup sends no health requests and does not poll. Competing build launchers wait on a local socket notification. Each project retains its own process for `NEUVE_REPOSITORY`. Runtime workspace packages stay external so the harness finds its parser and semantic worker beside its own sources. Both the dev and built servers refuse foreign Host headers. This launcher is local only; hosted deployment remains open.
 
-[Find](packages/ui/src/neuve/shared/find.tsx) imports Base UI in the [UI package](packages/ui/package.json). The [web app](apps/web/package.json) also declares it so Vite leaves a package import for the [desk builder](../neuve-cli/scripts/build-desk.ts). Bun can then bundle Base UI and React together. The [installed desk test](../neuve-cli/tests/review-desk.test.ts) opens the page outside the workspace, where there are no packages to load at runtime.
+The [UI package](packages/ui/package.json) declares Downshift for [Find](packages/ui/src/neuve/shared/find.tsx). The [desk builder](../neuve-cli/scripts/build-desk.ts) packages the app with its dependencies. The [installed desk test](../neuve-cli/tests/review-desk.test.ts) checks that the result serves a repository outside the workspace without Bun on the path.
 
 ## What the pages show
 
