@@ -45,8 +45,12 @@ def available():
 class InvalidGuest(ValueError):
     """Only a damaged per-chat record may be isolated from the rest of the inventory."""
 
-    def __init__(self, path, record):
-        super().__init__(f"Cannot verify {path.name}: invalid {record}. Keep the guest disk for recovery.")
+    def __init__(self, path, record, reason="invalid"):
+        super().__init__(f"Cannot verify {path.name}: {reason} {record}. Keep the guest disk for recovery.")
+
+
+class ForcedStop(ValueError):
+    """The pidfd confirmed exit after escalation. Retain the disk for verification."""
 
 
 def identity(name, spec):
@@ -63,7 +67,9 @@ def machine(path):
         spec = json.loads((path / "machine.json").read_bytes())
         identity(path.name, spec)
         return spec
-    except (FileNotFoundError, ValueError, RecursionError) as error:
+    except PermissionError as error:
+        raise InvalidGuest(path, "machine.json", "unreadable") from error
+    except (FileNotFoundError, IsADirectoryError, ValueError, RecursionError) as error:
         raise InvalidGuest(path, "machine.json") from error
 
 
@@ -73,6 +79,8 @@ def guest_pid(path):
         raw = (path / "pid").read_bytes()
     except FileNotFoundError:
         return None
+    except (PermissionError, IsADirectoryError) as error:
+        raise InvalidGuest(path, "pid", "unreadable") from error
     if not re.fullmatch(rb"[1-9][0-9]{0,6}\n?", raw):
         raise InvalidGuest(path, "pid")
     return int(raw)
@@ -270,9 +278,13 @@ def start(path, owner):
             subprocess.run(master, cwd=path, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                            stderr=log, timeout=130, check=True)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-            stop(path)
             log.seek(0)
-            raise ValueError("Guest boot failed: " + log.read(1024).decode(errors="replace")) from error
+            message = "Guest boot failed: " + log.read(1024).decode(errors="replace").strip()
+            try:
+                stop(path)
+            except ForcedStop as forced:
+                raise ForcedStop(f"{message} {forced}") from error
+            raise ValueError(message) from error
     vm = process(path)
     if vm is None:
         raise ValueError("Guest exited during boot")
@@ -311,7 +323,7 @@ def stop(path, fd=None):
                 signal.pidfd_send_signal(fd, signal.SIGKILL)
                 if not select.select([fd], [], [], 5)[0]:
                     raise ValueError("Guest failed to stop, retaining its disk")
-            raise ValueError("Guest needed a forced stop. Keep the guest disk and verify its drafts.")
+            raise ForcedStop("Guest needed a forced stop. Keep the guest disk and verify its drafts.")
     finally:
         os.close(fd)
 
@@ -410,5 +422,8 @@ if __name__ == "__main__":
     except InvalidGuest as error:
         print(error, file=sys.stderr)
         sys.exit(3)
+    except ForcedStop as error:
+        print(error, file=sys.stderr)
+        sys.exit(4)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         sys.exit(str(error))
