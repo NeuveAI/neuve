@@ -35,7 +35,9 @@ mock.module("../src/host", () => ({
 	},
 	onOpen: () => () => {},
 }));
-mock.module("../src/agent-avatar", () => ({ useAgentAvatar: () => "" }));
+// The panel asks for the agent's picture once each time it draws.
+let draws = 0;
+mock.module("../src/agent-avatar", () => ({ useAgentAvatar: () => (draws++, "") }));
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { publish } = await import("../src/details");
@@ -157,4 +159,19 @@ test("two tabs on one plan keep their own send, and a tab opened again starts af
 	await open([comment()]);
 	expect(lines()).toEqual([false, false]);
 	act(() => root!.unmount());
+});
+
+// Why: the channel around the tab draws again for facts the tab does not read, such as a changed
+// setting, and reads its own information again. Either would draw a long plan for nothing.
+test("the tab does not draw for the channel around it, or for details it does not show", async () => {
+	const channel = { id: CHANNEL, owner: "me" } as never;
+	await open([comment()]);
+	await act(async () => root!.render(<PlanPanel channel={channel} chat={1} user="me" />));
+	draws = 0;
+	await act(async () => root!.render(<PlanPanel channel={channel} chat={1} user="me" />));
+	expect(draws).toBe(0);
+	act(() => publish(CHANNEL, { isolated: true }));
+	expect(draws).toBe(0);
+	event([], []);
+	expect(draws).toBeGreaterThan(0);
 });

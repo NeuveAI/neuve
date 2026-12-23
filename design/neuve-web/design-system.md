@@ -376,7 +376,7 @@ These hold for the desk and for Ace. [The lint rule](../../apps/neuve-web/packag
 
 - **A part's own state belongs to that copy of the part.** Make its atoms inside it, with `useMemo(() => atom(…), [])`. An atom made at the top of a file is one value for the whole page: two split tabs would share it, and it would still hold its last value when the part opens again. Atoms made in the part go when it does.
 - **One state is one atom.** Values that only make sense together, such as sending, failed and why, are one atom that holds one named state at a time.
-- **What the host tells Ace** is read with `useHostFact`, one atom per fact, all in [`host-facts.ts`](../../apps/app/src/host-facts.ts). Read only the facts the part shows: it draws again when one of those changes and not for the others.
+- **What the host tells Ace** is read with `useHostFact`, one atom per fact, all in [`host-facts.ts`](../../apps/app/src/host-facts.ts). Read only the facts the part shows: it draws again when one of those changes and not for the others. A parent that draws takes its children with it, so a panel inside the channel is also wrapped in `memo`.
 - **A shared part** in [`packages/ui`](../../packages/ui) takes its values and actions from outside. It imports nothing from the app or its host.
 - **A write before the part has mounted** can be missed: `useAtomValue` subscribes after the first draw and does not look again. Where something outside React can write that early, read with `useAtomValueRawSync` from `jotai/react`, as `useHostFact` does.
 

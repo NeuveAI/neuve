@@ -1,5 +1,5 @@
 import { atom, useAtom } from "jotai";
-import { useEffect, useMemo } from "react";
+import { memo, useEffect, useMemo } from "react";
 
 import type { PlanComment, PlanCommentsSent, Request } from "@ace/channel/protocol";
 import type { Listing } from "@ace/host/protocol";
@@ -7,7 +7,7 @@ import { NOT_ALLOWED_TO_APPROVE, type PlanCommentActions, type PlanSelection, Pl
 
 import { useAgentAvatar } from "../agent-avatar";
 import { usePlanReturn } from "../composer-mode";
-import { useDetails } from "../details";
+import { useDetail } from "../details";
 import { host } from "../host";
 import { peopleFact, statusFact, useHostFact } from "../host-facts";
 import { planView } from "../plan-card";
@@ -40,9 +40,14 @@ const tabState = () => ({
 
 const NEWER = "The plan changed; its new version is loading";
 
-/** The chat's plan, at `plan` or its newest, read through the channel since its file is the host's. */
-export function Plan({ channel, chat, user, plan }: Props) {
-	const { plans, planComments, shared } = useDetails(channel.id);
+/**
+ * The chat's plan, at `plan` or its newest, read through the channel since its file is the host's.
+ * It draws for what it reads and is given, not each time the channel around it draws.
+ */
+export const Plan = memo(function Plan({ channel, chat, user, plan }: Props) {
+	const plans = useDetail(channel.id, "plans");
+	const planComments = useDetail(channel.id, "planComments");
+	const shared = useDetail(channel.id, "shared");
 	const agentAvatar = useAgentAvatar();
 	const tab = useMemo(tabState, []);
 	const [loaded, setLoaded] = useAtom(tab.loaded);
@@ -148,7 +153,7 @@ export function Plan({ channel, chat, user, plan }: Props) {
 				: undefined}
 		/>
 	);
-}
+});
 
 /** The comments a send carried, as the channel last showed them. */
 function carried(comments: PlanComment[], ids: string[]) {
