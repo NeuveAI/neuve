@@ -1,7 +1,7 @@
 /* The syntax and diff palette that code blocks, the editor and diffs share: Neuve's. */
 :root {
-	--syntax-foreground: var(--color-foreground);
-	--syntax-background: var(--color-code);
+	--syntax-foreground: var(--foreground);
+	--syntax-background: var(--code);
 	--syntax-token-comment: var(--nv-syn-cm);
 	--syntax-token-keyword: var(--nv-syn-kw);
 	--syntax-token-string: var(--nv-syn-st);

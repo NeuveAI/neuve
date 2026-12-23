@@ -217,7 +217,7 @@ function workspace(channel: Listing, channels: Listing[]): string | undefined {
 function StoppedCloud({ className }: { className?: string }) {
 	return (
 		<Badge
-			style={{ "--badge-color": "var(--color-muted-foreground)", "--s": "5px" } as CSSProperties}
+			style={{ "--badge-color": "var(--muted-foreground)", "--s": "5px" } as CSSProperties}
 		>
 			<IconCloud className={className} />
 		</Badge>

@@ -30,6 +30,22 @@ test.each([
   expect(declared(css).filter((name) => shared.has(name))).toEqual([]);
 });
 
+test("Ace's own rules name the sheet's variables, not Tailwind's", () => {
+  // Tailwind writes a --color-* variable only when a class happens to need it.
+  const rules = [
+    "shadcn.css",
+    "styles/syntax.css",
+    "components/blocks/blocks.css",
+    "components/rich-text/rich-text.css",
+    "components/composer/composer.css",
+  ];
+  for (const file of rules)
+    expect([file, read(`packages/ui/src/${file}`)]).not.toEqual([
+      file,
+      expect.stringContaining("var(--color-"),
+    ]);
+});
+
 test("the first paint is the shell's colour", () => {
   const [, light, dark] = colours.match(
     /--nv-raised:\s*light-dark\(\s*(#\w+),\s*(#\w+)\s*\)/,

@@ -34,7 +34,7 @@ function ImageView(
 					inlineSize: fit,
 					maxInlineSize: "100%",
 					blockSize: height,
-					background: "linear-gradient(135deg, var(--color-muted) 0%, var(--color-border) 100%)",
+					background: "linear-gradient(135deg, var(--muted) 0%, var(--border) 100%)",
 				}}
 			>
 				<span className="text-xs text-muted-foreground">{alt} ({w}×{h})</span>

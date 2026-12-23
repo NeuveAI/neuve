@@ -34,7 +34,7 @@ function Badge({
 			className={cn(
 				"group/badge relative inline-grid contain-layout",
 				"[--s:7px] [--g:calc(var(--s)*0.375)] [--f:calc(var(--s)*0.125)] [--c:calc(var(--s)/2)] [--r:calc(var(--c)+var(--g))]",
-				"[--badge-color:var(--color-accent)]",
+				"[--badge-color:var(--accent)]",
 				className,
 			)}
 			{...props}

@@ -17,7 +17,7 @@
 			margin: 0.25rem 0;
 			padding: 0.5rem 0.75rem;
 			border-radius: var(--radius-md);
-			background: var(--color-code);
+			background: var(--code);
 			font-family: var(--font-mono);
 			font-size: 0.8125rem;
 			line-height: 1.6;
@@ -40,17 +40,17 @@
 		}
 
 		.mention-suggest {
-			color: var(--color-primary);
+			color: var(--primary);
 		}
 
 		.document-suggest {
-			color: var(--color-primary);
+			color: var(--primary);
 		}
 	}
 
 	.ProseMirror .is-empty::before {
 		content: attr(data-placeholder);
-		color: var(--color-muted-foreground);
+		color: var(--muted-foreground);
 		pointer-events: none;
 		position: absolute;
 	}

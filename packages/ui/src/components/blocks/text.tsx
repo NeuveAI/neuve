@@ -34,7 +34,7 @@ function codeStyle(fonts: FontConfig): CSSProperties {
 	return {
 		paddingInline: INLINE_CODE_PADDING,
 		borderRadius: "var(--radius-sm)",
-		background: "var(--color-muted)",
+		background: "var(--muted)",
 		font: fonts.codeFont,
 		lineHeight: 1,
 		whiteSpace: "nowrap",

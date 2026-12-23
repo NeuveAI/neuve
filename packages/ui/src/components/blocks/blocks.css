@@ -6,8 +6,8 @@
 .content {
 	--content-table-border: color-mix(
 		in oklch,
-		var(--color-border) 82%,
-		var(--color-muted-foreground)
+		var(--border) 82%,
+		var(--muted-foreground)
 	);
 
 	&,
@@ -16,7 +16,7 @@
 	}
 
 	&.thinking {
-		color: var(--color-muted-foreground);
+		color: var(--muted-foreground);
 	}
 
 	p {
@@ -41,7 +41,7 @@
 	}
 
 	a {
-		color: var(--color-primary);
+		color: var(--primary);
 		text-decoration: underline;
 		text-underline-offset: 0.125rem;
 	}
@@ -64,8 +64,8 @@
 	blockquote {
 		margin: 0;
 		padding-inline-start: 0.5rem; /* QUOTE_INDENT */
-		border-inline-start: 2px solid var(--color-border); /* QUOTE_BORDER */
-		color: var(--color-muted-foreground);
+		border-inline-start: 2px solid var(--border); /* QUOTE_BORDER */
+		color: var(--muted-foreground);
 		font: inherit;
 		line-height: inherit;
 	}
@@ -97,8 +97,8 @@
 
 	th {
 		font-weight: 600;
-		color: var(--color-foreground);
-		background: color-mix(in oklch, var(--color-muted) 40%, transparent);
+		color: var(--foreground);
+		background: color-mix(in oklch, var(--muted) 40%, transparent);
 	}
 
 	tr:last-child > th,
@@ -123,8 +123,8 @@
 		background: linear-gradient(
 			to bottom,
 			transparent calc(50% - 0.5px),
-			color-mix(in oklch, var(--color-border) 70%, transparent) calc(50% - 0.5px),
-			color-mix(in oklch, var(--color-border) 70%, transparent) calc(50% + 0.5px),
+			color-mix(in oklch, var(--border) 70%, transparent) calc(50% - 0.5px),
+			color-mix(in oklch, var(--border) 70%, transparent) calc(50% + 0.5px),
 			transparent calc(50% + 0.5px)
 		);
 	}
@@ -132,7 +132,7 @@
 	code {
 		padding-inline: 2px;
 		border-radius: var(--radius-sm);
-		background: var(--color-code);
+		background: var(--code);
 		font-family: var(--font-mono);
 	}
 
@@ -149,8 +149,8 @@
 		font-size: 0.75rem;
 		line-height: 1;
 		font-weight: 600;
-		background: color-mix(in oklch, var(--color-primary) 15%, transparent);
-		color: var(--color-primary);
+		background: color-mix(in oklch, var(--primary) 15%, transparent);
+		color: var(--primary);
 		vertical-align: middle;
 		translate: 0 -0.0625rem;
 		user-select: text;
@@ -173,8 +173,8 @@
 		padding: 0.0625rem 0.375rem;
 		border: 0;
 		border-radius: var(--radius-sm);
-		background: color-mix(in oklch, var(--color-primary) 12%, transparent);
-		color: var(--color-primary);
+		background: color-mix(in oklch, var(--primary) 12%, transparent);
+		color: var(--primary);
 		font-family: inherit;
 		font-size: 0.75rem;
 		font-weight: 600;
@@ -190,7 +190,7 @@
 		transition: background-color 150ms;
 
 		&:hover {
-			background: color-mix(in oklch, var(--color-primary) 20%, transparent);
+			background: color-mix(in oklch, var(--primary) 20%, transparent);
 		}
 	}
 

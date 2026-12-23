@@ -31,38 +31,38 @@ const ACTIVE_ICON = "group-data-[status=active]/row:text-current/80";
  */
 function resolveBadge(data: SidebarRow): { show: boolean; pulse: boolean; color?: string; plan?: true } {
 	if (data.connection === "error") {
-		return { show: true, pulse: false, color: "var(--color-destructive)" };
+		return { show: true, pulse: false, color: "var(--destructive)" };
 	}
 	// The channel's host is asleep or away: expected, not a fault.
 	if (data.connection === "offline") {
-		return { show: true, pulse: false, color: "var(--color-muted-foreground)" };
+		return { show: true, pulse: false, color: "var(--muted-foreground)" };
 	}
 	if (data.connection === "reconnecting") {
-		return { show: true, pulse: true, color: "var(--color-warning)" };
+		return { show: true, pulse: true, color: "var(--warning)" };
 	}
 	// Transport is up but the session hasn't answered yet (resuming/rehydrating). Calm,
 	// neutral pulse — "starting up", not a problem and not yet healthy/green.
 	if (data.connection === "warming") {
-		return { show: true, pulse: true, color: "var(--color-muted-foreground)" };
+		return { show: true, pulse: true, color: "var(--muted-foreground)" };
 	}
 	if (data.stopped) {
-		return { show: true, pulse: false, color: "var(--color-muted-foreground)" };
+		return { show: true, pulse: false, color: "var(--muted-foreground)" };
 	}
 	// A plan's state lasts until it changes, where unread activity ends once the row is opened.
 	// Merge's own colour, since the unread dot is already green.
-	if (data.plans?.ready) return { show: true, pulse: false, color: "var(--color-merged)", plan: true };
+	if (data.plans?.ready) return { show: true, pulse: false, color: "var(--merged)", plan: true };
 	if (data.plans?.humanRequired) return { show: true, pulse: false, color: "var(--review-req)", plan: true };
 	if (data.unreadCount > 0 && data.pr?.state === "draft") {
-		return { show: true, pulse: false, color: "var(--color-muted-foreground)" };
+		return { show: true, pulse: false, color: "var(--muted-foreground)" };
 	}
 	if (data.unreadCount > 0 && data.pr?.state === "closed") {
-		return { show: true, pulse: false, color: "var(--color-destructive)" };
+		return { show: true, pulse: false, color: "var(--destructive)" };
 	}
 	if (data.unreadCount > 0 && data.pr?.state === "merged") {
-		return { show: true, pulse: false, color: "var(--color-merged)" };
+		return { show: true, pulse: false, color: "var(--merged)" };
 	}
 	if (data.unreadCount > 0 && data.pr?.state === "open") {
-		return { show: true, pulse: false, color: "var(--color-accent)" };
+		return { show: true, pulse: false, color: "var(--accent)" };
 	}
 	if (data.unreadCount > 0) return { show: true, pulse: false };
 	return { show: false, pulse: false };

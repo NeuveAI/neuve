@@ -52,8 +52,8 @@
 }
 
 @utility text-shimmer {
-	--text-shimmer-base: var(--color-muted-foreground);
-	--text-shimmer-highlight: var(--color-foreground);
+	--text-shimmer-base: var(--muted-foreground);
+	--text-shimmer-highlight: var(--foreground);
 
 	animation: text-shimmer 1.6s linear infinite;
 	background-image: linear-gradient(
@@ -353,7 +353,7 @@
 	}
 
 	::selection {
-		background: var(--color-selection);
+		background: var(--selection);
 	}
 }
 

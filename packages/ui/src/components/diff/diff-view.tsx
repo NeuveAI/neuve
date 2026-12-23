@@ -192,13 +192,13 @@ function option(view: DiffViewMode): CodeViewOptions<undefined> {
 				--diffs-line-height: 20px;
 				--diffs-gap-fallback: 0px;
 				--diffs-bg-buffer-override: transparent;
-				--diffs-bg-separator-override: var(--color-background);
-				--diffs-bg-context-override: color-mix(in oklch, var(--color-code), transparent 18%);
-				--diffs-bg-context-gutter-override: color-mix(in oklch, var(--color-code), transparent 8%);
-				--diffs-bg-addition-override: color-mix(in oklch, var(--color-accent), transparent 82%);
-				--diffs-bg-deletion-override: color-mix(in oklch, var(--color-destructive), transparent 84%);
-				--diffs-addition-color-override: var(--color-accent);
-				--diffs-deletion-color-override: var(--color-destructive);
+				--diffs-bg-separator-override: var(--background);
+				--diffs-bg-context-override: color-mix(in oklch, var(--code), transparent 18%);
+				--diffs-bg-context-gutter-override: color-mix(in oklch, var(--code), transparent 8%);
+				--diffs-bg-addition-override: color-mix(in oklch, var(--accent), transparent 82%);
+				--diffs-bg-deletion-override: color-mix(in oklch, var(--destructive), transparent 84%);
+				--diffs-addition-color-override: var(--accent);
+				--diffs-deletion-color-override: var(--destructive);
 			}
 
 			[data-code] {
@@ -213,7 +213,7 @@ function option(view: DiffViewMode): CodeViewOptions<undefined> {
 				padding-inline: 0;
 				overflow: hidden;
 				border-block-end: 0;
-				box-shadow: inset 0 -1px var(--color-border);
+				box-shadow: inset 0 -1px var(--border);
 			}
 
 			slot[name='header-custom']::slotted(*) {
@@ -222,7 +222,7 @@ function option(view: DiffViewMode): CodeViewOptions<undefined> {
 			}
 
 			[data-diffs-header][data-sticky] {
-				background-color: color-mix(in oklch, var(--color-popover), transparent 4%);
+				background-color: color-mix(in oklch, var(--popover), transparent 4%);
 			}
 		`,
 	};
