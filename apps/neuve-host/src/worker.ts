@@ -139,6 +139,7 @@ const isolated = isolatesRoot ? isolates({
 			log("info", "isolate.arrived", { chat: arrival.chat, ref: arrival.ref, commits: commits.length, ms: Math.round(performance.now() - started) });
 		},
 		outbox: outbox => forwardOutbox({ ...outbox, project: record.project, channel: id, ...(isolationLanes ? { lanes: isolationLanes } : {}), log,
+			closing: () => exiting,
 			coordinates: chat => channel.coordinates(chat),
 			holder: async (cwd): Promise<number | undefined> => (await channel.laneAt(cwd))?.chat }),
 	},
@@ -263,6 +264,7 @@ async function freeze(): Promise<void> {
 async function exit(kill: boolean, reason: string) {
 	if (exiting) return;
 	exiting = true;
+	const deadline = performance.now() + config.workerCloseTimeoutMs;
 	log("info", "worker.exit", { reason, kill, clients: clients.size });
 	const errors: unknown[] = [];
 	try {
@@ -273,7 +275,7 @@ async function exit(kill: boolean, reason: string) {
 	for (const env of envs.values()) {
 		try { await env.cleanup(BACKGROUND_CONTEXT); } catch (error) { errors.push(error); log("error", "worker.cleanup.failed", failure(error)); }
 	}
-	try { await isolated?.close(); } catch (error) { errors.push(error); log("error", "worker.isolates.close.failed", failure(error)); }
+	try { await isolated?.close(deadline - performance.now()); } catch (error) { errors.push(error); log("error", "worker.isolates.close.failed", failure(error)); }
 	try { await closeSession?.(); } catch (error) { errors.push(error); log("error", "worker.session.close.failed", failure(error)); }
 	recordClose(paths.base, errors);
 	server.close();

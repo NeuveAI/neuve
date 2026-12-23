@@ -357,8 +357,8 @@ export type BuildState =
 	/** The plan was approved while build `to`'s agents were alive, so it went to them and started no one. */
 	| { kind: "delivered"; to: string }
 	/**
-	 * No agent was started: `shared` when people other than the owner may ask the channel's agents,
-	 * `hosted` when the channel has no host that can start plan agents.
+	 * No agent started. At approval, `shared` meant Agent access was on and `hosted` meant
+	 * the channel had no host that could start plan agents.
 	 */
 	| { kind: "unavailable"; reason: "shared" | "hosted" }
 	/**
@@ -372,7 +372,7 @@ export type BuildState =
 	| { kind: "failed"; detail: string };
 
 export function unavailableBuildReason(state: Extract<BuildState, { kind: "unavailable" }>): string {
-	return state.reason === "shared" ? "Plan agents cannot start while Agent access is on." : "This host cannot start plan agents.";
+	return state.reason === "shared" ? "Agent access was on when this plan was approved." : "This host cannot start plan agents.";
 }
 
 /**
@@ -723,7 +723,8 @@ export type Request =
 	/**
 	 * Approve the version `hash` of plan `plan`, as the person read it. Answers with the approved
 	 * `Plan`. Refused for an agent author, a hash the file's bytes no longer have, an unknown plan,
-	 * and a replaced one; approving an approved version again changes nothing.
+	 * and a replaced one. Repeating approval keeps the original approval and can start the
+	 * same plan when Agent access is off or retry a failed start.
 	 */
 	| { op: "plan-approve"; chat?: ChatId; author: string; plan: string; hash: string }
 	// Every plan-comment request refuses an agent author; agents answer with PLAN_COMMENT_TOOL.
@@ -861,6 +862,8 @@ export type Event =
 		entry: EntryId;
 		at: number;
 		author: string;
+		/** The hosted display name saved when the author sent this message. */
+		label?: string;
 		text: string;
 		images?: Image[];
 		files?: TextFile[];

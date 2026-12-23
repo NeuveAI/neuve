@@ -188,7 +188,7 @@ export async function kataVolumes(store: string, name: string, lanes?: string) {
 export async function guestFolder(store: string, name: string, kata: boolean, partial = false) {
 	const base = join(await checkStore(store), name);
 	if (!guestName.test(name) || !privateFolder(base, name)) {
-		throw new Error("Unexpected microVM storage path.");
+		throw new Error("Cannot verify the microVM folder. Check its ownership and permissions.");
 	}
 	if (kata) {
 		for (const part of ["lanes", "cache"]) {

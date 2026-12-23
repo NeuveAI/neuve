@@ -133,7 +133,7 @@ async function leftovers(records: catalog.Listing[], listed: Set<string>, exclus
 			const path = join(store, entry);
 			const phase = entry === name ? pendingGuest(store, name) : undefined;
 			try {
-				if (!privateFolder(path, entry)) throw new Error("Unexpected microVM storage path.");
+				if (!privateFolder(path, entry)) throw new Error("Cannot verify the microVM folder. Check its ownership and permissions.");
 				if (!phase && !await hasGuestData(path)) continue;
 				const info = await lstat(phase ? join(path, "." + phase) : path);
 				const bytes = await allocated(path);
@@ -168,6 +168,14 @@ async function scan(records: catalog.Listing[], exclusive = false): Promise<Inve
 			const failed = new Map<string, string>();
 			let containers: string | undefined;
 			for (const { configuration: { id, labels }, status } of machines) {
+				// KVM cannot supply labels for a damaged guest. Its name can block a start, never authorize cleanup.
+				if (runtime.kvm && status.state === "unavailable") {
+					const chat = Number(id.split("-").pop());
+					if (records.some(r => byId.has(r.id) && r.vmStore === store && isolateName(r.id, chat) === id)) {
+						failed.set(id, "A hosted sandbox could not be verified. Keep its disk and check its guest files.");
+					}
+					continue;
+				}
 				const record = byId.get(labels["neuve.channel"] ?? "");
 				const chat = Number(labels["neuve.chat"]);
 				if (!record || !Number.isSafeInteger(chat) || chat < 1 || String(chat) !== labels["neuve.chat"]

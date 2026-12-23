@@ -1,5 +1,5 @@
 import "./fixtures/memory-secrets";
-import { expect, onTestFinished, test } from "bun:test";
+import { expect, onTestFinished, spyOn, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -10,6 +10,7 @@ import * as catalog from "../src/catalog";
 import { configure } from "../src/host-config";
 import { isolateName, isolates, teardownChannel } from "../src/isolate";
 import { isolateRuntime } from "../src/isolate-runtime";
+import * as runtimes from "../src/isolate-runtime";
 import { cleanupVms, remove } from "../src/manage";
 import { HostRequestSchema } from "../src/parse";
 import { saveVmPreferences } from "../src/preferences";
@@ -416,6 +417,31 @@ esac`, { mode: 0o700 });
 	for (const cli of ["container", "docker"]) await writeFile(join(bin, cli), "#!/bin/sh\nexit 1\n");
 	await expect(checkVmStorage()).rejects.toThrow("Cannot verify");
 	await configureVm({ op: "vm-configure", budgetBytes: null });
+	await checkVmStorage();
+});
+
+test("a KVM guest with unreadable identity blocks a budgeted start without hiding healthy guests", async () => {
+	const { state, project } = await setup();
+	const { id } = catalog.create(project);
+	const runtime = isolateRuntime({ root: state, acceleration: "kvm" });
+	runtime.cli.splice(0, 3, Bun.which("python3")!, "-I", join(import.meta.dir, "../guest/guest.py"));
+	const mock = spyOn(runtimes, "isolateRuntime").mockReturnValue(runtime);
+	onTestFinished(() => mock.mockRestore());
+	const name = isolateName(id, 1);
+	const disk = join(state, "guests", name, "disk.qcow2");
+	await mkdir(dirname(disk), { recursive: true });
+	await writeFile(disk, "work");
+	await writeFile(join(dirname(disk), "machine.json"), JSON.stringify({ name, channel: id, chat: 1, memory: "8G", mounts: [] }));
+	const broken = join(state, "guests", isolateName(id, 2));
+	await mkdir(broken);
+	await writeFile(join(broken, "disk.qcow2"), "only copy");
+	await configureVm({ op: "vm-configure", budgetBytes: 1024 ** 3 });
+	const report = await vmStorage();
+	expect(report.bytes).toBeNull();
+	expect(report.guests.map(guest => guest.chat)).toEqual([1]);
+	await expect(checkVmStorage()).rejects.toThrow("Cannot verify");
+	await rename(broken, join(state, "guests", isolateName("another workspace", 2)));
+	expect((await vmStorage()).bytes).toBe((await stat(disk)).blocks * 512);
 	await checkVmStorage();
 });
 

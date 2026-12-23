@@ -7,6 +7,7 @@ import {
 	type ChatComposerHandle,
 	Facepile,
 	ProjectPicker,
+	type SendPayload,
 	serialize,
 	type SessionSidebarRepo,
 	Tooltip,
@@ -459,16 +460,15 @@ export function Dashboard(
 	const hour = new Date().getHours();
 	const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
 
-	async function start(text?: string) {
+	async function start(doc?: SendPayload["doc"]) {
 		if (busy) return;
 		// Its agent would fail for want of a key; setup keeps the text for sending after.
 		if (unprovided) return onProviders?.();
 		setBusy(true);
 		try {
-			await onCreate(text, () => {
-				const input = composer.current;
-				const doc = input?.get();
-				if (input && doc && serialize(doc) === text) input.clear();
+			const input = composer.current;
+			await onCreate(doc && serialize(doc), () => {
+				if (doc) input?.accepted(doc);
 			}, cloud && place === "cloud", undefined, hosted ? model : undefined);
 		} finally {
 			setBusy(false);
@@ -558,7 +558,7 @@ export function Dashboard(
 						submitBusy={busy}
 						canSend={startable}
 						clearOnSend={false}
-						onSend={({ doc }) => void start(serialize(doc))}
+						onSend={({ doc }) => void start(doc)}
 					/>
 					{hosted && unlisted && (
 						<Notice

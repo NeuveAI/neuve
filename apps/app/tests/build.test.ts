@@ -3,6 +3,15 @@ import { expect, mock, test } from "bun:test";
 import type { Build, BuildAgent, Chat, GithubPull, WorkMessage } from "@ace/channel/protocol";
 import type { Event } from "@ace/ui";
 
+// A card measures the second line it wraps; any width that grows with the text will do.
+Object.assign(globalThis, {
+	OffscreenCanvas: class {
+		getContext() {
+			return { font: "", measureText: (text: string) => ({ width: text.length * 8 }) };
+		}
+	},
+});
+
 mock.module("../src/host", () => ({ host: { channel: async () => undefined }, onOpen: () => () => {} }));
 const { apply } = await import("../src/transcript");
 const { agentAuthor, agentAuthors, buildCards, mentionable, readOnly, workEvents } = await import("../src/build-card");
@@ -216,9 +225,20 @@ test("a plan that cannot start says why on its card", () => {
 	const blocked = (reason: "shared" | "hosted") => card(build({ state: { kind: "unavailable", reason }, agents: [] }));
 	expect(blocked("shared")).toMatchObject({
 		title: "Not started",
-		meta: "Plan agents cannot start while Agent access is on.",
+		meta: "Agent access was on when this plan was approved.",
 	});
 	expect(blocked("hosted")).toMatchObject({ title: "Not started", meta: "This host cannot start plan agents." });
+});
+
+// Why: on a narrow card one truncated line hid the end of the reason. The timeline reserves a card's
+// height before drawing it, so the wrapped line must be counted, and only on the card that wraps.
+test("only the reason a plan has not started wraps on a narrow card", () => {
+	const reason = card(build({ state: { kind: "unavailable", reason: "shared" }, agents: [] }));
+	const grown = (view: typeof reason) => buildCardHeight(view, 240) - buildCardHeight(view, 440);
+	expect(grown(reason)).toBeGreaterThan(0);
+	expect(grown({ ...reason, wrap: false })).toBe(0);
+	expect(grown(card(build({ state: { kind: "paused", reason: "shared" } })))).toBe(0);
+	expect(grown(card(build({ state: { kind: "stopped", by: "a teammate with a long name", at: 0 } })))).toBe(0);
 });
 
 // Why: a held start has no chat yet, and without its row a person cannot see that the plan still

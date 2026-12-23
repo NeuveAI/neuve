@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
 
+import { unavailableBuildReason } from "@ace/channel/protocol";
 import type { Listing } from "@ace/host/protocol";
 
 const ORIGIN = "https://team.example.com";
@@ -164,7 +165,7 @@ class Socket extends EventTarget {
 		asked.push(request);
 		const reply = () => setTimeout(() => {
 			if (this.readyState !== 1) return;
-			if (!ALLOWED.has(request.op) || ["changes", ...refusing].includes(request.request?.op ?? request.op)) return this.push({ id, ok: false, error: because ?? `Refused ${request.request?.op ?? request.op}` });
+			if (!ALLOWED.has(request.op) || ["changes", ...refusing].includes(request.request?.op ?? request.op) || (request.request?.op === "plan" && !planRead(request))) return this.push({ id, ok: false, error: because ?? `Refused ${request.request?.op ?? request.op}` });
 			// As the service does, it takes a new channel's model only while the team offers it.
 			const named = request.op === "create" && request.model as { provider: string; modelId: string } | undefined;
 			if (named && !models.some((model) => model.provider === named.provider && model.modelId === named.modelId)) return this.push({ id, ok: false, error: WITHDRAWAL });
@@ -206,7 +207,7 @@ function answer(request: Asked): unknown {
 		}
 	}
 	const inner = request.request?.op;
-	return inner === "info" ? { chats: [{ id: 1, busy: false }] } : inner === "models" ? models : null;
+	return inner === "info" ? { chats: [{ id: 1, busy: false }] } : inner === "models" ? models : inner === "plan" ? planRead(request) : null;
 }
 
 const native = { fetch: globalThis.fetch, WebSocket: globalThis.WebSocket };
@@ -230,10 +231,12 @@ window.history.replaceState(null, "", `/?channel=${LINKED}#token=${"a".repeat(64
 const { App } = await import("../src/app");
 const { host, refused } = await import("../src/host");
 const { SignIn } = await import("../src/sign-in");
-const { credit } = await import("../src/timeline");
+const { chatNames, credit, toEvents } = await import("../src/timeline");
+const { apply } = await import("../src/transcript");
 const { pulse } = await import("../src/pulse");
 const { placement } = await import("../src/placement");
 const { Dashboard } = await import("../src/dashboard");
+const { EditMessage } = await import("../src/edit-message");
 const { projects } = await import("../src/projects");
 
 const settle = (ms = 60) => act(async () => void await new Promise((resolve) => setTimeout(resolve, ms)));
@@ -405,13 +408,93 @@ test("a refused share says so, still shows the real access and can be tried agai
 	expect(button("Agent access")!.getAttribute("aria-pressed")).toBe("true");
 });
 
+/** Holds the plan tests' plans, since the app remembers a channel's plans for as long as the page lives. */
+const PLANNED = "00000000000000bb";
+const PLAN_HASH = "a".repeat(64);
+const PLAN_TEXT = "Try each export five times.";
+/** A plan ana approved in ben's channel while Agent access was on, so no agent was started for it. */
+const heldBack = () => {
+	const approved = { by: "github-42", at: Date.now() };
+	const plan = { id: "p1", hash: PLAN_HASH, title: "Retry failed exports", call: "c1" };
+	return [
+		{ kind: "message", chat: 1, entry: 1, at: Date.now(), author: "github-42", text: "plan the retries", invoked: true },
+		{ kind: "tool", chat: 1, at: Date.now(), model: "", call: "c1", name: "plan_write", args: {} },
+		{ kind: "result", chat: 1, call: "c1", error: false, text: "Written." },
+		{ kind: "plans", chat: 1, plans: [{ ...plan, state: "approved", written: 0, approved }] },
+		{ kind: "builds", chat: 1, messages: [], builds: [
+			{ id: `1:${PLAN_HASH}`, chat: 1, plan, approved, state: { kind: "unavailable", reason: "shared" }, agents: [] },
+		] },
+	];
+};
+/** Opens ben's channel that holds the plan. */
+async function openPlanned() {
+	said = heldBack();
+	channels = [listing(PLANNED, "retries", "github-2")];
+	await open(`/?channel=${PLANNED}`);
+}
+/** What a plan read gives, or nothing when its channel and chat don't hold that plan. */
+function planRead({ channel, request }: Asked) {
+	const plans = said.flatMap((event) => event.kind === "plans" && event.chat === request!.chat ? event.plans as { id: string; hash: string }[] : []);
+	const plan = channel === PLANNED ? plans.find(({ id }) => id === request!.plan) : undefined;
+	return plan && { hash: plan.hash, text: PLAN_TEXT };
+}
+/** The plan's card in the chat, which the Plan tab shares its name with but not its Open plan button. */
+const planCard = () => [...document.querySelectorAll<HTMLElement>("section[aria-label=Plan]")]
+	.find((card) => [...card.querySelectorAll("button")].some((value) => value.textContent === "Open plan"));
+const startWork = () => [...planCard()?.querySelectorAll("button") ?? []].find((value) => value.textContent === "Start work");
+
+// Why: a teammate's approval never starts work by itself once Agent access is off, so this button is
+// the owner's only way to start the plan both people already agreed on, and a refusal must not end it.
+test("the owner starts the plan a teammate approved, and can try again after a refusal", async () => {
+	member = { user: "github-2", github: "ben" };
+	people = { "github-42": "ana" };
+	shared = false;
+	refusing = ["plan", "plan-approve"];
+	await openPlanned();
+	await until(startWork);
+	expect(planCard()!.textContent).toContain("ana");
+	await act(async () => startWork()!.click());
+	await until(() => document.body.textContent!.includes("Refused plan-approve"));
+	expect(document.body.textContent).toContain("Could not start the plan");
+	asked = [];
+	refusing = ["plan"];
+	await until(startWork);
+	await act(async () => startWork()!.click());
+	await until(() => sent("plan-approve"));
+	expect(sent("plan-approve")!.request).toEqual({ op: "plan-approve", chat: 1, author: "github-2", plan: "p1", hash: PLAN_HASH });
+});
+
+// Why: people decide on a plan from what its tab shows, so a refused read must say so there.
+test("a plan's text loads, and a refused read on the next visit says so", async () => {
+	await openPlanned();
+	await until(() => document.body.textContent!.includes(PLAN_TEXT));
+	await close();
+	refusing = ["plan"];
+	await openPlanned();
+	await until(() => document.querySelector("section[aria-label=Plan] [role=alert]")?.textContent === "Refused plan");
+	expect(document.body.textContent).not.toContain(PLAN_TEXT);
+});
+
+test.each([
+	["the owner while Agent access is on", { user: "github-2", github: "ben" }, true, "You can start it with Agent access off."],
+	["a teammate once it is off", { user: "github-42", github: "ana" }, false, "The channel owner can start it with Agent access off."],
+])("%s reads why the approved plan has not started and who can start it, and is offered no start", async (_, who, access, hint) => {
+	member = who;
+	shared = access;
+	refusing = ["plan"];
+	await openPlanned();
+	await until(() => planCard() && document.querySelector("section[aria-label=Build]"));
+	expect(document.querySelector("section[aria-label=Build]")!.textContent).toContain(`${unavailableBuildReason({ kind: "unavailable", reason: "shared" })} ${hint}`);
+	expect(startWork()).toBeUndefined();
+});
+
 test("an account outside the team reads why, and can sign in again to the same channel", async () => {
 	window.history.replaceState(null, "", `/?channel=${LINKED}&denied=1`);
 	const element = document.createElement("div");
 	document.body.append(element);
 	root = createRoot(element);
 	await act(async () => root!.render(<SignIn />));
-	expect(document.querySelector("[role=alert]")!.textContent).toContain("isn't a member of this team");
+	expect(document.querySelector("[role=alert]")!.textContent).toBe("That GitHub account isn't a member of this team. Ask the team owner or workspace operator to add it.");
 	expect(button("Continue with GitHub")!.getAttribute("href")).toBe(`/auth/login?channel=${LINKED}`);
 });
 
@@ -693,7 +776,7 @@ async function visit(who: typeof member, path: string) {
 	asked = [];
 	await load(path);
 	entered = who.user;
-	await until(() => document.querySelector(".ProseMirror") && (path === "/" || sent("watch")));
+	await until(() => document.querySelector(".ProseMirror") && (!path.includes("channel=") || sent("watch")));
 	await settle();
 	return document.querySelector<HTMLElement>(".ProseMirror")!;
 }
@@ -760,6 +843,131 @@ test("a person's tabs share one draft, and sending it clears it from all of them
 });
 
 const shop = () => projects([{ path: PROJECT, name: "shop", repo: PROJECT }], [], HOST)[0]!;
+
+/** Each composer that keeps a sent message until it is accepted: its page, its draft's scope, and the request that is held and sent. */
+const SENDERS = [
+	["a channel", `/?channel=${LINKED}`, `/channels/${LINKED}`, "channel", "ask"],
+	["the Dashboard", "/#dashboard", `/projects/${shop().id}/dashboard`, "create", "create"],
+] as const;
+const kept = (scope: string, user = ana.user) => window.localStorage.getItem(`ace:draft:${user}:${scope}`);
+/** Sends ana's words, and returns what lets the service answer them. */
+async function sendHeld([, path, scope, held, op]: (typeof SENDERS)[number]) {
+	await visit(ana, path);
+	await paste("ana's words");
+	await until(() => button("Send") && !button("Send")!.hasAttribute("disabled"));
+	withheld = held;
+	const waiting: (() => void)[] = unsaid = [];
+	await act(async () => button("Send")!.click());
+	await until(() => asked.some((value) => (value.request?.op ?? value.op) === op));
+	unsaid = undefined;
+	expect(kept(scope)).toContain("ana's words");
+	return async () => {
+		await act(async () => waiting.forEach((reply) => reply()));
+		await settle();
+	};
+}
+
+test.each(SENDERS)("a message from %s accepted after its sender left is not their draft, and they can recall it", async (...sender) => {
+	const [, path, scope] = sender;
+	const answer = await sendHeld(sender);
+	await close();
+	await answer();
+	await until(() => !kept(scope));
+	const again = await visit(ana, path);
+	expect(again.textContent).not.toContain("ana's words");
+	await recall(again);
+	expect(again.textContent).toContain("ana's words");
+});
+
+test.each(SENDERS)("a message from %s refused after its sender left is still their draft", async (...sender) => {
+	refusing = [sender[4]];
+	const answer = await sendHeld(sender);
+	await close();
+	await answer();
+	expect((await visit(ana, sender[1])).textContent).toContain("ana's words");
+});
+
+test.each(SENDERS)("a message from %s that is never answered is still their draft", async (...sender) => {
+	await sendHeld(sender);
+	await act(async () => sockets.at(-1)!.end());
+	await until(() => host.status === "open");
+	expect((await visit(ana, sender[1])).textContent).toContain("ana's words");
+});
+
+test.each(SENDERS)("a message from %s accepted once its sender is back leaves their open composer", async (...sender) => {
+	const [, path, scope] = sender;
+	const answer = await sendHeld(sender);
+	const again = await visit(ana, path);
+	expect(again.textContent).toContain("ana's words");
+	await answer();
+	await until(() => !again.textContent!.includes("ana's words"));
+	expect(kept(scope)).toBeNull();
+});
+
+test.each(SENDERS)("a message from %s accepted once its sender is back and writing keeps what they wrote", async (...sender) => {
+	const [, path, scope] = sender;
+	const answer = await sendHeld(sender);
+	const again = await visit(ana, path);
+	await paste("newer ");
+	const newer = kept(scope);
+	expect(newer).toContain("newer ");
+	await answer();
+	expect(again.textContent).toContain("newer ");
+	expect(kept(scope)).toBe(newer);
+});
+
+test.each(SENDERS)("a message accepted in %s still open leaves another tab's newer draft and its model", async (...sender) => {
+	const [, path, scope] = sender;
+	const answer = await sendHeld(sender);
+	const newer = JSON.stringify({ ...JSON.parse(doc("newer words")), model: "anthropic/claude-opus-5-6" });
+	window.localStorage.setItem(`ace:draft:${ana.user}:${scope}`, newer);
+	await answer();
+	await until(() => !document.querySelector(".ProseMirror")?.textContent?.includes("ana's words"));
+	expect(kept(scope)).toBe(newer);
+	expect((await visit(ana, path)).textContent).toContain("newer words");
+});
+
+test("a message accepted after its sender left clears neither newer words nor the next person's draft", async () => {
+	const [channel] = SENDERS;
+	let answer = await sendHeld(channel);
+	await close();
+	drafted("newer words", ana.user);
+	await answer();
+	expect((await visit(ana, channel[1])).textContent).toContain("newer words");
+	become({});
+	answer = await sendHeld(channel);
+	await close();
+	become({ [OWNER]: ben.user });
+	drafted("ben's own words", ben.user);
+	await answer();
+	expect((await visit(ben, channel[1])).textContent).toContain("ben's own words");
+	expect(JSON.stringify({ ...window.localStorage })).not.toContain("ana's words");
+});
+
+test("an edit accepted after it was cancelled leaves the next edit open with its words", async () => {
+	await until(() => host.status === "open");
+	const element = document.createElement("div");
+	document.body.append(element);
+	root = createRoot(element);
+	const done = mock(() => {});
+	const edit = (entry: number, text: string) =>
+		act(async () => root!.render(<EditMessage key={entry} channel={LINKED} chat={1} user={ana.user} entry={entry} text={text} onDone={done} />));
+	await edit(1, "first");
+	await paste("changed ");
+	withheld = "channel";
+	const waiting: (() => void)[] = unsaid = [];
+	await act(async () => button("Save edit")!.click());
+	await until(() => sent("edit"));
+	unsaid = undefined;
+	await edit(2, "second");
+	const next = kept(`/channels/${LINKED}/1/edit`);
+	expect(next).toContain("second");
+	await act(async () => waiting.forEach((reply) => reply()));
+	await settle();
+	expect(done).not.toHaveBeenCalled();
+	expect(document.querySelector(".ProseMirror")!.textContent).toContain("second");
+	expect(kept(`/channels/${LINKED}/1/edit`)).toBe(next);
+});
 
 test("words that don't say whose they are, from any earlier version, are never taken up", async () => {
 	for (const scope of [`/channels/${LINKED}`, ...[shop().id, ...shop().checkouts].map((id) => `/projects/${id}/dashboard`)]) {
@@ -1035,7 +1243,7 @@ test("a company's sign-in names the company account, keeps the channel and never
 	expect(await enter(leave)).toBe(false);
 	await load(`/?channel=${LINKED}&denied=1`);
 	expect(button("Continue with your company account")!.getAttribute("href")).toBe(`/auth/login?channel=${LINKED}`);
-	expect(document.querySelector("[role=alert]")!.textContent).toContain("isn't a member of this team");
+	expect(document.querySelector("[role=alert]")!.textContent).toBe("That company account isn't a member of this team. Ask the team owner or workspace operator to add it.");
 	expect(document.body.textContent).not.toContain("GitHub");
 	await github();
 });
@@ -1260,6 +1468,79 @@ test("someone the service no longer names goes by a neutral label, never an ID o
 	expect(rows.map(({ id, login }) => [id, login])).toEqual([["github-7", "Teammate"], ["github-8", "Teammate"]]);
 	expect(githubPicture(rows[0]!.login, 40)).toBeUndefined();
 	expect(unnamed("agent@exports")).toBe("agent@exports");
+});
+
+/** A message as the service replays it, with the name it verified for the sender, if it saved one. */
+const post = (entry: number, author: string, label?: unknown) =>
+	({ kind: "message", chat: 1, entry, at: Date.now(), author, ...(label !== undefined && { label }), text: `note ${entry}`, invoked: false });
+/** Who a replayed chat says sent each message, and the ID each stays attributed to. */
+function senders(events: unknown[], people: Record<string, string>) {
+	const { items } = (events as Parameters<typeof apply>[1][]).reduce(apply, { items: [], typing: {} } as unknown as Parameters<typeof apply>[0]);
+	return toEvents(items, LINKED, false, { text: "" }, chatNames(items, people), new Map(), {}, {}, {}, () => undefined, {})
+		.map((event) => "sender" in event && typeof event.sender === "object" ? [event.sender.value, event.sender.display] : []);
+}
+
+// Why: a restarted service names only who has been back, while its history holds everyone. A saved
+// name may only fill that gap: it must not replace a current one or stand in for the sender's ID.
+test("an absent sender goes by the name saved with their message, and a current name comes first", async () => {
+	const history = [
+		post(1, "oidc-dead", "Carol Reyes"),
+		{ kind: "edited", chat: 1, entry: 1, at: Date.now(), text: "note 1, corrected" },
+		post(2, "oidc-77c1", "Benjamin"),
+		post(3, "oidc-old"),
+		post(4, "oidc-blank", " "),
+		post(5, "agent@exports", "Carol Reyes"),
+	];
+	const people = { "oidc-77c1": "Ben" };
+	expect(senders(history, people)).toEqual([
+		["oidc-dead", "Carol Reyes"], ["oidc-77c1", "Ben"], ["oidc-old", "Teammate"], ["oidc-blank", "Teammate"], ["agent@exports", "agent@exports"],
+	]);
+	expect(people).toEqual({ "oidc-77c1": "Ben" });
+	// Once they are back, their current name takes over, and one person never goes by two names.
+	expect(senders(history, { ...people, "oidc-dead": "Carol Lima" })[0]).toEqual(["oidc-dead", "Carol Lima"]);
+	expect(senders([post(1, "oidc-dead", "Carol Reyes"), post(2, "oidc-dead", "Carol Lima")], {}).map(([, name]) => name)).toEqual(["Carol Lima", "Carol Lima"]);
+	// A person's own host knows people by their logins and takes no name from a message.
+	probe = () => new Response("ok");
+	try {
+		expect(await enter(leave)).toBe(true);
+		expect(senders([post(1, "carol@example.com", "Someone Else")], {})).toEqual([["carol@example.com", "carol"]]);
+	} finally {
+		probe = signedIn;
+		await enterAs();
+	}
+});
+
+test("a name saved with a company message shows in the chat and is asked of no one", async () => {
+	said = [post(1, "oidc-dead", "Carol Reyes")];
+	try {
+		await company("/#dashboard");
+		await act(async () => channelRow("exports").click());
+		await until(() => document.body.textContent!.includes("Carol Reyes"));
+		const read = [...document.querySelectorAll("[title], [aria-label]")].flatMap((element) => [element.getAttribute("title"), element.getAttribute("aria-label")]);
+		expect([document.body.textContent, ...read].filter((words) => words?.includes("oidc-"))).toEqual([]);
+		expect(elsewhere()).toEqual([]);
+	} finally {
+		await github();
+	}
+});
+
+test("a saved name that matches a teammate's login never takes that teammate's picture", async () => {
+	people = { "github-2": "ben" };
+	// A chat opened again first draws what it last held, so each wait is for words only its own message has.
+	said = [post(7, "github-9", "ben")];
+	await open("/");
+	act(() => sockets.at(-1)!.push({ people: { [member.user]: "ana", ...people } }));
+	await act(async () => channelRow("exports").click());
+	const lane = () => document.querySelector("[data-hover-message-id]");
+	await until(() => lane()?.textContent!.includes("note 7"));
+	expect(lane()!.textContent).toContain("ben");
+	expect(lane()!.querySelector("img")).toBeNull();
+	// The teammate's own message still has it.
+	await close();
+	said = [post(8, "github-2", "ben")];
+	await open(`/?channel=${LINKED}`);
+	await until(() => lane()?.textContent!.includes("note 8"));
+	expect(lane()!.querySelector("img")!.getAttribute("src")).toBe("https://github.com/ben.png?size=64");
 });
 
 // A team's models are always connected servers', whose saved picks a person's own host keeps even unlisted.

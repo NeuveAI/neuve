@@ -839,17 +839,22 @@ export class Channel {
 					if (room.isAgent(request.author)) throw new ChannelRefusal("person_required", "Only a person can approve a plan.");
 					await this.#mayInvoke(request.author);
 					const { id } = await this.#conversation(request.chat);
+					const approveBuild = (tx: Tx, fresh?: Parameters<Builds["approve"]>[3]) => {
+						// Pi publishes changes to Agent access made during the plan read before this commit.
+						const refusal = this.#invokeRefusal(request.author, this.#settings.shared);
+						if (refusal) throw refusal;
+						return this.#builds.approve(tx, id, request.hash, fresh);
+					};
 					let admission: ReturnType<Builds["approve"]> | undefined;
 					let exit: ModeTransition | undefined;
 					const plan = await this.#plans.approve(this.#harness, id, request.plan, request.hash, request.author, context,
 						async (tx, stored, approved) => {
-							// Pi publishes the previous settings commit before running this transaction.
 							const label = room.label(approved.by, this.#options.people);
-							admission = this.#builds.approve(tx, id, stored.plan.hash, { stored, approved, ...(label && { label }) });
+							admission = approveBuild(tx, { stored, approved, ...(label && { label }) });
 							await admission;
 							exit = await requestPlanExit(tx, id, { plan: stored.plan.id, hash: stored.plan.hash });
 						});
-					const state = await (admission ?? this.#harness.commit(tx => this.#builds.approve(tx, id, plan.hash), context));
+					const state = await (admission ?? this.#harness.commit(tx => approveBuild(tx), context));
 					if (exit) await this.#planExited(exit);
 					return { id, plan, state };
 				});

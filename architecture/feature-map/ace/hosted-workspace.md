@@ -18,18 +18,20 @@ Team members open the same project in a browser. They can follow a conversation,
 
 ## How an agent reaches it
 
-The agent takes the request in [a thread](work-in-a-thread.md). Its shell and file tools work in the chat's own work lane on the server. It cannot admit people or change Agent access.
+The agent takes the request in [a thread](work-in-a-thread.md). Its shell and file tools work in the chat's own work lane on the server. Outside a plan, a chat can push its own lane through the host. A [plan's implementer](plan-and-build.md#how-an-agent-reaches-it) lands work with `agent_land`. Agents cannot admit people or change Agent access.
 
 ## What shows it worked
 
-- Both people see who sent each message, what the agent did and any request waiting for an answer.
-- Reopen the channel link after disconnecting. The same turn may still be running, waiting for a decision or finished. There is no need to send it again.
+- Both people see the same messages, agent work and requests waiting for an answer. Older messages can show **Teammate** if Ace has no name for the sender.
+- Reopen the channel link after disconnecting. The same turn may still be running, waiting for a decision or finished. If the connection dropped before you saw the reply, check the channel history before sending again. You may still see a [local draft of a message that arrived](../../state-flows/ace/ace.md#chats-questions-and-permission-requests).
 
 ## Gotchas
 
+- Check the mode before sending a draft you reopened. To talk to teammates without asking the agent, choose **Chat** from the menu. Ace remembers that choice for this chat. Switching to Chat with **Escape** lasts only for this visit.
+- Returning to sign-in clears local message drafts, even if you sign back in with the same account. Teammates see [plan comments](../../state-flows/ace/hosted-workspace.md#a-hosted-turn) as soon as you choose **Comment**.
 - A link grants no access. With **Agent access** off, teammates can still read and chat. Turning it off leaves active turns running.
 - Local projects and personal subscriptions stay on your machine. The team supplies the models. If none are available, use **Chat** in an existing channel and choose **Check again** on the dashboard when the operator restores access.
-- The hosted workspace has no local desktop tools, channel archive, review cards or pull request controls. [Plan and build](plan-and-build.md#gotchas) explains when plan agents can start.
+- The hosted workspace has no local desktop tools, channel archive, review cards or pull request controls. [Plan and build](plan-and-build.md#how-a-person-reaches-it) explains how the channel owner starts a plan a teammate approved.
 
 ## Flows behind it
 

@@ -1,6 +1,6 @@
-import { expect, onTestFinished, test } from "bun:test";
+import { expect, onTestFinished, spyOn, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -8,8 +8,10 @@ import { hostBudget } from "../../../packages/harness/src/budget/local";
 import { acquireAgent } from "../../../packages/harness/src/budget/pool";
 
 import { bringIn } from "../src/arrivals";
-import { isolateName, isolates, teardownChannel } from "../src/isolate";
+import { isolateName, isolates, teardown, teardownChannel, type TeardownOptions } from "../src/isolate";
 import { isolateRuntime } from "../src/isolate-runtime";
+import * as runtimes from "../src/isolate-runtime";
+import { confirmClose, recordClose } from "../src/worker-close";
 import { isInactive } from "../src/protocol";
 
 const guest = { name: isolateName("channel", 1), memory: "8G", channel: "channel", chat: 1, image: "image", mounts: [] };
@@ -78,6 +80,208 @@ test("the hosted KVM runtime never consults a Docker socket or retries a failed 
 	const missing = (stderr: string) => runtime.state(name, "channel", 1, async () => ({ code: 1, stdout: "", stderr }));
 	expect(await missing("Guest not found")).toBe("missing");
 	await expect(missing("KVM device not found")).rejects.toThrow("KVM device not found");
+});
+
+test.each(["pid", "machine.json"])("a damaged KVM %s blocks its own chat without preventing recovery", async file => {
+	const root = await realpath(await mkdtemp(join(tmpdir(), "guest-recovery-")));
+	onTestFinished(() => rm(root, { recursive: true, force: true }));
+	const project = join(root, "project");
+	await mkdir(join(project, ".git"), { recursive: true });
+	const container = { root, acceleration: "kvm" as const };
+	const runtime = isolateRuntime(container);
+	runtime.cli.splice(0, 3, "python3", "-I", join(import.meta.dir, "../guest/guest.py"));
+	const mock = spyOn(runtimes, "isolateRuntime").mockReturnValue(runtime);
+	onTestFinished(() => mock.mockRestore());
+	const channel = "channel";
+	const broken = join(root, "guests", guest.name);
+	for (const chat of [1, 2]) {
+		const name = isolateName(channel, chat);
+		const path = join(root, "guests", name);
+		await mkdir(path, { recursive: true });
+		await writeFile(join(path, "machine.json"), JSON.stringify({ ...guest, name, chat, user: "agent" }));
+		await writeFile(join(path, "disk.qcow2"), "only draft");
+	}
+	await writeFile(join(broken, file), file === "pid" ? "" : '{"chat":');
+	const events: string[] = [];
+	const set = isolates({ root, project, channel, container, log: (_, event) => { events.push(event); } });
+	await set.recover();
+	expect(events).toContain("isolate.recover.unavailable");
+	const healthy = await runtime.state(isolateName(channel, 2), channel, 2, async argv => {
+		const result = Bun.spawnSync(argv);
+		return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
+	});
+	expect(healthy).toBe("stopped");
+	const call = await set.env(project, 1).exec("false", {}, BACKGROUND_CONTEXT);
+	expect(call.ok).toBe(false);
+	if (!call.ok) expect(call.error.message).toMatch(/guest.*nothing ran.*disk.*operator/i);
+	await expect(set.close()).rejects.toThrow(/chat 1/i);
+	expect(await readFile(join(broken, "disk.qcow2"), "utf8")).toBe("only draft");
+});
+
+test.each(["verification", "idle", "close", "creation", "creation then idle", "boot", "boot then idle", "budget", "budget then idle"])("a confirmed forced KVM stop at %s releases the place and fails the close receipt", async stage => {
+	const root = await realpath(await mkdtemp(join(tmpdir(), "guest-place-")));
+	onTestFinished(() => rm(root, { recursive: true, force: true }));
+	await mkdir(join(root, ".git"));
+	const container = { root, acceleration: "kvm" as const };
+	const runtime = isolateRuntime(container);
+	const budget = stage.startsWith("budget");
+	const creating = budget || stage.startsWith("creation");
+	let inspected = false;
+	runtime.state = async () => {
+		if (stage === "boot then idle" && inspected) throw new Error("Cannot verify the guest exited");
+		inspected = true;
+		return creating ? "missing" : stage.startsWith("boot") ? "stopped" : "running";
+	};
+	runtime.verify = async () => { if (!budget) throw new Error("Guest kernel verification failed"); };
+	const forced = "echo 'forced' >&2; exit 4";
+	const immediate = ["verification", "creation", "boot", "budget"].includes(stage);
+	const stop = immediate ? forced : "exit 1";
+	runtime.cli = ["sh", "-c", creating ? 'case "$0" in create|start) exit 0 ;; esac; ' + stop : stop];
+	const mock = spyOn(runtimes, "isolateRuntime").mockReturnValue(runtime);
+	onTestFinished(() => mock.mockRestore());
+	const events: string[] = [];
+	const grant = await open("/dev/null", "r");
+	onTestFinished(() => grant.close());
+	let releases = 0;
+	let refusal: unknown;
+	const set = isolates({ root, project: root, channel: "channel", container,
+		async checkStorage(created) { if (budget && created) throw new Error("Storage budget exceeded"); },
+		log: (_, event, fields) => {
+			events.push(event);
+			if (event === "isolate.unavailable") refusal = fields?.message;
+		},
+		async admit() { return { descriptor: grant.fd, release() { releases++; } }; },
+	});
+	expect((await set.env(root, 1).exec("false", {}, BACKGROUND_CONTEXT)).ok).toBe(false);
+	if (budget) expect(refusal).toContain(immediate ? "Storage budget exceeded" : "exit 1");
+	else expect(refusal).toContain(stage.startsWith("boot") ? "Guest launch failed" : "Guest kernel verification failed");
+	if (stage === "boot") expect(refusal).toContain("forced");
+	expect(releases).toBe(immediate ? 1 : 0);
+	runtime.cli[2] = forced;
+	if (stage.endsWith("idle")) {
+		runtime.state = async () => "running";
+		await set.idle(1);
+		expect(releases).toBe(1);
+	}
+	if (stage !== "close") runtime.state = async () => "stopped";
+	const errors: unknown[] = [];
+	await set.close(2_000).catch(error => { errors.push(error); });
+	recordClose(root, errors);
+	expect(() => confirmClose(root, process.pid)).toThrow(/forced.*chat 1/i);
+	expect(events).toContain("isolate.stop.forced");
+	expect(releases).toBe(1);
+});
+
+test.each(["kept", "verification", "remove", "start", "normal", "unconfirmed", "unconfirmed start", "standalone", "standalone unconfirmed"])("KVM teardown accounts for the guest and its place on %s", async stage => {
+	const root = await realpath(await mkdtemp(join(tmpdir(), "guest-teardown-")));
+	onTestFinished(() => rm(root, { recursive: true, force: true }));
+	const grant = await open(join(root, "grant"), "w+");
+	onTestFinished(() => grant.close());
+	const state = join(root, "state");
+	await writeFile(state, "stopped");
+	const list = join(root, "clones", guest.name);
+	if (stage === "remove") {
+		await mkdir(join(root, "clones"));
+		await writeFile(list, "");
+	}
+	const container = { root, acceleration: "kvm" as const };
+	const runtime = isolateRuntime(container);
+	runtime.state = async () => readFile(state, "utf8");
+	runtime.verify = async () => { if (stage === "verification" || stage.startsWith("standalone")) throw new Error("Guest kernel verification failed"); };
+	runtime.cli = ["sh", "-ec", [
+		'if [ "$3" = start ]; then printf running > "$1"; case "$2" in *start) ;; *) exit 0 ;; esac; fi',
+		'case "$2" in *unconfirmed*) echo "cannot confirm exit" >&2; exit 1 ;; esac',
+		'printf stopped > "$1"',
+		'[ "$2" = normal ] && exit 0',
+		'echo "forced $3" >&2; exit 4',
+	].join("\n"), "controller", state, stage];
+	const mock = spyOn(runtimes, "isolateRuntime").mockReturnValue(runtime);
+	onTestFinished(() => mock.mockRestore());
+	const events: string[] = [];
+	let releases = 0;
+	const options: TeardownOptions = { root, project: root, channel: guest.channel, chat: guest.chat, container,
+		log: (_, event) => { events.push(event); },
+		async admit() { return { descriptor: grant.fd, release() { releases++; } }; },
+	};
+	if (stage.startsWith("standalone")) {
+		await expect(teardown(options)).rejects.toThrow("Guest kernel verification failed");
+		expect(events).toContain(stage === "standalone" ? "isolate.stop.forced" : "isolate.stop.failed");
+		expect(releases).toBe(1);
+		return;
+	}
+	const set = isolates({ ...options, door: { async arrived() {} } });
+	const unknown = stage.startsWith("unconfirmed");
+	const forced = stage !== "normal" && !unknown;
+	const result = set.teardown(guest.chat);
+	if (unknown) await expect(result).rejects.toThrow("cannot confirm exit");
+	else if (stage === "verification") await expect(result).rejects.toThrow("Guest kernel verification failed");
+	else if (stage === "start") await expect(result).rejects.toThrow("forced start");
+	else if (stage === "remove") {
+		await expect(result).rejects.toThrow("forced remove");
+		expect(await readFile(list, "utf8")).toBe("");
+	} else expect((await result).kept).toContain("no list");
+	expect(releases).toBe(unknown ? 0 : 1);
+	expect(events.filter(event => event === "isolate.stop.forced")).toHaveLength(forced ? 1 : 0);
+	expect(events).not.toContain("isolate.torn.down");
+	const retry = stage === "unconfirmed start" || stage === "verification";
+	if (retry) {
+		runtime.cli[5] = "normal";
+		runtime.verify = async () => {};
+		expect((await set.teardown(guest.chat)).kept).toContain("no list");
+		expect(releases).toBe(2);
+	}
+	const errors: unknown[] = [];
+	await set.close(2_000).catch(error => { errors.push(error); });
+	recordClose(root, errors);
+	const confirm = () => confirmClose(root, process.pid);
+	if (forced) expect(confirm).toThrow(/forced.*chat 1/i);
+	else if (stage === "unconfirmed") expect(confirm).toThrow(/could not confirm/i);
+	else confirm();
+	expect(releases).toBe(stage === "unconfirmed" ? 0 : retry ? 2 : 1);
+});
+
+test("recovery continues after a confirmed forced stop but still reports it on close", async () => {
+	const root = await realpath(await mkdtemp(join(tmpdir(), "guest-resume-")));
+	onTestFinished(() => rm(root, { recursive: true, force: true }));
+	const channel = "channel";
+	const container = { root, acceleration: "kvm" as const };
+	const runtime = isolateRuntime(container);
+	runtime.list = async () => [1, 2].map(chat => ({
+		configuration: { id: isolateName(channel, chat), labels: { "neuve.channel": channel, "neuve.chat": String(chat) } },
+		status: { state: "running" },
+	}));
+	runtime.cli = ["sh", "-c", 'case "$3" in *-1) exit 4 ;; *-2) exit 0 ;; *) exit 1 ;; esac'];
+	const mock = spyOn(runtimes, "isolateRuntime").mockReturnValue(runtime);
+	onTestFinished(() => mock.mockRestore());
+	const events: string[] = [];
+	const set = isolates({ root, project: root, channel, container, log: (_, event, fields) => { events.push(event + ":" + fields?.chat); } });
+	await set.recover();
+	expect(events).toEqual(["isolate.stop.forced:1", "isolate.recovered:2"]);
+	await expect(set.close(2_000)).rejects.toThrow(/forced.*chat 1/i);
+	runtime.cli[2] = "exit 1";
+	const next = isolates({ root, project: root, channel, container, log() {} });
+	await expect(next.recover()).rejects.toThrow();
+	await next.close(2_000);
+});
+
+test.each(["refused", "timed out"])("a KVM stop that %s cannot produce a clean worker receipt", async outcome => {
+	const root = await realpath(await mkdtemp(join(tmpdir(), "guest-close-")));
+	onTestFinished(() => rm(root, { recursive: true, force: true }));
+	const container = { root, acceleration: "kvm" as const };
+	const runtime = isolateRuntime(container);
+	runtime.state = async () => "running";
+	runtime.cli = ["sh", "-c", outcome === "refused" ? "exit 1" : "exec sleep 2"];
+	const mock = spyOn(runtimes, "isolateRuntime").mockReturnValue(runtime);
+	onTestFinished(() => mock.mockRestore());
+	const events: string[] = [];
+	const set = isolates({ root, project: root, channel: "channel", container, log: (_, event) => { events.push(event); } });
+	set.env(root, 1);
+	const errors: unknown[] = [];
+	await set.close(outcome === "refused" ? 10_000 : 100).catch(error => { errors.push(error); });
+	recordClose(root, errors);
+	expect(() => confirmClose(root, process.pid)).toThrow(/chat 1.*guest disk/i);
+	expect(events).toContain("isolate.stop.failed");
+	if (outcome === "timed out") expect(events).toContain("isolate.cut");
 });
 
 // A Docker name is shared with every other workload on the machine. Only the matching Kata VM may be resumed.

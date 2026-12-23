@@ -324,7 +324,9 @@ export function Composer(
 		if (carried && models?.length === 0 && !modelError && onProviders) {
 			return onProviders();
 		}
-		const doc = composer.current?.get();
+		// This handle still settles the draft if the person leaves before the channel answers.
+		const input = composer.current;
+		const doc = input?.get();
 		const mentioned = chats.length ? { agents: chats } : {};
 		sending.current = true;
 		setPending(true);
@@ -355,7 +357,7 @@ export function Composer(
 					...mentioned,
 				});
 			}
-			if (composer.current?.get() === doc) composer.current?.clear();
+			if (doc) input?.accepted(doc);
 			const sent = new Set(attached);
 			setAttached((current) => current.filter((value) => !sent.has(value)));
 		} catch (error) {
