@@ -55,7 +55,7 @@ Typing highlights the first match. If a new review arrives above the highlighted
 
 Only plain Enter in the field opens a result. The desk's shortcut for sending a decision has no effect in Find. Escape returns focus to the previous control, even a line number in the diff. It leaves an unfinished request for changes intact. If the control has gone away, focus returns to the Find button.
 
-With a source sheet open, Escape closes only Find. Choosing a file closes the sheet and moves focus to the file header in the diff. If you were writing a line comment, choose the Draft pin on that line to resume writing.
+With a source sheet open, Escape closes only Find and returns focus to the sheet. Choosing the unit already on screen does the same. Choosing a file closes the sheet and moves focus to the file header in the diff. If you were writing a line comment, choose the Draft pin on that line to resume writing.
 
 ```mermaid
 stateDiagram-v2
@@ -65,7 +65,7 @@ stateDiagram-v2
     Searching --> NoMatches: Nothing matches
     NoMatches --> Searching: The query or page data changes and a match appears
     NoMatches --> Closed: Escape or Close returns focus
-    Searching --> Closed: Escape or Close returns focus
+    Searching --> Closed: Dismiss Find or choose the current unit to return focus
     Searching --> Closed: Choose a file to reveal it in this diff
     Searching --> Closed: Follow a unit or page link
 ```

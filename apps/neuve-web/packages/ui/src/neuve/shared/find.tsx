@@ -52,6 +52,10 @@ const useApple = () =>
 const isComposing = (event: KeyboardEvent) =>
   event.isComposing || event.keyCode === 229
 
+/** Whether a modifier is held: such a press is never a plain one on a result. */
+const isModified = (event: React.KeyboardEvent | React.MouseEvent) =>
+  event.metaKey || event.ctrlKey || event.altKey || event.shiftKey
+
 /** What has focus, inside shadow roots too, as a diff's line numbers are. For a menu's row it is the page: the menu closes as the row loses focus. */
 function focusedElement() {
   let element = document.activeElement
@@ -139,9 +143,13 @@ function FindRow({
     "aria-current": item.current ? "page" : undefined,
     onClick: (event) => {
       setQuery(null)
-      if (typeof open !== "function") return
-      event.preventDefault()
-      open()
+      if (typeof open === "function") {
+        event.preventDefault()
+        open()
+      } else if (item.current && !isModified(event)) {
+        // Its page is on screen: following the link would only reload it and scroll it to its top.
+        event.preventDefault()
+      }
     },
     className:
       "grid cursor-pointer grid-cols-[16px_minmax(0,1fr)] gap-x-2 rounded-lg px-2.5 py-2 text-ink no-underline outline-hidden hover:text-ink aria-selected:bg-raised-2",
@@ -365,13 +373,7 @@ function FindPanel({
           onKeyDownCapture={(event) => {
             // With a modifier, Enter is the page's decision, never a result or a button here.
             if (event.key !== "Enter" || isComposing(event.nativeEvent)) return
-            if (
-              !event.metaKey &&
-              !event.ctrlKey &&
-              !event.altKey &&
-              !event.shiftKey
-            )
-              return
+            if (!isModified(event)) return
             event.preventDefault()
             event.stopPropagation()
           }}
@@ -386,9 +388,9 @@ function FindPanel({
               button.current?.focus({ preventScroll: true })
           }}
           onClick={({ target, defaultPrevented }) => {
-            // A result opened in a new tab is the browser's to open: this page stays, as on a close.
+            // This page stays, as on a close, for a result opened in a new tab, which is the browser's to open, and for the one it already shows.
             if (!defaultPrevented || !(target instanceof Element)) return
-            if (!target.closest("[role=option]")) return
+            if (!target.closest("[role=option]:not([aria-current])")) return
             chosen.current = true
             opener.current = null
           }}
@@ -426,7 +428,8 @@ function FindPanel({
  * `data-find` marks the button and the panel: a page's layers don't take a
  * press there as outside them, so Find opens over a layer in one press and
  * closing it leaves the layer, and the focus in it, as they were. A chosen
- * result never gives focus back: what it opens decides where keys go next. A
+ * result never gives focus back: what it opens decides where keys go next.
+ * The result already on screen opens nothing, so choosing it is a close. A
  * page's own keys stop at the panel (`data-find="panel"`).
  */
 export function Find({ groups }: { groups: () => ReadonlyArray<FindGroup> }) {

@@ -623,11 +623,13 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
       `[...document.querySelectorAll("[data-decision-dock] button")].find((b) => b.textContent.startsWith("Request changes")).click()`
     )
     const TEXT = `document.querySelector("[data-decision-dock] textarea")`
+    // Focus comes while React still sets the request up, and text typed then is lost. The effects that keep it also start its rise.
     await tab.until(
-      `${TEXT} && document.activeElement === ${TEXT}`,
-      "the request for changes opens"
+      `document.activeElement === ${TEXT} && getComputedStyle(${TEXT}.closest("[role=dialog]")).opacity === "1"`,
+      "the request for changes has risen, with focus in its text"
     )
     await type("Half a thought")
+    expect(await tab.evaluate<string>(`${TEXT}.value`)).toBe("Half a thought")
     await tab.evaluate(`(() => {
       window.__sent = []
       const native = window.fetch

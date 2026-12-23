@@ -52,6 +52,7 @@ function StoryLink({ destination, onClick, ...props }: NeuveLinkProps) {
       {...props}
       onClick={(event) => {
         onClick?.(event)
+        if (event.defaultPrevented) return
         event.preventDefault()
         opened(destination)
       }}
@@ -486,7 +487,7 @@ export const PhoneOverTheSourceSheet: Story = {
   globals: { viewport: { value: "phone390" } },
 }
 
-/** The briefing's citation outlives the sheet it opens: Escape and Back return to it, and a file chosen over the sheet doesn't. */
+/** The briefing's citation outlives the sheet it opens: Escape and Back return to it, and a file chosen over the sheet doesn't. The unit on screen, chosen there, leaves the sheet as it was. */
 export const OverACitedSource: Story = {
   render: () => (
     <DeskAt
@@ -534,6 +535,24 @@ export const OverACitedSource: Story = {
 
     await userEvent.keyboard("{Enter}")
     await onBack()
+    const { title } = reviewDeskFixture.unit
+    const here = () => screen.getByRole("option", { current: "page" })
+    await find(title)
+    await expect(highlighted()).toEqual([title])
+    await userEvent.keyboard("{Enter}")
+    await closed()
+    await onBack()
+    await find(title)
+    await userEvent.click(here())
+    await closed()
+    await onBack()
+    await expect(opened, "It is on screen already").not.toHaveBeenCalled()
+    await find(title)
+    await fireEvent.click(here(), { metaKey: true })
+    await closed()
+    await onBack()
+    await expect(opened, "A new tab is the link's").toHaveBeenCalledOnce()
+
     await chooseFile(canvasElement)
     await userEvent.keyboard("{Enter}")
     await frames()
