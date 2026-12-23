@@ -1,0 +1,49 @@
+import type { Counts } from "./counter";
+
+/** The most an interaction may cost, and why it needs that much. */
+export interface Limit extends Counts {
+	why: string;
+}
+
+/**
+ * Every limit the counts are held to. Each is what the interaction costs today plus about a
+ * tenth: a small addition passes, and work repeated for each message, key or pointer move does
+ * not. A change that makes an interaction cheaper lowers its limit here, and one that needs more
+ * raises it here and says why.
+ */
+export const LIMITS = {
+	open: {
+		parts: 4_000, changed: 1_350, layouts: 14, nodes: 870,
+		why: "One screen of messages, the channel's header and its message box. The rest of a long history must add nothing: leaving for a two-message channel costs almost the same.",
+	},
+	away: {
+		parts: 3_750, changed: 1_230, layouts: 14, nodes: 750,
+		why: "The same frame with two messages in it, and the long channel's screen taken down.",
+	},
+	back: {
+		parts: 4_000, changed: 1_350, layouts: 14, nodes: 870,
+		why: "No more than opening it, however often a person returns: the history kept from last time must not be drawn again.",
+	},
+	type: {
+		parts: 9_200, changed: 410, layouts: 23, nodes: 900,
+		why: "Ten pieces of a reply and ten keys. Each needs one layout and a few changed nodes. A key needs only the message box to run; today it runs about 330 parts and a piece about 500, so this limit has the most to give back.",
+	},
+	menu: {
+		parts: 121, changed: 120, layouts: 7, nodes: 805,
+		why: "The five items, their icons and the layer that holds them, laid out again as it is placed by its button. The page beneath needs nothing.",
+	},
+	palette: {
+		parts: 37, changed: 261, layouts: 2, nodes: 880,
+		why: "The dialog and one row for each command and channel, laid out once.",
+	},
+	drag: {
+		parts: 1_220, changed: 136, layouts: 11, nodes: 845,
+		why: "Ten pointer moves, one layout each. A move needs only the two panes' sizes; today it runs about 110 parts.",
+	},
+} satisfies Record<string, Limit>;
+
+/**
+ * The most script, style and font bytes Ace may load to show its first channel, unpacked. It has
+ * room for ordinary changes and none for a second interface library beside the first.
+ */
+export const START_BYTES = 6_030_000;

@@ -75,6 +75,9 @@ const LOOK_MS = 50
 /** How long one look waits for the page to answer. */
 const LOOK_ANSWER_MS = 2_000
 
+/** How long Chrome's helpers get to exit after it. */
+const HELPERS_EXIT_MS = 2_000
+
 /** Starts a headless Chrome; if it fails to start, what it had opened is released. */
 export async function launchChrome(executable: string): Promise<Browser> {
   // Released in reverse order: the socket, the exit hook, Chrome, its profile.
@@ -116,7 +119,9 @@ export async function launchChrome(executable: string): Promise<Browser> {
   })()
   owned.defer(async () => {
     chrome.kill()
-    await Promise.all([chrome.exited, drained])
+    await chrome.exited
+    // Google's updater, which Chrome starts on a Mac, holds the pipe for half a minute longer.
+    await Promise.race([drained, Bun.sleep(HELPERS_EXIT_MS)])
   })
   const stop = () => chrome.kill()
   process.once("exit", stop)

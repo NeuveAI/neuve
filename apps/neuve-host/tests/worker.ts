@@ -8,6 +8,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
+	createAssistantMessageEventStream,
 	createModels,
 	fauxAssistantMessage,
 	fauxProvider,
@@ -23,7 +24,9 @@ import { fauxNonTurnModels } from "./fixtures/non-turn-models";
 export type Step =
 	| { text: string }
 	| { tool: string; args: JsonObject; id: string }
-	| { error: string };
+	| { error: string }
+	/** Streams the lines of a file as a test appends them, each a JSON string, until the line `null`. */
+	| { follow: string };
 
 const script = () => process.env.NEUVE_TEST_SCRIPT!;
 const cursor = () => `${script()}.cursor`;
@@ -36,10 +39,52 @@ const next: FauxResponseStep = () => {
 	writeFileSync(cursor(), String(used + 1));
 	const step = steps[used];
 	if (!step) return fauxAssistantMessage("The script has no more steps");
+	if ("follow" in step) throw new Error("A followed file streams through `followed`");
 	if ("text" in step) return fauxAssistantMessage(step.text);
 	if ("error" in step) return fauxAssistantMessage("", { stopReason: "error", errorMessage: step.error });
 	return fauxAssistantMessage(fauxToolCall(step.tool, step.args, { id: step.id }), { stopReason: "toolUse" });
 };
+
+/** The file the next step follows, once taken; undefined leaves the step to `next`. */
+function followed(): string | undefined {
+	const steps = JSON.parse(readFileSync(script(), "utf8")) as Step[];
+	const used = Number(readFileSync(cursor(), "utf8").trim() || "0");
+	const step = steps[used];
+	if (!step || !("follow" in step)) return;
+	writeFileSync(cursor(), String(used + 1));
+	return step.follow;
+}
+
+/** A reply that grows only when its file does, so a test decides when each piece arrives. */
+function follow(file: string, signal: AbortSignal | undefined) {
+	const stream = createAssistantMessageEventStream();
+	void (async () => {
+		const block = { type: "text" as const, text: "" };
+		const message = {
+			...fauxAssistantMessage([block]),
+			api: "faux",
+			provider: model.provider,
+			model: model.modelId,
+		};
+		stream.push({ type: "text_start", contentIndex: 0, partial: message });
+		for (let read = 0, open = true; open && !signal?.aborted; await Bun.sleep(10)) {
+			const lines = readFileSync(file, "utf8").split("\n").slice(read, -1);
+			read += lines.length;
+			for (const line of lines) {
+				const delta = JSON.parse(line) as string | null;
+				if (delta === null) {
+					open = false;
+					break;
+				}
+				block.text += delta;
+				stream.push({ type: "text_delta", contentIndex: 0, delta, partial: message });
+			}
+		}
+		stream.push({ type: "done", reason: "stop", message });
+		stream.end(message);
+	})();
+	return stream;
+}
 
 // Accelerate only the idle clock in the real worker process; production retirement constants stay unchanged.
 const retirement = process.env.NEUVE_TEST_RETIRE_NOW;
@@ -71,7 +116,13 @@ await runWorker({
 		const faux = fauxProvider({ provider: model.provider, models: [{ id: model.modelId, contextWindow: 200_000 }] });
 		faux.setResponses(Array.from({ length: 64 }, () => next));
 		const models = createModels();
-		models.setProvider(faux.provider);
+		models.setProvider({
+			...faux.provider,
+			streamSimple(...input) {
+				const file = followed();
+				return file === undefined ? faux.provider.streamSimple(...input) : follow(file, input[2]?.signal);
+			},
+		});
 		return models;
 	},
 	nonTurnModels: (_, kind) => nonTurnModels(kind),

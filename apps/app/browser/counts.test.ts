@@ -1,0 +1,112 @@
+// Why: a page can look right and do far more work than it needs to, and times taken on a shared
+// runner are too noisy to show it. These count the work instead: the React parts run, the nodes
+// changed, the layouts Chrome made and the nodes left on the page, for the interactions a person
+// repeats most. The numbers live in limits.ts.
+import { expect, test } from "bun:test";
+
+import { LONG } from "./ace";
+import type { Counts } from "./counter";
+import { type Limit, LIMITS, START_BYTES } from "./limits";
+import type { Page } from "./page";
+import { describeAce } from "./setup";
+
+/** Times each interaction is repeated. */
+const REPEATS = 3;
+/** Keys typed, pieces streamed and pointer moves in one repeat. */
+const STEPS = 10;
+
+/**
+ * Holds the repeats to a limit. The lowest of each count is the interaction's own: a presence
+ * update or a late page of history that lands in one repeat only adds to it, and work the
+ * interaction causes is in every one.
+ */
+function hold(name: string, runs: Counts[], { why: _, ...limit }: Limit) {
+	console.log(`[counts] ${name} ${runs.map((run) => JSON.stringify(run)).join(" ")}`);
+	const lowest = (key: keyof Counts) => Math.min(...runs.map((run) => run[key]));
+	// A counter that stopped counting would sit under every limit.
+	const wrong = (Object.keys(limit) as (keyof Counts)[])
+		.filter((key) => lowest(key) === 0 || lowest(key) > limit[key])
+		.map((key) => `${key}: ${lowest(key)}, not from 1 to ${limit[key]}`);
+	expect(wrong).toEqual([]);
+}
+
+/** Repeats one interaction in a page; what `before` does each time is left out of the count. */
+async function repeat(page: Page, interaction: (turn: number) => Promise<unknown>, before?: () => Promise<unknown>): Promise<Counts[]> {
+	const runs: Counts[] = [];
+	for (let turn = 0; turn < REPEATS; turn++) {
+		await before?.();
+		runs.push(await page.cost(() => interaction(turn)));
+	}
+	return runs;
+}
+
+describeAce("What Ace's interactions cost", (use, ace) => {
+	const openLong = async (page: Page) => {
+		await page.press("button", "Channel long");
+		await page.text(`Answer ${LONG}`);
+	};
+	const openShort = async (page: Page) => {
+		await page.press("button", "Channel short");
+		await page.text("Answer 2");
+	};
+
+	test("starting Ace", use(async (page) => {
+		console.log(`[counts] start ${page.loaded}`);
+		expect(page.loaded).toBeLessThanOrEqual(START_BYTES);
+	}));
+
+	test("opening a channel with a long history", async () => {
+		const runs: Counts[] = [];
+		for (let turn = 0; turn < REPEATS; turn++)
+			await use(async (page) => void runs.push(await page.cost(() => openLong(page))))();
+		hold("open", runs, LIMITS.open);
+	});
+
+	test("switching away from a long channel and back", use(async (page) => {
+		await openLong(page);
+		const away: Counts[] = [];
+		const back = await repeat(page, () => openLong(page), async () => void away.push(await page.cost(() => openShort(page))));
+		hold("away", away, LIMITS.away);
+		hold("back", back, LIMITS.back);
+	}));
+
+	test("opening a menu", use(async (page) => {
+		hold("menu", await repeat(page, () => page.press("button", "New tab"), () => page.key("Escape")), LIMITS.menu);
+	}));
+
+	test("opening the command palette", use(async (page) => {
+		hold("palette", await repeat(page, () => page.palette(), () => page.key("Escape")), LIMITS.palette);
+	}));
+
+	test("dragging a pane's edge", use(async (page) => {
+		await page.press("button", "Split right");
+		await page.find("tab", "Blank");
+		hold("drag", await repeat(page, (turn) => page.drag("separator", "Resize columns", turn % 2 ? -4 : 4, STEPS)), LIMITS.drag);
+	}));
+
+	// Last: the reply it starts streams until Ace stops.
+	test("typing while a reply streams", use(async (page) => {
+		let piece = 0;
+		const stream = () => {
+			const text = `w${++piece}`;
+			ace().reply(`${text} `);
+			return page.wait(text, () => page.tab.evaluate<boolean>(`document.body.textContent.includes("${text}")`));
+		};
+		await page.press("generic", "Message");
+		await page.type("go");
+		await page.press("button", "Send");
+		await page.press("generic", "Message");
+		// Ace shows a reply's text live only from its second commit on.
+		await page.wait("the reply", async () => {
+			ace().reply("start ");
+			await Bun.sleep(200);
+			return page.tab.evaluate<boolean>(`document.body.textContent.includes("start")`);
+		});
+		hold("type", await repeat(page, async () => {
+			for (let step = 0; step < STEPS; step++) {
+				await stream();
+				await page.type("x");
+			}
+		}), LIMITS.type);
+	}));
+});
