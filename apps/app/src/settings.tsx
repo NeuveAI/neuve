@@ -36,7 +36,7 @@ import { NativeStatus } from "./native-settings";
 import { Plugin } from "./plugin-settings";
 import { routeLabel, serverName } from "./route-label";
 import { RoutingSettings } from "./routing-settings";
-import { Sandboxes } from "./sandbox-settings";
+import { Sandboxes, Worktrees } from "./sandbox-settings";
 import {
 	Group,
 	KeyRow,
@@ -471,6 +471,7 @@ export function Settings(
 														await host.request({ op: "preferences", lanesFolder: value });
 													}}
 												/>
+												{result.settings?.canManageSandboxes && <Worktrees offline={offline} />}
 												<TextRow
 													label="Branch prefix"
 													description="What new channels' branch names start with"
