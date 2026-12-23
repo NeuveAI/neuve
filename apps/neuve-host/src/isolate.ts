@@ -384,9 +384,9 @@ export function cloneScript(mirror: string, published?: { branch: string; tip: s
  * commit's author and date are fixed, so saving the same work again gives the same commit. It exits
  * 3, saying why on its errors, when the clone holds what one commit on its HEAD can't carry: Git
  * state for a merge, rebase, cherry-pick or revert, a file staged at another version than the one on
- * disk or staged for removal while still on disk, a stash, commits of another branch or a tag that
- * no branch of the host's mirror holds, a repository inside an ignored folder, or a submodule not
- * given or another nested repository with its own files.
+ * disk or staged for removal while still on disk, a linked worktree, a stash, commits of another
+ * branch or tag that no branch of the host's mirror holds, a repository inside an ignored folder,
+ * or a submodule not given or another nested repository with its own files.
  */
 export const SNAPSHOT_SCRIPT = [
 	"set -e",
@@ -399,6 +399,12 @@ export const SNAPSHOT_SCRIPT = [
 	'fi',
 	'cd "$place"',
 	'git_dir="$(git rev-parse --git-dir)"',
+	// Git's worktree list can omit an unreadable registration. Only this checkout leaves in the snapshot.
+	'worktrees="$(git rev-parse --git-path worktrees)"',
+	'if [ -e "$worktrees" ] || [ -L "$worktrees" ]; then',
+	'	empty="$(find "$worktrees" -maxdepth 0 -type d -empty -print)"',
+	'	[ -n "$empty" ] || { echo "has a linked worktree that a snapshot cannot save" >&2; exit 3; }',
+	'fi',
 	"for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD sequencer rebase-apply rebase-merge; do",
 	'	if [ -e "$git_dir/$state" ]; then echo "has a merge, rebase, cherry-pick or revert in progress" >&2; exit 3; fi',
 	"done",
