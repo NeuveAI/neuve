@@ -1,5 +1,5 @@
 import type { Browser, Tab } from "../../neuve-web/apps/web/browser/chrome";
-import { COUNTER, type Counts } from "./counter";
+import { COUNTER, HOST, type Counts } from "./counter";
 
 /** An element as assistive technology finds it: by role and accessible name. */
 export interface Found {
@@ -35,11 +35,11 @@ export class Page {
 	private constructor(readonly tab: Tab) {}
 
 	/**
-	 * Opens Ace signed in and at rest, with the short channel in front. The window's size and the reduced-motion
-	 * preference are fixed, so no animation frame and no screen size enters a count.
+	 * Opens Ace signed in and at rest, with the short channel in front. The window's size is fixed,
+	 * so no screen enters a count.
 	 */
 	static async open(browser: Browser, url: string): Promise<Page> {
-		const tab = await browser.open("about:blank", COUNTER);
+		const tab = await browser.open("about:blank", `${HOST};${COUNTER}`);
 		await Promise.all([
 			tab.send("Performance.enable"),
 			tab.send("Network.enable"),
@@ -120,15 +120,35 @@ export class Page {
 		await this.tab.send("Emulation.setDeviceMetricsOverride", { width: 1280, height, deviceScaleFactor: 1, mobile: false });
 	}
 
-	/** Whether the keyboard is on `found`. */
-	private async focused({ node }: Found): Promise<boolean> {
+	/** Runs a function in the page with `found` as its `this`, and waits for its answer. */
+	private async on({ node }: Found, functionDeclaration: string): Promise<unknown> {
 		const { object } = (await this.tab.send("DOM.resolveNode", { backendNodeId: node })) as { object: { objectId: string } };
 		const { result } = (await this.tab.send("Runtime.callFunctionOn", {
 			objectId: object.objectId,
-			functionDeclaration: "function () { return document.activeElement === this }",
+			functionDeclaration,
+			awaitPromise: true,
 			returnByValue: true,
-		})) as { result: { value: boolean } };
+		})) as { result: { value?: unknown } };
 		return result.value;
+	}
+
+	/** Whether the keyboard is on `found`. */
+	private async focused(found: Found): Promise<boolean> {
+		return (await this.on(found, "function () { return document.activeElement === this }")) === true;
+	}
+
+	/**
+	 * The element once it has stopped sliding or growing, so that a press aimed at it lands on it.
+	 * Animations that never end, or that follow scrolling, are not waited for.
+	 */
+	private async still(role: string, name: string): Promise<Found> {
+		await this.on(await this.find(role, name), `async function () {
+			for (let element = this; element; element = element.parentElement)
+				await Promise.allSettled(element.getAnimations()
+					.filter(({ effect, timeline }) => timeline === document.timeline && effect.getComputedTiming().endTime !== Infinity)
+					.map((animation) => animation.finished));
+		}`);
+		return this.find(role, name);
 	}
 
 	private async mouse(type: "mouseMoved" | "mousePressed" | "mouseReleased", x: number, y: number, button = "left"): Promise<void> {
@@ -142,7 +162,7 @@ export class Page {
 	}
 
 	async press(role: string, name: string, button = "left"): Promise<void> {
-		const { x, y } = await this.find(role, name);
+		const { x, y } = await this.still(role, name);
 		await this.pressAt(x, y, button);
 	}
 
@@ -162,6 +182,11 @@ export class Page {
 		await this.mouse("mousePressed", x, y);
 		for (let move = 1; move <= moves; move++) await this.mouse("mouseMoved", x + step * move, y);
 		await this.mouse("mouseReleased", x + step * moves, y);
+	}
+
+	/** Turns the mouse wheel over a point; a positive `by` scrolls down. */
+	async wheel(x: number, y: number, by: number): Promise<void> {
+		await this.tab.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: by });
 	}
 
 	/** Holds a finger on an element past Chrome's long-press time, then lifts it. */
@@ -193,14 +218,14 @@ export class Page {
 		return { ...count, layouts: metrics.find(({ name }) => name === "LayoutCount")!.value };
 	}
 
-	/** The page's totals once it has stopped changing. */
+	/** The page's totals once it has stopped changing and the host has answered all it was asked. */
 	async rest(): Promise<Counts> {
 		let last = await this.totals();
 		let since = Date.now();
 		while (Date.now() - since < REST_MS) {
 			await Bun.sleep(50);
 			const now = await this.totals();
-			if (!Bun.deepEquals(now, last)) since = Date.now();
+			if (!Bun.deepEquals(now, last) || (await this.tab.evaluate<number>("__host.asked.size")) > 0) since = Date.now();
 			last = now;
 		}
 		await this.tab.send("HeapProfiler.collectGarbage");
@@ -209,15 +234,16 @@ export class Page {
 	}
 
 	/**
-	 * What `interaction` costs, from one rest to the next. Chrome runs the page four times slower
-	 * from here on: a quick processor draws a channel once more in the frame after it opens, where a
-	 * slow one folds that into the frame before, and the count must not depend on which.
+	 * What `interaction` costs, from one rest to the next. The host's messages arrive in one bunch
+	 * for each round of requests meanwhile, so that the count is of Ace's work and not of how fast
+	 * the machine answered.
 	 */
 	async cost(interaction: () => Promise<unknown>): Promise<Counts> {
-		await this.tab.send("Emulation.setCPUThrottlingRate", { rate: 4 });
 		const before = await this.rest();
+		await this.tab.evaluate("__host.hold = true");
 		await interaction();
 		const after = await this.rest();
+		await this.tab.evaluate("__host.hold = false");
 		return {
 			parts: after.parts - before.parts,
 			changed: after.changed - before.changed,

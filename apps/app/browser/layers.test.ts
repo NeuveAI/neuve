@@ -51,13 +51,17 @@ describeAce("Ace's layers", (use) => {
 	}));
 
 	test("a press outside a dialog closes it and a press inside does not", use(async (page) => {
+		const row = await page.find("button", "Channel other");
 		await openPermissions(page);
 		const { x, top } = await page.find("dialog", "Permissions");
 		await page.pressAt(x, top + 8);
 		await page.rest();
 		expect(await page.all("dialog", "Permissions")).toHaveLength(1);
-		await page.pressAt(40, 400);
+		// Another channel's row is under this press, which closes the dialog and does nothing else.
+		await page.pressAt(row.x, row.y);
 		await page.gone("dialog", "Permissions");
+		await page.rest();
+		expect(await page.all("tab", "short")).toHaveLength(1);
 	}));
 
 	// The palette has no button of its own to return to, only what had focus before.
@@ -73,11 +77,17 @@ describeAce("Ace's layers", (use) => {
 		const height = 160;
 		await page.size(height);
 		await page.press("button", "New tab");
-		expect(inside(await page.find("menu"), height)).toBe(true);
-		// The last item starts past the edge, and the keyboard brings it into view.
-		expect(inside(await page.find("menuitem", "Review"), height)).toBe(false);
+		const menu = await page.find("menu");
+		expect(inside(menu, height)).toBe(true);
+		// The last item starts past the edge, and the wheel and the keyboard each bring it into view.
+		const last = async (seen: boolean) => inside(await page.find("menuitem", "Review"), height) === seen;
+		expect(await last(false)).toBe(true);
+		await page.wheel(menu.x, menu.y, 1_000);
+		await page.wait("the last item in view by the wheel", () => last(true));
+		await page.wheel(menu.x, menu.y, -1_000);
+		await page.wait("the last item out of view again", () => last(false));
 		await page.key("End");
-		await page.wait("the last item in view", async () => inside(await page.find("menuitem", "Review"), height));
+		await page.wait("the last item in view by the keyboard", () => last(true));
 	}));
 
 	test("a menu at the window's bottom edge opens upward and stays inside it", use(async (page) => {

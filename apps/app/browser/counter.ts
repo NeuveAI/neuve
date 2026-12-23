@@ -13,6 +13,41 @@ export interface Counts {
 }
 
 /**
+ * Groups what the host sends. Ace redraws for each bunch of messages that arrives together, and
+ * how they bunch depends on the machine. While `__host.hold` is set, messages wait until every
+ * request the page sent has its answer, then arrive as one bunch. `__host.asked` holds the
+ * requests still unanswered. It must run before the app's own scripts.
+ */
+export const HOST = `(() => {
+	const host = { hold: false, asked: new Set() };
+	const Socket = globalThis.WebSocket;
+	globalThis.WebSocket = class extends Socket {
+		constructor(...args) {
+			super(...args);
+			let held = [];
+			this.addEventListener("close", () => host.asked.clear());
+			this.addEventListener("message", (event) => {
+				if (!event.isTrusted) return;
+				event.stopImmediatePropagation();
+				const { id, ok } = JSON.parse(event.data);
+				if (ok !== undefined) host.asked.delete(id);
+				held.push(event.data);
+				if (host.hold && host.asked.size > 0) return;
+				const bunch = held;
+				held = [];
+				for (const data of bunch) this.dispatchEvent(new MessageEvent("message", { data }));
+			});
+		}
+		send(data) {
+			const { id } = JSON.parse(data);
+			if (id !== undefined) host.asked.add(id);
+			super.send(data);
+		}
+	};
+	globalThis.__host = host;
+})()`;
+
+/**
  * Counts React's work and the document's changes from inside the page; it must run before the
  * app's own scripts. React reports each commit to this hook in production builds too, and marks
  * each component that it ran with the first bit of `flags`.

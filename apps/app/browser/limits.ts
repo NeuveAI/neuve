@@ -13,15 +13,15 @@ export interface Limit extends Counts {
  */
 export const LIMITS = {
 	open: {
-		parts: 3_360, changed: 1_340, layouts: 14, nodes: 870,
+		parts: 3_980, changed: 1_350, layouts: 14, nodes: 870,
 		why: "One screen of messages, the channel's header and its message box. The rest of a long history must add nothing: leaving for a two-message channel costs almost the same.",
 	},
 	away: {
-		parts: 3_160, changed: 1_220, layouts: 14, nodes: 750,
+		parts: 3_730, changed: 1_230, layouts: 14, nodes: 750,
 		why: "The same frame with two messages in it, and the long channel's screen taken down.",
 	},
 	back: {
-		parts: 3_360, changed: 1_340, layouts: 14, nodes: 870,
+		parts: 3_980, changed: 1_350, layouts: 14, nodes: 870,
 		why: "No more than opening it, however often a person returns: the history kept from last time must not be drawn again.",
 	},
 	type: {

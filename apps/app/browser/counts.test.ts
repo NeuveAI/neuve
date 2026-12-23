@@ -11,7 +11,7 @@ import type { Page } from "./page";
 import { describeAce } from "./setup";
 
 /** Times each interaction is repeated. */
-const REPEATS = 5;
+const REPEATS = 6;
 /** While an agent works its clock redraws each second, so typing repeats until some fall between. */
 const TYPING_REPEATS = 15;
 /** Pointer moves in one drag. */
@@ -20,14 +20,15 @@ const MOVES = 10;
 /**
  * Holds each named interaction's repeats to its limit, and reports every one that is over. The
  * lowest of each count is the interaction's own: a presence update or a late page of history that
- * lands in one repeat only adds to it, and work the interaction causes is in every one.
+ * lands in one repeat only adds to it, and work the interaction causes is in every one. Only the
+ * later half is judged, so a cost that grows with each repeat is seen grown.
  */
 function hold(interactions: { [name in keyof typeof LIMITS]?: Counts[] }) {
 	const wrong = Object.entries(interactions).flatMap(([name, runs]) => {
 		console.log(`[counts] ${name} ${runs.map((run) => JSON.stringify(run)).join(" ")}`);
 		const { why: _, ...limit }: Limit = LIMITS[name as keyof typeof LIMITS];
 		return (Object.keys(limit) as (keyof Counts)[]).flatMap((key) => {
-			const lowest = Math.min(...runs.map((run) => run[key]));
+			const lowest = Math.min(...runs.slice(runs.length / 2).map((run) => run[key]));
 			// A counter that stopped counting would sit under every limit.
 			return lowest === 0 || lowest > limit[key] ? `${name} ${key}: ${lowest}, not from 1 to ${limit[key]}` : [];
 		});
