@@ -14,7 +14,9 @@ const APP = join(import.meta.dir, "..");
 const WORKER = join(APP, "../neuve-host/tests/worker.ts");
 
 const run = async (command: string[], cwd: string) => {
-	const child = Bun.spawn(command, { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+	// A test runner's own NODE_ENV would bundle React's development code.
+	const env = { ...process.env, NODE_ENV: "production" };
+	const child = Bun.spawn(command, { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
 	const [code, out, err] = await Promise.all([
 		child.exited,
 		new Response(child.stdout).text(),

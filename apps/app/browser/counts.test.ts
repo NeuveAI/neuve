@@ -11,7 +11,7 @@ import type { Page } from "./page";
 import { describeAce } from "./setup";
 
 /** Times each interaction is repeated. */
-const REPEATS = 3;
+const REPEATS = 5;
 /** Keys typed, pieces streamed and pointer moves in one repeat. */
 const STEPS = 10;
 

@@ -94,6 +94,8 @@ export async function launchChrome(executable: string): Promise<Browser> {
       "--no-default-browser-check",
       "--disable-extensions",
       "--window-size=1280,800",
+      // A machine with no mouse, such as a CI runner, would tell pages it is a touch screen.
+      "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
       // Linux runners refuse Chrome's user-namespace sandbox; the page is this app on loopback.
       ...(process.platform === "linux" ? ["--no-sandbox"] : []),
       "about:blank",
