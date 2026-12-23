@@ -1062,6 +1062,34 @@ test("a submodule's work leaves as its own snapshot that the lane's points at, a
 	});
 });
 
+for (const repo of [".", "graph"]) test(`teardown keeps a linked worktree outside the ${repo === "." ? "clone" : "submodule"} until its draft is collected`, async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		if (repo === "graph") submodule(git, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
+		const env = set.env(lane.path, 1);
+		const run = async (command: string) => {
+			expect(await env.exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		};
+		await run(`git -C ${repo} worktree add -q --detach "$PWD/../linked" HEAD && echo draft > ../linked/note`);
+
+		expect(await set.teardown(1)).toEqual({ kept: `Its clone of ${join(lane.path, repo)} has a linked worktree that a snapshot cannot save.` });
+		expect(await readFile(join(root, "..", "vm"), "utf8")).toBe("stopped\n");
+		expect(await readdir(join(root, "clones"))).toEqual([isolateName("c", 1)]);
+		expect(git(folder, "for-each-ref", "refs/neuve/snapshots")).toBe("");
+
+		await run(`mv ../linked/note ${repo}/note && git -C ${repo} worktree remove "$PWD/../linked"`);
+		// Git can leave the administrative directory empty after a failed worktree add.
+		await mkdir(git(join(lane.path, repo), "rev-parse", "--path-format=absolute", "--git-path", "worktrees"), { recursive: true });
+		expect(await set.teardown(1)).toEqual({});
+		expect(git(join(folder, repo), "show", `refs/neuve/snapshots/${lane.branch}:note`)).toBe("draft");
+		await set.close();
+	});
+});
+
 test("a submodule commit made in the isolate is kept by a snapshot when the lane's commit that points at it has landed", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
@@ -1338,6 +1366,7 @@ for (const [work, command, paths, saved] of [
 		["tracked", 0o644], ["tracked/note", 0], [".git/index", 0],
 	], ["tracked/note", "edited"]],
 	["a stash", "echo stash > note && git add note && git stash -q", [[".git/refs/stash", 0]]],
+	["a linked worktree", "git worktree add -q --detach ../linked HEAD && echo draft > ../linked/note", [[".git/worktrees", 0], [".git/worktrees/linked", 0]]],
 	["an unpushed branch", hidden, [[".git/refs/heads/private/side", 0], [".git/refs/heads/private", 0], [".git/refs/heads/private", 0o644]]],
 	["packed refs", `${hidden} && git pack-refs --all --prune`, [[".git/packed-refs", 0]]],
 	["a tag", 'git tag hidden "$(git commit-tree HEAD^{tree} -p HEAD -m hidden)"', [[".git/refs/tags/hidden", 0]]],
