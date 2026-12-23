@@ -26,7 +26,7 @@ export const LIMITS = {
 	},
 	type: {
 		parts: 915, changed: 36, layouts: 3, nodes: 890,
-		why: "One piece of a reply and one key, a layout and a few changed nodes each. A key needs only the message box to run; today it runs about 330 parts and a piece about 500, so this limit has the most to give back.",
+		why: "One piece of a reply and one key, a layout and a few changed nodes each. A key needs only the message box to run; today it runs about 330 parts and a piece about 500, so this limit has the most to give back. The nodes include the second pane that the drag before it leaves open.",
 	},
 	menu: {
 		parts: 121, changed: 120, layouts: 7, nodes: 805,

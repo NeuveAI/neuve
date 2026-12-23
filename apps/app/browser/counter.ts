@@ -1,6 +1,6 @@
 import type { Tab } from "../../neuve-web/apps/web/browser/chrome";
 
-/** What one interaction made the browser do. Machine speed changes none of these. */
+/** What one interaction made the browser do: amounts of work, never times. */
 export interface Counts {
 	/** Components React ran, counting a component once for each commit that ran it. */
 	parts: number;

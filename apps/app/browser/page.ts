@@ -210,8 +210,8 @@ export class Page {
 
 	/**
 	 * What `interaction` costs, from one rest to the next. Chrome runs the page four times slower
-	 * from here on: React draws an extra frame between two updates only where the processor is quick
-	 * enough, and the count must not depend on that.
+	 * from here on: a quick processor draws a channel once more in the frame after it opens, where a
+	 * slow one folds that into the frame before, and the count must not depend on which.
 	 */
 	async cost(interaction: () => Promise<unknown>): Promise<Counts> {
 		await this.tab.send("Emulation.setCPUThrottlingRate", { rate: 4 });

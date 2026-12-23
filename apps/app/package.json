@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "typecheck": "tsgo --noEmit",
+    "typecheck": "tsgo --noEmit && tsgo --noEmit -p browser",
     "test": "bun ../../scripts/test-budget.ts --isolate ./tests",
     "test:browser": "bun ../../scripts/test-budget.ts ./browser --timeout 120000"
   },
