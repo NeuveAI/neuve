@@ -1650,7 +1650,7 @@ test("teardown keeps an isolate whose work only its own repository holds, and sa
 	}
 });
 
-test.each(["amended", "missing reflog", "chat ref", "head", "descendant", "host branch", "seeded", "forwarded", "absent", "plan lane"])("teardown protects queued work outside the lane snapshot (%s)", async scenario => {
+test.each(["amended", "missing reflog", "inaccessible outbox", "chat ref", "head", "descendant", "host branch", "seeded", "forwarded", "absent", "plan lane"])("teardown protects queued work outside the lane snapshot (%s)", async scenario => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
 		const lanes = { lanes: join(root, "lanes"), name: "channel" };
@@ -1695,9 +1695,28 @@ test.each(["amended", "missing reflog", "chat ref", "head", "descendant", "host 
 			const before = git(remote, "for-each-ref");
 			if (scenario === "seeded" || scenario === "forwarded") expect(git(folder, "rev-parse", tracking)).toBe(tip);
 			else expect(before).toBe("");
+			if (scenario === "inaccessible outbox") {
+				const directory = join(outbox, "refs", "heads", lanes.name);
+				const prior = (await stat(directory)).mode;
+				for (const mode of process.getuid?.() === 0 ? [] : [0o300, 0, 0o400]) {
+					await chmod(directory, mode);
+					try {
+						expect(await set.teardown(1), mode.toString(8)).toEqual({ kept: expect.stringContaining("could not check its queued push") });
+						expect(await readFile(join(root, "..", "vm"), "utf8")).toBe("stopped\n");
+						expect(git(folder, "for-each-ref", "refs/neuve/snapshots")).toBe("");
+					} finally {
+						await chmod(directory, prior);
+					}
+				}
+				await rename(outbox, join(root, "pending"));
+				await symlink(join(root, "missing"), outbox);
+				expect((await set.teardown(1)).kept).toContain("could not check its queued push");
+				await rm(outbox);
+				await rename(join(root, "pending"), outbox);
+			}
 			const result = await set.teardown(1);
 			expect(git(remote, "for-each-ref")).toBe(before);
-			if (scenario === "amended" || scenario === "missing reflog" || scenario === "chat ref") {
+			if (scenario === "amended" || scenario === "missing reflog" || scenario === "inaccessible outbox" || scenario === "chat ref") {
 				expect(result).toMatchObject({ kept: expect.stringContaining("queued push") });
 				expect(git(outbox, "rev-parse", ref)).toBe(tip);
 				expect(git(path, "rev-parse", "HEAD")).toBe(head);
