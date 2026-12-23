@@ -65,27 +65,85 @@ const noReactState = {
     const report = (node, messageId) => {
       if (messageId) context.report({ node, messageId })
     }
+    const followed = new Set()
+    /**
+     * Checks each use of what a declaration names, so that putting React or a
+     * hook in a variable does not hide the uses that come after it.
+     *
+     * @param {any} declaration
+     * @param {(use: any) => void} check
+     * @param {any} [part] only the names inside this part of the declaration
+     */
+    const follow = (declaration, check, part = declaration) => {
+      for (const variable of context.sourceCode.getDeclaredVariables(
+        declaration
+      )) {
+        const names = /** @type {any[]} */ (variable.identifiers)
+        if (
+          followed.has(variable) ||
+          names[0].range[0] < part.range[0] ||
+          names[0].range[1] > part.range[1]
+        )
+          continue
+        followed.add(variable)
+        for (const { identifier } of variable.references)
+          // The TypeScript parser counts JSX as a use, on the import itself.
+          if (!names.includes(identifier)) check(identifier)
+      }
+    }
+    /** @param {any} node a state hook, where it is used */
+    const checkHook = (node) => {
+      report(node, "banned")
+      followHolder(node, checkHook)
+    }
+    /** @param {any} node @param {(use: any) => void} check */
+    const followHolder = (node, check) => {
+      const { parent } = node
+      if (
+        (parent.type === "VariableDeclarator" &&
+          parent.id.type === "Identifier") ||
+        parent.type === "TSImportEqualsDeclaration"
+      )
+        follow(parent, check)
+    }
+    /** @param {any} node @param {any} key @param {boolean} [computed] */
+    const checkMember = (node, key, computed) => {
+      const found = verdict(key, computed)
+      if (found === "banned") checkHook(node)
+      else if (found) hide(node)
+    }
+    /** @param {any} node what may be React, used in a way that hides which export is taken */
+    const hide = (node) => {
+      report(node, "hidden")
+      followHolder(node, checkReactObject)
+    }
     /** @param {any} node the React object, where it is used */
     const checkReactObject = (node) => {
       const { parent } = node
       if (parent.type === "MemberExpression" && parent.object === node)
-        report(parent, verdict(parent.property, parent.computed))
+        checkMember(parent, parent.property, parent.computed)
       else if (
         parent.type === "VariableDeclarator" &&
         parent.id.type === "ObjectPattern"
       )
-        for (const property of parent.id.properties)
-          report(
-            property,
+        for (const property of parent.id.properties) {
+          const found =
             property.type === "Property"
               ? verdict(property.key, property.computed)
               : "hidden"
-          )
+          report(property, found)
+          if (found)
+            follow(
+              parent,
+              found === "banned" ? checkHook : checkReactObject,
+              property
+            )
+        }
       else if (parent.type === "TSQualifiedName") {
         // A dotted name is a type, except in `import x = React.y`, which takes the value.
         if (parent.parent.type === "TSImportEqualsDeclaration")
-          report(parent, verdict(parent.right))
-      } else if (parent.type !== "JSXMemberExpression") report(node, "hidden")
+          checkMember(parent, parent.right)
+      } else if (parent.type !== "JSXMemberExpression") hide(node)
     }
     return {
       ImportDeclaration(node) {
@@ -96,16 +154,7 @@ const noReactState = {
               ? nameOf(specifier.imported)
               : "default"
           if (name !== "default" && !STATE_HOOKS.has(name ?? "")) continue
-          for (const variable of context.sourceCode.getDeclaredVariables(
-            specifier
-          ))
-            for (const { identifier } of variable.references) {
-              // The TypeScript parser counts JSX as a use, on the import itself.
-              if (variable.identifiers.some((own) => own === identifier))
-                continue
-              if (name === "default") checkReactObject(identifier)
-              else report(identifier, "banned")
-            }
+          follow(specifier, name === "default" ? checkReactObject : checkHook)
         }
       },
       ExportNamedDeclaration(node) {
@@ -132,7 +181,7 @@ const noReactState = {
           checkReactObject(node)
       },
       TSExternalModuleReference(/** @type {any} */ node) {
-        if (node.expression.value === "react") report(node, "hidden")
+        if (node.expression.value === "react") hide(node)
       },
     }
   },
