@@ -492,6 +492,61 @@ test("unsharing leaves a teammate's build unavailable until the owner approves i
 	expect(run.worktrees).toHaveLength(1);
 });
 
+test("the owner can start a teammate's approved plan once without a new draft or changing its approval", async () => {
+	const { fixture, watch, draft, approve, worktrees } = await setup({
+		isolates: door().isolates, people: () => ({ [OWNER]: "Casey Lee", teammate: "Ben" }),
+	});
+	const plan = await draft(planText);
+	await fixture.request({ op: "share", author: OWNER, shared: true });
+	const approved = await approve(plan, "teammate");
+	const unavailable = await buildAt(watch, 0, "unavailable");
+	await fixture.request({ op: "share", author: OWNER, shared: false });
+	await expect(approve(plan, "teammate")).rejects.toThrow("Agent access is off");
+	await expect(approve({ ...plan, hash: "0".repeat(64) })).rejects.toThrow("The plan has changed");
+	await until(() => fixture.channel.isIdle());
+	expect(watch.of("builds").at(-1)?.builds).toEqual([unavailable]);
+	expect(worktrees).toEqual([]);
+
+	fixture.script(fauxAssistantMessage("Brief read."));
+	expect(await Promise.all([approve(plan), approve(plan)])).toEqual([approved, approved]);
+	const started = await buildAt(watch, 0, "started");
+	expect(started).toMatchObject({
+		id: unavailable.id, plan: { id: plan.id, hash: plan.hash }, approved: { by: "teammate" }, agents: [{ role: "implementer" }],
+	});
+	const chat = started.agents[0]!.chat;
+	await (await fixture.watch({ op: "watch", chat })).until("reply", event => event.text === "Brief read.");
+	await fixture.restart();
+	expect(await approve(plan)).toEqual(approved);
+	await until(() => fixture.channel.isIdle());
+	const reopened = await fixture.watch({ op: "watch", plans: true, builds: true });
+	expect(reopened.of("plans").at(-1)?.plans).toEqual([approved]);
+	expect(reopened.of("builds").at(-1)?.builds).toMatchObject([
+		{ id: started.id, approved: approved.approved, agents: [{ chat }] },
+	]);
+	const transcript = await fixture.watch({ op: "watch", chat });
+	expect(transcript.of("message").map(event => event.system?.kind)).toEqual(["neuve:build:brief"]);
+	expect(worktrees).toHaveLength(1);
+});
+
+test.each(["draft", "approved"])("a teammate cannot start work if Agent access is turned off during approval (%s)", async state => {
+	const { fixture, watch, draft, approve, worktrees } = await setup();
+	const plan = await draft(planText);
+	await fixture.request({ op: "share", author: OWNER, shared: true });
+	if (state === "approved") await approve(plan, "teammate");
+	const read = spyOn(fixture.options.planFiles!, "read").mockImplementationOnce(async (_file, _hash, bytes) => {
+		await fixture.request({ op: "share", author: OWNER, shared: false });
+		return bytes;
+	});
+	try {
+		await expect(approve(plan, "teammate")).rejects.toThrow("Agent access is off");
+		await until(() => fixture.channel.isIdle());
+		expect(watch.of("plans").at(-1)?.plans).toMatchObject([{ state }]);
+		expect(worktrees).toHaveLength(0);
+	} finally {
+		read.mockRestore();
+	}
+});
+
 // Unsharing could start an implementer on a plan the owner already replaced.
 test("unsharing starts only the latest plan approved while shared", async () => {
 	const run = await setup();
@@ -505,6 +560,7 @@ test("unsharing starts only the latest plan approved while shared", async () => 
 
 	fixture.script(fauxAssistantMessage("Brief read."), fauxAssistantMessage("Brief read."));
 	await fixture.request({ op: "share", author: OWNER, shared: false });
+	await expect(approve(first)).rejects.toThrow("A later plan has already replaced this plan.");
 	await until(() => fixture.channel.isIdle());
 	const builds = watch.of("builds").at(-1)?.builds;
 	expect(builds).toMatchObject([
@@ -2636,7 +2692,7 @@ test("agent start refuses the planning chat of an unapproved plan", async () => 
 
 // A hosted worker can build plans. An approval alone grants neither a missing host nor an exception to Agent access.
 test.each([
-	["shared", "Plan agents cannot start while Agent access is on."],
+	["shared", "Agent access was on when this plan was approved."],
 	["hosted", "This host cannot start plan agents."],
 ] as const)("agent start explains an unavailable build (%s) and leaves the plan alone", async (reason, refusal) => {
 	const run = await setup(reason === "shared"
