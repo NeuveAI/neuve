@@ -27,7 +27,6 @@ import {
 } from "../message-toolbar/message-toolbar";
 import { NeuveMark } from "../neuve-mark/neuve-mark";
 import { Reactions } from "../reactions/reactions";
-import type { DocumentCandidate } from "../rich-text/references";
 import {
 	ScrollView,
 	type ScrollViewHandle,
@@ -1222,8 +1221,6 @@ type TimelineProps =
 		roles?: Record<string, AgentRole>;
 		/** Login-based mention profiles used when rendering message text. */
 		mentions?: Mention[];
-		/** Documents resolved from &name.md references, including historical aliases. */
-		documents?: readonly DocumentCandidate[];
 		/**
 		 * The current user. `own` matches verified current/historical author IDs exclusively.
 		 * Legacy callers can match `id` or `login`. Controls toolbar edit/delete visibility and the highlighted state on
@@ -1256,8 +1253,6 @@ type TimelineProps =
 		onLink?: (href: string) => void;
 		/** How to open a sender whose name links somewhere, such as the channel that sent it. */
 		openSender?: (sender: string) => (() => void) | undefined;
-		/** Called when the user clicks a resolved document reference. */
-		onDocumentOpen?: (uid: DocumentCandidate["uid"]) => void;
 		/** Called when the user clicks the reserved Plan reference. */
 		onPlanOpen?: () => void;
 		/** Called when the user clicks a generated artifact file. */
@@ -1297,7 +1292,6 @@ function useTimeline(
 		avatars,
 		roles,
 		mentions,
-		documents,
 		currentUser,
 		alignment = "left",
 		editing,
@@ -1310,7 +1304,6 @@ function useTimeline(
 		summary,
 		onLink,
 		openSender,
-		onDocumentOpen,
 		onPlanOpen,
 		onFileOpen,
 		onDiffFileOpen,
@@ -1513,15 +1506,6 @@ function useTimeline(
 			onPlanOpen();
 			return;
 		}
-		let document = target.closest<HTMLElement>("[data-document-uid]");
-		if (document && e.currentTarget.contains(document) && onDocumentOpen) {
-			let uid = document.dataset.documentUid;
-			if (uid) {
-				e.preventDefault();
-				onDocumentOpen(uid);
-				return;
-			}
-		}
 		let link = target.closest<HTMLAnchorElement>("a[href]");
 		if (!link || !e.currentTarget.contains(link)) return;
 		// A review served from this origin opens in the channel's Review tab, not a browser tab.
@@ -1565,15 +1549,6 @@ function useTimeline(
 	let labels: Mention[] | undefined = mentions ?? (avatars
 		? Object.entries(avatars).map(([name, avatar]) => ({ name, avatar }))
 		: undefined);
-	if (documents?.length) {
-		let signature = documents.map(document =>
-			[document.uid, document.name, ...(document.aliases || [])].join("\u0001")
-		).join("\u0002");
-		let carrier = { name: `\uE100${signature}`, documents } as Mention & {
-			documents: readonly DocumentCandidate[];
-		};
-		labels = [...(labels || []), carrier];
-	}
 	let blocks = useBlockMap(timeline, labels, expanded, expandedResults, undefined, !!onPlanOpen);
 	let requested = useRef<string | null>(null);
 	let resolved = useRef<string | null>(null);

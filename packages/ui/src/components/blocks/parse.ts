@@ -24,14 +24,12 @@ import { theme } from "../../lib/highlighter";
 import {
 	DOCUMENT_LITERAL,
 	DOCUMENT_LITERAL_DOT,
-	type DocumentCandidate,
 	isPlan,
 	isPlanBoundary,
 	isPlanHref,
 	PLAN_LITERAL_DOT,
 	PLAN_NAME,
 	protectDocumentReferences,
-	resolveDocument,
 	restoreDocumentReferences,
 } from "../rich-text/references";
 
@@ -148,18 +146,15 @@ type InlineNode =
 	| { kind: "code"; text: string }
 	| { kind: "link"; text: string; href: string }
 	| { kind: "mention"; name: string; avatar?: string; label?: string }
-	| { kind: "document"; uid: string; name: string; reference: string }
 	| { kind: "plan"; reference: string }
 	| { kind: "emoji"; name: string; src?: string };
 
 type Mention = { name: string; avatar?: string; label?: string };
-type Carrier = Mention & { documents?: readonly DocumentCandidate[] };
 
 type References = {
 	avatars: Map<string, string> | null;
 	/** What a mention's chip reads where it differs from its name, such as an agent's. */
 	labels?: Map<string, string>;
-	documents: readonly DocumentCandidate[] | undefined;
 	plan: boolean;
 	/** Where given, the only names after @ drawn as mentions; any other is words. */
 	named?: Set<string>;
@@ -243,7 +238,6 @@ function block(node: ComarkNode): boolean {
 
 function references(
 	mentions?: Mention[],
-	documents?: readonly DocumentCandidate[],
 	plan = false,
 	named?: readonly string[],
 ): References {
@@ -256,8 +250,6 @@ function references(
 	return {
 		avatars: map.size ? map : null,
 		...(labels.size ? { labels } : {}),
-		documents: documents
-			?? (mentions as Carrier[] | undefined)?.find(mention => mention.documents)?.documents,
 		plan,
 		...(named ? { named: new Set(named.map(name => name.toLowerCase())) } : {}),
 	};
@@ -338,27 +330,6 @@ function inline(
 			if (match.index > last) push(text.slice(last, match.index));
 			push(tok);
 			last = end;
-			continue;
-		}
-
-		let document = reference && !mark.href ? resolveDocument(refs.documents, reference) : undefined;
-
-		if (document) {
-			let start = match.index + amp;
-			if (start > last) push(text.slice(last, start));
-			items.push({
-				text: document.name,
-				font: DOCUMENT_FONT,
-				break: "never",
-				extraWidth: DOCUMENT_PAD_X * 2 + DOCUMENT_WRAP_GUARD,
-			});
-			nodes.push({
-				kind: "document",
-				uid: document.uid,
-				name: document.name,
-				reference,
-			});
-			last = match.index + tok.length;
 			continue;
 		}
 
@@ -696,7 +667,7 @@ function fallback(
 	named?: readonly string[],
 ): BlockNode[] {
 	let value = protectPlanLinks(protectCode(protectDocumentReferences(raw)));
-	return blocks([value], references(mentions, undefined, plan, named), cfg);
+	return blocks([value], references(mentions, plan, named), cfg);
 }
 
 async function parseSegments(
@@ -704,14 +675,13 @@ async function parseSegments(
 	mentions?: Mention[],
 	cfg: FontConfig = DEFAULT_FONTS,
 	streaming = false,
-	documents?: readonly DocumentCandidate[],
 	plan = false,
 	named?: readonly string[],
 ): Promise<Segment[]> {
 	let value = protectLinks(protectDocumentReferences(raw), plan);
 	let tree = await parser(value, { streaming });
 	let out: Segment[] = [];
-	let refs = references(mentions, documents, plan, named);
+	let refs = references(mentions, plan, named);
 	let run: ComarkNode[] = [];
 
 	function flush() {

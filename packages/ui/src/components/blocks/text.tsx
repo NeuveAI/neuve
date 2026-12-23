@@ -69,8 +69,6 @@ function label(node: Line["nodes"][number]): string | undefined {
 	switch (node.kind) {
 		case "mention":
 			return "@" + node.name;
-		case "document":
-			return node.name;
 		case "plan":
 			return "plan.md";
 		case "emoji":
@@ -82,23 +80,11 @@ function avatarStyle(src: string): CSSProperties {
 	return { backgroundImage: `url(${JSON.stringify(src)})` };
 }
 
-type ReferenceProps =
-	| { kind: "document"; uid: string; name: string }
-	| { kind: "plan"; prefix: boolean };
-
-function LocalReference(props: ReferenceProps) {
+function PlanReference({ prefix }: { prefix: boolean }) {
 	return (
-		<button
-			type="button"
-			className="document-reference"
-			data-document-uid={props.kind === "document" ? props.uid : undefined}
-			data-document-name={props.kind === "document" ? props.name : undefined}
-			data-plan-reference={props.kind === "plan" ? "" : undefined}
-		>
-			{(props.kind === "document" || props.prefix) && (
-				<span className="document-reference-copy">&amp;</span>
-			)}
-			<span className="chip-name">{props.kind === "plan" ? "plan.md" : props.name}</span>
+		<button type="button" className="document-reference" data-plan-reference="">
+			{prefix && <span className="document-reference-copy">&amp;</span>}
+			<span className="chip-name">plan.md</span>
 		</button>
 	);
 }
@@ -107,8 +93,6 @@ function inline(node: Line["nodes"][number], index: number): string {
 	switch (node.kind) {
 		case "mention":
 			return `${index}:mention:${node.name}:${node.avatar || ""}:${node.label || ""}`;
-		case "document":
-			return `${index}:document:${node.uid}:${node.name}:${node.reference}`;
 		case "plan":
 			return `${index}:plan:${node.reference}`;
 		case "emoji":
@@ -414,11 +398,8 @@ function LineView({ line, fonts, width }: { line: Line; fonts: FontConfig; width
 							? <img src={node.src} alt={node.name} style={es} />
 							: <span>:{node.name}:</span>;
 						break;
-					case "document":
-						el = <LocalReference kind="document" uid={node.uid} name={node.name} />;
-						break;
 					case "plan":
-						el = <LocalReference kind="plan" prefix={node.reference.startsWith("&")} />;
+						el = <PlanReference prefix={node.reference.startsWith("&")} />;
 						break;
 					case "code": {
 						// A break at the item's start stays outside `<code>`, so it can't draw an empty box.
@@ -572,16 +553,9 @@ function LineStream({ line, fonts, path, track, width }: {
 							fresh(track, ":" + node.name + ":"),
 						);
 						break;
-					case "document":
-						el = animate(
-							<LocalReference kind="document" uid={node.uid} name={node.name} />,
-							key,
-							fresh(track, "&" + node.reference),
-						);
-						break;
 					case "plan":
 						el = animate(
-							<LocalReference kind="plan" prefix={node.reference.startsWith("&")} />,
+							<PlanReference prefix={node.reference.startsWith("&")} />,
 							key,
 							fresh(track, node.reference),
 						);

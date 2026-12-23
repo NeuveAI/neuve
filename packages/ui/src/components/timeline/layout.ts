@@ -271,7 +271,6 @@ async function parse(req: Request): Promise<Block[]> {
 		req.mentions,
 		fonts(),
 		req.streaming,
-		undefined,
 		req.plan,
 		req.named,
 	);

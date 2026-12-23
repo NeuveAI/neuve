@@ -4,7 +4,7 @@ import { SearchIndex } from "emoji-mart";
 
 import type { AgentLineView } from "../../types";
 
-import { type DocumentCandidate, isPlan, resolveDocument } from "./references";
+import { isPlan } from "./references";
 import { schema } from "./schema";
 
 /** Shared state shape for mention and slash suggestion plugins. */
@@ -18,7 +18,6 @@ const INACTIVE: SuggestState = { active: false, range: null, query: "" };
 
 const suggestKey = new PluginKey<SuggestState>("mention-suggest");
 const documentKey = new PluginKey<SuggestState>("document-suggest");
-const slashKey = new PluginKey<SuggestState>("slash-command");
 const emojiKey = new PluginKey<SuggestState>("emoji-suggest");
 
 function createSuggestPlugin(
@@ -101,56 +100,11 @@ function findDocument(state: EditorState) {
 	return { active: true, range: { from, to }, query };
 }
 
-function findSlash(state: EditorState) {
-	let sel = state.selection;
-	if (!sel.empty) return INACTIVE;
-
-	let $pos = sel.$from;
-	if ($pos.parent.type !== schema.nodes.paragraph) return INACTIVE;
-	if ($pos.depth !== 1 || $pos.index(0) !== 0) return INACTIVE;
-	if ((state.storedMarks || $pos.marks()).length > 0) return INACTIVE;
-
-	let text = $pos.parent.textBetween(0, $pos.parentOffset, "", "\uFFFC");
-	let match = /^\/([\w-]*)$/.exec(text);
-	if (!match) {
-		let first = $pos.parent.firstChild;
-		if (first?.type !== schema.nodes.mention || first.attrs.name.toLowerCase() !== "ace") {
-			return INACTIVE;
-		}
-		match = /^\uFFFC\s*\/([\w-]*)$/.exec(text);
-	}
-	if (!match) return INACTIVE;
-
-	let query = match[1]!;
-	let from = $pos.start() + text.lastIndexOf("/");
-	let to = $pos.start() + $pos.parentOffset;
-	return { active: true, range: { from, to }, query };
-}
-
 /** Inserts a mention node, replacing the active suggestion range. */
 function insertMention(view: EditorView, name: string, id?: string, avatar?: string, label?: string) {
 	let state = suggestKey.getState(view.state);
 	let { tr } = view.state;
 	let node = schema.nodes.mention.create({ name, id: id || null, avatar: avatar || null, label: label || null });
-
-	if (state?.range) {
-		tr = tr.delete(state.range.from, state.range.to).insert(state.range.from, [
-			node,
-			schema.text(" "),
-		]);
-	} else {
-		tr = tr.replaceSelectionWith(node).insertText(" ");
-	}
-
-	view.dispatch(tr);
-	view.focus();
-}
-
-/** Inserts an atomic document reference, replacing the active suggestion range. */
-function insertDocument(view: EditorView, document: DocumentCandidate) {
-	let state = documentKey.getState(view.state);
-	let { tr } = view.state;
-	let node = schema.nodes.document.create({ uid: document.uid, name: document.name });
 
 	if (state?.range) {
 		tr = tr.delete(state.range.from, state.range.to).insert(state.range.from, [
@@ -224,10 +178,9 @@ function suggestPlugin(
 	});
 }
 
-/** Tracks `&query` text behind the cursor and auto-converts resolved names on space. */
+/** Tracks `&query` text behind the cursor and auto-converts the Plan's name on space. */
 function documentPlugin(
 	onUpdate: (state: SuggestState) => void,
-	documents: { current: readonly DocumentCandidate[] | undefined },
 	plan: { current: boolean },
 ) {
 	return createSuggestPlugin(documentKey, findDocument, onUpdate, {
@@ -236,26 +189,15 @@ function documentPlugin(
 			if (text !== " ") return false;
 			if (!state.active || !state.range || !state.query) return false;
 
-			let document = resolveDocument(documents.current, state.query);
-			let node = plan.current && isPlan(state.query)
-				? schema.nodes.plan.create()
-				: document
-				? schema.nodes.document.create({ uid: document.uid, name: document.name })
-				: undefined;
-			if (!node) return false;
+			if (!plan.current || !isPlan(state.query)) return false;
 			let tr = view.state.tr
 				.delete(state.range.from, from)
-				.insert(state.range.from, [node, schema.text(" ")]);
+				.insert(state.range.from, [schema.nodes.plan.create(), schema.text(" ")]);
 
 			view.dispatch(tr);
 			return true;
 		},
 	});
-}
-
-/** Tracks `/query` at the start of a paragraph. */
-function slashPlugin(onUpdate: (state: SuggestState) => void) {
-	return createSuggestPlugin(slashKey, findSlash, onUpdate);
 }
 
 function findEmoji(state: EditorState) {
@@ -379,13 +321,11 @@ export {
 	documentPlugin,
 	emojiPlugin,
 	insertCustomEmoji,
-	insertDocument,
 	insertEmoji,
 	insertMention,
 	insertPlan,
 	type Mention,
 	placeholderPlugin,
-	slashPlugin,
 	suggestPlugin,
 	type SuggestState,
 };

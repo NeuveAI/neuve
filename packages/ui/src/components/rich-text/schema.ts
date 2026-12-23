@@ -73,33 +73,6 @@ const nodes = base.spec.nodes.update("hard_break", {
 			avatar: (dom as HTMLElement).querySelector("img")?.getAttribute("src") || null,
 		}),
 	}],
-}).addBefore("text", "document", {
-	group: "inline",
-	inline: true,
-	atom: true,
-	selectable: false,
-	leafText: (node) => `&${node.attrs.name}`,
-	attrs: {
-		uid: {},
-		name: {},
-	},
-	toDOM: (node) => [
-		"span",
-		{
-			class: "document-reference",
-			"data-document-uid": node.attrs.uid,
-			"data-document-name": node.attrs.name,
-		},
-		["span", { class: "document-reference-copy" }, "&"],
-		node.attrs.name,
-	],
-	parseDOM: [{
-		tag: "span[data-document-uid][data-document-name]",
-		getAttrs: (dom) => ({
-			uid: (dom as HTMLElement).getAttribute("data-document-uid"),
-			name: (dom as HTMLElement).getAttribute("data-document-name"),
-		}),
-	}],
 }).addBefore("text", "plan", {
 	group: "inline",
 	inline: true,

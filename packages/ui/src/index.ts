@@ -95,10 +95,8 @@ export {
 	toggleUnderline,
 } from "./components/rich-text/commands";
 export {
-	type DocumentCandidate,
 	type Mention,
 	RichText,
-	type SlashCommand,
 	type SuggestState,
 } from "./components/rich-text/rich-text";
 export { schema as richTextSchema } from "./components/rich-text/schema";

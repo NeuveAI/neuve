@@ -13,13 +13,11 @@ import { customEmojiSrc } from "./emoji";
 import { schema } from "../components/rich-text/schema";
 import {
 	DOCUMENT_LITERAL_DOT,
-	type DocumentCandidate,
 	isPlan,
 	isPlanBoundary,
 	isPlanHref,
 	PLAN_LITERAL_DOT,
 	protectDocumentReferences,
-	resolveDocument,
 	restoreDocumentReferences,
 } from "../components/rich-text/references";
 import type { Mention } from "../components/rich-text/rich-text";
@@ -33,7 +31,6 @@ const ORDERED = /^(\s*\d+)([.)])/;
  * marks. The wire format is designed to roundtrip through `blocks/parse.ts`:
  *
  * - `mention` → `@name`
- * - `document` → `&name.md`
  * - `plan` → `&plan.md`
  * - `emoji` → `:name:`
  * - `strike` → `~~text~~`
@@ -48,11 +45,6 @@ const serializer = new MarkdownSerializer(
 			// serializes to "@acecan", which re-parses as a single mention named
 			// "acecan" and silently drops the Ace invocation. Insert a separating
 			// space when the next inline node would extend the mention token.
-			let next = index + 1 < parent.childCount ? parent.child(index + 1) : null;
-			if (next?.isText && /^[\w-]/.test(next.text ?? "")) state.write(" ");
-		},
-		document(state, node, parent, index) {
-			state.write(`&${node.attrs.name}`);
 			let next = index + 1 < parent.childCount ? parent.child(index + 1) : null;
 			if (next?.isText && /^[\w-]/.test(next.text ?? "")) state.write(" ");
 		},
@@ -181,7 +173,6 @@ function inline(
 	text: string,
 	marks: PMNode["marks"],
 	mentions?: Map<string, Mention>,
-	documents?: readonly DocumentCandidate[],
 	plan = false,
 ): PMNode[] {
 	let link = schema.marks.link.isInSet(marks);
@@ -209,16 +200,9 @@ function inline(
 			let name = restore(match[3]);
 			let start = match.index + match[1]!.length + match[2]!.length;
 			let end = start + match[3].length + 1;
-			if (plan && isPlan(name) && isPlanBoundary(text.slice(end))) {
-				push(last, start);
-				out.push(schema.nodes.plan.create());
-				last = end;
-				continue;
-			}
-			let document = resolveDocument(documents, name);
-			if (!document) continue;
+			if (!plan || !isPlan(name) || !isPlanBoundary(text.slice(end))) continue;
 			push(last, start);
-			out.push(schema.node("document", { uid: document.uid, name: document.name }));
+			out.push(schema.nodes.plan.create());
 			last = end;
 			continue;
 		}
@@ -265,20 +249,19 @@ function inline(
 function expand(
 	node: PMNode,
 	mentions?: Map<string, Mention>,
-	documents?: readonly DocumentCandidate[],
 	plan = false,
 ): PMNode[] {
 	if (node.type === schema.nodes.code_block) return [node];
 	if (node.isText) {
 		if (!node.text || schema.marks.code.isInSet(node.marks)) return [node];
-		return inline(node.text, node.marks, mentions, documents, plan);
+		return inline(node.text, node.marks, mentions, plan);
 	}
 
 	if (node.isLeaf) return [node];
 
 	let children: PMNode[] = [];
 	node.forEach(child => {
-		children.push(...expand(child, mentions, documents, plan));
+		children.push(...expand(child, mentions, plan));
 	});
 	return [node.type.create(node.attrs, children, node.marks)];
 }
@@ -286,24 +269,22 @@ function expand(
 function enrich(
 	doc: PMNode,
 	mentions?: Mention[],
-	documents?: readonly DocumentCandidate[],
 	plan = false,
 ): PMNode {
 	// Text never mentions an agent, so a draft rebuilt from text keeps agent names as words.
 	let people = mentions?.filter(item => !item.agent) ?? [];
 	let map = people.length ? new Map(people.map(item => [item.name, item])) : undefined;
-	return expand(doc, map, documents, plan)[0]!;
+	return expand(doc, map, plan)[0]!;
 }
 
 /** Parse stored markdown into the rich-text editor schema. */
 function parse(
 	raw = "",
 	mentions?: Mention[],
-	documents?: readonly DocumentCandidate[],
 	plan = false,
 ): PMNode {
 	let text = protectLinks(protectDocumentReferences(raw), plan);
-	return enrich(parser.parse(text), mentions, documents, plan);
+	return enrich(parser.parse(text), mentions, plan);
 }
 
 /** The chats of the agents the doc mentions, in the order first mentioned. */
