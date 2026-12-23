@@ -1,97 +1,23 @@
 /*
- * Neuve's look over Ace.
+ * Neuve's colours, shadows and motion on Ace.
  *
- * The app imports this sheet right after Ace's own (`@ace/ui/css`). It only re-points Ace's
- * variables to Neuve's design system and retimes Ace's moments on Neuve's motion tokens, so no
- * Ace component changes and upstream updates keep merging. Rules here are unlayered: they beat
- * Ace's layered utilities, and the `:root` prefix outranks Ace's own unlayered component sheets,
- * which load later.
+ * The app imports this sheet right after Ace's own (`@ace/ui/css`), which holds the type, corner
+ * and layout rules and names no colour. Rules here are unlayered: they beat Ace's layered
+ * utilities, and the `:root` prefix outranks Ace's own unlayered component sheets, which load
+ * later.
  *
- * Sources: colours, radii and fonts from apps/neuve-web/packages/ui/src/styles/globals.css (the
- * `--nv-*` values below are copied from it; tests/ace-neuve-theme.test.ts fails if they drift);
- * motion from apps/neuve-web/packages/ui/src/lib/motion.ts through its generated motion.css,
- * imported as is so there is one copy of the timing. It is a relative path because
- * @workspace/ui does not export motion.css.
+ * The `--nv-*` colours and the motion tokens are the desk's own files, imported by relative path
+ * because @workspace/ui does not export them, so each value has one copy.
  */
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
 @import "../../../../apps/neuve-web/packages/ui/src/styles/motion.css";
-
-/* Neuve's palette, as globals.css names it. Ace's variables below point at these. */
-:root {
-	--nv-bg: #faf8f3;
-	--nv-surface: #ffffff;
-	--nv-raised: #f3efe6;
-	--nv-raised-2: #eae4d6;
-	--nv-select: #efeadd;
-	--nv-line: #e6e0d4;
-	--nv-line-2: #eee9df;
-	--nv-ink: #1c1a16;
-	--nv-ink-2: #45413a;
-	--nv-muted: #6b665c;
-	--nv-faint: #9a9488;
-	--nv-warn: #b7791f;
-	--nv-add-fg: #156b42;
-	--nv-del-fg: #a1352a;
-	--nv-sug-fg: #8b5b18;
-	--nv-agt: #148252;
-	--nv-agt-fg: #0c6944;
-	--nv-accent: #d2a62b;
-	--nv-focus: #866400;
-	--nv-dock-hover: #2d2a25;
-	--nv-land: rgba(226, 202, 94, 0.42);
-	--nv-lit: rgba(226, 202, 94, 0.3);
-	--nv-syn-kw: #8e265f;
-	--nv-syn-st: #0c6944;
-	--nv-syn-fn: #1f4f8f;
-	--nv-syn-cm: #655f56;
-	--nv-syn-nu: #845617;
-	--nv-syn-id: #1c1a16;
-	--nv-syn-pl: #45413a;
-	--nv-shadow-card: 0 0 0 1px rgba(28, 26, 22, 0.06), 0 12px 32px rgba(28, 26, 22, 0.14);
-	--nv-shadow-dock: 0 0 0 1px rgba(28, 26, 22, 0.08), 0 16px 40px rgba(28, 26, 22, 0.2);
-}
-
-:root.dark {
-	--nv-bg: #141311;
-	--nv-surface: #1b1a17;
-	--nv-raised: #23211e;
-	--nv-raised-2: #2c2925;
-	--nv-select: #2a2723;
-	--nv-line: #2e2b27;
-	--nv-line-2: #262420;
-	--nv-ink: #edeae3;
-	--nv-ink-2: #c9c4b8;
-	--nv-muted: #9c968a;
-	--nv-faint: #6f6a60;
-	--nv-warn: #e2b04a;
-	--nv-add-fg: #74d7a0;
-	--nv-del-fg: #ffa49b;
-	--nv-sug-fg: #ece09a;
-	--nv-agt: #44be82;
-	--nv-agt-fg: #8fdcb2;
-	--nv-accent: #e2ca5e;
-	--nv-focus: #e2ca5e;
-	--nv-dock-hover: #38342f;
-	--nv-land: rgba(226, 202, 94, 0.2);
-	--nv-lit: rgba(226, 202, 94, 0.18);
-	--nv-syn-kw: #efa0d3;
-	--nv-syn-st: #8fdcb2;
-	--nv-syn-fn: #9dbdf2;
-	--nv-syn-cm: #bdbab2;
-	--nv-syn-nu: #e8cf70;
-	--nv-syn-id: #edeae3;
-	--nv-syn-pl: #c9c4b8;
-	--nv-shadow-card: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 16px 40px rgba(0, 0, 0, 0.55);
-	--nv-shadow-dock: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 16px 40px rgba(0, 0, 0, 0.6);
-}
+@import "../../../../apps/neuve-web/packages/ui/src/styles/colour.css";
 
 /*
- * Ace's variables on Neuve's palette. Paper and ink neutrals; primary actions are ink.
- * Ace's accent does five jobs (active glyphs, unread pills, mention text, menu highlight, added
- * lines), so it takes Neuve's green rather than gold, which would paint additions gold. Gold
- * stays for focus, selection and the landing tint. Merged purple and the agent tones stay Ace's:
- * they carry meanings Neuve has no token for.
+ * Ace's names on Neuve's palette, the same in both modes: a raised shell, a paper window, cards
+ * and menus on the surface. Primary actions are ink. Green marks what is active or added, gold
+ * marks focus, selection and a landing, and the person colour marks what waits on someone.
  */
 :root {
 	--background: var(--nv-bg);
@@ -101,23 +27,32 @@
 	--popover: var(--nv-surface);
 	--popover-foreground: var(--nv-ink);
 	--primary: var(--nv-ink);
-	--primary-hover: var(--nv-dock-hover);
+	--primary-hover: light-dark(var(--nv-dock-hover), #ffffff);
 	--primary-foreground: var(--nv-bg);
 	--secondary: var(--nv-raised);
 	--secondary-foreground: var(--nv-ink);
 	--muted: var(--nv-raised);
 	--muted-foreground: var(--nv-muted);
 	/* Ace also sets text in its accent (PR numbers, "+N" counts), so light takes the darker
-	   agentic green, which keeps ≥4.5:1 on paper, surface and raised; dark keeps --nv-agt. */
-	--accent: var(--nv-agt-fg);
+	   agentic green, which keeps ≥4.5:1 on paper, surface and raised. */
+	--accent: light-dark(var(--nv-agt-fg), var(--nv-agt));
 	--accent-text: var(--nv-agt-fg);
-	--accent-foreground: #ffffff;
+	--accent-foreground: light-dark(#ffffff, #0a1f14);
 	--destructive: var(--nv-del-fg);
+	--destructive-foreground: var(--nv-on-del);
 	--success: var(--nv-add-fg);
 	--warning: var(--nv-warn);
 	--warning-strong: var(--nv-sug-fg);
+	--merged: var(--nv-merged);
+	/* What waits on a person, and text on a solid fill of it. */
+	--person: var(--nv-req-ink);
+	--person-foreground: var(--nv-on-req);
+	/* A hairline between parts of one surface. */
 	--border: var(--nv-line);
-	--input: var(--nv-line);
+	/* The outline of something set apart: a card, a chip, a panel. */
+	--edge: var(--nv-edge);
+	/* The outline of something you set: a field, a switch; and a scrollbar's thumb. */
+	--input: var(--nv-control);
 	--ring: var(--nv-focus);
 	--sidebar: var(--nv-raised);
 	--sidebar-foreground: var(--nv-ink);
@@ -127,16 +62,25 @@
 	--sidebar-accent-foreground: var(--nv-ink);
 	--sidebar-border: var(--nv-line);
 	--sidebar-ring: var(--nv-focus);
-	--edge: rgb(28 26 22 / 0.14);
 	--badge: var(--nv-accent);
-	--shell-tint: 243 239 230;
 	--highlight: var(--nv-accent);
 	--selection: var(--nv-lit);
 	--code: var(--nv-raised);
 
-	--shadow-surface: 0 0 0 1px rgb(28 26 22 / 0.07), 0 1px 2px rgb(28 26 22 / 0.06);
+	/* Who is speaking: hues Neuve has no meaning for. */
+	--agent-build: light-dark(oklch(0.57 0.14 145), oklch(0.72 0.14 145));
+	--agent-plan: light-dark(oklch(0.57 0.14 250), oklch(0.72 0.14 250));
+	--agent-autopilot: light-dark(oklch(0.57 0.14 305), oklch(0.72 0.14 305));
+	--agent-1: light-dark(oklch(0.58 0.15 25), oklch(0.72 0.15 25));
+	--agent-2: light-dark(oklch(0.62 0.14 65), oklch(0.76 0.14 65));
+	--agent-3: light-dark(oklch(0.57 0.12 190), oklch(0.72 0.12 190));
+	--agent-4: light-dark(oklch(0.58 0.14 220), oklch(0.72 0.14 220));
+	--agent-5: light-dark(oklch(0.57 0.14 285), oklch(0.72 0.14 285));
+	--agent-6: light-dark(oklch(0.59 0.15 335), oklch(0.73 0.15 335));
+
 	--shadow-popover: var(--nv-shadow-card);
 	--shadow-modal: var(--nv-shadow-dock);
+	--shadow-surface: 0 0 0 1px rgb(28 26 22 / 0.07), 0 1px 2px rgb(28 26 22 / 0.06);
 	--shadow-composer:
 		0 0 0 1px rgb(28 26 22 / 0.08), 0 1px 2px rgb(28 26 22 / 0.06),
 		0 -4px 8px -2px rgb(28 26 22 / 0.05);
@@ -145,23 +89,8 @@
 	--shadow-button-neutral: 0 0 0 1px rgb(28 26 22 / 0.08), 0 1px 2px rgb(28 26 22 / 0.06);
 }
 
-/* Dark: the window body is Neuve's surface on the darker paper shell, as Ace's own dark does. */
-:root.dark {
-	--background: var(--nv-surface);
-	--card: var(--nv-raised);
-	--popover: var(--nv-raised);
-	--primary-hover: #ffffff;
-	--primary-foreground: var(--nv-bg);
-	--secondary: var(--nv-raised-2);
-	--muted: var(--nv-raised-2);
-	--accent: var(--nv-agt);
-	--accent-foreground: #0a1f14;
-	--sidebar: var(--nv-bg);
-	--sidebar-accent: var(--nv-raised);
-	--edge: rgb(255 255 255 / 0.1);
-	--shell-tint: 20 19 17;
-	--code: var(--nv-bg);
-
+/* A shadow's dark mode differs in size as well as colour, which light-dark() cannot carry. */
+.dark {
 	--shadow-surface: 0 0 0 1px rgb(255 255 255 / 0.08);
 	--shadow-composer:
 		0 0 0 1px rgb(255 255 255 / 0.08), 0 1px 2px rgb(0 0 0 / 0.3),
@@ -169,60 +98,6 @@
 	--shadow-composer-tray: 0 0 0 1px rgb(255 255 255 / 0.06);
 	--shadow-button-primary: 0 0 0 0.5px rgb(255 255 255 / 0.2), 0 1px 2px rgb(0 0 0 / 0.3);
 	--shadow-button-neutral: 0 0 0 0.5px rgb(255 255 255 / 0.14), 0 1px 2px rgb(0 0 0 / 0.24);
-}
-
-/*
- * Radii: Ace's small, medium and large steps move to Neuve's 6, 8 and 10 (and xl, 2xl to its 14,
- * 18). Ace registers the scale with `inherits: false`, so each element needs the value itself;
- * the build keeps only the first registration, so the values are set in the base layer, where
- * Ace's squircle utility still outranks them. The window, panels (3xl, 4xl) and the squircle bump
- * stay Ace's: they are structure. A squircle reads tighter than a circle at the same radius, so
- * Ace's bumped small steps already land near Neuve's round ones.
- */
-@layer base {
-	*,
-	::before,
-	::after {
-		--r-sm: 0.375rem;
-		--r-md: 0.5rem;
-		--r-lg: 0.625rem;
-		--r-xl: 0.875rem;
-		--r-2xl: 1.125rem;
-	}
-}
-
-/* Type: Geist and Geist Mono. Ace's theme inlines its font into utilities, so the family is set
-   where it lands, and in the theme variables that shadow roots (the diff header) read. The
-   measured text constants (blocks/constants.ts) name the same faces. */
-:root {
-	--font-sans: "Geist Variable", "Geist", system-ui, sans-serif;
-	--font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, monospace;
-}
-
-:root,
-:root body,
-:root .font-sans {
-	font-family: "Geist Variable", "Geist", system-ui, sans-serif;
-}
-
-:root .font-mono,
-:root code,
-:root pre,
-:root kbd,
-:root .content code,
-:root .content pre {
-	font-family: "Geist Mono Variable", "Geist Mono", ui-monospace, monospace;
-}
-
-/* Ace's display sizes stay; their tracking follows Neuve's headings. */
-:root .text-display-xs,
-:root .text-display-sm {
-	letter-spacing: -0.02em;
-}
-
-:root .text-display,
-:root .text-display-lg {
-	letter-spacing: -0.025em;
 }
 
 /* Photo-less avatars: initials on the raised tone, never a solid primary disc. */
@@ -283,29 +158,6 @@
 	box-shadow: 0 0 12px 0 color-mix(in oklab, var(--agent-plan) 45%, transparent);
 }
 
-/* Code blocks, the editor and diffs read Neuve's syntax and diff palette (styles/syntax.css). The
-   diff slots are light-dark() pairs, so they take both themes' values at once. */
-:root {
-	--syntax-token-comment: var(--nv-syn-cm);
-	--syntax-token-keyword: var(--nv-syn-kw);
-	--syntax-token-string: var(--nv-syn-st);
-	--syntax-token-constant: var(--nv-syn-nu);
-	--syntax-token-parameter: var(--nv-syn-id);
-	--syntax-token-function: var(--nv-syn-fn);
-	--syntax-token-string-expression: var(--nv-syn-st);
-	--syntax-token-punctuation: var(--nv-syn-pl);
-	--syntax-token-link: var(--nv-syn-fn);
-
-	--diffs-light-bg: #ffffff;
-	--diffs-dark-bg: #1b1a17;
-	--diffs-light: #1c1a16;
-	--diffs-dark: #edeae3;
-	--diffs-light-addition-color: #156b42;
-	--diffs-dark-addition-color: #74d7a0;
-	--diffs-light-deletion-color: #a1352a;
-	--diffs-dark-deletion-color: #ffa49b;
-}
-
 /* ─────────────────────────────────────────────────────────
  * MOTION: Ace's moments on Neuve's tokens (canvas board "Motion")
  *
@@ -319,9 +171,9 @@
  *              fade out over 160ms; working dots and the running title
  *              pulse on the 1100ms working cycle
  *
- * Transform and opacity only. Reduced motion: Ace's own rule makes every
- * animation and transition instant; press does not compress, and the
- * looping working cues stand still.
+ * Transform and opacity only. Reduced motion: distances and scales are
+ * nothing, so parts fade where they stand, and the looping working cues
+ * stand still.
  * ───────────────────────────────────────────────────────── */
 
 :root [data-slot="button"] {
@@ -335,24 +187,6 @@
 :root [data-slot="button"]:active:not([aria-haspopup]) {
 	translate: none;
 	scale: var(--nv-scale-press);
-}
-
-/* Keyboard focus gets the full gold ring at once (≥3:1 on every surface), where Ace drew its
-   ring at half strength: the base outline, and the half-strength outline and ring utilities. */
-@layer base {
-	* {
-		outline-color: var(--ring);
-	}
-}
-
-:root [data-slot="button"]:focus-visible,
-:root .focus-visible\:outline-ring\/50:focus-visible {
-	outline-color: var(--ring);
-}
-
-:root :is(.focus-visible\:ring-ring\/30, .focus-visible\:ring-ring\/50):focus-visible,
-:root .focus\:ring-ring\/30:focus {
-	--tw-ring-color: var(--ring);
 }
 
 :is(
@@ -517,8 +351,14 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-	:root [data-slot="button"]:active:not([aria-haspopup]) {
-		scale: none;
+	:root {
+		--nv-offset-rise: 0px;
+		--nv-offset-card: 0px;
+		--nv-offset-hint: 0px;
+		--nv-vt-enter-offset: 0px;
+		--nv-vt-beat: 0ms;
+		--nv-scale-press: 1;
+		--nv-scale-enter: 1;
 	}
 
 	:root .typing-dots-dot,
@@ -526,12 +366,31 @@
 		animation: none;
 		opacity: 1;
 	}
+}
 
-	:root [data-layout-zone] > [role="tabpanel"] {
-		transition-delay: 0s;
+/* High contrast draws no shadow, so what a shadow sets apart is outlined; focus keeps its own. */
+@media (forced-colors: active) {
+	:is(
+			[class*="shadow-surface"],
+			[class*="shadow-popover"],
+			[class*="shadow-modal"],
+			[class*="shadow-composer"],
+			[class*="shadow-button"],
+			.ace-toaster [data-sonner-toast]
+		):not(:focus-visible) {
+		outline: 1px solid;
+		outline-offset: -1px;
+	}
 
-		&.invisible {
-			translate: none;
+	/* Nor does it draw a tone, so what is open or on takes the system's selected colours. */
+	[data-status="active"],
+	[data-slot="button"][aria-pressed="true"] {
+		background: SelectedItem;
+		color: SelectedItemText;
+		forced-color-adjust: none;
+
+		& * {
+			color: inherit;
 		}
 	}
 }

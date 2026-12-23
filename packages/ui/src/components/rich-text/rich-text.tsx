@@ -681,7 +681,7 @@ function RichText({ className, ...props }: Props) {
 								<button
 									key={item.key}
 									className={cn(
-										"flex min-h-7 w-full items-center gap-2 rounded-md squircle px-2 py-1 text-left text-xs/relaxed outline-hidden select-none",
+										"flex min-h-7 w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs/relaxed outline-hidden select-none",
 										i === shown.index
 											? "bg-accent text-accent-foreground"
 											: "text-popover-foreground",
@@ -702,14 +702,14 @@ function RichText({ className, ...props }: Props) {
 												/>
 											)}
 											{item.icon && (
-												<span className="flex size-5 shrink-0 items-center justify-center rounded bg-muted text-[0.6875rem] font-semibold">
+												<span className="flex size-5 shrink-0 items-center justify-center rounded-sm bg-muted text-xs font-semibold">
 													{item.icon}
 												</span>
 											)}
 											<span className="flex min-w-0 flex-1 flex-col gap-px text-left">
 												<span className="truncate font-medium">{item.label}</span>
 												{item.description && (
-													<span className="break-words text-[0.6875rem] text-muted-foreground">
+													<span className="break-words text-xs text-muted-foreground">
 														{item.description}
 													</span>
 												)}

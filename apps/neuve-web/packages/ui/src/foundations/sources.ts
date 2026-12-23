@@ -1,8 +1,9 @@
+import colourCss from "@workspace/ui/styles/colour.css?raw"
 import globalsCss from "@workspace/ui/styles/globals.css?raw"
 
 import type { Sources } from "@workspace/ui/foundations/inventory"
 
-export { globalsCss }
+export { colourCss, globalsCss }
 
 /**
  * The component and app source the Foundations stories read, as text

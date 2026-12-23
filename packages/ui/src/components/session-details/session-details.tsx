@@ -27,7 +27,7 @@ import { SplitButton } from "../../ui/split-button";
 import { type Check, CHECK_ICONS, checkSummary, sortChecks } from "../checks/checks";
 import { CreatePrMenu } from "../create-pr-menu";
 import { type GitAction, GitActionButton } from "../git-action";
-import { LoadingSpinner } from "../session-item/session-item-loading";
+import { Spinner } from "../../ui/spinner";
 import { AGENT_STATE_ICONS, SUBAGENT_STATE_ICONS } from "../agents/agents";
 import { LaneGlyph, REVIEW_LANE_COLORS } from "../requests/review";
 
@@ -99,7 +99,7 @@ export type SessionDetailsViewProps = {
 
 const LINKS = 5;
 const ROW =
-	"-mx-2 flex min-w-0 items-center gap-2 rounded-md squircle px-2 py-1 text-left text-xs text-foreground outline-none transition-colors focus-visible:outline-2 focus-visible:outline-ring/50";
+	"-mx-2 flex min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-foreground transition-colors";
 const ACTIVE = "hover:bg-muted/60 focus-visible:bg-muted/60";
 const GLYPH = "size-4 shrink-0";
 
@@ -243,7 +243,7 @@ function Checks({ checks, summary: [Icon, color, label] }: {
 				<span className="min-w-0 truncate">{label}</span>
 				<IconChevronDown
 					className={cn(
-						"ml-auto size-3.5 shrink-0 text-muted-foreground transition-transform",
+						"ml-auto size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none",
 						open && "rotate-180",
 					)}
 					aria-hidden
@@ -298,7 +298,7 @@ function CreatePr({ creating, onCreate, onDraft }: {
 			{creating
 				? (
 					<span className="grid size-4 shrink-0 place-items-center text-muted-foreground">
-						<LoadingSpinner size={14} />
+						<Spinner />
 					</span>
 				)
 				: <IconPullRequest className={cn(GLYPH, "text-success")} aria-hidden />}
@@ -336,7 +336,7 @@ function Summary({ text }: { text: string }) {
 				<button
 					type="button"
 					aria-expanded={open}
-					className="self-start rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30"
+					className="self-start rounded-sm text-xs text-muted-foreground hover:text-foreground"
 					onClick={() => setOpen(!open)}
 				>
 					{open ? "Show less" : "Show more"}
@@ -460,7 +460,7 @@ export function SessionDetailsView(
 					<Button
 						type="button"
 						variant="ghost"
-						size="icon-xs"
+						size="icon-sm"
 						aria-label="Close details sidebar"
 						onClick={onClose}
 					>

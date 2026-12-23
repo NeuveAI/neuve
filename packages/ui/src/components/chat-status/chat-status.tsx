@@ -40,7 +40,7 @@ function ChatStatus(
 	return (
 		<div
 			className={cn(
-				"@container/status h-5 items-center overflow-hidden pt-0.5 text-[11px] leading-4 text-muted-foreground contain-strict",
+				"@container/status h-5 items-center overflow-hidden pt-0.5 text-xs text-muted-foreground contain-strict",
 				disclaimer
 					? "grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-3"
 					: "flex justify-between gap-3",
@@ -94,7 +94,7 @@ function ChatStatus(
 							<button
 								type="button"
 								onClick={onDisclaimerClose}
-								className="inline rounded-sm text-inherit underline underline-offset-2 outline-none transition-colors duration-100 hover:text-muted-foreground/80 focus-visible:ring-2 focus-visible:ring-ring/30"
+								className="inline rounded-sm text-inherit underline underline-offset-2 transition-colors duration-100 hover:text-muted-foreground/80"
 							>
 								<span aria-hidden="true">ok</span>
 								<span className="sr-only">Hide AI disclaimer</span>

@@ -143,7 +143,7 @@ const options = {
 			cursor: pointer;
 			margin-inline: 0;
 			overflow: hidden;
-			border-radius: 4px;
+			border-radius: 6px;
 		}
 
 		[data-separator='line-info']:has([data-expand-button]) [data-separator-content] {

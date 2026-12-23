@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 
-import { Button, Dialog, DialogContent, Input, Tooltip, TooltipContent, TooltipTrigger } from "@ace/ui";
-import { IconCheck, IconDatabase, IconLaptop, IconLoader, IconX } from "@ace/ui/icons";
+import { Button, Dialog, DialogContent, Input, Spinner, Tooltip, TooltipContent, TooltipTrigger } from "@ace/ui";
+import { IconCheck, IconDatabase, IconLaptop, IconX } from "@ace/ui/icons";
 import type { Diagnostics, Member, ProviderId, Settings } from "@ace/host/protocol";
 
 import { host } from "./host";
@@ -260,7 +260,7 @@ function Reason({ text }: { text: string }) {
 					<p
 						role="alert"
 						tabIndex={0}
-						className="truncate rounded-sm text-xs text-destructive outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
+						className="truncate rounded-sm text-xs text-destructive "
 					/>
 				}
 			>
@@ -459,7 +459,7 @@ export function CreateDirectory({ onAdd, onClose }: { onAdd: () => void; onClose
 									onClick={() => where === "here" ? void serve() : setStep("machine")}
 								>
 									{busy
-										? <IconLoader className="size-3.5 animate-spin" aria-hidden />
+										? <Spinner />
 										: where === "here"
 										? "Create"
 										: "Continue"}

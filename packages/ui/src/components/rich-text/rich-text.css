@@ -13,13 +13,13 @@
 		user-select: text;
 
 		pre {
-			@apply squircle tab-4;
+			@apply tab-4;
 			margin: 0.25rem 0;
 			padding: 0.5rem 0.75rem;
-			border-radius: var(--r-md);
+			border-radius: var(--radius-md);
 			background: var(--color-code);
-			font-family: ui-monospace, monospace;
-			font-size: 0.85em;
+			font-family: var(--font-mono);
+			font-size: 0.8125rem;
 			line-height: 1.6;
 			white-space: pre-wrap;
 			overflow-x: auto;
@@ -65,7 +65,7 @@
 		min-inline-size: 0;
 
 		.ProseMirror {
-			font-family: "Monaspace Neon", ui-monospace, monospace;
+			font-family: var(--font-mono);
 			font-size: 0.8125rem;
 			caret-shape: block;
 			padding-inline-start: 0.375rem;

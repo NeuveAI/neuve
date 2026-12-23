@@ -370,8 +370,8 @@ export function CommentComposer(
 			data-closed={popover && closing ? "" : undefined}
 			data-side={popover ? "bottom" : undefined}
 			className={cn(
-				"flex scroll-my-3.5 flex-col rounded-md has-[textarea:focus-visible]:ring-2 has-[textarea:focus-visible]:ring-ring/30",
-				popover && ["w-[420px] max-w-full rounded-(--r-popover) squircle bg-popover p-2 text-popover-foreground shadow-popover", motion],
+				"flex scroll-my-3.5 flex-col rounded-md outline-offset-2 outline-ring has-[textarea:focus-visible]:outline-2",
+				popover && ["w-[420px] max-w-full rounded-lg bg-popover p-2 text-popover-foreground shadow-popover", motion],
 			)}
 		>
 			<textarea
@@ -379,7 +379,7 @@ export function CommentComposer(
 				value={text}
 				rows={2}
 				aria-label={action}
-				className="min-h-10 w-full resize-none bg-transparent px-1 pt-0.5 pb-2 text-[13px] leading-5 text-foreground outline-none placeholder:text-muted-foreground"
+				className="min-h-10 w-full resize-none bg-transparent px-1 pt-0.5 pb-2 text-ui text-foreground outline-none placeholder:text-muted-foreground"
 				onChange={(event) => setText(event.target.value)}
 				onKeyDown={(event) => {
 					if (event.key === "Escape") setClosing(true);
@@ -403,7 +403,7 @@ function Avatar({ message, agentAvatar }: { message: PlanCommentMessageView; age
 		<span
 			aria-hidden
 			className={cn(
-				"grid size-5 shrink-0 place-items-center rounded-full text-[9px] leading-5 font-semibold",
+				"grid size-5 shrink-0 place-items-center rounded-full text-2xs font-semibold",
 				message.agent ? "bg-foreground text-background" : "bg-muted text-(--nv-ink-2)",
 			)}
 		>
@@ -433,14 +433,14 @@ export function PlanCommentCard({ comment, actions }: { comment: PlanCommentView
 		message.kept && message.mine && !open && (actions.edit || actions.remove) && (
 			<div className={cn("flex gap-1", className)}>
 				{actions.edit && (
-					<Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => setOpen({ kind: "edit", message: message.id })}>
+					<Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => setOpen({ kind: "edit", message: message.id })}>
 						Edit
 					</Button>
 				)}
 				{actions.remove && removable(message.id) && (
 					<Button
 						variant="ghost"
-						size="xs"
+						size="sm"
 						className="text-muted-foreground"
 						onClick={() => {
 							setRefused(undefined);
@@ -460,9 +460,9 @@ export function PlanCommentCard({ comment, actions }: { comment: PlanCommentView
 			aria-label={`Comment on “${comment.quote}”`}
 			className="timeline-stream-in flex w-[440px] max-w-full scroll-my-3.5 flex-col gap-1.5 overflow-hidden rounded-lg bg-popover px-2.5 py-2 text-popover-foreground shadow-surface"
 		>
-			{out && <s className="text-[13px] leading-5 text-muted-foreground">{out}</s>}
+			{out && <s className="text-ui text-muted-foreground">{out}</s>}
 			{placement.kind === "ambiguous" && (
-				<p className="border-l-2 border-dashed border-border pl-2 text-[13px] leading-5 text-muted-foreground">{comment.quote}</p>
+				<p className="border-l-2 border-dashed border-border pl-2 text-ui text-muted-foreground">{comment.quote}</p>
 			)}
 			{comment.messages.map((message) =>
 				open?.kind === "edit" && open.message === message.id
@@ -482,7 +482,7 @@ export function PlanCommentCard({ comment, actions }: { comment: PlanCommentView
 						<div key={message.id} data-plan-message={message.id} className="flex scroll-my-3.5 flex-col gap-0.5">
 							<div className="flex items-start gap-2">
 								<Avatar message={message} agentAvatar={actions.agentAvatar} />
-								<p className="min-w-0 flex-1 text-[13px] leading-5 whitespace-pre-wrap">{message.text}</p>
+								<p className="min-w-0 flex-1 text-ui whitespace-pre-wrap">{message.text}</p>
 							</div>
 							{message !== last && changes(message, "pl-5")}
 						</div>
@@ -504,7 +504,7 @@ export function PlanCommentCard({ comment, actions }: { comment: PlanCommentView
 					{lastChanges}
 					{failed && <p role="alert" className="min-w-0 flex-1 truncate pl-2 text-xs leading-4 text-muted-foreground">{failed}</p>}
 					{actions.reply && !open && (
-						<Button variant="ghost" size="xs" className="ml-auto text-muted-foreground" onClick={() => setOpen({ kind: "reply" })}>
+						<Button variant="ghost" size="sm" className="ml-auto text-muted-foreground" onClick={() => setOpen({ kind: "reply" })}>
 							Reply
 						</Button>
 					)}

@@ -1,6 +1,6 @@
 /**
  * Token contrast: WCAG 2.2 contrast of the desk's code colours on
- * every row they are drawn on, in both themes, read from globals.css.
+ * every row they are drawn on, in both themes, read from colour.css.
  *
  * - Text (1.4.3, ≥ 4.55:1, WCAG 4.5 plus a rendering margin): syntax colours, comment, add/del signs and the
  *   read-only neighbour's ink, on plain rows, rows with the hover tint
@@ -16,10 +16,12 @@ import { describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
-const CSS = readFileSync(
-  join(import.meta.dir, "../../src/styles/globals.css"),
-  "utf8"
-)
+import { themeTokens } from "../../src/foundations/inventory"
+
+const sheet = (name: string) =>
+  readFileSync(join(import.meta.dir, "../../src/styles", name), "utf8")
+const COLOURS = sheet("colour.css")
+const GLOBALS = sheet("globals.css")
 
 type Rgb = [number, number, number]
 interface Paint {
@@ -27,15 +29,14 @@ interface Paint {
   alpha: number
 }
 
-/** The `--nv-*` declarations of one rule block (`:root {` or `.dark {`). */
-function tokens(selector: string): Record<string, string> {
-  const start = CSS.indexOf(`${selector} {`)
-  const body = CSS.slice(start, CSS.indexOf("\n}", start))
-  const out: Record<string, string> = {}
-  for (const match of body.matchAll(/--nv-([\w-]+):\s*([^;]+);/g))
-    out[match[1]!] = match[2]!.trim()
-  return out
-}
+/** The `--nv-*` values of one theme, by name without the prefix. */
+const tokens = (theme: "light" | "dark"): Record<string, string> =>
+  Object.fromEntries(
+    themeTokens(COLOURS).map((token) => [
+      token.name.slice("nv-".length),
+      token[theme],
+    ])
+  )
 
 function paint(value: string): Paint {
   const hex = /^#([0-9a-f]{6})$/i.exec(value)
@@ -93,11 +94,9 @@ function rangeStrong(t: Record<string, string>): Paint {
   return { rgb: paint(t[mix[1]!]!).rgb, alpha: Number(mix[2]) / 100 }
 }
 
-const LIGHT = tokens(":root")
 const THEMES = [
-  ["light", LIGHT],
-  // .dark redefines what changes; the rest (the capture player) is inherited.
-  ["dark", { ...LIGHT, ...tokens(".dark") }],
+  ["light", tokens("light")],
+  ["dark", tokens("dark")],
 ] as const
 
 const SYNTAX = ["kw", "st", "fn", "cm", "nu", "id", "pl"].map(
@@ -281,7 +280,7 @@ describe.each(THEMES)("%s theme", (theme, t) => {
     // A dock button's ring never sits on its own hover fill: the house
     // outline is drawn 2px outside the button, over the dock. dock-hover is
     // checked as a guard against an inset ring.
-    const scope = /\[data-surface="inverse"\]\s*\{([^}]*)\}/.exec(CSS)
+    const scope = /\[data-surface="inverse"\]\s*\{([^}]*)\}/.exec(GLOBALS)
     expect(scope).not.toBeNull()
     expect(scope![1]).toMatch(/--nv-focus:\s*var\(--nv-focus-inverse\)/)
     expect(scope![1]).toMatch(/--ring:\s*var\(--nv-focus-inverse\)/)
@@ -315,7 +314,7 @@ describe.each(THEMES)("%s theme", (theme, t) => {
   test("the composer's anchor ring reaches 3.05:1 on its rows, selected or not", () => {
     // The overlay's expanded-anchor ring, as the desk maps it.
     const mapped = /--diffs-overlay-expanded-ring:\s*var\(--nv-([\w-]+)\)/.exec(
-      CSS
+      GLOBALS
     )
     expect(mapped).not.toBeNull()
     const rows: Record<string, Rgb> = {}
@@ -352,7 +351,9 @@ const source = (file: string) => readFileSync(join(SRC, file), "utf8")
 
 /** Tailwind colour names (`text-ink-muted`) to their --nv-* tokens. */
 const COLOR_TOKEN: Record<string, string> = {}
-for (const match of CSS.matchAll(/--color-([\w-]+):\s*var\(--nv-([\w-]+)\)/g))
+for (const match of GLOBALS.matchAll(
+  /--color-([\w-]+):\s*var\(--nv-([\w-]+)\)/g
+))
   COLOR_TOKEN[match[1]!] = match[2]!
 
 /**
@@ -505,7 +506,7 @@ describe.each(THEMES)("%s theme: desk chrome", (_theme, t) => {
       ],
       [
         "neuve/review-desk/diff-file.tsx",
-        "<span className=\"truncate\">{unitsPhrase",
+        '<span className="truncate">{unitsPhrase',
         "gap-row lock",
         ["expand"],
       ],

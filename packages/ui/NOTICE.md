@@ -16,22 +16,22 @@ does not grant trademark rights to the Ace name or marks.
 
 ## Fonts
 
-| Material                                                                 | License                                                                                                |
-| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| [Inter](https://github.com/rsms/inter), via `@fontsource-variable/inter` | [SIL OFL 1.1](https://github.com/rsms/inter/blob/master/LICENSE.txt), © 2016 The Inter Project Authors |
+| Material                                                                                                                             | License                                                                                                     |
+| ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| [Geist and Geist Mono](https://github.com/vercel/geist-font), via `@fontsource-variable/geist` and `@fontsource-variable/geist-mono` | [SIL OFL 1.1](https://github.com/vercel/geist-font/blob/main/LICENSE.txt), © 2024 The Geist Project Authors |
 
-Distributions that bundle the font files must keep Inter's copyright notice and license.
+Distributions that bundle the font files must keep Geist's copyright notice and license.
 
 ## Dependencies with non-MIT licenses
 
 These are installed from npm, not copied. Distributed bundles must carry their notices.
 
-| Package                                   | License    |
-| ----------------------------------------- | ---------- |
-| `@pierre/diffs`, `@pierre/trees`          | Apache-2.0 |
-| `class-variance-authority`                | Apache-2.0 |
-| `lucide-react`, `lucide-static`           | ISC        |
-| `@fontsource-variable/inter` (font files) | OFL-1.1    |
+| Package                                                                      | License    |
+| ---------------------------------------------------------------------------- | ---------- |
+| `@pierre/diffs`, `@pierre/trees`                                             | Apache-2.0 |
+| `class-variance-authority`                                                   | Apache-2.0 |
+| `lucide-react`, `lucide-static`                                              | ISC        |
+| `@fontsource-variable/geist`, `@fontsource-variable/geist-mono` (font files) | OFL-1.1    |
 
 All other runtime dependencies in [package.json](package.json) are MIT. Shiki language grammars
 (`@shikijs/langs`) are redistributed by Shiki under their upstream licenses.

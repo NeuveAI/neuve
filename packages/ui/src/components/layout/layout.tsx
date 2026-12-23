@@ -16,7 +16,6 @@ import {
 
 import { cn } from "../../lib/utils";
 import { Divider } from "../divider";
-import { LayoutBackground } from "./layout-background";
 import { type Appearance, AppearanceProvider } from "../appearance";
 import { useClickOutside } from "../../hooks/use-click-outside";
 import { useMedia } from "../../hooks/use-media";
@@ -173,19 +172,14 @@ function getLayoutState(layout: LayoutContextValue): LayoutState {
 	};
 }
 
+/** Why the window's edge is lit: `person` for what waits on someone, or names them. */
+type LayoutEdge = "connecting" | "done" | "failed" | "person";
+
 type Props = ComponentPropsWithRef<"div"> & {
 	/** Visual appearance mode. Defaults to `"web"`. */
 	appearance?: Appearance;
-	/** Use static CSS dither instead of WebGPU canvas. */
-	fallback?: boolean;
-	/** Show the rounded-rect glow around the main panel to signal a loading state. */
-	loading?: boolean;
-	/** Multiplier for glow opacity. */
-	glowOpacity?: number;
-	/** Glow fade-in duration in seconds (0 = canvas default). */
-	glowFadeIn?: number;
-	/** Glow fade-out duration in seconds (0 = canvas default). */
-	glowFadeOut?: number;
+	/** Lights the window's edge while set; it fades when cleared. */
+	edge?: LayoutEdge;
 
 	/** Nav component. */
 	nav?: ReactNode;
@@ -218,7 +212,7 @@ type Props = ComponentPropsWithRef<"div"> & {
 };
 
 /**
- * Application layout with CSS grid, dither canvas, and nav/sidebar state.
+ * Application layout with CSS grid, a window edge that lights, and nav/sidebar state.
  * Children with `layout:left`, `layout:main`, `layout:right` classes snap into the grid.
  */
 function Layout({
@@ -226,11 +220,7 @@ function Layout({
 	children,
 	ref,
 	appearance = "web",
-	fallback,
-	loading,
-	glowOpacity,
-	glowFadeIn,
-	glowFadeOut,
+	edge,
 	style,
 	nav,
 	leftOpen,
@@ -326,22 +316,14 @@ function Layout({
 			data-nav={state.nav}
 			data-left={state.left}
 			data-right={state.right}
-			data-loading={loading || undefined}
 			// electrobun-webkit-app-region-drag: makes the shell a native window drag target in Electrobun
 			className={cn(
-				"overflow-hidden rounded-[inherit] squircle h-full electrobun-webkit-app-region-drag",
+				"overflow-hidden rounded-[inherit] h-full electrobun-webkit-app-region-drag",
 				className,
 			)}
 			style={style}
 			{...props}
 		>
-			<LayoutBackground
-				fallback={fallback}
-				loading={loading}
-				glowOpacity={glowOpacity}
-				glowFadeIn={glowFadeIn}
-				glowFadeOut={glowFadeOut}
-			/>
 			<div
 				ref={shell}
 				data-resizing={resizing || undefined}
@@ -368,6 +350,7 @@ function Layout({
 					</NavContext>
 				</AppearanceProvider>
 			</div>
+			<div aria-hidden className="layout:edge" data-edge={edge} />
 		</div>
 	);
 }
@@ -495,7 +478,7 @@ function LeftResize() {
 			// Hidden rather than unmounted when closed, so a focused grip is still inside the sidebar
 			// when it hands focus to its toggle.
 			className={cn(
-				"group absolute inset-y-0 right-0 z-10 hidden w-3 cursor-col-resize touch-none select-none bg-transparent",
+				"group absolute inset-y-0 right-0 z-10 hidden w-3 -outline-offset-2 cursor-col-resize touch-none select-none bg-transparent",
 				left.open && "sm:block",
 			)}
 		>
@@ -522,6 +505,7 @@ function Main({ className, ref, ...props }: MainProps) {
 
 export {
 	Layout,
+	type LayoutEdge,
 	Main,
 	Sidebar,
 	useLayoutLeft,

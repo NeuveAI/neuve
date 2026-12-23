@@ -1,71 +1,11 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@fontsource-variable/inter";
 @import "./styles/syntax.css";
 
 @custom-variant dark (&:is(.dark *));
 @custom-variant touch (@media (pointer: coarse));
 @custom-variant notouch (@media (hover: hover));
-
-/* Squircle corners look visually tighter at equal radii, so the utility
-   bumps the --r-* scale on the element. The scale tokens are declared
-   `inherits: false` below, so the bump applies only to the squircled
-   element itself — non-squircled children fall back to the round baseline.
-   The bump is gated on @supports because, without `corner-shape: squircle`,
-   the larger radii render as plain rounded corners that look way too round.
-   Keeping the bumps inside `@utility` ensures `@apply squircle` (e.g. on
-   `.utils:panel`) inlines them too — `:root` baselines ensure non-bumped
-   elements still resolve `var(--r-*)` correctly. */
-@utility squircle {
-	corner-shape: squircle;
-
-	@supports (corner-shape: squircle) {
-		--r-sm: 0.625rem;
-		--r-md: 0.75rem;
-		--r-lg: 1rem;
-		--r-xl: 1.25rem;
-		--r-2xl: 1.5rem;
-		--r-3xl: 1.75rem;
-		--r-4xl: 2.25rem;
-	}
-}
-
-@property --r-sm {
-	syntax: "<length>";
-	inherits: false;
-	initial-value: 0.25rem;
-}
-@property --r-md {
-	syntax: "<length>";
-	inherits: false;
-	initial-value: 0.375rem;
-}
-@property --r-lg {
-	syntax: "<length>";
-	inherits: false;
-	initial-value: 0.4375rem;
-}
-@property --r-xl {
-	syntax: "<length>";
-	inherits: false;
-	initial-value: 0.5625rem;
-}
-@property --r-2xl {
-	syntax: "<length>";
-	inherits: false;
-	initial-value: 0.6875rem;
-}
-@property --r-3xl {
-	syntax: "<length>";
-	inherits: false;
-	initial-value: 0.8125rem;
-}
-@property --r-4xl {
-	syntax: "<length>";
-	inherits: false;
-	initial-value: 1rem;
-}
 
 @utility shadow-surface {
 	box-shadow: var(--shadow-surface);
@@ -200,29 +140,14 @@
 		var(--tw-ring-offset-shadow, 0 0 #0000),
 		var(--tw-ring-shadow, 0 0 #0000),
 		var(--tw-shadow);
-
-	&:is(.dark *) {
-		border-color: rgb(0 0 0 / 0.2);
-		--tw-shadow: 0 1px 2px rgb(0 0 0 / 0.08), inset 0 0 0 1px var(--edge);
-	}
 }
 
 @utility panel-inset {
 	padding: 1px;
 
 	> * {
-		@apply squircle;
-		border-radius: calc(var(--r-3xl) - 2px);
+		border-radius: calc(var(--radius-xl) - 1px);
 		overflow: hidden;
-	}
-}
-
-@utility scrollbar-muted {
-	@apply scrollbar-thin scrollbar-track-transparent
-		scrollbar-thumb-[color-mix(in_oklch,var(--muted-foreground),transparent_65%)];
-
-	&:hover {
-		@apply scrollbar-thumb-[color-mix(in_oklch,var(--muted-foreground),transparent_40%)];
 	}
 }
 
@@ -237,14 +162,16 @@
 	}
 }
 
+/* One scrollbar: a thin thumb at ≥3:1 on every surface (WCAG 1.4.11). Shadow roots inherit it. */
 * {
-	@apply scrollbar-thin;
+	scrollbar-color: var(--input) transparent;
+	scrollbar-width: thin;
 }
 
 .ace-toaster [data-sonner-toast][data-styled="true"] {
 	background: var(--popover);
 	border-color: transparent;
-	border-radius: var(--r-toast);
+	border-radius: var(--radius-xl);
 	box-shadow: var(--shadow-popover);
 	color: var(--popover-foreground);
 }
@@ -258,209 +185,56 @@
 
 @source "../**/*.tsx";
 @source "./ui/popup.ts";
-/* The small icon button's size, which only lib/button-variants.ts names and the .tsx scan misses. */
-@source inline("size-6.5");
 
 :root {
-	--r-sm: 0.25rem;
-	--r-md: 0.375rem;
-	--r-lg: 0.4375rem;
-	--r-xl: 0.5625rem;
-	--r-2xl: 0.6875rem;
-	--r-3xl: 0.8125rem;
-	--r-4xl: 1rem;
-	--r-window: 20px;
-	--r-toolbar: calc(var(--r-md) + 2px);
-	--r-popover: calc(var(--r-md) + 4px);
-	--r-toast: calc(var(--r-md) + 8px);
 	/* The timeline lays out text in fixed pixels at this width (LANE in timeline/layout.ts). */
 	--main-content-max: 832px;
-
-	@supports (corner-shape: squircle) {
-		/* Concentric squircles need a smaller delta than R_inner + linear_gap,
-		   because squircles extend further at the corner than circles do. */
-		--r-window: 39px;
-	}
-
-	--background: oklch(0.94 0.01 93);
-	--foreground: oklch(0.153 0.006 107.1);
-	--card: oklch(0.97 0.006 90);
-	--card-foreground: oklch(0.153 0.006 107.1);
-	--popover: oklch(0.98 0.004 90);
-	--popover-foreground: oklch(0.153 0.006 107.1);
-	--primary: oklch(0.539 0.106 136);
-	--primary-hover: oklch(0.58 0.105 136);
-	--primary-foreground: oklch(0.986 0.031 120.757);
-	--secondary: oklch(0.96 0.006 90);
-	--secondary-foreground: oklch(0.21 0.006 285.885);
-	--muted: oklch(0.91 0.012 93);
-	--muted-foreground: oklch(0.55 0.025 107.3);
-	--accent: oklch(0.539 0.106 136);
-	--accent-text: oklch(0.46 0.13 136);
-	--accent-foreground: oklch(0.986 0.031 120.757);
-	--destructive: oklch(0.547 0.185 27.325);
-	--success: oklch(0.554 0.178 152);
-	--warning: oklch(0.72 0.17 65);
-	--warning-strong: oklch(0.58 0.18 55);
-	--merged: oklch(0.556 0.138 294.6);
-	--border: oklch(0 0 0 / 0.10);
-	--input: oklch(0 0 0 / 0.10);
-	--ring: oklch(0.737 0.021 106.9);
+	/* How long a side panel takes to slide; it is there at once under reduced motion. */
+	--panel-move: 200ms;
 	--chart-1: oklch(0.871 0.15 154.449);
 	--chart-2: oklch(0.723 0.219 149.579);
 	--chart-3: oklch(0.627 0.194 149.214);
 	--chart-4: oklch(0.527 0.154 150.069);
 	--chart-5: oklch(0.448 0.119 151.328);
-	--sidebar: oklch(0.90 0.006 100);
-	--sidebar-foreground: oklch(0.153 0.006 107.1);
-	--sidebar-primary: oklch(0.58 0.13 144.1);
-	--sidebar-primary-foreground: oklch(0.986 0.031 120.757);
-	--sidebar-accent: oklch(0.96 0.005 106.5);
-	--sidebar-accent-foreground: oklch(0.228 0.013 107.4);
-	--sidebar-border: oklch(0 0 0 / 0.08);
-	--sidebar-ring: oklch(0.737 0.021 106.9);
 
-	/* custom (WIP) */
-	--edge: oklch(0 0 0 / 0.18);
-	--badge: #a87253;
-	--shell-tint: 227 224 219;
-	--shell-tint-alpha: 0.65;
-	--highlight: oklch(0.670 0.097 132.7);
-	--selection: oklch(0.72 0.12 144 / 0.3);
-	--code: var(--card);
-	--agent-build: oklch(0.57 0.14 145);
-	--agent-plan: oklch(0.57 0.14 250);
-	--agent-autopilot: oklch(0.57 0.14 305);
-	--agent-1: oklch(0.58 0.15 25);
-	--agent-2: oklch(0.62 0.14 65);
-	--agent-3: oklch(0.57 0.12 190);
-	--agent-4: oklch(0.58 0.14 220);
-	--agent-5: oklch(0.57 0.14 285);
-	--agent-6: oklch(0.59 0.15 335);
-
-	--shadow-surface:
-		0 0 0 1px rgb(0 0 0 / 0.08),
-		0 1px 2px -1px rgb(0 0 0 / 0.08),
-		0 2px 4px rgb(0 0 0 / 0.06);
-	--shadow-composer:
-		0 0 0 1px rgb(0 0 0 / 0.08),
-		0 1px 2px -1px rgb(0 0 0 / 0.08),
-		0 2px 4px rgb(0 0 0 / 0.06),
-		0 -4px 8px -2px rgb(0 0 0 / 0.06);
-	--shadow-composer-tray: 0 0 0 1px rgb(0 0 0 / 0.06), 0 -2px 4px rgb(0 0 0 / 0.04);
-	--shadow-popover:
-		0 0 0 1px rgb(0 0 0 / 0.10),
-		0 2px 4px -2px rgb(0 0 0 / 0.12),
-		0 8px 16px -10px rgb(0 0 0 / 0.16);
-	--shadow-modal:
-		0 0 0 1px rgb(0 0 0 / 0.10),
-		0 10px 20px -10px rgb(0 0 0 / 0.18),
-		0 24px 48px -24px rgb(0 0 0 / 0.24);
-	--shadow-button-primary:
-		0 0 0 0.5px oklch(0.33 0.12 136 / 0.76),
-		0 1px 1px -1px oklch(0.33 0.12 136 / 0.48),
-		0 1px 2px oklch(0.33 0.12 136 / 0.30);
-	--shadow-button-neutral:
-		0 0 0 0.5px rgb(0 0 0 / 0.10),
-		0 1px 1px -1px rgb(0 0 0 / 0.14),
-		0 1px 2px rgb(0 0 0 / 0.085);
+	@media (prefers-reduced-motion: reduce) {
+		--panel-move: 0s;
+	}
 }
 
-.dark {
-	--background: oklch(0.222 0.001 119);
-	--foreground: oklch(0.988 0.003 106.5);
-	--card: oklch(0.21 0.005 93);
-	--card-foreground: oklch(0.988 0.003 106.5);
-	--popover: oklch(0.24 0.005 93);
-	--popover-foreground: oklch(0.988 0.003 106.5);
-	--primary: oklch(0.539 0.106 136);
-	--primary-hover: oklch(0.58 0.105 136);
-	--primary-foreground: oklch(0.986 0.031 120.757);
-	--secondary: oklch(0.30 0.008 93);
-	--secondary-foreground: oklch(0.985 0 0);
-	--muted: oklch(0.27 0.008 93);
-	--muted-foreground: oklch(0.65 0.015 107);
-	--accent: oklch(0.65 0.14 136);
-	--accent-text: oklch(0.72 0.16 136);
-	--accent-foreground: oklch(0.986 0.031 120.757);
-	--destructive: oklch(0.704 0.191 22.216);
-	--success: oklch(0.696 0.17 152);
-	--warning: oklch(0.78 0.15 65);
-	--warning-strong: oklch(0.68 0.18 55);
-	--merged: oklch(0.623 0.127 294.6);
-	--border: oklch(1 0 0 / 10%);
-	--input: oklch(0.30 0.008 93);
-	--ring: oklch(0.58 0.031 107.3);
-	--chart-1: oklch(0.871 0.15 154.449);
-	--chart-2: oklch(0.723 0.219 149.579);
-	--chart-3: oklch(0.627 0.194 149.214);
-	--chart-4: oklch(0.527 0.154 150.069);
-	--chart-5: oklch(0.448 0.119 151.328);
-	--sidebar: oklch(0.207 0 0);
-	--sidebar-foreground: oklch(0.988 0.003 106.5);
-	--sidebar-primary: oklch(0.768 0.233 130.85);
-	--sidebar-primary-foreground: oklch(0.986 0.031 120.757);
-	--sidebar-accent: oklch(0.25 0.008 93);
-	--sidebar-accent-foreground: oklch(0.988 0.003 106.5);
-	--sidebar-border: oklch(1 0 0 / 10%);
-	--sidebar-ring: oklch(0.58 0.031 107.3);
+/*
+ * The faces, sizes and corners Ace has; Tailwind's other steps are taken away, so a class for one
+ * draws nothing. Text is 12, 13, 14, 16 and 20, with 11 only for counts and key hints. Corners are
+ * 6 inside a control or menu, 8 on a control or row, 10 on a menu, 14 on a card, dialog or window
+ * and 18 on a message. blocks/constants.ts measures text in these faces and sizes.
+ */
+@theme {
+	--font-sans: "Geist Variable", "Geist", system-ui, sans-serif;
+	--font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, monospace;
 
-	/* custom */
-	--edge: oklch(1 0 0 / 0.10);
-	--badge: #ac7556;
-	--shell-tint: 30 30 30;
-	--shell-tint-alpha: 0.70;
-	--highlight: oklch(0.670 0.097 132.7);
-	--selection: oklch(0.65 0.15 136 / 0.35);
-	--code: var(--sidebar);
-	--agent-build: oklch(0.72 0.14 145);
-	--agent-plan: oklch(0.72 0.14 250);
-	--agent-autopilot: oklch(0.72 0.14 305);
-	--agent-1: oklch(0.72 0.15 25);
-	--agent-2: oklch(0.76 0.14 65);
-	--agent-3: oklch(0.72 0.12 190);
-	--agent-4: oklch(0.72 0.14 220);
-	--agent-5: oklch(0.72 0.14 285);
-	--agent-6: oklch(0.73 0.15 335);
+	--text-*: initial;
+	--text-2xs: 0.6875rem;
+	--text-2xs--line-height: 1rem;
+	--text-xs: 0.75rem;
+	--text-xs--line-height: calc(1 / 0.75);
+	--text-ui: 0.8125rem;
+	--text-ui--line-height: 1.25rem;
+	--text-sm: 0.875rem;
+	--text-sm--line-height: calc(1.25 / 0.875);
+	--text-base: 1rem;
+	--text-base--line-height: calc(1.5 / 1);
+	--text-xl: 1.25rem;
+	--text-xl--line-height: calc(1.75 / 1.25);
 
-	--shadow-surface: 0 0 0 1px rgb(255 255 255 / 0.1);
-	--shadow-composer:
-		0 0 0 1px rgb(0 0 0 / 0.2),
-		0 1px 2px rgb(0 0 0 / 0.08),
-		0 -4px 8px -2px rgb(0 0 0 / 0.12),
-		inset 0 0 0 1px var(--edge);
-	--shadow-composer-tray: 0 0 0 1px rgb(0 0 0 / 0.2);
-	--shadow-popover: 0 0 0 1px rgb(255 255 255 / 0.13);
-	--shadow-modal: 0 0 0 1px rgb(255 255 255 / 0.12), 0 18px 36px -18px rgb(0 0 0 / 0.55);
-	--shadow-button-primary:
-		0 0 0 0.5px oklch(0.78 0.13 136 / 0.22),
-		0 1px 1px -1px rgb(0 0 0 / 0.24),
-		0 1px 2px rgb(0 0 0 / 0.18);
-	--shadow-button-neutral:
-		0 0 0 0.5px rgb(255 255 255 / 0.14),
-		0 1px 1px -1px rgb(0 0 0 / 0.24),
-		0 1px 2px rgb(0 0 0 / 0.18);
+	--radius-*: initial;
+	--radius-sm: 6px;
+	--radius-md: 8px;
+	--radius-lg: 10px;
+	--radius-xl: 14px;
+	--radius-2xl: 18px;
 }
 
 @theme inline {
-	--font-sans: "Inter Variable", sans-serif;
-	--text-2xs: 0.6875rem;
-	--text-display-xs: 1.375rem;
-	--text-display-xs--line-height: 1.18;
-	--text-display-xs--letter-spacing: 0em;
-	--text-display-xs--font-weight: 600;
-	--text-display-sm: 1.625rem;
-	--text-display-sm--line-height: 1.16;
-	--text-display-sm--letter-spacing: 0em;
-	--text-display-sm--font-weight: 600;
-	--text-display: 1.75rem;
-	--text-display--line-height: 1.14;
-	--text-display--letter-spacing: 0em;
-	--text-display--font-weight: 600;
-	--text-display-lg: 2rem;
-	--text-display-lg--line-height: 1.12;
-	--text-display-lg--letter-spacing: 0em;
-	--text-display-lg--font-weight: 600;
 	--color-sidebar-ring: var(--sidebar-ring);
 	--color-sidebar-border: var(--sidebar-border);
 	--color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -478,6 +252,9 @@
 	--color-input: var(--input);
 	--color-border: var(--border);
 	--color-destructive: var(--destructive);
+	--color-destructive-foreground: var(--destructive-foreground);
+	--color-person: var(--person);
+	--color-person-foreground: var(--person-foreground);
 	--color-success: var(--success);
 	--color-warning: var(--warning);
 	--color-warning-strong: var(--warning-strong);
@@ -499,14 +276,6 @@
 	--color-card: var(--card);
 	--color-foreground: var(--foreground);
 	--color-background: var(--background);
-	--radius-sm: var(--r-sm);
-	--radius-md: var(--r-md);
-	--radius-lg: var(--r-lg);
-	--radius-xl: var(--r-xl);
-	--radius-2xl: var(--r-2xl);
-	--radius-3xl: var(--r-3xl);
-	--radius-4xl: var(--r-4xl);
-
 	/* custom */
 	--color-edge: var(--edge);
 	--color-badge: var(--badge);
@@ -539,15 +308,6 @@
 		0 32px 80px rgb(0 0 0 / 0.1);
 }
 
-@media (prefers-reduced-motion: reduce) {
-	*, *::before, *::after {
-		animation-duration: 0.01ms !important;
-		animation-iteration-count: 1 !important;
-		transition-duration: 0.01ms !important;
-		scroll-behavior: auto !important;
-	}
-}
-
 /* Suppress all transitions during resize/theme/font-size changes.
    Toggle via JS: document.documentElement.classList.add("utils:no-motion") */
 .utils\:no-motion,
@@ -558,7 +318,7 @@
 }
 @layer base {
 	* {
-		@apply border-border outline-ring/50;
+		@apply border-border;
 		-webkit-tap-highlight-color: transparent;
 	}
 
@@ -570,12 +330,14 @@
 
 	html {
 		@apply bg-background font-sans;
-		color-scheme: light;
 		font-size: clamp(12px, var(--font-size, 1rem), 20px);
 	}
 
-	html.dark {
-		color-scheme: dark;
+	/* The one keyboard focus mark. What clips its content sets --focus-offset to -2px, so the
+	   marks in it are drawn inside; a field with parts draws one round them all. */
+	:focus-visible {
+		outline: 2px solid var(--ring);
+		outline-offset: var(--focus-offset, 2px);
 	}
 
 	img {
@@ -603,9 +365,8 @@
 }
 
 .composer\:glow-border {
-	@apply squircle;
 	position: relative;
-	border-radius: var(--r-xl);
+	border-radius: var(--radius-xl);
 	border: 2px solid transparent;
 	mask:
 		linear-gradient(transparent, transparent),
@@ -628,6 +389,10 @@
 
 	&::before {
 		animation-delay: -1.5s;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		display: none;
 	}
 }
 
@@ -733,7 +498,7 @@
 		grid-template-areas:
 			"main"
 			"nav";
-		transition: grid-template-columns 200ms var(--ease-in-out);
+		transition: grid-template-columns var(--panel-move) var(--ease-in-out);
 
 		&[data-resizing] {
 			transition: none;
@@ -808,16 +573,15 @@
 			grid-row: 1;
 			position: relative;
 			contain: strict;
-			transition: scale 200ms var(--ease-in-out);
+			transition: scale var(--panel-move) var(--ease-in-out);
 
 			/* overlay when left or right sidebar is expanded on mobile */
 			&::after {
-				@apply squircle;
 				content: "";
 				position: absolute;
 				inset: 0;
-				border-radius: 17px;
-				background: rgb(var(--shell-tint) / 0.5);
+				border-radius: var(--radius-xl);
+				background: color-mix(in srgb, var(--sidebar) 50%, transparent);
 				backdrop-filter: blur(1px);
 				opacity: 0;
 				z-index: 1;
@@ -859,7 +623,6 @@
 
 		/* shared overlay panel (mobile-first) */
 		:is(.layout\:left, .layout\:right) {
-			@apply squircle;
 			grid-area: main;
 			grid-row: 1;
 			z-index: 2;
@@ -869,17 +632,12 @@
 			inline-size: calc(100% - 16px);
 
 			visibility: hidden;
-			transition: translate 200ms var(--ease-in-out), visibility 0s 200ms;
+			transition: translate var(--panel-move) var(--ease-in-out), visibility 0s var(--panel-move);
 
-			border-radius: var(--r-3xl);
+			border-radius: var(--radius-xl);
 			border: 1px solid var(--edge);
 			background: var(--background);
 			box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
-
-			.dark & {
-				border-color: rgb(0 0 0 / 0.2);
-				box-shadow: 0 1px 2px rgb(0 0 0 / 0.08), inset 0 0 0 1px var(--edge);
-			}
 
 			@media (width >= 40rem) {
 				grid-row: 1 / -1;
@@ -892,7 +650,7 @@
 			[data-left="expanded"] & {
 				visibility: visible;
 				translate: 0 0;
-				transition: translate 200ms var(--ease-in-out), visibility 0s;
+				transition: translate var(--panel-move) var(--ease-in-out), visibility 0s;
 			}
 
 			@media (width >= 40rem) {
@@ -910,10 +668,6 @@
 				box-shadow: none;
 				background: none;
 
-				.dark & {
-					box-shadow: none;
-				}
-
 				.layout\:left-inner {
 					min-inline-size: 12.5rem;
 				}
@@ -926,7 +680,7 @@
 			[data-right="expanded"] & {
 				visibility: visible;
 				translate: 0 0;
-				transition: translate 200ms var(--ease-in-out), visibility 0s;
+				transition: translate var(--panel-move) var(--ease-in-out), visibility 0s;
 			}
 
 			@media (width >= 64rem) {
@@ -948,10 +702,6 @@
 				display: flex;
 				justify-content: flex-end;
 
-				.dark & {
-					box-shadow: none;
-				}
-
 				.layout\:right-inner {
 					min-inline-size: 16rem;
 				}
@@ -964,7 +714,48 @@
 	}
 
 	[data-appearance="native"]:has(> .layout\:shell) {
-		background: rgb(var(--shell-tint) / var(--shell-tint-alpha, 0.65));
+		background: light-dark(
+			color-mix(in srgb, var(--sidebar) 65%, transparent),
+			color-mix(in srgb, var(--sidebar) 70%, transparent)
+		);
+	}
+
+	/* The window's edge: a flat 4px line, always here and lit by its cause, so only its colour
+	   changes. High contrast draws even a clear border, so there an unlit edge is taken away. */
+	.layout\:edge {
+		position: absolute;
+		inset: 0;
+		z-index: 40;
+		border: 4px solid transparent;
+		border-radius: inherit;
+		pointer-events: none;
+		transition: border-color 1.3s ease-out;
+
+		&[data-edge] {
+			transition-duration: 200ms;
+		}
+
+		&[data-edge="connecting"] {
+			border-color: var(--input);
+		}
+
+		&[data-edge="done"] {
+			border-color: var(--accent-text);
+		}
+
+		&[data-edge="failed"] {
+			border-color: var(--destructive);
+		}
+
+		&[data-edge="person"] {
+			border-color: var(--person);
+		}
+
+		@media (forced-colors: active) {
+			&:not([data-edge]) {
+				display: none;
+			}
+		}
 	}
 
 	.layout\:nav {
@@ -1058,15 +849,9 @@
 	}
 
 	.utils\:panel {
-		@apply squircle;
-		border-radius: var(--r-3xl);
+		border-radius: var(--radius-xl);
 		border: 1px solid var(--edge);
 		background: var(--background);
 		box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
-
-		.dark & {
-			border-color: rgb(0 0 0 / 0.2);
-			box-shadow: 0 1px 2px rgb(0 0 0 / 0.08), inset 0 0 0 1px var(--edge);
-		}
 	}
 }

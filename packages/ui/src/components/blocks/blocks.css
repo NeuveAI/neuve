@@ -130,11 +130,10 @@
 	}
 
 	code {
-		@apply squircle;
 		padding-inline: 2px;
-		border-radius: var(--r-sm);
+		border-radius: var(--radius-sm);
 		background: var(--color-code);
-		font-family: ui-monospace, monospace;
+		font-family: var(--font-mono);
 	}
 
 	li > p {
@@ -192,11 +191,6 @@
 
 		&:hover {
 			background: color-mix(in oklch, var(--color-primary) 20%, transparent);
-		}
-
-		&:focus-visible {
-			outline: 2px solid var(--color-ring);
-			outline-offset: 1px;
 		}
 	}
 

@@ -35,17 +35,13 @@ function Divider({ className, ref, vertical, horizontal, active, ...props }: Pro
 					? "before:absolute before:inset-y-0 before:-inset-x-2"
 					: "before:absolute before:inset-x-0 before:-inset-y-2",
 				// background
-				v
-					? "bg-linear-to-r from-black/10 dark:from-white/15 to-white/50 dark:to-black/35"
-					: "bg-linear-to-b from-black/10 dark:from-white/15 to-white/50 dark:to-black/35",
+				"bg-border",
 				// active highlight — layout + sizing
 				v
 					? "after:absolute after:inset-y-0 after:left-0 after:w-px"
 					: "after:absolute after:inset-x-0 after:top-0 after:h-px",
 				// active highlight — color
-				v
-					? "after:bg-linear-to-b after:from-transparent after:via-primary after:to-transparent"
-					: "after:bg-linear-to-r after:from-transparent after:via-primary after:to-transparent",
+				"after:bg-primary",
 				// active highlight — motion
 				"after:opacity-0 after:transition-opacity after:duration-100",
 				// active highlight — state

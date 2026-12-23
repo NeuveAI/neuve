@@ -8,9 +8,9 @@ import {
 	IconEye,
 	IconHand,
 	IconHourglass,
-	IconLoader,
 	IconMerge,
 } from "../../icons";
+import { Spinner } from "../../ui/spinner";
 import { cn } from "../../lib/utils";
 import type { AgentLineView, AgentRole } from "../../types";
 
@@ -24,8 +24,8 @@ type Icon = ComponentType<{ className?: string }>;
 export const AGENT_STATE_ICONS: Record<AgentLineView["state"], [Icon, string]> = {
 	held: [IconHourglass, "text-muted-foreground"],
 	queued: [IconCircleDashed, "text-muted-foreground"],
-	running: [IconLoader, "animate-spin text-muted-foreground motion-reduce:animate-none"],
-	waiting: [IconHand, "text-warning"],
+	running: [Spinner, "text-muted-foreground"],
+	waiting: [IconHand, "text-person"],
 	done: [IconCircleCheck, "text-muted-foreground"],
 	landed: [IconMerge, "text-merged"],
 	failed: [IconCircleX, "text-destructive"],

@@ -39,7 +39,7 @@ const request = (kind: number, state: ApprovalRequest["state"], id = `${kind}`) 
 function Column({ label, children }: { label: string; children: React.ReactNode }) {
 	return (
 		<section className="flex min-w-0 flex-col gap-2" style={{ inlineSize: 460 }}>
-			<h2 className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">{label}</h2>
+			<h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{label}</h2>
 			{children}
 		</section>
 	);

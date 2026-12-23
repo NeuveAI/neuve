@@ -20,6 +20,7 @@ import {
 	useLocalStorage,
 	toast,
 	useMedia,
+	Spinner,
 } from "@ace/ui";
 import {
 	IconCircleCheck,
@@ -27,7 +28,6 @@ import {
 	IconHash,
 	IconIssue,
 	IconListTree,
-	IconLoader,
 	IconMerge,
 	IconPullRequest,
 	IconPullRequestClosed,
@@ -122,7 +122,7 @@ export function GithubSidebar(
 							key={state}
 							variant="ghost"
 							size="sm"
-							className="h-7.5 justify-start gap-2 rounded-lg border border-transparent px-2 text-muted-foreground aria-pressed:selected-surface aria-pressed:bg-popover/35 aria-pressed:text-accent-text aria-pressed:hover:text-accent-text dark:aria-pressed:bg-black/32"
+							className="h-7 justify-start gap-2 rounded-lg border border-transparent px-2 text-muted-foreground aria-pressed:selected-surface aria-pressed:bg-popover/35 aria-pressed:text-accent-text aria-pressed:hover:text-accent-text "
 							aria-pressed={filter.state === state}
 							onClick={() => {
 								setFilter({ ...filter, state, limit: 50 });
@@ -157,7 +157,7 @@ function Notice({ error, loading, empty, onRetry }: {
 			className="flex flex-col items-center justify-center gap-3 px-5 py-16 text-center text-sm text-muted-foreground"
 			role={error ? "alert" : "status"}
 		>
-			{loading && !error && <IconLoader className="size-5 animate-spin" aria-hidden />}
+			{loading && !error && <Spinner className="size-5" />}
 			<p>{error || (loading ? "Loading from GitHub…" : empty)}</p>
 			{error && <Button variant="outline" size="sm" onClick={onRetry}>Try again</Button>}
 		</div>
@@ -173,7 +173,7 @@ function Refresh({ loading, onClick }: { loading: boolean; onClick: () => void }
 			disabled={loading}
 			onClick={onClick}
 		>
-			<IconRotate className={loading ? "animate-spin" : ""} aria-hidden />
+			{loading ? <Spinner /> : <IconRotate aria-hidden />}
 		</Button>
 	);
 }
@@ -373,7 +373,7 @@ function Item({ item, busy, onChannel, onPast, project, id }: {
 					href={item.url}
 					target="_blank"
 					rel="noopener noreferrer"
-					className="self-start rounded-sm text-sm font-medium text-pretty outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/30"
+					className="self-start rounded-sm text-sm font-medium text-pretty hover:underline"
 				>
 					{item.title}
 				</a>
@@ -484,7 +484,7 @@ function ReturnChip({ kind, number, onClear }: { kind: GithubKind; number: numbe
 				<button
 					type="button"
 					aria-label={`Clear the filter and show all ${NAMES[kind].toLowerCase()}`}
-					className="grid size-6 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30 focus-visible:outline-none motion-reduce:transition-none"
+					className="grid size-6 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground motion-reduce:transition-none"
 					onClick={onClear}
 				>
 					<IconX className="size-3" aria-hidden />

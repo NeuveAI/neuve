@@ -1,7 +1,8 @@
 /**
  * Renders the Claude Design canvas stylesheet, tokens.css, from the code's
- * sources: the --nv-* colours and shadows of styles/globals.css (light and
- * dark), its radius and font tokens, and the motion tokens of lib/motion.ts.
+ * sources: the --nv-* colours and shadows of styles/colour.css (light and
+ * dark), the radius and font tokens of styles/globals.css, and the motion
+ * tokens of lib/motion.ts.
  * Boards link it (<link rel="stylesheet" href="./tokens.css"> in <helmet>)
  * and switch theme with class="theme-{{theme}}", so light sits on :root and
  * .theme-light, dark on .theme-dark.
@@ -11,6 +12,7 @@
  * working after its own token block is removed. Names with no code token
  * (--bar, --gra, --land0, …) are not aliased: they stay on their board.
  */
+import { block, themeTokens } from "../src/foundations/inventory"
 import { motionDeclarations } from "./motion-css"
 
 /** Where the canvas export lives, relative to the package root. */
@@ -36,18 +38,6 @@ const RENAMED: Record<string, string> = {
   peek: "peek-bg",
 }
 
-function block(css: string, selector: string): string {
-  const start = css.search(new RegExp(`^${selector}\\s*\\{`, "m"))
-  if (start < 0) throw new Error(`globals.css has no ${selector} block`)
-  let depth = 0
-  for (let index = css.indexOf("{", start); index < css.length; index++) {
-    if (css[index] === "{") depth++
-    if (css[index] === "}" && --depth === 0)
-      return css.slice(css.indexOf("{", start) + 1, index)
-  }
-  throw new Error(`globals.css: ${selector} block is not closed`)
-}
-
 /** name → value for the declarations in a block whose name matches. */
 function declarations(body: string, name: RegExp): Array<[string, string]> {
   const clean = body.replace(/\/\*[\s\S]*?\*\//g, "")
@@ -56,9 +46,15 @@ function declarations(body: string, name: RegExp): Array<[string, string]> {
     .map((match) => [match[1]!, match[2]!.replace(/\s+/g, " ").trim()])
 }
 
-export function renderCanvasTokensCss(globalsCss: string): string {
-  const light = declarations(block(globalsCss, ":root"), /^--nv-/)
-  const dark = declarations(block(globalsCss, "\\.dark"), /^--nv-/)
+export function renderCanvasTokensCss(
+  colourCss: string,
+  globalsCss: string
+): string {
+  const tokens = themeTokens(colourCss)
+  const light = tokens.map((t): [string, string] => [`--${t.name}`, t.light])
+  const dark = tokens
+    .filter((t) => t.dark !== t.light)
+    .map((t): [string, string] => [`--${t.name}`, t.dark])
   const radius = declarations(block(globalsCss, ":root"), /^--radius$/)
   const theme = block(globalsCss, "@theme inline")
   const scale = declarations(theme, /^--radius-|^--font-(sans|mono)$/)
@@ -79,7 +75,7 @@ export function renderCanvasTokensCss(globalsCss: string): string {
   return [
     "/*",
     " * GENERATED for the Claude Design canvas by packages/ui/scripts/gen-motion-css.ts",
-    " * (`bun run tokens:motion`) from styles/globals.css and lib/motion.ts.",
+    " * (`bun run tokens:motion`) from styles/colour.css, globals.css and lib/motion.ts.",
     " * Do not edit: packages/ui/test/foundations/motion-css.test.ts fails when it drifts.",
     ' * Boards link it from <helmet> and set class="theme-{{theme}}".',
     " */",

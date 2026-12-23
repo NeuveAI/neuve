@@ -124,7 +124,7 @@ function ExecStatus({ payload }: { payload: ExecActionPayload }) {
 					<Button
 						type="button"
 						variant="ghost"
-						size="icon-xs"
+						size="icon-sm"
 						aria-label={ACTIONS.abort.label}
 						className="size-5 shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
 						onClick={(event) => {
@@ -167,7 +167,7 @@ function ExecControls({ actions, payload }: { actions: ExecAction[]; payload: Ex
 							<Button
 								type="button"
 								variant="ghost"
-								size="icon-xs"
+								size="icon-sm"
 								aria-label={item.label}
 								className={cn(
 									"size-5 text-muted-foreground hover:bg-background/70 hover:text-foreground",

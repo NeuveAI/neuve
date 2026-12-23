@@ -1,9 +1,9 @@
-/** The faces text renders in (styles/neuve.css), so measured heights match what draws. */
+/** The faces text renders in (shadcn.css), so measured heights match what draws. */
 export const SANS = "'Geist Variable', sans-serif";
 export const MONO = "'Geist Mono Variable', ui-monospace, monospace";
 export const FONT = `14px ${SANS}`;
 export const SMALL_FONT = `12px ${SANS}`;
-export const CODE_FONT = `14px ${MONO}`;
+export const CODE_FONT = `13px ${MONO}`;
 export const SMALL_CODE_FONT = `12px ${MONO}`;
 export const LINE_HEIGHT = 22;
 export const SMALL_LINE_HEIGHT = 18;

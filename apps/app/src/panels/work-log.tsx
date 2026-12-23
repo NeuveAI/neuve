@@ -49,15 +49,15 @@ export function WorkLog({ channel, channels, user, chat, onChat, onOpen }: Props
 						return (
 							<li
 								key={line.chat}
-								className={`relative flex h-7 w-full min-w-0 items-center gap-2 rounded-lg squircle border border-transparent bg-clip-padding px-2 text-xs transition-colors duration-120 motion-reduce:transition-none ${
-									on ? "bg-popover/35 selected-surface dark:bg-black/32" : "hover:bg-muted/60"
+								className={`relative flex h-7 w-full min-w-0 items-center gap-2 rounded-lg border border-transparent bg-clip-padding px-2 text-xs transition-colors duration-120 motion-reduce:transition-none ${
+									on ? "bg-popover/35 selected-surface " : "hover:bg-muted/60"
 								}`}
 							>
 								<button
 									type="button"
 									aria-pressed={on}
 									aria-label={line.name}
-									className="absolute inset-0 rounded-[inherit] outline-none focus-visible:outline-2 focus-visible:outline-ring/50"
+									className="absolute inset-0 rounded-[inherit] -outline-offset-2"
 									onClick={() => onChat(on ? undefined : line.chat)}
 								/>
 								<AgentLine agent={line} />

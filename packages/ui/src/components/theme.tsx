@@ -1,4 +1,4 @@
-import { LazyMotion } from "motion/react";
+import { LazyMotion, MotionConfig } from "motion/react";
 
 import {
 	createContext,
@@ -96,7 +96,8 @@ type Props = {
 
 /**
  * Provides theme state, syncs with system preference, persists to localStorage,
- * and toggles the `dark` class on `<html>`.
+ * and toggles the `dark` class on `<html>`. Scripted motion below it follows the person's
+ * reduced-motion setting: parts fade but don't move.
  */
 function ThemeProvider({ children, defaultTheme = "system", storageKey = STORAGE_KEY }: Props) {
 	let name = key(storageKey);
@@ -124,7 +125,9 @@ function ThemeProvider({ children, defaultTheme = "system", storageKey = STORAGE
 
 	return (
 		<LazyMotion features={features} strict>
-			<ThemeContext value={value}>{children}</ThemeContext>
+			<MotionConfig reducedMotion="user">
+				<ThemeContext value={value}>{children}</ThemeContext>
+			</MotionConfig>
 		</LazyMotion>
 	);
 }

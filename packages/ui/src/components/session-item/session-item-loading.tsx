@@ -1,9 +1,10 @@
 import { LOADING_PHRASES, PHRASE_INTERVAL } from "./loading";
-import { animate, AnimatePresence, m as motion, useMotionValue } from "motion/react";
+import { AnimatePresence, m as motion } from "motion/react";
 import { useEffect, useState } from "react";
 
 import { cn } from "../../lib/utils";
-import { IconHash, IconLoader } from "../../icons";
+import { IconHash } from "../../icons";
+import { Spinner } from "../../ui/spinner";
 
 /* ─────────────────────────────────────────────────────────
  * SESSION-CREATION LOADING SEQUENCE
@@ -27,15 +28,6 @@ function phrases() {
 	return [first, ...shuffle(rest)];
 }
 
-/** Spinner physics */
-const SPIN_TRANSITION = {
-	type: "spring" as const,
-	stiffness: 108,
-	damping: 19,
-	mass: 0.8,
-	repeat: Infinity,
-};
-
 /** Icon swap */
 const ICON_SWAP = {
 	initial: { opacity: 0, scale: 0.85, filter: "blur(4px)" },
@@ -43,11 +35,6 @@ const ICON_SWAP = {
 	exit: { opacity: 0, scale: 0.85, filter: "blur(4px)" },
 	transition: { duration: 0.4, ease: "easeOut" as const },
 };
-
-const SPINNER_SIZE = {
-	14: "size-3.5",
-	18: "size-4.5",
-} as const;
 
 /** Plain opacity crossfade between text values. */
 function CrossfadeText({ shimmer, text }: { shimmer?: boolean; text: string }) {
@@ -66,32 +53,6 @@ function CrossfadeText({ shimmer, text }: { shimmer?: boolean; text: string }) {
 				</motion.span>
 			</AnimatePresence>
 		</span>
-	);
-}
-
-/**
- * Continuously rotating loading icon. Drives `rotate` imperatively so the
- * animation is decoupled from AnimatePresence's initial-suppression logic
- * (which would otherwise skip the spin's `initial={rotate: 0}` on first mount).
- */
-export function LoadingSpinner(
-	{ runId = 0, size }: { runId?: number; size?: keyof typeof SPINNER_SIZE },
-) {
-	let rotate = useMotionValue(0);
-
-	useEffect(() => {
-		rotate.set(0);
-		let controls = animate(rotate, 360, SPIN_TRANSITION);
-		return () => controls.stop();
-	}, [runId, rotate]);
-
-	return (
-		<motion.span
-			className="grid place-items-center size-full"
-			style={{ rotate }}
-		>
-			<IconLoader className={size ? SPINNER_SIZE[size] : undefined} />
-		</motion.span>
 	);
 }
 
@@ -129,18 +90,16 @@ function Loading(
 	}, [settled, runId]);
 
 	let text = settled ? sessionName : sequence[phraseIdx % sequence.length];
-	let iconNode = settled ? <IconHash /> : <LoadingSpinner runId={runId} />;
+	let iconNode = settled ? <IconHash /> : <Spinner />;
 
 	return (
 		<div
 			data-status={selected ? "active" : undefined}
 			className={cn(
 				"group/row relative z-0 flex h-[calc(var(--spacing)*8-2px)] items-center gap-1.5 px-1 text-sm -my-0.5",
-				"rounded-lg squircle border border-transparent bg-clip-padding",
+				"rounded-lg border border-transparent bg-clip-padding",
 				"not-data-[status=active]:hover:bg-background/50",
-				"not-data-[status=active]:hover:backdrop-blur-[1px]",
-				"data-[status=active]:z-1 data-[status=active]:bg-popover/35 dark:data-[status=active]:bg-black/32",
-				"data-[status=active]:backdrop-blur-[1px]",
+				"data-[status=active]:z-1 data-[status=active]:bg-background",
 				"data-[status=active]:selected-surface",
 				"data-[status=active]:text-accent-text data-[status=active]:font-medium",
 			)}

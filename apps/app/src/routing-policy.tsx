@@ -268,7 +268,7 @@ function RuleCard({ rule, index, count, open, models, policy, disabled, onOpen, 
 					type="button"
 					aria-expanded={open}
 					onClick={() => onOpen(!open)}
-					className="flex min-w-0 flex-1 flex-col items-start gap-0.5 rounded text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+					className="flex min-w-0 flex-1 flex-col items-start gap-0.5 rounded-sm text-left "
 				>
 					<span className="text-sm">{rule.name || "Untitled rule"}</span>
 					<span className="text-xs/relaxed text-muted-foreground">{ruleSummary(rule, name)}</span>
@@ -826,7 +826,7 @@ function Preview({ policy, blocked, models, version, live }: {
 								{lines.reason && <p className="text-xs/relaxed">{lines.reason}</p>}
 								{decision.excluded.length > 0 && (
 									<details className="text-xs">
-										<summary className="cursor-pointer rounded outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50">
+										<summary className="cursor-pointer rounded-sm select-none">
 											Why not the others ({decision.excluded.length})
 										</summary>
 										<ul className="mt-1.5 flex flex-col gap-1">

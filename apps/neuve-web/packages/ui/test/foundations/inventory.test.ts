@@ -42,8 +42,8 @@ function codeSources(): Sources {
 }
 
 const SOURCES = codeSources()
-const GLOBALS = readFileSync(
-  join(WEB_ROOT, "packages/ui/src/styles/globals.css"),
+const COLOURS = readFileSync(
+  join(WEB_ROOT, "packages/ui/src/styles/colour.css"),
   "utf8"
 )
 
@@ -156,11 +156,11 @@ describe("the Icons sheet", () => {
 describe("the token sheets", () => {
   test("Colour and Shadow read every --nv-* token on :root, with a dark value", () => {
     const declared = new Set(
-      [...GLOBALS.split(".dark {")[0]!.matchAll(/^\s*--(nv-[\w-]+)\s*:/gm)].map(
+      [...COLOURS.split(".dark {")[0]!.matchAll(/^\s*--(nv-[\w-]+)\s*:/gm)].map(
         (match) => match[1]!
       )
     )
-    const tokens = themeTokens(GLOBALS)
+    const tokens = themeTokens(COLOURS)
     expect(new Set(tokens.map((token) => token.name))).toEqual(declared)
     expect(tokens.filter(isShadow).length).toBe(5)
     expect(tokens.find((t) => t.name === "nv-ink")).toEqual({

@@ -8,14 +8,14 @@ import {
 } from "@workspace/ui/foundations/inventory"
 import type { Token } from "@workspace/ui/foundations/inventory"
 import { Group, Name, Sheet } from "@workspace/ui/foundations/sheet"
-import { globalsCss } from "@workspace/ui/foundations/sources"
+import { colourCss, globalsCss } from "@workspace/ui/foundations/sources"
 
 /**
  * Every --nv-* colour token in styles/globals.css, light and dark side by
  * side, read from the stylesheet itself. "Now" is the live variable in the
  * current theme (the toolbar's theme switch).
  */
-const TOKENS = themeTokens(globalsCss).filter((token) => !isShadow(token))
+const TOKENS = themeTokens(colourCss).filter((token) => !isShadow(token))
 const UTILITY = colourUtilities(globalsCss)
 const BG = TOKENS.find((token) => token.name === "nv-bg")!
 
@@ -23,11 +23,12 @@ const BG = TOKENS.find((token) => token.name === "nv-bg")!
 const GROUPS: Array<[string, RegExp]> = [
   [
     "Surfaces and lines",
-    /^nv-(bg|surface|raised|select|line|skel|hunk|expand)/,
+    /^nv-(bg|surface|raised|select|line|edge|control|skel|hunk|expand)/,
   ],
   ["Ink", /^nv-(ink|muted|faint)/],
   ["Accent and focus", /^nv-(accent|focus|open-line|land|lit|warn|scrim)/],
   ["Lanes", /^nv-(req|on-req|sug|agt|sta)/],
+  ["Ace", /^nv-(on-del|merged|own)/],
   ["Diff", /^nv-(add|del)-/],
   ["Syntax", /^nv-syn-/],
   ["Read-only neighbour", /^nv-ro-/],
@@ -54,7 +55,7 @@ function ColourSheet() {
   return (
     <Sheet
       title="Colour"
-      lede={`${TOKENS.length} --nv-* colour tokens from styles/globals.css. Utilities use the name without nv- (bg-ink, text-ink, border-line).`}
+      lede={`${TOKENS.length} --nv-* colour tokens from styles/colour.css. Utilities use the name without nv- (bg-ink, text-ink, border-line).`}
     >
       {groups.map((label) => {
         const tokens = TOKENS.filter((token) => groupOf(token) === label)
@@ -116,7 +117,7 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-/** Each live swatch must match the current theme's value from globals.css. */
+/** Each live swatch must match the current theme's value from colour.css. */
 async function expectLiveMatchesSource(canvasElement: HTMLElement) {
   const dark = document.documentElement.classList.contains("dark")
   const rows = canvasElement.querySelectorAll<HTMLElement>("[data-token]")

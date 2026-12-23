@@ -29,10 +29,10 @@ import {
 	IconExpandVertical,
 	IconFileDiff,
 	IconListTree,
-	IconLoader,
 	IconRows,
 	IconSplitView,
 } from "../../icons";
+import { Spinner } from "../../ui/spinner";
 
 type Totals = {
 	group?: string;
@@ -290,7 +290,7 @@ function Header({
 		>
 			<button
 				type="button"
-				className="min-w-0 rounded-md text-left transition-[color] duration-150 ease-out focus-visible:outline-2 focus-visible:outline-ring/50 focus-visible:outline-none motion-reduce:transition-none"
+				className="min-w-0 rounded-md text-left transition-[color] duration-150 ease-out motion-reduce:transition-none"
 				aria-expanded={fixed(file) ? undefined : open}
 				title={group ? `${subtitle ?? file.file} (${group})` : subtitle ?? file.file}
 				onClick={() => onToggle(file, open)}
@@ -326,10 +326,7 @@ function Header({
 						)}
 					{file.pending
 						? (
-							<IconLoader
-								className="size-3.5 shrink-0 animate-spin text-muted-foreground"
-								aria-hidden
-							/>
+							<Spinner className="text-muted-foreground" />
 						)
 						: null}
 				</span>

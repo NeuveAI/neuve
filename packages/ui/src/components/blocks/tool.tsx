@@ -51,7 +51,7 @@ function imageResult(data: ToolData): Block | undefined {
 		render(width) {
 			return (
 				<div
-					className="box-border flex flex-col rounded-b-md squircle overflow-hidden border-x border-b border-border bg-code contain-content"
+					className="box-border flex flex-col rounded-b-md overflow-hidden border-x border-b border-border bg-code contain-content"
 					style={{
 						blockSize: measure(width).height,
 						padding: `${RESULT_PAD_Y}px ${RESULT_PAD_X}px`,

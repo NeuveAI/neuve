@@ -137,7 +137,7 @@ function PrLink({ pr }: { pr: NonNullable<SidebarRow["pr"]> }) {
 			className={cn(
 				"-mx-1 inline-flex min-w-0 items-center gap-0.5 rounded-full px-1 py-0.5 font-medium text-accent transition-colors",
 				interactive
-					&& "cursor-pointer hover:bg-accent/10 focus-visible:outline-2 focus-visible:outline-ring/50",
+					&& "cursor-pointer hover:bg-accent/10",
 			)}
 			onClick={(event) => openPr(event, pr.url)}
 			onKeyDown={(event) => keyPr(event, pr.url)}
@@ -233,15 +233,13 @@ function buttonClass(hoverExpand: boolean | undefined, className?: string) {
 	return cn(
 		"relative flex h-[calc(var(--spacing)*8-2px)] w-full px-1 text-left",
 		hoverExpand ? "flex-col items-stretch justify-center gap-0" : "items-center gap-1.5",
-		"rounded-lg squircle border border-transparent bg-clip-padding",
-		"data-[status=active]:z-1 data-[status=active]:bg-popover/35 dark:data-[status=active]:bg-black/32",
-		"data-[status=active]:backdrop-blur-[1px]",
+		"rounded-lg border border-transparent bg-clip-padding",
+		"data-[status=active]:z-1 data-[status=active]:bg-background",
 		"data-[status=active]:selected-surface",
 		"data-[status=active]:text-accent-text data-[status=active]:font-medium",
 		hoverExpand
 			&& "transition-[background-color,filter] duration-150 ease-out motion-reduce:transition-none data-[expanded=true]:rounded-b-none data-[expanded=true]:bg-popover data-[expanded=true]:hover:bg-popover",
-		"group-data-[primary=true]/menu:active:translate-y-px group-data-[primary=true]/menu:active:brightness-95",
-		"outline-2 outline-offset-0 outline-transparent focus-visible:outline-ring/50",
+		"-outline-offset-2 motion-safe:group-data-[primary=true]/menu:active:translate-y-px group-data-[primary=true]/menu:active:brightness-95",
 		className,
 	);
 }
@@ -345,7 +343,7 @@ export function SessionItem(
 							"[--session-item-expanded-content-indent:calc(var(--spacing)*8)]",
 						)
 						: "-my-0.5",
-					"rounded-lg squircle",
+					"rounded-lg",
 					"not-data-[status=active]:hover:bg-background/50",
 					"not-data-[status=active]:hover:backdrop-blur-[1px]",
 					"group-data-[menu-open=true]/menu:not-data-[status=active]:bg-background/50",
@@ -377,7 +375,7 @@ export function SessionItem(
 									aria-hidden={!open}
 									inert={open ? undefined : true}
 									className={cn(
-										"absolute inset-x-0 top-full z-10 grid grid-rows-[0fr] rounded-t-none rounded-b-lg squircle bg-popover opacity-0 transition-[opacity,transform,grid-template-rows] duration-150 ease-out motion-reduce:transition-none",
+										"absolute inset-x-0 top-full z-10 grid grid-rows-[0fr] rounded-t-none rounded-b-lg bg-popover opacity-0 transition-[opacity,transform,grid-template-rows] duration-150 ease-out motion-reduce:transition-none",
 										"data-[open=true]:translate-y-0 data-[open=true]:grid-rows-[1fr] data-[open=true]:opacity-100",
 										TITLE_TO_EXPANDED_CONTENT_GAP,
 										EXPANDED_CONTENT_PADDING_BOTTOM,

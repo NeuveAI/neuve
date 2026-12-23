@@ -165,7 +165,7 @@ const meta = {
         <div className="h-svh overflow-auto bg-background p-4 text-xs/relaxed text-foreground">
           <div className="mx-auto w-[min(712px,100%)] rounded-xl bg-popover text-popover-foreground">
             <header className="py-4 pr-12 pl-6">
-              <h2 className="text-lg font-semibold">Usage & routing</h2>
+              <h2 className="text-base font-semibold">Usage & routing</h2>
             </header>
             <div className="@container min-h-0 px-6 pb-6">
               <Story />
@@ -551,7 +551,7 @@ export const InSettings: Story = {
         </div>
         <div className="grid min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)]">
           <header className="py-4 pr-12 pl-6">
-            <h2 className="text-lg font-semibold">Usage & routing</h2>
+            <h2 className="text-base font-semibold">Usage & routing</h2>
           </header>
           <div className="@container min-h-0 overflow-y-auto overscroll-contain px-6 pb-6">
             <Usage />

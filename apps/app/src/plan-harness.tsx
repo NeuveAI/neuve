@@ -149,7 +149,7 @@ function Chat(
 function Frame({ label, children, height = 420 }: { label: string; children: React.ReactNode; height?: number }) {
 	return (
 		<figure className="flex min-w-0 flex-col gap-2">
-			<figcaption className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">{label}</figcaption>
+			<figcaption className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{label}</figcaption>
 			<div className="overflow-hidden rounded-xl border border-border bg-background" style={{ inlineSize: 600, blockSize: height }}>
 				{children}
 			</div>

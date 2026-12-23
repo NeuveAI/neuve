@@ -390,11 +390,11 @@ function QuestionTabs({ questions, index, view, presence, tabId, panelId, select
 						tabIndex={selected ? 0 : -1}
 						data-active={selected || undefined}
 						onClick={() => select(tab)}
-						className="group flex h-9 min-w-28 max-w-44 shrink-0 items-center gap-1.5 border-r border-border px-2.5 text-left text-xs text-muted-foreground outline-none transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[active]:bg-background data-[active]:text-foreground"
+						className="group flex h-9 min-w-28 max-w-44 shrink-0 items-center gap-1.5 border-r border-border px-2.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/50 data-[active]:bg-background data-[active]:text-foreground -outline-offset-2"
 					>
 						<span
 							data-complete={complete || undefined}
-							className="flex size-4 shrink-0 items-center justify-center rounded-full border border-border text-[0.625rem] font-medium group-data-[active]:border-foreground/30 data-[complete]:border-primary data-[complete]:bg-primary data-[complete]:text-primary-foreground"
+							className="flex size-4 shrink-0 items-center justify-center rounded-full border border-border text-2xs font-medium group-data-[active]:border-foreground/30 data-[complete]:border-primary data-[complete]:bg-primary data-[complete]:text-primary-foreground"
 						>
 							{tab + 1}
 						</span>
@@ -402,7 +402,7 @@ function QuestionTabs({ questions, index, view, presence, tabId, panelId, select
 						{present > 0 && (
 							<span
 								aria-hidden="true"
-								className="flex size-4 shrink-0 items-center justify-center rounded-full bg-muted text-[0.625rem] font-medium text-muted-foreground"
+								className="flex size-4 shrink-0 items-center justify-center rounded-full bg-muted text-2xs font-medium text-muted-foreground"
 							>
 								{present}
 							</span>

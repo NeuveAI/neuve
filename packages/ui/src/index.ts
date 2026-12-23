@@ -49,9 +49,8 @@ export {
 	useLayoutLeftWidth,
 	useLayoutNav,
 	useLayoutRight,
+	type LayoutEdge,
 } from "./components/layout/layout";
-export { LayoutBackground } from "./components/layout/layout-background";
-export { LayoutCanvas } from "./components/layout/layout-canvas";
 export { Logo, type LogoProps } from "./components/logo/logo";
 export { MarqueeText } from "./components/marquee/marquee-text";
 export { RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, StatePill } from "./components/requests/card";
@@ -155,7 +154,6 @@ export { Waveform } from "./ui/waveform";
 
 // UI
 export { toast } from "sonner";
-export { Dither } from "./components/dither";
 export { Divider } from "./components/divider";
 export { buttonVariants } from "./lib/button-variants";
 export { Alert, AlertAction, AlertDescription, AlertTitle } from "./ui/alert";
@@ -211,6 +209,7 @@ export {
 	PopoverTrigger,
 } from "./ui/popover";
 export { Skeleton } from "./ui/skeleton";
+export { Spinner } from "./ui/spinner";
 export { Toaster, type ToasterProps } from "./ui/sonner";
 export { SplitButton, type SplitButtonProps } from "./ui/split-button";
 export { Switch } from "./ui/switch";
@@ -225,8 +224,8 @@ export { useMic, useMicLevel } from "./hooks/use-mic";
 export { useResizing } from "./hooks/use-resizing";
 export { useSuppressMotion } from "./hooks/use-suppress-motion";
 export { agentColor, agentLabel } from "./lib/agent";
+export { readColors } from "./lib/colors";
 export { aceAvatar, aceLogo } from "./lib/emoji";
-export { glow, type GlowPreset, type GlowScheme, type GlowTone } from "./lib/glow";
 export { mentionedAgents, serialize } from "./lib/markdown";
 export { media, screen } from "./lib/screens";
 export {
