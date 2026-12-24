@@ -1,8 +1,9 @@
 // The real pipe and socket must enforce each chat's boundary without an Apple container.
-import { expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { expect, spyOn, test, vi } from "bun:test";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
@@ -21,6 +22,8 @@ import { repositoryOwner } from "../../../packages/harness/src/budget/owner.ts";
 import { BudgetRefused } from "../../../packages/harness/src/budget/local.ts";
 import { Scheduler, type Request } from "../../../packages/harness/src/budget/scheduler.ts";
 import { answerNeuve, neuveAdmission } from "../src/isolate-neuve";
+import { config } from "../src/host-config";
+import * as runtimes from "../src/isolate-runtime";
 import { type Arrival, agentName, chatRefs, cloneScript, isolateName, isolates, leftBehind, OUTBOX_SCRIPT, teardown, teardownChannel } from "../src/isolate";
 import { MAX_LINE } from "../src/isolate-wire";
 import { bringIn, forwardOutbox, pushedLine } from "../src/arrivals";
@@ -680,6 +683,58 @@ test("an aborted shell output leaves the last delivered failure as the repeat ba
 	});
 });
 
+test.skipIf(process.getuid?.() === 0)("an unreadable draft is reported and retried without copying ignored files", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const drafts = join(folder, "drafts");
+		const ignored = join(folder, "ignored");
+		await mkdir(drafts);
+		await mkdir(ignored);
+		await writeFile(join(drafts, "tracked"), "old\n");
+		await writeFile(join(ignored, "secret"), "local\n");
+		await writeFile(join(folder, ".gitignore"), "ignored/\n");
+		git(folder, "add", ".");
+		git(folder, "commit", "-qm", "before");
+		const warnings: string[] = [];
+		const set = isolates({ root, channel: "c", project: folder, container,
+			log: (_, event, fields) => { if (event === "isolate.work.unsent") warnings.push(String(fields?.stderr)); },
+			door: { async arrived(arrival) { await bringIn(folder, "c", arrival); } },
+		});
+		const ref = set.work(1, folder);
+		const env = set.env(folder, 1);
+		const run = async (command: string) => {
+			expect(await env.exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		};
+		try {
+			await run("chmod 000 ignored");
+			expect(git(folder, "show", ref + ":drafts/tracked")).toBe("old");
+			expect(warnings).toEqual([]);
+			await run("git config core.autocrlf input && printf 'first\\r\\nsecond\\r\\n' > drafts/tracked && chmod 644 drafts");
+			expect(warnings).toEqual([expect.stringContaining("drafts/tracked")]);
+			expect(git(folder, "for-each-ref", "--format=%(refname)", ref)).toBe("");
+			await run("chmod 700 drafts");
+			expect(git(folder, "show", ref + ":drafts/tracked")).toBe("first\nsecond");
+			expect(warnings).toHaveLength(1);
+			warnings.length = 0;
+			await run("echo edited > drafts/tracked && echo new > drafts/new && chmod 000 drafts");
+			expect(warnings).toEqual([expect.stringContaining("drafts")]);
+			expect(git(folder, "for-each-ref", "--format=%(refname)", ref)).toBe("");
+			await set.idle(1);
+			expect(warnings).toHaveLength(2);
+			expect(git(folder, "for-each-ref", "--format=%(refname)", ref)).toBe("");
+			await run("chmod 700 drafts");
+			expect(git(folder, "show", ref + ":drafts/tracked")).toBe("edited");
+			expect(git(folder, "show", ref + ":drafts/new")).toBe("new");
+			expect(git(folder, "ls-tree", "-r", "--name-only", ref)).not.toContain("ignored");
+			expect(warnings).toHaveLength(2);
+		} finally {
+			await chmod(drafts, 0o700);
+			await chmod(ignored, 0o700);
+			await set.close();
+		}
+	});
+});
+
 test("a clone's working tree arrives in the project as one commit on its HEAD after each shell call and when the turn ends, a file edit drops the stale one, and its own index is untouched", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
@@ -734,6 +789,134 @@ test("a clone's working tree arrives in the project as one commit on its HEAD af
 	});
 });
 
+test.each(["hosted", "personal"])("a late %s lane can fetch its plan and later landings", async mode => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const lanes = { lanes: join(root, "lanes"), name: "channel" };
+		const lane = lanePlace(lanes, "build-reviewer");
+		const plan = "refs/heads/channel/build-plan";
+		const other = "refs/heads/channel/build-other";
+		const advance = (ref: string) => {
+			const head = git(folder, "commit-tree", "HEAD^{tree}", "-p", ref, "-m", ref);
+			git(folder, "update-ref", ref, head);
+			return head;
+		};
+		git(folder, "branch", lane.branch);
+		for (const ref of [plan, other]) git(folder, "update-ref", ref, "HEAD");
+		const first = advance(plan);
+		const privateHead = advance(other);
+		const hosted = mode === "hosted";
+		if (hosted) process.env.MIRROR = join(root, "mirrors", isolateName("c", 1) + ".git");
+		const standIn = runtimes.isolateRuntime(container);
+		const runtime = spyOn(runtimes, "isolateRuntime").mockReturnValue(standIn);
+		const set = isolates({
+			root, channel: "c", project: folder, lanes, container: hosted ? { root } : container, log,
+			planRef: (chat, cwd) => chat === 1 && (!cwd || cwd === lane.path) ? plan : undefined,
+			neuve: {
+				command: [], admit: async () => undefined, reviews: () => [],
+				async lane(chat, cwd) {
+					if (chat === 1 && cwd === lane.path) return { branch: lane.branch, base: undefined, refs: { head: "" } };
+				},
+			},
+		});
+		const fetch = async () => {
+			let output = "";
+			const result = await set.env(lane.path, 1).exec("git fetch -q origin channel/build-plan && git rev-parse FETCH_HEAD", {
+				onOutput: text => { output += text; },
+			}, BACKGROUND_CONTEXT);
+			expect(result, output).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			return output.trim();
+		};
+		try {
+			await set.landed(plan);
+			expect(await fetch()).toBe(first);
+			const next = advance(plan);
+			await set.landed(plan);
+			expect(await fetch()).toBe(next);
+			await set.landed(other);
+			const heads = git(lane.path, "ls-remote", "--heads", "origin");
+			if (hosted) {
+				expect(heads.split("\n").map(line => line.split("\t")[1])).toEqual([plan, `refs/heads/${lane.branch}`]);
+				await set.idle(1);
+				const missed = advance(plan);
+				expect(await fetch()).toBe(missed);
+			} else expect(heads).toContain(other);
+			expect(Bun.spawnSync(["git", "-C", lane.path, "cat-file", "-e", privateHead]).success).toBe(!hosted);
+		} finally {
+			await set.close();
+			runtime.mockRestore();
+		}
+	});
+});
+
+test("a hosted chat can retry a refused lane push without seeing the private remote", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const lanes = { lanes: join(root, "lanes"), name: "channel" };
+		const { branch, path } = lanePlace(lanes, "chat-1");
+		const remote = join(root, "private-controller-origin");
+		git(folder, "remote", "add", "origin", remote);
+		git(folder, "branch", branch);
+		const previous = config.hosted;
+		config.hosted = true;
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: {
+			async arrived(arrival) { await bringIn(folder, "c", arrival); },
+			outbox: outbox => forwardOutbox({ ...outbox, project: folder, channel: "c", lanes, log, holder: async () => 1, coordinates: () => true }),
+		} });
+		const shell = async (command: string) => {
+			let output = "";
+			const result = await set.env(path, 1).exec(command, { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+			expect(result, output).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			return output;
+		};
+		try {
+			const failure = await shell(`git commit -q --allow-empty -m work && git push -u origin ${branch}`);
+			expect(failure).not.toMatch(/private-controller-origin|fatal:/);
+			expect(failure).toContain(branch);
+			expect(failure).toContain("host operator");
+			expect(failure).toContain("git push");
+			git(folder, "init", "-q", "--bare", remote);
+			expect(await shell(`git push -u origin ${branch}`)).toContain("The host pushed");
+			expect(git(remote, "rev-parse", branch)).toBe(git(path, "rev-parse", "HEAD"));
+			git(folder, "remote", "set-url", "origin", remote + "-missing");
+			const amended = await shell("git commit -q --allow-empty --amend -m revised && git push --force");
+			expect(amended).not.toMatch(/private-controller-origin|fatal:/);
+			expect(amended).toContain("host operator");
+			const unavailable = await shell('git commit -q --allow-empty --amend -m updated && git branch "neuve-recovered-$(git rev-parse HEAD)" HEAD^ && git push --force');
+			expect(unavailable).not.toMatch(/private-controller-origin|fatal:/);
+			expect(unavailable).toContain(`The host could not read ${branch} on the project's remote.`);
+			expect(unavailable).toContain("could not save");
+			const revised = "neuve-recovered-" + git(path, "rev-parse", "HEAD");
+			git(path, "branch", "-m", revised, "before-revision");
+			await shell("git status --short");
+			expect(git(path, "rev-parse", "before-revision")).toBe(git(path, "rev-parse", "HEAD^"));
+			expect(git(path, "rev-parse", revised)).toBe(git(path, "rev-parse", "HEAD"));
+			git(folder, "remote", "set-url", "origin", remote);
+			git(remote, "config", "receive.denyNonFastForwards", "true");
+			const rejected = await shell("git push --force");
+			expect(rejected).toContain(`Git rejected the push to ${branch}.`);
+			expect(rejected).toContain("newer work");
+			expect(rejected).not.toMatch(/private-controller-origin|remote:|When it is available|could not confirm/);
+			expect(git(remote, "rev-parse", branch)).not.toBe(git(path, "rev-parse", "HEAD"));
+			const blocked = await shell('git commit -q --amend --allow-empty -m blocked && git branch "neuve-recovered-$(git rev-parse HEAD)" HEAD^ && git push --force');
+			const saved = "neuve-recovered-" + git(path, "rev-parse", "HEAD");
+			expect(blocked).toContain(`Git rejected the push to ${branch}.`);
+			expect(blocked).toContain("could not save");
+			expect(blocked).not.toContain("private-controller-origin");
+			expect(git(path, "rev-parse", saved)).toBe(git(path, "rev-parse", "HEAD^"));
+			git(path, "branch", "-m", saved, "other");
+			await shell("git status --short");
+			expect(git(path, "rev-parse", saved)).toBe(git(path, "rev-parse", "HEAD"));
+			git(remote, "config", "receive.denyNonFastForwards", "false");
+			expect(await shell("git push --force")).toContain("The host pushed");
+			expect(git(remote, "rev-parse", branch)).toBe(git(path, "rev-parse", "HEAD"));
+		} finally {
+			if (previous === undefined) delete config.hosted; else config.hosted = previous;
+			await set.close();
+		}
+	});
+});
+
 // A fresh isolate must have the last accepted tip to recognize a force push on a previously pushed lane.
 test("a coordinator in a fresh isolate forwards an amendment to its previously pushed lane and reports it in the shell output", async () => {
 	await fixture(async ({ root, folder, container }) => {
@@ -767,12 +950,689 @@ test("a coordinator in a fresh isolate forwards an amendment to its previously p
 	});
 });
 
+async function publishedLane({ root, folder, container }: { root: string; folder: string; container: string }) {
+	const { git, mirror } = await project(root, folder);
+	const { session, chat, reopen } = await pushOutcomeSession(root);
+	let history = session;
+	const lanes = { lanes: join(root, "lanes"), name: "channel" };
+	const { branch, path } = lanePlace(lanes, `chat-${chat}`);
+	const ref = "refs/heads/" + branch;
+	const remote = join(root, "origin.git");
+	git(folder, "init", "-q", "--bare", remote);
+	git(folder, "remote", "add", "origin", remote);
+	git(folder, "branch", branch);
+	git(folder, "push", "-q", "origin", branch);
+	const original = git(remote, "rev-parse", ref);
+	let coordinator = false;
+	let holder = chat;
+	const make = () => {
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: {
+			async arrived(arrival) { await bringIn(folder, "c", arrival); },
+			outbox: outbox => forwardOutbox({ ...outbox, project: folder, channel: "c", lanes, log,
+				coordinates: () => coordinator, holder: async () => holder }),
+		} });
+		set.bindPushOutcomes(history);
+		return set;
+	};
+	let set = make();
+	const run = async (command: string) => {
+		let output = "";
+		const result = await set.env(path, chat).exec(command, { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+		expect(result, output).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		return output;
+	};
+	const close = async () => {
+		await set.close();
+		await history.close(BACKGROUND_CONTEXT);
+	};
+	return {
+		git, folder, path, branch, remote, ref, original, run,
+		async blocked(command: string) {
+			const result = await set.env(path, chat).exec(command, {}, BACKGROUND_CONTEXT);
+			if (result.ok) throw new Error("Expected push recovery to block the command");
+			return result.error.message;
+		},
+		marker: join(mirror, agentName("c", chat, path) + ".refused"),
+		async owed() {
+			await set.waitPushAcknowledgements(chat);
+			return pushOutcomeLog(history).owed(chat);
+		},
+		failWrites() {
+			const writes = spyOn(history, "commit").mockRejectedValue(new Error("Channel storage unavailable"));
+			return () => writes.mockRestore();
+		},
+		handoff() { holder = chat + 1; },
+		reclaim(replace: boolean) { holder = chat; coordinator = replace; },
+		async restart() {
+			await close();
+			history = await reopen();
+			set = make();
+		},
+		close,
+	};
+}
+
+async function withPublishedLane(check: (lane: Awaited<ReturnType<typeof publishedLane>>) => Promise<void>) {
+	await fixture(async paths => {
+		const lane = await publishedLane(paths);
+		try { await check(lane); }
+		finally { await lane.close(); }
+	});
+}
+
+test.each([
+	["intact", "status"], ["intact", "push"],
+	["torn", "status"], ["torn", "two pushes"], ["missing newline", "two pushes"],
+	["first torn", "status"], ["first torn", "two pushes"],
+])("a rollback with Git config locked cannot authorize a rewrite (%s, %s)", async (record, operation) => {
+	await withPublishedLane(async lane => {
+		const { git, remote, folder, path, branch, ref, original, run } = lane;
+		lane.reclaim(true);
+		if (record === "first torn") {
+			await run("printf 'in use' > .git/neuve-outbox/config.lock");
+		} else {
+			await run("git commit -qm accepted --allow-empty && git push -q");
+			expect(git(remote, "rev-parse", ref)).not.toBe(original);
+		}
+		const changed = git(folder, "commit-tree", original + "^{tree}", "-m", "teammate rewrite");
+		git(folder, "push", "-q", "--force", "origin", changed + ":" + ref);
+		expect(git(folder, "rev-parse", "refs/remotes/origin/" + branch)).toBe(changed);
+		const outbox = join(path, ".git", "neuve-outbox");
+		const lock = join(outbox, "config.lock");
+		if (record === "first torn") expect(git(outbox, "config", "--default", "", "--get", "neuve." + ref + ".forwarded")).toBe("");
+		else await writeFile(lock, "in use");
+		const first = await run("git commit -qm rejected --allow-empty && git push -q");
+		expect(first).toContain("The host could not push");
+		expect(git(outbox, "rev-parse", ref)).toBe(changed);
+		expect(await readFile(lock, "utf8")).toBe("in use");
+		await rm(lock);
+		if (record !== "intact") {
+			const file = join(outbox, "logs", ref);
+			const log = await readFile(file, "utf8");
+			const suffix = " " + changed + "\n";
+			expect(log).toEndWith("\tneuve rollback" + suffix);
+			await writeFile(file, log.slice(0, record === "missing newline" ? -1 : -suffix.length));
+		}
+		const later = git(folder, "commit-tree", original + "^{tree}", "-p", changed, "-m", "teammate advances");
+		git(folder, "push", "-q", "origin", later + ":" + ref);
+		const push = "git commit -qm ordinary --allow-empty && git push -q";
+		const command = operation === "status" ? "git status --short" : operation === "push" ? push : push + " && " + push;
+		const output = await run("git reset -q --hard " + changed + " && " + command);
+		expect(git(remote, "rev-parse", ref)).toBe(later);
+		if (operation === "status") expect(output).toBe("");
+		else expect(output).toContain("The host could not push");
+	});
+});
+
+test.each(["same worker", "restart", "coordinator change", "holder change"])("a refused push stays refused when the guest cannot write either ref (%s)", async state => {
+	await withPublishedLane(async lane => {
+		const { git, remote, path, ref, original, branch, run } = lane;
+		const replace = state === "coordinator change";
+		await run(`git commit -q ${replace ? "--amend" : ""} --allow-empty -m local`);
+		const tip = git(path, "rev-parse", "HEAD");
+		const name = "neuve-recovered-" + tip;
+		const locks = [
+			join(path, ".git", "refs", "heads", name + ".lock"),
+			join(path, ".git", "refs", "neuve", "refused", branch + ".lock"),
+		];
+		for (const lock of locks) {
+			await mkdir(dirname(lock), { recursive: true });
+			await writeFile(lock, "in use");
+		}
+		const hook = join(remote, "hooks", "pre-receive");
+		if (state === "holder change") lane.handoff();
+		else if (!replace) await writeFile(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+		const push = replace ? "git push -q --force" : "git push -q";
+		expect(await run(push)).toContain("could not save");
+		if (!replace && state !== "holder change") await rm(hook);
+		lane.reclaim(replace);
+		expect(await lane.owed()).toEqual([]);
+		if (state === "restart") {
+			await lane.restart();
+		} else {
+			await run("git status --short");
+			expect(git(remote, "rev-parse", ref)).toBe(original);
+		}
+		for (const lock of locks) {
+			expect(await readFile(lock, "utf8")).toBe("in use");
+			await rm(lock);
+		}
+		await run("git status --short");
+		expect(git(remote, "rev-parse", ref)).toBe(original);
+		expect(git(path, "rev-parse", name)).toBe(tip);
+		expect(git(join(path, ".git", "neuve-outbox"), "rev-parse", ref)).toBe(original);
+		expect(await run(push)).toContain(pushedLine(branch));
+		expect(git(remote, "rev-parse", ref)).toBe(tip);
+	});
+});
+
+test.each(["same worker", "restart", "both unavailable", "both at shutdown"])("a failed channel write cannot reissue a refusal (%s)", async state => {
+	await withPublishedLane(async lane => {
+		const { git, remote, path, ref, original, branch, run } = lane;
+		await run("git commit -q --allow-empty -m local");
+		const tip = git(path, "rev-parse", "HEAD");
+		const saved = "neuve-recovered-" + tip;
+		const blocked = state.startsWith("both");
+		if (blocked) git(path, "branch", saved, original);
+		lane.handoff();
+		const restore = lane.failWrites();
+		const result = await run("git push -q");
+		if (state === "both at shutdown") await lane.restart();
+		restore();
+		expect(result).toContain(blocked ? "could not save" : "Another chat holds");
+		expect(git(path, "rev-parse", saved)).toBe(blocked ? original : tip);
+		if (blocked) git(path, "branch", "-m", saved, "other");
+		lane.reclaim(false);
+		if (state === "restart") await lane.restart();
+		await run("git status --short");
+		expect(git(remote, "rev-parse", ref)).toBe(original);
+		expect(git(path, "rev-parse", saved)).toBe(tip);
+		expect(await run("git push -q")).toContain(pushedLine(branch));
+		expect(git(remote, "rev-parse", ref)).toBe(tip);
+	});
+});
+
+test.each(["free", "occupied"])("a failed mirror write leaves an unchecked update queued (%s recovery branch)", async state => {
+	await withPublishedLane(async lane => {
+		const { git, remote, path, ref, original, marker, run } = lane;
+		await run("git commit -q --allow-empty -m local");
+		const tip = git(path, "rev-parse", "HEAD");
+		const name = "neuve-recovered-" + tip;
+		const blocked = state === "occupied";
+		if (blocked) git(path, "branch", name, original);
+		await mkdir(marker + ".tmp");
+		lane.handoff();
+		expect(await run("git push -q")).toContain("did not check or send");
+		if (blocked) expect(git(path, "rev-parse", name)).toBe(original);
+		expect(git(join(path, ".git", "neuve-outbox"), "rev-parse", ref)).toBe(tip);
+		await rm(marker + ".tmp", { recursive: true });
+		await lane.restart();
+		lane.reclaim(false);
+		await run("git status --short");
+		expect(git(remote, "rev-parse", ref)).toBe(tip);
+		expect(git(join(path, ".git", "neuve-outbox"), "rev-parse", ref)).toBe(tip);
+	});
+});
+
+test.each(["ordinary", "ordinary after restart", "unreadable log", "rewrite", "rewrite after restart"])("an unwritable decision leaves a push unchecked (%s)", async state => {
+	await withPublishedLane(async lane => {
+		const { git, remote, path, ref, original, marker, run } = lane;
+		const rewrite = state.startsWith("rewrite");
+		await run(`git commit -q --allow-empty ${rewrite ? "--amend " : ""}-m queued`);
+		const tip = git(path, "rev-parse", "HEAD");
+		git(path, "branch", "neuve-recovered-" + tip, original);
+		await mkdir(marker + ".tmp");
+		await writeFile(join(path, ".git", "neuve-outbox", "config.lock"), "busy");
+		if (!rewrite) lane.handoff();
+		const result = await run(rewrite ? "git push -q --force" : "git push -q");
+		expect(result).toContain("did not check or send");
+		expect(result).not.toContain("Push refused");
+		expect(git(remote, "rev-parse", ref)).toBe(original);
+		await rm(marker + ".tmp", { recursive: true });
+		await rm(join(path, ".git", "neuve-outbox", "config.lock"));
+		if (state === "unreadable log") {
+			const file = join(path, ".git", "neuve-outbox", "logs", ref);
+			await rename(file, file + ".saved");
+			await mkdir(file);
+			const retry = await run("echo command-complete");
+			expect(retry).toContain("command-complete");
+			expect(retry).toContain("Could not read the push outbox");
+			expect(retry).not.toContain("Nothing ran");
+			expect(git(remote, "rev-parse", ref)).toBe(original);
+			await rm(file, { recursive: true });
+			await rename(file + ".saved", file);
+		}
+		if (state === "rewrite") {
+			const retry = await run("echo command-complete");
+			expect(retry).toContain("command-complete");
+			expect(retry).toContain("push is still queued");
+			expect(retry).toContain("neuve-recovered-" + tip);
+			expect(retry).not.toContain("Nothing ran");
+			expect(git(path, "rev-parse", "neuve-recovered-" + tip)).toBe(original);
+			expect(git(remote, "rev-parse", ref)).toBe(original);
+		}
+		git(path, "branch", "-m", "neuve-recovered-" + tip, "other");
+		lane.reclaim(rewrite);
+		if (state.endsWith("restart")) await lane.restart();
+		await run("git status --short");
+		expect(git(remote, "rev-parse", ref)).toBe(rewrite ? original : tip);
+		if (rewrite) {
+			expect(git(path, "rev-parse", "neuve-recovered-" + tip)).toBe(tip);
+			await run("git status --short");
+			expect(git(remote, "rev-parse", ref)).toBe(original);
+			expect(await run("git push -q --force")).toContain(pushedLine(lane.branch));
+			expect(git(remote, "rev-parse", ref)).toBe(tip);
+		}
+	});
+});
+
+test.each(["holder change", "coordinator change"])("a plain push on a refused rewrite cannot replace history after a %s", async state => {
+	await withPublishedLane(async lane => {
+		const { git, remote, path, ref, original, branch, run } = lane;
+		await run("git commit -q --amend --allow-empty -m rewrite");
+		const tip = git(path, "rev-parse", "HEAD");
+		const name = "neuve-recovered-" + tip;
+		git(path, "branch", name, original);
+		if (state === "holder change") {
+			lane.reclaim(true);
+			lane.handoff();
+		}
+		expect(await run("git push -q --force")).toContain("could not save");
+		lane.reclaim(true);
+		const result = await run("git commit -q --allow-empty -m child && git push -q");
+		const child = git(path, "rev-parse", "HEAD");
+		expect(git(remote, "rev-parse", ref)).toBe(original);
+		expect(result).toMatch(/force push.*push again/i);
+		expect(git(path, "rev-parse", name)).toBe(original);
+		expect(git(path, "rev-parse", "neuve-recovered-" + child + "^")).toBe(tip);
+		expect(await run("git push -q --force")).toContain(pushedLine(branch));
+		expect(git(remote, "rev-parse", ref)).toBe(child);
+	});
+});
+
+test.each(["saved", "occupied", "rejected"])("the first push notice distinguishes a missing reply from a rejection (%s)", async state => {
+	await withPublishedLane(async lane => {
+		const { git, folder, remote, branch, path, ref, original, run } = lane;
+		await run("git commit -q --allow-empty -m queued");
+		const tip = git(path, "rev-parse", "HEAD");
+		const saved = "neuve-recovered-" + tip;
+		if (state !== "saved") git(path, "branch", saved, original);
+		// Let Git record the update but drop the reply before it reaches the host.
+		const receive = join(remote, "receive");
+		await writeFile(receive, [
+			"#!/bin/sh", "set -e", 'printf x >> "$0.calls"',
+			'git receive-pack --advertise-refs "$@"',
+			'git receive-pack --stateless-rpc "$@"' + (state === "rejected" ? "" : " >/dev/null"),
+		].join("\n"), { mode: 0o755 });
+		if (state === "rejected") await writeFile(join(remote, "hooks", "pre-receive"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+		git(folder, "config", "remote.origin.receivepack", quote(receive));
+		const result = await run("git push -q && echo command-complete");
+		expect(result).toContain("command-complete");
+		expect(git(remote, "rev-parse", ref)).toBe(state === "rejected" ? original : tip);
+		expect(git(folder, "rev-parse", "refs/remotes/origin/" + branch)).toBe(original);
+		expect(result).toContain(saved);
+		if (state === "rejected") {
+			expect(result).toContain("Push refused.");
+			expect(result).not.toContain("could not confirm");
+			return;
+		}
+		expect(result).toContain(`The host could not confirm the push to ${branch}. Check the remote branch first.`);
+		expect(result).not.toContain("Push refused");
+		if (state === "occupied") {
+			expect(result).toContain("could not save");
+			expect(git(path, "rev-parse", saved)).toBe(original);
+			expect(await readFile(lane.marker, "utf8")).toBe(ref + " " + tip);
+			git(path, "branch", "-m", saved, "other");
+			expect(await run("git status --short")).toMatch(/if the commit is missing/i);
+		} else expect(result).toMatch(/if the commit is missing/i);
+		expect(git(path, "rev-parse", saved)).toBe(tip);
+		await run("git status --short");
+		expect(await readFile(receive + ".calls", "utf8")).toBe("x");
+	});
+});
+
+test.each(["replacement", "incomplete", "locked"])("a restart after handoff names the chat allowed to retry (%s)", async state => {
+	await withPublishedLane(async lane => {
+		const { git, remote, path, ref, original, run } = lane;
+		lane.reclaim(true);
+		await run("true");
+		git(path, "commit", "-q", "--amend", "--allow-empty", "-m", "queued");
+		git(path, "push", "-q", "--force");
+		const outbox = join(path, ".git", "neuve-outbox");
+		if (state !== "replacement") await writeFile(join(outbox, "logs", ref), git(path, "rev-parse", "HEAD").slice(0, 8));
+		if (state === "locked") await writeFile(join(outbox, ref + ".lock"), "");
+		lane.handoff();
+		await lane.restart();
+		const notice = await run("git status --short");
+		if (state === "replacement") {
+			expect(notice).toContain("pending when this lane resumed");
+			expect(notice).toMatch(/only the approved plan's coordinator can force-push again while holding this lane/i);
+		} else {
+			expect(notice).toContain(state === "locked" ? "Wait for Git" : "incomplete record");
+			expect(notice).toMatch(/only the chat holding the lane can push again/i);
+		}
+		expect(git(remote, "rev-parse", ref)).toBe(original);
+	});
+});
+
+test.each(["live", "handoff", "restart", "restart after handoff"])("a missing push reply stays unconfirmed when the recovery branch is taken (%s)", async state => {
+	await withPublishedLane(async lane => {
+		const { git, folder, remote, branch, path, ref, original, run } = lane;
+		await run("git commit -q --allow-empty -m queued");
+		const tip = git(path, "rev-parse", "HEAD");
+		const saved = "neuve-recovered-" + tip;
+		git(path, "branch", saved, original);
+		git(path, "push", "-q");
+		await writeFile(lane.marker, ref + " " + tip);
+		// The receiver accepted the push before the host could update its tracking branch.
+		git(path, "push", "-q", remote, "HEAD:" + ref);
+		expect(git(folder, "rev-parse", "refs/remotes/origin/" + branch)).toBe(original);
+		expect(git(remote, "rev-parse", ref)).toBe(tip);
+		const restart = state.startsWith("restart");
+		if (state.includes("handoff")) lane.handoff();
+		if (restart) await lane.restart();
+		const command = "echo checked > checked";
+		const result = restart ? await lane.blocked(command) : await run(command);
+		expect(existsSync(join(path, "checked"))).toBe(!restart);
+		expect(result).toContain(`The host could not confirm the push to ${branch}. Check the remote branch first.`);
+		expect(result).not.toContain("Push refused");
+		expect(result).toContain(restart ? "Nothing ran." : "could not save");
+		if (state === "handoff") expect(result).toContain("Another chat holds");
+		expect(result).toContain(saved);
+		expect(git(path, "rev-parse", saved)).toBe(original);
+		expect(await readFile(lane.marker, "utf8")).toBe(ref + " " + tip);
+		git(path, "branch", "-m", saved, "other");
+		const receipt = await run("git status --short");
+		expect(receipt).toMatch(/if the commit is missing/i);
+		expect(receipt).toContain("only the chat holding the lane can push again");
+		expect(git(path, "rev-parse", saved)).toBe(tip);
+		expect(git(remote, "rev-parse", ref)).toBe(tip);
+		expect(git(folder, "rev-parse", "refs/remotes/origin/" + branch)).toBe(original);
+	});
+});
+
+test.each(["free", "locked"])("a restart recovers a refused tip after the host learned a teammate's commit (%s)", async state => {
+	await withPublishedLane(async lane => {
+		const { git, folder, remote, path, ref, branch, run } = lane;
+		await run("git commit -q --allow-empty -m local");
+		const tip = git(path, "rev-parse", "HEAD");
+		const saved = "neuve-recovered-" + tip;
+		git(path, "branch", saved, "HEAD^");
+		const teammate = git(folder, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "teammate");
+		git(folder, "push", "-q", remote, `${teammate}:${ref}`);
+		expect(await run("git push -q")).toContain("could not save");
+		await lane.restart();
+		git(folder, "fetch", "-q", "origin");
+		expect(git(folder, "rev-parse", "refs/remotes/origin/" + branch)).toBe(teammate);
+		expect(() => git(path, "cat-file", "-e", teammate)).toThrow();
+		git(path, "branch", "-m", saved, "other");
+		const outbox = join(path, ".git", "neuve-outbox");
+		const lock = join(outbox, ref + ".lock");
+		if (state === "locked") await writeFile(lock, "in use");
+
+		await run("git status --short");
+		expect(git(path, "rev-parse", saved)).toBe(tip);
+		if (state === "locked") {
+			expect(await readFile(lock, "utf8")).toBe("in use");
+			expect(git(outbox, "rev-parse", ref)).toBe(tip);
+			await rm(lock);
+			await run("git status --short");
+		}
+		expect(git(outbox, "rev-parse", ref)).toBe(teammate);
+		expect(git(remote, "rev-parse", ref)).toBe(teammate);
+		expect(await run(`git merge --no-edit -q ${teammate} && git push -q`)).toContain(pushedLine(branch));
+		expect(git(remote, "rev-parse", ref + "^1")).toBe(tip);
+		expect(git(remote, "rev-parse", ref + "^2")).toBe(teammate);
+	});
+});
+
 async function pushOutcomeSession(root: string) {
 	const reopen = async () => createSession(await openNodeSqliteStorage(join(root, "channel.sqlite")));
 	const session = await reopen();
 	const { id: chat } = await session.commit(tx => tx.createConversation({ ownership: { kind: "ownerless" } }), BACKGROUND_CONTEXT);
 	return { session, chat, reopen };
 }
+
+test.each([
+	"rejected", "unread", "before lease", "plain during", "plain after", "explicit retry", "unpublished", "first publication", "fast-forward", "accepted",
+	"missing reflog", "torn reflog", "absent reflog", "unreadable reflog", "orphan reflog", "preserved reflog", "conflict reflog", "locked reflog", "locked update reflog", "locked writer reflog", "locked publication reflog", "locked force reflog",
+])("a worker restart checks pending pushes before the first command (%s)", async scenario => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const { session, chat, reopen } = await pushOutcomeSession(root);
+		const lanes = { lanes: join(root, "lanes"), name: "channel" };
+		const { branch, path } = lanePlace(lanes, `chat-${chat}`);
+		const remote = join(root, "origin.git");
+		git(folder, "init", "-q", "--bare", remote);
+		git(folder, "remote", "add", "origin", remote);
+		git(folder, "branch", branch);
+		const publication = scenario === "locked publication reflog";
+		const complete = scenario === "locked force reflog";
+		const unpublished = scenario === "first publication" || scenario === "unpublished" || publication;
+		if (!unpublished) git(folder, "push", "-q", "origin", branch);
+		const hook = join(remote, "hooks", "pre-receive");
+		const marker = join(root, "closing");
+		const during = scenario === "plain during";
+		const refusedPush = scenario === "rejected" || scenario === "plain after" || scenario === "torn reflog";
+		let racing: string | undefined;
+		if (during) {
+			racing = git(folder, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "teammate");
+			git(folder, "push", "-q", remote, `${racing}:refs/elsewhere/racing`);
+			const receive = join(root, "receive-pack");
+			await writeFile(receive, [
+				"#!/bin/sh", `git --git-dir=${quote(remote)} update-ref refs/heads/${branch} ${racing}`,
+				`touch ${quote(marker)}`, 'exec git receive-pack "$@"',
+			].join("\n"), { mode: 0o755 });
+			git(folder, "config", "remote.origin.receivepack", quote(receive));
+		}
+		if (refusedPush) await writeFile(hook, `#!/bin/sh\ntouch ${quote(marker)}\nexit 1\n`, { mode: 0o755 });
+		if (scenario === "before lease") await writeFile(marker, "");
+		const make = (history: typeof session) => {
+			const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: {
+				async arrived(arrival) { await bringIn(folder, "c", arrival); },
+				outbox: outbox => forwardOutbox({ ...outbox, project: folder, channel: "c", lanes, log,
+					closing: () => existsSync(marker), coordinates: () => true, holder: async () => chat }),
+			} });
+			set.bindPushOutcomes(history);
+			return set;
+		};
+		const set = make(session);
+		const ordinary = scenario === "fast-forward" || publication;
+		const accepted = scenario === "accepted";
+		const retry = scenario === "explicit retry" || scenario === "first publication";
+		try {
+			const env = set.env(path, chat);
+			if (refusedPush || during || scenario === "before lease" || accepted) {
+				expect((await env.exec("git commit -q --amend --allow-empty -m revised && git push --force", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+				expect(existsSync(marker)).toBe(!accepted);
+			} else {
+				expect((await env.exec("true", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+				// Stop between a real guest push and the host's first read, even before its commit arrives.
+				if (unpublished && !publication) git(path, "push", "-q");
+				git(path, "commit", "-q", ...(ordinary ? [] : ["--amend"]), "--allow-empty", "-m", "queued");
+				git(path, "push", "-q", ...(ordinary ? [] : ["--force"]));
+				expect(git(path, "rev-parse", "HEAD")).not.toBe(git(folder, "rev-parse", set.ref(chat, path)));
+			}
+			expect(await pushOutcomeLog(session).owed(chat)).toEqual([]);
+		} finally {
+			await set.close();
+			await session.close(BACKGROUND_CONTEXT);
+		}
+		if (refusedPush) await rm(hook);
+		if (during) git(folder, "config", "--unset", "remote.origin.receivepack");
+		if (existsSync(marker)) await rm(marker);
+		const queued = git(path, "rev-parse", "HEAD");
+		if (unpublished) expect(git(remote, "for-each-ref")).toBe("");
+		else expect(git(remote, "rev-parse", branch)).toBe(accepted ? queued : racing ?? git(folder, "rev-parse", "HEAD"));
+		if (!ordinary && !during) {
+			git(folder, "commit", "-q", "--allow-empty", "-m", "teammate");
+			git(folder, "push", "-q", "--force", remote, `HEAD:refs/heads/${branch}`);
+		}
+		const history = await reopen();
+		let restarted = make(history);
+		try {
+			let env = restarted.env(path, chat);
+			if (scenario.endsWith("reflog")) {
+				const outbox = join(path, ".git", "neuve-outbox");
+				const ref = `refs/heads/${branch}`;
+				const file = join(outbox, "logs", ref);
+				const entries = await readFile(file, "utf8");
+				const start = entries.trimEnd().lastIndexOf("\n") + 1;
+				const locked = scenario.startsWith("locked");
+				const lock = join(outbox, ref + ".lock");
+				const writer = scenario === "locked writer reflog";
+				const entry = (next: string) => entries.slice(start).replace(/^[a-f0-9]+ [a-f0-9]+/, queued + " " + next);
+				const integrate = () => {
+					git(path, "fetch", "-q", "--no-tags", remote, ref);
+					git(path, "merge", "--allow-unrelated-histories", "--no-edit", "-q", "FETCH_HEAD");
+				};
+				if (complete) {
+					await writeFile(lock, "");
+				} else if (scenario === "locked update reflog" || writer || publication) {
+					if (writer) integrate();
+					else git(path, "commit", "-q", "--allow-empty", "-m", "unapplied");
+					git(outbox, "fetch", "-q", "--no-tags", path, "HEAD");
+					const next = git(path, "rev-parse", "HEAD");
+					await writeFile(file, entries + (writer || publication ? queued[0] : entry(next)));
+					await writeFile(lock, next + "\n");
+				} else if (scenario === "absent reflog" || scenario === "unreadable reflog") {
+					await rm(file);
+					if (scenario === "unreadable reflog") await mkdir(file);
+				} else {
+					await writeFile(file, entries.slice(0, scenario === "missing reflog" ? start : start + queued.length + 8));
+				}
+				if (scenario === "missing reflog") {
+					git(folder, "fetch", "-q", "--no-tags", "--no-write-fetch-head", path, `+HEAD:refs/remotes/origin/${branch}`);
+				}
+				const orphan = ["orphan reflog", "preserved reflog", "conflict reflog"].includes(scenario);
+				const recovered = "neuve-recovered-" + queued;
+				if (orphan) git(path, "commit", "-q", "--amend", "--allow-empty", "-m", "different work");
+				if (scenario === "preserved reflog") git(path, "branch", recovered, queued);
+				if (scenario === "conflict reflog") git(path, "branch", recovered);
+				if (scenario === "locked reflog") await writeFile(lock, "");
+				const head = git(path, "rev-parse", "HEAD");
+				const remoteTip = () => git(remote, "for-each-ref", "--format=%(objectname)", ref);
+				const teammate = remoteTip();
+				// The rollback target may have arrived while the guest was down, with no entry in its log.
+				if (scenario === "torn reflog") git(folder, "fetch", "-q", "--no-tags", "--no-write-fetch-head", remote, `+${ref}:refs/remotes/origin/${branch}`);
+				await writeFile(join(path, "draft"), "unsent");
+				const result = await env.exec("cat draft > read-back", {}, BACKGROUND_CONTEXT);
+				expect(remoteTip()).toBe(teammate);
+				expect(git(path, "rev-parse", "HEAD")).toBe(head);
+				expect(await readFile(join(path, "draft"), "utf8")).toBe("unsent");
+				if (scenario === "conflict reflog" || scenario === "unreadable reflog") {
+					expect(result.ok).toBe(false);
+					expect(existsSync(join(path, "read-back"))).toBe(false);
+					if (scenario === "unreadable reflog") expect(!result.ok && result.error.message).toContain("Nothing ran. Could not read the push outbox");
+					expect(git(outbox, "rev-parse", ref)).toBe(queued);
+					if (orphan) {
+						expect(git(path, "rev-parse", recovered)).toBe(head);
+						expect(!result.ok && result.error.message).toContain(recovered);
+						expect(await pushOutcomeLog(history).owed(chat)).toEqual([]);
+					}
+					return;
+				}
+				expect(result).toMatchObject({ ok: true, value: { exitCode: 0 } });
+				expect(await readFile(join(path, "read-back"), "utf8")).toBe("unsent");
+				expect(await pushOutcomeLog(history).owed(chat)).toHaveLength(1);
+				let output = "";
+				await env.exec("true", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+				expect(output).toContain(scenario === "torn reflog" ? `The host could not confirm the push to ${branch}.` : "Push refused.");
+				expect(output).toContain("push again");
+				expect(await pushOutcomeLog(history).owed(chat)).toEqual([]);
+				if (scenario === "torn reflog") {
+					expect(git(path, "rev-parse", recovered)).toBe(queued);
+					expect(git(outbox, "rev-parse", ref)).toBe(teammate);
+					await restarted.close();
+					restarted = make(history);
+					env = restarted.env(path, chat);
+					expect((await env.exec("true", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+					expect(await pushOutcomeLog(history).owed(chat)).toEqual([]);
+					expect(git(outbox, "rev-parse", ref)).toBe(teammate);
+				}
+				if (locked) {
+					expect(output).toContain(".git/neuve-outbox/" + ref + ".lock");
+					expect(output).toContain("stale");
+					expect(await readFile(lock, "utf8")).toBe(scenario === "locked reflog" || complete ? "" : head + "\n");
+					expect(git(outbox, "rev-parse", ref)).toBe(queued);
+					expect(remoteTip()).toBe(teammate);
+					if (complete) {
+						await restarted.close();
+						restarted = make(history);
+						env = restarted.env(path, chat);
+						output = "";
+						const again = await env.exec("cat draft", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+						expect(again).toMatchObject({ ok: true, value: { exitCode: 0 } });
+						expect(output).toContain("unsent");
+						expect(output).toContain(".git/neuve-outbox/" + ref + ".lock");
+						expect(await readFile(lock, "utf8")).toBe("");
+						expect(remoteTip()).toBe(teammate);
+					}
+					if (writer) {
+						// A live writer finishes an update that even a plain push could publish.
+						await writeFile(file, entry(head).slice(1), { flag: "a" });
+						await rename(lock, join(outbox, ref));
+						expect((await env.exec("true", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+						expect(git(remote, "rev-parse", ref)).toBe(teammate);
+						git(path, "commit", "-q", "--allow-empty", "-m", "approved child");
+					} else {
+						await rm(lock);
+						if (scenario === "locked update reflog") {
+							await restarted.close();
+							restarted = make(history);
+							env = restarted.env(path, chat);
+							const plain = await env.exec("git commit -q --allow-empty -m child && git push", {}, BACKGROUND_CONTEXT);
+							expect(plain).toMatchObject({ ok: true, value: { exitCode: 0 } });
+							expect(git(remote, "rev-parse", ref)).toBe(teammate);
+						}
+						if (publication) {
+							await writeFile(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+							output = "";
+							const refused = await env.exec("git push", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+							expect(refused).toMatchObject({ ok: true, value: { exitCode: 0 } });
+							expect(output).toContain("The host could not push");
+							expect(remoteTip()).toBe("");
+							expect(existsSync(file)).toBe(false);
+							await rm(hook);
+						} else integrate();
+					}
+					output = "";
+					const retry = await env.exec("git push", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+					expect(retry).toMatchObject({ ok: true, value: { exitCode: 0 } });
+					const sent = git(path, "rev-parse", "HEAD");
+					if (publication) expect(sent).toBe(head);
+					expect(remoteTip()).toBe(sent);
+					expect(output).toContain(pushedLine(branch));
+					expect(await readFile(join(path, "draft"), "utf8")).toBe("unsent");
+					const next = Bun.spawnSync(["sh", "-c", OUTBOX_SCRIPT, "sh", path, sent], { stdout: "pipe" });
+					expect(next.exitCode).toBe(0);
+					expect(next.stdout.toString()).toBe("");
+					return;
+				}
+				if (orphan) {
+					expect(output).toContain(recovered);
+					expect(git(path, "rev-parse", recovered)).toBe(queued);
+					expect((await restarted.teardown(chat)).kept).toContain("another branch");
+					expect(git(path, "rev-parse", recovered)).toBe(queued);
+					return;
+				}
+				const plain = await env.exec("git commit -q --allow-empty -m child && git push", {}, BACKGROUND_CONTEXT);
+				expect(plain).toMatchObject({ ok: true, value: { exitCode: scenario === "torn reflog" ? 1 : 0 } });
+				expect(git(remote, "rev-parse", ref)).toBe(teammate);
+				if (scenario === "missing reflog") {
+					// The host rolled back to the queued tip. Two different children of it are both plain pushes.
+					const sibling = await env.exec("git commit -q --amend --allow-empty -m sibling && git push", {}, BACKGROUND_CONTEXT);
+					expect(sibling).toMatchObject({ ok: true, value: { exitCode: 0 } });
+					expect(git(remote, "rev-parse", ref)).toBe(teammate);
+					git(path, "update-ref", "HEAD", queued, git(path, "rev-parse", "HEAD"));
+				}
+				const correction = await env.exec("git commit -q --amend --allow-empty -m corrected && git push --force", {}, BACKGROUND_CONTEXT);
+				expect(correction).toMatchObject({ ok: true, value: { exitCode: 0 } });
+				expect(git(remote, "rev-parse", ref)).toBe(git(path, "rev-parse", "HEAD"));
+				return;
+			}
+			const command = scenario.startsWith("plain") ? "git commit -q --allow-empty -m child && git push" : retry ? "git push --force" : "true";
+			expect((await env.exec(command, {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+			const expected = ordinary || retry ? queued : racing ?? git(folder, "rev-parse", "HEAD");
+			expect(git(remote, "rev-parse", branch)).toBe(expected);
+			const refused = !ordinary && !accepted;
+			expect(await pushOutcomeLog(history).owed(chat)).toHaveLength(refused ? 1 : 0);
+			let output = "";
+			await env.exec("true", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+			const reason = refusedPush || during
+				? `The host could not confirm the push to ${branch}.`
+				: `Force push refused. The request to replace ${branch} was still pending when this lane resumed.`;
+			expect(output.includes(reason)).toBe(refused);
+			expect(output.includes("push again")).toBe(refused);
+			expect(output.includes(pushedLine(branch))).toBe(ordinary || retry);
+			expect(await pushOutcomeLog(history).owed(chat)).toEqual([]);
+			expect(git(remote, "rev-parse", branch)).toBe(expected);
+		} finally {
+			await restarted.close();
+			await history.close(BACKGROUND_CONTEXT);
+		}
+	});
+});
 
 test.each(["shell output", "system note"] as const)("a guest outbox value cannot become host %s after restart", async (carrier) => {
 	await fixture(async ({ root, folder, container }) => {
@@ -1022,11 +1882,11 @@ test("teardown sends a lane's uncommitted work and unlanded commits through the 
 });
 
 /** Adds to `folder` a submodule at `graph`, from a repository of its own with one commit, the way a person sets one up. */
-function submodule(git: (cwd: string, ...args: string[]) => string, folder: string) {
+function submodule(git: (cwd: string, ...args: string[]) => string, folder: string, name = "graph") {
 	const upstream = join(folder, "..", "graph-upstream");
 	git(join(folder, ".."), "init", "-q", "-b", "main", upstream);
 	git(upstream, "-c", "user.name=a", "-c", "user.email=a@b", "commit", "-q", "--allow-empty", "-m", "graph first");
-	git(folder, "-c", "protocol.file.allow=always", "submodule", "add", "-q", upstream, "graph");
+	git(folder, "-c", "protocol.file.allow=always", "submodule", "add", "-q", "--name", name, upstream, "graph");
 	git(folder, "commit", "-q", "-m", "graph");
 	return git(folder, "rev-parse", "HEAD:graph");
 }
@@ -1061,6 +1921,57 @@ test("a submodule's work leaves as its own snapshot that the lane's points at, a
 	});
 });
 
+for (const repo of [".", "graph"]) test(`teardown keeps a linked worktree outside the ${repo === "." ? "clone" : "submodule"} until its draft is collected`, async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		if (repo === "graph") submodule(git, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
+		const env = set.env(lane.path, 1);
+		const run = async (command: string) => {
+			expect(await env.exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		};
+		await run(`git -C ${repo} worktree add -q --detach "$PWD/../linked" HEAD && echo draft > ../linked/note`);
+
+		expect(await set.teardown(1)).toEqual({ kept: `Its clone of ${join(lane.path, repo)} has a linked worktree that a snapshot cannot save.` });
+		expect(await readFile(join(root, "..", "vm"), "utf8")).toBe("stopped\n");
+		expect(await readdir(join(root, "clones"))).toEqual([isolateName("c", 1)]);
+		expect(git(folder, "for-each-ref", "refs/neuve/snapshots")).toBe("");
+
+		await run(`mv ../linked/note ${repo}/note && git -C ${repo} worktree remove "$PWD/../linked"`);
+		// Git can leave the administrative directory empty after a failed worktree add.
+		await mkdir(git(join(lane.path, repo), "rev-parse", "--path-format=absolute", "--git-path", "worktrees"), { recursive: true });
+		expect(await set.teardown(1)).toEqual({});
+		expect(git(join(folder, repo), "show", `refs/neuve/snapshots/${lane.branch}:note`)).toBe("draft");
+		await set.close();
+	});
+});
+
+for (const [change, command] of [
+	["deinitialized with a linked draft", 'git -C graph worktree add -q --detach "$PWD/../linked" HEAD && echo draft > ../linked/note && git submodule deinit -q -- graph'],
+	["removed in a commit with a stash", "echo draft > graph/note && git -C graph add note && git -C graph -c user.name=a -c user.email=a@b stash -q && git rm -q graph && git commit -qm remove"],
+] as const) test(`teardown keeps the Git repository of a submodule ${change}`, async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		submodule(git, folder, "vendor/graph");
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
+		expect(await set.env(lane.path, 1).exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+
+		expect(await set.teardown(1)).toEqual({ kept: `Its clone of ${lane.path} has a submodule repository that a snapshot cannot save.` });
+		expect(await readFile(join(root, "..", "vm"), "utf8")).toBe("stopped\n");
+		expect(await readdir(join(root, "clones"))).toEqual([isolateName("c", 1)]);
+		expect(git(folder, "for-each-ref", "refs/neuve/snapshots")).toBe("");
+		if (change === "deinitialized with a linked draft") expect(await readFile(join(lane.path, "..", "linked", "note"), "utf8")).toBe("draft\n");
+		else expect(git(lane.path, "--git-dir=.git/modules/vendor/graph", "--work-tree=.", "show", "stash:note")).toBe("draft");
+		await set.close();
+	});
+});
+
 test("a submodule commit made in the isolate is kept by a snapshot when the lane's commit that points at it has landed", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
@@ -1090,17 +2001,17 @@ test("a submodule commit made in the isolate is kept by a snapshot when the lane
 test("a clone gets the submodules the person set up from their mirror, and an untouched one leaves nothing behind", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git, mirror } = await project(root, folder);
-		const linked = submodule(git, folder);
+		const linked = submodule(git, folder, "vendor/graph");
 		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
 		const lane = lanePlace(lanes, "build-part");
 		git(folder, "branch", lane.branch);
 		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
 		expect((await set.env(lane.path, 1).exec("git submodule status", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 		expect(git(join(lane.path, "graph"), "rev-parse", "HEAD")).toBe(linked);
-		expect(await readFile(join(lane.path, ".git", "modules", "graph", "objects", "info", "alternates"), "utf8")).toBe(`${join(mirror, "modules", "graph", "objects")}\n`);
+		expect(await readFile(join(lane.path, ".git", "modules", "vendor/graph", "objects", "info", "alternates"), "utf8")).toBe(`${join(mirror, "modules", "vendor/graph", "objects")}\n`);
 
 		expect(await set.teardown(1)).toEqual({});
-		for (const repository of [folder, join(folder, ".git", "modules", "graph")]) {
+		for (const repository of [folder, join(folder, ".git", "modules", "vendor/graph")]) {
 			expect(git(repository, "for-each-ref", "--format=%(refname)", "refs/neuve")).toBe("");
 		}
 		await set.close();
@@ -1182,6 +2093,7 @@ test("teardown keeps an isolate whose work only its own repository holds, and sa
 		["git checkout -q -b side && git commit -q --allow-empty -m side && git checkout -q main", "has commits on another branch or a tag that the host's repository does not hold"],
 		["git init -q -b main ../other && git -C ../other -c user.name=Other -c user.email=other@isolate.invalid commit -q --allow-empty -m other && git remote add other ../other && git fetch -q other && git branch -q side other/main", "has commits on another branch or a tag that the host's repository does not hold"],
 		["git tag kept \"$(git commit-tree 'HEAD^{tree}' -p HEAD -m kept)\"", "has commits on another branch or a tag that the host's repository does not hold"],
+		["mkdir tracked && echo file > tracked/note && git add tracked && git commit -qm tracked && git init -q tracked && git -C tracked -c user.name=Agent -c user.email=agent@isolate.invalid commit --allow-empty -qm hidden", "holds a submodule or nested repository with its own files at tracked"],
 		["echo tmp/ > .gitignore && git add .gitignore && git commit -qm ignore && git init -q -b main tmp/r && git -C tmp/r -c user.name=Agent -c user.email=agent@isolate.invalid commit -q --allow-empty -m own", "holds a repository in an ignored folder at tmp/r"],
 		["printf '%s\\n' -odd/ > .gitignore && git add .gitignore && git commit -qm ignore && git init -q -b main ./-odd/r && git -C ./-odd/r -c user.name=Agent -c user.email=agent@isolate.invalid commit -q --allow-empty -m own", "holds a repository in an ignored folder at -odd/r"],
 	];
@@ -1197,6 +2109,107 @@ test("teardown keeps an isolate whose work only its own repository holds, and sa
 			await set.close();
 		});
 	}
+});
+
+test.each(["amended", "missing reflog", "inaccessible outbox", "chat ref", "head", "descendant", "host branch", "seeded", "forwarded", "absent", "plan lane"])("teardown protects queued work outside the lane snapshot (%s)", async scenario => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const lanes = { lanes: join(root, "lanes"), name: "channel" };
+		const { path, branch } = lanePlace(lanes, scenario === "plan lane" ? "build-part" : "chat-1");
+		const remote = join(root, "origin.git");
+		const ref = "refs/heads/" + branch;
+		const tracking = "refs/remotes/origin/" + branch;
+		git(folder, "init", "-q", "--bare", remote);
+		git(folder, "remote", "add", "origin", remote);
+		git(folder, "branch", branch);
+		if (scenario === "seeded") {
+			git(folder, "commit", "-q", "--allow-empty", "-m", "published");
+			git(folder, "push", "-q", "origin", "HEAD:" + ref);
+		}
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: {
+			async arrived(arrival) { await bringIn(folder, "c", arrival); },
+			outbox: outbox => forwardOutbox({ ...outbox, project: folder, channel: "c", lanes, log, holder: async () => 1 }),
+		} });
+		try {
+			const command = scenario === "forwarded" ? "git commit -qm sent --allow-empty && git push" : "true";
+			expect(await set.env(path, 1).exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			const outbox = join(path, ".git", "neuve-outbox");
+			if (scenario === "absent") {
+				await rename(outbox, join(root, "absent"));
+				expect(await set.teardown(1)).toEqual({});
+				return;
+			}
+			if (scenario !== "seeded" && scenario !== "forwarded") {
+				// Stop after a real guest push, before the host reads the outbox.
+				git(path, "commit", "-q", "--allow-empty", "-m", "pending");
+				git(path, "push", "-q");
+			}
+			const tip = git(outbox, "rev-parse", ref);
+			expect(git(path, "rev-parse", tracking)).toBe(tip);
+			if (scenario === "missing reflog") await rm(join(outbox, "logs", ref));
+			if (scenario === "chat ref" || scenario === "host branch") {
+				const held = scenario === "chat ref" ? set.ref(1, path) : "refs/heads/held";
+				git(folder, "fetch", "-q", "--no-tags", "--no-write-fetch-head", path, "+HEAD:" + held);
+			}
+			if (scenario !== "head") git(path, "commit", "-q", "--allow-empty", ...(scenario === "descendant" ? [] : ["--amend"]), "-m", "current");
+			const head = git(path, "rev-parse", "HEAD");
+			const before = git(remote, "for-each-ref");
+			if (scenario === "seeded" || scenario === "forwarded") expect(git(folder, "rev-parse", tracking)).toBe(tip);
+			else expect(before).toBe("");
+			if (scenario === "inaccessible outbox") {
+				const directory = join(outbox, "refs", "heads", lanes.name);
+				const prior = (await stat(directory)).mode;
+				for (const mode of process.getuid?.() === 0 ? [] : [0o300, 0, 0o400]) {
+					await chmod(directory, mode);
+					try {
+						expect(await set.teardown(1), mode.toString(8)).toEqual({ kept: expect.stringContaining("could not check its queued push") });
+						expect(await readFile(join(root, "..", "vm"), "utf8")).toBe("stopped\n");
+						expect(git(folder, "for-each-ref", "refs/neuve/snapshots")).toBe("");
+					} finally {
+						await chmod(directory, prior);
+					}
+				}
+				await rename(outbox, join(root, "pending"));
+				await symlink(join(root, "missing"), outbox);
+				expect((await set.teardown(1)).kept).toContain("could not check its queued push");
+				await rm(outbox);
+				await rename(join(root, "pending"), outbox);
+			}
+			const result = await set.teardown(1);
+			expect(git(remote, "for-each-ref")).toBe(before);
+			if (scenario === "amended" || scenario === "missing reflog" || scenario === "inaccessible outbox" || scenario === "chat ref") {
+				expect(result).toMatchObject({ kept: expect.stringContaining("queued push") });
+				expect(git(outbox, "rev-parse", ref)).toBe(tip);
+				expect(git(path, "rev-parse", "HEAD")).toBe(head);
+				expect(await readdir(join(root, "clones"))).not.toEqual([]);
+				if (scenario === "amended" || scenario === "missing reflog") {
+					const recovered = "neuve-recovered-" + tip;
+					let output = "";
+					const env = set.env(path, 1);
+					const read = await env.exec("git status --short", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+					expect(read).toMatchObject({ ok: true, value: { exitCode: 0 } });
+					expect(await set.teardown(1)).toMatchObject({ kept: expect.stringContaining("another branch") });
+					expect(output).toContain(recovered);
+					expect(git(path, "rev-parse", recovered)).toBe(tip);
+					expect(git(path, "rev-parse", "HEAD")).toBe(head);
+					expect(git(remote, "for-each-ref")).toBe(before);
+					const merged = await set.env(path, 1).exec("git merge --no-edit " + recovered, {}, BACKGROUND_CONTEXT);
+					expect(merged).toMatchObject({ ok: true, value: { exitCode: 0 } });
+					expect(await set.teardown(1)).toEqual({});
+					const saved = git(folder, "for-each-ref", "--format=%(refname)", "refs/neuve/snapshots");
+					expect(git(folder, "rev-parse", saved + "^^2")).toBe(tip);
+					expect(git(remote, "for-each-ref")).toBe(before);
+				}
+			} else {
+				expect(result).toEqual({});
+				const saved = git(folder, "for-each-ref", "--format=%(refname)", "refs/neuve/snapshots");
+				expect(git(folder, "rev-parse", saved + "^")).toBe(head);
+				if (scenario === "descendant") expect(git(folder, "rev-parse", saved + "^^")).toBe(tip);
+			}
+		} finally {
+			await set.close();
+		}
+	});
 });
 
 test("a side branch's commits that only the chat's own ref in the mirror holds, as after a failed last push, keep the isolate", async () => {
@@ -1221,7 +2234,7 @@ test("teardown leaves nothing of a clone whose other branches the host's reposit
 		const { git } = await project(root, folder);
 		git(folder, "branch", "kept");
 		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
-		const command = "echo node_modules/ > .gitignore && mkdir -p node_modules/a && echo x > node_modules/a/index.js && git branch -q copy kept && git checkout -q -b merged && git commit -q --allow-empty -m merged && git checkout -q main && git merge -q --ff-only merged && git for-each-ref --format='%(refname)' refs/heads refs/tags";
+		const command = "echo node_modules/ > .gitignore && mkdir -p node_modules/a && echo x > node_modules/a/index.js && chmod 000 node_modules/a/index.js && git branch -q copy kept && git checkout -q -b merged && git commit -q --allow-empty -m merged && git checkout -q main && git merge -q --ff-only merged && git for-each-ref --format='%(refname)' refs/heads refs/tags";
 		let output = "";
 		expect((await set.env(folder, 1).exec(command, { onOutput: (text) => { output += text; } }, BACKGROUND_CONTEXT)).ok).toBe(true);
 		expect(output.trim().split("\n")).toEqual(["refs/heads/copy", "refs/heads/kept", "refs/heads/main", "refs/heads/merged"]);
@@ -1322,6 +2335,68 @@ test("a snapshot ref left by a restore that stopped before deleting it is replac
 		expect(git(folder, "rev-parse", ref)).not.toBe(first);
 		expect(git(folder, "show", `${ref}:notes.txt`)).toBe("draft\nmore");
 		await set.close();
+	});
+});
+
+// Git can report success when it couldn't search a tracked directory or enumerate refs.
+const hidden = 'git branch private/side "$(git commit-tree HEAD^{tree} -p HEAD -m hidden)"';
+const nested = "git init -q -b main nested && git -C nested -c user.name=Agent -c user.email=agent@isolate.invalid commit --allow-empty -qm hidden";
+for (const [work, command, paths, saved] of [
+	["clones and drafts", "mkdir drafts cache && echo saved > drafts/notes && echo cache/ > .gitignore && echo private > .git/info/exclude && echo secret > private", [
+		[".", 0], ["..", 0], ["drafts", 0], ["cache", 0], ["drafts/notes", 0], [".git/info/exclude", 0],
+	], ["drafts/notes", "saved"]],
+	["tracked work", "mkdir tracked && echo old > tracked/note && git add tracked && git commit -qm tracked && echo edited > tracked/note", [
+		["tracked", 0o644], ["tracked/note", 0], [".git/index", 0],
+	], ["tracked/note", "edited"]],
+	["a stash", "echo stash > note && git add note && git stash -q", [[".git/refs/stash", 0]]],
+	["a linked worktree", "git worktree add -q --detach ../linked HEAD && echo draft > ../linked/note", [[".git/worktrees", 0], [".git/worktrees/linked", 0]]],
+	["an unpushed branch", hidden, [[".git/refs/heads/private/side", 0], [".git/refs/heads/private", 0], [".git/refs/heads/private", 0o644]]],
+	["packed refs", `${hidden} && git pack-refs --all --prune`, [[".git/packed-refs", 0]]],
+	["a tag", 'git tag hidden "$(git commit-tree HEAD^{tree} -p HEAD -m hidden)"', [[".git/refs/tags/hidden", 0]]],
+	["a new nested repository", nested, [["nested/.git", 0], ["nested/.git/HEAD", 0], ["nested/.git/refs", 0], ["nested/.git/objects", 0]]],
+	["a recorded nested repository", `${nested} && git add nested && git commit -qm nested && echo edited > nested/note`, [
+		["nested", 0], ["nested", 0o644], ["nested/.git", 0],
+	]],
+	["an ignored repository", "echo cache/ > .gitignore && git init -q cache/repo && echo edited > cache/repo/note", [["cache/repo", 0], ["cache", 0o644]]],
+] as const) test.skipIf(process.getuid?.() === 0)(`teardown retains the VM when it cannot read ${work}`, async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
+		const result = await set.env(lane.path, 1).exec(command, {}, BACKGROUND_CONTEXT);
+		expect(result).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		await set.idle(1);
+		for (const [path, mode] of paths) {
+			const target = join(lane.path, path);
+			const prior = (await stat(target)).mode;
+			await chmod(target, mode);
+			try {
+				expect((await set.teardown(1)).kept, `${path} at mode ${mode.toString(8)}`).toContain(lane.path);
+				expect(await readFile(join(root, "..", "vm"), "utf8")).toBe("stopped\n");
+				expect(git(folder, "for-each-ref", "refs/neuve/snapshots")).toBe("");
+			} finally {
+				await chmod(target, prior);
+			}
+		}
+		if (saved) {
+			expect(await set.teardown(1)).toEqual({});
+			const ref = `refs/neuve/snapshots/${lane.branch}`;
+			expect(git(folder, "show", `${ref}:${saved[0]}`)).toBe(saved[1]);
+			expect(git(folder, "ls-tree", ref, "--", "private")).toBe("");
+		}
+		await set.close();
+	});
+});
+
+test("teardown can skip a listed clone that never landed on disk", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		await project(root, folder);
+		await writeFile(join(root, "..", "vm"), "stopped\n");
+		await mkdir(join(root, "clones"));
+		await writeFile(join(root, "clones", isolateName("c", 1)), join(folder, "missing") + "\0");
+		expect(await teardown({ root, channel: "c", project: folder, chat: 1, container, log })).toEqual({});
 	});
 });
 
@@ -1756,7 +2831,7 @@ done
 			const forwardingStarted = Promise.withResolvers<void>();
 			let refusals = 0;
 			const remoteFailed = outcome.startsWith("late forward failure");
-			const forwardLine = hostRefused ? "Push refused. refs/heads/experiment is not this chat's pushable lane."
+			const forwardLine = hostRefused ? `Push refused. refs/heads/experiment is not this chat's pushable lane. Its commit is on the local branch neuve-recovered-${git(folder, "rev-parse", "HEAD")}.`
 				: remoteFailed ? "The host could not push main to the project's remote." : pushedLine("main");
 			const arrivalReasons = ["The project rejected the fetch.", "The project could not update its ref."];
 			let arrivals = 0;
@@ -1949,6 +3024,67 @@ done
 		});
 	},
 );
+
+test.each(["finishes", "stalls"])("shutdown stops the guest after an idle draft save %s", async (outcome) => {
+	await fixture(async ({ root, folder, container, calls }) => {
+		const { git } = await project(root, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const arrived = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		let saved: string | undefined;
+		const warnings: unknown[] = [];
+		const set = isolates({ root, channel: "c", project: folder, lanes, container,
+			log(level, event, fields) { if (level === "warn") warnings.push({ event, ...fields }); },
+			admit: async () => ({ release() {
+				saved = git(folder, "for-each-ref", "--format=%(objectname)", set.work(1, lane.path));
+			} }),
+			door: { async arrived() { arrived.resolve(); await release.promise; } },
+		});
+		const note = join(lane.path, "note");
+		expect((await set.env(lane.path, 1).writeFile(note, "draft", BACKGROUND_CONTEXT)).ok).toBe(true);
+		const idle = [set.idle(1)];
+		try {
+			await arrived.promise;
+			if (outcome === "finishes") {
+				idle.push(set.idle(1));
+				// Cross the server's two-second stop deadline without charging Git for host load.
+				vi.useFakeTimers();
+				try {
+					const closing = set.close(10_000);
+					vi.advanceTimersByTime(2_250);
+					release.resolve();
+					await closing;
+				} finally {
+					vi.useRealTimers();
+				}
+				expect(saved && git(folder, "show", `${saved}:note`)).toBe("draft");
+				expect(warnings).toEqual([]);
+			} else {
+				const started = performance.now();
+				await expect(set.close(1_000)).rejects.toThrow(/draft.*reopen/i);
+				expect(performance.now() - started).toBeLessThan(1_500);
+				expect(warnings).toContainEqual(expect.objectContaining({ event: "isolate.cut", chat: 1, reason: expect.stringMatching(/draft.*reopen/i) }));
+				expect(saved).toBe("");
+			}
+			expect((await calls()).filter(call => call === "stop")).toHaveLength(1);
+		} finally {
+			release.resolve();
+			await Promise.all(idle);
+		}
+		if (outcome === "stalls") {
+			const next = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
+			try {
+				expect(await next.env(lane.path, 1).readTextFile(note, BACKGROUND_CONTEXT)).toEqual({ ok: true, value: "draft" });
+				await next.idle(1);
+				expect(git(folder, "show", `${next.work(1, lane.path)}:note`)).toBe("draft");
+			} finally {
+				await next.close();
+			}
+		}
+	});
+});
 
 test("idle leaves the VM running when a new relay connects while its push is pending", async () => {
 	await fixture(async ({ root, folder, container, calls }) => {
@@ -2357,6 +3493,31 @@ test("a shell command with a neuve proxy says the repeat line once", async () =>
 			await set.close();
 		}
 	});
+});
+
+test("hosted guest commands cannot access controller reviews or feedback", async () => {
+	const previous = config.hosted;
+	config.hosted = true;
+	try {
+		const cwd = process.cwd();
+		const unexpected = () => { throw new Error("Reached the controller"); };
+		const source = {
+			chat: 1, channel: "c", project: cwd, clone: cwd, log, signal: new AbortController().signal,
+			files: new NodeExecutionEnv({ cwd }), guest: [], run: unexpected, push: unexpected,
+			host: { command: ["false"], admit: unexpected, reviews: unexpected, lane: unexpected },
+		};
+		for (const argv of [["review", "HEAD~1..HEAD"], ["review", "show", "HEAD~1..HEAD"], ["vent", "message"]]) {
+			const result = await answerNeuve({ argv, cwd }, source);
+			expect(result.code).toBe(1);
+			expect(result.stderr).toContain("unavailable in a hosted workspace");
+		}
+		for (const argv of [["query"], ["proof", "record", "HEAD~1..HEAD"], ["proof", "list", "HEAD~1..HEAD"]]) {
+			const result = await answerNeuve({ argv, cwd }, { ...source, host: { ...source.host, lane: async () => undefined } });
+			expect(result.stderr).toContain("Use this chat's own work lane");
+		}
+	} finally {
+		if (previous === undefined) delete config.hosted; else config.hosted = previous;
+	}
 });
 
 test.each(["commit binding", "admission", "oversized output"] as const)("neuve tells the kept push failure before a %s refusal", async (stage) => {

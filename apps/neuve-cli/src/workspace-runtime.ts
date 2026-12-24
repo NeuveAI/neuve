@@ -112,9 +112,19 @@ export async function writeWorkspaceRuntime(
   }
 }
 
-export function workspaceDirectories(storage: Pick<ValidatedStorage, "paths">) {
-  const home = join(storage.paths.state, "neuve-host");
-  const lanes = join(storage.paths.worktrees, "neuve-lanes");
+/** A personal restart must never reconnect to a shared worker or open its saved channels. */
+export function workspaceDirectories(
+  storage: Pick<ValidatedStorage, "paths">,
+  hosted = false,
+) {
+  const home = join(
+    storage.paths.state,
+    hosted ? "neuve-hosted" : "neuve-host",
+  );
+  const lanes = join(
+    storage.paths.worktrees,
+    hosted ? "neuve-hosted-lanes" : "neuve-lanes",
+  );
   for (const directory of [home, lanes, join(storage.paths.captures, "coding")])
     mkdirSync(directory, { recursive: true, mode: 0o700 });
   return { home, lanes };
@@ -147,19 +157,48 @@ function isolatesOn(
   return container === "ready" ? isolatesDirectory(home) : undefined;
 }
 
-export function workspaceConfiguration(input: {
-  storage: ValidatedStorage;
-  environment: Record<string, string>;
-  profile: StorageProfile;
-  source?: string;
-  user: string;
-  port: number;
-  route: AnyRouteConfig;
-  app?: string;
-  /** Only looks at the local runtime; the caller starts a stopped one again when a channel's place depends on it. */
-  look?: boolean;
-}): HostConfig {
-  const { home, lanes } = workspaceDirectories(input.storage);
+function hostedIsolates(home: string) {
+  const root = isolatesDirectory(home);
+  if (
+    process.platform !== "linux" ||
+    !Bun.spawnSync(
+      [
+        "/usr/bin/python3",
+        "-I",
+        "/opt/neuve/guest/guest.py",
+        root,
+        "kvm",
+        "check",
+      ],
+      { stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 10000 },
+    ).success
+  )
+    throw new Error("The hosted guest image or KVM device is unavailable.");
+  return root;
+}
+
+export function workspaceConfiguration(
+  input: {
+    storage: ValidatedStorage;
+    environment: Record<string, string>;
+    profile: StorageProfile;
+    source?: string;
+    user: string;
+    port: number;
+    app?: string;
+    /** Only looks at the local runtime; the caller starts a stopped one again when a channel's place depends on it. */
+    look?: boolean;
+  } & (
+    | { route: AnyRouteConfig; hosted?: never }
+    | {
+        hosted: {
+          guestRuntime: HostConfig["guestRuntime"];
+        };
+        route?: never;
+      }
+  ),
+): HostConfig {
+  const { home, lanes } = workspaceDirectories(input.storage, !!input.hosted);
   const bundled = Bun.main.startsWith("/$bunfs/");
   const source = input.source;
   if (!bundled && source === undefined)
@@ -184,7 +223,9 @@ export function workspaceConfiguration(input: {
     : undefined;
   const environment = { ...input.environment };
   delete environment.NEUVE_WORKSPACE_SOURCE;
-  const isolates = isolatesOn(input.environment.PATH ?? "", home, input.look);
+  const isolates = input.hosted?.guestRuntime
+    ? hostedIsolates(home)
+    : isolatesOn(input.environment.PATH ?? "", home, input.look);
   return HostConfigSchema.parse({
     build: {
       version: CLI_VERSION,
@@ -206,7 +247,12 @@ export function workspaceConfiguration(input: {
         ? { webPort: 0 }
         : {}),
     ...(isolates === undefined ? {} : { isolates }),
-    ...routeCodingDefaults(input.route),
+    ...(input.hosted
+      ? {
+          hosted: true,
+          guestRuntime: input.hosted.guestRuntime,
+        }
+      : routeCodingDefaults(input.route)),
     workerCloseTimeoutMs: 130_000,
     worker: command,
     environment: {

@@ -169,6 +169,8 @@ Changing rates leaves earlier calls at the price recorded when they ran. Ace add
 
 ## Manage a deployment
 
+For a [hosted team](hosted-workspace.md#team-model-and-git), include a permitted default and test tools and usage on every allowed endpoint. The team relies on this policy even when just one person is signed in.
+
 Save the tested `config` from `neuve ace routing --json` as a regular file owned by root or the host user with no group or other write access. Provision each host's keys separately. Point the private `routing/policy.json` under `~/Library/Application Support/Neuve` on macOS or `~/.config/neuve` on Linux to that file.
 
 ```json

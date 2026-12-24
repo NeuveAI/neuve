@@ -4,6 +4,7 @@ import "./fixtures/memory-secrets";
  * Responses come from the JSON script in NEUVE_TEST_SCRIPT; a cursor file beside it records how
  * many were used, so a worker started after a restart continues the script instead of repeating it.
  */
+import { mock } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -14,14 +15,18 @@ import {
 	fauxProvider,
 	type FauxResponseStep,
 	fauxToolCall,
+	getCurrentTools,
 } from "@earendil-works/pi-ai";
 import type { JsonObject } from "@earendil-works/pi-durable";
+import { emptyRouting } from "@neuve/runtime/routing";
+import * as store from "@neuve/runtime/routing-store";
 
 import { nativeReview } from "../src/native-review";
 import { runWorker } from "../src/worker-runtime";
 import { fauxNonTurnModels } from "./fixtures/non-turn-models";
 
 export type Step =
+	| { users: true }
 	| { text: string }
 	| { tool: string; args: JsonObject; id: string }
 	| { error: string }
@@ -33,12 +38,31 @@ const cursor = () => `${script()}.cursor`;
 const model = { provider: "faux", modelId: "coder" };
 const nonTurnModels = fauxNonTurnModels(model);
 
-const next: FauxResponseStep = () => {
+// The scripted worker offers one in-memory provider. The gateway still checks the team's live policy.
+mock.module("@neuve/runtime/routing-store", () => ({
+	...store,
+	hostedRouting() {
+		const config = emptyRouting();
+		config.policy.allowedModels = [model];
+		return config;
+	},
+}));
+
+const next: FauxResponseStep = ({ messages }) => {
+	if (process.env.NEUVE_TEST_OFFERED_TOOLS) {
+		writeFileSync(process.env.NEUVE_TEST_OFFERED_TOOLS, JSON.stringify({
+			tools: getCurrentTools(messages).map(tool => tool.name),
+			results: messages.filter(message => message.role === "toolResult").map(result => ({
+				name: result.toolName, failed: result.isError,
+			})),
+		}));
+	}
 	const steps = JSON.parse(readFileSync(script(), "utf8")) as Step[];
 	const used = Number(readFileSync(cursor(), "utf8").trim() || "0");
 	writeFileSync(cursor(), String(used + 1));
 	const step = steps[used];
 	if (!step) return fauxAssistantMessage("The script has no more steps");
+	if ("users" in step) return fauxAssistantMessage(JSON.stringify(messages.filter(message => message.role === "user").map(message => message.content)));
 	if ("follow" in step) throw new Error("A followed file streams through `followed`");
 	if ("text" in step) return fauxAssistantMessage(step.text);
 	if ("error" in step) return fauxAssistantMessage("", { stopReason: "error", errorMessage: step.error });

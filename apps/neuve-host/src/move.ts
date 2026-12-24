@@ -12,9 +12,10 @@ import { exportSnapshot, importSnapshot, MAX_SNAPSHOT, type Snapshot } from "@ac
 import type { ChannelInfo } from "@ace/channel/protocol";
 
 import * as catalog from "./catalog";
-import { Connection, hostedAuth } from "./client";
+import { Connection, hostedAuth, requireDelegation } from "./client";
 import { adoption, available, listed, start, type Unready, unready } from "./compute";
 import { refusal } from "./http";
+import { config } from "./host-config";
 import { KEYCHAIN_RETRY, KEYCHAIN_WAITING } from "./keys";
 import { log } from "./log";
 import { hostedConfig, isWorkerAlive } from "./manage";
@@ -55,6 +56,7 @@ const WORKSPACE: MoveTarget = { target: COMPUTE, label: "cloud workspace", place
 
 /** `host` is this host's name as the app shows it, its tailnet machine name when it has one. */
 export async function targets(id: string, host: string): Promise<MoveTarget[]> {
+	if (config.hosted) return [];
 	const record = catalog.read(id);
 	try {
 		movable(record);
@@ -425,6 +427,7 @@ export async function move(
 	waiting: (text: string | null) => void = () => {},
 	starting: (run: () => Promise<void>) => Promise<void> = (run) => run(),
 ): Promise<void> {
+	requireDelegation();
 	const to = target === "local" || target === COMPUTE ? target : canonical(target);
 	const checked = ready(id, to);
 	// A resumed move is already fenced, so its lanes were ready before.

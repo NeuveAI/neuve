@@ -8,7 +8,7 @@ import { z } from "zod";
 import { SharedWork } from "@neuve/records-core/shared-work";
 import { Endpoint, endpointRef, retryNotice, routingVersion, type RoutingConfig } from "@neuve/runtime/routing";
 import {
-	endpointFetch, endpointHeaders, endpointModel, endpointRetryAt, endpointSchema, endpointTools, endpointUsage, enforceRoute, readRouting, resolveEndpointKey,
+	endpointFetch, endpointHeaders, endpointModel, endpointRetryAt, endpointSchema, endpointTools, endpointUsage, enforceRoute, hostedModels, hostedRouting, readRouting, resolveEndpointKey, routingSettings,
 } from "@neuve/runtime/routing-store";
 import type { DiscoveredModel } from "./protocol";
 
@@ -263,11 +263,13 @@ async function qualify(endpoint: Endpoint, key: string | undefined, transport: t
 
 export type EndpointAvailable = (endpoint: Endpoint) => Promise<boolean>;
 
-function provider(endpoint: Endpoint, available: EndpointAvailable) {
+function provider(endpoint: Endpoint, available: EndpointAvailable, hosted: boolean) {
 	const model = endpointModel(endpoint);
 	const ref = endpointRef(endpoint);
 	function checkAccess() {
-		enforceRoute(ref);
+		const settings = routingSettings();
+		if (hosted) hostedModels(settings);
+		enforceRoute(ref, settings.config);
 		const pause = retryNotice(endpointRetryAt(ref), Date.now());
 		if (pause) throw new Error(pause);
 	}
@@ -355,31 +357,32 @@ function provider(endpoint: Endpoint, available: EndpointAvailable) {
 	});
 }
 
-const catalogs = new WeakMap<Models, (config: RoutingConfig) => void>();
+const catalogs = new WeakMap<Models, () => RoutingConfig>();
 
-export function installEndpoints(models: MutableModels, available: EndpointAvailable = async endpoint => !!await resolveEndpointKey(endpoint)) {
+export function installEndpoints(models: MutableModels, available: EndpointAvailable = async endpoint => !!await resolveEndpointKey(endpoint), hosted = false) {
 	let version: string | undefined;
 	const registered = new Set<string>();
-	const refresh = (config: RoutingConfig) => {
-		const next = routingVersion(config.endpoints);
-		if (next === version) return;
+	const refresh = () => {
+		const config = hosted ? hostedRouting() : readRouting();
+		const { endpoints } = config;
+		const next = routingVersion(endpoints);
+		if (next === version) return config;
 		for (const id of registered) models.deleteProvider(id);
 		registered.clear();
-		for (const endpoint of config.endpoints) {
+		for (const endpoint of endpoints) {
 			if (!endpoint.verified) continue;
-			const value = provider(endpoint, available);
+			const value = provider(endpoint, available, hosted);
 			models.setProvider(value);
 			registered.add(value.id);
 		}
 		version = next;
+		return config;
 	};
 	catalogs.set(models, refresh);
-	refresh(readRouting());
+	refresh();
 	return models;
 }
 
 export function refreshEndpoints(models: Models) {
-	const current = readRouting();
-	catalogs.get(models)?.(current);
-	return current;
+	return catalogs.get(models)?.() ?? readRouting();
 }

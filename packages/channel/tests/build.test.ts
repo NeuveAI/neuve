@@ -19,6 +19,7 @@ import { EventSchema } from "../src/frame";
 import { quote } from "../src/git";
 import { LanesDoc } from "../src/lanes";
 import { PlansDoc } from "../src/plan";
+import { text as messageText } from "../src/room";
 import { ReviewCardsDoc, type ReviewCard } from "../src/review-cards";
 import type { AgentStartArgs, Build, Changes, Plan, Request, RunEnd, Said } from "../src/protocol";
 import { Fixture, git, MODEL, OWNER, scratchEnv, until, type Watch } from "./helpers";
@@ -42,6 +43,7 @@ const fixtures: Fixture[] = [];
 afterEach(async () => { for (const fixture of fixtures.splice(0)) await fixture.dispose(); });
 
 async function setup(options: {
+	people?: Fixture["options"]["people"];
 	hosted?: boolean;
 	withoutQuery?: boolean;
 	query?: Parameters<typeof planScopeRead>[2];
@@ -93,7 +95,8 @@ async function setup(options: {
 			const result = await (options.isolates && typeof target === "string" ? buildBranch : buildWorktree)({
 				name: "one", project: fixture.project, lanes: fixture.lanes, env: cwd => scratchEnv(cwd, fixture.root),
 			}, name, context, source, recorded);
-			worktrees.push(result);
+			// Looking up an existing branch-only lane on a later turn does not create another lane.
+			if (!named) worktrees.push(result);
 			return result;
 		},
 		...(options.withoutQuery ? {} : { query: { sessionId: "one", read: request => read(request) } }),
@@ -105,6 +108,7 @@ async function setup(options: {
 			async read(file, _hash, bytes) { return files.get(file) ?? bytes; },
 		},
 		build: options.hosted ? undefined : host,
+		...(options.people && { people: options.people }),
 		extension: { extensions: [], attach(value, admission) {
 			harness = value;
 			admission.onApprovalAnswer?.(async (_chat, _answer, record) => { await record(); return true; });
@@ -488,6 +492,61 @@ test("unsharing leaves a teammate's build unavailable until the owner approves i
 	expect(run.worktrees).toHaveLength(1);
 });
 
+test("the owner can start a teammate's approved plan once without a new draft or changing its approval", async () => {
+	const { fixture, watch, draft, approve, worktrees } = await setup({
+		isolates: door().isolates, people: () => ({ [OWNER]: "Casey Lee", teammate: "Ben" }),
+	});
+	const plan = await draft(planText);
+	await fixture.request({ op: "share", author: OWNER, shared: true });
+	const approved = await approve(plan, "teammate");
+	const unavailable = await buildAt(watch, 0, "unavailable");
+	await fixture.request({ op: "share", author: OWNER, shared: false });
+	await expect(approve(plan, "teammate")).rejects.toThrow("Agent access is off");
+	await expect(approve({ ...plan, hash: "0".repeat(64) })).rejects.toThrow("The plan has changed");
+	await until(() => fixture.channel.isIdle());
+	expect(watch.of("builds").at(-1)?.builds).toEqual([unavailable]);
+	expect(worktrees).toEqual([]);
+
+	fixture.script(fauxAssistantMessage("Brief read."));
+	expect(await Promise.all([approve(plan), approve(plan)])).toEqual([approved, approved]);
+	const started = await buildAt(watch, 0, "started");
+	expect(started).toMatchObject({
+		id: unavailable.id, plan: { id: plan.id, hash: plan.hash }, approved: { by: "teammate" }, agents: [{ role: "implementer" }],
+	});
+	const chat = started.agents[0]!.chat;
+	await (await fixture.watch({ op: "watch", chat })).until("reply", event => event.text === "Brief read.");
+	await fixture.restart();
+	expect(await approve(plan)).toEqual(approved);
+	await until(() => fixture.channel.isIdle());
+	const reopened = await fixture.watch({ op: "watch", plans: true, builds: true });
+	expect(reopened.of("plans").at(-1)?.plans).toEqual([approved]);
+	expect(reopened.of("builds").at(-1)?.builds).toMatchObject([
+		{ id: started.id, approved: approved.approved, agents: [{ chat }] },
+	]);
+	const transcript = await fixture.watch({ op: "watch", chat });
+	expect(transcript.of("message").map(event => event.system?.kind)).toEqual(["neuve:build:brief"]);
+	expect(worktrees).toHaveLength(1);
+});
+
+test.each(["draft", "approved"])("a teammate cannot start work if Agent access is turned off during approval (%s)", async state => {
+	const { fixture, watch, draft, approve, worktrees } = await setup();
+	const plan = await draft(planText);
+	await fixture.request({ op: "share", author: OWNER, shared: true });
+	if (state === "approved") await approve(plan, "teammate");
+	const read = spyOn(fixture.options.planFiles!, "read").mockImplementationOnce(async (_file, _hash, bytes) => {
+		await fixture.request({ op: "share", author: OWNER, shared: false });
+		return bytes;
+	});
+	try {
+		await expect(approve(plan, "teammate")).rejects.toThrow("Agent access is off");
+		await until(() => fixture.channel.isIdle());
+		expect(watch.of("plans").at(-1)?.plans).toMatchObject([{ state }]);
+		expect(worktrees).toHaveLength(0);
+	} finally {
+		read.mockRestore();
+	}
+});
+
 // Unsharing could start an implementer on a plan the owner already replaced.
 test("unsharing starts only the latest plan approved while shared", async () => {
 	const run = await setup();
@@ -501,6 +560,7 @@ test("unsharing starts only the latest plan approved while shared", async () => 
 
 	fixture.script(fauxAssistantMessage("Brief read."), fauxAssistantMessage("Brief read."));
 	await fixture.request({ op: "share", author: OWNER, shared: false });
+	await expect(approve(first)).rejects.toThrow("A later plan has already replaced this plan.");
 	await until(() => fixture.channel.isIdle());
 	const builds = watch.of("builds").at(-1)?.builds;
 	expect(builds).toMatchObject([
@@ -1020,6 +1080,30 @@ test.each(["worktrees", "isolates"] as const)("scope reads with %s reach the hos
 	}
 });
 
+async function approveRevisionDuringWork(run: Awaited<ReturnType<typeof setup>>, chat: number) {
+	const live = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	try {
+		run.fixture.script(async () => {
+			live.resolve();
+			await release.promise;
+			return fauxAssistantMessage("Ready for fixes.");
+		});
+		const submission = await wake(run, "Review requested changes.", chat);
+		await live.promise;
+		const revision = await run.draft(revisedText);
+		await run.approve(revision);
+		const first = await buildAt(run.watch, 0, "started");
+		expect((await buildAt(run.watch, 1, "delivered")).state).toMatchObject({ to: first.id });
+		release.resolve();
+		await run.fixture.request({ op: "wait", submission });
+		await until(() => run.fixture.channel.isIdle());
+		return revision;
+	} finally {
+		release.resolve();
+	}
+}
+
 // An agent can read again in the same round or during fixes after a plan revision.
 test("later and fix-round reads name the approved plan again", async () => {
 	const named: string[] = [];
@@ -1033,30 +1117,13 @@ test("later and fix-round reads name the approved plan again", async () => {
 	expect((await askScope(run, chat, "First read")).error).toBe(false);
 	await writeFile(originalPath!, "Changed outside the channel.");
 	expect((await askScope(run, chat, "Later read")).error).toBe(false);
-	const live = Promise.withResolvers<void>();
-	const release = Promise.withResolvers<void>();
-	try {
-		run.fixture.script(async () => {
-			live.resolve();
-			await release.promise;
-			return fauxAssistantMessage("Ready for fixes.");
-		});
-		const submission = await wake(run, "Review requested changes.", chat);
-		await live.promise;
-		const revision = await run.draft(revisedText);
-		await run.approve(revision);
-		release.resolve();
-		await run.fixture.request({ op: "wait", submission });
-		await until(() => run.fixture.channel.isIdle());
-		const result = await askScope(run, chat, "Fix-round read");
-		expect(result.error).toBe(false);
-		const label = `${plan.title} (${plan.hash})`;
-		expect(JSON.parse(result.text).scope).toEqual([{ title: label, ref: { path: label } }]);
-		expect(result.text).not.toContain(run.plans);
-		expect(named).toEqual([planText, planText, revisedText]);
-	} finally {
-		release.resolve();
-	}
+	await approveRevisionDuringWork(run, chat);
+	const result = await askScope(run, chat, "Fix-round read");
+	expect(result.error).toBe(false);
+	const label = `${plan.title} (${plan.hash})`;
+	expect(JSON.parse(result.text).scope).toEqual([{ title: label, ref: { path: label } }]);
+	expect(result.text).not.toContain(run.plans);
+	expect(named).toEqual([planText, planText, revisedText]);
 });
 
 // Closing after the memo commit but before the tool result forces pi to re-enter the original call.
@@ -2062,6 +2129,8 @@ test("with isolates, a plan's lanes are only branches: nothing is checked out on
 	const doors = door();
 	const run = await setup({ isolates: doors.isolates });
 	const { plan, lane, scoped } = await startPathScope(run);
+	expect(run.fixture.channel.isolatePlanRef(scoped, lane.path)).toBe(`refs/heads/${plan.branch}`);
+	expect(run.fixture.channel.isolatePlanRef(scoped, plan.path)).toBeUndefined();
 	for (const each of [plan, lane]) {
 		expect(await fs.stat(each.path).catch(() => undefined)).toBeUndefined();
 		expect(git(run.fixture.project, "rev-parse", "--verify", `refs/heads/${each.branch}`).trim())
@@ -2290,6 +2359,99 @@ test("with isolates, agent_land refuses an agent's ref that does not descend fro
 	expect(doors.landed).toEqual([]);
 });
 
+test("an older hosted branch cannot be retried through a different plan's implementer", async () => {
+	const doors = door();
+	const run = await setup({ isolates: doors.isolates, people: () => ({ [OWNER]: "Casey Lee" }) });
+	const { fixture } = run;
+	const { chat, plan } = await startBuild(run);
+	const { branch } = run.worktrees[0]!;
+	const next = await run.draft(revisedText);
+	fixture.script(fauxAssistantMessage("Ready."));
+	await run.approve(next);
+	const other = await buildAt(run.watch, 1, "started");
+	await until(() => fixture.channel.isIdle());
+	expect(other.branch).not.toBe(branch);
+	const head = await doors.commit(fixture.project, chat, branch, "README.md", "First plan\n");
+	fixture.script(tool("agent_land", {}, "first"), fauxAssistantMessage("Noted."), fauxAssistantMessage("Noted."));
+	await fixture.request({ op: "wait", submission: await wake(run, "Land.", chat) });
+	const notice = await run.watch.until("message", event => event.text.includes("could not push"));
+	expect(notice.text).toContain(`branch ${branch} after landing ${head}`);
+	expect(notice.text).toContain(JSON.stringify(plan.title));
+	expect(notice.text).not.toContain(JSON.stringify(next.title));
+	expect(notice.text).toContain("different branch");
+	expect(notice.text).not.toContain("agent_message");
+	expect(git(fixture.project, "rev-parse", branch).trim()).toBe(head);
+});
+
+test.each(["original plan", "approved revision"])("a hosted plan retries a failed landing push and gives its reviewer the landed branch and proof range (%s)", async mode => {
+	const doors = door();
+	const run = await setup({
+		isolates: doors.isolates, people: () => ({ [OWNER]: "Casey Lee" }),
+		query: async ({ revision }) => ({ source: { revision } }),
+	});
+	const { fixture } = run;
+	const { project } = fixture;
+	const base = git(project, "rev-parse", "HEAD").trim();
+	let prompt = "";
+	const { chat, agent, plan } = await startBuild(run, request => {
+		prompt = getCurrentSystemPrompt(request.messages);
+		return fauxAssistantMessage("Ready.");
+	});
+	expect(prompt).not.toContain("git push");
+	const brief = (await agent.until("message")).text;
+	expect(brief).toContain("neuve proof record");
+	expect(brief).toContain("agent_land");
+	expect(brief).toContain("agent_start");
+	expect(brief).not.toMatch(/pull request|Load the Neuve skill|git push/i);
+	const approved = mode === "approved revision" ? await approveRevisionDuringWork(run, chat) : plan;
+	const { branch } = run.worktrees[0]!;
+	const privateMarker = "private-controller-origin";
+	const origin = join(fixture.root, privateMarker);
+	git(project, "remote", "add", "origin", origin);
+	const head = await doors.commit(project, chat, branch, "README.md", "Hosted work\n");
+	fixture.script(tool("agent_land", {}, "first"), fauxAssistantMessage("Noted."), fauxAssistantMessage("Noted."));
+	await fixture.request({ op: "wait", submission: await wake(run, "Land.", chat) });
+	await until(() => fixture.channel.isIdle());
+	const failure = await agent.until("result", event => event.call === "first");
+	expect(failure.text).toStartWith(`Landed ${head} on ${branch}. The push failed.`);
+	expect(failure.text).not.toContain(privateMarker);
+	expect(failure.text).toContain("agent_land");
+	const notice = await run.watch.until("message", event => event.text.includes("could not push"));
+	expect(notice.text).toContain(`branch ${branch} after landing ${head}`);
+	expect(notice.text).not.toContain(privateMarker);
+	expect(notice.text).toContain(`this chat's approved plan ${JSON.stringify(approved.title)}`);
+	expect(notice.text).toContain("latest approved plan");
+	expect(notice.text).toContain("agent_message");
+	expect(notice.text).toContain("agent_land");
+	expect(notice.text).not.toMatch(/pull request|after each turn/i);
+
+	git(fixture.root, "init", "--bare", "-q", origin);
+	const retry: FauxResponseStep = ({ messages }) => messages.at(-1)?.role === "user"
+		? tool("agent_land", {}, "retry") : fauxAssistantMessage("Asked.");
+	fixture.script(tool("agent_message", { to: "implementer", text: "Retry the landing." }, "ask-retry"),
+		retry, retry, fauxAssistantMessage("Landed."));
+	await fixture.request({ op: "wait", submission: await wake(run, "The remote is available.", ROOT_CONVERSATION_ID) });
+	await until(() => fixture.channel.isIdle());
+	expect((await agent.until("result", event => event.call === "retry")).text).toBe(`Landed ${head} on ${branch}.`);
+	expect(git(origin, "rev-parse", `refs/heads/${branch}`).trim()).toBe(head);
+	fixture.script(tool("agent_start", { role: "reviewer" }, "review"), fauxAssistantMessage("Started."), fauxAssistantMessage("Reviewing."));
+	await fixture.request({ op: "wait", submission: await wake(run, "Start the reviewer.", chat) });
+	const { builds: [build] } = await run.watch.until("builds", event => event.builds[0]?.agents.length === 2);
+	const reviewer = build!.agents[1]!.chat;
+	const review = (await (await fixture.watch({ op: "watch", chat: reviewer })).until("message")).text;
+	expect(review).toContain(branch);
+	expect(review).toContain("source.revision");
+	expect(review).toContain("neuve proof list");
+	expect(review).toContain("independently");
+	expect(review).toContain("operator");
+	expect(fixture.channel.isolatePlanRef(reviewer, run.worktrees[1]!.path)).toBe(`refs/heads/${branch}`);
+	expect(fixture.channel.isolatePlanRef(reviewer)).toBe(`refs/heads/${branch}`);
+	expect(fixture.channel.isolatePlanRef(ROOT_CONVERSATION_ID)).toBeUndefined();
+	expect(review).not.toMatch(/pull request|Load the Neuve skill|git push|request a fresh Neuve review/i);
+	expect(git(project, "rev-parse", `refs/heads/${run.worktrees[1]!.branch}`).trim()).toBe(head);
+	expect(JSON.parse((await askScope(run, reviewer, "review-base")).text).source.revision).toBe(base);
+});
+
 test("with isolates, the first implementer is told to land, lands its own work on the plan's branch, and reads scope from the host's repository", async () => {
 	const doors = door();
 	const run = await setup({ isolates: doors.isolates });
@@ -2342,6 +2504,7 @@ test("with isolates, stopping a plan tears down each agent's isolate, and the pl
 	const { chat: planning, messages } = await run.watch.until("builds", event => event.messages.some(message => message.text === notice));
 	expect(messages.filter(message => message.text === notice)).toEqual([{ build, from: scoped, to: planning, at: expect.any(Number), text: notice }]);
 	expect(doors.torn.toSorted()).toEqual([planner, scoped].toSorted());
+	expect(run.fixture.channel.isolatePlanRef(scoped)).toBeUndefined();
 });
 
 async function finishLaneReview(run: Awaited<ReturnType<typeof setup>>, reviewer: number, branch: string, base: string, head: string) {
@@ -2394,6 +2557,7 @@ test("agent_land refuses to land on or push a branch this channel did not make",
 		const run = await setup({ isolates: doors.isolates, branches });
 		const { project } = run.fixture;
 		const { scoped, plan, lane, origin, land } = await startPathScope(run);
+		expect(run.fixture.channel.isolatePlanRef(scoped, lane.path)).toBeUndefined();
 		const ref = `refs/heads/${plan.branch}`;
 		const before = git(project, "rev-parse", ref).trim();
 		const remoteHead = git(origin, "rev-parse", ref).trim();
@@ -2566,16 +2730,22 @@ test("agent start refuses the planning chat of an unapproved plan", async () => 
 	expect(watch.of("builds").at(-1)?.builds).toEqual([]);
 });
 
-// A shared channel can record approval without taking any agent starts.
-test("agent start refuses the planning chat of an unavailable build", async () => {
-	const run = await setup();
+// A hosted worker can build plans. An approval alone grants neither a missing host nor an exception to Agent access.
+test.each([
+	["shared", "Agent access was on when this plan was approved."],
+	["hosted", "This host cannot start plan agents."],
+] as const)("agent start explains an unavailable build (%s) and leaves the plan alone", async (reason, refusal) => {
+	const run = await setup(reason === "shared"
+		? { isolates: door().isolates, people: () => ({ [OWNER]: "Casey Lee" }) }
+		: { hosted: true });
 	const plan = await run.draft(planText);
-	await run.fixture.request({ op: "share", author: OWNER, shared: true });
+	if (reason === "shared") await run.fixture.request({ op: "share", author: OWNER, shared: true });
 	await run.approve(plan);
 	const build = await buildAt(run.watch, 0, "unavailable");
+	expect(build.state).toEqual({ kind: "unavailable", reason });
 	const before = (await run.harness.snapshot(BuildsDoc, context))!.records[build.id]!.starts;
 	expect(await askPlanningStart(run, "unavailable-start", { role: "implementer", part: "README.md", brief: "Document retries." })).toMatchObject({
-		error: true, text: "The host cannot start agents in a shared or hosted channel.",
+		error: true, text: refusal,
 	});
 	expect((await run.harness.snapshot(BuildsDoc, context))!.records[build.id]!.starts).toEqual(before);
 });
@@ -3370,6 +3540,86 @@ test("a queued ask publishes its agent list and delivers the mention only when i
 	} finally {
 		finish.resolve();
 	}
+});
+
+// A worker can close after a person commits a mention or approval but before the agent reads it.
+for (const legacy of [false, true]) {
+	test.each(["ask", "say", "revision"] as const)(`hosted plan agent resumes %s with its original speaker (legacy: ${legacy})`, async action => {
+		const closing = Promise.withResolvers<Promise<void>>();
+		const worktree = Promise.withResolvers<void>();
+		const revision = action === "revision";
+		const run = await setup({
+			people: legacy ? undefined : () => ({ [OWNER]: "Ánh Nguyễn" }),
+			async beforeWorktree() { if (revision) await worktree.promise; },
+			onStep(step) {
+				if (step === (revision ? "build.worktree" : "build.mention.recorded")) closing.resolve(run.fixture.channel.close());
+			},
+		});
+		const { fixture } = run;
+		const text = revision ? revisedText : "Pick up after reopening.";
+		try {
+			if (revision) {
+				await run.approve(await run.draft(planText));
+				const approved = await run.approve(await run.draft(revisedText));
+				expect(approved.approved).toEqual({ by: OWNER, at: expect.any(Number) });
+				await buildAt(run.watch, 1, "delivered");
+			} else {
+				const { chat } = await startBuild(run);
+				await fixture.request({ op: action, author: OWNER, text, agents: [chat] });
+			}
+		} finally {
+			worktree.resolve();
+		}
+		await closing.promise;
+		fixture.options.people = () => ({ [OWNER]: "New name" });
+		const seen: string[] = [];
+		const answer: FauxResponseStep = request => {
+			const prompts = request.messages.filter(message => message.role === "user").map(messageText);
+			if (prompts.some(prompt => prompt.includes("Implement this plan."))) seen.push(...prompts);
+			return fauxAssistantMessage("Read.");
+		};
+		fixture.script(answer, answer, answer);
+		await fixture.restart();
+		const builds = await fixture.watch({ op: "watch", builds: true });
+		const build = await buildAt(builds, 0, "started");
+		const agent = await fixture.watch({ op: "watch", chat: build.agents[0]!.chat });
+		await agent.until("message", event => event.text === text);
+		await until(() => fixture.channel.isIdle());
+		const messages = agent.of("message").filter(event => event.text === text);
+		expect(messages).toHaveLength(1);
+		const { label, ...message } = messages[0]!;
+		expect(message.author).toBe(OWNER);
+		expect(label).toBe(legacy ? undefined : "Ánh Nguyễn");
+		expect(JSON.stringify([build, message])).not.toMatch(/Ánh Nguyễn|New name/);
+		expect(seen.filter(prompt => prompt.endsWith(": " + text))).toEqual([(legacy ? "A teammate" : "Ánh Nguyễn") + ": " + text]);
+	});
+}
+
+test.each([{ legacy: false }, { legacy: true }])("hosted interrupted plan stop names its original sender (legacy: $legacy)", async ({ legacy }) => {
+	const run = await setup({ people: legacy ? undefined : () => ({ [OWNER]: "Casey Lee" }) });
+	const { fixture } = run;
+	const { chat, agent, build } = await startBuild(run);
+	fixture.script(question("stop-here"));
+	await wake(run, "Pause for a question.", chat);
+	await agent.until("tool", event => event.call === "stop-here");
+	const lookup = spyOn(run.harness, "conversation").mockRejectedValueOnce(new Error("worker interrupted"));
+	try {
+		await expect(fixture.request({ op: "build-stop", author: OWNER, build: build.id })).rejects.toThrow("worker interrupted");
+	} finally {
+		lookup.mockRestore();
+	}
+	fixture.options.people = () => ({ [OWNER]: "New name" });
+	await fixture.restart();
+	await until(() => fixture.channel.isIdle());
+	const prompts: string[] = [];
+	fixture.script(request => {
+		prompts.push(...request.messages.filter(message => message.role === "user").map(messageText));
+		return fauxAssistantMessage("Ready again.");
+	});
+	await fixture.request({ op: "say", author: OWNER, agents: [chat], text: "Resume." });
+	await until(() => fixture.channel.isIdle());
+	const notice = prompts.find(text => text.includes("stopped your previous run"));
+	expect(notice).toStartWith(legacy ? "[A teammate stopped your previous run" : "[Casey Lee stopped your previous run");
 });
 
 // The thread can post while the worker is closing, before the mention is linked or delivered.

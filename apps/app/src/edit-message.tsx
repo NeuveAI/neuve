@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 
-import { ChatComposer, type ChatComposerHandle, serialize, toast, useMedia } from "@ace/ui";
+import { ChatComposer, type ChatComposerHandle, type SendPayload, serialize, toast, useMedia } from "@ace/ui";
 
 import { host } from "./host";
+import { ownScope } from "./hosted";
 
 type Props = {
 	channel: string;
@@ -22,14 +23,16 @@ export function EditMessage({ channel, chat, user, entry, text, onDone }: Props)
 	const [pending, setPending] = useState(false);
 	useEffect(() => composer.current?.set(text), [text]);
 	const phone = useMedia("(width < 40rem)");
-	const save = (next: string) => {
-		const body = next.trim();
+	const save = (doc: SendPayload["doc"]) => {
+		const body = serialize(doc).trim();
 		if (body === text.trim()) return onDone();
+		const input = composer.current;
 		setPending(true);
 		host.channel(channel, { op: "edit", chat, author: user, entry, text: body }).then(
 			() => {
-				composer.current?.clear();
-				onDone();
+				input?.accepted(doc);
+				// Cancelled meanwhile, this edit has no say over one opened since.
+				if (composer.current) onDone();
 			},
 			(error: Error) => {
 				setPending(false);
@@ -40,7 +43,7 @@ export function EditMessage({ channel, chat, user, entry, text, onDone }: Props)
 	return (
 		<ChatComposer
 			ref={composer}
-			scope={`/channels/${channel}/${chat}/edit`}
+			scope={ownScope(`/channels/${channel}/${chat}/edit`)}
 			tools={!phone}
 			placeholder="Edit your message"
 			editing
@@ -49,7 +52,7 @@ export function EditMessage({ channel, chat, user, entry, text, onDone }: Props)
 			canSend={!pending}
 			clearOnSend={false}
 			onCancelEdit={onDone}
-			onSend={({ doc }) => save(serialize(doc))}
+			onSend={({ doc }) => save(doc)}
 		/>
 	);
 }

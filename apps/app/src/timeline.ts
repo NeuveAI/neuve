@@ -4,6 +4,7 @@ import type { Event } from "@ace/ui";
 
 import { AGENT_ALIAS, withAgentMention } from "./agent-mention";
 import { agentAuthor, agentName, mentionName } from "./build-card";
+import { agentError, hosted, unnamed } from "./hosted";
 import { placement } from "./placement";
 import { planTool } from "./plan-card";
 import { commentWords, type Said } from "./plan-comments";
@@ -66,7 +67,23 @@ export function authorName(
 	const source = channels.get(author);
 	if (source) return `#${source.name}`;
 	if (author.startsWith("agent@")) return author;
-	return people[author] || author.split("@")[0]!;
+	return people[author] || unnamed(author).split("@")[0]!;
+}
+
+/**
+ * What to call each person in a chat: their current name, else on a hosted service the one verified
+ * with their newest message here. For display only: a saved name says nothing about who can be
+ * mentioned, whose picture to show or who may act.
+ */
+export function chatNames(items: Item[], people: People): People {
+	if (!hosted) return people;
+	const saved: People = {};
+	for (const item of items) {
+		if (item.kind !== "message" || people[item.author] || item.author.startsWith("agent@")) continue;
+		const label = item.label?.trim();
+		if (label) saved[item.author] = label;
+	}
+	return Object.keys(saved).length ? { ...people, ...saved } : people;
 }
 
 /**
@@ -106,7 +123,7 @@ function withdrawal(
 /**
  * Who asked for a teammate's run and what ran it, written for the viewer. A local channel's agents
  * run as its owner on the owner's host with the owner's model keys; a hosted or cloud channel's
- * service runs them with its own keys.
+ * service runs them with its own keys, and a team's workspace with the team's model account.
  */
 export function credit(
 	asker: string,
@@ -118,7 +135,9 @@ export function credit(
 	if (asker === channel.owner || asker.startsWith("agent@")) return;
 	const name = (login: string) => login === user ? "you" : authorName(login, people, channels);
 	const place = placement(channel);
-	const where = place.kind === "cloud"
+	const where = place.kind === "workspace"
+		? `ran on ${place.host} with the team's model account`
+		: place.kind === "cloud"
 		? `ran in a cloud container on ${place.service} with its key`
 		: place.kind === "hosted"
 		? `ran on ${place.workspace} with ${place.service}'s key`
@@ -343,7 +362,7 @@ export function toEvents(
 				content.push(text(`Stopped ${name} for a message from another channel.`));
 			}
 		}
-		if (item.error) content.push(text(`Run failed: ${item.error}`));
+		if (item.error) content.push(text(`Run failed: ${agentError(item.error)}`));
 		if (item.stopped) {
 			content.push(
 				text(

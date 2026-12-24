@@ -151,6 +151,9 @@ export const ApprovalRequestsDefinition = {
 	initial: (): ApprovalRequestsState => ({ requests: [] }),
 } as const;
 
+/** A single-line display name safe to use in author prefixes and plain-text descriptions. */
+export const PERSON_LABEL = /^[\p{L}\p{N}][\p{L}\p{M}\p{N} ._'’-]{0,79}$/u;
+
 /** An @mention in message text; the channel counts what the app links, so both use this one. */
 export const MENTION = /(?<=^|\s)@([a-zA-Z0-9_-]+)/g;
 
@@ -354,8 +357,8 @@ export type BuildState =
 	/** The plan was approved while build `to`'s agents were alive, so it went to them and started no one. */
 	| { kind: "delivered"; to: string }
 	/**
-	 * No agent was started: `shared` when people other than the owner may ask the channel's agents,
-	 * `hosted` for a hosted or cloud channel.
+	 * No agent started. At approval, `shared` meant Agent access was on and `hosted` meant
+	 * the channel had no host that could start plan agents.
 	 */
 	| { kind: "unavailable"; reason: "shared" | "hosted" }
 	/**
@@ -367,6 +370,10 @@ export type BuildState =
 	| { kind: "stopped"; by: string; at: number }
 	/** The host could not start its first agent; `detail` says why in a sentence for the person. */
 	| { kind: "failed"; detail: string };
+
+export function unavailableBuildReason(state: Extract<BuildState, { kind: "unavailable" }>): string {
+	return state.reason === "shared" ? "Agent access was on when this plan was approved." : "This host cannot start plan agents.";
+}
 
 /**
  * The agents the host starts for one approved plan. Every approved plan has one: the host writes it
@@ -716,7 +723,8 @@ export type Request =
 	/**
 	 * Approve the version `hash` of plan `plan`, as the person read it. Answers with the approved
 	 * `Plan`. Refused for an agent author, a hash the file's bytes no longer have, an unknown plan,
-	 * and a replaced one; approving an approved version again changes nothing.
+	 * and a replaced one. Repeating approval keeps the original approval and can start the
+	 * same plan when Agent access is off or retry a failed start.
 	 */
 	| { op: "plan-approve"; chat?: ChatId; author: string; plan: string; hash: string }
 	// Every plan-comment request refuses an agent author; agents answer with PLAN_COMMENT_TOOL.
@@ -854,6 +862,8 @@ export type Event =
 		entry: EntryId;
 		at: number;
 		author: string;
+		/** The hosted display name saved when the author sent this message. */
+		label?: string;
 		text: string;
 		images?: Image[];
 		files?: TextFile[];

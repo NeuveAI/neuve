@@ -91,7 +91,9 @@ curl -fsSL https://neuve.ai/install.sh | sh -s -- --uninstall
 
 ### Ace's coding app
 
-Neuve can also install Ace's coding app, which runs in your browser. Add `--with ace` to the install line:
+If your team [hosts a workspace](docs/hosted-workspace.md), open its HTTPS link in a browser and sign in. No local installation is required. In local Ace, **Settings → Team → Open your hosted team** opens the same link. The server keeps working when you close your laptop.
+
+To run Ace on your own machine, add `--with ace` to the install line.
 
 ```sh
 curl -fsSL https://neuve.ai/install.sh | sh -s -- --with ace
@@ -100,7 +102,7 @@ neuve workspace --repo /path/to/your/repository
 
 `neuve workspace` prints the app's address in the `web` field of its JSON output. Opening that address alone doesn't sign you in. See the CLI guide's [Linux release checks](apps/neuve-cli/SETUP.md#linux-release-checks) for browser sign-in instructions.
 
-Ace can run each chat in its own Linux micro-VM using Apple's container on macOS or [Kata Containers with local Docker Engine and KVM on Linux](apps/neuve-cli/SETUP.md#isolates). Without the runtime, chat commands and file edits run in host worktrees with your user permissions. Worktrees separate file changes and provide no VM isolation.
+A personal host can run each chat in its own Linux micro-VM using Apple's container on macOS or [Kata Containers with local Docker Engine and KVM on Linux](apps/neuve-cli/SETUP.md#isolates). Without the runtime, chat commands and file edits run in host worktrees with your user permissions. Worktrees separate file changes and provide no VM isolation.
 
 Use [model routing in Ace](docs/model-routing.md) to test a server, set a default, preview rules and compare token usage with account limits.
 

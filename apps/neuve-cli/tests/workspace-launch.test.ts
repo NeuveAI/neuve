@@ -14,6 +14,15 @@ const ready = {
 };
 const project: Project = { path: "/projects/B", name: "B" };
 
+test("the team configuration is an operator file and is absent on a personal workspace", () => {
+  expect(
+    parseWorkspaceOptions(["--hosted", "/run/team.json", "--repo", "/repo"])
+      .hosted,
+  ).toBe("/run/team.json");
+  expect(parseWorkspaceOptions([]).hosted).toBeUndefined();
+  expect(() => parseWorkspaceOptions(["--hosted"])).toThrow();
+});
+
 for (const args of [["--repo", "/projects/B"], ["--repo=/projects/B"]]) {
   test(`explicit ${args.join(" ")} emits B as the coding landing selection`, () => {
     const options = parseWorkspaceOptions(args);

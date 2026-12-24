@@ -5,12 +5,25 @@ import { localDocker } from "@neuve/runtime/local-docker";
 import { z } from "zod";
 
 export const localContainer = process.platform === "linux" ? "docker" : "container";
-export const containerCommand = (container: string) => container === "docker" ? localDocker : [container];
+/** Hosted guests have their own Git export, even on a workspace using the native VM runtime. */
+export type Container = string | { root: string; acceleration?: "kvm" };
+const engine = (container: Container) => typeof container === "string" ? container : container.acceleration ?? localContainer;
+export const containerCommand = (container: Container) => typeof container === "object" && container.acceleration
+	? ["/usr/bin/python3", "-I", "/opt/neuve/guest/guest.py", container.root, container.acceleration]
+	: engine(container) === "docker" ? localDocker : [engine(container)];
 
+type Guest = {
+	name: string;
+	memory: string;
+	channel: string;
+	chat: number;
+	image: string;
+	mounts: { source: string; target: string }[];
+};
 type Call = (args: string[], signal?: AbortSignal) => Promise<string>;
 type Result = { code: number; stdout: string; stderr: string };
 const labels = z.record(z.string(), z.string());
-const apple = z.object({
+const machine = z.object({
 	configuration: z.object({ id: z.string().min(1), labels: labels.default({}) }),
 	status: z.object({ state: z.string() }),
 });
@@ -26,22 +39,30 @@ function inspectDocker(line: string) {
 }
 
 /** The guest image and exec protocol are shared. Only VM lifecycle commands and receipts differ. */
-export function isolateRuntime(container: string = localContainer) {
-	const kata = container === "docker";
+export function isolateRuntime(container: Container = localContainer) {
+	const kata = engine(container) === "docker";
+	const kvm = typeof container === "object" && container.acceleration === "kvm";
 	const cli = containerCommand(container);
 	const inspect = (names: string[]) => ["container", "inspect", "--format", format, ...names];
-	const missing = (message: string) => kata ? dockerMissing.test(message.trim()) : /not found/i.test(message);
+	const missing = (message: string) => kvm ? message.trim() === "Guest not found" : kata ? dockerMissing.test(message.trim()) : /not found/i.test(message);
 	return {
 		cli,
-		name: kata ? "Kata Containers" : "Apple's container",
-		/** A failed Docker start can leave a named container. Remove only the new, empty guest by ID. */
-		async create(root: string, args: string[], call: Call) {
-			if (!kata) {
+		kvm,
+		name: kvm ? "QEMU with KVM" : kata ? "Kata Containers" : "Apple's container",
+		/** Remove only a newly created, empty guest after a failed boot. A name collision is never ours. */
+		async create(root: string, guest: Guest, call: Call) {
+			const { name, memory, channel, chat, image, mounts } = guest;
+			const args = [
+				"--name", name, "--memory", memory,
+				"--label", `neuve.channel=${channel}`, "--label", `neuve.chat=${chat}`,
+				...mounts.flatMap(({ source, target }) => ["-v", `${source}:${target}:ro`]), image, "sleep", "infinity",
+			];
+			if (!kata && !kvm) {
 				await call(["run", "--detach", ...args]);
 				return;
 			}
 			// Docker otherwise copies the user's proxy settings, including credentials, into new guests.
-			const id = z.string().regex(/^[a-f0-9]{64}$/).parse((await call([
+			const id = kvm ? await call(["create", name, JSON.stringify(guest)]).then(() => name) : z.string().regex(/^[a-f0-9]{64}$/).parse((await call([
 				"--config", join(root, "docker"), "create", "--runtime=kata", "--pull=never",
 				`--cpus=${Math.min(2, availableParallelism())}`, ...args,
 			])).trim());
@@ -54,22 +75,25 @@ export function isolateRuntime(container: string = localContainer) {
 			}
 		},
 		build: (image: string, recipe: string) => [...cli, "build", "-t", image, ...(kata ? ["--builder", "default", "--file", `${recipe}/Containerfile`] : []), recipe],
-		remove: (name: string) => [kata ? "rm" : "delete", "--force", name],
+		remove: (name: string) => kvm ? ["remove", name] : [kata ? "rm" : "delete", "--force", name],
 		missing,
 		async state(name: string, channel: string, chat: number, run: (argv: string[]) => Promise<Result>) {
 			const result = await run([...cli, ...(kata ? inspect([name]) : ["inspect", name])]);
 			if (result.code !== 0) {
 				if (missing(result.stderr)) return "missing";
-				throw new Error(`${container} inspect failed: ${result.stderr.trim() || `exit ${result.code}`}`);
+				throw new Error(`${this.name} inspect failed: ${result.stderr.trim() || `exit ${result.code}`}`);
 			}
-			const { configuration: info, status } = kata ? inspectDocker(result.stdout) : apple.parse(JSON.parse(result.stdout)[0]);
+			const { configuration: info, status } = kata ? inspectDocker(result.stdout) : machine.parse(JSON.parse(result.stdout)[0]);
 			if (info.id !== name || info.labels["neuve.channel"] !== channel || info.labels["neuve.chat"] !== String(chat)) {
 				throw new Error(`Refusing ${name}: its labels do not match this chat.`);
 			}
 			return status.state;
 		},
 		async list(call: Call, channel?: string) {
-			if (!kata) return z.array(apple).parse(JSON.parse(await call(["list", "--all", "--format", "json"])));
+			if (!kata) {
+				const args = kvm ? (channel ? ["list", channel] : ["list"]) : ["list", "--all", "--format", "json"];
+				return z.array(machine).parse(JSON.parse(await call(args)));
+			}
 			const names = await call(["ps", "--all", "--filter", channel ? `label=neuve.channel=${channel}` : "label=neuve.channel",
 				"--filter", "label=neuve.chat", "--format", "{{.Names}}"]);
 			const candidates = new Set(names.split(/\s+/).filter(name => /^neuve-[a-f0-9]{12}-[1-9]\d*$/.test(name)));
@@ -90,14 +114,14 @@ export function isolateRuntime(container: string = localContainer) {
 			}
 			return [];
 		},
-		/** A Docker runtime name is an administrator-defined alias. Check the kernel before serving a chat. */
+		/** A runtime label cannot establish kernel isolation. Check each Linux guest before serving a chat. */
 		async verify(name: string, call: Call) {
-			if (!kata) return;
+			if (!kata && !kvm) return;
 			const path = "/proc/sys/kernel/random/boot_id";
 			const host = (await readFile(path, "utf8")).trim();
 			const guest = (await call(["exec", name, "cat", path])).trim();
 			if (!z.uuid().safeParse(guest).success || guest === host) {
-				throw new Error("Docker did not start a separate guest kernel. Check the kata runtime.");
+				throw new Error(`${this.name} did not start a separate guest kernel.`);
 			}
 		},
 	};

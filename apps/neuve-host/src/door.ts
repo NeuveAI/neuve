@@ -3,7 +3,7 @@ import { access, chmod, mkdir, rename, stat, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path";
 
 import preReceive from "./door-hooks/pre-receive" with { type: "text" };
-import { containerCommand, localContainer } from "./isolate-runtime";
+import { type Container, containerCommand, localContainer } from "./isolate-runtime";
 import { tail } from "./tail";
 
 /** The ends of a byte stream to the pushing Git, as a spawned process's stdout and stdin give them. */
@@ -107,7 +107,7 @@ export type IsolatePush = DoorResult & { refused?: string };
  * thrown. A stop kills the pushing process, so the receiving Git ends and keeps none of its objects.
  */
 export async function receiveFromIsolate(
-	{ isolate, clone, container = localContainer, revision, ...push }: Omit<DoorPush, "stream"> & { isolate: string; clone: string; container?: string; revision?: string },
+	{ isolate, clone, container = localContainer, revision, ...push }: Omit<DoorPush, "stream"> & { isolate: string; clone: string; container?: Container; revision?: string },
 ): Promise<IsolatePush> {
 	const pusher = Bun.spawn([...containerCommand(container), "exec", "-i", "-w", clone, isolate, ...pushCommand(push.chat, revision)], {
 		stdin: "pipe", stdout: "pipe", stderr: "pipe",

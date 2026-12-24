@@ -1,4 +1,6 @@
+import { hostedModels } from "@neuve/runtime/routing-store";
 import { expect, test } from "bun:test";
+import { emptyRouting, Endpoint, endpointRef } from "@neuve/runtime/routing";
 import { createModels, type Models } from "@earendil-works/pi-ai";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import {
@@ -148,4 +150,47 @@ test("direct routes list their accounts and keep their coding defaults and run k
       throw new Error("a Claude route has no direct model's efforts");
     }),
   ).toEqual([]);
+});
+test("a hosted workspace cannot drift onto a personal default or an untested endpoint", () => {
+  const config = emptyRouting();
+  const endpoint = Endpoint.parse({
+    id: "team",
+    baseUrl: "https://team.example/v1",
+    auth: "none",
+    location: "remote",
+    modelId: "agent",
+    maxOutputTokens: 2048,
+    contextWindow: 32768,
+    verified: {
+      at: new Date().toISOString(),
+      tools: true,
+      usage: true,
+      structured: true,
+      modelId: "agent",
+    },
+  });
+  const ref = endpointRef(endpoint);
+  config.policy.defaultModel = ref;
+  config.endpoints.push(endpoint);
+  const read = () => hostedModels({ config, managed: true });
+  expect(read).toThrow("permitted default");
+  config.policy.allowedModels = [ref];
+  expect(read()).toEqual({
+    defaultModel: ref,
+    models: [{ ...ref, efforts: [] }],
+  });
+  expect(() => hostedModels({ config, managed: false })).toThrow(
+    "managed routing policy",
+  );
+  config.policy.localOnly = true;
+  expect(read).toThrow("Only local inference");
+  config.policy.localOnly = false;
+  config.policy.allowedModels.push({
+    provider: "personal",
+    modelId: "private",
+  });
+  expect(read).toThrow("verified");
+  config.policy.allowedModels = [ref];
+  config.endpoints[0] = { ...endpoint, baseUrl: "https://new.example/v1" };
+  expect(read).toThrow("verified");
 });

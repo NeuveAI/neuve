@@ -27,6 +27,7 @@ The boundary rules that hold today:
 - `apps/neuve-host/src/github.ts`
 - `apps/neuve-host/src/health.ts`
 - `apps/neuve-host/src/helper.ts`
+- `apps/neuve-host/src/images.ts`
 - `apps/neuve-host/src/keys.ts`
 - `apps/neuve-host/src/log.ts`
 - `apps/neuve-host/src/loopback.ts`
@@ -40,7 +41,9 @@ The boundary rules that hold today:
 - `apps/neuve-host/src/shutdown.ts`
 - `apps/neuve-host/src/tailnet.ts`
 - `apps/neuve-host/src/team.ts`
+- `apps/neuve-host/src/terminals.ts`
 - `apps/neuve-host/src/web.ts`
 - `apps/neuve-host/src/windows.ts`
 - `apps/neuve-host/src/worker.ts`
+- `apps/neuve-host/src/workspace.ts`
 - `apps/neuve-host/tsconfig.json`

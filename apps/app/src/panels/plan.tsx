@@ -2,7 +2,7 @@ import { atom, useAtom } from "jotai";
 import { memo, useEffect, useMemo } from "react";
 
 import type { PlanComment, PlanCommentsSent, Request } from "@ace/channel/protocol";
-import type { Listing } from "@ace/host/protocol";
+import type { Listing, People } from "@ace/host/protocol";
 import { NOT_ALLOWED_TO_APPROVE, type PlanCommentActions, type PlanSelection, PlanView } from "@ace/ui";
 
 import { useAgentAvatar } from "../agent-avatar";
@@ -10,8 +10,10 @@ import { usePlanReturn } from "../composer-mode";
 import { useDetail } from "../details";
 import { host } from "../host";
 import { peopleFact, statusFact, useHostFact } from "../host-facts";
+import { unnamed } from "../hosted";
 import { planView } from "../plan-card";
 import { planCommentViews } from "../plan-comments";
+import { chatNames } from "../timeline";
 
 type Props = { channel: Listing; chat: number; user: string; plan?: string };
 
@@ -44,16 +46,27 @@ const NEWER = "The plan changed; its new version is loading";
  * The chat's plan, at `plan` or its newest, read through the channel since its file is the host's.
  * It draws for what it reads and is given, not each time the channel around it draws.
  */
-export const Plan = memo(function Plan({ channel, chat, user, plan }: Props) {
+export const Plan = memo(function Plan(props: Props) {
+	const items = useDetail(props.channel.id, "items");
+	const people = useHostFact(peopleFact);
+	// The transcript changes with every word an agent writes, and the names in it almost never. The
+	// same names stay the same object, so only a changed name draws the plan.
+	const named = JSON.stringify(chatNames(items ?? [], people));
+	const names = useMemo(() => JSON.parse(named) as People, [named]);
+	return <NamedPlan {...props} names={names} />;
+});
+
+/** The plan, with `names` for what to call each person in its chat. */
+const NamedPlan = memo(function NamedPlan({ channel, chat, user, plan, names }: Props & { names: People }) {
 	const plans = useDetail(channel.id, "plans");
 	const planComments = useDetail(channel.id, "planComments");
 	const shared = useDetail(channel.id, "shared");
+	const builds = useDetail(channel.id, "builds");
 	const agentAvatar = useAgentAvatar();
 	const tab = useMemo(tabState, []);
 	const [loaded, setLoaded] = useAtom(tab.loaded);
 	const [sent, setSent] = useAtom(tab.send);
 	const [approval, setApproval] = useAtom(tab.approval);
-	const people = useHostFact(peopleFact);
 	const list = plans?.chat === chat ? plans.list : undefined;
 	// The channel shows one chat's plans; a tab saved for another chat's plan cannot read it here.
 	const elsewhere = !!plans && plans.chat !== chat;
@@ -83,6 +96,12 @@ export const Plan = memo(function Plan({ channel, chat, user, plan }: Props) {
 	const current = loaded?.plan === shown.id && loaded.listed === shown.hash ? loaded : undefined;
 	// While a revision loads, the version read before stays in the pane, so the pane keeps its place.
 	const stale = !current && loaded?.plan === shown.id ? loaded : undefined;
+	const view = planView(shown, (author) => author === user ? "you" : names[author] || unnamed(author), {
+		builds: builds?.list.filter((build) => build.chat === chat) ?? [],
+		channel,
+		user,
+		shared,
+	});
 	const mayApprove = channel.owner === user || shared !== false;
 	const blocked = !mayApprove
 		? NOT_ALLOWED_TO_APPROVE
@@ -92,12 +111,13 @@ export const Plan = memo(function Plan({ channel, chat, user, plan }: Props) {
 
 	async function approve() {
 		if (!current?.hash) return;
-		const returned = returnFromPlan();
+		// Only an approval ends the composer's Plan session; a start may come while a revision is planned.
+		const returned = view.startable ? undefined : returnFromPlan();
 		setApproval({ at: "approving" });
 		try {
 			await host.channel(channel.id, { op: "plan-approve", chat, author: user, plan: shown!.id, hash: current.hash });
 			setApproval({ at: "rest" });
-			returned();
+			returned?.();
 		} catch (cause) {
 			setApproval({ at: "refused", error: (cause as Error).message });
 		}
@@ -132,14 +152,14 @@ export const Plan = memo(function Plan({ channel, chat, user, plan }: Props) {
 
 	return (
 		<PlanView
-			plan={planView(shown, (author) => author === user ? "you" : people[author] || author)}
+			plan={view}
 			text={(current ?? stale)?.text}
 			error={current?.error}
-			approve={shown.state === "draft"
+			approve={shown.state === "draft" || view.startable
 				? { onApprove: () => void approve(), approving: approval.at === "approving", blocked, error: approval.at === "refused" ? approval.error : undefined }
 				: undefined}
 			comments={{
-				list: planCommentViews(comments, shown.id, user, (author) => people[author] || author),
+				list: planCommentViews(comments, shown.id, user, (author) => names[author] || unnamed(author)),
 				agentAvatar,
 				...(mayApprove && !replaced ? actions : {}),
 			}}

@@ -208,12 +208,13 @@ export function parseHostEnvelope(text: string, author: string | ((claim: string
 	return { id, ...(trace === undefined ? {} : { trace }), ...request };
 }
 
+const WorkerEnvelopeSchema = EnvelopeSchema.extend({ people: z.record(z.string(), z.string()).optional() });
+
 /** Worker IPC is private, but still an untrusted JSON boundary. */
-export function parseWorkerEnvelope(text: string): { id: number; trace?: string } & (WorkerRequest | import("@ace/channel/protocol").Request | import("@ace/channel/operations-protocol").ExtensionRequest | import("./native-source-protocol").NativeSourceRequest) {
-	const envelope = EnvelopeSchema.parse(JSON.parse(text));
-	const { id, trace, ...body } = envelope;
+export function parseWorkerEnvelope(text: string): { id: number; trace?: string; people?: import("./protocol").People } & (WorkerRequest | import("@ace/channel/protocol").Request | import("@ace/channel/operations-protocol").ExtensionRequest | import("./native-source-protocol").NativeSourceRequest) {
+	const { id, trace, people, ...body } = WorkerEnvelopeSchema.parse(JSON.parse(text));
 	const parsed = z.union([z.strictObject({ op: z.literal("worker") }), z.strictObject({op: z.literal("freeze")}), z.strictObject({op: z.literal("export")}), RequestSchema, ExtensionRequestSchema, NativeSourceRequestSchema]).parse(body);
-	return { id, ...(trace === undefined ? {} : { trace }), ...parsed };
+	return { id, ...(trace === undefined ? {} : { trace }), ...(people && { people }), ...parsed };
 }
 
 export {parseHostFrame} from "./host-frame";

@@ -7,7 +7,7 @@ import type { PlanCardView } from "../../types";
 import { intent } from "../../lib/scroll";
 import { cn } from "../../lib/utils";
 import { Button } from "../../ui/button";
-import { PlanBadge } from "../requests/plan";
+import { PlanBadge, planAction } from "../requests/plan";
 import {
 	AfterBlock,
 	CommentChip,
@@ -244,12 +244,12 @@ function commentSlots(comments: PlanCommentActions, composing: (PlanSelection & 
 }
 
 export type PlanViewProps = {
-	plan: Pick<PlanCardView, "title" | "state" | "meta">;
+	plan: Pick<PlanCardView, "title" | "state" | "meta" | "notStarted" | "startable">;
 	/** The plan's text; absent while it loads. */
 	text?: string;
 	/** Why the text could not be read. */
 	error?: string;
-	/** Absent once the plan is no longer a draft. */
+	/** Present while the plan is a draft to approve or is `startable`. */
 	approve?: {
 		onApprove: () => void;
 		approving: boolean;
@@ -264,7 +264,7 @@ export type PlanViewProps = {
 	className?: string;
 };
 
-/** The Plan tab: the plan as a document, commented on, and approved from its footer while it is a draft. */
+/** The Plan tab: the plan as a document, commented on, and approved or started from its footer, which also says why an approved plan has not started. */
 export function PlanView({ plan, text, error, approve, comments, send, className }: PlanViewProps) {
 	let scroller = useRef<HTMLDivElement>(null);
 	let paper = useRef<HTMLDivElement>(null);
@@ -333,7 +333,7 @@ export function PlanView({ plan, text, error, approve, comments, send, className
 		scroller.current?.querySelector(`[data-plan-comment="${CSS.escape(comment)}"]`)?.scrollIntoView({ block: "nearest" });
 		scroller.current?.querySelector(`[data-plan-message="${CSS.escape(message)}"]`)?.scrollIntoView({ block: "nearest" });
 	}, [messages, text]);
-	let footer = approve || (send && (kept > 0 || send.note || send.error));
+	let footer = approve || plan.notStarted || (send && (kept > 0 || send.note || send.error));
 	let approveOff = !!approve?.blocked || approve?.approving || text === undefined;
 	return (
 		<section aria-label="Plan" className={cn("flex h-full min-h-0 flex-col bg-background text-foreground", className)}>
@@ -379,7 +379,7 @@ export function PlanView({ plan, text, error, approve, comments, send, className
 						role={approve?.error || send?.error ? "alert" : send?.note ? "status" : undefined}
 						className="min-w-0 text-xs text-muted-foreground"
 					>
-						{send?.error ?? approve?.error ?? send?.note}
+						{send?.error ?? approve?.error ?? send?.note ?? (plan.notStarted && `Not started. ${plan.notStarted}`)}
 					</p>
 					<div className="flex shrink-0 items-center gap-2.5">
 						{send && kept > 0 && (
@@ -405,7 +405,7 @@ export function PlanView({ plan, text, error, approve, comments, send, className
 									if (!approveOff) approve.onApprove();
 								}}
 							>
-								{approve.approving ? "Approving…" : "Approve and implement"}
+								{planAction(plan, approve.approving)}
 							</Button>
 						)}
 					</div>

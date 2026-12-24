@@ -13,7 +13,7 @@
  */
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { appendFile, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -32,33 +32,23 @@ import { resolveStoreLocation } from "@neuve/records-core/capture";
 import { SharedWork } from "@neuve/records-core/shared-work";
 
 import { agentRef, type DoorResult, receiveFromIsolate } from "./door";
-import { isolateRuntime, localContainer } from "./isolate-runtime";
+import { type Container, isolateRuntime, localContainer } from "./isolate-runtime";
 import { tail } from "./tail";
+import { workerCloseTimeout } from "./worker-close";
 
 import { MAX_LINE, MAX_NEUVE_LINE } from "./isolate-wire";
 import { answerNeuve, NeuveCall, redactNeuveOutput, type NeuveHost } from "./isolate-neuve";
 import { boundPushOutput, pushOutcomeLog } from "./push-outcomes";
 import { isolateScript } from "./isolate-bundle" with { type: "macro" };
+import recipe from "../guest/Containerfile" with { type: "text" };
 
 const SERVER = isolateScript("isolate-server");
 const SHIM = "#!/usr/bin/env bun\n" + isolateScript("isolate-shim");
-/**
- * The Codex whose execution server runs a Codex agent's commands and file edits in the VM. Nothing
- * checks it against the host's Codex at run time; its protocol is experimental, so a change to
- * either is tried live against the other first.
- */
-const CODEX = "0.174.0";
 /** Where every isolate sees its project's read-only mirror and the server script. */
 const MIRROR = "/neuve/mirror";
 const SERVER_DIR = "/neuve/server";
-const IMAGE = [
-	"FROM oven/bun:1.4.4",
-	"RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*",
-	// Linux bind mounts retain the host user's uid. Only these read-only Git mirrors belong to that user.
-	`RUN git config --system --add safe.directory ${MIRROR} && git config --system --add safe.directory '${MIRROR}/modules/*'`,
-	`RUN bun add --global @openai/codex@${CODEX}`,
-	"",
-].join("\n");
+/** The first stage supplies every VM's tools. Only the pod builds the disk and kernel stages. */
+const IMAGE = recipe.split("\nFROM ", 1)[0]!;
 /** This repository's test suite needed 8 GiB inside a micro-VM; 4 GiB was killed for memory. */
 const MEMORY = "8G";
 /** A cold Bun process under nested KVM can take over twenty seconds to answer its first ping. */
@@ -80,7 +70,7 @@ const isReply = (line: unknown): line is Reply =>
 
 const digest = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
 
-type AgentPlace = { release(): void | Promise<void> };
+type AgentPlace = { descriptor?: number; release(): void | Promise<void> };
 export type AdmitIsolate = (input: { chat: number; folder: string; command: string; signal: AbortSignal }) => Promise<AgentPlace | undefined>;
 
 export type IsolateOptions = {
@@ -100,16 +90,18 @@ export type IsolateOptions = {
 	admit?: AdmitIsolate;
 	/** Recheck a remote command when it starts outside the folder Codex reported to its hook. */
 	checkCommand?(chat: number, lane: string, command: string, folder: string, call: string, signal: AbortSignal): Promise<string | undefined>;
+	/** The plan ref this chat may fetch, scoped to its lane when opening a clone. */
+	planRef?(chat: number, cwd?: string): string | undefined;
 	neuve?: NeuveHost;
-	/** The local container command. */
-	container?: string;
+	/** The native container command or a hosted workspace's VM selection. */
+	container?: Container;
 	/** How often the host pings an isolate's server, by default on Ace's workspace schedule. */
 	ping?: number;
 	/** Where a chat's commits go after each shell call. Without it, nothing leaves an isolate. */
 	door?: {
 		/** Called after each push that left the chat's ref in the mirror, so commits a failed call left behind arrive with the next. */
 		arrived(push: Arrival): Promise<void>;
-		/** Forwards the outbox after the chat's commits have reached the project. */
+		/** Refuses old rewrites on resume. Forwards new pushes after the chat's commits reach the project. */
 		outbox?(outbox: Outbox): Promise<string[]>;
 	};
 	log: Log;
@@ -123,11 +115,19 @@ export type Outbox = {
 	chat: number;
 	cwd: string;
 	lines: string;
+	/** Only refuse a previous worker's pending forced update, before the chat can issue a fresh push. */
+	resuming?: boolean;
 	/** Saves an outbox refusal before it is reported. */
 	refused?(text: string): void | Promise<void>;
+	/** Saves the tip on a local branch before rollback. */
+	recover(tip: string, branch: string): Promise<void>;
+	/** Records an unchecked live push before the host may make a decision about it. */
+	hold(ref: string, tip: string): Promise<boolean>;
 	move(ref: string, expected: string, next?: string): Promise<boolean>;
-	/** Marks the update that set `ref` to `tip` as forwarded, so it is never read again. */
-	mark(ref: string, tip: string): Promise<void>;
+	/** Records this force attempt before the host reads its lease. A repeated or unreadable update cannot proceed. */
+	beginForce(ref: string, tip: string): Promise<boolean>;
+	/** A stopped writer's log boundary takes effect only after its work and refusal have been saved. */
+	mark(ref: string, tip: string, lockedAt?: string): Promise<void>;
 };
 
 /** The name the door gives a chat's clone of `cwd`, unique across the project's channels. */
@@ -137,8 +137,9 @@ export function agentName(channel: string, chat: number, cwd: string): string {
 
 /** The micro-VM that holds a chat's isolate. */
 export const isolateName = (channel: string, chat: number) => `neuve-${digest(channel).slice(0, 12)}-${chat}`;
-/** The project's mirror, shared read-only by every isolate of every channel on the project. */
-const mirrorOf = (root: string, project: string) => join(root, "mirrors", `${digest(project)}.git`);
+/** A read-only project mirror exposes every object it has, including drafts. Hosted agents each get their own. */
+const mirrorOf = (root: string, project: string, container: Container, name: string) =>
+	join(root, "mirrors", `${typeof container === "object" ? name : digest(project)}.git`);
 /** Where the host lists the folders it cloned into an isolate, NUL-separated, so any process can tear it down. */
 const clonesOf = (root: string, isolate: string) => join(root, "clones", isolate);
 /** Where an isolate's work waits for the next isolate that clones the same place. */
@@ -158,11 +159,11 @@ function snapshotKey(lanes: Lanes | undefined, channel: string, chat: number, cw
 }
 
 /**
- * What a clone of `cwd` starts from. A folder on the host gives its own commit; a plan's lane,
- * which has none, gives its branch's commit in the project's repository, read by object id.
+ * Hosted lanes and a plan's lanes start from their branch in the assigned project. Only a
+ * personal workspace takes a commit from another checkout on the host.
  */
-async function source(project: string, lanes: Lanes | undefined, cwd: string) {
-	if (existsSync(join(cwd, ".git"))) {
+async function source(project: string, lanes: Lanes | undefined, cwd: string, hosted: boolean) {
+	if ((!hosted || cwd === project) && existsSync(join(cwd, ".git"))) {
 		const commit = await must(["git", "-C", cwd, "rev-parse", "--verify", "HEAD^{commit}"]);
 		const branch = (await run(["git", "-C", cwd, "symbolic-ref", "--short", "-q", "HEAD"])).stdout.trim();
 		return { from: cwd, commit, branch, config: cwd };
@@ -204,13 +205,18 @@ async function submodules(project: string, mirror: string, at: () => Promise<str
 	return found;
 }
 
-/** Makes a submodule's mirror ready and brings its repository's branches into it. */
-async function seed({ repository, mirror }: Submodule, signal?: AbortSignal): Promise<void> {
-	if (!existsSync(mirror)) {
-		await mkdir(mirror, { recursive: true });
+/** Clones borrow objects from their read-only mirror, so it must never prune them. */
+async function prepareMirror(mirror: string, signal?: AbortSignal) {
+	if (!existsSync(join(mirror, "HEAD"))) {
 		await must(["git", "init", "--bare", "--quiet", mirror], undefined, signal);
 		await must(["git", "-C", mirror, "config", "gc.pruneExpire", "never"], undefined, signal);
 	}
+}
+
+/** Hosted agents receive only the submodule commit or snapshot linked by their own clone. */
+async function seed({ repository, mirror }: Submodule, hosted: boolean, signal?: AbortSignal): Promise<void> {
+	await prepareMirror(mirror, signal);
+	if (hosted) return;
 	await must(["git", "-C", mirror, "-c", "core.hooksPath=/dev/null", "fetch", "--quiet", "--no-tags", repository,
 		"+refs/heads/*:refs/heads/*", "+refs/remotes/*:refs/remotes/*"], undefined, signal);
 }
@@ -229,8 +235,8 @@ export type Isolates = {
 	untold(chat: number, take?: (failure: PushFailure) => boolean): PushFailure[];
 	/** Waits for the chat's in-flight push acknowledgements to settle. */
 	waitPushAcknowledgements(chat: number): Promise<void>;
-	/** Stop every isolate this host started. */
-	close(): Promise<void>;
+	/** Stop every guest, allowing active idle saves part of the worker's remaining close budget. */
+	close(remainingMs?: number): Promise<void>;
 	/** The project's repository, where a chat's commits arrive and a plan's branch moves. */
 	repository: string;
 	/** Where the chat's commits from its clone of `cwd` arrive, in the mirror and in the project. */
@@ -239,7 +245,7 @@ export type Isolates = {
 	work(chat: number, cwd: string): string;
 	/** The branch whose pushes from this lane can reach the project's remote. */
 	pushBranch(cwd: string): string | undefined;
-	/** Passes a ref the host moved in the project on to the mirror, so every clone can fetch it. */
+	/** Passes the landed ref to the plan's hosted agents or the personal workspace's shared mirror. */
 	landed(ref: string): Promise<void>;
 	/** Tears the chat's isolate down, as `teardown` says, once its calls are cut off. */
 	teardown(chat: number): Promise<Teardown>;
@@ -283,11 +289,29 @@ async function run(argv: string[], cwd?: string, signal?: AbortSignal): Promise<
 
 
 async function must(argv: string[], cwd?: string, signal?: AbortSignal): Promise<string> {
-	const result = await run(argv, cwd, signal);
+	return checked(argv, await run(argv, cwd, signal));
+}
+
+function checked(argv: string[], result: Run): string {
 	if (result.code !== 0) {
 		throw new Error(`${argv.slice(0, 3).join(" ")} failed: ${result.stderr.trim() || `exit ${result.code}`}`);
 	}
 	return result.stdout.trim();
+}
+
+/** Only the KVM launcher inherits the agent grant. Its bounded boot owns cleanup even if the caller leaves. */
+async function guestCall(runtime: ReturnType<typeof isolateRuntime>, args: string[], place?: AgentPlace, signal?: AbortSignal) {
+	const command = [...runtime.cli, ...args];
+	if (!runtime.kvm || args[0] !== "start") return must(command, undefined, signal);
+	signal?.throwIfAborted();
+	if (place?.descriptor === undefined) throw new Error("A hosted guest requires an agent grant.");
+	const child = Bun.spawn([...command, String(process.pid)], { stdio: ["ignore", "ignore", "pipe", place.descriptor] });
+	const [stderr, code] = await Promise.all([tail(child.stderr), child.exited]);
+	if (code !== 0) {
+		const message = `Guest launch failed: ${stderr.trim() || `exit ${code}`}`;
+		throw code === 4 ? new ForcedStop(message) : new Error(message);
+	}
+	return "";
 }
 
 /** `work`, or its signal's reason as soon as `signal` aborts, whichever comes first. */
@@ -367,6 +391,13 @@ export function cloneScript(mirror: string, published?: { branch: string; tip: s
 	].join("\n");
 }
 
+// A failed shell test can mean EACCES, and Git can silently skip refs it cannot enumerate.
+const CHECK_ABSENT = `bun --no-env-file -e 'if (require("fs").lstatSync(process.argv[1], { throwIfNoEntry: false })) process.exit(1)' --`;
+const CHECK_DIRECTORIES = '-type d -exec sh -ec \'for d; do [ -r "$d" ] && [ -x "$d" ] || { echo "cannot inspect directory $d" >&2; exit 1; }; done\' sh {} +';
+
+// Git can skip an untracked directory or reuse a tracked blob on denied access. Check both scans before staging.
+const CHECK_WORK_ACCESS = '{ git ls-files --others --ignored --exclude-standard --directory && git diff-files --name-only; } > /dev/null 2> "$scratch/error" && [ ! -s "$scratch/error" ] || { cat "$scratch/error" >&2; exit 1; }';
+
 /**
  * The shell script that saves the clone at `$1`, whose host mirror is mounted at `$2`, as one commit
  * on top of its HEAD, as archiving a lane does: its tracked and untracked files, without ignored
@@ -377,53 +408,99 @@ export function cloneScript(mirror: string, published?: { branch: string; tip: s
  * commit's author and date are fixed, so saving the same work again gives the same commit. It exits
  * 3, saying why on its errors, when the clone holds what one commit on its HEAD can't carry: Git
  * state for a merge, rebase, cherry-pick or revert, a file staged at another version than the one on
- * disk or staged for removal while still on disk, a stash, commits of another branch or a tag that
- * no branch of the host's mirror holds, a repository inside an ignored folder, or a submodule not
- * given or another nested repository with its own files.
+ * disk or staged for removal while still on disk, a linked worktree, a stash, commits of another
+ * branch or tag that no branch of the host's mirror holds, a repository inside an ignored folder,
+ * or a submodule not given or another nested repository with its own files.
  */
 export const SNAPSHOT_SCRIPT = [
 	"set -e",
 	'place="$1" mirror="$2"',
 	"shift 2",
-	'cd "$place" 2>/dev/null && [ -e .git ] || { echo gone; exit 0; }',
+	'if [ ! -e "$place/.git" ]; then',
+	`	${CHECK_ABSENT} "$place/.git" 2>/dev/null || { echo "cannot inspect the clone" >&2; exit 3; }`,
+	'	echo gone; exit 0',
+	'fi',
+	'cd "$place"',
 	'git_dir="$(git rev-parse --git-dir)"',
+	// Git's worktree list can omit an unreadable registration. Only this checkout leaves in the snapshot.
+	'worktrees="$(git rev-parse --git-path worktrees)"',
+	'if [ -e "$worktrees" ] || [ -L "$worktrees" ]; then',
+	'	empty="$(find "$worktrees" -maxdepth 0 -type d -empty -print)"',
+	'	[ -n "$empty" ] || { echo "has a linked worktree that a snapshot cannot save" >&2; exit 3; }',
+	'fi',
 	"for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD sequencer rebase-apply rebase-merge; do",
 	'	if [ -e "$git_dir/$state" ]; then echo "has a merge, rebase, cherry-pick or revert in progress" >&2; exit 3; fi',
 	"done",
 	'scratch="$(mktemp -d)"',
 	'trap \'rm -rf "$scratch"\' EXIT',
+	// Git can silently skip inaccessible directories and reuse old blobs. Check search as well as
+	// read access, including loose ref directories. Prune Git metadata and keep nested markers.
+	`find . "$git_dir/refs" -path ./.git -prune -o -name .git -prune -print0 -o ${CHECK_DIRECTORIES} > "$scratch/markers"`,
 	'git diff --cached --name-only > "$scratch/staged"',
 	'if [ -s "$scratch/staged" ] && git diff --name-only | grep -qxFf "$scratch/staged"; then echo "has staged changes that differ from its files" >&2; exit 3; fi',
 	'git diff --cached --no-renames --diff-filter=D --name-only -z | xargs -0 -r sh -c \'for path; do if [ -e "$path" ] || [ -L "$path" ]; then exit 1; fi; done\' sh || { echo "has a file staged for removal that is still on disk" >&2; exit 3; }',
 	// Only HEAD leaves through the door; a stash, and commits of a branch or tag that no branch of
 	// the host's mirror holds, live in this repository alone. The mirror's other refs are the chat's
 	// own, and teardown deletes them.
-	'if git rev-parse --quiet --verify refs/stash > /dev/null; then echo "has a stash" >&2; exit 3; fi',
-	`if [ -n "$(git --git-dir="$mirror" for-each-ref --format='^%(objectname)' refs/heads refs/remotes | git rev-list -1 --stdin --branches --tags ^HEAD)" ]; then echo "has commits on another branch or a tag that the host's repository does not hold" >&2; exit 3; fi`,
-	// The snapshot leaves ignored files out, so a repository inside an ignored folder would be lost.
-	// Only folders are searched, from "./", so a name starting with "-" is not read as an option.
-	'git ls-files -z --others --ignored --exclude-standard --directory | xargs -0 -r sh -c \'for p; do case "$p" in */) f="$(find "./$p" -name .git -print -quit 2>/dev/null)"; if [ -n "$f" ]; then f="${f#./}"; printf "%s" "${f%/.git}" > "$0"; exit 0; fi;; esac; done\' "$scratch/ignored"',
-	'if [ -s "$scratch/ignored" ]; then echo "holds a repository in an ignored folder at $(cat "$scratch/ignored")" >&2; exit 3; fi',
+	'git show-ref --head > "$scratch/refs"',
+	'if grep -q " refs/stash$" "$scratch/refs"; then echo "has a stash" >&2; exit 3; fi',
+	`git --git-dir="$mirror" for-each-ref --format='^%(objectname)' refs/heads refs/remotes > "$scratch/held"`,
+	'extra="$(git rev-list -1 --stdin --branches --tags ^HEAD < "$scratch/held")"',
+	`if [ -n "$extra" ]; then echo "has commits on another branch or a tag that the host's repository does not hold" >&2; exit 3; fi`,
+	CHECK_WORK_ACCESS,
+	// Git can omit a nested repository from the index if its .git is inaccessible, an ancestor
+	// is ignored or the parent tracks files there. Only submodules already saved may leave.
+	'if [ -s "$scratch/markers" ]; then',
+	`	(cd "$scratch" && bun --no-env-file -e '
+		const path = p => process.platform === "darwin" ? p.normalize("NFC") : p
+		const saved = new Set()
+		for (let i = 1; i < process.argv.length; i += 2) saved.add(path(process.argv[i] + "/.git"))
+		const markers = new TextDecoder("utf-8", { fatal: true }).decode(require("fs").readFileSync(0))
+		for (const marker of markers.split("\\0")) {
+			if (!marker) continue
+			const file = path(marker.slice(2))
+			if (!saved.has(file)) { process.stdout.write(file); break }
+		}
+	' -- "$@" < markers > nested)`,
+	'	if [ -s "$scratch/nested" ]; then',
+	'		p="$(cat "$scratch/nested")"; p="${p%/.git}"',
+	'		if git check-ignore -q -- "$p"; then echo "holds a repository in an ignored folder at $p" >&2; else echo "holds a submodule or nested repository with its own files at $p" >&2; fi',
+	'		exit 3',
+	'	fi',
+	'fi',
 	'export GIT_INDEX_FILE="$scratch/index"',
 	"git read-tree HEAD",
-	// Git warns when it meets a nested repository, which the check below says plainly.
-	'git add -A 2> "$scratch/added" || { cat "$scratch/added" >&2; exit 1; }',
-	'gitlinks() { while [ $# -ge 2 ]; do "$action" "$1" "$2"; shift 2; done; }',
-	'unlink() { git update-index --force-remove -- "$1"; }',
-	'link() { git update-index --add --cacheinfo "160000,$2,$1"; }',
-	// The submodules given leave as their own snapshots, so only the others are checked.
-	'action=unlink gitlinks "$@"',
-	'tree="$(git write-tree)"',
-	// Paths go NUL-separated, so a name Git would quote is checked as it is on disk.
-	'git ls-tree -r -z "$tree" | xargs -0 -r sh -c \'for entry; do case "$entry" in 160000\\ *) path="${entry#*\t}"; if [ -e "$path/.git" ]; then printf "%s" "$path" > "$0"; exit 0; fi;; esac; done\' "$scratch/nested"',
-	'if [ -s "$scratch/nested" ]; then echo "holds a submodule or nested repository with its own files at $(cat "$scratch/nested")" >&2; exit 3; fi',
-	'action=link gitlinks "$@"',
+	"git add -A",
+	// A removed or deinitialised submodule can leave its whole repository behind. Prune only
+	// the Git directories of checkouts already saved, whose names can differ from their paths.
+	'remaining=$#',
+	'while [ "$remaining" -ge 2 ]; do',
+	'	git update-index --add --cacheinfo "160000,$2,$1"',
+	'	saved="$(git rev-parse --resolve-git-dir "$1/.git")"',
+	'	shift 2; remaining=$((remaining - 2))',
+	'	set -- "$@" -samefile "$saved" -prune -o',
+	'done',
+	'if [ -e "$git_dir/modules" ] || [ -L "$git_dir/modules" ]; then',
+	'	find "$git_dir/modules" "$@" ! -type d -print -quit > "$scratch/unsaved"',
+	'	[ ! -s "$scratch/unsaved" ] || { echo "has a submodule repository that a snapshot cannot save" >&2; exit 3; }',
+	'fi',
 	'tree="$(git write-tree)"',
 	'head="$(git rev-parse --verify HEAD)"',
 	"export GIT_AUTHOR_NAME=Neuve GIT_AUTHOR_EMAIL=neuve@localhost GIT_COMMITTER_NAME=Neuve GIT_COMMITTER_EMAIL=neuve@localhost",
 	'export GIT_AUTHOR_DATE="@0 +0000" GIT_COMMITTER_DATE="@0 +0000"',
 	'snapshot="$(git commit-tree "$tree" -p "$head" -m "Snapshot of $place before its isolate was torn down")"',
 	'printf "%s\\n%s\\n%s\\n%s\\n" "$(git symbolic-ref --short -q HEAD || true)" "$head" "$snapshot" "$(cat "$git_dir/neuve-restored" 2>/dev/null || true)"',
+].join("\n");
+
+// A push can be followed by an amendment before delivery. Only the outbox ref identifies
+// its tip reliably: the reflog can be torn and the clone's tracking ref can already point at it.
+const QUEUED_PUSH = [
+	"set -e",
+	'outbox="$1/.git/neuve-outbox"',
+	`if [ ! -e "$outbox" ]; then exec ${CHECK_ABSENT} "$outbox"; fi`,
+	'[ ! -L "$outbox" ] || exit 1',
+	`find "$outbox/refs" -type l -exec false {} + -o ${CHECK_DIRECTORIES}`,
+	'git --no-replace-objects --git-dir="$outbox" for-each-ref --count=1 --no-merged="$2" --format="%(refname) %(objectname)" "$3"',
 ].join("\n");
 
 /**
@@ -442,48 +519,139 @@ export const WORK_SCRIPT = [
 	'if [ -f "$index" ]; then cp "$index" "$scratch/index"; fi',
 	'export GIT_INDEX_FILE="$scratch/index"',
 	'[ -f "$scratch/index" ] || git read-tree "$head"',
-	"git add -A 2>/dev/null",
+	CHECK_WORK_ACCESS,
+	"git add -A",
 	"export GIT_AUTHOR_NAME=Neuve GIT_AUTHOR_EMAIL=neuve@localhost GIT_COMMITTER_NAME=Neuve GIT_COMMITTER_EMAIL=neuve@localhost",
 	'export GIT_AUTHOR_DATE="@0 +0000" GIT_COMMITTER_DATE="@0 +0000"',
 	'git commit-tree "$(git write-tree)" -p "$head" -m "Work in $1"',
 ].join("\n");
+
+// A new reflog entry may be joined to a torn line. Only trust bytes after this boundary.
+const lockedOffset = 'size=0; [ ! -f "$log" ] || size=$(wc -c < "$log") || exit 1; offset=$((size + 1))';
 
 /**
  * Prints each outbox ref, its tip, and its tip when the host last forwarded it (or, before that,
  * when the clone was made or first pushed), so every push since counts, not only the last. A ref
  * that moved during the read waits for the next call, as does a clone whose HEAD no longer matches
  * the commit sent through the door. An update the host already forwarded, marked by
- * MARK_OUTBOX_SCRIPT, is never printed again.
+ * MARK_OUTBOX_SCRIPT, is never printed again. Resume checks the lane in "$3" before any shell runs.
+ * The controller supplies any push awaiting confirmation in "$4". A pending rewrite can exist only in the
+ * guest, so check its ancestry there.
+ * A torn or missing last update has no trustworthy base. Report it as incomplete.
+ * A Git writer may still own the ref lock. Leave it alone and only relay a new log entry
+ * after the lock clears, without granting force from the interrupted history.
  */
 export const OUTBOX_SCRIPT = [
 	"set -e",
 	'cd "$1" && outbox=.git/neuve-outbox',
 	'[ -d "$outbox" ] || exit 0',
 	"refs=$(git --git-dir=\"$outbox\" for-each-ref --format='%(refname) %(objectname)')",
+	'report_interruption() {',
+	'	state=incomplete',
+	'	if [ -f "$lock" ] && [ ! -L "$lock" ]; then',
+	lockedOffset,
+	'		state=locked-$offset',
+	'	fi',
+	'	printf "%s %s %s\\n" "$ref" "$tip" "$state"',
+	'}',
 	'entries=$(printf "%s\\n" "$refs" | while read -r ref tip; do',
 	'	[ -n "$ref" ] || continue',
+	'	[ -z "${3-}" ] || [ "$ref" = "$3" ] || continue',
 	'	log="$outbox/logs/$ref"',
-	'	if [ -s "$log" ]; then',
-	'		last=$(tail -n 1 "$log") || continue',
+	'	lock="$outbox/$ref.lock"',
+	'	if [ "${4-}" = "$ref $tip" ]; then',
+	'		if [ -f "$lock" ] && [ ! -L "$lock" ]; then',
+	'			[ -z "${3-}" ] || report_interruption',
+	'		else',
+	'			printf "%s %s refused\\n" "$ref" "$tip"',
+	'		fi',
+	'		continue',
+	'	fi',
+	'	mark=$(git --git-dir="$outbox" config --local --default "" --get "neuve.$ref.forwarded") || exit 1',
+	'	offset=${mark#locked }',
+	'	if [ -n "${3-}" ] || [ -s "$log" ] || [ "$offset" != "$mark" ]; then',
+	'		if [ -f "$log" ] && [ ! -L "$log" ]; then',
+	'			last=$(tail -n 1 "$log") || exit 1',
+	'			end=$(tail -c 1 "$log") || exit 1',
+	'		else',
+	// A failed shell test cannot distinguish a missing log from a permission error.
+	`			bun --no-env-file -e 'if (require("fs").lstatSync(process.argv[1], { throwIfNoEntry: false })) process.exit(1)' -- "$log" 2>/dev/null || exit 1`,
+	'			last= end=',
+	'		fi',
+	'		if [ "$offset" != "$mark" ]; then',
+	'			if [ -n "${3-}" ]; then',
+	'				[ -e "$lock" ] || [ -L "$lock" ] || continue',
+	'			else',
+	'				[ ! -e "$lock" ] && [ ! -L "$lock" ] && [ -f "$log" ] || continue',
+	'				last=$(tail -c "+$offset" "$log" | tail -n 1)',
+	'			fi',
+	'		fi',
 	'		read -r old new rest <<EOF',
 	'$last',
 	'EOF',
-	'		[ "$new" = "$tip" ] || continue',
-	'		mark=$(git --git-dir="$outbox" config --get "neuve.$ref.forwarded" || true)',
-	'		[ "$last" != "$mark" ] || continue',
-	'		at=$([ -n "$mark" ] && grep -nxF -- "$mark" "$log" | tail -n 1 | cut -d: -f1 || true)',
-	'		if [ -n "$at" ]; then from=$(sed -n "${at}p" "$log"); else from=$(head -n 1 "$log"); fi',
-	'		read -r first next rest <<EOF',
-	'$from',
-	'EOF',
-	'		if [ -z "$at" ] && [ -n "$(printf %s "$first" | tr -d 0)" ]; then old=$first; else old=$next; fi',
+	// Git can append a rollback to a torn line, then fail to save the confirmation in config.
+	'		if [ -z "${3-}" ] || [ -z "$end" ]; then',
+	'			if [ "${last##*\tneuve rollback }" = "$tip" ]; then continue; fi',
+	'			if [ "$new" = "$tip" ]; then case "$mark" in ("$last"*) continue ;; esac; fi',
+	'		fi',
+	'		if [ -n "${3-}" ]; then',
+	'			if [ "$new" != "$tip" ] || [ -n "$end" ] || [ "$offset" != "$mark" ]; then',
+	'				report_interruption',
+	'				continue',
+	'			fi',
+	'		fi',
+	// A complete push can follow a torn entry on the same line. Save it and ask for a retry.
+	'		if [ "$new" != "$tip" ] || [ -n "$end" ]; then',
+	'			case "$last" in',
+	'				(*" $tip "*"\tpush") [ -e "$lock" ] || [ -L "$lock" ] || printf "%s %s refused\\n" "$ref" "$tip" ;;',
+	'			esac',
+	'			continue',
+	'		fi',
+	'		if [ "$offset" != "$mark" ]; then',
+	// The lock owner may just have finished writing the interrupted record.
+	'			[ "${#old}" = "${#tip}" ] || continue',
+	'			printf "%s %s %0*d\\n" "$ref" "$tip" "${#tip}" 0',
+	'			continue',
+	'		fi',
+	// A rewrite needs an unbroken run of receive-pack's "push" entries from a known base.
+	// An update-ref (including a torn rollback) is never itself a push.
+	'		case "$last" in (*"\tpush") ;; (*) continue ;; esac',
+	'		[ "$mark" != "tip $tip" ] || continue',
+	`		old=$(LC_ALL=C MARK="$mark" TIP="$tip" awk '
+			BEGIN { mark = ENVIRON["MARK"]; tip = ENVIRON["TIP"] }
+			(mark != "" && $0 == mark) || (NR == 1 && mark == "" && $1 ~ /^0+$/) { known = 1; base = prev = $2 }
+			known && length($NF) == length(tip) && /\tneuve rollback [0-9a-f]+$/ { base = prev = $NF; next }
+			!known || NR == 1 || (mark != "" && $0 == mark) { next }
+			$1 != prev || length($2) != length(tip) || !/^[^\t]*\tpush$/ { base = "" }
+			{ prev = $2 }
+			END { if (prev == tip) print base }
+		' "$log") || exit 1`,
+	'		[ -n "$old" ] || old=$(printf "%0*d" "${#tip}" 0)',
 	'	else',
 	'		old=$(printf "%0*d" "${#tip}" 0)',
+	'	fi',
+	'	if [ -n "${3-}" ]; then',
+	'		[ -n "$(printf %s "$old" | tr -d 0)" ] || continue',
+	'		git --no-replace-objects --git-dir="$outbox" merge-base --is-ancestor "$old" "$tip" && continue',
+	'		[ "$?" = 1 ] || exit 1',
+	'		if [ -f "$lock" ] && [ ! -L "$lock" ]; then report_interruption; continue; fi',
 	'	fi',
 	'	printf "%s %s %s\\n" "$ref" "$tip" "$old"',
 	'done)',
 	'[ -z "${2-}" ] || [ "$(git rev-parse --verify HEAD)" = "$2" ] || exit 0',
 	'[ -z "$entries" ] || printf "%s\\n" "$entries"',
+].join("\n");
+
+const pendingForce = 'pending=$(git --git-dir="$outbox" config --local --default "" --get "neuve.$2.force")';
+// Only consume the attempt we saw. Git exits 5 when the value has already changed or gone.
+const clearForce = 'if [ -n "$pending" ]; then git --git-dir="$outbox" config --local --fixed-value --unset "neuve.$2.force" "$pending" || [ "$?" = 5 ]; fi';
+
+/** Even HEAD can be amended after a refusal. Never replace an existing branch. */
+export const RECOVER_OUTBOX_SCRIPT = [
+	"set -e",
+	'cd "$1"',
+	'save="refs/heads/$3"',
+	'git update-ref --no-deref "$save" "$2" "" || git --no-replace-objects merge-base --is-ancestor "$2" "$save"',
 ].join("\n");
 
 /** Updates or deletes an unchanged outbox ref. Exit status 2 means the rollback commit is missing. */
@@ -492,25 +660,64 @@ export const MOVE_OUTBOX_SCRIPT = [
 	'cd "$1"',
 	'outbox=.git/neuve-outbox',
 	'[ -d "$outbox" ] || exit 1',
+	pendingForce,
 	'if [ -n "$4" ]; then',
 	'	git --git-dir="$outbox" cat-file -e "$4^{commit}" 2>/dev/null || exit 2',
-	'	git --git-dir="$outbox" update-ref --no-deref -- "$2" "$4" "$3"',
+	'	git --git-dir="$outbox" update-ref --no-deref -m "neuve rollback $4" -- "$2" "$4" "$3"',
 	'else',
+	'	mark=$(git --git-dir="$outbox" config --local --default "" --get "neuve.$2.forwarded")',
 	'	git --git-dir="$outbox" update-ref --no-deref -d -- "$2" "$3"',
+	// Git deleted this ref's log. Its byte offset cannot apply to the next publication.
+	'	if [ "${mark#locked }" != "$mark" ]; then',
+	'		git --git-dir="$outbox" config --local --fixed-value --unset "neuve.$2.forwarded" "$mark" || [ "$?" = 5 ]',
+	'	fi',
 	'fi',
+	clearForce,
 ].join("\n");
 
-/** Marks the outbox update that set `$2` to `$3` as forwarded, unless a newer push replaced it. */
+/**
+ * Until a force attempt is accepted or rolled back, a plain push can extend it in the guest.
+ * Neither that commit nor any descendant implies a new request to replace the remote's history.
+ */
+export const BEGIN_FORCE_SCRIPT = [
+	'set -e',
+	'cd "$1"',
+	'outbox=.git/neuve-outbox',
+	pendingForce,
+	// Permission to coordinate can change after a refusal and before any force attempt was recorded.
+	'for prior in "$pending" "${4#* }"; do',
+	'	[ -n "$prior" ] || continue',
+	'	case "$prior" in *[!0-9a-f]*) exit 1 ;; esac',
+	'	[ "${#prior}" = "${#3}" ] || exit 1',
+	'	git --no-replace-objects --git-dir="$outbox" merge-base --is-ancestor "$prior" "$3" && exit 1',
+	'	[ "$?" = 1 ] || exit 1',
+	'done',
+	'current=$(git --git-dir="$outbox" show-ref --verify --hash "$2")',
+	'[ "$current" = "$3" ] || exit 1',
+	'git --git-dir="$outbox" config --local "neuve.$2.force" "$3"',
+].join("\n");
+
+/** Mark the handled tip even when a newer push arrived while the host was waiting for the remote. */
 export const MARK_OUTBOX_SCRIPT = [
 	'set -e',
 	'cd "$1"',
 	'outbox=.git/neuve-outbox',
-	'last=$(tail -n 1 "$outbox/logs/$2")',
-	'read -r old new rest <<EOF',
-	'$last',
-	'EOF',
-	'[ "$new" = "$3" ] || exit 0',
+	'if [ -n "${4-}" ]; then',
+	'	git --git-dir="$outbox" config --local "neuve.$2.forwarded" "locked $4"',
+	'	exit 0',
+	'fi',
+	'log="$outbox/logs/$2"',
+	'last=$(grep -E "^[^ ]+ $3 |\tneuve rollback $3$" "$log" | tail -n 1)',
+	'if [ -z "$last" ]; then',
+	'	mark=$(git --git-dir="$outbox" config --local --get "neuve.$2.forwarded")',
+	'	[ "${mark#locked }" != "$mark" ] && [ -f "$log" ] && [ ! -L "$log" ] || exit 1',
+	lockedOffset,
+	'	last="locked $offset"',
+	'	[ "$(git --git-dir="$outbox" show-ref --verify --hash "$2")" = "$3" ] || exit 1',
+	'fi',
 	'git --git-dir="$outbox" config "neuve.$2.forwarded" "$last"',
+	'pending=$3',
+	clearForce,
 ].join("\n");
 
 /** The file calls that can change what a clone's working tree holds. */
@@ -541,7 +748,7 @@ export type TeardownOptions = {
 	chat: number;
 	admit?: AdmitIsolate;
 	lanes?: Lanes;
-	container?: string;
+	container?: Container;
 	/** The runtime can't be asked, so only what the host holds of the isolate is cleaned up. */
 	absent?: boolean;
 	/** With `absent`, as a delete asks: once every chat's work is saved, the VMs are left to the runtime's own tooling and the host's lists of their clones go. */
@@ -583,6 +790,18 @@ async function sentSnapshot(project: string, channel: string, chat: number, cwd:
 	return { head, snapshot };
 }
 
+const controllerCleanups = new SharedWork<Teardown, unknown>();
+
+/** A failed exit check keeps its place for the next cleanup of this guest. */
+type ControllerPlace = { place: AgentPlace; waiting: boolean };
+const controllerPlaces = new Map<string, ControllerPlace>();
+
+async function releaseControllerPlace(key: string, held?: ControllerPlace) {
+	if (!held || controllerPlaces.get(key) !== held) return;
+	controllerPlaces.delete(key);
+	await held.place.release();
+}
+
 /**
  * Tears down a chat's isolate. First the work of each folder cloned into it leaves through the door
  * as a snapshot commit on its HEAD, when it holds uncommitted work, a HEAD no branch in the project
@@ -601,9 +820,23 @@ async function sentSnapshot(project: string, channel: string, chat: number, cwd:
  * deleted. The teardown with the container back replaces that snapshot with the VM's own. A folder whose unlanded commits came without their working tree, or whose work holds a
  * submodule, keeps the chat's refs too, since only the VM has the rest.
  */
-export async function teardown({ root, channel, project, chat, lanes, admit, container = localContainer, absent = false, left = false, log, signal }: TeardownOptions): Promise<Teardown> {
+export async function teardown(options: TeardownOptions): Promise<Teardown> {
+	if (options.absent || !isolateRuntime(options.container).kvm) return teardownGuest(options);
+	const { outcome } = await controllerCleanups.run({
+		scope: options.root, key: isolateName(options.channel, options.chat),
+		...(options.signal ? { signal: options.signal } : {}),
+		run: async signal => ({ kind: "succeeded", value: await teardownGuest({ ...options, signal }) }),
+	});
+	if (outcome.kind === "failed") throw outcome.error;
+	return outcome.value;
+}
+
+async function teardownGuest(
+	{ root, channel, project, chat, lanes, admit, container = localContainer, absent = false, left = false, log, signal }: TeardownOptions,
+	worker?: { forced: Set<number>; retain(place: AgentPlace): void },
+): Promise<Teardown> {
 	const name = isolateName(channel, chat);
-	const mirror = mirrorOf(root, project);
+	const mirror = mirrorOf(root, project, container, name);
 	/** The submodule mirrors this teardown saved into, whose chat refs go with the project's. */
 	const touched = new Set<string>();
 	const started = performance.now();
@@ -611,15 +844,60 @@ export async function teardown({ root, channel, project, chat, lanes, admit, con
 	const { cli } = runtime;
 	const inspect = () => runtime.state(name, channel, chat, argv => run(argv, undefined, signal));
 	let state = absent ? undefined : await inspect();
+	const key = join(root, name);
+	const retained = !worker && runtime.kvm && !absent ? controllerPlaces.get(key) : undefined;
+	if (state === "stopped" || state === "missing") await releaseControllerPlace(key, retained);
 	const place = state && state !== "missing" && state !== "running"
-		? await admit?.({ chat, folder: project, command: `${container} start ${name}`, signal: signal ?? new AbortController().signal })
+		? await admit?.({ chat, folder: project, command: `${runtime.name} start ${name}`, signal: signal ?? new AbortController().signal })
 		: undefined;
-	await using _place = place && { [Symbol.asyncDispose]: async () => place.release() };
+	const { noteForced, forcedExit, stopGuest } = guestStops(runtime, channel, log, worker?.forced);
+	let needsExitCheck = false;
+	await using _place = { async [Symbol.asyncDispose]() {
+		if (needsExitCheck) {
+			const after = await inspect().catch(() => undefined);
+			if (after !== "stopped" && after !== "missing") {
+				log("warn", "isolate.stop.failed", { chat, isolate: name, message: "Could not confirm guest exit during teardown." });
+				if (worker) return place && worker.retain(place);
+				const held = place ? { place, waiting: false } : controllerPlaces.get(key);
+				if (!held || held.waiting) return;
+				// A direct cleanup has no worker to retry the stop. Wait for the pinned guest, even after cancellation.
+				held.waiting = true;
+				controllerPlaces.set(key, held);
+				void run([...cli, "wait", name]).then(result => {
+					if (result.code !== 0 && !runtime.missing(result.stderr)) throw new Error(result.stderr || "Guest exit unknown");
+					return releaseControllerPlace(key, held);
+				}).catch(error => {
+					held.waiting = false;
+					log("warn", "isolate.stop.wait.failed", { chat, isolate: name, message: String(error) });
+				});
+				return;
+			}
+		}
+		await releaseControllerPlace(key, retained);
+		await place?.release();
+	} };
 	// A stopped guest can disappear or be replaced while its snapshot waits for capacity.
 	if (place) state = await inspect();
 	if (state !== "missing") {
-		if (!absent && state !== "running") await must([...cli, "start", name], undefined, signal);
-		const stop = async () => { if (!absent) await must([...cli, "stop", "--time", "1", name], undefined, signal); };
+		needsExitCheck = runtime.kvm && !absent;
+		if (!absent && state !== "running") {
+			try {
+				await guestCall(runtime, ["start", name], place, signal);
+			} catch (error) {
+				if (error instanceof ForcedStop) {
+					noteForced(chat);
+					needsExitCheck = false;
+				}
+				throw error;
+			}
+		}
+		let stopAttempted = false;
+		const stop = async () => {
+			if (absent || stopAttempted) return;
+			stopAttempted = true;
+			await stopGuest(chat, signal);
+			needsExitCheck = false;
+		};
 		const kept = async (reason: string) => {
 			log("warn", "isolate.kept", { chat, isolate: name, reason, ms: Math.round(performance.now() - started) });
 			await stop();
@@ -648,9 +926,9 @@ export async function teardown({ root, channel, project, chat, lanes, admit, con
 					saves.push({ cwd, branch: "", ref, snapshot: sent.snapshot, restored: "", repository: project });
 					continue;
 				}
-				for (const module of await submodules(project, mirror, async () => (await source(project, lanes, cwd)).commit, missing, signal)) {
+				for (const module of await submodules(project, mirror, async () => (await source(project, lanes, cwd, typeof container === "object")).commit, missing, signal)) {
 					const clone = `${cwd}/${module.path}`;
-					await seed(module, signal);
+					await seed(module, typeof container === "object", signal);
 					touched.add(module.mirror);
 					const saved = await run([...cli, "exec", name, "sh", "-c", SNAPSHOT_SCRIPT, "sh", clone, `${MIRROR}/modules/${module.name}`], undefined, signal);
 					if (saved.code !== 0) return await kept(`Its clone of ${clone} ${saved.code === 3 ? saved.stderr.trim() : `could not be saved: ${saved.stderr.trim() || `exit ${saved.code}`}`}.`);
@@ -678,6 +956,21 @@ export async function teardown({ root, channel, project, chat, lanes, admit, con
 				if (!head || !snapshot) {
 					log("warn", "isolate.clone.gone", { chat, isolate: name, cwd });
 					continue;
+				}
+				const push = pushBranch(lanes, cwd);
+				if (push) {
+					const lane = `refs/heads/${push}`;
+					const queued = await run([...cli, "exec", name, "sh", "-c", QUEUED_PUSH, "sh", cwd, head, lane], undefined, signal);
+					if (queued.code !== 0 || queued.stderr.trim()) return await kept(`Its clone of ${cwd} could not check its queued push.`);
+					const [target, tip] = queued.stdout.trim().split(" ");
+					// The controller can already hold a forwarded tip outside the guest's mirror.
+					if (target === lane) {
+						const held = tip && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(tip) && await run([
+							"env", "GIT_NO_LAZY_FETCH=1", "git", "-C", project, "--no-replace-objects", "for-each-ref", "--count=1",
+							`--contains=${tip}`, "refs/heads", "refs/remotes", "refs/tags",
+						], undefined, signal);
+						if (!held || held.code !== 0 || !held.stdout.trim()) return await kept(`Its clone of ${cwd} may hold the only copy of a queued push to ${push}.`);
+					}
 				}
 				const pushed = await receiveFromIsolate({
 					isolate: name, clone: cwd, container, repository: mirror, chat: agentName(channel, chat, cwd), revision: snapshot,
@@ -727,17 +1020,22 @@ export async function teardown({ root, channel, project, chat, lanes, admit, con
 		}
 		const deleted = !absent ? await run([...cli, ...runtime.remove(name)], undefined, signal) : { code: 0, stderr: "" };
 		if (deleted.code !== 0 && !runtime.missing(deleted.stderr)) {
-			await stop().catch(() => {});
+			if (forcedExit(chat, deleted.code)) needsExitCheck = false;
+			else await stop().catch(() => {});
 			throw new Error(`container delete failed: ${deleted.stderr.trim() || `exit ${deleted.code}`}`);
 		}
+		needsExitCheck = false;
 	}
-	for (const repository of [project, ...[mirror, ...touched].filter((each) => existsSync(each))]) {
+	// A hosted mirror leaves as a whole. A retry can meet a partially removed bare repository.
+	const shared = !absent && typeof container === "object" ? [] : [mirror, ...touched].filter((each) => existsSync(each));
+	for (const repository of [project, ...shared]) {
 		const refs = await must(["git", "-C", repository, "for-each-ref", "--format=%(refname)",
 			// The VM's clones borrow what its own refs in the mirror hold, so those stay with it.
 			chatRefsPattern(channel, chat), ...(absent ? [] : [`refs/neuve/isolates/${name}`, `refs/neuve/isolates/${name}-*`])], undefined, signal);
 		for (const ref of refs.split("\n").filter(Boolean)) await must(["git", "-C", repository, "update-ref", "-d", ref], undefined, signal);
 	}
 	if (absent) return { kept: `Its VM can only be removed with ${runtime.name}, which isn't running.`, saved: true };
+	if (typeof container === "object") await rm(mirror, { recursive: true, force: true });
 	await rm(clonesOf(root, name), { force: true });
 	log("info", "isolate.torn.down", { chat, isolate: name, ms: Math.round(performance.now() - started) });
 	return {};
@@ -815,27 +1113,65 @@ export async function teardownChannel(options: Omit<TeardownOptions, "chat">): P
 }
 
 /** The chats whose isolates `channel` has, by its VMs' labels; with `running`, only those running. */
-async function channelChats(channel: string, container: string, running: boolean, signal?: AbortSignal): Promise<number[]> {
+async function channelChats(channel: string, container: Container, running: boolean, signal?: AbortSignal, log?: Log): Promise<number[]> {
 	const runtime = isolateRuntime(container);
 	const listed = await runtime.list(args => must([...runtime.cli, ...args], undefined, signal), channel);
 	return listed.flatMap(({ configuration: { id, labels }, status }) => {
 		const chat = labels["neuve.chat"];
 		if (labels["neuve.channel"] !== channel || !chat || !/^[1-9]\d*$/.test(chat) || !Number.isSafeInteger(Number(chat))) return [];
-		if (id !== isolateName(channel, Number(chat)) || (running && status.state !== "running")) return [];
+		if (id !== isolateName(channel, Number(chat))) return [];
+		if (runtime.kvm && status.state === "unavailable") {
+			log?.("warn", "isolate.recover.unavailable", { chat: Number(chat), isolate: id });
+		}
+		if (running && status.state !== "running") return [];
 		return [Number(chat)];
 	});
 }
 
-export function isolates({ root, channel, project, lanes, shared = [], container = localContainer, ping = PING_INTERVAL, door, admit, checkCommand, neuve, log }: IsolateOptions): Isolates {
+class InvalidGuest extends Error {}
+export class UnrecoveredPush extends Error {}
+class ForcedStop extends Error {}
+
+function guestStops(runtime: ReturnType<typeof isolateRuntime>, channel: string, log: Log, forced?: Set<number>) {
+	function noteForced(chat: number) {
+		forced?.add(chat);
+		log("warn", "isolate.stop.forced", { chat, isolate: isolateName(channel, chat) });
+	}
+
+	/** KVM exit 4 confirms exit after escalation. Release its place but fail this worker's receipt. */
+	function forcedExit(chat: number, code: number) {
+		if (!runtime.kvm || code !== 4) return false;
+		noteForced(chat);
+		return true;
+	}
+
+	async function stopGuest(chat: number, signal?: AbortSignal, args = ["stop", "--time", "1", isolateName(channel, chat)]) {
+		const command = [...runtime.cli, ...args];
+		const result = await run(command, undefined, signal);
+		if (forcedExit(chat, result.code)) return false;
+		checked(command, result);
+		return true;
+	}
+
+	return { noteForced, forcedExit, stopGuest };
+}
+
+export function isolates({ root, channel, project, lanes, shared = [], container = localContainer, ping = PING_INTERVAL, door, admit, checkCommand, planRef, neuve, log }: IsolateOptions): Isolates {
 	const runtime = isolateRuntime(container);
 	const { cli } = runtime;
-	const unavailable = "This chat's isolate could not start, so nothing ran. " + (container === "docker"
+	const forced = new Set<number>();
+	const { noteForced, stopGuest } = guestStops(runtime, channel, log, forced);
+
+	const hosted = typeof container === "object";
+	const unavailable = (error: unknown) => error instanceof UnrecoveredPush ? `Nothing ran. ${error.message}`
+		: "This chat's isolate could not start, so nothing ran. " + (hosted
+		? "Check the hosted VM runtime." : container === "docker"
 		? "Check local Docker, Kata Containers and KVM."
 		: "Apple's container has to be running: container system start");
 	let pushLog: ReturnType<typeof pushOutcomeLog> | undefined;
 	const image = `neuve-isolate:${digest(IMAGE)}`;
 	const server = `${digest(SERVER + SHIM)}.js`;
-	const mirror = mirrorOf(root, project);
+	const mirrorFor = (name: string) => mirrorOf(root, project, container, name);
 	const preparing = new SharedWork<void, unknown>();
 	const tearing = new SharedWork<Teardown, unknown>();
 	let fetching = Promise.resolve();
@@ -846,12 +1182,16 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 	 * Makes the image, the server script and the mirror ready: one run shared by every start that
 	 * needs it, which ends when the last start waiting on it leaves.
 	 */
-	const prepare = async (signal: AbortSignal) => {
-		const { outcome } = await preparing.run({ scope: "isolate", key: "prepare", signal, run: async (shared) => {
-			await prepareOnce(shared);
+	const once = async (key: string, signal: AbortSignal, prepare: (shared: AbortSignal) => Promise<void>) => {
+		const { outcome } = await preparing.run({ scope: "isolate", key, signal, run: async (shared) => {
+			await prepare(shared);
 			return { kind: "succeeded", value: undefined };
 		} });
 		if (outcome.kind === "failed") throw outcome.error;
+	};
+	const prepare = async (mirror: string, signal: AbortSignal) => {
+		await once("image", signal, prepareOnce);
+		await once(mirror, signal, shared => prepareMirror(mirror, shared));
 	};
 	const prepareOnce = async (signal: AbortSignal) => {
 		const serverFile = join(root, "server", server);
@@ -863,7 +1203,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			await writeFile(temporary, SERVER);
 			await rename(temporary, serverFile);
 		}
-		if ((await run([...cli, "image", "inspect", image], undefined, signal)).code !== 0) {
+		if (!runtime.kvm && (await run([...cli, "image", "inspect", image], undefined, signal)).code !== 0) {
 			const recipe = join(root, "image", digest(IMAGE));
 			await mkdir(recipe, { recursive: true });
 			await writeFile(join(recipe, "Containerfile"), IMAGE);
@@ -871,28 +1211,19 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			await must(runtime.build(image, recipe), undefined, signal);
 			log("info", "isolate.image", { image, ms: Math.round(performance.now() - started) });
 		}
-		if (!existsSync(mirror)) {
-			await mkdir(join(root, "mirrors"), { recursive: true });
-			await must(["git", "init", "--bare", "--quiet", mirror], undefined, signal);
-			// Clones borrow the mirror's objects, so it must never drop one.
-			await must(["git", "-C", mirror, "config", "gc.pruneExpire", "never"], undefined, signal);
-		}
 	};
 
 	/**
 	 * Fetches `refspecs` from the host folder `from` into the mirror, one fetch at a time. Once
 	 * `signal` aborts, its caller stops waiting and its fetch is killed or never starts.
 	 */
-	const fetchInto = (from: string, signal: AbortSignal, ...refspecs: string[]) => {
+	const fetchInto = (mirror: string, from: string, signal: AbortSignal, ...refspecs: string[]) => {
 		const next = fetching.then(() => signal.aborted ? undefined : must([
-			"git", "-C", mirror, "-c", "core.hooksPath=/dev/null", "fetch", "--quiet", "--no-tags", from, ...refspecs,
+			"git", "-C", mirror, "-c", "core.hooksPath=/dev/null", "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", from, ...refspecs,
 		], undefined, signal).then(() => undefined));
 		fetching = next.catch(() => undefined);
 		return until(next, signal);
 	};
-	/** Brings `folder`'s commit and the project's branches into the mirror. */
-	const fetch = (folder: string, name: string, signal: AbortSignal) =>
-		fetchInto(folder, signal, `+HEAD:refs/neuve/isolates/${name}`, "+refs/heads/*:refs/heads/*");
 
 	/** The snapshot an earlier isolate left under `key`, and the commit it was saved on. */
 	const saved = async (key: string) => {
@@ -924,9 +1255,11 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 	class Isolate {
 		readonly link = new Link(randomUUID());
 		readonly name: string;
+		readonly mirror: string;
 		calls = 0;
 		#server?: Bun.Subprocess<"pipe", "pipe", "pipe">;
 		#clones = new Set<string>();
+		#unheld = new Set<string>();
 		#queue: Promise<unknown> = Promise.resolve();
 		#stopping = false;
 		#place: AgentPlace | undefined;
@@ -934,6 +1267,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 
 		constructor(readonly chat: ConversationId) {
 			this.name = isolateName(channel, chat);
+			this.mirror = mirrorFor(this.name);
 		}
 
 		/** Aborted when the isolate is cut off. */
@@ -960,9 +1294,10 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			this.link.detach();
 		}
 
-		/** Runs `work` once every start, stop and teardown queued before it has ended. */
-		serial<T>(work: () => Promise<T>): Promise<T> {
-			return this.#serial(work);
+		teardown(signal: AbortSignal) {
+			return this.#serial(() => teardownGuest({
+				root, channel, project, chat: this.chat, ...(admit ? { admit } : {}), ...(lanes ? { lanes } : {}), container, log, signal,
+			}, { forced, retain: place => { this.#place = place; } }));
 		}
 
 		#serial<T>(work: () => Promise<T>): Promise<T> {
@@ -975,18 +1310,37 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			if (!existingOnly && !this.#stopping && this.link.attached && this.#clones.has(cwd)) return Promise.resolve();
 			return this.#serial(async () => {
 				if (!existingOnly && this.link.attached && this.#clones.has(cwd)) return;
+				if (hosted && !existingOnly) {
+					// The service owns the checkout. A restored chat can only select a lane it holds there.
+					if (await realpath(project) !== project || !(await lstat(join(project, ".git"))).isDirectory())
+						throw new Error("The hosted project must be its own checkout.");
+					if (cwd !== project) {
+						const lane = laneAt(lanes, cwd);
+						if (!lane || resolve(cwd) !== cwd || (existsSync(cwd) && await realpath(cwd) !== cwd)
+							|| (await neuve?.lane(this.chat, cwd))?.branch !== lane.branch)
+							throw new Error("The hosted chat does not hold this work lane.");
+					}
+				}
 				const started = performance.now();
 				const signal = AbortSignal.any([this.#cut.signal, closing.signal]);
-				const place = this.#place ?? await admit?.({ chat: this.chat, folder: project, command: `${container} exec ${this.name}`, signal });
-				let state: string;
+				const place = this.#place ?? await admit?.({ chat: this.chat, folder: project, command: `${runtime.name} exec ${this.name}`, signal });
+				let state: string | undefined;
 				try {
 					signal.throwIfAborted();
 					state = await this.#state(signal);
 					if (state === "missing" && existingOnly) throw new FileReadError(410, "The chat's isolate is gone");
-					if (state === "missing") await this.#create(signal);
-					else if (state !== "running") await must([...cli, "start", this.name], undefined, signal);
+					if (state === "missing") await this.#create(signal, place);
+					else if (state !== "running") await guestCall(runtime, ["start", this.name], place, signal);
 					this.#place = place;
 				} catch (error) {
+					if (error instanceof ForcedStop) {
+						noteForced(this.chat);
+						this.#place = undefined;
+					} else if (runtime.kvm && state === "stopped") {
+						// A failed boot may leave QEMU running if its cleanup could not confirm exit.
+						const after = await this.#state(signal).catch(() => undefined);
+						this.#place = after === "missing" || after === "stopped" ? undefined : place;
+					}
 					// A later inspection failure does not release a VM still serving another call.
 					if (!this.#place) await place?.release();
 					throw error;
@@ -995,11 +1349,13 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					try {
 						if (state !== "missing") await runtime.verify(this.name, args => must([...cli, ...args], undefined, signal));
 					} catch (error) {
-						await must([...cli, "stop", "--time", "1", this.name], undefined, signal).then(() => this.#release(), () => {});
+						await stopGuest(this.chat, signal).then(() => this.#release(), failure => {
+							log("warn", "isolate.stop.failed", { chat: this.chat, isolate: this.name, message: String(failure) });
+						});
 						throw error;
 					}
 					// A VM made by an earlier build lacks this build's server script.
-					await prepare(signal);
+					await prepare(this.mirror, signal);
 					this.#open();
 				}
 				if (existingOnly) return;
@@ -1014,21 +1370,30 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		}
 
 		#state(signal: AbortSignal): Promise<string> {
-			return runtime.state(this.name, channel, this.chat, argv => run(argv, undefined, signal));
+			return runtime.state(this.name, channel, this.chat, async argv => {
+				const result = await run(argv, undefined, signal);
+				// The KVM launcher reserves exit 3 for a retained guest whose identity cannot be verified.
+				if (runtime.kvm && result.code === 3) throw new InvalidGuest(result.stderr.trim());
+				return result;
+			});
 		}
 
-		async #create(signal: AbortSignal): Promise<void> {
-			await prepare(signal);
+		async #create(signal: AbortSignal, place?: AgentPlace): Promise<void> {
+			await prepare(this.mirror, signal);
 			const mounts = [
-				{ source: mirror, target: MIRROR },
+				{ source: this.mirror, target: MIRROR },
 				{ source: join(root, "server"), target: SERVER_DIR },
 				...shared.filter(({ source }) => existsSync(source)),
-			].flatMap(({ source, target }) => ["-v", `${source}:${target}:ro`]);
-			await runtime.create(root, [
-				"--name", this.name, "--memory", MEMORY,
-				"--label", `neuve.channel=${channel}`, "--label", `neuve.chat=${this.chat}`,
-				...mounts, image, "sleep", "infinity",
-			], (args, cleanup) => must([...cli, ...args], undefined, cleanup ?? signal));
+			];
+			await runtime.create(root, { name: this.name, memory: MEMORY, channel, chat: this.chat, image, mounts },
+				async (args, cleanup) => {
+					if (!runtime.kvm || !cleanup) return guestCall(runtime, args, place, cleanup ?? signal);
+					// A failed creation keeps its place until removal confirms the new guest exited.
+					this.#place = place;
+					await stopGuest(this.chat, cleanup, args);
+					this.#place = undefined;
+					return "";
+				});
 			log("info", "isolate.create", { chat: this.chat, isolate: this.name, image, runtime: runtime.name });
 		}
 
@@ -1175,11 +1540,21 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		 */
 		async #clone(cwd: string, signal: AbortSignal): Promise<boolean> {
 			const there = (await run([...cli, "exec", this.name, "test", "-e", `${cwd}/.git`], undefined, signal)).code === 0;
+			const plan = hosted && cwd !== project && planRef?.(this.chat, cwd);
+			if (there && plan) await fetchInto(this.mirror, project, signal, `+${plan}:${plan}`);
+			const push = pushBranch(lanes, cwd);
+			const forward = door?.outbox;
+			if (there && push && forward) {
+				const output: PushLine[] = [];
+				await this.#queuePush(cwd, () => this.#forwardOutbox(cwd, { resume: push }, output, forward));
+				this.#keepPushText(cwd, output);
+				signal.throwIfAborted();
+			}
 			const found = await saved(snapshotKey(lanes, channel, this.chat, cwd));
 			if (there && !found) return false;
 			// A clone restored from that snapshot holds its work, so the snapshot is not left behind.
 			if (there && (await run([...cli, "exec", this.name, "cat", `${cwd}/.git/neuve-restored`], undefined, signal)).stdout === found!.snapshot) return false;
-			const { from, commit, branch, config } = await source(project, lanes, cwd);
+			const { from, commit, branch, config } = await source(project, lanes, cwd, hosted);
 			const behind = found && (await run(["git", "-C", project, "merge-base", "--is-ancestor", commit, found.head])).code !== 0;
 			if (found && behind) {
 				log("warn", "isolate.snapshot.behind", { ref: found.ref, snapshot: found.snapshot, commit });
@@ -1189,21 +1564,24 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			const restore = found && !behind ? found : undefined;
 			const author = await Promise.all(["user.name", "user.email"].map(async (key) =>
 				(await run(["git", "-C", config, "config", "--get", key])).stdout.trim()));
-			await prepare(signal);
-			await fetch(from, this.name, signal);
+			const { mirror } = this;
+			await prepare(mirror, signal);
+			const heads = hosted ? [] : ["+refs/heads/*:refs/heads/*"];
+			if (plan) heads.push(`+${plan}:${plan}`);
+			if (hosted && branch && plan !== `refs/heads/${branch}`) heads.push(`+${commit}:refs/heads/${branch}`);
+			await fetchInto(mirror, from, signal, `+${hosted ? commit : "HEAD"}:refs/neuve/isolates/${this.name}`, ...heads);
 			let published: Parameters<typeof cloneScript>[1];
-			const push = pushBranch(lanes, cwd);
 			if (push) {
 				const tracking = `refs/remotes/origin/${push}`;
 				const { stdout } = await run(["git", "-C", project, "rev-parse", "--verify", "--quiet", `${tracking}^{commit}`], undefined, signal);
 				const tip = stdout.trim();
 				if (tip) {
-					await fetchInto(project, signal, `+${tip}:${tracking}`);
+					await fetchInto(mirror, project, signal, `+${tip}:${tracking}`);
 					published = { branch: push, tip };
 				}
 			}
 			// The isolate's own ref keeps the snapshot in the mirror while the clone borrows it.
-			if (restore) await fetchInto(project, signal, `+${restore.ref}:refs/neuve/isolates/${this.name}`);
+			if (restore) await fetchInto(mirror, project, signal, `+${restore.ref}:refs/neuve/isolates/${this.name}`);
 			// Each submodule the person set up is cloned from its mirror, at the commit the folder's
 			// commit names, or with the snapshot saved beside the folder's; one the person's repository
 			// lacks the commit of is left uncloned.
@@ -1211,7 +1589,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			const inner: (Submodule & { start: string; snapshot: string })[] = [];
 			const missing = (submodule: string) => log("warn", "isolate.submodule.skipped", { chat: this.chat, isolate: this.name, cwd, submodule });
 			for (const module of await submodules(project, mirror, async () => start, missing, signal)) {
-				await seed(module, signal);
+				await seed(module, hosted, signal);
 				const snapshot = restore ? (await run(["git", "-C", module.repository, "rev-parse", "--verify", "--quiet", `${restore.ref}^{commit}`], undefined, signal)).stdout.trim() : "";
 				const linked = snapshot ? `${snapshot}^1` : (await must(["git", "-C", project, "rev-parse", `${start}:${module.path}`], undefined, signal));
 				// The isolate's own ref keeps that commit in the mirror while the clone borrows it.
@@ -1536,7 +1914,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					if (!ready.value) throw new Error("The isolate has no clone for this chat.");
 				} catch (error) {
 					log("error", "isolate.unavailable", { chat: this.chat, isolate: this.name, method: "executor", message: String(error) });
-					return ws.close(1011, unavailable);
+					return ws.close(1011, unavailable(error));
 				}
 				if (ws.data.closed) return;
 				const child = Bun.spawn([...cli, "exec", "--interactive", this.name, "codex", "exec-server", "--listen", "stdio"], {
@@ -1816,6 +2194,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			try {
 				await this.#loadPushOutcomes();
 				const started = performance.now();
+				const { mirror } = this;
 				const result = await receiveFromIsolate({
 					isolate: this.name, clone: cwd, container, repository: mirror,
 					chat: agentName(channel, this.chat, cwd),
@@ -1831,7 +2210,8 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				if (after !== undefined) await door.arrived({ ...result, chat: this.chat, cwd, mirror, after });
 				stage = "outbox";
 				signal.throwIfAborted();
-				if (after !== undefined && door.outbox) await this.#forwardOutbox(cwd, after, output, door.outbox);
+				if (after !== undefined && door.outbox) await this.#forwardOutbox(cwd, { head: after }, output, door.outbox);
+				signal.throwIfAborted();
 				stage = "work";
 				report(refusal);
 				await this.#pushWork(cwd);
@@ -1841,27 +2221,75 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					report(refusal ?? (stage === "receive"
 						? `\nYour commits did not reach the host:\n${reason}\n`
 						: `\nYour commits reached the door but were not brought into the host's project:\n${reason}\n`));
-				} else if (stage === "outbox") report(refusal);
+				} else if (stage === "outbox") {
+					if (error instanceof UnrecoveredPush) output.push({ text: `\nThe push is still queued. ${error.message}\n`, notify: true });
+					report(refusal);
+				}
 				await this.#dropWork(cwd);
 				throw error;
 			}
 		}
 
-		async #forwardOutbox(cwd: string, head: string, output: PushLine[], forward: (outbox: Outbox) => Promise<string[]>) {
+		async #forwardOutbox(cwd: string, scan: { head: string } | { resume: string }, output: PushLine[], forward: (outbox: Outbox) => Promise<string[]>) {
+			// Recheck pending rewrites as on restart. The live scan still has to handle fast-forwards.
+			if ("head" in scan && this.#unheld.has(cwd)) {
+				const branch = pushBranch(lanes, cwd);
+				if (!branch) throw new Error("Could not check the pending push before resuming the lane.");
+				await this.#forwardOutbox(cwd, { resume: branch }, output, forward);
+				this.#unheld.delete(cwd);
+			}
 			const signal = this.#cut.signal;
-			const result = await run([...cli, "exec", this.name, "sh", "-c", OUTBOX_SCRIPT, "sh", cwd, head], undefined, signal);
+			const resuming = "resume" in scan;
+			const args = resuming ? ["", `refs/heads/${scan.resume}`] : [scan.head, ""];
+			// A clone's pushes are serialized. Its mirror survives the worker and is read-only to the guest.
+			const marker = join(this.mirror, agentName(channel, this.chat, cwd) + ".refused");
+			let refused = await readFile(marker, "utf8").catch((error: NodeJS.ErrnoException) => {
+				if (error.code !== "ENOENT") throw error;
+				return "";
+			});
+			const clearRefusal = async (ref: string) => {
+				if (!refused.startsWith(ref + " ")) return;
+				await rm(marker, { force: true });
+				refused = "";
+			};
+			const result = await run([...cli, "exec", this.name, "sh", "-c", OUTBOX_SCRIPT, "sh", cwd, ...args, refused], undefined, signal);
 			if (result.code !== 0) {
 				log("warn", "isolate.outbox.unread", { chat: this.chat, cwd, stderr: result.stderr.trim() });
+				if (resuming) throw new UnrecoveredPush("Could not read the push outbox. Ask the operator to check it.");
 				output.push({ text: "\nCould not read the push outbox.\n" });
 				return;
 			}
 			if (!result.stdout.trim()) return;
+			const previousRefusal = refused;
 			const store = await Effect.runPromise(resolveStoreLocation(project)).catch(() => undefined);
 			const refusals = new Map<string, PushLine>();
+			const mark = async (ref: string, tip: string, lockedAt?: string) => {
+				const marked = await run([...cli, "exec", this.name, "sh", "-c", MARK_OUTBOX_SCRIPT, "sh", cwd, ref, tip, lockedAt ?? ""], undefined, signal);
+				if (marked.code !== 0) {
+					log("warn", "isolate.outbox.unmarked", { chat: this.chat, cwd, ref, stderr: marked.stderr.trim() });
+					if (resuming) throw new Error("Could not mark a pending force push as handled before resuming the lane.");
+				} else if (!lockedAt) await clearRefusal(ref);
+			};
 			const lines = await forward({
 				cwd,
 				chat: this.chat,
 				lines: result.stdout,
+				resuming,
+				hold: async (ref, tip) => {
+					if (refused === `${ref} ${tip}`) return true;
+					try {
+						await writeFile(marker + ".tmp", `${ref} ${tip}`, { mode: 0o600, flush: true });
+						await rename(marker + ".tmp", marker);
+						await using directory = await open(this.mirror, "r");
+						await directory.sync();
+						refused = `${ref} ${tip}`;
+						return true;
+					} catch (error) {
+						this.#unheld.add(cwd);
+						log("warn", "isolate.outbox.unheld", { chat: this.chat, cwd, ref, message: String(error) });
+						return false;
+					}
+				},
 				refused: async (reason) => {
 					if (refusals.has(reason)) return;
 					const text = `\n${boundPushOutput(redactNeuveOutput(reason, store ? [store.directory] : []), "", 1998)}\n`;
@@ -1873,25 +2301,32 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 						log("warn", "isolate.push.outcomes.unsaved", { chat: this.chat, cwd, message: String(error) });
 					}
 				},
+				recover: async (tip, branch) => {
+					const saved = await run([...cli, "exec", this.name, "sh", "-c", RECOVER_OUTBOX_SCRIPT, "sh", cwd, tip, branch], undefined, signal);
+					if (saved.code !== 0) throw new UnrecoveredPush(`Ask the operator to check ${branch}.`);
+				},
 				move: async (ref, expected, next) => {
 					const command = [...cli, "exec", this.name, "sh", "-c", MOVE_OUTBOX_SCRIPT, "sh", cwd, ref, expected, next ?? ""];
 					let moved = await run(command);
+					// The host can learn a teammate's commit while the guest is stopped. Fetch only
+					// the lane's tracking ref, never an object named by the guest.
 					if (moved.code === 2 && next) {
-						const tracking = `refs/remotes/origin/${ref.slice("refs/heads/".length)}`;
+						const tracking = `refs/remotes/origin/${resuming ? scan.resume : ref.slice("refs/heads/".length)}`;
 						try {
-							await fetchInto(project, closing.signal, `+${next}:${tracking}`);
+							await fetchInto(this.mirror, project, closing.signal, `+${tracking}:${tracking}`);
 							moved = await run(command);
 						} catch (error) {
 							log("warn", "isolate.outbox.reset.failed", { chat: this.chat, cwd, ref, message: String(error) });
 						}
 					}
 					if (moved.code !== 0) log("debug", "isolate.outbox.not-moved", { cwd, ref, stderr: moved.stderr.trim() });
+					if (resuming && moved.code !== 0) throw new Error("Could not roll back a pending push before resuming the lane.");
+					if (moved.code === 0) await clearRefusal(ref);
 					return moved.code === 0;
 				},
-				mark: async (ref, tip) => {
-					const marked = await run([...cli, "exec", this.name, "sh", "-c", MARK_OUTBOX_SCRIPT, "sh", cwd, ref, tip], undefined, signal);
-					if (marked.code !== 0) log("warn", "isolate.outbox.unmarked", { chat: this.chat, cwd, ref, stderr: marked.stderr.trim() });
-				},
+				beginForce: async (ref, tip) =>
+					(await run([...cli, "exec", this.name, "sh", "-c", BEGIN_FORCE_SCRIPT, "sh", cwd, ref, tip, previousRefusal], undefined, signal)).code === 0,
+				mark,
 			}).catch((error: unknown) => {
 				output.push(...refusals.values());
 				throw error;
@@ -1911,6 +2346,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		 * chat's commit. When it can't be made or sent, the project's copy goes, so no stale work is read.
 		 */
 		async #pushWork(cwd: string): Promise<void> {
+			const { mirror } = this;
 			const signal = this.#cut.signal;
 			const ref = chatRefs(channel, this.chat, cwd).work;
 			const made = await run([...cli, "exec", this.name, "sh", "-c", WORK_SCRIPT, "sh", cwd], undefined, signal);
@@ -1928,13 +2364,18 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			if (held !== pushed.after) await must(["git", "-C", project, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", mirror, `+${ref}:${ref}`], undefined, signal);
 		}
 
+		/** The latest idle save includes earlier ones through each clone's push queue. */
+		saving?: Promise<void[]>;
+
 		/** Sends every clone's commits and working tree through the door, while the VM still runs. */
 		async pushAll(): Promise<void> {
 			if (!this.link.attached) return;
-			await Promise.all([...this.#clones].map((cwd) => this.push(cwd, {
+			const saving = this.saving = Promise.all([...this.#clones].map((cwd) => this.push(cwd, {
 				say: (text) => log("info", "isolate.push.output", { chat: this.chat, isolate: this.name, cwd, text: text.trim() }),
 			}, true)
 				.catch((error: unknown) => log("warn", "isolate.push.failed", { chat: this.chat, isolate: this.name, cwd, message: String(error) }))));
+			await saving;
+			if (this.saving === saving) this.saving = undefined;
 		}
 
 		async #release() {
@@ -1957,8 +2398,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 						if (await Promise.race([child.exited.then(() => true), Bun.sleep(STOP_WAIT).then(() => false)]) === false) child.kill();
 					}
 					// A server that died leaves its VM running, so the VM's own state decides.
-					if (await this.#state(this.#cut.signal) === "running") {
-						await must([...cli, "stop", "--time", "1", this.name], undefined, this.#cut.signal);
+					if (await this.#state(this.#cut.signal) === "running" && await stopGuest(this.chat, this.#cut.signal)) {
 						log("info", "isolate.stop", { chat: this.chat, isolate: this.name, ms: Math.round(performance.now() - started) });
 					}
 					await this.#release();
@@ -2000,7 +2440,9 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			} catch (error) {
 				if (error instanceof FileReadError) throw error;
 				log("error", "isolate.unavailable", { chat: target.chat, isolate: target.name, method, message: error instanceof Error ? error.message : String(error) });
-				return refused(unavailable);
+				return refused(error instanceof InvalidGuest
+					? "This chat’s guest could not be verified, so nothing ran. Its disk was kept. Ask the workspace operator to recover it."
+					: unavailable(error));
 			}
 			return await work();
 		} finally {
@@ -2078,12 +2520,36 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		async executor(cwd, chat) {
 			return isolate(chat).executor(cwd);
 		},
-		async close() {
+		async close(remainingMs = workerCloseTimeout()) {
 			closing.abort(new Error("the isolates were closed"));
 			for (const each of chats.values()) each.closeRelays();
-			await Promise.all([...chats.values()].map((each) => each.stop(true).catch((error: unknown) => {
-				log("warn", "isolate.stop.failed", { chat: each.chat, isolate: each.name, message: String(error) });
-			})));
+			// Guests stop in parallel. Reserve the other half for server exit, VM shutdown and the close receipt.
+			const wait = Math.max(0, Math.floor(remainingMs / 2));
+			const saveBy = AbortSignal.timeout(wait);
+			const stopBy = AbortSignal.timeout(Math.min(wait, STOP_WAIT));
+			const closeBy = runtime.kvm ? AbortSignal.timeout(Math.max(0, Math.floor(remainingMs))) : undefined;
+			const failures: string[] = [];
+			await Promise.all([...chats.values()].map(async (each) => {
+				const { saving } = each;
+				const pending = saving ? until(saving, saveBy) : until(each.settled(), stopBy);
+				await pending.catch(() => {
+					if (!saving) return each.cutOff("its final push stalled during shutdown");
+					const message = `Timed out saving the draft for chat ${each.chat}. Keep the guest disk and reopen the chat to retry the save.`;
+					failures.push(message);
+					each.cutOff(message);
+				});
+				try {
+					closeBy?.throwIfAborted();
+					const stopped = each.stop(true);
+					await (closeBy ? until(stopped, closeBy) : stopped);
+				} catch (error) {
+					if (closeBy?.aborted) each.cutOff("its guest did not stop in time");
+					log("warn", "isolate.stop.failed", { chat: each.chat, isolate: each.name, message: String(error) });
+					if (runtime.kvm) failures.push(`Could not confirm a clean stop for chat ${each.chat}. Keep the guest disk and verify its drafts.`);
+				}
+			}));
+			for (const chat of forced) failures.push(`Forced stop for chat ${chat}. Keep the guest disk and verify its drafts.`);
+			if (failures.length) throw new Error(failures.join(" "));
 		},
 		repository: project,
 		ref: (chat, cwd) => chatRefs(channel, chat, cwd).head,
@@ -2096,7 +2562,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				await target.stop(true);
 				// A push still running finishes first, so its commits arrive before the VM goes.
 				await target.settled();
-				const value = await target.serial(() => teardown({ root, channel, project, chat, ...(admit ? { admit } : {}), ...(lanes ? { lanes } : {}), container, log, signal: shared }));
+				const value = await target.teardown(shared);
 				await target.forget();
 				return { kind: "succeeded", value };
 			} });
@@ -2104,14 +2570,18 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			return outcome.value;
 		},
 		async recover() {
-			for (const chat of await channelChats(channel, container, true, closing.signal)) {
-				await must([...cli, "stop", "--time", "1", isolateName(channel, chat)], undefined, closing.signal);
-				log("info", "isolate.recovered", { chat, isolate: isolateName(channel, chat) });
+			for (const chat of await channelChats(channel, container, true, closing.signal, log)) {
+				if (await stopGuest(chat, closing.signal)) log("info", "isolate.recovered", { chat, isolate: isolateName(channel, chat) });
 			}
 		},
 		async landed(ref) {
-			await prepare(closing.signal);
-			await fetchInto(project, closing.signal, `+${ref}:${ref}`);
+			const targets = hosted ? (await channelChats(channel, container, false, closing.signal))
+				.filter(chat => planRef?.(chat) === ref).map(chat => isolateName(channel, chat)) : [""];
+			for (const name of targets) {
+				const mirror = mirrorFor(name);
+				await prepare(mirror, closing.signal);
+				await fetchInto(mirror, project, closing.signal, `+${ref}:${ref}`);
+			}
 		},
 	};
 }
