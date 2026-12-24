@@ -141,7 +141,7 @@ export function agentName(channel: string, chat: number, cwd: string): string {
 /** The micro-VM that holds a chat's isolate. */
 export const isolateName = (channel: string, chat: number) => `neuve-${digest(channel).slice(0, 12)}-${chat}`;
 /** A read-only project mirror exposes every object it has, including drafts. Hosted agents each get their own. */
-const mirrorOf = (root: string, project: string, container: Container, name: string) =>
+export const mirrorOf = (root: string, project: string, container: Container, name: string) =>
 	join(root, "mirrors", `${hostedContainer(container) ? name : digest(project)}.git`);
 /** Where the host lists the folders it cloned into an isolate, NUL-separated, so any process can tear it down. */
 const clonesOf = (root: string, isolate: string) => join(root, "clones", isolate);
@@ -815,11 +815,12 @@ async function sentAt(repository: string, ref: string) {
  * when the clone sent nothing, and `submodule` when its work holds one, whose own work only the VM
  * has. An unverified send still needs its mirror, even when the project holds an older copy.
  */
-async function sentSnapshot(project: string, mirror: string, refs: ReturnType<typeof chatRefs>, cwd: string, saved: string[], signal?: AbortSignal) {
+async function sentSnapshot(project: string, mirror: string, refs: ReturnType<typeof chatRefs>, cwd: string, saved: string[], left: boolean, signal?: AbortSignal) {
 	const git = ["env", "GIT_NO_LAZY_FETCH=1", "git", "-C", project, "--no-replace-objects"];
 	const commit = async (revision: string) => (await run([...git, "rev-parse", "--verify", "--quiet", `${revision}^{commit}`], undefined, signal)).stdout.trim();
 	const [head, work] = await Promise.all([commit(refs.head), commit(refs.work)]);
 	const current = head && work && await commit(`${work}^`) === head;
+	let earlier = "";
 	const makeSnapshot = (tree: string, parent: string, message: string) => must([
 		"env", "GIT_AUTHOR_NAME=Neuve", "GIT_AUTHOR_EMAIL=neuve@localhost", "GIT_COMMITTER_NAME=Neuve", "GIT_COMMITTER_EMAIL=neuve@localhost",
 		"GIT_AUTHOR_DATE=@0 +0000", "GIT_COMMITTER_DATE=@0 +0000",
@@ -845,15 +846,20 @@ async function sentSnapshot(project: string, mirror: string, refs: ReturnType<ty
 					// Older guests put a deterministic teardown snapshot on the head ref. An empty user commit there still needs saving.
 					if (name === refs.work || tip === await makeSnapshot(tree, parent, teardownSubject(cwd))) continue;
 				}
+				// Earlier moves retired the project ref only. Preserve that draft separately if the user later changed the lane.
+				if (left && !work && head === parent && name === refs.work && tip && await commit(tip) === tip) {
+					earlier = tip;
+					continue;
+				}
 			}
 			return "unverified" as const;
 		}
 	}
 	if (!head) return undefined;
-	// A send interrupted before the working tree arrived can still leave edits inside a submodule.
-	if (/^160000 /m.test(await must([...git, "ls-tree", "-r", current ? work : head], undefined, signal))) return "submodule" as const;
-	if (!current) return { head, snapshot: head };
-	const snapshot = await makeSnapshot(`${work}^{tree}`, head, sentSubject(cwd));
+	// A moved channel can have retired its work ref. A missing drive can interrupt the send with submodule edits still in the VM.
+	if (!(left && !work) && /^160000 /m.test(await must([...git, "ls-tree", "-r", current ? work : head], undefined, signal))) return "submodule" as const;
+	if (!current && !earlier) return { head, snapshot: head };
+	const snapshot = await makeSnapshot(`${earlier || work}^{tree}`, head, sentSubject(cwd));
 	return { head, snapshot };
 }
 
@@ -1007,7 +1013,7 @@ async function teardownGuest(
 				if (absent) {
 					const lane = left && laneAt(lanes, cwd);
 					const saved = lane ? [ref, snapshotRef(lane.branch), `refs/heads/${lane.branch}`] : [ref];
-					const sent = await sentSnapshot(project, mirror, chatRefs(channel, chat, cwd), cwd, saved, signal);
+					const sent = await sentSnapshot(project, mirror, chatRefs(channel, chat, cwd), cwd, saved, left, signal);
 					if (sent === "unverified") return await kept(`Work in its clone of ${cwd} reached the host but could not be verified in the project.`);
 					if (sent === "submodule") return await kept(`Its clone of ${cwd} holds a submodule, whose work waits in its VM for ${runtime.name}.`);
 					if (!sent) continue;

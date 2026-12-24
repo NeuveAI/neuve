@@ -20,7 +20,7 @@ import { Connection, hostedAuth, request } from "./client";
 import { frozen } from "./compute";
 import { config } from "./config";
 import { config as host, requireHostedIsolation, settleIsolates } from "./host-config";
-import { chatRefs, clonedFolders, teardown, teardownChannel, type Teardown } from "./isolate";
+import { chatRefs, clonedFolders, isolateName, mirrorOf, teardown, teardownChannel, type Teardown } from "./isolate";
 import { channelContainer, cleanupCheck, inventory, prepareVmRemoval } from "./vm-storage";
 import { acquireAgent } from "../../../packages/harness/src/budget/pool.ts";
 import { forkLane } from "./fork-origin";
@@ -269,9 +269,14 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 		if ((await git(cwd, ["merge", "--ff-only", "--quiet", sent])).status !== 0) { kept("the commits don't follow from it"); continue; }
 		// A folder already ahead of the commits keeps its own; their working tree would undo them.
 		const at = await git(cwd, ["rev-parse", "HEAD"]);
-		const current = at.stdout.trim() === sent && await commit(`${work}^`) === sent;
-		// The working tree is the folder's from here, so the chat's copy of it goes.
-		if (current && (await git(cwd, ["restore", `--source=${work}`, "--worktree", "--", "."])).status === 0) await git(record.project, ["update-ref", "-d", work]);
+		const draft = await commit(work);
+		const current = at.stdout.trim() === sent && draft && await commit(`${draft}^`) === sent;
+		// Retire only the exact draft restored here. A later send must still be checked against the project.
+		if (current && (await git(cwd, ["restore", `--source=${draft}`, "--worktree", "--", "."])).status === 0) {
+			const mirror = mirrorOf(join(config.home, "isolates"), record.project, channelContainer(record), isolateName(id, chat));
+			const drop = ["update-ref", "--no-deref", "-d", work, draft] as const;
+			if (!existsSync(mirror) || (await git(mirror, drop)).status === 0) await git(record.project, drop);
+		}
 		// A working tree not sent since the last commits stays in the VM.
 		log("info", "isolate.left", { channel: id, chat, path: cwd, ...(current ? {} : { stale: work }) });
 	}

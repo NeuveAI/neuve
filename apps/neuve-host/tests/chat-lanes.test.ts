@@ -903,6 +903,61 @@ test("a channel made with Apple's container carries on in the Mac's folders once
 	expect(git(plan, "status", "--porcelain", "--untracked-files=all")).toBe("");
 });
 
+test.each(["finished", "earlier move", "lane with submodule", "project with submodule", "newer send"])("delete after moving to the host keeps the right work (%s)", async scenario => {
+	const { home, project, record } = await local();
+	const user = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"];
+	const module = scenario.endsWith("submodule");
+	if (module) {
+		git(project, "update-index", "--add", "--cacheinfo", `160000,${git(project, "rev-parse", "HEAD")},graph`);
+		git(project, ...user, "commit", "-qm", "link the submodule");
+	}
+	catalog.write({ ...record, isolated: true });
+	const lane = owned(record, "build-part");
+	const cwd = scenario === "project with submodule" ? project : lane.path;
+	const refs = chatRefs(record.id, ROOT_CONVERSATION_ID, cwd);
+	const clones = join(home, "isolates", "clones");
+	await mkdir(clones, { recursive: true });
+	await writeFile(join(clones, isolateName(record.id, ROOT_CONVERSATION_ID)), `${cwd}\0`);
+	git(project, "update-ref", refs.head, lane.base);
+	const draft = async (text: string) => {
+		await writeFile(join(lane.path, "README.md"), text);
+		git(lane.path, "add", "README.md");
+		const tree = git(lane.path, "write-tree");
+		git(lane.path, "restore", "--source=HEAD", "--staged", "--worktree", "README.md");
+		return git(project, ...user, "commit-tree", tree, "-p", lane.base, "-m", `Work in ${lane.path}`);
+	};
+	const sent = module ? git(project, ...user, "commit-tree", "HEAD^{tree}", "-p", lane.base, "-m", "read only") : await draft("sent");
+	if (cwd !== project) git(project, "update-ref", refs.work, sent);
+	const mirror = join(home, "isolates", "mirrors", `${new Bun.CryptoHasher("sha256").update(project).digest("hex").slice(0, 16)}.git`);
+	git(project, "init", "-q", "--bare", mirror);
+	git(project, "push", "-q", mirror, "refs/neuve/agents/*:refs/neuve/agents/*");
+	const newer = scenario === "newer send" && await draft("not delivered");
+	if (newer) git(project, "push", "-q", "--force", mirror, `${newer}:${refs.work}`);
+	await leaveIsolates(record.id);
+	if (!module) {
+		expect(await readFile(join(lane.path, "README.md"), "utf8")).toBe("sent");
+		await writeFile(join(lane.path, "README.md"), "finished");
+		git(lane.path, ...user, "commit", "-qam", "finish on host");
+		git(project, "merge", "--ff-only", lane.branch);
+	}
+	if (!newer) expect(git(mirror, "for-each-ref", refs.work)).toBe("");
+	if (scenario === "earlier move") git(mirror, "update-ref", refs.work, sent);
+	if (newer) {
+		expect(git(mirror, "rev-parse", refs.work)).toBe(newer);
+		await expect(remove(record.id)).rejects.toThrow("could not be verified");
+		expect(git(mirror, "show", `${refs.work}:README.md`)).toBe("not delivered");
+		expect(catalog.owns(record.id)).toBe(true);
+		return;
+	}
+	await remove(record.id);
+	expect(catalog.owns(record.id)).toBe(false);
+	expect(git(mirror, "for-each-ref", refs.head, refs.work)).toBe("");
+	if (!module) expect(git(project, "show", "HEAD:README.md")).toBe("finished");
+	const snapshot = refs.head.replace("refs/neuve/agents/", "refs/neuve/snapshots/");
+	if (scenario === "earlier move") expect(git(project, "show", `${snapshot}:README.md`)).toBe("sent");
+	else expect(git(project, "for-each-ref", snapshot)).toBe("");
+});
+
 test("with Apple's container gone, archive and delete save what each chat sent and drop its refs, and a delete goes through, leaving the VMs, once no chat's work waits in one", async () => {
 	const { home, project } = await local();
 	Object.assign(config, { isolates: join(home, "isolates") });
