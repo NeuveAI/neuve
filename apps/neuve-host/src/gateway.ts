@@ -177,7 +177,8 @@ async function local(records = catalog.list()): Promise<Listing[]> {
 				const pull = pulls.current(repo, branch);
 				return pull?.state === "open" && pull.merge === "ready";
 			});
-			listing.plans = { ...record.plans, ...(ready ? { ready } : {}) };
+			const { resume: _, ...plans } = record.plans;
+			listing.plans = { ...plans, ...(ready ? { ready } : {}) };
 		}
 		listing.root = root;
 		if (repo) listing.repo = repo;
@@ -585,7 +586,7 @@ const localOps = new Set<HostRequest["op"]>([
 ]);
 
 /** Worker requests come from this host's own processes, never through the gateway. */
-const WORKER = new Set<string>(["worker", "freeze", "export", "release-vm"] satisfies WorkerRequest["op"][]);
+const WORKER = new Set<string>(["worker", "freeze", "export", "release-vm", "resume-agents"] satisfies WorkerRequest["op"][]);
 
 function authored(client: Client, claim?: string): string {
 	return client.local && claim !== undefined && isAgent(claim) ? claim : client.user;

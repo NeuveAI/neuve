@@ -15,7 +15,7 @@ function fixture() {
 	const submissions = new Map<string, Parameters<Channel["submitInput"]>[1]>();
 	const logs: string[] = [];
 	let observe: ((publication: { changes: readonly CommitChange[] }) => void) | undefined;
-	const state = { busy: false, busyOnSubmit: false, available: true, found: true, harnessGone: false };
+	const state = { busy: false, busyOnSubmit: false, available: true, paused: false, found: true, harnessGone: false };
 	const harness = {
 		subscribeCommits(listener: typeof observe) { observe = listener; return () => { observe = undefined; }; },
 		async conversation() {
@@ -52,9 +52,9 @@ function fixture() {
 			observe?.({ changes: [{ type: "submission", value: { id: 1, conversationId: chat, type: "input", status: "unanswered", reason: "aborted" } } as CommitChange] });
 		},
 		async open() {
-			const notes = pushNotes(isolates, () => state.available, (_, event) => { logs.push(event); });
+			const notes = pushNotes(isolates, () => state.available, (_, event) => { logs.push(event); }, () => state.paused);
 			const feed = await notes.feed(harness as unknown as Harness, submitInput);
-			return { idle: () => notes.onIdle(chat), close: feed.close };
+			return { idle: () => notes.onIdle(chat), close: feed.close, pending: feed.pending, resume: notes.resume };
 		},
 	};
 }
@@ -101,6 +101,29 @@ test.each(["archived", "stopped", "missing chat", "closed feed", "closed harness
 	await feed.idle();
 	expect(f.submissions.size).toBe(0);
 	expect(f.logs).toEqual([scenario === "closed harness" ? "isolate.push.note.failed" : "isolate.push.note.skipped"]);
+	await feed.close();
+});
+
+test.each(["waiting", "stopped"])("a paused push notice follows the chat on resume without stopping the guest again (%s)", async state => {
+	const f = fixture();
+	const feed = await f.open();
+	f.state.paused = true;
+	f.late.push(remote);
+	await feed.idle();
+	expect(f.submissions.size).toBe(0);
+	expect(f.waiting).toEqual([remote]);
+	expect(feed.pending()).toBe(true);
+	if (state === "stopped") {
+		f.stop();
+		expect(feed.pending()).toBe(false);
+	}
+	f.state.paused = false;
+	f.late.push(refused);
+	await Promise.all([feed.resume(), feed.resume()]);
+	expect(f.submissions.size).toBe(state === "stopped" ? 0 : 1);
+	expect(f.waiting).toEqual(state === "stopped" ? [remote] : []);
+	expect(f.late).toEqual([refused]);
+	expect(feed.pending()).toBe(false);
 	await feed.close();
 });
 

@@ -32,6 +32,10 @@ export function vmPreferences(): VmPreferences {
 	return vm.parse(saved().vm ?? {});
 }
 
+export function hostedAgentsPaused(): boolean {
+	return !!host.hosted && vmPreferences().enabled === false;
+}
+
 export function saveVmPreferences(patch: Partial<VmPreferences>): void {
 	save({ vm: vm.parse({ ...vmPreferences(), ...patch }) });
 }

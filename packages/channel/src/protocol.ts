@@ -480,7 +480,7 @@ export const AGENT_MODEL_TOOL = "set_agent_model";
  */
 export type AgentMessageArgs = { to: AgentRole; part?: string; text: string };
 
-export type PlanSummary = { branches: string[]; humanRequired?: number; waiting?: boolean };
+export type PlanSummary = { branches: string[]; humanRequired?: number; waiting?: boolean; resume?: true };
 
 export type Chat = {
 	id: ChatId;

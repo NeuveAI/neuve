@@ -568,14 +568,25 @@ export class Builds {
 		const branches: string[] = [];
 		let humanRequired = 0;
 		let waiting = false;
-		for (const { build } of Object.values(this.#document?.records ?? {})) {
+		// The host can wake a retired worker without opening every channel to inspect its build record.
+		let resume = this.options.hosted && (
+			!!this.#document?.messages.some(({ requestId, submission, message }) =>
+				submission === undefined && (requestId.startsWith(keptPrefix) || this.#active(message.build)))
+			|| !!this.#document?.mentions?.some(mention => "thread" in mention && mention.entry !== undefined
+				&& mention.agents.some(chat => mention.deliveries?.[chat] === undefined && this.#active(this.agent(chat)!.build)))
+		);
+		for (const { build, starts, revision } of Object.values(this.#document?.records ?? {})) {
+			if (this.options.hosted && !resume) {
+				resume = (revision !== undefined && build.state.kind === "delivered" && this.#active(build.state.to))
+					|| (this.#active(build.id) && Object.values(starts).some(start => isPendingStart(start.state)));
+			}
 			if (build.merged) continue;
 			if (build.branch) branches.push(build.branch);
 			humanRequired += build.review?.humanRequired ?? 0;
 			waiting ||= build.agents.some(agent => agent.state === "waiting");
 		}
-		if (branches.length || humanRequired || waiting) {
-			return { branches, ...(humanRequired ? { humanRequired } : {}), ...(waiting ? { waiting } : {}) };
+		if (branches.length || humanRequired || waiting || resume) {
+			return { branches, ...(humanRequired ? { humanRequired } : {}), ...(waiting ? { waiting } : {}), ...(resume ? { resume: true } : {}) };
 		}
 	}
 
