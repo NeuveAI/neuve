@@ -77,16 +77,12 @@ async function channelEntries(record: catalog.Listing, listed: Awaited<ReturnTyp
 	}));
 }
 
-export const suppliedPaths = (records: catalog.Listing[]) =>
-	new Set(records.flatMap(record => record.lane && !record.lane.hostCreated ? [record.project, record.lane.path] : [record.project]));
-
 /** One Git listing per project, including previous lane locations. Never size a tree during VM admission. */
 export async function worktreeInventory(measure: boolean): Promise<Inventory> {
 	const { outcome } = await reading.run({
 		scope: "worktree-storage", key: JSON.stringify([catalog.home, measure]),
 		run: async () => {
-			const records = catalog.list();
-			const supplied = suppliedPaths(records);
+			const { records, supplied } = catalog.storageChannels();
 			const active = await workspaceLanes();
 			const projects = new Map<string, Awaited<ReturnType<typeof gitWorktrees>>>();
 			const entries: Entry[] = [];
@@ -124,7 +120,7 @@ export async function worktreeStorage(): Promise<WorktreeStorage> {
 /** Called only under the existing channel claim, immediately before saving or removing a lane. */
 export async function selectedLane(record: catalog.Listing, key: string) {
 	if (record.hosted || record.compute || record.moving || !catalog.owns(record.id)) throw new Error("This channel is unavailable.");
-	const entries = await channelEntries(record, await gitWorktrees(record.project), await workspaceLanes(), suppliedPaths(catalog.list()), true);
+	const entries = await channelEntries(record, await gitWorktrees(record.project), await workspaceLanes(), catalog.storageChannels().supplied, true);
 	const selected = entries.find(entry => entry.item.key === key);
 	if (selected?.item.state !== "ready") throw new Error("The worktree changed or is in use. Refresh and check it again.");
 	return selected.lane;

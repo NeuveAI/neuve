@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import type { Models } from "@earendil-works/pi-ai";
 
-import { laneSnapshots } from "@ace/channel/external-lanes";
+import { checkoutSubject, laneSnapshots, legacySubject } from "@ace/channel/external-lanes";
 import type { GitCommand } from "@ace/channel/git";
 import type { Changes, ChannelInfo, ModelRef } from "@ace/channel/protocol";
 import { agentModels, available, choose, usable } from "@ace/channel/models";
@@ -32,7 +32,7 @@ import { checkout, git, workLanes } from "./projects";
 import { isInactive, type HostRequest, type VmCleanup, type WorktreeCleanup } from "./extension-protocol";
 import { failure, log } from "./log";
 import { stopLaneWorkspaces } from "./lane-workspace";
-import { selectedLane, suppliedPaths, worktreeInventory } from "./worktree-storage";
+import { selectedLane, worktreeInventory } from "./worktree-storage";
 
 export function parseModel(value: string): ModelRef {
 	const split = value.indexOf("/");
@@ -239,7 +239,7 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 	if (host.hosted) throw new Error("Hosted chats cannot move to host folders");
 	const record = catalog.read(id);
 	const lanes = catalog.paths(record).lanes;
-	const supplied = suppliedPaths(catalog.list());
+	const { supplied } = catalog.storageChannels();
 	for (const { chat, cwd } of await clonedFolders(join(config.home, "isolates"), id)) {
 		const { head, work } = chatRefs(id, chat, cwd);
 		const commit = async (ref: string) => {
@@ -420,7 +420,7 @@ async function disposeLanes(record: catalog.Listing): Promise<void> {
 		retained(folder, error);
 		return [];
 	});
-	const supplied = suppliedPaths(catalog.list());
+	const { supplied } = catalog.storageChannels();
 	for (const lane of lanes) {
 		if (supplied.has(lane.path) || !existsSync(lane.path)) continue;
 		try { await disposeLane(record, lane, "purge"); }
@@ -457,7 +457,13 @@ async function disposeLane(record: catalog.Listing, { name, path, branch, locked
 		const current = catalog.read(record.id);
 		catalog.write({ ...current, chatLanes: { ...current.chatLanes, [name]: { path, branch, base: head } } });
 	}
-	const snapshot = status.stdout.trim() ? await snapshotLane(record.project, path, branch, ref) : undefined;
+	const snapshot = status.stdout.trim() ? await snapshotLane(record.project, path, ref) : undefined;
+	if (!snapshot) {
+		const saved = await git(path, ["for-each-ref", "--format=%(subject)", ref]);
+		if (saved.status !== 0 || saved.stdout.trim() === legacySubject(branch)) {
+			throw new Error(`Check the earlier draft at ${ref} in Git before removing this worktree.`);
+		}
+	}
 	const removed = await git(record.project, ["worktree", "remove", ...(snapshot ? ["--force"] : []), "--", path], visible);
 	if (removed.status !== 0) {
 		if (snapshot) {
@@ -480,7 +486,7 @@ async function disposeLane(record: catalog.Listing, { name, path, branch, locked
  * on top of the lane's HEAD, built in a temporary index and kept at the worktree's own ref.
  * Re-adding the lane from its branch restores it. Ignored files are not kept.
  */
-async function snapshotLane(project: string, path: string, branch: string, ref: string): Promise<string> {
+async function snapshotLane(project: string, path: string, ref: string): Promise<string> {
 	const scratch = await mkdtemp(join(tmpdir(), "neuve-snapshot-"));
 	try {
 		const index = { GIT_INDEX_FILE: join(scratch, "index") };
@@ -507,7 +513,7 @@ async function snapshotLane(project: string, path: string, branch: string, ref: 
 		for (const treeish of [tree, "HEAD"]) {
 			if (/^160000 /m.test(await run(path, ["ls-tree", "-r", treeish]))) throw new Error("The lane holds a nested repository, so it was kept");
 		}
-		const commit = await run(path, ["commit-tree", tree, "-p", "HEAD", "-m", `Snapshot of ${branch} before its lane was removed`],
+		const commit = await run(path, ["commit-tree", tree, "-p", "HEAD", "-m", await checkoutSubject(path)],
 			["user.name=Neuve", "user.email=neuve@localhost"]);
 		// Created only when absent, so an earlier snapshot that was never restored is not replaced.
 		if ((await git(project, ["update-ref", ref, commit, ""])).status !== 0) {

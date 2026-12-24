@@ -168,6 +168,32 @@ test("cleanup keeps a worktree used as another channel’s project", async () =>
 	expect(git(catalog.read(other.id).project, "rev-parse", "--show-toplevel")).toBe(path);
 });
 
+test("a hidden channel's supplied worktree stays protected without exposing the channel", async () => {
+	const { home, project, record } = await local();
+	const { path, branch } = owned(record);
+	const { key } = (await mapped()).worktrees[0]!;
+	catalog.bind({ home, user: "another", local: true });
+	await assign(catalog.create(project, undefined, "hidden"), { name: "work", path });
+	catalog.bind({ home, user: "owner", local: true });
+	const { worktrees } = await mapped();
+	expect(worktrees.map(row => row.channel)).toEqual([record.name]);
+	expect(worktrees[0]?.state).toBe("external");
+	expect((await cleanup([key])).removed).toBe(0);
+	await archive(record.id, true);
+	expect(git(path, "branch", "--show-current")).toBe(branch);
+});
+
+test("a clean checkout never adopts an ambiguous draft from a deleted channel on prune", async () => {
+	const { project, record } = await local();
+	const { path, branch } = owned(record);
+	const ref = `refs/neuve/snapshots/${branch}`;
+	const saved = git(path, "-c", "user.name=Neuve", "-c", "user.email=neuve@localhost", "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", `Snapshot of ${branch} before its lane was removed`);
+	git(project, "update-ref", ref, saved);
+	const { key } = (await mapped()).worktrees[0]!;
+	expect((await cleanup([key])).kept[0]?.reason).toContain(ref);
+	expect(git(path, "rev-parse", ref)).toBe(saved);
+});
+
 test("an interrupted Git removal can leave a registered worktree without its edited file", async () => {
 	const { project, record } = await local();
 	const { path, branch } = owned(record);
@@ -286,6 +312,12 @@ test("lane preferences choose new worktree locations and branch namespaces witho
 	expect(git(join(lanes, cleared.id, "work"), "branch", "--show-current")).toBe("neuve/cleared/work");
 	await remove(next.id);
 	expect(existsSync(path)).toBe(false);
+});
+
+test("a saved host draft reserves its prefix even after a plan-shaped branch is removed", async () => {
+	const { project } = await local();
+	git(project, "update-ref", "refs/neuve/host-snapshots/neuve/fresh/build-notes", "HEAD");
+	expect(catalog.create(project, undefined, "fresh").prefix).toBe("neuve/fresh-2");
 });
 
 test("a branch prefix cannot reuse an existing channel's branch namespace", async () => {
@@ -1248,6 +1280,32 @@ for (const name of ["work", `chat-${ROOT_CONVERSATION_ID}`]) {
 	}
 }
 
+test("a new fork leaves a deleted fork's draft alone even after its branch is gone", async () => {
+	const place = await setup();
+	const script = join(place.root, "refork.json");
+	await writeFile(script, JSON.stringify([{ text: "Source" }, { text: "New" }, { text: "More" }]));
+	await writeFile(script + ".cursor", "0");
+	const { client, host, turn } = await storageHost(place, script);
+	try {
+		const source = catalog.create(place.project, undefined, "original");
+		await turn(source.id);
+		const fork = () => client.request<catalog.Listing>({ op: "fork", channel: source.id });
+		const old = await fork();
+		const branch = `${old.prefix}/${old.lane!.name}`;
+		await writeFile(join(old.lane!.path, "draft"), "previous");
+		await kill(old.id);
+		await remove(old.id);
+		git(place.project, "branch", "-d", branch);
+		const next = await fork();
+		await turn(next.id);
+		await kill(next.id);
+		await turn(next.id);
+		expect(next.prefix).not.toBe(old.prefix);
+		expect(existsSync(join(next.lane!.path, "draft"))).toBe(false);
+		expect(git(place.project, "show", `refs/neuve/snapshots/${branch}:draft`)).toBe("previous");
+	} finally { client.close(); await host.close(); }
+}, 60_000);
+
 test("deleting a fork removes only the worktree the host made for the fork", async () => {
 	const place = await setup();
 	const { client, host } = await storageHost(place, join(place.root, "fork.json"));
@@ -1294,7 +1352,11 @@ async function storageHost(place: Awaited<ReturnType<typeof setup>>, script: str
 		const stop = client.subscribe(() => { if (client.status === "open") { stop(); resolve(); } });
 		if (client.status === "open") { stop(); resolve(); }
 	});
-	return { host, client };
+	const turn = async (id: string) => {
+		const { submission } = await client.channel<{ submission: number }>(id, { op: "ask", author: "owner", text: "Check notes", attended: true });
+		expect(await client.channel(id, { op: "wait", submission })).toBe("done");
+	};
+	return { host, client, turn };
 }
 
 for (const kind of ["forked", "named", "sandboxed"]) test.skipIf(kind === "sandboxed" && !process.env.NEUVE_TEST_VM_FOLDER)(`a ${kind} worktree follows its chat and restores its draft when the same chat returns after purge`, async () => {
@@ -1312,7 +1374,7 @@ for (const kind of ["forked", "named", "sandboxed"]) test.skipIf(kind === "sandb
 		{ text: "Restored" },
 	]));
 	await writeFile(script + ".cursor", "0");
-	const { host, client } = await storageHost(place, script, isolates);
+	const { host, client, turn } = await storageHost(place, script, isolates);
 	let active: string | undefined;
 	try {
 		if (isolates) {
@@ -1322,10 +1384,6 @@ for (const kind of ["forked", "named", "sandboxed"]) test.skipIf(kind === "sandb
 		}
 		const source = catalog.create(place.project, undefined, "notes");
 		if (isolates) active = source.id;
-		const turn = async (id: string) => {
-			const { submission } = await client.channel<{ submission: number }>(id, { op: "ask", author: "owner", text: "Check notes", attended: true });
-			expect(await client.channel(id, { op: "wait", submission })).toBe("done");
-		};
 		if (fork) await turn(source.id);
 		const { id, prefix } = fork ? await client.request<catalog.Listing>({ op: "fork", channel: source.id }) : source;
 		await turn(id);

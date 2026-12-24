@@ -5,7 +5,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { AgentDoc, configure, ROOT_CONVERSATION_ID, type ConversationId, type Harness } from "@earendil-works/pi-durable";
 import type { BuildHost } from "../src/build";
-import { buildWorktree } from "../src/external-lanes";
+import { buildWorktree, checkoutSubject } from "../src/external-lanes";
 import { LanesDoc } from "../src/lanes";
 import type { Changes } from "../src/protocol";
 import { planFileAccess } from "../../../apps/neuve-host/src/plan-git";
@@ -132,7 +132,7 @@ test("a source branch sets the lane head and defaults its Diff base", async () =
 	expect(reviewer.base).toBe(base);
 });
 
-function saveAndRemove(fixture: Fixture, path: string, ref: string) {
+async function saveAndRemove(fixture: Fixture, path: string, ref: string, subject?: string) {
 	// What archive does: save the work as a snapshot commit on the lane's HEAD, then remove the folder.
 	const index = join(fixture.root, "snapshot-index");
 	const withIndex = (...args: string[]) => {
@@ -141,7 +141,7 @@ function saveAndRemove(fixture: Fixture, path: string, ref: string) {
 		return result.stdout.toString().trim();
 	};
 	withIndex("read-tree", "HEAD"); withIndex("add", "-A");
-	const snapshot = git(path, "commit-tree", withIndex("write-tree"), "-p", "HEAD", "-m", "snapshot").trim();
+	const snapshot = git(path, "commit-tree", withIndex("write-tree"), "-p", "HEAD", "-m", subject ?? await checkoutSubject(path)).trim();
 	git(fixture.project, "update-ref", ref, snapshot);
 	git(fixture.project, "worktree", "remove", "--force", path);
 	return snapshot;
@@ -159,7 +159,8 @@ for (const [name, isolated] of [["draft", false], ["draft", true], ["build-draft
 		// Older named lanes have no creation marker. A saved host draft still identifies the checkout.
 		await run.harness.commit(async tx => { delete (await tx.doc(LanesDoc)).lanes[name]!.hostCreated; }, context);
 	}
-	saveAndRemove(fixture, path, `refs/neuve/${name === "build-draft" ? "host-snapshots" : "snapshots"}/one/${name}`);
+	const legacy = !isolated ? `Snapshot of one/${name} before its lane was removed` : undefined;
+	await saveAndRemove(fixture, path, `refs/neuve/${name === "build-draft" ? "host-snapshots" : "snapshots"}/one/${name}`, legacy);
 	fixture.script(fauxAssistantMessage("Back"));
 	await ask(fixture);
 	expect(await cwd(run)).toBe(path);
@@ -199,6 +200,34 @@ test("a pruned host worktree with a plan-shaped name never takes the sandbox's s
 	expect(git(fixture.project, "rev-parse", ref).trim()).toBe(guest);
 });
 
+test.each(["deleted channel", "guest", "different checkout"])("a live checkout ignores the draft of a %s across a restart", async owner => {
+	const run = await setup(), { fixture } = run;
+	const name = owner === "guest" ? "build-notes" : `chat-${ROOT_CONVERSATION_ID}`;
+	const path = join(fixture.lanes, name), branch = `one/${name}`;
+	const ref = `refs/neuve/snapshots/${branch}`;
+	if (owner === "guest") fixture.script(fauxAssistantMessage(fauxToolCall("lane", { action: "start", name }, { id: "lane" }), { stopReason: "toolUse" }), fauxAssistantMessage("Ready"));
+	else fixture.script(fauxAssistantMessage("Ready"));
+	await ask(fixture);
+	const subject = owner === "guest" ? `Snapshot of ${path} before its isolate was torn down`
+		: owner === "different checkout" ? await checkoutSubject(join(fixture.root, "old", name)) : `Snapshot of ${branch} before its lane was removed`;
+	await writeFile(join(path, "other.txt"), "another chat");
+	const saved = await saveAndRemove(fixture, path, ref, subject);
+	git(fixture.project, "worktree", "add", path, branch);
+	await writeFile(join(path, "live"), "mine");
+	for (const reply of ["Next", "Back"]) {
+		if (reply === "Back") await fixture.restart();
+		fixture.script(fauxAssistantMessage(reply));
+		await ask(fixture);
+		expect(await readFile(join(path, "live"), "utf8")).toBe("mine");
+	}
+	await rm(path, { recursive: true });
+	fixture.script(fauxAssistantMessage("Recreated"));
+	await ask(fixture);
+	expect(git(path, "rev-parse", ref).trim()).toBe(saved);
+	expect(git(path, "show", ref + ":other.txt").trim()).toBe("another chat");
+	await expect(stat(join(path, "other.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
 test.each(["registered", "unregistered"])("a chat refuses a partial checkout and restores its draft after clearance (%s)", async state => {
 	const run = await setup(), { fixture } = run;
 	fixture.script(fauxAssistantMessage("Ready"));
@@ -206,7 +235,7 @@ test.each(["registered", "unregistered"])("a chat refuses a partial checkout and
 	const name = `chat-${ROOT_CONVERSATION_ID}`, path = join(fixture.lanes, name);
 	const ref = `refs/neuve/snapshots/one/${name}`;
 	await writeFile(join(path, "notes.txt"), "unsent");
-	const snapshot = saveAndRemove(fixture, path, ref);
+	const snapshot = await saveAndRemove(fixture, path, ref);
 	if (state === "registered") git(fixture.project, "worktree", "add", path, `one/${name}`);
 	else await mkdir(path);
 	await writeFile(join(path, "cache"), "keep");
@@ -229,7 +258,7 @@ for (const missing of ["marker", "draft"]) test.each(["start", "switch"])(`lane 
 	if (missing === "marker") await rm(join(path, ".git"));
 	else {
 		await writeFile(join(path, "notes.txt"), "unsent");
-		saveAndRemove(fixture, path, "refs/neuve/snapshots/one/draft");
+		await saveAndRemove(fixture, path, "refs/neuve/snapshots/one/draft");
 		git(fixture.project, "worktree", "add", path, "one/draft");
 	}
 	const watch = await fixture.watch();
@@ -263,7 +292,7 @@ for (const name of ["draft", "build-draft"]) test(`a snapshot of ${name} stays i
 	const branch = `one/${name}`;
 	const previous = `refs/neuve/${name === "draft" ? "snapshots" : "host-snapshots"}/${branch}`;
 	await writeFile(join(path, "README.md"), "edited\n");
-	const snapshot = saveAndRemove(fixture, path, previous);
+	const snapshot = await saveAndRemove(fixture, path, previous);
 	const newer = git(fixture.project, "commit-tree", `${branch}^{tree}`, "-p", branch, "-m", "newer work").trim();
 	git(fixture.project, "update-ref", `refs/heads/${branch}`, newer);
 	fixture.script(fauxAssistantMessage("Back"));
@@ -276,7 +305,7 @@ for (const name of ["draft", "build-draft"]) test(`a snapshot of ${name} stays i
 	// After leaving isolation, a draft saved on the new tip must still come back.
 	const current = `refs/neuve/snapshots/${branch}`;
 	await writeFile(join(path, "README.md"), "new draft\n");
-	saveAndRemove(fixture, path, current);
+	await saveAndRemove(fixture, path, current);
 	fixture.script(fauxAssistantMessage("Back again"));
 	await ask(fixture);
 	expect(await readFile(join(path, "README.md"), "utf8")).toBe("new draft\n");
@@ -381,7 +410,7 @@ test("a fork made before chats recorded ownership restores its draft from the ho
 	}, context);
 	await fixture.channel.close();
 	await writeFile(join(path, "notes.txt"), "older fork");
-	saveAndRemove(fixture, path, `refs/neuve/snapshots/one/${name}`);
+	await saveAndRemove(fixture, path, `refs/neuve/snapshots/one/${name}`);
 	fixture.options.lane = { name, path, base, hostCreated: true };
 	await fixture.open();
 	fixture.script(fauxAssistantMessage("Back"));

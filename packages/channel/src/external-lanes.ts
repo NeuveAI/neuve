@@ -9,6 +9,7 @@ import {
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 
 import { git } from "./git";
+import { digest } from "./requests";
 import {
 	checkWorkLaneName,
 	ForeignLaneError,
@@ -83,6 +84,29 @@ export function checkoutDrafts(refs: ReturnType<typeof laneSnapshots>, isolated?
 	return candidates;
 }
 
+/** Branch names can be reused. A host draft names its original checkout without storing a machine path in Git. */
+export async function checkoutSubject(path: string) {
+	return `Snapshot of worktree ${await digest({ path })}`;
+}
+
+export const legacySubject = (branch: string) => `Snapshot of ${branch} before its lane was removed`;
+
+async function checkoutDraft(env: ExecutionEnv, path: string, context: Context, drafts: string[], legacy?: string) {
+	const pending = await git(env, ["for-each-ref", "--format=%(refname) %(objectname) %(parent) %(subject)", ...drafts], context, { cwd: path });
+	if (!pending.trim()) return;
+	const head = (await git(env, ["rev-parse", "HEAD"], context, { cwd: path })).trim();
+	const subject = await checkoutSubject(path);
+	const rows = pending.split("\n");
+	for (const ref of drafts) {
+		const row = rows.find(line => line.startsWith(ref + " "));
+		if (!row) continue;
+		const [, commit, parent, ...message] = row.split(" ");
+		if (!commit || parent !== head) continue;
+		const title = message.join(" ");
+		if (title === subject || (legacy && title === legacySubject(legacy))) return { ref, commit };
+	}
+}
+
 /** A failed Git removal can leave a folder behind. Only a missing folder admits restoration. */
 export async function worktreeExists(env: ExecutionEnv, path: string, context: Context, drafts?: string[]) {
 	const marker = await env.exists(`${path}/.git`, context);
@@ -94,12 +118,8 @@ export async function worktreeExists(env: ExecutionEnv, path: string, context: C
 		return false;
 	}
 	if (!drafts) return true;
-	const pending = await git(env, ["for-each-ref", "--format=%(parent) %(refname)", ...drafts], context, { cwd: path });
-	if (pending) {
-		const head = (await git(env, ["rev-parse", "HEAD"], context, { cwd: path })).trim();
-		const ref = drafts.find(ref => pending.split("\n").includes(`${head} ${ref}`));
-		if (ref) throw new Error(`The checkout at ${path} still has a saved draft at ${ref}. Move any remaining files and clear the folder before trying again.`);
-	}
+	const saved = await checkoutDraft(env, path, context, drafts);
+	if (saved) throw new Error(`The checkout at ${path} still has a saved draft at ${saved.ref}. Move any remaining files and clear the folder before trying again.`);
 	return true;
 }
 
@@ -141,13 +161,11 @@ export async function buildWorktree(place: Place, name: string, context: Context
 		if (!head) throw new Error(`The recorded branch ${branch} is missing.`);
 		const prunable = found?.some(field => field === "prunable" || field.startsWith("prunable "));
 		await git(env, ["worktree", "add", ...(prunable ? ["-f"] : []), path, branch], context, { cwd: place.project });
-		// After leaving isolation the host can have drafts under both refs, on different commits.
-		for (const ref of checkoutDrafts(refs, place.isolated)) {
-			const snapshot = ref === refs.host ? draft : await commitAt(ref);
-			if (!snapshot || await commitAt(`${snapshot}^`) !== head) continue;
-			await git(env, ["restore", `--source=${snapshot}`, "--worktree", "--", "."], context, { cwd: path });
-			await git(env, ["update-ref", "-d", ref, snapshot], context, { cwd: place.project });
-			break;
+		// Branch-only snapshots predate checkout identity. An existing registration can belong to a newer checkout.
+		const saved = await checkoutDraft(env, path, context, checkoutDrafts(refs, place.isolated), found ? undefined : branch);
+		if (saved) {
+			await git(env, ["restore", `--source=${saved.commit}`, "--worktree", "--", "."], context, { cwd: path });
+			await git(env, ["update-ref", "-d", saved.ref, saved.commit], context, { cwd: place.project });
 		}
 		return { path, branch, base: recorded?.base ?? head };
 	}

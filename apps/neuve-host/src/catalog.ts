@@ -211,10 +211,15 @@ function lanePrefix(project: string, name: string, branchPrefix: string, channel
 	if (existsSync(join(project, ".git"))) {
 		const env = { ...process.env };
 		for (const key of Starter.GIT_LOCAL) delete env[key];
-		const args = gitArgs(["for-each-ref", "--format=%(refname:lstrip=2)", `refs/heads/${branchPrefix}`]);
+		// A deleted channel can still have a saved draft after its branch is gone.
+		const roots = ["refs/heads", "refs/neuve/snapshots", "refs/neuve/host-snapshots"];
+		const args = gitArgs(["for-each-ref", "--format=%(refname)", ...roots.map(root => `${root}/${branchPrefix}`)]);
 		const refs = Bun.spawnSync(["git", "-C", project, ...args], { env });
 		if (!refs.success) throw new Error(refs.stderr.toString().trim() || "Could not read the project's Git branches.");
-		for (const ref of refs.stdout.toString().trimEnd().split("\n")) {
+		for (const full of refs.stdout.toString().trimEnd().split("\n")) {
+			const root = roots.find(root => full.startsWith(root + "/"));
+			if (!root) continue;
+			const ref = full.slice(root.length + 1);
 			if (namespace && ref === branchPrefix) {
 				throw new Error(`The project already has a branch named like that branch prefix. ${settings}`);
 			}
@@ -413,9 +418,18 @@ function records(): Listing[] {
 		.map(read);
 }
 
-/** This tailnet's channels; the others stay on disk untouched. */
+const listed = (all: Listing[]) => all.filter(isListed).sort((a, b) => a.created - b.created);
+
+/** Only the channels visible to the current host. */
 export function list(): Listing[] {
-	return records().filter(isListed).sort((a, b) => a.created - b.created);
+	return listed(records());
+}
+
+/** Hidden channels protect their folders without contributing rows to storage management. */
+export function storageChannels() {
+	const all = records();
+	const supplied = new Set(all.flatMap(record => record.lane && !record.lane.hostCreated ? [record.project, record.lane.path] : [record.project]));
+	return { records: listed(all), supplied };
 }
 
 /** Resolve a channel by ID or name. */
