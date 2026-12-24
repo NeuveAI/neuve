@@ -2131,6 +2131,7 @@ test("a chat's own lane is saved under the chat's name, not the branch the host 
 
 test("teardown keeps an isolate whose work only its own repository holds, and says why", async () => {
 	const cases = [
+		["echo kept > draft && git add draft && echo draft > .gitignore", "has staged changes a snapshot would lose"],
 		["echo kept > t && git add t && git commit -q -m t && git rm -q --cached t", "has a file staged for removal that is still on disk"],
 		["echo kept > t && git add t && git stash -q", "has a stash"],
 		["git checkout -q -b side && git commit -q --allow-empty -m side && git checkout -q main", "has commits on another branch or a tag that the host's repository does not hold"],

@@ -254,9 +254,12 @@ test("only the local operator can browse and manage hosted storage, and pausing 
 	const create = { op: "create", project: "workspace", name: "shared" };
 	const { id } = await owner.value<Listing>(create);
 	const channel = (request: object) => ({ op: "channel", channel: id, request });
+	await owner.value(channel({ op: "share", shared: true }));
 	await operator.value(pause);
 	expect(await operator.value<VmStorage>(read)).toMatchObject({ hosted: true, enabled: false, budgetBytes: 12345 });
 	await owner.value(channel({ op: "say", text: "Still talking" }));
+	await owner.value(channel({ op: "share", shared: false }));
+	expect(await owner.value(channel({ op: "info" }))).toMatchObject({ shared: false });
 	for (const request of [create, channel({ op: "ask", text: "do not run" }), channel({ op: "say", agents: [1], text: "no" })]) {
 		expect((await owner.send(request)).ok).toBe(false);
 	}
@@ -265,6 +268,41 @@ test("only the local operator can browse and manage hosted storage, and pausing 
 	expect((await operator.value<VmStorage>(read)).budgetBytes).toBeNull();
 	const next = await owner.value<Listing>({ ...create, name: "resumed" });
 	expect(catalog.read(next.id).isolated).toBe(true);
+}, 35_000);
+
+test("an approved plan waits through a hosted pause and resumes in the open worker", async () => {
+	const { origin, host, signIn, root } = await fixture(models, [
+		{ tool: "plan_write", args: { text: "# Export retries\n\nRetry in the export queue." }, id: "draft" },
+		{ text: "Brief read." },
+	]);
+	const operator = await browser(`http://127.0.0.1:${host.port}`, `ace-${host.port}=${host.token}`);
+	const owner = await browser(origin, signIn("user-100", "alice", true).cookie);
+	const { id } = await owner.value<Listing>({ op: "create", project: "workspace", name: "exports" });
+	const channel = (request: object) => ({ op: "channel", channel: id, request });
+	await owner.value(channel({ op: "watch", chat: 1, plans: true, builds: true }));
+	const { submission } = await owner.value<{ submission: number }>(channel({ op: "ask", mode: "plan", text: "Plan the fix" }));
+	expect(await owner.value(channel({ op: "wait", submission }))).toBe("done");
+	const draft = await owner.frame(frame => "event" in frame && frame.event.kind === "plans" && frame.event.plans.length === 1);
+	if (!("event" in draft) || draft.event.kind !== "plans") throw new Error("Missing plan");
+	const plan = draft.event.plans[0]!;
+	const build = (state: string) => owner.frame(frame => "event" in frame && frame.event.kind === "builds"
+		&& frame.event.builds[0]?.state.kind === state);
+	await owner.value(channel({ op: "share", shared: true }));
+	await owner.value(channel({ op: "plan-approve", plan: plan.id, hash: plan.hash }));
+	await build("unavailable");
+	await operator.value({ op: "vm-configure", enabled: false });
+	await owner.value(channel({ op: "share", shared: false }));
+	await build("starting");
+	expect(await Bun.file(join(root, "responses.json.cursor")).text()).toBe("1");
+	await operator.value({ op: "vm-configure", enabled: true });
+	const started = await build("started");
+	if (!("event" in started) || started.event.kind !== "builds") throw new Error("Missing build");
+	const agents = started.event.builds[0]!.agents;
+	expect(agents).toHaveLength(1);
+	await owner.value(channel({ op: "watch", chat: agents[0]!.chat }));
+	await owner.frame(frame => "event" in frame && frame.event.kind === "reply" && frame.event.text === "Brief read.");
+	expect(await Bun.file(join(root, "responses.json.cursor")).text()).toBe("2");
+	expect(catalog.read(id).isolated).toBe(true);
 }, 35_000);
 
 test("verified people see one project and keep channel permissions through reconnect and revocation", async () => {

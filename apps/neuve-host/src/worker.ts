@@ -325,6 +325,10 @@ function serve(socket: Socket) {
 			if (admitted) admitting++;
 			let value: unknown;
 			try {
+				if (body.op === "resume-builds") {
+					if (config.hosted && !catalog.read(id).archived) void channel.resumeBuilds();
+					return send({ id: frame, ok: true, value: null });
+				}
 				if (body.op === "release-vm") {
 					if (!isolated || admitting > 1 || !await channel.isIdle()) throw new Error("The channel is busy.");
 					const released = await isolated.teardown(body.chat, cleanupCheck(record, body.chat, body.action, body.key));

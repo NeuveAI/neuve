@@ -439,6 +439,31 @@ for (const mode of ["hosted", "shared", "legacy"] as const) {
 }
 
 // A plan approved while shared could stay approved without ever reaching an implementer.
+test("unsharing while the host pauses sandboxes waits for one build brief on resume", async () => {
+	const { fixture, watch, draft, approve, worktrees } = await setup();
+	const plan = await draft(planText);
+	await fixture.request({ op: "share", author: OWNER, shared: true });
+	await approve(plan);
+	await buildAt(watch, 0, "unavailable");
+	const calls = fixture.faux.state.callCount;
+	let paused = true;
+	fixture.options.build!.paused = () => paused;
+	fixture.script(fauxAssistantMessage("Brief read."));
+	await fixture.request({ op: "share", author: OWNER, shared: false });
+	await until(() => fixture.channel.isIdle());
+	expect(worktrees).toEqual([]);
+	expect(fixture.faux.state.callCount).toBe(calls);
+	paused = false;
+	await Promise.all([fixture.channel.resumeBuilds(), fixture.channel.resumeBuilds()]);
+	await until(() => fixture.channel.isIdle());
+	expect(worktrees).toHaveLength(1);
+	expect(fixture.faux.state.callCount).toBe(calls + 1);
+	const build = await buildAt(watch, 0, "started");
+	expect(build.agents).toHaveLength(1);
+	const transcript = await fixture.watch({ op: "watch", chat: build.agents[0]!.chat });
+	expect(transcript.of("message").map(event => event.system?.kind)).toEqual(["neuve:build:brief"]);
+});
+
 test("unsharing starts the build approved while shared and sends one brief", async () => {
 	const run = await setup();
 	const { fixture, watch, draft, approve } = run;
@@ -2499,13 +2524,24 @@ test("with isolates, stopping a plan tears down each agent's isolate, and the pl
 	const run = await setup({ isolates: doors.isolates });
 	const { build, scoped } = await startPathScope(run);
 	const planner = run.watch.of("builds").at(-1)!.builds[0]!.agents[0]!.chat;
+	const calls = run.fixture.faux.state.callCount;
+	let paused = true;
+	run.fixture.options.build!.paused = () => paused;
+	expect(run.fixture.channel.isolatePlanRef(scoped)).toBe(`refs/heads/${run.worktrees[0]!.branch}`);
 	run.fixture.script(fauxAssistantMessage("Heard."), fauxAssistantMessage("Heard."));
 	await run.fixture.request({ op: "build-stop", author: OWNER, build });
 	const notice = `The isolate of agent ${scoped} was kept, not torn down. ${doors.keep}`;
-	const { chat: planning, messages } = await run.watch.until("builds", event => event.messages.some(message => message.text === notice));
-	expect(messages.filter(message => message.text === notice)).toEqual([{ build, from: scoped, to: planning, at: expect.any(Number), text: notice }]);
 	expect(doors.torn.toSorted()).toEqual([planner, scoped].toSorted());
 	expect(run.fixture.channel.isolatePlanRef(scoped)).toBeUndefined();
+	await until(() => run.fixture.channel.isIdle());
+	expect(run.fixture.faux.state.callCount).toBe(calls);
+	paused = false;
+	await run.fixture.channel.resumeBuilds();
+	await until(() => run.fixture.channel.isIdle());
+	expect(run.fixture.faux.state.callCount).toBeGreaterThan(calls);
+	const { chat: planning, messages } = await run.watch.until("builds", event => event.messages.some(message => message.text === notice));
+	expect(messages.filter(message => message.text === notice)).toEqual([{ build, from: scoped, to: planning, at: expect.any(Number), text: notice }]);
+	expect(messages.filter(message => message.text.endsWith(doors.keep!)).map(message => message.from).toSorted()).toEqual([planner, scoped].toSorted());
 });
 
 async function finishLaneReview(run: Awaited<ReturnType<typeof setup>>, reviewer: number, branch: string, base: string, head: string) {

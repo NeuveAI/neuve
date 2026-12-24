@@ -465,8 +465,7 @@ export const SNAPSHOT_SCRIPT = [
 	// Git can silently skip inaccessible directories and reuse old blobs. Check search as well as
 	// read access, including loose ref directories. Prune Git metadata and keep nested markers.
 	`find . "$git_dir/refs" -path ./.git -prune -o -name .git -prune -print0 -o ${CHECK_DIRECTORIES} > "$scratch/markers"`,
-	'git diff --cached --name-only > "$scratch/staged"',
-	'if [ -s "$scratch/staged" ] && git diff --name-only | grep -qxFf "$scratch/staged"; then echo "has staged changes that differ from its files" >&2; exit 3; fi',
+	'git diff --cached --no-renames --name-only > "$scratch/staged"',
 	'git diff --cached --no-renames --diff-filter=D --name-only -z | xargs -0 -r sh -c \'for path; do if [ -e "$path" ] || [ -L "$path" ]; then exit 1; fi; done\' sh || { echo "has a file staged for removal that is still on disk" >&2; exit 3; }',
 	// Only HEAD leaves through the door; a stash, and commits of a branch or tag that no branch of
 	// the host's mirror holds, live in this repository alone. The mirror's other refs are the chat's
@@ -514,6 +513,11 @@ export const SNAPSHOT_SCRIPT = [
 	'	[ ! -s "$scratch/unsaved" ] || { echo "has a submodule repository that a snapshot cannot save" >&2; exit 3; }',
 	'fi',
 	'tree="$(git write-tree)"',
+	// A staged path must survive in the snapshot, including a new file now hidden by an ignore rule.
+	'if [ -s "$scratch/staged" ]; then',
+	'	(unset GIT_INDEX_FILE; git diff --cached --no-renames --name-only "$tree" --) > "$scratch/changed"',
+	'	if grep -qxFf "$scratch/staged" "$scratch/changed"; then echo "has staged changes a snapshot would lose" >&2; exit 3; else [ "$?" = 1 ]; fi',
+	'fi',
 	'head="$(git rev-parse --verify HEAD)"',
 	"export GIT_AUTHOR_NAME=Neuve GIT_AUTHOR_EMAIL=neuve@localhost GIT_COMMITTER_NAME=Neuve GIT_COMMITTER_EMAIL=neuve@localhost",
 	'export GIT_AUTHOR_DATE="@0 +0000" GIT_COMMITTER_DATE="@0 +0000"',
@@ -813,15 +817,19 @@ async function sentSnapshot(project: string, mirror: string, refs: ReturnType<ty
 	const current = head && work && await commit(`${work}^`) === head;
 	if (!await missingStore(mirror)) {
 		// A send reaches the mirror first. A retry can find the project copy under a different name.
-		const received = await run(["git", "-C", mirror, "--no-replace-objects", "for-each-ref", "--format=%(refname) %(objectname) %(tree)", refs.head, refs.work], undefined, signal);
+		const received = await run(["git", "-C", mirror, "--no-replace-objects", "for-each-ref", "--format=%(refname) %(objectname) %(tree) %(parent)", refs.head, refs.work], undefined, signal);
 		if (received.code !== 0 || received.stderr.trim()) return "unverified" as const;
 		for (const line of received.stdout.trim().split("\n").filter(Boolean)) {
-			const [name, tip, tree] = line.split(" ");
+			const [name, tip, tree, parent] = line.split(" ");
 			if (tip && (name === refs.head ? tip === head : current && tip === work)) continue;
 			const held = await run([...git, "for-each-ref", "--count=1", `--contains=${tip}`, "refs/heads", "refs/remotes", "refs/tags", "refs/neuve/snapshots"], undefined, signal);
 			if (held.code === 0 && held.stdout.trim()) continue;
-			// A draft moved into a lane can have a new commit with the same tree.
-			if (name === refs.work && tree && (await must([...git, "for-each-ref", "--format=%(tree)", ...saved], undefined, signal)).split("\n").includes(tree)) continue;
+			// Pruning and moving a draft into a lane can each wrap the same tree in a different commit.
+			if (name === refs.work && tree) {
+				const copies = current && parent === head ? [refs.work, ...saved] : saved;
+				const trees = await must([...git, "for-each-ref", "--format=%(tree)", ...copies], undefined, signal);
+				if (trees.split("\n").includes(tree)) continue;
+			}
 			return "unverified" as const;
 		}
 	}
@@ -1031,8 +1039,9 @@ async function teardownGuest(
 						if (!held || held.code !== 0 || !held.stdout.trim()) return await kept(`Its clone of ${cwd} may hold the only copy of a queued push to ${push}.`);
 					}
 				}
+				// A teardown sends a working tree. A skipped prune must leave the clone's actual commit ref untouched.
 				const pushed = await receiveFromIsolate({
-					isolate: name, clone: cwd, container, repository: mirror, chat: agentName(channel, chat, cwd), revision: snapshot,
+					isolate: name, clone: cwd, container, repository: mirror, chat: workName(channel, chat, cwd), revision: snapshot,
 					...(signal ? { signal } : {}),
 				});
 				if (pushed.refused) return await kept(`The work in its clone of ${cwd} could not leave through the door:\n${pushed.refused}`);
