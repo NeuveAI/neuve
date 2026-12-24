@@ -998,6 +998,26 @@ test("a command that started no host asks where isolates run only once it makes 
 	}
 });
 
+test("an older fork inside its channel survives deletion after the host gains a lanes folder", async () => {
+	const { record, project, root } = await local();
+	const { id } = record;
+	const path = join(catalog.dir(id), "lanes", "work");
+	git(project, "worktree", "add", "-q", "-b", `${record.prefix}/work`, path, "HEAD");
+	delete record.lanes;
+	catalog.write({ ...record, lane: { name: "work", path, base: "HEAD" } });
+	await writeFile(join(path, "notes.txt"), "the person's work");
+	expect((await mapped()).worktrees.find(item => item.path === path)?.state).toBe("external");
+
+	await archive(id, true);
+	await expect(remove(id)).rejects.toThrow("Move any remaining worktrees out with Git");
+	expect(catalog.owns(id)).toBe(true);
+	const moved = join(root, "safe");
+	git(project, "worktree", "move", path, moved);
+	await remove(id);
+	expect(catalog.owns(id)).toBe(false);
+	expect(await readFile(join(moved, "notes.txt"), "utf8")).toBe("the person's work");
+});
+
 test("deleting a fork whose lane a host without a lanes folder made in the channel's folder saves its work, or keeps the channel", async () => {
 	const { record, lanes } = await local();
 	const saved = config.lanes;

@@ -1,6 +1,6 @@
 import {extendModels} from "./model-availability";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, rmdir } from "node:fs/promises";
 import { homedir, hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -412,29 +412,21 @@ async function stopChannelLaneWorkspaces(record: catalog.Listing, stop = stopLan
 }
 
 /** Removes every lane the host made, each saved first when it holds work, as archive and delete both do. */
-async function disposeLanes(record: catalog.Listing): Promise<string[]> {
+async function disposeLanes(record: catalog.Listing): Promise<void> {
 	// Without a lanes folder, any fork lanes lie inside the channel's own folder.
-	const folder = catalog.paths(record.id).lanes ?? join(catalog.dir(record.id), "lanes");
-	const kept: string[] = [];
-	const retained = (path: string, error: unknown) => {
-		kept.push(path);
-		log("warn", "lane.retained", { channel: record.id, path, ...failure(error) });
-	};
+	const { lanes: directory, base } = catalog.paths(record);
+	const folder = directory ?? join(base, "lanes");
+	const retained = (path: string, error: unknown) => log("warn", "lane.retained", { channel: record.id, path, ...failure(error) });
 	const lanes = await workLanes(record.project, folder).catch(error => {
 		retained(folder, error);
 		return [];
 	});
 	const supplied = suppliedPaths(catalog.list());
 	for (const lane of lanes) {
-		if (!existsSync(lane.path)) continue;
-		if (supplied.has(lane.path)) {
-			kept.push(lane.path);
-			continue;
-		}
+		if (supplied.has(lane.path) || !existsSync(lane.path)) continue;
 		try { await disposeLane(record, lane, "purge"); }
 		catch (error) { retained(lane.path, error); }
 	}
-	return kept;
 }
 
 async function disposeLane(record: catalog.Listing, { name, path, branch, locked }: Awaited<ReturnType<typeof workLanes>>[number], action: "prune" | "purge") {
@@ -586,10 +578,13 @@ export async function remove(id: string, author?: string): Promise<void> {
 		const base = catalog.dir(id);
 		const left = await settled(record);
 		await checkVmRemoval(left);
-		// Removing the channel's folder would take a kept lane inside it.
-		if ((await disposeLanes(left)).some(path => path === base || path.startsWith(`${base}/`))) {
-			throw new Error("A work lane in the channel's folder holds work that could not be saved, so the channel was kept");
-		}
+		await disposeLanes(left);
+		// Older forks can still be inside the channel after a different lanes folder is configured.
+		await rmdir(join(base, "lanes")).catch((error: NodeJS.ErrnoException) => {
+			if (error.code === "ENOENT") return;
+			if (error.code !== "ENOTEMPTY" && error.code !== "EEXIST") throw error;
+			throw new Error("The work lanes folder still contains files, so the channel was kept. Move any remaining worktrees out with Git before deleting the channel.");
+		});
 		const kept = await disposeIsolates(left, true);
 		if (kept) throw new Error(`An isolate holds work that could not be saved, so the channel was kept.\n${kept}`);
 		catalog.remove(id);

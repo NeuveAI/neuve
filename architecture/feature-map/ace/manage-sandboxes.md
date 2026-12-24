@@ -34,7 +34,7 @@ The [chat permission flow](../../state-flows/ace/sandboxes.md#managing-storage-i
 
 ## Gotchas
 
-- Worktrees you supplied are read-only here, even when their branch looks like one Neuve would create. Older forks without a record of who created the checkout get the same protection.
+- Worktrees you supplied are read-only here, even when their branch looks like one Neuve would create. Older forks without a record of who created the checkout get the same protection. If an old worktree sits inside the channel folder, move it out with Git before deleting the channel.
 - Locks, open terminals, workers and running validation workspaces can prevent cleanup. Close the work and use **Refresh**. A selection that becomes unavailable must be made again.
 - If you turned sandboxes on and the runtime becomes unavailable, restore it or turn sandboxes off before creating a personal channel or fork. The [setup guide](../../../apps/neuve-cli/SETUP.md#manage-storage) explains when existing personal channels move to host worktrees.
 - Choosing a new folder leaves earlier sandboxes in place. You can disconnect an earlier drive after removing its last sandbox. To start another sandbox in a channel pinned to that drive, reconnect it. If you erase a drive, choose a different folder on it for new sandboxes. Neuve keeps the old location reserved for channels that still use it.
