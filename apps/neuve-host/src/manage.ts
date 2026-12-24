@@ -427,7 +427,7 @@ async function disposeLanes(record: catalog.Listing): Promise<void> {
 	}
 }
 
-async function disposeLane(record: catalog.Listing, { name, path, branch, locked }: Awaited<ReturnType<typeof workLanes>>[number], action: "prune" | "purge") {
+async function disposeLane(record: catalog.Listing, { name, path, branch, locked, head }: Awaited<ReturnType<typeof workLanes>>[number], action: "prune" | "purge") {
 	if (locked) throw new Error("This worktree is locked.");
 	if (branch !== `${record.prefix}/${name}`) throw new Error("The work lane's Git registration changed, so it was kept");
 	await verifyWorktree(record.project, path, branch);
@@ -440,6 +440,10 @@ async function disposeLane(record: catalog.Listing, { name, path, branch, locked
 		const found = await git(path, ["rev-parse", "--path-format=absolute", "--git-path", state]);
 		if (found.status !== 0 || existsSync(found.stdout.trim())) throw new Error("The lane has a cherry-pick, revert or git am in progress, so it was kept");
 	}
+	// Git can omit a nested repository inside an ignored folder or a folder with tracked files.
+	const nested = Bun.spawn(["find", ".", "-mindepth", "2", "-iname", ".git", "-print", "-quit"], { cwd: path, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+	if (await nested.exited !== 0) throw new Error("The worktree could not be inspected, so it was kept.");
+	if (await new Response(nested.stdout).text()) throw new Error("The lane holds a nested repository, so it was kept");
 	// Do not let status.showUntrackedFiles=no hide work from Git's removal check.
 	const visible = ["status.showUntrackedFiles=normal"];
 	const status = await git(path, ["status", "--porcelain", "--untracked-files=all"], visible);
@@ -447,6 +451,11 @@ async function disposeLane(record: catalog.Listing, { name, path, branch, locked
 	if (action === "prune" && status.stdout.trim()) throw new Error("The worktree has unsaved changes. Purge can save them first.");
 	const refs = laneSnapshots(name, branch);
 	const ref = record.isolated && refs.host ? refs.host : refs.ref;
+	// An older named checkout can share a plan's naming pattern. Once removed, its branch alone cannot tell them apart.
+	if (record.isolated && refs.host && head && !record.chatLanes?.[name]) {
+		const current = catalog.read(record.id);
+		catalog.write({ ...current, chatLanes: { ...current.chatLanes, [name]: { path, branch, base: head } } });
+	}
 	const snapshot = status.stdout.trim() ? await snapshotLane(record.project, path, branch, ref) : undefined;
 	const removed = await git(record.project, ["worktree", "remove", ...(snapshot ? ["--force"] : []), "--", path], visible);
 	if (removed.status !== 0) {
@@ -484,14 +493,14 @@ async function snapshotLane(project: string, path: string, branch: string, ref: 
 			if (result.status !== 0) throw new Error(`Could not read the lane's changes (${result.stderr.trim()})`);
 			return new Set(result.stdout.split("\0").filter(Boolean));
 		};
-		// A snapshot holds the files on disk, so a file staged at another version would lose it; keep that lane.
-		const staged = await listed(["diff", "--cached", "--name-only", "-z"]);
-		if ([...await listed(["diff", "--name-only", "-z"])].some(name => staged.has(name))) {
-			throw new Error("The lane has staged changes that differ from its files, so it was kept");
-		}
 		await run(path, ["read-tree", "HEAD"], [], index);
 		await run(path, ["add", "-A"], [], index);
 		const tree = await run(path, ["write-tree"], [], index);
+		// A later ignore rule can hide a staged addition even when its bytes still match the index.
+		const staged = await listed(["diff", "--cached", "--no-renames", "--name-only", "-z"]);
+		if (staged.size && [...await listed(["diff", "--cached", "--no-renames", "--name-only", "-z", tree, "--"])].some(name => staged.has(name))) {
+			throw new Error("The snapshot would lose staged changes, so the worktree was kept.");
+		}
 		// A nested repository or submodule is only a pointer in a commit; its own files and history
 		// would be lost, so such a lane is kept for Git's own removal check.
 		for (const treeish of [tree, "HEAD"]) {

@@ -34,6 +34,8 @@ export type Place = {
 	lanes: string;
 	/** A plan's lanes have branches but no host worktrees. */
 	isolated?: boolean;
+	/** A checkout the host verified before removing it. */
+	checkout?(name: string): string | undefined;
 	env(cwd: string): ExecutionEnv;
 };
 
@@ -81,7 +83,8 @@ export async function buildWorktree(place: Place, name: string, context: Context
 	const commitAt = async (ref: string) => (await git(env, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], context, { cwd: place.project, ok: [0, 1] })).trim();
 	// A separate host snapshot also identifies older checkouts and survives a channel leaving isolation.
 	const draft = recorded && refs.host ? await commitAt(refs.host) : "";
-	if (place.isolated && refs.host && !recorded?.hostCreated && !draft) {
+	const checkout = recorded && (recorded.hostCreated || (refs.host && place.checkout?.(name) === path));
+	if (place.isolated && refs.host && !checkout && !draft) {
 		const existing = await commitAt(`refs/heads/${branch}`);
 		if (recorded) {
 			if (!existing) throw new Error(`The recorded branch ${branch} is missing.`);

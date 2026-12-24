@@ -78,7 +78,7 @@ async function channelEntries(record: catalog.Listing, listed: Awaited<ReturnTyp
 }
 
 export const suppliedPaths = (records: catalog.Listing[]) =>
-	new Set(records.flatMap(record => record.lane && !record.lane.hostCreated ? [record.lane.path] : []));
+	new Set(records.flatMap(record => record.lane && !record.lane.hostCreated ? [record.project, record.lane.path] : [record.project]));
 
 /** One Git listing per project, including previous lane locations. Never size a tree during VM admission. */
 export async function worktreeInventory(measure: boolean): Promise<Inventory> {

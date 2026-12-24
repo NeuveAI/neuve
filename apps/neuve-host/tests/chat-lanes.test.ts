@@ -125,6 +125,48 @@ test("prune leaves a worktree draft and only a confirmed purge snapshots it, kee
 	expect(git(project, "rev-parse", `refs/neuve/snapshots/${branch}^`)).toBe(git(project, "rev-parse", branch));
 });
 
+for (const ignored of [true, false]) test(`cleanup keeps a nested repository in a folder the project ${ignored ? "ignores" : "tracks"}`, async () => {
+	const { record } = await local();
+	const { path } = owned(record);
+	const nested = join(path, "docs");
+	await mkdir(nested);
+	await writeFile(join(nested, "notes"), "local only");
+	if (ignored) await writeFile(join(path, ".gitignore"), "docs/\n");
+	git(path, "add", "-A");
+	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "parent");
+	git(nested, "init", "-q");
+	git(nested, "add", "notes");
+	git(nested, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "nested");
+	const tip = git(nested, "rev-parse", "HEAD");
+	if (!ignored) await writeFile(join(path, "README.md"), "edited");
+	const { key } = (await mapped()).worktrees[0]!;
+	expect((await cleanup([key], ignored ? "prune" : "purge")).kept[0]?.reason).toContain("nested repository");
+	expect(git(nested, "rev-parse", "HEAD")).toBe(tip);
+});
+
+test("purge preserves a staged addition when a new ignore rule hides it", async () => {
+	const { record, project } = await local();
+	const { path, branch } = owned(record);
+	await writeFile(join(path, "draft"), "staged");
+	git(path, "add", "draft");
+	await writeFile(join(path, ".gitignore"), "draft\n");
+	const { key } = (await mapped()).worktrees[0]!;
+	expect((await cleanup([key], "purge")).kept[0]?.reason).toContain("staged changes");
+	expect(git(path, "show", ":draft")).toBe("staged");
+	expect(git(project, "for-each-ref", `refs/neuve/snapshots/${branch}`)).toBe("");
+});
+
+test("cleanup keeps a worktree used as another channel’s project", async () => {
+	const { record } = await local();
+	const { path } = owned(record);
+	const { key } = (await mapped()).worktrees[0]!;
+	const other = catalog.create(path, undefined, "another");
+	expect((await mapped()).worktrees.find(item => item.path === path)?.state).toBe("external");
+	expect((await cleanup([key])).removed).toBe(0);
+	await archive(record.id, true);
+	expect(git(catalog.read(other.id).project, "rev-parse", "--show-toplevel")).toBe(path);
+});
+
 test.skipIf(process.getuid?.() === 0)("a purge that only partly removes the worktree keeps its draft in Git", async () => {
 	const { record, project } = await local();
 	const { path, branch } = owned(record);
@@ -1271,6 +1313,7 @@ for (const kind of ["forked", "named", "sandboxed"]) test.skipIf(kind === "sandb
 		const snapshot = `refs/neuve/${isolates ? "host-snapshots" : "snapshots"}/${prefix}/${name}`;
 		expect(git(place.project, "show", `${snapshot}:notes.txt`)).toBe("Remember the draft");
 		if (isolates) {
+			expect(catalog.read(id).chatLanes?.[name]?.path).toBe(path);
 			const targets = (await vmStorage()).guests.map(g => g.key);
 			expect(targets).toHaveLength(1);
 			expect(await cleanupVms({ op: "vm-cleanup", action: "purge", targets, confirm: true })).toEqual({ removed: 1, kept: [] });

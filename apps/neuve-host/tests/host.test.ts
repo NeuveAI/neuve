@@ -305,7 +305,7 @@ describe("channels through the gateway", () => {
 		const client = await connect(await host(at));
 		const record = await createLane(client, { op: "create", project: at.project });
 		const lane = join(at.lanes, record.id, "work");
-		expect(record.lane).toEqual({ name: "work", path: lane, base: "refs/heads/main" });
+		expect(record.lane).toEqual({ name: "work", path: lane, base: "refs/heads/main", hostCreated: false });
 		expect(await git(lane, "rev-parse", "--abbrev-ref", "HEAD")).toBe(`${record.prefix}/work`);
 		const events = await watch(client, record.id);
 		// The host stamps its owner over whatever author a client claims.
@@ -355,7 +355,7 @@ describe("channels through the gateway", () => {
 			project: at.project,
 			lane: { name: "feature", path: assigned },
 		});
-		expect(record.lane).toEqual({ name: "feature", path: assigned, base: "refs/heads/main" });
+		expect(record.lane).toEqual({ name: "feature", path: assigned, base: "refs/heads/main", hostCreated: false });
 		const info = await client.channel<ChannelInfo>(record.id, { op: "info" });
 		expect(info.chats[0]).toMatchObject({ lane: "feature", cwd: assigned });
 		await expect(

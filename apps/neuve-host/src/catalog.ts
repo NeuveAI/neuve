@@ -53,7 +53,7 @@ export type Listing = {
 	model?: ModelRef;
 	/** Only a starting worktree created by the host can be removed and restored. */
 	lane?: Options["lane"];
-	/** Only worktrees the host provisioned for chat admission; archive may remove these folders. */
+	/** Verified host checkouts, including older named lanes that need to return after cleanup. */
 	chatLanes?: Record<string, { path: string; branch: string; base: string }>;
 	created: number;
 	/** When the transcript last grew; channels from older builds have none until they next do. */

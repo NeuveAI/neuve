@@ -181,6 +181,7 @@ export async function openChannel(options: Options, stateDirectory: string, isol
 	const lanes = catalog.paths(options.id).lanes;
 	const place = config.lanes && lanes && {
 		name: options.prefix || options.name, project: options.project, lanes, env: options.env, isolated: !!isolates,
+		checkout: (name: string) => catalog.read(options.id).chatLanes?.[name]?.path,
 	};
 	const laneExtensions = place ? [externalLanes(place)] : [];
 	const files = planFiles(plans);

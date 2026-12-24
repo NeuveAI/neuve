@@ -20,6 +20,7 @@ async function setup(isolatedLanes = false) {
 	let harness!: Harness;
 	let fail = false;
 	const calls: string[] = [];
+	const checkouts = new Map<string, string>();
 	const host: BuildHost = {
 		share: (_key, run) => run(),
 		git: hostGit,
@@ -28,12 +29,12 @@ async function setup(isolatedLanes = false) {
 			calls.push(name);
 			if (fail) throw new Error("Git refused the work lane");
 			const recorded = typeof target === "string" ? named : target.recorded;
-			return buildWorktree({ isolated: isolatedLanes, name: "one", project: fixture.project, lanes: fixture.lanes, env: cwd => scratchEnv(cwd, fixture.root) }, name, context, source, recorded);
+			return buildWorktree({ isolated: isolatedLanes, checkout: name => checkouts.get(name), name: "one", project: fixture.project, lanes: fixture.lanes, env: cwd => scratchEnv(cwd, fixture.root) }, name, context, source, recorded);
 		},
 	};
 	fixture = await Fixture.create({ lane: undefined, build: host, isolatedLanes, planFileAccess, extension: { extensions: [], attach(value) { harness = value; } } });
 	fixtures.push(fixture);
-	return { fixture, calls, host, get harness() { return harness; }, fail(value: boolean) { fail = value; } };
+	return { fixture, calls, host, checkouts, get harness() { return harness; }, fail(value: boolean) { fail = value; } };
 }
 async function ask(fixture: Fixture, mode?: "plan" | "ace") {
 	const { submission } = await fixture.request<{ submission: number }>({ op: "ask", author: OWNER, text: "Use your tools", model: MODEL, ...(mode ? { mode } : {}) });
@@ -165,6 +166,20 @@ for (const [name, isolated] of [["draft", false], ["draft", true], ["build-draft
 	expect(await readFile(join(path, "notes.txt"), "utf8")).toBe("untracked");
 	expect(git(path, "status", "--porcelain").trim()).toBe("M README.md\n?? notes.txt");
 	expect(git(fixture.project, "for-each-ref", "refs/neuve/snapshots/", "refs/neuve/host-snapshots/").trim()).toBe("");
+});
+
+test("a clean older named checkout stays a host worktree after pruning, even with a plan-shaped name", async () => {
+	const run = await setup(true), { fixture } = run;
+	const name = "build-notes";
+	fixture.script(fauxAssistantMessage(fauxToolCall("lane", { action: "start", name }, { id: "older" }), { stopReason: "toolUse" }), fauxAssistantMessage("Ready"));
+	await ask(fixture);
+	await run.harness.commit(async tx => { delete (await tx.doc(LanesDoc)).lanes[name]!.hostCreated; }, context);
+	const path = join(fixture.lanes, name);
+	run.checkouts.set(name, path);
+	git(fixture.project, "worktree", "remove", path);
+	fixture.script(fauxAssistantMessage("Back"));
+	await ask(fixture);
+	expect(git(path, "branch", "--show-current").trim()).toBe(`one/${name}`);
 });
 
 test("a pruned host worktree with a plan-shaped name never takes the sandbox's snapshot", async () => {
