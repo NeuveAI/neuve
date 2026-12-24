@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { TextSelection } from "prosemirror-state";
 import type { Node } from "prosemirror-model";
 import type { EditorView } from "prosemirror-view";
+import { readSaved } from "../components/rich-text/schema";
 
 const MAX = 10;
 
@@ -73,7 +74,7 @@ function useHistory(scope?: string) {
 		// listens to. updateState would silently swap the doc without notifying.
 		// `addToHistory: false` keeps the recall out of the undo stack so undo
 		// behaves like the previous updateState-based implementation.
-		let doc = view.state.schema.nodeFromJSON(json);
+		let doc = readSaved(json);
 		let tr = view.state.tr.replaceWith(0, view.state.doc.content.size, doc.content);
 		tr.setSelection(TextSelection.atEnd(tr.doc));
 		tr.setMeta("addToHistory", false);

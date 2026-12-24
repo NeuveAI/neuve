@@ -94,11 +94,6 @@
       "count": 4
     }
   },
-  "src/components/marquee/marquee-text.tsx": {
-    "neuve-state/no-react-state": {
-      "count": 2
-    }
-  },
   "src/components/message-toolbar/message-toolbar.tsx": {
     "neuve-state/no-react-state": {
       "count": 3
@@ -159,16 +154,6 @@
       "count": 4
     }
   },
-  "src/components/session-item/session-item-loading.tsx": {
-    "neuve-state/no-react-state": {
-      "count": 2
-    }
-  },
-  "src/components/session-item/session-item.tsx": {
-    "neuve-state/no-react-state": {
-      "count": 1
-    }
-  },
   "src/components/session-sidebar/session-sidebar.tsx": {
     "neuve-state/no-react-state": {
       "count": 2
@@ -196,7 +181,7 @@
   },
   "src/hooks/use-mic.ts": {
     "neuve-state/no-react-state": {
-      "count": 2
+      "count": 1
     }
   },
   "src/ui/emoji-picker.tsx": {

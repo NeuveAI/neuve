@@ -28,4 +28,4 @@ function NeuveMark({ size, className, ...props }: NeuveMarkProps) {
 	);
 }
 
-export { NeuveMark, type NeuveMarkProps };
+export { NeuveMark };

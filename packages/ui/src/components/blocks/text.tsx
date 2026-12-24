@@ -69,8 +69,6 @@ function label(node: Line["nodes"][number]): string | undefined {
 	switch (node.kind) {
 		case "mention":
 			return "@" + node.name;
-		case "document":
-			return node.name;
 		case "plan":
 			return "plan.md";
 		case "emoji":
@@ -82,23 +80,11 @@ function avatarStyle(src: string): CSSProperties {
 	return { backgroundImage: `url(${JSON.stringify(src)})` };
 }
 
-type ReferenceProps =
-	| { kind: "document"; uid: string; name: string }
-	| { kind: "plan"; prefix: boolean };
-
-function LocalReference(props: ReferenceProps) {
+function PlanReference({ prefix }: { prefix: boolean }) {
 	return (
-		<button
-			type="button"
-			className="document-reference"
-			data-document-uid={props.kind === "document" ? props.uid : undefined}
-			data-document-name={props.kind === "document" ? props.name : undefined}
-			data-plan-reference={props.kind === "plan" ? "" : undefined}
-		>
-			{(props.kind === "document" || props.prefix) && (
-				<span className="document-reference-copy">&amp;</span>
-			)}
-			<span className="chip-name">{props.kind === "plan" ? "plan.md" : props.name}</span>
+		<button type="button" className="document-reference" data-plan-reference="">
+			{prefix && <span className="document-reference-copy">&amp;</span>}
+			<span className="chip-name">plan.md</span>
 		</button>
 	);
 }
@@ -107,8 +93,6 @@ function inline(node: Line["nodes"][number], index: number): string {
 	switch (node.kind) {
 		case "mention":
 			return `${index}:mention:${node.name}:${node.avatar || ""}:${node.label || ""}`;
-		case "document":
-			return `${index}:document:${node.uid}:${node.name}:${node.reference}`;
 		case "plan":
 			return `${index}:plan:${node.reference}`;
 		case "emoji":
@@ -414,11 +398,8 @@ function LineView({ line, fonts, width }: { line: Line; fonts: FontConfig; width
 							? <img src={node.src} alt={node.name} style={es} />
 							: <span>:{node.name}:</span>;
 						break;
-					case "document":
-						el = <LocalReference kind="document" uid={node.uid} name={node.name} />;
-						break;
 					case "plan":
-						el = <LocalReference kind="plan" prefix={node.reference.startsWith("&")} />;
+						el = <PlanReference prefix={node.reference.startsWith("&")} />;
 						break;
 					case "code": {
 						// A break at the item's start stays outside `<code>`, so it can't draw an empty box.
@@ -572,16 +553,9 @@ function LineStream({ line, fonts, path, track, width }: {
 							fresh(track, ":" + node.name + ":"),
 						);
 						break;
-					case "document":
-						el = animate(
-							<LocalReference kind="document" uid={node.uid} name={node.name} />,
-							key,
-							fresh(track, "&" + node.reference),
-						);
-						break;
 					case "plan":
 						el = animate(
-							<LocalReference kind="plan" prefix={node.reference.startsWith("&")} />,
+							<PlanReference prefix={node.reference.startsWith("&")} />,
 							key,
 							fresh(track, node.reference),
 						);
@@ -717,10 +691,9 @@ function NodeStream({ node, fonts, path, track, width }: {
 	}
 }
 
-function Stream({ blocks, fonts, compact, raw, active, height, width }: {
+function Stream({ blocks, fonts, raw, active, height, width }: {
 	blocks: BlockNode[];
 	fonts: FontConfig;
-	compact: boolean;
 	raw: string;
 	active: boolean;
 	height: number;
@@ -728,7 +701,7 @@ function Stream({ blocks, fonts, compact, raw, active, height, width }: {
 }) {
 	let edge = useRef(raw.length);
 	let track = { raw, edge: edge.current, cursor: 0, active };
-	let cls = compact ? "content measured thinking streaming" : "content measured streaming";
+	let cls = "content measured streaming";
 	if (active) cls += " streaming-live";
 
 	useEffect(() => {
@@ -754,10 +727,9 @@ function Stream({ blocks, fonts, compact, raw, active, height, width }: {
 	);
 }
 
-function TextView({ blocks, fonts, compact, raw, streaming, height, width }: {
+function TextView({ blocks, fonts, raw, streaming, height, width }: {
 	blocks: BlockNode[];
 	fonts: FontConfig;
-	compact: boolean;
 	raw: string;
 	streaming: boolean;
 	height: number;
@@ -781,7 +753,6 @@ function TextView({ blocks, fonts, compact, raw, streaming, height, width }: {
 			<Stream
 				blocks={blocks}
 				fonts={fonts}
-				compact={compact}
 				raw={raw}
 				active={streaming}
 				height={height}
@@ -792,7 +763,7 @@ function TextView({ blocks, fonts, compact, raw, streaming, height, width }: {
 
 	return (
 		<div
-			className={compact ? "content measured thinking" : "content measured"}
+			className="content measured"
 			style={boxStyle(fonts, height)}
 		>
 			{blocks.map((node, i) => (
@@ -899,13 +870,12 @@ function TableView({ rows, fonts }: { rows: TableRow[]; fonts: FontConfig }) {
 function text(
 	raw: string,
 	mentions?: Mention[],
-	compact = false,
 	streaming = false,
 	parsed?: BlockNode[],
 	plan = false,
 	named?: string[],
 ): Block {
-	let fonts = blockFonts(compact);
+	let fonts = blockFonts();
 	let blocks = parsed || fallback(raw, mentions, fonts, plan, named);
 	let sizes = new Map<number, { height: number; fit: number }>();
 	let size = (width: number) => {
@@ -927,7 +897,6 @@ function text(
 				<TextView
 					blocks={blocks}
 					fonts={fonts}
-					compact={compact}
 					raw={raw}
 					streaming={block.streaming}
 					height={height}

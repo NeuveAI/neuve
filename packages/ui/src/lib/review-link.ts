@@ -1,7 +1,7 @@
 import { createContext, useContext } from "react";
 
 /** Opens an app-relative review route in the shown channel's Review tab. */
-export type ReviewOpen = (path: string) => void;
+type ReviewOpen = (path: string) => void;
 
 const ReviewLink = createContext<ReviewOpen | undefined>(undefined);
 

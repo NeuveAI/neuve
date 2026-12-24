@@ -434,8 +434,5 @@ function slot(container: HTMLDivElement): string {
 export { ScrollView };
 export type {
 	ScrollViewHandle,
-	ScrollViewHeight,
-	ScrollViewProps,
 	ScrollViewRange,
-	ScrollViewRender,
 };

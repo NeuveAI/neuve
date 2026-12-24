@@ -41,7 +41,7 @@ export function checkSummary(checks: Check[]): [Icon, string, string] | undefine
 	return [...CHECK_ICONS.passed, "Checks passed"];
 }
 
-export type ChecksNoticeProps = {
+type ChecksNoticeProps = {
 	pull: { number: number; url: string };
 	failed: Check[];
 	/** Asks for the failures to be fixed; absent while no one can take that now. */

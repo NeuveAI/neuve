@@ -18,9 +18,9 @@ export type CommandPaletteCommandItem = {
 	hiddenUntilSearch?: boolean;
 };
 
-export type CommandPaletteSessionStatus = "idle" | "busy" | "unread" | "mention" | "attention";
+type CommandPaletteSessionStatus = "idle" | "busy" | "unread" | "mention" | "attention";
 
-export type CommandPaletteSessionItem = {
+type CommandPaletteSessionItem = {
 	kind: "session";
 	id: string;
 	label: string;

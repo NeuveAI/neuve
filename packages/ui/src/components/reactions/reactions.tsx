@@ -232,4 +232,3 @@ function Reactions(
 }
 
 export { Reactions };
-export type { ReactionsProps };

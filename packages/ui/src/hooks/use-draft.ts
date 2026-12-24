@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useMemo, useRef } from "react";
 import type { Node } from "prosemirror-model";
 import type { EditorView } from "prosemirror-view";
 
-import { schema } from "../components/rich-text/schema";
+import { readSaved } from "../components/rich-text/schema";
 
 /** Every composer open on this page, told which draft's words were accepted. */
 const open = new Set<(key: string, doc: Node) => void>();
@@ -97,7 +97,7 @@ function useDraft(scope?: string, onAccepted?: (doc: Node) => void) {
 			tabs = new BroadcastChannel(k);
 			// A tab on another version may send what this one can't read.
 			tabs.onmessage = ({ data }) => void attempt(() => {
-				if (data.page !== page) forget(k, schema.nodeFromJSON(data.doc));
+				if (data.page !== page) forget(k, readSaved(data.doc));
 			});
 		});
 		return () => {
@@ -131,7 +131,7 @@ function useDraft(scope?: string, onAccepted?: (doc: Node) => void) {
 		attempt(() => {
 			let saved = read(k);
 			if (!saved || (!chose && saved.model !== undefined)) return;
-			if (!doc.type.schema.nodeFromJSON(saved).eq(words(doc))) return;
+			if (!readSaved(saved).eq(words(doc))) return;
 			localStorage.setItem(k, JSON.stringify({ ...saved, model }));
 		});
 	}
@@ -150,7 +150,7 @@ function useDraft(scope?: string, onAccepted?: (doc: Node) => void) {
 		let sent = words(doc);
 		attempt(() => {
 			let saved = read(k);
-			if (saved && doc.type.schema.nodeFromJSON(saved).eq(sent)) remove(k);
+			if (saved && readSaved(saved).eq(sent)) remove(k);
 		});
 		for (let listener of open) listener(k, sent);
 		attempt(() => {

@@ -194,4 +194,3 @@ function Diff({
 }
 
 export { Diff };
-export type { DiffProps };

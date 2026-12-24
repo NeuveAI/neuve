@@ -105,7 +105,7 @@ function headingFor(nodes: Node[], section: string): Node | undefined {
 }
 
 /** Where something goes after the plan's blocks: at the block of a line, or under a section. */
-export type PlanSlot = { key: string; at: { line: number } | { section: string }; node: ReactNode };
+type PlanSlot = { key: string; at: { line: number } | { section: string }; node: ReactNode };
 
 function place(nodes: Node[], slots: PlanSlot[]) {
 	let after = new Map<Node, ReactNode[]>();
