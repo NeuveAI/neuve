@@ -51,6 +51,7 @@ import {
   type ToolCall,
   type ToolOutcome,
 } from "@neuve/runtime";
+import { workStepId } from "@neuve/runtime/approval";
 import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import { NativeHeads } from "./heads.ts";
 import { HANDOFF_TOKENS, MAY_HAVE_RUN, handoff } from "./handoff.ts";
@@ -1723,7 +1724,7 @@ export class ChatRuntimeBridge {
       }
     }
     if (event.type === "work.started" && gen) {
-      const id = `work-${event.workId}`;
+      const id = workStepId(event.workId);
       this.workResults.set(id, event.outcome);
       live.calls.set(id, { delivered: true });
       gen.message.content.push({

@@ -9,6 +9,19 @@ export const WorkKind = z.enum([
 ]);
 export type WorkKind = z.infer<typeof WorkKind>;
 
+/** The id of the step a conversation keeps for work a runtime did by itself. */
+export const workStepId = (workId: string) => `work-${workId}`;
+
+/**
+ * Whether a permission request is about the step with id `call`. A request carries the runtime's own
+ * id, which for the runtime's own work differs from its step's. Several requests can match one step,
+ * and a request can match none.
+ */
+export const isRequestFor = (
+  request: { readonly callId: string },
+  call: string,
+) => call === request.callId || call === workStepId(request.callId);
+
 const approvalReason = { reason: z.exactOptional(z.string()) };
 const approvalChange = { path: z.string(), diff: z.string() };
 const approvalTarget = z.discriminatedUnion("kind", [

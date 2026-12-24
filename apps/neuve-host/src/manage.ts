@@ -21,7 +21,7 @@ import { frozen } from "./compute";
 import { config } from "./config";
 import { config as host, requireHostedIsolation, settleIsolates } from "./host-config";
 import { chatRefs, clonedFolders, teardown, teardownChannel, type Teardown } from "./isolate";
-import { channelContainer, checkVmRemoval, cleanupCheck, inventory } from "./vm-storage";
+import { channelContainer, cleanupCheck, inventory, prepareVmRemoval } from "./vm-storage";
 import { acquireAgent } from "../../../packages/harness/src/budget/pool.ts";
 import { forkLane } from "./fork-origin";
 import { refusal } from "./http";
@@ -287,18 +287,16 @@ async function settled(record: catalog.Listing): Promise<catalog.Listing> {
 }
 
 /**
- * Tears down the channel's isolates; why each one kept was kept, logged too, or nothing when none
- * was. Without the VM runtime each chat's sent work is saved and its refs go; then an archive
- * keeps every isolate for the container's return, and a delete, with `abandon`, leaves the VMs to
- * the container's own tooling and keeps only an isolate whose work could not be saved.
+ * Returns the reason for each isolate kept. Archive waits for a missing runtime.
+ * Delete can leave a VM on an absent drive only after saving each chat's sent work.
  */
-async function disposeIsolates(record: catalog.Listing, abandon = false): Promise<string | undefined> {
+async function disposeIsolates(record: catalog.Listing, removal = { absent: !host.isolates, abandon: false }): Promise<string | undefined> {
 	try {
 		const lanes = catalog.paths(record.id).lanes;
 		const root = host.isolates ?? join(config.home, "isolates");
 		const kept = await teardownChannel({
 			admit: acquireAgent,
-			root, absent: !host.isolates, abandon, left: !record.isolated, channel: record.id, project: record.project, log,
+			root, ...removal, left: !record.isolated, channel: record.id, project: record.project, log,
 			container: channelContainer(record),
 			// As the channel's worker names them, so a lane's snapshot is keyed by its branch.
 			...(host.lanes && lanes ? { lanes: { lanes, name: record.prefix || record.name } } : {}),
@@ -586,7 +584,7 @@ export async function remove(id: string, author?: string): Promise<void> {
 	try {
 		const base = catalog.dir(id);
 		const left = await settled(record);
-		await checkVmRemoval(left);
+		const removal = await prepareVmRemoval(left);
 		await disposeLanes(left);
 		// Older forks can still be inside the channel after a different lanes folder is configured.
 		await rmdir(join(base, "lanes")).catch((error: NodeJS.ErrnoException) => {
@@ -594,7 +592,7 @@ export async function remove(id: string, author?: string): Promise<void> {
 			if (error.code !== "ENOTEMPTY" && error.code !== "EEXIST") throw error;
 			throw new Error("The work lanes folder still contains files, so the channel was kept. Move any remaining worktrees out with Git before deleting the channel.");
 		});
-		const kept = await disposeIsolates(left, true);
+		const kept = await disposeIsolates(left, removal);
 		if (kept) throw new Error(`An isolate holds work that could not be saved, so the channel was kept.\n${kept}`);
 		catalog.remove(id);
 	} catch (error) {
