@@ -28,7 +28,6 @@ The boundary rules that hold today:
 - `apps/app/src/app.tsx`
 - `apps/app/src/attention.ts`
 - `apps/app/src/channel-access.tsx`
-- `apps/app/src/channel-permissions.tsx`
 - `apps/app/src/channel.tsx`
 - `apps/app/src/command-settings.tsx`
 - `apps/app/src/composer.tsx`
@@ -61,7 +60,6 @@ The boundary rules that hold today:
 - `apps/app/src/panels/terminal.tsx`
 - `apps/app/src/placement.ts`
 - `apps/app/src/presence.ts`
-- `apps/app/src/pull.ts`
 - `apps/app/src/pulse.ts`
 - `apps/app/src/question.tsx`
 - `apps/app/src/remove-project.tsx`
@@ -131,7 +129,6 @@ The boundary rules that hold today:
 - `packages/ui/src/components/session-details/session-details.tsx`
 - `packages/ui/src/components/session-item/session-item-actions.tsx`
 - `packages/ui/src/components/session-item/session-item-glyph.tsx`
-- `packages/ui/src/components/session-item/session-item-loading.tsx`
 - `packages/ui/src/components/session-item/session-item.tsx`
 - `packages/ui/src/components/session-item/session-item.types.ts`
 - `packages/ui/src/components/session-sidebar/session-sidebar.tsx`
@@ -150,7 +147,6 @@ The boundary rules that hold today:
 - `packages/ui/src/index.ts`
 - `packages/ui/src/lib/button-variants.ts`
 - `packages/ui/src/lib/emoji.ts`
-- `packages/ui/src/lib/glow.ts`
 - `packages/ui/src/lib/highlighter.ts`
 - `packages/ui/src/lib/markdown.ts`
 - `packages/ui/src/lib/scroll.ts`
@@ -178,6 +174,7 @@ The boundary rules that hold today:
 - `packages/ui/src/ui/split-button.tsx`
 - `packages/ui/src/ui/switch.tsx`
 - `packages/ui/src/ui/tooltip.tsx`
+- `packages/ui/src/ui/waveform.tsx`
 - `packages/ui/tsconfig.json`
 - `packages/split-tabs/package.json`
 - `packages/split-tabs/readme.md`
@@ -198,6 +195,7 @@ Removed from the pin:
 - `packages/ui/src/components/marquee/marquee-text.tsx`
 - `packages/ui/src/components/requests/approval.tsx`
 - `packages/ui/src/components/session-item/loading.ts`
+- `packages/ui/src/components/session-item/session-item-loading.tsx`
 - `packages/ui/src/components/session-sidebar/selection.ts`
 - `packages/ui/src/components/session-sidebar/session-sidebar-unified.tsx`
 - `packages/ui/src/hooks/use-hotkey.ts`

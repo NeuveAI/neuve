@@ -89,17 +89,6 @@
 	}
 }
 
-@utility scrollbar-hidden {
-	-ms-overflow-style: none;
-	scrollbar-width: none;
-
-	&::-webkit-scrollbar {
-		display: none;
-		block-size: 0;
-		inline-size: 0;
-	}
-}
-
 /* One scrollbar: a thin thumb at ≥3:1 on every surface (WCAG 1.4.11). Shadow roots inherit it. */
 * {
 	scrollbar-color: var(--input) transparent;
