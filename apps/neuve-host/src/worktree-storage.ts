@@ -3,6 +3,7 @@ import { lstat, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { apply } from "@earendil-works/chord/delta";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import { BuildsDoc } from "@ace/channel";
 import { LanesDoc } from "@ace/channel/external-lanes";
 import { readAsItStandsAsync } from "@neuve/records-core/read-only";
 import { SharedWork } from "@neuve/records-core/shared-work";
@@ -12,34 +13,115 @@ import * as catalog from "./catalog";
 import { workspaceLanes } from "./lane-workspace";
 import { failure, log } from "./log";
 import { lanePreferences } from "./preferences";
-import { gitWorktrees, workLanes } from "./projects";
+import { verifyWorktree } from "./channel-create";
+import { git, gitWorktrees, workLanes } from "./projects";
 import type { StoredWorktree, WorktreeStorage } from "./protocol";
 import { hasTerminal } from "./terminals";
 import { allocated, diskKey } from "./vm-storage";
 
-const lanes = z.object({ lanes: z.record(z.string(), z.object({ path: z.string(), chat: z.int().positive() })) });
-
-/** Read only pi's current session document. Inspecting storage must never start a channel or create its database. */
-async function holders(file: string): Promise<z.infer<typeof lanes>["lanes"]> {
-	if (!existsSync(file)) return {};
-	if (await realpath(file) !== file) throw new Error("The channel store is outside this workspace.");
-	const { kind } = LanesDoc.definition;
-	// A second lane can change the document with a delta. Read the checkpoint and its tail in one snapshot.
-	const { value: [base, ...updates] } = await readAsItStandsAsync(file, db => db.prepare(`SELECT r.kind, r.version, r.content
-		FROM documents d JOIN document_revisions r ON d.id = r.document_id
-		WHERE d.kind IN (?, ?) AND d.retired_at IS NULL
-		AND r.seq >= (SELECT max(seq) FROM document_revisions WHERE document_id = d.id AND kind = 'base')
-		ORDER BY r.seq`).all(kind, JSON.stringify(kind)));
-	if (!base) return {};
-	if (base.kind !== "base" || updates.some(row => row.kind !== "delta" || row.version !== base.version)) {
-		throw new Error("Cannot verify which chat holds this worktree.");
+/** Git trusts these index flags even during removal. Only a verified omission in a sparse checkout can be skipped. */
+export async function hiddenEdits(path: string) {
+	const files = await git(path, ["ls-files", "-v", "-z", "--sparse"]);
+	if (files.status !== 0) return "Git could not check the worktree index, so the worktree was kept.";
+	for (const [, tag, file] of files.stdout.matchAll(/(?:^|\0)([a-zS]) ([^\0]+)/g)) {
+		if (tag === "S" && file && !file.includes("\uFFFD")) {
+			const omitted = await lstat(join(path, file)).then(() => false, error => error.code === "ENOENT");
+			if (omitted) continue;
+		}
+		return `Git may be hiding edits to ${file}. Check the ${tag === "S" ? "skip-worktree" : "assume-unchanged"} flag before cleanup.`;
 	}
-	let value: unknown = JSON.parse(String(base.content));
-	for (const row of updates) value = apply(value, JSON.parse(String(row.content)));
-	return lanes.parse(value).lanes;
 }
 
-type Lane = Awaited<ReturnType<typeof workLanes>>[number];
+/** Storage cleanup and plan merges both leave a checkout that Git cannot remove safely. */
+export async function checkRemoval(project: string, path: string, branch: string) {
+	await verifyWorktree(project, path, branch);
+	// A merge, cherry-pick or revert in progress lives in Git's own state, which removal would drop, even with no file changed.
+	for (const ref of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"]) {
+		if ((await git(path, ["rev-parse", "--quiet", "--verify", ref])).status === 0) throw new Error(`The lane has a ${ref.split("_")[0]!.toLowerCase().replace("cherry", "cherry-pick")} in progress, so it was kept`);
+	}
+	// A cherry-pick or revert series paused between commits, or a stopped git am, keeps only a folder in Git's state.
+	for (const state of ["sequencer", "rebase-apply"]) {
+		const found = await git(path, ["rev-parse", "--path-format=absolute", "--git-path", state]);
+		if (found.status !== 0 || existsSync(found.stdout.trim())) throw new Error("The lane has a cherry-pick, revert or git am in progress, so it was kept");
+	}
+	// Git can omit a nested repository inside an ignored folder or a folder with tracked files.
+	const nested = Bun.spawn(["find", ".", "-mindepth", "2", "-iname", ".git", "-print", "-quit"], { cwd: path, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+	if (await nested.exited !== 0) throw new Error("The worktree could not be inspected, so it was kept.");
+	if (await new Response(nested.stdout).text()) throw new Error("The lane holds a nested repository, so it was kept");
+	const hidden = await hiddenEdits(path);
+	if (hidden) throw new Error(hidden);
+}
+
+/** A merged plan may prune only its own clean checkout. The caller retains the branch and mapping on refusal. */
+export async function pruneMerged(project: string, path: string, branch: string, supplied: Set<string>) {
+	try {
+		if (supplied.has(path)) throw new Error("Another channel uses this worktree.");
+		await checkRemoval(project, path, branch);
+		return await git(project, ["worktree", "remove", "--", path], ["status.showUntrackedFiles=normal"]);
+	} catch (error) {
+		return { status: 1, stdout: "", stderr: error instanceof Error ? error.message : String(error) };
+	}
+}
+
+const lanes = z.object({ lanes: z.record(z.string(), z.object({ path: z.string(), chat: z.int().positive() })) });
+
+const plans = z.object({ records: z.record(z.string(), z.object({
+	build: z.object({ branch: z.string().optional() }),
+	starts: z.record(z.string(), z.object({
+		lane: z.string(),
+		brief: z.object({ chat: z.int().positive() }).optional(),
+		worktree: z.object({ path: z.string(), branch: z.string() }).optional(),
+	})),
+})) });
+type Holders = Record<string, { path: string; chat: number; branch?: string }>;
+
+/** Read the lane and its plan at the same revision without starting a channel or creating its database. */
+async function holders(file: string): Promise<Holders> {
+	if (!existsSync(file)) return {};
+	if (await realpath(file) !== file) throw new Error("The channel store is outside this workspace.");
+	const { value } = await readAsItStandsAsync(file, db => {
+		const current = (kind: string) => {
+			const [base, ...updates] = db.prepare(`SELECT r.kind, r.version, r.content
+				FROM documents d JOIN document_revisions r ON d.id = r.document_id
+				WHERE d.kind IN (?, ?) AND d.retired_at IS NULL
+				AND r.seq >= (SELECT max(seq) FROM document_revisions WHERE document_id = d.id AND kind = 'base')
+				ORDER BY r.seq`).all(kind, JSON.stringify(kind));
+			if (!base) return;
+			if (base.kind !== "base" || updates.some(row => row.kind !== "delta" || row.version !== base.version)) {
+				throw new Error("Cannot verify which chat holds this worktree.");
+			}
+			let state: unknown = JSON.parse(String(base.content));
+			for (const row of updates) state = apply(state, JSON.parse(String(row.content)));
+			return state;
+		};
+		const held: Holders = lanes.parse(current(LanesDoc.definition.kind) ?? { lanes: {} }).lanes;
+		// A retry renames the first implementer’s branch but keeps the original lane and checkout.
+		if (!Object.keys(held).some(name => name.startsWith("build-"))) return held;
+		const builds = plans.parse(current(BuildsDoc.definition.kind) ?? { records: {} });
+		for (const { build, starts } of Object.values(builds.records)) {
+			for (const { lane, brief, worktree } of Object.values(starts)) {
+				const holder = held[lane];
+				if (holder && holder.chat === brief?.chat && worktree && holder.path === worktree.path && worktree.branch === build.branch) {
+					holder.branch = worktree.branch;
+				}
+			}
+		}
+		return held;
+	});
+	return value;
+}
+
+/** The same recorded branch and chat govern inventory, explicit cleanup and channel removal. */
+export async function assignedLanes(file: string, prefix: string, trees: Awaited<ReturnType<typeof workLanes>>) {
+	const held = trees.length ? await holders(file) : {};
+	return trees.map(tree => {
+		const holder = held[tree.name];
+		const expected = holder?.branch ?? `${prefix}/${tree.name}`;
+		return { ...tree, holder, expected };
+	});
+}
+
+type Lane = Awaited<ReturnType<typeof assignedLanes>>[number];
 type Entry = { id: string; lane: Lane; item: StoredWorktree };
 type Inventory = { entries: Entry[]; problem?: string };
 const reading = new SharedWork<Inventory>();
@@ -50,13 +132,11 @@ async function channelEntries(record: catalog.Listing, listed: Awaited<ReturnTyp
 	const { id, name: channel, project } = record;
 	const paths = catalog.paths(record);
 	const folder = paths.lanes ?? join(paths.base, "lanes");
-	const trees = await workLanes(project, folder, record.lane, listed);
-	if (!trees.length) return [];
-	const assignments = await holders(paths.storage);
+	const trees = await assignedLanes(paths.storage, record.prefix, await workLanes(project, folder, record.lane, listed));
 	const busy = record.busy || !held && catalog.isWorkerAlive(id) || hasTerminal(id);
 	return Promise.all(trees.map(async lane => {
 		const { name, path, branch, head, locked } = lane;
-		const holder = assignments[name];
+		const { holder, expected } = lane;
 		const saved = record.chatLanes?.[name];
 		const given = record.lane?.path === path;
 		const managed = dirname(path) === folder && !supplied.has(path)
@@ -67,7 +147,7 @@ async function channelEntries(record: catalog.Listing, listed: Awaited<ReturnTyp
 		const current = info?.isDirectory() && await realpath(path).catch(() => undefined) === path;
 		const link = current ? await lstat(join(path, ".git")).catch(() => undefined) : undefined;
 		const state: StoredWorktree["state"] = !info ? "missing" : !current || !link?.isFile() ? "changed"
-			: !managed ? "external" : !head || branch !== `${record.prefix}/${name}` || (holder && holder.path !== path)
+			: !managed ? "external" : !head || branch !== expected || (holder && holder.path !== path)
 				|| (saved && (saved.path !== path || saved.branch !== branch)) ? "changed"
 			: locked ? "locked" : busy || active.has(path) ? "busy" : "ready";
 		const key = diskKey("worktree", id, project, path, branch, head, chat, info?.dev, info?.ino, info?.birthtimeMs, link?.ino, link?.size, link?.ctimeMs);

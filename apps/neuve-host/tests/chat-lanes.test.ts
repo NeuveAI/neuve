@@ -109,6 +109,16 @@ test("worktree storage maps the old and new folders with no VM, and never offers
 	}
 });
 
+test("deleting an archived channel needs no project once its worktrees have gone", async () => {
+	const { project, record } = await local();
+	const lane = owned(record);
+	await archive(record.id, true);
+	expect(existsSync(lane.path)).toBe(false);
+	await rm(project, { recursive: true });
+	await remove(record.id);
+	expect(catalog.owns(record.id)).toBe(false);
+});
+
 test("prune leaves a worktree draft and only a confirmed purge snapshots it, keeping the channel and branch", async () => {
 	const { record, project } = await local();
 	const { path, branch } = owned(record);
@@ -168,6 +178,21 @@ test.each(["--sparse-index", "--no-sparse-index"])("purge keeps a tracked edit o
 	expect((await cleanup([key], "purge")).removed).toBe(1);
 	expect(git(record.project, "show", `${ref}:README.md`)).toBe("visible edit");
 	expect(git(record.project, "show", `${ref}:outside/other`)).toBe("omitted");
+});
+
+test("purging a sparse worktree saves a deletion without deleting the omitted sibling", async () => {
+	const { record } = await local();
+	const { path, branch } = owned(record);
+	await mkdir(join(path, "outside"));
+	for (const file of ["a", "b"]) await writeFile(join(path, "outside", file), file);
+	git(path, "add", "outside");
+	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "outside");
+	git(path, "sparse-checkout", "set", "--cone", "--sparse-index", "inside");
+	git(path, "update-index", "--no-skip-worktree", "--", "outside/a");
+	expect(git(path, "status", "--porcelain")).toBe("D outside/a");
+	const { key } = (await mapped()).worktrees[0]!;
+	expect((await cleanup([key], "purge")).removed).toBe(1);
+	expect(git(record.project, "ls-tree", "-r", "--name-only", `refs/neuve/snapshots/${branch}`, "--", "outside")).toBe("outside/b");
 });
 
 test("a clean sparse checkout without the omitted files can be pruned", async () => {
@@ -858,8 +883,7 @@ test("a channel made with Apple's container carries on in the Mac's folders once
 
 	const left = await leaveIsolates(record.id);
 
-	expect(git(project, "show", `${sparseDraft.work}:outside/draft`)).toBe("sent draft");
-	expect(existsSync(join(sparse.path, "outside", "draft"))).toBe(false);
+	expect(await readFile(join(sparse.path, "outside", "draft"), "utf8")).toBe("sent draft\n");
 
 	for (const { host, sent } of hidden) {
 		expect(await readFile(join(host.path, "README.md"), "utf8")).toBe("local edit\n");
@@ -952,6 +976,11 @@ test.each(["finished", "earlier move", "pruned move", "lane with submodule", "pr
 		if (scenario === "collision") expect(await readFile(join(lane.path, file), "utf8")).toBe("local");
 		const told = await leftBehind({ root: join(home, "isolates"), channel: record.id, project });
 		expect(told.get(ROOT_CONVERSATION_ID)).toContain(refs.work);
+		if (scenario === "sparse") {
+			expect(await readFile(join(lane.path, file), "utf8")).toBe("sent");
+			await expect(remove(record.id)).rejects.toThrow("sparse checkout");
+			git(lane.path, "sparse-checkout", "add", "outside");
+		}
 		await remove(record.id);
 		const snapshot = refs.head.replace("refs/neuve/agents/", "refs/neuve/snapshots/");
 		expect(git(project, "show", `${snapshot}:${file}`)).toBe("sent");
@@ -1135,7 +1164,7 @@ for (const reason of ["a snapshot that can't be saved", "locked", "locked with u
 	expect((await archive(record.id, true)).archived).toBe(true);
 	expect(existsSync(lane.path)).toBe(true);
 	const logs = (await readFile(join(home, "logs/host.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
-	const error = reason === "changed registration" ? "The work lane's Git registration changed, so it was kept" : expect.any(String);
+	const error = reason === "changed registration" ? `The work lane's Git registration changed. Switch back to ${lane.branch} before retrying.` : expect.any(String);
 	expect(logs).toContainEqual(expect.objectContaining({ event: "lane.retained", channel: record.id, path: lane.path, error }));
 	if (reason !== "locked" && reason !== "changed registration") expect(await readFile(join(lane.path, "untracked.txt"), "utf8")).toBe("do not discard");
 	expect(git(record.project, "for-each-ref", "--format=%(objectname)", snapshot)).toBe(reason === "a snapshot that can't be saved" ? lane.base : "");

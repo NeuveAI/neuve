@@ -11,7 +11,8 @@ import { TURN_CANCELLED, TURN_RETRY_FAILURE } from "@neuve/records-schema/turn-r
 import { emptyRouting } from "@neuve/runtime/routing";
 import { planScopeRead } from "../../../apps/neuve-host/src/worker-runtime";
 import { pushNotes } from "../../../apps/neuve-host/src/push-notes";
-import { git as hostGit } from "../../../apps/neuve-host/src/projects";
+import { git as hostGit, workLanes } from "../../../apps/neuve-host/src/projects";
+import { assignedLanes, pruneMerged } from "../../../apps/neuve-host/src/worktree-storage";
 import { policy } from "../../harness/src/chat-runtime/transcript";
 import { ApprovalRequestsDoc } from "../src/approvals";
 import { Builds, BuildsDoc, type BuildHost } from "../src/build";
@@ -741,6 +742,7 @@ test("starting a reviewer after a push opens the draft before either agent's run
 	const run = await setup({
 		pulls: {
 			repo: "owner/project",
+			prune: (path, branch) => pruneMerged(project, path, branch, new Set()),
 			async git(args) {
 				return { status: 0, stdout: git(project, ...args), stderr: "" };
 			},
@@ -790,7 +792,7 @@ test("starting a reviewer after a push opens the draft before either agent's run
 	}
 });
 
-async function setupPulls(options?: Parameters<typeof setup>[0]) {
+async function setupPulls(options?: NonNullable<Parameters<typeof setup>[0]> & { supplied?: Set<string> }) {
 	const repo = "owner/project";
 	type Pull = {
 		number: number; branch: string; base: string; title: string; body?: string;
@@ -806,6 +808,7 @@ async function setupPulls(options?: Parameters<typeof setup>[0]) {
 		...options,
 		pulls: {
 			repo,
+			prune: (path, branch) => pruneMerged(project, path, branch, options?.supplied ?? new Set()),
 			async git(args) {
 				const result = Bun.spawnSync(["git", "-C", project, ...args], { stdout: "pipe", stderr: "pipe" });
 				return { status: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
@@ -1891,7 +1894,33 @@ test.each(["skip-worktree", "assume-unchanged"])("merging keeps a plan worktree 
 	expect(git(run.fixture.project, "rev-parse", plan.branch).trim()).toBe(head);
 });
 
-test("merging a moved plan removes the first implementer's worktree and renamed branch", async () => {
+test.each(["sparse", "nested", "supplied"])("merging checks a plan worktree before removing it (%s)", async scenario => {
+	const supplied = new Set<string>();
+	const github = await setupPulls({ supplied });
+	const { run } = github;
+	const { build, chat, plan, pull, head } = await landedDraft(github);
+	const reviewer = await startReviewer(run, chat);
+	await finishLaneReview(run, reviewer, plan.branch, git(run.fixture.project, "rev-parse", `${head}^`).trim(), head);
+	await until(() => !pull.isDraft);
+	if (scenario === "sparse") git(plan.path, "sparse-checkout", "set", "--no-cone", "/other");
+	if (scenario === "supplied") supplied.add(plan.path);
+	const child = join(plan.path, "cache");
+	if (scenario === "nested") {
+		await fs.appendFile(join(run.fixture.project, ".git", "info", "exclude"), "\ncache/\n");
+		git(plan.path, "init", "-q", child);
+		git(child, "commit", "-qm", "only here", "--allow-empty");
+	}
+	expect(git(plan.path, "status", "--porcelain")).toBe("");
+	await run.fixture.request({ op: "build-merge", author: OWNER, build, number: pull.number, head });
+	const kept = scenario !== "sparse";
+	expect((await fs.stat(plan.path).catch(() => undefined))?.isDirectory() ?? false).toBe(kept);
+	expect(!!git(run.fixture.project, "branch", "--list", plan.branch)).toBe(kept);
+	const assignments = (await run.harness.snapshot(LanesDoc, context))!.lanes;
+	expect(Object.values(assignments).some(lane => lane.path === plan.path)).toBe(kept);
+	if (scenario === "nested") expect(git(child, "log", "-1", "--format=%s").trim()).toBe("only here");
+});
+
+test.each([false, true])("merging a moved plan checks the renamed branch and remembers any kept checkout (edited: %s)", async edited => {
 	const github = await setupPulls();
 	const { run, pulls } = github;
 	const { build, chat, plan, lane, land, pull, head: base } = await landedDraft(github);
@@ -1904,7 +1933,17 @@ test("merging a moved plan removes the first implementer's worktree and renamed 
 	const draft = pulls.get(branch)!;
 	await finishLaneReview(run, reviewer, branch, base, head);
 	await until(() => !draft.isDraft);
+	if (edited) await writeFile(join(plan.path, "README.md"), "edited after landing");
 	await run.fixture.request({ op: "build-merge", author: OWNER, build, number: draft.number, head });
+	if (edited) {
+		const { project, lanes, root } = run.fixture;
+		const mapped = async () => (await assignedLanes(join(root, "state", "channel.sqlite"), "one", await workLanes(project, lanes)))
+			.find(item => item.path === plan.path);
+		expect(await mapped()).toMatchObject({ branch, expected: branch, holder: { path: plan.path, chat } });
+		git(plan.path, "branch", "-m", branch + "-3");
+		expect(await mapped()).toMatchObject({ branch: branch + "-3", expected: branch });
+		return;
+	}
 	expect(git(run.fixture.project, "branch", "--list", branch)).toBe("");
 	expect(await Bun.file(join(plan.path, "README.md")).exists()).toBe(false);
 });

@@ -1,13 +1,13 @@
 import {extendModels} from "./model-availability";
 import { existsSync } from "node:fs";
-import { lstat, mkdtemp, rm, rmdir } from "node:fs/promises";
+import { lstat, mkdtemp, readdir, rm, rmdir } from "node:fs/promises";
 import { homedir, hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import type { Models } from "@earendil-works/pi-ai";
 
-import { checkoutSubject, hiddenEdits, laneSnapshots, legacySubject } from "@ace/channel/external-lanes";
+import { checkoutSubject, laneSnapshots, legacySubject, restoreDraft } from "@ace/channel/external-lanes";
 import type { GitCommand } from "@ace/channel/git";
 import type { Changes, ChannelInfo, ModelRef } from "@ace/channel/protocol";
 import { agentModels, available, choose, usable } from "@ace/channel/models";
@@ -32,7 +32,7 @@ import { checkout, git, workLanes } from "./projects";
 import { isInactive, type HostRequest, type VmCleanup, type WorktreeCleanup } from "./extension-protocol";
 import { failure, log } from "./log";
 import { stopLaneWorkspaces } from "./lane-workspace";
-import { selectedLane, worktreeInventory } from "./worktree-storage";
+import { assignedLanes, checkRemoval, hiddenEdits, selectedLane, worktreeInventory } from "./worktree-storage";
 
 export function parseModel(value: string): ModelRef {
 	const split = value.indexOf("/");
@@ -261,10 +261,7 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 		// Do not let status.showUntrackedFiles=no hide the person's files from the restore.
 		const own = await git(cwd, ["status", "--porcelain", "--untracked-files=all"], ["status.showUntrackedFiles=normal"]);
 		if (own.status !== 0 || own.stdout.trim()) { kept("work of its own"); continue; }
-		// Restore also honors sparse patterns and can skip files in a sent draft.
-		const sparse = await git(cwd, ["config", "--bool", "--default=false", "--get", "core.sparseCheckout"]);
-		if (sparse.status !== 0 || sparse.stdout.trim() !== "false") { kept("cannot restore a full draft into a sparse checkout"); continue; }
-		const hidden = await hiddenEdits(args => git(cwd, args));
+		const hidden = await hiddenEdits(cwd);
 		if (hidden) { kept(hidden); continue; }
 		if ((await git(cwd, ["merge", "--ff-only", "--no-overwrite-ignore", "--quiet", sent])).status !== 0) { kept("the commits don't follow from it"); continue; }
 		// A folder already ahead of the commits keeps its own; their working tree would undo them.
@@ -283,9 +280,9 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 				}
 			}
 			if (occupied) { kept("a new draft file could replace work on the host"); continue; }
-			const restored = await git(cwd, ["restore", `--source=${draft}`, "--worktree", "--", "."]);
+			const restored = await restoreDraft(args => saveGit(cwd, args), draft).then(() => true, () => false);
 			// A successful restore can skip sparse paths or leave a new file ignored by the host.
-			if (restored.status !== 0 || await laneTree(cwd).catch(() => "") !== await saveGit(cwd, ["rev-parse", `${draft}^{tree}`])) {
+			if (!restored || await laneTree(cwd).catch(() => "") !== await saveGit(cwd, ["rev-parse", `${draft}^{tree}`])) {
 				kept("the lane cannot save the full draft");
 				continue;
 			}
@@ -440,12 +437,17 @@ async function disposeLanes(record: catalog.Listing): Promise<string | undefined
 	// Without a lanes folder, any fork lanes lie inside the channel's own folder.
 	const { lanes: directory, base } = catalog.paths(record);
 	const folder = directory ?? join(base, "lanes");
+	// An archived channel may outlive its project. No Git registration is needed for an empty lane folder.
+	if (await lstat(record.project).then(() => false, error => error.code === "ENOENT")) {
+		const empty = await readdir(folder).then(files => !files.length, error => error.code === "ENOENT");
+		if (empty) return;
+	}
 	let kept: string | undefined;
 	const retained = (path: string, error: unknown) => {
 		log("warn", "lane.retained", { channel: record.id, path, ...failure(error) });
 		kept ??= `Check ${path}. ${error instanceof Error ? error.message : String(error)}`;
 	};
-	const lanes = await workLanes(record.project, folder).catch(error => {
+	const lanes = await workLanes(record.project, folder).then(trees => assignedLanes(catalog.paths(record).storage, record.prefix, trees)).catch(error => {
 		retained(folder, error);
 		return [];
 	});
@@ -458,31 +460,10 @@ async function disposeLanes(record: catalog.Listing): Promise<string | undefined
 	return kept;
 }
 
-async function disposeLane(record: catalog.Listing, { name, path, branch, locked, head }: Awaited<ReturnType<typeof workLanes>>[number], action: "prune" | "purge") {
+async function disposeLane(record: catalog.Listing, { name, path, branch, locked, head, holder, expected }: Awaited<ReturnType<typeof assignedLanes>>[number], action: "prune" | "purge") {
 	if (locked) throw new Error("This worktree is locked.");
-	if (branch !== `${record.prefix}/${name}`) throw new Error("The work lane's Git registration changed, so it was kept");
-	await verifyWorktree(record.project, path, branch);
-	// A merge, cherry-pick or revert in progress lives in Git's own state, which removal would drop, even with no file changed.
-	for (const ref of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"]) {
-		if ((await git(path, ["rev-parse", "--quiet", "--verify", ref])).status === 0) throw new Error(`The lane has a ${ref.split("_")[0]!.toLowerCase().replace("cherry", "cherry-pick")} in progress, so it was kept`);
-	}
-	// A cherry-pick or revert series paused between commits, or a stopped git am, keeps only a folder in Git's state.
-	for (const state of ["sequencer", "rebase-apply"]) {
-		const found = await git(path, ["rev-parse", "--path-format=absolute", "--git-path", state]);
-		if (found.status !== 0 || existsSync(found.stdout.trim())) throw new Error("The lane has a cherry-pick, revert or git am in progress, so it was kept");
-	}
-	// Git can omit a nested repository inside an ignored folder or a folder with tracked files.
-	const nested = Bun.spawn(["find", ".", "-mindepth", "2", "-iname", ".git", "-print", "-quit"], { cwd: path, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
-	if (await nested.exited !== 0) throw new Error("The worktree could not be inspected, so it was kept.");
-	if (await new Response(nested.stdout).text()) throw new Error("The lane holds a nested repository, so it was kept");
-	const hidden = await hiddenEdits(args => git(path, args), async file => {
-		try { await lstat(join(path, file)); return false; }
-		catch (error) {
-			if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
-			throw error;
-		}
-	});
-	if (hidden) throw new Error(hidden);
+	if (branch !== expected || (holder && holder.path !== path)) throw new Error(`The work lane's Git registration changed. Switch back to ${expected} before retrying.`);
+	await checkRemoval(record.project, path, branch);
 	// Do not let status.showUntrackedFiles=no hide work from Git's removal check.
 	const visible = ["status.showUntrackedFiles=normal"];
 	const status = await git(path, ["status", "--porcelain", "--untracked-files=all"], visible);
@@ -522,7 +503,7 @@ async function disposeLane(record: catalog.Listing, { name, path, branch, locked
 async function saveGit(dir: string, args: GitCommand, config: string[] = [], env?: Record<string, string>) {
 	const result = await git(dir, args, config, env);
 	if (result.status !== 0) throw new Error(`Could not save the lane's work (${(result.stderr || result.stdout).trim()})`);
-	return result.stdout.trim();
+	return args.includes("-z") ? result.stdout : result.stdout.trim();
 }
 
 /** The tree a lane would keep on removal, built without changing the user’s index. */
@@ -530,13 +511,13 @@ async function laneTree(path: string): Promise<string> {
 	const scratch = await mkdtemp(join(tmpdir(), "neuve-snapshot-"));
 	try {
 		const index = { GIT_INDEX_FILE: join(scratch, "index") };
-		const listed = async (args: GitCommand) => {
-			const result = await git(path, args);
-			if (result.status !== 0) throw new Error(`Could not read the lane's changes (${result.stderr.trim()})`);
-			return new Set(result.stdout.split("\0").filter(Boolean));
-		};
+		const listed = async (args: GitCommand) => new Set((await saveGit(path, args)).split("\0").filter(Boolean));
+		// Only the live index distinguishes a deletion from a file omitted by sparse checkout.
+		const deleted = await listed(["diff", "--no-renames", "--diff-filter=D", "--name-only", "-z", "--"]);
+		if ([...deleted].some(file => file.includes("\uFFFD"))) throw new Error("Cannot read the name of a deleted file. The worktree was kept.");
 		await saveGit(path, ["read-tree", "HEAD"], [], index);
 		await saveGit(path, ["add", "-A"], [], index);
+		if (deleted.size) await saveGit(path, ["update-index", "--remove", "--", ...deleted], [], index);
 		// Files omitted by sparse checkout look deleted in the temporary index, but an existing file must match.
 		if ((await git(path, ["diff", "--quiet", "--no-ext-diff", "--diff-filter=d", "--"], [], index)).status !== 0) {
 			throw new Error("The snapshot may miss local changes. Check the sparse checkout before retrying.");

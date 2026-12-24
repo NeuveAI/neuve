@@ -170,6 +170,26 @@ for (const [name, isolated] of [["draft", false], ["draft", true], ["build-draft
 	expect(git(fixture.project, "for-each-ref", "refs/neuve/snapshots/", "refs/neuve/host-snapshots/").trim()).toBe("");
 });
 
+test("reopening a saved deletion in a sparse worktree keeps it deleted after widening", async () => {
+	const { fixture } = await setup();
+	const { project, lanes } = fixture;
+	const place = { project, lanes, name: "one", env: (dir: string) => scratchEnv(dir, fixture.root) };
+	const { path, branch } = await buildWorktree(place, "draft", context);
+	await mkdir(join(path, "outside"));
+	for (const file of ["a", "b"]) await writeFile(join(path, "outside", file), file);
+	git(path, "add", "outside");
+	git(path, "commit", "-qm", "outside");
+	await rm(join(path, "outside", "a"));
+	const ref = `refs/neuve/snapshots/${branch}`;
+	await saveAndRemove(fixture, path, ref);
+	git(project, "sparse-checkout", "set", "--cone", "--sparse-index", "inside");
+	await buildWorktree(place, "draft", context, undefined, { path });
+	git(path, "sparse-checkout", "add", "outside");
+	expect(git(path, "status", "--porcelain").trim()).toBe("D outside/a");
+	expect(await readFile(join(path, "outside", "b"), "utf8")).toBe("b");
+	expect(git(project, "for-each-ref", ref)).toBe("");
+});
+
 test("a clean older named checkout stays a host worktree after pruning, even with a plan-shaped name", async () => {
 	const run = await setup(true), { fixture } = run;
 	const name = "build-notes";

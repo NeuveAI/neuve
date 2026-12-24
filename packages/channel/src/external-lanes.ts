@@ -69,19 +69,6 @@ export function pushBranch(place: Pick<Place, "lanes" | "name"> | undefined, cwd
 	if (lane && !lane.name.startsWith("build-")) return lane.branch;
 }
 
-/** Git trusts these index flags even during removal. Only a verified omission in a sparse checkout can be skipped. */
-export async function hiddenEdits(
-	run: (args: GitCommand) => Promise<{ status: number | null; stdout: string }>,
-	omitted?: (file: string) => Promise<boolean>,
-): Promise<string | undefined> {
-	const files = await run(["ls-files", "-v", "-z", "--sparse"]);
-	if (files.status !== 0) return "Git could not check the worktree index, so the worktree was kept.";
-	for (const [, tag, file] of files.stdout.matchAll(/(?:^|\0)([a-zS]) ([^\0]+)/g)) {
-		if (tag === "S" && file && !file.includes("\uFFFD") && await omitted?.(file)) continue;
-		return `Git may be hiding edits to ${file}. Check the ${tag === "S" ? "skip-worktree" : "assume-unchanged"} flag before cleanup.`;
-	}
-}
-
 /** A sandbox owns the branch snapshot for every build-* name, even one chosen by a chat. */
 export function laneSnapshots(name: string, branch: string) {
 	return {
@@ -142,6 +129,14 @@ export async function worktreeExists(env: ExecutionEnv, path: string, context: C
 	return true;
 }
 
+/** A deletion hidden by the receiving checkout’s sparse patterns must stay deleted when the checkout widens. */
+export async function restoreDraft(run: (args: GitCommand) => Promise<string>, commit: string) {
+	const deleted = (await run(["diff", "--no-renames", "--name-only", "--diff-filter=D", "-z", "HEAD", commit, "--"])).split("\0").filter(Boolean);
+	if (deleted.some(file => file.includes("\uFFFD"))) throw new Error("Cannot read the name of a deleted file. The draft was kept.");
+	if (deleted.length) await run(["update-index", "--no-skip-worktree", "--", ...deleted]);
+	await run(["restore", `--source=${commit}`, "--worktree", "--", "."]);
+}
+
 export async function buildWorktree(place: Place, name: string, context: Context, source?: WorktreeSource, recorded?: { path: string; base?: string; hostCreated?: true }) {
 	const env = place.env(place.project);
 	const { path, branch } = lanePlace(place, name);
@@ -184,7 +179,7 @@ export async function buildWorktree(place: Place, name: string, context: Context
 		const restore = found ? undefined : { branch, ...(!place.isolated && refs.host && { guest: refs.ref }) };
 		const saved = await checkoutDraft(env, path, context, checkoutDrafts(refs, place.isolated), restore);
 		if (saved) {
-			await git(env, ["restore", `--source=${saved.commit}`, "--worktree", "--", "."], context, { cwd: path });
+			await restoreDraft(args => git(env, args, context, { cwd: path }), saved.commit);
 			await git(env, ["update-ref", "-d", saved.ref, saved.commit], context, { cwd: place.project });
 		}
 		return { path, branch, base: recorded?.base ?? head };

@@ -9,7 +9,7 @@ import {
 import { z } from "zod";
 import type { Channel } from "./channel";
 import type { Admission } from "./extensions";
-import { hiddenEdits, laneSnapshots, type WorktreeSource } from "./external-lanes";
+import { laneSnapshots, type WorktreeSource } from "./external-lanes";
 import { forkPoint, type GitCommand } from "./git";
 import { LanesDoc } from "./lanes";
 import { failure, type Log } from "./log";
@@ -55,6 +55,7 @@ export type BuildHost = {
 	pulls?: {
 		repo: string;
 		gh(args: string[], body?: string): Promise<string>;
+		prune(path: string, branch: string): Promise<GitResult>;
 		git(args: GitCommand): Promise<GitResult>;
 	};
 	query?: {
@@ -780,14 +781,8 @@ export class Builds {
 				} else if (tip.status !== 0 || tip.stdout.trim() !== head) {
 					this.log("warn", "build.lane.kept", { branch, path, reason: tip.stderr.trim() || "The lane branch is at a different head." });
 					continue;
-				} else {
-					const reason = await hiddenEdits(args => host.git(path, args));
-					if (reason) {
-						this.log("warn", "build.lane.kept", { branch, path, reason });
-						continue;
-					}
 				}
-				const removed = isolates ? { status: 0, stdout: "", stderr: "" } : await git(["worktree", "remove", "--", path]);
+				const removed = isolates ? { status: 0, stdout: "", stderr: "" } : await commands.prune(path, branch);
 				const result = removed.status === 0 ? await git(["update-ref", "-d", ref, tip.stdout.trim()]) : removed;
 				if (result.status !== 0) {
 					this.log("warn", "build.lane.kept", { branch, path, reason: result.stderr.trim() || "Git did not complete the lane cleanup." });

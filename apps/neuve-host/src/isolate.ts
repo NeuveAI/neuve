@@ -469,6 +469,8 @@ export const SNAPSHOT_SCRIPT = [
 	// read access, including loose ref directories. Prune Git metadata and keep nested markers.
 	`find . "$git_dir/refs" -path ./.git -prune -o -name .git -prune -print0 -o ${CHECK_DIRECTORIES} > "$scratch/markers"`,
 	'git diff --cached --no-renames --name-only > "$scratch/staged"',
+	// The live index knows which absent files are deletions and which are outside the sparse checkout.
+	'git diff --no-renames --diff-filter=D --name-only -z -- > "$scratch/deleted"',
 	'git diff --cached --no-renames --diff-filter=D --name-only -z | xargs -0 -r sh -c \'for path; do if [ -e "$path" ] || [ -L "$path" ]; then exit 1; fi; done\' sh || { echo "has a file staged for removal that is still on disk" >&2; exit 3; }',
 	// Only HEAD leaves through the door; a stash, and commits of a branch or tag that no branch of
 	// the host's mirror holds, live in this repository alone. The mirror's other refs are the chat's
@@ -502,6 +504,7 @@ export const SNAPSHOT_SCRIPT = [
 	'export GIT_INDEX_FILE="$scratch/index"',
 	"git read-tree HEAD",
 	"git add -A",
+	'if [ -s "$scratch/deleted" ]; then git update-index --remove -z --stdin < "$scratch/deleted"; fi',
 	CHECK_SNAPSHOT,
 	// A removed or deinitialised submodule can leave its whole repository behind. Prune only
 	// the Git directories of checkouts already saved, whose names can differ from their paths.

@@ -2,6 +2,7 @@ import { project as githubProject, runGh } from "./github";
 import { hostname, platform, arch } from "node:os";
 import * as catalog from "./catalog";
 import { hostedAgentsPaused } from "./preferences";
+import { pruneMerged } from "./worktree-storage";
 import { nativeReview, startReviewFeed } from "./native-review";
 import {NativeSourceRequestSchema, NativeAuthorityReceiptSchema, type NativeSourceRequest, type NativeAuthorityReceipt} from "./native-source-protocol";
 import * as privateLog from "./private-log";
@@ -205,6 +206,7 @@ export async function openChannel(options: Options, stateDirectory: string, isol
 		...(isolates ? { isolates } : {}),
 		...(repo ? { pulls: {
 			repo, gh: runGh,
+			prune: (path, branch) => pruneMerged(place.project, path, branch, catalog.storageChannels().supplied),
 			// Do not let status.showUntrackedFiles=no hide work from a merged plan's lane removal.
 			git: args => git(place.project, args, ["protocol.ext.allow=never", "status.showUntrackedFiles=normal"]),
 		} } : {}),
