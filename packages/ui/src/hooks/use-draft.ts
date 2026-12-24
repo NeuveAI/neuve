@@ -2,8 +2,13 @@ import { useEffect, useEffectEvent, useMemo, useRef } from "react";
 import type { Node } from "prosemirror-model";
 import type { EditorView } from "prosemirror-view";
 
-/** Every open composer, told which draft's words were accepted. */
+import { schema } from "../components/rich-text/schema";
+
+/** Every composer open on this page, told which draft's words were accepted. */
 const open = new Set<(key: string, doc: Node) => void>();
+
+/** Marks what this page tells other tabs, since its own composers have already been told. */
+const page = Math.random();
 
 /** What the person wrote, by each document in which the composer has since changed only the mode's marker. */
 const written = new WeakMap<Node, Node>();
@@ -86,8 +91,20 @@ function useDraft(scope?: string, onAccepted?: (doc: Node) => void) {
 	useEffect(() => {
 		let listener = (key: string, doc: Node) => forget(key, doc);
 		open.add(listener);
-		return () => void open.delete(listener);
-	}, []);
+		// Named for the draft, so the browser hands its words only to tabs that have it open.
+		let tabs: BroadcastChannel | undefined;
+		attempt(() => {
+			tabs = new BroadcastChannel(k);
+			// A tab on another version may send what this one can't read.
+			tabs.onmessage = ({ data }) => void attempt(() => {
+				if (data.page !== page) forget(k, schema.nodeFromJSON(data.doc));
+			});
+		});
+		return () => {
+			open.delete(listener);
+			tabs?.close();
+		};
+	}, [k]);
 
 	/** Save the document and its model. Removes the key when blank, as nothing blank can be sent. */
 	function save(view: EditorView, model?: string) {
@@ -125,8 +142,9 @@ function useDraft(scope?: string, onAccepted?: (doc: Node) => void) {
 	}
 
 	/**
-	 * Forget `doc`, a sent message now accepted, in the saved draft and in every composer open on it.
-	 * Works after the sender closed. Newer words stay as they were saved, with their model.
+	 * Forget `doc`, a sent message now accepted, in the saved draft and in every composer open on it,
+	 * in any of the browser's tabs. Works after the sender closed. Newer words stay as they were saved,
+	 * with their model.
 	 */
 	function accepted(doc: Node) {
 		let sent = words(doc);
@@ -135,6 +153,11 @@ function useDraft(scope?: string, onAccepted?: (doc: Node) => void) {
 			if (saved && doc.type.schema.nodeFromJSON(saved).eq(sent)) remove(k);
 		});
 		for (let listener of open) listener(k, sent);
+		attempt(() => {
+			let tabs = new BroadcastChannel(k);
+			tabs.postMessage({ page, doc: sent.toJSON() });
+			tabs.close();
+		});
 	}
 
 	return { defaultValue: initial, model: initial?.model, save, mark, bind, clear, accepted };

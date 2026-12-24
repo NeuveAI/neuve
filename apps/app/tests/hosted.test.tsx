@@ -138,6 +138,8 @@ let because: string | undefined;
 let unsaid: (() => void)[] | undefined;
 let withheld = "hello";
 let sockets: Socket[] = [];
+/** Reports the linked channel's settings again, as its watch does once one changes. */
+let report = () => {};
 
 const listing = (id: string, name: string, owner: string): Listing => ({
 	id, name, owner, host: HOST, project: PROJECT, repo: PROJECT, created: Date.now(), active: Date.now(), state: "dormant",
@@ -171,10 +173,11 @@ class Socket extends EventTarget {
 			if (named && !models.some((model) => model.provider === named.provider && model.modelId === named.modelId)) return this.push({ id, ok: false, error: WITHDRAWAL });
 			this.push({ id, ok: true, value: answer(request) });
 			if (request.request?.op !== "watch") return;
-			this.push({ id, event: {
+			report = () => this.push({ id, event: {
 				kind: "metadata", chat: 1, name: channels.find(({ id }) => id === request.channel)?.name, summary: "", revision: 1,
 				...(shared !== undefined && { shared }), isolated: false, permissions: { mode: "default", allow: [], ask: [], deny: [] },
 			} });
+			report();
 			for (const event of said) this.push({ id, event });
 			this.push({ id, event: { kind: "live", chat: 1 } });
 		});
@@ -238,6 +241,7 @@ const { placement } = await import("../src/placement");
 const { Dashboard } = await import("../src/dashboard");
 const { EditMessage } = await import("../src/edit-message");
 const { projects } = await import("../src/projects");
+const { schema } = await import("../../../packages/ui/src/components/rich-text/schema");
 
 const settle = (ms = 60) => act(async () => void await new Promise((resolve) => setTimeout(resolve, ms)));
 /** Waits for the page to reach a state, however long its requests take to answer. */
@@ -376,12 +380,12 @@ async function write() {
 	return editor;
 }
 
-test("a member asks a linked channel's agent, and the ask names only the channel and the member", async () => {
+test("a member asks a linked channel's agent, and the ask names only the channel, its chat and the member", async () => {
 	await write();
-	expect(sent("ask")).toMatchObject({
+	expect(sent("ask")).toEqual({
 		op: "channel",
 		channel: LINKED,
-		request: { op: "ask", author: member.user, text: "@neuve add the export" },
+		request: { op: "ask", chat: 1, author: member.user, text: "@neuve add the export", attended: true },
 	});
 });
 
@@ -406,6 +410,16 @@ test("a refused share says so, still shows the real access and can be tried agai
 	await until(() => document.body.textContent!.includes("Refused share"));
 	await until(() => !button("Agent access")!.hasAttribute("disabled"));
 	expect(button("Agent access")!.getAttribute("aria-pressed")).toBe("true");
+	asked = [];
+	refusing = [];
+	await act(async () => button("Agent access")!.click());
+	await settle();
+	expect(asked).toEqual([{ op: "channel", channel: LINKED, request: { op: "share", author: member.user, shared: false } }]);
+	// Only the channel's own report changes what the page shows.
+	expect(button("Agent access")!.getAttribute("aria-pressed")).toBe("true");
+	shared = false;
+	act(() => report());
+	await until(() => button("Agent access")!.getAttribute("aria-pressed") === "false");
 });
 
 /** Holds the plan tests' plans, since the app remembers a channel's plans for as long as the page lives. */
@@ -829,7 +843,7 @@ test("a message sent before the tab hears of a new sign-in is recalled by its se
 	expect(again.textContent).toContain("ana's words");
 });
 
-test("a person's tabs share one draft, and sending it clears it from all of them", async () => {
+test("a person's draft is back when they load the page again, and gone once it is sent", async () => {
 	const path = `/?channel=${LINKED}`;
 	await visit(ana, path);
 	await paste("ana's words");
@@ -942,6 +956,139 @@ test("a message accepted after its sender left clears neither newer words nor th
 	await answer();
 	expect((await visit(ben, channel[1])).textContent).toContain("ben's own words");
 	expect(JSON.stringify({ ...window.localStorage })).not.toContain("ana's words");
+});
+
+/**
+ * Another tab of this browser on `scope`'s draft. It runs its own copy of the draft code, so it shares
+ * with the page only what tabs share: the stores and the browser's channels between them.
+ */
+async function otherTab(scope: string, user = ana.user) {
+	const { useDraft }: typeof import("../../../packages/ui/src/hooks/use-draft") = await import(`../../../packages/ui/src/hooks/use-draft?tab=${loads++}`);
+	const heard = mock((_: string) => {});
+	let draft!: ReturnType<typeof useDraft>;
+	const Tab = () => {
+		draft = useDraft(`${user}:${scope}`, (words) => heard(words.textContent));
+		return null;
+	};
+	const made = createRoot(document.createElement("div"));
+	await act(async () => made.render(<Tab />));
+	return {
+		heard,
+		clear: () => draft.clear(),
+		/** Settles `saved`, a draft as it was stored, as the channel's yes to it does. */
+		accept: (saved: string) => draft.accepted(schema.nodeFromJSON(JSON.parse(saved))),
+		close: () => act(async () => made.unmount()),
+	};
+}
+
+// Why: a sent message left in another tab's composer, with Send ready, reads as unsent and is easily
+// sent twice. Each tab is its own document, so only a word between them can settle it there.
+test.each(SENDERS)("a message accepted in another tab leaves the composer open in %s", async (_, path, scope) => {
+	const page = await visit(ana, path);
+	await paste("ana's words");
+	const other = await otherTab(scope);
+	other.accept(kept(scope)!);
+	await until(() => !page.textContent!.includes("ana's words"));
+	await other.close();
+	expect(kept(scope)).toBeNull();
+	await paste("the next words");
+	expect(kept(scope)).toContain("the next words");
+});
+
+test.each(SENDERS)("a message from %s reaches the other tabs once it is accepted, and never when it is refused", async (...sender) => {
+	const other = await otherTab(sender[2]);
+	refusing = [sender[4]];
+	await (await sendHeld(sender))();
+	refusing = [];
+	for (const left of [false, true]) {
+		const answer = await sendHeld(sender);
+		if (left) await close();
+		expect(other.heard).not.toHaveBeenCalled();
+		await answer();
+		await until(() => other.heard.mock.calls.length);
+		expect(other.heard.mock.calls).toEqual([[expect.stringContaining("ana's words")]]);
+		other.heard.mockClear();
+	}
+	await other.close();
+});
+
+// Why: a person's words belong to one draft, so a page without it must not even be handed them.
+test("accepted words reach only that draft's tabs, settle each composer once and leave nothing listening", async () => {
+	const native = globalThis.BroadcastChannel;
+	const listening = new Set<BroadcastChannel>();
+	const handed = new Set<string>();
+	Object.assign(globalThis, { BroadcastChannel: class extends native {
+		constructor(name: string) {
+			super(name);
+			listening.add(this);
+			this.addEventListener("message", ({ data }) => void (JSON.stringify(data).includes("ana's words") && handed.add(name)));
+		}
+		override close() {
+			listening.delete(this);
+			super.close();
+		}
+	} });
+	try {
+		const [[, path, scope], [, , another]] = SENDERS;
+		const page = await visit(ana, path);
+		await paste("ana's words");
+		const same = await otherTab(scope);
+		const others = [await otherTab(another), await otherTab(scope, ben.user)];
+		same.accept(kept(scope)!);
+		await until(() => !page.textContent!.includes("ana's words"));
+		await settle();
+		expect([...handed]).toEqual([`ace:draft:${ana.user}:${scope}`]);
+		expect(same.heard).toHaveBeenCalledTimes(1);
+		for (const other of others) expect(other.heard).not.toHaveBeenCalled();
+		for (const tab of [same, ...others]) await tab.close();
+		await close();
+		expect(listening.size).toBe(0);
+	} finally {
+		Object.assign(globalThis, { BroadcastChannel: native });
+	}
+});
+
+// Why: what another tab says must never cost the person words they haven't sent.
+test("another tab's clear, another draft, another person and an older message leave the words here", async () => {
+	const [, path, scope] = SENDERS[0];
+	const page = await visit(ana, path);
+	await paste("ana's words");
+	const older = kept(scope)!;
+	const others = [await otherTab(scope), await otherTab(SENDERS[1][2]), await otherTab(scope, ben.user)] as const;
+	const [same, elsewhere, bens] = others;
+	same.clear();
+	elsewhere.accept(older);
+	bens.accept(older);
+	await settle();
+	expect(page.textContent).toContain("ana's words");
+	await paste("newer ");
+	const newer = kept(scope)!;
+	same.accept(older);
+	await settle();
+	expect(page.textContent).toContain("newer ");
+	expect(kept(scope)).toBe(newer);
+	// The tabs could hear each other all along.
+	same.accept(newer);
+	await until(() => !page.textContent!.includes("newer "));
+	for (const other of others) await other.close();
+});
+
+test("a browser without channels between tabs still settles a message in its own", async () => {
+	const native = globalThis.BroadcastChannel;
+	const [, , scope] = SENDERS[0];
+	try {
+		for (const missing of [undefined, class { constructor() { throw new Error("Refused"); } }]) {
+			Object.assign(globalThis, { BroadcastChannel: missing });
+			drafted("ana's words", ana.user);
+			const only = await otherTab(scope);
+			only.accept(kept(scope)!);
+			expect(only.heard).toHaveBeenCalledTimes(1);
+			expect(kept(scope)).toBeNull();
+			await only.close();
+		}
+	} finally {
+		Object.assign(globalThis, { BroadcastChannel: native });
+	}
 });
 
 test("an edit accepted after it was cancelled leaves the next edit open with its words", async () => {
