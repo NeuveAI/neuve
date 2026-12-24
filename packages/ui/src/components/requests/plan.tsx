@@ -6,7 +6,7 @@ import { Button } from "../../ui/button";
 import { CARD, CARD_FOOTER, CARD_HEAD, RequestCard, RequestCardFooter, RequestCardHead, StatePill } from "./card";
 
 /** What the plan card's controls do; the app provides them around the timeline. */
-export type PlanActions = {
+type PlanActions = {
 	/** Shows the plan in the Plan tab. */
 	open: (plan: string) => void;
 	/** Approves this version of the plan as the person, or starts it when it is `startable`; the app reports a failure. */

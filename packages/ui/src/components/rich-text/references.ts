@@ -1,9 +1,3 @@
-type DocumentCandidate = {
-	uid: string;
-	name: string;
-	aliases?: readonly string[];
-};
-
 const DOCUMENT_LITERAL = "\uE000";
 const DOCUMENT_LITERAL_DOT = "\uE001";
 const PLAN_LITERAL_DOT = "\uE002";
@@ -32,17 +26,6 @@ function restoreDocumentReferences(text: string): string {
 	);
 }
 
-function resolveDocument(
-	documents: readonly DocumentCandidate[] | undefined,
-	name: string,
-): DocumentCandidate | undefined {
-	let key = name.toLowerCase();
-	return documents?.find(document =>
-		document.name.toLowerCase() === key
-		|| document.aliases?.some(alias => alias.toLowerCase() === key)
-	);
-}
-
 function isPlan(name: string): boolean {
 	return name.toLowerCase() === PLAN_NAME;
 }
@@ -60,13 +43,11 @@ function isPlanBoundary(value: string): boolean {
 export {
 	DOCUMENT_LITERAL,
 	DOCUMENT_LITERAL_DOT,
-	type DocumentCandidate,
 	isPlan,
 	isPlanBoundary,
 	isPlanHref,
 	PLAN_LITERAL_DOT,
 	PLAN_NAME,
 	protectDocumentReferences,
-	resolveDocument,
 	restoreDocumentReferences,
 };

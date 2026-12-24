@@ -4,7 +4,7 @@ Neuve's own code is under the MIT license in [LICENSE](LICENSE): the repository'
 
 - the modified copy of `@pierre/diffs` in `apps/neuve-web/packages/diffs/`, which stays under Apache-2.0, Neuve's changes included;
 - the source that Neuve and its Neuve Graph submodule copy or vendor from other projects (the table below), each tree keeping its upstream license and copyright notices;
-- in the two UI packages (`packages/ui/` and `apps/neuve-web/packages/ui/`), the shadcn/ui components and styles (MIT), the Lucide icons (ISC, with Feather-derived ones under MIT), and the Inter, Geist and Geist Mono fonts (SIL OFL 1.1), as their notices below describe;
+- in the two UI packages (`packages/ui/` and `apps/neuve-web/packages/ui/`), the shadcn/ui components and styles (MIT), the Lucide icons (ISC, with Feather-derived ones under MIT), and the Geist and Geist Mono fonts (SIL OFL 1.1), as their notices below describe;
 - in a release, the Bun runtime compiled into `neuve` (Bun is MIT; it links JavaScriptCore and WebKit under LGPL-2 and the libraries its license lists), and the npm packages and Go modules compiled into `neuve` and the Neuve Graph engine.
 
 A release archive carries a copy of this file in `share/neuve/notices/`, headed by the Neuve commit and Neuve Graph revision it was built from, with the license texts of the code compiled into it (see the last section).
@@ -45,7 +45,7 @@ The grammar bindings describe how each grammar is integrated; they are not a com
 
 ## Package and desktop bundle details
 
-The [UI notice](packages/ui/NOTICE.md) records shadcn/ui components under MIT, Lucide icons under ISC with portions from Feather under MIT, and Inter font files under SIL OFL 1.1. It also states that the MIT license grants no trademark rights to Ace's name or marks.
+The [UI notice](packages/ui/NOTICE.md) records shadcn/ui components under MIT, Lucide icons under ISC with portions from Feather under MIT, and Geist and Geist Mono font files under SIL OFL 1.1. It also states that the MIT license grants no trademark rights to Ace's name or marks.
 
 The [web app UI notice](apps/neuve-web/packages/ui/NOTICE.md) records shadcn/ui components and styles under MIT, adapted Lucide icons under ISC with Feather-derived icons under MIT, and Geist and Geist Mono font files under SIL OFL 1.1. It also lists the dependencies with non-MIT licenses and states that the MIT license grants no trademark rights to Neuve's name or marks.
 

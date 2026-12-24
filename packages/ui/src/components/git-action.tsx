@@ -37,7 +37,7 @@ export function GitActionButton({ action, variant, className, primaryClassName }
 			{pending
 				? (
 					<span className="grid size-4 shrink-0 place-items-center text-muted-foreground">
-						<LoadingSpinner size={14} />
+						<LoadingSpinner />
 					</span>
 				)
 				: <Glyph className={cn("size-4 shrink-0", tone || "text-muted-foreground")} aria-hidden />}

@@ -1,5 +1,5 @@
 /** Single item in a scroll frame. */
-export type FrameItem = {
+type FrameItem = {
 	top: number;
 	height: number;
 	bottom: number;

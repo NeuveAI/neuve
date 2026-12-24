@@ -84,7 +84,7 @@ function PrAction({
 			{busy
 				? (
 					<span className="grid size-4 shrink-0 place-items-center text-muted-foreground">
-						<LoadingSpinner size={14} />
+						<LoadingSpinner />
 					</span>
 				)
 				: null}

@@ -7,10 +7,10 @@ import * as format from "../../lib/format";
 import { AnimatePresence, m as motion, useReducedMotion } from "motion/react";
 
 import { Presence, SessionItem } from "../session-item/session-item";
-import { SessionItemLoading } from "../session-item/session-item-loading";
 import type { MoveTarget, SidebarRow } from "../session-item/session-item.types";
 import { middle } from "../../lib/truncate";
 import { cn } from "../../lib/utils";
+import { SMALL_FONT } from "../blocks/constants";
 import { Avatar, AvatarFallback, AvatarImage } from "../../ui/avatar";
 import { Button } from "../../ui/button";
 import {
@@ -30,7 +30,6 @@ import {
 } from "../../ui/dropdown-menu";
 import { Skeleton } from "../../ui/skeleton";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../ui/tooltip";
-import { isSidebarRowSelected } from "./selection";
 import {
 	IconArchive,
 	IconArrowDownToLine,
@@ -130,7 +129,6 @@ const GROUP_TRANSITION = { duration: 0.18, ease: "easeOut" as const };
 const GROUP_TRANSITION_REDUCED = { duration: 0, ease: "easeOut" as const };
 const PANE_TRANSITION = { type: "spring" as const, duration: 0.28, bounce: 0 };
 const PANE_TRANSITION_REDUCED = { duration: 0 };
-const REPO_NAME_FONT = "12px Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
 
 function count(groups: SessionSidebarGroup[]) {
 	return groups.reduce((total, group) => total + group.rows.length, 0);
@@ -180,8 +178,8 @@ function RepoName({ name, title }: { name: string; title?: string }) {
 			let outer = root.current;
 			if (!outer) return;
 			let font = typeof getComputedStyle === "undefined"
-				? REPO_NAME_FONT
-				: getComputedStyle(outer).font || REPO_NAME_FONT;
+				? SMALL_FONT
+				: getComputedStyle(outer).font || SMALL_FONT;
 			setLabel(middle(name, outer.clientWidth, font));
 		}
 
@@ -452,46 +450,33 @@ function GroupRows({
 	onMove?: (row: SidebarRow, target: MoveTarget) => Promise<void>;
 	onCompute?: (row: SidebarRow, action: "start" | "stop") => void;
 }) {
-	let selected = (row: SidebarRow) => isSidebarRowSelected(row, selectedUid);
-
 	return (
 		<div className={cn("px-1.5 pb-2", archived ? "pt-0" : "pt-1", archived && "opacity-70")}>
-			{rows.map((row) =>
-				row.lifecycle === "creating"
-					? (
-						<SessionItemLoading
-							key={rowKey(row)}
-							settled={Boolean(row.creating?.settled)}
-							sessionName={row.name}
-							selected={selected(row)}
-						/>
-					)
-					: (
-						<SessionItem
-							key={rowKey(row)}
-							data={row}
-							style={row.depth
-								? { paddingInlineStart: `calc(var(--spacing) * ${1 + row.depth * 3})` }
-								: undefined}
-							selected={selected(row)}
-							pinned={pinned}
-							onPin={onPin}
-							onUnpin={onUnpin}
-							onArchive={onArchive}
-							onFork={onFork}
-							onInfo={onInfo}
-							onLeave={onLeave}
-							onDelete={onDelete}
-							onRename={onRename}
-							onMoveTargets={onMoveTargets}
-							onMove={onMove}
-							onCompute={onCompute}
-							// SessionItem is not memoized, and selecting still needs row identity.
-							// Keep this local until SessionItem grows a dedicated onSelect prop.
-							onClick={() => onSelect?.(row)}
-						/>
-					)
-			)}
+			{rows.map((row) => (
+				<SessionItem
+					key={rowKey(row)}
+					data={row}
+					style={row.depth
+						? { paddingInlineStart: `calc(var(--spacing) * ${1 + row.depth * 3})` }
+						: undefined}
+					selected={row.uid === selectedUid}
+					pinned={pinned}
+					onPin={onPin}
+					onUnpin={onUnpin}
+					onArchive={onArchive}
+					onFork={onFork}
+					onInfo={onInfo}
+					onLeave={onLeave}
+					onDelete={onDelete}
+					onRename={onRename}
+					onMoveTargets={onMoveTargets}
+					onMove={onMove}
+					onCompute={onCompute}
+					// SessionItem is not memoized, and selecting still needs row identity.
+					// Keep this local until SessionItem grows a dedicated onSelect prop.
+					onClick={() => onSelect?.(row)}
+				/>
+			))}
 		</div>
 	);
 }

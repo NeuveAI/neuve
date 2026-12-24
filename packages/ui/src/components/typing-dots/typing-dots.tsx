@@ -24,4 +24,4 @@ function TypingDots({ className, ref, ...props }: TypingDotsProps) {
 	);
 }
 
-export { TypingDots, type TypingDotsProps };
+export { TypingDots };

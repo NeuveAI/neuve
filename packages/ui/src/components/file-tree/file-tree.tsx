@@ -212,4 +212,3 @@ function FileTree(props: FileTreeProps) {
 }
 
 export { FileTree };
-export type { FileTreeProps };
