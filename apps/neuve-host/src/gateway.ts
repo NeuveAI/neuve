@@ -1,5 +1,6 @@
 import { isAgent } from "@ace/channel";
 import type { Changes, ChannelInfo } from "@ace/channel/protocol";
+import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { errorFrame } from "@ace/channel/frame";
 import * as accounts from "./accounts";
 import { routingRequest } from "./routing";
@@ -1056,7 +1057,7 @@ async function handle(
 		case "channel": {
 			if (WORKER.has(request.request.op)) throw new Error(`Unknown request ${request.request.op}`);
 			if (request.request.op === "approval-answer" && request.request.decision === "allow"
-				&& !client.readable.get(`${request.channel}:${request.request.chat}`)?.has(request.request.requestId)) {
+				&& !client.readable.get(`${request.channel}:${request.request.chat ?? ROOT_CONVERSATION_ID}`)?.has(request.request.requestId)) {
 				throw new Error("This version hasn’t read the whole request, so it can’t be allowed.");
 			}
 			// Only a watch streams; other requests must not leave watchers behind in relays.

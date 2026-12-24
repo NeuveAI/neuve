@@ -95,7 +95,8 @@ test("a newer channel's permission requests keep the connection, and one this ve
 			expect(refused).toBe("This version hasn’t read the whole request, so it can’t be allowed.");
 		}
 		await answer(newer, "unknown", "deny");
-		await answer(newer, "readable", "allow");
+		// A request without a chat means the channel's first.
+		await window.channel(newer, { op: "approval-answer", author: "owner", requestId: "readable", decision: "allow" });
 		await answer(other, "unknown", "allow");
 		expect(answers).toMatchObject([
 			{ requestId: "unknown", decision: "deny" },

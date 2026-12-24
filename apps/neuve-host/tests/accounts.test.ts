@@ -119,14 +119,33 @@ test("requests this app can't read are unreadable on their own, within 200 ms fo
     [open({ scope: "every channel" }), cannotRead(waiting)],
     [open({ state: { kind: "open", until: 5 } }), cannotRead(waiting)],
     [open({ state: { kind: "added-later" } }), cannotRead(waiting)],
+    [
+      open({
+        asked: { kind: "command", command: "ls", folder: "/", sudo: 1 },
+        state: closed,
+      }),
+      cannotRead(closed),
+    ],
     [open({ state: { kind: "closed", reason: "later" } }), cannotRead(closed)],
     [
       null,
       cannotRead(waiting, {
-        requestId: "unreadable-6",
+        requestId: "unreadable-7",
         callId: "unknown",
         input: null,
       }),
+    ],
+    [
+      [1],
+      cannotRead(waiting, {
+        requestId: "unreadable-8",
+        callId: "unknown",
+        input: null,
+      }),
+    ],
+    [
+      open({ requestId: 5 }),
+      cannotRead(waiting, { requestId: "unreadable-9" }),
     ],
   ];
   const frame = approvalFrame(50);

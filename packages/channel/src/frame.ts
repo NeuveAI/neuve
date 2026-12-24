@@ -92,7 +92,7 @@ function readApprovalRequest(value: unknown, index: number): ApprovalRequest {
 		return read.data;
 	}
 	const { requestId = `unreadable-${index}`, toolName, work, ...rest } =
-		UnreadableRequestSchema.parse(typeof value === "object" && value !== null ? value : {});
+		UnreadableRequestSchema.parse({ ...(value as object) });
 	return { requestId, ...rest, asked: { kind: "unrecognised" }, unreadable: true, ...(toolName ? { toolName } : { work }) };
 }
 
