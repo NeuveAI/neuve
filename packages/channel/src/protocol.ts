@@ -124,6 +124,11 @@ export type ApprovalRequest = Record<string, JSONType> & {
 	asked: ApprovalAsked;
 	/** When the request opened, in milliseconds since the Unix epoch. */
 	openedAt: number;
+	/**
+	 * Set by the reader of a link, never stored: part of this request is unknown to that build. It can
+	 * be denied but never allowed. A closed one's reason is a placeholder.
+	 */
+	unreadable?: true;
 	/** An answer names the verified participant and its time in milliseconds since the Unix epoch. */
 	state: Record<string, JSONType> & (
 		| { kind: "open"; by?: never; at?: never; decision?: never; reason?: never }

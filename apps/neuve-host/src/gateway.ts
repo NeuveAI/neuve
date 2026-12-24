@@ -125,6 +125,8 @@ let suspending: Promise<unknown> | undefined;
 const pending = new Set<Promise<unknown>>();
 /** Deleting kills the worker first; the watches that ends must not start it again. */
 const deleting = new Set<string>();
+/** Permission requests this host has read in full. Only these can be allowed through it. */
+const readable = new Set<string>();
 /** Moves under way here; a fence an interrupted move left behind is not one. */
 const moves = new Set<string>();
 /** Cloud compute starts and stops under way here; each freezes its hosted channel until it ends. */
@@ -1053,10 +1055,19 @@ async function handle(
 			return catalog.owns(request.channel) ? terminals.list(request.channel) : [];
 		case "channel": {
 			if (WORKER.has(request.request.op)) throw new Error(`Unknown request ${request.request.op}`);
+			if (request.request.op === "approval-answer" && request.request.decision === "allow" && !readable.has(request.request.requestId)) {
+				throw new Error("This version hasn’t read the whole request, so it can’t be allowed.");
+			}
 			// Only a watch streams; other requests must not leave watchers behind in relays.
 			const watch: Watch | undefined = request.request.op === "watch"
 				? {
 					event: (event) => {
+						if (event.kind === "approval-requests") {
+							for (const { requestId, unreadable } of event.requests) {
+								if (unreadable) readable.delete(requestId);
+								else readable.add(requestId);
+							}
+						}
 						if (client.hosted && event.kind === "approval-requests" && event.requests.length) {
 							event = { ...event, requests: hostedApprovals(client.hosted, catalog.paths(request.channel).lanes, event.requests) };
 						}

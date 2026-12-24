@@ -1,4 +1,5 @@
 import { TurnRetryStatusSchema } from "@neuve/records-schema/turn-recovery";
+import { compatibilityNotice, safeRead, sayOnce } from "@neuve/records-schema/compatible-read";
 import { ApprovalAsked, WorkKind } from "@neuve/runtime/approval";
 import { z } from "zod";
 
@@ -38,6 +39,7 @@ const approvalRequest = {
 	input: z.json(),
 	asked: ApprovalAsked,
 	openedAt: z.number(),
+	unreadable: z.literal(true).optional(),
 	state: z.discriminatedUnion("kind", [
 		z.strictObject({ kind: z.literal("open") }),
 		z.strictObject({
@@ -60,6 +62,47 @@ export const ApprovalRequestSchema = z.union([
 	z.strictObject({ ...approvalRequest, toolName: z.string().min(1) }),
 	z.strictObject({ ...approvalRequest, work: WorkKind }),
 ]) satisfies z.ZodType<ApprovalRequest>;
+
+/** The parts of an unreadable request that still say which request it is, each read on its own. */
+const UnreadableRequestSchema = z.object({
+	requestId: approvalRequest.requestId.optional().catch(undefined),
+	callId: approvalRequest.callId.catch("unknown"),
+	input: approvalRequest.input.catch(null),
+	openedAt: approvalRequest.openedAt.catch(0),
+	toolName: z.string().min(1).optional().catch(undefined),
+	work: WorkKind.catch("tool"),
+	state: z.unknown().optional().transform((value) => {
+		const read = safeRead(approvalRequest.state, value, { source: "permission request", notice: false });
+		if (read.success) return read.data;
+		const settled = z.object({ kind: z.enum(["answered", "closed"]) }).safeParse(value).success;
+		return settled ? { kind: "closed" as const, reason: "runtime-resolved" as const } : { kind: "open" as const };
+	}),
+});
+
+/**
+ * Reads one permission request another build sent. Fields added to an answered or closed state are
+ * dropped. Any other part this build can't read makes the request `unreadable`: it keeps its raw
+ * input and describes nothing, so nobody is shown part of what Allow would grant.
+ */
+function readApprovalRequest(value: unknown, index: number): ApprovalRequest {
+	const read = safeRead(ApprovalRequestSchema, value, { source: "permission request", notice: false });
+	const dropped = read.success ? read.droppedKeys.map((key) => `event.requests.[].${key}`) : [];
+	if (dropped.length) sayOnce(`permission request ${dropped}`, compatibilityNotice(dropped), console.warn);
+	if (read.success && (!dropped.length || (read.data.state.kind !== "open" && read.droppedPaths.every(([field]) => field === "state")))) {
+		return read.data;
+	}
+	const { requestId = `unreadable-${index}`, toolName, work, ...rest } =
+		UnreadableRequestSchema.parse(typeof value === "object" && value !== null ? value : {});
+	return { requestId, ...rest, asked: { kind: "unrecognised" }, unreadable: true, ...(toolName ? { toolName } : { work }) };
+}
+
+/** A frame's JSON with its permission requests already read one by one, so a bad one never fails the frame. */
+export function frameJson(text: string): unknown {
+	const frame = JSON.parse(text);
+	const event = frame?.event;
+	if (event?.kind === "approval-requests" && Array.isArray(event.requests)) event.requests = event.requests.map(readApprovalRequest);
+	return frame;
+}
 
 const ReviewCardSchema = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("refused"), reason: RefusalReasonSchema, title: text, detail: text, fix: text }),
@@ -271,7 +314,7 @@ export const FrameSchema = z.union([
 true satisfies [Event] extends [z.output<typeof EventSchema>] ? true : never;
 true satisfies [Frame] extends [z.output<typeof FrameSchema>] ? true : never;
 
-export function parseFrame(text: string): Frame { return FrameSchema.parse(JSON.parse(text)); }
+export function parseFrame(text: string): Frame { return FrameSchema.parse(frameJson(text)); }
 
 
 export function errorFrame(id: number, error: unknown): ErrorFrame {

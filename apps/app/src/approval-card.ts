@@ -14,6 +14,8 @@ export type ApprovalCardView = {
 	request: string;
 	title: string;
 	state: ApprovalState;
+	/** This version can't read the whole request, so Allow is not offered. */
+	unreadable?: true;
 	/** Who answered and when, or why it closed; none while open. */
 	meta?: string;
 	/** The command, exactly as sent. */
@@ -219,6 +221,7 @@ export function approvalView(request: ApprovalRequest, name: (author: string) =>
 		state,
 		meta,
 		...shown,
+		...(request.unreadable && { unreadable: true, title: "This version can’t read this request", ...(state === "closed" && { meta: undefined }) }),
 		...(request.asked.reason === undefined ? {} : { reason: visible(request.asked.reason) }),
 		notes: [...(hidden ? [HIDDEN_NOTE] : []), ...notes],
 		details: visible(JSON.stringify(request.input, null, 2)),
