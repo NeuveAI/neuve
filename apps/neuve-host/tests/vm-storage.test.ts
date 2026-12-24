@@ -13,7 +13,8 @@ import { isolateRuntime } from "../src/isolate-runtime";
 import * as runtimes from "../src/isolate-runtime";
 import { archive, cleanupVms, remove } from "../src/manage";
 import { HostRequestSchema } from "../src/parse";
-import { saveVmPreferences } from "../src/preferences";
+import { lanePreferences, saveVmPreferences, vmPreferences } from "../src/preferences";
+import { setLanePreferences } from "../src/settings";
 import { appleDisk, checkStore, discardGuest, guestFolder, kataVolumes, markRemoval, pendingGuest, publishGuest, stageAppleDisk, storeLabel } from "../src/vm-disks";
 import { channelContainer, checkVmStorage, configureVm, vmStorage } from "../src/vm-storage";
 import { testTemporaryDirectory } from "./fixtures/temporary";
@@ -50,6 +51,19 @@ async function setup(live = false) {
 	start();
 	return { root, project, home, lanes, state, bin, start, git, hosted };
 }
+
+test("a failed Git check keeps worktree and sandbox storage out of a checkout", async () => {
+	const { root, project, lanes, bin } = await setup();
+	const nested = join(project, "data");
+	await mkdir(nested);
+	const store = await mkdtemp(join(root, "Neuve VMs-"));
+	saveVmPreferences({ store });
+	process.env.PATH = bin;
+	await expect(configureVm({ op: "vm-configure", folder: nested })).rejects.toThrow("Git is unavailable");
+	await expect(setLanePreferences({ lanesFolder: nested })).rejects.toThrow("Git is unavailable");
+	expect(vmPreferences().store).toBe(store);
+	expect(lanePreferences().lanesFolder).toBe(lanes);
+});
 
 test("only new channels and forks follow the operator's saved mode and storage", async () => {
 	const { home, project, start, lanes, root } = await setup();

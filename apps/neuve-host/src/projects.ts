@@ -168,6 +168,13 @@ export async function list(channels: readonly catalog.Listing[] = catalog.list()
 const expand = (value: string) =>
 	value === "~" ? homedir() : value.startsWith("~/") ? homedir() + value.slice(1) : value;
 
+/** A missing Git process cannot establish that the folder is outside a checkout. */
+export async function inCheckout(path: string) {
+	const { status } = await git(path, ["rev-parse", "--git-dir"]);
+	if (status === null) throw new Error("Git is unavailable. Check that the host can run Git, then try again.");
+	return status === 0;
+}
+
 /** Pick an existing parent outside checkouts and other managed data. Only a new private child is used. */
 export async function storageParent(value: string) {
 	const expanded = expand(value);
@@ -176,7 +183,7 @@ export async function storageParent(value: string) {
 	const path = folder.data;
 	if ([host.home, config.settings, host.lanes, lanePreferences().lanesFolder].some(root => root && inside(path, root))
 		|| /\/Neuve (VMs|team)-[^/]+(?:\/|$)/.test(path)
-		|| (await git(path, ["rev-parse", "--git-dir"])).status === 0) {
+		|| await inCheckout(path)) {
 		throw new Error("Choose a folder outside the workspace state, work lanes and Git checkouts.");
 	}
 	return path;
