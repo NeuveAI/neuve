@@ -631,8 +631,22 @@ test.each(["finished", "earlier move", "pruned move", "lane with submodule", "pr
 		return;
 	}
 	if (scenario === "changed submodule") {
+		const tree = git(project, "rev-parse", `${sent}^{tree}`);
+		git(project, "branch", "unrelated", git(project, ...user, "commit-tree", tree, "-m", "same files without the sent history"));
 		await expect(remove(record.id)).rejects.toThrow("submodule");
 		expect(git(project, "rev-parse", refs.work)).toBe(sent);
+		git(lane.path, "add", file);
+		git(lane.path, "update-index", "--cacheinfo", `160000,${lane.base},graph`);
+		git(lane.path, ...user, "commit", "-qm", "also update the link");
+		expect(git(lane.path, "rev-parse", "HEAD^{tree}")).toBe(tree);
+		await writeFile(join(lane.path, file), "finished");
+		git(lane.path, ...user, "commit", "-qam", "finish after the link change");
+		git(project, "merge", "--ff-only", lane.branch);
+		await remove(record.id);
+		expect(catalog.owns(record.id)).toBe(false);
+		expect(git(project, "rev-parse", "HEAD:graph")).toBe(lane.base);
+		expect(git(project, "show", "HEAD:README.md")).toBe("finished");
+		expect(git(mirror, "for-each-ref", refs.head, refs.work)).toBe("");
 		return;
 	}
 	if (incomplete) {

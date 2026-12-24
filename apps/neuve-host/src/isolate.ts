@@ -424,11 +424,21 @@ export function cloneScript(mirror: string, published?: { branch: string; tip: s
 const CHECK_ABSENT = `bun --no-env-file -e 'if (require("fs").lstatSync(process.argv[1], { throwIfNoEntry: false })) process.exit(1)' --`;
 const CHECK_DIRECTORIES = '-type d -exec sh -ec \'for d; do [ -r "$d" ] && [ -x "$d" ] || { echo "cannot inspect directory $d" >&2; exit 1; }; done\' sh {} +';
 
+// Without a stable index, a sparse checkout cannot distinguish omitted files from deletions.
+const CHECK_INDEX = [
+	'index="$(git rev-parse --git-path index)"',
+	'if [ "$(git config --bool core.sparseCheckout)" = true ]; then',
+	'	[ -f "$index" ] || { echo "has a sparse checkout with no index. Restore its Git index before retrying" >&2; exit 3; }',
+	'	cp "$index" "$scratch/sparse"',
+	'fi',
+].join("\n");
+const CHECK_SELECTION = 'if [ -f "$scratch/sparse" ]; then [ ! -e "$index.lock" ] && cmp -s "$index" "$scratch/sparse" || { echo "has a changing sparse checkout. Wait for Git to finish before retrying" >&2; exit 3; }; fi';
+
 // Git can skip an untracked directory or reuse a tracked blob on denied access. Check both scans before staging.
 const CHECK_WORK_ACCESS = '{ git -c advice.sparseIndexExpanded=false ls-files --others --ignored --exclude-standard --directory && git -c advice.sparseIndexExpanded=false diff-files --name-only; } > /dev/null 2> "$scratch/error" && [ ! -s "$scratch/error" ] || { cat "$scratch/error" >&2; exit 1; }';
 
 // A sparse checkout can leave edited files outside the selected folders unstaged. Omitted files look deleted in the temporary index.
-const CHECK_SNAPSHOT = 'git -c core.fsmonitor=false diff --quiet --no-ext-diff --ignore-submodules=all --diff-filter=d -- || { echo "has changes outside the snapshot. Check the sparse checkout before retrying" >&2; exit 3; }';
+const CHECK_SNAPSHOT = 'git -c core.fsmonitor=false -c sparse.expectFilesOutsideOfPatterns=false diff --quiet --no-ext-diff --ignore-submodules=all --diff-filter=d -- || { echo "has changes outside the snapshot. Stop writing or check the sparse checkout before retrying" >&2; exit 3; }';
 
 /**
  * The shell script that saves the clone at `$1`, whose host mirror is mounted at `$2`, as one commit
@@ -465,6 +475,7 @@ export const SNAPSHOT_SCRIPT = [
 	"done",
 	'scratch="$(mktemp -d)"',
 	'trap \'rm -rf "$scratch"\' EXIT',
+	CHECK_INDEX,
 	// Git can silently skip inaccessible directories and reuse old blobs. Check search as well as
 	// read access, including loose ref directories. Prune Git metadata and keep nested markers.
 	`find . "$git_dir/refs" -path ./.git -prune -o -name .git -prune -print0 -o ${CHECK_DIRECTORIES} > "$scratch/markers"`,
@@ -506,6 +517,7 @@ export const SNAPSHOT_SCRIPT = [
 	"git add -A",
 	'if [ -s "$scratch/deleted" ]; then git update-index --remove -z --stdin < "$scratch/deleted"; fi',
 	CHECK_SNAPSHOT,
+	CHECK_SELECTION,
 	// A removed or deinitialised submodule can leave its whole repository behind. Prune only
 	// the Git directories of checkouts already saved, whose names can differ from their paths.
 	'remaining=$#',
@@ -555,13 +567,15 @@ export const WORK_SCRIPT = [
 	'head="$(git rev-parse -q --verify HEAD)" || exit 0',
 	'scratch="$(mktemp -d)"',
 	'trap \'rm -rf "$scratch"\' EXIT',
-	'index="$(git rev-parse --git-path index)"',
-	'if [ -f "$index" ]; then cp "$index" "$scratch/index"; fi',
+	CHECK_INDEX,
+	// Git replaces its index on write. The original copy stays available for comparison.
+	'if [ -f "$scratch/sparse" ]; then ln "$scratch/sparse" "$scratch/index"; elif [ -f "$index" ]; then cp "$index" "$scratch/index"; fi',
 	'export GIT_INDEX_FILE="$scratch/index"',
 	'[ -f "$scratch/index" ] || git read-tree "$head"',
 	CHECK_WORK_ACCESS,
 	// The copied index marks omitted files. Capture edits outside the cone without rechecking a live writer.
-	"git add -A --sparse",
+	"git -c sparse.expectFilesOutsideOfPatterns=false add -A --sparse",
+	CHECK_SELECTION,
 	"export GIT_AUTHOR_NAME=Neuve GIT_AUTHOR_EMAIL=neuve@localhost GIT_COMMITTER_NAME=Neuve GIT_COMMITTER_EMAIL=neuve@localhost",
 	'export GIT_AUTHOR_DATE="@0 +0000" GIT_COMMITTER_DATE="@0 +0000"',
 	'git commit-tree "$(git write-tree)" -p "$head" -m "Work in $1"',
@@ -875,7 +889,15 @@ async function sentSnapshot(project: string, mirror: string, refs: ReturnType<ty
 			.split("\n").filter(line => line.startsWith("160000 ")).join("\n");
 		const before = await links(head);
 		const after = draft ? await links(draft) : before;
-		if (left && draft ? before !== after : before || after) return "submodule" as const;
+		if (left && draft) {
+			if (before !== after) {
+				// Restoring files cannot advance an unpopulated submodule. The host can have committed the change itself.
+				const tree = await must([...git, "rev-parse", `${draft}^{tree}`], undefined, signal);
+				const landed = await must([...git, "rev-list", "--branches", "--ancestry-path", `^${head}`, "--format=%T", "--no-commit-header", "--"], undefined, signal);
+				if (!landed.split("\n").includes(tree)) return "submodule" as const;
+				return { head, snapshot: head };
+			}
+		} else if (before || after) return "submodule" as const;
 	}
 	if (!draft) return { head, snapshot: head };
 	const snapshot = await makeSnapshot(`${draft}^{tree}`, head, `${SENT}${cwd}, saved while its isolate could not be torn down`);
