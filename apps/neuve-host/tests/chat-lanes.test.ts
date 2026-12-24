@@ -192,6 +192,10 @@ test("a clean checkout never adopts an ambiguous draft from a deleted channel on
 	const { key } = (await mapped()).worktrees[0]!;
 	expect((await cleanup([key])).kept[0]?.reason).toContain(ref);
 	expect(git(path, "rev-parse", ref)).toBe(saved);
+	git(path, "-c", "user.name=Neuve", "-c", "user.email=neuve@localhost", "commit", "-q", "--allow-empty", "-m", "New work");
+	await remove(record.id);
+	expect(existsSync(path)).toBe(false);
+	expect(git(project, "rev-parse", ref)).toBe(saved);
 });
 
 test("an interrupted Git removal can leave a registered worktree without its edited file", async () => {

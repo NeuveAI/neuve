@@ -459,8 +459,8 @@ async function disposeLane(record: catalog.Listing, { name, path, branch, locked
 	}
 	const snapshot = status.stdout.trim() ? await snapshotLane(record.project, path, ref) : undefined;
 	if (!snapshot) {
-		const saved = await git(path, ["for-each-ref", "--format=%(subject)", ref]);
-		if (saved.status !== 0 || saved.stdout.trim() === legacySubject(branch)) {
+		const saved = await git(path, ["for-each-ref", "--format=%(parent) %(subject)", ref]);
+		if (saved.status !== 0 || saved.stdout.trim() === `${head} ${legacySubject(branch)}`) {
 			throw new Error(`Check the earlier draft at ${ref} in Git before removing this worktree.`);
 		}
 	}

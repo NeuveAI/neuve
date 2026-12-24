@@ -25,7 +25,7 @@ import { Effect } from "effect";
 import { z } from "zod";
 
 import type { Log } from "@ace/channel";
-import { laneAt, pushBranch } from "@ace/channel/external-lanes";
+import { laneAt, pushBranch, sentPrefix, sentSubject, teardownSubject } from "@ace/channel/external-lanes";
 import { quote } from "@ace/channel/git";
 import { FileReadError, Link, PING, PING_INTERVAL, PONG, type Reply, STALE } from "@ace/channel/workspace";
 import { resolveStoreLocation } from "@neuve/records-core/capture";
@@ -521,7 +521,7 @@ export const SNAPSHOT_SCRIPT = [
 	'head="$(git rev-parse --verify HEAD)"',
 	"export GIT_AUTHOR_NAME=Neuve GIT_AUTHOR_EMAIL=neuve@localhost GIT_COMMITTER_NAME=Neuve GIT_COMMITTER_EMAIL=neuve@localhost",
 	'export GIT_AUTHOR_DATE="@0 +0000" GIT_COMMITTER_DATE="@0 +0000"',
-	'snapshot="$(git commit-tree "$tree" -p "$head" -m "Snapshot of $place before its isolate was torn down")"',
+	`snapshot="$(git commit-tree "$tree" -p "$head" -m "${teardownSubject("$place")}")"`,
 	'printf "%s\\n%s\\n%s\\n%s\\n" "$(git symbolic-ref --short -q HEAD || true)" "$head" "$snapshot" "$(cat "$git_dir/neuve-restored" 2>/dev/null || true)"',
 ].join("\n");
 
@@ -794,16 +794,13 @@ export type TeardownOptions = {
 	signal?: AbortSignal;
 };
 
-/** How the message of a snapshot made from what a clone last sent starts. The VM's own snapshot, which holds all of that and anything later, replaces it. */
-const SENT = "Work last sent from ";
-
 /** Either side of an interrupted removal can still be the current recovery point. */
 const recoveryPoints = (marker: string) => marker.split(" ", 2).filter(ref => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(ref));
 
 /** The snapshot waiting at `ref` when it was made from what a clone last sent, which only a teardown with the VM replaces. */
 async function sentAt(repository: string, ref: string) {
 	const [commit, made] = (await run(["git", "-C", repository, "log", "-1", "--format=%H%n%an %at %s", ref, "--"])).stdout.split("\n");
-	return made?.startsWith(`Neuve 0 ${SENT}`) ? commit! : "";
+	return made?.startsWith(`Neuve 0 ${sentPrefix}`) ? commit! : "";
 }
 
 /**
@@ -841,7 +838,7 @@ async function sentSnapshot(project: string, mirror: string, refs: ReturnType<ty
 				const unchanged = tree === await must([...git, "rev-parse", `${parent}^{tree}`], undefined, signal);
 				if (unchanged || (await must([...git, "for-each-ref", "--format=%(tree)", ...copies], undefined, signal)).split("\n").includes(tree)) {
 					// Older guests put a deterministic teardown snapshot on the head ref. An empty user commit there still needs saving.
-					if (name === refs.work || tip === await makeSnapshot(tree, parent, `Snapshot of ${cwd} before its isolate was torn down`)) continue;
+					if (name === refs.work || tip === await makeSnapshot(tree, parent, teardownSubject(cwd))) continue;
 				}
 			}
 			return "unverified" as const;
@@ -850,7 +847,7 @@ async function sentSnapshot(project: string, mirror: string, refs: ReturnType<ty
 	if (!head) return undefined;
 	if (!current) return { head, snapshot: head };
 	if (/^160000 /m.test(await must([...git, "ls-tree", "-r", work], undefined, signal))) return "submodule" as const;
-	const snapshot = await makeSnapshot(`${work}^{tree}`, head, `${SENT}${cwd}, saved while its isolate could not be torn down`);
+	const snapshot = await makeSnapshot(`${work}^{tree}`, head, sentSubject(cwd));
 	return { head, snapshot };
 }
 

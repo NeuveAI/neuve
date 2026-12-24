@@ -61,8 +61,9 @@ flowchart TD
     Remove -->|Folder gone| Return["On return, create the worktree from the branch"]
     Remove -->|Leftover folder or this checkout’s draft at this commit| Block["Keep the draft and refuse chat work in that folder"]
     Block -->|Remaining files moved to safety and folder cleared| Return
-    Return -->|Same commit| Restore["Restore the draft as uncommitted files"]
-    Return -->|Branch advanced| Retain["Keep the saved work separate"]
+    Fallback["A plan leaves its sandbox after teardown"] -->|No checkout or registration| Return
+    Return -->|Matching folder and commit| Restore["Restore the draft as uncommitted files"]
+    Return -->|Different folder or newer commit| Retain["Keep the saved work separate"]
 ```
 
 | Stage | Receives | Produces | Passes on | What changes the path |
@@ -70,7 +71,7 @@ flowchart TD
 | Identify | Git registrations and the channel's original folder | A path, branch and last recorded chat per worktree | A selection tied to that checkout and commit | A supplied checkout or another channel’s project stays read-only, even for a hidden channel or after the sandbox runtime disappears. Its guest’s commits and draft wait at their Git refs. A starting checkout from an older fork belongs to Neuve only at its recorded name in that channel’s own lanes folder. A plan with only a branch has no host checkout to count |
 | Measure | Current and earlier locations | Allocated bytes or an unknown size | Per-folder totals outside the sandbox budget | A missing drive leaves the channel's location intact |
 | Recheck | A chosen worktree and the channel claim | The same idle checkout or a reason to keep it | The existing lane removal operation | A live worker, terminal, validation workspace, Git lock, nested repository or another channel using the folder as its project prevents removal. Purge also checks the snapshot against staged files |
-| Resume | A recorded chat and its branch | The host remembers an older named checkout before removing it, even when clean. A sandboxed plan keeps only its branch. | The host matches the checkout and parent commit before restoring a draft | A live checkout ignores another checkout’s draft and any guest draft. An older host snapshot with only a branch name can return after removal of its Git registration. A newer tip keeps its contents and leaves the snapshot in Git |
+| Resume | A recorded chat and its branch | The host remembers an older named checkout before removing it, even when clean. A sandboxed plan keeps only its branch. | The host matches the checkout and parent commit before restoring a draft | A live checkout ignores another checkout’s draft and any guest draft. After Git forgets the old registration, the host can restore an older branch-only host draft or the plan’s matching sandbox draft. A newer tip keeps its contents and leaves the snapshot in Git |
 
 | Behaviour | How to reach it | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- | --- |
@@ -79,6 +80,7 @@ flowchart TD
 | Archive or delete a fork made before the host recorded ownership | Open the worktree list, then archive the fork or delete it | Neuve removes its checkout, keeps its branch and saves any draft. Reopening its chat restores the draft on that commit | [Host cases](../../../apps/neuve-host/tests/chat-lanes.test.ts) exercise clean and edited forks. [Chat recovery](../../../packages/channel/tests/chat-lanes.test.ts) opens an older assignment | [The catalog](../../../apps/neuve-host/src/catalog.ts) uses the channel’s own folder and the starting name only when the ownership field is missing |
 | A draft cannot capture all the work | Purge a lane with a repository under an ignored folder or a new staged file later ignored | The host keeps the checkout and explains why | [Host cleanup tests](../../../apps/neuve-host/tests/chat-lanes.test.ts) read the nested repository and staged bytes after refusal | [Lane removal](../../../apps/neuve-host/src/manage.ts) inspects the folder and compares the candidate snapshot with the index |
 | Git removes only part of a worktree | Purge a checkout with a draft and a read-only cache | The message identifies the saved draft and the remaining folder | [Host tests](../../../apps/neuve-host/tests/chat-lanes.test.ts) read the draft with and without a surviving registration. [Chat tests](../../../packages/channel/tests/chat-lanes.test.ts) check refusal and recovery | [Cleanup](../../../apps/neuve-host/src/manage.ts) checks the checkout against the snapshot. [Lane checks](../../../packages/channel/src/external-lanes.ts) check the Git marker and look for a matching draft on reopening or switching lanes |
+| A plan resumes on the host | Save a sandbox draft at shutdown or from its last send, then reopen the plan without its sandbox | The matching worktree gets the edits. Another folder or a newer commit leaves the draft in Git | [Guest teardown tests](../../../apps/neuve-host/tests/isolate.test.ts) exercise both save paths and both mismatches | [Lane restoration](../../../packages/channel/src/external-lanes.ts) checks the saved folder and parent commit |
 | A new fork leaves an earlier draft alone | Delete a fork with edits, delete its branch and fork again | The next fork uses a fresh prefix, answers before and after restart and leaves the saved draft in Git | [Host checks](../../../apps/neuve-host/tests/chat-lanes.test.ts) exercise two forks. [Lane checks](../../../packages/channel/tests/chat-lanes.test.ts) cover older checkouts and guest drafts | [The catalog](../../../apps/neuve-host/src/catalog.ts) reserves prefixes held by branches and snapshots |
 | An older fork inside a channel survives a change of lanes folder | Archive the channel and try to delete it | Deletion waits until the inner folder is empty. Moving the worktree out with Git keeps the draft and allows deletion | [The older fork test](../../../apps/neuve-host/tests/chat-lanes.test.ts) checks both attempts and reads the draft after the move | [Channel deletion](../../../apps/neuve-host/src/manage.ts) asks the filesystem to remove only an empty lanes folder before removing the channel |
 | A protected selection stays cleared | Refresh as a selected item becomes busy, then idle | Cleaning requires a new selection | [Storage tests](../../../apps/app/tests/sandbox-settings.test.tsx) exercise partial reads and confirmation | [The shared list](../../../apps/app/src/sandbox-settings.tsx) presents both kinds of storage |
@@ -128,7 +130,7 @@ flowchart TD
     B -->|Personal, off or automatic without a runtime| C["Host work lanes"]
     B -->|Personal, explicitly on without a runtime| L["Refuse creation until the runtime returns or the operator switches off"]
     B -->|Hosted, paused| D["Refuse a new agent start"]
-    M["Approved plan waiting for Agent access"] -->|Sharing ends while paused| N["Keep the pending brief"]
+    Plan["Approved plan waiting for Agent access"] -->|Sharing ends while paused| N["Keep the pending brief"]
     N -->|Operator resumes sandboxes| O["Wake the worker if needed and send the brief once"]
     B -->|Sandbox| E["Record the store with the channel"]
     E -->|Chat requests work| F{"Guest connected and running?"}

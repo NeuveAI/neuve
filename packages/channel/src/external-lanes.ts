@@ -91,7 +91,12 @@ export async function checkoutSubject(path: string) {
 
 export const legacySubject = (branch: string) => `Snapshot of ${branch} before its lane was removed`;
 
-async function checkoutDraft(env: ExecutionEnv, path: string, context: Context, drafts: string[], legacy?: string) {
+/** Git subjects written at teardown or from the last working tree the guest sent to the host. */
+export const teardownSubject = (path: string) => `Snapshot of ${path} before its isolate was torn down`;
+export const sentPrefix = "Work last sent from ";
+export const sentSubject = (path: string) => `${sentPrefix}${path}, saved while its isolate could not be torn down`;
+
+async function checkoutDraft(env: ExecutionEnv, path: string, context: Context, drafts: string[], restore?: { branch: string; guest?: string }) {
 	const pending = await git(env, ["for-each-ref", "--format=%(refname) %(objectname) %(parent) %(subject)", ...drafts], context, { cwd: path });
 	if (!pending.trim()) return;
 	const head = (await git(env, ["rev-parse", "HEAD"], context, { cwd: path })).trim();
@@ -103,7 +108,8 @@ async function checkoutDraft(env: ExecutionEnv, path: string, context: Context, 
 		const [, commit, parent, ...message] = row.split(" ");
 		if (!commit || parent !== head) continue;
 		const title = message.join(" ");
-		if (title === subject || (legacy && title === legacySubject(legacy))) return { ref, commit };
+		if (title === subject || (restore && title === legacySubject(restore.branch))) return { ref, commit };
+		if (ref === restore?.guest && (title === teardownSubject(path) || title === sentSubject(path))) return { ref, commit };
 	}
 }
 
@@ -161,8 +167,9 @@ export async function buildWorktree(place: Place, name: string, context: Context
 		if (!head) throw new Error(`The recorded branch ${branch} is missing.`);
 		const prunable = found?.some(field => field === "prunable" || field.startsWith("prunable "));
 		await git(env, ["worktree", "add", ...(prunable ? ["-f"] : []), path, branch], context, { cwd: place.project });
-		// Branch-only snapshots predate checkout identity. An existing registration can belong to a newer checkout.
-		const saved = await checkoutDraft(env, path, context, checkoutDrafts(refs, place.isolated), found ? undefined : branch);
+		// Only a fresh registration can take an older host draft or bring a sandbox's branch back to the host.
+		const restore = found ? undefined : { branch, ...(!place.isolated && refs.host && { guest: refs.ref }) };
+		const saved = await checkoutDraft(env, path, context, checkoutDrafts(refs, place.isolated), restore);
 		if (saved) {
 			await git(env, ["restore", `--source=${saved.commit}`, "--worktree", "--", "."], context, { cwd: path });
 			await git(env, ["update-ref", "-d", saved.ref, saved.commit], context, { cwd: place.project });

@@ -36,7 +36,7 @@ The [chat permission flow](../../state-flows/ace/sandboxes.md#managing-storage-i
 
 - Worktrees you supplied and folders another channel uses as its project are read-only here, even if that channel is hidden. Neuve recognizes an older fork by its worktree in that channel’s own lanes folder. If an old worktree sits inside the channel folder, move it out with Git before deleting the channel.
 - Locks, open terminals, workers and running validation workspaces can prevent cleanup. Close the work and use **Refresh**. A selection that becomes unavailable must be made again.
-- A new channel avoids branch names reserved by saved drafts. A draft from another checkout or a sandbox stays separate, even when both branches point to the same commit.
+- A new channel avoids branch names reserved by saved drafts. An existing checkout ignores another checkout’s draft and any sandbox draft. When a plan returns from a sandbox to a new host worktree, it recovers the edits saved for that folder and commit.
 - Cleanup keeps a worktree that contains another Git repository or staged changes the snapshot would lose. Save that work separately before trying again.
 - If Git removes only part of a worktree, check the remaining folder for files you need. The cleanup message shows where Git saved the draft. The chat waits while the folder has no Git worktree or its own unrestored draft still matches its current commit. Once you clear the folder, the draft can return if the branch is still at the saved commit.
 - If you turned sandboxes on and the runtime becomes unavailable, restore it or turn sandboxes off before creating a personal channel or fork. The [setup guide](../../../apps/neuve-cli/SETUP.md#manage-storage) explains when existing personal channels move to host worktrees.
