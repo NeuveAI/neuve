@@ -883,6 +883,22 @@ test("a hosted chat can retry a refused lane push without seeing the private rem
 			expect(amended).not.toMatch(/private-controller-origin|fatal:/);
 			expect(amended).toContain("host operator");
 			git(folder, "remote", "set-url", "origin", remote);
+			git(remote, "config", "receive.denyNonFastForwards", "true");
+			const rejected = await shell("git push --force");
+			expect(rejected).toContain(`Git rejected the push to ${branch}.`);
+			expect(rejected).toContain("newer work");
+			expect(rejected).not.toMatch(/private-controller-origin|remote:|When it is available|could not confirm/);
+			expect(git(remote, "rev-parse", branch)).not.toBe(git(path, "rev-parse", "HEAD"));
+			const blocked = await shell('git commit -q --amend --allow-empty -m blocked && git branch "neuve-recovered-$(git rev-parse HEAD)" HEAD^ && git push --force');
+			const saved = "neuve-recovered-" + git(path, "rev-parse", "HEAD");
+			expect(blocked).toContain(`Git rejected the push to ${branch}.`);
+			expect(blocked).toContain("could not save");
+			expect(blocked).not.toContain("private-controller-origin");
+			expect(git(path, "rev-parse", saved)).toBe(git(path, "rev-parse", "HEAD^"));
+			git(path, "branch", "-m", saved, "other");
+			await shell("git status --short");
+			expect(git(path, "rev-parse", saved)).toBe(git(path, "rev-parse", "HEAD"));
+			git(remote, "config", "receive.denyNonFastForwards", "false");
 			expect(await shell("git push --force")).toContain("The host pushed");
 			expect(git(remote, "rev-parse", branch)).toBe(git(path, "rev-parse", "HEAD"));
 		} finally {
@@ -1238,8 +1254,8 @@ test.each(["saved", "occupied", "rejected"])("the first push notice distinguishe
 			expect(git(path, "rev-parse", saved)).toBe(original);
 			expect(await readFile(lane.marker, "utf8")).toBe(ref + " " + tip);
 			git(path, "branch", "-m", saved, "other");
-			expect(await run("git status --short")).toContain("Only push again if the commit is missing");
-		} else expect(result).toContain("Only push again if the commit is missing");
+			expect(await run("git status --short")).toMatch(/if the commit is missing/i);
+		} else expect(result).toMatch(/if the commit is missing/i);
 		expect(git(path, "rev-parse", saved)).toBe(tip);
 		await run("git status --short");
 		expect(await readFile(receive + ".calls", "utf8")).toBe("x");
@@ -1259,8 +1275,8 @@ test.each(["live", "restart", "handoff"])("a missing push reply stays unconfirme
 		git(path, "push", "-q", remote, "HEAD:" + ref);
 		expect(git(folder, "rev-parse", "refs/remotes/origin/" + branch)).toBe(original);
 		expect(git(remote, "rev-parse", ref)).toBe(tip);
+		if (state !== "live") lane.handoff();
 		if (state === "restart") await lane.restart();
-		if (state === "handoff") lane.handoff();
 		const command = "echo checked > checked";
 		const result = state === "restart" ? await lane.blocked(command) : await run(command);
 		expect(existsSync(join(path, "checked"))).toBe(state !== "restart");
@@ -1273,7 +1289,8 @@ test.each(["live", "restart", "handoff"])("a missing push reply stays unconfirme
 		expect(await readFile(lane.marker, "utf8")).toBe(ref + " " + tip);
 		git(path, "branch", "-m", saved, "other");
 		const receipt = await run("git status --short");
-		expect(receipt).toContain("Only push again if the commit is missing");
+		expect(receipt).toMatch(/if the commit is missing/i);
+		expect(receipt).toContain("only the chat holding the lane can push again");
 		expect(git(path, "rev-parse", saved)).toBe(tip);
 		expect(git(remote, "rev-parse", ref)).toBe(tip);
 		expect(git(folder, "rev-parse", "refs/remotes/origin/" + branch)).toBe(original);
