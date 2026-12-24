@@ -2779,6 +2779,7 @@ function events(entry: EntryRecord): Event[] {
 		return [{
 			kind: "result",
 			chat,
+			at: message.timestamp,
 			call: message.toolCallId,
 			error: message.isError,
 			text: room.text(message),

@@ -266,6 +266,7 @@ export const EventSchema = z.discriminatedUnion("kind", [
 	z.object({
 		kind: z.literal("result"),
 		...base,
+		at: z.number().optional(),
 		call: text,
 		text,
 		error: z.boolean(),

@@ -53,7 +53,7 @@ export class Page {
 		tab.on("Network.dataReceived", ({ requestId, dataLength }) => {
 			if (code.has(requestId)) page.loaded += Number(dataLength);
 		});
-		await tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
+		await page.motion("no-preference");
 		await page.size(800);
 		await tab.navigate(url);
 		await page.press("link", "Channels");
@@ -114,6 +114,11 @@ export class Page {
 	/** How many elements hold exactly this text. */
 	count(text: string): Promise<number> {
 		return this.tab.evaluate(`document.evaluate(${JSON.stringify(`count(//body//text()[.=${JSON.stringify(text)}])`)}, document, null, XPathResult.NUMBER_TYPE).numberValue`);
+	}
+
+	/** Sets the system's "reduce motion" preference, as the page sees it. */
+	async motion(value: "no-preference" | "reduce"): Promise<void> {
+		await this.tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value }] });
 	}
 
 	/** Makes the window this high, 1280 wide. */
