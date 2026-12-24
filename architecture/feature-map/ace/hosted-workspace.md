@@ -23,6 +23,7 @@ The agent takes the request in [a thread](work-in-a-thread.md). Its shell and fi
 ## What shows it worked
 
 - Both people see the same messages, agent work and requests waiting for an answer. Older messages can show **Teammate** if Ace has no name for the sender.
+- When you send a message, confirmation clears the matching draft in your open tabs. Newer edits stay. If your browser blocks messages between tabs, check the history before resending.
 - Reopen the channel link after disconnecting. The same turn may still be running, waiting for a decision or finished. If the connection dropped before you saw the reply, check the channel history before sending again. You may still see a [local draft of a message that arrived](../../state-flows/ace/ace.md#chats-questions-and-permission-requests).
 
 ## Gotchas
