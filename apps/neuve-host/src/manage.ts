@@ -266,13 +266,29 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 		if (sparse.status !== 0 || sparse.stdout.trim() !== "false") { kept("cannot restore a full draft into a sparse checkout"); continue; }
 		const hidden = await hiddenEdits(args => git(cwd, args));
 		if (hidden) { kept(hidden); continue; }
-		if ((await git(cwd, ["merge", "--ff-only", "--quiet", sent])).status !== 0) { kept("the commits don't follow from it"); continue; }
+		if ((await git(cwd, ["merge", "--ff-only", "--no-overwrite-ignore", "--quiet", sent])).status !== 0) { kept("the commits don't follow from it"); continue; }
 		// A folder already ahead of the commits keeps its own; their working tree would undo them.
 		const at = await git(cwd, ["rev-parse", "HEAD"]);
 		const draft = await commit(work);
 		const current = at.stdout.trim() === sent && draft && await commit(`${draft}^`) === sent;
 		// Retire only the exact draft restored here. A later send must still be checked against the project.
-		if (current && (await git(cwd, ["restore", `--source=${draft}`, "--worktree", "--", "."])).status === 0) {
+		if (current) {
+			// A file ignored only on the host is invisible to status. Restore would overwrite it.
+			const added = await git(cwd, ["diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", sent, draft, "--"]);
+			let occupied = added.status !== 0;
+			for (const file of added.stdout.split("\0")) {
+				if (file && (file.includes("\uFFFD") || await lstat(join(cwd, file)).then(() => true, error => error.code !== "ENOENT"))) {
+					occupied = true;
+					break;
+				}
+			}
+			if (occupied) { kept("a new draft file could replace work on the host"); continue; }
+			const restored = await git(cwd, ["restore", `--source=${draft}`, "--worktree", "--", "."]);
+			// A successful restore can skip sparse paths or leave a new file ignored by the host.
+			if (restored.status !== 0 || await laneTree(cwd).catch(() => "") !== await saveGit(cwd, ["rev-parse", `${draft}^{tree}`])) {
+				kept("the lane cannot save the full draft");
+				continue;
+			}
 			const mirror = mirrorOf(join(config.home, "isolates"), record.project, channelContainer(record), isolateName(id, chat));
 			const drop = ["update-ref", "--no-deref", "-d", work, draft] as const;
 			if (!existsSync(mirror) || (await git(mirror, drop)).status === 0) await git(record.project, drop);
@@ -503,53 +519,60 @@ async function disposeLane(record: catalog.Listing, { name, path, branch, locked
 	log("info", "lane.removed", { channel: record.id, path, branch, ...(snapshot ? { snapshot } : {}) });
 }
 
+async function saveGit(dir: string, args: GitCommand, config: string[] = [], env?: Record<string, string>) {
+	const result = await git(dir, args, config, env);
+	if (result.status !== 0) throw new Error(`Could not save the lane's work (${(result.stderr || result.stdout).trim()})`);
+	return result.stdout.trim();
+}
+
+/** The tree a lane would keep on removal, built without changing the user’s index. */
+async function laneTree(path: string): Promise<string> {
+	const scratch = await mkdtemp(join(tmpdir(), "neuve-snapshot-"));
+	try {
+		const index = { GIT_INDEX_FILE: join(scratch, "index") };
+		const listed = async (args: GitCommand) => {
+			const result = await git(path, args);
+			if (result.status !== 0) throw new Error(`Could not read the lane's changes (${result.stderr.trim()})`);
+			return new Set(result.stdout.split("\0").filter(Boolean));
+		};
+		await saveGit(path, ["read-tree", "HEAD"], [], index);
+		await saveGit(path, ["add", "-A"], [], index);
+		// Files omitted by sparse checkout look deleted in the temporary index, but an existing file must match.
+		if ((await git(path, ["diff", "--quiet", "--no-ext-diff", "--diff-filter=d", "--"], [], index)).status !== 0) {
+			throw new Error("The snapshot may miss local changes. Check the sparse checkout before retrying.");
+		}
+		const tree = await saveGit(path, ["write-tree"], [], index);
+		// A later ignore rule can hide a staged addition even when its bytes still match the index.
+		const staged = await listed(["diff", "--cached", "--no-renames", "--name-only", "-z"]);
+		if (staged.size && [...await listed(["diff", "--cached", "--no-renames", "--name-only", "-z", tree, "--"])].some(name => staged.has(name))) {
+			throw new Error("The snapshot would lose staged changes, so the worktree was kept.");
+		}
+		return tree;
+	} finally {
+		await rm(scratch, { recursive: true, force: true });
+	}
+}
+
 /**
  * Saves a lane's uncommitted and untracked work, as Codex does before it deletes a worktree: a commit
  * on top of the lane's HEAD, built in a temporary index and kept at the worktree's own ref.
  * Re-adding the lane from its branch restores it. Ignored files are not kept.
  */
 async function snapshotLane(project: string, path: string, ref: string): Promise<string> {
-	const scratch = await mkdtemp(join(tmpdir(), "neuve-snapshot-"));
-	try {
-		const index = { GIT_INDEX_FILE: join(scratch, "index") };
-		const run = async (dir: string, args: GitCommand, config: string[] = [], env?: Record<string, string>) => {
-			const result = await git(dir, args, config, env);
-			if (result.status !== 0) throw new Error(`Could not save the lane's work (${(result.stderr || result.stdout).trim()})`);
-			return result.stdout.trim();
-		};
-		const listed = async (args: GitCommand) => {
-			const result = await git(path, args);
-			if (result.status !== 0) throw new Error(`Could not read the lane's changes (${result.stderr.trim()})`);
-			return new Set(result.stdout.split("\0").filter(Boolean));
-		};
-		await run(path, ["read-tree", "HEAD"], [], index);
-		await run(path, ["add", "-A"], [], index);
-		// Files omitted by sparse checkout look deleted in the temporary index, but an existing file must match.
-		if ((await git(path, ["diff", "--quiet", "--no-ext-diff", "--diff-filter=d", "--"], [], index)).status !== 0) {
-			throw new Error("The snapshot may miss local changes. Check the sparse checkout before retrying.");
-		}
-		const tree = await run(path, ["write-tree"], [], index);
-		// A later ignore rule can hide a staged addition even when its bytes still match the index.
-		const staged = await listed(["diff", "--cached", "--no-renames", "--name-only", "-z"]);
-		if (staged.size && [...await listed(["diff", "--cached", "--no-renames", "--name-only", "-z", tree, "--"])].some(name => staged.has(name))) {
-			throw new Error("The snapshot would lose staged changes, so the worktree was kept.");
-		}
-		// A nested repository or submodule is only a pointer in a commit; its own files and history
-		// would be lost, so such a lane is kept for Git's own removal check.
-		for (const treeish of [tree, "HEAD"]) {
-			if (/^160000 /m.test(await run(path, ["ls-tree", "-r", treeish]))) throw new Error("The lane holds a nested repository, so it was kept");
-		}
-		const commit = await run(path, ["commit-tree", tree, "-p", "HEAD", "-m", await checkoutSubject(path)],
-			["user.name=Neuve", "user.email=neuve@localhost"]);
-		// Created only when absent, so an earlier snapshot that was never restored is not replaced.
-		if ((await git(project, ["update-ref", ref, commit, ""])).status !== 0) {
-			throw new Error(`Git could not save the draft. Check for an earlier snapshot at ${ref}. The worktree was kept.`);
-		}
-		if (await run(project, ["rev-parse", "--verify", ref]) !== commit) throw new Error("The lane's snapshot was not saved");
-		return commit;
-	} finally {
-		await rm(scratch, { recursive: true, force: true });
+	const tree = await laneTree(path);
+	// A nested repository or submodule is only a pointer in a commit; its own files and history
+	// would be lost, so such a lane is kept for Git's own removal check.
+	for (const treeish of [tree, "HEAD"]) {
+		if (/^160000 /m.test(await saveGit(path, ["ls-tree", "-r", treeish]))) throw new Error("The lane holds a nested repository, so it was kept");
 	}
+	const commit = await saveGit(path, ["commit-tree", tree, "-p", "HEAD", "-m", await checkoutSubject(path)],
+		["user.name=Neuve", "user.email=neuve@localhost"]);
+	// Created only when absent, so an earlier snapshot that was never restored is not replaced.
+	if ((await git(project, ["update-ref", ref, commit, ""])).status !== 0) {
+		throw new Error(`Git could not save the draft. Check for an earlier snapshot at ${ref}. The worktree was kept.`);
+	}
+	if (await saveGit(project, ["rev-parse", "--verify", ref]) !== commit) throw new Error("The lane's snapshot was not saved");
+	return commit;
 }
 
 /** Dormant workers retire only once idle, so only a live worker can have work in progress. */

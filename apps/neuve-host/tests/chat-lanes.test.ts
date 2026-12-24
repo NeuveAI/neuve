@@ -903,10 +903,20 @@ test("a channel made with Apple's container carries on in the Mac's folders once
 	expect(git(plan, "status", "--porcelain", "--untracked-files=all")).toBe("");
 });
 
-test.each(["finished", "earlier move", "lane with submodule", "project with submodule", "newer send"])("delete after moving to the host keeps the right work (%s)", async scenario => {
+test.each(["finished", "earlier move", "pruned move", "lane with submodule", "project with submodule", "newer send", "sparse", "ignored", "collision"])("delete after moving to the host keeps the right work (%s)", async scenario => {
 	const { home, project, record } = await local();
 	const user = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"];
 	const module = scenario.endsWith("submodule");
+	const ignored = scenario === "ignored" || scenario === "collision";
+	const incomplete = scenario === "sparse" || ignored;
+	if (scenario === "sparse") {
+		for (const dir of ["inside", "outside"]) {
+			await mkdir(join(project, dir));
+			await writeFile(join(project, dir, "note"), "original");
+		}
+		git(project, "add", "inside", "outside");
+		git(project, ...user, "commit", "-qm", "select folders");
+	}
 	if (module) {
 		git(project, "update-index", "--add", "--cacheinfo", `160000,${git(project, "rev-parse", "HEAD")},graph`);
 		git(project, ...user, "commit", "-qm", "link the submodule");
@@ -919,11 +929,12 @@ test.each(["finished", "earlier move", "lane with submodule", "project with subm
 	await mkdir(clones, { recursive: true });
 	await writeFile(join(clones, isolateName(record.id, ROOT_CONVERSATION_ID)), `${cwd}\0`);
 	git(project, "update-ref", refs.head, lane.base);
+	const file = scenario === "sparse" ? "outside/note" : ignored ? "notes.local" : "README.md";
 	const draft = async (text: string) => {
-		await writeFile(join(lane.path, "README.md"), text);
-		git(lane.path, "add", "README.md");
+		await writeFile(join(lane.path, file), text);
+		git(lane.path, "add", file);
 		const tree = git(lane.path, "write-tree");
-		git(lane.path, "restore", "--source=HEAD", "--staged", "--worktree", "README.md");
+		git(lane.path, "restore", "--source=HEAD", "--staged", "--worktree", file);
 		return git(project, ...user, "commit-tree", tree, "-p", lane.base, "-m", `Work in ${lane.path}`);
 	};
 	const sent = module ? git(project, ...user, "commit-tree", "HEAD^{tree}", "-p", lane.base, "-m", "read only") : await draft("sent");
@@ -933,7 +944,19 @@ test.each(["finished", "earlier move", "lane with submodule", "project with subm
 	git(project, "push", "-q", mirror, "refs/neuve/agents/*:refs/neuve/agents/*");
 	const newer = scenario === "newer send" && await draft("not delivered");
 	if (newer) git(project, "push", "-q", "--force", mirror, `${newer}:${refs.work}`);
+	if (scenario === "sparse") git(lane.path, "sparse-checkout", "set", "--cone", "inside");
+	if (ignored) await writeFile(join(project, ".git", "info", "exclude"), "notes.local\n");
+	if (scenario === "collision") await writeFile(join(lane.path, file), "local");
 	await leaveIsolates(record.id);
+	if (incomplete) {
+		if (scenario === "collision") expect(await readFile(join(lane.path, file), "utf8")).toBe("local");
+		const told = await leftBehind({ root: join(home, "isolates"), channel: record.id, project });
+		expect(told.get(ROOT_CONVERSATION_ID)).toContain(refs.work);
+		await remove(record.id);
+		const snapshot = refs.head.replace("refs/neuve/agents/", "refs/neuve/snapshots/");
+		expect(git(project, "show", `${snapshot}:${file}`)).toBe("sent");
+		return;
+	}
 	if (!module) {
 		expect(await readFile(join(lane.path, "README.md"), "utf8")).toBe("sent");
 		await writeFile(join(lane.path, "README.md"), "finished");
@@ -941,7 +964,13 @@ test.each(["finished", "earlier move", "lane with submodule", "project with subm
 		git(project, "merge", "--ff-only", lane.branch);
 	}
 	if (!newer) expect(git(mirror, "for-each-ref", refs.work)).toBe("");
-	if (scenario === "earlier move") git(mirror, "update-ref", refs.work, sent);
+	const earlier = scenario === "earlier move" || scenario === "pruned move";
+	if (earlier) git(mirror, "update-ref", refs.work, sent);
+	if (scenario === "pruned move") {
+		git(project, "gc", "--prune=now");
+		expect(git(project, "cat-file", "--batch-check", "--batch-all-objects")).not.toContain(sent);
+		expect(git(mirror, "show", `${refs.work}:README.md`)).toBe("sent");
+	}
 	if (newer) {
 		expect(git(mirror, "rev-parse", refs.work)).toBe(newer);
 		await expect(remove(record.id)).rejects.toThrow("could not be verified");
@@ -954,7 +983,7 @@ test.each(["finished", "earlier move", "lane with submodule", "project with subm
 	expect(git(mirror, "for-each-ref", refs.head, refs.work)).toBe("");
 	if (!module) expect(git(project, "show", "HEAD:README.md")).toBe("finished");
 	const snapshot = refs.head.replace("refs/neuve/agents/", "refs/neuve/snapshots/");
-	if (scenario === "earlier move") expect(git(project, "show", `${snapshot}:README.md`)).toBe("sent");
+	if (earlier) expect(git(project, "show", `${snapshot}:README.md`)).toBe("sent");
 	else expect(git(project, "for-each-ref", snapshot)).toBe("");
 });
 

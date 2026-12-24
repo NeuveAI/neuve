@@ -425,7 +425,7 @@ const CHECK_ABSENT = `bun --no-env-file -e 'if (require("fs").lstatSync(process.
 const CHECK_DIRECTORIES = '-type d -exec sh -ec \'for d; do [ -r "$d" ] && [ -x "$d" ] || { echo "cannot inspect directory $d" >&2; exit 1; }; done\' sh {} +';
 
 // Git can skip an untracked directory or reuse a tracked blob on denied access. Check both scans before staging.
-const CHECK_WORK_ACCESS = '{ git ls-files --others --ignored --exclude-standard --directory && git diff-files --name-only; } > /dev/null 2> "$scratch/error" && [ ! -s "$scratch/error" ] || { cat "$scratch/error" >&2; exit 1; }';
+const CHECK_WORK_ACCESS = '{ git -c advice.sparseIndexExpanded=false ls-files --others --ignored --exclude-standard --directory && git -c advice.sparseIndexExpanded=false diff-files --name-only; } > /dev/null 2> "$scratch/error" && [ ! -s "$scratch/error" ] || { cat "$scratch/error" >&2; exit 1; }';
 
 // A sparse checkout can leave edited files outside the selected folders unstaged. Omitted files look deleted in the temporary index.
 const CHECK_SNAPSHOT = 'git -c core.fsmonitor=false diff --quiet --no-ext-diff --ignore-submodules=all --diff-filter=d -- || { echo "has changes outside the snapshot. Check the sparse checkout before retrying" >&2; exit 3; }';
@@ -557,8 +557,8 @@ export const WORK_SCRIPT = [
 	'export GIT_INDEX_FILE="$scratch/index"',
 	'[ -f "$scratch/index" ] || git read-tree "$head"',
 	CHECK_WORK_ACCESS,
-	"git add -A",
-	CHECK_SNAPSHOT,
+	// The copied index marks omitted files. Capture edits outside the cone without rechecking a live writer.
+	"git add -A --sparse",
 	"export GIT_AUTHOR_NAME=Neuve GIT_AUTHOR_EMAIL=neuve@localhost GIT_COMMITTER_NAME=Neuve GIT_COMMITTER_EMAIL=neuve@localhost",
 	'export GIT_AUTHOR_DATE="@0 +0000" GIT_COMMITTER_DATE="@0 +0000"',
 	'git commit-tree "$(git write-tree)" -p "$head" -m "Work in $1"',
@@ -847,7 +847,12 @@ async function sentSnapshot(project: string, mirror: string, refs: ReturnType<ty
 					if (name === refs.work || tip === await makeSnapshot(tree, parent, teardownSubject(cwd))) continue;
 				}
 				// Earlier moves retired the project ref only. Preserve that draft separately if the user later changed the lane.
-				if (left && !work && head === parent && name === refs.work && tip && await commit(tip) === tip) {
+				if (left && !work && head === parent && name === refs.work && tip) {
+					// Git can prune the unreferenced commit in the project while its mirror still holds it.
+					if (await commit(tip) !== tip) {
+						const fetched = await run([...git, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", mirror, tip], undefined, signal);
+						if (fetched.code !== 0 || await commit(tip) !== tip) return "unverified" as const;
+					}
 					earlier = tip;
 					continue;
 				}
@@ -1004,6 +1009,8 @@ async function teardownGuest(
 			listed = await readClones(clonesOf(root, name)).catch(() => undefined);
 			if (listed === undefined) return await kept("The host has no list of the folders cloned into it, so their work can't be saved.");
 			const saves: Saved[] = [];
+			// A runtime can disappear with its drive. Moving the channel then proves nothing about unsent submodule work.
+			const movedToHost = absent && left && !(typeof container === "object" && container.store && await missingStore(container.store));
 			for (const cwd of listed) {
 				const ref = snapshotRef(left ? agentName(channel, chat, cwd) : snapshotKey(lanes, channel, chat, cwd));
 				// Each submodule leaves first, as its own snapshot, and the folder's snapshot points at it.
@@ -1013,8 +1020,8 @@ async function teardownGuest(
 				if (absent) {
 					const lane = left && laneAt(lanes, cwd);
 					const saved = lane ? [ref, snapshotRef(lane.branch), `refs/heads/${lane.branch}`] : [ref];
-					const sent = await sentSnapshot(project, mirror, chatRefs(channel, chat, cwd), cwd, saved, left, signal);
-					if (sent === "unverified") return await kept(`Work in its clone of ${cwd} reached the host but could not be verified in the project.`);
+					const sent = await sentSnapshot(project, mirror, chatRefs(channel, chat, cwd), cwd, saved, movedToHost, signal);
+					if (sent === "unverified") return await kept(`Work in its clone of ${cwd} reached the host but could not be verified in the project. Its Git mirror was kept. Reconnect sandbox storage and retry.`);
 					if (sent === "submodule") return await kept(`Its clone of ${cwd} holds a submodule, whose work waits in its VM for ${runtime.name}.`);
 					if (!sent) continue;
 					const landed = await must(["git", "-C", project, "for-each-ref", "--count=1", "--contains", sent.head, "refs/heads"], undefined, signal);
@@ -1187,14 +1194,17 @@ export async function clonedFolders(root: string, channel: string): Promise<{ ch
 /**
  * What each chat of a channel that left its isolates is told at its first shell call: where the
  * work of its isolates that was saved apart from its folders waits in the project's repository. That is the
- * chat's ref for a folder its commits did not move to, and every snapshot saved under the chat's
+ * chat's refs for commits or a draft that did not move, and every snapshot saved under the chat's
  * own name, which no isolate will restore; a snapshot's message names its folder.
  */
 export async function leftBehind({ root, channel, project }: { root: string; channel: string; project: string }): Promise<Map<number, string>> {
 	const waits = new Map<number, string[]>();
 	const wait = (chat: number, line: string) => waits.set(chat, [...waits.get(chat) ?? [], line]);
 	for (const { chat, cwd } of await clonedFolders(root, channel)) {
-		const { head } = chatRefs(channel, chat, cwd);
+		const { head, work } = chatRefs(channel, chat, cwd);
+		if ((await run(["git", "-C", project, "show-ref", "--verify", "--quiet", work])).code === 0) {
+			wait(chat, `${work} (the working tree last sent from ${cwd})`);
+		}
 		const sent = (await run(["git", "-C", project, "rev-parse", "--verify", "--quiet", `${head}^{commit}`])).stdout.trim();
 		if (!sent) continue;
 		const here = existsSync(join(cwd, ".git")) && (await run(["git", "-C", cwd, "merge-base", "--is-ancestor", sent, "HEAD"])).code === 0;
