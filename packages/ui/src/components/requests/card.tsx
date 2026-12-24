@@ -34,7 +34,7 @@ export function RequestCard(
 		<section
 			{...props}
 			className={cn(
-				"rounded-xl squircle border bg-background text-sm text-foreground shadow-composer",
+				"rounded-xl border bg-background text-sm text-foreground shadow-composer",
 				tone === "error" ? "border-destructive/40" : "border-border",
 				className,
 			)}
@@ -81,7 +81,7 @@ const PILL = {
 
 /** How a request was settled, beside the card's title. */
 export function StatePill({ tone, children }: { tone: keyof typeof PILL; children: ReactNode }) {
-	return <span className={cn("shrink-0 rounded-full px-1.5 text-[10px] leading-4 font-normal", PILL[tone])}>{children}</span>;
+	return <span className={cn("shrink-0 rounded-full px-1.5 text-xs leading-4 font-normal", PILL[tone])}>{children}</span>;
 }
 
 /** A part of the card under its head; `bare` leaves out the padding. */

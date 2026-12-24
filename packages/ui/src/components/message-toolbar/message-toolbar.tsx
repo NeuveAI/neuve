@@ -86,7 +86,7 @@ function MessageToolbar(
 	return (
 		<div
 			className={cn(
-				"inline-flex shrink-0 items-center gap-0.5 rounded-full border border-border/70 bg-popover/95 p-0.5 text-popover-foreground shadow-[0_1px_2px_rgb(0_0_0/.08),0_4px_10px_-6px_rgb(0_0_0/.28)] backdrop-blur-md pointer-events-auto dark:border-white/12 dark:shadow-[0_1px_2px_rgb(0_0_0/.28),0_6px_14px_-8px_rgb(0_0_0/.65)]",
+				"inline-flex shrink-0 items-center gap-0.5 rounded-full border border-border/70 bg-popover/95 p-0.5 text-popover-foreground shadow-[0_1px_2px_rgb(0_0_0/.08),0_4px_10px_-6px_rgb(0_0_0/.28)] backdrop-blur-md pointer-events-auto dark:shadow-[0_1px_2px_rgb(0_0_0/.28),0_6px_14px_-8px_rgb(0_0_0/.65)]",
 				align === "left" && "flex-row-reverse",
 				className,
 			)}

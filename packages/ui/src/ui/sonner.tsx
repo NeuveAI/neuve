@@ -24,12 +24,12 @@ function Toaster({
 			toastOptions={{
 				...toastOptions,
 				classNames: {
-					toast: "group toast squircle bg-popover text-popover-foreground shadow-popover",
+					toast: "group toast bg-popover text-popover-foreground shadow-popover",
 					title: "text-sm font-medium",
 					// Errors from services can be whole pages; the host log keeps the full text.
 					description: "line-clamp-6 text-xs break-words text-muted-foreground",
-					actionButton: "bg-primary text-primary-foreground squircle text-xs font-medium",
-					cancelButton: "bg-secondary text-secondary-foreground squircle text-xs font-medium",
+					actionButton: "bg-primary text-primary-foreground text-xs font-medium",
+					cancelButton: "bg-secondary text-secondary-foreground text-xs font-medium",
 					closeButton: "bg-popover text-popover-foreground shadow-surface",
 					...classes,
 				},

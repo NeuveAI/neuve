@@ -1,5 +1,8 @@
 import { type ClassValue, clsx } from "clsx";
-import { twMerge } from "tailwind-merge";
+import { extendTailwindMerge } from "tailwind-merge";
+
+// Names the sheet's own text size, or `text-ui` reads as a colour and is dropped beside one.
+const twMerge = extendTailwindMerge({ extend: { theme: { text: ["ui"] } } });
 
 /** Merge class names with Tailwind-aware deduplication */
 export function cn(...inputs: ClassValue[]) {

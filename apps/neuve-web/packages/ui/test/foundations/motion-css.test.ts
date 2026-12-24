@@ -64,7 +64,11 @@ describe("the canvas tokens.css (design-export)", () => {
     join(PACKAGE_ROOT, "src/styles/globals.css"),
     "utf8"
   )
-  const css = renderCanvasTokensCss(globals)
+  const colours = readFileSync(
+    join(PACKAGE_ROOT, "src/styles/colour.css"),
+    "utf8"
+  )
+  const css = renderCanvasTokensCss(colours, globals)
 
   test("is the generator's output (run `bun run tokens:motion`)", () => {
     expect(readFileSync(join(PACKAGE_ROOT, CANVAS_TOKENS_PATH), "utf8")).toBe(
@@ -75,8 +79,8 @@ describe("the canvas tokens.css (design-export)", () => {
   test("carries every --nv-* token, light and dark, and the motion tokens", () => {
     const light = css.slice(0, css.indexOf(".theme-dark {"))
     const dark = css.slice(css.indexOf(".theme-dark {"))
-    for (const [, name] of globals
-      .slice(0, globals.indexOf(".dark {"))
+    for (const [, name] of colours
+      .slice(0, colours.indexOf(".dark {"))
       .matchAll(/^\s*(--nv-[\w-]+)\s*:/gm))
       expect(light).toContain(`${name}:`)
     expect(dark).toContain("--nv-ink: #edeae3;")

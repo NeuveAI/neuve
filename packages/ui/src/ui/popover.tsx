@@ -34,7 +34,7 @@ function PopoverPopup({ className, ...props }: PopoverPrimitive.Popup.Props) {
 		<PopoverPrimitive.Popup
 			data-slot="popover-content"
 			className={cn(
-				"z-50 min-inline-40 origin-(--transform-origin) rounded-(--r-popover) squircle bg-popover p-1 text-popover-foreground shadow-popover outline-none",
+				"z-50 min-inline-40 origin-(--transform-origin) rounded-lg bg-popover p-1 text-popover-foreground shadow-popover outline-none",
 				motion,
 				className,
 			)}

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 import { CreatePrMenu } from "../create-pr-menu";
-import { LoadingSpinner } from "../session-item/session-item-loading";
+import { Spinner } from "../../ui/spinner";
 import { Button } from "../../ui/button";
 import { buttonVariants } from "../../lib/button-variants";
 import { SplitButton } from "../../ui/split-button";
@@ -84,7 +84,7 @@ function PrAction({
 			{busy
 				? (
 					<span className="grid size-4 shrink-0 place-items-center text-muted-foreground">
-						<LoadingSpinner />
+						<Spinner />
 					</span>
 				)
 				: null}

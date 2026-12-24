@@ -329,7 +329,7 @@ export function Segmented<T extends string>({ value, options, onChange, ...props
 					tabIndex={index === selected ? 0 : -1}
 					aria-checked={option.value === value}
 					onClick={() => onChange(option.value)}
-					className="rounded-[5px] px-2.5 text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 aria-checked:bg-background aria-checked:text-foreground aria-checked:shadow-xs motion-reduce:transition-none"
+					className="rounded-sm px-2.5 text-xs text-muted-foreground transition-colors hover:text-foreground aria-checked:bg-background aria-checked:text-foreground aria-checked:shadow-xs motion-reduce:transition-none"
 				>
 					{option.label}
 				</button>
@@ -341,7 +341,7 @@ export function Segmented<T extends string>({ value, options, onChange, ...props
 export function Select({ className, ...props }: ComponentProps<"select">) {
 	return (
 		<select
-			className={`h-7 max-w-full min-w-28 rounded-md border border-input bg-background px-2 text-xs text-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50 ${
+			className={`h-7 touch:h-touch max-w-full min-w-28 rounded-md border border-input bg-background px-2 text-xs text-foreground transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
 				className || ""
 			}`}
 			{...props}

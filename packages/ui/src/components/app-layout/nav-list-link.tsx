@@ -54,22 +54,18 @@ function NavListLink(
 							// sizing
 							"max-sm:h-8 max-sm:px-1 sm:m-px sm:h-[calc(var(--spacing)*8-2px)] sm:w-[calc(var(--spacing)*8-2px)] sm:@min-[5rem]/nav:w-[calc(100%-2px)]",
 							// appearance
-							"rounded-lg squircle border border-transparent bg-clip-padding outline-none select-none",
+							"rounded-lg border border-transparent bg-clip-padding select-none",
 							// color
 							"text-xs/relaxed font-medium",
 							// hover
 							"sm:hover:bg-background/50",
 							"sm:data-hover:bg-background/50",
-							"sm:hover:backdrop-blur-[1px]",
-							"sm:data-hover:backdrop-blur-[1px]",
 							// active
-							"data-[status=active]:bg-popover/35 dark:data-[status=active]:bg-black/32",
-							"data-[status=active]:backdrop-blur-[1px]",
+							"data-[status=active]:bg-background",
 							"data-[status=active]:selected-surface",
 							"data-[status=active]:text-accent-text",
-							// focus — inset ring to avoid clipping by nav's contain:paint
-							"focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/30",
-							"data-[status=active]:focus-visible:ring-accent/30",
+							// focus is drawn inside: nav's contain:paint would clip it
+							"-outline-offset-2",
 							// disabled
 							"disabled:pointer-events-none disabled:opacity-50",
 							// transition
@@ -96,7 +92,7 @@ function NavListLink(
 					</span>
 				)}
 				{shortcut && (
-					<kbd className="relative z-1 ml-auto mr-1 hidden h-4.5 items-center justify-center rounded-[5px] border border-black/10 dark:border-white/10 bg-background px-1.5 text-[0.625rem] text-muted-foreground font-medium leading-none sm:@min-[5rem]/nav:group-hover:inline-flex sm:@min-[5rem]/nav:group-focus-visible:inline-flex sm:@min-[5rem]/nav:group-data-hover:inline-flex">
+					<kbd className="relative z-1 ml-auto mr-1 hidden h-4.5 items-center justify-center rounded-sm border border-edge bg-background px-1.5 text-2xs text-muted-foreground font-medium leading-none sm:@min-[5rem]/nav:group-hover:inline-flex sm:@min-[5rem]/nav:group-focus-visible:inline-flex sm:@min-[5rem]/nav:group-data-hover:inline-flex">
 						{shortcut}
 					</kbd>
 				)}

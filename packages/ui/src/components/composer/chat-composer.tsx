@@ -255,7 +255,7 @@ function Stop({
 			type={type}
 			aria-label={label}
 			className={cn(
-				"relative flex size-6 shrink-0 items-center justify-center rounded-full! bg-red-500 text-white shadow-sm contain-content transition-[scale] duration-150 active:scale-[0.96] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+				"relative flex size-6 shrink-0 items-center justify-center rounded-full! bg-destructive text-destructive-foreground shadow-sm contain-content transition-[scale] duration-150 motion-safe:active:scale-[0.96]",
 				className,
 			)}
 			{...props}
@@ -278,7 +278,7 @@ function Cancel({
 			type={type}
 			aria-label={label}
 			className={cn(
-				"relative flex size-6 shrink-0 items-center justify-center rounded-full! bg-secondary text-muted-foreground shadow-sm contain-content transition-[background-color_300ms_ease-out,color_300ms_ease-out,scale_150ms] hover:bg-muted hover:text-foreground active:scale-[0.96] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+				"relative flex size-6 shrink-0 items-center justify-center rounded-full! bg-secondary text-muted-foreground shadow-sm contain-content transition-[background-color_300ms_ease-out,color_300ms_ease-out,scale_150ms] hover:bg-muted hover:text-foreground motion-safe:active:scale-[0.96] motion-reduce:transition-colors",
 				className,
 			)}
 			{...props}
@@ -1298,7 +1298,7 @@ function ComposerMode({ state }: { state: ComposerState }) {
 							<Button
 								variant="ghost"
 								size="sm"
-								className="h-6.5 px-2 text-muted-foreground disabled:opacity-40"
+								className="h-6 px-2 text-muted-foreground disabled:opacity-40"
 							/>
 						}
 					/>
@@ -1306,7 +1306,7 @@ function ComposerMode({ state }: { state: ComposerState }) {
 			>
 				<CurrentIcon className="size-3" style={{ color: current?.color }} />
 				{current?.name}
-				<IconChevronDownMicro className="size-3 transition-transform duration-150 group-data-[popup-open]/button:scale-y-[-1]" />
+				<IconChevronDownMicro className="size-3 transition-transform duration-150 motion-reduce:transition-none group-data-[popup-open]/button:scale-y-[-1]" />
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align="start" sideOffset={6}>
 				{modes.map(m => {
@@ -1344,7 +1344,7 @@ function ComposerAgent({ state }: { state: ComposerState }) {
 							<Button
 								variant="ghost"
 								size="sm"
-								className="h-6.5 px-2 text-muted-foreground"
+								className="h-6 px-2 text-muted-foreground"
 							/>
 						}
 					/>
@@ -1352,7 +1352,7 @@ function ComposerAgent({ state }: { state: ComposerState }) {
 			>
 				<AgentIcon className="size-3" style={{ color: selectedAgent.color }} />
 				<span className="max-w-32 truncate">{selectedAgent.name}</span>
-				<IconChevronDownMicro className="size-3 transition-transform duration-150 group-data-[popup-open]/button:scale-y-[-1]" />
+				<IconChevronDownMicro className="size-3 transition-transform duration-150 motion-reduce:transition-none group-data-[popup-open]/button:scale-y-[-1]" />
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align="start" sideOffset={6} className="inline-auto min-inline-56">
 				{agents?.map((entry, index) => {
@@ -1376,7 +1376,7 @@ function ComposerAgent({ state }: { state: ComposerState }) {
 								<span className="min-w-0 flex-1">
 									<span className="block truncate">{entry.name}</span>
 									{entry.description && (
-										<span className="block max-w-64 truncate text-[0.6875rem] text-muted-foreground">
+										<span className="block max-w-64 truncate text-xs text-muted-foreground">
 											{entry.description}
 										</span>
 									)}
@@ -1576,8 +1576,8 @@ function ComposerButtons({ state }: { state: ComposerState }) {
 												disabled={!sendable}
 												onClick={send}
 												className={cn(
-													"relative z-10 flex size-7 items-center justify-center rounded-full! contain-content active:scale-[0.96]",
-													"transition-[background-color,color,box-shadow,scale] duration-150",
+													"relative z-10 flex size-7 items-center justify-center rounded-full! contain-content motion-safe:active:scale-[0.96]",
+													"transition-[background-color,color,box-shadow,scale] duration-150 motion-reduce:transition-colors",
 													"bg-foreground text-background",
 												)}
 											/>
@@ -1666,7 +1666,7 @@ function ComposerLink({ state }: { state: ComposerState }) {
 										}
 									}}
 									placeholder="https://example.com"
-									className="h-9 rounded-md squircle border border-input bg-background px-3 text-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/30"
+									className="h-8 rounded-md border border-input bg-background px-3 text-sm touch:h-touch"
 								/>
 							</label>
 							<label className="flex flex-col gap-1">
@@ -1685,28 +1685,28 @@ function ComposerLink({ state }: { state: ComposerState }) {
 										}
 									}}
 									placeholder="Link label"
-									className="h-9 rounded-md squircle border border-input bg-background px-3 text-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/30"
+									className="h-8 rounded-md border border-input bg-background px-3 text-sm touch:h-touch"
 								/>
 							</label>
 							<div className="flex justify-end gap-2">
 								<button
 									type="button"
 									onClick={() => closeLink()}
-									className="rounded-md squircle px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted"
+									className="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted"
 								>
 									Cancel
 								</button>
 								<button
 									type="button"
 									onClick={() => removeLink()}
-									className="rounded-md squircle px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted"
+									className="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted"
 								>
 									Remove
 								</button>
 								<button
 									type="button"
 									onClick={() => saveLink()}
-									className="rounded-md squircle bg-foreground px-2 py-1 text-xs font-medium text-background"
+									className="rounded-md bg-foreground px-2 py-1 text-xs font-medium text-background"
 								>
 									Apply
 								</button>

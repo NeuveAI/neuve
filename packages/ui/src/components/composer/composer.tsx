@@ -1,5 +1,5 @@
 import { type ComponentPropsWithRef, useEffect, useRef, useState } from "react";
-import { animate, m as motion, useMotionValue, useTransform } from "motion/react";
+import { animate, m as motion, useMotionValue, useReducedMotion, useTransform } from "motion/react";
 import { cn } from "../../lib/utils";
 
 import { ComposerActions } from "./composer-actions";
@@ -26,7 +26,7 @@ function Attachments({ className, children, open = false, ref }: AttachmentsProp
 				className,
 			)}
 		>
-			<div className="relative w-full translate-y-[80%] p-2 transition-transform duration-200 ease-out group-data-[open]/tray:translate-y-[40%] group-data-[open]/tray:hover:translate-y-[20%] hover:delay-150 after:absolute after:inset-x-0 after:bottom-0 after:h-3/4 after:rounded-t-lg after:squircle after:bg-muted after:shadow-composer-tray">
+			<div className="relative w-full translate-y-[80%] p-2 transition-transform duration-200 ease-out motion-reduce:transition-none group-data-[open]/tray:translate-y-[40%] group-data-[open]/tray:hover:translate-y-[20%] hover:delay-150 after:absolute after:inset-x-0 after:bottom-0 after:h-3/4 after:rounded-t-lg after:bg-muted after:shadow-composer-tray">
 				{children}
 			</div>
 		</div>
@@ -93,7 +93,7 @@ function Header({ className, ref, open = true, children, ...props }: HeaderProps
 	return (
 		<div
 			ref={ref}
-			className="composer:header relative overflow-hidden bg-muted/50 transition-[height] duration-100 ease-out  contain-strict"
+			className="composer:header relative overflow-hidden bg-muted/50 transition-[height] duration-100 ease-out contain-strict motion-reduce:transition-none"
 			style={{ height: open ? HEADER_HEIGHT : 0 }}
 			inert={open ? undefined : true}
 			{...props}
@@ -178,7 +178,7 @@ function Body({ className, ref, onFiles, children, ...props }: BodyProps) {
 			<div
 				ref={ref}
 				className={cn(
-					"composer:body relative z-10 min-w-0 overflow-clip rounded-xl squircle bg-background shadow-composer [grid-area:composer]",
+					"composer:body relative z-10 min-w-0 overflow-clip rounded-xl bg-background shadow-composer [grid-area:composer]",
 					className,
 				)}
 				data-dragging={dragging || undefined}
@@ -223,6 +223,7 @@ type GlowProps = {
 
 /** Mic-reactive recording glow behind the composer body. */
 function Glow({ analyser = null, active = false }: GlowProps) {
+	let still = useReducedMotion();
 	let raw = useMotionValue(0);
 	let glow = useMotionValue(0);
 
@@ -256,16 +257,16 @@ function Glow({ analyser = null, active = false }: GlowProps) {
 	return (
 		<>
 			<motion.div
-				className="pointer-events-none z-0 rounded-2xl squircle bg-red-500/10 blur-xl [grid-area:composer]"
-				style={{ opacity: o1, scale: s1 }}
+				className="pointer-events-none z-0 rounded-2xl bg-red-500/10 blur-xl [grid-area:composer]"
+				style={{ opacity: o1, scale: still ? 1 : s1 }}
 			/>
 			<motion.div
-				className="pointer-events-none z-0 rounded-2xl squircle bg-rose-400/15 blur-lg [grid-area:composer]"
+				className="pointer-events-none z-0 rounded-2xl bg-rose-400/15 blur-lg [grid-area:composer]"
 				style={{ opacity: o2 }}
 			/>
 			<motion.div
-				className="pointer-events-none z-0 rounded-2xl squircle bg-orange-500/8 blur-xl [grid-area:composer]"
-				style={{ opacity: o3, scale: s3 }}
+				className="pointer-events-none z-0 rounded-2xl bg-orange-500/8 blur-xl [grid-area:composer]"
+				style={{ opacity: o3, scale: still ? 1 : s3 }}
 			/>
 		</>
 	);
