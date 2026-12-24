@@ -87,11 +87,19 @@ export async function hasGuestData(base: string) {
 	return (await readdir(base)).some(entry => ["lanes", "cache", "rootfs.ext4"].includes(entry));
 }
 
+function placementFailure(error: unknown): never {
+	if (error instanceof StorageRefusal) throw error;
+	throw new StorageRefusal(
+		"Could not prepare sandbox storage. The owner can check the drive’s free space and folder permissions.",
+		String(error),
+	);
+}
+
 async function beginGuest(store: string, name: string) {
 	const base = join(await checkStore(store), name);
 	if (!guestName.test(name)) throw new Error("Unexpected microVM name.");
 	if (privateFolder(base, name)) {
-		if (pendingGuest(store, name)) throw new Error("The earlier sandbox still needs cleanup.");
+		if (pendingGuest(store, name)) throw new StorageRefusal("The earlier sandbox still needs cleanup.");
 		if (await hasGuestData(base)) await rename(base, `${base}.kept-${randomUUID()}`);
 	}
 	// Finder can leave a .DS_Store in an otherwise empty directory.
@@ -127,7 +135,7 @@ export async function cancelRemoval(store: string, name: string) {
  * a complete sparse copy. A failed copy leaves the engine's original intact.
  */
 export async function stageAppleDisk(store: string, name: string) {
-	await beginGuest(store, name);
+	await beginGuest(store, name).catch(placementFailure);
 	const target = externalRoot(store, name);
 	const partial = join(staging(store, name), "rootfs.ext4");
 	return async (call: Call, signal?: AbortSignal) => {
@@ -140,7 +148,10 @@ export async function stageAppleDisk(store: string, name: string) {
 		});
 		const [message, code] = await Promise.all([new Response(copy.stderr).text(), copy.exited]);
 		if (code !== 0 || (await lstat(partial)).size !== original.size) {
-			throw new Error(`Could not place the microVM disk. ${message.trim()}`);
+			throw new StorageRefusal(
+				"Could not copy the sandbox disk. The owner can check the drive’s free space and folder permissions.",
+				`Could not place the microVM disk. ${message.trim()}`,
+			);
 		}
 		await rename(partial, target);
 		try {
@@ -165,16 +176,16 @@ export async function appleDisk(containers: string, name: string, store?: string
 	});
 	if (!path) return { info: await lstat(staging(store!, name)), folder: dirname(store!), external: false, starting: true };
 	if (store && path !== externalRoot(await checkStore(store), name) && !(starting && path === block)) {
-		throw new Error("The microVM disk does not match the channel’s storage folder.");
+		throw new StorageRefusal("The microVM disk does not match the channel’s storage folder.");
 	}
 	const info = await stat(path);
-	if (!info.isFile()) throw new Error("The microVM disk is unavailable.");
+	if (!info.isFile()) throw new StorageRefusal("The microVM disk is unavailable.");
 	return { info, folder: dirname(dirname(path)), external: path !== block, starting };
 }
 
 /** A Kata guest gets its own empty work and cache directories, never a host checkout. */
 export async function kataVolumes(store: string, name: string, lanes?: string) {
-	const base = await beginGuest(store, name);
+	const base = await beginGuest(store, name).catch(placementFailure);
 	// Match the host account so private Git directories remain measurable and removable after shutdown.
 	const mounts = ["--user", `${process.getuid!()}:${process.getgid!()}`, "--env", "HOME=/home/neuve"];
 	try {
@@ -182,13 +193,13 @@ export async function kataVolumes(store: string, name: string, lanes?: string) {
 			const source = join(base, part);
 			await mkdir(source, { mode: 0o700 });
 			if (!target) continue;
-			if (source.includes(":") || target.includes(":")) throw new Error("Choose a folder without a colon for Kata.");
+			if (source.includes(":") || target.includes(":")) throw new StorageRefusal("Choose a folder without a colon for Kata.");
 			mounts.push("--volume", `${source}:${target}:rw`);
 		}
 		return mounts;
 	} catch (error) {
 		await discardGuest(store, name, true);
-		throw error;
+		return placementFailure(error);
 	}
 }
 
@@ -196,12 +207,12 @@ export async function kataVolumes(store: string, name: string, lanes?: string) {
 export async function guestFolder(store: string, name: string, kata: boolean, partial = false) {
 	const base = join(await checkStore(store), name);
 	if (!guestName.test(name) || !privateFolder(base, name)) {
-		throw new Error("Cannot verify the microVM folder. Check its ownership and permissions.");
+		throw new StorageRefusal("Cannot verify the microVM folder. Check its ownership and permissions.");
 	}
 	if (kata) {
 		for (const part of ["lanes", "cache"]) {
 			const info = await optionalStat(join(base, part));
-			if (info ? !info.isDirectory() : !partial) throw new Error("Unexpected Kata storage path.");
+			if (info ? !info.isDirectory() : !partial) throw new StorageRefusal("Cannot verify the sandbox folders. Check their ownership and permissions.", "Unexpected Kata storage path.");
 		}
 	}
 	return base;
