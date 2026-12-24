@@ -31,9 +31,9 @@ import { Spinner } from "../../ui/spinner";
 import { AGENT_STATE_ICONS, SUBAGENT_STATE_ICONS } from "../agents/agents";
 import { LaneGlyph, REVIEW_LANE_COLORS } from "../requests/review";
 
-export type DetailsPullState = "open" | "draft" | "closed" | "merged";
-export type DetailsCheck = Check;
-export type DetailsPull = {
+type DetailsPullState = "open" | "draft" | "closed" | "merged";
+type DetailsCheck = Check;
+type DetailsPull = {
 	number: number;
 	title: string;
 	url: string;
@@ -70,7 +70,7 @@ export type DetailsChanges = {
 	lines: boolean;
 };
 
-export type SessionDetailsViewProps = {
+type SessionDetailsViewProps = {
 	summary?: string;
 	/** Totals for the chat's work, one per group the Diff shows; absent until first checked. */
 	changes?: DetailsChanges[];

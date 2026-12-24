@@ -1,4 +1,5 @@
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { atom, useAtom } from "jotai";
+import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 
 import {
 	Button,
@@ -16,10 +17,12 @@ import {
 import { IconArrowUpRight, IconCheck, IconCopy, IconUsers } from "@ace/ui/icons";
 import { type Diagnostics, TEAM_ASK_EXPIRES, type TeamPeer } from "@ace/host/protocol";
 
+import { here } from "./desktop";
 import { host } from "./host";
 import { useDiagnostics } from "./host-settings";
 import { type Invite as Team, link, page, parse } from "./invite";
 import { Link, Row, Status, Value, when } from "./settings-layout";
+import { parseTeamLink } from "./team-link";
 
 const DOCS = "https://github.com/githubnext/ace/blob/main/docs/setup.md";
 export const TEAM_SETUP = "ace:team-setup";
@@ -93,15 +96,24 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 		<Dialog open onOpenChange={next => next || onClose()}>
 			<DialogContent className="gap-4 sm:max-w-[34rem]">
 				{STEPS[step] && !inviting && <Steps current={step} />}
-				{step === "fork" && directory && (
+				{step === "fork" && (
 					<>
-						<Checks github={github} />
 						<Header
-							title="Your team"
-							description={directory.serving
+							title={directory ? "Your team" : "Set up Neuve for your team"}
+							description={!directory
+								? "Open your hosted team, or share channels between Macs on your tailnet."
+								: directory.serving
 								? "This Mac serves your team's directory. Teammates on the tailnet join it on their own."
 								: `This Mac is in your team's directory at ${new URL(directory.url!).host}.`}
 						/>
+						<div className="rounded-md border border-border/70 px-3">
+							<OpenTeamLink />
+						</div>
+						<Checks github={github} />
+					</>
+				)}
+				{step === "fork" && directory && (
+					<>
 						<div className="flex flex-col divide-y divide-border/60 rounded-md border border-border/70 px-3">
 							<DirectoryHosts directory={directory} self={checked?.tailscale.name} />
 						</div>
@@ -116,14 +128,8 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 						/>
 					</>
 				)}
-				{step === "fork" && pending && <Checks github={github} />}
 				{step === "fork" && !pending && !directory && (
 					<>
-						<Checks github={github} />
-						<Header
-							title="Set up Neuve for your team"
-							description="Everyone on your tailnet is your team. Start with how they'll find each other's channels."
-						/>
 						<Nearby peers={peers} onJoined={onClose} />
 						<div role="radiogroup" className="flex flex-col gap-2">
 							<Choice
@@ -284,6 +290,58 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 				)}
 			</DialogContent>
 		</Dialog>
+	);
+}
+
+/**
+ * The row that opens a hosted team's link in the browser, where the person signs in. This host isn't
+ * asked to join anything: only the link's own origin and channel are opened, with no referrer or
+ * opener.
+ */
+export function OpenTeamLink() {
+	const id = useId();
+	const [text, setText] = useAtom(useMemo(() => atom(""), []));
+	const link = parseTeamLink(text);
+	return (
+		<Row
+			label={<label htmlFor={id}>Open your hosted team</label>}
+			description={
+				<span id={`${id}-note`}>
+					Sign in there with the account your team added, from GitHub or your company. Work there uses
+					the team's models, so you need no key; your own sign-ins stay on {here}.
+				</span>
+			}
+			footer={
+				<form
+					className="flex flex-col gap-2"
+					onSubmit={(event) => {
+						event.preventDefault();
+						if (link) window.open(link, "_blank", "noopener,noreferrer");
+					}}
+				>
+					<div className="flex gap-2">
+						<Input
+							{...RAW}
+							id={id}
+							inputMode="url"
+							aria-describedby={`${id}-note`}
+							aria-invalid={!!text.trim() && !link}
+							placeholder="https://team.example.com"
+							value={text}
+							onChange={(event) => setText(event.target.value)}
+						/>
+						<Button type="submit" variant="outline" disabled={!link}>Open</Button>
+					</div>
+					{text.trim() && (
+						<Status>
+							{link
+								? `Opens ${new URL(link).host} in your browser.`
+								: "Use the https:// link your team sent, with nothing added to it."}
+						</Status>
+					)}
+				</form>
+			}
+		/>
 	);
 }
 

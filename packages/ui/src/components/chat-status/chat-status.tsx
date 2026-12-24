@@ -107,4 +107,4 @@ function ChatStatus(
 	);
 }
 
-export { ChatStatus, type ChatStatusProps };
+export { ChatStatus };

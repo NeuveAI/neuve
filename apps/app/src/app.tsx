@@ -1,3 +1,4 @@
+import { atom, useAtom } from "jotai";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import {
@@ -40,7 +41,7 @@ import { chosen, deployed, gateway, remember } from "./address";
 import { type Attention, useAttention } from "./attention";
 import { ArchiveChannel } from "./archive-channel";
 import { Channel, ChannelDetails, type ChannelDraft } from "./channel";
-import { lastModel, openingModel } from "./composer";
+import { lastModel, modelRef, openingModel } from "./composer";
 import { useCompute } from "./compute";
 import { Dashboard } from "./dashboard";
 import { DeleteChannel } from "./delete-channel";
@@ -49,6 +50,7 @@ import { useGithub, useGithubRefresh } from "./github-cache";
 import { githubReturnTarget } from "./github-return";
 import { desktop, here, titlebar } from "./desktop";
 import { host, refused } from "./host";
+import { agentError, githubNames, hosted, NO_TEAM_MODEL, signOut, unnamed } from "./hosted";
 import { initialProject } from "./initial-selection";
 import { type Invite, parse } from "./invite";
 import { Rename } from "./layout/rename";
@@ -56,6 +58,7 @@ import { MoveChannel } from "./move-channel";
 import { Navigation, type Page, type PageNavigationOrigin, WindowControls } from "./navigation";
 import { EmptyProjects, InitGit, OpenProject } from "./open-project";
 import { Palette } from "./palette";
+import { useTeamModels } from "./model-choice";
 import { placement } from "./placement";
 import { present } from "./presence";
 import { usePulls } from "./pull";
@@ -73,6 +76,7 @@ import {
 	useDirectory,
 	Welcome,
 } from "./onboarding";
+import { linkedChannel, teamLink } from "./team-link";
 import { TEAM_SETUP, TeamSetup, TeamSetupItem } from "./team-setup";
 import { UpdateNotice } from "./updates";
 import { useWindowStorage } from "./window-storage";
@@ -158,6 +162,7 @@ function Disconnected() {
 			</>
 		);
 	}
+	if (hosted) return <>Disconnected from {location.host}. Reconnecting…</>;
 	if (!deployed) return <>Disconnected from your host. Reconnecting…</>;
 	return (
 		<>
@@ -245,7 +250,7 @@ function row(
 }
 
 /** Teammates appear by GitHub login where their host knows it. */
-const person = (people: People, owner: string) => people[owner] || owner;
+const person = (people: People, owner: string) => people[owner] || unnamed(owner);
 
 /** A teammate's section says when none of its channels can open because their hosts are unreachable. */
 function offline(rows: SidebarRow[]): string | undefined {
@@ -375,6 +380,7 @@ export function App() {
 	const [pins, setPins] = useLocalStorage<string[]>("ace:pinned-channels", []);
 	// Welcome shows once on first run.
 	const [offered, setOffered] = useLocalStorage("ace:team-setup", false);
+	const [welcoming, setWelcoming] = useAtom(useMemo(() => atom(false), []));
 	// Joining or inviting to a deployed directory, which needs the team secret.
 	const [teaming, setTeaming] = useState<boolean | "inviting" | Invite>(false);
 	const [returning, setReturning] = useState<Section>();
@@ -472,6 +478,12 @@ export function App() {
 	useGithubRefresh(available);
 	const [githubTarget, setGithubTarget] = useState(() => githubReturnTarget(new URL(location.href)));
 	const initialAddress = new URL(location.href);
+	// Until the channel a hosted service's address names opens, no other channel stands in for it: a
+	// message typed there would reach people the link didn't name.
+	const [link, setLink] = useAtom(useMemo(() =>
+		atom<"opening" | "missing" | "invalid" | undefined>(
+			hosted && initialAddress.searchParams.has("channel") ? "opening" : undefined,
+		), []));
 	const initialSelection = useRef<URL | undefined>(
 		initialAddress.searchParams.has("project") || initialAddress.searchParams.has("channel") || ["#dashboard", "#channels", "#issues", "#prs"].includes(initialAddress.hash)
 			? initialAddress : undefined,
@@ -479,11 +491,32 @@ export function App() {
 	useEffect(() => {
 		if (!loaded || !initialSelection.current) return;
 		const url = initialSelection.current;
-		const channelId = url.searchParams.get("channel");
+		const channelId = hosted ? linkedChannel(url.search) : url.searchParams.get("channel") || undefined;
 		const path = url.searchParams.get("project");
+		// The channel left open here last isn't what the link asked for; its draft stays with it.
+		const refuse = (why: "missing" | "invalid") => {
+			initialSelection.current = undefined;
+			history.replaceState(null, "", teamLink(location.origin));
+			setSelected({});
+			setPage("channels");
+			setAll(false);
+			setLink(why);
+		};
+		if (channelId === null) return refuse("invalid");
 		const wanted = channelId ? channels.find((value) => value.id === channelId) : undefined;
 		const chosen = wanted ? channelProject(wanted) : initialProject(available, hello.host, path)?.id;
-		if (channelId && !wanted) return;
+		if (channelId && !wanted) {
+			if (!hosted) return;
+			// The first listing may still be on its way, so only the service's own answer says it's not there.
+			let current = true;
+			host.request<Listing[]>({ op: "channels" }).then((values) => {
+				if (!current || values.some((value) => value.id === channelId)) return;
+				refuse("missing");
+			}, () => {});
+			return () => {
+				current = false;
+			};
+		}
 		if (path && !chosen) return;
 		if (chosen) setProject(chosen);
 		if (wanted) {
@@ -492,11 +525,13 @@ export function App() {
 			if (Number.isSafeInteger(chat) && chat >= 0) setSelectedChat({ channel: wanted.id, chat });
 		}
 		const target = githubReturnTarget(url);
-		const page = url.hash.slice(1) || (target?.status === "item" ? target.kind : "");
+		// A team link names only the channel, so there it also opens the page the channel is on.
+		const page = url.hash.slice(1) || (target?.status === "item" ? target.kind : hosted && wanted ? "channels" : "");
 		if (page === "dashboard" || page === "channels" || page === "issues" || page === "prs") setPage(page);
 		setAll(false);
+		setLink(undefined);
 		initialSelection.current = undefined;
-	}, [loaded, available, channels, hello.host, setProject, setSelected, setPage, setAll]);
+	}, [loaded, available, channels, hello.host, setProject, setSelected, setPage, setAll, setLink]);
 	const listings = new Map(channels.map((channel) => [channel.id, channel]));
 	const byId = useMemo(() => {
 		const values = new Map<string, AppProject>();
@@ -514,10 +549,20 @@ export function App() {
 	// Only a definite answer hides GitHub, so the lists can still say why a lookup failed; Issues and
 	// PRs appear once the lookup answers either way, so they never show and then vanish.
 	const linked = !!repo.value || (status === "open" && !!repo.error);
-	const page = !githubTarget && repo.value === null && (saved === "issues" || saved === "prs") ? "channels" : saved;
+	const unlisted = hosted || (!githubTarget && repo.value === null);
+	const page = unlisted && (saved === "issues" || saved === "prs") ? "channels" : saved;
+	/** The person went elsewhere, so the address's channel no longer opens over their choice. */
+	function leaveLink() {
+		if (!link) return;
+		initialSelection.current = undefined;
+		setLink(undefined);
+	}
 	function go(next: Page, origin: PageNavigationOrigin = "user") {
 		if (origin === "startup" && githubTarget) return setPage(next);
-		if (origin === "user") setGithubTarget(undefined);
+		if (origin === "user") {
+			setGithubTarget(undefined);
+			leaveLink();
+		}
 		if (linked || (next !== "issues" && next !== "prs")) return setPage(next);
 		// ⌘3, ⌘4, and the menu reach Issues and PRs even where the rail hides them.
 		const what = next === "issues" ? "Issues" : "PRs";
@@ -534,7 +579,7 @@ export function App() {
 		: [];
 	// The saved checkout ID names the selection an earlier version made among merged checkouts.
 	// All Projects shares this selection, so switching views keeps the open channel.
-	const channel = current && [
+	const channel = link ? undefined : current && [
 		current.id,
 		project,
 		...current.checkouts,
@@ -542,8 +587,22 @@ export function App() {
 		value && channelProject(value) === current.id
 	);
 	const connected = status === "open" && !!hello.host;
+	// Welcome waits for Settings and the dialogs it leads to. One already open stays mounted beneath
+	// them, since its fields hold unsaved input.
+	const covered = !!settings || !!teaming || directoryDialog || teammate;
+	const welcome = !hosted && !offered && connected && !current && (welcoming || !covered);
+	useEffect(() => setWelcoming(welcome), [welcome, setWelcoming]);
+	const teamModels = useTeamModels(connected);
+	const modelless = hosted && teamModels.models?.length === 0;
+	const startable = connected && (!hosted || !!teamModels.models?.length);
+	// On a hosted service the address names the open channel, so signing in again returns to it.
+	const shown = page === "channels" ? channel?.id : undefined;
+	useEffect(() => {
+		if (!hosted || !loaded || initialSelection.current) return;
+		history.replaceState(null, "", teamLink(location.origin, shown));
+	}, [loaded, shown]);
 	const { compute } = useCompute();
-	const canShare = useCanShare(allProjects ? undefined : current?.id, connected);
+	const canShare = useCanShare(allProjects || hosted ? undefined : current?.id, connected);
 	const local = current?.host === hello.host;
 	const needsGit = local && current?.git === false;
 	// GitHub projects can be cloned here; other folders exist only on the hosts that hold them.
@@ -558,13 +617,14 @@ export function App() {
 		...available.map((value) => ({
 			id: value.id,
 			name: label(value, hello.host),
-			org: value.repo?.split("/")[0] || "",
+			// The picker asks GitHub for its owner's picture.
+			org: githubNames && value.repo?.split("/")[0] || "",
 			title: title(value, hello.host),
 			removable: removable(value),
 		})),
 	];
-	const github = people[hello.user];
-	const names = useMemo(() => github ? [github.toLowerCase()] : [], [github]);
+	const name = people[hello.user];
+	const names = useMemo(() => name ? [name.toLowerCase()] : [], [name]);
 	const { attention, pulse, seen } = useAttention(
 		channels,
 		hello.user,
@@ -573,8 +633,8 @@ export function App() {
 		people,
 	);
 	// A window that never chose a project, such as one a sign-in link opened, starts at a run that
-	// needs you instead of the first project's Dashboard.
-	const landed = useRef(false);
+	// needs you instead of the first project's Dashboard. One an address sent to a channel doesn't.
+	const landed = useRef(!!link);
 	useEffect(() => {
 		if (landed.current || project !== undefined || !hello.host) return;
 		const waiting = channels.find((value) => {
@@ -650,7 +710,7 @@ export function App() {
 							rows: mine,
 							sort: "none",
 							collapsed: collapsed[id],
-							onNewSession: connected && (value.host === hello.host || value.repo)
+							onNewSession: startable && (value.host === hello.host || value.repo)
 								? () => void create(undefined, undefined, value)
 								: undefined,
 							onRemove: removable(value) ? () => remove(value) : undefined,
@@ -688,6 +748,7 @@ export function App() {
 
 	function chooseProject(id: string) {
 		setGithubTarget(undefined);
+		leaveLink();
 		setAll(id === ALL_PROJECTS);
 		if (id === ALL_PROJECTS) return setPage("channels");
 		setProject(id);
@@ -695,6 +756,7 @@ export function App() {
 
 	function select(value: Pick<Listing, "id" | "host" | "project" | "root" | "repo">) {
 		setSelectedChat(undefined);
+		leaveLink();
 		const id = channelProject(value);
 		setProject(id);
 		if (!allProjects) setAll(false);
@@ -730,7 +792,7 @@ export function App() {
 
 	// Declared, not a const: the picker and All Projects groups above call it during render.
 	function removable(value: AppProject) {
-		return connected && !!opened?.some((checkout) => isLocal(checkout, value));
+		return !hosted && connected && !!opened?.some((checkout) => isLocal(checkout, value));
 	}
 
 	/** This host's channels in the project, archived ones too, which the host refuses to orphan. */
@@ -772,6 +834,7 @@ export function App() {
 	}
 
 	async function choose() {
+		if (hosted) return;
 		if (!connected) return disconnected("open a folder");
 		if (picking.current) return;
 		if (!desktop) return setAdding(true);
@@ -800,6 +863,7 @@ export function App() {
 	}
 
 	function cloneUrl() {
+		if (hosted) return;
 		if (!connected) return disconnected("clone a repository");
 		setSetup({});
 	}
@@ -838,6 +902,7 @@ export function App() {
 		target = current,
 		cloud = false,
 		items?: GitHubExternalRef[],
+		pick?: string,
 	): Promise<void> {
 		if (!target || !connected || creating.current) return;
 		if (target.host !== hello.host) return startSetup(target, { text, onCreated, items });
@@ -848,8 +913,12 @@ export function App() {
 				project: target.path,
 				...(items?.length ? { items } : {}),
 				// A cloud channel's models are the compute service's, which this host's pick may lack.
-				// A request keeps the model it was written for, even one this host no longer lists.
-				...(cloud ? { cloud } : { model: text || items?.length ? lastModel() : await openingModel() }),
+				...(cloud ? { cloud } : {
+					model: hosted
+						? pick ? modelRef(pick) : lastModel(teamModels.models)
+						// A request keeps the model it was written for, even one this host no longer lists.
+						: text || items?.length ? lastModel() : await openingModel(),
+				}),
 			});
 			if (cloud) {
 				onCreated?.();
@@ -862,17 +931,23 @@ export function App() {
 				} catch (error) {
 					setDraft({ channel: value.id, text });
 					toast.error("Could not invoke agent", {
-						description: (error as Error).message,
-						action: { label: "Providers", onClick: () => setSettings("providers") },
+						description: agentError((error as Error).message),
+						...(hosted
+							? {}
+							: { action: { label: "Providers", onClick: () => setSettings("providers") } }),
 					});
 				}
 			}
 			onCreated?.();
 			select({ ...value, host: hello.host, root: target.path, repo: target.repo });
 		} catch (error) {
+			// The service may have refused because the team's models changed since they were read.
+			teamModels.check();
 			toast.error("Could not start channel", {
-				description: (error as Error).message,
-				action: { label: "Settings", onClick: () => setSettings(cloud ? "beta" : true) },
+				description: agentError((error as Error).message),
+				...(hosted
+					? {}
+					: { action: { label: "Settings", onClick: () => setSettings(cloud ? "beta" : true) } }),
 			});
 		} finally {
 			creating.current = false;
@@ -1008,6 +1083,14 @@ export function App() {
 		}
 	}
 
+	async function leave() {
+		try {
+			await signOut();
+		} catch (error) {
+			toast.error("Could not sign out", { description: (error as Error).message });
+		}
+	}
+
 	async function rename(name: string) {
 		if (!renaming) return;
 		await host.channel(renaming.id, { op: "rename", author: hello.user, name: name.trim() });
@@ -1029,11 +1112,13 @@ export function App() {
 					nav={
 						<Navigation
 							page={page}
-							user={hello.user}
-							github={people[hello.user]}
+							user={githubNames ? hello.user : name || hello.user && unnamed(hello.user)}
+							github={githubNames ? name : null}
 							repo={linked || page === "issues" || page === "prs"}
 							onPage={go}
 							onSettings={() => setSettings(true)}
+							channel={shown}
+							onSignOut={hosted ? () => void leave() : undefined}
 						/>
 					}
 				>
@@ -1067,23 +1152,23 @@ export function App() {
 										loading={status === "connecting" && !channels.length}
 										onRepoChange={(repo) => chooseProject(repo.id)}
 										onRepoRemove={removeRepo}
-										onAddRepo={connected ? () => void choose() : undefined}
-										onCloneRepo={connected ? cloneUrl : undefined}
+										onAddRepo={connected && !hosted ? () => void choose() : undefined}
+										onCloneRepo={connected && !hosted ? cloneUrl : undefined}
 										onSelect={(item) => {
 											const value = listings.get(item.uid);
 											if (value) select(value);
 										}}
-										onNewSession={!allProjects && creatable && connected
+										onNewSession={!allProjects && creatable && startable
 											? () => void create()
 											: undefined}
-										onRename={connected
+										onRename={connected && !hosted
 											? (item) => setRenaming({ id: item.uid, name: item.name })
 											: undefined}
-										onMoveTargets={connected && !deployed ? moveTargets : undefined}
-										onMove={connected && !deployed
+										onMoveTargets={connected && !deployed && !hosted ? moveTargets : undefined}
+										onMove={connected && !deployed && !hosted
 											? async (item, target) => setMoving({ item, target })
 											: undefined}
-										onFork={connected
+										onFork={connected && !hosted
 											? (item) => {
 												const value = listings.get(item.uid);
 												if (value) void fork(value);
@@ -1093,26 +1178,26 @@ export function App() {
 										onUnpin={(item) => setPins((value) => value.filter((id) => id !== item.uid))}
 										onToggleGroup={(id) =>
 											setCollapsed((value) => ({ ...value, [id]: !folded(value, id) }))}
-										onArchive={(allProjects || local) && connected
+										onArchive={(allProjects || local) && connected && !hosted
 											? (item) =>
 												void (item.lifecycle === "archived"
 													? change({ op: "archive", channel: item.uid, archived: false })
 													: archive(item.uid, item.name))
 											: undefined}
-										onArchiveInactive={!allProjects && local && connected
+										onArchiveInactive={!allProjects && local && connected && !hosted
 											? () => void archiveInactive(current.path)
 											: undefined}
 										onShareProject={!allProjects && canShare && connected && directory?.url
 											? () => setSharing(true)
 											: undefined}
-										onCompute={connected
+										onCompute={connected && !hosted
 											? (item, action) =>
 												void (action === "stop" ? stopCompute : startCompute)({
 													id: item.uid,
 													name: item.name,
 												})
 											: undefined}
-										onDelete={!allProjects && local && connected
+										onDelete={!allProjects && local && connected && !hosted
 											? (item) => setDeleting({ id: item.uid, name: item.name })
 											: undefined}
 										empty={
@@ -1120,6 +1205,7 @@ export function App() {
 												{allProjects
 													? "No recent channels across your projects."
 													: "No channels in this project yet."}
+												{modelless && ` ${NO_TEAM_MODEL} New channels can't start until it is.`}
 											</p>
 										}
 									/>
@@ -1145,7 +1231,7 @@ export function App() {
 									onChange={() => setSettings("team")}
 								/>
 							)}
-							<TeamSetupItem />
+							{!hosted && <TeamSetupItem />}
 						</Sidebar>
 					)}
 					<Main
@@ -1166,6 +1252,12 @@ export function App() {
 						)}
 						{!current && (!connected || !loaded)
 							? null
+							: !current && hosted
+							? (
+								<p className="grid min-h-full place-items-center px-5 py-10 text-center text-sm text-muted-foreground">
+									No projects are shared with your account yet.
+								</p>
+							)
 							: !current
 							? (
 								<EmptyProjects
@@ -1173,6 +1265,12 @@ export function App() {
 									onClone={cloneUrl}
 									disabled={!connected}
 								/>
+							)
+							: link === "opening"
+							? (
+								<p role="status" className="grid min-h-full place-items-center px-5 py-10 text-center text-sm text-muted-foreground">
+									Opening the linked channel…
+								</p>
 							)
 							: page === "dashboard"
 							? (
@@ -1191,11 +1289,12 @@ export function App() {
 									onInit={() => init(current.path, current.empty)}
 									onProject={chooseProject}
 									onRemove={removeRepo}
-									onOpen={() => void choose()}
-									onClone={cloneUrl}
+									onOpen={hosted ? undefined : () => void choose()}
+									onClone={hosted ? undefined : cloneUrl}
 									onChannel={select}
-									onCreate={(text, onCreated, cloud, items) => create(text, onCreated, current, cloud, items)}
-									onProviders={() => setSettings("providers")}
+									onCreate={(text, onCreated, cloud, items, pick) => create(text, onCreated, current, cloud, items, pick)}
+									onProviders={hosted ? undefined : () => setSettings("providers")}
+									team={teamModels}
 									cloud={local && !!current.repo && !!compute?.enabled}
 								/>
 							)
@@ -1228,18 +1327,36 @@ export function App() {
 									seen={seen(channel)}
 									draft={draft}
 									onDraftLoaded={() => setDraft(undefined)}
-									onProviders={() => setSettings("providers")}
+									onProviders={hosted ? undefined : () => setSettings("providers")}
 									onOpen={select}
 								/>
 							)
 							: (
 								<div className="flex min-h-full flex-col items-center justify-center gap-4 px-5 py-10 text-center">
 									<IconHash className="size-6 text-muted-foreground" aria-hidden />
-									<h1 className="text-base font-medium">
-										{allProjects
+									<h1 className="text-base font-medium" role={link && "alert"}>
+										{link === "invalid"
+											? "This channel link isn't valid"
+											: link
+											? "This channel isn't available"
+											: allProjects
 											? "Choose a channel from any project"
 											: `Choose a channel in ${current.label}`}
 									</h1>
+									{link && (
+										<p className="max-w-[34rem] text-sm text-muted-foreground">
+											{link === "invalid"
+												? "It's cut short or names more than one channel. Ask whoever sent it for the whole link, or choose a"
+												: "It was deleted, or it isn't shared with your account. Choose another"}{" "}
+											channel{startable && ", or start a new one"}.
+										</p>
+									)}
+									{modelless && (
+										<p role="status" className="max-w-[34rem] text-sm text-muted-foreground">
+											{NO_TEAM_MODEL} New channels can't start until it is, and you can still chat in
+											existing ones.
+										</p>
+									)}
 									{allProjects && (
 										<p className="text-sm text-muted-foreground">
 											Use + beside a project to start a new channel.
@@ -1269,7 +1386,7 @@ export function App() {
 											{local
 												? (
 													<Button
-														disabled={!connected}
+														disabled={!startable}
 														onClick={() => void create()}
 													>
 														<IconPlus aria-hidden />New channel
@@ -1298,9 +1415,14 @@ export function App() {
 					github={linked}
 					attention={attention}
 					onChannel={select}
-					onCreate={current && creatable && connected
+					onCreate={current && creatable && startable
 						? { name: current.label, run: () => void create() }
 						: undefined}
+					onTeam={hosted ? undefined : () => {
+						// Settings sections hold unsaved input, so an open dialog must not be remounted.
+						setSettings((open) => open || "team");
+						window.dispatchEvent(new Event("ace:team"));
+					}}
 				/>
 				{adding && <OpenProject onOpen={open} onClose={() => setAdding(false)} />}
 				{setup && (
@@ -1388,13 +1510,13 @@ export function App() {
 						onClose={() => setSettings(false)}
 					/>
 				)}
-				{!offered && connected && !current && (
+				{welcome && (
 					<Welcome
 						github={hello.github}
 						onClose={() => setOffered(true)}
 					/>
 				)}
-				{directoryDialog && (
+				{!hosted && directoryDialog && (
 					<CreateDirectory
 						onAdd={() => {
 							setDirectoryDialog(false);
@@ -1403,8 +1525,8 @@ export function App() {
 						onClose={() => setDirectoryDialog(false)}
 					/>
 				)}
-				{teammate && <AddTeammate onClose={() => setTeammate(false)} />}
-				{teaming && (
+				{!hosted && teammate && <AddTeammate onClose={() => setTeammate(false)} />}
+				{!hosted && teaming && (
 					<TeamSetup
 						key={typeof teaming === "object" ? teaming.url : String(teaming)}
 						github={hello.github}
@@ -1417,7 +1539,7 @@ export function App() {
 						}}
 					/>
 				)}
-				<TeamAsks />
+				{!hosted && <TeamAsks />}
 				{desktop && <UpdateNotice onOpen={() => window.dispatchEvent(new Event("ace:updates"))} />}
 				<Toaster />
 			</TooltipProvider>

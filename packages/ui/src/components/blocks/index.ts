@@ -20,30 +20,10 @@ export {
 	parseSegments,
 	type Segment,
 } from "./parse";
-export {
-	call,
-	commit,
-	exec,
-	type ExecAction,
-	type ExecActionHandler,
-	type ExecActionPayload,
-	githubAction,
-	issueComment,
-	issueOpened,
-	issueUpdate,
-	pr,
-	prComment,
-	presence,
-	prReview,
-	prReviewComment,
-	prUpdate,
-	reviewNewCommits,
-	reviewTold,
-} from "./system";
+export { reviewNewCommits, reviewTold } from "./system";
 export { buildCard } from "./build";
 export { planCard } from "./plan";
 export { reviewCard } from "./review";
-export { ExecActionProvider } from "./system-context";
 export { text } from "./text";
 export { tool, type ToolData } from "./tool";
 export { ToolProvider } from "./tool-context";

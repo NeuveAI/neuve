@@ -1,23 +1,53 @@
-import { PLAN_COMMENT_TOOL, PLAN_TOOL, type Plan } from "@ace/channel/protocol";
+import { PLAN_COMMENT_TOOL, PLAN_TOOL, unavailableBuildReason, type Build, type Plan } from "@ace/channel/protocol";
+import type { Listing } from "@ace/host/protocol";
 import type { PlanCardView } from "@ace/ui";
 
 import type { Tool } from "./transcript";
 
 const TIME = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
 
-export function planView(plan: Plan, name: (author: string) => string): PlanCardView {
+/** The builds of the chat whose plans are shown, who reads them, and whether Agent access is on, once known. */
+export type PlanStarts = {
+	builds: readonly Build[];
+	channel: Pick<Listing, "owner" | "state">;
+	user: string;
+	shared: boolean | undefined;
+};
+
+/**
+ * How the current plan, which sharing held back, can still be started: by this person now, or as
+ * `hint` says. Only the channel's owner can start it, and only with Agent access off, which by
+ * itself starts a plan the owner approved. Says nothing while access is unknown or the channel is archived.
+ */
+function heldStart(plan: Plan, { channel, user, shared }: PlanStarts): { startable?: boolean; hint?: string } {
+	if (plan.state !== "approved" || shared === undefined || channel.state === "archived") return {};
+	if (channel.owner !== user) return { hint: "The channel owner can start it with Agent access off." };
+	if (!shared) return { startable: true };
+	return { hint: plan.approved?.by === user ? "Turning Agent access off can start it." : "You can start it with Agent access off." };
+}
+
+/**
+ * A plan as its card and the Plan tab show it. Its build is the one of the same version, as the
+ * host finds it; a draft has none of its own, even where an earlier plan had the same text.
+ */
+export function planView(plan: Plan, name: (author: string) => string, starts?: PlanStarts): PlanCardView {
+	const state = plan.state === "draft" ? undefined : starts?.builds.find((build) => build.plan.hash === plan.hash)?.state;
+	const blocked = state?.kind === "unavailable" ? state : undefined;
+	const held = starts && blocked?.reason === "shared" ? heldStart(plan, starts) : undefined;
 	return {
 		plan: plan.id,
 		hash: plan.hash,
 		title: plan.title,
 		state: plan.state,
 		...(plan.approved ? { meta: `${name(plan.approved.by)} · ${TIME.format(plan.approved.at)}` } : {}),
+		...(blocked ? { notStarted: [unavailableBuildReason(blocked), held?.hint].filter(Boolean).join(" ") } : {}),
+		...(held?.startable ? { startable: true } : {}),
 	};
 }
 
 /** Each plan's card, by the call that last wrote it. */
-export function planCards(plans: Plan[], name: (author: string) => string) {
-	return new Map(plans.map((plan) => [plan.call, planView(plan, name)]));
+export function planCards(plans: Plan[], name: (author: string) => string, starts?: PlanStarts) {
+	return new Map(plans.map((plan) => [plan.call, planView(plan, name, starts)]));
 }
 
 /**

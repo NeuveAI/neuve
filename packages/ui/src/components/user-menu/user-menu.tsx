@@ -21,8 +21,8 @@ import { cn } from "../../lib/utils";
 type Props = Omit<ComponentPropsWithRef<"button">, "children"> & {
 	/** Display name used for the avatar alt text and fallback. */
 	name: string;
-	/** GitHub handle, when the current identity has been linked to GitHub. */
-	handle?: string;
+	/** GitHub handle, when the current identity has been linked to GitHub; null where it can't be, which leaves GitHub out of the menu. */
+	handle?: string | null;
 	/** Avatar image URL; defaults to the GitHub avatar for `handle`. */
 	avatar?: string;
 	/** Alignment for the dropdown content. */
@@ -49,7 +49,7 @@ function initials(name: string) {
 function UserMenu({
 	name,
 	handle,
-	avatar = handle && format.avatar(handle),
+	avatar = handle ? format.avatar(handle) : undefined,
 	align = "start",
 	side = "bottom",
 	onProfile,
@@ -120,7 +120,7 @@ function UserMenu({
 				finalFocus={focus}
 			>
 				<DropdownMenuGroup>
-					<DropdownMenuItem onClick={profile} disabled={!profile}>GitHub profile</DropdownMenuItem>
+					{handle !== null && <DropdownMenuItem onClick={profile} disabled={!profile}>GitHub profile</DropdownMenuItem>}
 					<DropdownMenuItem onClick={onSettings} disabled={!onSettings}>Settings</DropdownMenuItem>
 					{children}
 				</DropdownMenuGroup>

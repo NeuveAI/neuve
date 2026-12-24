@@ -44,16 +44,25 @@ The [shipped skill](../../apps/neuve-cli/skills/neuve/SKILL.md) puts Neuve's rev
 
 No review is requested per correction round, and the implementer does not request it.
 
+## From a team link to a result, in Ace
+
+| Step | Who | Feature |
+| --- | --- | --- |
+| 1 | Team owner or operator | Admits a teammate to the [hosted workspace](ace/hosted-workspace.md) |
+| 2 | Channel owner | Turns on Agent access and copies the channel link |
+| 3 | Teammate | Signs in, [asks an agent in the thread](ace/work-in-a-thread.md) and closes the browser |
+| 4 | Either person | Reopens the link to answer a request or see the result |
+
 ## From a plan to a merged pull request, in Ace
 
-**Crosses both products.** The plan, its agents and the merge are Ace's. Scope, proof, the review and the dispositions are Neuve's.
+**Crosses both products.** This journey uses a personal host with pull requests enabled. The plan, its agents and the merge are Ace's. Scope, proof, the review and the dispositions are Neuve's.
 
 | Step | Who | Feature |
 | --- | --- | --- |
 | 1 | Person | [Plans and approves](ace/plan-and-build.md) in a channel |
-| 2 | The plan's implementers | Build, each taking [a place from the engine](neuve/run-within-capacity.md). The first works on the plan's branch; path scopes land on it |
+| 2 | The plan's implementers | Build, each taking [a place from the engine](neuve/run-within-capacity.md). Each lands on the plan's branch, except a first implementer in a host worktree who pushes it directly |
 | 3 | The plan's implementers | [Read scope](neuve/read-scope.md) and [record proof](neuve/record-proof.md) with Neuve, from their chats |
-| 4 | The plan's reviewer, started once the first implementer has pushed | Judges the work and, once it approves, [starts the review](neuve/start-a-review.md) of the plan's branch |
+| 4 | The plan's reviewer, started once the plan's branch has been pushed | Judges the work and, once it approves, [starts the review](neuve/start-a-review.md) of the plan's branch |
 | 5 | Person | [Decides](neuve/decide-a-review-unit.md) what waits on them, then merges once the reviewer's finished review covers the pull request's head |
 
 A question or a permission request at any step marks the chat as waiting on the person: [work with an agent in a thread](ace/work-in-a-thread.md).

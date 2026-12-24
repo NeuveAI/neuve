@@ -55,6 +55,7 @@ import {
 import { isFocused, subscribe as onFocus } from "../focus";
 import { held, nextRaised, reviewInView, type ShownReviews } from "../review-card";
 import { host } from "../host";
+import { hosted } from "../hosted";
 import { register } from "../review-destination";
 import { Bar as Header } from "./bar";
 import { Grip } from "./grip";
@@ -934,12 +935,13 @@ function useLayout(
 		return () => {
 			host.onRename = undefined;
 			switcher.current = undefined;
-			host.request({ op: "window", value: null }).catch(() => {});
+			if (!hosted) host.request({ op: "window", value: null }).catch(() => {});
 		};
 	}, []);
 
 	useEffect(() => {
-		if (status !== "open") return;
+		// Tab control is the owner's, on their own host.
+		if (status !== "open" || hosted) return;
 		host.request({ op: "window", value: snapshot() }).catch(() => {});
 	}, [id, name, state, meta, flat, status, focused]);
 
@@ -1391,6 +1393,8 @@ export function Layout(props: Props) {
 			onSelect: (uid: string) => choose(uid, pane),
 			choices: CHOICES.filter((choice) =>
 				(choice !== "terminal" || props.terminals) && (choice !== "work" || props.work !== undefined)
+				// A hosted service has no review desk, and may refuse to read a lane's changes.
+				&& (!hosted || (choice !== "review" && (choice !== "diff" || props.changed !== undefined)))
 			),
 			onAdd: (choice: Choice) => add(pane, choice),
 			onClose: close,

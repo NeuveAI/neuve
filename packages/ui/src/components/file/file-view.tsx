@@ -232,4 +232,3 @@ function FileView(
 }
 
 export { FileView };
-export type { FileViewProps };

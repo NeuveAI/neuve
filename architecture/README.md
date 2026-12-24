@@ -34,6 +34,8 @@ External coding harnesses such as Claude Code and Codex are reached through the 
 
 See [0002](decisions/0002-event-driven-processes.md) for the process model and [0004](decisions/0004-persistence-and-range-immutability.md) for storage.
 
+Ace's [hosted workspace flow](state-flows/ace/hosted-workspace.md) follows a team member from sign-in to a turn on the server. Its channel worker keeps the conversation and runs the agent loop. The guest runs that chat's shell and file tools.
+
 ## Decision index
 
 | # | Decision |
@@ -45,7 +47,7 @@ See [0002](decisions/0002-event-driven-processes.md) for the process model and [
 | [0006](decisions/0006-hybrid-retrieval-and-context-references.md) | The semantic layer, then procedural enrichment, then agentic refinement, with one context-reference contract feeding the context margin. |
 | [0007](decisions/0007-batches-units-lanes-and-cycles.md) | What batches and units own, how lanes and dispositions are decided, and when a cycle ends. |
 | [0008](decisions/0008-model-routes-and-budgets.md) | How Ace and review choose among compatible servers, APIs and signed-in accounts, then bind a conversation or review to one destination and budget. |
-| [0009](decisions/0009-identity-without-auth.md) | No auth. Agents are identified by fingerprint and alias, and git credentials are enough. |
+| [0009](decisions/0009-identity-without-auth.md) | Git controls repository access. Records attributes work by fingerprint and alias. The hosted workspace checks team membership. |
 | [0010](decisions/0010-release-and-distribution.md) | A binary distribution installed on the PATH. Tests never touch the installed binary, and end-to-end runs test the release. |
 | [0011](decisions/0011-zod-schemas.md) | Zod is the one schema library, and Effect consumes it. |
 | [0013](decisions/0013-graph-search-service.md) | Graph search runs in one shared instance per machine that schedules keyed units, prepares few bases and bounds its cache; the harness is its client and never waits on Graph without a bound. |
@@ -53,7 +55,7 @@ See [0002](decisions/0002-event-driven-processes.md) for the process model and [
 | [0015](decisions/0015-range-snapshot-and-git-reader.md) | A review reads a range snapshot that the Git reader makes; hunk text comes from Git rather than durable records. Accepted as the reference; not built. |
 | [0016](decisions/0016-shared-work.md) | Work more than one caller can ask for runs once per idempotency key, and every other caller subscribes to its response. The only design for it; not every caller uses it yet. |
 | [0017](decisions/0017-runtime-contract-and-accounts.md) | Named accounts and isolated runtime loops, with shared tools and stage policy. Claude stages are enabled; account removal and file-watch gaps stay explicit. |
-| [0018](decisions/0018-work-lanes.md) | Every work lane lives in its channel's lanes folder on `<prefix>/<name>`, with `neuve` as the default branch prefix, is found from Git's worktree list, is pushed with plain Git and is removed only after any uncommitted work is saved as a snapshot. A new lane given no base starts from the checkout's HEAD, and a worktree given to a channel is its lane. |
+| [0018](decisions/0018-work-lanes.md) | Git holds work lanes as branches, with host worktrees where needed. Isolated agents work in guest clones. Teardown saves uncommitted work before removal. |
 | [0019](decisions/0019-agent-control-plane.md) | The agent control plane: one engine per machine, the budget's host with counted pools for lane builds, agents and browsers, over the stores that exist. Every heavy start asks it first and waits when the machine is full. Not built. |
 
 ## Keeping these records true

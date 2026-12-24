@@ -116,6 +116,19 @@ test("an isolated chat sees the Linux shell and the commands the host answers", 
 	await ask();
 });
 
+test("the hosted environment lists only supported guest commands", async () => {
+	fixture = await Fixture.create({ hostEnvironment: { ...hostEnvironment, isolated: true }, people: () => ({ [OWNER]: "Casey Lee" }) });
+	let prompt = "";
+	fixture.script(request => {
+		prompt = getCurrentSystemPrompt(request.messages);
+		return fauxAssistantMessage("observed");
+	});
+	await ask();
+	for (const command of ["query", "proof record", "proof list", "--version", "--help"]) expect(prompt).toContain(command);
+	expect(prompt).not.toMatch(/review show|\bvent\b|Load the Neuve skill|Push the branch for a pull request/i);
+	expect(prompt).toContain("git push -u origin <branch>");
+});
+
 test("main chat reports host facts on its lane and on the project checkout without a shell", async () => {
 	let chat: Conversation | undefined;
 	fixture = await Fixture.create({

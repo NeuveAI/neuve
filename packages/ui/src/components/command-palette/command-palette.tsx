@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../../ui/
 import { filterCommandPaletteItems, firstEnabled } from "./filter";
 import type { CommandPaletteItem, CommandPaletteModifier, CommandPaletteShortcut } from "./types";
 
-export type CommandPaletteProps = {
+type CommandPaletteProps = {
 	open: boolean;
 	items: CommandPaletteItem[];
 	onOpenChange: (open: boolean) => void;

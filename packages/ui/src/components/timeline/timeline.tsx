@@ -14,17 +14,11 @@ import {
 	useRef,
 	useState,
 } from "react";
-import type { AgentRole, Event, REPO } from "../../types";
+import type { AgentRole, Event } from "../../types";
 import { RoleAvatar } from "../agents/agents";
 
 import { AceAvatar } from "../ace-avatar/ace-avatar";
-import {
-	type ExecAction,
-	type ExecActionPayload,
-	ExecActionProvider,
-	type Mention,
-	ToolProvider,
-} from "../blocks";
+import { type Mention, ToolProvider } from "../blocks";
 import { fonts as blockFonts } from "../blocks/parse";
 import {
 	MessageToolbar,
@@ -33,7 +27,6 @@ import {
 } from "../message-toolbar/message-toolbar";
 import { NeuveMark } from "../neuve-mark/neuve-mark";
 import { Reactions } from "../reactions/reactions";
-import type { DocumentCandidate } from "../rich-text/references";
 import {
 	ScrollView,
 	type ScrollViewHandle,
@@ -49,10 +42,8 @@ import {
 	type AgentTurn,
 	compile,
 	type Group,
-	isCommentChunk,
 	type Missed,
 	missed,
-	type Row,
 	type TimelineItem,
 	type TimelineWorking,
 	turnKey,
@@ -76,9 +67,6 @@ import {
 	LANE,
 	measureRow,
 	PAD,
-	PR_COMMENT_BODY_GAP,
-	PR_COMMENT_BUBBLE_PAD_BOTTOM,
-	PR_COMMENT_GAP,
 	REACTION_GAP,
 	STAMP,
 	summaryId,
@@ -97,12 +85,6 @@ import {
 	IconBot,
 	IconChevronDownMicro,
 	IconCommit,
-	IconEnter,
-	IconExit,
-	IconMessage,
-	IconPullRequest,
-	IconRecord,
-	IconTerminal,
 	IconX,
 } from "../../icons";
 import { Button } from "../../ui/button";
@@ -172,8 +154,6 @@ type TimelineVisibility = {
 	pinned: boolean;
 	messages: string[];
 };
-type TimelineExecAction = ExecAction;
-type TimelineExec = ExecActionPayload;
 
 type EventRow = Extract<TimelineItem, { kind: "event" }>["row"];
 type EventIcon = typeof IconCommit;
@@ -632,42 +612,10 @@ function finalWorkingIds(items: TimelineItem[]): string[] {
 	return ids;
 }
 
-function EventBlockList({ blocks, row, width }: { blocks: Block[]; row: Row; width: number }) {
-	if (isPrCommentEvent(row, blocks)) {
-		return <PrCommentEvent blocks={blocks} width={width} />;
-	}
-
+function EventBlockList({ blocks, width }: { blocks: Block[]; width: number }) {
 	return (
 		<div className="flex min-w-0 flex-col" style={{ gap: CONTENT_GAP }}>
 			<RenderedBlocks blocks={blocks} width={width} />
-		</div>
-	);
-}
-
-function isPrCommentEvent(row: Row, blocks: Block[]): boolean {
-	return isCommentChunk(row.chunks[0]?.kind) && blocks.length > 1;
-}
-
-function PrCommentEvent({ blocks, width }: { blocks: Block[]; width: number }) {
-	let [head, ...body] = blocks;
-	let inner = width - BUBBLE_PAD_X * 2;
-
-	return (
-		<div className="flex min-w-0 flex-col" style={{ gap: PR_COMMENT_GAP }}>
-			{head && <Fragment key={key(head)}>{head.render(width)}</Fragment>}
-			<div
-				className="rounded-2xl bg-muted"
-				style={{
-					"--code-outset": `${CODE_OUTSET}px`,
-					paddingBlockStart: BUBBLE_PAD_Y,
-					paddingBlockEnd: PR_COMMENT_BUBBLE_PAD_BOTTOM,
-					paddingInline: BUBBLE_PAD_X,
-				} as Style}
-			>
-				<div className="flex min-w-0 flex-col" style={{ gap: PR_COMMENT_BODY_GAP }}>
-					<RenderedBlocks blocks={body} width={inner} />
-				</div>
-			</div>
 		</div>
 	);
 }
@@ -693,21 +641,6 @@ function eventIcon(row: EventRow): EventIcon {
 	let chunk = row.chunks[0];
 
 	switch (chunk?.kind) {
-		case "exec":
-			return IconTerminal;
-		case "presence":
-			return chunk.action === "join" ? IconEnter : IconExit;
-		case "pr-comment":
-		case "pr-review":
-		case "pr-review-comment":
-		case "issue-comment":
-			return IconMessage;
-		case "issue":
-		case "issue-update":
-			return IconRecord;
-		case "pr":
-		case "pr-update":
-			return IconPullRequest;
 		case "review-card":
 		case "review-told":
 		case "plan-card":
@@ -1278,8 +1211,6 @@ type TimelineProps =
 		toolbar?: boolean;
 		/** Available actions, optionally resolved for each message; omitted entries retain existing behavior. */
 		actions?: MessageToolbarProps["actions"] | ((uid: string) => MessageToolbarProps["actions"]);
-		/** Repository full name used to link git system events. */
-		project?: REPO;
 		/** Optional channel metadata shown on the first day divider. */
 		intro?: TimelineIntro;
 		/** Whether the agent is actively working — controls intent row visibility. */
@@ -1290,8 +1221,6 @@ type TimelineProps =
 		roles?: Record<string, AgentRole>;
 		/** Login-based mention profiles used when rendering message text. */
 		mentions?: Mention[];
-		/** Documents resolved from &name.md references, including historical aliases. */
-		documents?: readonly DocumentCandidate[];
 		/**
 		 * The current user. `own` matches verified current/historical author IDs exclusively.
 		 * Legacy callers can match `id` or `login`. Controls toolbar edit/delete visibility and the highlighted state on
@@ -1324,8 +1253,6 @@ type TimelineProps =
 		onLink?: (href: string) => void;
 		/** How to open a sender whose name links somewhere, such as the channel that sent it. */
 		openSender?: (sender: string) => (() => void) | undefined;
-		/** Called when the user clicks a resolved document reference. */
-		onDocumentOpen?: (uid: DocumentCandidate["uid"]) => void;
 		/** Called when the user clicks the reserved Plan reference. */
 		onPlanOpen?: () => void;
 		/** Called when the user clicks a generated artifact file. */
@@ -1342,8 +1269,6 @@ type TimelineProps =
 		onEdit?: (uid: string) => void;
 		/** Called when the user clicks the toolbar's delete button (only fires for own messages). */
 		onDelete?: (uid: string) => void;
-		/** Called when the user uses terminal command row actions. */
-		onExecAction?: (action: TimelineExecAction, exec: TimelineExec) => void;
 		/** Called with the visible row range whenever it changes; row 0 is the oldest. */
 		onRangeChange?: (range: ScrollViewRange) => void;
 		/** Called when the viewport-visible message IDs or bottom-pinned state changes. */
@@ -1362,13 +1287,11 @@ function useTimeline(
 		events,
 		toolbar = true,
 		actions,
-		project,
 		intro,
 		working = false,
 		avatars,
 		roles,
 		mentions,
-		documents,
 		currentUser,
 		alignment = "left",
 		editing,
@@ -1381,7 +1304,6 @@ function useTimeline(
 		summary,
 		onLink,
 		openSender,
-		onDocumentOpen,
 		onPlanOpen,
 		onFileOpen,
 		onDiffFileOpen,
@@ -1390,7 +1312,6 @@ function useTimeline(
 		onPermalink,
 		onEdit,
 		onDelete,
-		onExecAction,
 		onRangeChange,
 		onVisibilityChange,
 		ref,
@@ -1417,12 +1338,7 @@ function useTimeline(
 	let seenFinalWorking = useRef<Set<string> | null>(null);
 	let point = useRef<{ x: number; y: number } | null>(null);
 	let suppress = useRef(false);
-	let timeline = useMemo(() => compile(events, working, project, unread), [
-		events,
-		working,
-		project,
-		unread,
-	]);
+	let timeline = useMemo(() => compile(events, working, unread), [events, working, unread]);
 	let [caughtUp, setCaughtUp] = useState(false);
 	let away = useMemo(
 		() => caughtUp ? undefined : missed(timeline, mentioned),
@@ -1590,15 +1506,6 @@ function useTimeline(
 			onPlanOpen();
 			return;
 		}
-		let document = target.closest<HTMLElement>("[data-document-uid]");
-		if (document && e.currentTarget.contains(document) && onDocumentOpen) {
-			let uid = document.dataset.documentUid;
-			if (uid) {
-				e.preventDefault();
-				onDocumentOpen(uid);
-				return;
-			}
-		}
 		let link = target.closest<HTMLAnchorElement>("a[href]");
 		if (!link || !e.currentTarget.contains(link)) return;
 		// A review served from this origin opens in the channel's Review tab, not a browser tab.
@@ -1642,15 +1549,6 @@ function useTimeline(
 	let labels: Mention[] | undefined = mentions ?? (avatars
 		? Object.entries(avatars).map(([name, avatar]) => ({ name, avatar }))
 		: undefined);
-	if (documents?.length) {
-		let signature = documents.map(document =>
-			[document.uid, document.name, ...(document.aliases || [])].join("\u0001")
-		).join("\u0002");
-		let carrier = { name: `\uE100${signature}`, documents } as Mention & {
-			documents: readonly DocumentCandidate[];
-		};
-		labels = [...(labels || []), carrier];
-	}
 	let blocks = useBlockMap(timeline, labels, expanded, expandedResults, undefined, !!onPlanOpen);
 	let requested = useRef<string | null>(null);
 	let resolved = useRef<string | null>(null);
@@ -1734,7 +1632,6 @@ function useTimeline(
 	}, [range, onVisibilityChange, timeline]);
 
 	return {
-		onExecAction,
 		expandedResults,
 		toggle,
 		toggleResult,
@@ -1792,7 +1689,6 @@ function useTimeline(
 function Timeline(input: TimelineProps) {
 	let {
 		actions,
-		onExecAction,
 		expandedResults,
 		toggle,
 		toggleResult,
@@ -1842,139 +1738,131 @@ function Timeline(input: TimelineProps) {
 		dismiss,
 	} = useTimeline(input);
 	return (
-		<ExecActionProvider value={onExecAction ?? null}>
-			<ToolProvider value={{ expandedResults, toggle, toggleResult }}>
-				<ScrollView
-					ref={setScroll}
-					count={timeline.length}
-					height={(i, w) =>
-						itemHeight(timeline[i]!, blocks, Math.min(w, LANE), openGroups, visibleWorking)}
-					gap={GAP}
-					end={TAIL}
-					itemKey={(i) => rowKey(timeline[i]!)}
-					head={input.events[0]?.uid}
-					onRangeChange={setRange}
-					onScrollStart={onScrollStart}
-					onScrollEnd={onScrollEnd}
-					onClickCapture={onClick}
-					onPointerEnter={onEnter}
-					onPointerMove={onMove}
-					className={className}
-					style={style}
-					{...props}
-				>
-					{(index, width) => {
-						let item = timeline[index]!;
-						let lane = Math.min(width, LANE);
-						if (item.kind === "day") {
-							let start = index === 0 ? intro : undefined;
-							let first = !!start;
-							let label = start ? introLabel(start) : dayLabel(item.ts);
-							return (
-								<div
-									className={cn(
-										"utils:max-width flex min-w-0 items-center overflow-hidden text-xs text-muted-foreground",
-										first ? "justify-center" : "gap-2",
-									)}
-									style={{
-										paddingInline: PAD,
-										blockSize: DAY_HEIGHT,
-									}}
-								>
-									{!first && <div className="h-px min-w-2 flex-1 bg-border" />}
-									<span className="block min-w-0 max-w-[76%] truncate text-center" title={label}>
-										{label}
-									</span>
-									{!first && <div className="h-px min-w-2 flex-1 bg-border" />}
-								</div>
-							);
-						}
-						if (item.kind === "new") {
-							return (
-								<div
-									role="separator"
-									aria-label="New messages"
-									className="utils:max-width flex items-center gap-2 text-xs font-medium"
-									style={{ paddingInline: PAD, blockSize: DAY_HEIGHT }}
-								>
-									<div className="h-px min-w-2 flex-1 bg-accent" />
-									<span className="rounded-full bg-accent px-1.5 text-accent-foreground">New</span>
-								</div>
-							);
-						}
-						if (item.kind === "event") {
-							let content = lane - PAD * 2 - AVATAR - AVATAR_GAP;
-							return (
-								<div
-									className="utils:max-width flex items-start"
-									style={{
-										paddingInline: PAD,
-										blockSize: "100%",
-										gap: AVATAR_GAP,
-									}}
-								>
-									<EventGlyph row={item.row} />
-									<div className="min-w-0 flex-1">
-										<EventBlockList
-											blocks={blocks.get(item.row.uid) || []}
-											row={item.row}
-											width={content}
-										/>
-									</div>
-								</div>
-							);
-						}
+		<ToolProvider value={{ expandedResults, toggle, toggleResult }}>
+			<ScrollView
+				ref={setScroll}
+				count={timeline.length}
+				height={(i, w) =>
+					itemHeight(timeline[i]!, blocks, Math.min(w, LANE), openGroups, visibleWorking)}
+				gap={GAP}
+				end={TAIL}
+				itemKey={(i) => rowKey(timeline[i]!)}
+				head={input.events[0]?.uid}
+				onRangeChange={setRange}
+				onScrollStart={onScrollStart}
+				onScrollEnd={onScrollEnd}
+				onClickCapture={onClick}
+				onPointerEnter={onEnter}
+				onPointerMove={onMove}
+				className={className}
+				style={style}
+				{...props}
+			>
+				{(index, width) => {
+					let item = timeline[index]!;
+					let lane = Math.min(width, LANE);
+					if (item.kind === "day") {
+						let start = index === 0 ? intro : undefined;
+						let first = !!start;
+						let label = start ? introLabel(start) : dayLabel(item.ts);
 						return (
-							<div className="utils:max-width" style={{ blockSize: "100%" }}>
-								<GroupView
-									group={item.group}
-									actions={actions}
-									turn={item.turn}
-									blocks={blocks}
-									width={lane}
-									loading={!!working && index === timeline.length - 1
-										&& item.group.role === "assistant"}
-									avatars={avatars}
-									roles={roles}
-									currentUser={currentUser}
-									alignment={alignment}
-									target={target}
-									editing={editing}
-									unsent={unsent}
-									editable={editable}
-									mentioned={mentioned}
-									openGroups={openGroups}
-									openWorking={openWorking}
-									settlingWorking={settlingWorking}
-									onToggleWorking={toggleWorking}
-									onToggleGroup={toggleGroup}
-									onRowEnter={onRowEnter}
-									onRowLeave={onRowLeave}
-									onReact={onReact}
-									onLink={onLink}
-									openSender={openSender}
-									onFileOpen={onFileOpen}
-									onDiffFileOpen={onDiffFileOpen}
-									onReviewChanges={onReviewChanges}
-									hover={hover}
-									onToolbarAction={onToolbarAction}
-									onOpenChange={onOpenChange}
-								/>
+							<div
+								className={cn(
+									"utils:max-width flex min-w-0 items-center overflow-hidden text-xs text-muted-foreground",
+									first ? "justify-center" : "gap-2",
+								)}
+								style={{
+									paddingInline: PAD,
+									blockSize: DAY_HEIGHT,
+								}}
+							>
+								{!first && <div className="h-px min-w-2 flex-1 bg-border" />}
+								<span className="block min-w-0 max-w-[76%] truncate text-center" title={label}>
+									{label}
+								</span>
+								{!first && <div className="h-px min-w-2 flex-1 bg-border" />}
 							</div>
 						);
-					}}
-				</ScrollView>
-				{away && <CatchUp missed={away} summary={summary} onShow={show} onDismiss={dismiss} />}
-			</ToolProvider>
-		</ExecActionProvider>
+					}
+					if (item.kind === "new") {
+						return (
+							<div
+								role="separator"
+								aria-label="New messages"
+								className="utils:max-width flex items-center gap-2 text-xs font-medium"
+								style={{ paddingInline: PAD, blockSize: DAY_HEIGHT }}
+							>
+								<div className="h-px min-w-2 flex-1 bg-accent" />
+								<span className="rounded-full bg-accent px-1.5 text-accent-foreground">New</span>
+							</div>
+						);
+					}
+					if (item.kind === "event") {
+						let content = lane - PAD * 2 - AVATAR - AVATAR_GAP;
+						return (
+							<div
+								className="utils:max-width flex items-start"
+								style={{
+									paddingInline: PAD,
+									blockSize: "100%",
+									gap: AVATAR_GAP,
+								}}
+							>
+								<EventGlyph row={item.row} />
+								<div className="min-w-0 flex-1">
+									<EventBlockList
+										blocks={blocks.get(item.row.uid) || []}
+										width={content}
+									/>
+								</div>
+							</div>
+						);
+					}
+					return (
+						<div className="utils:max-width" style={{ blockSize: "100%" }}>
+							<GroupView
+								group={item.group}
+								actions={actions}
+								turn={item.turn}
+								blocks={blocks}
+								width={lane}
+								loading={!!working && index === timeline.length - 1
+									&& item.group.role === "assistant"}
+								avatars={avatars}
+								roles={roles}
+								currentUser={currentUser}
+								alignment={alignment}
+								target={target}
+								editing={editing}
+								unsent={unsent}
+								editable={editable}
+								mentioned={mentioned}
+								openGroups={openGroups}
+								openWorking={openWorking}
+								settlingWorking={settlingWorking}
+								onToggleWorking={toggleWorking}
+								onToggleGroup={toggleGroup}
+								onRowEnter={onRowEnter}
+								onRowLeave={onRowLeave}
+								onReact={onReact}
+								onLink={onLink}
+								openSender={openSender}
+								onFileOpen={onFileOpen}
+								onDiffFileOpen={onDiffFileOpen}
+								onReviewChanges={onReviewChanges}
+								hover={hover}
+								onToolbarAction={onToolbarAction}
+								onOpenChange={onOpenChange}
+							/>
+						</div>
+					);
+				}}
+			</ScrollView>
+			{away && <CatchUp missed={away} summary={summary} onShow={show} onDismiss={dismiss} />}
+		</ToolProvider>
 	);
 }
 
 export {
 	Timeline,
-	type TimelineExec,
-	type TimelineExecAction,
-	type TimelineIntro,
-	type TimelineProps,
-	type TimelineVisibility,
 };

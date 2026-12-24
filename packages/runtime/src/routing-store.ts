@@ -97,6 +97,51 @@ export function routingSettings(home = homedir()) {
 export const readRouting = (home = homedir()): RoutingConfig =>
   routingSettings(home).config;
 
+/** Present only tested destinations granted by the operator. Dispatch rechecks the same policy. */
+export function hostedModels({ config, managed } = routingSettings()) {
+  const { allowedModels, defaultModel } = config.policy;
+  if (
+    !managed ||
+    !defaultModel ||
+    !allowedModels?.some((ref) => sameRoute(ref, defaultModel))
+  ) {
+    throw new Error(
+      "Hosted work requires a managed routing policy with a permitted default model.",
+    );
+  }
+  const models = allowedModels.map((ref) => {
+    const endpoint = config.endpoints.find((e) =>
+      sameRoute(endpointRef(e), ref),
+    );
+    if (!endpoint?.verified?.tools || !endpoint.verified.usage)
+      throw new Error(
+        "Hosted models must have a verified tool and usage response.",
+      );
+    enforceRoute(ref, config);
+    return { ...ref, efforts: [] };
+  });
+  return { defaultModel, models };
+}
+
+/** Reading a hosted channel needs no model. An unavailable policy grants no destinations. */
+export function hostedRouting(): RoutingConfig {
+  try {
+    const settings = routingSettings();
+    const { models } = hostedModels(settings);
+    const { config } = settings;
+    return {
+      ...config,
+      endpoints: config.endpoints.filter((endpoint) =>
+        models.some((ref) => sameRoute(ref, endpointRef(endpoint))),
+      ),
+    };
+  } catch {
+    const closed = emptyRouting();
+    closed.policy.allowedModels = [];
+    return closed;
+  }
+}
+
 /** Reject an unpublishable change before it can modify a credential. */
 export function checkedRouting(config: RoutingConfig) {
   refuseCredentials(config, "routing");

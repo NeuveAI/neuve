@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { host } from "./host";
+import { hosted } from "./hosted";
 
 /** The host's projects folder, where clones go by default; unknown until read or on older hosts. */
 export function useFolder(): { folder?: string; error?: string } {
@@ -8,7 +9,7 @@ export function useFolder(): { folder?: string; error?: string } {
 	const version = useSyncExternalStore(host.subscribe, () => host.settingsVersion);
 	const [result, setResult] = useState<{ folder?: string; error?: string }>({});
 	useEffect(() => {
-		if (status !== "open") return;
+		if (status !== "open" || hosted) return;
 		let active = true;
 		host.request<string>({ op: "folder" }).then(
 			(folder) => active && setResult({ folder }),

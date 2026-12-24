@@ -40,4 +40,3 @@ function Toaster({
 }
 
 export { Toaster };
-export type { ToasterProps };

@@ -25,7 +25,7 @@ import type { AgentLineView } from "../../types";
 import { Popover, PopoverPopup, PopoverPortal, PopoverPositioner } from "../../ui/popover";
 import { AgentLine } from "../agents/agents";
 
-import { schema } from "./schema";
+import { readSaved, schema } from "./schema";
 import {
 	backspaceCodeBlock,
 	codeBlockRule,
@@ -47,45 +47,27 @@ import {
 	documentPlugin,
 	emojiPlugin,
 	insertCustomEmoji,
-	insertDocument,
 	insertEmoji,
 	insertMention,
 	insertPlan,
 	type Mention,
 	placeholderPlugin,
-	slashPlugin,
 	suggestPlugin,
 	type SuggestState,
 } from "./plugins";
-import {
-	type DocumentCandidate,
-	isPlan,
-	isPlanBoundary,
-	PLAN_NAME,
-	resolveDocument,
-} from "./references";
+import { isPlan, isPlanBoundary, PLAN_NAME } from "./references";
 import "./rich-text.css";
-
-/** A slash command entry for the `/` menu. */
-type SlashCommand = {
-	name: string;
-	description?: string;
-	icon?: string;
-	action: (view: EditorView, range?: { from: number; to: number }) => void;
-};
 
 type PopupItem = {
 	key: string;
 	label: string;
 	agent?: AgentLineView;
 	avatar?: string;
-	icon?: string;
-	description?: string;
 	action: (view: EditorView) => void;
 };
 
 type Popup = {
-	source: "document" | "emoji" | "mention" | "slash";
+	source: "document" | "emoji" | "mention";
 	items: PopupItem[];
 	index: number;
 	anchor: { getBoundingClientRect: () => DOMRect };
@@ -129,7 +111,6 @@ function inline(
 	text: string,
 	marks: readonly Mark[],
 	mentions: Map<string, Mention>,
-	documents?: readonly DocumentCandidate[],
 	plan = false,
 ) {
 	let out: Node[] = [];
@@ -146,16 +127,9 @@ function inline(
 			if (schema.marks.link.isInSet(marks)) continue;
 			let from = match.index + match[3]!.length;
 			let to = from + match[4].length + 1;
-			if (plan && isPlan(match[4]) && isPlanBoundary(text.slice(to))) {
-				push(last, from);
-				out.push(schema.nodes.plan.create());
-				last = to;
-				continue;
-			}
-			let document = resolveDocument(documents, match[4]);
-			if (!document) continue;
+			if (!plan || !isPlan(match[4]) || !isPlanBoundary(text.slice(to))) continue;
 			push(last, from);
-			out.push(schema.nodes.document.create({ uid: document.uid, name: document.name }));
+			out.push(schema.nodes.plan.create());
 			last = to;
 			continue;
 		}
@@ -194,7 +168,6 @@ function inline(
 function fragment(
 	data: Fragment,
 	mentions: Map<string, Mention>,
-	documents?: readonly DocumentCandidate[],
 	plan = false,
 ) {
 	let out: Node[] = [];
@@ -208,7 +181,7 @@ function fragment(
 
 		if (node.isText) {
 			let nodes = node.text && !schema.marks.code.isInSet(node.marks)
-				? inline(node.text, node.marks, mentions, documents, plan)
+				? inline(node.text, node.marks, mentions, plan)
 				: null;
 			out.push(...(nodes || [node]));
 			changed ||= !!nodes;
@@ -226,7 +199,7 @@ function fragment(
 			return;
 		}
 
-		let next = fragment(node.content, mentions, documents, plan);
+		let next = fragment(node.content, mentions, plan);
 		out.push(next === node.content ? node : node.copy(next));
 		changed ||= next !== node.content;
 	});
@@ -237,12 +210,11 @@ function fragment(
 function pasted(
 	slice: Slice,
 	list?: Mention[],
-	documents?: readonly DocumentCandidate[],
 	plan = false,
 ) {
-	if (!list?.length && !documents?.length && !plan) return slice;
+	if (!list?.length && !plan) return slice;
 	let mentions = new Map(list?.flatMap(item => item.agent ? [] : [[item.name.toLowerCase(), item]]) || []);
-	let content = fragment(slice.content, mentions, documents, plan);
+	let content = fragment(slice.content, mentions, plan);
 	return content === slice.content ? slice : new Slice(content, slice.openStart, slice.openEnd);
 }
 
@@ -272,12 +244,8 @@ type Props =
 		onFiles?: (files: File[]) => void;
 		/** Users for @mention autocomplete. */
 		mentions?: Mention[];
-		/** Documents for &name.md autocomplete and pasted-reference enrichment. */
-		documents?: readonly DocumentCandidate[];
 		/** Enables the reserved Plan reference in & autocomplete and pasted text. */
 		plan?: boolean;
-		/** Slash commands for the `/` menu. If omitted, slash menu is disabled. */
-		commands?: SlashCommand[];
 		/** Placeholder shown when the editor is empty. */
 		placeholder?: string;
 		/** Initial document content as ProseMirror Node JSON. */
@@ -287,7 +255,7 @@ type Props =
 /**
  * Rich text editor built on ProseMirror.
  *
- * Supports semantic rich text formatting plus mentions and slash commands.
+ * Supports semantic rich text formatting plus mentions.
  */
 function useEditor(
 	{
@@ -301,9 +269,7 @@ function useEditor(
 		onMention,
 		onFiles,
 		mentions,
-		documents,
 		plan = false,
-		commands,
 		placeholder,
 		defaultValue,
 		...props
@@ -315,21 +281,14 @@ function useEditor(
 	let mentionsRef = useRef(mentions);
 	let view = useRef<EditorView | null>(null);
 	let placeholderRef = useRef(placeholder || "");
-	let documentsRef = useRef(documents);
 	let planRef = useRef(plan);
-	let commandsRef = useRef(commands);
-	let commandKey = JSON.stringify(
-		commands?.map(item => [item.name, item.description, item.icon]) || [],
-	);
 	let [popup, setPopup] = useState<Popup | null>(null);
 	let popupRef = useRef<Popup | null>(null);
 	useLayoutEffect(() => {
 		mentionsRef.current = mentions;
-		documentsRef.current = documents;
 		planRef.current = plan;
-		commandsRef.current = commands;
 		popupRef.current = popup;
-	}, [mentions, documents, plan, commands, popup]);
+	}, [mentions, plan, popup]);
 
 	function show(source: Popup["source"], items: PopupItem[], pos: number) {
 		let v = view.current;
@@ -370,28 +329,10 @@ function useEditor(
 	}
 
 	function handleDocument(state: SuggestState) {
-		let documents = documentsRef.current;
-		let plan = planRef.current;
-		if (!state.active || !state.range) return hide("document");
-		if (!documents?.length && !plan) return hide("document");
-		let q = state.query.toLowerCase();
-		let items: PopupItem[] = [];
-		if (plan && PLAN_NAME.includes(q)) {
-			items.push({
-				key: PLAN_NAME,
-				label: PLAN_NAME,
-				action: insertPlan,
-			});
-		}
-		for (let document of documents || []) {
-			let names = [document.name, ...(document.aliases || [])];
-			if (!names.some(name => name.toLowerCase().includes(q))) continue;
-			items.push({
-				key: document.uid,
-				label: document.name,
-				action: (v) => insertDocument(v, document),
-			});
-		}
+		if (!state.active || !state.range || !planRef.current) return hide("document");
+		let items: PopupItem[] = PLAN_NAME.includes(state.query.toLowerCase())
+			? [{ key: PLAN_NAME, label: PLAN_NAME, action: insertPlan }]
+			: [];
 		show("document", items, state.range.from);
 	}
 
@@ -420,33 +361,11 @@ function useEditor(
 		show("emoji", items, state.range.from);
 	}
 
-	function handleSlash(state: SuggestState) {
-		let commands = commandsRef.current;
-		if (!state.active || !state.range || !commands?.length) return hide("slash");
-		let range = state.range;
-		let q = state.query.toLowerCase();
-		let items: PopupItem[] = [];
-		for (let cmd of commands) {
-			if (!cmd.name.toLowerCase().includes(q)) continue;
-			items.push({
-				key: cmd.name,
-				label: cmd.name,
-				icon: cmd.icon,
-				description: cmd.description,
-				action: view => {
-					let current = commandsRef.current?.find(item => item.name === cmd.name);
-					current?.action(view, range);
-				},
-			});
-		}
-		show("slash", items, state.range.from);
-	}
-
 	let mention = useEffectEvent(handleMention);
 	let inserted = useEffectEvent((name: string) => onMention?.(name));
 	let change = useEffectEvent((view: EditorView) => onChange?.(view));
 	let update = useEffectEvent((view: EditorView) => onUpdate?.(view));
-	let paste = useEffectEvent((slice: Slice) => pasted(slice, mentions, documents, plan));
+	let paste = useEffectEvent((slice: Slice) => pasted(slice, mentions, plan));
 	let attach = useEffectEvent((e: ClipboardEvent) => {
 		let files = getFiles(e);
 		if (!files.length) return false;
@@ -515,16 +434,15 @@ function useEditor(
 
 		initEmoji();
 
-		let doc = initial ? schema.nodeFromJSON(initial) : undefined;
+		let doc = initial ? readSaved(initial) : undefined;
 		let parser: ReturnType<typeof createParser> | null = null;
 		let ready = getHighlighter().then(h => {
 			parser = createParser(h, { theme: "ace" });
 		});
 		let plugins = [
-			slashPlugin(handleSlash),
 			emojiPlugin(handleEmoji),
 			suggestPlugin(state => mention(state), mentionsRef, name => inserted(name)),
-			documentPlugin(handleDocument, documentsRef, planRef),
+			documentPlugin(handleDocument, planRef),
 			createHighlightPlugin({
 				parser: (args) => parser ? parser(args) : ready,
 				languageExtractor: (node) => node.attrs.params || undefined,
@@ -627,12 +545,7 @@ function useEditor(
 	useEffect(() => {
 		let v = view.current;
 		if (v) v.dispatch(v.state.tr);
-	}, [documents, plan]);
-
-	useEffect(() => {
-		let v = view.current;
-		if (v) v.dispatch(v.state.tr);
-	}, [commandKey]);
+	}, [plan]);
 
 	return { mount, view, popup, setPopup };
 }
@@ -653,9 +566,7 @@ function RichText({ className, ...props }: Props) {
 		onMention,
 		onFiles,
 		mentions,
-		documents,
 		plan,
-		commands,
 		placeholder,
 		defaultValue,
 		...attributes
@@ -671,7 +582,7 @@ function RichText({ className, ...props }: Props) {
 				<PopoverPortal>
 					<PopoverPositioner anchor={shown?.anchor} side="bottom" align="start" sideOffset={4}>
 						<PopoverPopup
-							className={shown?.source === "slash" || shown?.items.some(item => item.agent)
+							className={shown?.items.some(item => item.agent)
 								? "w-80 max-w-(--available-width)"
 								: undefined}
 							initialFocus={false}
@@ -701,19 +612,7 @@ function RichText({ className, ...props }: Props) {
 													alt=""
 												/>
 											)}
-											{item.icon && (
-												<span className="flex size-5 shrink-0 items-center justify-center rounded-sm bg-muted text-xs font-semibold">
-													{item.icon}
-												</span>
-											)}
-											<span className="flex min-w-0 flex-1 flex-col gap-px text-left">
-												<span className="truncate font-medium">{item.label}</span>
-												{item.description && (
-													<span className="break-words text-xs text-muted-foreground">
-														{item.description}
-													</span>
-												)}
-											</span>
+											<span className="min-w-0 flex-1 truncate font-medium">{item.label}</span>
 										</>
 									)}
 								</button>
@@ -726,4 +625,4 @@ function RichText({ className, ...props }: Props) {
 	);
 }
 
-export { type DocumentCandidate, type Mention, RichText, type SlashCommand, type SuggestState };
+export { type Mention, RichText, type SuggestState };

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { MONO, SANS } from "../packages/ui/src/components/blocks/constants";
@@ -69,4 +69,19 @@ test("measured text names the faces the sheet renders", () => {
     stack.split(",")[0]!.replaceAll("'", "").trim();
   expect(sheet).toContain(`--font-sans: "${family(SANS)}"`);
   expect(sheet).toContain(`--font-mono: "${family(MONO)}"`);
+});
+
+test("Ace's app code leaves keyboard focus to the sheet", () => {
+  const app = "apps/app/src";
+  const silent = readdirSync(join(root, app), { recursive: true })
+    .map(String)
+    .filter((file) => file.endsWith(".tsx"))
+    .filter((file) =>
+      /\boutline-none\b|[\s"`]focus-visible:(?:ring|outline)/.test(
+        read(`${app}/${file}`),
+      ),
+    )
+    .sort();
+  // The split grip paints itself, and a tab's panel takes focus only from the app.
+  expect(silent).toEqual(["layout/grip.tsx", "layout/layout.tsx"]);
 });

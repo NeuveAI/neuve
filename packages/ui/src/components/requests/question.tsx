@@ -28,7 +28,7 @@ export type QuestionDraft = Record<string, {
 	options: Record<string, boolean>;
 	custom: string;
 }>;
-export type QuestionForm = {
+type QuestionForm = {
 	definition: { questions: QuestionItem[] };
 	view?: QuestionDraft;
 	disabled: boolean;
@@ -47,7 +47,7 @@ export type QuestionForm = {
 	presence?: (id: string) => { count: number; content: ReactNode } | undefined;
 };
 export type QuestionViewHandle = { invalid: (id: string) => void };
-export type QuestionViewProps = Omit<ComponentPropsWithRef<"section">, "id" | "title"> & {
+type QuestionViewProps = Omit<ComponentPropsWithRef<"section">, "id" | "title"> & {
 	id: string;
 	count: number;
 	requester: ReactNode;

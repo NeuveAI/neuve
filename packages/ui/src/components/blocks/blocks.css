@@ -15,10 +15,6 @@
 		user-select: text;
 	}
 
-	&.thinking {
-		color: var(--muted-foreground);
-	}
-
 	p {
 		margin: 0;
 	}

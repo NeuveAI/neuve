@@ -196,4 +196,3 @@ function AceAvatar({ loading = false, className, ref, ...props }: Props) {
 }
 
 export { AceAvatar };
-export type { Props as AceAvatarProps };

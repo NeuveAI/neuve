@@ -5,6 +5,7 @@ import type { Listing } from "@ace/host/protocol";
 import { Approval } from "./approval";
 import { approvalView } from "./approval-card";
 import { host } from "./host";
+import { unnamed } from "./hosted";
 import { pendingQuestion, Question } from "./question";
 import { useTranscript } from "./transcript";
 
@@ -35,7 +36,7 @@ export function AgentAsks({ channel, chat, name, user, mayAnswer }: {
 		() =>
 			transcript.approvals.flatMap((request) =>
 				request.state.kind === "open"
-					? [approvalView(request, (author) => author === user ? "you" : people[author] || author)]
+					? [approvalView(request, (author) => author === user ? "you" : people[author] || unnamed(author))]
 					: []
 			),
 		[transcript.approvals, user, people],

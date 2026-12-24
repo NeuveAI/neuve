@@ -15,7 +15,7 @@ import { LanesDoc } from "./lanes";
 import { failure, type Log } from "./log";
 import { PendingModelDoc } from "./model-settings";
 import { checkedPlanText, findPlan, PlansDoc, type StoredPlan } from "./plan";
-import { AGENT_LAND_TOOL, AGENT_MESSAGE_TOOL, AGENT_START_TOOL, buildId, ChannelRefusal, failureCaption, type AgentFailure, type AgentMessage, type AgentMessageArgs, type AgentRole, type AgentStartArgs, type Build, type BuildAgent, type BuildReview, type Effort, type ModelRef, type PlanSummary, type Request, type WorkMessage } from "./protocol";
+import { AGENT_LAND_TOOL, AGENT_MESSAGE_TOOL, AGENT_START_TOOL, buildId, ChannelRefusal, failureCaption, unavailableBuildReason, type AgentFailure, type AgentMessage, type AgentMessageArgs, type AgentRole, type AgentStartArgs, type Build, type BuildAgent, type BuildReview, type Effort, type ModelRef, type PlanSummary, type Request, type WorkMessage } from "./protocol";
 import { ReviewCardsDoc } from "./review-cards";
 import { content, draft, text as messageText } from "./room";
 
@@ -96,8 +96,9 @@ type Start = {
 type StoredBuild = {
 	build: Build;
 	starts: Record<string, Start>;
+	approvedLabel?: string;
 	revision?: { requests: Record<string, string> };
-	stopping?: { chat: ConversationId; running: boolean }[];
+	stopping?: { chat: ConversationId; running: boolean; label?: string }[];
 };
 
 type StoredMessage = {
@@ -107,7 +108,7 @@ type StoredMessage = {
 	failure?: AgentFailure;
 	deliveryFailed?: true;
 };
-export type Mention = { thread: ConversationId; requestId: string; author: string; text: string; agents: ConversationId[] };
+export type Mention = { thread: ConversationId; requestId: string; author: string; label?: string; text: string; agents: ConversationId[] };
 type PendingMention = Omit<Mention, "author" | "text"> & {
 	entry?: EntryId;
 	author?: string;
@@ -229,6 +230,7 @@ function compactMention(mentions: StoredMention[], index: number, mention: Pendi
 		mentions[index] = { entry: mention.entry!, agents: [...mention.agents] };
 	} else {
 		delete mention.author;
+		delete mention.label;
 		delete mention.text;
 	}
 }
@@ -349,8 +351,18 @@ function buildRefusal(state: Build["state"]["kind"]): string | undefined {
 
 const refusedBySharing = (state: Build["state"]) => state.kind === "unavailable" && state.reason === "shared";
 
+function latestApproval(plans: readonly StoredPlan[] | undefined) {
+	return plans?.findLast(({ plan }) => plan.state === "approved");
+}
+
+/** An approved revision can share the running build's branch and agents. */
+function buildForPlan(records: BuildsState["records"], chat: ConversationId, hash: string) {
+	const record = records[buildId(chat, hash)];
+	return record?.build.state.kind === "delivered" ? records[record.build.state.to] : record;
+}
+
 async function approvedPlan(plans: readonly StoredPlan[] | undefined) {
-	const stored = plans!.findLast(({ plan }) => plan.state === "approved")!;
+	const stored = latestApproval(plans)!;
 	const { file, plan: { title, hash }, text } = stored;
 	return { file, title, hash, text: await checkedPlanText(hash, text) };
 }
@@ -396,14 +408,37 @@ async function nextPlanBranch(pulls: NonNullable<BuildHost["pulls"]>, base: stri
 	}
 }
 
-function briefText(plan: ScopeRead["plan"], { path, branch }: Worktree, start: Start, query: boolean, planBranch: string, isolated: boolean): string {
+function hostedHandoff(start: Start, branch: string, query: boolean): string[] {
+	const range = [
+		query ? "Use source.revision from neuve_query as the base."
+			: start.role === "implementer" ? "Save your starting commit as the base." : "Get the base commit from the implementer.",
+		"Use full Git IDs for <base>..<head>. Read the head with `git rev-parse HEAD`.",
+	];
+	if (start.role === "reviewer") return [
+		...range,
+		`Review ${start.source.branch} at your starting HEAD. For later landings, fetch ${start.source.branch} from origin and fast-forward to FETCH_HEAD.`,
+		"Read the diff, inspect `neuve proof list <base>..<head> --path <file>` and independently rerun the checks. Send defects to the implementer.",
+		start.part ? `Report your findings for ${start.part} to the implementer.`
+			: `On approval, give the host operator ${start.source.branch}, the exact <base>..<head> and the evidence in your reply for Neuve review.`,
+	];
+	return [
+		...range,
+		"Commit, test and record results with `neuve proof record <base>..<head>` (see `neuve proof record --help`). Check them with `neuve proof list <base>..<head>`.",
+		`Use ${AGENT_LAND_TOOL} to land your commit on ${branch}. Check the host's push result.`,
+		`If asked to merge, fetch ${branch} from origin, merge FETCH_HEAD, then test, record proof and land again.`,
+		...(start.part ? [] : [`After landing, use ${AGENT_START_TOOL} to start the plan's reviewer. Use ${AGENT_MESSAGE_TOOL} for later heads.`]),
+	];
+}
+
+function briefText(plan: ScopeRead["plan"], { path, branch }: Worktree, start: Start, query: boolean, planBranch: string, isolated?: "hosted" | "personal"): string {
 	const scoped = "text" in start;
 	const lands = isolated && start.role === "implementer";
+	const hosted = isolated === "hosted";
 	const reference = [
 		`Approved plan "${plan.title}" (${plan.hash}).`,
 		`Work on branch ${branch} in the worktree at ${path}.`,
-		"Load the Neuve skill.",
-		...(scoped ? [
+		...(hosted ? [] : ["Load the Neuve skill."]),
+		...(hosted ? hostedHandoff(start, planBranch, query) : scoped ? [
 			`Commit your work in this lane. Use ${AGENT_LAND_TOOL} to land it on ${planBranch}.`,
 			`If ${AGENT_LAND_TOOL} asks you to merge, merge ${planBranch} into your lane and call it again.`,
 		] : lands ? [
@@ -427,7 +462,9 @@ function briefText(plan: ScopeRead["plan"], { path, branch }: Worktree, start: S
 	const source = start.role === "reviewer" ? start.source.branch : undefined;
 	return [
 		...reference,
-		source ? `Review the implementer's work on branch ${source}. If asked to review a new head, review it and request a fresh Neuve review once you approve it.` : "Implement this plan.",
+		...(!source ? ["Implement this plan."] : hosted ? [] : [
+			`Review the implementer's work on branch ${source}. If asked to review a new head, review it and request a fresh Neuve review once you approve it.`,
+		]),
 		"Use agent_message to message another agent of this plan.",
 	].join("\n");
 }
@@ -455,11 +492,12 @@ export class Builds {
 	#closing = false;
 
 	constructor(private readonly harness: Harness, private readonly log: Log, private readonly options: {
+		hosted: boolean;
 		shared(): boolean;
 		canInvoke(author: string, shared: boolean): boolean;
 		admit: Admission["serialize"];
 		submitInput: Channel["submitInput"];
-		stop(chat: ConversationId, by: string, at: number, requestId?: string): Promise<void>;
+		stop(chat: ConversationId, by: string, at: number, requestId?: string, label?: string): Promise<void>;
 		host?: BuildHost;
 	}) {}
 
@@ -494,6 +532,18 @@ export class Builds {
 	}
 
 	agent(chat: number) { return this.#agents.get(chat); }
+
+	/** The approved plan ref this agent can fetch in its own isolate. This grants no push permission. */
+	isolatePlanRef(chat: number, cwd?: string): string | undefined {
+		const agent = this.agent(chat);
+		const host = this.options.host;
+		if (!agent || !host?.isolates || !this.#canSend(agent.build)) return;
+		const record = this.#document!.records[agent.build]!;
+		const lane = record.starts[agentKey(agent.role, agent.part)]?.worktree;
+		if (!lane || (cwd !== undefined && cwd !== lane.path)) return;
+		const target = landingRefs(record, host.isolates);
+		if (target?.branch.startsWith(`${host.branches}/`)) return target.planRef;
+	}
 
 	/** The branch an active implementer was instructed to push from this worktree. */
 	planBranch(chat: number, folder: string): string | undefined {
@@ -842,7 +892,7 @@ export class Builds {
 		for (const record of Object.values(records)) {
 			const { build } = record;
 			if (!refusedBySharing(build.state)) continue;
-			const current = (await tx.doc(PlansDoc)).chats[build.chat]?.findLast(({ plan }) => plan.state === "approved")?.plan;
+			const current = latestApproval((await tx.doc(PlansDoc)).chats[build.chat])?.plan;
 			if (current?.hash !== build.plan.hash || !current.approved || !this.options.canInvoke(current.approved.by, shared)) continue;
 			await this.#admit(tx, records, record);
 			resumed.push(build.id);
@@ -850,7 +900,7 @@ export class Builds {
 		return resumed;
 	}
 
-	async stop(id: string, by: string) {
+	async stop(id: string, by: string, label?: string) {
 		const stopping = await this.harness.commit(async tx => {
 			const record = (await tx.doc(BuildsDoc)).records[id];
 			if (!record) throw new Error("This plan has no agents to stop.");
@@ -861,7 +911,7 @@ export class Builds {
 				const chat = agent.chat as ConversationId;
 				const running = !!(await tx.doc(LiveDoc, chat)).run;
 				if (running || agent.state === "running" || agent.state === "waiting" || agent.state === "queued") agent.state = "stopped";
-				record.stopping.push({ chat, running });
+				record.stopping.push({ chat, running, ...(running && label && { label }) });
 			}
 			return true;
 		}, context);
@@ -878,10 +928,10 @@ export class Builds {
 			const finish = async () => {
 				const current = this.#document?.records[build.id];
 				if (current?.build.state.kind !== "stopped" || current.build.state.at !== at || !current.stopping) return;
-				await Promise.all(current.stopping.map(async ({ chat, running }) => {
+				await Promise.all(current.stopping.map(async ({ chat, running, label }) => {
 					// Drain admission before aborting, without holding it while tools finish.
 					await this.options.admit(chat, async () => {});
-					await this.options.stop(chat, by, at, running ? `neuve.build:${build.id}:stop:${chat}:${at}` : undefined);
+					await this.options.stop(chat, by, at, running ? `neuve.build:${build.id}:stop:${chat}:${at}` : undefined, label);
 					// A stopped plan is closed, so its agents are done.
 					if (this.options.host?.isolates) await this.#tearDown(build.id, chat);
 				}));
@@ -1076,7 +1126,7 @@ export class Builds {
 		}, context);
 	}
 
-	async approve(tx: Tx, chat: ConversationId, hash: string, fresh?: { stored: StoredPlan; approved: Build["approved"] }) {
+	async approve(tx: Tx, chat: ConversationId, hash: string, fresh?: { stored: StoredPlan; approved: Build["approved"]; label?: string }) {
 		const id = buildId(chat, hash);
 		if (!fresh && !this.#document?.records[id]) return;
 		const { records } = await tx.doc(BuildsDoc);
@@ -1093,6 +1143,7 @@ export class Builds {
 				state: refusal ? { kind: "unavailable", reason: refusal } : { kind: "starting" },
 				plan: { id: plan.id, hash, title: plan.title, call: plan.call },
 			} };
+			if (fresh.label) record.approvedLabel = fresh.label;
 		}
 		if (!refusal) await this.#admit(tx, records, record);
 		records[id] ??= record;
@@ -1181,10 +1232,9 @@ export class Builds {
 			if (!caller) {
 				const plans = (await tx.doc(PlansDoc)).chats[chat];
 				if (!plans?.length) return { refusal: "Only the chat that drafted a plan, or one of its agents, can ask the host to start another agent." };
-				const approved = plans.findLast(({ plan }) => plan.state === "approved");
+				const approved = latestApproval(plans);
 				if (!approved) return { refusal: "A person must approve the plan before the host starts any agent for it." };
-				record = records[buildId(chat, approved.plan.hash)];
-				if (record?.build.state.kind === "delivered") record = records[record.build.state.to];
+				record = buildForPlan(records, chat, approved.plan.hash);
 			}
 			if (!record) return { refusal: "The host could not find the plan's build." };
 			const { build, starts } = record;
@@ -1195,7 +1245,7 @@ export class Builds {
 			if (blocked) return { refusal: blocked };
 			if (build.state.kind === "failed") return { refusal: "The host couldn't finish starting the plan's implementer." };
 			if (!caller && build.state.kind !== "started") {
-				if (build.state.kind === "unavailable") return { refusal: "The host cannot start agents in a shared or hosted channel." };
+				if (build.state.kind === "unavailable") return { refusal: unavailableBuildReason(build.state) };
 				return { refusal: "Ask again once the first implementer has started." };
 			}
 			if (existing) {
@@ -1344,7 +1394,8 @@ export class Builds {
 		const snapshot = await api.snapshot(BuildsDoc, context);
 		const notice = snapshot?.messages.find(row => row.requestId === failed.requestId);
 		const delivery = notice?.submission === undefined ? "The notice for the planning chat is recorded." : "The planning chat was told.";
-		return answer(`${landed} The push failed.\n${failed.detail}\n${delivery}`);
+		const retry = this.options.hosted ? ` When the remote is available, call ${AGENT_LAND_TOOL} again.` : "";
+		return answer(`${landed} The push failed.\n${failed.detail}\n${delivery}${retry}`);
 	}
 
 	/**
@@ -1390,17 +1441,31 @@ export class Builds {
 				this.log("info", "build.plan.pushed", { build, branch, head });
 				return { branch, pull, pushed: true };
 			}
-			const detail = push.stderr.trim() || push.stdout.trim() || "Git could not push the plan's branch.";
-			this.log("warn", "build.plan.push.failed", { build, branch, head, error: detail });
+			const error = push.stderr.trim() || push.stdout.trim() || "Git could not push the plan's branch.";
+			this.log("warn", "build.plan.push.failed", { build, branch, head, error });
+			// Git can include a private remote URL or controller path in its output.
+			const detail = this.options.hosted ? "The host operator can check the project's remote." : error;
 			const planningChat = chat as ConversationId;
 			const requestId = `${messagePrefix}push-failed:${JSON.stringify([build, branch, head])}`;
 			await this.harness.commit(async tx => {
-				const { messages } = await tx.doc(BuildsDoc);
+				const { messages, records } = await tx.doc(BuildsDoc);
 				if (messages.some(row => row.requestId === requestId)) return;
-				const text = `Git could not push branch ${branch} after landing ${head}.\n${detail}\n` +
-					"The host retries the push after each turn by this plan's agents. " +
-					"Once the person restores this project's access to its GitHub remote, message any of them with agent_message. " +
-					"The push and draft pull request follow that turn. Do not push the branch from a shell.";
+				let text = `Git could not push branch ${branch} after landing ${head}.\n`;
+				if (this.options.hosted) {
+					const approved = latestApproval((await tx.doc(PlansDoc)).chats[planningChat])?.plan;
+					if (approved && buildForPlan(records, planningChat, approved.hash)?.build.id === build) {
+						const part = this.agent(from)?.part;
+						text += `This branch belongs to this chat's approved plan ${JSON.stringify(approved.title)}.\n${detail}\n` +
+							`If the latest approved plan still uses this branch after the operator restores access, use ${AGENT_MESSAGE_TOOL} to ask the implementer${part ? ` for ${JSON.stringify(part)}` : ""} to call ${AGENT_LAND_TOOL} again.`;
+					} else {
+						text += `This branch began with the earlier approved plan ${JSON.stringify(record.build.plan.title)}.\n${detail}\n` +
+							"Do not ask the implementer on a different branch to retry. Have the operator check this branch and commit.";
+					}
+				} else {
+					text += `${detail}\nThe host retries the push after each turn by this plan's agents. ` +
+						"Once the person restores this project's access to its GitHub remote, message any of them with agent_message. " +
+						"The push and draft pull request follow that turn. Do not push the branch from a shell.";
+				}
 				messages.push({ requestId, message: { build, from, to: planningChat, at: Date.now(), text } });
 			}, context);
 			const delivery = this.#track(host.share(requestId, () => this.#deliverMessage(requestId)).catch(error =>
@@ -1464,10 +1529,8 @@ export class Builds {
 			if (existing) return { build: existing.message.build };
 			const sender = this.agent(from);
 			const plans = sender ? undefined : (await tx.doc(PlansDoc)).chats[from];
-			const latest = (plans?.findLast(({ plan }) => plan.state === "approved") ?? plans?.at(-1))?.plan;
-			let record = sender ? records[sender.build] : latest && records[buildId(from, latest.hash)];
-			// Approved revisions reuse the preceding build's agents, as recorded at approval.
-			if (!sender && record?.build.state.kind === "delivered") record = records[record.build.state.to];
+			const latest = (latestApproval(plans) ?? plans?.at(-1))?.plan;
+			const record = sender ? records[sender.build] : latest && buildForPlan(records, from, latest.hash);
 			if (!record && (sender || !latest)) return { refusal: "Only the chat that drafted a plan, or one of its agents, can message that plan's agents." };
 			const blocked = record && buildRefusal(record.build.state.kind);
 			if (blocked) return { refusal: blocked };
@@ -1666,7 +1729,7 @@ export class Builds {
 				await this.#resumePending(host, build, requestId, async () => {
 					if (!pending()) return;
 					const submission = await this.#send(build, chat, {
-						type: "input", whenBusy: "steer", requestId, content: content(author, text),
+						type: "input", whenBusy: "steer", requestId, content: content(author, text, undefined, mention.label),
 					});
 					if (submission === undefined) return;
 					await this.harness.commit(async tx => {
@@ -1854,7 +1917,8 @@ export class Builds {
 				type: "input", whenBusy: "followUp", requestId: brief.requestId,
 				content: async () => briefText(
 					await approvedPlan((await this.harness.snapshot(PlansDoc, context))?.chats[record.build.chat]),
-					worktree, start, host.query !== undefined, planBranch ?? worktree.branch, host.isolates !== undefined,
+					worktree, start, host.query !== undefined, planBranch ?? worktree.branch,
+					host.isolates && (this.options.hosted ? "hosted" : "personal"),
 				),
 			});
 			if (submission === undefined) return;
@@ -1897,25 +1961,26 @@ export class Builds {
 
 	async #deliverRevision(build: Build, target: StoredBuild): Promise<void> {
 		const recipients = await this.harness.commit(async tx => {
-			const pending = (await tx.doc(BuildsDoc)).records[build.id]?.revision;
-			if (!pending) return;
+			const record = (await tx.doc(BuildsDoc)).records[build.id];
+			if (!record?.revision) return;
+			const { revision: pending, approvedLabel } = record;
 			const fresh = !Object.keys(pending.requests).length;
 			return Object.values(target.starts).flatMap(({ state, brief }) => {
 				if (state.kind !== "started" || !brief) return [];
 				const { chat } = brief;
 				if (fresh) pending.requests[chat] = `neuve.build:revision:${build.id}:${chat}`;
 				const requestId = pending.requests[chat];
-				return requestId ? [{ chat, requestId }] : [];
+				return requestId ? [{ chat, requestId, approvedLabel }] : [];
 			});
 		}, context);
 		if (!recipients) return;
 		const plans = await this.harness.snapshot(PlansDoc, context);
 		const { text } = findPlan(plans?.chats[build.chat], build.plan.id);
 		const checked = await checkedPlanText(build.plan.hash, text);
-		for (const { chat, requestId } of recipients) {
+		for (const { chat, requestId, approvedLabel } of recipients) {
 			const submission = await this.#send(target.build.id, chat, {
 				type: "input", whenBusy: "steer", requestId,
-				content: content(build.approved.by, checked),
+				content: content(build.approved.by, checked, undefined, approvedLabel),
 			});
 			if (submission === undefined) return;
 			this.log("info", "build.revision.submitted", { build: build.id, chat, submission });

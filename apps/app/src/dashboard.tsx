@@ -1,3 +1,4 @@
+import { atom, useAtom } from "jotai";
 import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import {
@@ -7,11 +8,13 @@ import {
 	type ChatComposerHandle,
 	Facepile,
 	ProjectPicker,
+	type SendPayload,
 	serialize,
 	type SessionSidebarRepo,
 	Tooltip,
 	TooltipContent,
 	TooltipTrigger,
+	useDraft,
 	useLocalStorage,
 	Spinner,
 } from "@ace/ui";
@@ -33,16 +36,17 @@ import type { Listing, People, Presence, Settings } from "@ace/host/protocol";
 import { useAgentAvatar } from "./agent-avatar";
 import { AGENT_ALIAS } from "./agent-mention";
 import type { Attention } from "./attention";
-import { LAST_MODEL, Notice } from "./composer";
-import { listed } from "./listed-models";
+import { isPick, LAST_MODEL, modelRef, Notice, TeamNotice } from "./composer";
+import { key, listed } from "./listed-models";
 import { desktop, here } from "./desktop";
+import { githubPicture, hosted, NO_TEAM_MODEL, ownScope, unnamed } from "./hosted";
 import { itemRef, prompt, StateIcon } from "./github";
 import { useGithub } from "./github-cache";
 import { host } from "./host";
 import { InitGit } from "./open-project";
 import type { AppProject } from "./projects";
 import { pulse, type Teammate } from "./pulse";
-import { automaticName, pickerChoice, storedChoice } from "./route-label";
+import { automaticName, pickerChoice, routeLabel, storedChoice } from "./route-label";
 import { byBranch, pickBackUp, type Work } from "./work";
 
 /**
@@ -50,7 +54,7 @@ import { byBranch, pickBackUp, type Work } from "./work";
  * keeps them. Earlier versions scoped each to one checkout; the first one found moves over once.
  */
 function adopt(project: AppProject): string {
-	const scope = `/projects/${project.id}/dashboard`;
+	const scope = ownScope(`/projects/${project.id}/dashboard`);
 	for (const kind of ["draft", "history"]) {
 		const key = `ace:${kind}:${scope}`;
 		try {
@@ -58,7 +62,7 @@ function adopt(project: AppProject): string {
 			const stores = kind === "draft" ? [localStorage, sessionStorage] : [localStorage];
 			if (stores.some((store) => store.getItem(key) !== null)) continue;
 			for (const checkout of project.checkouts) {
-				const legacy = `ace:${kind}:/projects/${checkout}/dashboard`;
+				const legacy = `ace:${kind}:${ownScope(`/projects/${checkout}/dashboard`)}`;
 				const store = legacy !== key && stores.find((store) => store.getItem(legacy) !== null);
 				if (!store) continue;
 				// A failed write throws before the legacy copy is removed.
@@ -247,7 +251,7 @@ function TeammateRow({ teammate, onChannel }: {
 				avatars={[
 					neuve
 						? { src: mark, alt: login }
-						: { src: `https://github.com/${login}.png?size=40`, alt: login, dimmed: !here },
+						: { src: githubPicture(login, 40), alt: login, dimmed: !here },
 				]}
 			/>
 			<span className="flex min-w-0 flex-1 flex-col gap-1">
@@ -338,6 +342,7 @@ export function Dashboard(
 		onChannel,
 		onCreate,
 		onProviders,
+		team,
 		cloud,
 	}: {
 		project: AppProject;
@@ -354,11 +359,15 @@ export function Dashboard(
 		onInit: () => Promise<void>;
 		onProject: (id: string) => void;
 		onRemove: (repo: SessionSidebarRepo) => void;
-		onOpen: () => void;
-		onClone: () => void;
+		onOpen?: () => void;
+		onClone?: () => void;
 		onChannel: (channel: Listing) => void;
-		onCreate: (text?: string, onCreated?: () => void, cloud?: boolean, items?: GitHubExternalRef[]) => Promise<void>;
-		onProviders: () => void;
+		/** `pick` is the model the picker shows, on a hosted service, which starts the channel on it or refuses. */
+		onCreate: (text?: string, onCreated?: () => void, cloud?: boolean, items?: GitHubExternalRef[], pick?: string) => Promise<void>;
+		/** Absent where the person can't set up a model provider. */
+		onProviders?: () => void;
+		/** The models a hosted service offers new channels, and how to ask it again. */
+		team: { models?: ModelOption[]; check: () => void };
 		/** The cloud compute beta is on and this project has a GitHub repository. */
 		cloud?: boolean;
 	},
@@ -393,14 +402,15 @@ export function Dashboard(
 	const github = [authored, assigned];
 	const branches = byBranch(channels, user);
 	const work = pickBackUp(authored.value?.items || [], assigned.value?.items || [], branches);
-	const team = pulse(channels, presence, people, user, since, now);
+	const teammates = pulse(channels, presence, people, user, since, now);
 	const owner = (channel?: Listing) =>
-		channel && channel.owner !== user ? people[channel.owner] || channel.owner : undefined;
+		channel && channel.owner !== user ? people[channel.owner] || unnamed(channel.owner) : undefined;
 	const settingsVersion = useSyncExternalStore(host.subscribe, () => host.settingsVersion);
-	const [models, setModels] = useState<ModelOption[]>();
+	const [own, setModels] = useState<ModelOption[]>();
+	const models = hosted ? team.models : own;
 	const [automatic, setAutomatic] = useState<ModelRef>();
 	useEffect(() => {
-		if (!local || !connected) return;
+		if (!local || !connected || hosted) return;
 		let active = true;
 		// An unread answer offers no setup; starting then reports whatever failed.
 		host.request<ModelOption[]>({ op: "models" }).then(
@@ -418,30 +428,53 @@ export function Dashboard(
 	// A cloud channel runs on the service's credentials, not this host's.
 	const unprovided = models?.length === 0 && place === "local";
 	// `create` starts a local channel on this pick, which a chat's pick of a model that is not a server's also sets.
-	const [stored, setModel] = useLocalStorage(LAST_MODEL, "auto");
+	const [last, store] = useLocalStorage<unknown>(LAST_MODEL, "auto");
+	const stored = isPick(last) ? last : "auto";
+	// On a hosted service the choice first shown stays until the person makes another, so neither
+	// another tab's pick nor the team withdrawing it sends their words to a model they didn't see.
+	// A saved draft brings back the model it was written for; one without any, the remembered pick; and
+	// one whose model can't be read, "", which starts nothing until the person chooses.
+	const draft = useDraft(scope);
+	const [kept, keep] = useAtom(useMemo(() => {
+		const first = draft.model === undefined ? stored : isPick(draft.model) ? draft.model : "";
+		return atom<string | undefined>(hosted && draft.defaultValue ? first : undefined);
+	}, []));
+	// A hosted service refuses a channel it has no model for, even one opened only to chat.
+	const startable = connected && !busy && (!hosted || (!!models?.length && kept !== ""));
 	const accounts = useSyncExternalStore(host.subscribe, () => host.accounts);
-	const { rows, picked: model } = listed(place === "local" && models || [], stored, accounts);
+	const { rows, picked } = listed(place === "local" && models || [], kept ?? stored, accounts);
+	// With no draft to belong to, a pick the team withdrew before it was shown here starts as Automatic.
+	const model = hosted && kept === undefined && !rows.some((value) => key(value) === picked) ? "auto" : picked;
+	// The first choice shown is the one kept, unless the person has already made another.
+	const held = kept ?? (hosted && rows.length ? model : undefined);
+	useEffect(() => {
+		if (held !== undefined) keep((now) => now ?? held);
+	}, [held, keep]);
+	const setModel = (next: string) => {
+		if (hosted) keep(next);
+		const doc = composer.current?.get();
+		if (doc) draft.bind(doc, next, true);
+		store(next);
+	};
 	const choices = rows.length
 		? rows.map(pickerChoice)
 		: undefined;
-	if (choices && model !== "auto" && !choices.some((value) => value.id === model)) {
-		choices.unshift(storedChoice(model));
-	}
+	const unlisted = choices && model !== "auto" && !choices.some((value) => value.id === model);
+	if (unlisted) choices.unshift(model ? storedChoice(model) : { id: model, name: "Choose a model", vendor: "" });
 	choices?.unshift({ id: "auto", name: automaticName(automatic), vendor: "" });
 	const hour = new Date().getHours();
 	const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
 
-	async function start(text?: string) {
+	async function start(doc?: SendPayload["doc"]) {
 		if (busy) return;
 		// Its agent would fail for want of a key; setup keeps the text for sending after.
-		if (unprovided) return onProviders();
+		if (unprovided) return onProviders?.();
 		setBusy(true);
 		try {
-			await onCreate(text, () => {
-				const input = composer.current;
-				const doc = input?.get();
-				if (input && doc && serialize(doc) === text) input.clear();
-			}, cloud && place === "cloud");
+			const input = composer.current;
+			await onCreate(doc && serialize(doc), () => {
+				if (doc) input?.accepted(doc);
+			}, cloud && place === "cloud", undefined, hosted ? model : undefined);
 		} finally {
 			setBusy(false);
 		}
@@ -517,7 +550,7 @@ export function Dashboard(
 						mentions={mentions}
 						mode="ace"
 						models={choices}
-						model={model}
+						model={hosted ? held : model}
 						onModelChange={setModel}
 						agents={cloud ? PLACES : undefined}
 						agent={place}
@@ -528,24 +561,55 @@ export function Dashboard(
 						canStop={false}
 						busy={busy}
 						submitBusy={busy}
-						canSend={connected && !busy}
+						canSend={startable}
 						clearOnSend={false}
-						onSend={({ doc }) => void start(serialize(doc))}
+						onSend={({ doc }) => void start(doc)}
 					/>
-					{unprovided && (
+					{hosted && unlisted && (
 						<Notice
 							action={
-								<Button size="sm" variant="outline" onClick={onProviders}>
-									Set up a provider
+								<Button
+									size="sm"
+									variant="outline"
+									onClick={() => {
+										setModel("auto");
+										composer.current?.focus();
+									}}
+								>
+									Use Automatic
 								</Button>
 							}
 						>
-							Add a provider key or connect a model server so Neuve can work on {project.label}.
+							{model
+								? `The team no longer offers ${routeLabel(modelRef(model)!)}. Choose another model to start a channel.`
+								: "The model saved with this draft can't be read. Choose one to start a channel."}
+						</Notice>
+					)}
+					{hosted && !unprovided && (
+						<TeamNotice what="new channels" host={project.host} />
+					)}
+					{unprovided && (
+						<Notice
+							action={hosted
+								? (
+									<Button size="sm" variant="outline" disabled={!connected} onClick={team.check}>
+										Check again
+									</Button>
+								)
+								: onProviders && (
+									<Button size="sm" variant="outline" onClick={onProviders}>
+										Set up a provider
+									</Button>
+								)}
+						>
+							{hosted
+								? `${NO_TEAM_MODEL} New channels can't start until it is. What you write here is kept, and you can still chat in existing channels.`
+								: `Add a provider key or connect a model server so Neuve can work on ${project.label}.`}
 						</Notice>
 					)}
 				</div>
 			)}
-			{project.repo && (
+			{project.repo && !hosted && (
 				<Section
 					title="Pick back up"
 					action={
@@ -585,12 +649,12 @@ export function Dashboard(
 						)}
 				</Section>
 			)}
-			{team.length > 0 && (
+			{teammates.length > 0 && (
 				<Section title="Team pulse">
 					<ul className="flex flex-col gap-1">
-						{team.map((teammate) => (
+						{teammates.map((teammate) => (
 							<TeammateRow
-								key={teammate.neuve ? "neuve:" : teammate.login}
+								key={teammate.id}
 								teammate={teammate}
 								onChannel={onChannel}
 							/>
@@ -605,7 +669,7 @@ export function Dashboard(
 						<Button
 							size="sm"
 							variant="ghost"
-							disabled={!connected || busy}
+							disabled={!startable}
 							onClick={() => void start()}
 						>
 							<IconPlus className="size-3.5" aria-hidden />

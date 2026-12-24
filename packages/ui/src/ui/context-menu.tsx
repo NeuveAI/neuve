@@ -1,12 +1,9 @@
-import type { ComponentPropsWithRef } from "react";
 import { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu";
 
 import { cn } from "../lib/utils";
 import { motion } from "./popup";
 
-function ContextMenu(props: ContextMenuPrimitive.Root.Props) {
-	return <ContextMenuPrimitive.Root data-slot="context-menu" {...props} />;
-}
+const ContextMenu = ContextMenuPrimitive.Root;
 
 function ContextMenuTrigger({ className, ...props }: ContextMenuPrimitive.Trigger.Props) {
 	return (
@@ -24,6 +21,7 @@ function ContextMenuTrigger({ className, ...props }: ContextMenuPrimitive.Trigge
 function ContextMenuContent({
 	align = "start",
 	alignOffset = 0,
+	anchor,
 	side = "bottom",
 	sideOffset = 4,
 	className,
@@ -32,7 +30,7 @@ function ContextMenuContent({
 	& ContextMenuPrimitive.Popup.Props
 	& Pick<
 		ContextMenuPrimitive.Positioner.Props,
-		"align" | "alignOffset" | "side" | "sideOffset"
+		"align" | "alignOffset" | "anchor" | "side" | "sideOffset"
 	>)
 {
 	return (
@@ -41,6 +39,7 @@ function ContextMenuContent({
 				className="isolate z-50 outline-none"
 				align={align}
 				alignOffset={alignOffset}
+				anchor={anchor}
 				side={side}
 				sideOffset={sideOffset}
 			>
@@ -98,28 +97,11 @@ function ContextMenuSeparator({
 	);
 }
 
-function ContextMenuShortcut({
-	className,
-	...props
-}: ComponentPropsWithRef<"span">) {
-	return (
-		<span
-			data-slot="context-menu-shortcut"
-			className={cn(
-				"ml-auto text-2xs tracking-widest text-muted-foreground group-focus/context-menu-item:text-accent-foreground",
-				className,
-			)}
-			{...props}
-		/>
-	);
-}
-
 export {
 	ContextMenu,
 	ContextMenuContent,
 	ContextMenuGroup,
 	ContextMenuItem,
 	ContextMenuSeparator,
-	ContextMenuShortcut,
 	ContextMenuTrigger,
 };

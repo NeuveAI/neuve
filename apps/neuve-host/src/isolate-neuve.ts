@@ -16,6 +16,7 @@ import { repositoryOwner } from "../../../packages/harness/src/budget/owner.ts";
 import { acquirePool, poolsHeld } from "../../../packages/harness/src/budget/pool.ts";
 import { maskCredentials } from "../../../packages/harness/src/masking.ts";
 import { workerEnv } from "./keys";
+import { config } from "./host-config";
 import { secretName } from "./plugin-manifest";
 import { tail } from "./tail";
 import { commandBytes, MAX_COMMAND_BYTES, MAX_LINE, PROOF_TEXT_MAX } from "./isolate-wire";
@@ -87,6 +88,7 @@ const options: Record<string, ParseArgsOptionsConfig> = {
 };
 
 const denied = new Set(["run", "jobs", "setup", "auth", "upgrade", "skills", "worker", "settings", "mcp", "records", "workspace", "semantic", "hybrid"]);
+const hostedCommands = new Set(["query", "proof record", "proof list", "--help", "--version"]);
 
 class Refusal extends Error {}
 
@@ -215,6 +217,7 @@ export async function answerNeuve({ argv, cwd, stdin }: NeuveCall["request"], so
 	const redact = (text: string) => redactNeuveOutput(text, [storeDirectory, directory ?? ""]);
 	try {
 		if (!name) throw new Refusal("This command is unavailable in an isolate.");
+		if (config.hosted && !hostedCommands.has(name)) throw new Refusal("This command is unavailable in a hosted workspace.");
 		const parsed = parse(argv, name);
 		if (!host || !clone) throw new Refusal("Run neuve in this chat's clone.");
 		const env: NodeJS.ProcessEnv = { ...process.env, ...Identity.aceChatEnvironment(channel, chat) };

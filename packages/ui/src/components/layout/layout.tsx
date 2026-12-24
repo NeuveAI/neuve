@@ -16,7 +16,6 @@ import {
 
 import { cn } from "../../lib/utils";
 import { Divider } from "../divider";
-import { type Appearance, AppearanceProvider } from "../appearance";
 import { useClickOutside } from "../../hooks/use-click-outside";
 import { useMedia } from "../../hooks/use-media";
 import { media } from "../../lib/screens";
@@ -177,7 +176,7 @@ type LayoutEdge = "connecting" | "done" | "failed" | "person";
 
 type Props = ComponentPropsWithRef<"div"> & {
 	/** Visual appearance mode. Defaults to `"web"`. */
-	appearance?: Appearance;
+	appearance?: "native" | "web";
 	/** Lights the window's edge while set; it fades when cleared. */
 	edge?: LayoutEdge;
 
@@ -337,18 +336,16 @@ function Layout({
 						className="absolute inset-x-0 top-0 z-30 h-2 electrobun-webkit-app-region-drag"
 					/>
 				)}
-				<AppearanceProvider value={appearance}>
-					<NavContext value={layout.nav}>
-						<LeftContext value={layout.left}>
-							<LeftWidthContext value={leftWidthValue}>
-								<RightContext value={layout.right}>
-									{nav}
-									{children}
-								</RightContext>
-							</LeftWidthContext>
-						</LeftContext>
-					</NavContext>
-				</AppearanceProvider>
+				<NavContext value={layout.nav}>
+					<LeftContext value={layout.left}>
+						<LeftWidthContext value={leftWidthValue}>
+							<RightContext value={layout.right}>
+								{nav}
+								{children}
+							</RightContext>
+						</LeftWidthContext>
+					</LeftContext>
+				</NavContext>
 			</div>
 			<div aria-hidden className="layout:edge" data-edge={edge} />
 		</div>
@@ -509,7 +506,6 @@ export {
 	Main,
 	Sidebar,
 	useLayoutLeft,
-	useLayoutLeftWidth,
 	useLayoutNav,
 	useLayoutNavOptional,
 	useLayoutRight,

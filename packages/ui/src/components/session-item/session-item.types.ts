@@ -15,11 +15,7 @@ export type SidebarRow = {
 	createdAt: UNIX;
 
 	// Lifecycle (orthogonal to connectivity)
-	lifecycle: "creating" | "live" | "archived" | "deleting";
-	creating?: {
-		sessionUid?: string;
-		settled?: boolean;
-	};
+	lifecycle: "live" | "archived";
 
 	// Permissions / role
 	private: boolean;
@@ -53,14 +49,7 @@ export type SidebarRow = {
 	// Workstream
 	pr?: {
 		state: "draft" | "open" | "closed" | "merged";
-		ci: "none" | "pending" | "passed" | "failed";
 		number: `#${number}`;
-		url?: string;
-		checks?: {
-			total: number;
-			completed: number;
-			failed: number;
-		};
 	};
 
 	/** What the channel's plans hold for a person: a pull request ready to merge, review units needing a person. */

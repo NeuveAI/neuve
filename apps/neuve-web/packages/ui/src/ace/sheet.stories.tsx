@@ -10,6 +10,7 @@ import {
 } from "../../../../../../packages/ui/src/components/blocks"
 import { ToolProvider } from "../../../../../../packages/ui/src/components/blocks/tool-context"
 import { AttachmentList } from "../../../../../../packages/ui/src/components/composer/attachment-list"
+import { RichText } from "../../../../../../packages/ui/src/components/rich-text/rich-text"
 import { RowMenu } from "../../../../../../packages/ui/src/components/session-item/session-item-actions"
 import {
   Button,
@@ -22,12 +23,11 @@ import {
   Input,
   Layout,
   type LayoutEdge,
-  RichText,
   SessionDetailsView,
   Spinner,
   ThemeProvider,
-  Waveform,
 } from "../../../../../../packages/ui/src/index"
+import { Waveform } from "../../../../../../packages/ui/src/ui/waveform"
 
 type RowMenuData = Parameters<typeof RowMenu>[0]["data"]
 
@@ -75,7 +75,7 @@ const WIDTH = 420
 const prose = async (markdown: string) => {
   const part = (await parseSegments(markdown)).at(0)
   if (part?.kind !== "text") throw new Error("The prose did not parse")
-  return { prose: text(part.raw, undefined, false, false, part.blocks) }
+  return { prose: text(part.raw, undefined, false, part.blocks) }
 }
 
 /** The window's edge for each cause that lights it, and unlit. */

@@ -159,6 +159,8 @@ export type Options = ModelSettingsOptions & {
 	/** Immutable Git branch prefix, seeded from the channel's initial name. */
 	prefix?: string;
 	owner: string;
+	/** Current display names from the hosted gateway. Never used to identify a participant. */
+	people?: room.People;
 	/** Paths inside the execution environment's file system. */
 	project: string;
 	model?: ModelRef;
@@ -305,12 +307,13 @@ export class Channel {
 		this.#settings = settings;
 		this.#plans = plans;
 		this.#builds = new Builds(harness, log, {
+			hosted: !!options.people,
 			shared: () => this.#settings.shared,
 			canInvoke: (author, shared) => this.#canInvoke(author, shared),
 			admit: (chat, action) => this.#admitted(chat, action),
 			submitInput: this.submitInput.bind(this),
-			stop: async (chat, by, at, requestId) =>
-				this.#stopChat(await this.#conversation(chat), requestId ? { by, at, requestId } : undefined, true),
+			stop: async (chat, by, at, requestId, label) =>
+				this.#stopChat(await this.#conversation(chat), requestId ? { by, at, requestId, label } : undefined, true),
 			host: options.build,
 		});
 		this.#approvals = approvals;
@@ -356,7 +359,7 @@ export class Channel {
 			channel.#backgroundTasks.add(task);
 			void task.finally(() => channel.#backgroundTasks.delete(task));
 		});
-		const questions = new Questions(waits);
+		const questions = new Questions(waits, options.people);
 		const approvals = new Approvals(waits, error => log("warn", "approval.dismiss.failed", failure(error)),
 			() => ({ harness: channel.#harness, permissions: channel.#accessSettings().permissions,
 				coordinates: chat => channel.coordinates(chat), planBranch: (chat, folder) => channel.#builds.planBranch(chat, folder),
@@ -393,7 +396,7 @@ export class Channel {
 			return channel.#builds.findAgent(tx, from, role, part);
 		}));
 		registry.install(metadata((value) => channel.#changed(value), options.claim));
-		registry.install(messaging(options.directory));
+		registry.install(messaging(options.directory, options.people));
 		const role = (chat: number) => channel.#builds.agent(chat)?.role;
 		registry.install(
 			defineExtension({ name: "ace-channel", sections: [
@@ -405,6 +408,7 @@ export class Channel {
 					options.ownTools,
 					{ models: options.models, used: async (id, scope) => contextTokens((await channel.#activeContext(id, scope))?.messages) },
 					() => channel.#accessSettings().permissions,
+					!!options.people,
 				),
 				instructions(options.models, options.skills),
 			] }),
@@ -497,7 +501,7 @@ export class Channel {
 					return [[tool.name, codexApp]];
 				})),
 			}, modelSettings.verify),
-			registry: visible,
+			registry: options.people ? room.hostedRegistry(visible) : visible,
 			settings: { get extensions() { return registry.snapshot().installed().filter(extension => extension.name !== query.name); } },
 			conversationCreated: clearInheritedQuery,
 			env: environmentFor,
@@ -809,13 +813,13 @@ export class Channel {
 				await this.#mayInvoke(request.author);
 				const { id } = await this.#conversation(request.chat);
 				const answers = "text" in request ? request.text : request.answers;
-				return answer(this.#harness, id, request.call, request.author, answers, context);
+				return answer(this.#harness, id, request.call, request.author, answers, context, this.#options.people);
 			}
 			case "skip": {
 				this.#author(request.author);
 				await this.#mayInvoke(request.author);
 				const { id } = await this.#conversation(request.chat);
-				return answer(this.#harness, id, request.call, request.author, null, context);
+				return answer(this.#harness, id, request.call, request.author, null, context, this.#options.people);
 			}
 			case "approval-answer":
 				return this.#admitted(request.chat, async () => {
@@ -835,16 +839,22 @@ export class Channel {
 					if (room.isAgent(request.author)) throw new ChannelRefusal("person_required", "Only a person can approve a plan.");
 					await this.#mayInvoke(request.author);
 					const { id } = await this.#conversation(request.chat);
+					const approveBuild = (tx: Tx, fresh?: Parameters<Builds["approve"]>[3]) => {
+						// Pi publishes changes to Agent access made during the plan read before this commit.
+						const refusal = this.#invokeRefusal(request.author, this.#settings.shared);
+						if (refusal) throw refusal;
+						return this.#builds.approve(tx, id, request.hash, fresh);
+					};
 					let admission: ReturnType<Builds["approve"]> | undefined;
 					let exit: ModeTransition | undefined;
 					const plan = await this.#plans.approve(this.#harness, id, request.plan, request.hash, request.author, context,
 						async (tx, stored, approved) => {
-							// Pi publishes the previous settings commit before running this transaction.
-							admission = this.#builds.approve(tx, id, stored.plan.hash, { stored, approved });
+							const label = room.label(approved.by, this.#options.people);
+							admission = approveBuild(tx, { stored, approved, ...(label && { label }) });
 							await admission;
 							exit = await requestPlanExit(tx, id, { plan: stored.plan.id, hash: stored.plan.hash });
 						});
-					const state = await (admission ?? this.#harness.commit(tx => this.#builds.approve(tx, id, plan.hash), context));
+					const state = await (admission ?? this.#harness.commit(tx => approveBuild(tx), context));
 					if (exit) await this.#planExited(exit);
 					return { id, plan, state };
 				});
@@ -896,7 +906,7 @@ export class Channel {
 				await this.#mayInvoke(request.author);
 				const conversation = await this.#conversation(request.chat);
 				return this.#stopChat(conversation, this.#runs.has(conversation.id)
-					? { by: request.author, at: Date.now() } : undefined);
+					? { by: request.author, at: Date.now(), label: room.label(request.author, this.#options.people) } : undefined);
 			}
 			case "build-merge":
 				this.#author(request.author);
@@ -907,7 +917,7 @@ export class Channel {
 				this.#author(request.author);
 				if (room.isAgent(request.author)) throw new ChannelRefusal("person_required", "Only a person can stop the plan's agents.");
 				await this.#mayInvoke(request.author);
-				return this.#builds.stop(request.build, request.author);
+				return this.#builds.stop(request.build, request.author, room.label(request.author, this.#options.people));
 			case "kill":
 				this.#author(request.author);
 				await this.#mayInvoke(request.author);
@@ -1293,9 +1303,10 @@ export class Channel {
 		await this.#flushPlanDeliveries();
 		if (!author) return;
 		const at = Date.now();
+		const label = room.label(author, this.#options.people);
 		await Promise.all(busy.map(async (chat) => {
 			const conversation = await this.#conversation(chat.id);
-			await conversation.submit({ type: "write", entry: room.stop(author, at) }, context);
+			await conversation.submit({ type: "write", entry: room.stop(author, at, !!this.#options.people, label) }, context);
 		}));
 	}
 
@@ -1363,6 +1374,8 @@ export class Channel {
 
 	coordinates(chat: number) { return this.#builds.coordinates(chat); }
 
+	isolatePlanRef(chat: number, cwd?: string) { return this.#builds.isolatePlanRef(chat, cwd); }
+
 	/** The same command policy for the runtime hook and the isolate's execution server. */
 	commandPermissions(chat: number, lane: string) { return this.#approvals.commands(chat as ConversationId, lane); }
 
@@ -1391,11 +1404,11 @@ export class Channel {
 		return conversation;
 	}
 
-	async #stopChat(conversation: Conversation, note?: { by: string; at: number; requestId?: string }, background = false) {
+	async #stopChat(conversation: Conversation, note?: { by: string; at: number; label: string | undefined; requestId?: string }, background = false) {
 		await this.#approvals.stop(conversation.id);
 		await conversation.abort(context, { background });
 		await this.#flushPlanDeliveries();
-		if (note) await conversation.submit({ type: "write", entry: room.stop(note.by, note.at), requestId: note.requestId }, context);
+		if (note) await conversation.submit({ type: "write", entry: room.stop(note.by, note.at, !!this.#options.people, note.label), requestId: note.requestId }, context);
 	}
 
 	#author(author: string) {
@@ -1431,7 +1444,8 @@ export class Channel {
 		this.#author(request.author);
 		const conversation = await this.#writableChat(request.chat);
 		room.checkAttachments(request);
-		const mention = this.#mention(request, conversation.id);
+		const label = room.label(request.author, this.#options.people);
+		const mention = this.#mention(request, conversation.id, label);
 		const requestId = mention?.requestId ?? request.requestId;
 		const { author, text, images, files, agents } = request;
 		const value = requestId && await digest({ op: "say", author, text, images, files, agents });
@@ -1445,7 +1459,7 @@ export class Channel {
 		if (model && request.files?.length) await this.#options.prepareModels?.();
 		const selected = model && this.#options.models.getModel(model.provider, model.modelId);
 		if (selected) room.checkContext(selected, request);
-		const entry = room.draft(request.author, request.text, Date.now(), request);
+		const entry = room.draft(request.author, request.text, Date.now(), request, label);
 		const existing = await this.#afterMentionStops(() => this.#harness.commit(async tx => {
 			if (requestId && value) {
 				const claimed = await this.#claimMessage(tx, conversation.id, requestId, value, mention);
@@ -1462,9 +1476,9 @@ export class Channel {
 		return this.#messagePosted(submission.id);
 	}
 
-	#mention({ agents, author, text, requestId }: Extract<Request, { op: "say" | "ask" }>, thread: ConversationId): Mention | undefined {
+	#mention({ agents, author, text, requestId }: Extract<Request, { op: "say" | "ask" }>, thread: ConversationId, label?: string): Mention | undefined {
 		if (!agents) return;
-		return { thread, author, text, requestId: requestId ?? crypto.randomUUID(), agents: [...new Set(agents)] as ConversationId[] };
+		return { thread, author, ...(label && { label }), text, requestId: requestId ?? crypto.randomUUID(), agents: [...new Set(agents)] as ConversationId[] };
 	}
 
 	#mentionRefusal(author: string) {
@@ -1520,7 +1534,7 @@ export class Channel {
 			if (!receipt || receipt.submission !== existing) throw new Error("The plan comment send receipt is missing.");
 			return receipt;
 		}
-		const batch = await preparePlanCommentSend(this.#planState, chat, request, this.#planPlacementCache(chat));
+		const batch = await preparePlanCommentSend(this.#planState, chat, request, this.#planPlacementCache(chat), this.#options.people);
 		const bound = async (tx: Tx) => {
 			if (await claim(tx, chat, requestId, value) !== undefined) {
 				throw new Error(`Request ${requestId} was admitted by a concurrent request`);
@@ -1528,7 +1542,7 @@ export class Channel {
 			await stagePlanCommentBatch(tx, chat, requestId, batch);
 		};
 		const input: InputSubmissionDraft = {
-			type: "input", content: room.content(request.author, batch.message.text), whenBusy: "steer", requestId,
+			type: "input", content: room.content(request.author, batch.message.text, undefined, room.label(request.author, this.#options.people)), whenBusy: "steer", requestId,
 		};
 		const queuedParents = new Set(batch.items.flatMap(({ comment, reply }) =>
 			reply && comment.sent && comment.sent.entry === undefined ? [comment.sent.submission] : []));
@@ -1682,7 +1696,8 @@ export class Channel {
 		room.checkAttachments(request);
 		if (!request.agents) await this.#mayInvoke(request.author);
 		const conversation = await this.#writableChat(request.chat);
-		const mention = this.#mention(request, conversation.id);
+		const label = room.label(request.author, this.#options.people);
+		const mention = this.#mention(request, conversation.id, label);
 		const requestId = mention?.requestId ?? request.requestId;
 		const { author, text, images, files, model, automatic, effort, mode, attended, agents } = request;
 		let bound: ((tx: Tx) => Promise<void>) | undefined;
@@ -1701,7 +1716,7 @@ export class Channel {
 		if (attended !== undefined && room.isAgent(author)) throw new ChannelRefusal("person_required", "Only a person can set the chat's attendance.");
 		const input: InputSubmissionDraft = {
 			type: "input",
-			content: room.content(request.author, request.text, request),
+			content: room.content(request.author, request.text, request, label),
 			whenBusy: "steer",
 			...(requestId ? { requestId } : {}),
 		};
@@ -1737,7 +1752,10 @@ export class Channel {
 
 	#invokeRefusal(author: string, shared: boolean) {
 		if (this.#canInvoke(author, shared)) return;
-		return new ChannelRefusal("agent_access_off", `Agent access is off in this channel, so only its owner, ${this.#options.owner}, can ask its agents.`);
+		const { owner, people } = this.#options;
+		const name = people ? room.label(owner, people) : owner;
+		const who = name ? `its owner, ${name},` : "the channel owner";
+		return new ChannelRefusal("agent_access_off", `Agent access is off in this channel, so only ${who} can ask its agents.`);
 	}
 
 	async #mayInvoke(author: string) {
@@ -2128,7 +2146,9 @@ export class Channel {
 			const captured = this.#options.extension?.nonTurnModels?.(kind, id);
 			return this.#modelSettings.auxiliary(kind, inputTokens, outputTokens, captured, agent?.model);
 		};
-		for (const segment of segments(view.messages, !!live?.run)) {
+		const { people } = this.#options;
+		const messages = people ? view.messages.map(message => room.attributed(message, true)) : view.messages;
+		for (const segment of segments(messages, !!live?.run)) {
 			for (const [index, group] of segment.groups.entries()) {
 				const key = group.calls[0]!.id;
 				if (!isStale(group, captions[key])) continue;

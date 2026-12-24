@@ -1,9 +1,15 @@
 import { type ActionProps, canTogglePin } from "./actions";
 import type { MouseEvent, ReactNode } from "react";
 import { useRef, useState } from "react";
-import { ContextMenu } from "@base-ui/react/context-menu";
 
-import { motion } from "../../ui/popup";
+import {
+	ContextMenu,
+	ContextMenuContent,
+	ContextMenuGroup,
+	ContextMenuItem,
+	ContextMenuSeparator,
+	ContextMenuTrigger,
+} from "../../ui/context-menu";
 
 import type { MoveTarget, SidebarRow } from "./session-item.types";
 import {
@@ -22,16 +28,6 @@ import {
 	IconStop as Stop,
 	IconTrash as Trash,
 } from "../../icons";
-
-const MENU_POPUP =
-	"z-50 max-block-(--available-height) min-inline-32 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-popover outline-none";
-const MENU_POPUP_FULL = `${MENU_POPUP} ${motion}`;
-const MENU_ITEM =
-	"relative flex min-h-7 touch:min-h-touch cursor-default items-center gap-2 rounded-md px-2 py-1 text-xs/relaxed outline-hidden select-none focus:bg-secondary focus:text-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5";
-const MENU_ITEM_DESTRUCTIVE =
-	"text-destructive focus:bg-destructive/10 focus:text-destructive dark:focus:bg-destructive/20";
-const MENU_ITEM_DESTRUCTIVE_FULL = `${MENU_ITEM} ${MENU_ITEM_DESTRUCTIVE}`;
-const MENU_SEPARATOR = "-mx-1 my-1 h-px bg-border/50";
 
 type RowMenuProps = ActionProps & {
 	data: SidebarRow;
@@ -74,32 +70,31 @@ function MoveSection(
 ) {
 	return (
 		<>
-			<ContextMenu.Separator className={MENU_SEPARATOR} />
-			<ContextMenu.Group>
+			<ContextMenuSeparator />
+			<ContextMenuGroup>
 				{destinations.state === "loading" && (
-					<ContextMenu.Item className={MENU_ITEM} disabled>Loading destinations…</ContextMenu.Item>
+					<ContextMenuItem disabled>Loading destinations…</ContextMenuItem>
 				)}
 				{destinations.state === "error" && (
-					<ContextMenu.Item className={MENU_ITEM} disabled>
+					<ContextMenuItem disabled>
 						Couldn't load destinations
-					</ContextMenu.Item>
+					</ContextMenuItem>
 				)}
 				{destinations.state === "ready" && destinations.targets.length === 0 && (
-					<ContextMenu.Item className={MENU_ITEM} disabled>
+					<ContextMenuItem disabled>
 						<span className="flex min-w-0 flex-1 flex-col">
 							<span className="truncate">Move to… no available destinations</span>
 							<span className="text-muted-foreground">
 								Cloud compute and a GitHub repository let a channel move
 							</span>
 						</span>
-					</ContextMenu.Item>
+					</ContextMenuItem>
 				)}
 				{destinations.state === "ready" && destinations.targets.map((target) => {
 					const Icon = PLACES[target.place];
 					return (
-						<ContextMenu.Item
+						<ContextMenuItem
 							key={target.target}
-							className={MENU_ITEM}
 							disabled={Boolean(moving)}
 							onClick={(event) => {
 								stop(event);
@@ -114,11 +109,11 @@ function MoveSection(
 							{moving === target.target && (
 								<span className="shrink-0 text-muted-foreground">Moving…</span>
 							)}
-						</ContextMenu.Item>
+						</ContextMenuItem>
 					);
 				})}
-			</ContextMenu.Group>
-			<ContextMenu.Separator className={MENU_SEPARATOR} />
+			</ContextMenuGroup>
+			<ContextMenuSeparator />
 		</>
 	);
 }
@@ -230,8 +225,8 @@ export function RowMenu(
 	}
 
 	return (
-		<ContextMenu.Root disabled={!offered} onOpenChange={change}>
-			<ContextMenu.Trigger
+		<ContextMenu disabled={!offered} onOpenChange={change}>
+			<ContextMenuTrigger
 				render={
 					<div
 						ref={anchor}
@@ -244,121 +239,108 @@ export function RowMenu(
 				}
 			>
 				{children}
-			</ContextMenu.Trigger>
-			<ContextMenu.Portal>
-				<ContextMenu.Positioner
-					anchor={anchor}
-					side="bottom"
-					align="end"
-					sideOffset={4}
-					alignOffset={0}
-					className="isolate z-50 outline-none"
-				>
-					<ContextMenu.Popup data-slot="context-menu-content" className={MENU_POPUP_FULL}>
-						{!lobby && !archived && (
+			</ContextMenuTrigger>
+			<ContextMenuContent anchor={anchor} align="end">
+				{!lobby && !archived && (
+					<>
+						<ContextMenuGroup>
+							{canPin && (
+								<ContextMenuItem onClick={pin}>
+									{pinned ? <PinSlash className="size-3.5" /> : <Pin className="size-3.5" />}
+									{pinned ? "Unpin channel" : "Pin channel"}
+								</ContextMenuItem>
+							)}
+							{onRename && (
+								<ContextMenuItem onClick={rename}>
+									<Pencil className="size-3.5" />
+									Rename channel
+								</ContextMenuItem>
+							)}
+							{onFork && (
+								<ContextMenuItem onClick={fork}>
+									<Fork className="size-3.5" />
+									Fork channel
+								</ContextMenuItem>
+							)}
+							{onInfo && (
+								<ContextMenuItem onClick={info}>
+									<Info className="size-3.5" />
+									Channel info
+								</ContextMenuItem>
+							)}
+							{leave && (
+								<ContextMenuItem onClick={exit}>
+									<Leave className="size-3.5" />
+									Leave channel
+								</ContextMenuItem>
+							)}
+						</ContextMenuGroup>
+						{movable && (
+							<MoveSection destinations={destinations} moving={moving} onMove={move} />
+						)}
+						{onCompute && (
 							<>
-								<ContextMenu.Group>
-									{canPin && (
-										<ContextMenu.Item className={MENU_ITEM} onClick={pin}>
-											{pinned ? <PinSlash className="size-3.5" /> : <Pin className="size-3.5" />}
-											{pinned ? "Unpin channel" : "Pin channel"}
-										</ContextMenu.Item>
-									)}
-									{onRename && (
-										<ContextMenu.Item className={MENU_ITEM} onClick={rename}>
-											<Pencil className="size-3.5" />
-											Rename channel
-										</ContextMenu.Item>
-									)}
-									{onFork && (
-										<ContextMenu.Item className={MENU_ITEM} onClick={fork}>
-											<Fork className="size-3.5" />
-											Fork channel
-										</ContextMenu.Item>
-									)}
-									{onInfo && (
-										<ContextMenu.Item className={MENU_ITEM} onClick={info}>
-											<Info className="size-3.5" />
-											Channel info
-										</ContextMenu.Item>
-									)}
-									{leave && (
-										<ContextMenu.Item className={MENU_ITEM} onClick={exit}>
-											<Leave className="size-3.5" />
-											Leave channel
-										</ContextMenu.Item>
-									)}
-								</ContextMenu.Group>
-								{movable && (
-									<MoveSection destinations={destinations} moving={moving} onMove={move} />
-								)}
-								{onCompute && (
-									<>
-										<ContextMenu.Separator className={MENU_SEPARATOR} />
-										<ContextMenu.Group>
-											{data.stopped
-												? (
-													<ContextMenu.Item
-														className={MENU_ITEM}
-														onClick={(event) => compute(event, "start")}
-													>
-														<Play className="size-3.5" />
-														Start compute
-													</ContextMenu.Item>
-												)
-												: (
-													<ContextMenu.Item
-														className={MENU_ITEM}
-														onClick={(event) => compute(event, "stop")}
-													>
-														<Stop className="size-3.5" />
-														Stop compute
-													</ContextMenu.Item>
-												)}
-										</ContextMenu.Group>
-										<ContextMenu.Separator className={MENU_SEPARATOR} />
-									</>
-								)}
-								{onArchive && (
-									<ContextMenu.Item className={MENU_ITEM_DESTRUCTIVE_FULL} onClick={archive}>
-										<ArchiveContent2 className="size-3.5" />
-										Archive channel
-									</ContextMenu.Item>
-								)}
-								{onDelete && (
-									<ContextMenu.Item className={MENU_ITEM_DESTRUCTIVE_FULL} disabled>
-										<Trash className="size-3.5" />
-										Delete channel
-										<span className="ml-auto pl-3 text-muted-foreground">Archive first</span>
-									</ContextMenu.Item>
-								)}
+								<ContextMenuSeparator />
+								<ContextMenuGroup>
+									{data.stopped
+										? (
+											<ContextMenuItem
+												onClick={(event) => compute(event, "start")}
+											>
+												<Play className="size-3.5" />
+												Start compute
+											</ContextMenuItem>
+										)
+										: (
+											<ContextMenuItem
+												onClick={(event) => compute(event, "stop")}
+											>
+												<Stop className="size-3.5" />
+												Stop compute
+											</ContextMenuItem>
+										)}
+								</ContextMenuGroup>
+								<ContextMenuSeparator />
 							</>
 						)}
-						{!lobby && archived && (
-							<>
-								{onArchive && (
-									<ContextMenu.Item className={MENU_ITEM} onClick={archive}>
-										<Unarchive className="size-3.5" />
-										Unarchive channel
-									</ContextMenu.Item>
-								)}
-								{onDelete && (
-									<ContextMenu.Item className={MENU_ITEM_DESTRUCTIVE_FULL} onClick={del}>
-										<Trash className="size-3.5" />
-										Delete channel
-									</ContextMenu.Item>
-								)}
-							</>
+						{onArchive && (
+							<ContextMenuItem variant="destructive" onClick={archive}>
+								<ArchiveContent2 className="size-3.5" />
+								Archive channel
+							</ContextMenuItem>
 						)}
-						{lobby && onRebuild && (
-							<ContextMenu.Item className={MENU_ITEM_DESTRUCTIVE_FULL} onClick={rebuild}>
-								<Rebuild className="size-3.5" />
-								Rebuild Lobby
-							</ContextMenu.Item>
+						{onDelete && (
+							<ContextMenuItem variant="destructive" disabled>
+								<Trash className="size-3.5" />
+								Delete channel
+								<span className="ml-auto pl-3 text-muted-foreground">Archive first</span>
+							</ContextMenuItem>
 						)}
-					</ContextMenu.Popup>
-				</ContextMenu.Positioner>
-			</ContextMenu.Portal>
-		</ContextMenu.Root>
+					</>
+				)}
+				{!lobby && archived && (
+					<>
+						{onArchive && (
+							<ContextMenuItem onClick={archive}>
+								<Unarchive className="size-3.5" />
+								Unarchive channel
+							</ContextMenuItem>
+						)}
+						{onDelete && (
+							<ContextMenuItem variant="destructive" onClick={del}>
+								<Trash className="size-3.5" />
+								Delete channel
+							</ContextMenuItem>
+						)}
+					</>
+				)}
+				{lobby && onRebuild && (
+					<ContextMenuItem variant="destructive" onClick={rebuild}>
+						<Rebuild className="size-3.5" />
+						Rebuild Lobby
+					</ContextMenuItem>
+				)}
+			</ContextMenuContent>
+		</ContextMenu>
 	);
 }

@@ -1,6 +1,8 @@
-import { useEffect, useEffectEvent } from "react";
+import { atom, useAtom } from "jotai";
+import { useEffect, useEffectEvent, useMemo, useRef } from "react";
 
 import {
+	DropdownMenuItem,
 	Nav,
 	NavList,
 	NavListLink,
@@ -12,26 +14,39 @@ import {
 import { IconHash, IconHome, IconIssue, IconPullRequest } from "@ace/ui/icons";
 
 import { desktop } from "./desktop";
+import { hosted, teamOwner } from "./hosted";
+import { InviteTeammate } from "./team-members";
 import { share } from "./window-storage";
 
 export type Page = "dashboard" | "channels" | "issues" | "prs";
 export type PageNavigationOrigin = "startup" | "user";
 
-export function Navigation({ page, user, github, repo, onPage, onSettings }: {
+export function Navigation({ page, user, github, repo, channel, onPage, onSettings, onSignOut }: {
 	page: Page;
 	user: string;
-	/** Shows the owner's GitHub avatar; initials without one. */
-	github?: string;
+	/** Shows the owner's GitHub avatar; initials without one. Null where people don't have GitHub logins here. */
+	github?: string | null;
 	/** Whether the current project has a GitHub repository for Issues and Pull requests. */
 	repo: boolean;
+	/** The open channel's ID on a hosted service, for the link its team's owner shares. */
+	channel?: string;
 	onPage: (page: Page) => void;
 	onSettings: () => void;
+	/** Ends the browser's session on a hosted service; a person's own host has none to end. */
+	onSignOut?: () => void;
 }) {
+	const menu = useRef<HTMLButtonElement>(null);
+	const [inviting, setInviting] = useAtom(useMemo(() => atom(false), []));
 	return (
 		<Nav
 			// Until the host names its user, any initials would be a placeholder's, so Neuve's mark holds the place.
 			footer={user
-				? <UserMenu name={user} handle={github} side="right" onSettings={onSettings} />
+				? (
+					<UserMenu ref={menu} name={user} handle={github} side="right" onSettings={onSettings}>
+						{teamOwner && <DropdownMenuItem onClick={() => setInviting(true)}>Invite teammate…</DropdownMenuItem>}
+						{onSignOut && <DropdownMenuItem onClick={onSignOut}>Sign out</DropdownMenuItem>}
+					</UserMenu>
+				)
 				: (
 					<span role="img" aria-label="Neuve" className="grid size-7.75 place-items-center">
 						<span
@@ -95,6 +110,7 @@ export function Navigation({ page, user, github, repo, onPage, onSettings }: {
 					</>
 				)}
 			</NavList>
+			{inviting && <InviteTeammate channel={channel} opener={menu} onClose={() => setInviting(false)} />}
 		</Nav>
 	);
 }
@@ -174,7 +190,7 @@ export function WindowControls({ onOpen, onClone, onSettings, onPage, connected 
 					"3": "issues",
 					"4": "prs",
 				})[event.key];
-			if (!action) return;
+			if (!action || (hosted && action === "project-open")) return;
 			event.preventDefault();
 			run(action);
 		}

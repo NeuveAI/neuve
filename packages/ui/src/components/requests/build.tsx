@@ -42,10 +42,12 @@ function planRows(view: BuildCardView) {
 	return (view.pull ? 1 : 0) + (view.review ? 1 : 0);
 }
 
+const wraps = (view: BuildCardView) => view.wrap || view.tone === "error";
+
 /**
  * The card's height at a given width: its head when it has one, the plan's rows, a line per agent
- * and held start, and its footer once it has agents. A failure's sentence wraps, measured with the
- * timeline's own text measurer; any other second line is one truncated line.
+ * and held start, and its footer once it has agents. A second line that wraps is measured with the
+ * timeline's own text measurer; any other is one truncated line.
  */
 export function buildCardHeight(view: BuildCardView, width: number) {
 	let head = 0;
@@ -54,7 +56,7 @@ export function buildCardHeight(view: BuildCardView, width: number) {
 		const inner = planCardWidth(width) - CARD.border * 2 - CARD.padX * 2 - 2;
 		const meta = view.meta === undefined
 			? 0
-			: CARD.metaGap + (view.tone === "error"
+			: CARD.metaGap + (wraps(view)
 				? layout(prepare(view.meta, META_FONT), Math.max(1, inner), CARD.metaLine).height
 				: CARD.metaLine);
 		head = CARD_HEAD - CARD.border * 2 - CARD.metaGap - CARD.metaLine + meta;
@@ -155,8 +157,8 @@ export function BuildCard({ view, width }: { view: BuildCardView; width: number 
 					title={<span className="min-w-0 truncate">{view.title}</span>}
 					meta={view.meta === undefined ? undefined : <bdi>{view.meta}</bdi>}
 					metaProps={{
-						className: view.tone === "error" ? "text-destructive [overflow-wrap:anywhere]" : "truncate",
-						...(view.tone === "error" ? {} : { title: view.meta }),
+						className: cn(wraps(view) ? "[overflow-wrap:anywhere]" : "truncate", view.tone === "error" && "text-destructive"),
+						...(wraps(view) ? {} : { title: view.meta }),
 					}}
 				/>
 			)}

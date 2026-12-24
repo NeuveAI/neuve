@@ -8,7 +8,7 @@
 import { createRoot } from "react-dom/client";
 import { useRef, useState } from "react";
 
-import type { Plan, PlanComment } from "@ace/channel/protocol";
+import type { Build, Plan, PlanComment } from "@ace/channel/protocol";
 import { fileLines, fileLinesSection, placeFileLinesAnchor } from "@neuve/review-rules/file-lines-anchor";
 import { Main, PlanActionsProvider, PlanView, type PlanViewProps, Layout as Shell, Timeline, TooltipProvider } from "@ace/ui";
 
@@ -159,6 +159,15 @@ function Frame({ label, children, height = 420 }: { label: string; children: Rea
 
 const view = (value: Plan) => planView(value, (author) => author === USER ? "you" : author);
 
+/** The approved plan while sharing holds it back, as `user` reads it with Agent access off. */
+const held = (user: string) =>
+	planView(plan({ state: "approved", approved: APPROVED }), (author) => author === user ? "you" : author, {
+		builds: [{ plan: { hash: plan().hash }, state: { kind: "unavailable", reason: "shared" } } as Build],
+		channel: { owner: USER, state: "running" },
+		user,
+		shared: false,
+	});
+
 const TABS: { label: string; props: PlanViewProps }[] = [
 	{ label: "Draft", props: { plan: view(plan()), text: TEXT, approve: { onApprove: () => {}, approving: false } } },
 	{ label: "Approving", props: { plan: view(plan()), text: TEXT, approve: { onApprove: () => {}, approving: true } } },
@@ -179,6 +188,11 @@ const TABS: { label: string; props: PlanViewProps }[] = [
 		},
 	},
 	{ label: "Approved", props: { plan: view(plan({ state: "approved", approved: APPROVED })), text: TEXT } },
+	{ label: "Approved, not started, may not start it", props: { plan: held("ben"), text: TEXT } },
+	{
+		label: "Approved, not started, may start it",
+		props: { plan: held(USER), text: TEXT, approve: { onApprove: () => {}, approving: false } },
+	},
 	{ label: "Replaced", props: { plan: view(plan({ state: "replaced", approved: APPROVED })), text: TEXT } },
 	{ label: "Loading", props: { plan: view(plan()), approve: { onApprove: () => {}, approving: false } } },
 	{ label: "Could not read", props: { plan: view(plan()), error: "No plan p1 in chat 1." } },

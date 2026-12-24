@@ -8,7 +8,6 @@ export const SMALL_CODE_FONT = `12px ${MONO}`;
 export const LINE_HEIGHT = 22;
 export const SMALL_LINE_HEIGHT = 18;
 export const EMOJI_SIZE = 18;
-export const SMALL_EMOJI_SIZE = 14;
 export const CODE_LINE_HEIGHT = 20;
 export const CODE_PADDING = 12;
 export const CODE_LABEL_HEIGHT = 16;

@@ -3,7 +3,7 @@ import { strict as assert } from "node:assert";
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { endpointRef, routeCandidate, type Endpoint, type RouteDecision } from "@neuve/runtime/routing";
-import { endpointSecret, readRouting, writeRouting } from "@neuve/runtime/routing-store";
+import { endpointSecret, hostedModels, readRouting, writeRouting } from "@neuve/runtime/routing-store";
 import type { RoutingView, RoutingUsage, Settings } from "../../src/protocol";
 
 const { startHost } = await import("../../src/host");
@@ -14,7 +14,8 @@ const { dispatchGateway } = await import("../../src/gateway-extensions");
 const { models, KEYCHAIN_WAITING } = await import("../../src/keys");
 const { modelName, parseModel } = await import("../../src/manage");
 const { config: ace } = await import("../../src/config");
-const { probe, refreshEndpoints } = await import("../../src/endpoint");
+const { installEndpoints, probe, refreshEndpoints } = await import("../../src/endpoint");
+const { createModels } = await import("@earendil-works/pi-ai");
 
 const home = process.env.ACE_HOME!;
 const lanes = join(process.env.HOME!, "lanes");
@@ -422,10 +423,44 @@ try {
 	assert.equal((await cli(["preview"],{task:{purpose:"chat"}}) as RouteDecision).source, "hold");
 	const again = () => catalog.completeSimple(selected,{messages:[{role:"user",content:"test",timestamp:Date.now()}]});
 	assert.equal((await again()).stopReason, "error");
+	assert.equal(attempts.length, previousRequests);
+
+	// A running hosted worker retains the selected model between calls. Changing the allow-list
+	// must take effect even before the next refresh and even if both endpoints remain configured.
+	const other = {...testedAgain, id:"second"};
+	const policyFor = (model: Endpoint) => ({
+		...managed, endpoints:[testedAgain, other],
+		policy:{...managed.policy,defaultModel:endpointRef(model),allowedModels:[endpointRef(model)]},
+	});
+	writeFileSync(permission, JSON.stringify(policyFor(testedAgain)));
+	const hostedCatalog = installEndpoints(createModels(), undefined, true);
+	const chosen = hostedCatalog.getModel(endpointRef(testedAgain).provider, testedAgain.modelId);
+	assert(chosen);
+	assert(!hostedCatalog.getModel(endpointRef(other).provider, other.modelId));
+	const invoke = () => hostedCatalog.completeSimple(chosen,{messages:[{role:"user",content:"test",timestamp:Date.now()}]});
+	assert.equal((await invoke()).stopReason, "stop");
+	assert.equal(attempts.length, previousRequests + 1);
+	writeFileSync(permission, JSON.stringify(policyFor(other)));
+	assert.equal((await invoke()).stopReason, "error");
+	refreshEndpoints(hostedCatalog);
+	assert(!hostedCatalog.getModel(endpointRef(testedAgain).provider, testedAgain.modelId));
+	assert(hostedCatalog.getModel(endpointRef(other).provider, other.modelId));
+	assert.deepEqual(hostedModels().defaultModel, endpointRef(other));
+	writeFileSync(permission, JSON.stringify(policyFor(testedAgain)));
+	refreshEndpoints(hostedCatalog);
+	assert(hostedCatalog.getModel(endpointRef(testedAgain).provider, testedAgain.modelId));
+	writeFileSync(pointer, JSON.stringify(policyFor(testedAgain)));
+	assert.throws(() => hostedModels(), /managed routing policy/);
+	assert.equal((await invoke()).stopReason, "error");
+	refreshEndpoints(hostedCatalog);
+	assert.deepEqual(hostedCatalog.getModels(), []);
+	assert.equal(attempts.length, previousRequests + 1);
+	console.log("hosted routing passed");
+	writeFileSync(pointer, JSON.stringify({version:1,managed:permission}));
 	unlinkSync(permission);
 	await assert.rejects(client.request({op:"routing"}), /required managed/);
 	assert.equal((await again()).stopReason, "error");
-	assert.equal(attempts.length, previousRequests);
+	assert.equal(attempts.length, previousRequests + 1);
 	const entries = readFileSync(join(home,"logs","host.jsonl"),"utf8");
 	assert(entries.includes("routing.changed"));
 	assert(!entries.includes(key));

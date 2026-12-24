@@ -202,7 +202,7 @@ jobs:
                 process.execPath, "--no-env-file", `${process.cwd()}/scripts/test-budget.ts`,
                 "./tests", ...part.testArguments,
                 `--shard=${group.split("-")[1]}/${group.startsWith("cli") ? 2 : 8}`,
-                ...(group.startsWith("harness") ? ["--timings=test-timings.json"] : []),
+                "--timings=test-timings.json",
               ];
               console.log(`Running ${part.id}`);
               const child = Bun.spawn(command, {

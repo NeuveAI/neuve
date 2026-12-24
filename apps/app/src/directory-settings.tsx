@@ -9,7 +9,7 @@ import { useDiagnostics } from "./host-settings";
 import { parse } from "./invite";
 import { CREATE_DIRECTORY, People, useRoster } from "./onboarding";
 import { Confirm, Group, Page, Problem, Row, Status, Value, when } from "./settings-layout";
-import { DirectoryHosts, TEAM_SETUP } from "./team-setup";
+import { DirectoryHosts, OpenTeamLink, TEAM_SETUP } from "./team-setup";
 
 const SETUP = "https://github.com/githubnext/ace/blob/main/docs/setup.md#team-directory";
 
@@ -53,7 +53,11 @@ export function TeamSettings({ active }: { active: boolean }) {
 
 	return (
 		<Page>
+			<Group>
+				<OpenTeamLink />
+			</Group>
 			<Group
+				title="On your tailnet"
 				action={
 					<Button
 						variant="ghost"

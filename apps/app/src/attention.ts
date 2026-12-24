@@ -7,6 +7,7 @@ import type { Listing, People } from "@ace/host/protocol";
 import { desktop } from "./desktop";
 import { isFocused, subscribe } from "./focus";
 import { host } from "./host";
+import { unnamed } from "./hosted";
 
 /**
  * Run ends and messages this person has seen or been told about, by channel, and how many mentions
@@ -163,7 +164,7 @@ export function useAttention(
 			if (watching) setPulse(outcome === "question" ? "person" : ran.outcome === "failed" ? "failed" : "done");
 			else if (outcome) desktop?.notify(channel.name, NOTICES[outcome]).catch(() => {});
 			else {
-				const who = people[ran.author] || ran.author.split("@")[0];
+				const who = people[ran.author] || unnamed(ran.author).split("@")[0];
 				const failed = ran.outcome === "failed" ? ", and the run failed" : "";
 				desktop?.notify(channel.name, `${who} used your agent${failed}`).catch(() => {});
 			}

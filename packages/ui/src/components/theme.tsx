@@ -45,25 +45,6 @@ function documentTheme(): ResolvedTheme {
 	return document.documentElement.classList.contains("dark") ? "dark" : "light";
 }
 
-/**
- * Calls `listener` with the document's resolved theme now and on every change, and returns the
- * unsubscribe. This is the one theme setting the embedded review app follows: the Review tab
- * forwards each value to it (contract section 5), so both always show the same theme.
- */
-function onResolvedTheme(listener: (theme: ResolvedTheme) => void) {
-	if (typeof document === "undefined") return () => {};
-	let last = documentTheme();
-	listener(last);
-	let observer = new MutationObserver(() => {
-		let next = documentTheme();
-		if (next === last) return;
-		last = next;
-		listener(next);
-	});
-	observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
-	return () => observer.disconnect();
-}
-
 let mq: MediaQueryList | null = null;
 function query() {
 	if (typeof window === "undefined" || typeof window.matchMedia !== "function") return null;
@@ -132,4 +113,4 @@ function ThemeProvider({ children, defaultTheme = "system", storageKey = STORAGE
 	);
 }
 
-export { onResolvedTheme, type ResolvedTheme, type Theme, ThemeProvider, useResolvedTheme, useTheme };
+export { type Theme, ThemeProvider, useResolvedTheme, useTheme };

@@ -48,8 +48,6 @@ function showMoreHeight(count: number, preview: number): number {
 
 export {
 	CARD_GAP as TURN_SUMMARY_CARD_GAP,
-	FILE_PREVIEW as TURN_SUMMARY_FILE_PREVIEW,
-	FILE_ROW as TURN_SUMMARY_FILE_ROW,
 	turnSummaryHeight,
 };
 

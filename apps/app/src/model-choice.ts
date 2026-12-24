@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { atom, useAtom } from "jotai";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { toast } from "@ace/ui";
 import type { Effort, ModelOption, ModelRef, PendingModel } from "@ace/channel/protocol";
@@ -6,6 +7,7 @@ import type { Listing } from "@ace/host/protocol";
 import type { AccountStatus } from "@neuve/runtime/status";
 
 import { host } from "./host";
+import { hosted, NO_TEAM_MODEL } from "./hosted";
 import { key, listed } from "./listed-models";
 import { automaticName, pickerChoice, serverName, storedChoice } from "./route-label";
 
@@ -33,6 +35,63 @@ function ask(channel: string): Promise<ModelOption[]> {
 }
 
 /**
+ * Counts the times to ask for models again: each call of `again` and, on a hosted service, each
+ * return to this window, since the service never says that the team's models changed. A person's own
+ * host does say.
+ */
+function useAsks(): [asks: number, again: () => void] {
+	const [asks, setAsks] = useAtom(useMemo(() => atom(0), []));
+	const again = useCallback(() => setAsks((count) => count + 1), [setAsks]);
+	useEffect(() => {
+		if (!hosted) return;
+		window.addEventListener("focus", again);
+		return () => window.removeEventListener("focus", again);
+	}, [again]);
+	return [asks, again];
+}
+
+/**
+ * The models a hosted service's agents can answer with. One that refuses to list them has none to a
+ * person, but a lost connection says nothing about them, so it throws.
+ */
+async function teamModels(): Promise<ModelOption[]> {
+	try {
+		return await host.request<ModelOption[]>({ op: "models" });
+	} catch (error) {
+		if (host.status !== "open") throw error;
+		return [];
+	}
+}
+
+/**
+ * The models a hosted service offers new channels, which it won't start without one: undefined until
+ * it first answers and empty when it has none. `check` asks again. A person's own host is never
+ * asked.
+ */
+export function useTeamModels(connected: boolean): { models?: ModelOption[]; check: () => void } {
+	const [models, setModels] = useAtom(useMemo(() => atom<ModelOption[] | undefined>(undefined), []));
+	const [asks, check] = useAsks();
+	useEffect(() => {
+		if (!hosted || !connected) return;
+		let active = true;
+		teamModels().then((value) => active && setModels(value), () => {});
+		return () => {
+			active = false;
+		};
+	}, [connected, asks, setModels]);
+	return { models, check };
+}
+
+/**
+ * Throws, before anything is sent, while a hosted service has no model for an agent to answer with.
+ * `next` says what the person can do instead.
+ */
+export async function requireTeamModel(next: string): Promise<void> {
+	if (!hosted || (await teamModels()).length) return;
+	throw new Error(`${NO_TEAM_MODEL} ${next}`);
+}
+
+/**
  * The channel's models, asked again when the host's settings change and whenever `enabled` turns
  * on, which is how a refused channel's models recover, such as after a cloud workspace starts.
  */
@@ -41,6 +100,7 @@ export function useModels(channel: Listing, enabled: boolean) {
 	const [error, setError] = useState<string>();
 	const status = useSyncExternalStore(host.subscribe, () => host.status);
 	const settingsVersion = useSyncExternalStore(host.subscribe, () => host.settingsVersion);
+	const [asks] = useAsks();
 	// An offline channel can't answer; the conversation already says so.
 	const offline = channel.state === "offline";
 	useEffect(() => {
@@ -53,7 +113,7 @@ export function useModels(channel: Listing, enabled: boolean) {
 				setError(undefined);
 			},
 			(error: Error) => {
-				if (!active) return;
+				if (!active || (hosted && host.status !== "open")) return;
 				setModels([]);
 				setError(error.message);
 			},
@@ -61,7 +121,7 @@ export function useModels(channel: Listing, enabled: boolean) {
 		return () => {
 			active = false;
 		};
-	}, [channel.id, enabled, status, settingsVersion, offline]);
+	}, [channel.id, enabled, status, settingsVersion, asks, offline]);
 	return { models, error };
 }
 

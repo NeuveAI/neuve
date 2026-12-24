@@ -1,4 +1,3 @@
-import type { ComponentPropsWithRef } from "react";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 
 import { cn } from "../lib/utils";
@@ -125,23 +124,6 @@ function DropdownMenuSeparator({
 	);
 }
 
-/** Right-aligned shortcut hint text within a menu item. */
-function DropdownMenuShortcut({
-	className,
-	...props
-}: ComponentPropsWithRef<"span">) {
-	return (
-		<span
-			data-slot="dropdown-menu-shortcut"
-			className={cn(
-				"ml-auto text-2xs tracking-widest text-muted-foreground group-focus/dropdown-menu-item:text-accent-foreground",
-				className,
-			)}
-			{...props}
-		/>
-	);
-}
-
 export {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -149,6 +131,5 @@ export {
 	DropdownMenuItem,
 	DropdownMenuLabel,
 	DropdownMenuSeparator,
-	DropdownMenuShortcut,
 	DropdownMenuTrigger,
 };
