@@ -1,6 +1,7 @@
 import { project as githubProject, runGh } from "./github";
 import { hostname, platform, arch } from "node:os";
 import * as catalog from "./catalog";
+import { vmPreferences } from "./preferences";
 import { nativeReview, startReviewFeed } from "./native-review";
 import {NativeSourceRequestSchema, NativeAuthorityReceiptSchema, type NativeSourceRequest, type NativeAuthorityReceipt} from "./native-source-protocol";
 import * as privateLog from "./private-log";
@@ -189,6 +190,7 @@ export async function openChannel(options: Options, stateDirectory: string, isol
 	const work = new SharedWork<unknown>();
 	const repo = !config.hosted && place && await githubProject(place.project);
 	const build: Options["build"] = place ? {
+		...(config.hosted ? { paused: () => vmPreferences().enabled === false } : {}),
 		async share<T>(key: string, run: () => Promise<T>) {
 			const { outcome } = await work.run({
 				scope: "build", key, run: async () => ({ kind: "succeeded", value: await run() }),

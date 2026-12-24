@@ -90,6 +90,17 @@ export async function dispatchGateway(
 			return await vmStorage();
 		case "vm-configure":
 			await configureVm(request);
+			// Dormant workers already resume from the build record when they open.
+			if (options.hosted && request.enabled) {
+				for (const { id, archived } of catalog.list()) {
+					if (archived || !catalog.isWorkerAlive(id)) continue;
+					void Connection.running(id).then(async worker => {
+						if (!worker) return;
+						try { await worker.request({ op: "resume-builds" }); }
+						finally { worker.close(); }
+					}).catch(error => log("warn", "build.resume.failed", { channel: id, ...failure(error) }));
+				}
+			}
 			return settingsChanged?.();
 		case "vm-cleanup": {
 			const result = await cleanupVms(request);

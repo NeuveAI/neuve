@@ -5,7 +5,7 @@ The host chooses where new work runs and how much space sandboxes can use. A per
 ## Sub-features
 
 - **Folders.** Choose where to clone projects, keep work lanes, store sandboxes or serve a team directory. Opening a project and choosing a clone destination use the same picker.
-- **Sandboxes.** On a personal workspace, choose whether agents in new channels run in microVMs or with your permissions on this host. A hosted workspace always isolates agents. Switching off pauses new agent starts there. Teammates can still talk.
+- **Sandboxes.** On a personal workspace, choose whether agents in new channels run in microVMs or with your permissions on this host. A hosted workspace always isolates agents. Switching off pauses new agent starts there. Teammates can still talk. If Agent access changes while paused, an approved plan waits until the operator turns sandboxes back on.
 - **Storage budget.** See how much space running and stopped sandboxes use across folders. Set a limit for starting sandboxes, or leave it empty for no limit.
 - **Prune and purge.** Select stopped sandboxes individually or by folder. Prune keeps any that need a snapshot. Purge asks for confirmation and saves the work before removing the sandbox.
 

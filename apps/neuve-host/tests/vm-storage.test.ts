@@ -690,6 +690,10 @@ test.skipIf(!process.env.NEUVE_TEST_VM_FOLDER)("concurrent real guests share a b
 	await set.close();
 	const preview = async () => (await vmStorage()).guests.map(guest => guest.key);
 	expect((await cleanupVms({ op: "vm-cleanup", action: "prune", targets: await preview() })).kept[0]?.reason).toContain("snapshot");
+	const waiting = await teardownChannel({ ...options, absent: true });
+	expect(waiting.get(1)).toContain("can only be removed");
+	const saved = `refs/neuve/snapshots/${agentName(channel, 1, project)}`;
+	expect(git("show", saved + ":draft")).toBe("retained");
 	expect((await cleanupVms({ op: "vm-cleanup", action: "purge", confirm: true, targets: await preview() })).removed).toBe(1);
 	expect((await vmStorage()).guests).toHaveLength(0);
 	const disk = join(record.vmStore!, hosted ? "guests" : "", name);

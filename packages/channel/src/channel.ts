@@ -1073,6 +1073,11 @@ export class Channel {
 
 	get observing(): boolean { return this.#feed?.pending() ?? false; }
 
+	/** Reconsider pending starts after the host lets its agents run again. */
+	resumeBuilds() {
+		if (this.#options.resume !== false) return this.#builds.resume();
+	}
+
 	async isIdle(): Promise<boolean> {
 		return !this.busy && !this.#builds.pending;
 	}
