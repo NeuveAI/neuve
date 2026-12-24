@@ -102,7 +102,7 @@ sequenceDiagram
 
 | Stage | Receives | Produces | Passes on | What changes the path |
 | --- | --- | --- | --- | --- |
-| Admit | A request stamped by the local gateway | The owner's accepted turn in the main chat | Permission to inspect | A remote client, background run, team agent, child chat or shared agent session cannot grant access |
+| Admit | A request stamped by the local gateway | The owner's accepted turn in the main chat on the local worker | Permission to inspect | A remote client, background run, team agent, child chat or shared agent session cannot grant access |
 | Propose | A specific budget, switch, folder or selection | The host's description of the change | One approval card for that action | A stale or busy selection needs another inspection. A folder choice can use the native picker after approval |
 | Decide | The local owner's answer | A recorded decision bound to the current turn | An ordinary host request only when allowed | Closing the request, denying it or cancelling the picker makes no change |
 | Apply | The Settings operation | The actual result from the host | Updated settings and a chat response | Cleanup checks each item's identity again and reports retained work |
@@ -110,6 +110,7 @@ sequenceDiagram
 | Behaviour | How to reach it | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- | --- |
 | Inspection grants no write | Ask about storage, deny a proposed budget, then approve a fresh request | Settings changes only after the second answer | [Chat integration tests](../../../apps/neuve-host/tests/chat-lanes.test.ts) check the owner and reject an unverified answer | [The gateway](../../../apps/neuve-host/src/gateway.ts) verifies the caller. [The channel tool](../../../packages/channel/src/storage-tool.ts) checks the turn and [approval state](../../../packages/channel/src/approvals.ts) |
+| A cloud channel keeps its usual messages | Send a message and answer an approval in a cloud channel | The service accepts both requests without private worker fields | [Chat integration tests](../../../apps/neuve-host/tests/chat-lanes.test.ts) check both messages against the service’s request schema | [The channel connection](../../../apps/neuve-host/src/client.ts) keeps the local owner’s approval authority on the private connection to the worker |
 | The approval card records each decision | Request a folder and budget in the same message | Each change has its own card. The chat shows the host decisions and the agent's answer | [Routing tests](../../../packages/channel/tests/routing.test.ts) check that storage calls stay out of automatic captions and recaps | [The channel](../../../packages/channel/src/channel.ts) skips summaries for a turn with storage calls because tool status alone cannot tell whether a change was approved |
 | The main agent reaches the same operations as the owner | Ask to prune one worktree | The chosen checkout disappears and the branch stays | [The runtime handoff](../../../packages/harness/tests/chat-runtime/runtime-tools.test.ts) checks tool availability with native agents | [The host adapter](../../../apps/neuve-host/src/storage.ts) uses [the Settings dispatch](../../../apps/neuve-host/src/gateway-extensions.ts) |
 

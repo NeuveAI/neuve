@@ -6,7 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import type { Changes, ChannelInfo, Event } from "@ace/channel/protocol";
+import { RequestSchema } from "@ace/channel/parse";
 import * as catalog from "../src/catalog";
+import * as keys from "../src/keys";
+import * as tailnet from "../src/tailnet";
 import { assign } from "../src/channel-create";
 import { Connection } from "../src/client";
 import * as compute from "../src/compute";
@@ -1246,6 +1249,34 @@ for (const kind of ["forked", "named", "sandboxed"]) test.skipIf(kind === "sandb
 		finally { client.close(); await host.close(); }
 	}
 }, 180_000);
+
+test("an owner's messages and approvals reach a cloud channel without private worker fields", async () => {
+	const place = await setup();
+	const { host, client } = await storageHost(place, join(place.root, "unused"));
+	const service = Bun.serve({
+		hostname: "127.0.0.1", port: 0,
+		fetch(request, server) { if (!server.upgrade(request)) return new Response(null, { status: 400 }); },
+		websocket: { message(socket, message) {
+			const { id, trace, ...body } = JSON.parse(String(message));
+			socket.send(JSON.stringify({ id, ok: true, value: body }));
+		} },
+	});
+	const domain = spyOn(tailnet, "domain").mockResolvedValue("fixture.ts.net");
+	const key = spyOn(keys, "key").mockResolvedValue("fixture");
+	try {
+		const { id } = catalog.save(catalog.draft(place.project, undefined, "cloud", service.url.origin));
+		const ask = { op: "ask", author: "owner", text: "Hello", attended: true } as const;
+		const answer = { op: "approval-answer", author: "owner", requestId: "question", decision: "deny" } as const;
+		const received = [await client.channel(id, ask), await client.channel(id, answer)];
+		expect(RequestSchema.array().parse(received)).toEqual([ask, answer]);
+	} finally {
+		key.mockRestore();
+		domain.mockRestore();
+		client.close();
+		await service.stop(true);
+		await host.close();
+	}
+});
 
 test("only the local owner's attended main chat can manage storage and each change needs its own answer", async () => {
 	const place = await setup();

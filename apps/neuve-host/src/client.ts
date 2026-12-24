@@ -50,6 +50,8 @@ function attempt(path: string): Promise<Socket> {
 }
 
 type Transport = {
+	/** Only the private worker connection accepts the host's people and approval metadata. */
+	worker?: true;
 	write(text: string): void;
 	end(): void;
 	closed: Promise<void>;
@@ -58,6 +60,7 @@ type Transport = {
 function local(socket: Socket, receive: (text: string) => void): Transport {
 	lines(socket, receive);
 	return {
+		worker: true,
 		write: (text) => socket.write(`${text}\n`),
 		end: () => socket.end(),
 		closed: new Promise((resolve) => socket.once("close", () => resolve())),
@@ -204,7 +207,7 @@ export class Connection {
 		if (this.#released) return Promise.reject(new Error(CHANNEL_CLOSED));
 		const id = this.#next++;
 		if (watch || request.op === "watch") this.#watchers.set(id, watch);
-		this.#transport.write(JSON.stringify({ id, ...(trace ? { trace } : {}), ...request, ...origin }));
+		this.#transport.write(JSON.stringify({ id, ...(trace ? { trace } : {}), ...request, ...(this.#transport.worker && origin) }));
 		return new Promise((resolve, reject) =>
 			this.#pending.set(id, { resolve: resolve as (value: unknown) => void, reject })
 		);
