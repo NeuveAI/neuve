@@ -53,17 +53,6 @@ export function checkWorkLaneName(args: LaneChange) {
 /** A recorded lane whose folder the host doesn't own, such as a worktree the channel was given. */
 export class ForeignLaneError extends Error {}
 
-/** A failed Git removal can leave a folder behind. Only a missing folder admits restoration. */
-export async function worktreeExists(env: ExecutionEnv, path: string, context: Context) {
-	const marker = await env.exists(`${path}/.git`, context);
-	if (!marker.ok) throw marker.error;
-	if (marker.value) return true;
-	const folder = await env.exists(path, context);
-	if (!folder.ok) throw folder.error;
-	if (folder.value) throw new Error(`The folder at ${path} has no Git worktree. Move any remaining files and clear the folder before trying again.`);
-	return false;
-}
-
 /** A lane's base and the commit a new worktree starts from. */
 export type Selection = { base: string; commit: string };
 

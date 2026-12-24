@@ -19,7 +19,6 @@ import {
 	select,
 	selectWorkLaneBase,
 	type Selection,
-	worktreeExists,
 } from "./lanes";
 
 export { LanesDoc } from "./lanes";
@@ -76,6 +75,34 @@ export function laneSnapshots(name: string, branch: string) {
 		host: name.startsWith("build-") ? `refs/neuve/host-snapshots/${branch}` : undefined,
 	};
 }
+
+/** The host keeps its own draft even when a plan’s sandbox uses the same branch name. */
+export function checkoutDrafts(refs: ReturnType<typeof laneSnapshots>, isolated?: boolean) {
+	const candidates = refs.host ? [refs.host] : [];
+	if (!isolated || !refs.host) candidates.push(refs.ref);
+	return candidates;
+}
+
+/** A failed Git removal can leave a folder behind. Only a missing folder admits restoration. */
+export async function worktreeExists(env: ExecutionEnv, path: string, context: Context, drafts?: string[]) {
+	const marker = await env.exists(`${path}/.git`, context);
+	if (!marker.ok) throw marker.error;
+	if (!marker.value) {
+		const folder = await env.exists(path, context);
+		if (!folder.ok) throw folder.error;
+		if (folder.value) throw new Error(`The folder at ${path} has no Git worktree. Move any remaining files and clear the folder before trying again.`);
+		return false;
+	}
+	if (!drafts) return true;
+	const pending = await git(env, ["for-each-ref", "--format=%(parent) %(refname)", ...drafts], context, { cwd: path });
+	if (pending) {
+		const head = (await git(env, ["rev-parse", "HEAD"], context, { cwd: path })).trim();
+		const ref = drafts.find(ref => pending.split("\n").includes(`${head} ${ref}`));
+		if (ref) throw new Error(`The checkout at ${path} still has a saved draft at ${ref}. Move any remaining files and clear the folder before trying again.`);
+	}
+	return true;
+}
+
 export async function buildWorktree(place: Place, name: string, context: Context, source?: WorktreeSource, recorded?: { path: string; base?: string; hostCreated?: true }) {
 	const env = place.env(place.project);
 	const { path, branch } = lanePlace(place, name);
@@ -98,7 +125,7 @@ export async function buildWorktree(place: Place, name: string, context: Context
 		if (!existing) await git(env, ["update-ref", `refs/heads/${branch}`, commit, ""], context, { cwd: place.project });
 		return { path, branch, base: source?.base ?? base };
 	}
-	const exists = await worktreeExists(env, path, context);
+	const exists = await worktreeExists(env, path, context, checkoutDrafts(refs, place.isolated));
 	if (exists || recorded) {
 		const worktrees = await git(env, ["worktree", "list", "--porcelain", "-z"], context, { cwd: place.project });
 		const found = worktrees.split("\0\0").map(record => record.split("\0")).find(fields =>
@@ -115,9 +142,7 @@ export async function buildWorktree(place: Place, name: string, context: Context
 		const prunable = found?.some(field => field === "prunable" || field.startsWith("prunable "));
 		await git(env, ["worktree", "add", ...(prunable ? ["-f"] : []), path, branch], context, { cwd: place.project });
 		// After leaving isolation the host can have drafts under both refs, on different commits.
-		const candidates = refs.host ? [refs.host] : [];
-		if (!place.isolated || !refs.host) candidates.push(refs.ref);
-		for (const ref of candidates) {
+		for (const ref of checkoutDrafts(refs, place.isolated)) {
 			const snapshot = ref === refs.host ? draft : await commitAt(ref);
 			if (!snapshot || await commitAt(`${snapshot}^`) !== head) continue;
 			await git(env, ["restore", `--source=${snapshot}`, "--worktree", "--", "."], context, { cwd: path });
@@ -158,7 +183,8 @@ export function lanes(place: Place): Extension {
 					const { path: created, branch } = lanePlace(place, name);
 					const recorded = (await api.snapshot(LanesDoc, context))?.lanes[name];
 					const previous = recorded?.path || created;
-					const exists = await worktreeExists(env, previous, context);
+					const drafts = previous === created ? checkoutDrafts(laneSnapshots(name, branch), place.isolated) : undefined;
+					const exists = await worktreeExists(env, previous, context, drafts);
 					const restore = action === "switch" && !exists;
 					const path = exists || restore ? previous : created;
 					if (restore) {

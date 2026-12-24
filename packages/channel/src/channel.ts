@@ -73,7 +73,8 @@ import { changes, fetchBase, patch, type Tip } from "./changes";
 import { type Desktop, desktop, DESKTOP_EXTENSION } from "./desktop";
 import { HANDOFF, Handoffs } from "./handoffs";
 import { type Images, images } from "./images";
-import { ForeignLaneError, LanesDoc, worktreeExists } from "./lanes";
+import { ForeignLaneError, LanesDoc } from "./lanes";
+import { checkoutDrafts, laneSnapshots, worktreeExists } from "./external-lanes";
 import { failure, type Log, logging, scoped } from "./log";
 import {
 	DeletionEntry,
@@ -288,6 +289,8 @@ export class Channel {
 	#feed?: Awaited<ReturnType<NonNullable<Options["feed"]>>>;
 	#backgroundTasks = new Set<Promise<void>>();
 	#admissions = new Map<ChatId, Promise<unknown>>();
+	// Only a dormant worker’s checkout can be purged. Check its recovery refs once per opening.
+	#checkedLanes = new Set<string>();
 	#changingModes = new Map<ChatId, Promise<unknown>>();
 	#listeners = new Set<Listener>();
 	/** Chats with a captioning pass in progress; `true` when another pass must follow it. */
@@ -1796,7 +1799,12 @@ export class Channel {
 			const fork = start?.hostCreated && start.name === laneName && start.path === cwd;
 			if (laneName === name && !lane.hostCreated && !fork) return;
 			if (start?.name === laneName && start.path === cwd && !fork) return;
-			if (await worktreeExists(this.#options.env(cwd), cwd, callContext)) return;
+			const drafts = this.#checkedLanes.has(cwd) ? undefined
+				: checkoutDrafts(laneSnapshots(laneName, `${host.branches}/${laneName}`), !!host.isolates);
+			if (await worktreeExists(this.#options.env(cwd), cwd, callContext, drafts)) {
+				this.#checkedLanes.add(cwd);
+				return;
+			}
 			if (laneName !== name || fork) {
 				// Archive removed a lane the chat started; it comes back from its branch, with its saved work.
 				// The host refuses a folder it doesn't own, such as a worktree the channel was given.

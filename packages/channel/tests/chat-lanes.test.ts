@@ -22,6 +22,7 @@ async function setup(isolatedLanes = false) {
 	const calls: string[] = [];
 	const checkouts = new Map<string, string>();
 	const host: BuildHost = {
+		branches: "one",
 		share: (_key, run) => run(),
 		git: hostGit,
 		async worktree(...[target, source, named]) {
@@ -198,7 +199,7 @@ test("a pruned host worktree with a plan-shaped name never takes the sandbox's s
 	expect(git(fixture.project, "rev-parse", ref).trim()).toBe(guest);
 });
 
-test("a chat refuses the folder left by a partial purge and restores the draft after it is cleared", async () => {
+test.each(["registered", "unregistered"])("a chat refuses a partial checkout and restores its draft after clearance (%s)", async state => {
 	const run = await setup(), { fixture } = run;
 	fixture.script(fauxAssistantMessage("Ready"));
 	await ask(fixture);
@@ -206,12 +207,13 @@ test("a chat refuses the folder left by a partial purge and restores the draft a
 	const ref = `refs/neuve/snapshots/one/${name}`;
 	await writeFile(join(path, "notes.txt"), "unsent");
 	const snapshot = saveAndRemove(fixture, path, ref);
-	await mkdir(path);
+	if (state === "registered") git(fixture.project, "worktree", "add", path, `one/${name}`);
+	else await mkdir(path);
 	await writeFile(join(path, "cache"), "keep");
 	await fixture.restart();
 	const calls = fixture.faux.state.callCount;
 	fixture.script(fauxAssistantMessage("Back"));
-	await expect(ask(fixture)).rejects.toThrow("no Git worktree");
+	await expect(ask(fixture)).rejects.toThrow(state === "registered" ? "saved draft" : "no Git worktree");
 	expect(fixture.faux.state.callCount).toBe(calls);
 	expect(git(fixture.project, "rev-parse", ref).trim()).toBe(snapshot);
 	expect(await readFile(join(path, "cache"), "utf8")).toBe("keep");
@@ -220,17 +222,22 @@ test("a chat refuses the folder left by a partial purge and restores the draft a
 	expect(await readFile(join(path, "notes.txt"), "utf8")).toBe("unsent");
 });
 
-test.each(["start", "switch"])("lane %s refuses a leftover folder even with a stale registration", async action => {
+for (const missing of ["marker", "draft"]) test.each(["start", "switch"])(`lane %s refuses a registered folder missing its ${missing}`, async action => {
 	const run = await setup(), { fixture } = run;
 	const path = join(fixture.lanes, "draft");
 	git(fixture.project, "worktree", "add", "-b", "one/draft", path, "HEAD");
-	await rm(join(path, ".git"));
+	if (missing === "marker") await rm(join(path, ".git"));
+	else {
+		await writeFile(join(path, "notes.txt"), "unsent");
+		saveAndRemove(fixture, path, "refs/neuve/snapshots/one/draft");
+		git(fixture.project, "worktree", "add", path, "one/draft");
+	}
 	const watch = await fixture.watch();
 	fixture.script(fauxAssistantMessage(fauxToolCall("lane", { action, name: "draft" }, { id: "leftover" }), { stopReason: "toolUse" }), fauxAssistantMessage("Done"));
 	await ask(fixture);
 	const result = await watch.until("result", event => event.call === "leftover");
 	expect(result.error).toBe(true);
-	expect(result.text).toContain("no Git worktree");
+	expect(result.text).toContain(missing === "marker" ? "no Git worktree" : "saved draft");
 	expect(await cwd(run)).not.toBe(path);
 	expect(await readFile(join(path, "README.md"), "utf8")).toBe("hello\n");
 });
