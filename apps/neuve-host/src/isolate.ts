@@ -848,8 +848,9 @@ async function sentSnapshot(project: string, mirror: string, refs: ReturnType<ty
 		}
 	}
 	if (!head) return undefined;
+	// A send interrupted before the working tree arrived can still leave edits inside a submodule.
+	if (/^160000 /m.test(await must([...git, "ls-tree", "-r", current ? work : head], undefined, signal))) return "submodule" as const;
 	if (!current) return { head, snapshot: head };
-	if (/^160000 /m.test(await must([...git, "ls-tree", "-r", work], undefined, signal))) return "submodule" as const;
 	const snapshot = await makeSnapshot(`${work}^{tree}`, head, `${SENT}${cwd}, saved while its isolate could not be torn down`);
 	return { head, snapshot };
 }
@@ -1553,6 +1554,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					await runtime.discard(this.name);
 				} catch (failure) {
 					log("warn", "isolate.kept", { chat: this.chat, isolate: this.name, reason: String(failure) });
+					await this.#remember().catch(reason => log("warn", "isolate.kept", { chat: this.chat, isolate: this.name, reason: String(reason) }));
 				}
 				throw error;
 			}
@@ -1684,12 +1686,12 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			})();
 		}
 
-		/** Lists `cwd` among the isolate's clones, once, so a teardown finds it. */
-		async #remember(cwd: string): Promise<void> {
+		/** A refused new guest has an empty list. A missing list cannot prove that teardown is safe. */
+		async #remember(cwd?: string): Promise<void> {
 			const file = clonesOf(root, this.name);
-			if ((await readClones(file).catch(() => undefined))?.has(cwd)) return;
+			if (cwd && (await readClones(file).catch(() => undefined))?.has(cwd)) return;
 			await mkdir(join(root, "clones"), { recursive: true });
-			await appendFile(file, `${cwd}\0`);
+			await appendFile(file, cwd ? `${cwd}\0` : "");
 		}
 
 		/**

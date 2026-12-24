@@ -153,6 +153,46 @@ esac`, { mode: 0o700 });
 	}
 });
 
+for (const failure of ["copy", "permissions", "creation"]) test.skipIf(process.platform !== "darwin")(`chat receives the storage reason for an Apple disk ${failure} failure`, async () => {
+	const { root, project, bin, state } = await setup();
+	const store = await mkdtemp(join(root, "Neuve VMs-"));
+	saveVmPreferences({ store });
+	const record = catalog.create(project);
+	const name = isolateName(record.id, 1);
+	const base = join(store, name);
+	const disk = join(root, "containers", name, "rootfs.ext4");
+	await mkdir(dirname(disk), { recursive: true });
+	await writeFile(disk, "initial disk");
+	const labels = { "neuve.channel": record.id, "neuve.chat": "1", "neuve.store": storeLabel(store) };
+	const list = [{ configuration: { id: name, labels }, status: { state: "stopped" } }];
+	if (failure !== "copy") {
+		await mkdir(base);
+		await chmod(base, 0o755);
+	}
+	// The engine responds, but the destination disappears before the sparse copy.
+	await writeFile(join(bin, "container"), `#!/bin/sh
+case "$1" in
+image|build|stop|delete) exit 0;;
+inspect) test '${failure}' != creation && test -d '${base}' && echo '${JSON.stringify(list)}' || { echo 'not found' >&2; exit 1; };;
+system) echo '${JSON.stringify({ paths: { appRoot: root } })}';;
+run) rmdir '${base}/.starting';;
+*) exit 1;;
+esac`, { mode: 0o700 });
+	let diagnostic: unknown;
+	const set = isolates({ root: state, project, channel: record.id, container: channelContainer(record),
+		log: (_, event, fields) => { if (event === "isolate.unavailable") diagnostic = fields?.message; },
+	});
+	try {
+		const result = await set.env(project, 1).exec("true", {}, BACKGROUND_CONTEXT);
+		if (result.ok) throw new Error("The unverified guest started");
+		expect(diagnostic).toContain(failure === "copy" ? "rootfs.ext4" : failure === "creation" ? "EEXIST" : "permissions");
+		expect(result.error.message).toContain(failure === "copy" ? "free space" : "permissions");
+		expect(result.error.message).not.toContain(root);
+		expect(result.error.message).not.toContain("container system start");
+		expect(await readFile(disk, "utf8")).toBe("initial disk");
+	} finally { await set.close(); }
+});
+
 test.skipIf(process.platform !== "darwin")("a dead worker's initial disk can be reclaimed, but only before a clone has attached", async () => {
 	const { root, project, bin, state } = await setup();
 	const store = await mkdtemp(join(root, "Neuve VMs-"));

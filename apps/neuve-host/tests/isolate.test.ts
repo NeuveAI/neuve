@@ -2454,6 +2454,44 @@ test("teardown can skip a listed clone that never landed on disk", async () => {
 	});
 });
 
+test("an edited submodule keeps its chat when the drive vanishes before idle", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		submodule(git, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const options = { root, channel: "c", project: folder, lanes, container, log };
+		const set = isolates({ ...options, door: { async arrived(event) { await bringIn(folder, "c", event); } } });
+		expect((await set.env(lane.path, 1).exec("echo draft > graph/work.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		process.env.HANG = "lost";
+		await set.idle(1);
+		await set.close();
+		const kept = await teardownChannel({ ...options, absent: true, abandon: true });
+		expect(kept.get(1)).toContain("submodule");
+		expect(await readFile(join(root, "clones", isolateName("c", 1)), "utf8")).toContain(lane.path);
+		process.env.HANG = "";
+		expect(await teardownChannel(options)).toEqual(new Map());
+		expect(git(join(folder, ".git", "modules", "graph"), "show", `refs/neuve/snapshots/${lane.branch}:work.txt`)).toBe("draft");
+	});
+});
+
+test("a budget refusal before cloning can be cleaned up once the engine accepts removal", async () => {
+	await fixture(async ({ root, folder, container, calls }) => {
+		await project(root, folder);
+		const options = { root, channel: "c", project: folder, container, log };
+		const set = isolates({ ...options, async checkStorage(created) { if (created) throw new Error("Budget exceeded"); } });
+		process.env.HANG = "delete";
+		expect((await set.env(folder, 1).exec("false", {}, BACKGROUND_CONTEXT)).ok).toBe(false);
+		await set.close();
+		expect(await calls()).toContain("delete");
+		expect(await calls()).not.toContain("exec");
+		process.env.HANG = "";
+		expect(await teardownChannel(options)).toEqual(new Map());
+		expect(existsSync(join(root, "..", "vm"))).toBe(false);
+	});
+});
+
 test.each(["before idle", "after refused cleanup", "after older cleanup"])("a lost drive does not strand a read-only turn (%s)", async loss => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git, mirror } = await project(root, folder);
@@ -2725,7 +2763,12 @@ test("the Codex relay checks a different command folder before forwarding the st
 	await fixture(async ({ root, folder, container }) => {
 		const bin = join(root, "bin");
 		await mkdir(bin);
-		await writeFile(join(bin, "codex"), '#!/bin/sh\ntee "$ROOT/forwarded"\n');
+		// Record each request before acknowledging it. Closing the socket can stop the relay immediately.
+		await writeFile(join(bin, "codex"), String.raw`#!/bin/sh
+while IFS= read -r line; do
+	printf '%s\n' "$line" >> "$ROOT/forwarded" && printf '%s\n' "$line"
+done
+`);
 		await chmod(join(bin, "codex"), 0o755);
 		const other = join(folder, "..", "sibling folder");
 		const checked: string[] = [];
