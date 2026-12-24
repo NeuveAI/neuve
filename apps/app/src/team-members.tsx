@@ -316,7 +316,7 @@ export function InviteTeammate({ channel, opener, onClose }: {
 							</form>
 							<CopyTeamLink link={teamLink(location.origin, channel)} button={copy} />
 							<section className="flex flex-col gap-2">
-								<h3 ref={heading} tabIndex={-1} className="font-medium">People you've added</h3>
+								<h3 ref={heading} tabIndex={-1} className="self-start rounded-sm font-medium">People you've added</h3>
 								{note?.list && <Said note={note} />}
 								{unsure.map(({ op, person }) => (
 									<Problem key={person.id}>The request to {op} {named(person)} may still complete. Refresh the list, or try again.</Problem>
