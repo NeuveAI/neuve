@@ -241,6 +241,44 @@ test("deleting a channel on a lost drive saves sent work before releasing its bu
 	await checkVmStorage();
 });
 
+for (const missing of ["first commit", "newer commit", "draft"]) test(`deleting a channel on a lost drive keeps a ${missing} held only in its mirror`, async () => {
+	const { root, project, bin, state, git } = await setup();
+	const store = await mkdtemp(join(root, "Neuve VMs-"));
+	saveVmPreferences({ store });
+	const { id } = catalog.create(project);
+	const name = isolateName(id, 1);
+	await emptyEngine(bin, name);
+	await mkdir(join(state, "clones"));
+	const clone = join(state, "clones", name);
+	await writeFile(clone, project);
+	const mirror = join(state, "mirrors", `${new Bun.CryptoHasher("sha256").update(project).digest("hex").slice(0, 16)}.git`);
+	git("clone", "--bare", "--no-local", project, mirror);
+	const refs = chatRefs(id, 1, project);
+	if (missing !== "first commit") git("update-ref", refs.head, "HEAD");
+	if (missing === "draft") git("-C", mirror, "update-ref", refs.head, "HEAD");
+	const ref = missing === "draft" ? refs.work : refs.head;
+	await writeFile(join(root, "only"), "received by the host");
+	const blob = git("-C", mirror, "hash-object", "-w", join(root, "only"));
+	git("-C", mirror, "update-index", "--add", "--cacheinfo", `100644,${blob},only`);
+	const tip = git("-C", mirror, "-c", "user.name=Chat", "-c", "user.email=chat@test.invalid", "commit-tree", git("-C", mirror, "write-tree"), "-p", "HEAD", "-m", missing);
+	git("-C", mirror, "update-ref", ref, tip);
+	await rename(store, store + ".offline");
+	const refused = async () => {
+		await expect(remove(id)).rejects.toThrow("reached the host");
+		expect(catalog.owns(id)).toBe(true);
+		expect(await readFile(clone, "utf8")).toBe(project);
+		expect(git("-C", mirror, "rev-parse", ref)).toBe(tip);
+	};
+	await refused();
+	git("fetch", "--no-write-fetch-head", "--no-tags", mirror, ref);
+	await refused();
+	git("branch", "recovered", git("commit-tree", "HEAD^{tree}", "-p", tip, "-m", "later"));
+	await remove(id);
+	expect(catalog.owns(id)).toBe(false);
+	expect(git("-C", mirror, "for-each-ref", "--format=%(refname)", ref)).toBe("");
+	expect(git("show", "recovered^:only")).toBe("received by the host");
+});
+
 test("a former drive can be disconnected after its last guest and clone list have gone", async () => {
 	const { root, project, bin, state } = await setup();
 	const store = await mkdtemp(join(root, "Neuve VMs-"));

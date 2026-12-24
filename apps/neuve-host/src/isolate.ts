@@ -804,19 +804,34 @@ async function sentAt(repository: string, ref: string) {
  * can't be asked: one commit of the sent working tree on the sent commits, as SNAPSHOT_SCRIPT
  * shapes it. Without a working tree sent on the commits, `snapshot` is the head itself. Nothing
  * when the clone sent nothing, and `submodule` when its work holds one, whose own work only the VM
- * has.
+ * has. An unverified send still needs its mirror, even when the project holds an older copy.
  */
-async function sentSnapshot(project: string, channel: string, chat: number, cwd: string, signal?: AbortSignal) {
-	const refs = chatRefs(channel, chat, cwd);
-	const commit = async (revision: string) => (await run(["git", "-C", project, "rev-parse", "--verify", "--quiet", `${revision}^{commit}`], undefined, signal)).stdout.trim();
-	const head = await commit(refs.head);
+async function sentSnapshot(project: string, mirror: string, refs: ReturnType<typeof chatRefs>, cwd: string, saved: string[], signal?: AbortSignal) {
+	const git = ["env", "GIT_NO_LAZY_FETCH=1", "git", "-C", project, "--no-replace-objects"];
+	const commit = async (revision: string) => (await run([...git, "rev-parse", "--verify", "--quiet", `${revision}^{commit}`], undefined, signal)).stdout.trim();
+	const [head, work] = await Promise.all([commit(refs.head), commit(refs.work)]);
+	const current = head && work && await commit(`${work}^`) === head;
+	if (!await missingStore(mirror)) {
+		// A send reaches the mirror first. A retry can find the project copy under a different name.
+		const received = await run(["git", "-C", mirror, "--no-replace-objects", "for-each-ref", "--format=%(refname) %(objectname) %(tree)", refs.head, refs.work], undefined, signal);
+		if (received.code !== 0 || received.stderr.trim()) return "unverified" as const;
+		for (const line of received.stdout.trim().split("\n").filter(Boolean)) {
+			const [name, tip, tree] = line.split(" ");
+			if (tip && (name === refs.head ? tip === head : current && tip === work)) continue;
+			const held = await run([...git, "for-each-ref", "--count=1", `--contains=${tip}`, "refs/heads", "refs/remotes", "refs/tags", "refs/neuve/snapshots"], undefined, signal);
+			if (held.code === 0 && held.stdout.trim()) continue;
+			// A draft moved into a lane can have a new commit with the same tree.
+			if (name === refs.work && tree && (await must([...git, "for-each-ref", "--format=%(tree)", ...saved], undefined, signal)).split("\n").includes(tree)) continue;
+			return "unverified" as const;
+		}
+	}
 	if (!head) return undefined;
-	if (await commit(`${refs.work}^`) !== head) return { head, snapshot: head };
-	if (/^160000 /m.test(await must(["git", "-C", project, "ls-tree", "-r", refs.work], undefined, signal))) return "submodule" as const;
+	if (!current) return { head, snapshot: head };
+	if (/^160000 /m.test(await must([...git, "ls-tree", "-r", work], undefined, signal))) return "submodule" as const;
 	const snapshot = await must([
 		"env", "GIT_AUTHOR_NAME=Neuve", "GIT_AUTHOR_EMAIL=neuve@localhost", "GIT_COMMITTER_NAME=Neuve", "GIT_COMMITTER_EMAIL=neuve@localhost",
 		"GIT_AUTHOR_DATE=@0 +0000", "GIT_COMMITTER_DATE=@0 +0000",
-		"git", "-C", project, "commit-tree", `${refs.work}^{tree}`, "-p", head, "-m", `${SENT}${cwd}, saved while its isolate could not be torn down`,
+		...git, "commit-tree", `${work}^{tree}`, "-p", head, "-m", `${SENT}${cwd}, saved while its isolate could not be torn down`,
 	], undefined, signal);
 	return { head, snapshot };
 }
@@ -957,7 +972,10 @@ async function teardownGuest(
 				const inner: (Saved & { held: boolean })[] = [];
 				const missing = (submodule: string) => log("warn", "isolate.submodule.skipped", { chat, isolate: name, cwd, submodule });
 				if (absent) {
-					const sent = await sentSnapshot(project, channel, chat, cwd, signal);
+					const lane = left && laneAt(lanes, cwd);
+					const saved = lane ? [ref, snapshotRef(lane.branch), `refs/heads/${lane.branch}`] : [ref];
+					const sent = await sentSnapshot(project, mirror, chatRefs(channel, chat, cwd), cwd, saved, signal);
+					if (sent === "unverified") return await kept(`Work in its clone of ${cwd} reached the host but could not be verified in the project.`);
 					if (sent === "submodule") return await kept(`Its clone of ${cwd} holds a submodule, whose work waits in its VM for ${runtime.name}.`);
 					if (!sent) continue;
 					const landed = await must(["git", "-C", project, "for-each-ref", "--count=1", "--contains", sent.head, "refs/heads"], undefined, signal);
