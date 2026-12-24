@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
-import { useLocalStorage } from "@ace/ui";
+import { type LayoutEdge, useLocalStorage } from "@ace/ui";
 import type { RunEnd } from "@ace/channel/protocol";
 import type { Listing, People } from "@ace/host/protocol";
 
@@ -38,8 +38,8 @@ const NOTICES: Record<Outcome, string> = {
 	question: "Agent is waiting for your answer",
 };
 
-/** The pulse holds its glow this long, then keeps these props until it has faded out. */
-export const glow = { hold: 1800, props: { glowOpacity: 0.6, glowFadeIn: 0.8, glowFadeOut: 1.3 } };
+/** How long the window's edge stays lit for a moment; it fades by itself after. */
+const LIT = 1800;
 
 // Listings outlive the socket and refresh just after each connect, behind other updates, so mentions
 // found that soon after one arrived while this person was away.
@@ -108,7 +108,7 @@ function missed(found: { channel: Listing; count: number }[]): [string, string] 
 /**
  * Runs this person invoked that ended, or that wait on a question, while they were not watching the
  * channel, teammates' runs that ended in their channels, and new @mentions of `names` (lowercased
- * GitHub logins). Each pulses the window's glow or sends one desktop notification, then marks its
+ * GitHub logins). Each lights the window's edge or sends one desktop notification, then marks its
  * row until they open it, or for a question until it is answered; mentions that arrived while Ace was closed or disconnected notify once
  * together. Others' messages mark the row too, without a notification.
  */
@@ -124,7 +124,7 @@ export function useAttention(
 		null,
 	);
 	const watching = useSyncExternalStore(subscribe, isFocused);
-	const [pulse, setPulse] = useState<"on" | "fading">();
+	const [pulse, setPulse] = useState<LayoutEdge>();
 
 	useEffect(() => {
 		if (user && !state) setState({ since: Date.now(), seen: {}, told: {}, heard: {} });
@@ -161,7 +161,7 @@ export function useAttention(
 			// A question seen while it waited, or older than this profile, was already in front of them.
 			if (ran.at <= Math.max(state.told[id] || 0, seenAt(channel, state))) continue;
 			told[id] = ran.at;
-			if (watching) setPulse("on");
+			if (watching) setPulse(outcome === "question" ? "person" : ran.outcome === "failed" ? "failed" : "done");
 			else if (outcome) desktop?.notify(channel.name, NOTICES[outcome]).catch(() => {});
 			else {
 				const who = people[ran.author] || unnamed(ran.author).split("@")[0];
@@ -173,7 +173,7 @@ export function useAttention(
 			caught = true;
 			const [title, body] = missed(mentions);
 			desktop?.notify(title, body).catch(() => {});
-		} else if (mentions.length && watching) setPulse("on");
+		} else if (mentions.length && watching) setPulse("person");
 		else {
 			for (const { channel, count } of mentions) {
 				desktop?.notify(channel.name, times(count)).catch(() => {});
@@ -194,10 +194,7 @@ export function useAttention(
 
 	useEffect(() => {
 		if (!pulse) return;
-		const timer = setTimeout(
-			() => setPulse(pulse === "on" ? "fading" : undefined),
-			pulse === "on" ? glow.hold : glow.props.glowFadeOut * 1000,
-		);
+		const timer = setTimeout(() => setPulse(undefined), LIT);
 		return () => clearTimeout(timer);
 	}, [pulse]);
 

@@ -9,6 +9,7 @@ The app is called Neuve, with Ace credited (decision 12.18 of the [design decisi
 
 The boundary rules that hold today:
 
+- Colours, type, corners and focus come from Neuve's sheet, not Ace's: `packages/ui/src/styles/neuve.css` gives Ace's names Neuve's colours from [the file the review desk also imports](../neuve-web/packages/ui/src/styles/colour.css), and `packages/ui/src/shadcn.css` holds the sizes. `neuve.css` adds the colours only Ace has: its agents, its shadows, the primary button's dark hover and the text on an accent fill. The only colour `shadcn.css` draws of its own is the black of a few shadows.
 - Ace's protocol types come from `@ace/channel/protocol` and `@ace/host/protocol`. Neuve's host requests come from `@ace/host/extension-protocol`. The browser's client is `@ace/host/gateway-client`; the server's token-holding client never reaches the app.
 - Desktop protocol types come from `@ace/desktop/protocol`.
 - Upstream's Base UI dependency patch is not applied.
@@ -27,7 +28,6 @@ The boundary rules that hold today:
 - `apps/app/src/app.tsx`
 - `apps/app/src/attention.ts`
 - `apps/app/src/channel-access.tsx`
-- `apps/app/src/channel-permissions.tsx`
 - `apps/app/src/channel.tsx`
 - `apps/app/src/command-settings.tsx`
 - `apps/app/src/composer.tsx`
@@ -44,7 +44,9 @@ The boundary rules that hold today:
 - `apps/app/src/github.tsx`
 - `apps/app/src/host-settings.tsx`
 - `apps/app/src/host.ts`
+- `apps/app/src/layout/bar.tsx`
 - `apps/app/src/layout/layout.tsx`
+- `apps/app/src/layout/rename.tsx`
 - `apps/app/src/layout/storage.ts`
 - `apps/app/src/main.tsx`
 - `apps/app/src/message-queue.tsx`
@@ -55,9 +57,9 @@ The boundary rules that hold today:
 - `apps/app/src/palette.tsx`
 - `apps/app/src/panels/diff.tsx`
 - `apps/app/src/panels/live.tsx`
+- `apps/app/src/panels/terminal.tsx`
 - `apps/app/src/placement.ts`
 - `apps/app/src/presence.ts`
-- `apps/app/src/pull.ts`
 - `apps/app/src/pulse.ts`
 - `apps/app/src/question.tsx`
 - `apps/app/src/remove-project.tsx`
@@ -78,8 +80,11 @@ The boundary rules that hold today:
 - `packages/ui/NOTICE.md`
 - `packages/ui/package.json`
 - `packages/ui/src/components/ace-avatar/ace-avatar.tsx`
+- `packages/ui/src/components/app-layout/nav-list-link.tsx`
 - `packages/ui/src/components/blocks/blocks.css`
+- `packages/ui/src/components/blocks/code-view.tsx`
 - `packages/ui/src/components/blocks/constants.ts`
+- `packages/ui/src/components/blocks/file-view.tsx`
 - `packages/ui/src/components/blocks/image-view.tsx`
 - `packages/ui/src/components/blocks/image.tsx`
 - `packages/ui/src/components/blocks/index.ts`
@@ -87,34 +92,44 @@ The boundary rules that hold today:
 - `packages/ui/src/components/blocks/system-view.tsx`
 - `packages/ui/src/components/blocks/system.tsx`
 - `packages/ui/src/components/blocks/text.tsx`
+- `packages/ui/src/components/blocks/tool-view.tsx`
 - `packages/ui/src/components/blocks/tool.tsx`
 - `packages/ui/src/components/chat-status/chat-status.tsx`
 - `packages/ui/src/components/checks/checks.tsx`
 - `packages/ui/src/components/code/code.tsx`
 - `packages/ui/src/components/command-palette/command-palette.tsx`
 - `packages/ui/src/components/command-palette/types.ts`
+- `packages/ui/src/components/composer/attachment-list.tsx`
 - `packages/ui/src/components/composer/chat-composer.tsx`
+- `packages/ui/src/components/composer/composer-submit.tsx`
+- `packages/ui/src/components/composer/composer-toolbar.tsx`
+- `packages/ui/src/components/composer/composer.css`
+- `packages/ui/src/components/composer/composer.tsx`
 - `packages/ui/src/components/composer/use-attachments.ts`
 - `packages/ui/src/components/diff/diff-actions.tsx`
+- `packages/ui/src/components/diff/diff-view.tsx`
 - `packages/ui/src/components/diff/diff.tsx`
+- `packages/ui/src/components/divider.tsx`
 - `packages/ui/src/components/facepile/facepile.tsx`
 - `packages/ui/src/components/file-tree/file-tree.tsx`
 - `packages/ui/src/components/file/file-view.tsx`
 - `packages/ui/src/components/git-action.tsx`
 - `packages/ui/src/components/layout/layout.tsx`
 - `packages/ui/src/components/message-toolbar/message-toolbar-button.tsx`
+- `packages/ui/src/components/message-toolbar/message-toolbar.tsx`
 - `packages/ui/src/components/reactions/reactions.tsx`
+- `packages/ui/src/components/requests/question-input.tsx`
 - `packages/ui/src/components/requests/question.tsx`
 - `packages/ui/src/components/rich-text/commands.ts`
 - `packages/ui/src/components/rich-text/plugins.ts`
 - `packages/ui/src/components/rich-text/references.ts`
+- `packages/ui/src/components/rich-text/rich-text.css`
 - `packages/ui/src/components/rich-text/rich-text.tsx`
 - `packages/ui/src/components/rich-text/schema.ts`
 - `packages/ui/src/components/scroll-view/scroll-view.tsx`
 - `packages/ui/src/components/session-details/session-details.tsx`
 - `packages/ui/src/components/session-item/session-item-actions.tsx`
 - `packages/ui/src/components/session-item/session-item-glyph.tsx`
-- `packages/ui/src/components/session-item/session-item-loading.tsx`
 - `packages/ui/src/components/session-item/session-item.tsx`
 - `packages/ui/src/components/session-item/session-item.types.ts`
 - `packages/ui/src/components/session-sidebar/session-sidebar.tsx`
@@ -122,6 +137,7 @@ The boundary rules that hold today:
 - `packages/ui/src/components/timeline/layout.ts`
 - `packages/ui/src/components/timeline/timeline.tsx`
 - `packages/ui/src/components/turn-summary/layout.ts`
+- `packages/ui/src/components/turn-summary/turn-summary.tsx`
 - `packages/ui/src/components/typing-dots/typing-dots.tsx`
 - `packages/ui/src/components/user-menu/user-menu.tsx`
 - `packages/ui/src/hooks/use-dictation.ts`
@@ -130,23 +146,36 @@ The boundary rules that hold today:
 - `packages/ui/src/hooks/use-mic.ts`
 - `packages/ui/src/icons.tsx`
 - `packages/ui/src/index.ts`
+- `packages/ui/src/lib/button-variants.ts`
 - `packages/ui/src/lib/emoji.ts`
-- `packages/ui/src/lib/glow.ts`
 - `packages/ui/src/lib/highlighter.ts`
 - `packages/ui/src/lib/markdown.ts`
 - `packages/ui/src/lib/scroll.ts`
 - `packages/ui/src/lib/timeline.ts`
 - `packages/ui/src/lib/tool-icon.ts`
+- `packages/ui/src/lib/utils.ts`
 - `packages/ui/src/shadcn.css`
+- `packages/ui/src/styles/syntax.css`
 - `packages/ui/src/types.ts`
 - `packages/ui/src/ui/alert.tsx`
 - `packages/ui/src/ui/avatar.tsx`
+- `packages/ui/src/ui/badge.tsx`
+- `packages/ui/src/ui/combobox.tsx`
 - `packages/ui/src/ui/context-menu.tsx`
 - `packages/ui/src/ui/dialog.tsx`
 - `packages/ui/src/ui/dropdown-menu.tsx`
+- `packages/ui/src/ui/emoji-picker.tsx`
+- `packages/ui/src/ui/field.tsx`
+- `packages/ui/src/ui/input-group.tsx`
+- `packages/ui/src/ui/input.tsx`
+- `packages/ui/src/ui/popover.tsx`
 - `packages/ui/src/ui/popup.ts`
+- `packages/ui/src/ui/skeleton.tsx`
 - `packages/ui/src/ui/sonner.tsx`
 - `packages/ui/src/ui/split-button.tsx`
+- `packages/ui/src/ui/switch.tsx`
+- `packages/ui/src/ui/tooltip.tsx`
+- `packages/ui/src/ui/waveform.tsx`
 - `packages/ui/tsconfig.json`
 - `packages/split-tabs/package.json`
 - `packages/split-tabs/readme.md`
@@ -159,13 +188,21 @@ Removed from the pin:
 - `packages/ui/src/components/appearance.tsx`
 - `packages/ui/src/components/blocks/system-context.ts`
 - `packages/ui/src/components/blocks/system-layout.ts`
+- `packages/ui/src/components/dither.tsx`
+- `packages/ui/src/components/layout/canvas-renderer.ts`
+- `packages/ui/src/components/layout/layout-background.tsx`
+- `packages/ui/src/components/layout/layout-canvas.tsx`
 - `packages/ui/src/components/logo/logo.tsx`
 - `packages/ui/src/components/marquee/marquee-text.tsx`
 - `packages/ui/src/components/requests/approval.tsx`
 - `packages/ui/src/components/session-item/loading.ts`
+- `packages/ui/src/components/session-item/session-item-loading.tsx`
 - `packages/ui/src/components/session-sidebar/selection.ts`
 - `packages/ui/src/components/session-sidebar/session-sidebar-unified.tsx`
 - `packages/ui/src/hooks/use-hotkey.ts`
 - `packages/ui/src/hooks/use-resizing.ts`
+- `packages/ui/src/lib/dither.ts`
 - `packages/ui/src/lib/github-comment.ts`
+- `packages/ui/src/lib/glow.ts`
+- `packages/ui/src/lib/hit-area.ts`
 - `packages/ui/src/ui/empty.tsx`

@@ -38,7 +38,7 @@ import {
 import type { GitHubExternalRef } from "@ace/host/extension-protocol";
 
 import { chosen, deployed, gateway, remember } from "./address";
-import { type Attention, glow, useAttention } from "./attention";
+import { type Attention, useAttention } from "./attention";
 import { ArchiveChannel } from "./archive-channel";
 import { Channel, ChannelDetails, type ChannelDraft } from "./channel";
 import { lastModel, modelRef, openingModel } from "./composer";
@@ -1101,8 +1101,7 @@ export function App() {
 					onLeftChange={setLeft}
 					leftWidth={width}
 					onLeftWidthChange={setWidth}
-					loading={status === "connecting" || pulse === "on"}
-					{...(pulse && glow.props)}
+					edge={status === "connecting" ? "connecting" : pulse}
 					onDoubleClick={titlebar}
 					nav={
 						<Navigation

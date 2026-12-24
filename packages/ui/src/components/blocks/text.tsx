@@ -28,13 +28,15 @@ const TABLE_BORDER = 1;
 const TABLE_WIDTH = 100000;
 const BLOCK_GAP = 6;
 
+/** Inline code is a size under its line, so its own line height would stretch the line past the
+ *  height it was measured at; it takes none and the line keeps its own. */
 function codeStyle(fonts: FontConfig): CSSProperties {
 	return {
 		paddingInline: INLINE_CODE_PADDING,
 		borderRadius: "var(--radius-sm)",
-		background: "var(--color-muted)",
+		background: "var(--muted)",
 		font: fonts.codeFont,
-		lineHeight: `${fonts.lineHeight}px`,
+		lineHeight: 1,
 		whiteSpace: "nowrap",
 		// Pretext charges `extraWidth` to every line fragment of a wrapped item, so each fragment
 		// draws its own padding.

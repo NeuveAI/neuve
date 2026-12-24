@@ -7,12 +7,12 @@ import {
   themeTokens,
 } from "@workspace/ui/foundations/inventory"
 import { Group, Name, Sheet } from "@workspace/ui/foundations/sheet"
-import { codeSources, globalsCss } from "@workspace/ui/foundations/sources"
+import { codeSources, colourCss } from "@workspace/ui/foundations/sources"
 
 /** The --nv-shadow-* tokens, light and dark, and the bracketed shadows in use. */
-const TOKENS = themeTokens(globalsCss).filter(isShadow)
-const SURFACE = themeTokens(globalsCss).find((t) => t.name === "nv-surface")!
-const BG = themeTokens(globalsCss).find((t) => t.name === "nv-bg")!
+const TOKENS = themeTokens(colourCss).filter(isShadow)
+const SURFACE = themeTokens(colourCss).find((t) => t.name === "nv-surface")!
+const BG = themeTokens(colourCss).find((t) => t.name === "nv-bg")!
 const LITERAL = literalClasses(codeSources, /^shadow-\[/)
 
 function Card({
@@ -37,7 +37,7 @@ function ShadowSheet() {
   return (
     <Sheet
       title="Shadow"
-      lede={`${TOKENS.length} shadow tokens from styles/globals.css (utilities shadow-card, shadow-dock, …). "Now" is the live variable in the current theme.`}
+      lede={`${TOKENS.length} shadow tokens from styles/colour.css (utilities shadow-card, shadow-dock, …). "Now" is the live variable in the current theme.`}
     >
       <Group label="Tokens">
         {TOKENS.map((token) => (

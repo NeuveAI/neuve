@@ -1,7 +1,7 @@
 /**
  * Inventories for the Foundations stories, read from the source itself so a
  * sheet can't drift from the code: colour and shadow tokens from
- * globals.css, the type, spacing and radius classes the components use, and
+ * colour.css, the type, spacing and radius classes the components use, and
  * every Lucide icon they import. Pure functions over source text: the
  * stories feed them Vite's raw imports, the tests feed them the files.
  */
@@ -13,11 +13,12 @@ export interface Token {
   /** Without the leading dashes: "nv-ink". */
   name: string
   light: string
-  /** The .dark value, or the light one when dark doesn't override it. */
+  /** The dark value, or the light one when they are the same. */
   dark: string
 }
 
-function block(css: string, selector: string): string {
+/** The body of the first rule opened by `selector` (a regular expression); empty when there is none. */
+export function block(css: string, selector: string): string {
   const start = css.search(new RegExp(`^${selector}\\s*\\{`, "m"))
   if (start < 0) return ""
   let depth = 0
@@ -37,15 +38,27 @@ function declarations(body: string): Map<string, string> {
   return values
 }
 
-/** Every --nv-* token on :root, with its .dark value. */
-export function themeTokens(globalsCss: string): Array<Token> {
-  const light = declarations(block(globalsCss, ":root"))
-  const dark = declarations(block(globalsCss, "\\.dark"))
-  return [...light].map(([name, value]) => ({
-    name,
-    light: value,
-    dark: dark.get(name) ?? value,
-  }))
+/** The two arms of a `light-dark()` value; any other value is both. */
+function arms(value: string): [light: string, dark: string] {
+  const inside = /^light-dark\((.*)\)$/.exec(value)?.[1]
+  if (inside === undefined) return [value, value]
+  let depth = 0
+  for (let index = 0; index < inside.length; index++) {
+    if (inside[index] === "(") depth++
+    if (inside[index] === ")") depth--
+    if (inside[index] === "," && depth === 0)
+      return [inside.slice(0, index).trim(), inside.slice(index + 1).trim()]
+  }
+  throw new Error(`light-dark() needs two colours: ${value}`)
+}
+
+/** Every --nv-* token colour.css declares, with its light and dark values. */
+export function themeTokens(colourCss: string): Array<Token> {
+  const dark = declarations(block(colourCss, "\\.dark"))
+  return [...declarations(block(colourCss, ":root"))].map(([name, value]) => {
+    const [light, own] = arms(value)
+    return { name, light, dark: dark.get(name) ?? own }
+  })
 }
 
 export const isShadow = (token: Token) => token.name.startsWith("nv-shadow-")

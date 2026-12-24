@@ -33,10 +33,10 @@ type Click = {
 const THEME = `
 	:host {
 		--trees-bg-override: transparent;
-		--trees-fg-override: var(--color-foreground);
-		--trees-fg-muted-override: var(--color-muted-foreground);
-		--trees-border-color-override: var(--color-border);
-		--trees-selected-bg-override: var(--color-muted);
+		--trees-fg-override: var(--foreground);
+		--trees-fg-muted-override: var(--muted-foreground);
+		--trees-border-color-override: var(--border);
+		--trees-selected-bg-override: var(--muted);
 		--trees-padding-inline-override: 8px;
 	}
 

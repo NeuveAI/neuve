@@ -12,8 +12,9 @@ import {
 	DialogTitle,
 	Input,
 	toast,
+	Spinner,
 } from "@ace/ui";
-import { IconArrowUpRight, IconCheck, IconCopy, IconLoader, IconUsers } from "@ace/ui/icons";
+import { IconArrowUpRight, IconCheck, IconCopy, IconUsers } from "@ace/ui/icons";
 import { type Diagnostics, TEAM_ASK_EXPIRES, type TeamPeer } from "@ace/host/protocol";
 
 import { here } from "./desktop";
@@ -52,7 +53,7 @@ export function TeamSetupItem() {
 		<button
 			type="button"
 			onClick={() => window.dispatchEvent(new Event(TEAM_SETUP))}
-			className="mx-2 mb-2 flex h-7 shrink-0 items-center gap-2 rounded-md px-2 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30"
+			className="mx-2 mb-2 flex h-7 shrink-0 items-center gap-2 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
 		>
 			<IconUsers className="size-3.5" aria-hidden />
 			Team setup
@@ -427,7 +428,7 @@ function Deploy({ command, back, onJoined }: {
 						{index < stage
 							? <IconCheck className="size-3.5 text-primary" aria-hidden />
 							: index === stage && busy
-							? <IconLoader className="size-3.5 animate-spin" aria-hidden />
+							? <Spinner />
 							: <span className="size-3.5 text-center text-muted-foreground">·</span>}
 						<span
 							className={index > stage || (index === stage && !busy)
@@ -580,7 +581,7 @@ function Nearby({ peers: all, onJoined, team }: {
 						onClick={() => void ask(peer)}
 					>
 						{asking?.host === peer.host && (
-							<IconLoader className="size-3.5 animate-spin" aria-hidden />
+							<Spinner />
 						)}
 						{asking?.host === peer.host ? "Waiting…" : "Ask to join"}
 					</Button>
@@ -716,7 +717,7 @@ function Check({ ok, children }: { ok: boolean; children: ReactNode }) {
 		<span className="inline-flex items-center gap-1.5">
 			{ok
 				? <IconCheck className="size-3.5 text-primary" aria-hidden />
-				: <span className="font-semibold text-warning">!</span>}
+				: <span className="font-semibold text-warning-strong">!</span>}
 			{children}
 		</span>
 	);
@@ -776,7 +777,7 @@ export function Choice({ selected, onSelect, title, children }: {
 					onSelect();
 				}
 			}}
-			className={`cursor-pointer rounded-lg border bg-card px-3.5 py-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/30 ${
+			className={`cursor-pointer rounded-lg border bg-card px-3.5 py-3 text-left ${
 				selected ? "border-primary ring-1 ring-primary" : ""
 			}`}
 		>
@@ -789,7 +790,7 @@ export function Choice({ selected, onSelect, title, children }: {
 export function Pill({ recommended, children }: { recommended?: boolean; children: ReactNode }) {
 	return (
 		<span
-			className={`rounded-full px-2 text-[0.6875rem] font-medium leading-5 ${
+			className={`rounded-full px-2 text-xs font-medium leading-5 ${
 				recommended ? "bg-primary/15 text-primary" : "border text-muted-foreground"
 			}`}
 		>

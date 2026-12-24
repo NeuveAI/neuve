@@ -53,7 +53,7 @@ function inline(nodes: Node[]): ReactNode[] {
 			case "text":
 				return token.content;
 			case "code_inline":
-				return <code key={index} className="rounded-sm bg-muted px-1 font-mono text-[0.9em]">{token.content}</code>;
+				return <code key={index} className="rounded-sm bg-muted px-1 font-mono text-ui">{token.content}</code>;
 			case "strong_open":
 				return <strong key={index} className="font-semibold">{inline(children)}</strong>;
 			case "em_open":

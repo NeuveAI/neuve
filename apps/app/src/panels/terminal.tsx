@@ -18,6 +18,7 @@ import {
 	DialogFooter,
 	DialogHeader,
 	DialogTitle,
+	readColors,
 	useResolvedTheme,
 } from "@ace/ui";
 import type { TerminalOpened } from "@ace/host/protocol";
@@ -68,7 +69,7 @@ const lines = (text: string) => text.trimEnd().split("\n").length;
 
 let canvas: HTMLCanvasElement | undefined;
 
-// xterm needs concrete colors, so CSS tokens (oklch, color-mix) are resolved through a canvas.
+// xterm needs concrete colors, so a settled color in any notation is painted and read back.
 function paint(input: string, fallback: string) {
 	canvas ||= document.createElement("canvas");
 	canvas.width = 1;
@@ -87,9 +88,10 @@ function paint(input: string, fallback: string) {
 }
 
 function tone(scheme: "light" | "dark"): ITheme {
-	const style = getComputedStyle(document.documentElement);
-	const token = (name: string, fallback: string) =>
-		paint(style.getPropertyValue(name).trim(), fallback);
+	return readColors(document.body, (color) => theme((name, fallback) => paint(color(name), fallback)));
+}
+
+function theme(token: (name: string, fallback: string) => string): ITheme {
 	const foreground = token("--foreground", FALLBACK.foreground);
 	const muted = token("--muted-foreground", FALLBACK.brightBlack);
 	const primary = token("--primary", FALLBACK.blue);
@@ -97,7 +99,7 @@ function tone(scheme: "light" | "dark"): ITheme {
 
 	return {
 		...FALLBACK,
-		background: token(scheme === "dark" ? "--sidebar" : "--card", FALLBACK.background),
+		background: token("--code", FALLBACK.background),
 		foreground,
 		cursor: foreground,
 		selectionBackground: selection,

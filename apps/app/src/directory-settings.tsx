@@ -140,7 +140,7 @@ function Setup({ children }: { children: ReactNode }) {
 			href={SETUP}
 			target="_blank"
 			rel="noopener noreferrer"
-			className="rounded-sm underline outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30"
+			className="rounded-sm underline hover:text-foreground"
 		>
 			{children}
 		</a>
@@ -230,7 +230,7 @@ const directoryState = () => ({
 });
 
 const link =
-	"rounded-sm underline outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30";
+	"rounded-sm underline hover:text-foreground";
 
 /** Join, change, move, or leave the team's directory, and save or remove the team's shared secret. */
 function TeamDirectory(

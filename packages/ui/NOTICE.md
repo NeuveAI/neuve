@@ -16,10 +16,9 @@ does not grant trademark rights to the Ace name or marks.
 
 ## Fonts
 
-| Material                                                                                  | License                                       |
-| ----------------------------------------------------------------------------------------- | --------------------------------------------- |
-| [Geist](https://github.com/vercel/geist-font), via `@fontsource-variable/geist`           | SIL OFL 1.1, © 2024 The Geist Project Authors |
-| [Geist Mono](https://github.com/vercel/geist-font), via `@fontsource-variable/geist-mono` | SIL OFL 1.1, © 2024 The Geist Project Authors |
+| Material                                                                                                                             | License                                                                                                     |
+| ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| [Geist and Geist Mono](https://github.com/vercel/geist-font), via `@fontsource-variable/geist` and `@fontsource-variable/geist-mono` | [SIL OFL 1.1](https://github.com/vercel/geist-font/blob/main/LICENSE.txt), © 2024 The Geist Project Authors |
 
 Distributions that bundle the font files must keep Geist's copyright notice and license.
 

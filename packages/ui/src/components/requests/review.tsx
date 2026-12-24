@@ -4,7 +4,7 @@ import { createContext, type MouseEvent, use, useState } from "react";
 import type { ReviewCardView } from "../../types";
 import { buttonVariants } from "../../lib/button-variants";
 import { cn } from "../../lib/utils";
-import { IconLoader } from "../../icons";
+import { Spinner } from "../../ui/spinner";
 import { Button } from "../../ui/button";
 import { FONT } from "../blocks/constants";
 
@@ -391,11 +391,9 @@ export function reviewCardPlan(view: ReviewCardView, available: number): Plan {
 	return { ...plan, width, height };
 }
 
-/** Neuve's review lane colours, when its theme provides them, for anything that draws a lane. */
-export const REVIEW_LANE_COLORS = cn(
-	"[--review-req:var(--nv-req,#c63d8e)] [--review-req-ink:var(--nv-req-fg,#ac2973)] [--review-sug:var(--nv-sug,#ad7c1c)] [--review-agt:var(--nv-agt,#148252)] [--review-sta:var(--nv-sta,#78736a)] [--review-live:var(--nv-gold,#b8860b)]",
-	"dark:[--review-req:var(--nv-req,#e680c5)] dark:[--review-req-ink:var(--nv-req-fg,#efb1dc)] dark:[--review-sug:var(--nv-sug,#e2ca5e)] dark:[--review-agt:var(--nv-agt,#44be82)] dark:[--review-sta:var(--nv-sta,#9a9488)] dark:[--review-live:var(--nv-gold,#e2ca5e)]",
-);
+/** Neuve's review lane colours, for anything that draws a lane. */
+export const REVIEW_LANE_COLORS =
+	"[--review-req:var(--nv-req)] [--review-req-ink:var(--nv-req-fg)] [--review-sug:var(--nv-sug)] [--review-agt:var(--nv-agt)] [--review-sta:var(--nv-sta)] [--review-live:var(--nv-sug)]";
 
 const LANES = [
 	{ key: "humanRequired", label: "Human-required", color: "var(--review-req)", shape: "required" },
@@ -467,7 +465,7 @@ function Stages({ item }: { item: Extract<Item, { kind: "stages" }> }) {
 						/>
 						<span
 							className={cn(
-								"truncate text-[11px] leading-4",
+								"truncate text-xs leading-4",
 								done || live || halt ? "text-foreground" : "text-muted-foreground",
 							)}
 						>
@@ -529,7 +527,7 @@ function Body({ item }: { item: Item }) {
 		case "working":
 			return (
 				<p className="flex items-center gap-2 text-xs leading-4 text-muted-foreground">
-					<IconLoader className="size-3.5 shrink-0 motion-safe:animate-spin" aria-hidden />
+					<Spinner />
 					<span className="min-w-0 truncate">{item.text}</span>
 				</p>
 			);
@@ -634,7 +632,7 @@ function FooterView({ footer }: { footer: Footer }) {
 			style={footer.inline ? undefined : { blockSize: footer.statusHeight }}
 		>
 			{footer.busy && (
-				<IconLoader className="mt-px size-3 shrink-0 motion-safe:animate-spin" aria-hidden />
+				<Spinner className="mt-px size-3" />
 			)}
 			<span className={cn("min-w-0", footer.inline && "truncate")}>{footer.status}</span>
 		</p>
@@ -680,7 +678,7 @@ export function ReviewCard({ view, width }: { view: ReviewCardView; width: numbe
 					<>
 						<span className="min-w-0 truncate">{plan.title}</span>
 						{plan.badge && (
-							<span className="shrink-0 rounded-full bg-muted px-1.5 text-[10px] leading-4 font-normal text-muted-foreground">
+							<span className="shrink-0 rounded-full bg-muted px-1.5 text-xs leading-4 font-normal text-muted-foreground">
 								{plan.badge}
 							</span>
 						)}

@@ -29,11 +29,11 @@ function MessageToolbarButton(
 			{...props}
 			type={type}
 			variant="ghost"
-			size="icon-xs"
+			size="icon-sm"
 			aria-pressed={active || undefined}
 			title={title || label}
 			className={cn(
-				"duration-75 hover:bg-secondary/70 active:scale-95 aria-pressed:bg-secondary aria-pressed:text-foreground",
+				"duration-75 hover:bg-secondary/70 aria-pressed:bg-secondary aria-pressed:text-foreground",
 				!destructive && "text-muted-foreground",
 				destructive
 					&& "text-destructive hover:bg-destructive/10 hover:text-destructive",

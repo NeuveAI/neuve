@@ -50,7 +50,7 @@ function text(model: Model) {
 	return [model.name, model.id, model.vendor].filter(Boolean).join(" ");
 }
 
-const TRIGGER = { composer: "h-6.5 px-2", line: "h-5 px-1 text-xs" };
+const TRIGGER = { composer: "h-6 px-2", line: "h-6 px-1 text-xs" };
 
 /** The one model and effort picker: the composer's, and an agent's line's. */
 export function ModelPicker(
@@ -84,7 +84,7 @@ export function ModelPicker(
 						)}
 					>
 						<span className="truncate">{level.name}</span>
-						<IconChevronDownMicro className="size-3 transition-transform duration-150 group-data-[popup-open]/button:scale-y-[-1]" />
+						<IconChevronDownMicro className="size-3 transition-transform duration-150 motion-reduce:transition-none group-data-[popup-open]/button:scale-y-[-1]" />
 					</DropdownMenuTrigger>
 					<DropdownMenuContent align="start" sideOffset={6} className="min-w-36">
 						<DropdownMenuGroup>
@@ -200,11 +200,11 @@ function ModelMenu(
 					showTrigger={false}
 					className={cn(
 						!keys
-							&& "has-[[data-slot=input-group-control]:focus-visible]:border-inherit has-[[data-slot=input-group-control]:focus-visible]:ring-0",
+							&& "has-[[data-slot=input-group-control]:focus-visible]:outline-none",
 					)}
 				/>
 				<ComboboxEmpty>No models found</ComboboxEmpty>
-				<ComboboxList className="scrollbar-muted max-h-56">
+				<ComboboxList className="max-h-56">
 					{item => (
 						<ComboboxItem
 							key={item.id}

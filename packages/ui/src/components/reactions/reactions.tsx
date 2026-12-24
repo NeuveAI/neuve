@@ -165,11 +165,11 @@ function Reactions(
 									aria-pressed={mine}
 									onClick={() => onReact?.(emoji)}
 									className={cn(
-										"relative h-5.5 shrink-0 rounded-full text-xs leading-none flex items-center justify-center gap-1 transition-[margin-left,margin-right,background-color] duration-200",
+										"relative h-5.5 shrink-0 rounded-full text-xs leading-none flex items-center justify-center gap-1 transition-[margin-left,margin-right,background-color] duration-200 motion-reduce:transition-colors",
 										i > 0 && stack(shown[i - 1]!.count, right),
 										size(count),
 										mine
-											? "border border-[oklch(from_var(--success)_l_calc(c_*_0.5)_h_/_0.6)] bg-[oklch(from_color-mix(in_oklch,var(--success)_22%,var(--background))_calc(l_+_0.03)_c_h)] hover:bg-[oklch(from_color-mix(in_oklch,var(--success)_30%,var(--background))_calc(l_+_0.03)_c_h)]"
+											? "border border-success bg-(--nv-own) hover:bg-(--nv-own)"
 											: "border border-border bg-muted hover:bg-secondary",
 									)}
 								/>
@@ -189,7 +189,7 @@ function Reactions(
 									type="button"
 									aria-label={`${total} more reactions`}
 									className={cn(
-										"relative h-5.5 min-w-5.5 px-1.5 rounded-full bg-muted hover:bg-secondary text-xs font-semibold text-muted-foreground tabular-nums flex items-center justify-center transition-[margin-left,margin-right,background-color] duration-200",
+										"relative h-5.5 min-w-5.5 px-1.5 rounded-full bg-muted hover:bg-secondary text-xs font-semibold text-muted-foreground tabular-nums flex items-center justify-center transition-[margin-left,margin-right,background-color] duration-200 motion-reduce:transition-colors",
 										stack(shown.at(-1)?.count || 1, right),
 									)}
 								/>
@@ -210,7 +210,7 @@ function Reactions(
 												key={`${reaction.emoji}-${reaction.from}`}
 												type="button"
 												onClick={() => onReact?.(reaction.emoji)}
-												className="flex items-center gap-1.5 rounded-sm px-1.5 py-1 text-left text-xs outline-none hover:bg-secondary focus-visible:bg-secondary"
+												className="flex items-center gap-1.5 rounded-sm px-1.5 py-1 text-left text-xs -outline-offset-2 hover:bg-secondary"
 											>
 												<span className="flex size-5 items-center justify-center rounded-full bg-muted">
 													<EmojiGlyph emoji={reaction.emoji} />

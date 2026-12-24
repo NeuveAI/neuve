@@ -34,21 +34,21 @@ function Badge({
 			className={cn(
 				"group/badge relative inline-grid contain-layout",
 				"[--s:7px] [--g:calc(var(--s)*0.375)] [--f:calc(var(--s)*0.125)] [--c:calc(var(--s)/2)] [--r:calc(var(--c)+var(--g))]",
-				"[--badge-color:var(--color-accent)]",
+				"[--badge-color:var(--accent)]",
 				className,
 			)}
 			{...props}
 		>
 			<span
-				className="mask-[radial-gradient(circle_var(--mask-r)_at_top_var(--c)_right_var(--c),transparent_calc(100%-var(--f)),black_100%)] transition-[--mask-r] duration-350 ease-spring"
+				className="mask-[radial-gradient(circle_var(--mask-r)_at_top_var(--c)_right_var(--c),transparent_calc(100%-var(--f)),black_100%)] transition-[--mask-r] duration-350 ease-spring motion-reduce:transition-none"
 				style={{ "--mask-r": show ? "var(--r)" : "0px" } as CSSProperties}
 			>
 				{children}
 			</span>
 			<span
 				className={cn(
-					"absolute top-0 right-0 aspect-square rounded-full bg-(--badge-color) w-(--s) transition-[transform,opacity] duration-350 ease-spring",
-					animate && "animate-[badge-pulse_1.4s_cubic-bezier(.45,0,.55,1)_infinite]",
+					"absolute top-0 right-0 aspect-square rounded-full bg-(--badge-color) w-(--s) transition-[transform,opacity] duration-350 ease-spring motion-reduce:transition-none",
+					animate && "motion-safe:animate-[badge-pulse_1.4s_cubic-bezier(.45,0,.55,1)_infinite]",
 				)}
 				style={{
 					transform: animate ? undefined : (show ? "scale(1)" : "scale(0.15)"),

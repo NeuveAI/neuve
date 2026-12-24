@@ -11,7 +11,7 @@ import {
 import { IconSidebar } from "@ace/ui/icons";
 
 const lead =
-	"shrink-0 rounded-none! rounded-tl-[calc(var(--r-window)-3px)]! active:not-aria-[haspopup]:translate-y-0! active:scale-95 [&[aria-expanded=true]:not(:hover)]:!bg-transparent electrobun-webkit-app-region-no-drag";
+	"shrink-0 rounded-none! rounded-tl-xl! active:not-aria-[haspopup]:translate-y-0! [&[aria-expanded=true]:not(:hover)]:!bg-transparent electrobun-webkit-app-region-no-drag";
 
 /** The channel's title bar: the sidebar toggle, then each top pane's tab strip in its column. */
 export function Bar({ children }: { children?: ReactNode }) {
@@ -19,7 +19,7 @@ export function Bar({ children }: { children?: ReactNode }) {
 	const right = useLayoutRight();
 
 	return (
-		<header className="relative col-[1/-1] grid h-8 shrink-0 items-center overflow-hidden border-b border-border text-sm font-medium text-foreground contain-style [grid-template-columns:subgrid] electrobun-webkit-app-region-drag">
+		<header className="[--focus-offset:-2px] relative col-[1/-1] grid h-8 shrink-0 items-center overflow-hidden border-b border-border text-sm font-medium text-foreground contain-style [grid-template-columns:subgrid] electrobun-webkit-app-region-drag">
 			<div className="absolute inset-y-0 left-0 z-20 flex w-8 shrink-0 items-center justify-center border-r border-border bg-background contain-strict">
 				<Button
 					type="button"
@@ -46,7 +46,7 @@ export function Bar({ children }: { children?: ReactNode }) {
 								aria-label="Toggle details sidebar"
 								aria-controls="channel-details"
 								aria-expanded={right.open}
-								className="shrink-0 rounded-none! rounded-tr-[calc(var(--r-window)-3px)]! text-muted-foreground electrobun-webkit-app-region-no-drag"
+								className="shrink-0 rounded-none! rounded-tr-xl! text-muted-foreground electrobun-webkit-app-region-no-drag"
 								onClick={() => right.setOpen((open) => !open)}
 							>
 								<IconSidebar className="size-4 rotate-180" aria-hidden />

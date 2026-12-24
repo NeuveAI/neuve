@@ -33,7 +33,6 @@
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
     "@vitejs/plugin-react": "5.1.4",
-    "@webgpu/types": "0.1.69",
     "@types/jsdom": "28.0.1",
     "eslint": "10.11.0",
     "jsdom": "26.1.0",

@@ -1,5 +1,5 @@
 import { type ComponentPropsWithRef, useEffect, useRef, useState } from "react";
-import { m as motion } from "motion/react";
+import { m as motion, useReducedMotion } from "motion/react";
 import { cn } from "../lib/utils";
 
 type Props = ComponentPropsWithRef<"span"> & {
@@ -68,11 +68,12 @@ function useLevels(analyser: AnalyserNode | null, bars: number, gain: number) {
 	return levels;
 }
 
-/** Animated audio waveform bars driven by an AnalyserNode. */
+/** Audio waveform bars driven by an AnalyserNode; under reduced motion they stand still. */
 function Waveform(
 	{ analyser = null, bars = 5, min = 4, max = 16, gain = 1.8, className, ref, ...props }: Props,
 ) {
-	let levels = useLevels(analyser, bars, gain);
+	let still = useReducedMotion();
+	let levels = useLevels(still ? null : analyser, bars, gain);
 	let mid = (bars - 1) / 2;
 
 	return (

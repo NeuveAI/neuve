@@ -141,7 +141,7 @@ function AccessToggle({ label, value, live, owner, pending, description, childre
 			<TooltipTrigger
 				render={
 					<span
-						className="inline-flex shrink-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
+						className="inline-flex shrink-0 rounded-md"
 						// A guest's button is disabled and takes no focus, so its reason opens from here by keyboard.
 						{...(!owner && { tabIndex: 0, role: "group", "aria-label": `${label}: ${state}` })}
 					>

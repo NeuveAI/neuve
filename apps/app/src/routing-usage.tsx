@@ -1,6 +1,6 @@
 import { useId, useMemo, useState } from "react";
 
-import { Button, Popover, PopoverPopup, PopoverPortal, PopoverPositioner, PopoverTrigger } from "@ace/ui";
+import { Button, Popover, PopoverPopup, PopoverPortal, PopoverPositioner, PopoverTrigger, Spinner } from "@ace/ui";
 import { IconChevronRight, IconListFilter, IconRotate, IconX } from "@ace/ui/icons";
 import type { RouteDecision, RoutingModel, RoutingUsage, RoutingUsageRow } from "@ace/host/protocol";
 
@@ -189,7 +189,7 @@ export function UsageView({ usage, error, busy, offline, reload, models, onConne
 					</PopoverPortal>
 				</Popover>
 				<Button variant="ghost" size="icon" className="@max-md:size-8" aria-label={refresh} title={refresh} disabled={busy || offline} onClick={reload}>
-					<IconRotate aria-hidden className={busy ? "motion-safe:animate-spin" : ""} />
+					{busy ? <Spinner /> : <IconRotate aria-hidden />}
 				</Button>
 			</div>
 			<div className="w-full min-w-0 text-xs tabular-nums">
@@ -298,7 +298,7 @@ function Summary({ sum, gaps }: { sum: Totals; gaps: readonly Gap[] }) {
 			<div className="grid gap-x-4 gap-y-3 text-muted-foreground @md:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]" aria-live="polite">
 				<div className="flex flex-col gap-1">
 					<p>Tokens</p>
-					<p className="text-2xl font-semibold tracking-tight text-foreground" title={unknown ? undefined : exact.format(sum.tokens)}>
+					<p className="text-xl font-semibold tracking-tight text-foreground" title={unknown ? undefined : exact.format(sum.tokens)}>
 						{unknown ? NO_COUNT : sum.tokens >= 1_000_000 ? compact.format(sum.tokens) : exact.format(sum.tokens)}
 					</p>
 					<p>{counted(sum).text}</p>
@@ -307,7 +307,7 @@ function Summary({ sum, gaps }: { sum: Totals; gaps: readonly Gap[] }) {
 				<div className="flex min-w-0 flex-col gap-1 @md:col-start-2 @md:row-span-2 @md:row-start-1">
 					<p>{headline.label}</p>
 					<div className="flex flex-wrap items-baseline gap-x-2">
-						<p className="text-2xl font-semibold tracking-tight break-all text-foreground">{headline.value}</p>
+						<p className="text-xl font-semibold tracking-tight break-all text-foreground">{headline.value}</p>
 						{!!priced && !!sum.tokens && coverage < 100 && <span>{percent}% of tokens priced</span>}
 					</div>
 					{!!priced && <p>{kind}{!!covered && !!excluded && ` · ${compact.format(covered)} tokens`}</p>}
@@ -317,7 +317,7 @@ function Summary({ sum, gaps }: { sum: Totals; gaps: readonly Gap[] }) {
 					type="button"
 					aria-expanded={expanded}
 					onClick={() => setExpanded(!expanded)}
-					className="flex min-h-6 w-fit flex-wrap items-center gap-x-1.5 rounded text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring @md:col-start-1 @md:row-start-2 @md:-mt-3"
+					className="flex min-h-6 w-fit flex-wrap items-center gap-x-1.5 rounded-sm text-foreground hover:underline @md:col-start-1 @md:row-start-2 @md:-mt-3"
 				>
 					Breakdown
 					{gaps.length > 0 && (
@@ -365,7 +365,7 @@ function Ledgers({ lines, count, all, setAll, series, measure, open, setOpen, se
 	const largest = value(lines[0]!.totals);
 	return (
 		<section aria-label="Usage by model" className="flex flex-col">
-			<div className={`${COLUMNS} border-b border-border pb-1.5 text-[11px] text-muted-foreground`}>
+			<div className={`${COLUMNS} border-b border-border pb-1.5 text-xs text-muted-foreground`}>
 				<span className="pl-5">Model</span>
 				<span className="hidden @md:block" />
 				<span className="text-right">Tokens<span className="@md:hidden"> / Cost</span></span>
@@ -391,13 +391,13 @@ function Ledgers({ lines, count, all, setAll, series, measure, open, setOpen, se
 							onPointerLeave={() => setFocus()}
 							onFocus={(event) => { if (event.target.matches(":focus-visible")) setFocus(key); }}
 							onBlur={() => setFocus()}
-							className={`${COLUMNS} group min-h-11 w-full py-1 text-left outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50 @md:min-h-[35px]`}
+							className={`${COLUMNS} group min-h-11 w-full py-1 text-left hover:bg-muted/50 @md:min-h-[35px] -outline-offset-2`}
 						>
 							<span className="row-span-2 flex min-w-0 items-center gap-2 @md:row-span-1">
 								<IconChevronRight aria-hidden className={`size-3 shrink-0 text-muted-foreground group-hover:text-foreground ${expanded ? "rotate-90" : ""}`} />
-								<span aria-hidden data-series={key} className="size-2 shrink-0 rounded-[2px]" style={{ backgroundColor: color }} />
+								<span aria-hidden data-series={key} className="size-2 shrink-0 rounded-full" style={{ backgroundColor: color }} />
 								<span className="flex min-w-0 flex-col gap-x-2 @lg:flex-row @lg:items-baseline">
-									<span className="truncate text-[13px] font-medium" title={name}>{name}</span>
+									<span className="truncate text-ui font-medium" title={name}>{name}</span>
 									<span className="shrink-0 text-muted-foreground">{stats}</span>
 								</span>
 							</span>

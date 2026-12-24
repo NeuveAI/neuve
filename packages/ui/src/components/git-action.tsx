@@ -4,7 +4,7 @@ import { cn } from "../lib/utils";
 import { Button } from "../ui/button";
 import { DropdownMenuItem } from "../ui/dropdown-menu";
 import { SplitButton } from "../ui/split-button";
-import { LoadingSpinner } from "./session-item/session-item-loading";
+import { Spinner } from "../ui/spinner";
 
 type Icon = ComponentType<{ className?: string }>;
 
@@ -37,7 +37,7 @@ export function GitActionButton({ action, variant, className, primaryClassName }
 			{pending
 				? (
 					<span className="grid size-4 shrink-0 place-items-center text-muted-foreground">
-						<LoadingSpinner />
+						<Spinner />
 					</span>
 				)
 				: <Glyph className={cn("size-4 shrink-0", tone || "text-muted-foreground")} aria-hidden />}

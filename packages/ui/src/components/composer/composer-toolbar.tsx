@@ -139,7 +139,7 @@ function ComposerToolbar({ className, disabled, value, onAction }: Props) {
 			<div
 				data-axis="x"
 				className={cn(
-					"scroll-fade scrollbar-none w-full min-w-0 py-0.5 -my-0.5",
+					"scroll-fade scrollbar-none w-full min-w-0 py-0.5 -my-0.5 [--focus-offset:-2px]",
 					className,
 				)}
 			>

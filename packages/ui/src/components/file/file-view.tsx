@@ -9,7 +9,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
 
 import { FilePath } from "../file-path/file-path";
 import { FileTree } from "../file-tree/file-tree";
-import { IconFileTree, IconLoader } from "../../icons";
+import { IconFileTree } from "../../icons";
+import { Spinner } from "../../ui/spinner";
 
 type FileViewProps = Omit<ComponentPropsWithRef<"section">, "children"> & {
 	path: string;
@@ -94,7 +95,7 @@ function FileContent(
 				role="status"
 				aria-label={`Loading ${path}`}
 			>
-				<IconLoader className="size-4 animate-spin" aria-hidden />
+				<Spinner className="size-4" />
 			</div>
 		)
 		: error || empty
@@ -128,7 +129,7 @@ function FileBrowser(
 				role="status"
 				aria-label="Loading file tree"
 			>
-				<IconLoader className="size-4 animate-spin" aria-hidden />
+				<Spinner className="size-4" />
 			</div>
 		)
 		: treePaths?.length

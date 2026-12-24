@@ -778,7 +778,7 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 					type="button"
 					aria-expanded={more}
 					onClick={() => setMore((value) => !value)}
-					className="self-start text-xs text-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/50"
+					className="self-start text-xs text-foreground underline-offset-2 hover:underline"
 				>
 					{more ? "Hide review and pricing" : "Review and pricing"}
 				</button>
