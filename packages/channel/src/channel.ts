@@ -173,7 +173,7 @@ export type Options = ModelSettingsOptions & {
 	 * The lane a forked channel's root chat starts in, recorded only in the commit that creates the
 	 * root chat, so reopening never moves a chat that has since switched lanes.
 	 */
-	lane?: { name: string; path: string; base: string; hostCreated?: true };
+	lane?: { name: string; path: string; base: string; hostCreated?: boolean };
 	/**
 	 * For a copy restored into another project: every chat moves to the project checkout and the
 	 * original's lanes, which are worktrees of the original project, are forgotten before work resumes.
@@ -525,8 +525,8 @@ export class Channel {
 			...(lane
 				? {
 					init: async (tx, chat) => {
-						const { name, ...assigned } = lane;
-						(await tx.doc(LanesDoc)).lanes[name] = { chat, ...assigned };
+						const { name, hostCreated, ...assigned } = lane;
+						(await tx.doc(LanesDoc)).lanes[name] = { chat, ...assigned, ...(hostCreated && { hostCreated }) };
 					},
 				}
 				: {}),
@@ -1784,14 +1784,17 @@ export class Channel {
 		const recorded = lanes[name];
 		if (cwd !== this.#options.project) {
 			const [laneName, lane] = Object.entries(lanes).find(([, value]) => value.chat === chat && value.path === cwd) ?? [];
-			if (!laneName || !lane || (laneName === name && !lane.hostCreated)) return;
+			if (!laneName || !lane) return;
+			const start = this.#options.lane;
+			const fork = start?.hostCreated && start.name === laneName && start.path === cwd;
+			if (laneName === name && !lane.hostCreated && !fork) return;
 			const exists = await this.#options.env(cwd).exists(cwd, callContext);
 			if (!exists.ok) throw exists.error;
 			if (exists.value) return;
-			if (laneName !== name) {
+			if (laneName !== name || fork) {
 				// Archive removed a lane the chat started; it comes back from its branch, with its saved work.
 				// The host refuses a folder it doesn't own, such as a worktree the channel was given.
-				const restored = await host.worktree(laneName, undefined, lane).catch(error => {
+				const restored = await host.worktree(laneName, undefined, fork ? { ...lane, hostCreated: true } : lane).catch(error => {
 					if (!(error instanceof ForeignLaneError)) throw error;
 					this.#log("warn", "chat.lane.kept", { chat, path: cwd, ...failure(error) });
 				});

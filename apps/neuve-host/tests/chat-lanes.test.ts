@@ -1,7 +1,7 @@
 import "./fixtures/memory-secrets";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { existsSync, readdirSync, writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
@@ -123,6 +123,28 @@ test("prune leaves a worktree draft and only a confirmed purge snapshots it, kee
 	expect(catalog.read(record.id).archived).toBeUndefined();
 	expect(git(project, "show", `refs/neuve/snapshots/${branch}:draft`)).toBe("unsaved");
 	expect(git(project, "rev-parse", `refs/neuve/snapshots/${branch}^`)).toBe(git(project, "rev-parse", branch));
+});
+
+test.skipIf(process.getuid?.() === 0)("a purge that only partly removes the worktree keeps its draft in Git", async () => {
+	const { record, project } = await local();
+	const { path, branch } = owned(record);
+	await writeFile(join(path, "a-draft"), "unsaved");
+	const cache = join(path, "zz-cache");
+	await mkdir(cache);
+	await writeFile(join(cache, "read-only"), "ignored");
+	await writeFile(join(path, ".gitignore"), "zz-cache/\n");
+	const { key } = (await mapped()).worktrees[0]!;
+	await chmod(cache, 0o500);
+	try {
+		const result = await cleanup([key], "purge");
+		expect(existsSync(join(cache, "read-only"))).toBe(true);
+		expect(git(project, "worktree", "list", "--porcelain")).not.toContain(path);
+		expect(git(project, "show", `refs/neuve/snapshots/${branch}:a-draft`)).toBe("unsaved");
+		expect(result.kept[0]?.reason).toContain("saved in Git");
+		expect(result.kept[0]?.reason).toContain("remaining folder");
+	} finally {
+		if (existsSync(cache)) await chmod(cache, 0o700);
+	}
 });
 
 test("changed, busy, replaced and locked worktrees survive cleanup even after being selected", async () => {
@@ -1129,6 +1151,25 @@ test("archive keeps lanes paused in a cherry-pick or revert series, or a stopped
 		expect(existsSync(git(path, "rev-parse", "--path-format=absolute", "--git-path", state))).toBe(true);
 	}
 });
+
+for (const name of ["work", `chat-${ROOT_CONVERSATION_ID}`]) {
+	for (const action of ["archive", "delete"] as const) {
+		for (const dirty of [false, true]) test(`${action} removes an older fork’s ${dirty ? "edited" : "clean"} ${name} worktree and keeps its branch`, async () => {
+			const { record, project } = await local();
+			const path = join(catalog.paths(record.id).lanes, name), branch = `${record.prefix}/${name}`;
+			git(project, "worktree", "add", "-b", branch, path, "HEAD");
+			const base = git(project, "rev-parse", "HEAD");
+			catalog.write({ ...record, lane: { name, path, base } });
+			if (dirty) await writeFile(join(path, "draft"), "unsaved");
+			expect((await mapped()).worktrees[0]).toMatchObject({ state: "ready", path, branch });
+			if (action === "archive") await archive(record.id, true);
+			else await remove(record.id);
+			expect(existsSync(path)).toBe(false);
+			expect(git(project, "rev-parse", `refs/heads/${branch}`)).toBe(base);
+			if (dirty) expect(git(project, "show", `refs/neuve/snapshots/${branch}:draft`)).toBe("unsaved");
+		});
+	}
+}
 
 test("deleting a fork removes only the worktree the host made for the fork", async () => {
 	const place = await setup();

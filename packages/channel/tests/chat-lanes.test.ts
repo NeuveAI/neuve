@@ -311,6 +311,27 @@ test("a legacy checkout root migrates, but a valid explicit external cwd is unto
 	expect(run.calls).toHaveLength(1);
 });
 
+test("a fork made before chats recorded ownership restores its draft from the host’s lane record", async () => {
+	const run = await setup(), { fixture } = run;
+	const chat = ROOT_CONVERSATION_ID;
+	const name = `chat-${chat}`, path = join(fixture.lanes, name), base = "refs/heads/main";
+	git(fixture.project, "worktree", "add", "-b", `one/${name}`, path, "HEAD");
+	await run.harness.commit(async tx => {
+		(await tx.doc(LanesDoc)).lanes[name] = { chat, path, base };
+		await configure(tx, chat, { cwd: path });
+	}, context);
+	await fixture.channel.close();
+	await writeFile(join(path, "notes.txt"), "older fork");
+	saveAndRemove(fixture, path, `refs/neuve/snapshots/one/${name}`);
+	fixture.options.lane = { name, path, base, hostCreated: true };
+	await fixture.open();
+	fixture.script(fauxAssistantMessage("Back"));
+	await ask(fixture);
+	expect(await cwd(run)).toBe(path);
+	expect(await readFile(join(path, "notes.txt"), "utf8")).toBe("older fork");
+	expect(git(fixture.project, "for-each-ref", "refs/neuve/snapshots/").trim()).toBe("");
+});
+
 test("an explicit lane named chat-* is left alone even when its name matches automatic placement", async () => {
 	const run = await setup(), chat = ROOT_CONVERSATION_ID;
 	await run.harness.commit(async tx => {

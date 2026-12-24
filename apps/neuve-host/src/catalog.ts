@@ -346,6 +346,11 @@ export function read(id: string): Listing {
 			`Channel ${id} uses catalog version ${record.version}. Open it with a compatible Neuve build.`,
 		);
 	}
+	// Before forks recorded ownership, only the host could create a starting checkout in a new channel's private folder.
+	if (record.lane && record.lane.hostCreated === undefined) {
+		const { lanes, base } = paths(record);
+		record.lane.hostCreated = record.lane.path === join(lanes ?? join(base, "lanes"), record.lane.name);
+	}
 	if (record.version === 2) return record as Listing;
 	// Older channels retain both their chosen name and their existing lane branch prefix.
 	return { ...record, version: 2, prefix: record.name, named: true };

@@ -452,8 +452,15 @@ async function disposeLane(record: catalog.Listing, { name, path, branch, locked
 	const snapshot = status.stdout.trim() ? await snapshotLane(record.project, path, branch, ref) : undefined;
 	const removed = await git(record.project, ["worktree", "remove", ...(snapshot ? ["--force"] : []), "--", path], visible);
 	if (removed.status !== 0) {
-		// The work is still in the lane, so its snapshot is not needed.
-		if (snapshot) await git(record.project, ["update-ref", "-d", ref, snapshot]);
+		if (snapshot) {
+			// Git can forget a worktree and delete part of it even when removal fails.
+			const intact = await verifyWorktree(record.project, path, branch).then(
+				async () => (await git(path, ["diff", "--quiet", snapshot, "--"])).status === 0,
+				() => false,
+			);
+			if (!intact) throw new Error(`The draft is saved in Git at ${ref}. Check the remaining folder at ${path} and move any files you need before clearing it.`);
+			await git(record.project, ["update-ref", "-d", ref, snapshot]);
+		}
 		throw new Error((removed.stderr || removed.stdout).trim() || "Git could not remove the work lane");
 	}
 	if (existsSync(path)) throw new Error("Git reported removal but the work lane folder remains");
@@ -495,7 +502,9 @@ async function snapshotLane(project: string, path: string, branch: string, ref: 
 		const commit = await run(path, ["commit-tree", tree, "-p", "HEAD", "-m", `Snapshot of ${branch} before its lane was removed`],
 			["user.name=Neuve", "user.email=neuve@localhost"]);
 		// Created only when absent, so an earlier snapshot that was never restored is not replaced.
-		await run(project, ["update-ref", ref, commit, ""]);
+		if ((await git(project, ["update-ref", ref, commit, ""])).status !== 0) {
+			throw new Error(`Git could not save the draft. Check for an earlier snapshot at ${ref}. The worktree was kept.`);
+		}
 		if (await run(project, ["rev-parse", "--verify", ref]) !== commit) throw new Error("The lane's snapshot was not saved");
 		return commit;
 	} finally {

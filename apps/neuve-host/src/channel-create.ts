@@ -72,7 +72,7 @@ export async function lane(
 export async function assign(record: catalog.Listing, requested: LaneAssignment): Promise<catalog.Listing> {
 	try {
 		const assigned = await lane(record, requested);
-		catalog.write({...record, lane: assigned});
+		catalog.write({ ...record, lane: { ...assigned, hostCreated: false } });
 		return catalog.read(record.id);
 	} catch (error) {
 		catalog.remove(record.id);
