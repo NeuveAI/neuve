@@ -985,15 +985,17 @@ test.each(["finished", "earlier move", "pruned move", "lane with submodule", "pr
 	if (scenario === "changed submodule") {
 		const tree = git(project, "rev-parse", `${sent}^{tree}`);
 		git(project, "branch", "unrelated", git(project, ...user, "commit-tree", tree, "-m", "same files without the sent history"));
+		await expect(remove(record.id)).rejects.toThrow("nested repository");
+		expect(git(project, "rev-parse", refs.work)).toBe(sent);
+		git(lane.path, ...user, "commit", "-qam", "finish only the host file");
+		git(project, "merge", "--ff-only", lane.branch);
 		await expect(remove(record.id)).rejects.toThrow("submodule");
 		expect(git(project, "rev-parse", refs.work)).toBe(sent);
-		git(lane.path, "add", file);
-		git(lane.path, "update-index", "--cacheinfo", `160000,${lane.base},graph`);
-		git(lane.path, ...user, "commit", "-qm", "also update the link");
-		expect(git(lane.path, "rev-parse", "HEAD^{tree}")).toBe(tree);
-		await writeFile(join(lane.path, file), "finished");
-		git(lane.path, ...user, "commit", "-qam", "finish after the link change");
-		git(project, "merge", "--ff-only", lane.branch);
+		git(project, "update-index", "--cacheinfo", `160000,${lane.base},graph`);
+		git(project, ...user, "commit", "-qm", "also update the link");
+		expect(git(project, "rev-parse", "HEAD^{tree}")).toBe(tree);
+		await writeFile(join(project, file), "finished");
+		git(project, ...user, "commit", "-qm", "finish after the link change", "--", file);
 		await remove(record.id);
 		expect(catalog.owns(record.id)).toBe(false);
 		expect(git(project, "rev-parse", "HEAD:graph")).toBe(lane.base);
