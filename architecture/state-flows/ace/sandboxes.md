@@ -52,9 +52,12 @@ flowchart TD
     M["Approved plan waiting for Agent access"] -->|Sharing ends while paused| N["Keep the pending brief"]
     N -->|Operator resumes sandboxes| O["Wake the worker if needed and send the brief once"]
     B -->|Sandbox| E["Record the store with the channel"]
-    E -->|Chat requests work| F{"Guest already running?"}
+    E -->|Chat requests work| F{"Guest connected and running?"}
     F -->|Yes| G["Continue the run"]
-    F -->|No| H["Check the disk and any budget"]
+    F -->|New or stopped| H["Check the disk and any budget"]
+    F -->|Running without a connection| R["Check usage including this guest"]
+    R -->|Over budget or unverifiable| D
+    R -->|Admitted| G
     H -->|Missing storage, unknown usage with a limit, or full| D
     H -->|Space available| I["Resume or create a guest"]
     I -->|New guest| K["Place its disk and measure again"]
@@ -64,6 +67,7 @@ flowchart TD
     M -->|Within budget| G
     M -->|Over budget or unverifiable| J
     I -->|Resume| G
+    J -->|Still running on retry| R
 ```
 
 | Stage | Receives | Produces | Passes on | What changes the path |
@@ -74,7 +78,7 @@ flowchart TD
 | Reconcile | A shared reading taken while guests start or disappear | A fresh reading if the new guest is missing | A budget check including that guest | Confirmed removals and disappearing cache files can be skipped. An unreadable guest leaves the total unknown. Its name alone cannot authorize cleanup |
 | Disconnect | A former storage folder is missing | The host checks guest records and clone lists | A usable budget if neither points to work on that drive | The current folder must still be available. Each earlier channel needs its own drive to start again |
 | Prepare | A new Apple guest and a selected volume | The initial disk copied into its private folder | A verified disk for the guest to use | During the copy, the initial disk counts once. The guest shows as starting even while the engine has stopped it |
-| Start | A stopped or new guest with an agent grant | A resumed or verified new guest | Its clone to the chat | A full or unverifiable budget blocks new starts and resumes. The chat receives the reason without the host path. An over-budget creation is undone before cloning. Running work continues |
+| Start | A stopped or new guest with an agent grant | A resumed or verified new guest | Its clone to the chat | A full or unverifiable budget blocks new starts and resumes. The chat receives the reason without the host path. The host tries to remove an over-budget guest before cloning. If it is still running on retry, the host rechecks usage including that guest before connecting. Running work continues |
 
 | Behaviour | How to reach it | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- | --- |
@@ -128,7 +132,7 @@ stateDiagram-v2
 | Reclaim | A verified guest and its managed paths | Removed count and reasons for any skips | The host clears the removed guest's clone list and push refusals. Saved commits return without being pushed | A kept guest retains its push decisions. Caches and ignored files are outside Git recovery |
 | Retry | A private folder left by a failed start or removal | The channel owner checks the engine and the state of the clone | A fresh start or the remaining cleanup | A partial copy cannot replace a live disk. A recorded clone, changed ownership or an unexpected link protects the guest from automatic removal |
 | Keep | Private files without a matching container or verified cleanup | Their location and size in the owner's view | A separate folder for the next guest | A failed delete or resumed guest cancels permission to remove its files. Cleanup cannot select these files. With the runtime and drive available, deletion checks only that channel and keeps it if the check fails or files remain |
-| Delete a channel with a missing drive | The host confirms channel deletion | [The teardown](../../../apps/neuve-host/src/isolate.ts) checks the host’s mirror against saved commits and drafts in the project. Matching files alone cannot account for a missing parent commit. Only a complete save releases the clone lists | A deleted channel no longer blocks other channels on a healthy drive | Archiving waits for the drive. A substituted folder or failed check keeps the channel. Files never sent to the host remain on the missing drive |
+| Delete a channel with a missing drive | The host confirms channel deletion | [The teardown](../../../apps/neuve-host/src/isolate.ts) checks the host’s mirror against saved commits and drafts in the project. An unchanged working tree counts only when the project holds its parent. At the commit ref the host checks the exact [teardown snapshot](../../../apps/neuve-host/src/isolate.ts) so that an empty user commit still counts as work. Only a complete save releases the clone lists | A deleted channel no longer blocks other channels on a healthy drive | Archiving waits for the drive. A substituted folder or failed check keeps the channel. Files never sent to the host remain on the missing drive |
 | Replace | The engine confirms a guest is missing | The host clears that guest's old clone list before starting a replacement | A separate list when a clone actually attaches | An interrupted replacement without clones can be retried. The earlier files stay available for recovery |
 
 | Behaviour | How to reach it | Shows it working | Shows it broken | Rests on |
