@@ -50,4 +50,3 @@ function Code({ source, language, className, ref, ...props }: CodeProps) {
 }
 
 export { Code };
-export type { CodeProps };

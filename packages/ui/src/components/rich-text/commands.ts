@@ -89,10 +89,6 @@ function findLink(state: EditorState) {
 	return found;
 }
 
-function getLink(state: EditorState) {
-	return findLink(state)?.href || null;
-}
-
 function getLinkInfo(state: EditorState) {
 	let range = findLink(state);
 	if (!range) return null;
@@ -289,7 +285,6 @@ export {
 	clearLink,
 	codeBlockRule,
 	exitCodeBlock,
-	getLink,
 	getLinkInfo,
 	markdownRules,
 	setLink,

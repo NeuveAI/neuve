@@ -46,4 +46,3 @@ function MessageToolbarButton(
 }
 
 export { MessageToolbarButton };
-export type { MessageToolbarButtonProps };

@@ -31,4 +31,4 @@ const glow = {
 	},
 } satisfies Record<GlowScheme, GlowPreset>;
 
-export { glow, type GlowPreset, type GlowScheme, type GlowTone };
+export { glow };

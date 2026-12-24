@@ -142,4 +142,4 @@ function Facepile({
 }
 
 export { Facepile };
-export type { Avatar as FacepileAvatar, Props as FacepileProps };
+export type { Avatar as FacepileAvatar };

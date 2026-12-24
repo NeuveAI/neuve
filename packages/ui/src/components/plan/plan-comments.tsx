@@ -58,7 +58,7 @@ const LINES = /^(\d+)-(\d+)$/;
 const SCROLL_MARGIN = 14;
 
 /** The plan file's lines a rendered block came from, as the plan view marks them. */
-export function blockLines(element: Element): [number, number] | undefined {
+function blockLines(element: Element): [number, number] | undefined {
 	let match = LINES.exec(element.getAttribute("data-lines") ?? "");
 	return match ? [Number(match[1]), Number(match[2])] : undefined;
 }

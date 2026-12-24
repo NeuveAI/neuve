@@ -1,4 +1,4 @@
-import { Schema } from "prosemirror-model";
+import { type Node, Schema } from "prosemirror-model";
 import { schema as base } from "prosemirror-markdown";
 
 const nodes = base.spec.nodes.update("hard_break", {
@@ -73,33 +73,6 @@ const nodes = base.spec.nodes.update("hard_break", {
 			avatar: (dom as HTMLElement).querySelector("img")?.getAttribute("src") || null,
 		}),
 	}],
-}).addBefore("text", "document", {
-	group: "inline",
-	inline: true,
-	atom: true,
-	selectable: false,
-	leafText: (node) => `&${node.attrs.name}`,
-	attrs: {
-		uid: {},
-		name: {},
-	},
-	toDOM: (node) => [
-		"span",
-		{
-			class: "document-reference",
-			"data-document-uid": node.attrs.uid,
-			"data-document-name": node.attrs.name,
-		},
-		["span", { class: "document-reference-copy" }, "&"],
-		node.attrs.name,
-	],
-	parseDOM: [{
-		tag: "span[data-document-uid][data-document-name]",
-		getAttrs: (dom) => ({
-			uid: (dom as HTMLElement).getAttribute("data-document-uid"),
-			name: (dom as HTMLElement).getAttribute("data-document-name"),
-		}),
-	}],
 }).addBefore("text", "plan", {
 	group: "inline",
 	inline: true,
@@ -150,4 +123,20 @@ const marks = base.spec.marks
 
 const schema = new Schema({ nodes, marks });
 
-export { schema };
+type Saved = { type: string; attrs?: Record<string, unknown>; content?: Saved[]; marks?: unknown[] };
+
+function known(json: Saved): Record<string, unknown> {
+	if (!schema.nodes[json.type]) return { type: "text", text: `&${json.attrs?.name}`, marks: json.marks };
+	return json.content ? { ...json, content: json.content.map(known) } : json;
+}
+
+/**
+ * Read a document kept in browser storage or sent by another tab. An earlier version's can hold a
+ * reference type the schema no longer has, which ProseMirror refuses; it reads as the text it
+ * showed, `&name.md`.
+ */
+function readSaved(json: Record<string, unknown>): Node {
+	return schema.nodeFromJSON(known(json as Saved));
+}
+
+export { readSaved, schema };

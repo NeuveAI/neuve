@@ -7,7 +7,7 @@ export type ULID = string;
 /** UNIX seconds */
 export type UNIX = number;
 
-export type AgentMode = "interactive" | "plan" | "autopilot";
+type AgentMode = "interactive" | "plan" | "autopilot";
 
 export type AgentSelection = {
 	mode: AgentMode;
@@ -64,24 +64,7 @@ export type Event =
 	| Event.Neuve.Review.Told
 	| Event.Neuve.Plan.Card
 	| Event.Neuve.Build.Card
-	| Event.Document
-	| Event.Exec
-	| Event.Exec.Abort
-	| Event.User.Join
-	| Event.User.Leave
-	| Event.ReviewNewCommits
-	| Event.Git.Commit
-	| Event.Git.PR.New
-	| Event.Git.PR.State
-	| Event.Git.PR.Edit
-	| Event.Git.PR.Review
-	| Event.Git.PR.Comment
-	| Event.Git.PR.ReviewComment
-	| Event.Git.Issue.New
-	| Event.Git.Issue.Comment
-	| Event.Git.Issue.State
-	| Event.Call.Start
-	| Event.Call.End;
+	| Event.ReviewNewCommits;
 
 export namespace Event {
 	export type ReviewNewCommits = KIND<"neuve:review:new-commits"> & {
@@ -121,14 +104,6 @@ export namespace Event {
 			credit?: string;
 		};
 	}
-
-	export type Document = KIND<"document"> & {
-		sender: Event.Sender;
-		name: string;
-		aliases?: string[];
-		format: "markdown";
-		content: string;
-	};
 
 	export type Message =
 		& KIND<"message">
@@ -180,119 +155,6 @@ export namespace Event {
 			display?: string;
 			emoji: string;
 		};
-	}
-
-	export namespace User {
-		export type Join = KIND<"user:join"> & { sender: Event.Sender.User };
-		export type Leave = KIND<"user:leave"> & { sender: Event.Sender.User };
-	}
-
-	export type Exec = KIND<"exec"> & {
-		sender: Event.Sender.User;
-		input: string;
-		cwd?: string;
-		pid?: number;
-		stdout?: string;
-		stderr?: string;
-		exitCode?: number | string;
-		executionTimeMs?: number | string;
-	};
-
-	export namespace Exec {
-		export type Abort = KIND<"exec:abort"> & {
-			sender: Event.Sender.User;
-			target: Pick<Exec, "uid" | "input">;
-		};
-	}
-
-	export namespace Git {
-		/** @example "#42" */
-		export type PRID = `#${number}`;
-
-		export type Commit = KIND<"git:commit"> & {
-			sha: string;
-			message: string;
-			authors: string[];
-		};
-
-		export namespace PR {
-			export type New = KIND<"git:pr:new"> & {
-				pr: PRID;
-				url: string;
-				title: string;
-				draft: boolean;
-			};
-
-			export type State = KIND<"git:pr:state"> & {
-				pr: PRID;
-				value: "open" | "closed" | "merging" | "merged" | "draft" | "ready";
-			};
-
-			export type Edit = KIND<"git:pr:edit"> & {
-				pr: PRID;
-				title?: string;
-				body?: string;
-			};
-
-			export type Review = KIND<"git:pr:review"> & {
-				pr: PRID;
-				action: "approved" | "commented" | "changes_requested" | "dismissed";
-				review_id: number;
-				reviewer: string;
-				body?: string;
-			};
-
-			export type Comment = KIND<"git:pr:comment"> & {
-				pr: PRID;
-				url?: string;
-				comment_id: number;
-				author: string;
-				body: string;
-			};
-
-			/** An inline review comment anchored to the diff. */
-			export type ReviewComment = KIND<"git:pr:review:comment"> & {
-				pr: PRID;
-				url?: string;
-				comment_id: number;
-				author: string;
-				body: string;
-				path: string;
-				line?: number;
-				diff_hunk?: string;
-				in_reply_to?: number;
-			};
-		}
-
-		export namespace Issue {
-			export type New = KIND<"git:issue:new"> & {
-				/** @example "#12" */
-				issue: string;
-				url: string;
-				title: string;
-				author: string;
-				body?: string;
-			};
-
-			export type Comment = KIND<"git:issue:comment"> & {
-				issue: string;
-				url?: string;
-				comment_id: number;
-				author: string;
-				body: string;
-			};
-
-			export type State = KIND<"git:issue:state"> & {
-				issue: string;
-				url?: string;
-				value: "open" | "closed";
-			};
-		}
-	}
-
-	export namespace Call {
-		export type Start = KIND<"call:start"> & { sender: number };
-		export type End = KIND<"call:end"> & { sender: number };
 	}
 
 	export namespace Neuve.Plan {

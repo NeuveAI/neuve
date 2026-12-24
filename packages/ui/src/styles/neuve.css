@@ -121,16 +121,9 @@
 	--ring: var(--nv-focus);
 	--sidebar: var(--nv-raised);
 	--sidebar-foreground: var(--nv-ink);
-	--sidebar-primary: var(--nv-ink);
-	--sidebar-primary-foreground: var(--nv-bg);
 	--sidebar-accent: var(--nv-surface);
-	--sidebar-accent-foreground: var(--nv-ink);
-	--sidebar-border: var(--nv-line);
-	--sidebar-ring: var(--nv-focus);
 	--edge: rgb(28 26 22 / 0.14);
-	--badge: var(--nv-accent);
 	--shell-tint: 243 239 230;
-	--highlight: var(--nv-accent);
 	--selection: var(--nv-lit);
 	--code: var(--nv-raised);
 

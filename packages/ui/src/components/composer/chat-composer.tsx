@@ -62,10 +62,8 @@ import {
 	toggleUnderline,
 } from "../rich-text/commands";
 import {
-	type DocumentCandidate,
 	type Mention,
 	RichText,
-	type SlashCommand,
 } from "../rich-text/rich-text";
 import { schema } from "../rich-text/schema";
 import {
@@ -153,11 +151,8 @@ type Props = {
 	/** Storage scope for drafts and recalled messages. Defaults to the current pathname. */
 	scope?: string;
 	mentions?: Mention[];
-	/** Documents available for &name.md references. */
-	documents?: readonly DocumentCandidate[];
 	/** Enables the reserved Plan reference in & autocomplete. */
 	plan?: boolean;
-	commands?: SlashCommand[];
 	/** Available modes. Defaults to a single "chat" mode. */
 	modes?: Mode[];
 	/** Available models. Omit to hide the model picker. */
@@ -586,14 +581,12 @@ function presentation({
 	};
 }
 
-/** Opinionated chat composer: rich text, attachments, mentions, slash commands,
+/** Opinionated chat composer: rich text, attachments, mentions,
  * modes, models, and an optional microphone. */
 function useComposer({
 	scope,
 	mentions,
-	documents,
 	plan = false,
-	commands,
 	modes = DEFAULT_MODES,
 	models,
 	agents,
@@ -687,7 +680,6 @@ function useComposer({
 	let inputs = {
 		modes,
 		mentions,
-		documents,
 		plan,
 		onModeChange,
 		onModelChange,
@@ -810,7 +802,6 @@ function useComposer({
 			let doc = parse(
 				text,
 				latest.current.mentions,
-				latest.current.documents,
 				latest.current.plan,
 			);
 			let tr = v.state.tr.replaceWith(0, v.state.doc.content.size, doc.content);
@@ -1121,9 +1112,7 @@ function useComposer({
 
 	return {
 		mentions,
-		documents,
 		plan,
-		commands,
 		modes,
 		agents,
 		efforts,
@@ -1221,9 +1210,7 @@ function ChatComposer(props: Props) {
 		view,
 		draft,
 		mentions,
-		documents,
 		plan,
-		commands,
 		openLink,
 		change,
 		keydown,
@@ -1276,9 +1263,7 @@ function ChatComposer(props: Props) {
 						aria-label="Message"
 						defaultValue={draft.defaultValue}
 						mentions={mentions}
-						documents={documents}
 						plan={plan}
-						commands={commands}
 						onLink={openLink}
 						onChange={change}
 						onKeyDown={keydown}
