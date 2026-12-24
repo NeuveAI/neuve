@@ -20,11 +20,12 @@ document.documentElement.classList.toggle("dark", params.get("theme") === "dark"
 const USER = "vinicius@example.com";
 const name = (author: string) => author === USER ? "you" : author.split("@")[0]!;
 
-const STATES: { label: string; state: ApprovalRequest["state"]; error?: string; mayAnswer?: boolean; sending?: "allow" }[] = [
+const STATES: { label: string; state: ApprovalRequest["state"]; error?: string; mayAnswer?: boolean; sending?: "allow"; unreadable?: true }[] = [
 	{ label: "Waiting", state: { kind: "open" } },
 	{ label: "Sending", state: { kind: "open" }, sending: "allow" },
 	{ label: "Refused", state: { kind: "open" }, error: "This request closed when its turn ended." },
 	{ label: "May not answer", state: { kind: "open" }, mayAnswer: false },
+	{ label: "Can't be read", state: { kind: "open" }, unreadable: true },
 	{ label: "Allowed", state: { kind: "answered", by: USER, at: T + 60_000, decision: "allow" } },
 	{ label: "Denied", state: { kind: "answered", by: "alice@example.com", at: T + 60_000, decision: "deny" } },
 	{ label: "Turn ended", state: { kind: "closed", reason: "turn-ended" } },
@@ -56,7 +57,7 @@ function Grid() {
 			{cells.map(({ label, index, value }) => (
 				<Column key={label} label={label}>
 					<ApprovalCard
-						view={approvalView(request(index, value.state), name)}
+						view={approvalView({ ...request(index, value.state), ...(value.unreadable && { asked: { kind: "unrecognised" }, unreadable: true }) } as ApprovalRequest, name)}
 						mayAnswer={value.mayAnswer ?? true}
 						sending={value.sending}
 						error={value.error}

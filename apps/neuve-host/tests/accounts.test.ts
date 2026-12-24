@@ -96,7 +96,58 @@ for (const count of [7, 50])
     }
   });
 
-test("one malformed field among 50 additive approval requests is refused within 200 ms", () => {
+test("requests this app can't read are unreadable on their own, within 200 ms for 50", () => {
+  const open = (extra: object) => ({
+    ...approvalFrame(1).event.requests[0],
+    input: { command: "ls" },
+    asked: { kind: "command", command: "ls", folder: "/work" },
+    state: { kind: "open" },
+    ...extra,
+  });
+  const cannotRead = (state: object, rest = {}) => ({
+    ...open({ asked: { kind: "unrecognised" }, state, ...rest }),
+    unreadable: true,
+  });
+  const waiting = { kind: "open" };
+  const closed = { kind: "closed", reason: "runtime-resolved" };
+  const cases: [sent: unknown, read: unknown][] = [
+    [
+      open({ asked: { kind: "command", command: "ls", folder: "/", sudo: 1 } }),
+      cannotRead(waiting),
+    ],
+    [open({ asked: { kind: "added-later" } }), cannotRead(waiting)],
+    [open({ scope: "every channel" }), cannotRead(waiting)],
+    [open({ state: { kind: "open", until: 5 } }), cannotRead(waiting)],
+    [open({ state: { kind: "added-later" } }), cannotRead(waiting)],
+    [
+      open({
+        asked: { kind: "command", command: "ls", folder: "/", sudo: 1 },
+        state: closed,
+      }),
+      cannotRead(closed),
+    ],
+    [open({ state: { kind: "closed", reason: "later" } }), cannotRead(closed)],
+    [
+      null,
+      cannotRead(waiting, {
+        requestId: "unreadable-7",
+        callId: "unknown",
+        input: null,
+      }),
+    ],
+    [
+      [1],
+      cannotRead(waiting, {
+        requestId: "unreadable-8",
+        callId: "unknown",
+        input: null,
+      }),
+    ],
+    [
+      open({ requestId: 5 }),
+      cannotRead(waiting, { requestId: "unreadable-9" }),
+    ],
+  ];
   const frame = approvalFrame(50);
   const payload = JSON.stringify({
     ...frame,
@@ -109,9 +160,30 @@ test("one malformed field among 50 additive approval requests is refused within 
       })),
     },
   });
-  const started = performance.now();
-  expect(() => parseHostFrame(payload)).toThrow();
-  expect(performance.now() - started).toBeLessThan(200);
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const requests = (text: string) => {
+      const read = parseHostFrame(text);
+      if (!("event" in read) || read.event.kind !== "approval-requests")
+        throw new Error("Missing requests");
+      return read.event.requests;
+    };
+    const started = performance.now();
+    const read = requests(payload);
+    expect(performance.now() - started).toBeLessThan(200);
+    expect(read.map(({ unreadable }) => unreadable)).toEqual([
+      ...Array(49).fill(undefined),
+      true,
+    ]);
+    const sent = cases.map(([value]) => value);
+    expect<unknown>(
+      requests(
+        JSON.stringify({ ...frame, event: { ...frame.event, requests: sent } }),
+      ),
+    ).toEqual(cases.map(([, value]) => value));
+  } finally {
+    warn.mockRestore();
+  }
 });
 
 test("every coding and desk fixture stays a real snapshot as the contract moves", () => {
