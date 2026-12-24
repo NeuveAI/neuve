@@ -1,7 +1,7 @@
 import { AccountStatus } from "@neuve/runtime/status";
 import { compatibilityNotice, safeRead, sayOnce } from "@neuve/records-schema/compatible-read";
 import {z} from "zod";
-import {FrameSchema} from "@ace/channel/frame";
+import {frameJson, FrameSchema} from "@ace/channel/frame";
 import {ModelRefSchema} from "@ace/channel/parse";
 const runEnd = z.object({ chat: z.int().nonnegative(), at: z.number(), outcome: z.enum(["done", "failed", "stopped", "question", "answered"]), author: z.string(), system: z.object({ kind: z.literal("neuve:review:terminal"), review: z.string() }).optional() });
 const listing = z.object({
@@ -41,7 +41,7 @@ const HostFrameSchema = z.union([
 ]) satisfies z.ZodType<import("./extension-protocol").HostFrame>;
 
 export function parseHostFrame(text: string): import("./extension-protocol").HostFrame {
-	const read = safeRead(HostFrameSchema, JSON.parse(text), { source: "host frame", notice: false });
+	const read = safeRead(HostFrameSchema, frameJson(text), { source: "host frame", notice: false });
 	if (!read.success) throw read.error;
 	if (read.droppedKeys.length) {
 		sayOnce(`host frame ${read.droppedKeys}`, compatibilityNotice(read.droppedKeys), console.warn);

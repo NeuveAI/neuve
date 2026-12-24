@@ -155,6 +155,20 @@ test("a teammate who may not answer sees the card without its buttons", () => {
 	expect(card).not.toContain("<footer");
 });
 
+// Why: Allow grants all of a request, so it can't be offered for one this version read only part of.
+// Deny stays, or the run could only be freed by Stop or another message.
+test("a request this version can't read offers Deny and never Allow, and gives no reason it closed", () => {
+	const unread = (state: ApprovalRequest["state"]) => html({ ...request(state, "r1", { kind: "unrecognised" }), unreadable: true });
+	const open = unread({ kind: "open" });
+	expect(open).toContain("This version can’t read this request");
+	expect(open).toContain(">Deny<");
+	expect(open).not.toContain(">Allow<");
+	const closed = unread({ kind: "closed", reason: "runtime-resolved" });
+	expect(closed).toContain("This version can’t read this request");
+	expect(closed).not.toContain("Withdrawn before an answer");
+	expect(unread({ kind: "answered", by: "alice", at: 2000, decision: "deny" })).toContain("alice");
+});
+
 const probe = (label: string) => fixture(PROBES.find((value) => value.label === label)!);
 
 // Why: a person allows what they read. A command cut off at the card's edge or below a fold could
