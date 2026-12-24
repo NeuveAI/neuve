@@ -32,6 +32,8 @@ export type Tool = {
 	name: string;
 	args: unknown;
 	result?: {
+		/** When the channel stored the result; absent when it sent no time. */
+		at?: number;
 		error: boolean;
 		text: string;
 		/** Each image's bytes stay on the host, read from its route by the chat that stored them. */
@@ -333,6 +335,7 @@ export function apply(state: Transcript, event: Event): Transcript {
 										name: tool.name,
 										args: tool.args,
 										result: {
+											...(event.at === undefined ? {} : { at: event.at }),
 											error: event.error,
 											text: event.text,
 											...(event.images

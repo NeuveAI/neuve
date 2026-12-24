@@ -925,6 +925,8 @@ export type Event =
 	| {
 		kind: "result";
 		chat: ChatId;
+		/** When the result was stored. Absent when no time was stored or an older build sent it. No start is stored, so it gives no duration. */
+		at?: number;
 		call: string;
 		error: boolean;
 		text: string;

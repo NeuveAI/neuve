@@ -128,6 +128,8 @@ test("a cap on a tool result keeps its call and result together in the watch rep
 	await watch.stop();
 	expect(watch.of("tool").map(event => event.call)).toEqual([...batch, ...tail]);
 	expect(watch.of("result").map(event => event.call)).toEqual([...batch, ...tail]);
+	// These results were stored with no time.
+	expect(watch.of("result").filter(event => "at" in event)).toEqual([]);
 	expect(page.events).toEqual([expect.objectContaining({ kind: "message", text: "Long turn" })]);
 	expect(page).not.toHaveProperty("before");
 });

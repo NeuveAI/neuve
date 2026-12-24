@@ -12,6 +12,7 @@ import {
   type AccountStatus,
   type RuntimeEvent,
 } from "@neuve/runtime";
+import { isRequestFor } from "@neuve/runtime/approval";
 import { Effect, Stream } from "effect";
 import {
   caps,
@@ -43,6 +44,7 @@ async function approvalChannel(beforeReply: () => Promise<void>) {
   const logs: LogEntry[] = [];
   const runtimeEvents: RuntimeEvent[] = [];
   const events: Extract<Event, { kind: "approval-requests" }>[] = [];
+  const steps: string[] = [];
   const capabilities = {
     ...caps,
     ownTools: true,
@@ -126,6 +128,7 @@ async function approvalChannel(beforeReply: () => Promise<void>) {
     });
     watch = (await channel.handle({ op: "watch", approvals: true }, (event) => {
       if (event.kind === "approval-requests") events.push(event);
+      if (event.kind === "tool") steps.push(event.call);
     })) as { stop(): Promise<unknown> };
     const bound = channel;
     const ignore = () => {};
@@ -179,6 +182,7 @@ async function approvalChannel(beforeReply: () => Promise<void>) {
       close,
       fake,
       events,
+      steps,
       logs,
       runtimeEvents,
       snapshot,
@@ -370,3 +374,66 @@ test.each(["turn-ended", "runtime-resolved", "write refused"] as const)(
     }
   },
 );
+
+// Why: the bridge names a step for Codex's own work, and Codex names its request. The two ids differ.
+test("a step finds both of its requests, and a server's prompt belongs to no step", async () => {
+  const run = await approvalChannel(async () => {});
+  try {
+    const submission = await run.startTurn();
+    // The step's caption starts another process, so keep the turn's own.
+    const { io } = run.fake.current();
+    const turn = { threadId: "thread-1", turnId: "codex-turn" };
+    const command = "curl https://example.test";
+    const item = {
+      type: "commandExecution",
+      id: "command-1",
+      command,
+      cwd: "/work",
+      status: "inProgress",
+      aggregatedOutput: null,
+      exitCode: null,
+      durationMs: null,
+    };
+    io.send({ method: "item/started", params: { ...turn, item } });
+    await until(() => run.steps.length === 1);
+    for (const [id, method, params] of [
+      [
+        501,
+        "item/commandExecution/requestApproval",
+        { itemId: item.id, command, cwd: "/work" },
+      ],
+      [
+        502,
+        "item/permissions/requestApproval",
+        {
+          itemId: item.id,
+          permissions: { network: { enabled: true }, fileSystem: null },
+        },
+      ],
+      [
+        503,
+        "mcpServer/elicitation/request",
+        { serverName: "docs", mode: "form", message: "Continue?" },
+      ],
+    ] as const)
+      io.send({ id, method, params: { ...turn, ...params } });
+    await until(() => run.snapshot()?.length === 3);
+    const requests = run.snapshot()!;
+    const kinds = (of: typeof requests) => of.map(({ asked }) => asked.kind);
+    const [step] = run.steps;
+    expect(kinds(requests.filter((r) => isRequestFor(r, step!)))).toEqual([
+      "command",
+      "wider-access",
+    ]);
+    expect(kinds(requests.filter((r) => !isRequestFor(r, step!)))).toEqual([
+      "server-prompt",
+    ]);
+    for (const { requestId } of requests) await run.answer(requestId, "deny");
+    const declined = { ...item, status: "declined" };
+    io.send({ method: "item/completed", params: { ...turn, item: declined } });
+    io.send({ method: "turn/completed", params: completed("completed") });
+    await run.wait(submission);
+  } finally {
+    await run.close();
+  }
+});
