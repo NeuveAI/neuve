@@ -75,12 +75,16 @@ describeAce("What Ace's interactions cost", (use, ace) => {
 		hold({ open: runs });
 	});
 
-	test("switching away from a long channel and back", use(async (page) => {
+	// The message list writes its height and scrolls by it at once. A transition on that height, as a
+	// rule for every element gives, cuts the scroll short, so the list creeps to its end one nested
+	// render at a time, and past React's limit on those, in a long enough list, the page is blank.
+	test.each(["no-preference", "reduce"] as const)("switching away from a long channel and back, reduced motion: %s", (motion) => use(async (page) => {
+		await page.motion(motion);
 		await openLong(page);
 		const away: Counts[] = [];
 		const back = await repeat(page, () => openLong(page), async () => void away.push(await page.cost(() => openShort(page))));
 		hold({ away, back });
-	}));
+	})());
 
 	test("opening a menu", use(async (page) => {
 		hold({ menu: await repeat(page, () => page.press("button", "New tab"), () => page.key("Escape")) });
