@@ -33,7 +33,7 @@ import { SharedWork } from "@neuve/records-core/shared-work";
 
 import { agentRef, type DoorResult, receiveFromIsolate } from "./door";
 import { type Container, hostedContainer, isolateRuntime, localContainer } from "./isolate-runtime";
-import { missingStore, pendingGuest } from "./vm-disks";
+import { missingStore, pendingGuest, StorageRefusal } from "./vm-disks";
 import { tail } from "./tail";
 import { workerCloseTimeout } from "./worker-close";
 
@@ -1226,7 +1226,8 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 	const { noteForced, stopGuest } = guestStops(runtime, channel, log, forced);
 
 	const hosted = hostedContainer(container);
-	const unavailable = (error: unknown) => error instanceof UnrecoveredPush ? `Nothing ran. ${error.message}`
+	const unavailable = (error: unknown) => error instanceof StorageRefusal ? error.forChat
+		: error instanceof UnrecoveredPush ? `Nothing ran. ${error.message}`
 		: "This chat's isolate could not start, so nothing ran. " + (hosted
 		? "Check the hosted VM runtime." : runtime.kata
 		? "Check local Docker, Kata Containers and KVM."

@@ -4,6 +4,11 @@ import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { privateFolder } from "./storage-folder";
 
+/** Only the short explanation goes to the chat. The host can keep a path in its diagnostic. */
+export class StorageRefusal extends Error {
+	constructor(readonly forChat: string, diagnostic = forChat) { super(diagnostic); }
+}
+
 const prefix = "Neuve VMs-";
 export const storeLabel = (store?: string) => store ? createHash("sha256").update(store).digest("hex") : undefined;
 
@@ -42,7 +47,10 @@ export async function makeStore(folder: string, previous?: string): Promise<stri
 /** An unmounted or substituted volume must never silently start an empty guest. */
 export async function checkStore(store: string): Promise<string> {
 	if (privateFolder(store, prefix)) return store;
-	throw new Error(`The microVM folder at ${dirname(store)} is unavailable. Reconnect the drive and check its permissions.`);
+	throw new StorageRefusal(
+		"This chat's sandbox folder is unavailable. The owner can reconnect the drive or check its permissions.",
+		`The microVM folder at ${dirname(store)} is unavailable. Reconnect the drive and check its permissions.`,
+	);
 }
 
 export const missingStore = async (store: string) => !await optionalStat(store);

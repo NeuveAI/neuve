@@ -8,10 +8,10 @@ import { acquireAgent } from "../../../packages/harness/src/budget/pool";
 import { bringIn } from "../src/arrivals";
 import * as catalog from "../src/catalog";
 import { configure } from "../src/host-config";
-import { isolateName, isolates, teardownChannel } from "../src/isolate";
+import { agentName, chatRefs, isolateName, isolates, teardownChannel } from "../src/isolate";
 import { isolateRuntime } from "../src/isolate-runtime";
 import * as runtimes from "../src/isolate-runtime";
-import { cleanupVms, remove } from "../src/manage";
+import { archive, cleanupVms, remove } from "../src/manage";
 import { HostRequestSchema } from "../src/parse";
 import { saveVmPreferences } from "../src/preferences";
 import { appleDisk, checkStore, discardGuest, guestFolder, kataVolumes, markRemoval, pendingGuest, publishGuest, stageAppleDisk, storeLabel } from "../src/vm-disks";
@@ -205,6 +205,42 @@ container/--format) echo 'No such container: ${name}' >&2; exit 1;;
 esac`, { mode: 0o700 });
 }
 
+test("deleting a channel on a lost drive saves sent work before releasing its budget", async () => {
+	const { root, project, bin, state, git } = await setup();
+	const store = await mkdtemp(join(root, "Neuve VMs-"));
+	saveVmPreferences({ store });
+	const { id } = catalog.create(project);
+	const name = isolateName(id, 1);
+	await emptyEngine(bin, name);
+	await mkdir(join(state, "clones"));
+	const clone = join(state, "clones", name);
+	await writeFile(clone, project);
+	const refs = chatRefs(id, 1, project);
+	const head = git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "sent");
+	git("update-ref", refs.head, head);
+	await writeFile(join(store, "offline"), "only on the drive");
+	await configureVm({ op: "vm-configure", folder: null, budgetBytes: 512 });
+	await rename(store, store + ".offline");
+	await expect(checkVmStorage()).rejects.toThrow("Cannot verify");
+	await symlink(store + ".offline", store);
+	await expect(remove(id)).rejects.toThrow("Could not verify");
+	await rm(store);
+	expect((await archive(id, true)).kept).toBeTruthy();
+	expect(catalog.owns(id)).toBe(true);
+	await expect(remove(id)).rejects.toThrow("working tree waits");
+	expect(catalog.owns(id)).toBe(true);
+	expect(await readFile(clone, "utf8")).toBe(project);
+	await writeFile(join(project, "draft"), "last sent");
+	git("add", "draft");
+	git("update-ref", refs.work, git("commit-tree", git("write-tree"), "-p", head, "-m", "draft"));
+	await remove(id);
+	expect(catalog.owns(id)).toBe(false);
+	expect(git("show", `refs/neuve/snapshots/${agentName(id, 1, project)}:draft`)).toBe("last sent");
+	await expect(stat(clone)).rejects.toThrow();
+	expect(await readFile(join(store + ".offline", "offline"), "utf8")).toBe("only on the drive");
+	await checkVmStorage();
+});
+
 test("a former drive can be disconnected after its last guest and clone list have gone", async () => {
 	const { root, project, bin, state } = await setup();
 	const store = await mkdtemp(join(root, "Neuve VMs-"));
@@ -220,6 +256,21 @@ test("a former drive can be disconnected after its last guest and clone list hav
 	const clone = join(state, "clones", name);
 	await writeFile(clone, project);
 	await expect(checkVmStorage()).rejects.toThrow("Cannot verify");
+	// The disconnected drive blocks its own channel and prevents a budget check for channels elsewhere.
+	const blocked = async (item: catalog.Listing) => {
+		const set = isolates({ root: state, project, channel: item.id, container: channelContainer(item), checkStorage: checkVmStorage, log: () => {} });
+		try {
+			const result = await set.env(project, 1).exec("true", {}, BACKGROUND_CONTEXT);
+			if (result.ok) throw new Error("The sandbox started");
+			expect(result.error.message).not.toContain(root);
+			return result.error.message;
+		} finally { await set.close(); }
+	};
+	expect(await blocked(record)).toContain("reconnect the drive");
+	const other = catalog.create(project);
+	await emptyEngine(bin, isolateName(other.id, 1));
+	expect(await blocked(other)).toContain("Cannot verify");
+	await emptyEngine(bin, name);
 	await rm(clone);
 	await checkVmStorage();
 	expect((await teardownChannel({
@@ -591,7 +642,9 @@ test.skipIf(!process.env.NEUVE_TEST_VM_FOLDER)("concurrent real guests share a b
 	await configureVm({ op: "vm-configure", budgetBytes: 1, folder: null });
 	expect(await exec(boot)).toBe(first);
 	await set.idle(1);
-	expect((await set.env(project, 1).exec("true", {}, BACKGROUND_CONTEXT)).ok).toBe(false);
+	const blocked = await set.env(project, 1).exec("true", {}, BACKGROUND_CONTEXT);
+	if (blocked.ok) throw new Error("The sandbox started over budget");
+	expect(blocked.error.message).toContain("budget is full");
 	await configureVm({ op: "vm-configure", budgetBytes: null });
 	const resumed = await exec("cat draft && " + boot);
 	expect(resumed).toStartWith("retained\n");
