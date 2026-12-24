@@ -61,9 +61,12 @@ test("a newer channel's permission requests keep the connection, and one this ve
 		const newer = await channel([
 			...settled.map(([state], index) => request(`settled-${index}`, state)),
 			request("unknown", { kind: "open" }, { ...command, sudo: true }),
+			request("twice", { kind: "open" }, { ...command, sudo: true }),
+			request("twice", { kind: "open" }),
 			request("readable", { kind: "open" }),
 		]);
-		const other = await channel([request("other", { kind: "open" })]);
+		// A request id is only its own channel's, so another channel can use the same one.
+		const other = await channel([request("unknown", { kind: "open" })]);
 		const window = client = new GatewayClient(host.url, host.token);
 		await new Promise<void>((resolve) => { window.onOpen = resolve; });
 		const watch = async (id: string) => {
@@ -77,23 +80,27 @@ test("a newer channel's permission requests keep the connection, and one this ve
 		const answer = (id: string, requestId: string, decision: "allow" | "deny") =>
 			window.channel(id, { op: "approval-answer", chat: 1, author: "owner", requestId, decision });
 
-		await watch(other);
 		const requests = await watch(newer);
+		await watch(other);
 		expect<unknown>(requests.slice(0, settled.length)).toEqual(settled.map(([, state], index) => request(`settled-${index}`, state)));
 		expect<unknown>(requests.slice(settled.length)).toEqual([
 			{ ...request("unknown", { kind: "open" }, { kind: "unrecognised" }), unreadable: true },
+			{ ...request("twice", { kind: "open" }, { kind: "unrecognised" }), unreadable: true },
+			request("twice", { kind: "open" }),
 			request("readable", { kind: "open" }),
 		]);
 
-		const refused = await answer(newer, "unknown", "allow").catch((error: Error) => error.message);
-		expect(refused).toBe("This version hasn’t read the whole request, so it can’t be allowed.");
+		for (const id of ["unknown", "twice"]) {
+			const refused = await answer(newer, id, "allow").catch((error: Error) => error.message);
+			expect(refused).toBe("This version hasn’t read the whole request, so it can’t be allowed.");
+		}
 		await answer(newer, "unknown", "deny");
 		await answer(newer, "readable", "allow");
-		await answer(other, "other", "allow");
+		await answer(other, "unknown", "allow");
 		expect(answers).toMatchObject([
 			{ requestId: "unknown", decision: "deny" },
 			{ requestId: "readable", decision: "allow" },
-			{ requestId: "other", decision: "allow" },
+			{ requestId: "unknown", decision: "allow" },
 		]);
 		expect(connections).toBe(2);
 	} finally {

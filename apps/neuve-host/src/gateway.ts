@@ -105,6 +105,8 @@ type Client = {
 	local: boolean;
 	disconnected: AbortController;
 	channels: Map<string, Promise<Connection>>;
+	/** By `channel:chat`, the permission requests this client was sent in full. Only these can be allowed. */
+	readable: Map<string, Set<string>>;
 	/** This client's connections to peer hosts, opened when it first uses one of their channels. */
 	remotes: Map<string, GatewayClient>;
 	/** Detaches this client from the terminals it opened; the shells keep running. */
@@ -125,8 +127,6 @@ let suspending: Promise<unknown> | undefined;
 const pending = new Set<Promise<unknown>>();
 /** Deleting kills the worker first; the watches that ends must not start it again. */
 const deleting = new Set<string>();
-/** Permission requests this host has read in full. Only these can be allowed through it. */
-const readable = new Set<string>();
 /** Moves under way here; a fence an interrupted move left behind is not one. */
 const moves = new Set<string>();
 /** Cloud compute starts and stops under way here; each freezes its hosted channel until it ends. */
@@ -1055,7 +1055,8 @@ async function handle(
 			return catalog.owns(request.channel) ? terminals.list(request.channel) : [];
 		case "channel": {
 			if (WORKER.has(request.request.op)) throw new Error(`Unknown request ${request.request.op}`);
-			if (request.request.op === "approval-answer" && request.request.decision === "allow" && !readable.has(request.request.requestId)) {
+			if (request.request.op === "approval-answer" && request.request.decision === "allow"
+				&& !client.readable.get(`${request.channel}:${request.request.chat}`)?.has(request.request.requestId)) {
 				throw new Error("This version hasn’t read the whole request, so it can’t be allowed.");
 			}
 			// Only a watch streams; other requests must not leave watchers behind in relays.
@@ -1063,10 +1064,9 @@ async function handle(
 				? {
 					event: (event) => {
 						if (event.kind === "approval-requests") {
-							for (const { requestId, unreadable } of event.requests) {
-								if (unreadable) readable.delete(requestId);
-								else readable.add(requestId);
-							}
+							const unreadable = new Set(event.requests.filter((value) => value.unreadable).map((value) => value.requestId));
+							const ids = event.requests.map((value) => value.requestId);
+							client.readable.set(`${request.channel}:${event.chat}`, new Set(ids).difference(unreadable));
 						}
 						if (client.hosted && event.kind === "approval-requests" && event.requests.length) {
 							event = { ...event, requests: hostedApprovals(client.hosted, catalog.paths(request.channel).lanes, event.requests) };
@@ -1220,6 +1220,7 @@ function client(user: string, peer: boolean, local = false, machine?: string): C
 		disconnected: new AbortController(),
 		machine,
 		channels: new Map(),
+		readable: new Map(),
 		remotes: new Map(),
 		terminals: new Map(),
 		pulls: new Map(),
