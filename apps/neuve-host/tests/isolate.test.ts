@@ -2170,6 +2170,28 @@ test("a chat's own lane is saved under the chat's name, not the branch the host 
 	});
 });
 
+test("a missing or changing sparse index cannot publish omitted files as deletions", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
+		const env = set.env(folder, 1);
+		const command = [
+			"mkdir outside && echo original > outside/note && git add outside && git commit -qm outside",
+			"git sparse-checkout set --cone inside && mv .git/index .git/held-index",
+		].join(" && ");
+		expect(await env.exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		const work = set.work(1, folder);
+		expect(git(folder, "for-each-ref", work)).toBe("");
+		expect((await set.teardown(1)).kept).toContain("sparse checkout");
+		expect(await env.exec("mv .git/held-index .git/index && touch .git/index.lock", {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		expect(git(folder, "for-each-ref", work)).toBe("");
+		expect((await set.teardown(1)).kept).toContain("sparse checkout");
+		expect(await env.exec("mv .git/index.lock .git/held-lock", {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		expect(git(folder, "show", work + ":outside/note")).toBe("original");
+		await set.close();
+	});
+});
+
 test("teardown saves a deletion in a sparse checkout without deleting the omitted sibling", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
@@ -2197,6 +2219,7 @@ test.each(["--sparse-index", "--no-sparse-index"])("teardown keeps a sparse chec
 			"echo original > outside/note && echo other > outside/other && echo inside > inside/file",
 			"git add inside outside && git commit -qm folders",
 			`git sparse-checkout set --cone ${mode} inside`,
+			"git config --worktree sparse.expectFilesOutsideOfPatterns true",
 			"test ! -e outside/note && mkdir outside && echo edited > outside/note",
 			"echo changed > inside/file && echo added > outside/new",
 		].join(" && ");
@@ -2210,7 +2233,7 @@ test.each(["--sparse-index", "--no-sparse-index"])("teardown keeps a sparse chec
 		expect(git(folder, "show", ref + ":outside/new")).toBe("added");
 		expect(git(folder, "show", ref + ":outside/other")).toBe("other");
 		await run("mv outside/new inside/new && git status --porcelain");
-		expect(await set.teardown(1)).toEqual({ kept: `Its clone of ${folder} has changes outside the snapshot. Check the sparse checkout before retrying.` });
+		expect(await set.teardown(1)).toEqual({ kept: `Its clone of ${folder} has changes outside the snapshot. Stop writing or check the sparse checkout before retrying.` });
 		expect(git(folder, "for-each-ref", "--format=%(refname)", "refs/neuve/snapshots")).toBe("");
 		await run("test \"$(cat outside/note)\" = edited && test ! -e outside/other && git sparse-checkout add outside");
 		expect(git(folder, "show", ref + ":outside/note")).toBe("edited");

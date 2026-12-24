@@ -927,11 +927,12 @@ test("a channel made with Apple's container carries on in the Mac's folders once
 	expect(git(plan, "status", "--porcelain", "--untracked-files=all")).toBe("");
 });
 
-test.each(["finished", "earlier move", "pruned move", "lane with submodule", "project with submodule", "newer send", "sparse", "ignored", "collision"])("delete after moving to the host keeps the right work (%s)", async scenario => {
+test.each(["finished", "earlier move", "pruned move", "lane with submodule", "project with submodule", "newer send", "sparse", "ignored", "collision", "linked folder", "read only", "ignored with submodule", "changed submodule"])("delete after moving to the host keeps the right work (%s)", async scenario => {
 	const { home, project, record } = await local();
 	const user = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"];
 	const module = scenario.endsWith("submodule");
-	const ignored = scenario === "ignored" || scenario === "collision";
+	const linked = scenario === "linked folder";
+	const ignored = scenario.startsWith("ignored") || scenario === "collision" || linked;
 	const incomplete = scenario === "sparse" || ignored;
 	if (scenario === "sparse") {
 		for (const dir of ["inside", "outside"]) {
@@ -947,32 +948,61 @@ test.each(["finished", "earlier move", "pruned move", "lane with submodule", "pr
 	}
 	catalog.write({ ...record, isolated: true });
 	const lane = owned(record, "build-part");
-	const cwd = scenario === "project with submodule" ? project : lane.path;
+	const cwd = scenario === "project with submodule" || scenario === "read only" ? project : lane.path;
 	const refs = chatRefs(record.id, ROOT_CONVERSATION_ID, cwd);
 	const clones = join(home, "isolates", "clones");
 	await mkdir(clones, { recursive: true });
 	await writeFile(join(clones, isolateName(record.id, ROOT_CONVERSATION_ID)), `${cwd}\0`);
 	git(project, "update-ref", refs.head, lane.base);
-	const file = scenario === "sparse" ? "outside/note" : ignored ? "notes.local" : "README.md";
+	const file = scenario === "sparse" ? "outside/note" : linked ? "data/note" : ignored ? "notes.local" : "README.md";
+	if (linked) await mkdir(join(lane.path, "data"));
 	const draft = async (text: string) => {
 		await writeFile(join(lane.path, file), text);
 		git(lane.path, "add", file);
+		if (scenario === "changed submodule") git(lane.path, "update-index", "--cacheinfo", `160000,${lane.base},graph`);
 		const tree = git(lane.path, "write-tree");
 		git(lane.path, "restore", "--source=HEAD", "--staged", "--worktree", file);
+		if (scenario === "changed submodule") git(lane.path, "restore", "--staged", "graph");
 		return git(project, ...user, "commit-tree", tree, "-p", lane.base, "-m", `Work in ${lane.path}`);
 	};
-	const sent = module ? git(project, ...user, "commit-tree", "HEAD^{tree}", "-p", lane.base, "-m", "read only") : await draft("sent");
-	if (cwd !== project) git(project, "update-ref", refs.work, sent);
+	const sent = scenario === "lane with submodule" || scenario === "project with submodule" || scenario === "read only" ? git(project, ...user, "commit-tree", "HEAD^{tree}", "-p", lane.base, "-m", "read only") : await draft("sent");
+	if (scenario !== "project with submodule") git(project, "update-ref", refs.work, sent);
 	const mirror = join(home, "isolates", "mirrors", `${new Bun.CryptoHasher("sha256").update(project).digest("hex").slice(0, 16)}.git`);
 	git(project, "init", "-q", "--bare", mirror);
 	git(project, "push", "-q", mirror, "refs/neuve/agents/*:refs/neuve/agents/*");
 	const newer = scenario === "newer send" && await draft("not delivered");
 	if (newer) git(project, "push", "-q", "--force", mirror, `${newer}:${refs.work}`);
 	if (scenario === "sparse") git(lane.path, "sparse-checkout", "set", "--cone", "inside");
-	if (ignored) await writeFile(join(project, ".git", "info", "exclude"), "notes.local\n");
+	if (ignored) await writeFile(join(project, ".git", "info", "exclude"), "notes.local\ndata\n");
+	if (linked) await symlink(home, join(lane.path, "data"));
 	if (scenario === "collision") await writeFile(join(lane.path, file), "local");
 	await leaveIsolates(record.id);
+	if (scenario === "read only") {
+		expect(git(project, "rev-parse", refs.work)).toBe(sent);
+		expect(await leftBehind({ root: join(home, "isolates"), channel: record.id, project })).toEqual(new Map());
+		return;
+	}
+	if (scenario === "changed submodule") {
+		const tree = git(project, "rev-parse", `${sent}^{tree}`);
+		git(project, "branch", "unrelated", git(project, ...user, "commit-tree", tree, "-m", "same files without the sent history"));
+		await expect(remove(record.id)).rejects.toThrow("submodule");
+		expect(git(project, "rev-parse", refs.work)).toBe(sent);
+		git(lane.path, "add", file);
+		git(lane.path, "update-index", "--cacheinfo", `160000,${lane.base},graph`);
+		git(lane.path, ...user, "commit", "-qm", "also update the link");
+		expect(git(lane.path, "rev-parse", "HEAD^{tree}")).toBe(tree);
+		await writeFile(join(lane.path, file), "finished");
+		git(lane.path, ...user, "commit", "-qam", "finish after the link change");
+		git(project, "merge", "--ff-only", lane.branch);
+		await remove(record.id);
+		expect(catalog.owns(record.id)).toBe(false);
+		expect(git(project, "rev-parse", "HEAD:graph")).toBe(lane.base);
+		expect(git(project, "show", "HEAD:README.md")).toBe("finished");
+		expect(git(mirror, "for-each-ref", refs.head, refs.work)).toBe("");
+		return;
+	}
 	if (incomplete) {
+		if (linked) expect(await realpath(join(lane.path, "data"))).toBe(home);
 		if (scenario === "collision") expect(await readFile(join(lane.path, file), "utf8")).toBe("local");
 		const told = await leftBehind({ root: join(home, "isolates"), channel: record.id, project });
 		expect(told.get(ROOT_CONVERSATION_ID)).toContain(refs.work);
