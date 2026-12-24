@@ -142,7 +142,40 @@ for (const ignored of [true, false]) test(`cleanup keeps a nested repository in 
 	if (!ignored) await writeFile(join(path, "README.md"), "edited");
 	const { key } = (await mapped()).worktrees[0]!;
 	expect((await cleanup([key], ignored ? "prune" : "purge")).kept[0]?.reason).toContain("nested repository");
+	await expect(remove(record.id)).rejects.toThrow(path);
+	expect((await mapped()).worktrees.some(item => item.path === path)).toBe(true);
 	expect(git(nested, "rev-parse", "HEAD")).toBe(tip);
+});
+
+test("a clean sparse checkout without the omitted files can be pruned", async () => {
+	const { record } = await local();
+	const { path } = owned(record);
+	await mkdir(join(path, "outside"));
+	await writeFile(join(path, "outside", "note"), "tracked");
+	git(path, "add", "outside");
+	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "tracked");
+	git(path, "sparse-checkout", "set", "--cone", "--sparse-index", "inside");
+	expect(existsSync(join(path, "outside", "note"))).toBe(false);
+	const { key } = (await mapped()).worktrees[0]!;
+	expect((await cleanup([key])).removed).toBe(1);
+});
+
+for (const flag of ["skip-worktree", "assume-unchanged"]) test(`cleanup keeps tracked edits hidden by ${flag}`, async () => {
+	const { record } = await local();
+	const { path, branch } = owned(record);
+	git(path, "update-index", `--${flag}`, "README.md");
+	await writeFile(join(path, "README.md"), "local edit\n");
+	expect(git(path, "status", "--porcelain")).toBe("");
+	const { key } = (await mapped()).worktrees[0]!;
+	for (const action of ["prune", "purge"] as const) {
+		const result = await cleanup([key], action);
+		expect(result.removed).toBe(0);
+		expect(result.kept[0]?.reason).toContain(flag);
+		expect(await readFile(join(path, "README.md"), "utf8")).toBe("local edit\n");
+	}
+	git(path, "update-index", `--no-${flag}`, "README.md");
+	expect((await cleanup([key], "purge")).removed).toBe(1);
+	expect(git(record.project, "show", `refs/neuve/snapshots/${branch}:README.md`)).toBe("local edit");
 });
 
 test("purge preserves a staged addition when a new ignore rule hides it", async () => {
@@ -981,7 +1014,7 @@ test("archive keeps a lane holding a nested repository, whose files a snapshot c
 	await writeFile(join(nested, "s.txt"), "nested work");
 	git(nested, "add", "s.txt");
 	git(nested, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "nested");
-	await archive(record.id, true);
+	expect((await archive(record.id, true)).kept).toContain(lane.path);
 	expect(await readFile(join(nested, "s.txt"), "utf8")).toBe("nested work");
 	expect(git(record.project, "for-each-ref", "refs/neuve/snapshots/")).toBe("");
 });
@@ -1151,6 +1184,12 @@ test("an older fork inside its channel survives deletion after the host gains a 
 	expect(catalog.owns(id)).toBe(true);
 	const moved = join(root, "safe");
 	git(project, "worktree", "move", path, moved);
+	const folder = join(catalog.dir(id), "lanes");
+	const leftover = join(folder, ".DS_Store");
+	await writeFile(leftover, "metadata");
+	await expect(remove(id)).rejects.toThrow(folder);
+	expect(await readFile(leftover, "utf8")).toBe("metadata");
+	await rm(leftover);
 	await remove(id);
 	expect(catalog.owns(id)).toBe(false);
 	expect(await readFile(join(moved, "notes.txt"), "utf8")).toBe("the person's work");

@@ -1,6 +1,6 @@
 import {extendModels} from "./model-availability";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm, rmdir } from "node:fs/promises";
+import { lstat, mkdtemp, rm, rmdir } from "node:fs/promises";
 import { homedir, hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -205,7 +205,7 @@ export async function kill(id: string, author?: string): Promise<void> {
 	}
 }
 
-/** Archives or unarchives the channel; an archive also says why any of its isolates was kept. */
+/** Archive or reopen a channel. Archive reports why a worktree or isolate was kept. */
 export async function archive(
 	id: string,
 	archived: boolean,
@@ -218,8 +218,7 @@ export async function archive(
 	if (archived && !record.hosted && !record.compute) {
 		await stopChannelLaneWorkspaces(record, stopWorkspaces);
 		const left = await settled(record);
-		await disposeLanes(left);
-		const kept = await disposeIsolates(left);
+		const kept = [await disposeLanes(left), await disposeIsolates(left)].filter(Boolean).join("\n");
 		return kept ? { ...left, kept } : left;
 	}
 	return record;
@@ -410,12 +409,16 @@ async function stopChannelLaneWorkspaces(record: catalog.Listing, stop = stopLan
 	}
 }
 
-/** Removes every lane the host made, each saved first when it holds work, as archive and delete both do. */
-async function disposeLanes(record: catalog.Listing): Promise<void> {
+/** Save managed worktrees before removing them and report the first one that must stay mapped. */
+async function disposeLanes(record: catalog.Listing): Promise<string | undefined> {
 	// Without a lanes folder, any fork lanes lie inside the channel's own folder.
 	const { lanes: directory, base } = catalog.paths(record);
 	const folder = directory ?? join(base, "lanes");
-	const retained = (path: string, error: unknown) => log("warn", "lane.retained", { channel: record.id, path, ...failure(error) });
+	let kept: string | undefined;
+	const retained = (path: string, error: unknown) => {
+		log("warn", "lane.retained", { channel: record.id, path, ...failure(error) });
+		kept ??= `Check ${path}. ${error instanceof Error ? error.message : String(error)}`;
+	};
 	const lanes = await workLanes(record.project, folder).catch(error => {
 		retained(folder, error);
 		return [];
@@ -426,6 +429,7 @@ async function disposeLanes(record: catalog.Listing): Promise<void> {
 		try { await disposeLane(record, lane, "purge"); }
 		catch (error) { retained(lane.path, error); }
 	}
+	return kept;
 }
 
 async function disposeLane(record: catalog.Listing, { name, path, branch, locked, head }: Awaited<ReturnType<typeof workLanes>>[number], action: "prune" | "purge") {
@@ -445,6 +449,19 @@ async function disposeLane(record: catalog.Listing, { name, path, branch, locked
 	const nested = Bun.spawn(["find", ".", "-mindepth", "2", "-iname", ".git", "-print", "-quit"], { cwd: path, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
 	if (await nested.exited !== 0) throw new Error("The worktree could not be inspected, so it was kept.");
 	if (await new Response(nested.stdout).text()) throw new Error("The lane holds a nested repository, so it was kept");
+	// Status and worktree removal both trust these index flags. An absent sparse entry has no local copy to lose.
+	const files = await git(path, ["ls-files", "-v", "-z", "--sparse"]);
+	if (files.status !== 0) throw new Error("Git could not check the worktree index, so the worktree was kept.");
+	for (const [, tag, file] of files.stdout.matchAll(/(?:^|\0)([a-zS]) ([^\0]+)/g)) {
+		if (tag === "S" && file && !file.includes("\uFFFD")) {
+			try { await lstat(join(path, file)); }
+			catch (error) {
+				if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+				throw error;
+			}
+		}
+		throw new Error(`Git may be hiding edits to ${file}. Check the ${tag === "S" ? "skip-worktree" : "assume-unchanged"} flag before cleanup.`);
+	}
 	// Do not let status.showUntrackedFiles=no hide work from Git's removal check.
 	const visible = ["status.showUntrackedFiles=normal"];
 	const status = await git(path, ["status", "--porcelain", "--untracked-files=all"], visible);
@@ -601,13 +618,15 @@ export async function remove(id: string, author?: string): Promise<void> {
 		const base = catalog.dir(id);
 		const left = await settled(record);
 		const removal = await prepareVmRemoval(left);
-		await disposeLanes(left);
+		const worktree = await disposeLanes(left);
 		// Older forks can still be inside the channel after a different lanes folder is configured.
-		await rmdir(join(base, "lanes")).catch((error: NodeJS.ErrnoException) => {
+		const folder = join(base, "lanes");
+		await rmdir(folder).catch((error: NodeJS.ErrnoException) => {
 			if (error.code === "ENOENT") return;
 			if (error.code !== "ENOTEMPTY" && error.code !== "EEXIST") throw error;
-			throw new Error("The work lanes folder still contains files, so the channel was kept. Move any remaining worktrees out with Git before deleting the channel.");
+			throw new Error(`The work lanes folder still contains files, so the channel was kept. Check ${folder} for hidden files. Move any remaining worktrees out with Git before deleting the channel.`);
 		});
+		if (worktree) throw new Error(`A worktree could not be removed, so the channel was kept. ${worktree}`);
 		const kept = await disposeIsolates(left, removal);
 		if (kept) throw new Error(`An isolate holds work that could not be saved, so the channel was kept.\n${kept}`);
 		catalog.remove(id);
