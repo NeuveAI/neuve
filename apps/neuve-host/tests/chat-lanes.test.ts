@@ -9,6 +9,7 @@ import type { Changes, ChannelInfo, Event } from "@ace/channel/protocol";
 import { RequestSchema } from "@ace/channel/parse";
 import * as catalog from "../src/catalog";
 import * as keys from "../src/keys";
+import * as projects from "../src/projects";
 import * as tailnet from "../src/tailnet";
 import { assign } from "../src/channel-create";
 import { Connection } from "../src/client";
@@ -165,6 +166,26 @@ test("cleanup keeps a worktree used as another channel’s project", async () =>
 	expect((await cleanup([key])).removed).toBe(0);
 	await archive(record.id, true);
 	expect(git(catalog.read(other.id).project, "rev-parse", "--show-toplevel")).toBe(path);
+});
+
+test("an interrupted Git removal can leave a registered worktree without its edited file", async () => {
+	const { project, record } = await local();
+	const { path, branch } = owned(record);
+	await writeFile(join(path, "README.md"), "edited");
+	const { key } = (await mapped()).worktrees[0]!;
+	const run = projects.git;
+	const remove = spyOn(projects, "git").mockImplementation(async (dir, args, ...rest) => {
+		if (args[0] !== "worktree" || args[1] !== "remove") return run(dir, args, ...rest);
+		await rm(join(path, "README.md"));
+		return { status: 1, stderr: "interrupted", stdout: "" };
+	});
+	try {
+		const result = await cleanup([key], "purge");
+		expect(result.kept[0]?.reason).toContain("saved in Git");
+		expect(git(path, "rev-parse", "--show-toplevel")).toBe(path);
+		expect(existsSync(join(path, "README.md"))).toBe(false);
+		expect(git(project, "show", `refs/neuve/snapshots/${branch}:README.md`)).toBe("edited");
+	} finally { remove.mockRestore(); }
 });
 
 test.skipIf(process.getuid?.() === 0)("a purge that only partly removes the worktree keeps its draft in Git", async () => {

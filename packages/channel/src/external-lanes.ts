@@ -19,6 +19,7 @@ import {
 	select,
 	selectWorkLaneBase,
 	type Selection,
+	worktreeExists,
 } from "./lanes";
 
 export { LanesDoc } from "./lanes";
@@ -97,13 +98,12 @@ export async function buildWorktree(place: Place, name: string, context: Context
 		if (!existing) await git(env, ["update-ref", `refs/heads/${branch}`, commit, ""], context, { cwd: place.project });
 		return { path, branch, base: source?.base ?? base };
 	}
-	const exists = await env.exists(path, context);
-	if (!exists.ok) throw exists.error;
-	if (exists.value || recorded) {
+	const exists = await worktreeExists(env, path, context);
+	if (exists || recorded) {
 		const worktrees = await git(env, ["worktree", "list", "--porcelain", "-z"], context, { cwd: place.project });
 		const found = worktrees.split("\0\0").map(record => record.split("\0")).find(fields =>
 			fields[0] === `worktree ${path}` && fields.includes(`branch refs/heads/${branch}`));
-		if (exists.value) {
+		if (exists) {
 			// Git may have created the worktree before the channel could record it.
 			if (!found) throw new Error("The worktree path is already in use.");
 			const base = recorded?.base ?? source?.base ?? (await select(env, place.project, source && `refs/heads/${source.branch}`, context)).base;
@@ -158,10 +158,9 @@ export function lanes(place: Place): Extension {
 					const { path: created, branch } = lanePlace(place, name);
 					const recorded = (await api.snapshot(LanesDoc, context))?.lanes[name];
 					const previous = recorded?.path || created;
-					const exists = await env.exists(previous, context);
-					if (!exists.ok) throw exists.error;
-					const restore = action === "switch" && !exists.value;
-					const path = exists.value || restore ? previous : created;
+					const exists = await worktreeExists(env, previous, context);
+					const restore = action === "switch" && !exists;
+					const path = exists || restore ? previous : created;
 					if (restore) {
 						const tip = await git(env, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`], context, { cwd: place.project, ok: [0, 1] });
 						if (!tip.trim()) throw missingWorkLane(args);
@@ -176,14 +175,14 @@ export function lanes(place: Place): Extension {
 					// The selection is durable before the worktree exists, so a rerun after a crash doesn't
 					// fetch again.
 					let selection = await api.memo<Selection>("selection", context);
-					if (!selection && (base || (!exists.value && (!restore || !recorded?.base)))) {
+					if (!selection && (base || (!exists && (!restore || !recorded?.base)))) {
 						selection = await api.memo(
 							"selection",
 							await selectWorkLaneBase(env, place.project, args, context),
 							context,
 						);
 					}
-					const started = action === "start" && !exists.value;
+					const started = action === "start" && !exists;
 					if (started) await addWorktree(env, place.project, branch, path, selection!.commit, context);
 					if (restore) {
 						await buildWorktree(place, name, context, undefined, recorded ?? { path });

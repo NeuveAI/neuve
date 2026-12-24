@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
@@ -196,6 +196,43 @@ test("a pruned host worktree with a plan-shaped name never takes the sandbox's s
 	await ask(fixture);
 	expect(git(path, "branch", "--show-current").trim()).toBe(`one/${name}`);
 	expect(git(fixture.project, "rev-parse", ref).trim()).toBe(guest);
+});
+
+test("a chat refuses the folder left by a partial purge and restores the draft after it is cleared", async () => {
+	const run = await setup(), { fixture } = run;
+	fixture.script(fauxAssistantMessage("Ready"));
+	await ask(fixture);
+	const name = `chat-${ROOT_CONVERSATION_ID}`, path = join(fixture.lanes, name);
+	const ref = `refs/neuve/snapshots/one/${name}`;
+	await writeFile(join(path, "notes.txt"), "unsent");
+	const snapshot = saveAndRemove(fixture, path, ref);
+	await mkdir(path);
+	await writeFile(join(path, "cache"), "keep");
+	await fixture.restart();
+	const calls = fixture.faux.state.callCount;
+	fixture.script(fauxAssistantMessage("Back"));
+	await expect(ask(fixture)).rejects.toThrow("no Git worktree");
+	expect(fixture.faux.state.callCount).toBe(calls);
+	expect(git(fixture.project, "rev-parse", ref).trim()).toBe(snapshot);
+	expect(await readFile(join(path, "cache"), "utf8")).toBe("keep");
+	await rm(path, { recursive: true });
+	await ask(fixture);
+	expect(await readFile(join(path, "notes.txt"), "utf8")).toBe("unsent");
+});
+
+test.each(["start", "switch"])("lane %s refuses a leftover folder even with a stale registration", async action => {
+	const run = await setup(), { fixture } = run;
+	const path = join(fixture.lanes, "draft");
+	git(fixture.project, "worktree", "add", "-b", "one/draft", path, "HEAD");
+	await rm(join(path, ".git"));
+	const watch = await fixture.watch();
+	fixture.script(fauxAssistantMessage(fauxToolCall("lane", { action, name: "draft" }, { id: "leftover" }), { stopReason: "toolUse" }), fauxAssistantMessage("Done"));
+	await ask(fixture);
+	const result = await watch.until("result", event => event.call === "leftover");
+	expect(result.error).toBe(true);
+	expect(result.text).toContain("no Git worktree");
+	expect(await cwd(run)).not.toBe(path);
+	expect(await readFile(join(path, "README.md"), "utf8")).toBe("hello\n");
 });
 
 test("a chat whose removed lane can't be re-added stops, rather than running in a missing folder", async () => {

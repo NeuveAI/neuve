@@ -73,7 +73,7 @@ import { changes, fetchBase, patch, type Tip } from "./changes";
 import { type Desktop, desktop, DESKTOP_EXTENSION } from "./desktop";
 import { HANDOFF, Handoffs } from "./handoffs";
 import { type Images, images } from "./images";
-import { ForeignLaneError, LanesDoc } from "./lanes";
+import { ForeignLaneError, LanesDoc, worktreeExists } from "./lanes";
 import { failure, type Log, logging, scoped } from "./log";
 import {
 	DeletionEntry,
@@ -1793,9 +1793,8 @@ export class Channel {
 			const start = this.#options.lane;
 			const fork = start?.hostCreated && start.name === laneName && start.path === cwd;
 			if (laneName === name && !lane.hostCreated && !fork) return;
-			const exists = await this.#options.env(cwd).exists(cwd, callContext);
-			if (!exists.ok) throw exists.error;
-			if (exists.value) return;
+			if (start?.name === laneName && start.path === cwd && !fork) return;
+			if (await worktreeExists(this.#options.env(cwd), cwd, callContext)) return;
 			if (laneName !== name || fork) {
 				// Archive removed a lane the chat started; it comes back from its branch, with its saved work.
 				// The host refuses a folder it doesn't own, such as a worktree the channel was given.
