@@ -46,4 +46,4 @@ export const LIMITS = {
  * The most script, style and font bytes Ace may load to show its first channel, unpacked. It has
  * room for ordinary changes and none for a second interface library beside the first.
  */
-export const START_BYTES = 5_187_000;
+export const START_BYTES = 5_158_000;
