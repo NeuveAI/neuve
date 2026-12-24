@@ -427,6 +427,9 @@ const CHECK_DIRECTORIES = '-type d -exec sh -ec \'for d; do [ -r "$d" ] && [ -x 
 // Git can skip an untracked directory or reuse a tracked blob on denied access. Check both scans before staging.
 const CHECK_WORK_ACCESS = '{ git ls-files --others --ignored --exclude-standard --directory && git diff-files --name-only; } > /dev/null 2> "$scratch/error" && [ ! -s "$scratch/error" ] || { cat "$scratch/error" >&2; exit 1; }';
 
+// A sparse checkout can leave edited files outside the selected folders unstaged. Omitted files look deleted in the temporary index.
+const CHECK_SNAPSHOT = 'git -c core.fsmonitor=false diff --quiet --no-ext-diff --ignore-submodules=all --diff-filter=d -- || { echo "has changes outside the snapshot. Check the sparse checkout before retrying" >&2; exit 3; }';
+
 /**
  * The shell script that saves the clone at `$1`, whose host mirror is mounted at `$2`, as one commit
  * on top of its HEAD, as archiving a lane does: its tracked and untracked files, without ignored
@@ -499,6 +502,7 @@ export const SNAPSHOT_SCRIPT = [
 	'export GIT_INDEX_FILE="$scratch/index"',
 	"git read-tree HEAD",
 	"git add -A",
+	CHECK_SNAPSHOT,
 	// A removed or deinitialised submodule can leave its whole repository behind. Prune only
 	// the Git directories of checkouts already saved, whose names can differ from their paths.
 	'remaining=$#',
@@ -554,6 +558,7 @@ export const WORK_SCRIPT = [
 	'[ -f "$scratch/index" ] || git read-tree "$head"',
 	CHECK_WORK_ACCESS,
 	"git add -A",
+	CHECK_SNAPSHOT,
 	"export GIT_AUTHOR_NAME=Neuve GIT_AUTHOR_EMAIL=neuve@localhost GIT_COMMITTER_NAME=Neuve GIT_COMMITTER_EMAIL=neuve@localhost",
 	'export GIT_AUTHOR_DATE="@0 +0000" GIT_COMMITTER_DATE="@0 +0000"',
 	'git commit-tree "$(git write-tree)" -p "$head" -m "Work in $1"',

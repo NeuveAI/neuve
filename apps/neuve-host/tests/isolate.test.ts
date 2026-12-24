@@ -2170,6 +2170,34 @@ test("a chat's own lane is saved under the chat's name, not the branch the host 
 	});
 });
 
+test.each(["--sparse-index", "--no-sparse-index"])("teardown keeps a sparse checkout with an edit outside its selected folders (%s)", async mode => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
+		const env = set.env(folder, 1);
+		const edit = [
+			"mkdir inside outside",
+			"echo original > outside/note && echo other > outside/other && echo inside > inside/file",
+			"git add inside outside && git commit -qm folders",
+			`git sparse-checkout set --cone ${mode} inside`,
+			"test ! -e outside/note && mkdir outside && echo edited > outside/note",
+			"git status --porcelain",
+		].join(" && ");
+		const run = async (command: string) => {
+			expect(await env.exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		};
+		const ref = set.work(1, folder);
+		await run(edit);
+		expect(git(folder, "for-each-ref", "--format=%(refname)", ref)).toBe("");
+		expect(await set.teardown(1)).toEqual({ kept: `Its clone of ${folder} has changes outside the snapshot. Check the sparse checkout before retrying.` });
+		expect(git(folder, "for-each-ref", "--format=%(refname)", "refs/neuve/snapshots")).toBe("");
+		await run("test \"$(cat outside/note)\" = edited && test ! -e outside/other && git sparse-checkout add outside");
+		expect(git(folder, "show", ref + ":outside/note")).toBe("edited");
+		expect(git(folder, "show", ref + ":outside/other")).toBe("other");
+		await set.close();
+	});
+});
+
 test("teardown keeps an isolate whose work only its own repository holds, and says why", async () => {
 	const cases = [
 		["echo kept > draft && git add draft && echo draft > .gitignore", "has staged changes a snapshot would lose"],
