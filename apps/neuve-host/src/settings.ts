@@ -42,7 +42,7 @@ import {
 	saveLanePreferences,
 	savePreference,
 } from "./preferences";
-import { git } from "./projects";
+import { git, inCheckout } from "./projects";
 import type { Compute, Invite, PluginSettings, ProviderId, Settings } from "./protocol";
 import * as tailnet from "./tailnet";
 
@@ -316,7 +316,7 @@ export async function setLanePreferences({ lanesFolder, branchPrefix }: {
 		if (!separateDirectories(lanesFolder, host.home)) {
 			throw new Error("Choose a lanes folder separate from the host's state folder");
 		}
-		if ((await git(lanesFolder, ["rev-parse", "--git-dir"])).status === 0) {
+		if (await inCheckout(lanesFolder)) {
 			throw new Error("Choose a lanes folder outside Git checkouts");
 		}
 	}
