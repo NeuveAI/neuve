@@ -42,13 +42,17 @@ test("tool images stay in storage during live delivery and replay", async () => 
 	await writeFile(path, Buffer.from(image.data, "base64"));
 	const live = await fixture.watch();
 	fixture.script(tool("read", { path }, "call/image"), fauxAssistantMessage("Read the screenshot"));
+	const asked = Date.now();
 	const { submission } = await fixture.request<{ submission: number }>({ op: "ask", author: OWNER, text: "Read this", images: [image] });
 	expect(await settled(fixture, submission)).toBe("done");
+	const received = await live.until("result", event => event.call === "call/image");
+	expect(received.at).toBeGreaterThanOrEqual(asked);
+	// The replay below must carry this same stored time, not the time it was sent again.
 	const expected = {
-		kind: "result", chat: 1, call: "call/image", text: "PNG screenshot",
+		kind: "result", chat: 1, at: received.at, call: "call/image", text: "PNG screenshot",
 		error: false, images: [{ mimeType: "image/png" }],
 	};
-	expect(EventSchema.parse(await live.until("result", event => event.call === "call/image"))).toEqual(expected);
+	expect(EventSchema.parse(received)).toEqual(expected);
 	expect(live.of("result")).toContainEqual(expected);
 	expect(live.of("message")[0]?.images).toEqual([image]);
 	await live.stop();
