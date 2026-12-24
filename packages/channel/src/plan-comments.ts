@@ -5,6 +5,7 @@ import { fileLinesPlacer, fileLinesSection, matchesFileLines, placeFileLinesAnch
 import { checkedPlanText, findPlan, PlansDoc, unreplacedPlan, type PlanCommentBatch, type Plans, type PlansState, type StoredPlan, type StoredPlanComment } from "./plan";
 import type { IsPlanning } from "./plan-mode";
 import { PLAN_COMMENT_TOOL, type PlanComment, type PlanCommentReply, type Request } from "./protocol";
+import { display, type People } from "./room";
 
 declare const crypto: { randomUUID(): string };
 
@@ -151,9 +152,9 @@ function quotePlanText(text: string): string {
 	return [fence, ...lines, fence].join("\n");
 }
 
-export function buildPlanCommentMessage(title: string, items: readonly Carried[]) {
+export function buildPlanCommentMessage(title: string, items: readonly Carried[], people?: People) {
 	const sections = items.map(({ comment, reply }) => {
-		if (reply) return `Reply by ${reply.author} to comment ${comment.id}:\n\n${quotePlanText(reply.text)}`;
+		if (reply) return `Reply by ${display(reply.author, people)} to comment ${comment.id}:\n\n${quotePlanText(reply.text)}`;
 		const stays = comment.placement.kind === "stays";
 		const lines = comment.placement.kind === "stays" ? comment.placement.lines : comment.anchor.lines;
 		const range = `${lines[0]!.line}-${lines.at(-1)!.line}${stays ? "" : " of an earlier version"}`;
@@ -174,6 +175,7 @@ export const KEPT_PLAN_REPLIES_REASON = "Your replies were kept because their pa
 
 export async function preparePlanCommentSend(
 	state: Readonly<PlansState> | undefined, chat: ConversationId, request: Send, placements: PlanCommentPlacements,
+	people?: People,
 ) {
 	const plan = unreplacedPlan(state?.chats[chat], request.plan);
 	const items: Carried[] = [];
@@ -200,7 +202,7 @@ export async function preparePlanCommentSend(
 	}
 	const sectionTime = ({ comment, reply }: Carried) => comment.sent && reply ? reply.at : comment.at;
 	items.sort((a, b) => sectionTime(a) - sectionTime(b));
-	return { message: buildPlanCommentMessage(plan.plan.title, items), items, keptReplies };
+	return { message: buildPlanCommentMessage(plan.plan.title, items, people), items, keptReplies };
 }
 
 const batchKey = (requestId: string) => `request:${requestId}`;

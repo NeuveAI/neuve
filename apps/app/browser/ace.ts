@@ -25,9 +25,13 @@ const run = async (command: string[], cwd: string) => {
 	if (code !== 0) throw new Error(`${command.join(" ")} exited ${code}\n${out}\n${err}`);
 };
 
-const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString();
-const ask = (text: string, minute: number): SeedItem => ({ author: "owner", text, at: at(minute), invoke: true });
-const answer = (text: string, minute: number): SeedItem => ({
+/**
+ * When every message was sent, which the import moves to now. Were they minutes apart, midnight could
+ * fall between two of them, and the second day's divider would move the rows and add to each count.
+ */
+const AT = Date.UTC(2026, 0, 1);
+const ask = (text: string): SeedItem => ({ author: "owner", text, at: new Date(AT).toISOString(), invoke: true });
+const answer = (text: string): SeedItem => ({
 	agent: {
 		kind: "pi.assistant",
 		model: [{
@@ -41,7 +45,7 @@ const answer = (text: string, minute: number): SeedItem => ({
 				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 			},
 			stopReason: "stop",
-			timestamp: Date.parse(at(minute)),
+			timestamp: AT,
 		}],
 	},
 });
@@ -52,8 +56,8 @@ export const LONG = 200;
 // Lines are short, so no font wraps them and every machine lays out the same rows.
 const talk = (turns: number): SeedItem[] =>
 	Array.from({ length: turns }, (_, turn) => [
-		ask(`Question ${turn + 1}`, turn * 2),
-		answer(`Answer ${turn + 1}\n\n- one\n- two\n\n\`\`\`ts\nconst n = ${turn + 1}\n\`\`\``, turn * 2 + 1),
+		ask(`Question ${turn + 1}`),
+		answer(`Answer ${turn + 1}\n\n- one\n- two\n\n\`\`\`ts\nconst n = ${turn + 1}\n\`\`\``),
 	]).flat();
 
 const seed = (name: string, turns: number): Seed => ({

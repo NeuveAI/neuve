@@ -10,6 +10,7 @@ import { channelProject, type Listing, type WindowState } from "@ace/host/protoc
 
 import type { Attention } from "./attention";
 import { desktop } from "./desktop";
+import { hosted } from "./hosted";
 import { switcher } from "./layout/layout";
 import { type AppProject, label } from "./projects";
 
@@ -32,8 +33,12 @@ const ACTIONS = [
 	action("channels", "Channels", "Go to", "2"),
 	action("issues", "Issues", "Go to", "3"),
 	action("prs", "Pull requests", "Go to", "4"),
-	action("project-open", "Open folder…", "Project", "o"),
-	action("project-clone", "Clone from URL…", "Project"),
+	...(hosted
+		? []
+		: [
+			action("project-open", "Open folder…", "Project", "o"),
+			action("project-clone", "Clone from URL…", "Project"),
+		]),
 	action("settings", "Settings", "Neuve", ","),
 	...(desktop ? [action("updates", "Check for updates…", "Neuve")] : []),
 	action("nav-toggle", "Toggle navigation", "View", "b"),
@@ -41,6 +46,10 @@ const ACTIONS = [
 ];
 
 const CREATE = "channel-new";
+const TEAM: CommandPaletteCommandItem = {
+	...action("team", "Team settings", "Neuve"),
+	keywords: ["Open your hosted team link"],
+};
 
 function channelItems(
 	channels: Listing[],
@@ -88,7 +97,7 @@ function tabItems(window: WindowState): CommandPaletteItem[] {
 
 /** Mod+K searches channels in every project, the open channel's tabs, and window actions. */
 export function Palette(
-	{ channels, projects, host, project, github, attention, onChannel, onCreate }: {
+	{ channels, projects, host, project, github, attention, onChannel, onCreate, onTeam }: {
 		channels: Listing[];
 		projects: AppProject[];
 		host: string;
@@ -100,6 +109,8 @@ export function Palette(
 		onChannel: (channel: Listing) => void;
 		/** Starts a channel in the current project, when one can start there. */
 		onCreate?: { name: string; run: () => void };
+		/** Opens Settings › Team, on a person's own host. */
+		onTeam?: () => void;
 	},
 ) {
 	const [open, setOpen] = useState(false);
@@ -124,6 +135,7 @@ export function Palette(
 	const items: CommandPaletteItem[] = [
 		...(onCreate ? [action(CREATE, `New channel in ${onCreate.name}`, "Channel")] : []),
 		...(github ? ACTIONS : ACTIONS.filter(({ id }) => id !== "issues" && id !== "prs")),
+		...(onTeam ? [TEAM] : []),
 		...tabs,
 		...channelItems(channels, projects, host, project, attention),
 	];
@@ -134,6 +146,7 @@ export function Palette(
 		if (channel) return onChannel(channel);
 		if (item.id.startsWith("tab:")) return switcher.current?.show(item.id.slice("tab:".length));
 		if (item.id === CREATE) return onCreate?.run();
+		if (item.id === TEAM.id) return onTeam?.();
 		window.dispatchEvent(new Event(`ace:${item.id}`));
 	}
 

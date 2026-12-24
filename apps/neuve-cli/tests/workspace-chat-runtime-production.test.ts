@@ -14,6 +14,7 @@ import {
 import * as fs from "node:fs";
 import { join, basename } from "node:path";
 import { tmpdir } from "node:os";
+import * as os from "node:os";
 import { Effect, Option, Stream } from "effect";
 import {
   AccountName,
@@ -38,7 +39,13 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai";
 import { HostConfigSchema, config } from "@ace/host/host-config";
+import {
+  emptyRouting,
+  endpointRef,
+  type Endpoint,
+} from "@neuve/runtime/routing";
 import { configureRuntime, runtimeHooks } from "@ace/host/runtime-hooks";
+import { installEndpoints } from "../../neuve-host/src/endpoint.ts";
 import type { WorkerContext } from "@ace/host/worker-runtime";
 import {
   Channel,
@@ -278,6 +285,8 @@ for (const [end, name] of [
           };
           const vm = await runtime.askAgent(guest);
           const agent = await runtime.askAgent({ ...guest, command: "claude" });
+          expect(vm?.descriptor).toBeNumber();
+          expect(vm?.descriptor).toBe(agent?.descriptor);
           await vm?.release();
           expect(runtime.holdsAgent(guest.chat)).toBe(true);
 
@@ -653,6 +662,369 @@ test("production sources save the default Claude account's chat limit", async ()
     at.close();
   }
 });
+
+// A hosted worker must never move a queued or saved turn to another endpoint or a personal account.
+test(
+  "hosted workers keep queued work bound when a managed model is withdrawn",
+  () => checkWithdrawal(false),
+  20000,
+);
+test(
+  "hosted workers recover pending work only on its original managed model",
+  () => checkWithdrawal(true),
+  20000,
+);
+
+async function checkWithdrawal(restartPending: boolean) {
+  const at = temporary();
+  const home = spyOn(os, "homedir").mockReturnValue(at.home);
+  const previousConfig = { ...config };
+  const previousWorker = runtimeHooks().worker;
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const transport = spyOn(globalThis, "fetch").mockImplementation(
+    Object.assign(
+      async (_url: string | URL | globalThis.Request, init?: RequestInit) => {
+        started.resolve();
+        const signal = init?.signal;
+        if (signal && restartPending) {
+          signal.throwIfAborted();
+          await Promise.race([
+            finish.promise,
+            new Promise<never>((_, reject) => {
+              signal.addEventListener("abort", () => reject(signal.reason), {
+                once: true,
+              });
+            }),
+          ]);
+        } else await finish.promise;
+        const delta = { role: "assistant", content: "Answered" };
+        const choices = [{ index: 0, delta, finish_reason: "stop" }];
+        const usage = {
+          prompt_tokens: 12,
+          completion_tokens: 3,
+          total_tokens: 15,
+        };
+        return sse([
+          { type: "chat.completion.chunk", model: "model", choices, usage },
+        ]);
+      },
+      { preconnect: globalThis.fetch.preconnect },
+    ),
+  );
+  const destinations = () => transport.mock.calls.map(([url]) => String(url));
+  let channel: Channel | undefined;
+  try {
+    const { workspaceWorkerSetup } = await import("../src/workspace-worker.ts");
+    const { openChannel, openWorkerStorage } =
+      await import("@ace/host/worker-runtime");
+    const account = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const store = yield* AccountStore.make(at.home);
+          return yield* store.add("claude", "operator");
+        }),
+      ),
+    );
+    saveStatus(at.home, account, { state: "signed-in" });
+    const skill = join(at.home, ".agents", "skills", "private");
+    const policy = join(AccountStore.neuveFolder(at.home), "routing");
+    const paths = {
+      ...PI_TRANSITION_STORAGE_PROFILE.paths,
+      state: join(at.root, "state"),
+      captures: join(at.root, "captures"),
+      tmp: join(at.root, "tmp"),
+      worktrees: join(at.root, "lanes"),
+    };
+    const stateDirectory = join(paths.state, "worker");
+    const isolates = join(paths.state, "isolates");
+    for (const path of [
+      stateDirectory,
+      paths.captures,
+      paths.tmp,
+      paths.worktrees,
+      isolates,
+      skill,
+      policy,
+    ])
+      mkdirSync(path, { recursive: true, mode: 0o700 });
+    writeFileSync(
+      join(skill, "SKILL.md"),
+      "---\nname: private\ndescription: operator only\n---\n",
+    );
+    const endpoint: Endpoint = {
+      id: "team",
+      modelId: "model",
+      baseUrl: "https://team.example/v1",
+      auth: "none",
+      location: "remote",
+      contextWindow: 32000,
+      maxOutputTokens: 2048,
+      revision: "release",
+      verified: {
+        modelId: "model",
+        tools: true,
+        usage: true,
+        structured: true,
+        at: new Date().toISOString(),
+      },
+    };
+    const other = {
+      ...endpoint,
+      id: "other",
+      baseUrl: "https://other.example/v1",
+    };
+    const model = endpointRef(endpoint);
+    const managed = join(at.home, "organization.json");
+    const routes = emptyRouting();
+    routes.endpoints.push(endpoint, other);
+    routes.policy = {
+      ...routes.policy,
+      enabled: true,
+      defaultModel: model,
+      allowedModels: [model],
+    };
+    writeFileSync(managed, JSON.stringify(routes), { mode: 0o600 });
+    const pointer = join(policy, "policy.json");
+    writeFileSync(pointer, JSON.stringify({ version: 1, managed }), {
+      mode: 0o600,
+    });
+    replaceConfig(
+      HostConfigSchema.parse({
+        home: paths.state,
+        lanes: paths.worktrees,
+        user: "operator",
+        port: 0,
+        hosted: true,
+        isolates,
+        environment: { HOME: at.home },
+        worker: [process.execPath],
+      }),
+    );
+    const worker = { sessionId: "worker", config, stateDirectory };
+    // No Git project or work lane is needed for a text-only turn.
+    Reflect.deleteProperty(config, "lanes");
+    const open = async () => {
+      const setup = workspaceWorkerSetup({ paths }, config);
+      configureRuntime({ worker: setup });
+      const defaults = installEndpoints(createModels(), undefined, true);
+      // Exercise source ownership and recovery without launching the detached capture scanner.
+      const storage = await openWorkerStorage(
+        { openSource: setup.openSource! },
+        worker,
+        () => openNodeSqliteStorage(join(stateDirectory, "channel.sqlite")),
+      );
+      channel = await openChannel(
+        {
+          id: worker.sessionId,
+          name: "team",
+          owner: "person",
+          project: at.root,
+          storage,
+          models: defaults,
+          env: (cwd) => new NodeExecutionEnv({ cwd }),
+          directory: {
+            self: { id: worker.sessionId, name: "team" },
+            list: async () => [],
+            deliver: async () => {},
+          },
+          log: () => {},
+        },
+        stateDirectory,
+      );
+      return { setup, defaults };
+    };
+    const { setup, defaults } = await open();
+    const models = await setup.models(worker, defaults);
+    expect(await setup.defaultModel?.(worker)).toEqual(model);
+    expect(setup.accountStatuses).toBeUndefined();
+    expect(setup.routeModel).toBeUndefined();
+    expect(setup.extensions?.(worker).extensions).toHaveLength(0);
+    expect(models.getModels().map((m) => m.provider)).toEqual([model.provider]);
+    expect(
+      setup
+        .nonTurnModels?.(
+          worker,
+          "caption",
+          ROOT_CONVERSATION_ID,
+          createModels(),
+        )
+        .getModels(),
+    ).toEqual([]);
+    const request = (input: Request) => channel!.handle(input, () => {});
+    const ask = async (text: string, chat = 1) =>
+      z
+        .object({ submission: z.number() })
+        .parse(await request({ op: "ask", author: "person", text, chat }));
+
+    const first = await ask("Keep this message");
+    await started.promise;
+    const queued = await ask("Stay on this account");
+    const replacement = endpointRef(other);
+    routes.policy.defaultModel = replacement;
+    routes.policy.allowedModels = [replacement];
+    writeFileSync(managed, JSON.stringify(routes));
+    const firstUrl = endpoint.baseUrl + "/chat/completions";
+    const restore = () => {
+      routes.policy.defaultModel = model;
+      routes.policy.allowedModels = [model];
+      writeFileSync(managed, JSON.stringify(routes));
+    };
+    if (restartPending) {
+      await channel!.close();
+      finish.resolve();
+      await open();
+      expect(await request({ op: "wait", ...first })).toBe("unanswered");
+      await expect(ask("Do not switch")).rejects.toMatchObject({
+        reason: "routing_hold",
+      });
+      expect(destinations()).toEqual([firstUrl]);
+      restore();
+      const resumed = await ask("Resume on this account");
+      expect(await request({ op: "wait", ...resumed })).toBe("done");
+      expect(await request({ op: "wait", ...queued })).toBe("done");
+      expect(destinations()).toEqual([firstUrl, firstUrl, firstUrl]);
+      const body = await new Request(...transport.mock.calls[1]!).text();
+      expect(body).toContain("Stay on this account");
+      expect(body).not.toContain("Do not switch");
+      const last = await new Request(...transport.mock.calls[2]!).text();
+      expect(last).toContain("Resume on this account");
+      expect(last).not.toContain("Do not switch");
+      return;
+    }
+    finish.resolve();
+    expect(await request({ op: "wait", ...first })).toBe("done");
+    expect(await request({ op: "wait", ...queued })).toBe("unanswered");
+    expect(destinations()).toEqual([firstUrl]);
+    expect((await channel!.info()).automatic).toEqual(replacement);
+
+    await channel!.close();
+    const reopened = await open();
+    const replay: Event[] = [];
+    await channel!.handle({ op: "watch", chat: 1 }, (event) =>
+      replay.push(event),
+    );
+    expect(
+      replay
+        .filter((event) => event.kind === "message")
+        .map((event) => event.text),
+    ).toEqual(["Keep this message", "Stay on this account"]);
+    await expect(ask("Do not switch")).rejects.toMatchObject({
+      reason: "routing_hold",
+    });
+    await expect(
+      request({ op: "select", author: "person", automatic: true }),
+    ).rejects.toMatchObject({ reason: "routing_hold" });
+    expect(destinations()).toEqual([firstUrl]);
+
+    const { chat } = z
+      .object({ chat: z.number() })
+      .parse(await request({ op: "chat", author: "person" }));
+    const fresh = await ask("Start fresh", chat);
+    expect(await request({ op: "wait", ...fresh })).toBe("done");
+    expect(destinations()).toEqual([
+      firstUrl,
+      other.baseUrl + "/chat/completions",
+    ]);
+    const body = await new Request(...transport.mock.calls[1]!).text();
+    expect(body).toContain("Start fresh");
+    expect(body).not.toContain("Keep this message");
+    expect(body).not.toContain("Stay on this account");
+    const usage = { input: 12, output: 3, totalTokens: 15 };
+    expect((await channel!.info()).chats).toMatchObject([
+      { model, usage },
+      { model: replacement, usage },
+    ]);
+    expect(await reopened.setup.defaultModel?.(worker)).toEqual(replacement);
+
+    writeFileSync(pointer, JSON.stringify(routes));
+    await expect(reopened.setup.defaultModel!(worker)).rejects.toThrow(
+      "managed routing policy",
+    );
+    await expect(
+      ask("Do not use personal credentials", chat),
+    ).rejects.toMatchObject({ reason: "routing_hold" });
+    expect(reopened.defaults.getModels()).toEqual([]);
+
+    // An idle channel must reopen for people even when no agent can answer.
+    for (const problem of ["unmanaged", "unreadable", "withdrawn"]) {
+      await channel!.close();
+      if (problem !== "unmanaged") {
+        writeFileSync(pointer, JSON.stringify({ version: 1, managed }));
+        const policy = {
+          ...routes.policy,
+          defaultModel: undefined,
+          allowedModels: [],
+        };
+        writeFileSync(
+          managed,
+          problem === "unreadable"
+            ? "{"
+            : JSON.stringify({ ...routes, policy }),
+        );
+      }
+      const idle = await open();
+      expect(idle.defaults.getModels()).toEqual([]);
+      expect((await channel!.info()).automatic).toBeUndefined();
+      const text = "Still here: " + problem;
+      await request({ op: "say", author: "person", text, chat });
+      const messages: Event[] = [];
+      await channel!.handle({ op: "watch", chat }, (event) =>
+        messages.push(event),
+      );
+      expect(
+        messages
+          .filter((event) => event.kind === "message")
+          .map((event) => event.text),
+      ).toEqual(expect.arrayContaining(["Start fresh", text]));
+      await expect(ask("Keep this private", chat)).rejects.toMatchObject({
+        reason: "routing_hold",
+      });
+      expect(transport).toHaveBeenCalledTimes(2);
+    }
+
+    writeFileSync(managed, JSON.stringify(routes));
+    const restored = await ask("Back online", chat);
+    expect(await request({ op: "wait", ...restored })).toBe("done");
+    expect(destinations()).toEqual([
+      firstUrl,
+      other.baseUrl + "/chat/completions",
+      other.baseUrl + "/chat/completions",
+    ]);
+    expect(await new Request(...transport.mock.calls[2]!).text()).not.toContain(
+      "Keep this private",
+    );
+
+    restore();
+    const resumed = await ask("Resume on this account");
+    expect(await request({ op: "wait", ...resumed })).toBe("done");
+    expect(destinations()).toEqual([
+      firstUrl,
+      other.baseUrl + "/chat/completions",
+      other.baseUrl + "/chat/completions",
+      firstUrl,
+    ]);
+    const restoredBody = await new Request(...transport.mock.calls[3]!).text();
+    expect(restoredBody).toContain("Resume on this account");
+    expect(restoredBody).not.toContain("Do not switch");
+  } finally {
+    finish.resolve();
+    try {
+      await channel?.close();
+    } finally {
+      transport.mockRestore();
+      configureRuntime(
+        Object.defineProperty({}, "worker", {
+          value: previousWorker,
+          enumerable: true,
+        }),
+      );
+      replaceConfig(previousConfig);
+      home.mockRestore();
+      at.close();
+    }
+  }
+}
 
 // Reason: the production registry and disk status source must drive the worker's real bridge, and sign-out must stop requests.
 test("production sources deliver a worker chat through a fake Claude executable and reject the signed-out account", async () => {

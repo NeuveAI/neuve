@@ -7,15 +7,17 @@ import type {
 	UserMessage,
 } from "@earendil-works/pi-ai";
 import {
+	CompactionTask,
 	defineEntry,
 	type EntryRecord,
 	type JsonObject,
 	type PromptSection,
+	type RegistryReader,
 	ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
 
 import { MetadataDoc } from "./metadata";
-import { type AgentRole, type Image, MAX_IMAGES, type TextFile } from "./protocol";
+import { type AgentRole, type Image, MAX_IMAGES, PERSON_LABEL, type TextFile } from "./protocol";
 
 /** A human message that did not invoke an agent. */
 export const MessageEntry = defineEntry<{ author: string; text: string }>("ace.message");
@@ -26,7 +28,8 @@ export const MessageEntry = defineEntry<{ author: string; text: string }>("ace.m
  */
 export const StopEntry = defineEntry<{ author: string }>("ace.stopped");
 
-export function stop(author: string, timestamp: number) {
+export function stop(author: string, timestamp: number, hosted: boolean, saved?: string) {
+	const name = hosted && !isAgent(author) ? validLabel(saved) ?? unnamed : author;
 	return {
 		kind: StopEntry.kind,
 		data: { author } satisfies JsonObject,
@@ -34,7 +37,7 @@ export function stop(author: string, timestamp: number) {
 			{
 				role: "user",
 				content:
-					`[${author} stopped your previous run before it finished. Anything it was doing when stopped may not have completed.]`,
+					`[${name} stopped your previous run before it finished. Anything it was doing when stopped may not have completed.]`,
 				timestamp,
 			} satisfies UserMessage,
 		],
@@ -52,6 +55,108 @@ export function isAgent(author: string): boolean {
 	return author.startsWith("agent@");
 }
 
+/** Labels are for display only. Pending input, permissions and replay use the original author. */
+export type People = () => Readonly<Record<string, string>>;
+
+const unnamed = "A teammate";
+
+function validLabel(value: unknown): string | undefined {
+	return typeof value === "string" && PERSON_LABEL.test(value) ? value : undefined;
+}
+
+export function label(author: string, people?: People): string | undefined {
+	return people && !isAgent(author) ? validLabel(people()[author]) : undefined;
+}
+
+export function display(author: string, people?: People, saved?: string): string {
+	if (!people || isAgent(author)) return author;
+	return validLabel(saved) ?? label(author, people) ?? unnamed;
+}
+
+function prefix(body: string) {
+	const at = body.indexOf(": ");
+	const author = body.slice(0, at);
+	return at > 0 && isAuthor(author) ? author : undefined;
+}
+
+/** Pi persists input content unchanged both in the inbox and in the resulting user entry. */
+type AuthoredText = TextContent & { neuveDisplay?: string };
+
+export function savedDisplay(content: UserMessage["content"]): string | undefined {
+	if (typeof content === "string" || content[0]?.type !== "text") return;
+	const { neuveDisplay } = content[0] as AuthoredText;
+	return validLabel(neuveDisplay);
+}
+
+/** Preserve the saved author prefix for replay. Only a model gets the display projection. */
+export function attributed(message: Message, hosted: boolean, agents?: ReadonlyMap<string, string>): Message {
+	if (message.role !== "user") return message;
+	const { content } = message;
+	const swap = (text: string) => {
+		const author = prefix(text);
+		if (!author) return text;
+		const name = isAgent(author) ? agents?.get(author) : hosted ? savedDisplay(content) ?? unnamed : undefined;
+		return name ? name + text.slice(author.length) : text;
+	};
+	if (typeof content === "string") return { ...message, content: swap(content) };
+	const first = content.findIndex(block => block.type === "text");
+	const block = content[first];
+	if (block?.type !== "text") return message;
+	const text = swap(block.text);
+	return { ...message, content: content.with(first, hosted ? { type: "text", text } : { ...block, text }) };
+}
+
+/** Pi adds its own speaker markers after flattening. A marker within any source is quoted text. */
+function forSummary(source: Message): Message {
+	const message = attributed(source, true);
+	const quote = (text: string) => text.replace(/\[user\]:/gi, "[quoted user]:");
+	if (message.role === "system") return message;
+	if (message.role === "assistant") return { ...message, content: message.content.map(block =>
+		block.type === "text" ? { ...block, text: quote(block.text) }
+			: block.type === "thinking" ? { ...block, thinking: quote(block.thinking) } : block) };
+	if (message.role === "user" && typeof message.content === "string") return { ...message, content: quote(message.content) };
+	const content = message.content;
+	if (typeof content === "string") return message;
+	return { ...message, content: content.map(block => block.type === "text" ? { ...block, text: quote(block.text) } : block) };
+}
+
+// Pi rereads the pinned entries after beforeCompact, even on restart. Project that read before
+// Pi flattens it, retaining its own cuts, checkpoint, model invocation, retry and usage accounting.
+const { definition } = CompactionTask;
+const compaction: typeof CompactionTask = { definition: {
+	...definition,
+	phases: {
+		...definition.phases,
+		summarize(task, runtime, context) {
+			return definition.phases.summarize(task, {
+				...runtime,
+				async context(...args) {
+					const view = await runtime.context(...args);
+					return { ...view, contributions: view.contributions.map(messages => messages.map(forSummary)) };
+				},
+			}, context);
+		},
+	},
+} };
+
+/** A hosted channel's view of the shared registry. No task is installed or mutated. */
+export function hostedRegistry(registry: RegistryReader): RegistryReader {
+	return {
+		subscribe: listener => registry.subscribe(listener),
+		snapshot() {
+			const source = registry.snapshot();
+			return {
+				installed: () => source.installed(),
+				extension: name => source.extension(name),
+				tools: () => source.tools(),
+				sections: () => source.sections(),
+				tasks: () => source.tasks().map(task => task === CompactionTask ? compaction : task),
+				task: name => name === definition.name ? compaction : source.task(name),
+			};
+		},
+	};
+}
+
 /** What a human message carries beside its text. */
 export type Attached = { images?: Image[]; files?: TextFile[] };
 
@@ -64,11 +169,12 @@ export function content(
 	author: string,
 	text: string,
 	{ images = [], files = [] }: Attached = {},
+	neuveDisplay?: string,
 ): UserMessage["content"] {
 	const body = `${author}: ${text}`;
-	if (!images.length && !files.length) return body;
+	if (!images.length && !files.length && !neuveDisplay) return body;
 	return [
-		{ type: "text", text: body },
+		{ type: "text", text: body, ...(neuveDisplay && { neuveDisplay }) } satisfies AuthoredText,
 		...files.map((file): TextContent => ({ type: "text", text: wrap(file) })),
 		...images.map(({ mimeType, data }): ImageContent => ({ type: "image", mimeType, data })),
 	];
@@ -137,12 +243,12 @@ export function checkContext(model: Model<Api>, { files = [] }: Attached) {
 
 const thousands = (tokens: number) => `${Math.round(tokens / 1000)}K`;
 
-export function draft(author: string, text: string, timestamp: number, attached?: Attached) {
+export function draft(author: string, text: string, timestamp: number, attached?: Attached, label?: string) {
 	return {
 		kind: MessageEntry.kind,
 		data: { author, text } satisfies JsonObject,
 		model: [
-			{ role: "user", content: content(author, text, attached), timestamp } satisfies UserMessage,
+			{ role: "user", content: content(author, text, attached, label), timestamp } satisfies UserMessage,
 		],
 	};
 }
@@ -173,6 +279,7 @@ function split(content: UserMessage["content"]): { body: string } & Attached {
 
 export type Human = {
 	author: string;
+	label?: string;
 	text: string;
 	images?: Image[];
 	files?: TextFile[];
@@ -184,6 +291,8 @@ export type Human = {
 export function human(entry: EntryRecord): Human | undefined {
 	const user = entry.model?.[0];
 	if (user?.role !== "user") return;
+	const label = savedDisplay(user.content);
+	const metadata = { at: user.timestamp, ...(label && { label }) };
 	if (MessageEntry.is(entry)) {
 		const attached = images(user);
 		const { files } = split(user.content);
@@ -191,31 +300,30 @@ export function human(entry: EntryRecord): Human | undefined {
 			...entry.data,
 			...(attached ? { images: attached } : {}),
 			...(files ? { files } : {}),
-			at: user.timestamp,
+			...metadata,
 			invoked: false,
 		};
 	}
 	if (entry.kind !== "pi.user") return;
-	return { ...input(user.content), at: user.timestamp, invoked: true };
+	return { ...input(user.content), ...metadata, invoked: true };
 }
 
 /** The author prefix is shared by queued inputs and their eventual transcript entries. */
-export function input(content: UserMessage["content"]): Omit<Human, "at" | "invoked"> {
+export function input(content: UserMessage["content"]): Omit<Human, "at" | "invoked" | "label"> {
 	const user: UserMessage = { role: "user", content, timestamp: 0 };
 	const attached = images(user);
 	const { body, files } = split(content);
 	const extra = { ...(attached ? { images: attached } : {}), ...(files ? { files } : {}) };
-	const at = body.indexOf(": ");
-	const author = body.slice(0, at);
-	if (at < 1 || !isAuthor(author)) {
+	const author = prefix(body);
+	if (!author) {
 		return { author: "unknown", text: body, ...extra };
 	}
-	return { author, text: body.slice(at + 2), ...extra };
+	return { author, text: body.slice(author.length + 2), ...extra };
 }
 
 export type Room = { name: string; project: string };
 
-export function section(room: Room, buildRole: (chat: number) => AgentRole | undefined): PromptSection {
+export function section(room: Room & { people?: People }, buildRole: (chat: number) => AgentRole | undefined): PromptSection {
 	return {
 		key: "ace-channel",
 		render: async (input, context) => {
@@ -259,7 +367,8 @@ export function section(room: Room, buildRole: (chat: number) => AgentRole | und
 					"Your working directory is your current lane.",
 				]),
 				"A work lane is a Git worktree on its own branch. The environment line gives its folder and branch.",
-				"Push the branch for a pull request with `git push -u origin <branch>`.",
+				...(!room.people ? ["Push the branch for a pull request with `git push -u origin <branch>`."]
+					: role ? [] : ["Push only your own lane with `git push -u origin <branch>`. Check the host's push result."]),
 				"Never stage everything with `git add -A`, `git add .`, or `git commit -a`.",
 				"Commit only files you know belong to the work, by path. For the rest, stop, list them, and ask the person.",
 			].join("\n");

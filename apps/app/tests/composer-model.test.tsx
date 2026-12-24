@@ -244,7 +244,7 @@ test("a chat's picker shows Automatic for a model no longer listed, and a server
 });
 
 /** Opens the app on `page` with `stored` as this browser's model. */
-async function app(page: "channels" | "dashboard", stored: string) {
+async function app(page: "channels" | "dashboard", stored: unknown) {
 	localStorage.setItem(LAST_MODEL, JSON.stringify(stored));
 	sessionStorage.setItem("ace:page", JSON.stringify(page));
 	await open();
@@ -325,4 +325,14 @@ test("a message sent from the dashboard keeps the model it was written for", asy
 	await settle();
 	expect(created).toEqual([{ provider: "codex", modelId: "gone" }]);
 	expect(asks()[0]!.text).toContain("Check the build");
+});
+
+test.each([[{ provider: "work" }], ["garbage"], ["/"]])("a remembered model that names none, %j, shows and sends as Automatic", async (stored) => {
+	const doc = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Check the build" }] }] };
+	localStorage.setItem(`ace:draft:/projects/${JSON.stringify(["box", "/work"])}/dashboard`, JSON.stringify(doc));
+	await app("dashboard", stored);
+	expect(picker().textContent).toBe("Automatic");
+	await act(async () => send().click());
+	await settle();
+	expect(created).toEqual([undefined]);
 });

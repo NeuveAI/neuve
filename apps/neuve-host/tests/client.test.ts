@@ -7,7 +7,26 @@ import { join } from "node:path";
 import * as catalog from "../src/catalog";
 import { Connection } from "../src/client";
 import { lines } from "../src/lines";
-import { parseWorkerEnvelope } from "../src/parse";
+import { parseHostEnvelope, parseWorkerEnvelope } from "../src/parse";
+
+test("hosted names travel only on the private worker connection", async () => {
+	const who = "github-12";
+	const people = { [who]: "Jo" };
+	const request = { op: "ask", author: who, text: "Hi" } as const;
+	const external = { id: 1, op: "channel", channel: "abcdef0012345678", request };
+	for (const forged of [{ ...external, people }, { ...external, request: { ...request, people } }]) {
+		expect(() => parseHostEnvelope(JSON.stringify(forged), who)).toThrow();
+	}
+	await withWorker(async (connection, socket) => {
+		lines(socket, line => {
+			const { id, ...body } = parseWorkerEnvelope(line);
+			socket.write(JSON.stringify({id, ok:true, value:body}) + "\n");
+		});
+		expect(await connection.request(request, undefined, undefined, people)).toEqual({ ...request, people });
+		expect(await connection.request(request)).toEqual(request);
+		connection.close();
+	});
+});
 
 async function withWorker(run: (connection: Connection, socket: Socket) => Promise<void>) {
 	const home = await mkdtemp(join(tmpdir(), "ace-"));

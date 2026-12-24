@@ -1,14 +1,17 @@
 import type { ReviewNotice, RunEnd } from "@ace/channel/protocol";
 import { isInactive, type Listing, type People, type Presence } from "@ace/host/protocol";
 
+import { githubNames, unnamed } from "./hosted";
 import { present } from "./presence";
 import { reviewNotice } from "./review-card";
 
 /**
- * A teammate by GitHub login where known; `here` is unset while they have nothing open. `neuve`
+ * A teammate by GitHub login where known, else the name their team gave them, which two can share,
+ * so `id` tells them apart; `here` is unset while they have nothing open. `neuve`
  * marks the row for runs Neuve's review wake started, which no person asked for.
  */
 export type Teammate = {
+	id: string;
 	login: string;
 	neuve?: true;
 	here?: "here" | "away";
@@ -39,14 +42,17 @@ export function pulse(
 	now: number,
 ): Teammate[] {
 	const team = new Map<string, Teammate>();
-	const get = (login: string) => {
-		let value = team.get(login);
+	const get = (login: string, id = login) => {
+		let value = team.get(id);
 		if (!value) {
-			value = { login, active: [], finished: [], failed: [] };
-			team.set(login, value);
+			value = { id, login, active: [], finished: [], failed: [] };
+			team.set(id, value);
 		}
 		return value;
 	};
+	/** Lobbies know people only by GitHub login, so a known login is the identity; any other name isn't. */
+	const teammate = (user: string) =>
+		get(people[user] || unnamed(user), githubNames && people[user] ? undefined : user);
 	let neuve: Teammate | undefined;
 	for (const member of present(presence, people[user])) {
 		get(member.id).here = member.away ? "away" : "here";
@@ -55,7 +61,7 @@ export function pulse(
 	for (const channel of [...channels].sort((a, b) => latest(b) - latest(a))) {
 		const live = channel.state !== "archived" && !isInactive(channel, now);
 		if (live && channel.owner !== user) {
-			const owner = get(people[channel.owner] || channel.owner);
+			const owner = teammate(channel.owner);
 			if (owner.active.length < ACTIVE) owner.active.push(channel);
 		}
 		// A run ended belongs to whoever asked for it, which may be a guest in someone else's channel.
@@ -64,13 +70,13 @@ export function pulse(
 		// The host's mark, never the author, says Neuve's review wake started the run.
 		if (reviewNotice(ran)) {
 			if (ran.outcome !== "done" && ran.outcome !== "failed") continue;
-			neuve ??= { login: NEUVE, neuve: true, active: [], finished: [], failed: [] };
+			neuve ??= { id: "neuve:", login: NEUVE, neuve: true, active: [], finished: [], failed: [] };
 			neuve[ran.outcome === "done" ? "finished" : "failed"].push(channel);
 			continue;
 		}
 		if (ran.author === user) continue;
-		if (ran.outcome === "done") get(people[ran.author] || ran.author).finished.push(channel);
-		if (ran.outcome === "failed") get(people[ran.author] || ran.author).failed.push(channel);
+		if (ran.outcome === "done") teammate(ran.author).finished.push(channel);
+		if (ran.outcome === "failed") teammate(ran.author).failed.push(channel);
 	}
 	const order = { here: 0, away: 1 };
 	const rows = [...team.values()].sort((a, b) =>

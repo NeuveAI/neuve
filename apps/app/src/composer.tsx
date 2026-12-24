@@ -16,6 +16,7 @@ import {
 	type ChatMode,
 	type Effort,
 	MAX_IMAGES,
+	type ModelOption,
 	type ModelRef,
 	type PendingModel,
 	type QueuedMessage,
@@ -34,9 +35,10 @@ import { useAgentAvatar } from "./agent-avatar";
 import { mentionable } from "./build-card";
 import { agentMode, askMode, useChatMode } from "./composer-mode";
 import { host } from "./host";
+import { agentError, hosted, NO_TEAM_MODEL, ownScope } from "./hosted";
 import { attachments } from "./attachments";
 import { key } from "./listed-models";
-import { unoffered, useModelChoice, useModels } from "./model-choice";
+import { requireTeamModel, unoffered, useModelChoice, useModels } from "./model-choice";
 import { serverName } from "./route-label";
 
 const AGENT_MODE = {
@@ -62,12 +64,29 @@ const UNKNOWN_MODES = [{ id: "chat", name: "Chat", placeholder: "Message the cha
 /** The model new channels start on, as `provider/id` or `auto`: the dashboard's choice, or a chat's latest pick that is not a server's model. */
 export const LAST_MODEL = `ace:last-model:${host.url}`;
 
-export function lastModel(): ModelRef | undefined {
+/** The model a picker's `provider/id` names, or undefined for `auto`. */
+export function modelRef(pick: string): ModelRef | undefined {
+	if (pick === "auto") return;
+	const [provider, ...rest] = pick.split("/");
+	return { provider: provider!, modelId: rest.join("/") };
+}
+
+/** Whether a stored value is a pick: `auto`, or a `provider/id` that names both. */
+export function isPick(value: unknown): value is string {
+	if (typeof value !== "string") return false;
+	const ref = modelRef(value);
+	return !ref || !!(ref.provider.trim() && ref.modelId.trim());
+}
+
+/**
+ * The model a channel starts on where no picker shows one, or undefined for Automatic. A hosted
+ * service's team can withdraw a model after it was picked here, so only a pick in `offered` counts.
+ */
+export function lastModel(offered?: readonly ModelOption[]): ModelRef | undefined {
 	try {
 		const value: unknown = JSON.parse(localStorage.getItem(LAST_MODEL) || "null");
-		if (typeof value !== "string" || value === "auto") return;
-		const [provider, ...rest] = value.split("/");
-		return { provider: provider!, modelId: rest.join("/") };
+		if (!isPick(value) || (offered && !offered.some((model) => key(model) === value))) return;
+		return modelRef(value);
 	} catch {
 		return;
 	}
@@ -135,6 +154,15 @@ export function Notice({ children, action }: { children: ReactNode; action?: Rea
 	);
 }
 
+/** Before a first message in a team's hosted workspace: who can read it, and where and on whose account agents run. */
+export function TeamNotice({ what, host }: { what: string; host: string }) {
+	return (
+		<Notice>
+			Your team can read {what}. Agents run on {host} with the team's model account.
+		</Notice>
+	);
+}
+
 /** A failed admission keeps the draft and attachments available for retry. */
 export function Composer(
 	{
@@ -166,7 +194,7 @@ export function Composer(
 	const typed = useRef(0);
 	const [pending, setPending] = useState(false);
 	const [attached, setAttached] = useState<Attachment[]>([]);
-	const scope = `/channels/${channel.id}`;
+	const scope = ownScope(`/channels/${channel.id}`);
 	// Kept so a deliberate mode survives relaunch; until one is chosen here, the chat's own.
 	const [stored, changeMode] = useChatMode(channel.id, id, chatMode);
 	const [, setLast] = useLocalStorage(LAST_MODEL, "auto");
@@ -296,13 +324,16 @@ export function Composer(
 		if (carried && models?.length === 0 && !modelError && onProviders) {
 			return onProviders();
 		}
-		const doc = composer.current?.get();
+		// This handle still settles the draft if the person leaves before the channel answers.
+		const input = composer.current;
+		const doc = input?.get();
 		const mentioned = chats.length ? { agents: chats } : {};
 		sending.current = true;
 		setPending(true);
 		try {
 			const encoded = await attachments(attached);
 			if (invoke) {
+				await requireTeamModel("Your message is still here. Switch to Chat to send it without asking an agent.");
 				// The chat holds the pick; asking without a model lets the channel replace one whose
 				// provider lost its key.
 				await host.channel(channel.id, {
@@ -326,7 +357,7 @@ export function Composer(
 					...mentioned,
 				});
 			}
-			if (composer.current?.get() === doc) composer.current?.clear();
+			if (doc) input?.accepted(doc);
 			const sent = new Set(attached);
 			setAttached((current) => current.filter((value) => !sent.has(value)));
 		} catch (error) {
@@ -334,7 +365,7 @@ export function Composer(
 			// Only a missing key is fixed in Providers; busy, access and size errors are not.
 			const keys = invoke && onProviders && /provider key/i.test(message);
 			toast.error(invoke ? "Could not invoke agent" : "Could not send message", {
-				description: message,
+				description: agentError(message),
 				...(keys ? { action: { label: "Providers", onClick: onProviders } } : {}),
 			});
 		} finally {
@@ -352,6 +383,7 @@ export function Composer(
 		// A retry is sent from the composer's mode as any message is, so Plan stays Plan.
 		const change = blocked ? undefined : askMode(mode, chatMode);
 		try {
+			await requireTeamModel("Chat is still available.");
 			await host.channel(channel.id, {
 				op: "ask",
 				chat: id,
@@ -367,7 +399,7 @@ export function Composer(
 				});
 			}
 		} catch (error) {
-			toast.error("Could not retry", { description: (error as Error).message });
+			toast.error("Could not retry", { description: agentError((error as Error).message) });
 		} finally {
 			sending.current = false;
 			setPending(false);
@@ -429,7 +461,7 @@ export function Composer(
 						: "The last run failed."}
 				</Notice>
 			)}
-			{agentic && !offline && models?.length === 0 && (
+			{agentic && !offline && models?.length === 0 && (!hosted || status === "open") && (
 				<Notice
 					action={onProviders && (
 						<Button size="sm" variant="outline" onClick={onProviders}>
@@ -437,7 +469,9 @@ export function Composer(
 						</Button>
 					)}
 				>
-					{modelError || "Add a provider to use Neuve. You can still send messages in Chat mode."}
+					{hosted
+						? `${NO_TEAM_MODEL} You can still send messages in Chat mode.`
+						: modelError || "Add a provider to use Neuve. You can still send messages in Chat mode."}
 				</Notice>
 			)}
 		</>

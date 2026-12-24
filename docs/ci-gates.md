@@ -18,7 +18,10 @@ Ace's browser tests build its app as a release does and serve it from a scratch 
 
 In CI or check mode a missing Chrome fails the part; elsewhere the tests skip and say so. Set `CHROME_BIN` to choose another Chrome. Run them locally from `apps/app` or `apps/neuve-web/apps/web` with `bun run test:browser`; in the web app, set `STORIES` to a comma-separated list of story ids to play only those.
 
-Changes to the VM runtime also run the [Linux chat isolation workflow](../.github/workflows/isolates.yml) on an x64 runner with KVM. It registers a pinned Kata release on the disposable runner and runs the [live chat test](../apps/neuve-host/tests/isolate-runtime.test.ts) without a model account. The [local command](development.md#exercise-the-local-micro-vm-runtime) exercises the same lifecycle on Mac and Linux.
+The [Linux chat isolation workflow](../.github/workflows/isolates.yml) runs the [live guest checks](../apps/neuve-host/tests/isolate-runtime.test.ts) on x64 with KVM, without a model account.
+
+- The personal host job registers a pinned Kata release on the disposable runner. The [local command](development.md#exercise-the-local-micro-vm-runtime) exercises the same lifecycle on Mac and Linux.
+- The hosted job runs the [guest tests](../apps/neuve-host/guest/test_guest.py), boots two guests under a non-root controller and checks a saved draft in a replacement controller on the same volume. [Two-account sign-in and a live agent turn](hosted-workspace.md#linux-service) need a configured deployment.
 
 ## Cases kept off Linux
 

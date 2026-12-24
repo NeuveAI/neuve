@@ -52,6 +52,8 @@ export type Item =
 		entry: number;
 		at: number;
 		author: string;
+		/** The name the hosted service verified for `author` when they sent it. For display only. */
+		label?: string;
 		text: string;
 		images?: Image[];
 		files?: TextFile[];
@@ -440,12 +442,13 @@ function withdraw(items: Item[], messages: QueuedMessage[]): Item[] {
 }
 
 function pick(event: Extract<Event, { kind: "message" }>) {
-	const { entry, at, author, text, images, files, invoked, agents, deleted, edited } = event;
+	const { entry, at, author, label, text, images, files, invoked, agents, deleted, edited } = event;
 	const { system } = event;
 	return {
 		entry,
 		at,
 		author,
+		...(label ? { label } : {}),
 		text,
 		...(images ? { images } : {}),
 		...(files ? { files } : {}),

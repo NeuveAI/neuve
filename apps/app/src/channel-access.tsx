@@ -15,17 +15,20 @@ import {
 	TooltipContent,
 	TooltipTrigger,
 } from "@ace/ui";
-import { IconBot, IconCloud, IconLaptop, IconLock, IconMonitor } from "@ace/ui/icons";
+import { IconBot, IconCloud, IconCopy, IconLaptop, IconLock, IconMonitor } from "@ace/ui/icons";
 
 import { ASK_FIRST, PermissionsDialog, sameAccess } from "./channel-permissions";
 import { useDetails } from "./details";
 import { host } from "./host";
+import { githubNames, hosted } from "./hosted";
 import { placement } from "./placement";
+import { teamLink } from "./team-link";
 
 /**
  * What teammates' runs can reach. A cloud container has no desktop tools and no macOS
  * permissions, so its copy names neither. An isolated channel's shell runs in its sandbox, and only
- * desktop tools reach the host. A guest reads whose account and machine they would use.
+ * desktop tools reach the host. A guest reads whose account and machine they would use. A hosted
+ * service runs agents on its own machine with the team's model account, and has no desktop.
  */
 function reach(
 	channel: Listing,
@@ -34,6 +37,17 @@ function reach(
 	isolated: boolean | undefined,
 ): { agents: string; confirm: string; desktop: boolean; desktopTools: string } {
 	const place = placement(channel);
+	if (place.kind === "workspace") {
+		const runs = `run commands on ${place.host} with the team's model account`;
+		return {
+			agents: owner
+				? `Let teammates invoke this channel's agents, which ${runs}. Turning this off leaves chat available and active runs continue.`
+				: `Teammates can invoke this channel's agents, which ${runs}.`,
+			confirm: `Teammates can ${runs}.`,
+			desktop: false,
+			desktopTools: "",
+		};
+	}
 	if (place.kind === "cloud") {
 		return {
 			agents:
@@ -70,10 +84,23 @@ function reach(
 	};
 }
 
-/** Where the channel runs: a cloud for a hosted or compute channel, otherwise its host. */
+/** What else the owner's turning agent access off can do, read while it is on. */
+const TURNING_OFF = "Paused work may resume, and plans you approved may start.";
+
+/** What a guest reads about agent access: `on` only while the channel is known to allow it. */
+function guestAgents(shared: boolean | undefined, on: string): string {
+	if (shared) return on;
+	return shared === false
+		? "Only the channel owner can invoke this channel's agents. Chat stays available."
+		: "Whether teammates can invoke this channel's agents isn't known yet.";
+}
+
+/** Where the channel runs: a cloud unless that is a person's own host. */
 function Machine({ channel }: { channel: Listing }) {
 	const place = placement(channel);
-	const [Icon, name, detail] = place.kind === "cloud"
+	const [Icon, name, detail] = place.kind === "workspace"
+		? [IconCloud, place.host, `Runs on ${place.host}, which your team shares.`]
+		: place.kind === "cloud"
 		? [IconCloud, "Cloud", `Tools run in a container on ${place.service}.`]
 		: place.kind === "hosted"
 		? [
@@ -113,12 +140,17 @@ function AccessToggle({ label, value, live, owner, pending, description, childre
 		<Tooltip>
 			<TooltipTrigger
 				render={
-					<span className="inline-flex shrink-0">
+					<span
+						className="inline-flex shrink-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
+						// A guest's button is disabled and takes no focus, so its reason opens from here by keyboard.
+						{...(!owner && { tabIndex: 0, role: "group", "aria-label": `${label}: ${state}` })}
+					>
 						<Button
 							type="button"
 							variant="ghost"
 							size="icon-sm"
 							aria-label={label}
+							aria-description={description}
 							aria-pressed={value === undefined ? "mixed" : value}
 							disabled={!owner || !live || pending}
 							className="text-muted-foreground aria-pressed:bg-primary/10 aria-pressed:text-primary"
@@ -140,6 +172,36 @@ function AccessToggle({ label, value, live, owner, pending, description, childre
 }
 
 const MODE_NAMES = { default: "Default", ask: ASK_FIRST, "full-access": "Full access" } as const;
+
+/** Copies the channel's team link; whoever opens it signs in, so it carries no secret. */
+function CopyLink({ channel }: { channel: string }) {
+	const copy = () =>
+		navigator.clipboard.writeText(teamLink(location.origin, channel)).then(
+			() => toast.success("Copied the channel's link", {
+				description: `Your team signs in with ${githubNames ? "GitHub" : "a company account"} to open it.`,
+			}),
+			(error: Error) => toast.error("Could not copy the link", { description: error.message }),
+		);
+	return (
+		<Tooltip>
+			<TooltipTrigger
+				render={
+					<Button
+						type="button"
+						variant="ghost"
+						size="icon-sm"
+						aria-label="Copy channel link"
+						className="text-muted-foreground"
+						onClick={() => void copy()}
+					/>
+				}
+			>
+				<IconCopy aria-hidden />
+			</TooltipTrigger>
+			<TooltipContent>Copy channel link</TooltipContent>
+		</Tooltip>
+	);
+}
 
 /** Opens the channel's permissions once the watch reports them; older hosts don't. */
 function PermissionsButton({ mode, onClick }: {
@@ -227,13 +289,14 @@ export function ChannelAccess({ channel, user }: { channel: Listing; user: strin
 			className="mr-2 flex shrink-0 items-center gap-0.5 electrobun-webkit-app-region-no-drag"
 		>
 			<Machine channel={channel} />
+			{hosted && <CopyLink channel={channel.id} />}
 			<AccessToggle
 				label="Agent access"
 				value={shared}
 				live={sharedLive}
 				owner={owner}
 				pending={sharing}
-				description={copy.agents}
+				description={owner ? `${copy.agents}${shared ? ` ${TURNING_OFF}` : ""}` : guestAgents(shared, copy.agents)}
 				onClick={() => shared ? share() : setConfirming({ access })}
 			>
 				<IconBot aria-hidden />
@@ -277,7 +340,7 @@ export function ChannelAccess({ channel, user }: { channel: Listing; user: strin
 								&& " Desktop tools are on, so they can also operate your apps."}
 							{confirming?.access?.permissions.mode === "full-access"
 								&& ` Full access is on. Commands and file changes run without asking${
-									!confirming.access.isolated && placement(channel).kind !== "cloud"
+									copy.desktop && !confirming.access.isolated
 										? ", with your files, credentials and network"
 										: ""
 								}, except where Ask and Deny rules apply.`}

@@ -47,7 +47,7 @@ pi's generation path retains request-level accounting and exact capture. Its sta
 - `@neuve/runtime` owns account schemas, defaults, tool types, session contracts, typed errors and the registry. The harness re-exports the tool types and keeps its builders and schema helpers.
 - New routes name an account and its kind while legacy credential reference fields remain during migration. Parsing an older frozen route does not add metadata. Default-account run keys remain unchanged; other account names key apart.
 - The [shared-work record](0016-shared-work.md) remains the only coordination design when several callers request the same work. Account lookup introduces no duplicate-run or polling alternative.
-- This build covers the owner's local host. [Decision 12.59](../../process/decisions.md#area-12-ace-style-pi-transition-28-october-2026) keeps remote machines and shared sandboxes outside the local build; their account ownership and sign-in questions remain open.
+- Personal subscriptions stay on the person's machine. The [hosted workspace decision](../../process/decisions.md#hosted-workspaces) separates [membership at the listener](0009-identity-without-auth.md#decision) from [the team's model policy](0008-model-routes-and-budgets.md#choose-a-deployment). The hosted channel worker runs pi and holds model access. The browser and the chat's guest receive no model credentials.
 
 ## Runtimes that run their own loop
 

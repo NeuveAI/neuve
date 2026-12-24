@@ -3,8 +3,8 @@ import { type ComponentPropsWithRef, type ReactNode, useId } from "react";
 import { cn } from "../../lib/utils";
 
 type Avatar = {
-	/** Image URL. */
-	src: string;
+	/** Image URL; the label's initial stands in without one. */
+	src?: string;
 	/** Accessible label (usually the user's name or handle). */
 	alt?: string;
 	/** Desaturated and faded, as for someone who is away. */
@@ -86,15 +86,32 @@ function Facepile({
 								r={radius}
 								style={{ fill: "var(--muted)" }}
 							/>
-							<image
-								aria-label={avatar.alt}
-								x="0"
-								y="0"
-								width="100%"
-								height="100%"
-								preserveAspectRatio="xMidYMid slice"
-								href={avatar.src}
-							/>
+							{avatar.src
+								? (
+									<image
+										aria-label={avatar.alt}
+										x="0"
+										y="0"
+										width="100%"
+										height="100%"
+										preserveAspectRatio="xMidYMid slice"
+										href={avatar.src}
+									/>
+								)
+								: (
+									<text
+										role="img"
+										aria-label={avatar.alt}
+										x="50%"
+										y="50%"
+										textAnchor="middle"
+										dominantBaseline="central"
+										fontSize={Math.round(size * 0.5)}
+										style={{ fill: "var(--muted-foreground)" }}
+									>
+										{avatar.alt?.trim().charAt(0).toUpperCase()}
+									</text>
+								)}
 						</g>
 					</svg>
 				);

@@ -10,12 +10,12 @@ import { credential } from "@ace/directory/credential";
 
 import * as catalog from "./catalog";
 import { config } from "./config";
-import { settleIsolates } from "./host-config";
+import { config as host, requireHostedIsolation, settleIsolates } from "./host-config";
 import type { Watch } from "./gateway-client";
 import { key, workerEnv } from "./keys";
 import { lines } from "./lines";
 import { failure, log } from "./log";
-import { CHANNEL_CLOSED, type WorkerRequest } from "./protocol";
+import { CHANNEL_CLOSED, type People, type WorkerRequest } from "./protocol";
 import * as tailnet from "./tailnet";
 
 function start(id: string): void {
@@ -64,8 +64,14 @@ function local(socket: Socket, receive: (text: string) => void): Transport {
 	};
 }
 
+/** A shared workspace owns its channels and cannot transfer them to a legacy service. */
+export function requireDelegation(): void {
+	if (host.hosted) throw new Error("This workspace cannot delegate a channel to another service");
+}
+
 /** Hosts hold the team's secret for its services: hosted channels and the directory. */
 export async function hostedAuth(): Promise<Record<string, string>> {
+	requireDelegation();
 	const secret = await key("ACE_SECRET");
 	if (!secret) {
 		throw new Error(
@@ -168,6 +174,7 @@ export class Connection {
 
 	static async open(id: string): Promise<Connection> {
 		const record = catalog.read(id);
+		requireHostedIsolation(record);
 		if (record.moving) throw new Error("The channel is moving");
 		if (record.hosted) return Connection.hosted(record.hosted, id);
 		const { socket } = catalog.paths(id);
@@ -192,11 +199,12 @@ export class Connection {
 		request: Request | WorkerRequest,
 		watch?: Watch,
 		trace?: string,
+		people?: People,
 	): Promise<T> {
 		if (this.#released) return Promise.reject(new Error(CHANNEL_CLOSED));
 		const id = this.#next++;
 		if (watch || request.op === "watch") this.#watchers.set(id, watch);
-		this.#transport.write(JSON.stringify({ id, ...(trace ? { trace } : {}), ...request }));
+		this.#transport.write(JSON.stringify({ id, ...(trace ? { trace } : {}), ...request, people }));
 		return new Promise((resolve, reject) =>
 			this.#pending.set(id, { resolve: resolve as (value: unknown) => void, reject })
 		);

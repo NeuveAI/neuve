@@ -4,6 +4,7 @@ import type { Build, GithubPull } from "@ace/channel/protocol";
 import { toast } from "@ace/ui";
 
 import { host } from "./host";
+import { hosted } from "./hosted";
 
 /** One branch's pull request: what the host's reader last sent, the views watching it, and its watch. */
 type Entry = {
@@ -65,11 +66,12 @@ window.addEventListener("focus", () => {
 
 /**
  * The newest pull request from each watched repository and branch, by branch: `null` once read
- * and none exists, absent while unknown. Every view of one branch shares one watch.
+ * and none exists, absent while unknown. Every view of one branch shares one watch. A hosted service
+ * reads no GitHub for the app, so there every branch stays unknown.
  */
 export function usePulls(watched: readonly (readonly [repo: string, branch: string])[]): ReadonlyMap<string, GithubPull | null> {
 	const [version, render] = useReducer((count: number) => count + 1, 0);
-	const list = watched.map(([repo, branch]) => key(repo, branch)).join("\n");
+	const list = hosted ? "" : watched.map(([repo, branch]) => key(repo, branch)).join("\n");
 	useEffect(() => {
 		if (!list) return;
 		const offs = list.split("\n").map((name) => watch(...(name.split("\0") as [string, string]), render));

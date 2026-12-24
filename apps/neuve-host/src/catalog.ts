@@ -18,7 +18,7 @@ import { gitArgs } from "@ace/channel/git";
 import { Starter } from "@neuve/records-core/capture";
 
 import { config } from "./config";
-import { config as host, inside, settleIsolates } from "./host-config";
+import { config as host, inside, isolatedRecord, settleIsolates } from "./host-config";
 import { lanePreferences } from "./preferences";
 import { identity } from "./tailnet";
 
@@ -41,6 +41,8 @@ export type Listing = {
 	tailnet?: string;
 	/** A library host-local channel, separate from every tailnet. */
 	local?: true;
+	/** On a shared host this is the local library account, while owner is the verified creator. */
+	localOwner?: string;
 	project: string;
 	/** The lanes root chosen at creation; older channels use the host's configured root. */
 	lanes?: string;
@@ -85,6 +87,7 @@ export type Listing = {
 export let home = config.home;
 let root = join(home, "channels");
 let local = false;
+let hostedProject: string | undefined;
 
 /**
  * The local human, named by their Tailscale login so they are the same participant on every
@@ -94,11 +97,12 @@ const current = identity();
 export let user = config.user || current.login || userInfo().username;
 
 /** Rebind an owned library host; the process's actual tailnet identity stays unchanged. */
-export function bind(value: {home: string; user: string; local: boolean}): void {
+export function bind(value: {home: string; user: string; local: boolean; hostedProject?: string}): void {
 	home = value.home;
 	root = join(home, "channels");
 	user = value.user;
 	local = value.local;
+	hostedProject = value.hostedProject;
 }
 
 /**
@@ -306,10 +310,15 @@ export function draft(project: string, model?: ModelRef, name?: string, hosted?:
 	return record;
 }
 
-export function create(project: string, model?: ModelRef, name?: string): Listing {
+export function create(project: string, model?: ModelRef, name?: string, creator?: string): Listing {
 	// Settling can wait on a stopped container for longer than the names lock is waited for.
 	settleIsolates();
-	return exclusive(() => save(draft(project, model, name)));
+	return exclusive(() => {
+		const record = draft(project, model, name);
+		if (creator === undefined) return save(record);
+		if (!record.local || !record.isolated) throw new Error("Hosted channels require an isolated local workspace");
+		return save({ ...record, localOwner: user, owner: creator });
+	});
 }
 
 export function save(record: Listing): Listing {
@@ -381,6 +390,11 @@ export function said(id: string, { at, author, mentions }: Said): void {
 }
 
 function isListed(record: Listing): boolean {
+	// Scope both discovery and restart recovery. A shared service may not resume private work, or vice versa.
+	if (hostedProject !== undefined) {
+		return record.local === true && record.localOwner === user && record.project === hostedProject && isolatedRecord(record);
+	}
+	if (record.localOwner !== undefined) return false;
 	return local ? record.local === true && record.owner === user : !record.local && !!tailnet && record.tailnet === tailnet;
 }
 
