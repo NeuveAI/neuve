@@ -797,6 +797,9 @@ export type TeardownOptions = {
 /** How the message of a snapshot made from what a clone last sent starts. The VM's own snapshot, which holds all of that and anything later, replaces it. */
 const SENT = "Work last sent from ";
 
+/** Either side of an interrupted removal can still be the current recovery point. */
+const recoveryPoints = (marker: string) => marker.split(" ", 2).filter(ref => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(ref));
+
 /** The snapshot waiting at `ref` when it was made from what a clone last sent, which only a teardown with the VM replaces. */
 async function sentAt(repository: string, ref: string) {
 	const [commit, made] = (await run(["git", "-C", repository, "log", "-1", "--format=%H%n%an %at %s", ref, "--"])).stdout.split("\n");
@@ -972,10 +975,13 @@ async function teardownGuest(
 		};
 		type Saved = { cwd: string; branch: string; ref: string; snapshot: string; restored: string; repository: string };
 		const written: (Pick<Saved, "repository" | "ref" | "snapshot"> & { old: string })[] = [];
+		const markers: string[] = [];
+		const current = async (repository: string, ref: string) =>
+			(await run(["git", "-C", repository, "rev-parse", "--verify", "--quiet", ref], undefined, signal)).stdout.trim();
 		const obsolete: Pick<Saved, "repository" | "ref" | "snapshot">[] = [];
 		// Restore only refs still pointing at our write, including a prior copy made without the VM.
 		const undo = async () => {
-			for (const { repository, ref, snapshot, old } of written.toReversed()) {
+			for (const { repository, ref, snapshot, old } of written.splice(0).reverse()) {
 				const result = await run(["git", "-C", repository, "update-ref", "--no-deref", ...(old ? [ref, old] : ["-d", ref]), snapshot]);
 				if (result.code !== 0) log("warn", "isolate.snapshot.kept", { chat, ref, snapshot, reason: result.stderr.trim() });
 			}
@@ -1069,13 +1075,13 @@ async function teardownGuest(
 				const lane = archived ? snapshotRef(archived.branch) : "";
 				const moved = lane !== "" && (await run(["git", "-C", project, "rev-parse", "--quiet", `${lane}^`, `${lane}^{tree}`], undefined, signal)).stdout.trim() === `${head}\n${tree}`;
 				if (moved || tree === base && held && inner.every((each) => each.held)) {
-					// Only a confirmed removal retires the clone's previous recovery points.
+					// A clean clone supersedes its earlier drafts.
 					for (const each of [{ restored, repository: project }, ...inner]) {
-						if (each.restored) obsolete.push({ repository: each.repository, ref, snapshot: each.restored });
+						const snapshot = await current(each.repository, ref);
+						if (snapshot && (recoveryPoints(each.restored).includes(snapshot) || snapshot === await sentAt(each.repository, ref))) {
+							obsolete.push({ repository: each.repository, ref, snapshot });
+						}
 					}
-					// So is what the clone last sent, saved while its VM could not be asked.
-					const stale = await sentAt(project, ref);
-					if (stale && stale !== restored) obsolete.push({ repository: project, ref, snapshot: stale });
 					continue;
 				}
 				// A submodule's ref is written before the lane's that points at it.
@@ -1084,17 +1090,34 @@ async function teardownGuest(
 			if (cleanup?.action === "prune" && saves.length) return await kept("This guest has work that needs a snapshot.");
 			// Publish only once every folder has been saved.
 			for (const save of saves) {
-				const now = (await run(["git", "-C", save.repository, "rev-parse", "--verify", "--quiet", save.ref], undefined, signal)).stdout.trim();
+				const now = await current(save.repository, save.ref);
 				// A ref this clone was restored from is its own, left by a restore that stopped before deleting it.
-				const old = now && (now === save.snapshot || now === save.restored || now === await sentAt(save.repository, save.ref)) ? now : "";
-				if (now !== save.snapshot && (now !== old || (await run(["git", "-C", save.repository, "update-ref", save.ref, save.snapshot, old], undefined, signal)).code !== 0)) {
+				const old = now && (now === save.snapshot || recoveryPoints(save.restored).includes(now) || now === await sentAt(save.repository, save.ref)) ? now : "";
+				if (now !== save.snapshot && (now !== old || (await run(["git", "-C", save.repository, "update-ref", "--no-deref", save.ref, save.snapshot, old], undefined, signal)).code !== 0)) {
 					await undo();
 					return await kept(`Its clone of ${save.cwd} holds work, and an earlier snapshot of ${save.branch || "it"} at ${save.ref} was never restored.`);
 				}
 				if (now !== save.snapshot) written.push({ ...save, old });
+				markers.push(save.cwd, old && old !== save.snapshot ? `${save.snapshot} ${old}` : save.snapshot);
 				log("info", "isolate.snapshot", { chat, isolate: name, cwd: save.cwd, branch: save.branch, ref: save.ref, snapshot: save.snapshot });
 			}
-			if (!absent) await runtime.removing(name);
+			if (!absent) {
+				// If the engine goes away during deletion, a surviving clone can still identify its own save.
+				if (markers.length) await must([...cli, "exec", name, "sh", "-ec", [
+					'while [ "$#" -gt 0 ]; do',
+					'  dir=$(git -C "$1" rev-parse --absolute-git-dir)',
+					'  file=$(mktemp "$dir/neuve-restored.XXXXXX")',
+					'  printf %s "$2" > "$file"',
+					'  test ! -d "$dir/neuve-restored" && mv -f "$file" "$dir/neuve-restored" || exit 1',
+					'  shift 2',
+					'done',
+				].join("\n"), "sh", ...markers], undefined, signal);
+				for (const { repository, ref, snapshot } of obsolete) {
+					await must(["git", "-C", repository, "update-ref", "--no-deref", "-d", ref, snapshot], undefined, signal);
+					written.push({ repository, ref, snapshot: "", old: snapshot });
+				}
+				await runtime.removing(name);
+			}
 		} catch (error) {
 			await stop().catch(() => {});
 			await undo();
@@ -1110,7 +1133,6 @@ async function teardownGuest(
 			throw new Error(`container delete failed: ${deleted.stderr.trim() || `exit ${deleted.code}`}`);
 		}
 		needsExitCheck = false;
-		for (const { repository, ref, snapshot } of obsolete) await run(["git", "-C", repository, "update-ref", "--no-deref", "-d", ref, snapshot], undefined, signal);
 		if (!absent) await runtime.discard(name);
 	}
 	// A hosted mirror leaves as a whole. A retry can meet a partially removed bare repository.
@@ -1683,7 +1705,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			const found = await saved(snapshotKey(lanes, channel, this.chat, cwd));
 			if (there && !found) return false;
 			// A clone restored from that snapshot holds its work, so the snapshot is not left behind.
-			if (there && (await run([...cli, "exec", this.name, "cat", `${cwd}/.git/neuve-restored`], undefined, signal)).stdout === found!.snapshot) return false;
+			if (there && recoveryPoints((await run([...cli, "exec", this.name, "cat", `${cwd}/.git/neuve-restored`], undefined, signal)).stdout).includes(found!.snapshot)) return false;
 			const { from, commit, branch, config } = await source(project, lanes, cwd, hosted);
 			const behind = found && (await run(["git", "-C", project, "merge-base", "--is-ancestor", commit, found.head])).code !== 0;
 			if (found && behind) {
