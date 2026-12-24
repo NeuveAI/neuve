@@ -232,7 +232,7 @@ export type Options = ModelSettingsOptions & {
 		attach?(harness: Harness, admission: ApprovalAdmission): void | Promise<void>;
 	};
 	/** Host-owned document producers join before native storage closes. */
-	feed?(harness: Harness, submitInput: Channel["submitInput"]): Promise<{ close(): Promise<void>; pending(): boolean }>;
+	feed?(harness: Harness, submitInput: Channel["submitInput"]): Promise<{ close(): Promise<void>; pending(): boolean; stop?(chat: ConversationId): void }>;
 };
 
 type Send = (event: Event) => void;
@@ -285,7 +285,7 @@ export class Channel {
 	#unbind?: () => void;
 	#resuming?: Promise<void>;
 	#closed?: Promise<void>;
-	#feed?: { close(): Promise<void>; pending(): boolean };
+	#feed?: Awaited<ReturnType<NonNullable<Options["feed"]>>>;
 	#backgroundTasks = new Set<Promise<void>>();
 	#admissions = new Map<ChatId, Promise<unknown>>();
 	#changingModes = new Map<ChatId, Promise<unknown>>();
@@ -1417,6 +1417,8 @@ export class Channel {
 	}
 
 	async #stopChat(conversation: Conversation, note?: { by: string; at: number; label: string | undefined; requestId?: string }, background = false) {
+		// An idle chat has no unanswered submission to tell the feed that it was stopped.
+		this.#feed?.stop?.(conversation.id);
 		await this.#approvals.stop(conversation.id);
 		await conversation.abort(context, { background });
 		await this.#flushPlanDeliveries();

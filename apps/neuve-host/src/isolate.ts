@@ -819,13 +819,16 @@ async function sentSnapshot(project: string, mirror: string, refs: ReturnType<ty
 		// A send reaches the mirror first. A retry can find the project copy under a different name.
 		const received = await run(["git", "-C", mirror, "--no-replace-objects", "for-each-ref", "--format=%(refname) %(objectname) %(tree) %(parent)", refs.head, refs.work], undefined, signal);
 		if (received.code !== 0 || received.stderr.trim()) return "unverified" as const;
+		const retained = async (commit: string) => {
+			const held = await run([...git, "for-each-ref", "--count=1", `--contains=${commit}`, "refs/heads", "refs/remotes", "refs/tags", "refs/neuve/snapshots"], undefined, signal);
+			return held.code === 0 && !!held.stdout.trim();
+		};
 		for (const line of received.stdout.trim().split("\n").filter(Boolean)) {
 			const [name, tip, tree, parent] = line.split(" ");
 			if (tip && (name === refs.head ? tip === head : current && tip === work)) continue;
-			const held = await run([...git, "for-each-ref", "--count=1", `--contains=${tip}`, "refs/heads", "refs/remotes", "refs/tags", "refs/neuve/snapshots"], undefined, signal);
-			if (held.code === 0 && held.stdout.trim()) continue;
-			// Pruning and moving a draft into a lane can each wrap the same tree in a different commit.
-			if (name === refs.work && tree) {
+			if (tip && await retained(tip)) continue;
+			// A draft can have the same tree as a lane while undoing an unlanded commit in its parent.
+			if (name === refs.work && tree && parent && (parent === head || await retained(parent))) {
 				const copies = current && parent === head ? [refs.work, ...saved] : saved;
 				const trees = await must([...git, "for-each-ref", "--format=%(tree)", ...copies], undefined, signal);
 				if (trees.split("\n").includes(tree)) continue;
@@ -968,6 +971,15 @@ async function teardownGuest(
 			return { kept: reason };
 		};
 		type Saved = { cwd: string; branch: string; ref: string; snapshot: string; restored: string; repository: string };
+		const written: (Pick<Saved, "repository" | "ref" | "snapshot"> & { old: string })[] = [];
+		const obsolete: Pick<Saved, "repository" | "ref" | "snapshot">[] = [];
+		// Restore only refs still pointing at our write, including a prior copy made without the VM.
+		const undo = async () => {
+			for (const { repository, ref, snapshot, old } of written.toReversed()) {
+				const result = await run(["git", "-C", repository, "update-ref", "--no-deref", ...(old ? [ref, old] : ["-d", ref]), snapshot]);
+				if (result.code !== 0) log("warn", "isolate.snapshot.kept", { chat, ref, snapshot, reason: result.stderr.trim() });
+			}
+		};
 		try {
 			if (!absent) await runtime.verify(name, args => must([...cli, ...args], undefined, signal));
 			listed = await readClones(clonesOf(root, name)).catch(() => undefined);
@@ -1057,45 +1069,48 @@ async function teardownGuest(
 				const lane = archived ? snapshotRef(archived.branch) : "";
 				const moved = lane !== "" && (await run(["git", "-C", project, "rev-parse", "--quiet", `${lane}^`, `${lane}^{tree}`], undefined, signal)).stdout.trim() === `${head}\n${tree}`;
 				if (moved || tree === base && held && inner.every((each) => each.held)) {
-					// The work of a snapshot this clone was restored from is in the clone, so its ref goes.
+					// Only a confirmed removal retires the clone's previous recovery points.
 					for (const each of [{ restored, repository: project }, ...inner]) {
-						if (each.restored) await run(["git", "-C", each.repository, "update-ref", "-d", ref, each.restored], undefined, signal);
+						if (each.restored) obsolete.push({ repository: each.repository, ref, snapshot: each.restored });
 					}
 					// So is what the clone last sent, saved while its VM could not be asked.
 					const stale = await sentAt(project, ref);
-					if (stale) await run(["git", "-C", project, "update-ref", "-d", ref, stale], undefined, signal);
+					if (stale && stale !== restored) obsolete.push({ repository: project, ref, snapshot: stale });
 					continue;
 				}
 				// A submodule's ref is written before the lane's that points at it.
 				saves.push(...inner, { cwd, branch, ref, snapshot, restored, repository: project });
 			}
 			if (cleanup?.action === "prune" && saves.length) return await kept("This guest has work that needs a snapshot.");
-			// Refs are written only once every folder is saved, and a kept isolate leaves none of its own.
-			const written: Saved[] = [];
+			// Publish only once every folder has been saved.
 			for (const save of saves) {
 				const now = (await run(["git", "-C", save.repository, "rev-parse", "--verify", "--quiet", save.ref], undefined, signal)).stdout.trim();
 				// A ref this clone was restored from is its own, left by a restore that stopped before deleting it.
 				const old = now && (now === save.snapshot || now === save.restored || now === await sentAt(save.repository, save.ref)) ? now : "";
 				if (now !== save.snapshot && (now !== old || (await run(["git", "-C", save.repository, "update-ref", save.ref, save.snapshot, old], undefined, signal)).code !== 0)) {
-					for (const each of written) await run(["git", "-C", each.repository, "update-ref", "-d", each.ref, each.snapshot], undefined, signal);
+					await undo();
 					return await kept(`Its clone of ${save.cwd} holds work, and an earlier snapshot of ${save.branch || "it"} at ${save.ref} was never restored.`);
 				}
-				if (now !== save.snapshot) written.push(save);
+				if (now !== save.snapshot) written.push({ ...save, old });
 				log("info", "isolate.snapshot", { chat, isolate: name, cwd: save.cwd, branch: save.branch, ref: save.ref, snapshot: save.snapshot });
 			}
 			if (!absent) await runtime.removing(name);
 		} catch (error) {
 			await stop().catch(() => {});
+			await undo();
 			throw error;
 		}
 		const deleted = !absent ? await run([...cli, ...runtime.remove(name)], undefined, signal) : { code: 0, stderr: "" };
 		if (deleted.code !== 0 && !runtime.missing(deleted.stderr)) {
 			if (forcedExit(chat, deleted.code)) needsExitCheck = false;
 			else await stop().catch(() => {});
-			await runtime.retained(name);
+			// A failed command can still have removed the guest. Keep the new snapshots if unsure.
+			const retained = await inspect().catch(() => undefined);
+			if (retained === "stopped" || retained === "exited" || retained === "running") await undo();
 			throw new Error(`container delete failed: ${deleted.stderr.trim() || `exit ${deleted.code}`}`);
 		}
 		needsExitCheck = false;
+		for (const { repository, ref, snapshot } of obsolete) await run(["git", "-C", repository, "update-ref", "--no-deref", "-d", ref, snapshot], undefined, signal);
 		if (!absent) await runtime.discard(name);
 	}
 	// A hosted mirror leaves as a whole. A retry can meet a partially removed bare repository.

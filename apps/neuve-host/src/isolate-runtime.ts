@@ -127,9 +127,6 @@ export function isolateRuntime(container: Container = localContainer) {
 		async removing(name: string) {
 			if (store && !kvm) await markRemoval(store, name, kata);
 		},
-		async retained(name: string) {
-			if (store && !kvm) await cancelRemoval(store, name);
-		},
 		/** Native engines remove their own bundle only. KVM removes the whole guest with its disk. */
 		async discard(name: string) {
 			if (store && !kvm) await discardGuest(store, name, kata);

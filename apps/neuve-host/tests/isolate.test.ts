@@ -38,8 +38,11 @@ case "$1" in
 		[ -f "$STATE/vm" ] || { echo "Error: container not found: $2" >&2; exit 1; }
 		printf '[{"configuration":{"id":"%s","labels":{"neuve.channel":"c","neuve.chat":"%s"}},"status":{"state":"%s"}}]' "$2" "\${2##*-}" "$(cat "$STATE/vm")" ;;
 	run|start) [ "$1:$HANG" = start:start ] && exec sleep 30; echo running > "$STATE/vm" ;;
-	stop) echo stopped > "$STATE/vm" ;;
-	delete) [ "$HANG" = delete ] && { echo "Error: the VM is busy" >&2; exit 1; }; rm -f "$STATE/vm" ;;
+	stop) [ "$HANG" = lost-delete-reply ] && [ ! -f "$STATE/vm" ] && exit 1; echo stopped > "$STATE/vm" ;;
+	delete)
+		[ "$HANG" = delete ] && { echo "Error: the VM is busy" >&2; exit 1; }
+		rm -f "$STATE/vm"
+		if [ "$HANG" = lost-delete-reply ]; then echo "connection closed" >&2; exit 1; fi ;;
 	list) [ -f "$STATE/vm" ] && printf '[{"configuration":{"id":"${isolateName("c", 1)}","labels":{"neuve.channel":"c","neuve.chat":"1"}},"status":{"state":"%s"}}]' "$(cat "$STATE/vm")" || echo "[]" ;;
 	exec)
 		shift; [ "$1" = "--interactive" ] && shift
@@ -2445,6 +2448,58 @@ test("teardown can skip a listed clone that never landed on disk", async () => {
 		await mkdir(join(root, "clones"));
 		await writeFile(join(root, "clones", isolateName("c", 1)), join(folder, "missing") + "\0");
 		expect(await teardown({ root, channel: "c", project: folder, chat: 1, container, log })).toEqual({});
+	});
+});
+
+test.each(["second save", "guest delete"])("a refused %s restores the earlier sent draft and leaves the guest editable", async failure => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git, mirror } = await project(root, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const first = lanePlace(lanes, "build-a"), second = lanePlace(lanes, "build-b");
+		const options = { root, channel: "c", project: folder, lanes, container, log };
+		const set = isolates({ ...options, door: { async arrived({ ref }) { git(folder, "fetch", "-q", mirror, `+${ref}:${ref}`); } } });
+		for (const lane of [first, second]) {
+			git(folder, "branch", lane.branch);
+			expect((await set.env(lane.path, 1).exec("echo sent > notes.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		}
+		await set.close();
+		expect((await teardown({ ...options, chat: 1, absent: true })).saved).toBe(true);
+		const ref = `refs/neuve/snapshots/${first.branch}`, other = `refs/neuve/snapshots/${second.branch}`;
+		const sent = git(folder, "rev-parse", ref), earlier = git(folder, "rev-parse", other);
+		await writeFile(join(first.path, "notes.txt"), "unsent");
+		if (failure === "second save") {
+			git(folder, "update-ref", other, "HEAD");
+			expect((await teardown({ ...options, chat: 1 })).kept).toContain("earlier snapshot");
+			git(folder, "update-ref", other, earlier, "HEAD");
+		} else {
+			process.env.HANG = "delete";
+			await expect(teardown({ ...options, chat: 1 })).rejects.toThrow("the VM is busy");
+			process.env.HANG = "";
+		}
+		expect(git(folder, "rev-parse", ref)).toBe(sent);
+		expect(git(folder, "rev-parse", other)).toBe(earlier);
+		await writeFile(join(first.path, "notes.txt"), "after refusal");
+		await rm(join(second.path, "notes.txt"));
+		expect(await teardown({ ...options, chat: 1 })).toEqual({});
+		expect(git(folder, "show", `${ref}:notes.txt`)).toBe("after refusal");
+		expect(git(folder, "for-each-ref", other)).toBe("");
+	});
+});
+
+test("a delete that loses its reply after removing the guest keeps the latest draft through retry", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const options = { root, project: folder, channel: "c", container, log };
+		const set = isolates({ ...options, door: { async arrived() {} } });
+		expect((await set.env(folder, 1).exec("echo draft > notes.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		await set.close();
+		const ref = `refs/neuve/snapshots/${agentName("c", 1, folder)}`;
+		process.env.HANG = "lost-delete-reply";
+		await expect(teardown({ ...options, chat: 1 })).rejects.toThrow("connection closed");
+		expect(git(folder, "show", `${ref}:notes.txt`)).toBe("draft");
+		process.env.HANG = "";
+		expect(await teardown({ ...options, chat: 1 })).toEqual({});
+		expect(git(folder, "show", `${ref}:notes.txt`)).toBe("draft");
 	});
 });
 
