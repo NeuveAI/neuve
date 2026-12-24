@@ -131,8 +131,9 @@ function known(json: Saved): Record<string, unknown> {
 }
 
 /**
- * Read a document kept in browser storage. An earlier version can have saved a reference type the
- * schema no longer has, which ProseMirror refuses; it reads as the text it showed, `&name.md`.
+ * Read a document kept in browser storage or sent by another tab. An earlier version's can hold a
+ * reference type the schema no longer has, which ProseMirror refuses; it reads as the text it
+ * showed, `&name.md`.
  */
 function readSaved(json: Record<string, unknown>): Node {
 	return schema.nodeFromJSON(known(json as Saved));

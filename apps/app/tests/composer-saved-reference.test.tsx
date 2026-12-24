@@ -26,8 +26,8 @@ type Handle = import("@ace/ui").ChatComposerHandle;
 
 // Why: browsers keep drafts and sent messages from earlier versions, whose documents can hold a
 // reference type the editor no longer has. ProseMirror refuses such a document, which would take
-// the message box away.
-test("a draft and a recalled message with a document reference open with its words as text", () => {
+// the message box away, or leave a sent draft saved. A tab on an earlier version can send one too.
+test("a draft, a recalled message and another tab's sent one with a document reference read as its words", async () => {
 	const strong = [{ type: "strong" }];
 	const saved = {
 		type: "doc",
@@ -47,7 +47,8 @@ test("a draft and a recalled message with a document reference open with its wor
 			content: [{ type: "text", text: "Read &notes.md", marks: strong }, { type: "text", text: " first" }],
 		}],
 	};
-	localStorage.setItem("ace:draft:/channels/c1/1", JSON.stringify(saved));
+	const draft = "ace:draft:/channels/c1/1";
+	localStorage.setItem(draft, JSON.stringify(saved));
 	localStorage.setItem("ace:history:/channels/c1/1", JSON.stringify([{ doc: saved }]));
 
 	const element = document.createElement("div");
@@ -62,6 +63,7 @@ test("a draft and a recalled message with a document reference open with its wor
 				modes={[{ id: "chat", name: "Chat" }]}
 				mode="chat"
 				onModeChange={() => {}}
+				model="m1"
 				attachments={[]}
 				onAttachmentsChange={() => {}}
 				onSend={() => {}}
@@ -70,9 +72,19 @@ test("a draft and a recalled message with a document reference open with its wor
 	);
 	expect(composer.current!.get()?.toJSON()).toEqual(opened);
 
-	act(() => composer.current!.clear());
+	expect(JSON.parse(localStorage.getItem(draft)!).model).toBe("m1");
+
+	act(() => composer.current!.accepted(composer.current!.get()!));
+	expect(composer.current!.get()?.textContent).toBe("");
+	expect(localStorage.getItem(draft)).toBeNull();
+
 	const editor = element.querySelector(".ProseMirror")!;
 	act(() => void editor.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true })));
 	expect(composer.current!.get()?.toJSON()).toEqual(opened);
+
+	const tab = new BroadcastChannel(draft);
+	tab.postMessage({ page: "another tab", doc: saved });
+	while (composer.current!.get()?.textContent) await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+	tab.close();
 	act(() => root.unmount());
 });
