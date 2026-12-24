@@ -12,7 +12,7 @@ Team members open the same project in a browser. They can follow a conversation,
 
 ## How a person reaches it
 
-- On the team's network, open the team's HTTPS link in a browser. No installation is needed. From local Ace, paste the same link into **Open your hosted team** on **Welcome to Neuve** with no local project open or under **Settings → Team**. It opens in the browser.
+- On the team's network, open the team's HTTPS link in a browser. No installation is needed. From local Ace, paste the link into **Open your hosted team** under **Settings → Team** or on **Welcome to Neuve** if it’s visible. The same workspace opens in your browser.
 - Sign in with GitHub or your company account. Open a channel or start one. Use **Chat** to talk to people. Mention `@neuve` to ask the agent.
 - To bring someone in, follow [Invite a teammate](../../../docs/hosted-workspace.md#invite-a-teammate). For a teammate who already has access, use **Copy channel link**.
 
@@ -23,6 +23,7 @@ The agent takes the request in [a thread](work-in-a-thread.md). Its shell and fi
 ## What shows it worked
 
 - Both people see the same messages, agent work and requests waiting for an answer. Older messages can show **Teammate** if Ace has no name for the sender.
+- When you send a message, confirmation clears the matching draft in your open tabs. Newer edits stay. If your browser blocks messages between tabs, check the history before resending.
 - Reopen the channel link after disconnecting. The same turn may still be running, waiting for a decision or finished. If the connection dropped before you saw the reply, check the channel history before sending again. You may still see a [local draft of a message that arrived](../../state-flows/ace/ace.md#chats-questions-and-permission-requests).
 
 ## Gotchas
@@ -31,7 +32,8 @@ The agent takes the request in [a thread](work-in-a-thread.md). Its shell and fi
 - Returning to sign-in clears local message drafts, even if you sign back in with the same account. Teammates see [plan comments](../../state-flows/ace/hosted-workspace.md#a-hosted-turn) as soon as you choose **Comment**.
 - A link grants no access. With **Agent access** off, teammates can still read and chat. Turning it off leaves active turns running.
 - Local projects and personal subscriptions stay on your machine. The team supplies the models. If none are available, use **Chat** in an existing channel and choose **Check again** on the dashboard when the operator restores access.
-- If the notice confirms the refused commit is on a [local recovery branch](../../../docs/hosted-workspace.md#review-and-publication), ask the chat to compare it with the current work before retrying. The saved commit survives later amendments. Recover the work on the chat’s own lane. If the guest cannot save the commit, keep its outbox and ask the operator to check the named branch. A queued push can outlast the command that made it. The host records a push before checking it. If the record cannot be saved, an unchecked push stays queued. An ordinary queued push can go through on the next check. A refused push or a request to replace history needs a fresh push.
+- If the host cannot confirm a push, check the remote branch first. Only push again if the commit is missing and still wanted. If the chat cannot save the commit or read the push log, keep the outbox and ask the operator to check it. Resolve any name conflict and verify that the [local recovery branch](../../../docs/hosted-workspace.md#review-and-publication) contains the intended commit before comparing it with the lane.
+- **Nothing ran** applies to the blocked command. An earlier push may have reached the remote. A command result with a recovery warning means that command ran. An ordinary queued push can go through on the next check. A refused push or a request to replace history needs a fresh push.
 - The hosted workspace has no local desktop tools, channel archive, review cards or pull request controls. [Plan and build](plan-and-build.md#how-a-person-reaches-it) explains how the channel owner starts a plan a teammate approved.
 
 ## Flows behind it

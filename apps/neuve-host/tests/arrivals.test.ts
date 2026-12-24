@@ -538,8 +538,53 @@ test("only the coordinator may replace a pushed commit, and a refusal rolls the 
 	});
 });
 
+test.each(["locked config", "partial update", "live partial"])("an interrupted Git write keeps the next plain push ordinary (%s)", async scenario => {
+	await pushFixture(async ({ project, clone, remote, outbox, branch, laneRef, arrive, send, forward }) => {
+		const base = await arrive();
+		send();
+		expect(await forward()).toEqual([pushedLine(branch)]);
+		const log = join(outbox, "logs", laneRef);
+		if (scenario === "locked config") {
+			const other = git(project, "commit-tree", `${base}^{tree}`, "-p", base, "-m", "teammate");
+			pushedElsewhere(project, remote, laneRef, other);
+			git(clone, "commit", "-q", "--allow-empty", "-m", "interrupted");
+			send();
+			await writeFile(log, (await readFile(log)).subarray(0, -5));
+			const lock = join(outbox, "config.lock");
+			await writeFile(lock, "");
+			await forward(undefined, undefined, true);
+			expect(await readFile(lock, "utf8")).toBe("");
+			await rm(lock);
+			await forward(undefined, undefined, true);
+			git(clone, "update-ref", "HEAD", base, git(clone, "rev-parse", "HEAD"));
+			git(clone, "commit", "-q", "--amend", "--allow-empty", "-m", "new work");
+			await arrive();
+			send();
+			const result = await forward();
+			expect(git(remote, "rev-parse", laneRef)).toBe(other);
+			expect(result[0]).toStartWith("The host could not push");
+		} else {
+			// Git appends to the log before committing the new ref.
+			await writeFile(log, `${base} ${"1".repeat(base.length)} partial`, { flag: "a" });
+			if (scenario !== "live partial") await forward(undefined, undefined, true);
+			git(clone, "commit", "-q", "--allow-empty", "-m", "child");
+			const next = await arrive();
+			send();
+			if (scenario === "live partial") {
+				expect((await forward())[0]).toContain("could not confirm");
+				expect(git(clone, "rev-parse", "neuve-recovered-" + next)).toBe(next);
+				expect(git(remote, "rev-parse", laneRef)).toBe(base);
+				send();
+			}
+			expect(await forward()).toEqual([pushedLine(branch)]);
+			expect(git(remote, "rev-parse", laneRef)).toBe(next);
+			expect(await forward()).toEqual([]);
+		}
+	});
+});
+
 // A no-op shell call after the remote moved must not send an already forwarded forced push again.
-test.each(["commit", "reflog entry"])("a forwarded forced push is never replayed over a later commit (saved %s)", async marker => {
+test.each(["log entry", "commit only", "cut entry"])("a forwarded forced push is never replayed over a later commit (%s)", async marker => {
 	await pushFixture(async ({ project, clone, remote, outbox, laneRef, arrive, send, forward }) => {
 		await arrive();
 		send();
@@ -548,13 +593,14 @@ test.each(["commit", "reflog entry"])("a forwarded forced push is never replayed
 		const rewritten = await arrive();
 		send(laneRef, true);
 		expect(await forward()).toEqual([expect.stringMatching(/pushed/)]);
+		if (marker === "commit only") git(outbox, "config", `neuve.${laneRef}.forwarded`, `tip ${rewritten}`);
+		if (marker === "cut entry") {
+			const log = join(outbox, "logs", laneRef);
+			await writeFile(log, (await readFile(log)).subarray(0, -9));
+		}
 		const other = git(project, "commit-tree", `${rewritten}^{tree}`, "-p", rewritten, "-m", "pushed by someone else");
 		pushedElsewhere(project, remote, laneRef, other);
 		git(project, "fetch", "-q", "origin");
-		if (marker === "reflog entry") {
-			const entries = await readFile(join(outbox, "logs", laneRef), "utf8");
-			git(outbox, "config", `neuve.${laneRef}.forwarded`, entries.trimEnd().split("\n").at(-1)!);
-		}
 		const lock = join(outbox, laneRef + ".lock");
 		await writeFile(lock, "");
 		expect(await forward()).toEqual([]);
@@ -562,11 +608,11 @@ test.each(["commit", "reflog entry"])("a forwarded forced push is never replayed
 		await rm(lock);
 		expect(await forward()).toEqual([]);
 		expect(git(remote, "rev-parse", laneRef)).toBe(other);
-		// A plain child of the accepted rewrite must not inherit force after an upgrade.
+		// A plain child of the accepted rewrite must not inherit force.
 		git(clone, "commit", "-q", "--allow-empty", "-m", "plain child");
 		await arrive();
 		send();
-		expect((await forward())[0]).toStartWith("The host could not push");
+		expect((await forward())[0]).toStartWith(marker === "cut entry" ? "The host could not confirm" : "The host could not push");
 		expect(git(remote, "rev-parse", laneRef)).toBe(other);
 	});
 });

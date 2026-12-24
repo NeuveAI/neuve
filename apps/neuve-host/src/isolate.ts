@@ -597,14 +597,11 @@ export const OUTBOX_SCRIPT = [
 	'		continue',
 	'	fi',
 	'	mark=$(git --git-dir="$outbox" config --local --default "" --get "neuve.$ref.forwarded") || exit 1',
-	'	if [ "$mark" = "tip $tip" ]; then',
-	'		[ -n "${3-}" ] && [ -f "$lock" ] && [ ! -L "$lock" ] || continue',
-	'	fi',
 	'	offset=${mark#locked }',
 	'	if [ -n "${3-}" ] || [ -s "$log" ] || [ "$offset" != "$mark" ]; then',
 	'		if [ -f "$log" ] && [ ! -L "$log" ]; then',
 	'			last=$(tail -n 1 "$log") || exit 1',
-	'			[ -z "${3-}" ] || end=$(tail -c 1 "$log") || exit 1',
+	'			end=$(tail -c 1 "$log") || exit 1',
 	'		else',
 	// A failed shell test cannot distinguish a missing log from a permission error.
 	`			bun --no-env-file -e 'if (require("fs").lstatSync(process.argv[1], { throwIfNoEntry: false })) process.exit(1)' -- "$log" 2>/dev/null || exit 1`,
@@ -621,31 +618,44 @@ export const OUTBOX_SCRIPT = [
 	'		read -r old new rest <<EOF',
 	'$last',
 	'EOF',
+	// Git can append a rollback to a torn line, then fail to save the confirmation in config.
+	'		if [ -z "${3-}" ] || [ -z "$end" ]; then',
+	'			if [ "${last##*\tneuve rollback }" = "$tip" ]; then continue; fi',
+	'			if [ "$new" = "$tip" ]; then case "$mark" in ("$last"*) continue ;; esac; fi',
+	'		fi',
 	'		if [ -n "${3-}" ]; then',
 	'			if [ "$new" != "$tip" ] || [ -n "$end" ] || [ "$offset" != "$mark" ]; then',
 	'				report_interruption',
 	'				continue',
 	'			fi',
 	'		fi',
-	'		[ "$new" = "$tip" ] || continue',
+	// A complete push can follow a torn entry on the same line. Save it and ask for a retry.
+	'		if [ "$new" != "$tip" ] || [ -n "$end" ]; then',
+	'			case "$last" in',
+	'				(*" $tip "*"\tpush") [ -e "$lock" ] || [ -L "$lock" ] || printf "%s %s refused\\n" "$ref" "$tip" ;;',
+	'			esac',
+	'			continue',
+	'		fi',
 	'		if [ "$offset" != "$mark" ]; then',
 	// The lock owner may just have finished writing the interrupted record.
 	'			[ "${#old}" = "${#tip}" ] || continue',
 	'			printf "%s %s %0*d\\n" "$ref" "$tip" "${#tip}" 0',
 	'			continue',
 	'		fi',
-	'		[ "$last" != "$mark" ] || continue',
-	// Older outboxes stored the whole reflog entry. It only counts while it is still in this log.
-	'		if [ "${mark#tip }" != "$mark" ] || { [ -n "$mark" ] && grep -qxF -- "$mark" "$log"; }; then',
-	'			read -r first old rest <<EOF',
-	'$mark',
-	'EOF',
-	'		else',
-	'			read -r first next rest <<EOF',
-	'$(head -n 1 "$log")',
-	'EOF',
-	'			if [ -n "$(printf %s "$first" | tr -d 0)" ]; then old=$first; else old=$next; fi',
-	'		fi',
+	// A rewrite needs an unbroken run of receive-pack's "push" entries from a known base.
+	// An update-ref (including a torn rollback) is never itself a push.
+	'		case "$last" in (*"\tpush") ;; (*) continue ;; esac',
+	'		[ "$mark" != "tip $tip" ] || continue',
+	`		old=$(LC_ALL=C MARK="$mark" TIP="$tip" awk '
+			BEGIN { mark = ENVIRON["MARK"]; tip = ENVIRON["TIP"] }
+			(mark != "" && $0 == mark) || (NR == 1 && mark == "" && $1 ~ /^0+$/) { known = 1; base = prev = $2 }
+			known && length($NF) == length(tip) && /\tneuve rollback [0-9a-f]+$/ { base = prev = $NF; next }
+			!known || NR == 1 || (mark != "" && $0 == mark) { next }
+			$1 != prev || length($2) != length(tip) || !/^[^\t]*\tpush$/ { base = "" }
+			{ prev = $2 }
+			END { if (prev == tip) print base }
+		' "$log") || exit 1`,
+	'		[ -n "$old" ] || old=$(printf "%0*d" "${#tip}" 0)',
 	'	else',
 	'		old=$(printf "%0*d" "${#tip}" 0)',
 	'	fi',
@@ -682,12 +692,12 @@ export const MOVE_OUTBOX_SCRIPT = [
 	pendingForce,
 	'if [ -n "$4" ]; then',
 	'	git --git-dir="$outbox" cat-file -e "$4^{commit}" 2>/dev/null || exit 2',
-	'	git --git-dir="$outbox" update-ref --no-deref -- "$2" "$4" "$3"',
+	'	git --git-dir="$outbox" update-ref --no-deref -m "neuve rollback $4" -- "$2" "$4" "$3"',
 	'else',
 	'	mark=$(git --git-dir="$outbox" config --local --default "" --get "neuve.$2.forwarded")',
 	'	git --git-dir="$outbox" update-ref --no-deref -d -- "$2" "$3"',
-	// A new publication must not inherit the deleted ref's base or its byte offset.
-	'	if [ -n "$mark" ]; then',
+	// Git deleted this ref's log. Its byte offset cannot apply to the next publication.
+	'	if [ "${mark#locked }" != "$mark" ]; then',
 	'		git --git-dir="$outbox" config --local --fixed-value --unset "neuve.$2.forwarded" "$mark" || [ "$?" = 5 ]',
 	'	fi',
 	'fi',
@@ -725,8 +735,16 @@ export const MARK_OUTBOX_SCRIPT = [
 	'	git --git-dir="$outbox" config --local "neuve.$2.forwarded" "locked $4"',
 	'	exit 0',
 	'fi',
-	// Git can append a rollback to a torn line. The confirmed commit is the base of later pushes.
-	'git --git-dir="$outbox" config --local "neuve.$2.forwarded" "tip $3"',
+	'log="$outbox/logs/$2"',
+	'last=$(grep -E "^[^ ]+ $3 |\tneuve rollback $3$" "$log" | tail -n 1)',
+	'if [ -z "$last" ]; then',
+	'	mark=$(git --git-dir="$outbox" config --local --get "neuve.$2.forwarded")',
+	'	[ "${mark#locked }" != "$mark" ] && [ -f "$log" ] && [ ! -L "$log" ] || exit 1',
+	lockedOffset,
+	'	last="locked $offset"',
+	'	[ "$(git --git-dir="$outbox" show-ref --verify --hash "$2")" = "$3" ] || exit 1',
+	'fi',
+	'git --git-dir="$outbox" config "neuve.$2.forwarded" "$last"',
 	'pending=$3',
 	clearForce,
 ].join("\n");
@@ -1174,7 +1192,7 @@ async function channelChats(channel: string, container: Container, running: bool
 }
 
 class InvalidGuest extends Error {}
-class UnrecoveredPush extends Error {}
+export class UnrecoveredPush extends Error {}
 class ForcedStop extends Error {}
 
 function guestStops(runtime: ReturnType<typeof isolateRuntime>, channel: string, log: Log, forced?: Set<number>) {
@@ -2325,7 +2343,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			const result = await run([...cli, "exec", this.name, "sh", "-c", OUTBOX_SCRIPT, "sh", cwd, ...args, refused], undefined, signal);
 			if (result.code !== 0) {
 				log("warn", "isolate.outbox.unread", { chat: this.chat, cwd, stderr: result.stderr.trim() });
-				if (resuming) throw new Error("Could not check pending pushes before resuming the lane.");
+				if (resuming) throw new UnrecoveredPush("Could not read the push outbox. Ask the operator to check it.");
 				output.push({ text: "\nCould not read the push outbox.\n" });
 				return;
 			}
