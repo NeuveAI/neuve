@@ -469,6 +469,8 @@ export const SNAPSHOT_SCRIPT = [
 	// read access, including loose ref directories. Prune Git metadata and keep nested markers.
 	`find . "$git_dir/refs" -path ./.git -prune -o -name .git -prune -print0 -o ${CHECK_DIRECTORIES} > "$scratch/markers"`,
 	'git diff --cached --no-renames --name-only > "$scratch/staged"',
+	// The live index knows which absent files are deletions and which are outside the sparse checkout.
+	'git diff --no-renames --diff-filter=D --name-only -z -- > "$scratch/deleted"',
 	'git diff --cached --no-renames --diff-filter=D --name-only -z | xargs -0 -r sh -c \'for path; do if [ -e "$path" ] || [ -L "$path" ]; then exit 1; fi; done\' sh || { echo "has a file staged for removal that is still on disk" >&2; exit 3; }',
 	// Only HEAD leaves through the door; a stash, and commits of a branch or tag that no branch of
 	// the host's mirror holds, live in this repository alone. The mirror's other refs are the chat's
@@ -502,6 +504,7 @@ export const SNAPSHOT_SCRIPT = [
 	'export GIT_INDEX_FILE="$scratch/index"',
 	"git read-tree HEAD",
 	"git add -A",
+	'if [ -s "$scratch/deleted" ]; then git update-index --remove -z --stdin < "$scratch/deleted"; fi',
 	CHECK_SNAPSHOT,
 	// A removed or deinitialised submodule can leave its whole repository behind. Prune only
 	// the Git directories of checkouts already saved, whose names can differ from their paths.
@@ -864,10 +867,18 @@ async function sentSnapshot(project: string, mirror: string, refs: ReturnType<ty
 		}
 	}
 	if (!head) return undefined;
-	// A moved channel can have retired its work ref. A missing drive can interrupt the send with submodule edits still in the VM.
-	if (!(left && !work) && /^160000 /m.test(await must([...git, "ls-tree", "-r", current ? work : head], undefined, signal))) return "submodule" as const;
-	if (!current && !earlier) return { head, snapshot: head };
-	const snapshot = await makeSnapshot(`${earlier || work}^{tree}`, head, `${SENT}${cwd}, saved while its isolate could not be torn down`);
+	const draft = earlier || (current ? work : "");
+	// A move can retain a draft after host-side normalization. Its unchanged submodule links are already on the host.
+	// An absent drive can still hold unreported edits even when every link matches.
+	if (!left || work || draft) {
+		const links = async (rev: string) => (await must([...git, "ls-tree", "-r", rev], undefined, signal))
+			.split("\n").filter(line => line.startsWith("160000 ")).join("\n");
+		const before = await links(head);
+		const after = draft ? await links(draft) : before;
+		if (left && draft ? before !== after : before || after) return "submodule" as const;
+	}
+	if (!draft) return { head, snapshot: head };
+	const snapshot = await makeSnapshot(`${draft}^{tree}`, head, `${SENT}${cwd}, saved while its isolate could not be torn down`);
 	return { head, snapshot };
 }
 
@@ -1024,7 +1035,7 @@ async function teardownGuest(
 					const lane = left && laneAt(lanes, cwd);
 					const saved = lane ? [ref, snapshotRef(lane.branch), `refs/heads/${lane.branch}`] : [ref];
 					const sent = await sentSnapshot(project, mirror, chatRefs(channel, chat, cwd), cwd, saved, movedToHost, signal);
-					if (sent === "unverified") return await kept(`Work in its clone of ${cwd} reached the host but could not be verified in the project. Its Git mirror was kept. Reconnect sandbox storage and retry.`);
+					if (sent === "unverified") return await kept(`Work in its clone of ${cwd} reached the host but could not be verified in the project. Its Git mirror was kept. Check the project and sandbox storage before retrying.`);
 					if (sent === "submodule") return await kept(`Its clone of ${cwd} holds a submodule, whose work waits in its VM for ${runtime.name}.`);
 					if (!sent) continue;
 					const landed = await must(["git", "-C", project, "for-each-ref", "--count=1", "--contains", sent.head, "refs/heads"], undefined, signal);
@@ -1205,8 +1216,8 @@ export async function leftBehind({ root, channel, project }: { root: string; cha
 	const wait = (chat: number, line: string) => waits.set(chat, [...waits.get(chat) ?? [], line]);
 	for (const { chat, cwd } of await clonedFolders(root, channel)) {
 		const { head, work } = chatRefs(channel, chat, cwd);
-		if ((await run(["git", "-C", project, "show-ref", "--verify", "--quiet", work])).code === 0) {
-			wait(chat, `${work} (the working tree last sent from ${cwd})`);
+		if ((await run(["git", "-C", project, "diff-tree", "--quiet", "--no-ext-diff", `${work}^`, work, "--"])).code === 1) {
+			wait(chat, `${work} (edits last sent from ${cwd}. Compare with local files before restoring)`);
 		}
 		const sent = (await run(["git", "-C", project, "rev-parse", "--verify", "--quiet", `${head}^{commit}`])).stdout.trim();
 		if (!sent) continue;

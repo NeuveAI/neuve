@@ -2135,6 +2135,23 @@ test("a chat's own lane is saved under the chat's name, not the branch the host 
 	});
 });
 
+test("teardown saves a deletion in a sparse checkout without deleting the omitted sibling", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
+		const command = [
+			"mkdir outside && echo one > outside/a && echo two > outside/b && git add outside && git commit -qm outside",
+			"git sparse-checkout set --cone --sparse-index inside && git update-index --no-skip-worktree -- outside/a",
+		].join(" && ");
+		expect(await set.env(folder, 1).exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		expect(git(folder, "ls-tree", "-r", "--name-only", set.work(1, folder), "--", "outside")).toBe("outside/b");
+		expect(await set.teardown(1)).toEqual({});
+		const saved = `refs/neuve/snapshots/${agentName("c", 1, folder)}`;
+		expect(git(folder, "ls-tree", "-r", "--name-only", saved, "--", "outside")).toBe("outside/b");
+		await set.close();
+	});
+});
+
 test.each(["--sparse-index", "--no-sparse-index"])("teardown keeps a sparse checkout with an edit outside its selected folders (%s)", async mode => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);

@@ -221,6 +221,24 @@ export async function archive(
 	return record;
 }
 
+/** Restore can replace an ignored file or a link anywhere above it. Stop at the first missing component. */
+async function roomForDraft(cwd: string, sent: string, draft: string) {
+	const added = await git(cwd, ["diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", sent, draft, "--"]);
+	if (added.status !== 0 || added.stdout.includes("\uFFFD")) return false;
+	for (const file of added.stdout.split("\0").filter(Boolean)) {
+		let path = cwd;
+		for (const part of file.split("/")) {
+			path = join(path, part);
+			const entry = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+				if (error.code !== "ENOENT") throw error;
+			});
+			if (!entry) break;
+			if (!entry.isDirectory() || path === join(cwd, file)) return false;
+		}
+	}
+	return true;
+}
+
 /**
  * Moves an isolated channel whose VM runtime is gone onto host folders, for good. Only
  * a lane the host made moves, known by its folder and its branch, as archiving knows it: it takes
@@ -260,16 +278,7 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 		const current = at.stdout.trim() === sent && draft && await commit(`${draft}^`) === sent;
 		// Retire only the exact draft restored here. A later send must still be checked against the project.
 		if (current) {
-			// A file ignored only on the host is invisible to status. Restore would overwrite it.
-			const added = await git(cwd, ["diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", sent, draft, "--"]);
-			let occupied = added.status !== 0;
-			for (const file of added.stdout.split("\0")) {
-				if (file && (file.includes("\uFFFD") || await lstat(join(cwd, file)).then(() => true, error => error.code !== "ENOENT"))) {
-					occupied = true;
-					break;
-				}
-			}
-			if (occupied) { kept("a new draft file could replace work on the host"); continue; }
+			if (!await roomForDraft(cwd, sent, draft)) { kept("a new draft file could replace work on the host"); continue; }
 			const restored = await git(cwd, ["restore", `--source=${draft}`, "--worktree", "--", "."]);
 			// A successful restore can skip sparse paths or leave a new file ignored by the host.
 			if (restored.status !== 0 || await laneTree(cwd).catch(() => "") !== await saveGit(cwd, ["rev-parse", `${draft}^{tree}`])) {
