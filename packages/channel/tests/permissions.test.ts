@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { isRequestFor } from "@neuve/runtime/approval";
 import { commandDecision } from "../src/permissions";
 import { parseRequest } from "../src/parse";
 import type { ChannelPermissions } from "../src/protocol";
@@ -415,6 +416,8 @@ test("one permission request controls exactly one real shell call, even with Ful
 			const pending = await watch.until("approval-requests", event => event.requests.some(r => r.callId === call && r.state.kind === "open"));
 			const request = pending.requests.find(r => r.callId === call)!;
 			expect(request.asked).toMatchObject({ kind: "command", command: "touch " + call });
+			// This shell's step has the request's own id, with nothing in front.
+			expect(pending.requests.filter(r => isRequestFor(r, call))).toEqual([request]);
 			expect(existsSync(join(fixture.lane.path, call))).toBe(false);
 			await expect(fixture.request(save(rules))).rejects.toThrow("active work");
 			await fixture.request({ op: "approval-answer", requestId: request.requestId, author: OWNER, decision });
