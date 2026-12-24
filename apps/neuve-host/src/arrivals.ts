@@ -67,6 +67,7 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 	const branch = pushBranch(lanes, cwd);
 	const lane = branch && `refs/heads/${branch}`;
 	const arrived = chatRefs(channel, chat, cwd).head;
+	const retryForce = "Check the remote branch first. If you still intend to replace its history, only the approved plan's coordinator can force-push again while holding this lane.";
 	const ancestor = async (before: string, after: string) =>
 		(await hostGit(project, ["merge-base", "--is-ancestor", before, after], undefined, gitEnv)).status === 0;
 	const output: string[] = [];
@@ -113,11 +114,12 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 			continue;
 		}
 		if (interrupted) {
+			const retry = "Only the chat holding the lane can push again.";
 			if (lockedAt) {
-				await refuse(ref, `Push refused. The last push to ${branch} was interrupted. Wait for Git to finish. If the lock remains, have the operator confirm it is stale before removing .git/neuve-outbox/${ref}.lock in the guest. Integrate remote changes, then push again from this lane.`);
+				await refuse(ref, `Push refused. The last push to ${branch} was interrupted. Wait for Git to finish. If the lock remains, have the operator confirm it is stale before removing .git/neuve-outbox/${ref}.lock in the guest. Integrate remote changes first. ${retry}`);
 				if (!closing?.()) await mark(ref, tip, lockedAt);
 			} else {
-				await refuse(ref, `Push refused. The last push to ${branch} has an incomplete record. Check the remote branch, then push again.`, tip);
+				await refuse(ref, `Push refused. The last push to ${branch} has an incomplete record. Check the remote branch first. ${retry}`, tip);
 			}
 			continue;
 		}
@@ -151,7 +153,7 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 		}
 		if (resuming) {
 			// Restore the guest's base even when its first push and amendment both predate publication.
-			await refuse(ref, `Force push refused. The request to replace ${branch} was still pending when this lane resumed. Check the remote branch, then push again if you still intend to replace its history.`, tip, old);
+			await refuse(ref, `Force push refused. The request to replace ${branch} was still pending when this lane resumed. ${retryForce}`, tip, old);
 			continue;
 		}
 		if (!await ancestor(tip, arrived)) {
@@ -168,7 +170,7 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 		}
 		if (force) {
 			if (!await beginForce(ref, tip)) {
-				await refuse(ref, `Force push refused. The host could not confirm a new request to replace ${branch}. Check the remote branch, then push again if you intend to replace its history.`, tip, forwarded);
+				await refuse(ref, `Force push refused. The host could not confirm a new request to replace ${branch}. ${retryForce}`, tip, forwarded);
 				continue;
 			}
 			if (closing?.()) break;
@@ -179,7 +181,7 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 				const message = `The host could not read ${branch} on the project's remote`;
 				await refuse(ref, config.hosted
 					? `${message}. The host operator can check the project's remote. When it is available, repeat your \`git push\` command in this lane.`
-					: `${message}:\n${current.error}`, tip, forwarded);
+					: `${message}:\n${current.error}`, tip, forwarded, `${message}.`);
 				continue;
 			}
 			lease = current;

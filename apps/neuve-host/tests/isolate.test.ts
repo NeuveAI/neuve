@@ -882,6 +882,15 @@ test("a hosted chat can retry a refused lane push without seeing the private rem
 			const amended = await shell("git commit -q --allow-empty --amend -m revised && git push --force");
 			expect(amended).not.toMatch(/private-controller-origin|fatal:/);
 			expect(amended).toContain("host operator");
+			const unavailable = await shell('git commit -q --allow-empty --amend -m updated && git branch "neuve-recovered-$(git rev-parse HEAD)" HEAD^ && git push --force');
+			expect(unavailable).not.toMatch(/private-controller-origin|fatal:/);
+			expect(unavailable).toContain(`The host could not read ${branch} on the project's remote.`);
+			expect(unavailable).toContain("could not save");
+			const revised = "neuve-recovered-" + git(path, "rev-parse", "HEAD");
+			git(path, "branch", "-m", revised, "before-revision");
+			await shell("git status --short");
+			expect(git(path, "rev-parse", "before-revision")).toBe(git(path, "rev-parse", "HEAD^"));
+			expect(git(path, "rev-parse", revised)).toBe(git(path, "rev-parse", "HEAD"));
 			git(folder, "remote", "set-url", "origin", remote);
 			git(remote, "config", "receive.denyNonFastForwards", "true");
 			const rejected = await shell("git push --force");
@@ -1262,7 +1271,31 @@ test.each(["saved", "occupied", "rejected"])("the first push notice distinguishe
 	});
 });
 
-test.each(["live", "restart", "handoff"])("a missing push reply stays unconfirmed when the recovery branch is taken (%s)", async state => {
+test.each(["replacement", "incomplete", "locked"])("a restart after handoff names the chat allowed to retry (%s)", async state => {
+	await withPublishedLane(async lane => {
+		const { git, remote, path, ref, original, run } = lane;
+		lane.reclaim(true);
+		await run("true");
+		git(path, "commit", "-q", "--amend", "--allow-empty", "-m", "queued");
+		git(path, "push", "-q", "--force");
+		const outbox = join(path, ".git", "neuve-outbox");
+		if (state !== "replacement") await writeFile(join(outbox, "logs", ref), git(path, "rev-parse", "HEAD").slice(0, 8));
+		if (state === "locked") await writeFile(join(outbox, ref + ".lock"), "");
+		lane.handoff();
+		await lane.restart();
+		const notice = await run("git status --short");
+		if (state === "replacement") {
+			expect(notice).toContain("pending when this lane resumed");
+			expect(notice).toMatch(/only the approved plan's coordinator can force-push again while holding this lane/i);
+		} else {
+			expect(notice).toContain(state === "locked" ? "Wait for Git" : "incomplete record");
+			expect(notice).toMatch(/only the chat holding the lane can push again/i);
+		}
+		expect(git(remote, "rev-parse", ref)).toBe(original);
+	});
+});
+
+test.each(["live", "handoff", "restart", "restart after handoff"])("a missing push reply stays unconfirmed when the recovery branch is taken (%s)", async state => {
 	await withPublishedLane(async lane => {
 		const { git, folder, remote, branch, path, ref, original, run } = lane;
 		await run("git commit -q --allow-empty -m queued");
@@ -1275,14 +1308,15 @@ test.each(["live", "restart", "handoff"])("a missing push reply stays unconfirme
 		git(path, "push", "-q", remote, "HEAD:" + ref);
 		expect(git(folder, "rev-parse", "refs/remotes/origin/" + branch)).toBe(original);
 		expect(git(remote, "rev-parse", ref)).toBe(tip);
-		if (state !== "live") lane.handoff();
-		if (state === "restart") await lane.restart();
+		const restart = state.startsWith("restart");
+		if (state.includes("handoff")) lane.handoff();
+		if (restart) await lane.restart();
 		const command = "echo checked > checked";
-		const result = state === "restart" ? await lane.blocked(command) : await run(command);
-		expect(existsSync(join(path, "checked"))).toBe(state !== "restart");
+		const result = restart ? await lane.blocked(command) : await run(command);
+		expect(existsSync(join(path, "checked"))).toBe(!restart);
 		expect(result).toContain(`The host could not confirm the push to ${branch}. Check the remote branch first.`);
 		expect(result).not.toContain("Push refused");
-		expect(result).toContain(state === "restart" ? "Nothing ran." : "could not save");
+		expect(result).toContain(restart ? "Nothing ran." : "could not save");
 		if (state === "handoff") expect(result).toContain("Another chat holds");
 		expect(result).toContain(saved);
 		expect(git(path, "rev-parse", saved)).toBe(original);
