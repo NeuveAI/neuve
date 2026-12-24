@@ -66,29 +66,34 @@ export function pushBranch(place: Pick<Place, "lanes" | "name"> | undefined, cwd
 	if (lane && !lane.name.startsWith("build-")) return lane.branch;
 }
 
-/**
- * A plan's lane when its agent works in an isolate: only the branch, made in the project's
- * repository; nothing is checked out on the host. The path is where the agent's clone sits inside
- * its isolate.
- */
-export async function buildBranch(place: Place, name: string, context: Context, source?: WorktreeSource, recorded?: { path: string; base?: string }) {
-	const env = place.env(place.project);
-	const { path, branch } = lanePlace(place, name);
-	if (recorded && recorded.path !== path) throw new ForeignLaneError("The recorded work lane is outside its host-owned location.");
-	const existing = (await git(env, ["for-each-ref", "--format=%(objectname)", `refs/heads/${branch}`], context, { cwd: place.project })).trim();
-	if (existing && recorded) return { path, branch, base: recorded.base ?? existing };
-	const { base, commit } = await select(env, place.project, source && `refs/heads/${source.branch}`, context);
-	if (existing && existing !== commit) {
-		throw new Error(`Branch ${branch} already exists without a recorded lane; it was not adopted.`);
-	}
-	if (!existing) await git(env, ["update-ref", `refs/heads/${branch}`, commit, ""], context, { cwd: place.project });
-	return { path, branch, base: source?.base ?? base };
+/** A sandbox owns the branch snapshot for every build-* name, even one chosen by a chat. */
+export function laneSnapshots(name: string, branch: string) {
+	return {
+		ref: `refs/neuve/snapshots/${branch}`,
+		host: name.startsWith("build-") ? `refs/neuve/host-snapshots/${branch}` : undefined,
+	};
 }
-
-export async function buildWorktree(place: Place, name: string, context: Context, source?: WorktreeSource, recorded?: { path: string; base?: string }) {
+export async function buildWorktree(place: Place, name: string, context: Context, source?: WorktreeSource, recorded?: { path: string; base?: string; hostCreated?: true }) {
 	const env = place.env(place.project);
 	const { path, branch } = lanePlace(place, name);
 	if (recorded && recorded.path !== path) throw new ForeignLaneError("The recorded work lane is outside its host-owned location.");
+	const refs = laneSnapshots(name, branch);
+	const commitAt = async (ref: string) => (await git(env, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], context, { cwd: place.project, ok: [0, 1] })).trim();
+	// A separate host snapshot also identifies older checkouts and survives a channel leaving isolation.
+	const draft = recorded && refs.host ? await commitAt(refs.host) : "";
+	if (place.isolated && refs.host && !recorded?.hostCreated && !draft) {
+		const existing = await commitAt(`refs/heads/${branch}`);
+		if (recorded) {
+			if (!existing) throw new Error(`The recorded branch ${branch} is missing.`);
+			return { path, branch, base: recorded.base ?? existing };
+		}
+		const { base, commit } = await select(env, place.project, source && `refs/heads/${source.branch}`, context);
+		if (existing && existing !== commit) {
+			throw new Error(`Branch ${branch} already exists without a recorded lane; it was not adopted.`);
+		}
+		if (!existing) await git(env, ["update-ref", `refs/heads/${branch}`, commit, ""], context, { cwd: place.project });
+		return { path, branch, base: source?.base ?? base };
+	}
 	const exists = await env.exists(path, context);
 	if (!exists.ok) throw exists.error;
 	if (exists.value || recorded) {
@@ -102,16 +107,19 @@ export async function buildWorktree(place: Place, name: string, context: Context
 			return { path, branch, base };
 		}
 		// Archive removes the folder, not its branch or the chat's durable lane assignment.
-		const head = (await git(env, ["rev-parse", "--verify", `refs/heads/${branch}^{commit}`], context, { cwd: place.project })).trim();
+		const head = await commitAt(`refs/heads/${branch}`);
+		if (!head) throw new Error(`The recorded branch ${branch} is missing.`);
 		const prunable = found?.some(field => field === "prunable" || field.startsWith("prunable "));
 		await git(env, ["worktree", "add", ...(prunable ? ["-f"] : []), path, branch], context, { cwd: place.project });
-		// Work saved when the lane was removed comes back uncommitted, as it was.
-		const ref = `refs/neuve/snapshots/${branch}`;
-		const snapshot = (await git(env, ["for-each-ref", "--format=%(objectname)", ref], context, { cwd: place.project })).trim();
-		// Only onto the commit it was saved from: a branch that moved on would have its newer commits undone.
-		if (snapshot && (await git(env, ["rev-parse", "--verify", `${snapshot}^`], context, { cwd: place.project })).trim() === head) {
+		// After leaving isolation the host can have drafts under both refs, on different commits.
+		const candidates = refs.host ? [refs.host] : [];
+		if (!place.isolated || !refs.host) candidates.push(refs.ref);
+		for (const ref of candidates) {
+			const snapshot = ref === refs.host ? draft : await commitAt(ref);
+			if (!snapshot || await commitAt(`${snapshot}^`) !== head) continue;
 			await git(env, ["restore", `--source=${snapshot}`, "--worktree", "--", "."], context, { cwd: path });
 			await git(env, ["update-ref", "-d", ref, snapshot], context, { cwd: place.project });
+			break;
 		}
 		return { path, branch, base: recorded?.base ?? head };
 	}
@@ -174,7 +182,7 @@ export function lanes(place: Place): Extension {
 					}
 					const started = action === "start" && !exists.value;
 					if (started) await addWorktree(env, place.project, branch, path, selection!.commit, context);
-					if (restore && (!place.isolated || !name.startsWith("build-"))) {
+					if (restore) {
 						await buildWorktree(place, name, context, undefined, recorded ?? { path });
 					}
 					// Another chat can take the lane while this call fetches, so ownership is checked again
@@ -188,7 +196,7 @@ export function lanes(place: Place): Extension {
 							chat: api.conversationId,
 							path,
 							...(target ? { base: target } : {}),
-							...(current?.hostCreated && current.path === path ? { hostCreated: true as const } : {}),
+							...(started || (current?.hostCreated && current.path === path) ? { hostCreated: true as const } : {}),
 						};
 						await configure(tx, api.conversationId, { cwd: path });
 						return target;

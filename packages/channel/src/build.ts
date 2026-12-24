@@ -27,7 +27,7 @@ type GitResult = { status: number | null; stdout: string; stderr: string };
 export type BuildHost = {
 	share<T>(key: string, run: () => Promise<T>): Promise<T>;
 	worktree(...args:
-		| [name: string, source?: WorktreeSource, recorded?: { path: string; base?: string }]
+		| [name: string, source?: WorktreeSource, recorded?: { path: string; base?: string; hostCreated?: true }]
 		| [placement: { chat: ConversationId; recorded?: { path: string; base?: string } }]
 	): Promise<Worktree>;
 	git(dir: string, args: GitCommand, config?: readonly string[]): Promise<GitResult>;

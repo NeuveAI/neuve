@@ -12,10 +12,11 @@ import { Connection } from "../src/client";
 import * as compute from "../src/compute";
 import { config as ace } from "../src/config";
 import { config, configure, bindConfiguredCatalog, CONFIG_VARIABLE } from "../src/host-config";
-import { archive, kill, leaveIsolates, remove } from "../src/manage";
+import { archive, cleanupVms, kill, leaveIsolates, remove } from "../src/manage";
 import { open as openLog } from "../src/log";
 import { move, targets } from "../src/move";
 import { lanePreferences, saveCompute, saveLanePreferences } from "../src/preferences";
+import { configureVm, vmStorage } from "../src/vm-storage";
 import { GatewayClient } from "../src/private-gateway-client";
 import type { Settings, WorktreeStorage, WorktreeCleanup } from "../src/protocol";
 import { dispatchGateway } from "../src/gateway-extensions";
@@ -636,6 +637,14 @@ test("a channel made with Apple's container carries on in the Mac's folders once
 	git(switched.path, "checkout", "-q", "-b", "person/elsewhere");
 	await listed(5, theirs);
 	await listed(6, switched.path);
+	// An already purged worktree still has work of its own. Its guest must not take its place.
+	const purged = owned(record, "build-notes");
+	const saved = `refs/neuve/host-snapshots/${purged.branch}`;
+	git(record.project, "update-ref", saved, commit(purged.path, "mine.txt", "host draft\n"));
+	git(record.project, "worktree", "remove", purged.path);
+	const agent = chatRefs(record.id, 7, purged.path);
+	git(record.project, "update-ref", agent.head, purged.base);
+	await listed(7, purged.path);
 
 	const left = await leaveIsolates(record.id);
 
@@ -650,6 +659,9 @@ test("a channel made with Apple's container carries on in the Mac's folders once
 	expect(await readFile(join(kept.path, "mine.txt"), "utf8")).toBe("the person's own\n");
 	const logs = (await readFile(join(home, "logs/host.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
 	expect(logs).toContainEqual(expect.objectContaining({ event: "isolate.left.kept", channel: record.id, chat: 2, path: kept.path, ref: other.head }));
+	expect(existsSync(purged.path)).toBe(false);
+	expect(git(record.project, "show", `${saved}:mine.txt`)).toBe("host draft");
+	expect(logs).toContainEqual(expect.objectContaining({ event: "isolate.left.kept", chat: 7, ref: agent.head }));
 	expect(logs).toContainEqual(expect.objectContaining({ event: "isolate.left.kept", channel: record.id, chat: ROOT_CONVERSATION_ID, path: record.project, reason: "not a lane the host made" }));
 	// A folder the host didn't make is the person's: its branch stays where it was, and the commits wait at the chat's ref.
 	expect(git(theirs, "rev-parse", "HEAD")).toBe(lane.base);
@@ -1130,9 +1142,9 @@ test("a caller-supplied explicit chat-* worktree is not host disposal authority"
 	expect(git(record.project, "for-each-ref", "refs/neuve/snapshots/")).toBe("");
 });
 
-async function storageHost(place: Awaited<ReturnType<typeof setup>>, script: string) {
+async function storageHost(place: Awaited<ReturnType<typeof setup>>, script: string, isolates?: string) {
 	const host = await startHost({ models: () => [{ provider: "faux", modelId: "coder", efforts: ["off"] }], config: {
-		home: place.home, lanes: place.lanes, user: "owner", port: 0,
+		home: place.home, lanes: place.lanes, isolates, user: "owner", port: 0,
 		environment: { ...Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)), ACE_CONFIG_HOME: join(place.home, "settings"), NEUVE_TEST_SCRIPT: script, NEUVE_TEST_OFFERED_TOOLS: script + ".tools" },
 		worker: [process.execPath, "--preload", join(import.meta.dir, "fixtures/memory-secrets.ts"), ...(process.env.NEUVE_TEST_TSCONFIG ? ["--tsconfig-override", process.env.NEUVE_TEST_TSCONFIG] : []), join(import.meta.dir, "worker.ts")],
 	} });
@@ -1144,20 +1156,31 @@ async function storageHost(place: Awaited<ReturnType<typeof setup>>, script: str
 	return { host, client };
 }
 
-for (const fork of [false, true]) test(`a ${fork ? "forked" : "named"} worktree follows its chat and restores its draft when the same chat returns after purge`, async () => {
+for (const kind of ["forked", "named", "sandboxed"]) test.skipIf(kind === "sandboxed" && !process.env.NEUVE_TEST_VM_FOLDER)(`a ${kind} worktree follows its chat and restores its draft when the same chat returns after purge`, async () => {
 	const place = await setup();
+	const fork = kind === "forked";
+	const isolates = kind === "sandboxed" ? join(place.home, "isolates") : undefined;
+	if (isolates) await mkdir(isolates);
+	const name = fork ? `chat-${ROOT_CONVERSATION_ID}` : isolates ? "build-notes" : "notes";
 	const script = join(place.root, "lanes.json");
 	await writeFile(script, JSON.stringify([
-		fork ? { text: "Source" } : { tool: "lane", args: { action: "start", name: "notes" }, id: "switch" },
-		{ tool: "write", args: { path: "notes.txt", content: "Remember the draft" }, id: "write" },
+		fork ? { text: "Source" } : { tool: "lane", args: { action: "start", name }, id: "switch" },
+		{ tool: "write", args: { path: "notes.txt", content: isolates ? "Guest draft" : "Remember the draft" }, id: "write" },
 		{ text: "Ready" },
 		{ tool: "read", args: { path: "notes.txt" }, id: "read" },
 		{ text: "Restored" },
 	]));
 	await writeFile(script + ".cursor", "0");
-	const { host, client } = await storageHost(place, script);
+	const { host, client } = await storageHost(place, script, isolates);
+	let active: string | undefined;
 	try {
+		if (isolates) {
+			const folder = await realpath(await mkdtemp(join(process.env.NEUVE_TEST_VM_FOLDER!, "lane ")));
+			roots.push(folder);
+			await configureVm({ op: "vm-configure", enabled: true, folder });
+		}
 		const source = catalog.create(place.project, undefined, "notes");
+		if (isolates) active = source.id;
 		const turn = async (id: string) => {
 			const { submission } = await client.channel<{ submission: number }>(id, { op: "ask", author: "owner", text: "Check notes", attended: true });
 			expect(await client.channel(id, { op: "wait", submission })).toBe("done");
@@ -1165,11 +1188,15 @@ for (const fork of [false, true]) test(`a ${fork ? "forked" : "named"} worktree 
 		if (fork) await turn(source.id);
 		const { id, prefix } = fork ? await client.request<catalog.Listing>({ op: "fork", channel: source.id }) : source;
 		await turn(id);
-		const name = fork ? `chat-${ROOT_CONVERSATION_ID}` : "notes";
 		const path = join(place.lanes, id, name);
 		const draft = join(path, "notes.txt");
-		expect(await readFile(draft, "utf8")).toBe("Remember the draft");
 		await kill(id);
+		const guest = chatRefs(id, ROOT_CONVERSATION_ID, path).work;
+		if (isolates) {
+			expect(git(place.project, "show", `${guest}:notes.txt`)).toBe("Guest draft");
+			await writeFile(draft, "Remember the draft");
+		}
+		expect(await readFile(draft, "utf8")).toBe("Remember the draft");
 		const view = await mapped();
 		expect(view.problem).toBeUndefined();
 		expect(view.worktrees).toHaveLength(2);
@@ -1177,12 +1204,28 @@ for (const fork of [false, true]) test(`a ${fork ? "forked" : "named"} worktree 
 		expect(picked).toMatchObject({ chat: ROOT_CONVERSATION_ID, branch: `${prefix}/${name}`, state: "ready" });
 		expect((await cleanup([picked.key], "purge")).removed).toBe(1);
 		expect(existsSync(path)).toBe(false);
+		const snapshot = `refs/neuve/${isolates ? "host-snapshots" : "snapshots"}/${prefix}/${name}`;
+		expect(git(place.project, "show", `${snapshot}:notes.txt`)).toBe("Remember the draft");
+		if (isolates) {
+			const targets = (await vmStorage()).guests.map(g => g.key);
+			expect(targets).toHaveLength(1);
+			expect(await cleanupVms({ op: "vm-cleanup", action: "purge", targets, confirm: true })).toEqual({ removed: 1, kept: [] });
+			expect(git(place.project, "show", `refs/neuve/snapshots/${prefix}/${name}:notes.txt`)).toBe("Guest draft");
+		}
 		await turn(id);
+		if (isolates) {
+			await kill(id);
+			expect(git(place.project, "show", `${guest}:notes.txt`)).toBe("Guest draft");
+		}
 		expect(await readFile(draft, "utf8")).toBe("Remember the draft");
 		expect(git(path, "status", "--porcelain")).toBe("?? notes.txt");
+		expect(git(place.project, "for-each-ref", "refs/neuve/snapshots", "refs/neuve/host-snapshots")).toBe("");
 		expect((await mapped()).worktrees.find(item => item.path === path)?.key).not.toBe(picked.key);
-	} finally { client.close(); await host.close(); }
-}, 60_000);
+	} finally {
+		try { if (active) await remove(active); }
+		finally { client.close(); await host.close(); }
+	}
+}, 180_000);
 
 test("only the local owner's attended main chat can manage storage and each change needs its own answer", async () => {
 	const place = await setup();

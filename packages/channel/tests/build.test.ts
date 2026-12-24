@@ -14,7 +14,7 @@ import { git as hostGit } from "../../../apps/neuve-host/src/projects";
 import { policy } from "../../harness/src/chat-runtime/transcript";
 import { ApprovalRequestsDoc } from "../src/approvals";
 import { Builds, BuildsDoc, type BuildHost } from "../src/build";
-import { buildBranch, buildWorktree } from "../src/external-lanes";
+import { buildWorktree } from "../src/external-lanes";
 import { EventSchema } from "../src/frame";
 import { quote } from "../src/git";
 import { LanesDoc } from "../src/lanes";
@@ -91,9 +91,8 @@ async function setup(options: {
 			await options.beforeWorktree?.();
 			const name = typeof target === "string" ? target : `chat-${target.chat}`;
 			const recorded = typeof target === "string" ? named : target.recorded;
-			// With isolates, a plan's lane is only a branch; a chat's lane is still a folder.
-			const result = await (options.isolates && typeof target === "string" ? buildBranch : buildWorktree)({
-				name: "one", project: fixture.project, lanes: fixture.lanes, env: cwd => scratchEnv(cwd, fixture.root),
+			const result = await buildWorktree({
+				isolated: !!options.isolates, name: "one", project: fixture.project, lanes: fixture.lanes, env: cwd => scratchEnv(cwd, fixture.root),
 			}, name, context, source, recorded);
 			// Looking up an existing branch-only lane on a later turn does not create another lane.
 			if (!named) worktrees.push(result);

@@ -30,7 +30,7 @@ The [chat permission flow](../../state-flows/ace/sandboxes.md#managing-storage-i
 
 - Reopen settings. The chosen folder and budget are still there. A long path shows the folder name at the end.
 - A new channel uses the new choice. An earlier one returns to its own sandbox, even on a different drive.
-- After cleanup the list shows what remains and explains why an item was kept. Returning to a purged chat restores saved work through [the chat's work lane](work-in-a-thread.md).
+- After cleanup the list shows what remains and explains why an item was kept. When you return to [the chat’s work lane](work-in-a-thread.md), the worktree and sandbox each recover their own edits if the branch hasn’t moved.
 
 ## Gotchas
 

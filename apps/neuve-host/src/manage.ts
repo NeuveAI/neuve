@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import type { Models } from "@earendil-works/pi-ai";
 
+import { laneSnapshots } from "@ace/channel/external-lanes";
 import type { GitCommand } from "@ace/channel/git";
 import type { Changes, ChannelInfo, ModelRef } from "@ace/channel/protocol";
 import { agentModels, available, choose, usable } from "@ace/channel/models";
@@ -250,7 +251,11 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 		const name = lanes && cwd.startsWith(`${lanes}/`) ? cwd.slice(lanes.length + 1) : "";
 		if (!name || name.includes("/")) { kept("not a lane the host made"); continue; }
 		const branch = `${record.prefix || record.name}/${name}`;
-		if (!existsSync(cwd)) await git(record.project, ["worktree", "add", "--", cwd, branch]);
+		if (!existsSync(cwd)) {
+			const { host, ref } = laneSnapshots(name, branch);
+			if (await commit(host ?? ref)) { kept("work of its own"); continue; }
+			await git(record.project, ["worktree", "add", "--", cwd, branch]);
+		}
 		if (!existsSync(join(cwd, ".git"))) { kept("no folder"); continue; }
 		if ((await git(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"])).stdout.trim() !== branch) { kept("on another branch"); continue; }
 		// Do not let status.showUntrackedFiles=no hide the person's files from the restore.
@@ -450,11 +455,13 @@ async function disposeLane(record: catalog.Listing, { name, path, branch, locked
 	const status = await git(path, ["status", "--porcelain", "--untracked-files=all"], visible);
 	if (status.status !== 0) throw new Error(status.stderr.trim() || "Git could not read the work lane's status");
 	if (action === "prune" && status.stdout.trim()) throw new Error("The worktree has unsaved changes. Purge can save them first.");
-	const snapshot = status.stdout.trim() ? await snapshotLane(record.project, path, branch) : undefined;
+	const refs = laneSnapshots(name, branch);
+	const ref = record.isolated && refs.host ? refs.host : refs.ref;
+	const snapshot = status.stdout.trim() ? await snapshotLane(record.project, path, branch, ref) : undefined;
 	const removed = await git(record.project, ["worktree", "remove", ...(snapshot ? ["--force"] : []), "--", path], visible);
 	if (removed.status !== 0) {
 		// The work is still in the lane, so its snapshot is not needed.
-		if (snapshot) await git(record.project, ["update-ref", "-d", `refs/neuve/snapshots/${branch}`, snapshot]);
+		if (snapshot) await git(record.project, ["update-ref", "-d", ref, snapshot]);
 		throw new Error((removed.stderr || removed.stdout).trim() || "Git could not remove the work lane");
 	}
 	if (existsSync(path)) throw new Error("Git reported removal but the work lane folder remains");
@@ -463,10 +470,10 @@ async function disposeLane(record: catalog.Listing, { name, path, branch, locked
 
 /**
  * Saves a lane's uncommitted and untracked work, as Codex does before it deletes a worktree: a commit
- * on top of the lane's HEAD, built in a temporary index and kept at refs/neuve/snapshots/<branch>.
+ * on top of the lane's HEAD, built in a temporary index and kept at the worktree's own ref.
  * Re-adding the lane from its branch restores it. Ignored files are not kept.
  */
-async function snapshotLane(project: string, path: string, branch: string): Promise<string> {
+async function snapshotLane(project: string, path: string, branch: string, ref: string): Promise<string> {
 	const scratch = await mkdtemp(join(tmpdir(), "neuve-snapshot-"));
 	try {
 		const index = { GIT_INDEX_FILE: join(scratch, "index") };
@@ -495,7 +502,6 @@ async function snapshotLane(project: string, path: string, branch: string): Prom
 		}
 		const commit = await run(path, ["commit-tree", tree, "-p", "HEAD", "-m", `Snapshot of ${branch} before its lane was removed`],
 			["user.name=Neuve", "user.email=neuve@localhost"]);
-		const ref = `refs/neuve/snapshots/${branch}`;
 		// Created only when absent, so an earlier snapshot that was never restored is not replaced.
 		await run(project, ["update-ref", ref, commit, ""]);
 		if (await run(project, ["rev-parse", "--verify", ref]) !== commit) throw new Error("The lane's snapshot was not saved");
