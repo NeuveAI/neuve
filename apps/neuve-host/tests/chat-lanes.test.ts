@@ -147,6 +147,29 @@ for (const ignored of [true, false]) test(`cleanup keeps a nested repository in 
 	expect(git(nested, "rev-parse", "HEAD")).toBe(tip);
 });
 
+test.each(["--sparse-index", "--no-sparse-index"])("purge keeps a tracked edit outside a sparse checkout (%s)", async mode => {
+	const { record } = await local();
+	const { path, branch } = owned(record);
+	await mkdir(join(path, "outside"));
+	await writeFile(join(path, "outside", "note"), "original");
+	await writeFile(join(path, "outside", "other"), "omitted");
+	git(path, "add", "outside");
+	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "tracked");
+	git(path, "sparse-checkout", "set", "--cone", mode, "inside");
+	await mkdir(join(path, "outside"));
+	await writeFile(join(path, "outside", "note"), "local edit");
+	const { key } = (await mapped()).worktrees[0]!;
+	const ref = `refs/neuve/snapshots/${branch}`;
+	expect((await cleanup([key], "purge")).kept[0]?.reason).toContain("sparse checkout");
+	expect(git(record.project, "for-each-ref", ref)).toBe("");
+	expect(await readFile(join(path, "outside", "note"), "utf8")).toBe("local edit");
+	await rm(join(path, "outside", "note"));
+	await writeFile(join(path, "README.md"), "visible edit");
+	expect((await cleanup([key], "purge")).removed).toBe(1);
+	expect(git(record.project, "show", `${ref}:README.md`)).toBe("visible edit");
+	expect(git(record.project, "show", `${ref}:outside/other`)).toBe("omitted");
+});
+
 test("a clean sparse checkout without the omitted files can be pruned", async () => {
 	const { record } = await local();
 	const { path } = owned(record);
@@ -812,7 +835,37 @@ test("a channel made with Apple's container carries on in the Mac's folders once
 	await listed(8, shared.path);
 	catalog.create(shared.path, undefined, "another");
 
+	const hidden = [];
+	for (const [chat, flag] of [[9, "skip-worktree"], [10, "assume-unchanged"]] as const) {
+		const host = owned(record, `chat-${chat}`);
+		const sent = chatRefs(record.id, chat, host.path);
+		git(project, "update-ref", sent.head, host.base);
+		git(project, "update-ref", sent.work, commit(host.path, "README.md", "sent draft\n"));
+		await listed(chat, host.path);
+		git(host.path, "update-index", `--${flag}`, "README.md");
+		await writeFile(join(host.path, "README.md"), "local edit\n");
+		expect(git(host.path, "status", "--porcelain")).toBe("");
+		hidden.push({ host, sent });
+	}
+
+	const sparse = owned(record, "chat-11");
+	const sparseDraft = chatRefs(record.id, 11, sparse.path);
+	await mkdir(join(sparse.path, "outside"));
+	git(project, "update-ref", sparseDraft.head, sparse.base);
+	git(project, "update-ref", sparseDraft.work, commit(sparse.path, "outside/draft", "sent draft\n"));
+	git(sparse.path, "sparse-checkout", "set", "--cone", "inside");
+	await listed(11, sparse.path);
+
 	const left = await leaveIsolates(record.id);
+
+	expect(git(project, "show", `${sparseDraft.work}:outside/draft`)).toBe("sent draft");
+	expect(existsSync(join(sparse.path, "outside", "draft"))).toBe(false);
+
+	for (const { host, sent } of hidden) {
+		expect(await readFile(join(host.path, "README.md"), "utf8")).toBe("local edit\n");
+		expect(git(project, "show", `${sent.work}:README.md`)).toBe("sent draft");
+		expect(git(project, "rev-parse", sent.head)).toBe(host.base);
+	}
 
 	expect(git(shared.path, "rev-parse", "HEAD")).toBe(shared.base);
 	expect(git(shared.path, "status", "--porcelain", "--untracked-files=all")).toBe("");

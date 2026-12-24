@@ -1876,6 +1876,21 @@ test.each(["CLOSED", "MERGED"] as const)("a landing after a %s pull request publ
 	expect(run.watch.of("message").some(message => message.text.includes(branch))).toBe(false);
 });
 
+test.each(["skip-worktree", "assume-unchanged"])("merging keeps a plan worktree with a local edit hidden by %s", async flag => {
+	const github = await setupPulls();
+	const { run } = github;
+	const { build, chat, plan, pull, head } = await landedDraft(github);
+	const reviewer = await startReviewer(run, chat);
+	await finishLaneReview(run, reviewer, plan.branch, git(run.fixture.project, "rev-parse", `${head}^`).trim(), head);
+	await until(() => !pull.isDraft);
+	git(plan.path, "update-index", `--${flag}`, "README.md");
+	await Bun.write(join(plan.path, "README.md"), "local edit\n");
+	expect(git(plan.path, "status", "--porcelain")).toBe("");
+	await run.fixture.request({ op: "build-merge", author: OWNER, build, number: pull.number, head });
+	expect(await Bun.file(join(plan.path, "README.md")).text()).toBe("local edit\n");
+	expect(git(run.fixture.project, "rev-parse", plan.branch).trim()).toBe(head);
+});
+
 test("merging a moved plan removes the first implementer's worktree and renamed branch", async () => {
 	const github = await setupPulls();
 	const { run, pulls } = github;

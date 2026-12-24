@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import type { Models } from "@earendil-works/pi-ai";
 
-import { checkoutSubject, laneSnapshots, legacySubject } from "@ace/channel/external-lanes";
+import { checkoutSubject, hiddenEdits, laneSnapshots, legacySubject } from "@ace/channel/external-lanes";
 import type { GitCommand } from "@ace/channel/git";
 import type { Changes, ChannelInfo, ModelRef } from "@ace/channel/protocol";
 import { agentModels, available, choose, usable } from "@ace/channel/models";
@@ -261,6 +261,11 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 		// Do not let status.showUntrackedFiles=no hide the person's files from the restore.
 		const own = await git(cwd, ["status", "--porcelain", "--untracked-files=all"], ["status.showUntrackedFiles=normal"]);
 		if (own.status !== 0 || own.stdout.trim()) { kept("work of its own"); continue; }
+		// Restore also honors sparse patterns and can skip files in a sent draft.
+		const sparse = await git(cwd, ["config", "--bool", "--default=false", "--get", "core.sparseCheckout"]);
+		if (sparse.status !== 0 || sparse.stdout.trim() !== "false") { kept("cannot restore a full draft into a sparse checkout"); continue; }
+		const hidden = await hiddenEdits(args => git(cwd, args));
+		if (hidden) { kept(hidden); continue; }
 		if ((await git(cwd, ["merge", "--ff-only", "--quiet", sent])).status !== 0) { kept("the commits don't follow from it"); continue; }
 		// A folder already ahead of the commits keeps its own; their working tree would undo them.
 		const at = await git(cwd, ["rev-parse", "HEAD"]);
@@ -449,19 +454,14 @@ async function disposeLane(record: catalog.Listing, { name, path, branch, locked
 	const nested = Bun.spawn(["find", ".", "-mindepth", "2", "-iname", ".git", "-print", "-quit"], { cwd: path, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
 	if (await nested.exited !== 0) throw new Error("The worktree could not be inspected, so it was kept.");
 	if (await new Response(nested.stdout).text()) throw new Error("The lane holds a nested repository, so it was kept");
-	// Status and worktree removal both trust these index flags. An absent sparse entry has no local copy to lose.
-	const files = await git(path, ["ls-files", "-v", "-z", "--sparse"]);
-	if (files.status !== 0) throw new Error("Git could not check the worktree index, so the worktree was kept.");
-	for (const [, tag, file] of files.stdout.matchAll(/(?:^|\0)([a-zS]) ([^\0]+)/g)) {
-		if (tag === "S" && file && !file.includes("\uFFFD")) {
-			try { await lstat(join(path, file)); }
-			catch (error) {
-				if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
-				throw error;
-			}
+	const hidden = await hiddenEdits(args => git(path, args), async file => {
+		try { await lstat(join(path, file)); return false; }
+		catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
+			throw error;
 		}
-		throw new Error(`Git may be hiding edits to ${file}. Check the ${tag === "S" ? "skip-worktree" : "assume-unchanged"} flag before cleanup.`);
-	}
+	});
+	if (hidden) throw new Error(hidden);
 	// Do not let status.showUntrackedFiles=no hide work from Git's removal check.
 	const visible = ["status.showUntrackedFiles=normal"];
 	const status = await git(path, ["status", "--porcelain", "--untracked-files=all"], visible);
@@ -519,6 +519,10 @@ async function snapshotLane(project: string, path: string, ref: string): Promise
 		};
 		await run(path, ["read-tree", "HEAD"], [], index);
 		await run(path, ["add", "-A"], [], index);
+		// Files omitted by sparse checkout look deleted in the temporary index, but an existing file must match.
+		if ((await git(path, ["diff", "--quiet", "--no-ext-diff", "--diff-filter=d", "--"], [], index)).status !== 0) {
+			throw new Error("The snapshot may miss local changes. Check the sparse checkout before retrying.");
+		}
 		const tree = await run(path, ["write-tree"], [], index);
 		// A later ignore rule can hide a staged addition even when its bytes still match the index.
 		const staged = await listed(["diff", "--cached", "--no-renames", "--name-only", "-z"]);

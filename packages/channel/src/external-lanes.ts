@@ -8,7 +8,7 @@ import {
 } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 
-import { git } from "./git";
+import { git, type GitCommand } from "./git";
 import { digest } from "./requests";
 import {
 	checkWorkLaneName,
@@ -67,6 +67,19 @@ export function laneAt(place: Pick<Place, "lanes" | "name"> | undefined, cwd: st
 export function pushBranch(place: Pick<Place, "lanes" | "name"> | undefined, cwd: string): string | undefined {
 	const lane = laneAt(place, cwd);
 	if (lane && !lane.name.startsWith("build-")) return lane.branch;
+}
+
+/** Git trusts these index flags even during removal. Only a verified omission in a sparse checkout can be skipped. */
+export async function hiddenEdits(
+	run: (args: GitCommand) => Promise<{ status: number | null; stdout: string }>,
+	omitted?: (file: string) => Promise<boolean>,
+): Promise<string | undefined> {
+	const files = await run(["ls-files", "-v", "-z", "--sparse"]);
+	if (files.status !== 0) return "Git could not check the worktree index, so the worktree was kept.";
+	for (const [, tag, file] of files.stdout.matchAll(/(?:^|\0)([a-zS]) ([^\0]+)/g)) {
+		if (tag === "S" && file && !file.includes("\uFFFD") && await omitted?.(file)) continue;
+		return `Git may be hiding edits to ${file}. Check the ${tag === "S" ? "skip-worktree" : "assume-unchanged"} flag before cleanup.`;
+	}
 }
 
 /** A sandbox owns the branch snapshot for every build-* name, even one chosen by a chat. */
