@@ -42,6 +42,7 @@ import { isolatedLane } from "./review";
 import { runtimeHooks } from "./runtime-hooks";
 import { bringIn, forwardOutbox } from "./arrivals";
 import { pushNotes } from "./push-notes";
+import { hostedAgentsPaused } from "./preferences";
 
 const RETIRE_AFTER = 10 * 60_000;
 /** An archived channel keeps its history as it was archived. */
@@ -167,7 +168,7 @@ let frozen = false;
 const pushOutcomes = isolated && pushNotes(isolated, () => {
 	const current = catalog.read(id);
 	return !exiting && !frozen && !current.archived && !current.moving && !current.hosted;
-}, log);
+}, log, hostedAgentsPaused);
 let people: People = {};
 const channel: Channel = await openChannel({
 	id,
@@ -325,8 +326,11 @@ function serve(socket: Socket) {
 			if (admitted) admitting++;
 			let value: unknown;
 			try {
-				if (body.op === "resume-builds") {
-					if (config.hosted && !catalog.read(id).archived) void channel.resumeBuilds();
+				if (body.op === "resume-agents") {
+					if (config.hosted && !catalog.read(id).archived && !hostedAgentsPaused()) {
+						void channel.resumeBuilds();
+						void pushOutcomes?.resume();
+					}
 					return send({ id: frame, ok: true, value: null });
 				}
 				if (body.op === "release-vm") {

@@ -46,7 +46,7 @@ export type WorkerInfo = { id: string; pid: number };
 /** `freeze` drains admitted requests and exits the worker for a move, or fails if work remains. */
 /** Only this host's own processes send these; the gateway refuses them from clients. */
 export type WorkerRequest = { op: "worker" } | { op: "freeze" } | { op: "export" }
-	| { op: "resume-builds" }
+	| { op: "resume-agents" }
 	| { op: "release-vm"; chat: number; key: string; action: "prune" | "purge" };
 
 export type Diagnostics = {

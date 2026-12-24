@@ -9,7 +9,7 @@ import type { HostOptions } from "./host";
 import type { HostRequest, ReviewReceipt } from "./extension-protocol";
 import type { HostRequest as NativeHostRequest } from "./protocol";
 import * as catalog from "./catalog";
-import { Connection } from "./client";
+import { type Connection, request as requestWorker } from "./client";
 import * as projects from "./projects";
 import * as served from "./directory-server";
 import * as reviewProjects from "./review-projects";
@@ -93,15 +93,11 @@ export async function dispatchGateway(
 			return await vmStorage();
 		case "vm-configure":
 			await configureVm(request);
-			// Dormant workers already resume from the build record when they open.
 			if (options.hosted && request.enabled) {
-				for (const { id, archived } of catalog.list()) {
-					if (archived || !catalog.isWorkerAlive(id)) continue;
-					void Connection.running(id).then(async worker => {
-						if (!worker) return;
-						try { await worker.request({ op: "resume-builds" }); }
-						finally { worker.close(); }
-					}).catch(error => log("warn", "build.resume.failed", { channel: id, ...failure(error) }));
+				for (const { id, archived, hosted, plans } of catalog.list()) {
+					if (archived || hosted || (!plans?.resume && !catalog.isWorkerAlive(id))) continue;
+					void requestWorker(id, { op: "resume-agents" })
+						.catch(error => log("warn", "worker.resume.failed", { channel: id, ...failure(error) }));
 				}
 			}
 			return settingsChanged?.();

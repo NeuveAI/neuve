@@ -15,6 +15,7 @@ import { hostedApprovals } from "../src/hosted-access";
 import { parseHostFrame } from "../src/host-frame";
 import type { HostFrame, Listing, Project, VmStorage } from "../src/protocol";
 import { testTemporaryDirectory } from "./fixtures/temporary";
+import { until } from "../../../packages/channel/tests/helpers";
 
 const Socket: typeof WebSocket = createRequire(import.meta.url)("../node_modules/ws/index.js");
 const cleanup: Array<() => Promise<void> | void> = [];
@@ -57,7 +58,7 @@ function models(defaultModel = teamModel, models: ModelOption[] = [{ ...defaultM
 	return { defaultModel, models };
 }
 
-async function fixture(available: () => ReturnType<typeof models> = models, steps?: Step[], login?: "oidc") {
+async function fixture(available: () => ReturnType<typeof models> = models, steps?: Step[], login?: "oidc", retire = false) {
 	const root = await realpath(await mkdtemp(join(testTemporaryDirectory(), "hg-")));
 	cleanup.push(() => rm(root, { force: true, recursive: true }));
 	const [home, project, lanes, isolates, app, bin] = ["h", "private-checkout", "lanes", "isolates", "app", "bin"].map(dir => join(root, dir));
@@ -94,7 +95,7 @@ async function fixture(available: () => ReturnType<typeof models> = models, step
 		config: {
 			home, app, isolates, hosted: true, lanes, user: "service", port: 0,
 			environment: { PATH: `${bin}:${process.env.PATH}`, HOME: home, TMPDIR: root, NEUVE_TEST_SCRIPT: script },
-			worker: [process.execPath, "--no-env-file",
+			worker: [...(retire ? ["/usr/bin/env", `NEUVE_TEST_RETIRE_NOW=${join(root, "retire")}`] : []), process.execPath, "--no-env-file",
 				"--preload", process.env.NEUVE_TEST_PRELOAD!,
 				...(steps ? ["--preload", join(import.meta.dir, "fixtures/hosted-approvals.ts")] : []),
 				join(import.meta.dir, "worker.ts")],
@@ -270,13 +271,14 @@ test("only the local operator can browse and manage hosted storage, and pausing 
 	expect(catalog.read(next.id).isolated).toBe(true);
 }, 35_000);
 
-test("an approved plan waits through a hosted pause and resumes in the open worker", async () => {
+test.each(["open", "retired"])("an approved plan waits through a hosted pause and resumes with the worker %s", async state => {
 	const { origin, host, signIn, root } = await fixture(models, [
 		{ tool: "plan_write", args: { text: "# Export retries\n\nRetry in the export queue." }, id: "draft" },
 		{ text: "Brief read." },
-	]);
+	], undefined, state === "retired");
 	const operator = await browser(`http://127.0.0.1:${host.port}`, `ace-${host.port}=${host.token}`);
-	const owner = await browser(origin, signIn("user-100", "alice", true).cookie);
+	const session = signIn("user-100", "alice", true);
+	const owner = await browser(origin, session.cookie);
 	const { id } = await owner.value<Listing>({ op: "create", project: "workspace", name: "exports" });
 	const channel = (request: object) => ({ op: "channel", channel: id, request });
 	await owner.value(channel({ op: "watch", chat: 1, plans: true, builds: true }));
@@ -293,8 +295,23 @@ test("an approved plan waits through a hosted pause and resumes in the open work
 	await operator.value({ op: "vm-configure", enabled: false });
 	await owner.value(channel({ op: "share", shared: false }));
 	await build("starting");
-	expect(await Bun.file(join(root, "responses.json.cursor")).text()).toBe("1");
+	const cursor = Bun.file(join(root, "responses.json.cursor"));
+	expect(catalog.read(id).plans?.resume).toBe(true);
+	expect((await owner.value<Listing[]>({ op: "channels" }))[0]?.plans).not.toHaveProperty("resume");
+	if (state === "retired") {
+		session.revoke();
+		await owner.closed;
+		await writeFile(join(root, "retire"), "");
+		await until(() => !catalog.isWorkerAlive(id), 10_000, "the idle worker to retire");
+		await rm(join(root, "retire"));
+	}
+	expect(await cursor.text()).toBe("1");
 	await operator.value({ op: "vm-configure", enabled: true });
+	if (state === "retired") {
+		await until(async () => await cursor.text() === "2" && !catalog.read(id).plans?.resume, 10_000, "the plan brief without another connection");
+		expect(catalog.read(id).isolated).toBe(true);
+		return;
+	}
 	const started = await build("started");
 	if (!("event" in started) || started.event.kind !== "builds") throw new Error("Missing build");
 	const agents = started.event.builds[0]!.agents;

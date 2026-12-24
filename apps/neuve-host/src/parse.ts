@@ -235,7 +235,7 @@ const WorkerEnvelopeSchema = EnvelopeSchema.extend({ localOwner: z.literal(true)
 export function parseWorkerEnvelope(text: string): { id: number; trace?: string; localOwner?: true; people?: import("./protocol").People } & (WorkerRequest | import("@ace/channel/protocol").Request | import("@ace/channel/operations-protocol").ExtensionRequest | import("./native-source-protocol").NativeSourceRequest) {
 	const { id, trace, people, localOwner, ...body } = WorkerEnvelopeSchema.parse(JSON.parse(text));
 	const parsed = z.union([z.strictObject({ op: z.literal("worker") }), z.strictObject({op: z.literal("freeze")}), z.strictObject({op: z.literal("export")}),
-		z.strictObject({ op: z.literal("resume-builds") }),
+		z.strictObject({ op: z.literal("resume-agents") }),
 		z.strictObject({ op: z.literal("release-vm"), chat: z.int().positive(), key: storageKey, action: cleanupAction }),
 		RequestSchema, ExtensionRequestSchema, NativeSourceRequestSchema]).parse(body);
 	return { id, ...(trace === undefined ? {} : { trace }), ...(people && { people }), ...(localOwner && { localOwner }), ...parsed };
