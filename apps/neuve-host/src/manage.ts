@@ -259,7 +259,13 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 		const draft = await commit(work);
 		const current = at.stdout.trim() === sent && draft && await commit(`${draft}^`) === sent;
 		// Retire only the exact draft restored here. A later send must still be checked against the project.
-		if (current && (await git(cwd, ["restore", `--source=${draft}`, "--worktree", "--", "."])).status === 0) {
+		if (current) {
+			const restored = await git(cwd, ["restore", `--source=${draft}`, "--worktree", "--", "."]);
+			// A successful restore can skip sparse paths or leave a new file ignored by the host.
+			if (restored.status !== 0 || await laneTree(cwd).catch(() => "") !== await saveGit(cwd, ["rev-parse", `${draft}^{tree}`])) {
+				kept("the lane cannot save the full draft");
+				continue;
+			}
 			const mirror = mirrorOf(join(config.home, "isolates"), record.project, channelContainer(record), isolateName(id, chat));
 			const drop = ["update-ref", "--no-deref", "-d", work, draft] as const;
 			if (!existsSync(mirror) || (await git(mirror, drop)).status === 0) await git(record.project, drop);
@@ -420,20 +426,17 @@ async function disposeLanes(record: catalog.Listing): Promise<string[]> {
 	return kept;
 }
 
-/**
- * Saves a lane's uncommitted and untracked work, as Codex does before it deletes a worktree: a commit
- * on top of the lane's HEAD, built in a temporary index and kept at refs/neuve/snapshots/<branch>.
- * Re-adding the lane from its branch restores it. Ignored files are not kept.
- */
-async function snapshotLane(project: string, path: string, branch: string): Promise<string> {
+async function saveGit(dir: string, args: GitCommand, config: string[] = [], env?: Record<string, string>) {
+	const result = await git(dir, args, config, env);
+	if (result.status !== 0) throw new Error(`Could not save the lane's work (${(result.stderr || result.stdout).trim()})`);
+	return result.stdout.trim();
+}
+
+/** The tree a lane would keep on removal, built without changing the user’s index. */
+async function laneTree(path: string): Promise<string> {
 	const scratch = await mkdtemp(join(tmpdir(), "neuve-snapshot-"));
 	try {
 		const index = { GIT_INDEX_FILE: join(scratch, "index") };
-		const run = async (dir: string, args: GitCommand, config: string[] = [], env?: Record<string, string>) => {
-			const result = await git(dir, args, config, env);
-			if (result.status !== 0) throw new Error(`Could not save the lane's work (${(result.stderr || result.stdout).trim()})`);
-			return result.stdout.trim();
-		};
 		const listed = async (args: GitCommand) => {
 			const result = await git(path, args);
 			if (result.status !== 0) throw new Error(`Could not read the lane's changes (${result.stderr.trim()})`);
@@ -444,24 +447,33 @@ async function snapshotLane(project: string, path: string, branch: string): Prom
 		if ([...await listed(["diff", "--name-only", "-z"])].some(name => staged.has(name))) {
 			throw new Error("The lane has staged changes that differ from its files, so it was kept");
 		}
-		await run(path, ["read-tree", "HEAD"], [], index);
-		await run(path, ["add", "-A"], [], index);
-		const tree = await run(path, ["write-tree"], [], index);
-		// A nested repository or submodule is only a pointer in a commit; its own files and history
-		// would be lost, so such a lane is kept for Git's own removal check.
-		for (const treeish of [tree, "HEAD"]) {
-			if (/^160000 /m.test(await run(path, ["ls-tree", "-r", treeish]))) throw new Error("The lane holds a nested repository, so it was kept");
-		}
-		const commit = await run(path, ["commit-tree", tree, "-p", "HEAD", "-m", `Snapshot of ${branch} before its lane was removed`],
-			["user.name=Neuve", "user.email=neuve@localhost"]);
-		const ref = `refs/neuve/snapshots/${branch}`;
-		// Created only when absent, so an earlier snapshot that was never restored is not replaced.
-		await run(project, ["update-ref", ref, commit, ""]);
-		if (await run(project, ["rev-parse", "--verify", ref]) !== commit) throw new Error("The lane's snapshot was not saved");
-		return commit;
+		await saveGit(path, ["read-tree", "HEAD"], [], index);
+		await saveGit(path, ["add", "-A"], [], index);
+		return await saveGit(path, ["write-tree"], [], index);
 	} finally {
 		await rm(scratch, { recursive: true, force: true });
 	}
+}
+
+/**
+ * Saves a lane's uncommitted and untracked work, as Codex does before it deletes a worktree: a commit
+ * on top of the lane's HEAD, built in a temporary index and kept at refs/neuve/snapshots/<branch>.
+ * Re-adding the lane from its branch restores it. Ignored files are not kept.
+ */
+async function snapshotLane(project: string, path: string, branch: string): Promise<string> {
+	const tree = await laneTree(path);
+	// A nested repository or submodule is only a pointer in a commit; its own files and history
+	// would be lost, so such a lane is kept for Git's own removal check.
+	for (const treeish of [tree, "HEAD"]) {
+		if (/^160000 /m.test(await saveGit(path, ["ls-tree", "-r", treeish]))) throw new Error("The lane holds a nested repository, so it was kept");
+	}
+	const commit = await saveGit(path, ["commit-tree", tree, "-p", "HEAD", "-m", `Snapshot of ${branch} before its lane was removed`],
+		["user.name=Neuve", "user.email=neuve@localhost"]);
+	const ref = `refs/neuve/snapshots/${branch}`;
+	// Created only when absent, so an earlier snapshot that was never restored is not replaced.
+	await saveGit(project, ["update-ref", ref, commit, ""]);
+	if (await saveGit(project, ["rev-parse", "--verify", ref]) !== commit) throw new Error("The lane's snapshot was not saved");
+	return commit;
 }
 
 /** Dormant workers retire only once idle, so only a live worker can have work in progress. */

@@ -765,6 +765,13 @@ test.skipIf(!process.env.NEUVE_TEST_VM_FOLDER)("concurrent real guests share a b
 	await expect(stat(disk)).rejects.toThrow();
 	await configureVm({ op: "vm-configure", budgetBytes: null });
 	expect(await exec("cat draft")).toBe("retained");
+	await exec("mkdir inside outside && echo before > outside/note && echo other > outside/other && git add outside && git commit -qm folders");
+	await exec("git sparse-checkout set --cone --sparse-index inside && mkdir -p outside && echo after > outside/note");
+	const sent = set.work(1, project);
+	expect(git("show", sent + ":draft")).toBe("retained");
+	expect(git("show", sent + ":outside/note")).toBe("after");
+	expect(git("show", sent + ":outside/other")).toBe("other");
+	await exec("git sparse-checkout disable");
 	await set.close();
 	expect((await cleanupVms({ op: "vm-cleanup", action: "purge", confirm: true, targets: await preview() })).removed).toBe(1);
 	expect(await readFile(join(project, "draft"), "utf8").catch(() => undefined)).toBeUndefined();

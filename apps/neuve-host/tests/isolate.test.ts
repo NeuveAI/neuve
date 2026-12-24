@@ -2146,14 +2146,18 @@ test.each(["--sparse-index", "--no-sparse-index"])("teardown keeps a sparse chec
 			"git add inside outside && git commit -qm folders",
 			`git sparse-checkout set --cone ${mode} inside`,
 			"test ! -e outside/note && mkdir outside && echo edited > outside/note",
-			"git status --porcelain",
+			"echo changed > inside/file && echo added > outside/new",
 		].join(" && ");
 		const run = async (command: string) => {
 			expect(await env.exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
 		};
 		const ref = set.work(1, folder);
 		await run(edit);
-		expect(git(folder, "for-each-ref", "--format=%(refname)", ref)).toBe("");
+		expect(git(folder, "show", ref + ":inside/file")).toBe("changed");
+		expect(git(folder, "show", ref + ":outside/note")).toBe("edited");
+		expect(git(folder, "show", ref + ":outside/new")).toBe("added");
+		expect(git(folder, "show", ref + ":outside/other")).toBe("other");
+		await run("mv outside/new inside/new && git status --porcelain");
 		expect(await set.teardown(1)).toEqual({ kept: `Its clone of ${folder} has changes outside the snapshot. Check the sparse checkout before retrying.` });
 		expect(git(folder, "for-each-ref", "--format=%(refname)", "refs/neuve/snapshots")).toBe("");
 		await run("test \"$(cat outside/note)\" = edited && test ! -e outside/other && git sparse-checkout add outside");
@@ -2495,8 +2499,10 @@ test("an edited submodule keeps its chat when the drive vanishes before idle", a
 		process.env.HANG = "lost";
 		await set.idle(1);
 		await set.close();
-		const kept = await teardownChannel({ ...options, absent: true, abandon: true });
-		expect(kept.get(1)).toContain("submodule");
+		for (const left of [false, true]) {
+			const kept = await teardownChannel({ ...options, container: { store: join(root, "unmounted") }, absent: true, abandon: true, left });
+			expect(kept.get(1)).toContain("submodule");
+		}
 		expect(await readFile(join(root, "clones", isolateName("c", 1)), "utf8")).toContain(lane.path);
 		process.env.HANG = "";
 		expect(await teardownChannel(options)).toEqual(new Map());

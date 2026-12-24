@@ -425,7 +425,7 @@ const CHECK_ABSENT = `bun --no-env-file -e 'if (require("fs").lstatSync(process.
 const CHECK_DIRECTORIES = '-type d -exec sh -ec \'for d; do [ -r "$d" ] && [ -x "$d" ] || { echo "cannot inspect directory $d" >&2; exit 1; }; done\' sh {} +';
 
 // Git can skip an untracked directory or reuse a tracked blob on denied access. Check both scans before staging.
-const CHECK_WORK_ACCESS = '{ git ls-files --others --ignored --exclude-standard --directory && git diff-files --name-only; } > /dev/null 2> "$scratch/error" && [ ! -s "$scratch/error" ] || { cat "$scratch/error" >&2; exit 1; }';
+const CHECK_WORK_ACCESS = '{ git -c advice.sparseIndexExpanded=false ls-files --others --ignored --exclude-standard --directory && git -c advice.sparseIndexExpanded=false diff-files --name-only; } > /dev/null 2> "$scratch/error" && [ ! -s "$scratch/error" ] || { cat "$scratch/error" >&2; exit 1; }';
 
 // A sparse checkout can leave edited files outside the selected folders unstaged. Omitted files look deleted in the temporary index.
 const CHECK_SNAPSHOT = 'git -c core.fsmonitor=false diff --quiet --no-ext-diff --ignore-submodules=all --diff-filter=d -- || { echo "has changes outside the snapshot. Check the sparse checkout before retrying" >&2; exit 3; }';
@@ -557,8 +557,8 @@ export const WORK_SCRIPT = [
 	'export GIT_INDEX_FILE="$scratch/index"',
 	'[ -f "$scratch/index" ] || git read-tree "$head"',
 	CHECK_WORK_ACCESS,
-	"git add -A",
-	CHECK_SNAPSHOT,
+	// The copied index marks omitted files. Capture edits outside the cone without rechecking a live writer.
+	"git add -A --sparse",
 	"export GIT_AUTHOR_NAME=Neuve GIT_AUTHOR_EMAIL=neuve@localhost GIT_COMMITTER_NAME=Neuve GIT_COMMITTER_EMAIL=neuve@localhost",
 	'export GIT_AUTHOR_DATE="@0 +0000" GIT_COMMITTER_DATE="@0 +0000"',
 	'git commit-tree "$(git write-tree)" -p "$head" -m "Work in $1"',
@@ -1007,6 +1007,8 @@ async function teardownGuest(
 			listed = await readClones(clonesOf(root, name)).catch(() => undefined);
 			if (listed === undefined) return await kept("The host has no list of the folders cloned into it, so their work can't be saved.");
 			const saves: Saved[] = [];
+			// A runtime can disappear with its drive. Moving the channel then proves nothing about unsent submodule work.
+			const movedToHost = absent && left && !(typeof container === "object" && container.store && await missingStore(container.store));
 			for (const cwd of listed) {
 				const ref = snapshotRef(left ? agentName(channel, chat, cwd) : snapshotKey(lanes, channel, chat, cwd));
 				// Each submodule leaves first, as its own snapshot, and the folder's snapshot points at it.
@@ -1016,7 +1018,7 @@ async function teardownGuest(
 				if (absent) {
 					const lane = left && laneAt(lanes, cwd);
 					const saved = lane ? [ref, snapshotRef(lane.branch), `refs/heads/${lane.branch}`] : [ref];
-					const sent = await sentSnapshot(project, mirror, chatRefs(channel, chat, cwd), cwd, saved, left, signal);
+					const sent = await sentSnapshot(project, mirror, chatRefs(channel, chat, cwd), cwd, saved, movedToHost, signal);
 					if (sent === "unverified") return await kept(`Work in its clone of ${cwd} reached the host but could not be verified in the project.`);
 					if (sent === "submodule") return await kept(`Its clone of ${cwd} holds a submodule, whose work waits in its VM for ${runtime.name}.`);
 					if (!sent) continue;
