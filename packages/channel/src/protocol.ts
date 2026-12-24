@@ -925,7 +925,7 @@ export type Event =
 	| {
 		kind: "result";
 		chat: ChatId;
-		/** When the result was stored. For an `interrupted` one that is when recovery stored it, not when the call ended. Absent from an older build, and gives no duration: no start is stored. */
+		/** When the result was stored. For a call a restart cut off, that is when recovery stored it, not when the call ended. Absent from an older build, and gives no duration: no start is stored. */
 		at?: number;
 		call: string;
 		error: boolean;
