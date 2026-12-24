@@ -241,7 +241,7 @@ test("deleting a channel on a lost drive saves sent work before releasing its bu
 	await checkVmStorage();
 });
 
-for (const missing of ["first commit", "newer commit", "draft"]) test(`deleting a channel on a lost drive keeps a ${missing} held only in its mirror`, async () => {
+for (const missing of ["first commit", "newer commit", "draft", "commit behind an unchanged tree"]) test(`deleting a channel on a lost drive keeps a ${missing} held only in its mirror`, async () => {
 	const { root, project, bin, state, git } = await setup();
 	const store = await mkdtemp(join(root, "Neuve VMs-"));
 	saveVmPreferences({ store });
@@ -256,18 +256,22 @@ for (const missing of ["first commit", "newer commit", "draft"]) test(`deleting 
 	const refs = chatRefs(id, 1, project);
 	if (missing !== "first commit") git("update-ref", refs.head, "HEAD");
 	if (missing === "draft") git("-C", mirror, "update-ref", refs.head, "HEAD");
-	const ref = missing === "draft" ? refs.work : refs.head;
+	const unchanged = missing === "commit behind an unchanged tree";
+	const ref = missing === "draft" || unchanged ? refs.work : refs.head;
 	await writeFile(join(root, "only"), "received by the host");
 	const blob = git("-C", mirror, "hash-object", "-w", join(root, "only"));
 	git("-C", mirror, "update-index", "--add", "--cacheinfo", `100644,${blob},only`);
 	const tip = git("-C", mirror, "-c", "user.name=Chat", "-c", "user.email=chat@test.invalid", "commit-tree", git("-C", mirror, "write-tree"), "-p", "HEAD", "-m", missing);
-	git("-C", mirror, "update-ref", ref, tip);
+	// A guest committed a file and locally removed it again before the host received its head.
+	const work = unchanged ? git("-C", mirror, "-c", "user.name=Chat", "-c", "user.email=chat@test.invalid", "commit-tree", "HEAD^{tree}", "-p", tip, "-m", "draft") : tip;
+	if (unchanged) git("update-ref", `refs/neuve/snapshots/${agentName(id, 1, project)}`, git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "earlier"));
+	git("-C", mirror, "update-ref", ref, work);
 	await rename(store, store + ".offline");
 	const refused = async () => {
 		await expect(remove(id)).rejects.toThrow("reached the host");
 		expect(catalog.owns(id)).toBe(true);
 		expect(await readFile(clone, "utf8")).toBe(project);
-		expect(git("-C", mirror, "rev-parse", ref)).toBe(tip);
+		expect(git("-C", mirror, "rev-parse", ref)).toBe(work);
 	};
 	await refused();
 	git("fetch", "--no-write-fetch-head", "--no-tags", mirror, ref);

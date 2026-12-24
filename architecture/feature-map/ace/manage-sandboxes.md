@@ -38,6 +38,7 @@ A chat uses the location its channel was given. When the storage budget prevents
 - If a drive is gone for good, choose an available sandbox folder for new channels. Archiving keeps the missing sandbox. Deleting its channel saves the last work sent to the host and leaves files on the missing drive. If the host received work it could not save in the project, it keeps the channel. Recover that work in the project before trying again. Reconnect the drive before deleting if you need edits the sandbox never sent.
 - Closing the list lets cleanup continue. Reopen it in the same settings session to see what finished while it was closed.
 - A sandbox stays in place if it holds the only copy of a queued Git push. Resolve the push before retrying cleanup. Restoring a saved commit never pushes it.
+- If the engine refuses deletion, you can continue in the same sandbox and retry cleanup. If the host can’t confirm what happened, Git keeps the latest saved draft.
 - On a Mac, choose an APFS volume or a mounted APFS disk image for sparse disks. With Kata on Linux, the selected folder holds work lanes and caches. Docker manages images and container layers.
 - Both cleanup actions discard caches and ignored files. Save anything you want to keep in Git first. A running sandbox or one whose work cannot be saved stays in place.
 

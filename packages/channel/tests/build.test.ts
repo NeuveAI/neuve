@@ -10,6 +10,7 @@ import { SharedWork } from "../../records-core/src/shared-work";
 import { TURN_CANCELLED, TURN_RETRY_FAILURE } from "@neuve/records-schema/turn-recovery";
 import { emptyRouting } from "@neuve/runtime/routing";
 import { planScopeRead } from "../../../apps/neuve-host/src/worker-runtime";
+import { pushNotes } from "../../../apps/neuve-host/src/push-notes";
 import { git as hostGit } from "../../../apps/neuve-host/src/projects";
 import { policy } from "../../harness/src/chat-runtime/transcript";
 import { ApprovalRequestsDoc } from "../src/approvals";
@@ -57,6 +58,7 @@ async function setup(options: {
 	beforeGit?: (dir: string, args: readonly string[]) => void | Promise<void>;
 	branches?: string;
 	onPlans?: Fixture["options"]["onPlans"];
+	feed?: Fixture["options"]["feed"];
 	nonTurnModels?: Fixture["options"]["nonTurnModels"];
 	routing?: Fixture["options"]["routing"];
 	wrapTool?(tool: ToolRegistration): ToolRegistration;
@@ -120,6 +122,7 @@ async function setup(options: {
 		onSaid: value => said.push(value),
 		onRun: value => runs.push(value),
 		onPlans: options.onPlans,
+		feed: options.feed,
 	});
 	fixtures.push(fixture);
 	if (options.isolates) host.isolates = { ...options.isolates, repository: fixture.project };
@@ -713,6 +716,24 @@ async function startBuild(run: Awaited<ReturnType<typeof setup>>, reply: FauxRes
 	await until(() => run.fixture.channel.isIdle());
 	return { plan, build, chat, agent };
 }
+
+test("stopping an idle plan cancels its deferred push notice before hosted agents resume", async () => {
+	let paused = true;
+	const notes = pushNotes({
+		async idle() {},
+		untold: () => [{ cwd: "/clone", id: "late", text: "Push failed" }],
+	}, () => true, () => {}, () => paused);
+	const run = await setup({ feed: notes.feed });
+	const { chat, build } = await startBuild(run);
+	await notes.onIdle(chat as ConversationId);
+	expect(run.fixture.channel.observing).toBe(true);
+	await run.fixture.request({ op: "build-stop", author: OWNER, build: build.id });
+	expect(run.fixture.channel.observing).toBe(false);
+	const turns = run.fixture.faux.state.callCount;
+	paused = false;
+	await notes.resume();
+	expect(run.fixture.faux.state.callCount).toBe(turns);
+});
 
 test("starting a reviewer after a push opens the draft before either agent's run ends", async () => {
 	let project: string;
