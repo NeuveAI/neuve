@@ -11,6 +11,7 @@ import { bringIn } from "../src/arrivals";
 import { isolateName, isolates, teardown, teardownChannel, type TeardownOptions } from "../src/isolate";
 import { isolateRuntime } from "../src/isolate-runtime";
 import * as runtimes from "../src/isolate-runtime";
+import { StorageRefusal } from "../src/vm-disks";
 import { confirmClose, recordClose } from "../src/worker-close";
 import { isInactive } from "../src/protocol";
 
@@ -126,6 +127,11 @@ test.each(["verification", "idle", "close", "creation", "creation then idle", "b
 	const runtime = isolateRuntime(container);
 	const budget = stage.startsWith("budget");
 	const creating = budget || stage.startsWith("creation");
+	if (stage === "budget then idle") {
+		// A clone list from a previous disk does not prove that the replacement passed admission.
+		await mkdir(join(root, "clones"));
+		await writeFile(join(root, "clones", guest.name), root);
+	}
 	let inspected = false;
 	runtime.state = async () => {
 		if (stage === "boot then idle" && inspected) throw new Error("Cannot verify the guest exited");
@@ -145,7 +151,7 @@ test.each(["verification", "idle", "close", "creation", "creation then idle", "b
 	let releases = 0;
 	let refusal: unknown;
 	const set = isolates({ root, project: root, channel: "channel", container,
-		async checkStorage(created) { if (budget && created) throw new Error("Storage budget exceeded"); },
+		async checkStorage(created) { if (budget && created) throw new StorageRefusal("Storage budget exceeded"); },
 		log: (_, event, fields) => {
 			events.push(event);
 			if (event === "isolate.unavailable") refusal = fields?.message;
@@ -153,10 +159,19 @@ test.each(["verification", "idle", "close", "creation", "creation then idle", "b
 		async admit() { return { descriptor: grant.fd, release() { releases++; } }; },
 	});
 	expect((await set.env(root, 1).exec("false", {}, BACKGROUND_CONTEXT)).ok).toBe(false);
-	if (budget) expect(refusal).toContain(immediate ? "Storage budget exceeded" : "exit 1");
+	if (budget) expect(refusal).toContain("Storage budget exceeded");
 	else expect(refusal).toContain(stage.startsWith("boot") ? "Guest launch failed" : "Guest kernel verification failed");
 	if (stage === "boot") expect(refusal).toContain("forced");
 	expect(releases).toBe(immediate ? 1 : 0);
+	if (stage === "budget then idle") {
+		expect(events).toContain("isolate.kept");
+		runtime.state = async () => "running";
+		runtime.verify = async () => { throw new Error("Tried to attach a refused guest"); };
+		const retry = await set.env(root, 1).exec("false", {}, BACKGROUND_CONTEXT);
+		if (retry.ok) throw new Error("An over-budget guest ran a command");
+		expect(retry.error.message).toContain("Storage budget exceeded");
+		expect(releases).toBe(0);
+	}
 	runtime.cli[2] = forced;
 	if (stage.endsWith("idle")) {
 		runtime.state = async () => "running";

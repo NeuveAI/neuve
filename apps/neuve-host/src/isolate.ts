@@ -818,6 +818,11 @@ async function sentSnapshot(project: string, mirror: string, refs: ReturnType<ty
 	const commit = async (revision: string) => (await run([...git, "rev-parse", "--verify", "--quiet", `${revision}^{commit}`], undefined, signal)).stdout.trim();
 	const [head, work] = await Promise.all([commit(refs.head), commit(refs.work)]);
 	const current = head && work && await commit(`${work}^`) === head;
+	const makeSnapshot = (tree: string, parent: string, message: string) => must([
+		"env", "GIT_AUTHOR_NAME=Neuve", "GIT_AUTHOR_EMAIL=neuve@localhost", "GIT_COMMITTER_NAME=Neuve", "GIT_COMMITTER_EMAIL=neuve@localhost",
+		"GIT_AUTHOR_DATE=@0 +0000", "GIT_COMMITTER_DATE=@0 +0000",
+		...git, "commit-tree", tree, "-p", parent, "-m", message,
+	], undefined, signal);
 	if (!await missingStore(mirror)) {
 		// A send reaches the mirror first. A retry can find the project copy under a different name.
 		const received = await run(["git", "-C", mirror, "--no-replace-objects", "for-each-ref", "--format=%(refname) %(objectname) %(tree) %(parent)", refs.head, refs.work], undefined, signal);
@@ -827,14 +832,17 @@ async function sentSnapshot(project: string, mirror: string, refs: ReturnType<ty
 			return held.code === 0 && !!held.stdout.trim();
 		};
 		for (const line of received.stdout.trim().split("\n").filter(Boolean)) {
-			const [name, tip, tree, parent] = line.split(" ");
+			const [name, tip, tree, parent, other] = line.split(" ");
 			if (tip && (name === refs.head ? tip === head : current && tip === work)) continue;
 			if (tip && await retained(tip)) continue;
 			// A draft can have the same tree as a lane while undoing an unlanded commit in its parent.
-			if (name === refs.work && tree && parent && (parent === head || await retained(parent))) {
+			if (tree && parent && !other && (parent === head || await retained(parent))) {
 				const copies = current && parent === head ? [refs.work, ...saved] : saved;
-				const trees = await must([...git, "for-each-ref", "--format=%(tree)", ...copies], undefined, signal);
-				if (trees.split("\n").includes(tree)) continue;
+				const unchanged = tree === await must([...git, "rev-parse", `${parent}^{tree}`], undefined, signal);
+				if (unchanged || (await must([...git, "for-each-ref", "--format=%(tree)", ...copies], undefined, signal)).split("\n").includes(tree)) {
+					// Older guests put a deterministic teardown snapshot on the head ref. An empty user commit there still needs saving.
+					if (name === refs.work || tip === await makeSnapshot(tree, parent, `Snapshot of ${cwd} before its isolate was torn down`)) continue;
+				}
 			}
 			return "unverified" as const;
 		}
@@ -842,11 +850,7 @@ async function sentSnapshot(project: string, mirror: string, refs: ReturnType<ty
 	if (!head) return undefined;
 	if (!current) return { head, snapshot: head };
 	if (/^160000 /m.test(await must([...git, "ls-tree", "-r", work], undefined, signal))) return "submodule" as const;
-	const snapshot = await must([
-		"env", "GIT_AUTHOR_NAME=Neuve", "GIT_AUTHOR_EMAIL=neuve@localhost", "GIT_COMMITTER_NAME=Neuve", "GIT_COMMITTER_EMAIL=neuve@localhost",
-		"GIT_AUTHOR_DATE=@0 +0000", "GIT_COMMITTER_DATE=@0 +0000",
-		...git, "commit-tree", `${work}^{tree}`, "-p", head, "-m", `${SENT}${cwd}, saved while its isolate could not be torn down`,
-	], undefined, signal);
+	const snapshot = await makeSnapshot(`${work}^{tree}`, head, `${SENT}${cwd}, saved while its isolate could not be torn down`);
 	return { head, snapshot };
 }
 
@@ -1463,6 +1467,8 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					state = await this.#state(signal);
 					if (state === "missing" && existingOnly) throw new FileReadError(410, "The chat's isolate is gone");
 					if (state !== "running") await checkStorage?.();
+					// A refused guest can still be running if removal failed. Recheck before attaching, never during an active connection.
+					else if (!this.link.attached) await checkStorage?.(this.name);
 					if (state === "missing") await this.#create(signal, place);
 					else if (state !== "running") await guestCall(runtime, ["start", this.name], place, signal);
 					this.#place = place;
@@ -1541,9 +1547,13 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				await checkStorage?.(this.name);
 			} catch (error) {
 				// No command or clone has run in this new guest.
-				await runtime.removing(this.name);
-				await remove(runtime.remove(this.name));
-				await runtime.discard(this.name);
+				try {
+					await runtime.removing(this.name);
+					await remove(runtime.remove(this.name));
+					await runtime.discard(this.name);
+				} catch (failure) {
+					log("warn", "isolate.kept", { chat: this.chat, isolate: this.name, reason: String(failure) });
+				}
 				throw error;
 			}
 			log("info", "isolate.create", { chat: this.chat, isolate: this.name, image, runtime: runtime.name });

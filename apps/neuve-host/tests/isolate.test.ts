@@ -47,6 +47,7 @@ case "$1" in
 		if [ "$HANG" = lost-delete-reply ]; then echo "connection closed" >&2; exit 1; fi ;;
 	list) [ -f "$STATE/vm" ] && printf '[{"configuration":{"id":"${isolateName("c", 1)}","labels":{"neuve.channel":"c","neuve.chat":"1"}},"status":{"state":"%s"}}]' "$(cat "$STATE/vm")" || echo "[]" ;;
 	exec)
+		[ "$HANG" = lost ] && exit 1
 		shift; [ "$1" = "--interactive" ] && shift
 		[ "$1" = "-i" ] && shift && [ "$1" = "-w" ] && cd "$2" && shift 2
 		shift
@@ -2450,6 +2451,46 @@ test("teardown can skip a listed clone that never landed on disk", async () => {
 		await mkdir(join(root, "clones"));
 		await writeFile(join(root, "clones", isolateName("c", 1)), join(folder, "missing") + "\0");
 		expect(await teardown({ root, channel: "c", project: folder, chat: 1, container, log })).toEqual({});
+	});
+});
+
+test.each(["before idle", "after refused cleanup", "after older cleanup"])("a lost drive does not strand a read-only turn (%s)", async loss => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git, mirror } = await project(root, folder);
+		const options = { root, channel: "c", project: folder, container, log };
+		const set = isolates({ ...options, door: { async arrived(event) { await bringIn(folder, "c", event); } } });
+		const env = set.env(folder, 1);
+		const refs = chatRefs("c", 1, folder);
+		if (loss === "after refused cleanup") {
+			await writeFile(join(folder, "README.md"), "hello");
+			git(folder, "add", "README.md");
+			git(folder, "commit", "-qm", "base");
+			expect((await env.readTextFile(join(folder, "README.md"), BACKGROUND_CONTEXT)).ok).toBe(true);
+		} else {
+			expect((await env.exec("ls", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+			if (loss === "before idle") process.env.HANG = "lost";
+			await set.idle(1);
+		}
+		await set.close();
+		if (loss === "before idle") {
+			expect(git(folder, "for-each-ref", refs.work)).toBe("");
+		} else {
+			process.env.HANG = "delete";
+			await expect(teardown({ ...options, chat: 1 })).rejects.toThrow("container delete failed");
+			if (loss === "after older cleanup") {
+				// An actual empty commit must survive even when it has the same tree and parent as a teardown snapshot.
+				const empty = git(mirror, "-c", "user.name=Agent", "-c", "user.email=agent@test.invalid", "commit-tree", `${refs.head}^{tree}`, "-p", refs.head, "-m", "intentional");
+				git(mirror, "update-ref", refs.head, empty);
+				expect((await teardownChannel({ ...options, absent: true, abandon: true })).get(1)).toContain("reached the host");
+				expect(git(mirror, "rev-parse", refs.head)).toBe(empty);
+				// Earlier guests sent the teardown snapshot to their commit ref.
+				git(mirror, "update-ref", refs.head, refs.work);
+			}
+		}
+		expect(git(mirror, "rev-parse", `${refs.work}^{tree}`)).toBe(git(folder, "rev-parse", "HEAD^{tree}"));
+		expect(await teardownChannel({ ...options, absent: true, abandon: true })).toEqual(new Map());
+		expect(git(folder, "for-each-ref", "refs/neuve/snapshots")).toBe("");
+		expect(git(mirror, "for-each-ref", refs.head, refs.work)).toBe("");
 	});
 });
 
