@@ -239,6 +239,7 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 	if (host.hosted) throw new Error("Hosted chats cannot move to host folders");
 	const record = catalog.read(id);
 	const lanes = catalog.paths(record).lanes;
+	const supplied = suppliedPaths(catalog.list());
 	for (const { chat, cwd } of await clonedFolders(join(config.home, "isolates"), id)) {
 		const { head, work } = chatRefs(id, chat, cwd);
 		const commit = async (ref: string) => {
@@ -249,7 +250,7 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 		const kept = (reason: string) => log("warn", "isolate.left.kept", { channel: id, chat, path: cwd, ref: head, reason });
 		if (!sent) { kept("nothing sent"); continue; }
 		const name = lanes && cwd.startsWith(`${lanes}/`) ? cwd.slice(lanes.length + 1) : "";
-		if (!name || name.includes("/")) { kept("not a lane the host made"); continue; }
+		if (!name || name.includes("/") || supplied.has(cwd)) { kept("not a lane the host made"); continue; }
 		const branch = `${record.prefix || record.name}/${name}`;
 		if (!existsSync(cwd)) {
 			const { host, ref } = laneSnapshots(name, branch);

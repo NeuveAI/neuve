@@ -713,7 +713,21 @@ test("a channel made with Apple's container carries on in the Mac's folders once
 	git(record.project, "update-ref", agent.head, purged.base);
 	await listed(7, purged.path);
 
+	const shared = owned(record, "chat-8");
+	const protectedRefs = chatRefs(record.id, 8, shared.path);
+	git(record.project, "update-ref", protectedRefs.head, commit(shared.path, "mine.txt", "sandbox commit\n"));
+	git(shared.path, "checkout", "-q", protectedRefs.head);
+	git(record.project, "update-ref", protectedRefs.work, commit(shared.path, "draft.txt", "sandbox draft\n"));
+	git(shared.path, "checkout", "-q", shared.branch);
+	await listed(8, shared.path);
+	catalog.create(shared.path, undefined, "another");
+
 	const left = await leaveIsolates(record.id);
+
+	expect(git(shared.path, "rev-parse", "HEAD")).toBe(shared.base);
+	expect(git(shared.path, "status", "--porcelain", "--untracked-files=all")).toBe("");
+	expect(git(record.project, "show", `${protectedRefs.head}:mine.txt`)).toBe("sandbox commit");
+	expect(git(record.project, "show", `${protectedRefs.work}:draft.txt`)).toBe("sandbox draft");
 
 	expect(left.isolated).toBeUndefined();
 	expect(catalog.read(record.id).isolated).toBeUndefined();
