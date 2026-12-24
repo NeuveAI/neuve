@@ -1,6 +1,6 @@
 /**
  * Writes styles/motion.css from lib/motion.ts, and the canvas's tokens.css
- * (design/neuve-web/design-export) from globals.css and motion.ts:
+ * (design/neuve-web/design-export) from colour.css, globals.css and motion.ts:
  * `bun run tokens:motion [more canvas folders…]`. Each extra folder (a local
  * copy of the canvas project) gets the same tokens.css.
  */
@@ -16,6 +16,7 @@ writeFileSync(at(MOTION_CSS_PATH), renderMotionCss())
 console.log(`wrote ${MOTION_CSS_PATH}`)
 
 const tokens = renderCanvasTokensCss(
+  readFileSync(at("src/styles/colour.css"), "utf8"),
   readFileSync(at("src/styles/globals.css"), "utf8")
 )
 for (const target of [

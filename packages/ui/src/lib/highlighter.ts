@@ -78,7 +78,7 @@ const options = {
 
 		[data-diff] {
 			--diffs-grid-number-column-width: calc(3ch + 24px);
-			--diffs-bg-separator-override: var(--color-background);
+			--diffs-bg-separator-override: var(--background);
 		}
 
 		[data-gutter] [data-column-number] {
@@ -87,7 +87,7 @@ const options = {
 		}
 
 		[data-gutter] [data-column-number][data-line-type='context'] {
-			color: color-mix(in oklch, var(--color-muted-foreground), transparent 25%);
+			color: color-mix(in oklch, var(--muted-foreground), transparent 25%);
 		}
 
 		[data-code] {
@@ -122,13 +122,13 @@ const options = {
 
 		[data-separator='line-info'] {
 			background-color: var(--diffs-bg-separator);
-			color: var(--color-muted-foreground);
+			color: var(--muted-foreground);
 		}
 
 		[data-separator='line-info'] [data-separator-content],
 		[data-separator='line-info'] [data-expand-button] {
 			background-color: var(--diffs-bg-separator);
-			color: var(--color-muted-foreground);
+			color: var(--muted-foreground);
 		}
 
 		[data-separator='line-info'] [data-separator-content] {
@@ -143,7 +143,7 @@ const options = {
 			cursor: pointer;
 			margin-inline: 0;
 			overflow: hidden;
-			border-radius: 4px;
+			border-radius: 6px;
 		}
 
 		[data-separator='line-info']:has([data-expand-button]) [data-separator-content] {
@@ -176,8 +176,8 @@ const options = {
 
 		[data-separator='line-info']:has([data-expand-button]):hover [data-separator-content],
 		[data-separator='line-info']:has([data-expand-button]):hover [data-expand-button] {
-			background-color: var(--color-muted);
-			color: var(--color-muted-foreground);
+			background-color: var(--muted);
+			color: var(--muted-foreground);
 		}
 
 		[data-separator='line-info']:has([data-expand-button]) [data-expand-button]:active svg {

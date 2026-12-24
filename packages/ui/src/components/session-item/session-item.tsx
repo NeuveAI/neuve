@@ -163,7 +163,7 @@ export function SessionItem(
 				data-lifecycle={data.lifecycle}
 				className={cn(
 					"group/row relative z-0 w-full text-sm data-[status=active]:z-1",
-					"-my-0.5 rounded-lg squircle",
+					"-my-0.5 rounded-lg",
 					"not-data-[status=active]:hover:bg-background/50",
 					"not-data-[status=active]:hover:backdrop-blur-[1px]",
 					"group-data-[menu-open=true]/menu:not-data-[status=active]:bg-background/50",
@@ -180,13 +180,11 @@ export function SessionItem(
 					title={preview}
 					className={cn(
 						"relative flex h-[calc(var(--spacing)*8-2px)] w-full items-center gap-1.5 px-1 text-left",
-						"rounded-lg squircle border border-transparent bg-clip-padding",
-						"data-[status=active]:z-1 data-[status=active]:bg-popover/35 dark:data-[status=active]:bg-black/32",
-						"data-[status=active]:backdrop-blur-[1px]",
+						"rounded-lg border border-transparent bg-clip-padding",
+						"data-[status=active]:z-1 data-[status=active]:bg-background",
 						"data-[status=active]:selected-surface",
 						"data-[status=active]:text-accent-text data-[status=active]:font-medium",
-						"group-data-[primary=true]/menu:active:translate-y-px group-data-[primary=true]/menu:active:brightness-95",
-						"outline-2 outline-offset-0 outline-transparent focus-visible:outline-ring/50",
+						"-outline-offset-2 motion-safe:group-data-[primary=true]/menu:active:translate-y-px group-data-[primary=true]/menu:active:brightness-95",
 						className,
 					)}
 					{...props}

@@ -141,7 +141,7 @@ export function Chart({ bars, lines, series, measure, highlight }: {
 	const width = bars.length === 7 ? "w-1/2 max-w-7" : bars.length === 30 ? "w-1/2 max-w-3" : "w-2/3 max-w-1";
 	return (
 		<figure
-			className="relative pt-1.5 text-[11px] text-muted-foreground"
+			className="relative pt-1.5 text-xs text-muted-foreground"
 			style={{ paddingRight: `max(2.75rem, ${Math.max(...labels.map((label) => label.length))}ch + 0.5rem)` }}
 		>
 			<div
@@ -172,7 +172,7 @@ export function Chart({ bars, lines, series, measure, highlight }: {
 					event.preventDefault();
 					setCursor({ index: Math.max(0, Math.min(last, day)), pinned: true });
 				}}
-				className="relative flex h-28 cursor-crosshair touch-pan-y outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+				className="relative flex h-28 cursor-crosshair touch-pan-y "
 			>
 				{[0, 50, 100].map((level, i) => (
 					<div key={level} aria-hidden className="pointer-events-none absolute inset-x-0 border-t border-border/70" style={{ bottom: `${level}%` }}>
@@ -193,7 +193,7 @@ export function Chart({ bars, lines, series, measure, highlight }: {
 						>
 							{day.total > 0 ? (
 								<div
-									className={`flex min-h-px flex-col-reverse overflow-hidden rounded-t-[2px] ${width}`}
+									className={`flex min-h-px flex-col-reverse overflow-hidden ${width}`}
 									style={{ height: `${100 * day.total / max}%` }}
 								>
 									{lines.map(({ key }) => {
@@ -237,13 +237,13 @@ export function Chart({ bars, lines, series, measure, highlight }: {
 						</div>
 						{shown.map(({ key, name, color, amount }) => (
 							<div key={key} className="flex items-center gap-1.5">
-								<span data-series={key} className="size-2 shrink-0 rounded-[2px]" style={{ backgroundColor: color }} />
+								<span data-series={key} className="size-2 shrink-0 rounded-full" style={{ backgroundColor: color }} />
 								<span className="mr-auto truncate text-muted-foreground">{name}</span>
 								<span>{format(amount)}</span>
 							</div>
 						))}
 						{rest > 0 && <div className="flex justify-between"><span>Other models</span><span>{format(rest)}</span></div>}
-						{notes && <p className="text-[11px] text-muted-foreground">{notes}</p>}
+						{notes && <p className="text-xs text-muted-foreground">{notes}</p>}
 					</div>
 				)}
 			</div>

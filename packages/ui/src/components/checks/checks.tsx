@@ -1,6 +1,7 @@
 import type { ComponentType } from "react";
 
-import { IconCircleCheck, IconCircleDashed, IconCircleX, IconLoader, IconX } from "../../icons";
+import { IconCircleCheck, IconCircleDashed, IconCircleX, IconX } from "../../icons";
+import { Spinner } from "../../ui/spinner";
 import { cn } from "../../lib/utils";
 import { Button } from "../../ui/button";
 
@@ -14,7 +15,7 @@ type Icon = ComponentType<{ className?: string }>;
 
 export const CHECK_ICONS: Record<Check["state"], [Icon, string]> = {
 	failed: [IconCircleX, "text-destructive"],
-	pending: [IconLoader, "animate-spin text-muted-foreground"],
+	pending: [Spinner, "text-muted-foreground"],
 	passed: [IconCircleCheck, "text-success"],
 	skipped: [IconCircleDashed, "text-muted-foreground"],
 };
@@ -97,7 +98,7 @@ export function ChecksNotice({ pull, failed, onFix, onDismiss, className }: Chec
 			<Button
 				type="button"
 				variant="ghost"
-				size="icon-xs"
+				size="icon-sm"
 				aria-label="Dismiss failed checks"
 				onClick={onDismiss}
 			>

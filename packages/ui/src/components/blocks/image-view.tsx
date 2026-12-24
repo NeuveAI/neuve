@@ -29,12 +29,12 @@ function ImageView(
 	if (!src) {
 		return (
 			<div
-				className="rounded-lg squircle flex items-end p-3 contain-strict shadow-[inset_0_0_0_1px_rgb(0_0_0/0.14)] dark:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.12)]"
+				className="rounded-lg flex items-end p-3 contain-strict shadow-[inset_0_0_0_1px_rgb(0_0_0/0.14)] dark:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.12)]"
 				style={{
 					inlineSize: fit,
 					maxInlineSize: "100%",
 					blockSize: height,
-					background: "linear-gradient(135deg, var(--color-muted) 0%, var(--color-border) 100%)",
+					background: "linear-gradient(135deg, var(--muted) 0%, var(--border) 100%)",
 				}}
 			>
 				<span className="text-xs text-muted-foreground">{alt} ({w}×{h})</span>
@@ -53,7 +53,7 @@ function ImageView(
 				src={src}
 				alt={alt}
 				crossOrigin={cors ? "anonymous" : undefined}
-				className="size-full rounded-lg squircle shadow-[inset_0_0_0_1px_rgb(0_0_0/0.14)] dark:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.12)]"
+				className="size-full rounded-lg shadow-[inset_0_0_0_1px_rgb(0_0_0/0.14)] dark:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.12)]"
 				style={{ objectFit }}
 			/>
 		</ImageOpen>
@@ -108,7 +108,7 @@ function GridImage(
 	if (!image.src) {
 		return (
 			<div
-				className="rounded-lg squircle flex items-end p-3 bg-muted shadow-[inset_0_0_0_1px_rgb(0_0_0/0.14)] dark:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.12)]"
+				className="rounded-lg flex items-end p-3 bg-muted shadow-[inset_0_0_0_1px_rgb(0_0_0/0.14)] dark:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.12)]"
 				data-index={index}
 				style={{
 					blockSize: height,
@@ -130,7 +130,7 @@ function GridImage(
 				src={image.src}
 				alt={alt}
 				data-index={index}
-				className="rounded-lg squircle size-full object-cover shadow-[inset_0_0_0_1px_rgb(0_0_0/0.14)] dark:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.12)]"
+				className="rounded-lg size-full object-cover shadow-[inset_0_0_0_1px_rgb(0_0_0/0.14)] dark:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.12)]"
 			/>
 		</ImageOpen>
 	);
@@ -163,7 +163,7 @@ function ImageOpen(
 			<ContextMenu>
 				<ContextMenuTrigger
 					render={<button type="button" aria-label={`Open ${alt || "image"}`} />}
-					className="block w-full cursor-zoom-in rounded-lg squircle"
+					className="block w-full cursor-zoom-in rounded-lg"
 					style={style}
 					onClick={show}
 				>

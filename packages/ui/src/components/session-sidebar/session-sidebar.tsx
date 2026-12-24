@@ -242,7 +242,7 @@ function RepoRow({ repo, selected, onRepoChange, onRepoRemove }: {
 								<button
 									type="button"
 									aria-label={`Remove ${repo.name}`}
-									className="pointer-events-none absolute grid size-5 place-items-center rounded-md squircle text-muted-foreground opacity-0 outline-2 outline-offset-[-1px] outline-transparent transition-[background-color,color,opacity,transform] duration-150 ease-out hover:bg-foreground/10 hover:text-foreground focus-visible:bg-foreground/10 focus-visible:text-foreground focus-visible:outline-ring/50 active:translate-y-px group-hover/repo:text-foreground/80 group-hover/repo:pointer-events-auto group-hover/repo:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
+									className="pointer-events-none absolute grid size-6 place-items-center rounded-md text-muted-foreground opacity-0 transition-[background-color,color,opacity] duration-150 ease-out hover:bg-foreground/10 hover:text-foreground focus-visible:bg-foreground/10 focus-visible:text-foreground group-hover/repo:text-foreground/80 group-hover/repo:pointer-events-auto group-hover/repo:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
 									onPointerDown={(event) => event.stopPropagation()}
 									onMouseUp={(event) => event.stopPropagation()}
 									onKeyDown={event => {
@@ -557,7 +557,7 @@ function Group({
 		action?.();
 	}, [action, collapsed, group.id, onToggleGroup]);
 	let actionButtonClassName =
-		"size-5.5 border border-transparent bg-clip-padding text-muted-foreground shadow-none hover:border-[var(--edge)] hover:bg-background/50 hover:text-sidebar-foreground hover:shadow-[0_1px_2px_rgb(0_0_0/0.08)] hover:backdrop-blur-[1px] focus-visible:border-[var(--edge)] focus-visible:bg-background/50 focus-visible:text-sidebar-foreground focus-visible:shadow-[0_1px_2px_rgb(0_0_0/0.08)] focus-visible:backdrop-blur-[1px] dark:hover:border-black/20 dark:hover:bg-background/50 dark:focus-visible:border-black/20 dark:focus-visible:bg-background/50";
+		"size-6 border border-transparent bg-clip-padding text-muted-foreground shadow-none hover:border-edge hover:bg-background/50 hover:text-sidebar-foreground";
 
 	useEffect(() => {
 		let button = header.current;
@@ -604,7 +604,7 @@ function Group({
 	let panelClassName = cn(
 		"overflow-hidden",
 		archived
-			&& "scrollbar-muted scroll-fade min-h-0 flex-1 scrollbar-thumb-[color-mix(in_oklch,var(--color-sidebar),black_28%)] dark:scrollbar-thumb-[color-mix(in_oklch,var(--color-sidebar),white_15%)]",
+			&& "scroll-fade min-h-0 flex-1 [--focus-offset:-2px]",
 	);
 
 	return (
@@ -626,7 +626,7 @@ function Group({
 								ref={header}
 								data-group-header
 								className={cn(
-									"sticky top-0 z-20 ml-[5px] mr-[3px] flex h-7 w-[calc(100%-8px)] items-center gap-1 rounded-md border border-transparent bg-transparent pr-1 pl-[9px] text-xs font-medium text-muted-foreground shadow-none transition-[background-color,border-color,box-shadow,backdrop-filter] duration-150 data-[shadow=true]:border-muted-foreground/20 data-[shadow=true]:bg-sidebar/90 data-[shadow=true]:shadow-[0_1px_2px_-1px_rgb(0_0_0/0.12),0_3px_6px_-2px_rgb(0_0_0/0.1),0_8px_14px_-10px_rgb(0_0_0/0.18)] data-[shadow=true]:backdrop-blur-lg data-[shadow=true]:hover:border-muted-foreground/25 data-[shadow=true]:hover:bg-sidebar/95 data-[shadow=true]:hover:shadow-[0_1px_2px_-1px_rgb(0_0_0/0.14),0_3px_6px_-2px_rgb(0_0_0/0.12),0_8px_14px_-10px_rgb(0_0_0/0.22)] dark:data-[shadow=true]:border-white/10 dark:data-[shadow=true]:bg-secondary/85 dark:data-[shadow=true]:shadow-[0_1px_2px_-1px_rgb(0_0_0/0.32),0_4px_8px_-4px_rgb(0_0_0/0.36)] dark:data-[shadow=true]:hover:border-white/15 dark:data-[shadow=true]:hover:bg-secondary/90 dark:data-[shadow=true]:hover:shadow-[0_1px_2px_-1px_rgb(0_0_0/0.38),0_4px_8px_-4px_rgb(0_0_0/0.44)]",
+									"sticky top-0 z-20 ml-[5px] mr-[3px] flex h-7 w-[calc(100%-8px)] items-center gap-1 rounded-md border border-transparent bg-transparent pr-1 pl-[9px] text-xs font-medium text-muted-foreground shadow-none transition-[background-color,border-color,box-shadow] duration-150 data-[shadow=true]:border-edge data-[shadow=true]:bg-sidebar data-[shadow=true]:shadow-surface",
 									archived && "text-muted-foreground/70",
 									groupHeaderClassName,
 								)}
@@ -642,7 +642,7 @@ function Group({
 							aria-expanded={!collapsed}
 							aria-controls={content}
 							onClick={() => onToggleGroup?.(group.id)}
-							className="group/header flex h-full min-w-0 flex-1 items-center gap-2 rounded-md py-1.5 pr-1 text-left outline-2 outline-offset-0 outline-transparent transition-colors duration-150 focus-visible:outline-ring/50"
+							className="group/header flex h-full min-w-0 flex-1 items-center gap-2 rounded-md py-1.5 pr-1 text-left transition-colors duration-150 -outline-offset-2"
 						>
 							<GroupHeaderContent
 								group={group}
@@ -779,14 +779,14 @@ function ArchiveButton({ onClick }: { onClick: () => void }) {
 			type="button"
 			aria-label="Show archived channels"
 			onClick={onClick}
-			className="group/archive mx-[5px] flex h-7 w-[calc(100%-8px)] items-center gap-2 rounded-lg squircle px-2 text-left text-xs font-medium text-muted-foreground outline-2 outline-offset-0 outline-transparent transition-[background-color,color,scale] duration-150 ease-out hover:bg-background/50 hover:text-sidebar-foreground focus-visible:outline-ring/50 active:scale-[0.96]"
+			className="group/archive mx-[5px] flex h-7 w-[calc(100%-8px)] items-center gap-2 rounded-lg px-2 text-left text-xs font-medium text-muted-foreground transition-[background-color,color,scale] duration-150 ease-out motion-reduce:transition-colors hover:bg-background/50 hover:text-sidebar-foreground motion-safe:active:scale-[0.96] -outline-offset-2"
 		>
 			<IconArchive aria-hidden className="size-3.5 shrink-0" />
 			<span className="min-w-0 flex-1 truncate">Archived</span>
 			<IconChevronDown
 				aria-hidden
 				strokeWidth={3.3}
-				className="size-2.5 shrink-0 -rotate-90 opacity-60 transition-transform duration-150 ease-out group-hover/archive:translate-x-0.5"
+				className="size-2.5 shrink-0 -rotate-90 opacity-60 transition-transform duration-150 ease-out motion-reduce:transition-none motion-safe:group-hover/archive:translate-x-0.5"
 			/>
 		</button>
 	);
@@ -799,12 +799,12 @@ function ArchivedHeader({ onBack }: { onBack: () => void }) {
 				type="button"
 				aria-label="Back to active channels"
 				onClick={onBack}
-				className="group/back mx-[5px] flex h-7 w-[calc(100%-8px)] min-w-0 items-center gap-1.5 rounded-lg squircle px-2 text-xs font-medium text-muted-foreground outline-2 outline-offset-0 outline-transparent transition-[background-color,color,scale] duration-150 ease-out hover:bg-background/50 hover:text-sidebar-foreground focus-visible:outline-ring/50 active:scale-[0.96]"
+				className="group/back mx-[5px] flex h-7 w-[calc(100%-8px)] min-w-0 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-muted-foreground transition-[background-color,color,scale] duration-150 ease-out motion-reduce:transition-colors hover:bg-background/50 hover:text-sidebar-foreground motion-safe:active:scale-[0.96] -outline-offset-2"
 			>
 				<IconChevronDown
 					aria-hidden
 					strokeWidth={3.3}
-					className="size-2.5 shrink-0 rotate-90 opacity-70 transition-transform duration-150 ease-out group-hover/back:-translate-x-0.5"
+					className="size-2.5 shrink-0 rotate-90 opacity-70 transition-transform duration-150 ease-out motion-reduce:transition-none motion-safe:group-hover/back:-translate-x-0.5"
 				/>
 				<span className="truncate">Back</span>
 			</button>
@@ -1065,7 +1065,7 @@ export function SessionSidebar(
 							<motion.div
 								ref={viewport}
 								layoutScroll
-								className="scrollbar-muted scroll-fade min-h-0 flex-1 scrollbar-thumb-[color-mix(in_oklch,var(--color-sidebar),black_28%)] dark:scrollbar-thumb-[color-mix(in_oklch,var(--color-sidebar),white_15%)]"
+								className="scroll-fade min-h-0 flex-1 [--focus-offset:-2px]"
 							>
 								<SessionRows
 									loading={loading}

@@ -1,5 +1,6 @@
 import { isAgent } from "@ace/channel";
 import type { Changes, ChannelInfo } from "@ace/channel/protocol";
+import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { errorFrame } from "@ace/channel/frame";
 import * as accounts from "./accounts";
 import { routingRequest } from "./routing";
@@ -105,6 +106,8 @@ type Client = {
 	local: boolean;
 	disconnected: AbortController;
 	channels: Map<string, Promise<Connection>>;
+	/** By `channel:chat`, the permission requests this client was sent in full. Only these can be allowed. */
+	readable: Map<string, Set<string>>;
 	/** This client's connections to peer hosts, opened when it first uses one of their channels. */
 	remotes: Map<string, GatewayClient>;
 	/** Detaches this client from the terminals it opened; the shells keep running. */
@@ -1057,10 +1060,19 @@ async function handle(
 			return catalog.owns(request.channel) ? terminals.list(request.channel) : [];
 		case "channel": {
 			if (WORKER.has(request.request.op)) throw new Error(`Unknown request ${request.request.op}`);
+			if (request.request.op === "approval-answer" && request.request.decision === "allow"
+				&& !client.readable.get(`${request.channel}:${request.request.chat ?? ROOT_CONVERSATION_ID}`)?.has(request.request.requestId)) {
+				throw new Error("This version hasn’t read the whole request, so it can’t be allowed.");
+			}
 			// Only a watch streams; other requests must not leave watchers behind in relays.
 			const watch: Watch | undefined = request.request.op === "watch"
 				? {
 					event: (event) => {
+						if (event.kind === "approval-requests") {
+							const unreadable = new Set(event.requests.filter((value) => value.unreadable).map((value) => value.requestId));
+							const ids = event.requests.map((value) => value.requestId);
+							client.readable.set(`${request.channel}:${event.chat}`, new Set(ids).difference(unreadable));
+						}
 						if (client.hosted && event.kind === "approval-requests" && event.requests.length) {
 							event = { ...event, requests: hostedApprovals(client.hosted, catalog.paths(request.channel).lanes, event.requests) };
 						}
@@ -1214,6 +1226,7 @@ function client(user: string, peer: boolean, local = false, machine?: string): C
 		disconnected: new AbortController(),
 		machine,
 		channels: new Map(),
+		readable: new Map(),
 		remotes: new Map(),
 		terminals: new Map(),
 		pulls: new Map(),

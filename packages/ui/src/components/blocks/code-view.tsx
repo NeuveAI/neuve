@@ -59,7 +59,7 @@ function CodeView(
 
 	return (
 		<div
-			className={`rounded-lg squircle tab-4 scrollbar-none overflow-x-auto overflow-y-hidden bg-code select-text contain-strict [&_*]:select-text [&_.shiki]:!m-0 [&_.shiki]:!bg-transparent [&_.shiki]:!p-0 [&_.shiki]:!font-[inherit]${
+			className={`rounded-lg tab-4 scrollbar-none overflow-x-auto overflow-y-hidden bg-code select-text contain-strict [&_*]:select-text [&_.shiki]:!m-0 [&_.shiki]:!bg-transparent [&_.shiki]:!p-0 [&_.shiki]:!font-[inherit]${
 				streaming ? " streaming-live" : ""
 			}`}
 			style={{

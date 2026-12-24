@@ -7,8 +7,8 @@ import {
 } from "react";
 
 import type { ReviewReceipt } from "@ace/host/extension-protocol";
-import { Button, reviewPagePath, reviewPath, useResolvedTheme } from "@ace/ui";
-import { IconListTree, IconLoader } from "@ace/ui/icons";
+import { Button, reviewPagePath, reviewPath, Spinner, useResolvedTheme } from "@ace/ui";
+import { IconListTree } from "@ace/ui/icons";
 
 import { host } from "../host";
 import { CHAT, type Content, switcher } from "../layout/layout";
@@ -186,7 +186,7 @@ function Earlier({ id, channel, chat, update }: Props) {
 				</div>
 				{history.state === "loading" && (
 					<p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-						<IconLoader aria-hidden className="size-3.5 animate-spin motion-reduce:animate-none" />
+						<Spinner />
 						Loading review history…
 					</p>
 				)}

@@ -174,11 +174,6 @@
       "count": 9
     }
   },
-  "src/components/user-menu/user-menu.tsx": {
-    "neuve-state/no-react-state": {
-      "count": 1
-    }
-  },
   "src/hooks/use-mic.ts": {
     "neuve-state/no-react-state": {
       "count": 1

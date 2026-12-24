@@ -2,7 +2,7 @@
   // Ace stories only: they import Ace's source, which compiles under Ace's
   // settings, so ../../tsconfig.json excludes this directory. ESLint's
   // `project: true` picks this file for everything here. Ace's type roots
-  // resolve its `vite/client` and `@webgpu/types` from this folder.
+  // resolve its `vite/client` from this folder.
   "extends": "../../../../../app/tsconfig.json",
   "compilerOptions": {
     "noEmit": true,

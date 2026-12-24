@@ -101,7 +101,7 @@ function ArtifactCard({
 		<div className="flex min-w-0 flex-col items-center">
 			<section
 				aria-label="Generated artifacts"
-				className="w-full overflow-hidden rounded-lg squircle border border-border bg-background"
+				className="w-full overflow-hidden rounded-lg border border-border bg-background"
 			>
 				{visible.map((artifact, index) => (
 					<ArtifactRow
@@ -161,7 +161,7 @@ function ArtifactRow({
 		</>
 	);
 	let classes = cn(
-		"flex w-full min-w-0 items-center gap-3 px-3 text-left transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring/50 motion-reduce:transition-none",
+		"flex w-full min-w-0 items-center gap-3 px-3 text-left transition-colors duration-150 motion-reduce:transition-none -outline-offset-2",
 		"hover:bg-muted/50",
 		separated && "border-t border-border",
 	);
@@ -254,7 +254,7 @@ function EditedFilesCard({
 		<div className="flex min-w-0 flex-col items-center">
 			<section
 				aria-label="Edited files"
-				className="w-full overflow-hidden rounded-lg squircle border border-border bg-background"
+				className="w-full overflow-hidden rounded-lg border border-border bg-background"
 			>
 				<div
 					className="flex min-w-0 items-center gap-2.5 pl-3 pr-2.5"
@@ -337,7 +337,7 @@ function FileRow({
 		</>
 	);
 	let classes = cn(
-		"flex w-full min-w-0 items-center gap-3 px-[14px] text-left transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring/50 motion-reduce:transition-none",
+		"flex w-full min-w-0 items-center gap-3 px-[14px] text-left transition-colors duration-150 motion-reduce:transition-none -outline-offset-2",
 		"hover:bg-muted/50",
 	);
 	let style = { blockSize: height, boxSizing: "border-box" as const };
@@ -380,7 +380,7 @@ function ShowMore({
 			id={id}
 			type="button"
 			aria-expanded={expanded}
-			className="flex w-full items-center justify-center gap-1.5 border-t border-border text-xs text-muted-foreground transition-colors duration-150 hover:bg-muted/50 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring/50 motion-reduce:transition-none"
+			className="flex w-full items-center justify-center gap-1.5 border-t border-border text-xs text-muted-foreground transition-colors duration-150 hover:bg-muted/50 hover:text-foreground motion-reduce:transition-none -outline-offset-2"
 			style={{ blockSize: SHOW_MORE_HEIGHT, boxSizing: "border-box" }}
 			onClick={onToggle}
 		>

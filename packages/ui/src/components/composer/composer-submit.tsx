@@ -6,11 +6,11 @@ import { cn } from "../../lib/utils";
 import {
 	IconCheckMicro,
 	IconListTodoMicro,
-	IconLoader,
 	IconMicMicro,
 	IconSendMicro,
 	IconStopFilledMicro,
 } from "../../icons";
+import { Spinner } from "../../ui/spinner";
 
 const EASE_IN: [number, number, number, number] = [0.55, 0, 0.85, 0.2];
 
@@ -62,14 +62,14 @@ const ICONS = {
 	plan: IconListTodoMicro,
 	stop: IconStopFilledMicro,
 	edit: IconCheckMicro,
-	loading: IconLoader,
+	loading: Spinner,
 };
 
 function SubmitIcon({ mode }: { mode: ReturnType<typeof submitState>["mode"] }) {
 	let Icon = ICONS[mode];
 	return (
 		<Icon
-			className={cn(mode === "stop" ? "size-3" : "size-4", mode === "loading" && "animate-spin")}
+			className={cn(mode === "stop" ? "size-3" : "size-4")}
 		/>
 	);
 }
@@ -114,10 +114,10 @@ function ComposerSubmit(
 			aria-label={label}
 			disabled={off}
 			className={cn(
-				"relative flex size-7 items-center justify-center overflow-hidden rounded-full! contain-content active:scale-[0.96]",
-				"transition-[background-color,color,box-shadow,scale] duration-150",
+				"relative flex size-7 items-center justify-center overflow-hidden rounded-full! contain-content motion-safe:active:scale-[0.96]",
+				"transition-[background-color,color,box-shadow,scale] duration-150 motion-reduce:transition-colors",
 				mode === "stop"
-					? "bg-red-500 text-white"
+					? "bg-destructive text-destructive-foreground"
 					: off
 					? "bg-muted text-muted-foreground"
 					: ready

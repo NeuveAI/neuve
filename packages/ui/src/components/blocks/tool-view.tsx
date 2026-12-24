@@ -41,7 +41,7 @@ function ToolView(
 	let total = ROW_HEIGHT + (open ? height + (images?.measure(width).height || 0) : 0);
 
 	return (
-		<div className="overflow-hidden" style={{ blockSize: total }}>
+		<div className="overflow-hidden [--focus-offset:-2px]" style={{ blockSize: total }}>
 			<ToolHeader data={data} expanded={expanded} settling={settling} open={open} />
 			{open && height > 0 && (
 				subagent && preview
@@ -69,7 +69,7 @@ function ToolView(
 
 function headerClass(interactive: boolean, open: boolean, error: boolean) {
 	return cn(
-		"flex items-center gap-1.5 border-x border-t border-transparent px-1.5 text-left text-sm text-muted-foreground transition-[background-color,border-color,color] duration-150 ease-out squircle contain-strict",
+		"flex items-center gap-1.5 border-x border-t border-transparent px-1.5 text-left text-sm text-muted-foreground transition-[background-color,border-color,color] duration-150 ease-out contain-strict",
 		interactive
 			&& (
 				error
@@ -235,7 +235,7 @@ function ToolResult(
 	return (
 		<div
 			className={cn(
-				"relative rounded-t-none squircle tab-4 overflow-hidden border-x border-b border-border bg-code contain-content",
+				"relative rounded-t-none tab-4 overflow-hidden border-x border-b border-border bg-code contain-content",
 				!data.images?.length && "rounded-b-md",
 				settling ? "tool-result-expand-out" : "tool-result-expand-in",
 			)}
@@ -298,7 +298,7 @@ function ToolAgentResult(
 	return (
 		<div
 			className={cn(
-				"relative rounded-t-none squircle tab-4 overflow-hidden border-x border-b border-border bg-code contain-content",
+				"relative rounded-t-none tab-4 overflow-hidden border-x border-b border-border bg-code contain-content",
 				!data.images?.length && "rounded-b-md",
 				settling ? "tool-result-expand-out" : "tool-result-expand-in",
 			)}

@@ -14,22 +14,25 @@ import { describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
+import { themeTokens } from "../../src/foundations/inventory"
+
 const CSS = readFileSync(
-  join(import.meta.dir, "../../src/styles/globals.css"),
+  join(import.meta.dir, "../../src/styles/colour.css"),
   "utf8"
 )
 
 type Rgb = [number, number, number]
 
-/** The `--nv-*` hex declarations of one rule block (`:root {` or `.dark {`). */
-function tokens(selector: string): Record<string, Rgb> {
-  const start = CSS.indexOf(`${selector} {`)
-  const body = CSS.slice(start, CSS.indexOf("\n}", start))
+/** The opaque `--nv-*` colours of one theme, by name without the prefix. */
+function tokens(theme: "light" | "dark"): Record<string, Rgb> {
   const out: Record<string, Rgb> = {}
-  for (const match of body.matchAll(/--nv-([\w-]+):\s*#([0-9a-f]{6});/gi))
-    out[match[1]!] = [0, 2, 4].map(
-      (i) => parseInt(match[2]!.slice(i, i + 2), 16) / 255
-    ) as Rgb
+  for (const token of themeTokens(CSS)) {
+    const hex = /^#([0-9a-f]{6})$/i.exec(token[theme])
+    if (hex)
+      out[token.name.slice("nv-".length)] = [0, 2, 4].map(
+        (i) => parseInt(hex[1]!.slice(i, i + 2), 16) / 255
+      ) as Rgb
+  }
   return out
 }
 
@@ -47,10 +50,9 @@ function contrast(a: Rgb, b: Rgb) {
 const TEXT = 4.55
 const NON_TEXT = 3.05
 
-const LIGHT = tokens(":root")
 const THEMES = [
-  ["light", LIGHT],
-  ["dark", { ...LIGHT, ...tokens(".dark") }],
+  ["light", tokens("light")],
+  ["dark", tokens("dark")],
 ] as const
 
 /** [tick colour, fill it sits on, where] */

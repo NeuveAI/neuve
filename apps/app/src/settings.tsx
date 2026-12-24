@@ -418,7 +418,7 @@ export function Settings(
 													event.currentTarget.focus();
 													show(id);
 												}}
-												className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-xs font-medium text-muted-foreground outline-none transition-colors duration-100 hover:bg-foreground/5 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 aria-[current=page]:bg-foreground/[0.07] aria-[current=page]:text-foreground motion-reduce:transition-none"
+												className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-xs font-medium text-muted-foreground transition-colors duration-100 hover:bg-foreground/5 hover:text-foreground aria-[current=page]:bg-foreground/[0.07] aria-[current=page]:text-foreground motion-reduce:transition-none"
 											>
 												<Icon className="size-3.5 shrink-0" aria-hidden />
 												{label}
@@ -432,9 +432,9 @@ export function Settings(
 				</div>
 				<div className="grid min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)]">
 					<header className="py-4 pr-12 pl-6">
-						<h2 className="text-lg font-semibold">{labels[section]}</h2>
+						<h2 className="text-base font-semibold">{labels[section]}</h2>
 					</header>
-					<div className="@container min-h-0 overflow-y-auto overscroll-contain px-6 pb-6">
+					<div className="@container -mt-1 min-h-0 overflow-y-auto overscroll-contain px-6 pt-1 pb-6">
 						{visited.has("general") && (
 							<div hidden={section !== "general"}>
 								<Page>

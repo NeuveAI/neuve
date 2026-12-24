@@ -2,7 +2,7 @@ import { layout, prepare } from "@chenglou/pretext";
 import { createContext, type MouseEvent, use, useState } from "react";
 
 import type { BuildCardView } from "../../types";
-import { IconLoader } from "../../icons";
+import { Spinner } from "../../ui/spinner";
 import { cn } from "../../lib/utils";
 import { Button } from "../../ui/button";
 import { AgentLine } from "../agents/agents";
@@ -32,7 +32,7 @@ export const BuildActionsProvider = BuildActionsContext.Provider;
 const NOT_ALLOWED_TO_STOP = "Only people who may ask this channel's agents can stop them";
 const NOT_ALLOWED_TO_MERGE = "Only people who may ask this channel's agents can merge its plans";
 
-const ROW = 22;
+const ROW = 24;
 const ROWS_PAD_Y = 6;
 
 const META_FONT = `400 12px ${FONT.replace(/^\S+\s+/, "")}`;
@@ -82,7 +82,7 @@ function PullRow({ pull }: { pull: NonNullable<BuildCardView["pull"]> }) {
 			rel="noopener noreferrer"
 			title={pull.url}
 			aria-label={`Pull request #${pull.number}, ${pull.state}`}
-			className="-mx-1 flex min-w-0 items-center gap-2 rounded-md squircle px-1 text-xs outline-none hover:bg-muted/60 focus-visible:bg-muted/60"
+			className="-mx-1 flex min-w-0 items-center gap-2 rounded-md px-1 text-xs -outline-offset-2 hover:bg-muted/60"
 			style={{ blockSize: ROW }}
 		>
 			<Icon className={cn("size-4 shrink-0", color)} aria-hidden />
@@ -115,7 +115,7 @@ function ReviewRow({ review }: { review: NonNullable<BuildCardView["review"]> })
 						{count > 0 ? <LaneGlyph shape="required" /> : <LaneGlyph shape="agentic" />}
 					</span>
 				)
-				: <IconLoader className="size-4 shrink-0 text-muted-foreground motion-safe:animate-spin" aria-hidden />}
+				: <Spinner className="size-4 text-muted-foreground" />}
 			<span className={cn("min-w-0 truncate", finished && count > 0 && "font-medium text-(--review-req-ink)")}>
 				{finished ? needPerson(count) : `Neuve review ${review.phase === "queued" ? "queued" : "running"}`}
 			</span>
@@ -129,7 +129,7 @@ function ReviewRow({ review }: { review: NonNullable<BuildCardView["review"]> })
 						event.preventDefault();
 						actions.open(desk);
 					}}
-					className="ml-auto shrink-0 rounded-sm text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/30"
+					className="ml-auto shrink-0 rounded-sm text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
 				>
 					Open review desk
 				</a>

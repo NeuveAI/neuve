@@ -16,6 +16,7 @@ import {
 	TooltipTrigger,
 	useDraft,
 	useLocalStorage,
+	Spinner,
 } from "@ace/ui";
 import {
 	IconChevronDown,
@@ -143,7 +144,7 @@ function ChannelLink({ channel, onChannel }: {
 	return (
 		<button
 			type="button"
-			className="rounded-sm font-medium text-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/30"
+			className="rounded-sm font-medium text-foreground underline-offset-2 hover:underline"
 			onClick={() => onChannel(channel)}
 		>
 			#{channel.name}
@@ -168,7 +169,7 @@ function WorkRow({ work, owner, busy, onChannel, onStart }: {
 					href={item.url}
 					target="_blank"
 					rel="noopener noreferrer"
-					className="block truncate rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/30"
+					className="block truncate rounded-sm hover:underline"
 				>
 					{item.title}
 				</a>
@@ -503,14 +504,14 @@ export function Dashboard(
 						<button
 							type="button"
 							aria-label={`Select project, currently ${project.label}`}
-							className="group inline-flex max-w-full select-none items-center gap-1.5 rounded-md bg-muted/50 px-2 py-1 text-xs font-medium text-muted-foreground outline-none transition-[background-color,color,box-shadow] hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30"
+							className="group inline-flex max-w-full select-none items-center gap-1.5 rounded-md bg-muted/50 px-2 py-1 text-xs font-medium text-muted-foreground transition-[background-color,color,box-shadow] hover:bg-muted hover:text-foreground -outline-offset-2"
 						/>
 					}
 				>
 					<span className="truncate">{project.label}</span>
 					<IconChevronDown className="size-3 shrink-0" aria-hidden />
 				</ProjectPicker>
-				<h1 className="text-balance text-display-xs leading-[1.2] font-medium tracking-tight sm:text-display-sm lg:text-display">
+				<h1 className="text-balance text-xl font-medium tracking-tight">
 					{greeting}
 				</h1>
 				<p className="max-w-[34rem] text-pretty text-sm leading-[1.55] text-foreground/65">
@@ -619,10 +620,7 @@ export function Dashboard(
 							disabled={github.some((query) => query.loading)}
 							onClick={() => github.forEach((query) => query.refresh())}
 						>
-							<IconRotate
-								className={github.some((query) => query.loading) ? "animate-spin" : ""}
-								aria-hidden
-							/>
+							{github.some((query) => query.loading) ? <Spinner /> : <IconRotate aria-hidden />}
 						</Button>
 					}
 				>
@@ -686,7 +684,7 @@ export function Dashboard(
 								<button
 									key={channel.id}
 									onClick={() => onChannel(channel)}
-									className="flex min-w-0 items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring/30"
+									className="flex min-w-0 items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm hover:bg-muted/60"
 								>
 									{channel.compute
 										? (

@@ -1,6 +1,6 @@
 /*
  * GENERATED for the Claude Design canvas by packages/ui/scripts/gen-motion-css.ts
- * (`bun run tokens:motion`) from styles/globals.css and lib/motion.ts.
+ * (`bun run tokens:motion`) from styles/colour.css, globals.css and lib/motion.ts.
  * Do not edit: packages/ui/test/foundations/motion-css.test.ts fails when it drifts.
  * Boards link it from <helmet> and set class="theme-{{theme}}".
  */
@@ -102,6 +102,11 @@
   --nv-player-badge: #3a1a2e;
   --nv-player-badge-fg: #f6d4ec;
   --nv-player-progress: #e2ca5e;
+  --nv-edge: #d6cebd;
+  --nv-control: #8f887b;
+  --nv-on-del: #ffffff;
+  --nv-merged: #6b3fa0;
+  --nv-own: #dfe9dc;
 }
 
 /* Dark (the code's .dark). */
@@ -175,10 +180,6 @@
   --nv-dock-muted: #a8a195;
   --nv-dock-hover: #38342f;
   --nv-dock-line: #45403a;
-  --nv-dock-ok: #8fdcb2;
-  --nv-dock-ok-tint: rgb(68 190 130 / 0.22);
-  --nv-dock-req: #efb1dc;
-  --nv-dock-req-tint: rgb(230 128 197 / 0.22);
   --nv-ro-bg: #262420;
   --nv-ro-row: #262420;
   --nv-ro-add: #2e2b27;
@@ -191,6 +192,11 @@
   --nv-dock-ring: rgba(255, 255, 255, 0.16);
   --nv-dock-drop: rgba(0, 0, 0, 0.6);
   --nv-scrim: rgba(0, 0, 0, 0.45);
+  --nv-edge: #45403a;
+  --nv-control: #7a7468;
+  --nv-on-del: #141311;
+  --nv-merged: #b795ec;
+  --nv-own: #1f2d23;
 }
 
 /* Radius, fonts and motion: the same in both themes. */
@@ -536,6 +542,11 @@
   --player-badge: var(--nv-player-badge);
   --player-badge-fg: var(--nv-player-badge-fg);
   --player-progress: var(--nv-player-progress);
+  --edge: var(--nv-edge);
+  --control: var(--nv-control);
+  --on-del: var(--nv-on-del);
+  --merged: var(--nv-merged);
+  --own: var(--nv-own);
   --raised2: var(--nv-raised-2);
   --line2: var(--nv-line-2);
   --ink2: var(--nv-ink-2);

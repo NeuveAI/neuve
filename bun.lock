@@ -43,7 +43,6 @@
         "@types/react-dom": "19.2.3",
         "@typescript/native-preview": "7.0.0-dev.20260304.1",
         "@vitejs/plugin-react": "5.1.4",
-        "@webgpu/types": "0.1.69",
         "eslint": "10.11.0",
         "jsdom": "26.1.0",
         "tailwindcss": "4.3.0",
@@ -422,7 +421,6 @@
         "@types/react": "19.2.14",
         "@types/react-dom": "19.2.3",
         "@typescript/native-preview": "7.0.0-dev.20260304.1",
-        "@webgpu/types": "0.1.69",
         "eslint": "10.11.0",
         "react": "19.2.4",
         "react-dom": "19.2.4",
@@ -1659,8 +1657,6 @@
     "@vitest/utils": ["@vitest/utils@3.2.4", "", { "dependencies": { "@vitest/pretty-format": "3.2.4", "loupe": "^3.1.4", "tinyrainbow": "^2.0.0" } }, "sha512-fB2V0JFrQSMsCo9HiSq3Ezpdv4iYaXRG1Sx8edX3MwxfyNn83mKiGzOcH+Fkxt4MHxr3y42fQi1oeAInqgX2QA=="],
 
     "@webcontainer/env": ["@webcontainer/env@1.1.1", "", {}, "sha512-6aN99yL695Hi9SuIk1oC88l9o0gmxL1nGWWQ/kNy81HigJ0FoaoTXpytCj6ItzgyCEwA9kF1wixsTuv5cjsgng=="],
-
-    "@webgpu/types": ["@webgpu/types@0.1.69", "", {}, "sha512-RPmm6kgRbI8e98zSD3RVACvnuktIja5+yLgDAkTmxLr90BEwdTXRQWNLF3ETTTyH/8mKhznZuN5AveXYFEsMGQ=="],
 
     "@workspace/diffs": ["@workspace/diffs@workspace:apps/neuve-web/packages/diffs"],
 

@@ -124,7 +124,7 @@ function Diff({
 		return (
 			<pre
 				className={cn(
-					"m-0 rounded-lg squircle scrollbar-none overflow-x-auto overflow-y-hidden border border-border bg-code px-3 pt-2 pb-0.5 font-mono text-xs leading-5 whitespace-pre select-text contain-content",
+					"m-0 rounded-lg scrollbar-none overflow-x-auto overflow-y-hidden border border-border bg-code px-3 pt-2 pb-0.5 font-mono text-xs leading-5 whitespace-pre select-text contain-content",
 					className,
 				)}
 				style={{
@@ -141,7 +141,7 @@ function Diff({
 		return (
 			<div
 				className={cn(
-					"rounded-lg squircle overflow-hidden border border-border bg-muted px-3 text-xs text-muted-foreground",
+					"rounded-lg overflow-hidden border border-border bg-muted px-3 text-xs text-muted-foreground",
 					height === undefined ? "py-2" : "pt-2 pb-0.5 leading-5",
 					className,
 				)}
@@ -159,7 +159,7 @@ function Diff({
 		return (
 			<div
 				className={cn(
-					"rounded-lg squircle overflow-hidden border border-border bg-code px-3 text-xs text-muted-foreground",
+					"rounded-lg overflow-hidden border border-border bg-code px-3 text-xs text-muted-foreground",
 					height === undefined
 						? "grid min-h-16 place-items-center py-2"
 						: "pt-2 pb-0.5 leading-5",
@@ -179,7 +179,7 @@ function Diff({
 		<FileDiff
 			fileDiff={parsed}
 			className={cn(
-				"rounded-lg squircle border border-border overflow-hidden scheme-light dark:scheme-dark",
+				"rounded-lg border border-border overflow-hidden scheme-light dark:scheme-dark",
 				className,
 			)}
 			style={{

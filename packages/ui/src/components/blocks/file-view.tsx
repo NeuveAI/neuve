@@ -10,7 +10,7 @@ function FileView({ name, text }: { name: string; text?: string }) {
 	let lines = text ? text.split("\n").length - (text.endsWith("\n") ? 1 : 0) : 0;
 	let card = (
 		<>
-			<div className="shrink-0 text-lg">📄</div>
+			<div className="shrink-0 text-xl">📄</div>
 			<div className="flex min-w-0 flex-col">
 				<span className="truncate text-sm text-foreground">{name}</span>
 				<span className="truncate text-xs text-muted-foreground">
@@ -20,7 +20,7 @@ function FileView({ name, text }: { name: string; text?: string }) {
 		</>
 	);
 	let className =
-		"flex w-full min-w-0 items-center gap-3 overflow-hidden rounded-lg squircle border border-border px-3 text-left contain-strict";
+		"flex w-full min-w-0 items-center gap-3 overflow-hidden rounded-lg border border-border px-3 text-left contain-strict";
 	if (text === undefined) {
 		return <div className={className} style={{ blockSize: FILE_HEIGHT }}>{card}</div>;
 	}

@@ -3,6 +3,7 @@ import data from "@emoji-mart/data";
 import { Picker } from "emoji-mart";
 
 import { emojiCategoryIcons } from "../icons";
+import { readColors } from "../lib/colors";
 import { CUSTOM, type Emoji } from "../lib/emoji";
 import { useResolvedTheme } from "../components/theme";
 
@@ -22,36 +23,29 @@ const TONES = [
 	{ emoji: "👋🏿", label: "Dark skin tone" },
 ] as const;
 
-/**
- * Paints CSS colors over each other into an "R, G, B" triplet for emoji-mart's --rgb-* vars, which
- * take no alpha: a translucent token alone would read as its opaque base color.
- */
-function toRGB(...colors: string[]) {
+/** An opaque CSS color as the "R, G, B" triplet emoji-mart's --rgb-* vars take. */
+function toRGB(color: string) {
 	let ctx = document.createElement("canvas").getContext("2d")!;
-	for (let color of colors) {
-		ctx.fillStyle = color;
-		ctx.fillRect(0, 0, 1, 1);
-	}
+	ctx.fillStyle = color;
+	ctx.fillRect(0, 0, 1, 1);
 	let [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
 	return `${r}, ${g}, ${b}`;
 }
 
 /** Reads design tokens from the DOM and maps them to emoji-mart CSS vars. */
 function resolveVars(el: HTMLElement) {
-	let s = getComputedStyle(el);
-	let get = (name: string) => s.getPropertyValue(name).trim();
-	return {
-		"--rgb-background": toRGB(get("--popover")),
-		"--rgb-input": toRGB(get("--popover"), get("--input")),
-		"--rgb-color": toRGB(get("--popover-foreground")),
-		"--rgb-accent": toRGB(get("--accent")),
-		"--color-border": get("--border"),
-		"--color-border-over": get("--border"),
-		"--font-size": "11px",
+	return readColors(el, (color) => ({
+		"--rgb-background": toRGB(color("--popover")),
+		"--rgb-input": toRGB(color("--muted")),
+		"--rgb-color": toRGB(color("--popover-foreground")),
+		"--rgb-accent": toRGB(color("--accent")),
+		"--color-border": color("--border"),
+		"--color-border-over": color("--border"),
+		"--font-size": "12px",
 		"--padding": "8px",
 		"--padding-small": "4px",
 		"--border-radius": "0px",
-	} as Record<string, string>;
+	})) as Record<string, string>;
 }
 
 const ACE_SVG = `<svg viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -68,7 +62,6 @@ const HOVER_BG = "color-mix(in oklch, var(--accent) 15%, transparent)";
 
 function shadowCSS() {
 	return `
-	* { corner-shape: squircle; }
 	#nav { padding: 6px 8px; }
 	#nav .bar { bottom: -6px; }
 	#nav > .flex { gap: 2px; }
@@ -105,7 +98,7 @@ function EmojiPicker({ onSelect, theme }: Props) {
 			perLine: 6,
 			emojiSize: 18,
 			emojiButtonSize: 28,
-			emojiButtonRadius: "12px",
+			emojiButtonRadius: "6px",
 			previewPosition: "none",
 			skinTonePosition: "none",
 			maxFrequentRows: 1,
@@ -154,7 +147,7 @@ function EmojiPicker({ onSelect, theme }: Props) {
 		>
 			<div ref={mount} />
 			<div className="flex items-center gap-0.5 bg-popover px-2 py-1.5 text-popover-foreground">
-				<span className="mr-1 text-[10px] text-muted-foreground">Skin Tone</span>
+				<span className="mr-1 text-xs text-muted-foreground">Skin Tone</span>
 				{TONES.map((tone, i) => (
 					<button
 						key={tone.emoji}
@@ -162,7 +155,7 @@ function EmojiPicker({ onSelect, theme }: Props) {
 						aria-label={tone.label}
 						aria-pressed={skin === i + 1}
 						onClick={() => setSkin(i + 1)}
-						className={`flex size-7 cursor-pointer items-center justify-center rounded-[6px] squircle text-[18px] leading-none ${
+						className={`flex size-7 cursor-pointer items-center justify-center rounded-sm text-base leading-none ${
 							skin === i + 1 ? "bg-[var(--hover-bg)]" : "hover:bg-[var(--hover-bg)]"
 						}`}
 						style={{ "--hover-bg": HOVER_BG } as React.CSSProperties}

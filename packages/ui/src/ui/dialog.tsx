@@ -18,7 +18,7 @@ function DialogOverlay({ className, ...props }: DialogPrimitive.Backdrop.Props) 
 		<DialogPrimitive.Backdrop
 			data-slot="dialog-overlay"
 			className={cn(
-				"fixed inset-0 isolate z-50 contain-strict bg-black/10 dark:bg-black/30 border border-transparent dark:border-black/20 ring-1 ring-inset ring-transparent dark:ring-edge duration-100 supports-backdrop-filter:backdrop-blur-[2px] motion-safe:data-open:animate-in motion-safe:data-open:fade-in-0 motion-safe:data-closed:animate-out motion-safe:data-closed:fade-out-0",
+				"fixed inset-0 isolate z-50 contain-strict bg-black/10 dark:bg-black/30 duration-100 supports-backdrop-filter:backdrop-blur-[2px] motion-safe:data-open:animate-in motion-safe:data-open:fade-in-0 motion-safe:data-closed:animate-out motion-safe:data-closed:fade-out-0",
 				className,
 			)}
 			{...props}
@@ -40,7 +40,7 @@ function DialogContent({
 				className={cn(
 					// Anchored to the top so async content grows downward instead of moving the dialog.
 					// --dialog-max is the room left below it, shared by consumers that size themselves.
-					"fixed top-(--dialog-top) left-1/2 z-50 grid max-h-(--dialog-max) w-full max-w-[calc(100%-2rem)] -translate-x-1/2 origin-top gap-4 overflow-y-auto overscroll-contain rounded-xl squircle bg-popover p-4 text-xs/relaxed text-popover-foreground shadow-modal duration-100 outline-none contain-layout [--dialog-max:calc(100dvh-var(--dialog-top)-1rem)] [--dialog-top:64px] sm:max-w-sm motion-safe:data-open:animate-in motion-safe:data-open:fade-in-0 motion-safe:data-open:zoom-in-98 motion-safe:data-closed:animate-out motion-safe:data-closed:fade-out-0 motion-safe:data-closed:zoom-out-98",
+					"fixed top-(--dialog-top) left-1/2 z-50 grid max-h-(--dialog-max) w-full max-w-[calc(100%-2rem)] -translate-x-1/2 origin-top gap-4 overflow-y-auto overscroll-contain rounded-xl bg-popover p-4 text-xs/relaxed text-popover-foreground shadow-modal duration-100 outline-none contain-layout [--dialog-max:calc(100dvh-var(--dialog-top)-1rem)] [--dialog-top:64px] sm:max-w-sm motion-safe:data-open:animate-in motion-safe:data-open:fade-in-0 motion-safe:data-open:zoom-in-98 motion-safe:data-closed:animate-out motion-safe:data-closed:fade-out-0 motion-safe:data-closed:zoom-out-98",
 					className,
 				)}
 				{...props}

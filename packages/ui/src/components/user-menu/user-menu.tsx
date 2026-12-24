@@ -5,7 +5,6 @@ import {
 	type PointerEvent,
 	type ReactNode,
 	useRef,
-	useState,
 } from "react";
 import * as format from "../../lib/format";
 
@@ -58,29 +57,20 @@ function UserMenu({
 	children,
 	className,
 	"aria-label": label = "Open account menu",
-	onBlurCapture,
 	onFocusCapture,
 	onKeyDownCapture,
 	onPointerDownCapture,
 	ref,
 	...rest
 }: Props) {
-	let [active, setActive] = useState(false);
 	let pointer = useRef(false);
 	let profile = onProfile || (handle
 		? () => window.open(`https://github.com/${handle}`, "_blank", "noopener,noreferrer")
 		: undefined);
 
 	function enter(event: FocusEvent<HTMLButtonElement>) {
-		let visible = event.currentTarget.matches(":focus-visible");
-		if (visible) pointer.current = false;
-		setActive(visible);
+		if (event.currentTarget.matches(":focus-visible")) pointer.current = false;
 		onFocusCapture?.(event);
-	}
-
-	function leave(event: FocusEvent<HTMLButtonElement>) {
-		setActive(false);
-		onBlurCapture?.(event);
 	}
 
 	function press(event: PointerEvent<HTMLButtonElement>) {
@@ -107,10 +97,9 @@ function UserMenu({
 				className={cn(
 					"group flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full select-none",
 					"transition-[scale] duration-150 ease-out will-change-transform active:scale-[0.96] data-[popup-open]:scale-[0.98] motion-reduce:scale-100 motion-reduce:transition-none",
-					"focus-visible:outline-none",
+					"-outline-offset-2",
 					className,
 				)}
-				onBlurCapture={leave}
 				onFocusCapture={enter}
 				onKeyDownCapture={key}
 				onPointerDownCapture={press}
@@ -121,13 +110,6 @@ function UserMenu({
 						{avatar && <AvatarImage src={avatar} alt={name} />}
 						<AvatarFallback className="bg-transparent">{initials(name)}</AvatarFallback>
 					</Avatar>
-					<span
-						aria-hidden="true"
-						className={cn(
-							"pointer-events-none absolute inset-0 rounded-full outline-2 outline-offset-[-2px] outline-transparent",
-							active && "outline-ring",
-						)}
-					/>
 				</span>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent

@@ -8,8 +8,7 @@
       "dom.iterable"
     ],
     "types": [
-      "vite/client",
-      "@webgpu/types"
+      "vite/client"
     ],
     "jsx": "react-jsx",
     "skipLibCheck": true

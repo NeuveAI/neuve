@@ -1,0 +1,180 @@
+/*
+ * Neuve's colours and shadows: the one place they are declared, for the desk
+ * (globals.css) and Ace (packages/ui/src/styles/neuve.css).
+ *
+ * A colour is a light-dark() pair, so an element takes the arm its
+ * `color-scheme` names and `.dark` on <html> switches the page. A shadow's two
+ * modes differ in size as well as colour, so its dark value is set in `.dark`.
+ *
+ * getPropertyValue() returns the pair as written. Script that needs a colour
+ * reads it from an element painted with the token.
+ *
+ * The hexes come from the approved design source: Main.dc.html is the canonical
+ * palette and Overview.dc.html adds the lane tokens (on-req, agt-tint*, agt-ink,
+ * sta-fill, sta-ink). They descend from neuve_effect's golden-grass (accent,
+ * suggested), hopbush (human-required) and ocean-green (agentic) scales.
+ */
+:root {
+  color-scheme: light;
+
+  --nv-bg: light-dark(#faf8f3, #141311);
+  --nv-surface: light-dark(#ffffff, #1b1a17);
+  --nv-raised: light-dark(#f3efe6, #23211e);
+  --nv-raised-2: light-dark(#eae4d6, #2c2925);
+  --nv-select: light-dark(#efeadd, #2a2723);
+  --nv-line: light-dark(#e6e0d4, #2e2b27);
+  --nv-line-2: light-dark(#eee9df, #262420);
+  /* dashed edge of transient/unsaved margin items; ≥3:1 on bg and surface */
+  --nv-line-strong: light-dark(#8f887b, #6f6a60);
+  /* amber status dot, e.g. live updates reconnecting */
+  --nv-warn: light-dark(#b7791f, #e2b04a);
+  /* stuck file header */
+  --nv-shadow-stuck: 0 1px 0 #e6e0d4, 0 8px 18px -10px rgba(28, 26, 22, 0.22);
+  /* Delivery dial thumb (Delivery.dc.html). */
+  --nv-shadow-thumb:
+    0 0 0 1px rgba(28, 26, 22, 0.06), 0 1px 3px rgba(28, 26, 22, 0.14);
+  /* skeleton bars for diff rows not yet painted */
+  --nv-skel: light-dark(#ede8dd, #262420);
+  /* Range tint when a jump lands: lower in dark so muted code text keeps its
+     contrast while a static (reduced-motion) tint stays. */
+  --nv-land: light-dark(rgba(226, 202, 94, 0.42), rgba(226, 202, 94, 0.2));
+  /* lines a hovered marker is about */
+  --nv-lit: light-dark(rgba(226, 202, 94, 0.3), rgba(226, 202, 94, 0.18));
+  /* The open and selection tint (a marker's card, an engaged pin's number
+     cells, selected lines): kept above --nv-lit so open reads stronger than
+     hover, and lower in dark so code text and line numbers keep ≥4.55:1. */
+  --nv-range-strong: light-dark(
+    color-mix(in oklab, var(--nv-accent) 28%, transparent),
+    color-mix(in oklab, var(--nv-accent) 21%, transparent)
+  );
+  --nv-ink: light-dark(#1c1a16, #edeae3);
+  --nv-ink-2: light-dark(#45413a, #c9c4b8);
+  --nv-muted: light-dark(#6b665c, #9c968a);
+  --nv-faint: light-dark(#9a9488, #6f6a60);
+
+  --nv-add-bg: light-dark(#eaf6ee, #15281c);
+  --nv-add-num: light-dark(#ddf0e3, #1a3323);
+  --nv-add-fg: light-dark(#156b42, #74d7a0);
+  /* Line numbers are text (read, and used to select lines): ≥4.5:1 on
+     their cells plain, hint-tinted, engaged, landed and selected,
+     and still quieter than code. */
+  --nv-ln: light-dark(#6c665c, #b2aea6);
+  --nv-ln-select: light-dark(#6f5717, #ebd787);
+  --nv-add-ln: light-dark(#35684a, #a4cdb2);
+  --nv-del-bg: light-dark(#fcedeb, #2d1a18);
+  --nv-del-num: light-dark(#f7deda, #3a201d);
+  --nv-del-fg: light-dark(#a1352a, #ffa49b);
+  --nv-del-ln: light-dark(#8f443b, #e0b1ac);
+  --nv-hunk: light-dark(#fbfaf6, #1e1c19);
+  --nv-expand: light-dark(#f6f3ec, #211f1b);
+
+  --nv-syn-kw: light-dark(#8e265f, #efa0d3);
+  --nv-syn-st: light-dark(#0c6944, #8fdcb2);
+  --nv-syn-fn: light-dark(#1f4f8f, #9dbdf2);
+  /* ≥4.5:1 on add, del and context rows: plain, hint-tinted, landed. */
+  --nv-syn-cm: light-dark(#655f56, #bdbab2);
+  --nv-syn-nu: light-dark(#845617, #e8cf70);
+  --nv-syn-id: light-dark(#1c1a16, #edeae3);
+  --nv-syn-pl: light-dark(#45413a, #c9c4b8);
+
+  --nv-req: light-dark(#c63d8e, #e680c5);
+  --nv-req-fg: light-dark(#ac2973, #efb1dc);
+  --nv-req-tint: light-dark(#fce8f7, #3a1a2e);
+  --nv-req-tint-2: light-dark(#f6d4ec, #4a2139);
+  --nv-req-ink: light-dark(#8e265f, #f6d4ec);
+  --nv-on-req: light-dark(#ffffff, #2a0f1f);
+  --nv-sug: light-dark(#ad7c1c, #e2ca5e);
+  --nv-sug-fg: light-dark(#8b5b18, #ece09a);
+  --nv-sug-tint: light-dark(#f5f0ca, #332a10);
+  --nv-sug-tint-2: light-dark(#ece09a, #45391a);
+  --nv-sug-ink: light-dark(#734a20, #f5f0ca);
+  --nv-agt: light-dark(#148252, #44be82);
+  --nv-agt-fg: light-dark(#0c6944, #8fdcb2);
+  --nv-agt-tint: light-dark(#edfcf2, #132a1e);
+  --nv-agt-tint-2: light-dark(#b3e8c8, #1f4a33);
+  --nv-agt-ink: light-dark(#0a452e, #d7f4e1);
+  --nv-sta: light-dark(#78736a, #9a9488);
+  --nv-sta-fill: light-dark(#e6e0d4, #2e2b27);
+  --nv-sta-ink: light-dark(#45413a, #c9c4b8);
+
+  --nv-accent: light-dark(#d2a62b, #e2ca5e);
+  --nv-accent-hover: light-dark(#d7b33a, #ecd878);
+  --nv-accent-ink: light-dark(#3a200d, #2a1a08);
+  /* The keyboard focus ring: ≥3:1 on every surface a ring sits on (paper,
+     surface, raised, chip tints, tinted and selected rows, the read-only
+     band; WCAG 1.4.11). Accent hue, a step darker than --nv-engaged-ring. */
+  --nv-focus: light-dark(#866400, #e2ca5e);
+  /* The ring on inverse surfaces, dark in both themes (the dock, the
+     new-commit notice, the capture player): the dark theme's focus value. */
+  --nv-focus-inverse: #e2ca5e;
+  --nv-open-line: light-dark(#e2ca5e, #8b6e1e);
+  /* An engaged marker's range outline: ≥3:1 on add, del and context rows,
+     tinted or not (WCAG 1.4.11). */
+  --nv-engaged-ring: light-dark(#946f00, #c9a83a);
+
+  --nv-dock: light-dark(#1c1a16, #2c2925);
+  --nv-dock-fg: light-dark(#faf8f3, #edeae3);
+  --nv-dock-muted: light-dark(#b3ac9e, #a8a195);
+  --nv-dock-hover: light-dark(#2d2a25, #38342f);
+  --nv-dock-line: light-dark(#3a362f, #45403a);
+  /* Decided-state badges on the dock, which is dark in both themes */
+  --nv-dock-ok: #8fdcb2;
+  --nv-dock-ok-tint: rgb(68 190 130 / 0.22);
+  --nv-dock-req: #efb1dc;
+  --nv-dock-req-tint: rgb(230 128 197 / 0.22);
+
+  /* In dark, a visible step from the surface, as in light. */
+  --nv-ro-bg: light-dark(#f4f1ea, #262420);
+  --nv-ro-row: light-dark(#f4f1ea, #262420);
+  --nv-ro-add: light-dark(#ece8df, #2e2b27);
+  --nv-ro-del: light-dark(#efebe4, #2b2925);
+  /* ≥4.5:1 on the read-only backgrounds: the state reads through its
+     background and grayscale syntax, not low-contrast text. */
+  --nv-ro-ink: light-dark(#6c675f, #97928b);
+
+  --nv-peek-bg: light-dark(#1c1a16, #edeae3);
+  --nv-peek-fg: light-dark(#faf8f3, #1b1a17);
+  --nv-shadow-card:
+    0 0 0 1px rgba(28, 26, 22, 0.06), 0 12px 32px rgba(28, 26, 22, 0.14);
+  --nv-shadow-dock:
+    0 0 0 1px rgba(28, 26, 22, 0.08), 0 16px 40px rgba(28, 26, 22, 0.2);
+  /* The rest dock's shadow as a drop-shadow filter: it follows
+     the dock's body and the delivery glyph's extension as one shape. */
+  --nv-dock-ring: light-dark(rgba(28, 26, 22, 0.16), rgba(255, 255, 255, 0.16));
+  --nv-dock-drop: light-dark(rgba(28, 26, 22, 0.2), rgba(0, 0, 0, 0.6));
+  --nv-shadow-peek: 0 8px 24px rgba(0, 0, 0, 0.18);
+  --nv-scrim: light-dark(rgba(28, 26, 22, 0.18), rgba(0, 0, 0, 0.45));
+
+  /* Capture mini-player: always a dark media surface, in both themes. */
+  --nv-player-bg: #0e0d0c;
+  --nv-player-fg: #edeae3;
+  --nv-player-ink: #141311;
+  --nv-player-muted: #b3ac9e;
+  --nv-player-badge: #3a1a2e;
+  --nv-player-badge-fg: #f6d4ec;
+  --nv-player-progress: #e2ca5e;
+
+  /* Outline of cards, chips and quiet buttons. */
+  --nv-edge: light-dark(#d6cebd, #45403a);
+  /* Outline of a field, checkbox, radio or switch, and a scrollbar's thumb:
+     ≥3:1 on paper, surface and raised (WCAG 1.4.11). */
+  --nv-control: light-dark(#8f887b, #7a7468);
+  /* Text on a solid --nv-del-fg. */
+  --nv-on-del: light-dark(#ffffff, #141311);
+  /* A merged pull request. */
+  --nv-merged: light-dark(#6b3fa0, #b795ec);
+  /* What is the reader's own: a message that names them, their reactions. */
+  --nv-own: light-dark(#dfe9dc, #1f2d23);
+}
+
+.dark {
+  color-scheme: dark;
+
+  --nv-shadow-stuck: 0 1px 0 #2e2b27, 0 10px 20px -10px rgba(0, 0, 0, 0.7);
+  --nv-shadow-thumb:
+    0 0 0 1px rgba(255, 255, 255, 0.08), 0 1px 3px rgba(0, 0, 0, 0.5);
+  --nv-shadow-card:
+    0 0 0 1px rgba(255, 255, 255, 0.07), 0 16px 40px rgba(0, 0, 0, 0.55);
+  --nv-shadow-dock:
+    0 0 0 1px rgba(255, 255, 255, 0.08), 0 16px 40px rgba(0, 0, 0, 0.6);
+}

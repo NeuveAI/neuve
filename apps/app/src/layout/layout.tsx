@@ -263,7 +263,7 @@ function Blank(
 	if (item.kind === "blank") {
 		return (
 			<div className="flex h-full min-h-0 items-center justify-center px-4 contain-content">
-				<div className="scrollbar-muted flex max-h-full min-w-0 flex-col overflow-y-auto py-2 contain-style">
+				<div className="flex max-h-full min-w-0 flex-col overflow-y-auto py-2 contain-style">
 					{choices.map((choice) => {
 						const Icon = ICONS[choice];
 						return (
@@ -314,7 +314,7 @@ function Add({ choices, onAdd }: { choices: Choice[]; onAdd: (choice: Choice) =>
 			<DropdownMenuContent
 				align="start"
 				sideOffset={6}
-				className="scrollbar-muted max-h-80 w-56 overflow-y-auto"
+				className="max-h-80 w-56 overflow-y-auto"
 			>
 				<DropdownMenuGroup>
 					{choices.map((choice) => {
@@ -362,7 +362,7 @@ function More({
 			<DropdownMenuContent
 				align="end"
 				sideOffset={6}
-				className="scrollbar-muted max-h-80 w-56 overflow-y-auto"
+				className="max-h-80 w-56 overflow-y-auto"
 			>
 				<DropdownMenuGroup>
 					{pane.tabs.map((id) => {
@@ -540,7 +540,7 @@ function Tab({
 			data-layout-pane={pane}
 			data-active={selected || undefined}
 			data-dragging={dragging || undefined}
-			className={`relative flex h-8 max-w-40 shrink-0 touch-none items-center gap-1.5 border-r border-border pr-3 pl-3 text-xs font-medium text-muted-foreground outline-none contain-style touch:pr-1 data-active:bg-background data-active:text-foreground data-focus-ring:ring-2 data-focus-ring:ring-ring data-focus-ring:ring-inset ${
+			className={`relative flex h-8 max-w-40 shrink-0 touch-none items-center gap-1.5 border-r border-border pr-3 pl-3 text-xs font-medium text-muted-foreground contain-style touch:pr-1 data-active:bg-background data-active:text-foreground -outline-offset-2 outline-ring data-focus-ring:outline-2 data-focus-ring:outline-solid ${
 				flat ? "cursor-default" : "cursor-default data-dragging:cursor-grabbing"
 			}`}
 			onClick={(event) => {
@@ -591,7 +591,7 @@ function Tab({
 							type="button"
 							aria-label={`Close ${item.name}`}
 							tabIndex={-1}
-							className="group/x absolute top-1/2 left-[19px] inline-flex size-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center opacity-100 transition-opacity duration-150 notouch:opacity-0 notouch:group-hover/tab:opacity-100 group-has-focus-visible/tab:opacity-100"
+							className="group/x absolute top-1/2 left-[19px] inline-flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center opacity-100 transition-opacity duration-150 notouch:opacity-0 notouch:group-hover/tab:opacity-100 group-has-focus-visible/tab:opacity-100"
 							onPointerDown={(event) => event.stopPropagation()}
 							onClick={(event) => {
 								event.preventDefault();

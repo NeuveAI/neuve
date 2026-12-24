@@ -370,7 +370,7 @@ function Panel({ scene, onAction }: { scene: Scene; onAction: (text: string) => 
 	);
 	return (
 		<figure className="flex min-w-0 flex-col gap-2">
-			<figcaption className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+			<figcaption className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
 				{scene.label}
 			</figcaption>
 			<div
@@ -488,7 +488,7 @@ function Questions() {
 			<div className="grid gap-6" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 640px), 1fr))" }}>
 				{cases.map((item) => (
 					<figure key={item.label} className="flex min-w-0 flex-col gap-2">
-						<figcaption className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+						<figcaption className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
 							{item.label}
 						</figcaption>
 						<QuestionView id={item.label} count={item.count} requester="the agent" form={item.form} />

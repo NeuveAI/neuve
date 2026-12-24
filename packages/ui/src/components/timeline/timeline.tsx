@@ -119,7 +119,7 @@ let ids = new WeakMap<Block, string>();
 let seq = 0;
 /** How far the floating toolbar overlaps the top edge of the message bubble. */
 const OVERLAP = 10;
-const TOOLBAR_HEIGHT = 26;
+const TOOLBAR_HEIGHT = 30;
 /** Sticky top offset for long Ace turns — matches the avatar's `sticky top-3`. */
 const STICKY_TOP = 12;
 const VIEWPORT_PAD = 8;
@@ -374,7 +374,7 @@ function AgentWorkingItemView(
 
 function workingClass(collapsed: boolean, open: boolean, settling: boolean) {
 	return cn(
-		"flex min-w-0 flex-col rounded-2xl squircle border border-border",
+		"flex min-w-0 flex-col rounded-2xl border border-border",
 		collapsed && "text-muted-foreground transition-colors duration-150",
 		collapsed && !open && "hover:bg-muted/60 hover:text-foreground",
 		collapsed && open && !settling && "timeline-working-context-open",
@@ -533,7 +533,7 @@ function CatchUp({ missed, summary, onShow, onDismiss }: CatchUpProps) {
 								onClick={() => onShow(mention.index)}
 								className="flex w-full min-w-0 items-baseline gap-2 rounded-md px-1.5 py-1 text-left hover:bg-muted"
 							>
-								<span className="shrink-0 rounded-full bg-accent px-1.5 text-[0.6875rem] font-medium leading-4 text-accent-foreground">
+								<span className="shrink-0 rounded-full bg-accent px-1.5 text-2xs font-medium text-accent-foreground">
 									@
 								</span>
 								<span className="min-w-0 truncate">
@@ -585,7 +585,7 @@ function CatchUp({ missed, summary, onShow, onDismiss }: CatchUpProps) {
 
 function codeSpans(text: string) {
 	return text.split(/`([^`]+)`/).map((part, i) =>
-		i % 2 ? <code key={i} className="font-mono text-[0.92em]">{part}</code> : part
+		i % 2 ? <code key={i} className="font-mono">{part}</code> : part
 	);
 }
 
@@ -892,7 +892,7 @@ function GroupAvatar({ props, state }: GroupRender) {
 					<div
 						data-slot="timeline-avatar-initials"
 						aria-hidden
-						className="grid place-items-center rounded-full sticky top-3 bg-muted text-[11px] font-medium text-muted-foreground select-none"
+						className="grid place-items-center rounded-full sticky top-3 bg-muted text-xs font-medium text-muted-foreground select-none"
 						style={{ inlineSize: AVATAR, blockSize: AVATAR, marginBlockStart: AVATAR_NUDGE }}
 					>
 						{initials(label)}
@@ -944,23 +944,23 @@ function GroupByline({ state }: { state: GroupState }) {
 							</bdi>
 						)}
 					{credit && (
-						<bdi className="min-w-0 truncate text-[0.625rem]" title={credit}>
+						<bdi className="min-w-0 truncate text-xs" title={credit}>
 							{credit}
 						</bdi>
 					)}
 					{agent && (
 						<span
-							className="min-w-0 truncate text-[0.625rem] font-medium"
+							className="min-w-0 truncate text-xs font-medium"
 							style={{ color: tone }}
 							title={agent}
 						>
 							{agent}
 						</span>
 					)}
-					<span className="shrink-0 text-[0.625rem]" title={title}>
+					<span className="shrink-0 text-xs" title={title}>
 						{date}
 					</span>
-					{edit && <span className="shrink-0 text-[0.625rem]" title={editTitle}>{edit}</span>}
+					{edit && <span className="shrink-0 text-xs" title={editTitle}>{edit}</span>}
 				</div>
 			)}
 		</>
@@ -1012,7 +1012,7 @@ function GroupTurn({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 						{toolbar(turn.final.uid, content, true)}
 						<div className="flex flex-col" style={{ gap: REACTION_GAP }}>
 							<div
-								className="rounded-2xl squircle bg-muted"
+								className="rounded-2xl bg-muted"
 								style={{
 									"--code-outset": `${CODE_OUTSET}px`,
 									padding: `${BUBBLE_PAD_Y}px ${BUBBLE_PAD_X}px`,
@@ -1130,7 +1130,7 @@ function GroupRows({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 						{toolbar(uid, wide)}
 						<div
 							className={cn(
-								"relative rounded-2xl squircle",
+								"relative rounded-2xl",
 								prev && !prevHasReact && (mine ? "rounded-tr-none" : "rounded-tl-none"),
 								prev && !self && !above && fit <= prev.fit && !prevHasReact
 									&& (mine ? "rounded-tl-none" : "rounded-tr-none"),
@@ -1175,7 +1175,7 @@ function GroupRows({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 							{stamp && (
 								<span
 									className={cn(
-										"absolute bottom-1 whitespace-nowrap text-[0.625rem] text-muted-foreground",
+										"absolute bottom-1 whitespace-nowrap text-xs text-muted-foreground",
 										mine ? "right-full mr-1.5" : "left-full ml-1.5",
 									)}
 									title={stamp.title}
@@ -1754,7 +1754,7 @@ function Timeline(input: TimelineProps) {
 				onClickCapture={onClick}
 				onPointerEnter={onEnter}
 				onPointerMove={onMove}
-				className={cn(className, "scrollbar-muted")}
+				className={className}
 				style={style}
 				{...props}
 			>
@@ -1768,7 +1768,7 @@ function Timeline(input: TimelineProps) {
 						return (
 							<div
 								className={cn(
-									"utils:max-width flex min-w-0 items-center overflow-hidden text-[0.6875rem] leading-4 text-muted-foreground",
+									"utils:max-width flex min-w-0 items-center overflow-hidden text-xs text-muted-foreground",
 									first ? "justify-center" : "gap-2",
 								)}
 								style={{
@@ -1789,7 +1789,7 @@ function Timeline(input: TimelineProps) {
 							<div
 								role="separator"
 								aria-label="New messages"
-								className="utils:max-width flex items-center gap-2 text-[0.6875rem] leading-4 font-medium"
+								className="utils:max-width flex items-center gap-2 text-xs font-medium"
 								style={{ paddingInline: PAD, blockSize: DAY_HEIGHT }}
 							>
 								<div className="h-px min-w-2 flex-1 bg-accent" />
