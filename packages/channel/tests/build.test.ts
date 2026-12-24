@@ -2234,7 +2234,7 @@ test.each(["before", "after"] as const)("with isolates, a second landing records
 	}
 });
 
-test.each(["with", "without"] as const)("with isolates, a moved plan keeps the original lane and merges %s a lane snapshot", async saved => {
+test.each(["sandbox", "host", "worktree", "none"] as const)("with isolates, a moved plan keeps the original branch for a worktree or draft (%s)", async saved => {
 	const doors = door();
 	let reviewed: string | undefined;
 	const { run, pulls } = await setupPulls({
@@ -2274,13 +2274,15 @@ test.each(["with", "without"] as const)("with isolates, a moved plan keeps the o
 	const draft = pulls.get(branch)!;
 	await finishLaneReview(run, reviewer, branch, previous, head);
 	await until(() => !draft.isDraft);
-	const snapshot = `refs/neuve/snapshots/${plan.branch}`;
-	if (saved === "with") git(fixture.project, "update-ref", snapshot, head);
+	const snapshot = `refs/neuve/${saved === "host" ? "host-snapshots" : "snapshots"}/${plan.branch}`;
+	if (saved === "worktree") git(fixture.project, "worktree", "add", "-q", plan.path, plan.branch);
+	else if (saved !== "none") git(fixture.project, "update-ref", snapshot, head);
 	await fixture.request({ op: "build-merge", author: OWNER, build, number: draft.number, head });
 	expect(draft.state).toBe("MERGED");
 	expect(git(fixture.project, "for-each-ref", "--format=%(objectname)", ref).trim())
-		.toBe(saved === "with" ? head : "");
-	if (saved === "with") expect(git(fixture.project, "rev-parse", snapshot).trim()).toBe(head);
+		.toBe(saved !== "none" ? head : "");
+	if (saved === "worktree") expect(git(plan.path, "rev-parse", "HEAD").trim()).toBe(head);
+	else if (saved !== "none") expect(git(fixture.project, "rev-parse", snapshot).trim()).toBe(head);
 });
 
 test("with isolates, a landing whose branch was not passed on to the isolates passes it on when asked again", async () => {

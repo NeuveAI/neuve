@@ -9,7 +9,7 @@ import {
 import { z } from "zod";
 import type { Channel } from "./channel";
 import type { Admission } from "./extensions";
-import type { WorktreeSource } from "./external-lanes";
+import { laneSnapshots, type WorktreeSource } from "./external-lanes";
 import { forkPoint, type GitCommand } from "./git";
 import { LanesDoc } from "./lanes";
 import { failure, type Log } from "./log";
@@ -751,14 +751,17 @@ export class Builds {
 				const ref = `refs/heads/${branch}`;
 				const tip = await git(["rev-parse", "--verify", ref]);
 				if (isolates) {
-					// An isolated lane is only a branch; it goes once the merge holds all of it and its isolate left nothing behind.
 					if (chat === undefined || !torn.has(chat) || tip.status !== 0) continue;
 					if ((await git(["merge-base", "--is-ancestor", tip.stdout.trim(), head])).status !== 0) {
 						this.log("warn", "build.lane.kept", { branch, path, reason: "The lane branch holds commits the merge does not." });
 						continue;
 					}
-					if ((await git(["rev-parse", "--verify", "--quiet", `refs/neuve/snapshots/${branch}`])).status === 0) {
-						this.log("warn", "build.lane.kept", { branch, path, reason: "Its isolate's work waits in a snapshot of the lane." });
+					// An interrupted move to the host can leave a checkout or draft. Only the bare ref name rules out both.
+					const refs = Object.values(laneSnapshots(lane, branch)).filter(ref => ref !== undefined);
+					const listed = await git(["for-each-ref", "--format=%(refname) %(worktreepath)", ref, ...refs]);
+					if (listed.status !== 0 || listed.stdout.trim() !== ref) {
+						const reason = listed.status !== 0 ? "Could not check the lane's worktree and snapshots." : "The lane still has a worktree or a saved draft.";
+						this.log("warn", "build.lane.kept", { branch, path, reason });
 						continue;
 					}
 				} else if (tip.status !== 0 || tip.stdout.trim() !== head) {
