@@ -742,7 +742,7 @@ test("starting a reviewer after a push opens the draft before either agent's run
 	const run = await setup({
 		pulls: {
 			repo: "owner/project",
-			prune: (path, branch) => pruneMerged(project, path, branch, new Set()),
+			prune: (path, branch) => pruneMerged(scratchEnv(project, dirname(project)), path, branch, new Set()),
 			async git(args) {
 				return { status: 0, stdout: git(project, ...args), stderr: "" };
 			},
@@ -808,7 +808,7 @@ async function setupPulls(options?: NonNullable<Parameters<typeof setup>[0]> & {
 		...options,
 		pulls: {
 			repo,
-			prune: (path, branch) => pruneMerged(project, path, branch, options?.supplied ?? new Set()),
+			prune: (path, branch) => pruneMerged(scratchEnv(project, dirname(project)), path, branch, options?.supplied ?? new Set()),
 			async git(args) {
 				const result = Bun.spawnSync(["git", "-C", project, ...args], { stdout: "pipe", stderr: "pipe" });
 				return { status: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
@@ -1894,7 +1894,7 @@ test.each(["skip-worktree", "assume-unchanged"])("merging keeps a plan worktree 
 	expect(git(run.fixture.project, "rev-parse", plan.branch).trim()).toBe(head);
 });
 
-test.each(["sparse", "nested", "supplied", "missing", "pruned", "draft", "moved", "transferred"])("merging checks a plan worktree before removing it (%s)", async scenario => {
+test.each(["sparse", "nested", "supplied", "missing", "pruned", "draft", "moved", "transferred", "staged", "index.lock", "no index", "merge"])("merging checks a plan worktree before removing it (%s)", async scenario => {
 	const supplied = new Set<string>();
 	const github = await setupPulls({ supplied });
 	const { run } = github;
@@ -1916,16 +1916,35 @@ test.each(["sparse", "nested", "supplied", "missing", "pruned", "draft", "moved"
 		git(child, "commit", "-qm", "only here", "--allow-empty");
 	}
 	expect(git(plan.path, "status", "--porcelain")).toBe("");
+	const relocated = ["staged", "index.lock", "no index", "merge"].includes(scenario);
+	if (relocated) {
+		const admin = git(plan.path, "rev-parse", "--absolute-git-dir").trim();
+		if (scenario === "staged") {
+			await writeFile(join(plan.path, "README.md"), "staged");
+			git(plan.path, "add", "README.md");
+			await writeFile(join(plan.path, "README.md"), "later");
+		}
+		if (scenario === "index.lock") await writeFile(join(admin, "index.lock"), "");
+		if (scenario === "no index") await fs.rename(join(admin, "index"), join(admin, "saved-index"));
+		if (scenario === "merge") await writeFile(join(admin, "MERGE_HEAD"), head + "\n");
+		await fs.rename(plan.path, plan.path + "-moved");
+	}
 	if (scenario === "missing") await fs.rm(plan.path, { recursive: true });
 	if (scenario === "pruned" || scenario === "draft") git(run.fixture.project, "worktree", "remove", plan.path);
 	if (scenario === "draft") git(run.fixture.project, "update-ref", `refs/neuve/host-snapshots/${plan.branch}`, head);
 	if (scenario === "moved") git(run.fixture.project, "worktree", "move", plan.path, plan.path + "-moved");
 	await run.fixture.request({ op: "build-merge", author: OWNER, build, number: pull.number, head });
 	const present = ["nested", "supplied", "transferred"].includes(scenario);
-	const kept = present || scenario === "draft" || scenario === "moved";
+	const kept = present || relocated || scenario === "draft" || scenario === "moved";
 	expect((await fs.stat(plan.path).catch(() => undefined))?.isDirectory() ?? false).toBe(present);
 	const checkouts = git(run.fixture.project, "worktree", "list", "--porcelain");
-	expect(checkouts.includes(`worktree ${plan.path}\n`)).toBe(present);
+	expect(checkouts.includes(`worktree ${plan.path}\n`)).toBe(present || relocated);
+	if (scenario === "staged") {
+		const moved = plan.path + "-moved";
+		git(run.fixture.project, "worktree", "repair", moved);
+		expect(git(moved, "show", ":README.md")).toBe("staged");
+		expect(await readFile(join(moved, "README.md"), "utf8")).toBe("later");
+	}
 	if (scenario === "moved") expect(checkouts).toContain(`worktree ${plan.path}-moved\n`);
 	expect(!!git(run.fixture.project, "branch", "--list", plan.branch)).toBe(kept);
 	const assignments = (await run.harness.snapshot(LanesDoc, context))!.lanes;

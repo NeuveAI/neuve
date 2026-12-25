@@ -2,9 +2,11 @@ import { existsSync } from "node:fs";
 import { lstat, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { apply } from "@earendil-works/chord/delta";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { BuildsDoc } from "@ace/channel";
-import { LanesDoc, lanePlans, planAssignments } from "@ace/channel/external-lanes";
+import { checkMissingWorktree, LanesDoc, lanePlans, planAssignments } from "@ace/channel/external-lanes";
 import { readAsItStandsAsync } from "@neuve/records-core/read-only";
 import { SharedWork } from "@neuve/records-core/shared-work";
 import { z } from "zod";
@@ -53,7 +55,8 @@ export async function checkRemoval(project: string, path: string, branch: string
 }
 
 /** A merged plan may prune only its own clean checkout. The caller retains the branch and mapping on refusal. */
-export async function pruneMerged(project: string, path: string, branch: string, supplied: Set<string>) {
+export async function pruneMerged(env: ExecutionEnv, path: string, branch: string, supplied: Set<string>) {
+	const project = env.cwd;
 	try {
 		if (supplied.has(path)) throw new Error("Another channel uses this worktree.");
 		const missing = await lstat(path).then(() => false, error => error.code === "ENOENT");
@@ -61,8 +64,7 @@ export async function pruneMerged(project: string, path: string, branch: string,
 			const registration = (await gitWorktrees(project)).find(tree => tree.path === path);
 			if (!registration) return { status: 0, stdout: "", stderr: "" };
 			if (registration.branch !== branch || registration.locked) throw new Error("The plan’s worktree registration changed or is locked.");
-			// A disconnected drive is not evidence that the checkout was deleted.
-			await realpath(dirname(path));
+			await checkMissingWorktree(env, path, branch, BACKGROUND_CONTEXT);
 		} else await checkRemoval(project, path, branch);
 		return await git(project, ["worktree", "remove", "--", path], ["status.showUntrackedFiles=normal"]);
 	} catch (error) {

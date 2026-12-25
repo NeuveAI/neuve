@@ -206,7 +206,7 @@ export async function openChannel(options: Options, stateDirectory: string, isol
 		...(isolates ? { isolates } : {}),
 		...(repo ? { pulls: {
 			repo, gh: runGh,
-			prune: (path, branch) => pruneMerged(place.project, path, branch, catalog.storageChannels().supplied),
+			prune: (path, branch) => pruneMerged(place.env(place.project), path, branch, catalog.storageChannels().supplied),
 			// Do not let status.showUntrackedFiles=no hide work from a merged plan's lane removal.
 			git: args => git(place.project, args, ["protocol.ext.allow=never", "status.showUntrackedFiles=normal"]),
 		} } : {}),

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
@@ -383,6 +383,23 @@ test("Plan can read its existing snapshot and keep its Diff base after archive",
 	expect(await cwd(run)).toBe(path);
 	expect((await run.fixture.request<Changes>({ op: "changes" })).against).toBe("refs/heads/main");
 	await watch.stop();
+});
+
+test("reopening a moved worktree leaves its staged version available for Git repair", async () => {
+	const { fixture } = await setup();
+	const { project, lanes } = fixture;
+	const place = { project, lanes, name: "one", env: (dir: string) => scratchEnv(dir, fixture.root) };
+	const { path, branch } = await buildWorktree(place, "draft", context);
+	await writeFile(join(path, "README.md"), "staged");
+	git(path, "add", "README.md");
+	await writeFile(join(path, "README.md"), "edited again");
+	const moved = path + "-moved";
+	await rename(path, moved);
+	await expect(buildWorktree(place, "draft", context, undefined, { path })).rejects.toThrow("git worktree repair");
+	git(project, "worktree", "repair", moved);
+	expect(git(moved, "branch", "--show-current").trim()).toBe(branch);
+	expect(git(moved, "show", ":README.md")).toBe("staged");
+	expect(await readFile(join(moved, "README.md"), "utf8")).toBe("edited again");
 });
 
 test("a later turn restores a chat lane deleted outside Git", async () => {
