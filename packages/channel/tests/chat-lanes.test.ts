@@ -424,6 +424,18 @@ test("a clean lane reopens from a linked project with explicit bare repositories
 	}
 });
 
+test.each(["locked", "detached"])("a missing %s checkout needs its folder back before the chat can resume", async state => {
+	const { fixture } = await setup();
+	const { project, lanes } = fixture;
+	const place = { project, lanes, name: "one", env: (dir: string) => scratchEnv(dir, fixture.root) };
+	const { path } = await buildWorktree(place, "draft", context);
+	if (state === "locked") git(project, "worktree", "lock", path);
+	else git(path, "switch", "--detach");
+	await rm(path, { recursive: true });
+	await expect(buildWorktree(place, "draft", context, undefined, { path })).rejects.toThrow(/Reconnect.*git worktree list/);
+	expect(git(project, "worktree", "list", "--porcelain")).toContain(`worktree ${path}\n`);
+});
+
 test("reopening a missing worktree preserves local submodule history in its registration", async () => {
 	const { fixture } = await setup();
 	const { project, lanes } = fixture;
@@ -449,6 +461,8 @@ test.each(["index.lock", "refs/worktree/pending/new.lock", "reftable/tables.list
 	const ref = "refs/worktree/kept";
 	const commit = git(path, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "private work").trim();
 	git(path, "update-ref", ref, commit);
+	const blob = git(path, "rev-parse", "HEAD:README.md").trim();
+	git(path, "update-ref", "refs/worktree/second", blob);
 	const lock = join(dir, file);
 	await mkdir(join(lock, ".."), { recursive: true });
 	await writeFile(lock, "pending");
@@ -459,13 +473,17 @@ test.each(["index.lock", "refs/worktree/pending/new.lock", "reftable/tables.list
 	await rm(file.startsWith("reftable/") ? join(lock, "..") : lock, { recursive: true });
 	const source = `worktrees/${basename(dir)}/${ref}`;
 	await expect(reopen()).rejects.toThrow(`git branch saved '${source}'`);
+	const other = `worktrees/${basename(dir)}/refs/worktree/second`;
+	await expect(reopen()).rejects.toThrow(`git tag saved-2 '${other}'`);
 	git(project, "branch", "saved", source);
+	git(project, "tag", "saved-2", other);
 	git(project, "worktree", "remove", "--", path);
 	expect(await reopen()).toMatchObject({ path, branch });
 	expect(git(project, "rev-parse", "saved").trim()).toBe(commit);
+	expect(git(project, "rev-parse", "saved-2").trim()).toBe(blob);
 });
 
-test("a missing checkout during a merge tells the chat how to recover without changing the project", async () => {
+test.each([false, true])("a missing checkout during a merge gives recovery steps without changing the project (autostash %s)", async stash => {
 	const { fixture } = await setup();
 	const { project, lanes } = fixture;
 	fixture.script(fauxAssistantMessage("Ready"));
@@ -476,15 +494,22 @@ test("a missing checkout during a merge tells the chat how to recover without ch
 		git(dir, "commit", "-qam", "different edits");
 	}
 	const head = git(path, "rev-parse", "HEAD");
-	expect(() => git(path, "merge", git(project, "rev-parse", "HEAD").trim())).toThrow();
+	const dir = git(path, "rev-parse", "--absolute-git-dir").trim();
+	if (stash) await writeFile(join(path, "README.md"), "set aside");
+	expect(() => git(path, "merge", "--autostash", git(project, "rev-parse", "HEAD").trim())).toThrow();
 	expect(git(path, "rev-parse", "--verify", "MERGE_HEAD")).toBeTruthy();
 	await writeFile(join(project, "README.md"), "unsaved");
 	await rm(path, { recursive: true });
-	await expect(ask(fixture)).rejects.toThrow(/MERGE_HEAD.*reconnect.*git worktree remove --/);
+	if (stash) {
+		const source = `worktrees/${basename(dir)}/MERGE_AUTOSTASH`;
+		await expect(ask(fixture)).rejects.toThrow(`git branch saved '${source}'`);
+		git(project, "branch", "saved", source);
+	} else await expect(ask(fixture)).rejects.toThrow(/MERGE_HEAD.*reconnect.*git worktree remove --/);
 	git(project, "worktree", "remove", "--", path);
 	fixture.script(fauxAssistantMessage("Back"));
 	await ask(fixture);
 	expect(git(path, "rev-parse", "HEAD")).toBe(head);
+	if (stash) expect(git(project, "show", "saved:README.md").trim()).toBe("set aside");
 	expect(await readFile(join(project, "README.md"), "utf8")).toBe("unsaved");
 });
 

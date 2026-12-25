@@ -69,11 +69,26 @@ export class NestedRepository extends Error {}
 export async function checkRemoval(project: string, path: string, branch: string) {
 	await verifyWorktree(project, path, branch);
 	const hidden = await hiddenEdits(path, true);
-	// Git can omit a nested repository inside an ignored folder or a folder with tracked files.
-	const nested = Bun.spawn(["find", ".", "-mindepth", "2", "-iname", ".git", "-print", "-quit"], { cwd: path, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
-	if (await nested.exited !== 0) throw new Error("The worktree could not be inspected, so it was kept.");
-	const found = (await new Response(nested.stdout).text()).trim();
-	if (found) throw new NestedRepository(`This worktree holds a nested repository at ${dirname(join(path, found))}. Back up local files and commits. For a download, follow your package manager’s removal instructions and check that the folder is gone.`);
+	// A checkout elsewhere can keep its Git directory inside an ignored folder in this lane.
+	const nested = Bun.spawn(["find", ".", "-mindepth", "2", "(", "-iname", ".git", "-prune", "-o", "-name", "HEAD", ")", "-print0"], { cwd: path, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+	const markers = await new Response(nested.stdout).text();
+	if (await nested.exited !== 0 || markers.includes("\uFFFD")) throw new Error("The worktree could not be inspected, so it was kept.");
+	for (const marker of markers.split("\0")) {
+		if (!marker) continue;
+		const dir = dirname(join(path, marker));
+		if (marker.endsWith("/HEAD")) {
+			const entries = await readdir(dir);
+			if (!entries.includes("objects") || !entries.includes("refs")) continue;
+			// A bare package cache is disposable only if ignored and no checkout depends on it.
+			const config = join(dir, "config");
+			if (!entries.includes("worktrees") && entries.includes("config") && (await lstat(config)).isFile()
+				&& (await git(path, ["check-ignore", "-q", "--", dirname(marker) + "/"])).status === 0) {
+				const bare = await git(path, ["config", "--no-includes", "--file", config, "--bool", "--get", "core.bare"]);
+				if (bare.status === 0 && bare.stdout.trim() === "true") continue;
+			}
+		}
+		throw new NestedRepository(`This worktree holds a nested repository at ${dir}. Back up local files and commits. For a download, follow your package manager’s removal instructions and check that the folder is gone.`);
+	}
 	if (hidden) throw new Error(hidden);
 }
 

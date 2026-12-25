@@ -3,7 +3,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import type { Changes, ChannelInfo, Event } from "@ace/channel/protocol";
 import { RequestSchema } from "@ace/channel/parse";
@@ -261,6 +261,36 @@ test("cleanup names an ignored dependency and succeeds after it moves outside th
 	expect(git(saved, "rev-parse", "HEAD")).toBe(git(project, "rev-parse", "HEAD"));
 });
 
+test.each(["linked", "separate", "visible", "cache"])("cleanup recognizes Git storage inside a worktree (%s)", async kind => {
+	const { record, root, project } = await local();
+	const { path } = owned(record);
+	const store = join(path, ".build", "repositories", "package.git");
+	const other = join(root, "other checkout");
+	if (kind !== "visible") {
+		await writeFile(join(path, ".gitignore"), ".build/\n");
+		git(path, "add", ".gitignore");
+		git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "ignore builds");
+	}
+	await mkdir(dirname(store), { recursive: true });
+	if (kind === "separate") git(path, "clone", "-q", "--local", "--separate-git-dir=" + store, project, other);
+	else git(path, "clone", "-q", "--local", "--bare", project, store);
+	if (kind === "linked") git(store, "worktree", "add", "-q", "-b", "live", other);
+	const active = kind === "linked" || kind === "separate";
+	if (active) {
+		await writeFile(join(other, "README.md"), "private");
+		git(other, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qam", "private");
+	}
+	const { key } = (await mapped()).worktrees[0]!;
+	if (kind === "cache") {
+		expect((await cleanup([key], "prune")).removed).toBe(1);
+		return;
+	}
+	expect((await cleanup([key], "purge")).kept[0]?.reason).toContain(store);
+	expect(await remove(record.id)).toContain(path);
+	expect(catalog.owns(record.id)).toBe(false);
+	expect(git(active ? other : store, "show", "HEAD:README.md")).toBe(active ? "private" : "checkout");
+});
+
 test("deletion asks to keep detached commits before switching branches", async () => {
 	const { record } = await local();
 	const { path, branch } = owned(record);
@@ -351,7 +381,7 @@ test("purging a sparse worktree saves a deletion without deleting the omitted si
 	const before = await readFile(index);
 	const ref = `refs/neuve/snapshots/${branch}`;
 	git(record.project, "update-ref", ref, "HEAD");
-	expect((await cleanup([key], "purge")).kept[0]?.reason).toContain("earlier snapshot");
+	expect((await cleanup([key], "purge")).kept[0]?.reason).toContain(ref);
 	expect(await readFile(index)).toEqual(before);
 	git(record.project, "update-ref", "-d", ref);
 	expect((await cleanup([key], "purge")).removed).toBe(1);
@@ -438,7 +468,7 @@ test.each([true, false])("purge keeps a file marked with git add -N (ignored %s)
 	const { key } = (await mapped()).worktrees[0]!;
 	const result = await cleanup([key], "purge");
 	if (ignored) {
-		expect(result.kept[0]?.reason).toContain("git add -N");
+		expect(result.kept[0]?.reason).toMatch(/draft.*git add -N.*Commit.*ignore rule/);
 		expect(await readFile(join(path, "draft"), "utf8")).toBe("pending");
 	} else {
 		expect(result.removed).toBe(1);

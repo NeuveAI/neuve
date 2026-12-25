@@ -162,10 +162,13 @@ export async function restoreDraft(run: (args: GitCommand, input?: string) => Pr
 
 /** A missing or clean checkout may still hold pending writes or the only ref to a commit. */
 export async function worktreeState(env: ExecutionEnv, dir: string, context: Context, missing?: string) {
-	const list = async (path: string) => getOrThrow(await env.listDir(path, context));
-	let entries = await list(dir);
-	// A background Git status may have already released the index lock.
-	if (entries.some(file => file.name.endsWith(".lock"))) entries = await list(dir);
+	const list = async (path: string) => {
+		const result = await env.listDir(path, context);
+		// Git status can release a lock between the directory read and the stat of its entries.
+		const changed = result.ok ? result.value.some(file => file.name.endsWith(".lock")) : result.error.code === "not_found" && result.error.path?.endsWith(".lock");
+		return getOrThrow(changed ? await env.listDir(path, context) : result);
+	};
+	const entries = await list(dir);
 	const pending = entries.filter(file => file.name === "refs" || file.name === "reftable");
 	let lock = entries.find(file => file.name.endsWith(".lock"));
 	while (pending.length && !lock) {
@@ -175,12 +178,23 @@ export async function worktreeState(env: ExecutionEnv, dir: string, context: Con
 	}
 	if (lock) return { entries, reason: `Git may have an operation in progress. If no Git command is running, back up ${lock.path} before removing the leftover lock and retrying.` };
 	const roots = entries.some(file => file.name === "reftable") ? ["--include-root-refs", ...worktreeRootRefs] : [];
-	const ref = (await git(env, ["for-each-ref", "--count=1", "--format=%(refname)", ...roots, ...worktreeRefPrefixes], context, { gitDir: dir })).trim();
-	const operation = entries.find(file => worktreeOperations.includes(file.name))?.name ?? (worktreeOperations.includes(ref) ? ref : undefined);
+	const output = await git(env, ["for-each-ref", ...missing ? [] : ["--count=1"], "--format=%(objecttype) %(refname)", ...roots, ...worktreeRefPrefixes], context, { gitDir: dir });
+	const refs = new Map<string, string>();
+	for (const line of output.trim().split("\n")) {
+		const [type, name] = line.split(" ");
+		if (name && type) refs.set(name, type);
+	}
+	const ref = refs.keys().next().value;
+	const operation = entries.find(file => worktreeOperations.includes(file.name))?.name ?? (ref && worktreeOperations.includes(ref) ? ref : undefined);
 	if (operation === "locked") return { entries, reason: "This worktree is locked. Check why before using git worktree unlock in the project." };
-	if (missing && (ref || operation === "MERGE_AUTOSTASH")) {
-		const source = quote(`worktrees/${missing}/${ref || operation}`);
-		return { entries, reason: `To save the commit before removing this worktree, run git branch saved ${source} in the project. Verify the saved branch first.` };
+	if (missing) {
+		// Loose operation refs are files. A merge can have an autostash as well as a merge head.
+		for (const name of ["MERGE_AUTOSTASH", "NOTES_MERGE_PARTIAL"]) if (entries.some(file => file.name === name)) refs.set(name, "commit");
+		const save = [...refs].map(([name, type], i) => {
+			const source = quote(`worktrees/${missing}/${name}`);
+			return `git ${type === "commit" ? "branch" : "tag"} saved${i ? "-" + (i + 1) : ""} ${source}`;
+		});
+		if (save.length) return { entries, reason: `Before removing this worktree, run ${save.join(" && ")} in the project. Choose unused names and check each saved item.` };
 	}
 	if (operation) return { entries, reason: `Git has an operation in progress (${operation}).${missing ? "" : " Finish or cancel it in that checkout before retrying."}` };
 	if (ref) return { entries, reason: `Only this checkout holds the Git ref ${ref}. Save its work on a branch before removing the ref.` };
@@ -236,8 +250,11 @@ export async function buildWorktree(place: Place, name: string, context: Context
 	const exists = await worktreeExists(env, path, context, checkoutDrafts(refs, place.isolated));
 	if (exists || recorded) {
 		const worktrees = await git(env, ["worktree", "list", "--porcelain", "-z"], context, { cwd: place.project });
-		const found = worktrees.split("\0\0").map(record => record.split("\0")).find(fields =>
-			fields[0] === `worktree ${path}` && fields.includes(`branch refs/heads/${branch}`));
+		const registration = worktrees.split("\0\0").map(record => record.split("\0")).find(fields => fields[0] === `worktree ${path}`);
+		const found = registration?.includes(`branch refs/heads/${branch}`) ? registration : undefined;
+		if (!exists && registration && (!found || registration.some(field => field === "locked" || field.startsWith("locked ")))) {
+			throw new Error(`Git still has a locked or changed worktree at ${path}. Reconnect the drive or move the folder back. Run git worktree list --porcelain in the project to check its branch and lock before retrying.`);
+		}
 		if (exists) {
 			// Git may have created the worktree before the channel could record it.
 			if (!found) throw new Error("The worktree path is already in use.");

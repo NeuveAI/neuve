@@ -277,7 +277,7 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 		// Do not let status.showUntrackedFiles=no hide the person's files from the restore.
 		const own = await git(cwd, ["status", "--porcelain", "--untracked-files=all"], ["status.showUntrackedFiles=normal"]);
 		if (own.status !== 0 || own.stdout.trim()) { kept("work of its own"); continue; }
-		const hidden = await hiddenEdits(cwd);
+		const hidden = await hiddenEdits(cwd).catch(() => "Git could not check for local work");
 		if (hidden) { kept(hidden); continue; }
 		if ((await git(cwd, ["merge", "--ff-only", "--no-overwrite-ignore", "--quiet", sent])).status !== 0) { kept("the commits don't follow from it"); continue; }
 		// A folder already ahead of the commits keeps its own; their working tree would undo them.
@@ -551,8 +551,9 @@ async function laneTree(path: string): Promise<string> {
 		}
 		// The cached diff omits files marked with git add -N, even when a later ignore rule hides them.
 		const intent = await listed("--diff-filter=A", "--");
-		if (intent.size && [...await listed("--cached", "--ita-visible-in-index", "--diff-filter=A", tree, "--")].some(name => intent.has(name))) {
-			throw new Error("The snapshot would miss a file marked with git add -N. Check your ignore rules and save the file before retrying.");
+		if (intent.size) {
+			const missing = [...await listed("--cached", "--ita-visible-in-index", "--diff-filter=A", tree, "--")].find(name => intent.has(name));
+			if (missing) throw new Error(`The snapshot could not verify ${missing}, marked with git add -N. Commit the file or correct the ignore rule before retrying.`);
 		}
 		return tree;
 	} finally {
