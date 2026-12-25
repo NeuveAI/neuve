@@ -771,7 +771,10 @@ test.skipIf(!process.env.NEUVE_TEST_VM_FOLDER)("concurrent real guests share a b
 	expect(git("show", sent + ":draft")).toBe("retained");
 	expect(git("show", sent + ":outside/note")).toBe("after");
 	expect(git("show", sent + ":outside/other")).toBe("other");
-	await exec("git sparse-checkout disable");
+	await exec("mkdir -p .git/hooks && printf '#!/bin/sh\\ntouch .git/ran-hook\\nexit 1\\n' > .git/hooks/post-checkout && chmod +x .git/hooks/post-checkout && touch .git/index.lock && echo locked > draft");
+	expect(git("show", sent + ":draft")).toBe("locked");
+	expect(git("show", sent + ":outside/other")).toBe("other");
+	await exec("test ! -e .git/ran-hook && rm .git/index.lock .git/hooks/post-checkout && git sparse-checkout disable");
 	await set.close();
 	expect((await cleanupVms({ op: "vm-cleanup", action: "purge", confirm: true, targets: await preview() })).removed).toBe(1);
 	expect(await readFile(join(project, "draft"), "utf8").catch(() => undefined)).toBeUndefined();

@@ -477,13 +477,13 @@ export const SNAPSHOT_SCRIPT = [
 	'trap \'rm -rf "$scratch"\' EXIT',
 	"export GIT_OPTIONAL_LOCKS=0",
 	CHECK_INDEX,
-	'if [ "$sparse" = true ] && [ ! -f "$scratch/sparse" ]; then echo "has a sparse checkout with no index. Restore its Git index before retrying" >&2; exit 3; fi',
+	'if [ "$sparse" = true ] && [ ! -f "$scratch/sparse" ]; then echo "has a sparse checkout with no index. Recover its index from a backup or rebuild it with git reset --mixed HEAD before retrying" >&2; exit 3; fi',
 	// Git can silently skip inaccessible directories and reuse old blobs. Check search as well as
 	// read access, including loose ref directories. Prune Git metadata and keep nested markers.
 	`find . "$git_dir/refs" -path ./.git -prune -o -name .git -prune -print0 -o ${CHECK_DIRECTORIES} > "$scratch/markers"`,
 	'git diff --cached --no-renames --name-only > "$scratch/staged"',
 	// The live index knows which absent files are deletions and which are outside the sparse checkout.
-	'git diff --no-renames --diff-filter=D --name-only -z -- > "$scratch/deleted"',
+	'git -c diff.autoRefreshIndex=false diff --no-renames --diff-filter=D --name-only -z -- > "$scratch/deleted"',
 	'git diff --cached --no-renames --diff-filter=D --name-only -z | xargs -0 -r sh -c \'for path; do if [ -L "$path" ] || { [ -e "$path" ] && [ ! -d "$path" ]; }; then exit 1; fi; done\' sh || { echo "has a file staged for removal that is still on disk" >&2; exit 3; }',
 	// Only HEAD leaves through the door; a stash, and commits of a branch or tag that no branch of
 	// the host's mirror holds, live in this repository alone. The mirror's other refs are the chat's
@@ -584,7 +584,7 @@ export const WORK_SCRIPT = [
 	'	captured="$(git write-tree)"',
 	'	export GIT_INDEX_FILE="$scratch/fallback"',
 	'	git read-tree --no-sparse-checkout "$head"',
-	'	[ "$captured" = "$(git hash-object -t tree --stdin </dev/null)" ] || git restore --overlay --staged --source="$captured" --ignore-skip-worktree-bits -- .',
+	'	[ "$captured" = "$(git hash-object -t tree --stdin </dev/null)" ] || git -c core.hooksPath=/dev/null restore --overlay --staged --source="$captured" --ignore-skip-worktree-bits -- .',
 	"}",
 	"export GIT_AUTHOR_NAME=Neuve GIT_AUTHOR_EMAIL=neuve@localhost GIT_COMMITTER_NAME=Neuve GIT_COMMITTER_EMAIL=neuve@localhost",
 	'export GIT_AUTHOR_DATE="@0 +0000" GIT_COMMITTER_DATE="@0 +0000"',
@@ -890,7 +890,7 @@ async function sentSnapshot(project: string, mirror: string, refs: ReturnType<ty
 	if (!head) return undefined;
 	const draft = earlier || (current ? work : "");
 	// An unmoved checkout or missing drive can still hold edits inside a submodule even when its link never changed.
-	if (!left || work || draft) {
+	if (!left || work) {
 		for (const revision of draft ? [head, draft] : [head]) {
 			if (/^160000 /m.test(await must([...git, "ls-tree", "-r", revision], undefined, signal))) return "submodule" as const;
 		}
