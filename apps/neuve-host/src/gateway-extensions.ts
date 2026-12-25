@@ -19,6 +19,15 @@ import { failure, log } from "./log";
 import { runtimeHooks } from "./runtime-hooks";
 import { cleanupVms } from "./manage";
 import { configureVm, vmStorage } from "./vm-storage";
+import { track } from "./shutdown";
+
+async function resumeHostedAgents(): Promise<void> {
+	await Promise.all(catalog.list().map(async ({ id, archived, hosted, plans }) => {
+		if (archived || hosted || (!plans?.resume && !catalog.isWorkerAlive(id))) return;
+		await requestWorker(id, { op: "resume-agents" })
+			.catch(error => log("warn", "worker.resume.failed", { channel: id, ...failure(error) }));
+	}));
+}
 
 function owned(channel: string): void {
 	if (!catalog.owns(channel)) throw new Error("This channel does not belong to this host");
@@ -88,16 +97,16 @@ export async function dispatchGateway(
 			return settingsChanged?.();
 		case "vm-storage":
 			return await vmStorage();
-		case "vm-configure":
-			await configureVm(request);
+		case "vm-configure": {
+			const saved = configureVm(request);
+			// A worker can start before its connection opens. Track it before yielding, without delaying the switch.
 			if (options.hosted && request.enabled) {
-				for (const { id, archived, hosted, plans } of catalog.list()) {
-					if (archived || hosted || (!plans?.resume && !catalog.isWorkerAlive(id))) continue;
-					void requestWorker(id, { op: "resume-agents" })
-						.catch(error => log("warn", "worker.resume.failed", { channel: id, ...failure(error) }));
-				}
+				const waking = saved.then(resumeHostedAgents, () => {});
+				void track(waking.catch(error => log("error", "worker.resume.failed", failure(error))));
 			}
+			await saved;
 			return settingsChanged?.();
+		}
 		case "vm-cleanup": {
 			const result = await cleanupVms(request);
 			settingsChanged?.();

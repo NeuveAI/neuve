@@ -86,7 +86,7 @@ import {
 	settings,
 	storeKey,
 } from "./settings";
-import { resume, shutdown } from "./shutdown";
+import { pending, resume, shutdown, track } from "./shutdown";
 import { deploy as deployTeam } from "./team";
 import * as terminals from "./terminals";
 import { chatAssetResponse, isChatAssetPath } from "./chat-assets";
@@ -125,7 +125,6 @@ let pulls: PullReaders;
 let updating = false;
 let update = 0;
 let suspending: Promise<unknown> | undefined;
-const pending = new Set<Promise<unknown>>();
 /** Deleting kills the worker first; the watches that ends must not start it again. */
 const deleting = new Set<string>();
 /** Moves under way here; a fence an interrupted move left behind is not one. */
@@ -676,11 +675,9 @@ async function serveChatAsset(
 		corsOrigin,
 		client.hosted,
 	);
-	pending.add(serving);
 	try {
-		return await serving;
+		return await track(serving);
 	} finally {
-		pending.delete(serving);
 		releaseClient(client);
 	}
 }
@@ -1181,14 +1178,12 @@ function websocket(): Bun.WebSocketHandler<Client> {
 				|| request.op === "terminal-resize"
 				|| (request.op === "channel"
 					&& ["watch", "history", "info", "models", "typing"].includes(request.request.op));
-			let handling: Promise<unknown> | undefined;
 			try {
 				if (closing || (updating && request.op !== "update-cancel")) throw new Error("Neuve is pausing or shutting down");
 				if (socket.data.hosted) requireHostedAccess(socket.data.hosted, request, name);
-				handling = dispatchGateway(socket.data, request, trace, (channel) => connection(socket.data, channel),
+				const handling = dispatchGateway(socket.data, request, trace, (channel) => connection(socket.data, channel),
 					(native) => handle(socket, native, send, id, trace), socket.data.disconnected.signal, settingsChanged);
-				if (request.op !== "review-requests") pending.add(handling);
-				const value = await handling;
+				const value = await (request.op === "review-requests" ? handling : track(handling));
 				const refusal = ReviewRefusalSchema.safeParse(value);
 				if (refusal.success) log("info", "gateway.refused", { ...fields, ms: Date.now() - start, reason: refusal.data.reason, message: refusal.data.detail });
 				else log(quiet ? "debug" : "info", "gateway.request", { ...fields, ms: Date.now() - start });
@@ -1197,8 +1192,6 @@ function websocket(): Bun.WebSocketHandler<Client> {
 				if (error instanceof ReviewRefusalError) log("info", "gateway.refused", { ...fields, ms: Date.now() - start, reason: error.reason, message: error.message });
 				else log("warn", "gateway.failed", { ...fields, ms: Date.now() - start, ...failure(error) });
 				send(errorFrame(id, error));
-			} finally {
-				if (handling) pending.delete(handling);
 			}
 		},
 		close(socket, code) {
