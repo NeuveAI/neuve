@@ -34,7 +34,7 @@ import type { People, WorkerInfo, WorkerRequest } from "./protocol";
 import { tabs } from "./tabs";
 import { config, requireHostedIsolation } from "./host-config";
 import { config as hostHome } from "./config";
-import { isolates, leftBehind } from "./isolate";
+import { isolates, leftBehind, planRecovery } from "./isolate";
 import { channelContainer, checkVmStorage, cleanupCheck } from "./vm-storage";
 import { neuveAdmission } from "./isolate-neuve";
 import { isolatedLane } from "./review";
@@ -156,8 +156,8 @@ await isolated?.recover().catch((error: unknown) => {
 });
 const isolatedEnvs = new Map<string, ExecutionEnv>();
 /** What chats of a channel that left its isolates have yet to be told, each said once, at the chat's first shell call. */
-const waiting = isolated ? new Map<number | string, string>() : await leftBehind({ root: join(hostHome.home, "isolates"), channel: id, project: record.project, ...(isolationLanes && { lanes: isolationLanes }) })
-	.catch((error: unknown) => { log("warn", "isolate.left.unread", failure(error)); return new Map<number | string, string>(); });
+const waiting = isolated ? new Map<number, string>() : await leftBehind({ root: join(hostHome.home, "isolates"), channel: id, project: record.project })
+	.catch((error: unknown) => { log("warn", "isolate.left.unread", failure(error)); return new Map<number, string>(); });
 const storage = await workerStorage(id, paths.base, paths.storage);
 const closeSession = await Sessions.openAceChannelSession(record.project, id, (error) =>
 	log("warn", "worker.session.unavailable", failure(error)),
@@ -210,13 +210,18 @@ const channel: Channel = await openChannel({
 		if (!env) {
 			const shellEnv = chat === undefined ? undefined : Identity.aceChatEnvironment(id, chat);
 			envs.set(key, env = new NodeExecutionEnv({ cwd, shellEnv }));
-			if (chat !== undefined && (waiting.has(chat) || waiting.has(cwd))) {
+			let plan = planRecovery(record.project, isolationLanes, cwd);
+			if (chat !== undefined && (waiting.has(chat) || plan)) {
 				const exec = env.exec.bind(env);
 				env.exec = async (command, options, context) => {
 					const result = await exec(command, options, context);
-					for (const key of [chat, cwd]) {
-						const notice = waiting.get(key);
-						if (notice && waiting.delete(key)) options?.onOutput?.(notice, context);
+					if (options?.onOutput) {
+						const notice = waiting.get(chat);
+						if (notice && waiting.delete(chat)) options.onOutput(notice, context);
+						const check = plan;
+						plan = undefined;
+						const saved = await check?.().catch((error: unknown) => { log("warn", "isolate.left.unread", failure(error)); });
+						if (saved) options.onOutput(saved, context);
 					}
 					return result;
 				};
