@@ -1,7 +1,7 @@
 import "./fixtures/memory-secrets";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { existsSync, readdirSync, writeFileSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
@@ -195,6 +195,39 @@ test("prune leaves a worktree draft and only a confirmed purge snapshots it, kee
 	expect(git(project, "rev-parse", `refs/neuve/snapshots/${branch}^`)).toBe(git(project, "rev-parse", branch));
 });
 
+test("cleanup names an ignored dependency and succeeds after it moves outside the worktree", async () => {
+	const { record, root, project } = await local();
+	const { path } = owned(record);
+	const dependency = join(path, ".build", "checkouts", "local package");
+	await writeFile(join(path, ".gitignore"), ".build/\n");
+	git(path, "add", ".gitignore");
+	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "ignore builds");
+	git(path, "clone", "-q", "--local", project, dependency);
+	expect(git(path, "status", "--porcelain")).toBe("");
+	const { key } = (await mapped()).worktrees[0]!;
+	for (const action of ["prune", "purge"] as const) {
+		const result = await cleanup([key], action);
+		expect(result.kept[0]?.reason).toContain(dependency);
+		expect(result.kept[0]?.reason).toContain("outside the worktree");
+	}
+	await expect(remove(record.id)).rejects.toThrow(dependency);
+	const saved = join(root, "saved");
+	await rename(dependency, saved);
+	await remove(record.id);
+	expect(existsSync(path)).toBe(false);
+	expect(git(saved, "rev-parse", "HEAD")).toBe(git(project, "rev-parse", "HEAD"));
+});
+
+test("a renamed worktree branch can be renamed back before deleting the channel", async () => {
+	const { record } = await local();
+	const { path, branch } = owned(record);
+	git(path, "branch", "-m", "renamed");
+	await expect(remove(record.id)).rejects.toThrow(`rename it back to ${branch}`);
+	git(path, "branch", "-m", branch);
+	await remove(record.id);
+	expect(existsSync(path)).toBe(false);
+});
+
 for (const ignored of [true, false]) test(`cleanup keeps a nested repository in a folder the project ${ignored ? "ignores" : "tracks"}`, async () => {
 	const { record } = await local();
 	const { path } = owned(record);
@@ -277,7 +310,7 @@ test.each(["plain", "sparse", "disabled"])("cleanup keeps a deletion hidden by a
 
 test.each(["active rules", "missing rules"])("cleanup of a sparse checkout (%s)", async mode => {
 	const { record } = await local();
-	const { path } = owned(record);
+	const { path, branch } = owned(record);
 	await mkdir(join(path, "outside"));
 	await writeFile(join(path, "outside", "note"), "tracked");
 	git(path, "add", "outside");
@@ -294,14 +327,17 @@ test.each(["active rules", "missing rules"])("cleanup of a sparse checkout (%s)"
 	await rm(git(path, "rev-parse", "--path-format=absolute", "--git-path", "info/sparse-checkout"));
 	const result = await cleanup([key]);
 	expect(result.removed).toBe(0);
-	expect(result.kept[0]?.reason).toContain("including files you deleted");
+	expect(result.kept[0]?.reason).toMatch(/skip-worktree.*repair.*including files you deleted/i);
 	await expect(remove(record.id)).rejects.toThrow("git sparse-checkout disable");
 	git(path, "update-index", "--no-skip-worktree", "--", "README.md");
+	git(path, "sparse-checkout", "set", "--cone", "--sparse-index", "inside");
+	expect(existsSync(join(path, "README.md"))).toBe(false);
 	git(path, "sparse-checkout", "disable");
 	expect(await readFile(join(path, "outside", "note"), "utf8")).toBe("tracked");
 	expect(git(path, "status", "--porcelain")).toBe("D README.md");
 	await remove(record.id);
 	expect(catalog.owns(record.id)).toBe(false);
+	expect(git(record.project, "ls-tree", "-r", "--name-only", `refs/neuve/snapshots/${branch}`, "--", "README.md", "outside")).toBe("outside/note");
 });
 
 for (const flag of ["skip-worktree", "assume-unchanged"]) test(`cleanup keeps tracked edits hidden by ${flag}`, async () => {
@@ -329,7 +365,7 @@ test("purge preserves a staged addition when a new ignore rule hides it", async 
 	git(path, "add", "draft");
 	await writeFile(join(path, ".gitignore"), "draft\n");
 	const { key } = (await mapped()).worktrees[0]!;
-	expect((await cleanup([key], "purge")).kept[0]?.reason).toContain("staged changes");
+	expect((await cleanup([key], "purge")).kept[0]?.reason).toMatch(/staged changes.*commit.*unstag/i);
 	expect(git(path, "show", ":draft")).toBe("staged");
 	expect(git(project, "for-each-ref", `refs/neuve/snapshots/${branch}`)).toBe("");
 });
@@ -1329,7 +1365,7 @@ for (const reason of ["a snapshot that can't be saved", "locked", "locked with u
 	expect((await archive(record.id, true)).archived).toBe(true);
 	expect(existsSync(lane.path)).toBe(true);
 	const logs = (await readFile(join(home, "logs/host.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
-	const error = reason === "changed registration" ? `The work lane's Git registration changed. Switch back to ${lane.branch} before retrying.` : expect.any(String);
+	const error = reason === "changed registration" ? `The work lane's Git registration changed. If you renamed the branch, rename it back to ${lane.branch}. Otherwise, switch back to that branch.` : expect.any(String);
 	expect(logs).toContainEqual(expect.objectContaining({ event: "lane.retained", channel: record.id, path: lane.path, error }));
 	if (reason !== "locked" && reason !== "changed registration") expect(await readFile(join(lane.path, "untracked.txt"), "utf8")).toBe("do not discard");
 	expect(git(record.project, "for-each-ref", "--format=%(objectname)", snapshot)).toBe(reason === "a snapshot that can't be saved" ? lane.base : "");

@@ -42,7 +42,7 @@ export async function hiddenEdits(path: string) {
 	const sparse = await git(path, ["config", "--bool", "core.sparseCheckout"]);
 	if (sparse.status !== 0 || sparse.stdout.trim() !== "true") return kept(absent[0]);
 	const included = await git(path, ["sparse-checkout", "check-rules", "-z"], [], undefined, undefined, absent.join("\0") + "\0");
-	if (included.status !== 0) return "Git could not check the sparse selection. Repair the rules or update Git. Clear skip-worktree on any deletion you want to keep. Run git sparse-checkout disable in this worktree only to restore all skipped files, including files you deleted.";
+	if (included.status !== 0) return "Git could not check the sparse selection. First clear skip-worktree on any deletion you want to keep. Then repair the rules or update Git. Run git sparse-checkout disable in this worktree only to restore all skipped files, including files you deleted.";
 	if (included.stdout) return kept(included.stdout.split("\0", 1)[0]);
 }
 
@@ -61,7 +61,8 @@ export async function checkRemoval(project: string, path: string, branch: string
 	// Git can omit a nested repository inside an ignored folder or a folder with tracked files.
 	const nested = Bun.spawn(["find", ".", "-mindepth", "2", "-iname", ".git", "-print", "-quit"], { cwd: path, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
 	if (await nested.exited !== 0) throw new Error("The worktree could not be inspected, so it was kept.");
-	if (await new Response(nested.stdout).text()) throw new Error("The lane holds a nested repository, so it was kept");
+	const found = (await new Response(nested.stdout).text()).trim();
+	if (found) throw new Error(`The worktree holds a nested repository at ${dirname(join(path, found))}. Move that folder outside the worktree and retry. If it is only a download you can recreate, you can delete it instead.`);
 	const hidden = await hiddenEdits(path);
 	if (hidden) throw new Error(hidden);
 }

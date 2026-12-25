@@ -477,7 +477,8 @@ async function disposeLanes(record: catalog.Listing): Promise<string | undefined
 
 async function disposeLane(record: catalog.Listing, { name, path, branch, locked, head, holder, expected }: Awaited<ReturnType<typeof assignedLanes>>[number], action: "prune" | "purge") {
 	if (locked) throw new Error("This worktree is locked.");
-	if (branch !== expected || (holder && holder.path !== path)) throw new Error(`The work lane's Git registration changed. Switch back to ${expected} before retrying.`);
+	if (holder && holder.path !== path) throw new Error(`This chat uses a different worktree at ${holder.path}. Check its location before retrying.`);
+	if (branch !== expected) throw new Error(`The work lane's Git registration changed. If you renamed the branch, rename it back to ${expected}. Otherwise, switch back to that branch.`);
 	await checkRemoval(record.project, path, branch);
 	// Do not let status.showUntrackedFiles=no hide work from Git's removal check.
 	const visible = ["status.showUntrackedFiles=normal"];
@@ -541,7 +542,7 @@ async function laneTree(path: string): Promise<string> {
 		// A later ignore rule can hide a staged addition even when its bytes still match the index.
 		const staged = await listed(["diff", "--cached", "--no-renames", "--name-only", "-z"]);
 		if (staged.size && [...await listed(["diff", "--cached", "--no-renames", "--name-only", "-z", tree, "--"])].some(name => staged.has(name))) {
-			throw new Error("The snapshot would lose staged changes, so the worktree was kept.");
+			throw new Error("The snapshot would lose staged changes. Commit them or save a copy before unstaging them, then retry.");
 		}
 		return tree;
 	} finally {
