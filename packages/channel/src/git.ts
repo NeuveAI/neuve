@@ -14,17 +14,15 @@ export const worktreeOperations: readonly string[] = [...worktreeRootRefs, "lock
 /** Git deletes these ref namespaces with their checkout. */
 export const worktreeRefPrefixes = ["refs/worktree", "refs/bisect", "refs/rewritten"] as const;
 
-/** Resolve one name on its volume. Never equate two independent names just because Unicode folds them together. */
+/** Resolve the configured lanes folder on its volume. The channel and checkout beneath it must stay real directories. */
 export function worktreeDisk(env: ExecutionEnv, context: Context) {
-	return async (path: string) => {
+	return async (path: string, root = dirname(dirname(path))) => {
 		const actual = await env.canonicalPath(path, context);
 		if (!actual.ok) return undefined;
 		if (actual.value === path) return path;
-		if (process.platform !== "darwin" || actual.value.normalize("NFC") !== path.normalize("NFC")) return null;
-		// A symlink to a similarly spelled directory is still a redirect.
-		const parts = path.split("/");
-		for (let i = 1; i < parts.length; i++) {
-			const entry = await env.fileInfo(parts.slice(0, i + 1).join("/"), context);
+		for (const part of [path, dirname(path)]) {
+			if (part === root) break;
+			const entry = await env.fileInfo(part, context);
 			if (!entry.ok || entry.value.kind === "symlink") return null;
 		}
 		return actual.value;
@@ -33,30 +31,43 @@ export function worktreeDisk(env: ExecutionEnv, context: Context) {
 
 type DiskPath = ReturnType<typeof worktreeDisk>;
 
-/** Git can compose accents that the Mac volume decomposes. Keep the disk spelling only for that difference. */
-export async function worktreePath(path: string, disk: DiskPath): Promise<string> {
-	if (process.platform !== "darwin") return path;
-	const actual = await disk(path);
-	if (actual !== undefined) return actual ?? path;
-	// A deleted channel folder may leave only the spelling of the lanes root on disk.
-	const parent = dirname(path);
-	return parent === path ? path : join(await worktreePath(parent, disk), basename(path));
+/** Match Git's spelling even if only the lanes folder remains on disk. */
+export async function worktreePath(path: string, disk: DiskPath, root = dirname(dirname(path))): Promise<string> {
+	const actual = await disk(path, root);
+	if (actual !== undefined || path === root) return actual ?? path;
+	return join(await worktreePath(dirname(path), disk, root), basename(path));
 }
 
+export const earlierCheckout = "Neuve kept the earlier checkout";
+
 /** Inventory and reopening read the same NUL-delimited Git registrations, including locks on missing checkouts. */
-export function worktreeList(output: string, disk: DiskPath) {
+export async function worktreeEntries(output: string, disk: DiskPath) {
 	return Promise.all(output.split("\0\0").filter(block => block.startsWith("worktree ")).map(async block => {
 		const [worktree, ...fields] = block.split("\0");
 		const flag = (name: string) => fields.some(field => field === name || field.startsWith(name + " "));
+		const path = await worktreePath(worktree!.slice("worktree ".length), disk);
+		// A pending separation still points to the original folder. Recovery verifies the entire lock before changing it.
+		const pending = fields.some(field => field.startsWith(`locked ${earlierCheckout} for `) && !field.endsWith(` -- ${quote(path)}`));
 		return {
-			path: await worktreePath(worktree!.slice("worktree ".length), disk),
+			path,
 			head: fields.find(field => field.startsWith("HEAD "))?.slice("HEAD ".length),
 			branch: fields.find(field => field.startsWith("branch refs/heads/"))?.slice("branch refs/heads/".length),
-			...(flag("locked") && { locked: true }),
+			pending,
+			locked: !pending && flag("locked"),
 			...(flag("prunable") && { prunable: true }),
 			...(flag("detached") && { detached: true }),
 		};
 	}));
+}
+
+/** A checkout can outlive two registrations for its path. No ordering tells us which one it uses. */
+export async function worktreeList(output: string, disk: DiskPath) {
+	const trees = await worktreeEntries(output, disk);
+	return Array.from(Map.groupBy(trees, tree => tree.path).values(), group => {
+		const first = group[0]!;
+		const agree = group.every(tree => tree.branch === first.branch && tree.head === first.head);
+		return { ...first, registrations: group.length, branch: agree ? first.branch : undefined, locked: group.some(tree => tree.locked), pending: group.some(tree => tree.pending) };
+	});
 }
 
 /** Finds the merge base with a lane's base and, for a local branch, its configured upstream. */

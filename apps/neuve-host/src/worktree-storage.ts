@@ -7,7 +7,7 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { BuildsDoc } from "@ace/channel";
-import { checkMissingWorktree, ensureLaneFolder, LanesDoc, lanePlans, planAssignments, worktreeState } from "@ace/channel/external-lanes";
+import { ensureLaneFolder, checkMissingWorktree, LanesDoc, lanePlans, planAssignments, relinkCheckout, separateRegistrations, worktreeExists, worktreeState } from "@ace/channel/external-lanes";
 import { readAsItStandsAsync } from "@neuve/records-core/read-only";
 import { SharedWork } from "@neuve/records-core/shared-work";
 import { z } from "zod";
@@ -15,16 +15,15 @@ import { z } from "zod";
 import * as catalog from "./catalog";
 import { workspaceLanes } from "./lane-workspace";
 import { failure, log } from "./log";
-import { ensureDefaultLanes } from "./host-config";
 import { lanePreferences } from "./preferences";
 import { verifyWorktree } from "./channel-create";
-import { git, gitWorktrees, workLanes, worktreeClaims, worktreeDirectory, worktreeKey } from "./projects";
+import { git, gitWorktrees, prepareLaneRoot, workLanes, worktreeClaims, worktreeDirectory, worktreeKey } from "./projects";
 import type { StoredWorktree, WorktreeStorage } from "./protocol";
 import { hasTerminal } from "./terminals";
 import { allocated, diskKey } from "./vm-storage";
 
 export function prepareLaneFolder(directory: string) {
-	return ensureLaneFolder(new NodeExecutionEnv({ cwd: dirname(directory) }), directory, BACKGROUND_CONTEXT, ensureDefaultLanes);
+	return ensureLaneFolder(new NodeExecutionEnv({ cwd: dirname(directory) }), directory, BACKGROUND_CONTEXT, prepareLaneRoot);
 }
 
 /** Recovering a draft or removing its checkout must preserve work Git can hide from status. */
@@ -78,8 +77,11 @@ async function checkWorkspace(path: string) {
 }
 
 /** Storage cleanup and plan merges both leave a checkout that Git cannot remove safely. */
-export async function checkRemoval(project: string, path: string, branch: string) {
+export async function checkRemoval(project: string, path: string, branch: string, count: number) {
+	const env = new NodeExecutionEnv({ cwd: project });
 	await checkWorkspace(path);
+	if (!await worktreeExists(env, path, BACKGROUND_CONTEXT)) throw new Error(`The worktree at ${path} is missing. Reconnect its drive or move it back before trying again.`);
+	const relinked = await relinkCheckout(env, path, branch, count, BACKGROUND_CONTEXT);
 	await verifyWorktree(project, path, branch);
 	const hidden = await hiddenEdits(path, true);
 	// A checkout elsewhere can keep its Git directory inside an ignored folder in this lane.
@@ -135,6 +137,10 @@ export async function checkRemoval(project: string, path: string, branch: string
 		}
 	}
 	if (hidden) throw new Error(hidden);
+	if (count > 1 && !relinked) {
+		const live = await realpath((await git(path, ["rev-parse", "--absolute-git-dir"])).stdout.replace(/\n$/, ""));
+		await separateRegistrations(env, path, BACKGROUND_CONTEXT, count, live);
+	}
 }
 
 /** A merged plan may prune only its own clean checkout. The caller retains the branch and mapping on refusal. */
@@ -143,16 +149,21 @@ export async function pruneMerged(env: ExecutionEnv, path: string, branch: strin
 	try {
 		if (await worktreeClaims(supplied)(path)) throw new Error("Another channel uses this worktree.");
 		const missing = await lstat(path).then(() => false, error => error.code === "ENOENT");
+		const key = await worktreeKey(path);
+		const registration = (await gitWorktrees(project)).find(tree => tree.path === key);
+		if (registration && (registration.branch !== branch || registration.locked)) throw new Error("The plan’s worktree registration changed or is locked.");
 		if (missing) {
 			await checkWorkspace(path);
-			const key = await worktreeKey(path);
-			const registration = (await gitWorktrees(project)).find(tree => tree.path === key);
+			const folder = await lstat(dirname(path)).catch(error => {
+				if (error.code !== "ENOENT") throw error;
+			});
+			if (folder && !folder.isDirectory()) throw new Error(`The channel folder at ${dirname(path)} was replaced. Restore it before pruning this checkout.`);
+			if (registration && registration.registrations > 1) throw new Error(`Restore the original checkout at ${path} before removing duplicate Git registrations.`);
 			if (!registration) return { status: 0, stdout: "", stderr: "" };
-			if (registration.branch !== branch || registration.locked) throw new Error("The plan’s worktree registration changed or is locked.");
 			// A disconnected drive is not evidence that a plan’s checkout was deleted.
-			await realpath(dirname(path));
+			if (!folder) throw new Error(`Restore the channel folder at ${dirname(path)} before pruning this checkout.`);
 			await checkMissingWorktree(env, path, branch, BACKGROUND_CONTEXT);
-		} else await checkRemoval(project, path, branch);
+		} else await checkRemoval(project, path, branch, registration?.registrations ?? 1);
 		return await git(project, ["worktree", "remove", "--", path], ["status.showUntrackedFiles=normal"]);
 	} catch (error) {
 		return { status: 1, stdout: "", stderr: error instanceof Error ? error.message : String(error) };
@@ -228,7 +239,7 @@ async function channelEntries(record: catalog.Listing, listed: Awaited<ReturnTyp
 			: !managed ? "external" : !head || branch !== expected || (holder && holder.path !== path)
 				|| (saved && (saved.path !== path || saved.branch !== branch)) ? "changed"
 			: locked ? "locked" : busy || await active(path) ? "busy" : "ready";
-		const key = diskKey("worktree", id, project, path, branch, head, chat, info?.dev, info?.ino, info?.birthtimeMs, link?.ino, link?.size, link?.ctimeMs);
+		const key = diskKey("worktree", id, project, path, branch, head, chat, lane.registrations, info?.dev, info?.ino, info?.birthtimeMs, link?.ino, link?.size, link?.ctimeMs);
 		const item: StoredWorktree = { key, channel, chat, project, folder: managed ? dirname(folder) : dirname(path),
 			path, branch: branch ?? null, state, bytes: null };
 		return { id, lane, item };

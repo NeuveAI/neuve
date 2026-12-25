@@ -11,7 +11,7 @@ import { type ExecutionEnv, getOrThrow } from "@earendil-works/pi-durable/env";
 
 import { z } from "zod";
 import { BuildsDoc } from "./build";
-import { git, type GitCommand, quote, worktreeDisk, worktreeList, worktreeOperations, worktreePath, worktreeRefPrefixes, worktreeRootRefs } from "./git";
+import { earlierCheckout, git, type GitCommand, quote, worktreeDisk, worktreeEntries, worktreeList, worktreeOperations, worktreePath, worktreeRefPrefixes, worktreeRootRefs } from "./git";
 import { digest } from "./requests";
 import {
 	checkWorkLaneName,
@@ -37,8 +37,8 @@ export type Place = {
 	name: string;
 	project: string;
 	lanes: string;
-	/** The host can restore its own default directory when a lane is opened. */
-	ensureRoot?(root: string): void;
+	/** The host can restore its default directory or check the destination of a moved root. */
+	ensureRoot?(root: string): void | Promise<void>;
 	/** A plan's lanes have branches but no host worktrees. */
 	isolated?: boolean;
 	/** A checkout the host verified before removing it. */
@@ -51,16 +51,21 @@ export function isPlaced(cwd: string, project: string): boolean {
 	return cwd !== project && !cwd.startsWith(`${project}/`);
 }
 
+export function missingLanesFolder(root: string) {
+	return new Error(`Reconnect the lanes folder at ${root} to open this worktree. If you deleted the folder, recreate it there after checking for work on other drives. For new channels, choose another folder in Settings under Storage.`);
+}
+
 /** Create only the channel directory. Git can duplicate a registration when the parent is missing. */
 export async function ensureLaneFolder(env: ExecutionEnv, directory: string, context: Context, ensureRoot?: Place["ensureRoot"]) {
 	const disk = worktreeDisk(env, context);
-	const current = await disk(directory);
-	if (current) return;
 	const root = dirname(directory);
-	if (current === undefined) ensureRoot?.(root);
-	if (current === null || !await disk(root)) throw new Error(`Reconnect the lanes folder at ${root} to open this worktree. For new channels, choose another folder in Settings under Storage.`);
+	const current = await disk(directory, root);
+	if (current === directory) return;
+	if (current !== null) await ensureRoot?.(root);
+	if (current) return;
+	if (current === null || !await disk(root, root)) throw missingLanesFolder(root);
 	const created = await env.createDir(directory, { recursive: false }, context);
-	if (!created.ok && !await disk(directory)) throw created.error;
+	if (!created.ok && !await disk(directory, root)) throw created.error;
 }
 
 async function addWorktree(env: ExecutionEnv, place: Place, context: Context, args: string[]) {
@@ -151,6 +156,17 @@ async function checkoutDraft(env: ExecutionEnv, path: string, context: Context, 
 	}
 }
 
+async function missingRegistration(env: ExecutionEnv, path: string, context: Context) {
+	const marker = join(path, ".git");
+	const info = await env.fileInfo(marker, context);
+	if (!info.ok || info.value.kind !== "file") return;
+	const dir = /^gitdir: (.*)\n?$/.exec(getOrThrow(await env.readTextFile(marker, context)))?.[1];
+	if (!dir) return;
+	const missing = resolve(path, dir);
+	const current = await env.fileInfo(missing, context);
+	if (!current.ok && current.error.code === "not_found") return missing;
+}
+
 /** A failed Git removal can leave a folder behind. Only a missing folder admits restoration. */
 export async function worktreeExists(env: ExecutionEnv, path: string, context: Context, drafts?: string[]) {
 	const marker = await env.exists(`${path}/.git`, context);
@@ -161,7 +177,9 @@ export async function worktreeExists(env: ExecutionEnv, path: string, context: C
 		if (folder.value) throw new Error(`The folder at ${path} has no Git worktree. Move any remaining files and clear the folder before trying again.`);
 		return false;
 	}
+	if (!await worktreeDisk(env, context)(path)) throw new Error(`The worktree at ${path} points elsewhere. Restore its original directory before trying again.`);
 	if (!drafts) return true;
+	if (await missingRegistration(env, path, context)) return false;
 	const saved = await checkoutDraft(env, path, context, drafts);
 	if (saved) throw new Error(`The checkout at ${path} still has a saved draft at ${saved.ref}. Move any remaining files and clear the folder before trying again.`);
 	return true;
@@ -222,30 +240,125 @@ export async function worktreeState(env: ExecutionEnv, dir: string, context: Con
 	return { entries };
 }
 
+const lockReason = (path: string, earlier: string) => `${earlierCheckout} for ${quote(path)}. Only after saving its work, run git worktree unlock -- ${quote(earlier)}\n`;
+
+async function gitWorktrees(env: ExecutionEnv, context: Context) {
+	return (await git(env, ["rev-parse", "--path-format=absolute", "--git-path", "worktrees"], context)).replace(/\n$/, "");
+}
+
+/** Only this checkout and its retained indexes can share the branch. Another drive may be offline. */
+async function branchInUse(env: ExecutionEnv, path: string, branch: string, context: Context, list?: string) {
+	const output = list ?? await git(env, ["worktree", "list", "--porcelain", "-z"], context);
+	if (!output.split("\0").includes(`branch refs/heads/${branch}`)) return false;
+	const disk = worktreeDisk(env, context), key = await worktreePath(path, disk);
+	for (const tree of await worktreeEntries(output, disk)) {
+		if (tree.branch !== branch || tree.path === key) continue;
+		const dir = dirname(tree.path);
+		if (tree.locked && basename(tree.path) === "earlier" && dirname(dir) === await gitWorktrees(env, context)) {
+			const lock = await env.readTextFile(join(dir, "locked"), context);
+			if (lock.ok && lock.value === lockReason(path, tree.path)) continue;
+		}
+		throw new Error(`The branch ${branch} is in use at ${tree.path}. Reconnect its drive or move that worktree back before trying again.`);
+	}
+	return true;
+}
+
+/** Match Git's backlink. Suffixes in administrative names don't identify the checkout. */
+async function registrations(env: ExecutionEnv, path: string, context: Context) {
+	const root = await gitWorktrees(env, context);
+	if (getOrThrow(await env.fileInfo(root, context)).kind !== "directory") throw new Error("Check the project's Git worktree directory.");
+	const disk = worktreeDisk(env, context), key = await worktreePath(path, disk);
+	const matches: string[] = [];
+	for (const entry of getOrThrow(await env.listDir(root, context))) {
+		if (entry.kind !== "directory") continue;
+		const dir = join(root, entry.name);
+		const link = await env.readTextFile(join(dir, "gitdir"), context);
+		if (!link.ok) continue;
+		const file = resolve(dir, link.value.replace(/\n$/, ""));
+		if (basename(file) === ".git" && await worktreePath(dirname(file), disk) === key) matches.push(dir);
+	}
+	return matches;
+}
+
+/** Never truncate Git's only record of a checkout's location. */
+async function setLocation(env: ExecutionEnv, dir: string, path: string, context: Context, fresh = false) {
+	const file = join(dir, "gitdir");
+	if (!fresh && getOrThrow(await env.fileInfo(file, context)).kind !== "file") throw new Error(`Check the Git registration at ${dir}.`);
+	const next = join(dir, crypto.randomUUID());
+	getOrThrow(await env.writeFile(next, join(path, ".git") + "\n", context));
+	getOrThrow(await env.renameFile(next, file, context));
+}
+
+/** Lock the old indexes before Git can prune a duplicate, even if the rebuild is interrupted. */
+async function retainIndexes(env: ExecutionEnv, dirs: string[], path: string, context: Context) {
+	for (const dir of dirs) {
+		const earlier = join(dir, "earlier");
+		if (getOrThrow(await env.exists(earlier, context))) throw new Error(`Check the earlier checkout at ${dir}.`);
+		const file = join(dir, "locked");
+		const reason = lockReason(path, earlier);
+		const lock = await env.readTextFile(file, context);
+		if (lock.ok && lock.value !== reason) throw new Error(`The worktree at ${path} is locked.`);
+		if (!lock.ok) {
+			if (lock.error.code !== "not_found") throw lock.error;
+			// Publish only a complete reason and never overwrite somebody else's lock.
+			const next = join(dir, crypto.randomUUID());
+			getOrThrow(await env.writeFile(next, reason, context));
+			if (getOrThrow(await env.exec(`ln ${quote(next)} ${quote(file)}`, {}, context)).exitCode !== 0) throw new Error(`Check the lock at ${file}.`);
+			await env.remove(next, { force: true }, context);
+		}
+	}
+}
+
+/** Give each old index its own location. Git can reconnect a moved checkout and still knows about staged files. */
+export async function separateRegistrations(env: ExecutionEnv, path: string, context: Context, count: number, live?: string) {
+	const dirs = await registrations(env, path, context);
+	if (dirs.length !== count || live && !dirs.includes(live)) throw new Error(`Check the Git registrations for ${path} and retry.`);
+	const earlier = dirs.filter(dir => dir !== live);
+	await retainIndexes(env, earlier, path, context);
+	for (const dir of earlier) await setLocation(env, dir, join(dir, "earlier"), context);
+}
+
+/** Git can prune the live registration of a doubled path. Restore just its missing index from HEAD without checking out files. */
+export async function relinkCheckout(env: ExecutionEnv, path: string, branch: string, count: number, context: Context) {
+	const missing = await missingRegistration(env, path, context);
+	if (!missing) return;
+	const dirs = await registrations(env, path, context);
+	const root = dirs[0] && dirname(dirs[0]);
+	if (!root || dirs.length !== count || getOrThrow(await env.canonicalPath(dirname(missing), context)) !== root) return;
+	await branchInUse(env, path, branch, context);
+	await retainIndexes(env, dirs, path, context);
+	const scratch = getOrThrow(await env.createTempDir("neuve-index-", context));
+	try {
+		const empty = join(scratch, crypto.randomUUID());
+		await git(env, ["worktree", "add", "--no-checkout", "--detach", "--", empty, `refs/heads/${branch}`], context);
+		const live = (await git(env, ["rev-parse", "--absolute-git-dir"], context, { cwd: empty })).replace(/\n$/, "");
+		if (dirname(live) !== root || basename(live) !== basename(empty) || basename(live) === basename(missing)) throw new Error(`Check the Git registration for ${path}.`);
+		await git(env, ["read-tree", "HEAD"], context, { cwd: empty });
+		// Keep the temporary checkout out of Git's branch list until it points at the right folder.
+		getOrThrow(await env.remove(join(live, "gitdir"), { force: false }, context));
+		await git(env, ["symbolic-ref", "HEAD", `refs/heads/${branch}`], context, { gitDir: live });
+		await setLocation(env, live, path, context, true);
+		// Publish the rebuilt registration only after Git has written a complete index.
+		getOrThrow(await env.renameFile(live, missing, context));
+		for (const dir of dirs) await setLocation(env, dir, join(dir, "earlier"), context);
+		return true;
+	} finally {
+		await env.remove(scratch, { recursive: true, force: true }, context);
+	}
+}
+
 /** A missing worktree can leave staged work and submodule history in its Git registration. */
 export async function checkMissingWorktree(env: ExecutionEnv, path: string, branch: string, context: Context) {
 	const kept = new Error(`Git may still hold staged work for ${path}. If you moved the folder, move it back there. If its drive is disconnected, reconnect it. Only if you deleted the folder, Git is idle and you no longer need any staged work, private refs or submodule history, run git worktree remove -- ${quote(path)} in the project and retry.`);
-	const root = (await git(env, ["rev-parse", "--path-format=absolute", "--git-path", "worktrees"], context)).replace(/\n$/, "");
-	const entries = await env.listDir(root, context);
-	if (!entries.ok) throw kept;
-	const disk = worktreeDisk(env, context), key = await worktreePath(path, disk);
-	for (const entry of entries.value) {
-		if (entry.kind !== "directory") continue;
-		// Git can suffix a repeated folder name. Its backlink identifies the registration even for relative worktrees.
-		const gitDir = join(root, entry.name);
-		const link = await env.readTextFile(join(gitDir, "gitdir"), context);
-		if (!link.ok) continue;
-		const file = resolve(gitDir, link.value.replace(/\n$/, ""));
-		if (basename(file) !== ".git" || await worktreePath(dirname(file), disk) !== key) continue;
-		const { entries: state, reason } = await worktreeState(env, gitDir, context, entry.name).catch(() => { throw kept; });
-		if (reason) throw new Error(`${reason} ${kept.message}`);
-		if (state.some(file => file.name === "modules")) throw new Error(`Git still holds submodule history at ${join(gitDir, "modules")}. Reconnect the drive or return the checkout to ${path}. If you deleted it, back up that history and any staged work first. Only then run git worktree remove -- ${quote(path)} in the project.`);
-		if (!state.some(file => file.name === "index" && file.kind === "file")) throw kept;
-		if ((await git(env, ["symbolic-ref", "--quiet", "HEAD"], context, { gitDir }).catch(() => "")).trim() !== `refs/heads/${branch}`) throw kept;
-		await git(env, ["diff-index", "--cached", "--quiet", "--no-ext-diff", "--ignore-submodules=none", "HEAD", "--"], context, { gitDir }).catch(() => { throw kept; });
-		return;
-	}
-	throw kept;
+	const dirs = await registrations(env, path, context);
+	if (dirs.length !== 1) throw kept;
+	const gitDir = dirs[0]!;
+	const { entries: state, reason } = await worktreeState(env, gitDir, context, basename(gitDir)).catch(() => { throw kept; });
+	if (reason) throw new Error(`${reason} ${kept.message}`);
+	if (state.some(file => file.name === "modules")) throw new Error(`Git still holds submodule history at ${join(gitDir, "modules")}. Reconnect the drive or return the checkout to ${path}. If you deleted it, back up that history and any staged work first. Only then run git worktree remove -- ${quote(path)} in the project.`);
+	if (!state.some(file => file.name === "index" && file.kind === "file")) throw kept;
+	if ((await git(env, ["symbolic-ref", "--quiet", "HEAD"], context, { gitDir }).catch(() => "")).trim() !== `refs/heads/${branch}`) throw kept;
+	await git(env, ["diff-index", "--cached", "--quiet", "--no-ext-diff", "--ignore-submodules=none", "HEAD", "--"], context, { gitDir }).catch(() => { throw kept; });
 }
 
 export async function buildWorktree(place: Place, name: string, context: Context, source?: WorktreeSource, recorded?: RecordedWorktree) {
@@ -271,7 +384,8 @@ export async function buildWorktree(place: Place, name: string, context: Context
 		if (!existing) await git(env, ["update-ref", `refs/heads/${branch}`, commit, ""], context, { cwd: place.project });
 		return { path, branch, base: source?.base ?? base };
 	}
-	const exists = await worktreeExists(env, path, context, checkoutDrafts(refs, place.isolated));
+	const drafts = checkoutDrafts(refs, place.isolated);
+	const exists = await worktreeExists(env, path, context, drafts);
 	if (exists || recorded) {
 		const worktrees = await git(env, ["worktree", "list", "--porcelain", "-z"], context, { cwd: place.project });
 		const disk = worktreeDisk(env, context), key = await worktreePath(path, disk);
@@ -286,18 +400,22 @@ export async function buildWorktree(place: Place, name: string, context: Context
 			const recovery = await checkMissingWorktree(env, path, branch, context).then(() => "", error => error instanceof Error ? error.message : String(error));
 			throw new Error(`${help}${save} ${recovery}`);
 		}
-		if (exists) {
+		if (exists || recorded && found && !locked && !found.prunable && await relinkCheckout(env, path, branch, found.registrations, context)) {
 			// Git may have created the worktree before the channel could record it.
 			if (!found) throw new Error("The worktree path is already in use.");
+			if (!exists && !await worktreeExists(env, path, context, drafts)) throw new Error(`Check the worktree at ${path}.`);
 			const base = recorded?.base ?? source?.base ?? (await select(env, place.project, source && `refs/heads/${source.branch}`, context)).base;
 			return { path, branch, base };
 		}
 		// Archive removes the folder, not its branch or the chat's durable lane assignment.
 		const head = await commitAt(`refs/heads/${branch}`);
 		if (!head) throw new Error(`The recorded branch ${branch} is missing.`);
+		const inUse = await branchInUse(env, path, branch, context, worktrees);
 		const prunable = found?.prunable;
-		if (prunable) await checkMissingWorktree(env, path, branch, context);
-		await addWorktree(env, place, context, [...(prunable ? ["-f"] : []), path, branch]);
+		if (found?.pending || prunable && found.registrations > 1) await separateRegistrations(env, path, context, found.registrations);
+		else if (prunable) await checkMissingWorktree(env, path, branch, context);
+		// Git counts a missing checkout as using the branch.
+		await addWorktree(env, place, context, [...(inUse ? ["-f"] : []), path, branch]);
 		// Only a fresh registration can take an older host draft or bring a sandbox's branch back to the host.
 		const restore = found ? undefined : { branch, ...(!place.isolated && refs.host && { guest: refs.ref }) };
 		const saved = await checkoutDraft(env, path, context, checkoutDrafts(refs, place.isolated), restore);

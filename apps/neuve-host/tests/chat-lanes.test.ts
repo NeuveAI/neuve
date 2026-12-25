@@ -134,6 +134,168 @@ test.each(["new lane", "fork", "reopen"])("a missing lanes root is not created o
 	expect((await projects.gitWorktrees(project)).filter(tree => tree.path === join(place.lanes, "chat-1"))).toHaveLength(1);
 });
 
+test.each(["clean", "advanced", "staged", "locked", "private ref", "submodule", "missing", "moved", "pruned"])("two Git registrations share a checkout (%s)", async mode => {
+	const { record, project, root } = await local();
+	const { path, branch, base } = owned(record);
+	const earlier = git(path, "rev-parse", "--absolute-git-dir");
+	const place = { name: record.prefix, project, lanes: dirname(path), env: (dir: string) => scratchEnv(dir, root) };
+	const reopen = () => buildWorktree(place, "chat-1", BACKGROUND_CONTEXT, undefined, { path, base });
+	await writeFile(join(path, "README.md"), "staged in the first index");
+	git(path, "add", "README.md");
+	// Reproduce older Git's duplicate backlinks independently of the installed Git version.
+	const parked = join(root, "parked");
+	await rename(dirname(path), parked);
+	await rename(earlier, join(root, "first"));
+	await mkdir(dirname(path));
+	git(project, "worktree", "add", join(root, "second"), branch);
+	git(project, "worktree", "move", join(root, "second"), path);
+	await rename(join(root, "first"), earlier);
+	const rows = () => git(project, "worktree", "list", "--porcelain", "-z").split("\0").filter(line => line === "worktree " + path);
+	expect(rows()).toHaveLength(2);
+	if (mode === "locked") await writeFile(join(earlier, "locked"), "on another drive");
+	if (mode === "private ref") git(project, "--git-dir=" + earlier, "update-ref", "refs/worktree/draft", base);
+	if (mode === "submodule") await mkdir(join(earlier, "modules"));
+	if (mode === "missing") {
+		await rm(path, { recursive: true });
+		expect((await pruneMerged(place.env(project), path, branch, new Set())).status).toBe(1);
+		await reopen();
+		expect(rows()).toHaveLength(1);
+	}
+	const live = git(path, "rev-parse", "--absolute-git-dir");
+	if (mode !== "clean") await writeFile(join(path, "README.md"), "new work");
+	if (mode === "advanced" || mode === "staged") git(path, "add", "README.md");
+	if (mode === "advanced") git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "advance");
+	if (mode === "pruned") {
+		// Git maintenance can drop the registration the current folder still points at.
+		await rename(live, join(root, "pruned"));
+		await writeFile(join(project, "README.md"), "different tag");
+		git(project, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qam", "other revision");
+		git(project, "tag", branch, "HEAD");
+		await reopen();
+		expect(git(path, "show", ":README.md")).toBe("checkout");
+	}
+	const { worktrees } = await mapped();
+	expect(worktrees).toHaveLength(1);
+	const outcome = await cleanup([worktrees[0]!.key], "purge");
+	if (mode === "locked") {
+		expect(outcome.removed).toBe(0);
+		expect(rows()).toHaveLength(2);
+		expect(await readFile(join(earlier, "locked"), "utf8")).toBe("on another drive");
+		return;
+	}
+	expect(outcome).toEqual({ removed: 1, kept: [] });
+	expect(rows()).toHaveLength(0);
+	git(project, "worktree", "prune", "--expire", "now");
+	git(project, "gc", "--prune=now");
+	expect(git(project, "--git-dir=" + earlier, "show", ":README.md")).toBe("staged in the first index");
+	if (mode === "private ref") expect(git(project, "--git-dir=" + earlier, "rev-parse", "refs/worktree/draft")).toBe(base);
+	if (mode === "submodule") expect(existsSync(join(earlier, "modules"))).toBe(true);
+	if (mode === "moved") {
+		const folder = dirname(dirname(path)), moved = join(root, "moved");
+		await rename(folder, moved);
+		await symlink(moved, folder);
+	}
+	await reopen();
+	expect(git(path, "rev-parse", "--absolute-git-dir")).not.toBe(earlier);
+	expect(git(path, "diff", "--cached", "--name-only")).toBe("");
+	expect((await readFile(join(path, "README.md"), "utf8")).trim()).toBe(mode === "clean" ? "checkout" : "new work");
+	await remove(record.id);
+});
+
+test("a missing worktree on another drive keeps its branch", async () => {
+	const { record, project, root } = await local();
+	const { path, branch } = owned(record);
+	const moved = join(root, "other");
+	git(project, "worktree", "move", path, moved);
+	await rename(moved, join(root, "offline"));
+	const place = { name: record.prefix, project, lanes: dirname(path), env: (dir: string) => scratchEnv(dir, root) };
+	await expect(buildWorktree(place, "chat-1", BACKGROUND_CONTEXT, undefined, { path })).rejects.toThrow(moved);
+	expect(existsSync(path)).toBe(false);
+	expect(git(project, "worktree", "list", "--porcelain")).toContain("branch refs/heads/" + branch);
+});
+
+test.each(["link", "case"])("an archived draft reopens after a lanes folder move (%s)", async mode => {
+	const { project, root } = await local();
+	const folder = join(root, "Trees"), moved = join(root, "moved");
+	await mkdir(folder);
+	await setLanePreferences({ lanesFolder: folder });
+	const record = catalog.create(project, undefined, "returned");
+	const { path, branch } = owned(record);
+	await writeFile(join(path, "draft"), "kept");
+	await archive(record.id, true);
+	expect(existsSync(path)).toBe(false);
+	await rename(folder, moved);
+	if (mode === "link") await symlink(moved, folder);
+	else await rename(moved, join(root, "trees"));
+	await archive(record.id, false);
+	const place = { name: record.prefix, project, lanes: catalog.paths(record).lanes!, env: (dir: string) => scratchEnv(dir, root), ensureRoot: projects.prepareLaneRoot };
+	const reopen = () => buildWorktree(place, "chat-1", BACKGROUND_CONTEXT, undefined, { path });
+	if (!existsSync(folder)) {
+		await expect(reopen()).rejects.toThrow("Reconnect the lanes folder");
+		expect(existsSync(folder)).toBe(false);
+		return;
+	}
+	expect(await reopen()).toMatchObject({ path, branch });
+	expect(await readFile(join(path, "draft"), "utf8")).toBe("kept");
+	const [item] = (await mapped()).worktrees;
+	expect(item).toMatchObject({ path, branch, state: "ready" });
+	expect((await cleanup([item!.key], "purge")).removed).toBe(1);
+	await reopen();
+	expect(await readFile(join(path, "draft"), "utf8")).toBe("kept");
+	expect(await projects.gitWorktrees(project)).toHaveLength(2);
+});
+
+test.each(["project", "host"])("a moved lanes folder cannot create a fork inside the %s", async kind => {
+	const { project, home, root } = await local();
+	const folder = join(root, "selected");
+	await mkdir(folder);
+	await setLanePreferences({ lanesFolder: folder });
+	const record = catalog.create(project, undefined, "relocated");
+	await rename(folder, join(root, "away"));
+	const target = kind === "project" ? project : home;
+	await symlink(target, folder);
+	await expect(forkLane(record, "HEAD", "chat-1")).rejects.toThrow(kind === "project" ? "outside Git checkouts" : "separate from the host");
+	expect(existsSync(join(target, record.id))).toBe(false);
+});
+
+test.each(["channel link", "checkout link", "empty folder"])("a replaced checkout blocks reopening and removal (%s)", async kind => {
+	const { project, record, root } = await local();
+	const { path } = owned(record);
+	const source = kind === "channel link" ? dirname(path) : path, moved = join(root, "elsewhere");
+	await writeFile(join(path, "draft"), "kept");
+	await rename(source, moved);
+	if (kind === "empty folder") await mkdir(source);
+	else await symlink(moved, source);
+	const reason = kind === "empty folder" ? "has no Git worktree" : "points elsewhere";
+	const place = { name: record.prefix, project, lanes: catalog.paths(record).lanes!, env: (dir: string) => scratchEnv(dir, root) };
+	await expect(buildWorktree(place, "chat-1", BACKGROUND_CONTEXT, undefined, { path })).rejects.toThrow(reason);
+	const [item] = (await mapped()).worktrees;
+	expect(item?.state).toBe("changed");
+	expect((await cleanup([item!.key], "purge")).removed).toBe(0);
+	await expect(remove(record.id)).rejects.toThrow(reason);
+	expect(await readFile(join(kind === "empty folder" ? moved : path, "draft"), "utf8")).toBe("kept");
+});
+
+test.each(["registered", "unregistered"])("a redirected channel folder blocks plan cleanup of a missing checkout (%s)", async mode => {
+	const { project, record, root } = await local();
+	const { path, branch } = owned(record, "build-1");
+	const folder = dirname(path), moved = join(root, "away"), empty = join(root, "empty");
+	if (mode === "unregistered") git(project, "worktree", "remove", path);
+	await rename(folder, moved);
+	await mkdir(empty);
+	await symlink(empty, folder);
+	const prune = () => pruneMerged(scratchEnv(project, root), path, branch, new Set());
+	expect((await prune()).status).toBe(1);
+	await rm(folder);
+	await rename(moved, folder);
+	if (mode === "registered") {
+		expect(git(path, "status", "--porcelain")).toBe("");
+		await rm(path, { recursive: true });
+	}
+	expect((await prune()).status).toBe(0);
+	expect(await projects.gitWorktrees(project)).toHaveLength(1);
+});
+
 test("an accented lanes folder stays mapped through reopen, a missing checkout and cleanup", async () => {
 	const { project, root } = await local();
 	const folder = join(root, "Re\u0301visions");
@@ -209,22 +371,37 @@ for (const form of ["NFD", "NFC"] as const) test.skipIf(process.platform !== "da
 	expect(existsSync(path)).toBe(false);
 });
 
-test.skipIf(process.platform !== "darwin")("a checkout also stays protected when its other spelling is ASCII", async () => {
+test.each([["X\u212a", "XK"], ["Worktrees", "worktrees"]])("a checkout stays protected when its folder returns from %s via %s", async (original, renamed) => {
 	const { project, root } = await local();
-	const folder = join(root, "X\u212a"), ascii = join(root, "XK");
+	const folder = join(root, original), alternate = join(root, renamed);
 	await mkdir(folder);
-	if (!existsSync(ascii)) return;
+	if (!existsSync(alternate)) {
+		await mkdir(alternate);
+		expect(await projects.worktreeClaims([alternate])(folder)).toBeUndefined();
+		return;
+	}
 	await setLanePreferences({ lanesFolder: folder });
 	const record = catalog.create(project, undefined, "returned");
 	const { path } = owned(record);
+	const { key } = (await mapped()).worktrees[0]!;
+	const other = catalog.create(path, undefined, "existing");
 	const away = join(root, "away");
 	await rename(folder, away);
-	await rename(away, ascii);
-	const other = catalog.create(await realpath(path), undefined, "another");
-	await rename(ascii, away);
+	await rename(away, alternate);
+	expect((await mapped()).worktrees).toMatchObject([{ path, state: "external" }]);
+	await remove(other.id);
+	const claim = await realpath(path);
+	await rename(alternate, away);
 	await rename(away, folder);
-	expect(other.project).not.toBe(path);
+	expect(claim).not.toBe(path);
+	const active = spyOn(workspaces, "workspaceLanes").mockResolvedValue(new Map([[claim, root]]));
+	try {
+		expect((await mapped()).worktrees[0]?.state).toBe("busy");
+		await expect(remove(record.id)).rejects.toThrow("validation workspace");
+	} finally { active.mockRestore(); }
+	catalog.create(claim, undefined, "another");
 	expect((await mapped()).worktrees[0]?.state).toBe("external");
+	expect((await cleanup([key], "purge")).removed).toBe(0);
 	await archive(record.id, true);
 	expect(existsSync(path)).toBe(true);
 });
@@ -669,11 +846,13 @@ test("purge preserves a staged addition when a new ignore rule hides it", async 
 	expect(git(project, "for-each-ref", `refs/neuve/snapshots/${branch}`)).toBe("");
 });
 
-test("cleanup keeps a worktree used as another channel’s project", async () => {
-	const { record } = await local();
+test.each(["path", "alias"])("cleanup keeps a worktree used as another channel’s project via its %s", async mode => {
+	const { root, record } = await local();
 	const { path } = owned(record);
 	const { key } = (await mapped()).worktrees[0]!;
-	const other = catalog.create(path, undefined, "another");
+	const claim = mode === "path" ? path : join(root, "alias");
+	if (claim !== path) await symlink(path, claim);
+	const other = catalog.create(claim, undefined, "another");
 	expect((await mapped()).worktrees.find(item => item.path === path)?.state).toBe("external");
 	expect((await cleanup([key])).removed).toBe(0);
 	await archive(record.id, true);
@@ -1342,7 +1521,19 @@ test("a channel made with Apple's container carries on in the Mac's folders once
 	git(sparse.path, "sparse-checkout", "set", "--cone", "inside");
 	await listed(11, sparse.path);
 
+	const redirected = owned(record, "chat-12");
+	const incoming = chatRefs(record.id, 12, redirected.path);
+	git(project, "update-ref", incoming.head, redirected.base);
+	git(project, "update-ref", incoming.work, commit(redirected.path, "README.md", "sent draft\n"));
+	await listed(12, redirected.path);
+	const destination = join(dirname(home), "moved");
+	git(project, "worktree", "move", redirected.path, destination);
+	await symlink(destination, redirected.path);
+
 	const left = await leaveIsolates(record.id);
+
+	expect(await readFile(join(destination, "README.md"), "utf8")).toBe("checkout\n");
+	expect(git(project, "show", `${incoming.work}:README.md`)).toBe("sent draft");
 
 	expect(await readFile(join(sparse.path, "outside", "draft"), "utf8")).toBe("sent draft\n");
 
@@ -2189,9 +2380,9 @@ async function storageHost(place: Awaited<ReturnType<typeof setup>>, script: str
 	return { host, client, turn };
 }
 
-for (const kind of ["forked", "named", "sandboxed"]) test.skipIf(kind === "sandboxed" && !process.env.NEUVE_TEST_VM_FOLDER)(`a ${kind} worktree follows its chat and restores its draft when the same chat returns after purge`, async () => {
+for (const kind of ["forked", "relocated", "named", "sandboxed"]) test.skipIf(kind === "sandboxed" && !process.env.NEUVE_TEST_VM_FOLDER)(`a ${kind} worktree follows its chat and restores its draft when the same chat returns after purge`, async () => {
 	const place = await setup();
-	const fork = kind === "forked";
+	const fork = kind === "forked" || kind === "relocated";
 	const isolates = kind === "sandboxed" ? join(place.home, "isolates") : undefined;
 	if (isolates) await mkdir(isolates);
 	if (isolates && process.env.NEUVE_TEST_MICROVM_RUNTIME === "kvm") {
@@ -2226,8 +2417,14 @@ for (const kind of ["forked", "named", "sandboxed"]) test.skipIf(kind === "sandb
 		}
 		const source = catalog.create(place.project, undefined, "notes");
 		if (isolates) active = source.id;
-		if (!isolates) await rm(place.lanes, { recursive: true });
-		if (fork) await turn(source.id);
+		if (kind === "relocated") {
+			await turn(source.id);
+			const moved = join(place.root, "more space");
+			await rename(place.lanes, moved);
+			await expect(client.request({ op: "fork", channel: source.id })).rejects.toThrow("Reconnect the lanes folder");
+			await symlink(moved, place.lanes);
+		} else if (!isolates) await rm(place.lanes, { recursive: true });
+		if (kind === "forked") await turn(source.id);
 		const { id, prefix } = fork ? await client.request<catalog.Listing>({ op: "fork", channel: source.id }) : source;
 		await turn(id);
 		const path = join(place.lanes, id, name);

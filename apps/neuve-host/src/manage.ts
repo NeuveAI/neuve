@@ -2,12 +2,12 @@ import {extendModels} from "./model-availability";
 import { existsSync } from "node:fs";
 import { lstat, mkdtemp, readdir, rm, rmdir } from "node:fs/promises";
 import { homedir, hostname, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import type { Models } from "@earendil-works/pi-ai";
 
-import { checkoutSubject, laneSnapshots, legacySubject, restoreDraft } from "@ace/channel/external-lanes";
+import { checkoutSubject, laneSnapshots, legacySubject, missingLanesFolder, restoreDraft } from "@ace/channel/external-lanes";
 import type { GitCommand } from "@ace/channel/git";
 import type { Changes, ChannelInfo, ModelRef } from "@ace/channel/protocol";
 import { agentModels, available, choose, usable } from "@ace/channel/models";
@@ -138,6 +138,10 @@ export async function fork(id: string, author: string): Promise<catalog.Listing>
 			connection.request<ChannelInfo>({ op: "info" }),
 			connection.request<Changes>({ op: "changes" }),
 		]);
+	} catch (error) {
+		const folder = catalog.paths(source).lanes;
+		if (folder && !existsSync(dirname(folder))) throw missingLanesFolder(dirname(folder));
+		throw error;
 	} finally {
 		connection.close();
 	}
@@ -274,6 +278,8 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 			await git(record.project, ["worktree", "add", "--", cwd, branch]);
 		}
 		if (!existsSync(join(cwd, ".git"))) { kept("no folder"); continue; }
+		try { await verifyWorktree(record.project, cwd); }
+		catch (error) { kept("not the original worktree", error); continue; }
 		if ((await git(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"])).stdout.trim() !== branch) { kept("on another branch"); continue; }
 		// Do not let status.showUntrackedFiles=no hide the person's files from the restore.
 		const own = await git(cwd, ["status", "--porcelain", "--untracked-files=all"], ["status.showUntrackedFiles=normal"]);
@@ -484,12 +490,12 @@ async function disposeLanes(record: catalog.Listing): Promise<{ kept?: string; b
 	return { kept: kept.join("\n") || undefined, blocked };
 }
 
-async function disposeLane(record: catalog.Listing, { name, path, branch, locked, head, holder, expected }: Awaited<ReturnType<typeof assignedLanes>>[number], action: "prune" | "purge") {
+async function disposeLane(record: catalog.Listing, { name, path, branch, locked, head, holder, expected, registrations }: Awaited<ReturnType<typeof assignedLanes>>[number], action: "prune" | "purge") {
 	if (locked) throw new Error("This worktree is locked.");
 	if (holder && holder.path !== path) throw new Error(`This chat uses a different worktree at ${holder.path}. Check its location before retrying.`);
 	if (!branch) throw new Error(`Finish any rebase or bisect in progress first. Keep any detached commits on a branch before switching back to ${expected}.`);
 	if (branch !== expected) throw new Error(`The work lane's Git registration changed. If you renamed the branch, rename it back to ${expected}. Otherwise, switch back to that branch.`);
-	await checkRemoval(record.project, path, branch);
+	await checkRemoval(record.project, path, branch, registrations);
 	// Do not let status.showUntrackedFiles=no hide work from Git's removal check.
 	const visible = ["status.showUntrackedFiles=normal"];
 	const status = await git(path, ["status", "--porcelain", "--untracked-files=all"], visible);

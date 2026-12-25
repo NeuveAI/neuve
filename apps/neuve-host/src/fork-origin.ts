@@ -1,4 +1,3 @@
-import {realpath} from "node:fs/promises";
 import {join} from "node:path";
 import * as catalog from "./catalog";
 import {Connection} from "./client";
@@ -16,7 +15,7 @@ export async function forkLane(record: catalog.Listing, base: string, name: stri
 	const path = join(directory, name);
 	const result = await git(record.project, ["worktree", "add", "-b", `${record.prefix}/${name}`, path, base]);
 	if (result.status !== 0) throw new Error(result.stderr || "Could not create the fork's lane");
-	return realpath(path);
+	return path;
 }
 export async function forkOrigin(source: string, child: string): Promise<void> {
 	const original = await Connection.open(source);

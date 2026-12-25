@@ -20,7 +20,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 import * as catalog from "./catalog";
 import { config } from "./config";
-import { config as host, inside, LanesDirectory } from "./host-config";
+import { config as host, ensureDefaultLanes, inside, LanesDirectory, separateDirectories } from "./host-config";
 import { lanePreferences } from "./preferences";
 import { clone, parse, remote, REMOTES } from "./github";
 import type { FolderListing, Project } from "./protocol";
@@ -69,16 +69,16 @@ export async function git(dir: string, args: GitCommand, config?: readonly strin
 export const worktreeDirectory = worktreeDisk(new NodeExecutionEnv({ cwd: "/" }), BACKGROUND_CONTEXT);
 export const worktreeKey = (path: string) => worktreePath(path, worktreeDirectory);
 
-/** Group once per inventory. Unicode narrows the search. Only the volume can confirm an alias. */
+/** Match protective claims to the directory on disk. A matching name or alias can block cleanup, never authorize it. */
 export function worktreeClaims(paths: Iterable<string>) {
-	const key = (path: string) => process.platform === "darwin" ? path.normalize("NFC") : path;
-	const byName = Map.groupBy(paths, key);
+	const names = new Set(paths);
+	const identity = (path: string) => stat(path, { bigint: true }).then(info => `${info.dev}:${info.ino}`, () => worktreeKey(path));
+	let index: Promise<Map<string, string>> | undefined;
 	return async (path: string) => {
-		const candidates = byName.get(key(path));
-		if (!candidates) return;
-		if (candidates.includes(path)) return path;
-		const location = await worktreeKey(path);
-		for (const saved of candidates) if (await worktreeKey(saved) === location) return saved;
+		if (!names.size) return;
+		if (names.has(path)) return path;
+		index ??= Promise.all(Array.from(names, async name => [await identity(name), name] as const)).then(entries => new Map(entries));
+		return (await index).get(await identity(path));
 	};
 }
 
@@ -95,7 +95,7 @@ export async function workLanes(project: string, folder: string | undefined, giv
 		if (error.code !== "ENOENT") throw error;
 	});
 	if (parent === undefined && !given && !listed) return [];
-	const location = parent ?? (folder && await worktreeKey(folder));
+	const location = folder && (parent === folder ? parent : await worktreePath(folder, worktreeDirectory, dirname(folder)));
 	const assigned = given && await worktreeKey(given.path);
 	return (listed ?? await gitWorktrees(project)).flatMap(({ path, ...registration }) => {
 		const lane = path === assigned ? given : folder !== undefined && dirname(path) === location
@@ -184,6 +184,18 @@ export async function inCheckout(path: string) {
 	const { status } = await git(path, ["rev-parse", "--git-dir"]);
 	if (status === null) throw new Error("Git is unavailable. Check that the host can run Git, then try again.");
 	return status === 0;
+}
+
+export async function checkLanesFolder(path: string) {
+	if (!separateDirectories(path, host.home)) throw new Error("Choose a lanes folder separate from the host's state folder");
+	if (await inCheckout(path)) throw new Error("Choose a lanes folder outside Git checkouts");
+}
+
+/** A moved root must satisfy the same placement rules as a newly selected folder. */
+export async function prepareLaneRoot(root: string) {
+	ensureDefaultLanes(root);
+	const folder = LanesDirectory.safeParse(root);
+	if (folder.success && folder.data !== root) await checkLanesFolder(folder.data);
 }
 
 /** Pick an existing parent outside checkouts and other managed data. Only a new private child is used. */

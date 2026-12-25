@@ -23,7 +23,7 @@ import { usable } from "@ace/channel/models";
 import { channelOperations, ExtensionRequestSchema, MUTATING } from "@ace/channel/operations";
 import type { Planning } from "@ace/channel/planning";
 import type { Review } from "@ace/channel/review";
-import { config, configure, CONFIG_VARIABLE, ensureDefaultLanes, workspaceSettingsEnvironment, type HostConfig } from "./host-config";
+import { config, configure, CONFIG_VARIABLE, workspaceSettingsEnvironment, type HostConfig } from "./host-config";
 import { configureRuntime, runtimeHooks } from "./runtime-hooks";
 import { refreshEndpoints } from "./endpoint";
 import { endpointRetryAt } from "@neuve/runtime/routing-store";
@@ -31,7 +31,7 @@ import { below, planExplore, planFileAccess, readBranch } from "./plan-git";
 import { installedNeuve } from "./environment";
 import { pluginTools } from "./plugin-tools";
 import { secretName } from "./plugin-manifest";
-import { git } from "./projects";
+import { git, prepareLaneRoot } from "./projects";
 import { defaultModel, modelOverride } from "./manage";
 import type { AdmitIsolate } from "./isolate";
 /**
@@ -182,7 +182,7 @@ export async function openChannel(options: Options, stateDirectory: string, isol
 	const plans = resolve(stateDirectory, "plans");
 	const lanes = catalog.paths(options.id).lanes;
 	const place = config.lanes && lanes && {
-		name: options.prefix || options.name, project: options.project, lanes, env: options.env, isolated: !!isolates, ensureRoot: ensureDefaultLanes,
+		name: options.prefix || options.name, project: options.project, lanes, env: options.env, isolated: !!isolates, ensureRoot: prepareLaneRoot,
 		checkout: (name: string) => catalog.read(options.id).chatLanes?.[name]?.path,
 	};
 	const laneExtensions = place ? [externalLanes(place)] : [];
