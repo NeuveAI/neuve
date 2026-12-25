@@ -2454,6 +2454,42 @@ test.each([
 	});
 });
 
+test.each(["deletion", "folder"])("undoing a restored submodule %s keeps the link through cleanup and the next commit", async kind => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const tip = submodule(git, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
+		const env = set.env(lane.path, 1);
+		const run = async (command: string) => {
+			expect(await env.exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		};
+		const save = async (purge = false) => {
+			await set.idle(1);
+			expect(await set.teardown(1, purge ? { action: "purge", unchanged: async () => true } : undefined)).toEqual({});
+			await rm(lane.path, { recursive: true });
+		};
+		try {
+			const ref = "refs/neuve/snapshots/" + lane.branch;
+			await run("rm -rf graph .git/modules" + (kind === "folder" ? " && git rm -q --cached graph && mkdir graph && echo old > graph/note" : ""));
+			await save();
+			if (kind === "folder") expect(git(folder, "show", ref + ":graph/note")).toBe("old");
+			else expect(git(folder, "ls-tree", ref, "--", "graph")).toBe("");
+			await run(kind === "folder" ? "git reset --hard HEAD && git clean -fdq" : "git restore .");
+			expect(git(lane.path, "status", "--porcelain")).toBe("");
+			await run("echo note > note");
+			await save(kind === "deletion");
+			expect(git(folder, "rev-parse", ref + ":graph")).toBe(tip);
+			await run("git add -A && git -c user.name=a -c user.email=a@b commit -qm unrelated && echo follow-up >> note");
+			expect(git(lane.path, "rev-parse", "HEAD:graph")).toBe(tip);
+			await save();
+			expect(git(folder, "rev-parse", ref + ":graph")).toBe(tip);
+		} finally { await set.close(); }
+	});
+}, 60_000);
+
 test.each(["file", "link", "cache", "clone"])("a restored submodule deletion stays unstaged and accepts a new %s", async kind => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
@@ -2482,7 +2518,7 @@ test.each(["file", "link", "cache", "clone"])("a restored submodule deletion sta
 			if (kind === "clone" || kind === "cache") await writeFile(join(path, "note"), kind);
 			await purge();
 			const ref = "refs/neuve/snapshots/" + lane.branch;
-			if (kind === "cache") expect(git(folder, "ls-tree", ref, "--", "graph")).toBe("");
+			if (kind === "cache") expect(git(folder, "rev-parse", ref + ":graph")).toBe(tip);
 			else if (kind === "clone") expect(git(join(folder, ".git/modules/graph"), "show", ref + ":note")).toBe(kind);
 			else expect(git(folder, "show", ref + ":graph")).toBe(kind === "link" ? "target" : "replacement");
 		} finally { await set.close(); }

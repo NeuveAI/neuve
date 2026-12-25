@@ -459,7 +459,7 @@ const UNPACKED_REPOSITORIES = [
 	'git -c advice.sparseIndexExpanded=false ls-files --stage -z > "$scratch/paths"',
 	'LC_ALL=C grep -z "^160000 " "$scratch/paths" > "$scratch/links" || [ "$?" = 1 ]',
 	`if [ -s "$scratch/links" ]; then
-		xargs -0 -r sh -c 'scratch="$1"; shift
+		xargs -0 -r sh -c 'scratch="$1"; index="$2"; shift 2
 			marker="$(git rev-parse --git-path neuve-restored)" || exit 1
 			restored=""
 			if [ -f "$marker" ]; then read -r restored other < "$marker" || :; fi
@@ -468,12 +468,16 @@ const UNPACKED_REPOSITORIES = [
 				path="\${entry#*	}"
 				dir="./$path"
 				if [ -d "$dir" ] && [ ! -L "$dir" ] && [ ! -e "$dir/.git" ]; then
-					# A restored removal can now hold ordinary files, including only an ignored cache.
-					if [ -n "$restored" ] && change="$(git --literal-pathspecs diff-tree --no-renames --ignore-submodules=none --diff-filter=DT -r --end-of-options "$restored^" "$restored" -- "$path")"; then
-						case "$change" in ":160000 "*) printf "%s\\0" "$path"; continue ;; esac
-					fi
 					file="$(GIT_INDEX_FILE="$scratch/empty" git --literal-pathspecs ls-files --others --exclude-standard --directory --no-empty-directory -- "$dir")" || exit 1
 					[ -n "$file" ] || continue
+					# Restoring an ordinary folder clears its index link. A link reinstated since then is an undo.
+					if [ -n "$restored" ] && change="$(git --literal-pathspecs diff-tree --no-renames --ignore-submodules=none --diff-filter=DT -r --end-of-options "$restored^" "$restored" -- "$path")"; then
+						case "$change" in ":160000 "*)
+							tree="$(git --literal-pathspecs ls-tree -d --end-of-options "$restored" -- "$path")" || exit 1
+							indexed="$(GIT_INDEX_FILE="$index" git --literal-pathspecs ls-files --stage -- "$path")" || exit 1
+							case "\${tree%% *}:\${indexed%% *}" in 040000:160000) ;; *) printf "%s\\0" "$path"; continue ;; esac
+						esac
+					fi
 					if [ -f .gitmodules ]; then
 						listed --file .gitmodules
 						status=$?
@@ -484,7 +488,7 @@ const UNPACKED_REPOSITORIES = [
 					fi
 					printf "%s\\0" "$path"
 				fi
-			done' sh "$scratch" < "$scratch/links" > "$scratch/unpacked"
+			done' sh "$scratch" "$index" < "$scratch/links" > "$scratch/unpacked"
 		if [ -s "$scratch/unpacked" ]; then git update-index --force-remove -z --stdin < "$scratch/unpacked"; fi
 	fi`,
 ].join("\n");
