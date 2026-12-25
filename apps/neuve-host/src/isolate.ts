@@ -901,9 +901,8 @@ async function sentSnapshot(project: string, mirror: string, refs: ReturnType<ty
 			if (/^160000 /m.test(await must([...git, "ls-tree", "-r", revision], undefined, signal))) return "submodule" as const;
 		}
 	}
-	if (!draft) return { head, snapshot: head };
-	const snapshot = await makeSnapshot(`${draft}^{tree}`, head, `${SENT}${cwd}, saved while its isolate could not be torn down`);
-	return { head, snapshot };
+	const snapshot = draft ? await makeSnapshot(`${draft}^{tree}`, head, `${SENT}${cwd}, saved while its isolate could not be torn down`) : head;
+	return { head, snapshot, current: !!current };
 }
 
 const controllerCleanups = new SharedWork<Teardown, unknown>();
@@ -1064,9 +1063,10 @@ async function teardownGuest(
 					if (sent === "submodule") return await kept(`Its clone of ${cwd} holds a submodule, whose work waits in its VM for ${runtime.name}.`);
 					if (!sent) continue;
 					const landed = await must(["git", "-C", project, "for-each-ref", "--count=1", "--contains", sent.head, "refs/heads"], undefined, signal);
+					// A mirror alone can hold an older draft after a failed final send.
+					if (!landed && !sent.current) return await kept(`Its clone of ${cwd} holds commits no branch holds, and its working tree waits in its VM for ${runtime.name}.`);
 					const [tree, base] = await Promise.all([sent.snapshot, sent.head].map((commit) => must(["git", "-C", project, "rev-parse", `${commit}^{tree}`], undefined, signal)));
 					if (landed && tree === base) continue;
-					if (sent.snapshot === sent.head) return await kept(`Its clone of ${cwd} holds commits no branch holds, and its working tree waits in its VM for ${runtime.name}.`);
 					saves.push({ cwd, branch: "", ref, snapshot: sent.snapshot, restored: "", repository: project });
 					continue;
 				}
