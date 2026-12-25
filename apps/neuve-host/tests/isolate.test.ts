@@ -1861,6 +1861,40 @@ async function project(root: string, folder: string) {
 	return { git, mirror };
 }
 
+test.each(["return", "archive", "delete"] as const)("cleanup keeps the chat's landed commit until teardown (%s)", async next => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git, mirror } = await project(root, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const options = { root, channel: "c", project: folder, lanes, container, log };
+		const set = isolates({ ...options, door: { async arrived(arrival) { await bringIn(folder, "c", arrival); } } });
+		const env = set.env(lane.path, 1);
+		expect((await env.exec("git commit -q --allow-empty -m landed", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		const { head, work } = chatRefs("c", 1, lane.path);
+		const landed = git(folder, "rev-parse", head);
+		git(folder, "branch", "plan", landed);
+		const other = chatRefs("another", 1, lane.path).head;
+		git(folder, "update-ref", other, "HEAD");
+		await set.idle(1);
+		expect(await set.teardown(1, { action: "prune", unchanged: async () => true })).toEqual({});
+		expect(git(mirror, "for-each-ref", "--format=%(refname)", "refs/neuve/agents", "refs/neuve/isolates")).toBe("");
+		expect(await readdir(join(root, "clones"))).toEqual([]);
+		expect(git(folder, "rev-parse", head, work + "^")).toBe(`${landed}\n${landed}`);
+		await rm(lane.path, { recursive: true });
+		if (next === "return") {
+			expect((await env.exec("git status --short", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+			expect(git(lane.path, "rev-parse", "HEAD")).toBe(landed);
+			await set.idle(1);
+			expect(await set.teardown(1)).toEqual({});
+		}
+		await set.close();
+		expect(await teardownChannel({ ...options, abandon: next === "delete" })).toEqual(new Map());
+		expect(git(folder, "for-each-ref", "--format=%(refname)", "refs/neuve/agents")).toBe(other);
+		expect(git(folder, "rev-parse", "plan")).toBe(landed);
+	});
+});
+
 test("cleanup refuses a running or replaced guest, prunes only clean work and leaves the worker ready to clone again", async () => {
 	await fixture(async ({ root, folder, calls, container }) => {
 		const { git } = await project(root, folder);
@@ -1913,7 +1947,8 @@ test("teardown sends a lane's uncommitted work and unlanded commits through the 
 		const snapshot = git(folder, "rev-parse", ref);
 		expect(git(folder, "rev-parse", `${snapshot}^`)).toBe(head);
 		expect(git(folder, "show", `${snapshot}:notes.txt`)).toBe("draft");
-		for (const repository of [folder, mirror]) expect(git(repository, "for-each-ref", "--format=%(refname)", "refs/neuve/agents", "refs/neuve/isolates")).toBe("");
+		expect(git(mirror, "for-each-ref", "--format=%(refname)", "refs/neuve/agents", "refs/neuve/isolates")).toBe("");
+		expect(git(folder, "show", `${chatRefs("c", 1, lane.path).work}:notes.txt`)).toBe("draft");
 		expect(git(folder, "rev-parse", `refs/heads/${lane.branch}`)).toBe(base);
 		expect(await readdir(join(root, "clones"))).toEqual([]);
 		expect(await readFile(join(root, "..", "vm"), "utf8").catch(() => "gone")).toBe("gone");
