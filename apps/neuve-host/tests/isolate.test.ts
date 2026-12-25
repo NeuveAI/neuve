@@ -2330,6 +2330,93 @@ test.each(["unstaged", "staged"])("teardown saves a file replaced by a folder an
 	});
 });
 
+const starter = "git init -q starter && echo saved > starter/index && git -C starter add index && git -C starter -c user.name=a -c user.email=a@b commit -qm sample";
+const committedStarter = `${starter} && git add starter && git commit -qm link`;
+
+test.each([
+	["executable", "echo saved > tool && git add tool && git commit -qm base && git config core.filemode false && git add --chmod=+x tool", "tool"],
+	["renamed symlink", "ln -s saved old && git add old && git commit -qm base && git config core.symlinks false && rm old && git checkout -- old && git mv old next", "next"],
+	["staged starter", `${starter} && git add -A && rm -rf starter/.git`, "starter/index"],
+	["starter marked for addition", `${starter} && git add -N . && rm -rf starter/.git`, "starter/index"],
+	["committed starter", `${committedStarter} && rm -rf starter/.git`, "starter/index"],
+	["removed starter link", `${committedStarter} && git rm -q --cached starter && rm -rf starter/.git`, "starter/index"],
+	["restaged starter files", `${committedStarter} && git rm -q --cached starter && rm -rf starter/.git && git add -A`, "starter/index"],
+	["file replacing a sparse directory", "mkdir in out && echo base > out/a && echo keep > in/init && git add -A && git commit -qm base && git sparse-checkout set --cone --sparse-index in && test ! -e out && echo saved > out && echo saved > in/new && git add in/new", "out"],
+	["ignored addition", "name=$(printf 'line\\n-odd') && echo 'line*' > .gitignore && echo saved > \"$name\" && git add -f -N -- \"$name\"", "line\n-odd"],
+	["interrupted fetch", "mkdir -p .git/refs/remotes/origin && git commit-tree HEAD^{tree} -p HEAD -m remote > .git/refs/remotes/origin/main.lock", "draft"],
+	["replacement folder", "echo old > tool && git add -N tool && rm tool && mkdir tool && echo saved > tool/index", "tool/index"],
+	["replacement link", "mkdir src && echo old > src/note && git add -N src/note && mv src lib && ln -s lib src && echo saved > lib/note", "lib/note"],
+	["line endings", "printf 'saved\\r\\n' > old && git add old && git commit -qm old && echo '* text=auto' > .gitattributes && git add .gitattributes && git commit -qm attrs && git mv old next", "next"],
+	["file and tree tags", "blob=$(echo only | git hash-object -w --stdin) && git tag file \"$blob\" && printf '100644 blob %s\\tnote\\n' \"$blob\" | git mktree | xargs git tag -am tree tree", "draft"],
+	["staged submodule", "git -C graph -c user.name=a -c user.email=a@b commit -qm inner --allow-empty && git add graph && echo saved > graph/note", "draft"],
+])("ending a sandbox saves the last work on disk with %s", async (kind, command, file) => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		if (kind === "staged submodule") submodule(git, folder);
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
+		const run = await set.env(folder, 1).exec(command + " && echo saved > draft", {}, BACKGROUND_CONTEXT);
+		expect(run).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		if (file === "starter/index" || file === "out") expect(git(folder, "show", set.work(1, folder) + ":" + file)).toBe("saved");
+		expect(await set.teardown(1)).toEqual({});
+		const ref = "refs/neuve/snapshots/" + agentName("c", 1, folder);
+		expect(git(folder, "show", ref + ":" + file)).toBe("saved");
+		if (file === "out") expect(git(folder, "show", ref + ":in/new")).toBe("saved");
+		if (kind === "executable") expect(git(folder, "ls-tree", ref, "--", file)).toStartWith("100755 ");
+		if (kind === "renamed symlink") expect(git(folder, "ls-tree", ref, "--", file)).toStartWith("120000 ");
+		if (kind === "replacement link") expect(git(folder, "show", ref + ":src")).toBe("lib");
+		if (kind === "staged submodule") {
+			const inner = git(folder, "rev-parse", ref + ":graph");
+			expect(git(join(folder, ".git/modules/graph"), "show", inner + ":note")).toBe("saved");
+		}
+		await set.close();
+	});
+});
+
+test.each([
+	"git config diff.ignoreSubmodules all",
+	"git config submodule.graph.ignore all",
+	"git update-index --skip-worktree graph",
+	"git update-index --assume-unchanged graph",
+])("a staged submodule commit survives cleanup after %s", async setting => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		submodule(git, folder);
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
+		const command = [
+			"git -C graph switch -q --detach && echo only > graph/unique && git -C graph add unique",
+			"git -C graph -c user.name=a -c user.email=a@b commit -qm pending && git add graph",
+			"git -C graph switch -q --detach HEAD^",
+			setting,
+		].join(" && ");
+		expect(await set.env(folder, 1).exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		const staged = git(folder, "rev-parse", ":graph");
+		await set.idle(1);
+		expect((await set.teardown(1, { action: "purge", unchanged: async () => true })).kept).toContain("staged changes");
+		expect((await set.teardown(1)).kept).toContain("staged changes");
+		expect(git(join(folder, "graph"), "show", staged + ":unique")).toBe("only");
+		await set.close();
+	});
+});
+
+test("ending a sandbox carries staged additions, edits and deletions outside the sparse selection", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
+		const command = [
+			"mkdir in out && echo keep > in/file && echo original > out/base && echo gone > out/delete && git add in out && git commit -qm base",
+			"echo staged > out/base && echo staged > out/new && rm out/delete && git add -A",
+			"git sparse-checkout set --cone --sparse-index in && test ! -e out",
+		].join(" && ");
+		expect(await set.env(folder, 1).exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		expect(await set.teardown(1)).toEqual({});
+		const ref = "refs/neuve/snapshots/" + agentName("c", 1, folder);
+		expect(git(folder, "show", ref + ":out/new")).toBe("staged");
+		expect(git(folder, "show", ref + ":out/base")).toBe("staged");
+		expect(git(folder, "ls-tree", ref, "--", "out/delete")).toBe("");
+		await set.close();
+	});
+});
+
 test("teardown saves a deletion in a sparse checkout without deleting the omitted sibling", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
@@ -2414,6 +2501,30 @@ test.each([
 	});
 });
 
+for (const flag of ["--skip-worktree", "--assume-unchanged"]) {
+	test.each(["index", "index.lock"])("cleanup keeps an ignored addition hidden by " + flag + " in %s", async source => {
+		await fixture(async ({ root, folder, container }) => {
+			const { git } = await project(root, folder);
+			await writeFile(join(folder, ".gitignore"), "unsent\n");
+			git(folder, "add", ".gitignore");
+			git(folder, "commit", "-qm", "ignore local drafts");
+			const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
+			const prepare = source === "index" ? "" : "cp .git/index .git/index.lock && export GIT_INDEX_FILE=.git/index.lock && ";
+			const command = `${prepare}echo private > unsent && git add -f -N unsent && git update-index ${flag} unsent`;
+			expect(await set.env(folder, 1).exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			await set.idle(1);
+			for (const action of ["prune", "purge"] as const) {
+				const result = await set.teardown(1, { action, unchanged: async () => true });
+				expect(result.kept).toContain(source === "index" ? "git add -N" : "index.lock");
+				expect(await readFile(join(folder, "unsent"), "utf8")).toBe("private\n");
+			}
+			expect(await set.teardown(1)).toEqual({});
+			expect(git(folder, "show", "refs/neuve/snapshots/" + agentName("c", 1, folder) + ":unsent")).toBe("private");
+			await set.close();
+		});
+	});
+}
+
 test("a stopped sandbox can drop empty and redundant locks without losing a tracked addition", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
@@ -2458,6 +2569,11 @@ test("a shallow checkout can discard prefetch refs but keeps an unpushed branch"
 
 test("teardown keeps an isolate whose work only its own repository holds, and says why", async () => {
 	const cases = [
+		...["--assume-unchanged", "--skip-worktree"].map(flag => [
+			`echo staged > draft && git add draft && git update-index ${flag} draft && echo later > draft`,
+			"has staged changes a snapshot would lose. Commit them or back them up outside the sandbox before unstaging and retrying",
+		]),
+		["echo old > tool && git add -f tool && rm tool && mkdir tool && echo saved > tool/index", "has staged changes a snapshot would lose. Commit them or back them up outside the sandbox before unstaging and retrying"],
 		["echo kept > draft && git add draft && echo later > draft && echo draft > .gitignore", "has staged changes a snapshot would lose. Commit them or back them up outside the sandbox before unstaging and retrying"],
 		["echo kept > t && git add t && git commit -q -m t && git rm -q --cached t", "has a file staged for removal that is still on disk"],
 		["echo kept > t && git add t && git stash -q", "has a stash"],
