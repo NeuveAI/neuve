@@ -152,10 +152,10 @@ export async function worktreeExists(env: ExecutionEnv, path: string, context: C
 }
 
 /** A deletion hidden by the receiving checkout’s sparse patterns must stay deleted when the checkout widens. */
-export async function restoreDraft(run: (args: GitCommand) => Promise<string>, commit: string) {
-	const deleted = (await run(["diff", "--no-renames", "--name-only", "--diff-filter=D", "-z", "HEAD", commit, "--"])).split("\0").filter(Boolean);
-	if (deleted.some(file => file.includes("\uFFFD"))) throw new Error("Cannot read the name of a deleted file. The draft was kept.");
-	if (deleted.length) await run(["update-index", "--no-skip-worktree", "--", ...deleted]);
+export async function restoreDraft(run: (args: GitCommand, input?: string) => Promise<string>, commit: string) {
+	const deleted = await run(["diff", "--no-renames", "--name-only", "--diff-filter=D", "-z", "HEAD", commit, "--"]);
+	if (deleted.includes("\uFFFD")) throw new Error("Cannot read the name of a deleted file. The draft was kept.");
+	if (deleted) await run(["update-index", "--no-skip-worktree", "-z", "--stdin"], deleted);
 	await run(["restore", `--source=${commit}`, "--worktree", "--", "."]);
 }
 
@@ -202,7 +202,7 @@ export async function buildWorktree(place: Place, name: string, context: Context
 		const restore = found ? undefined : { branch, ...(!place.isolated && refs.host && { guest: refs.ref }) };
 		const saved = await checkoutDraft(env, path, context, checkoutDrafts(refs, place.isolated), restore);
 		if (saved) {
-			await restoreDraft(args => git(env, args, context, { cwd: path }), saved.commit);
+			await restoreDraft((args, input) => git(env, args, context, { cwd: path, input, quiet: args[0] === "diff" }), saved.commit);
 			await git(env, ["update-ref", "-d", saved.ref, saved.commit], context, { cwd: place.project });
 		}
 		return { path, branch, base: recorded?.base ?? head };

@@ -289,7 +289,7 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 		// Retire only the exact draft restored here. A later send must still be checked against the project.
 		if (current) {
 			if (!await roomForDraft(cwd, sent, draft)) { kept("a new draft file could replace work on the host"); continue; }
-			const restored = await restoreDraft(args => saveGit(cwd, args), draft).then(() => true, () => false);
+			const restored = await restoreDraft((args, input) => saveGit(cwd, args, [], undefined, input), draft).then(() => true, () => false);
 			// A successful restore can skip sparse paths or leave a new file ignored by the host.
 			if (!restored || await laneTree(cwd).catch(() => "") !== await saveGit(cwd, ["rev-parse", `${draft}^{tree}`])) {
 				kept("the lane cannot save the full draft");
@@ -446,11 +446,13 @@ async function disposeLanes(record: catalog.Listing): Promise<string | undefined
 	// Without a lanes folder, any fork lanes lie inside the channel's own folder.
 	const { lanes: directory, base } = catalog.paths(record);
 	const folder = directory ?? join(base, "lanes");
-	// An archived channel may outlive its project. No Git registration is needed for an empty lane folder.
-	if (await lstat(record.project).then(() => false, error => error.code === "ENOENT")) {
-		const empty = await readdir(folder).then(files => !files.length, error => error.code === "ENOENT");
-		if (empty) return;
-	}
+	// An external checkout outlives a missing project. Leave it intact, and never treat an access error as absence.
+	if (await lstat(record.project).then(() => false, error => error.code === "ENOENT")) return;
+	const entries = await readdir(folder, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+		if (error.code !== "ENOENT") throw error;
+		return [];
+	});
+	if (!entries.some(entry => entry.isDirectory() || entry.isSymbolicLink())) return;
 	let kept: string | undefined;
 	const retained = (path: string, error: unknown) => {
 		log("warn", "lane.retained", { channel: record.id, path, ...failure(error) });
@@ -509,8 +511,8 @@ async function disposeLane(record: catalog.Listing, { name, path, branch, locked
 	log("info", "lane.removed", { channel: record.id, path, branch, ...(snapshot ? { snapshot } : {}) });
 }
 
-async function saveGit(dir: string, args: GitCommand, config: string[] = [], env?: Record<string, string>) {
-	const result = await git(dir, args, config, env);
+async function saveGit(dir: string, args: GitCommand, config: string[] = [], env?: Record<string, string>, input?: string) {
+	const result = await git(dir, args, config, env, undefined, input);
 	if (result.status !== 0) throw new Error(`Could not save the lane's work (${(result.stderr || result.stdout).trim()})`);
 	return args.includes("-z") ? result.stdout : result.stdout.trim();
 }
@@ -522,11 +524,11 @@ async function laneTree(path: string): Promise<string> {
 		const index = { GIT_INDEX_FILE: join(scratch, "index") };
 		const listed = async (args: GitCommand) => new Set((await saveGit(path, args)).split("\0").filter(Boolean));
 		// Only the live index distinguishes a deletion from a file omitted by sparse checkout.
-		const deleted = await listed(["diff", "--no-renames", "--diff-filter=D", "--name-only", "-z", "--"]);
-		if ([...deleted].some(file => file.includes("\uFFFD"))) throw new Error("Cannot read the name of a deleted file. The worktree was kept.");
+		const deleted = await saveGit(path, ["diff", "--no-renames", "--diff-filter=D", "--name-only", "-z", "--"]);
+		if (deleted.includes("\uFFFD")) throw new Error("Cannot read the name of a deleted file. The worktree was kept.");
 		await saveGit(path, ["read-tree", "HEAD"], [], index);
+		if (deleted) await saveGit(path, ["update-index", "--force-remove", "-z", "--stdin"], [], index, deleted);
 		await saveGit(path, ["add", "-A"], [], index);
-		if (deleted.size) await saveGit(path, ["update-index", "--remove", "--", ...deleted], [], index);
 		// Files omitted by sparse checkout look deleted in the temporary index, but an existing file must match.
 		if ((await git(path, ["diff", "--quiet", "--no-ext-diff", "--diff-filter=d", "--"], [], index)).status !== 0) {
 			throw new Error("The snapshot may miss local changes. Check the sparse checkout before retrying.");

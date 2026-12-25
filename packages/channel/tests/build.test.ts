@@ -1894,7 +1894,7 @@ test.each(["skip-worktree", "assume-unchanged"])("merging keeps a plan worktree 
 	expect(git(run.fixture.project, "rev-parse", plan.branch).trim()).toBe(head);
 });
 
-test.each(["sparse", "nested", "supplied"])("merging checks a plan worktree before removing it (%s)", async scenario => {
+test.each(["sparse", "nested", "supplied", "missing", "pruned", "draft", "moved", "transferred"])("merging checks a plan worktree before removing it (%s)", async scenario => {
 	const supplied = new Set<string>();
 	const github = await setupPulls({ supplied });
 	const { run } = github;
@@ -1904,6 +1904,11 @@ test.each(["sparse", "nested", "supplied"])("merging checks a plan worktree befo
 	await until(() => !pull.isDraft);
 	if (scenario === "sparse") git(plan.path, "sparse-checkout", "set", "--no-cone", "/other");
 	if (scenario === "supplied") supplied.add(plan.path);
+	if (scenario === "transferred") {
+		run.fixture.script(tool("lane", { action: "switch", name: plan.branch.slice("one/".length) }, "take-plan"), fauxAssistantMessage("Ready."));
+		const { submission } = await run.fixture.request<{ submission: number }>({ op: "ask", author: OWNER, text: "Take this lane.", model: MODEL });
+		expect(await run.fixture.request({ op: "wait", submission })).toBe("done");
+	}
 	const child = join(plan.path, "cache");
 	if (scenario === "nested") {
 		await fs.appendFile(join(run.fixture.project, ".git", "info", "exclude"), "\ncache/\n");
@@ -1911,9 +1916,17 @@ test.each(["sparse", "nested", "supplied"])("merging checks a plan worktree befo
 		git(child, "commit", "-qm", "only here", "--allow-empty");
 	}
 	expect(git(plan.path, "status", "--porcelain")).toBe("");
+	if (scenario === "missing") await fs.rm(plan.path, { recursive: true });
+	if (scenario === "pruned" || scenario === "draft") git(run.fixture.project, "worktree", "remove", plan.path);
+	if (scenario === "draft") git(run.fixture.project, "update-ref", `refs/neuve/host-snapshots/${plan.branch}`, head);
+	if (scenario === "moved") git(run.fixture.project, "worktree", "move", plan.path, plan.path + "-moved");
 	await run.fixture.request({ op: "build-merge", author: OWNER, build, number: pull.number, head });
-	const kept = scenario !== "sparse";
-	expect((await fs.stat(plan.path).catch(() => undefined))?.isDirectory() ?? false).toBe(kept);
+	const present = ["nested", "supplied", "transferred"].includes(scenario);
+	const kept = present || scenario === "draft" || scenario === "moved";
+	expect((await fs.stat(plan.path).catch(() => undefined))?.isDirectory() ?? false).toBe(present);
+	const checkouts = git(run.fixture.project, "worktree", "list", "--porcelain");
+	expect(checkouts.includes(`worktree ${plan.path}\n`)).toBe(present);
+	if (scenario === "moved") expect(checkouts).toContain(`worktree ${plan.path}-moved\n`);
 	expect(!!git(run.fixture.project, "branch", "--list", plan.branch)).toBe(kept);
 	const assignments = (await run.harness.snapshot(LanesDoc, context))!.lanes;
 	expect(Object.values(assignments).some(lane => lane.path === plan.path)).toBe(kept);
@@ -1987,6 +2000,15 @@ test.each([false, true])("merging a moved plan checks the renamed branch and rem
 	}
 	expect(git(run.fixture.project, "branch", "--list", branch)).toBe("");
 	expect(await Bun.file(join(plan.path, "README.md")).exists()).toBe(false);
+	// A later lane can reuse the same name and chat. The finished plan must not redirect it to the retry branch.
+	const { project, lanes, root } = run.fixture;
+	const name = plan.branch.slice("one/".length);
+	git(project, "worktree", "add", "-b", plan.branch, plan.path, "HEAD");
+	await run.harness.commit(async tx => {
+		(await tx.doc(LanesDoc)).lanes[name] = { chat: chat as ConversationId, path: plan.path };
+	}, context);
+	const mapped = await assignedLanes(join(root, "state", "channel.sqlite"), "one", await workLanes(project, lanes));
+	expect(mapped.find(item => item.path === plan.path)?.expected).toBe(plan.branch);
 });
 
 test("a later turn reads an up-to-date draft once and skips the push", async () => {

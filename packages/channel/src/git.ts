@@ -1,5 +1,6 @@
 import type { Context } from "@earendil-works/chord";
-import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { type ExecutionEnv, getOrThrow } from "@earendil-works/pi-durable/env";
 
 export type GitCommand = readonly [subcommand: string, ...args: string[]];
 
@@ -49,19 +50,27 @@ export async function git(
 	env: ExecutionEnv,
 	args: GitCommand,
 	context: Context,
-	options: { cwd?: string; ok?: number[]; quiet?: boolean } = {},
+	options: { cwd?: string; ok?: number[]; quiet?: boolean; input?: string } = {},
 ): Promise<string> {
 	const command = gitArgs(args).map(quote).join(" ");
 	const shell = `GIT_LITERAL_PATHSPECS=1 GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 git ${command}${options.quiet ? " 2>/dev/null" : ""}`;
 	let output = "";
-	const result = await env.exec(
-		shell,
-		{
-			...(options.cwd ? { cwd: options.cwd } : {}),
-			onOutput: (chunk) => (output += chunk),
-		},
-		context,
-	);
+	// ExecutionEnv has no stdin option. Keep NUL-delimited paths out of the shell command and its argument limit.
+	const file = options.input === undefined ? undefined : getOrThrow(await env.createTempFile(undefined, context));
+	let result;
+	try {
+		if (file && options.input !== undefined) getOrThrow(await env.writeFile(file, options.input, context));
+		result = await env.exec(
+			file ? `${shell} < ${quote(file)}` : shell,
+			{
+				...(options.cwd ? { cwd: options.cwd } : {}),
+				onOutput: (chunk) => (output += chunk),
+			},
+			context,
+		);
+	} finally {
+		if (file) await env.remove(file, { force: true }, BACKGROUND_CONTEXT);
+	}
 	if (!result.ok) throw result.error;
 	if (!(options.ok ?? [0]).includes(result.value.exitCode)) {
 		throw new Error(output.trim() || `${shell} exited ${result.value.exitCode}`);

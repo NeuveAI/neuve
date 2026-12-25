@@ -34,7 +34,9 @@ import * as workspace from "../src/workspace";
 import * as terminals from "../src/terminals";
 import { startHost } from "./fixture-host";
 import { isAuthor } from "../../../packages/channel/src/room";
-import { plantNested } from "../../../packages/channel/tests/helpers";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { buildWorktree } from "@ace/channel/external-lanes";
+import { plantNested, scratchEnv } from "../../../packages/channel/tests/helpers";
 
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
@@ -117,6 +119,63 @@ test("deleting an archived channel needs no project once its worktrees have gone
 	await rm(project, { recursive: true });
 	await remove(record.id);
 	expect(catalog.owns(record.id)).toBe(false);
+});
+
+test.each(["missing", "metadata", "no Git"])("deleting a channel leaves files outside it when its project is gone (%s)", async state => {
+	const { project, record } = await local();
+	const { path } = owned(record);
+	const draft = join(path, "draft");
+	const metadata = join(catalog.paths(record).lanes, ".DS_Store");
+	if (state === "missing") await writeFile(draft, "keep");
+	else {
+		await archive(record.id, true);
+		if (state === "metadata") await writeFile(metadata, "finder");
+	}
+	await rm(state === "no Git" ? join(project, ".git") : project, { recursive: true });
+	await remove(record.id);
+	expect(catalog.owns(record.id)).toBe(false);
+	if (state === "missing") expect(await readFile(draft, "utf8")).toBe("keep");
+	if (state === "metadata") expect(await readFile(metadata, "utf8")).toBe("finder");
+});
+
+test("purge saves a file replaced by a folder and a folder replaced by a link", async () => {
+	const { record, project } = await local();
+	const { path, branch } = owned(record);
+	await mkdir(join(path, "cfg"));
+	await writeFile(join(path, "cfg", "a"), "before");
+	git(path, "add", "cfg");
+	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "before");
+	await rm(join(path, "cfg"), { recursive: true });
+	await rm(join(path, "README.md"));
+	await mkdir(join(path, "README.md"));
+	await writeFile(join(path, "README.md", "index"), "after");
+	await symlink("README.md", join(path, "cfg"));
+	const { key } = (await mapped()).worktrees[0]!;
+	expect(await cleanup([key], "purge")).toEqual({ removed: 1, kept: [] });
+	const ref = `refs/neuve/snapshots/${branch}`;
+	expect(git(project, "show", ref + ":README.md/index")).toBe("after");
+	expect(git(project, "ls-tree", ref, "--", "cfg")).toStartWith("120000 ");
+	expect(git(project, "show", ref + ":cfg")).toBe("README.md");
+});
+
+test("purge and reopen preserve more deleted paths than fit on a command line", async () => {
+	const { record, project, root } = await local();
+	const { path, branch } = owned(record, "bulk");
+	// Seed the index directly so the checkout already has the deletions and needs no mass file creation.
+	const blob = git(path, "rev-parse", "HEAD:README.md");
+	const prefix = `100644 ${blob}\toutside/${"x".repeat(215)}`;
+	const input = Array.from({ length: 10000 }, (_, i) => `${prefix}${i}\0`).join("");
+	expect(Bun.spawnSync(["git", "-C", path, "update-index", "-z", "--index-info"], { stdin: Buffer.from(input) }).exitCode).toBe(0);
+	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "before");
+	const { key } = (await mapped()).worktrees[0]!;
+	expect(await cleanup([key], "purge")).toEqual({ removed: 1, kept: [] });
+	const ref = `refs/neuve/snapshots/${branch}`;
+	expect(git(project, "ls-tree", "--name-only", ref)).toBe("README.md");
+	git(project, "sparse-checkout", "set", "--cone", "--sparse-index", "inside");
+	const place = { name: record.prefix || record.name, project, lanes: catalog.paths(record).lanes, env: (dir: string) => scratchEnv(dir, root) };
+	await buildWorktree(place, "bulk", BACKGROUND_CONTEXT, undefined, { path });
+	expect(git(path, "diff", "--diff-filter=D", "--shortstat")).toContain("10000 files changed");
+	expect(git(project, "for-each-ref", ref)).toBe("");
 });
 
 test("prune leaves a worktree draft and only a confirmed purge snapshots it, keeping the channel and branch", async () => {

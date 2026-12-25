@@ -56,7 +56,14 @@ export async function checkRemoval(project: string, path: string, branch: string
 export async function pruneMerged(project: string, path: string, branch: string, supplied: Set<string>) {
 	try {
 		if (supplied.has(path)) throw new Error("Another channel uses this worktree.");
-		await checkRemoval(project, path, branch);
+		const missing = await lstat(path).then(() => false, error => error.code === "ENOENT");
+		if (missing) {
+			const registration = (await gitWorktrees(project)).find(tree => tree.path === path);
+			if (!registration) return { status: 0, stdout: "", stderr: "" };
+			if (registration.branch !== branch || registration.locked) throw new Error("The plan’s worktree registration changed or is locked.");
+			// A disconnected drive is not evidence that the checkout was deleted.
+			await realpath(dirname(path));
+		} else await checkRemoval(project, path, branch);
 		return await git(project, ["worktree", "remove", "--", path], ["status.showUntrackedFiles=normal"]);
 	} catch (error) {
 		return { status: 1, stdout: "", stderr: error instanceof Error ? error.message : String(error) };
