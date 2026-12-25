@@ -14,14 +14,33 @@ export const worktreeOperations: readonly string[] = [...worktreeRootRefs, "lock
 /** Git deletes these ref namespaces with their checkout. */
 export const worktreeRefPrefixes = ["refs/worktree", "refs/bisect", "refs/rewritten"] as const;
 
-type DiskPath = (path: string) => Promise<string | undefined>;
+/** Resolve one name on its volume. Never equate two independent names just because Unicode folds them together. */
+export function worktreeDisk(env: ExecutionEnv, context: Context) {
+	return async (path: string) => {
+		const actual = await env.canonicalPath(path, context);
+		if (!actual.ok) return undefined;
+		if (actual.value === path) return path;
+		if (process.platform !== "darwin" || actual.value.normalize("NFC") !== path.normalize("NFC")) return null;
+		// A symlink to a similarly spelled directory is still a redirect.
+		const parts = path.split("/");
+		for (let i = 1; i < parts.length; i++) {
+			const entry = await env.fileInfo(parts.slice(0, i + 1).join("/"), context);
+			if (!entry.ok || entry.value.kind === "symlink") return null;
+		}
+		return actual.value;
+	};
+}
+
+type DiskPath = ReturnType<typeof worktreeDisk>;
 
 /** Git can compose accents that the Mac volume decomposes. Keep the disk spelling only for that difference. */
-export async function worktreePath(path: string, disk: DiskPath) {
-	if (path.normalize("NFC") === path.normalize("NFD")) return path;
-	// A missing checkout can still have a registration and staged work under its original parent.
-	const actual = await disk(path) ?? join(await disk(dirname(path)) ?? dirname(path), basename(path));
-	return actual.normalize("NFC") === path.normalize("NFC") ? actual : path;
+export async function worktreePath(path: string, disk: DiskPath): Promise<string> {
+	if (process.platform !== "darwin") return path;
+	const actual = await disk(path);
+	if (actual !== undefined) return actual ?? path;
+	// A deleted channel folder may leave only the spelling of the lanes root on disk.
+	const parent = dirname(path);
+	return parent === path ? path : join(await worktreePath(parent, disk), basename(path));
 }
 
 /** Inventory and reopening read the same NUL-delimited Git registrations, including locks on missing checkouts. */

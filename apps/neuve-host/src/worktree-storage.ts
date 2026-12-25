@@ -7,7 +7,7 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { BuildsDoc } from "@ace/channel";
-import { checkMissingWorktree, LanesDoc, lanePlans, planAssignments, worktreeState } from "@ace/channel/external-lanes";
+import { checkMissingWorktree, ensureLaneFolder, LanesDoc, lanePlans, planAssignments, worktreeState } from "@ace/channel/external-lanes";
 import { readAsItStandsAsync } from "@neuve/records-core/read-only";
 import { SharedWork } from "@neuve/records-core/shared-work";
 import { z } from "zod";
@@ -15,12 +15,17 @@ import { z } from "zod";
 import * as catalog from "./catalog";
 import { workspaceLanes } from "./lane-workspace";
 import { failure, log } from "./log";
+import { ensureDefaultLanes } from "./host-config";
 import { lanePreferences } from "./preferences";
 import { verifyWorktree } from "./channel-create";
-import { git, gitWorktrees, workLanes } from "./projects";
+import { git, gitWorktrees, workLanes, worktreeClaims, worktreeDirectory, worktreeKey } from "./projects";
 import type { StoredWorktree, WorktreeStorage } from "./protocol";
 import { hasTerminal } from "./terminals";
 import { allocated, diskKey } from "./vm-storage";
+
+export function prepareLaneFolder(directory: string) {
+	return ensureLaneFolder(new NodeExecutionEnv({ cwd: dirname(directory) }), directory, BACKGROUND_CONTEXT, ensureDefaultLanes);
+}
 
 /** Recovering a draft or removing its checkout must preserve work Git can hide from status. */
 export async function hiddenEdits(path: string, removing = false) {
@@ -66,7 +71,9 @@ export async function hiddenEdits(path: string, removing = false) {
 export class NestedRepository extends Error {}
 
 async function checkWorkspace(path: string) {
-	const scratch = (await workspaceLanes()).get(path);
+	const workspaces = await workspaceLanes();
+	const name = await worktreeClaims(workspaces.keys())(path);
+	const scratch = name && workspaces.get(name);
 	if (scratch) throw new Error(`A validation workspace at ${scratch} is using this worktree. Run neuve workspace lane stop from the worktree. If the record is damaged, confirm the workspace has stopped before moving its folder out of the validation directory. Then retry.`);
 }
 
@@ -134,11 +141,12 @@ export async function checkRemoval(project: string, path: string, branch: string
 export async function pruneMerged(env: ExecutionEnv, path: string, branch: string, supplied: Set<string>) {
 	const project = env.cwd;
 	try {
-		if (supplied.has(path)) throw new Error("Another channel uses this worktree.");
+		if (await worktreeClaims(supplied)(path)) throw new Error("Another channel uses this worktree.");
 		const missing = await lstat(path).then(() => false, error => error.code === "ENOENT");
 		if (missing) {
 			await checkWorkspace(path);
-			const registration = (await gitWorktrees(project)).find(tree => tree.path === path);
+			const key = await worktreeKey(path);
+			const registration = (await gitWorktrees(project)).find(tree => tree.path === key);
 			if (!registration) return { status: 0, stdout: "", stderr: "" };
 			if (registration.branch !== branch || registration.locked) throw new Error("The plan’s worktree registration changed or is locked.");
 			// A disconnected drive is not evidence that a plan’s checkout was deleted.
@@ -198,7 +206,7 @@ const reading = new SharedWork<Inventory>();
 
 /** A matching branch alone never grants cleanup. Supplied worktrees and duplicate assignments stay read-only. */
 async function channelEntries(record: catalog.Listing, listed: Awaited<ReturnType<typeof gitWorktrees>>,
-	active: ReadonlyMap<string, string>, supplied: Set<string>, held = false): Promise<Entry[]> {
+	active: ReturnType<typeof worktreeClaims>, supplied: ReturnType<typeof worktreeClaims>, held = false): Promise<Entry[]> {
 	const { id, name: channel, project } = record;
 	const paths = catalog.paths(record);
 	const folder = paths.lanes ?? join(paths.base, "lanes");
@@ -209,17 +217,17 @@ async function channelEntries(record: catalog.Listing, listed: Awaited<ReturnTyp
 		const { holder, expected } = lane;
 		const saved = record.chatLanes?.[name];
 		const given = record.lane?.path === path;
-		const managed = dirname(path) === folder && !supplied.has(path)
+		const managed = dirname(path) === folder && !await supplied(path)
 			&& (given && record.lane?.hostCreated || saved?.path === path || holder?.path === path);
 		const chat = holder?.path === path ? holder.chat : given ? ROOT_CONVERSATION_ID
 			: saved?.path === path && /^chat-[1-9]\d*$/.test(name) ? Number(name.slice(5)) : null;
 		const info = await lstat(path).catch(() => undefined);
-		const current = info?.isDirectory() && await realpath(path).catch(() => undefined) === path;
+		const current = info?.isDirectory() && await worktreeDirectory(path);
 		const link = current ? await lstat(join(path, ".git")).catch(() => undefined) : undefined;
 		const state: StoredWorktree["state"] = !info ? "missing" : !current || !link?.isFile() ? "changed"
 			: !managed ? "external" : !head || branch !== expected || (holder && holder.path !== path)
 				|| (saved && (saved.path !== path || saved.branch !== branch)) ? "changed"
-			: locked ? "locked" : busy || active.has(path) ? "busy" : "ready";
+			: locked ? "locked" : busy || await active(path) ? "busy" : "ready";
 		const key = diskKey("worktree", id, project, path, branch, head, chat, info?.dev, info?.ino, info?.birthtimeMs, link?.ino, link?.size, link?.ctimeMs);
 		const item: StoredWorktree = { key, channel, chat, project, folder: managed ? dirname(folder) : dirname(path),
 			path, branch: branch ?? null, state, bytes: null };
@@ -233,7 +241,8 @@ export async function worktreeInventory(measure: boolean): Promise<Inventory> {
 		scope: "worktree-storage", key: JSON.stringify([catalog.home, measure]),
 		run: async () => {
 			const { records, supplied } = catalog.storageChannels();
-			const active = await workspaceLanes();
+			const active = worktreeClaims((await workspaceLanes()).keys());
+			const external = worktreeClaims(supplied);
 			const projects = new Map<string, Awaited<ReturnType<typeof gitWorktrees>>>();
 			const entries: Entry[] = [];
 			const failed: string[] = [];
@@ -242,7 +251,7 @@ export async function worktreeInventory(measure: boolean): Promise<Inventory> {
 				try {
 					let listed = projects.get(record.project);
 					if (!listed) projects.set(record.project, listed = await gitWorktrees(record.project));
-					const rows = await channelEntries(record, listed, active, supplied);
+					const rows = await channelEntries(record, listed, active, external);
 					for (const { item } of rows) {
 						if (measure && item.state !== "missing" && item.state !== "changed") {
 							item.bytes = await allocated(item.path).catch(() => null);
@@ -270,7 +279,9 @@ export async function worktreeStorage(): Promise<WorktreeStorage> {
 /** Called only under the existing channel claim, immediately before saving or removing a lane. */
 export async function selectedLane(record: catalog.Listing, key: string) {
 	if (record.hosted || record.compute || record.moving || !catalog.owns(record.id)) throw new Error("This channel is unavailable.");
-	const entries = await channelEntries(record, await gitWorktrees(record.project), await workspaceLanes(), catalog.storageChannels().supplied, true);
+	const active = worktreeClaims((await workspaceLanes()).keys());
+	const supplied = worktreeClaims(catalog.storageChannels().supplied);
+	const entries = await channelEntries(record, await gitWorktrees(record.project), active, supplied, true);
 	const selected = entries.find(entry => entry.item.key === key);
 	if (selected?.item.state !== "ready") throw new Error("The worktree changed or is in use. Refresh and check it again.");
 	return selected.lane;

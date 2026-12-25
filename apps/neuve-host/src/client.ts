@@ -11,7 +11,7 @@ import { credential } from "@ace/directory/credential";
 
 import * as catalog from "./catalog";
 import { config } from "./config";
-import { config as host, requireHostedIsolation, settleIsolates } from "./host-config";
+import { config as host, ensureDefaultLanes, requireHostedIsolation, settleIsolates } from "./host-config";
 import type { Watch } from "./gateway-client";
 import { key, workerEnv } from "./keys";
 import { lines } from "./lines";
@@ -20,6 +20,7 @@ import { CHANNEL_CLOSED, type People, type WorkerRequest } from "./protocol";
 import * as tailnet from "./tailnet";
 
 function start(id: string): void {
+	ensureDefaultLanes();
 	if (catalog.read(id).isolated) settleIsolates();
 	// Output the worker didn't log itself, such as a crash before its log opens.
 	const out = openSync(catalog.paths(id).log, "a");

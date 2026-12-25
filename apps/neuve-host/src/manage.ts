@@ -28,11 +28,11 @@ import { refusal } from "./http";
 import { models as providers } from "./keys";
 import { preference } from "./preferences";
 import { verifyWorktree } from "./channel-create";
-import { checkout, git, workLanes } from "./projects";
+import { checkout, git, workLanes, worktreeClaims } from "./projects";
 import { isInactive, type HostRequest, type VmCleanup, type WorktreeCleanup } from "./extension-protocol";
 import { failure, log } from "./log";
 import { stopLaneWorkspaces } from "./lane-workspace";
-import { assignedLanes, checkRemoval, hiddenEdits, NestedRepository, selectedLane, worktreeInventory } from "./worktree-storage";
+import { assignedLanes, checkRemoval, hiddenEdits, NestedRepository, prepareLaneFolder, selectedLane, worktreeInventory } from "./worktree-storage";
 
 export function parseModel(value: string): ModelRef {
 	const split = value.indexOf("/");
@@ -254,7 +254,7 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 	if (host.hosted) throw new Error("Hosted chats cannot move to host folders");
 	const record = catalog.read(id);
 	const lanes = catalog.paths(record).lanes;
-	const { supplied } = catalog.storageChannels();
+	const supplied = worktreeClaims(catalog.storageChannels().supplied);
 	for (const { chat, cwd } of await clonedFolders(join(config.home, "isolates"), id)) {
 		const { head, work } = chatRefs(id, chat, cwd);
 		const commit = async (ref: string) => {
@@ -265,11 +265,12 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 		const kept = (reason: string, error?: unknown) => log("warn", "isolate.left.kept", { channel: id, chat, path: cwd, ref: head, reason, ...(error ? failure(error) : {}) });
 		if (!sent) { kept("nothing sent"); continue; }
 		const name = lanes && cwd.startsWith(`${lanes}/`) ? cwd.slice(lanes.length + 1) : "";
-		if (!name || name.includes("/") || supplied.has(cwd)) { kept("not a lane the host made"); continue; }
+		if (!lanes || !name || name.includes("/") || await supplied(cwd)) { kept("not a lane the host made"); continue; }
 		const branch = `${record.prefix || record.name}/${name}`;
 		if (!existsSync(cwd)) {
 			const { host, ref } = laneSnapshots(name, branch);
 			if (await commit(host ?? ref)) { kept("work of its own"); continue; }
+			await prepareLaneFolder(lanes);
 			await git(record.project, ["worktree", "add", "--", cwd, branch]);
 		}
 		if (!existsSync(join(cwd, ".git"))) { kept("no folder"); continue; }
@@ -474,9 +475,9 @@ async function disposeLanes(record: catalog.Listing): Promise<{ kept?: string; b
 		retained(folder, error);
 		return [];
 	});
-	const { supplied } = catalog.storageChannels();
+	const supplied = worktreeClaims(catalog.storageChannels().supplied);
 	for (const lane of lanes) {
-		if (supplied.has(lane.path) || !existsSync(lane.path)) continue;
+		if (await supplied(lane.path) || !existsSync(lane.path)) continue;
 		try { await disposeLane(record, lane, "purge"); }
 		catch (error) { retained(lane.path, error); }
 	}

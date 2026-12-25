@@ -576,6 +576,7 @@ test.each(["lane", "parent"])("a later turn restores a chat after deleting its %
 	expect(await readFile(join(path, "restored.txt"), "utf8")).toBe(`${path}\n`);
 	expect(git(path, "branch", "--show-current").trim()).toBe(`one/chat-${ROOT_CONVERSATION_ID}`);
 	expect(git(path, "rev-parse", "HEAD")).toBe(head);
+	expect(git(fixture.project, "worktree", "list", "--porcelain").split("\n").filter(line => line === `branch refs/heads/one/chat-${ROOT_CONVERSATION_ID}`)).toHaveLength(1);
 });
 
 test("a legacy checkout root migrates, but a valid explicit external cwd is untouched", async () => {

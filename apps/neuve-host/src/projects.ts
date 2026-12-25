@@ -1,5 +1,7 @@
 import { SharedWork } from "@neuve/records-core/shared-work";
-import { gitArgs, type GitCommand, worktreeList } from "@ace/channel/git";
+import { gitArgs, type GitCommand, worktreeDisk, worktreeList, worktreePath } from "@ace/channel/git";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { randomUUID } from "node:crypto";
 import {
 	existsSync,
@@ -64,11 +66,27 @@ export async function git(dir: string, args: GitCommand, config?: readonly strin
 	}
 }
 
+export const worktreeDirectory = worktreeDisk(new NodeExecutionEnv({ cwd: "/" }), BACKGROUND_CONTEXT);
+export const worktreeKey = (path: string) => worktreePath(path, worktreeDirectory);
+
+/** Group once per inventory. Unicode narrows the search. Only the volume can confirm an alias. */
+export function worktreeClaims(paths: Iterable<string>) {
+	const key = (path: string) => process.platform === "darwin" ? path.normalize("NFC") : path;
+	const byName = Map.groupBy(paths, key);
+	return async (path: string) => {
+		const candidates = byName.get(key(path));
+		if (!candidates) return;
+		if (candidates.includes(path)) return path;
+		const location = await worktreeKey(path);
+		for (const saved of candidates) if (await worktreeKey(saved) === location) return saved;
+	};
+}
+
 /** Git is the authority for the path, checked-out branch, and lock. Preserve paths containing newlines. */
 export async function gitWorktrees(project: string) {
 	const listed = await git(project, ["worktree", "list", "--porcelain", "-z"]);
 	if (listed.status !== 0) throw new Error(listed.stderr.trim() || "Could not read Git worktrees");
-	return worktreeList(listed.stdout, path => realpath(path).catch(() => undefined));
+	return worktreeList(listed.stdout, worktreeDirectory);
 }
 
 /** A channel's lanes in Git's worktree list: those in its lanes folder, and the worktree it was given. */
@@ -77,8 +95,10 @@ export async function workLanes(project: string, folder: string | undefined, giv
 		if (error.code !== "ENOENT") throw error;
 	});
 	if (parent === undefined && !given && !listed) return [];
+	const location = parent ?? (folder && await worktreeKey(folder));
+	const assigned = given && await worktreeKey(given.path);
 	return (listed ?? await gitWorktrees(project)).flatMap(({ path, ...registration }) => {
-		const lane = path === given?.path ? given : folder !== undefined && dirname(path) === (parent ?? folder)
+		const lane = path === assigned ? given : folder !== undefined && dirname(path) === location
 			? { name: basename(path), path: join(folder, basename(path)) } : undefined;
 		return lane ? [{ ...lane, ...registration }] : [];
 	});

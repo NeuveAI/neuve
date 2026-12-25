@@ -1,5 +1,6 @@
 import "./fixtures/memory-secrets";
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { afterEach, expect, onTestFinished, spyOn, test } from "bun:test";
+import { hostBudget } from "../../../packages/harness/src/budget/local";
 import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -8,6 +9,7 @@ import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import type { Changes, ChannelInfo, Event } from "@ace/channel/protocol";
 import { RequestSchema } from "@ace/channel/parse";
 import * as catalog from "../src/catalog";
+import { forkLane } from "../src/fork-origin";
 import * as keys from "../src/keys";
 import * as workspaces from "../src/lane-workspace";
 import { pruneMerged } from "../src/worktree-storage";
@@ -17,7 +19,7 @@ import { assign } from "../src/channel-create";
 import { Connection } from "../src/client";
 import * as compute from "../src/compute";
 import { config as ace } from "../src/config";
-import { config, configure, bindConfiguredCatalog, CONFIG_VARIABLE } from "../src/host-config";
+import { config, configure, bindConfiguredCatalog, CONFIG_VARIABLE, ensureDefaultLanes } from "../src/host-config";
 import { archive, cleanupVms, kill, leaveIsolates, remove } from "../src/manage";
 import { open as openLog } from "../src/log";
 import { move, targets } from "../src/move";
@@ -113,6 +115,25 @@ test("worktree storage maps the old and new folders with no VM, and never offers
 	}
 });
 
+test.each(["new lane", "fork", "reopen"])("a missing lanes root is not created on another disk (%s)", async mode => {
+	const { project, root } = await local();
+	const lanes = join(root, "selected");
+	await mkdir(lanes);
+	await setLanePreferences({ lanesFolder: lanes });
+	const record = catalog.create(project, undefined, "selected");
+	const place = { name: record.prefix, project, lanes: catalog.paths(record).lanes!, ensureRoot: ensureDefaultLanes, env: (dir: string) => scratchEnv(dir, root) };
+	const lane = mode === "reopen" ? owned(record) : undefined;
+	const offline = join(root, "away");
+	await rename(lanes, offline);
+	const act = () => mode === "fork" ? forkLane(record, "HEAD", "chat-1")
+		: buildWorktree(place, "chat-1", BACKGROUND_CONTEXT, undefined, lane);
+	await expect(act()).rejects.toThrow(`Reconnect the lanes folder at ${lanes}`);
+	expect(existsSync(lanes)).toBe(false);
+	await rename(offline, lanes);
+	await act();
+	expect((await projects.gitWorktrees(project)).filter(tree => tree.path === join(place.lanes, "chat-1"))).toHaveLength(1);
+});
+
 test("an accented lanes folder stays mapped through reopen, a missing checkout and cleanup", async () => {
 	const { project, root } = await local();
 	const folder = join(root, "Re\u0301visions");
@@ -124,18 +145,106 @@ test("an accented lanes folder stays mapped through reopen, a missing checkout a
 	const reopen = () => buildWorktree(place, "chat-1", BACKGROUND_CONTEXT, undefined, { path });
 	expect((await mapped()).worktrees).toMatchObject([{ path, branch, state: "ready" }]);
 	expect(await reopen()).toMatchObject({ path, branch });
+	const parent = dirname(path), moved = join(root, "moved");
+	await rm(parent, { recursive: true });
+	expect((await mapped()).worktrees).toMatchObject([{ path, state: "missing" }]);
+	expect(await reopen()).toMatchObject({ path, branch });
+	expect((await projects.gitWorktrees(project)).filter(tree => tree.path === path)).toHaveLength(1);
 	await writeFile(join(path, "draft"), "kept");
 	git(path, "add", "draft");
-	const moved = join(root, "moved");
-	await rename(path, moved);
+	await rename(parent, moved);
 	expect((await mapped()).worktrees).toMatchObject([{ path, state: "missing" }]);
 	await expect(reopen()).rejects.toThrow("staged work");
-	await rename(moved, path);
+	expect(existsSync(parent)).toBe(false);
+	await rename(moved, parent);
+	await rename(folder, moved);
+	await expect(reopen()).rejects.toThrow();
+	expect(existsSync(folder)).toBe(false);
+	await rename(moved, folder);
 	expect(git(path, "show", ":draft")).toBe("kept");
 	const { key } = (await mapped()).worktrees[0]!;
 	expect(await cleanup([key], "purge")).toEqual({ removed: 1, kept: [] });
 	await reopen();
 	expect(await readFile(join(path, "draft"), "utf8")).toBe("kept");
+});
+
+for (const form of ["NFD", "NFC"] as const) test.skipIf(process.platform !== "darwin")(`a lanes folder returned with ${form} accents keeps its chat and can be removed`, async () => {
+	const { project, root } = await local();
+	const folder = join(root, "R\u00e9visions".normalize(form === "NFC" ? "NFD" : "NFC")), moved = join(root, "moved");
+	await mkdir(folder);
+	await setLanePreferences({ lanesFolder: folder });
+	const record = catalog.create(project, undefined, "returned");
+	const { path, branch } = owned(record);
+	const place = { name: record.prefix, project, lanes: catalog.paths(record).lanes!, env: (dir: string) => scratchEnv(dir, root) };
+	const reopen = () => buildWorktree(place, "chat-1", BACKGROUND_CONTEXT, undefined, { path });
+	await writeFile(join(path, "draft"), "kept");
+	git(path, "add", "draft");
+	await rename(folder, moved);
+	await rename(moved, folder.normalize(form));
+	expect((await mapped()).worktrees).toMatchObject([{ path, branch, state: "ready" }]);
+	expect(await reopen()).toMatchObject({ path, branch });
+	expect(git(path, "show", ":draft")).toBe("kept");
+	const actual = await realpath(path);
+	const active = spyOn(workspaces, "workspaceLanes").mockResolvedValue(new Map([[actual, root]]));
+	try {
+		expect((await mapped()).worktrees[0]?.state).toBe("busy");
+		await expect(remove(record.id)).rejects.toThrow("validation workspace");
+	} finally { active.mockRestore(); }
+	const other = catalog.create(actual, undefined, "another");
+	expect((await mapped()).worktrees[0]?.state).toBe("external");
+	await remove(other.id);
+	const { key } = (await mapped()).worktrees[0]!;
+	expect(await cleanup([key], "purge")).toEqual({ removed: 1, kept: [] });
+	await reopen();
+	expect(await readFile(join(path, "draft"), "utf8")).toBe("kept");
+	git(path, "add", "draft");
+	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "keep");
+	await rm(dirname(path), { recursive: true });
+	expect((await mapped()).worktrees).toMatchObject([{ path, state: "missing" }]);
+	await reopen();
+	expect(await projects.gitWorktrees(project)).toHaveLength(2);
+	await archive(record.id, true);
+	await remove(record.id);
+	expect(catalog.owns(record.id)).toBe(false);
+	expect(existsSync(path)).toBe(false);
+});
+
+test.skipIf(process.platform !== "darwin")("a checkout also stays protected when its other spelling is ASCII", async () => {
+	const { project, root } = await local();
+	const folder = join(root, "X\u212a"), ascii = join(root, "XK");
+	await mkdir(folder);
+	if (!existsSync(ascii)) return;
+	await setLanePreferences({ lanesFolder: folder });
+	const record = catalog.create(project, undefined, "returned");
+	const { path } = owned(record);
+	const away = join(root, "away");
+	await rename(folder, away);
+	await rename(away, ascii);
+	const other = catalog.create(await realpath(path), undefined, "another");
+	await rename(ascii, away);
+	await rename(away, folder);
+	expect(other.project).not.toBe(path);
+	expect((await mapped()).worktrees[0]?.state).toBe("external");
+	await archive(record.id, true);
+	expect(existsSync(path)).toBe(true);
+});
+
+test("distinct lanes folders with the same normalized name stay separate", async () => {
+	const { project, root } = await local();
+	const first = join(root, "X\u212b"), other = join(root, "X\u00c5");
+	await mkdir(first);
+	if (existsSync(other)) return;
+	await setLanePreferences({ lanesFolder: first });
+	const record = catalog.create(project, undefined, "separate");
+	const { path, branch } = owned(record);
+	const elsewhere = join(other, record.id, "chat-1");
+	git(project, "worktree", "add", "-b", "other/chat-1", elsewhere, "HEAD");
+	expect((await mapped()).worktrees).toMatchObject([{ path, branch, state: "ready" }]);
+	await remove(record.id);
+	expect(existsSync(elsewhere)).toBe(true);
+	await mkdir(join(other, "alias"));
+	await symlink(join(other, "alias"), join(first, "alias"));
+	expect(await projects.worktreeDirectory(join(first, "alias"))).toBeNull();
 });
 
 test("deleting an archived channel needs no project once its worktrees have gone", async () => {
@@ -2085,6 +2194,18 @@ for (const kind of ["forked", "named", "sandboxed"]) test.skipIf(kind === "sandb
 	const fork = kind === "forked";
 	const isolates = kind === "sandboxed" ? join(place.home, "isolates") : undefined;
 	if (isolates) await mkdir(isolates);
+	if (isolates && process.env.NEUVE_TEST_MICROVM_RUNTIME === "kvm") {
+		const directory = join(place.root, "budget");
+		const engine = await hostBudget({ directory, threads: 2 });
+		if (!engine) throw new Error("Could not start the disposable agent pool");
+		const previous = process.env.NEUVE_BUDGET_DIRECTORY;
+		process.env.NEUVE_BUDGET_DIRECTORY = directory;
+		onTestFinished(async () => {
+			await engine.close();
+			if (previous === undefined) delete process.env.NEUVE_BUDGET_DIRECTORY;
+			else process.env.NEUVE_BUDGET_DIRECTORY = previous;
+		});
+	}
 	const name = fork ? `chat-${ROOT_CONVERSATION_ID}` : isolates ? "build-notes" : "notes";
 	const script = join(place.root, "lanes.json");
 	await writeFile(script, JSON.stringify([
@@ -2105,6 +2226,7 @@ for (const kind of ["forked", "named", "sandboxed"]) test.skipIf(kind === "sandb
 		}
 		const source = catalog.create(place.project, undefined, "notes");
 		if (isolates) active = source.id;
+		if (!isolates) await rm(place.lanes, { recursive: true });
 		if (fork) await turn(source.id);
 		const { id, prefix } = fork ? await client.request<catalog.Listing>({ op: "fork", channel: source.id }) : source;
 		await turn(id);
@@ -2142,6 +2264,14 @@ for (const kind of ["forked", "named", "sandboxed"]) test.skipIf(kind === "sandb
 		expect(git(path, "status", "--porcelain")).toBe("?? notes.txt");
 		expect(git(place.project, "for-each-ref", "refs/neuve/snapshots", "refs/neuve/host-snapshots")).toBe("");
 		expect((await mapped()).worktrees.find(item => item.path === path)?.key).not.toBe(picked.key);
+	} catch (error) {
+		if (active) for (const name of ["host", "channel-" + active]) {
+			const log = await readFile(join(place.home, "logs", name + ".jsonl"), "utf8").catch(() => "");
+			for (const line of log.split("\n")) {
+				if (line.includes('"event":"isolate.') && /"level":"(warn|error)"/.test(line)) console.error(line);
+			}
+		}
+		throw error;
 	} finally {
 		try { if (active) await remove(active); }
 		finally { client.close(); await host.close(); }

@@ -1,5 +1,5 @@
-import { realpathSync, statSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
 
 import { z } from "zod";
 
@@ -112,6 +112,14 @@ export const CONFIG_VARIABLE = "NEUVE_HOST_CONFIG";
 
 /** Set once per process, by `startHost` or `runWorker`, before any module reads it. */
 export const config = {} as HostConfig;
+
+/** Only the host's default lanes directory belongs to Neuve. Never recreate the volume above it. */
+export function ensureDefaultLanes(root = config.lanes) {
+	if (!root || root !== config.lanes || existsSync(root)) return;
+	if (realpathSync(dirname(root)) !== dirname(root)) throw new Error(`Reconnect the worktrees folder at ${dirname(root)}.`);
+	try { mkdirSync(root, { mode: 0o700 }); }
+	catch (error) { if (!existsSync(root)) throw error; }
+}
 
 /** A legacy hosted channel delegates authority to another service, even if it once used isolates. */
 export function isolatedRecord(record: Listing): boolean {

@@ -238,7 +238,7 @@ function sourceModels(
 type AskAgent = NonNullable<BridgeOptions["askAgent"]>;
 
 /** A chat's native process and VM share one place until both have stopped. */
-function channelAgents() {
+export function channelAgents() {
   type Place = {
     users: Set<() => void>;
     queued: boolean;

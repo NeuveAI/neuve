@@ -1,8 +1,9 @@
-import {mkdir, realpath} from "node:fs/promises";
+import {realpath} from "node:fs/promises";
 import {join} from "node:path";
 import * as catalog from "./catalog";
 import {Connection} from "./client";
 import {git} from "./projects";
+import {prepareLaneFolder} from "./worktree-storage";
 import type {ChannelInfo} from "@ace/channel";
 import {ExternalRefSchema} from "@ace/channel/external-ref";
 import {z} from "zod";
@@ -11,7 +12,7 @@ import {z} from "zod";
 export async function forkLane(record: catalog.Listing, base: string, name: string): Promise<string | undefined> {
 	const directory = catalog.paths(record).lanes;
 	if (!directory) return undefined;
-	await mkdir(directory, {recursive: true});
+	await prepareLaneFolder(directory);
 	const path = join(directory, name);
 	const result = await git(record.project, ["worktree", "add", "-b", `${record.prefix}/${name}`, path, base]);
 	if (result.status !== 0) throw new Error(result.stderr || "Could not create the fork's lane");
