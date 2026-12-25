@@ -2586,6 +2586,32 @@ test("teardown can skip a listed clone that never landed on disk", async () => {
 	});
 });
 
+test("a failed last send from the project keeps its edited submodule when the host still has the mirror", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git, mirror } = await project(root, folder);
+		submodule(git, folder);
+		const options = { root, channel: "c", project: folder, container, log };
+		const set = isolates({ ...options, door: { async arrived(event) { await bringIn(folder, "c", event); } } });
+		const refs = chatRefs("c", 1, folder);
+		expect(await set.env(folder, 1).exec("echo sent > note && echo draft > graph/work.txt", {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		process.env.HANG = "lost";
+		await set.idle(1);
+		await set.close();
+		expect(git(folder, "for-each-ref", refs.work)).toBe("");
+		expect(git(mirror, "show", refs.work + ":note")).toBe("sent");
+		for (const left of [true, "legacy"] as const) {
+			const kept = await teardownChannel({ ...options, absent: true, abandon: true, left });
+			expect(kept.get(1)).toContain("submodule");
+			expect(await readFile(join(root, "clones", isolateName("c", 1)), "utf8")).toContain(folder);
+		}
+		process.env.HANG = "";
+		expect(await teardownChannel(options)).toEqual(new Map());
+		const ref = `refs/neuve/snapshots/${agentName("c", 1, folder)}`;
+		expect(git(join(folder, ".git", "modules", "graph"), "show", ref + ":work.txt")).toBe("draft");
+		expect(git(folder, "show", ref + ":note")).toBe("sent");
+	});
+});
+
 test("an edited submodule keeps its chat when the drive vanishes before idle", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);

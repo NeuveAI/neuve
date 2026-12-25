@@ -629,6 +629,12 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 	expect(inner).toBe("inner");
 	if (container) expect(await exec(1, "git hash-object draft.bin")).toBe(large);
 	await set.idle(1);
+	if (!container) {
+		// A failed final send drops the project copy. The mirror cannot account for the edit in deps/lib.
+		const work = set.work(1, project);
+		git("update-ref", "-d", work, git("rev-parse", work));
+		expect((await teardown({ ...options, chat: 1, absent: true, left: true })).kept).toContain("submodule");
+	}
 	if (container) {
 		// Interrupt between publishing the submodule and its parent. A fresh worker must finish the same save.
 		await set.close();
