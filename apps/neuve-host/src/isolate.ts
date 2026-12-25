@@ -34,6 +34,7 @@ import { SharedWork } from "@neuve/records-core/shared-work";
 import { agentRef, type DoorResult, receiveFromIsolate } from "./door";
 import { type Container, hostedContainer, isolateRuntime, localContainer } from "./isolate-runtime";
 import { missingStore, pendingGuest, StorageRefusal } from "./vm-disks";
+import { git } from "./projects";
 import { tail } from "./tail";
 import { workerCloseTimeout } from "./worker-close";
 
@@ -797,8 +798,19 @@ export const chatRefs = (channel: string, chat: number, cwd: string) => ({
 	work: agentRef(workName(channel, chat, cwd)),
 });
 
-/** Every ref the door keeps for a chat's clones, as a `for-each-ref` pattern. */
-export const chatRefsPattern = (channel: string, chat: number) => `refs/neuve/agents/${digest(channel).slice(0, 12)}-${chat}-*`;
+/** Git pattern for a chat’s refs, or every chat of this channel at final teardown. */
+export const chatRefsPattern = (channel: string, chat: number | "*") => `refs/neuve/agents/${digest(channel).slice(0, 12)}-${chat}-*`;
+
+/** Drop only the refs we observed. A concurrent change aborts Git's transaction. */
+async function forgetRefs(repository: string, patterns: string[], signal?: AbortSignal) {
+	signal?.throwIfAborted();
+	const listed = await git(repository, ["for-each-ref", "--format=delete %(refname) %(objectname)", ...patterns]);
+	if (listed.status !== 0) throw new Error(listed.stderr.trim() || "Could not list the chat's Git refs.");
+	if (!listed.stdout) return;
+	signal?.throwIfAborted();
+	const dropped = await git(repository, ["update-ref", "--no-deref", "--stdin"], [], undefined, undefined, listed.stdout);
+	if (dropped.status !== 0) throw new Error(dropped.stderr.trim() || "Could not remove the chat's Git refs.");
+}
 
 /**
  * What a teardown did: nothing is left, or the isolate was kept for the reason given. With `saved`,
@@ -948,6 +960,7 @@ async function teardownGuest(
 	worker?: { forced: Set<number>; retain(place: AgentPlace): void },
 ): Promise<Teardown> {
 	const name = isolateName(channel, chat);
+	const keepChat = cleanup !== undefined;
 	const mirror = mirrorOf(root, project, container, name);
 	let listed: Set<string> | undefined;
 	/** The submodule mirrors this teardown saved into, whose chat refs go with the project's. */
@@ -1056,7 +1069,7 @@ async function teardownGuest(
 					const saved = lane ? [ref, snapshotRef(lane.branch), `refs/heads/${lane.branch}`] : [ref];
 					const move = movedToHost && lane && left === "legacy" ? "legacy" : movedToHost;
 					const sent = await sentSnapshot(project, mirror, chatRefs(channel, chat, cwd), cwd, saved, move, signal);
-					if (sent === "unverified") return await kept(`Work in its clone of ${cwd} reached the host but could not be verified in the project. Its Git mirror was kept. Check the project and sandbox storage before retrying.`);
+					if (sent === "unverified") return await kept(`Work in its clone of ${cwd} reached the host but could not be verified in the project. Its Git mirror was kept. Check the project and sandbox storage, then reopen the channel and verify your work before retrying.`);
 					if (sent === "submodule") return await kept(`Its clone of ${cwd} holds a submodule, whose work waits in its VM for ${runtime.name}.`);
 					if (!sent) continue;
 					const landed = await must(["git", "-C", project, "for-each-ref", "--count=1", "--contains", sent.head, "refs/heads"], undefined, signal);
@@ -1193,11 +1206,10 @@ async function teardownGuest(
 	}
 	// A hosted mirror leaves as a whole. A retry can meet a partially removed bare repository.
 	const shared = !absent && hostedContainer(container) ? [] : [mirror, ...touched].filter((each) => existsSync(each));
-	for (const repository of [project, ...shared]) {
-		const refs = await must(["git", "-C", repository, "for-each-ref", "--format=%(refname)",
-			// The VM's clones borrow what its own refs in the mirror hold, so those stay with it.
-			chatRefsPattern(channel, chat), ...(absent ? [] : [`refs/neuve/isolates/${name}`, `refs/neuve/isolates/${name}-*`])], undefined, signal);
-		for (const ref of refs.split("\n").filter(Boolean)) await must(["git", "-C", repository, "update-ref", "-d", ref], undefined, signal);
+	// Storage cleanup leaves the chat live. Its Diff, forks and landing checks read the project refs.
+	for (const repository of keepChat ? shared : [project, ...shared]) {
+		// The VM's clones borrow what its own refs in the mirror hold, so those stay with it.
+		await forgetRefs(repository, [chatRefsPattern(channel, chat), ...(absent ? [] : [`refs/neuve/isolates/${name}`, `refs/neuve/isolates/${name}-*`])], signal);
 	}
 	if (absent) return { kept: `Its VM can only be removed with ${runtime.name}, which isn't running.`, saved: true };
 	if (hostedContainer(container)) await rm(mirror, { recursive: true, force: true });
@@ -1277,6 +1289,10 @@ export async function teardownChannel(options: Omit<TeardownOptions, "chat">): P
 	for (const chat of new Set([...running, ...listed, ...pending])) {
 		const { kept: reason, saved } = await teardown({ ...options, chat });
 		if (reason) (saved ? waiting : kept).set(chat, reason);
+	}
+	// A pruned guest has neither a VM nor a clone list to enumerate when its channel ends.
+	if (!kept.size && existsSync(join(options.project, ".git"))) {
+		await forgetRefs(options.project, [chatRefsPattern(options.channel, "*")], options.signal);
 	}
 	if (options.abandon && !kept.size) {
 		for (const chat of waiting.keys()) {
@@ -1772,7 +1788,11 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			if (there && !found) return false;
 			// A clone restored from that snapshot holds its work, so the snapshot is not left behind.
 			if (there && recoveryPoints((await run([...cli, "exec", this.name, "cat", `${cwd}/.git/neuve-restored`], undefined, signal)).stdout).includes(found!.snapshot)) return false;
-			const { from, commit, branch, config } = await source(project, lanes, cwd, hosted);
+			const { from, commit: base, branch, config } = await source(project, lanes, cwd, hosted);
+			// A plan landing advances the plan, leaving its agent's branch at the original base.
+			const sent = !found && from === project && cwd !== project
+				? (await run(["git", "-C", project, "rev-parse", "--verify", "--quiet", `${chatRefs(channel, this.chat, cwd).head}^{commit}`], undefined, signal)).stdout.trim() : "";
+			const commit = sent && sent !== base && (await run(["git", "-C", project, "merge-base", "--is-ancestor", base, sent], undefined, signal)).code === 0 ? sent : base;
 			const behind = found && (await run(["git", "-C", project, "merge-base", "--is-ancestor", commit, found.head])).code !== 0;
 			if (found && behind) {
 				log("warn", "isolate.snapshot.behind", { ref: found.ref, snapshot: found.snapshot, commit });
@@ -1787,7 +1807,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			const heads = hosted ? [] : ["+refs/heads/*:refs/heads/*"];
 			if (plan) heads.push(`+${plan}:${plan}`);
 			if (hosted && branch && plan !== `refs/heads/${branch}`) heads.push(`+${commit}:refs/heads/${branch}`);
-			await fetchInto(mirror, from, signal, `+${hosted ? commit : "HEAD"}:refs/neuve/isolates/${this.name}`, ...heads);
+			await fetchInto(mirror, from, signal, `+${hosted || commit !== base ? commit : "HEAD"}:refs/neuve/isolates/${this.name}`, ...heads);
 			let published: Parameters<typeof cloneScript>[1];
 			if (push) {
 				const tracking = `refs/remotes/origin/${push}`;

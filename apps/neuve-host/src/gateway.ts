@@ -1428,6 +1428,7 @@ function team(machine: Machine, listener: web.Listener, tls?: Bun.TLSOptions): S
 	const server = Bun.serve<Client>({
 		port: listener.port,
 		hostname: machine.address,
+		development: false,
 		...(tls ? { tls } : {}),
 		async fetch(request, server) {
 			const url = new URL(request.url);
