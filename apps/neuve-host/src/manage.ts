@@ -481,7 +481,7 @@ async function disposeLanes(record: catalog.Listing): Promise<{ kept?: string; b
 async function disposeLane(record: catalog.Listing, { name, path, branch, locked, head, holder, expected }: Awaited<ReturnType<typeof assignedLanes>>[number], action: "prune" | "purge") {
 	if (locked) throw new Error("This worktree is locked.");
 	if (holder && holder.path !== path) throw new Error(`This chat uses a different worktree at ${holder.path}. Check its location before retrying.`);
-	if (!branch) throw new Error(`Keep any detached commits on a branch before switching back to ${expected}.`);
+	if (!branch) throw new Error(`Finish any rebase in progress first. Keep any detached commits on a branch before switching back to ${expected}.`);
 	if (branch !== expected) throw new Error(`The work lane's Git registration changed. If you renamed the branch, rename it back to ${expected}. Otherwise, switch back to that branch.`);
 	await checkRemoval(record.project, path, branch);
 	// Do not let status.showUntrackedFiles=no hide work from Git's removal check.
@@ -564,7 +564,7 @@ async function snapshotLane(project: string, path: string, ref: string): Promise
 	// A nested repository or submodule is only a pointer in a commit; its own files and history
 	// would be lost, so such a lane is kept for Git's own removal check.
 	for (const treeish of [tree, "HEAD"]) {
-		if (/^160000 /m.test(await saveGit(path, ["ls-tree", "-r", treeish]))) throw new NestedRepository("This worktree tracks a submodule. Save its work separately and commit the parent changes before retrying cleanup.");
+		if (/^160000 /m.test(await saveGit(path, ["ls-tree", "-r", treeish]))) throw new NestedRepository("This worktree tracks a submodule. Save its work separately and commit the parent changes before removing the worktree with Git.");
 	}
 	const commit = await saveGit(path, ["commit-tree", tree, "-p", "HEAD", "-m", await checkoutSubject(path)],
 		["user.name=Neuve", "user.email=neuve@localhost"]);
@@ -661,7 +661,9 @@ export async function remove(id: string, author?: string): Promise<string | unde
 		const kept = await disposeIsolates(left, removal);
 		if (kept) throw new Error(`An isolate holds work that could not be saved, so the channel was kept.\n${kept}`);
 		catalog.remove(id);
-		return worktrees.kept;
+		const sandbox = removal.absent && left.vmStore
+			? `Sandbox storage at ${left.vmStore} was left untouched. Check that drive for work the sandbox did not send.` : undefined;
+		return [worktrees.kept, sandbox].filter(Boolean).join("\n") || undefined;
 	} catch (error) {
 		if (!hosted) catalog.unlock(id);
 		throw error;

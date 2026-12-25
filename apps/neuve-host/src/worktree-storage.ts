@@ -6,7 +6,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { BuildsDoc } from "@ace/channel";
-import { checkMissingWorktree, LanesDoc, lanePlans, planAssignments } from "@ace/channel/external-lanes";
+import { checkMissingWorktree, LanesDoc, lanePlans, pendingWorktreeOperation, planAssignments } from "@ace/channel/external-lanes";
 import { readAsItStandsAsync } from "@neuve/records-core/read-only";
 import { SharedWork } from "@neuve/records-core/shared-work";
 import { z } from "zod";
@@ -30,7 +30,7 @@ export async function hiddenEdits(path: string, removing = false) {
 		for (const [, file] of files.stdout.matchAll(/(?:^|\0). 160000 [^\t\0]*\t([^\0]+)/g)) {
 			if (!file || file.includes("\uFFFD")) return "Git could not identify a submodule folder, so the worktree was kept.";
 			const empty = await readdir(join(path, file)).then(entries => !entries.length, error => error.code === "ENOENT");
-			if (!empty) throw new NestedRepository(`Check the submodule folder at ${join(path, file)}. Save its files separately before retrying cleanup.`);
+			if (!empty) throw new NestedRepository(`Check the submodule folder at ${join(path, file)}. Save its files separately before removing the worktree with Git.`);
 		}
 	}
 	const absent: string[] = [];
@@ -67,14 +67,15 @@ export async function checkRemoval(project: string, path: string, branch: string
 	const registration = await git(path, ["rev-parse", "--absolute-git-dir"]);
 	if (registration.status !== 0) throw new Error("Git could not locate the worktree registration.");
 	const state = await readdir(registration.stdout.replace(/\n$/, ""));
-	if (state.includes("sequencer") || state.includes("rebase-apply")) throw new Error("The lane has a cherry-pick, revert or git am in progress, so it was kept");
+	const operation = state.find(pendingWorktreeOperation);
+	if (operation) throw new Error(`Git has an operation in progress (${operation}). Finish or cancel it before retrying cleanup.`);
 	// A submodule's history can live in the registration even after its working folder has gone.
-	if (state.includes("modules")) throw new NestedRepository("Git holds submodule history for this worktree. Keep the checkout and its Git registration together.");
+	if (state.includes("modules")) throw new NestedRepository("Git holds submodule history for this worktree. Back up all edits and local submodule commits before using git worktree remove.");
 	// Git can omit a nested repository inside an ignored folder or a folder with tracked files.
 	const nested = Bun.spawn(["find", ".", "-mindepth", "2", "-iname", ".git", "-print", "-quit"], { cwd: path, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
 	if (await nested.exited !== 0) throw new Error("The worktree could not be inspected, so it was kept.");
 	const found = (await new Response(nested.stdout).text()).trim();
-	if (found) throw new NestedRepository(`This worktree holds a nested repository at ${dirname(join(path, found))}. For a downloaded dependency, save any local work and clear the download with your package manager before retrying cleanup.`);
+	if (found) throw new NestedRepository(`This worktree holds a nested repository at ${dirname(join(path, found))}. Save local work first. If this is a download, clear it with your package manager or follow its removal instructions.`);
 	const hidden = await hiddenEdits(path, true);
 	if (hidden) throw new Error(hidden);
 }

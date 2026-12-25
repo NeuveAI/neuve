@@ -287,7 +287,9 @@ test("deleting a channel on a lost drive saves sent work before releasing its bu
 	await writeFile(join(project, "draft"), "last sent");
 	git("add", "draft");
 	git("update-ref", refs.work, git("commit-tree", git("write-tree"), "-p", head, "-m", "draft"));
-	await remove(id);
+	const notice = await remove(id);
+	expect(notice).toContain(store);
+	expect(notice).toContain("did not send");
 	expect(catalog.owns(id)).toBe(false);
 	expect(git("show", `refs/neuve/snapshots/${agentName(id, 1, project)}:draft`)).toBe("last sent");
 	await expect(stat(clone)).rejects.toThrow();

@@ -225,7 +225,9 @@ test.each(["clean", "local commit", "folder gone", "never initialized", "files o
 	const { key } = (await mapped()).worktrees[0]!;
 	expect((await cleanup([key], "purge")).kept[0]?.reason).toContain("submodule");
 	expect((await archive(record.id, true)).kept).toContain(path);
-	expect(await remove(record.id)).toContain(path);
+	const notice = await remove(record.id);
+	expect(notice).toContain(path);
+	expect(notice).not.toContain("retrying cleanup");
 	expect(catalog.owns(record.id)).toBe(false);
 	expect(git(project, "worktree", "list", "--porcelain")).toContain(`worktree ${path}\n`);
 	if (tip) {
@@ -1652,6 +1654,29 @@ test("deleting a fork whose lane a host without a lanes folder made in the chann
 	} finally {
 		Object.assign(config, { lanes: saved ?? lanes });
 	}
+});
+
+test.each(["BISECT_LOG", "rebase-merge", "index.lock"])("cleanup waits for a Git operation even when status is clean (%s)", async state => {
+	const { record } = await local();
+	const { path } = owned(record);
+	const marker = git(path, "rev-parse", "--path-format=absolute", "--git-path", state);
+	if (state === "BISECT_LOG") {
+		for (let i = 0; i < 3; i++) git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "--allow-empty", "-m", "step");
+		git(path, "bisect", "start", "--no-checkout", "HEAD", "HEAD~3");
+	} else if (state === "rebase-merge") await mkdir(marker);
+	else await writeFile(marker, "");
+	expect(git(path, "status", "--porcelain")).toBe("");
+	const { key } = (await mapped()).worktrees[0]!;
+	for (const action of ["prune", "purge"] as const) {
+		expect((await cleanup([key], action)).kept[0]?.reason).toContain("in progress");
+	}
+	expect((await archive(record.id, true)).kept).toContain(path);
+	await expect(remove(record.id)).rejects.toThrow("in progress");
+	expect(existsSync(marker)).toBe(true);
+	if (state === "BISECT_LOG") git(path, "bisect", "reset");
+	else await rm(marker, { recursive: true });
+	await remove(record.id);
+	expect(existsSync(path)).toBe(false);
 });
 
 test("archive keeps a clean lane with a merge in progress that changes no file", async () => {

@@ -160,6 +160,13 @@ export async function restoreDraft(run: (args: GitCommand, input?: string) => Pr
 	await run(["restore", `--source=${commit}`, "--worktree", "--", "."]);
 }
 
+const pending = new Set(["locked", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "sequencer", "rebase-apply", "rebase-merge"]);
+
+/** Git can be mid-operation even when the checkout is clean or its folder has disappeared. */
+export function pendingWorktreeOperation(name: string) {
+	return name.endsWith(".lock") || pending.has(name);
+}
+
 /** A missing worktree can leave staged work and submodule history in its Git registration. */
 export async function checkMissingWorktree(env: ExecutionEnv, path: string, branch: string, context: Context) {
 	const kept = new Error(`Git may still hold staged work for ${path}. If you moved the folder, move it back there. If its drive is disconnected, reconnect it. Only if you deleted the folder and no longer need its staged work or submodule history, run git worktree remove -- ${quote(path)} in the project and retry.`);
@@ -173,10 +180,9 @@ export async function checkMissingWorktree(env: ExecutionEnv, path: string, bran
 		const link = await env.readTextFile(join(gitDir, "gitdir"), context);
 		if (!link.ok || resolve(gitDir, link.value.replace(/\n$/, "")) !== join(path, ".git")) continue;
 		const state = await env.listDir(gitDir, context);
-		if (state.ok && state.value.some(file => file.name === "modules")) throw new Error(`Git still holds submodule history for ${path}. Restore the worktree there or reconnect its drive. Back up the submodule repositories before removing the worktree with Git.`);
+		if (state.ok && state.value.some(file => file.name === "modules")) throw new Error(`Git still holds submodule history for ${path} at ${join(gitDir, "modules")}. Reconnect the drive or return the checkout if it still exists. Back up that history before using git worktree remove.`);
 		if (!state.ok || !state.value.some(file => file.name === "index" && file.kind === "file")) throw kept;
-		const pending = ["locked", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "sequencer", "rebase-apply", "rebase-merge"];
-		if (state.value.some(({ name }) => name.endsWith(".lock") || pending.includes(name))) throw kept;
+		if (state.value.some(({ name }) => pendingWorktreeOperation(name))) throw kept;
 		if ((await git(env, ["symbolic-ref", "--quiet", "HEAD"], context, { gitDir }).catch(() => "")).trim() !== `refs/heads/${branch}`) throw kept;
 		await git(env, ["diff-index", "--cached", "--quiet", "--no-ext-diff", "--ignore-submodules=none", "HEAD", "--"], context, { gitDir }).catch(() => { throw kept; });
 		return;
