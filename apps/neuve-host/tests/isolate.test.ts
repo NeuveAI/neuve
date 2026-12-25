@@ -2299,6 +2299,11 @@ test("teardown saves a deletion in a sparse checkout without deleting the omitte
 		].join(" && ");
 		expect(await set.env(folder, 1).exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
 		expect(git(folder, "ls-tree", "-r", "--name-only", set.work(1, folder), "--", "outside")).toBe("outside/b");
+		await set.idle(1);
+		const index = join(folder, ".git/index");
+		const before = await readFile(index);
+		expect((await set.teardown(1, { action: "prune", unchanged: async () => true })).kept).toContain("needs a snapshot");
+		expect(await readFile(index)).toEqual(before);
 		expect(await set.teardown(1)).toEqual({});
 		const saved = `refs/neuve/snapshots/${agentName("c", 1, folder)}`;
 		expect(git(folder, "ls-tree", "-r", "--name-only", saved, "--", "outside")).toBe("outside/b");

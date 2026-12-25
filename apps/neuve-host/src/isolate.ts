@@ -545,7 +545,7 @@ export const snapshotScript = (keepChat: boolean) => [
 	'if [ -s "$scratch/deleted" ]; then git update-index --force-remove -z --stdin < "$scratch/deleted"; fi',
 	"git add -A",
 	// An intent-to-add file is already tracked in the clone's index. An ending agent cannot lift a later ignore rule.
-	keepChat ? "" : '(unset GIT_INDEX_FILE; git diff --no-renames --diff-filter=A --name-only -z --) > "$scratch/added"',
+	keepChat ? "" : '(unset GIT_INDEX_FILE; git -c diff.autoRefreshIndex=false diff --no-renames --diff-filter=A --name-only -z --) > "$scratch/added"',
 	keepChat ? "" : 'if [ -s "$scratch/added" ]; then git update-index --add -z --stdin < "$scratch/added"; fi',
 	CHECK_SNAPSHOT,
 	`[ "$sparse" != true ] || ${SAME_INDEX} || { echo "has a changing sparse checkout. Wait for Git to finish before retrying" >&2; exit 3; }`,
@@ -578,7 +578,7 @@ export const snapshotScript = (keepChat: boolean) => [
 	// Git hides intent-to-add entries in the cached diff. A later ignore rule can hide them from add too.
 	'(',
 	'	unset GIT_INDEX_FILE',
-	'	git diff --no-renames --diff-filter=A --name-only -- > "$scratch/intent"',
+	'	git -c diff.autoRefreshIndex=false diff --no-renames --diff-filter=A --name-only -- > "$scratch/intent"',
 	'	if [ -s "$scratch/intent" ]; then',
 	'		git diff --cached --ita-visible-in-index --no-renames --diff-filter=A --name-only "$tree" -- > "$scratch/missing"',
 	'		if grep -qxFf "$scratch/intent" "$scratch/missing"; then echo "has files marked with git add -N outside the snapshot. Check the ignore rules. Commit the files or back them up outside the sandbox before retrying" >&2; exit 3; else [ "$?" = 1 ]; fi',
