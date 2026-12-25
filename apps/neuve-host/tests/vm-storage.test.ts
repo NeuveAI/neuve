@@ -673,7 +673,7 @@ exit 1`, { mode: 0o700 });
 	expect(await vmStorage()).toMatchObject({ bytes: null, problem: expect.stringContaining("Permission denied") });
 });
 
-test.skipIf(!process.env.NEUVE_TEST_VM_FOLDER)("concurrent real guests share a budget and selected volume, then restore a draft after purge", async () => {
+async function liveStorage() {
 	const { root, project, state, git, hosted } = await setup(true);
 	const folder = await realpath(await mkdtemp(join(process.env.NEUVE_TEST_VM_FOLDER!, "external storage ")));
 	const cleanup: Array<() => Promise<void>> = [];
@@ -715,9 +715,18 @@ test.skipIf(!process.env.NEUVE_TEST_VM_FOLDER)("concurrent real guests share a b
 		expect(result).toMatchObject({ ok: true, value: { exitCode: 0 } });
 		return output.trim();
 	};
+	return { root, project, hosted, git, folder, record, channel, name, runtime, options, exec,
+		get set() { return set; },
+		reopen() { set = isolates(options); },
+	};
+}
+
+test.skipIf(!process.env.NEUVE_TEST_VM_FOLDER)("concurrent real guests share a budget and selected volume, then restore a draft after purge", async () => {
+	const live = await liveStorage();
+	const { project, hosted, git, folder, record, channel, name, runtime, options, exec } = live;
 	const boot = "cat /proc/sys/kernel/random/boot_id";
 	const ids = await Promise.all([1, 2].map(chat => exec(chat === 1 ? "echo retained > draft && " + boot : boot, chat)
-		.finally(() => set.idle(chat))));
+		.finally(() => live.set.idle(chat))));
 	expect(new Set(ids).size).toBe(2);
 	const pair = await vmStorage();
 	expect(pair.problem).toBeUndefined();
@@ -737,15 +746,15 @@ test.skipIf(!process.env.NEUVE_TEST_VM_FOLDER)("concurrent real guests share a b
 	expect(used.bytes).toBeGreaterThan(0);
 	await configureVm({ op: "vm-configure", budgetBytes: 1, folder: null });
 	expect(await exec(boot)).toBe(first);
-	await set.idle(1);
-	const blocked = await set.env(project, 1).exec("true", {}, BACKGROUND_CONTEXT);
+	await live.set.idle(1);
+	const blocked = await live.set.env(project, 1).exec("true", {}, BACKGROUND_CONTEXT);
 	if (blocked.ok) throw new Error("The sandbox started over budget");
 	expect(blocked.error.message).toContain("budget is full");
 	await configureVm({ op: "vm-configure", budgetBytes: null });
 	const resumed = await exec("cat draft && " + boot);
 	expect(resumed).toStartWith("retained\n");
 	expect(resumed).not.toContain(first);
-	await set.close();
+	await live.set.close();
 	const preview = async () => (await vmStorage()).guests.map(guest => guest.key);
 	expect((await cleanupVms({ op: "vm-cleanup", action: "prune", targets: await preview() })).kept[0]?.reason).toContain("snapshot");
 	const waiting = await teardownChannel({ ...options, absent: true });
@@ -758,32 +767,32 @@ test.skipIf(!process.env.NEUVE_TEST_VM_FOLDER)("concurrent real guests share a b
 	await expect(stat(disk)).rejects.toThrow();
 	const ref = git("for-each-ref", "--format=%(refname)", "refs/neuve/snapshots");
 	expect(git("show", ref + ":draft")).toBe("retained");
-	set = isolates(options);
+	live.reopen();
 	await configureVm({ op: "vm-configure", budgetBytes: 1 });
-	expect((await set.env(project, 1).exec("true", {}, BACKGROUND_CONTEXT)).ok).toBe(false);
+	expect((await live.set.env(project, 1).exec("true", {}, BACKGROUND_CONTEXT)).ok).toBe(false);
 	expect((await vmStorage()).guests).toHaveLength(0);
 	await expect(stat(disk)).rejects.toThrow();
 	await configureVm({ op: "vm-configure", budgetBytes: null });
 	expect(await exec("cat draft")).toBe("retained");
 	await exec("mkdir inside outside && echo before > outside/note && echo other > outside/other && git add outside && git commit -qm folders");
 	await exec("git sparse-checkout set --cone --sparse-index inside && mkdir -p outside && echo after > outside/note");
-	const sent = set.work(1, project);
+	const sent = live.set.work(1, project);
 	expect(git("show", sent + ":draft")).toBe("retained");
 	expect(git("show", sent + ":outside/note")).toBe("after");
 	expect(git("show", sent + ":outside/other")).toBe("other");
-	await set.close();
+	await live.set.close();
 	expect((await cleanupVms({ op: "vm-cleanup", action: "purge", confirm: true, targets: await preview() })).kept[0]?.reason).toContain("changes outside the snapshot");
-	set = isolates(options);
+	live.reopen();
 	await exec("git sparse-checkout add outside");
 	expect(await exec("cat outside/note")).toBe("after");
 	await exec("mkdir -p .git/hooks && printf '#!/bin/sh\\ntouch .git/ran-hook\\nexit 1\\n' > .git/hooks/post-checkout && chmod +x .git/hooks/post-checkout && cp .git/index .git/index.lock && echo staged > draft && GIT_INDEX_FILE=.git/index.lock git add draft && echo locked > draft");
 	expect(git("show", sent + ":draft")).toBe("locked");
 	expect(git("show", sent + ":outside/other")).toBe("other");
-	await set.close();
+	await live.set.close();
 	expect((await cleanupVms({ op: "vm-cleanup", action: "purge", confirm: true, targets: await preview() })).kept[0]?.reason).toContain("index.lock");
-	set = isolates(options);
+	live.reopen();
 	expect(await exec("test ! -e .git/ran-hook && test \"$(GIT_INDEX_FILE=.git/index.lock git show :draft)\" = staged && rm .git/index.lock .git/hooks/post-checkout && git sparse-checkout disable && cat draft")).toBe("locked");
-	await set.close();
+	await live.set.close();
 	expect((await cleanupVms({ op: "vm-cleanup", action: "purge", confirm: true, targets: await preview() })).removed).toBe(1);
 	expect(await readFile(join(project, "draft"), "utf8").catch(() => undefined)).toBeUndefined();
 	await configureVm({ op: "vm-configure", budgetBytes: 512 });
@@ -794,4 +803,54 @@ test.skipIf(!process.env.NEUVE_TEST_VM_FOLDER)("concurrent real guests share a b
 	} finally {
 		await rename(record.vmStore! + ".offline", record.vmStore!);
 	}
+}, 900_000);
+
+test.skipIf(!process.env.NEUVE_TEST_VM_FOLDER)("a real guest preserves replaced links and submodule drafts through cleanup and restart", async () => {
+	const live = await liveStorage();
+	const { root, project, channel, git, exec } = live;
+	const upstream = join(root, "submodule");
+	git("init", "-q", "-b", "main", upstream);
+	git("-C", upstream, "-c", "user.name=Agent", "-c", "user.email=agent@test.invalid", "commit", "-qm", "base", "--allow-empty");
+	for (const name of ["graph", "gone", "later-file", "later-link", "absent"]) git("-c", "protocol.file.allow=always", "submodule", "add", "-q", upstream, name);
+	for (const path of ["file", "link", "unlisted"]) git("update-index", "--add", "--cacheinfo", "160000," + git("rev-parse", ":graph") + "," + path);
+	git("commit", "-qm", "submodules");
+	git("submodule", "deinit", "-q", "--", "absent");
+	const save = async (action?: "prune" | "purge") => {
+		await live.set.idle(1);
+		return live.set.teardown(1, action && { action, unchanged: async () => true });
+	};
+	const restart = async () => {
+		await live.set.close();
+		live.reopen();
+	};
+	await exec("git rm -q --cached gone later-file later-link && rm -rf gone later-file later-link .git/modules/gone .git/modules/later-file .git/modules/later-link");
+	await exec("rmdir file link && echo content > file && ln -s ../target link && echo keep > graph/note && : > .gitmodules && git add .gitmodules");
+	await exec("echo first > unlisted/note && echo second > absent/note");
+	expect(await save("purge")).toEqual({});
+	await restart();
+	expect(await exec("test ! -s .gitmodules && cat file && readlink link && cat graph/note")).toBe("content\n../target\nkeep");
+	await exec("mv unlisted moved && ln -s moved unlisted && mv absent other && ln -s other absent");
+	await exec("test ! -e gone/.git && mkdir -p gone && echo new > gone/note && echo later > later-file && ln -s . later-link");
+	expect(await save()).toEqual({});
+	await restart();
+	expect(await exec("cat gone/note later-file && readlink later-link")).toBe("new\nlater\n.");
+	expect(await exec("readlink unlisted && readlink absent && cat unlisted/note absent/note")).toBe("moved\nother\nfirst\nsecond");
+	await exec("git restore --source=HEAD --staged --worktree .gitmodules && git rm -q --cached graph && echo graph > .gitignore && git add .gitignore");
+	expect((await save()).kept).toContain("staged for removal");
+	await restart();
+	expect(await exec("test -z \"$(git ls-files graph)\" && cat graph/note")).toBe("keep");
+	await exec("git commit -qm removed");
+	for (const action of ["prune", "purge"] as const) expect((await save(action)).kept).toContain("submodule");
+	expect(await save()).toEqual({});
+	const ref = `refs/neuve/snapshots/${agentName(channel, 1, project)}`;
+	const repository = "--git-dir=" + join(project, ".git", "modules", "graph");
+	expect(git("show", ref + ":gone/note")).toBe("new");
+	expect(git("show", ref + ":later-file")).toBe("later");
+	expect(git("show", ref + ":later-link")).toBe(".");
+	expect(git("rev-parse", ref + ":graph")).toBe(git(repository, "rev-parse", ref));
+	await restart();
+	expect(await exec("git log -1 --format=%s && cat file && readlink link && cat gone/note")).toBe("removed\ncontent\n../target\nnew");
+	expect(await save()).toEqual({});
+	expect(git(repository, "show", ref + ":note")).toBe("keep");
+	expect((await vmStorage()).guests).toHaveLength(0);
 }, 900_000);
