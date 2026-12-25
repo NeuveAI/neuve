@@ -2053,7 +2053,7 @@ function submodule(git: (cwd: string, ...args: string[]) => string, folder: stri
 	return git(folder, "rev-parse", "HEAD:graph");
 }
 
-test("a submodule's work leaves as its own snapshot that the lane's points at, and the lane's next isolate restores both", async () => {
+test.each(["kept", "cleared"])("a submodule's work leaves as its own snapshot and the next sandbox restores both drafts with .gitmodules %s", async mapping => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git, mirror } = await project(root, folder);
 		submodule(git, folder);
@@ -2064,6 +2064,7 @@ test("a submodule's work leaves as its own snapshot that the lane's points at, a
 		const env = set.env(lane.path, 1);
 		expect((await env.exec("git -C graph -c user.name=a -c user.email=a@b commit -q --allow-empty -m inner && echo wip > graph/work.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 		const inner = git(join(lane.path, "graph"), "rev-parse", "HEAD");
+		if (mapping === "cleared") expect(await env.exec(": > .gitmodules", {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
 
 		expect(await set.teardown(1)).toEqual({});
 		const ref = `refs/neuve/snapshots/${lane.branch}`;
@@ -2078,6 +2079,7 @@ test("a submodule's work leaves as its own snapshot that the lane's points at, a
 		let output = "";
 		expect((await env.exec("cat graph/work.txt && git -C graph log -1 --format=%s", { onOutput: (text) => { output += text; } }, BACKGROUND_CONTEXT)).ok).toBe(true);
 		expect(output).toBe("wip\ninner\n");
+		if (mapping === "cleared") expect(await readFile(join(lane.path, ".gitmodules"), "utf8")).toBe("");
 		for (const repository of [folder, modules]) expect(() => git(repository, "rev-parse", "--verify", ref)).toThrow();
 		await set.close();
 	});
@@ -2402,6 +2404,50 @@ test.each(["purge", "end"])("a submodule converted to plain files reopens as fil
 		const edit = "test ! -e graph/.git && grep -qx patched graph/patch && echo again > graph/patch && git add -A";
 		expect(await env.exec(edit, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
 		expect(git(lane.path, "show", ":graph/patch")).toBe("again");
+		await set.close();
+	});
+});
+
+test.each(["file", "symlink"])("an undownloaded submodule replaced by a %s survives two sandbox exits", async kind => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		submodule(git, folder);
+		git(folder, "submodule", "deinit", "-q", "--", "graph");
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
+		const env = set.env(lane.path, 1);
+		const expected = kind === "file" ? "changed" : "../shared";
+		const replace = kind === "file" ? "echo changed > graph" : "ln -s ../shared graph";
+		expect(await env.exec("rmdir graph && " + replace, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		await set.idle(1);
+		expect(await set.teardown(1, { action: "purge", unchanged: async () => true })).toEqual({});
+		const ref = "refs/neuve/snapshots/" + lane.branch;
+		expect(git(folder, "show", ref + ":graph")).toBe(expected);
+		await rm(lane.path, { recursive: true });
+		expect(await env.exec("echo second > note", {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		await set.idle(1);
+		expect(await set.teardown(1)).toEqual({});
+		expect(git(folder, "show", ref + ":graph")).toBe(expected);
+		expect(git(folder, "show", ref + ":note")).toBe("second");
+		await set.close();
+	});
+});
+
+test("ending a sandbox keeps a staged submodule removal when its repository is still there", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		submodule(git, folder);
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
+		const command = "git rm -q --cached graph && echo graph > .gitignore";
+		expect(await set.env(folder, 1).exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		await set.idle(1);
+		for (const cleanup of [undefined, { action: "purge" as const, unchanged: async () => true }]) {
+			expect((await set.teardown(1, cleanup)).kept).toContain("staged for removal");
+			expect(git(folder, "diff", "--cached", "--name-status")).toBe("D\tgraph");
+			expect(git(join(folder, "graph"), "rev-parse", "HEAD")).toBe(git(folder, "rev-parse", "HEAD:graph"));
+		}
 		await set.close();
 	});
 });

@@ -400,12 +400,6 @@ export function cloneScript(mirror: string, published?: { branch: string; tip: s
 		'if [ -n "$6" ]; then',
 		'	head_tree=$(git rev-parse "$2^{tree}")',
 		'	saved_tree=$(git rev-parse "$6^{tree}")',
-		'	if [ "$head_tree" != "$saved_tree" ]; then',
-		'		git restore --quiet --source="$6" --worktree -- .',
-		// A stale gitlink hides the restored files from git add and can make a clone overwrite them.
-		'		changes="$(git diff-tree --raw --no-renames --ignore-submodules=none --diff-filter=DT -r "$head_tree" "$saved_tree")"',
-		`		printf "%s\\n" "$changes" | sed -n 's/^:160000 [^	]*	//p' | git update-index --force-remove --stdin`,
-		'	fi',
 		'	printf "%s" "$6" > .git/neuve-restored',
 		'fi',
 		"submodules() {",
@@ -413,8 +407,8 @@ export function cloneScript(mirror: string, published?: { branch: string; tip: s
 		"	shift 6",
 		"	while [ $# -ge 4 ]; do",
 		'		if [ -n "$saved_tree" ]; then',
-		'			tracked="$(git --literal-pathspecs ls-files -- "$2")"',
-		'			if [ -z "$tracked" ]; then shift 4; continue; fi',
+		'			entry="$(git --literal-pathspecs ls-tree "$saved_tree" -- "$2")"',
+		'			case "$entry" in "160000 "*) ;; *) shift 4; continue ;; esac',
 		'		fi',
 		'		git submodule init --quiet -- "$2"',
 		`		git clone --quiet --shared --no-checkout "${mirror}/modules/$1" "$2"`,
@@ -425,6 +419,13 @@ export function cloneScript(mirror: string, published?: { branch: string; tip: s
 		"	done",
 		"}",
 		'submodules "$@"',
+		// Initialize from the commit before a draft can remove or change its .gitmodules entries.
+		'if [ "$head_tree" != "$saved_tree" ]; then',
+		'	git restore --quiet --source="$6" --worktree -- .',
+		// Only a link replaced by a directory would hide files from git add. Files and symlinks are ordinary type changes.
+		'	changes="$(git diff-tree --raw --no-renames --ignore-submodules=none --diff-filter=AD -t "$head_tree" "$saved_tree")"',
+		`	printf "%s\\n" "$changes" | LC_ALL=C awk -F '	' '/^:160000 / { links[$2]=1 } /^:000000 040000 / { dirs[$2]=1 } END { for (p in links) if (p in dirs) print p }' | git update-index --force-remove --stdin`,
+		'fi',
 		"cd /",
 		// What `mv -T` does, which BSD mv lacks: an empty folder is replaced, any other refused.
 		'if [ -e "$1" ]; then rmdir "$1"; fi',
@@ -540,7 +541,7 @@ export const snapshotScript = (keepChat: boolean) => [
 	`find . -path ./.git -prune -o -name .git -prune -print0 -o ${CHECK_DIRECTORIES} > "$scratch/markers"`,
 	// The live index knows which absent files are deletions and which are outside the sparse checkout.
 	'git -c diff.autoRefreshIndex=false diff --no-renames --diff-filter=D --name-only -z -- > "$scratch/deleted"',
-	'git diff --cached --ignore-submodules=none --no-renames --diff-filter=D --name-only -z | xargs -0 -r sh -c \'for path; do if [ -L "$path" ] || { [ -e "$path" ] && [ ! -d "$path" ]; }; then exit 1; fi; done\' sh || { echo "has a file staged for removal that is still on disk" >&2; exit 3; }',
+	'git diff --cached --ignore-submodules=none --no-renames --diff-filter=D --name-only -z | xargs -0 -r sh -c \'for path; do if [ -L "$path" ] || { [ -e "$path" ] && { [ ! -d "$path" ] || [ -e "$path/.git" ] || [ -L "$path/.git" ]; }; }; then exit 1; fi; done\' sh || { echo "has a file staged for removal that is still on disk" >&2; exit 3; }',
 	// Only HEAD leaves through the door; a stash, and commits of a branch or tag that no branch of
 	// the host's mirror holds, live in this repository alone. The mirror's other refs are the chat's
 	// own, and teardown deletes them.

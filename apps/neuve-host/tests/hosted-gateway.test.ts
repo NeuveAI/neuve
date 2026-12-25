@@ -341,10 +341,13 @@ test("host shutdown waits for a hosted worker to resume without delaying the swi
 		await connecting.promise;
 		const closing = host.close().then(() => order.push("closed"));
 		await operator.closed;
+		expect(order).toEqual([]);
 		release.resolve();
 		await closing;
 		expect(order).toEqual(["resume", "closed"]);
-		expect(await Bun.file(join(root, "h/logs/host.jsonl")).text()).toContain("Resume refused during shutdown");
+		const log = await Bun.file(join(root, "h/logs/host.jsonl")).text();
+		expect(log.trim().split("\n").map(line => JSON.parse(line)).find(entry => entry.event === "host.stop")).toMatchObject({ pending: 1 });
+		expect(log).toContain("Resume refused during shutdown");
 	} finally {
 		release.resolve();
 		open.mockRestore();
