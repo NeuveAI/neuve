@@ -25,10 +25,10 @@ afterEach(async () => {
 
 async function browser(origin: string, cookie: string) {
 	const socket = new Socket(origin.replace("http:", "ws:") + "/ws", { headers: { cookie } });
-	cleanup.push(() => socket.close());
 	const frames: HostFrame[] = [];
 	socket.on("message", data => frames.push(parseHostFrame(data.toString())));
 	const closed = once(socket, "close");
+	cleanup.push(async () => { socket.close(); await closed; });
 	await once(socket, "open");
 	let next = 0;
 	async function frame(matches: (value: HostFrame) => boolean) {

@@ -26,7 +26,7 @@ import { z } from "zod";
 
 import type { Log } from "@ace/channel";
 import { laneAt, pushBranch } from "@ace/channel/external-lanes";
-import { quote } from "@ace/channel/git";
+import { quote, worktreeOperations, worktreeRefPrefixes } from "@ace/channel/git";
 import { FileReadError, Link, PING, PING_INTERVAL, PONG, type Reply, STALE } from "@ace/channel/workspace";
 import { resolveStoreLocation } from "@neuve/records-core/capture";
 import { SharedWork } from "@neuve/records-core/shared-work";
@@ -450,7 +450,7 @@ const CHECK_SNAPSHOT = 'git -c core.fsmonitor=false -c sparse.expectFilesOutside
  * was restored from (empty when none), or only `gone` when the folder holds no repository. Its
  * commit's author and date are fixed, so saving the same work again gives the same commit. It exits
  * 3, saying why on its errors, when the clone holds what one commit on its HEAD can't carry: Git
- * state for a merge, rebase, cherry-pick or revert, a file staged at another version than the one on
+ * state for an unfinished operation, a file staged at another version than the one on
  * disk or staged for removal while still on disk, a linked worktree, a stash, commits of another
  * branch or tag that no branch of the host's mirror holds, a repository inside an ignored folder,
  * or a submodule not given or another nested repository with its own files.
@@ -471,8 +471,11 @@ export const SNAPSHOT_SCRIPT = [
 	'	empty="$(find "$worktrees" -maxdepth 0 -type d -empty -print)"',
 	'	[ -n "$empty" ] || { echo "has a linked worktree that a snapshot cannot save" >&2; exit 3; }',
 	'fi',
-	"for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD sequencer rebase-apply rebase-merge; do",
-	'	if [ -e "$git_dir/$state" ]; then echo "has a merge, rebase, cherry-pick or revert in progress" >&2; exit 3; fi',
+	`for state in ${worktreeOperations.join(" ")}; do`,
+	'	if [ -e "$git_dir/$state" ]; then echo "has a Git operation in progress ($state). Finish or cancel it before retrying" >&2; exit 3; fi',
+	"done",
+	'for lock in "$git_dir"/*.lock; do',
+	'	if [ -e "$lock" ]; then echo "has a Git lock at $lock. Reopen this chat and ask the agent to check it. Once Git is idle, save any work from the lock before removing it and retrying cleanup" >&2; exit 3; fi',
 	"done",
 	'scratch="$(mktemp -d)"',
 	'trap \'rm -rf "$scratch"\' EXIT',
@@ -491,6 +494,7 @@ export const SNAPSHOT_SCRIPT = [
 	// own, and teardown deletes them.
 	'git show-ref --head > "$scratch/refs"',
 	'if grep -q " refs/stash$" "$scratch/refs"; then echo "has a stash" >&2; exit 3; fi',
+	`if grep -Eq ' (${worktreeRefPrefixes.join("|")})/' "$scratch/refs"; then echo "has refs that belong only to this checkout. Save their work on branches before removing the refs" >&2; exit 3; fi`,
 	`git --git-dir="$mirror" for-each-ref --format='^%(objectname)' refs/heads refs/remotes > "$scratch/held"`,
 	'extra="$(git rev-list -1 --stdin --branches --tags ^HEAD < "$scratch/held")"',
 	`if [ -n "$extra" ]; then echo "has commits on another branch or a tag that the host's repository does not hold" >&2; exit 3; fi`,
@@ -934,8 +938,9 @@ async function releaseControllerPlace(key: string, held?: ControllerPlace) {
  * as a snapshot commit on its HEAD, when it holds uncommitted work, a HEAD no branch in the project
  * holds, or a submodule whose HEAD no branch, remote-tracking ref or tag of its repository holds; once every folder is saved, each snapshot waits at `refs/neuve/snapshots/<key>` in the
  * project, keyed as `snapshotKey` says. Each submodule `submodules` gives leaves first, as its own
- * snapshot under the same name in its repository, and the folder's snapshot points at it. Then its
- * VM, the chat's refs in the project and the mirrors, and the host's list of its clones are deleted. When a folder's work can't leave, or a folder holds
+ * snapshot under the same name in its repository, and the folder's snapshot points at it. Then the VM,
+ * the mirror refs and the list of clones are deleted. Prune and Purge keep the chat's project
+ * refs until the channel ends so the next sandbox can resume. When a folder's work can't leave, or a folder holds
  * work while an earlier snapshot of the same place waits, the isolate is kept and stopped, nothing of
  * it is deleted, and no snapshot ref of this run stays. A VM whose folders the host never listed is kept, since its
  * work can't be found. The VM is stopped on every path that does not delete it. Running it again
@@ -1072,7 +1077,7 @@ async function teardownGuest(
 					const saved = lane ? [ref, snapshotRef(lane.branch), `refs/heads/${lane.branch}`] : [ref];
 					const move = movedToHost && lane && left === "legacy" ? "legacy" : movedToHost;
 					const sent = await sentSnapshot(project, mirror, chatRefs(channel, chat, cwd), cwd, saved, move, signal);
-					if (sent === "unverified") return await kept(`Work in its clone of ${cwd} reached the host but could not be verified in the project. Its Git mirror was kept. Check the project and sandbox storage, then reopen the channel and verify your work before retrying.`);
+					if (sent === "unverified") return await kept(`Work in its clone of ${cwd} reached the host but could not be verified in the project. Its Git mirror was kept. Check the project and sandbox storage. Reconnect any missing drive and restart the sandbox runtime if needed. Verify your work before retrying.`);
 					if (sent === "submodule") return await kept(`Its clone of ${cwd} holds a submodule, whose work waits in its VM for ${runtime.name}.`);
 					if (!sent) continue;
 					const landed = await must(["git", "-C", project, "for-each-ref", "--count=1", "--contains", sent.head, "refs/heads"], undefined, signal);
@@ -1246,11 +1251,11 @@ export async function clonedFolders(root: string, channel: string): Promise<{ ch
  * What each chat of a channel that left its isolates is told at its first shell call: where the
  * work of its isolates that was saved apart from its folders waits in the project's repository. That is the
  * chat's refs for commits or a draft that did not move, and every snapshot saved under the chat's
- * own name, which no isolate will restore; a snapshot's message names its folder.
+ * own name. A plan's snapshot follows its lane folder across chats.
  */
-export async function leftBehind({ root, channel, project }: { root: string; channel: string; project: string }): Promise<Map<number, string>> {
-	const waits = new Map<number, string[]>();
-	const wait = (chat: number, line: string) => waits.set(chat, [...waits.get(chat) ?? [], line]);
+export async function leftBehind({ root, channel, project, lanes }: { root: string; channel: string; project: string; lanes?: Lanes }): Promise<Map<number | string, string>> {
+	const waits = new Map<number | string, string[]>();
+	const wait = (key: number | string, line: string) => waits.set(key, [...waits.get(key) ?? [], line]);
 	for (const { chat, cwd } of await clonedFolders(root, channel)) {
 		const { head, work } = chatRefs(channel, chat, cwd);
 		if ((await run(["git", "-C", project, "diff-tree", "--quiet", "--no-ext-diff", "--ignore-submodules=none", `${work}^`, work, "--"])).code === 1) {
@@ -1262,9 +1267,15 @@ export async function leftBehind({ root, channel, project }: { root: string; cha
 		if (!here) wait(chat, `${head} (the commits made in ${cwd})`);
 	}
 	const prefix = snapshotRef(`${digest(channel).slice(0, 12)}-`);
-	const saved = await run(["git", "-C", project, "for-each-ref", "--format=%(refname)%00%(contents:subject)", `${prefix}*`]);
+	const plan = lanes && snapshotRef(`${lanes.name}/`);
+	const saved = await run(["git", "-C", project, "for-each-ref", "--format=%(refname)%00%(contents:subject)", `${prefix}*`, ...plan ? [`${plan}build-*`] : []]);
 	for (const line of saved.stdout.split("\n").filter(Boolean)) {
 		const [ref, subject] = line.split("\0");
+		if (lanes && plan && ref!.startsWith(plan)) {
+			const name = ref!.slice(plan.length);
+			if (!name.includes("/")) wait(join(lanes.lanes, name), `${ref} (${subject})`);
+			continue;
+		}
 		const chat = Number(ref!.slice(prefix.length).split("-")[0]);
 		if (Number.isSafeInteger(chat)) wait(chat, `${ref} (${subject})`);
 	}
@@ -1295,7 +1306,13 @@ export async function teardownChannel(options: Omit<TeardownOptions, "chat">): P
 	}
 	// A pruned guest has neither a VM nor a clone list to enumerate when its channel ends.
 	if (!kept.size && existsSync(join(options.project, ".git"))) {
-		await forgetRefs(options.project, [chatRefsPattern(options.channel, "*")], options.signal);
+		try {
+			await forgetRefs(options.project, [chatRefsPattern(options.channel, "*")], options.signal);
+		} catch (error) {
+			options.signal?.throwIfAborted();
+			// No unsaved clone depends on these refs. A linked checkout can outlive its repository.
+			options.log("warn", "isolate.refs.kept", { channel: options.channel, reason: error instanceof Error ? error.message : String(error) });
+		}
 	}
 	if (options.abandon && !kept.size) {
 		for (const chat of waiting.keys()) {
