@@ -811,10 +811,10 @@ test.skipIf(!process.env.NEUVE_TEST_VM_FOLDER)("a real guest preserves replaced 
 	const upstream = join(root, "submodule");
 	git("init", "-q", "-b", "main", upstream);
 	git("-C", upstream, "-c", "user.name=Agent", "-c", "user.email=agent@test.invalid", "commit", "-qm", "base", "--allow-empty");
-	for (const name of ["graph", "gone", "later-file", "later-link", "absent"]) git("-c", "protocol.file.allow=always", "submodule", "add", "-q", upstream, name);
+	for (const name of ["graph", "gone", "later-file", "later-link", "absent", "undone", "cached"]) git("-c", "protocol.file.allow=always", "submodule", "add", "-q", upstream, name);
 	for (const path of ["file", "link", "unlisted"]) git("update-index", "--add", "--cacheinfo", "160000," + git("rev-parse", ":graph") + "," + path);
 	git("commit", "-qm", "submodules");
-	git("submodule", "deinit", "-q", "--", "absent");
+	git("submodule", "deinit", "-q", "--", "absent", "undone", "cached");
 	const save = async (action?: "prune" | "purge") => {
 		await live.set.idle(1);
 		return live.set.teardown(1, action && { action, unchanged: async () => true });
@@ -823,18 +823,22 @@ test.skipIf(!process.env.NEUVE_TEST_VM_FOLDER)("a real guest preserves replaced 
 		await live.set.close();
 		live.reopen();
 	};
-	await exec("git rm -q --cached gone later-file later-link && rm -rf gone later-file later-link .git/modules/gone .git/modules/later-file .git/modules/later-link");
+	await exec("git rm -q --cached gone later-file later-link && rm -rf undone cached gone later-file later-link .git/modules/gone .git/modules/later-file .git/modules/later-link");
 	await exec("rmdir file link && echo content > file && ln -s ../target link && echo keep > graph/note && : > .gitmodules && git add .gitmodules");
 	await exec("echo first > unlisted/note && echo second > absent/note");
 	expect(await save("purge")).toEqual({});
 	await restart();
 	expect(await exec("test ! -s .gitmodules && cat file && readlink link && cat graph/note")).toBe("content\n../target\nkeep");
+	await exec("git restore -- undone cached && echo cached/ > .git/info/exclude && echo ignored > cached/note");
+	expect(await exec("git status --porcelain -- undone cached")).toBe("");
 	await exec("mv unlisted moved && ln -s moved unlisted && mv absent other && ln -s other absent");
 	await exec("git diff --cached --exit-code -- gone later-file later-link && printf 'later-file\\nlater-link\\n' > .gitignore");
 	await exec("test ! -e gone/.git && mkdir -p gone && echo new > gone/note && echo later > later-file && ln -s . later-link");
 	expect(await save()).toEqual({});
 	await restart();
 	expect(await exec("cat gone/note later-file && readlink later-link")).toBe("new\nlater\n.");
+	expect(await exec("git add -A -- undone cached && git diff --cached --exit-code -- undone cached")).toBe("");
+	expect(await exec("git rev-parse :undone :cached")).toBe(git("rev-parse", "HEAD:undone", "HEAD:cached"));
 	expect(await exec("readlink unlisted && readlink absent && cat unlisted/note absent/note")).toBe("moved\nother\nfirst\nsecond");
 	await exec("git restore --source=HEAD --staged --worktree .gitmodules && git rm -q --cached graph && echo graph > .gitignore && git add .gitignore");
 	expect((await save()).kept).toContain("staged for removal");
@@ -845,6 +849,7 @@ test.skipIf(!process.env.NEUVE_TEST_VM_FOLDER)("a real guest preserves replaced 
 	expect(await save()).toEqual({});
 	const ref = `refs/neuve/snapshots/${agentName(channel, 1, project)}`;
 	const repository = "--git-dir=" + join(project, ".git", "modules", "graph");
+	expect(git("rev-parse", ref + ":undone", ref + ":cached")).toBe(git("rev-parse", "HEAD:undone", "HEAD:cached"));
 	expect(git("show", ref + ":gone/note")).toBe("new");
 	expect(git("show", ref + ":later-file")).toBe("later");
 	expect(git("show", ref + ":later-link")).toBe(".");
