@@ -6,7 +6,6 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { AgentDoc, configure, ROOT_CONVERSATION_ID, type ConversationId, type Harness } from "@earendil-works/pi-durable";
 import type { BuildHost } from "../src/build";
 import { buildWorktree, checkoutSubject } from "../src/external-lanes";
-import { git as laneGit } from "../src/git";
 import { LanesDoc } from "../src/lanes";
 import type { Changes } from "../src/protocol";
 import { planFileAccess } from "../../../apps/neuve-host/src/plan-git";
@@ -38,22 +37,6 @@ async function setup(isolatedLanes = false) {
 	fixtures.push(fixture);
 	return { fixture, calls, host, checkouts, get harness() { return harness; }, fail(value: boolean) { fail = value; } };
 }
-test("Git input leaves no temporary directory after success or failure", async () => {
-	const { fixture } = await setup();
-	const env = scratchEnv(fixture.project, fixture.root);
-	const create = env.createTempDir.bind(env);
-	const allocated: string[] = [];
-	env.createTempDir = async (...args) => {
-		const result = await create(...args);
-		if (result.ok) allocated.push(result.value);
-		return result;
-	};
-	const input = "a\0b";
-	expect((await laneGit(env, ["hash-object", "--stdin"], context, { input })).trim()).toMatch(/^[a-f0-9]+$/);
-	await expect(laneGit(env, ["cat-file", "-e", "refs/heads/absent"], context, { input })).rejects.toThrow();
-	expect(allocated).toHaveLength(2);
-	for (const path of allocated) await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
-});
 
 async function ask(fixture: Fixture, mode?: "plan" | "ace") {
 	const { submission } = await fixture.request<{ submission: number }>({ op: "ask", author: OWNER, text: "Use your tools", model: MODEL, ...(mode ? { mode } : {}) });
@@ -161,6 +144,7 @@ async function saveAndRemove(fixture: Fixture, path: string, ref: string, subjec
 	withIndex("read-tree", "HEAD"); withIndex("add", "-A");
 	const snapshot = git(path, "commit-tree", withIndex("write-tree"), "-p", "HEAD", "-m", subject ?? await checkoutSubject(path)).trim();
 	git(fixture.project, "update-ref", ref, snapshot);
+	git(fixture.project, "worktree", "unlock", path);
 	git(fixture.project, "worktree", "remove", "--force", path);
 	return snapshot;
 }
@@ -188,26 +172,6 @@ for (const [name, isolated] of [["draft", false], ["draft", true], ["build-draft
 	expect(git(fixture.project, "for-each-ref", "refs/neuve/snapshots/", "refs/neuve/host-snapshots/").trim()).toBe("");
 });
 
-test("reopening a saved deletion in a sparse worktree keeps it deleted after widening", async () => {
-	const { fixture } = await setup();
-	const { project, lanes } = fixture;
-	const place = { project, lanes, name: "one", env: (dir: string) => scratchEnv(dir, fixture.root) };
-	const { path, branch } = await buildWorktree(place, "draft", context);
-	await mkdir(join(path, "outside"));
-	for (const file of ["a", "b"]) await writeFile(join(path, "outside", file), file);
-	git(path, "add", "outside");
-	git(path, "commit", "-qm", "outside");
-	await rm(join(path, "outside", "a"));
-	const ref = `refs/neuve/snapshots/${branch}`;
-	await saveAndRemove(fixture, path, ref);
-	git(project, "sparse-checkout", "set", "--cone", "--sparse-index", "inside");
-	await buildWorktree(place, "draft", context, undefined, { path });
-	git(path, "sparse-checkout", "add", "outside");
-	expect(git(path, "status", "--porcelain").trim()).toBe("D outside/a");
-	expect(await readFile(join(path, "outside", "b"), "utf8")).toBe("b");
-	expect(git(project, "for-each-ref", ref)).toBe("");
-});
-
 test("a clean older named checkout stays a host worktree after pruning, even with a plan-shaped name", async () => {
 	const run = await setup(true), { fixture } = run;
 	const name = "build-notes";
@@ -216,6 +180,7 @@ test("a clean older named checkout stays a host worktree after pruning, even wit
 	await run.harness.commit(async tx => { delete (await tx.doc(LanesDoc)).lanes[name]!.hostCreated; }, context);
 	const path = join(fixture.lanes, name);
 	run.checkouts.set(name, path);
+	git(fixture.project, "worktree", "unlock", path);
 	git(fixture.project, "worktree", "remove", path);
 	fixture.script(fauxAssistantMessage("Back"));
 	await ask(fixture);
@@ -231,6 +196,7 @@ test("a pruned host worktree with a plan-shaped name never takes the sandbox's s
 	const ref = `refs/neuve/snapshots/one/${name}`;
 	const guest = git(path, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "guest").trim();
 	git(fixture.project, "update-ref", ref, guest);
+	git(fixture.project, "worktree", "unlock", path);
 	git(fixture.project, "worktree", "remove", path);
 	fixture.script(fauxAssistantMessage("Back"));
 	await ask(fixture);
@@ -258,9 +224,11 @@ test.each(["deleted channel", "guest", "different checkout"])("a live checkout i
 		await ask(fixture);
 		expect(await readFile(join(path, "live"), "utf8")).toBe("mine");
 	}
-	await rm(path, { recursive: true });
-	fixture.script(fauxAssistantMessage("Recreated"));
-	await ask(fixture);
+	await rename(path, path + "-offline");
+	fixture.script(fauxAssistantMessage("Stopped"));
+	await expect(ask(fixture)).rejects.toThrow(path);
+	expect(await stat(path).catch(() => undefined)).toBeUndefined();
+	await rename(path + "-offline", path);
 	expect(git(path, "rev-parse", ref).trim()).toBe(saved);
 	expect(git(path, "show", ref + ":other.txt").trim()).toBe("another chat");
 	await expect(stat(join(path, "other.txt"))).rejects.toMatchObject({ code: "ENOENT" });
@@ -280,11 +248,12 @@ test.each(["registered", "unregistered"])("a chat refuses a partial checkout and
 	await fixture.restart();
 	const calls = fixture.faux.state.callCount;
 	fixture.script(fauxAssistantMessage("Back"));
-	await expect(ask(fixture)).rejects.toThrow(state === "registered" ? "saved draft" : "no Git worktree");
+	await expect(ask(fixture)).rejects.toThrow(state === "registered" ? "saved draft" : "Git no longer lists");
 	expect(fixture.faux.state.callCount).toBe(calls);
 	expect(git(fixture.project, "rev-parse", ref).trim()).toBe(snapshot);
 	expect(await readFile(join(path, "cache"), "utf8")).toBe("keep");
-	await rm(path, { recursive: true });
+	if (state === "registered") git(fixture.project, "worktree", "remove", "--force", path);
+	else await rm(path, { recursive: true });
 	await ask(fixture);
 	expect(await readFile(join(path, "notes.txt"), "utf8")).toBe("unsent");
 });
@@ -292,7 +261,7 @@ test.each(["registered", "unregistered"])("a chat refuses a partial checkout and
 for (const missing of ["marker", "draft"]) test.each(["start", "switch"])(`lane %s refuses a registered folder missing its ${missing}`, async action => {
 	const run = await setup(), { fixture } = run;
 	const path = join(fixture.lanes, "draft");
-	git(fixture.project, "worktree", "add", "-b", "one/draft", path, "HEAD");
+	git(fixture.project, "worktree", "add", "--lock", "-b", "one/draft", path, "HEAD");
 	if (missing === "marker") await rm(join(path, ".git"));
 	else {
 		await writeFile(join(path, "notes.txt"), "unsent");
@@ -304,7 +273,7 @@ for (const missing of ["marker", "draft"]) test.each(["start", "switch"])(`lane 
 	await ask(fixture);
 	const result = await watch.until("result", event => event.call === "leftover");
 	expect(result.error).toBe(true);
-	expect(result.text).toContain(missing === "marker" ? "no Git worktree" : "saved draft");
+	expect(result.text).toContain(missing === "marker" ? "Git no longer lists" : "saved draft");
 	expect(await cwd(run)).not.toBe(path);
 	expect(await readFile(join(path, "README.md"), "utf8")).toBe("hello\n");
 });
@@ -314,6 +283,7 @@ test("a chat whose removed lane can't be re-added stops, rather than running in 
 	fixture.script(fauxAssistantMessage(fauxToolCall("lane", { action: "start", name: "draft" }, { id: "start-draft" }), { stopReason: "toolUse" }), fauxAssistantMessage("Started"));
 	await ask(fixture);
 	const path = join(fixture.lanes, "draft");
+	git(fixture.project, "worktree", "unlock", path);
 	git(fixture.project, "worktree", "remove", "--force", path);
 	run.fail(true);
 	const calls = fixture.faux.state.callCount;
@@ -391,6 +361,7 @@ test("Plan can read its existing snapshot and keep its Diff base after archive",
 	expect((await run.fixture.request<Changes>({ op: "changes" })).against).toBe("refs/heads/main");
 	const path = (await cwd(run))!;
 	const head = git(path, "rev-parse", "HEAD");
+	git(run.fixture.project, "worktree", "unlock", path);
 	git(run.fixture.project, "worktree", "remove", path);
 	const watch = await run.fixture.watch();
 	run.fixture.script(fauxAssistantMessage(fauxToolCall("read", { path: "README.md" }, { id: "plan-restored-read" }), { stopReason: "toolUse" }), fauxAssistantMessage("Read snapshot"));
@@ -403,180 +374,19 @@ test("Plan can read its existing snapshot and keep its Diff base after archive",
 	await watch.stop();
 });
 
-test("putting a moved worktree back reopens the lane with both versions of its file", async () => {
+test.each(["lane", "parent"])("a missing %s stops the next turn until the checkout returns", async what => {
 	const { fixture } = await setup();
-	const { project, lanes } = fixture;
-	const place = { project, lanes, name: "one", env: (dir: string) => scratchEnv(dir, fixture.root) };
-	const { path, branch } = await buildWorktree(place, "draft", context);
-	await writeFile(join(path, "README.md"), "staged");
-	git(path, "add", "README.md");
-	await writeFile(join(path, "README.md"), "edited again");
-	const moved = path + "-moved";
-	await rename(path, moved);
-	const reopen = () => buildWorktree(place, "draft", context, undefined, { path });
-	await expect(reopen()).rejects.toThrow("move it back");
-	await rename(moved, path);
-	expect(await reopen()).toMatchObject({ path, branch });
-	expect(git(path, "show", ":README.md")).toBe("staged");
-	expect(await readFile(join(path, "README.md"), "utf8")).toBe("edited again");
-});
-
-test("a clean lane reopens from a linked project with explicit bare repositories", async () => {
-	const { fixture } = await setup();
-	const { root, lanes } = fixture;
-	const bare = join(root, "origin.git"), project = join(root, "linked");
-	git(root, "clone", "-q", "--bare", fixture.project, bare);
-	git(bare, "worktree", "add", "-q", "-b", "linked", project);
-	const place = { project, lanes, name: "one", env: (dir: string) => scratchEnv(dir, root) };
-	const { path, branch } = await buildWorktree(place, "draft", context);
-	await rm(path, { recursive: true });
-	const previous = process.env.GIT_CONFIG_GLOBAL;
-	const config = join(root, "explicit.gitconfig");
-	await writeFile(config, "[safe]\n\tbareRepository = explicit\n");
-	process.env.GIT_CONFIG_GLOBAL = config;
-	try {
-		expect(await buildWorktree(place, "draft", context, undefined, { path })).toMatchObject({ path, branch });
-	} finally {
-		if (previous === undefined) delete process.env.GIT_CONFIG_GLOBAL;
-		else process.env.GIT_CONFIG_GLOBAL = previous;
-	}
-});
-
-test.each(["locked", "detached", "rebasing"])("a missing %s checkout needs its folder back before the chat can resume", async state => {
-	const { fixture } = await setup();
-	const { project, lanes } = fixture;
-	const place = { project, lanes, name: "one", env: (dir: string) => scratchEnv(dir, fixture.root) };
-	const { path } = await buildWorktree(place, "draft", context);
-	if (state === "locked") git(project, "worktree", "lock", path);
-	else {
-		git(path, "switch", "--detach");
-		git(path, "commit", "--allow-empty", "-qm", "keep me");
-	}
-	const head = git(path, "rev-parse", "HEAD").trim();
-	const dir = git(path, "rev-parse", "--absolute-git-dir").trim();
-	git(path, "update-ref", "refs/worktree/private", "HEAD");
-	if (state === "rebasing") {
-		await mkdir(join(dir, "rebase-merge"));
-		await writeFile(join(dir, "rebase-merge", "autostash"), head + "\n");
-	}
-	await rm(path, { recursive: true });
-	const reopen = () => buildWorktree(place, "draft", context, undefined, { path });
-	if (state === "locked") {
-		await expect(reopen()).rejects.toThrow("git worktree unlock --");
-		await expect(reopen()).rejects.not.toThrow("git worktree remove");
-		git(project, "worktree", "unlock", "--", path);
-	} else await expect(reopen()).rejects.toThrow(`git branch saved-head ${head}`);
-	if (state === "rebasing") await expect(reopen()).rejects.toThrow(`git branch saved-autostash ${head}`);
-	await expect(reopen()).rejects.toThrow(`git branch saved 'worktrees/${basename(dir)}/refs/worktree/private'`);
-	await expect(reopen()).rejects.toThrow("git worktree remove --");
-	expect(git(project, "worktree", "list", "--porcelain")).toContain(`worktree ${path}\n`);
-});
-
-test("reopening a missing worktree preserves local submodule history in its registration", async () => {
-	const { fixture } = await setup();
-	const { project, lanes } = fixture;
-	const place = { project, lanes, name: "one", env: (dir: string) => scratchEnv(dir, fixture.root) };
-	const { path } = await buildWorktree(place, "draft", context);
-	git(path, "-c", "protocol.file.allow=always", "submodule", "add", "-q", project, "lib");
-	const lib = join(path, "lib");
-	git(lib, "commit", "--allow-empty", "-qm", "only here");
-	const tip = git(lib, "rev-parse", "HEAD").trim();
-	const store = git(lib, "rev-parse", "--absolute-git-dir").trim();
-	git(path, "restore", "--staged", "--", ".");
-	await rm(path, { recursive: true });
-	await expect(buildWorktree(place, "draft", context, undefined, { path })).rejects.toThrow(/submodule.*modules.*git worktree remove --/);
-	expect(git(project, "--git-dir", store, "--work-tree", project, "cat-file", "-t", tip).trim()).toBe("commit");
-});
-
-test.each(["index.lock", "refs/worktree/pending/new.lock", "reftable/tables.list.lock"])("a missing checkout keeps private refs and %s until both are safe", async file => {
-	const { fixture } = await setup();
-	const { project, lanes } = fixture;
-	const place = { project, lanes, name: "one", env: (dir: string) => scratchEnv(dir, fixture.root) };
-	const { path, branch } = await buildWorktree(place, "draft", context);
-	const dir = git(path, "rev-parse", "--absolute-git-dir").trim();
-	const ref = "refs/worktree/kept";
-	const commit = git(path, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "private work").trim();
-	git(path, "update-ref", ref, commit);
-	const blob = git(path, "rev-parse", "HEAD:README.md").trim();
-	git(path, "update-ref", "refs/worktree/second", blob);
-	const lock = join(dir, file);
-	await mkdir(join(lock, ".."), { recursive: true });
-	await writeFile(lock, "pending");
-	await rm(path, { recursive: true });
-	const reopen = () => buildWorktree(place, "draft", context, undefined, { path });
-	await expect(reopen()).rejects.toThrow(lock);
-	expect(await readFile(lock, "utf8")).toBe("pending");
-	await rm(file.startsWith("reftable/") ? join(lock, "..") : lock, { recursive: true });
-	const source = `worktrees/${basename(dir)}/${ref}`;
-	await expect(reopen()).rejects.toThrow(`git branch saved '${source}'`);
-	const other = `worktrees/${basename(dir)}/refs/worktree/second`;
-	await expect(reopen()).rejects.toThrow(`git tag saved-2 '${other}'`);
-	git(project, "branch", "saved", source);
-	git(project, "tag", "saved-2", other);
-	git(project, "worktree", "remove", "--", path);
-	expect(await reopen()).toMatchObject({ path, branch });
-	expect(git(project, "rev-parse", "saved").trim()).toBe(commit);
-	expect(git(project, "rev-parse", "saved-2").trim()).toBe(blob);
-});
-
-test.each([false, true])("a missing checkout during a merge gives recovery steps without changing the project (autostash %s)", async stash => {
-	const { fixture } = await setup();
-	const { project, lanes } = fixture;
-	fixture.script(fauxAssistantMessage("Ready"));
-	await ask(fixture);
-	const path = join(lanes, `chat-${ROOT_CONVERSATION_ID}`);
-	for (const dir of [project, path]) {
-		await writeFile(join(dir, "README.md"), dir);
-		git(dir, "commit", "-qam", "different edits");
-	}
-	const head = git(path, "rev-parse", "HEAD");
-	const dir = git(path, "rev-parse", "--absolute-git-dir").trim();
-	if (stash) await writeFile(join(path, "README.md"), "set aside");
-	expect(() => git(path, "merge", "--autostash", git(project, "rev-parse", "HEAD").trim())).toThrow();
-	expect(git(path, "rev-parse", "--verify", "MERGE_HEAD")).toBeTruthy();
-	await writeFile(join(project, "README.md"), "unsaved");
-	await rm(path, { recursive: true });
-	if (stash) {
-		const source = `worktrees/${basename(dir)}/MERGE_AUTOSTASH`;
-		await expect(ask(fixture)).rejects.toThrow(`git branch saved '${source}'`);
-		git(project, "branch", "saved", source);
-	} else await expect(ask(fixture)).rejects.toThrow(/MERGE_HEAD.*reconnect.*git worktree remove --/);
-	git(project, "worktree", "remove", "--", path);
-	fixture.script(fauxAssistantMessage("Back"));
-	await ask(fixture);
-	expect(git(path, "rev-parse", "HEAD")).toBe(head);
-	if (stash) expect(git(project, "show", "saved:README.md").trim()).toBe("set aside");
-	expect(await readFile(join(project, "README.md"), "utf8")).toBe("unsaved");
-});
-
-test("a deleted worktree with staged work waits for a decision before reopening", async () => {
-	const { fixture } = await setup();
-	const { project, lanes } = fixture;
-	const place = { project, lanes, name: "one", env: (dir: string) => scratchEnv(dir, fixture.root) };
-	const { path, branch } = await buildWorktree(place, "draft", context);
-	await writeFile(join(path, "README.md"), "staged");
-	git(path, "add", "README.md");
-	await rm(path, { recursive: true });
-	const reopen = () => buildWorktree(place, "draft", context, undefined, { path });
-	await expect(reopen()).rejects.toThrow("git worktree remove");
-	expect(git(project, "worktree", "list", "--porcelain")).toContain(`worktree ${path}\n`);
-	git(project, "worktree", "remove", "--", path);
-	expect(await reopen()).toMatchObject({ path, branch });
-});
-
-test.each(["lane", "parent"])("a later turn restores a chat after deleting its %s outside Git", async what => {
-	const run = await setup(), { fixture } = run;
 	fixture.script(fauxAssistantMessage("Placed"));
 	await ask(fixture);
 	const path = join(fixture.lanes, `chat-${ROOT_CONVERSATION_ID}`);
-	const head = git(path, "rev-parse", "HEAD");
-	await rm(what === "lane" ? path : fixture.lanes, { recursive: true, force: true });
-	fixture.script(shell("pwd > restored.txt"), fauxAssistantMessage("Restored"));
+	const original = what === "lane" ? path : fixture.lanes;
+	const away = join(fixture.root, "offline");
+	await rename(original, away);
+	fixture.script(shell("pwd > resumed.txt"), fauxAssistantMessage("Resumed"));
+	await expect(ask(fixture)).rejects.toThrow(path);
+	await rename(away, original);
 	await ask(fixture);
-	expect(await readFile(join(path, "restored.txt"), "utf8")).toBe(`${path}\n`);
-	expect(git(path, "branch", "--show-current").trim()).toBe(`one/chat-${ROOT_CONVERSATION_ID}`);
-	expect(git(path, "rev-parse", "HEAD")).toBe(head);
-	expect(git(fixture.project, "worktree", "list", "--porcelain").split("\n").filter(line => line === `branch refs/heads/one/chat-${ROOT_CONVERSATION_ID}`)).toHaveLength(1);
+	expect(await readFile(join(path, "resumed.txt"), "utf8")).toBe(`${path}\n`);
 });
 
 test("a legacy checkout root migrates, but a valid explicit external cwd is untouched", async () => {
@@ -603,7 +413,7 @@ test("a fork made before chats recorded ownership restores its draft from the ho
 	const run = await setup(), { fixture } = run;
 	const chat = ROOT_CONVERSATION_ID;
 	const name = `chat-${chat}`, path = join(fixture.lanes, name), base = "refs/heads/main";
-	git(fixture.project, "worktree", "add", "-b", `one/${name}`, path, "HEAD");
+	git(fixture.project, "worktree", "add", "--lock", "-b", `one/${name}`, path, "HEAD");
 	await run.harness.commit(async tx => {
 		(await tx.doc(LanesDoc)).lanes[name] = { chat, path, base };
 		await configure(tx, chat, { cwd: path });
@@ -678,6 +488,7 @@ test("interruption after Git creation recovers the same lane; unrecorded branch 
 	await writeFile(join(recorded.path, "committed.txt"), "retained");
 	git(recorded.path, "add", "committed.txt"); git(recorded.path, "commit", "-m", "retained work");
 	const head = git(recorded.path, "rev-parse", "HEAD");
+	git(fixture.project, "worktree", "unlock", recorded.path);
 	git(fixture.project, "worktree", "remove", recorded.path);
 	const restored = await buildWorktree(place, name, context, undefined, recorded);
 	expect(git(restored.path, "rev-parse", "HEAD")).toBe(head);
@@ -716,7 +527,7 @@ test.each([false, true])("switch finds a lane with no folder (isolated: %s)", as
 	git(fixture.project, "branch", branch);
 	if (!isolated) {
 		git(fixture.project, "worktree", "add", path, branch);
-		await rm(path, { recursive: true });
+		git(fixture.project, "worktree", "remove", path);
 	}
 	fixture.script(fauxAssistantMessage(fauxToolCall("lane", { action: "switch", name: "build-failed" }, { id: "recover" }), { stopReason: "toolUse" }), fauxAssistantMessage("Switched"));
 	await ask(fixture);

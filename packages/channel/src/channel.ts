@@ -74,7 +74,7 @@ import { type Desktop, desktop, DESKTOP_EXTENSION } from "./desktop";
 import { HANDOFF, Handoffs } from "./handoffs";
 import { type Images, images } from "./images";
 import { ForeignLaneError, LanesDoc } from "./lanes";
-import { checkoutDrafts, laneSnapshots, planAssignments, worktreeExists } from "./external-lanes";
+import { checkoutDrafts, laneSnapshots, planAssignments, registeredWorktree } from "./external-lanes";
 import { failure, type Log, logging, scoped } from "./log";
 import {
 	DeletionEntry,
@@ -1800,9 +1800,10 @@ export class Channel {
 			const fork = start?.hostCreated && start.name === laneName && start.path === cwd;
 			if (laneName === name && !lane.hostCreated && !fork) return;
 			if (start?.name === laneName && start.path === cwd && !fork) return;
+			const branch = lane.planBranch ?? `${host.branches}/${laneName}`;
 			const drafts = this.#checkedLanes.has(cwd) ? undefined
-				: checkoutDrafts(laneSnapshots(laneName, lane.planBranch ?? `${host.branches}/${laneName}`), !!host.isolates);
-			if (await worktreeExists(this.#options.env(cwd), cwd, callContext, drafts)) {
+				: checkoutDrafts(laneSnapshots(laneName, branch), !!host.isolates);
+			if (await registeredWorktree(this.#options.env(this.#options.project), cwd, callContext, branch, drafts)) {
 				this.#checkedLanes.add(cwd);
 				return;
 			}

@@ -1,9 +1,9 @@
-import { existsSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { existsSync, lstatSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
 import type { GitCommand } from "@ace/channel/git";
 import * as catalog from "./catalog";
 import { config, inside } from "./host-config";
-import { checkoutLink, git, worktreeClaims, worktreeKey } from "./projects";
+import { git, gitWorktrees, worktreeClaims, worktreeKey } from "./projects";
 import type {LaneAssignment} from "./extension-protocol";
 const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 async function output(dir: string, args: GitCommand): Promise<string> {
@@ -20,16 +20,21 @@ const common = async (dir: string) =>
 
 /** Check the checkout itself. Git's list can still contain a registration for a replaced folder. */
 export async function verifyWorktree(project: string, path: string, branch?: string) {
-	await checkoutLink(path);
-	if (realpathSync(await output(path, ["rev-parse", "--show-toplevel"])) !== await worktreeKey(path)) {
+	if (!lstatSync(dirname(path)).isDirectory() || !lstatSync(path).isDirectory() || !lstatSync(join(path, ".git")).isFile()) throw new Error(`The worktree at ${path} points elsewhere.`);
+	const key = await worktreeKey(path);
+	if (realpathSync(await output(path, ["rev-parse", "--show-toplevel"])) !== key) {
 		throw new Error(`${path} is not the top of a Git worktree`);
 	}
 	if (await common(path) !== await common(project)) {
 		throw new Error(`${path} is not a worktree of ${project}`);
 	}
-	if (branch && await output(path, ["symbolic-ref", "HEAD"]) !== `refs/heads/${branch}`) {
+	const matches = (await gitWorktrees(project)).filter(tree => tree.path === path || tree.path === key);
+	const row = matches[0];
+	if (matches.length !== 1 || !row) throw new Error(`Git does not list a unique worktree at ${path}.`);
+	if (branch && (row.branch !== branch || await output(path, ["symbolic-ref", "HEAD"]) !== `refs/heads/${branch}`)) {
 		throw new Error("The checkout is on a different branch.");
 	}
+	return row;
 }
 
 /** A branch's full ref name, or else the commit `revision` names. */

@@ -7,8 +7,8 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { BuildsDoc } from "@ace/channel";
-import { earlierCheckout, quote, RetainedWorktree } from "@ace/channel/git";
-import { ensureLaneFolder, checkMissingWorktree, LanesDoc, lanePlans, planAssignments, relinkCheckout, separateRegistrations, worktreeExists, worktreeState } from "@ace/channel/external-lanes";
+import { laneLock, worktreeOperations, worktreeRefPrefixes, worktreeRootRefs } from "@ace/channel/git";
+import { ensureLaneFolder, LanesDoc, lanePlans, planAssignments } from "@ace/channel/external-lanes";
 import { readAsItStandsAsync } from "@neuve/records-core/read-only";
 import { SharedWork } from "@neuve/records-core/shared-work";
 import { z } from "zod";
@@ -18,7 +18,7 @@ import { workspaceLanes } from "./lane-workspace";
 import { failure, log } from "./log";
 import { lanePreferences } from "./preferences";
 import { verifyWorktree } from "./channel-create";
-import { checkoutLink, git, gitWorktrees, prepareLaneRoot, workLanes, worktreeClaims, worktreeDirectory, worktreeKey } from "./projects";
+import { git, gitWorktrees, prepareLaneRoot, workLanes, worktreeClaims } from "./projects";
 import type { StoredWorktree, WorktreeStorage } from "./protocol";
 import { hasTerminal } from "./terminals";
 import { allocated, diskKey } from "./vm-storage";
@@ -27,158 +27,70 @@ export function prepareLaneFolder(directory: string) {
 	return ensureLaneFolder(new NodeExecutionEnv({ cwd: dirname(directory) }), directory, BACKGROUND_CONTEXT, prepareLaneRoot);
 }
 
-/** Recovering a draft or removing its checkout must preserve work Git can hide from status. */
-export async function hiddenEdits(path: string, removing = false) {
+/** Git can report a clean status while edits are hidden or a checkout still owns pending work. */
+export async function checkLocalWork(path: string, removing = false) {
 	const registration = await git(path, ["rev-parse", "--absolute-git-dir"]);
-	if (registration.status !== 0) return "Git could not locate the worktree registration.";
+	if (registration.status !== 0) throw new Error("Git could not locate the worktree.");
 	const dir = registration.stdout.replace(/\n$/, "");
-	const { entries, reason } = await worktreeState(new NodeExecutionEnv({ cwd: path }), dir, BACKGROUND_CONTEXT);
-	if (reason) return reason;
-	// A submodule's history can live in the registration even after its working folder has gone.
-	if (removing && entries.some(file => file.name === "modules")) throw new RetainedWorktree("Back up all files and push or back up local submodule commits first. To retire this checkout, use git worktree remove --force from the project. This deletes the local submodule history.");
-	const files = await git(path, ["ls-files", "-v", "-z", "--sparse", "--stage"]);
-	if (files.status !== 0) return "Git could not check the worktree index, so the worktree was kept.";
-	// Git can report a clean worktree and remove files inside a submodule that was never initialized.
-	if (removing) {
-		for (const [, file] of files.stdout.matchAll(/(?:^|\0). 160000 [^\t\0]*\t([^\0]+)/g)) {
-			if (!file || file.includes("\uFFFD")) return "Git could not identify a submodule folder, so the worktree was kept.";
-			const empty = await readdir(join(path, file)).then(entries => !entries.length, error => error.code === "ENOENT");
-			if (!empty) throw new RetainedWorktree(`Move the files in the submodule folder at ${join(path, file)} outside the worktree before removing it with Git.`);
-		}
+	const files = await readdir(dir);
+	for await (const lock of new Bun.Glob("**/*.lock").scan(dir)) throw new Error(`Git has work in progress at ${join(dir, lock)}.`);
+	const roots = files.includes("reftable") ? ["--include-root-refs", ...worktreeRootRefs] : [];
+	const refs = await git(path, ["for-each-ref", "--count=1", "--format=%(refname)", ...roots, ...worktreeRefPrefixes]);
+	if (refs.status !== 0) throw new Error("Could not check the worktree’s Git references.");
+	const operation = refs.stdout.trim() || files.find(name => name !== "locked" && worktreeOperations.includes(name));
+	if (operation) throw new Error(`Git has work in progress in this checkout (${operation}).`);
+	const index = await git(path, ["ls-files", "-v", "-z", "--sparse", "--stage"]);
+	if (index.status !== 0 || /(?:^|\0)[a-z] /.test(index.stdout)) throw new Error("Check assume-unchanged entries before retrying cleanup.");
+	if (/(?:^|\0)S /.test(index.stdout) && (await git(path, ["config", "--bool", "core.sparseCheckout"])).stdout.trim() !== "true") {
+		throw new Error("Git can hide work marked skip-worktree. Check those files before retrying.");
 	}
-	const absent: string[] = [];
-	const kept = (file: string | undefined, flag = "skip-worktree") => `Git may be hiding edits to ${file}. Check the ${flag} flag before cleanup.`;
-	for (const [, tag, file] of files.stdout.matchAll(/(?:^|\0)([a-zS]) [^\t\0]*\t([^\0]+)/g)) {
-		if (tag === "S" && file && !file.includes("\uFFFD")) {
-			const omitted = await lstat(join(path, file)).then(() => false, error => error.code === "ENOENT");
-			if (omitted) {
-				absent.push(file);
-				continue;
-			}
-		}
-		return kept(file, tag === "S" ? "skip-worktree" : "assume-unchanged");
+	if (!removing) return;
+	if (files.includes("modules")) throw new Error(`Git keeps submodule history at ${join(dir, "modules")}.`);
+	for (const [, file] of index.stdout.matchAll(/(?:^|\0). 160000 [^\t\0]*\t([^\0]+)/g)) {
+		if (!file || file.includes("\uFFFD")) throw new Error("Git could not identify a submodule folder.");
+		const folder = join(path, file);
+		const empty = await readdir(folder).then(entries => !entries.length, error => error.code === "ENOENT");
+		if (!empty) throw new Error(`This worktree contains a submodule at ${folder}.`);
 	}
-	if (!absent.length) return;
-	// Git retains patterns after sparse checkout is disabled. A manual flag can hide a deletion inside the selection.
-	const sparse = await git(path, ["config", "--bool", "core.sparseCheckout"]);
-	if (sparse.status !== 0 || sparse.stdout.trim() !== "true") return kept(absent[0]);
-	const included = await git(path, ["sparse-checkout", "check-rules", "-z"], [], undefined, undefined, absent.join("\0") + "\0");
-	if (included.status !== 0) return "Git could not check the sparse selection. First clear skip-worktree on files you meant to delete. Then run git sparse-checkout disable in this worktree to restore all other skipped files. Save your changes before setting new rules.";
-	if (included.stdout) return kept(included.stdout.split("\0", 1)[0]);
 }
 
-/** A detached or switched duplicate can be kept without losing the channel's other work. */
-export async function checkChangedCheckout(project: string, path: string, count: number) {
-	const link = await checkoutLink(path);
-	if (link?.missing) throw new RetainedWorktree(`Git no longer has the index at ${link.missing}. Back up this folder before trying to recover its files.`);
-	if (!link?.dir) return;
-	if (count > 1) {
-		await verifyWorktree(project, path);
-		await separateRegistrations(new NodeExecutionEnv({ cwd: project }), path, BACKGROUND_CONTEXT, count, link.dir);
-	} else {
-		// A previous attempt can have separated this checkout before another lane stopped deletion.
-		const rows = await git(project, ["worktree", "list", "--porcelain", "-z"]);
-		if (!rows.stdout.includes(`\0locked ${earlierCheckout} for ${quote(path)}. `)) return;
-	}
-	throw new RetainedWorktree("This checkout is on another branch or a detached commit. Back up its files and commits before removing it with Git.");
-}
-
-async function checkWorkspace(path: string) {
+/** Storage cleanup and plan merges use the same release path. Only Neuve's lock can be lifted. */
+export async function removeWorktree(project: string, path: string, branch: string, save?: () => Promise<string | undefined>) {
 	const workspaces = await workspaceLanes();
-	const name = await worktreeClaims(workspaces.keys())(path);
-	const scratch = name && workspaces.get(name);
-	if (scratch) throw new Error(`A validation workspace at ${scratch} is using this worktree. Run neuve workspace lane stop from the worktree. If the record is damaged, confirm the workspace has stopped before moving its folder out of the validation directory. Then retry.`);
-}
-
-/** Storage cleanup and plan merges both leave a checkout that Git cannot remove safely. */
-export async function checkRemoval(project: string, path: string, branch: string, count: number) {
-	const env = new NodeExecutionEnv({ cwd: project });
-	await checkWorkspace(path);
-	const present = await worktreeExists(env, path, BACKGROUND_CONTEXT);
-	if (!present && !await relinkCheckout(env, path, branch, count, BACKGROUND_CONTEXT)) throw new Error(`The worktree at ${path} is missing. Reconnect its drive or move it back before trying again.`);
-	await verifyWorktree(project, path, branch);
-	const hidden = await hiddenEdits(path, true);
-	// A checkout elsewhere can keep its Git directory inside an ignored folder in this lane.
+	const active = await worktreeClaims(workspaces.keys())(path);
+	if (active) throw new Error(`A validation workspace at ${workspaces.get(active)} is using this worktree.`);
+	const row = await verifyWorktree(project, path, branch);
+	if (row.locked) throw new Error("This worktree is locked.");
+	// Ignored nested and bare repositories may contain the only copy of a commit.
 	const nested = Bun.spawn(["find", ".", "-mindepth", "2", "(", "-iname", ".git", "-prune", "-o", "-name", "HEAD", ")", "-print0"], { cwd: path, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
 	const markers = await new Response(nested.stdout).text();
-	if (await nested.exited !== 0 || markers.includes("\uFFFD")) throw new Error("The worktree could not be inspected, so it was kept.");
-	const nestedAt = (dir: string) => new RetainedWorktree(`This worktree holds a nested repository at ${dir}. Back up local files and commits. For a download, follow your package manager’s removal instructions and check that the folder is gone.`);
-	const folders: string[] = [];
-	const registrations: string[] = [];
-	const indexed = new Set<string>();
+	if (await nested.exited !== 0 || markers.includes("\uFFFD")) throw new Error("Could not check for nested repositories.");
 	for (const marker of markers.split("\0")) {
 		if (!marker) continue;
-		const dir = dirname(join(path, marker));
-		if (!marker.endsWith("/HEAD")) throw nestedAt(dir);
-		const entries = await readdir(dir);
-		if (!entries.includes("objects") || !entries.includes("refs")) continue;
-		if (entries.includes("gitdir") || entries.includes("commondir")) throw nestedAt(dir);
-		if (entries.includes("worktrees")) registrations.push(join(dirname(marker), "worktrees"));
-		const folder = join(dirname(marker), "/");
-		folders.push(folder);
-		if (entries.includes("index")) indexed.add(folder);
-	}
-	if (folders.length) {
-		// The index also lists newly staged repositories. Only a committed fixture can be recovered from the branch.
-		const literal = { GIT_LITERAL_PATHSPECS: "1" };
-		// Git can precompose a filename that the Mac filesystem lists in decomposed form.
-		const key = (file: string) => process.platform === "darwin" ? file.normalize("NFC") : file;
-		const repository = (files: string) => {
-			const first = key(files.split("\0", 1)[0]!);
-			return nestedAt(join(path, folders.find(folder => first.startsWith(key(folder))) ?? first, "."));
-		};
-		// A committed test repository can include example worktrees. A new or changed registration may belong to a live checkout.
-		if (registrations.length) {
-			const links = await git(path, ["status", "--porcelain", "-z", "--ignored", "--untracked-files=all", "--", ...registrations], [], literal);
-			if (links.status !== 0 || links.stderr) throw new Error("Git could not check for linked worktrees.");
-			if (links.stdout) throw repository(links.stdout.slice(3));
-		}
-		const tracked = await git(path, ["ls-tree", "-z", "--name-only", "HEAD", "--", ...folders.map(folder => join(folder, "HEAD"))], [], literal);
-		if (tracked.status !== 0) throw new Error("Git could not check for committed test repositories.");
-		const fixtures = new Set(tracked.stdout.split("\0").map(key));
-		// Even an ignored bare clone can be the only copy of a branch.
-		const kept = folders.find(folder => !fixtures.has(key(join(folder, "HEAD"))));
-		if (kept) throw nestedAt(join(path, kept, "."));
-		// A separate working copy can keep its index here. Git omits even its empty storage directories.
-		// In a bare fixture, a draft can save new objects unless the parent ignores them.
-		for (const working of [true, false]) {
-			const stores = folders.filter(folder => indexed.has(folder) === working);
-			if (!stores.length) continue;
-			const ignoredOnly = working ? [] : ["--ignored", "--exclude-standard"];
-			const omitted = await git(path, ["ls-files", "-z", "--others", ...ignoredOnly, "--directory", "--", ...stores], [], literal);
-			if (omitted.status !== 0 || omitted.stderr) throw new Error("Git could not check the files inside the test repositories.");
-			if (omitted.stdout) throw repository(omitted.stdout);
+		const folder = dirname(join(path, marker));
+		if (!marker.endsWith("/HEAD") || existsSync(join(folder, "objects")) && existsSync(join(folder, "refs"))) {
+			throw new Error(`This worktree contains a nested repository or submodule at ${folder}.`);
 		}
 	}
-	if (hidden) throw new Error(hidden);
-	if (count > 1 && present) {
-		const live = await realpath((await git(path, ["rev-parse", "--absolute-git-dir"])).stdout.replace(/\n$/, ""));
-		await separateRegistrations(env, path, BACKGROUND_CONTEXT, count, live);
+	await checkLocalWork(path, true);
+	const snapshot = await save?.();
+	if (row.managedLock) {
+		const unlocked = await git(project, ["worktree", "unlock", "--", path]);
+		if (unlocked.status !== 0) throw new Error(unlocked.stderr.trim() || "Could not unlock this worktree.");
 	}
+	const result = await git(project, ["worktree", "remove", ...(snapshot ? ["--force"] : []), "--", path], ["status.showUntrackedFiles=normal"]);
+	if (result.status !== 0 && row.managedLock) {
+		const lock = await git(project, ["worktree", "lock", "--reason", laneLock, "--", path]);
+		if (lock.status !== 0) result.stderr += `\nCould not restore the worktree lock at ${path}.`;
+	}
+	return { ...result, snapshot };
 }
 
-/** A merged plan may prune only its own clean checkout. The caller retains the branch and mapping on refusal. */
+/** A merged plan keeps its branch and assignment when its checkout is unavailable. */
 export async function pruneMerged(env: ExecutionEnv, path: string, branch: string, supplied: Set<string>) {
-	const project = env.cwd;
 	try {
 		if (await worktreeClaims(supplied)(path)) throw new Error("Another channel uses this worktree.");
-		const missing = await lstat(path).then(() => false, error => error.code === "ENOENT");
-		const key = await worktreeKey(path);
-		const registration = (await gitWorktrees(project)).find(tree => tree.path === key);
-		if (registration && (registration.branch !== branch || registration.locked)) throw new Error("The plan’s worktree registration changed or is locked.");
-		if (missing) {
-			await checkWorkspace(path);
-			const folder = await lstat(dirname(path)).catch(error => {
-				if (error.code !== "ENOENT") throw error;
-			});
-			if (folder && !folder.isDirectory()) throw new Error(`The channel folder at ${dirname(path)} was replaced. Restore it before pruning this checkout.`);
-			if (registration && registration.registrations > 1) throw new Error(`Restore the original checkout at ${path} before removing duplicate Git registrations.`);
-			if (!registration) return { status: 0, stdout: "", stderr: "" };
-			// A disconnected drive is not evidence that a plan’s checkout was deleted.
-			if (!folder) throw new Error(`Restore the channel folder at ${dirname(path)} before pruning this checkout.`);
-			await checkMissingWorktree(env, path, branch, BACKGROUND_CONTEXT);
-		} else await checkRemoval(project, path, branch, registration?.registrations ?? 1);
-		return await git(project, ["worktree", "remove", "--", path], ["status.showUntrackedFiles=normal"]);
+		return await removeWorktree(env.cwd, path, branch);
 	} catch (error) {
 		return { status: 1, stdout: "", stderr: error instanceof Error ? error.message : String(error) };
 	}
@@ -247,13 +159,13 @@ async function channelEntries(record: catalog.Listing, listed: Awaited<ReturnTyp
 		const chat = holder?.path === path ? holder.chat : given ? ROOT_CONVERSATION_ID
 			: saved?.path === path && /^chat-[1-9]\d*$/.test(name) ? Number(name.slice(5)) : null;
 		const info = await lstat(path).catch(() => undefined);
-		const current = info?.isDirectory() && await worktreeDirectory(path);
+		const current = info?.isDirectory() && (await lstat(dirname(path))).isDirectory();
 		const link = current ? await lstat(join(path, ".git")).catch(() => undefined) : undefined;
 		const state: StoredWorktree["state"] = !info ? "missing" : !current || !link?.isFile() ? "changed"
 			: !managed ? "external" : !head || branch !== expected || (holder && holder.path !== path)
 				|| (saved && (saved.path !== path || saved.branch !== branch)) ? "changed"
 			: locked ? "locked" : busy || await active(path) ? "busy" : "ready";
-		const key = diskKey("worktree", id, project, path, branch, head, chat, lane.registrations, info?.dev, info?.ino, info?.birthtimeMs, link?.ino, link?.size, link?.ctimeMs);
+		const key = diskKey("worktree", id, project, path, branch, head, chat, lane.managedLock, info?.dev, info?.ino, info?.birthtimeMs, link?.ino, link?.size, link?.ctimeMs);
 		const item: StoredWorktree = { key, channel, chat, project, folder: managed ? dirname(folder) : dirname(path),
 			path, branch: branch ?? null, state, bytes: null };
 		return { id, lane, item };

@@ -1,7 +1,5 @@
 import { SharedWork } from "@neuve/records-core/shared-work";
-import { gitArgs, type GitCommand, worktreeDisk, worktreeLink, worktreeList, worktreePath } from "@ace/channel/git";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import { gitArgs, type GitCommand, parseWorktrees } from "@ace/channel/git";
 import { randomUUID } from "node:crypto";
 import {
 	existsSync,
@@ -66,21 +64,19 @@ export async function git(dir: string, args: GitCommand, config?: readonly strin
 	}
 }
 
-const filesystem = new NodeExecutionEnv({ cwd: "/" });
-export const worktreeDirectory = worktreeDisk(filesystem, BACKGROUND_CONTEXT);
-export const checkoutLink = (path: string) => worktreeLink(filesystem, path, BACKGROUND_CONTEXT);
-export const worktreeKey = (path: string) => worktreePath(path, worktreeDirectory);
+/** An offline checkout can still be listed under its original folder. */
+export const worktreeKey = (path: string) => realpath(path).catch(async () =>
+	join(await realpath(dirname(path)).catch(() => dirname(path)), basename(path)));
 
 /** Match protective claims to the directory on disk. A matching name or alias can block cleanup, never authorize it. */
 export function worktreeClaims(paths: Iterable<string>) {
 	const names = new Set(paths);
-	const identity = (path: string) => stat(path, { bigint: true }).then(info => `${info.dev}:${info.ino}`, () => worktreeKey(path));
 	let index: Promise<Map<string, string>> | undefined;
 	return async (path: string) => {
 		if (!names.size) return;
 		if (names.has(path)) return path;
-		index ??= Promise.all(Array.from(names, async name => [await identity(name), name] as const)).then(entries => new Map(entries));
-		return (await index).get(await identity(path));
+		index ??= Promise.all(Array.from(names, async name => [await worktreeKey(name), name] as const)).then(entries => new Map(entries));
+		return (await index).get(await worktreeKey(path));
 	};
 }
 
@@ -88,7 +84,7 @@ export function worktreeClaims(paths: Iterable<string>) {
 export async function gitWorktrees(project: string) {
 	const listed = await git(project, ["worktree", "list", "--porcelain", "-z"]);
 	if (listed.status !== 0) throw new Error(listed.stderr.trim() || "Could not read Git worktrees");
-	return worktreeList(listed.stdout, new NodeExecutionEnv({ cwd: project }), BACKGROUND_CONTEXT);
+	return Promise.all(parseWorktrees(listed.stdout).map(async row => ({ ...row, path: join(await worktreeKey(dirname(row.path)), basename(row.path)) })));
 }
 
 /** A channel's lanes in Git's worktree list: those in its lanes folder, and the worktree it was given. */
@@ -97,7 +93,7 @@ export async function workLanes(project: string, folder: string | undefined, giv
 		if (error.code !== "ENOENT") throw error;
 	});
 	if (parent === undefined && !given && !listed) return [];
-	const location = folder && (parent === folder ? parent : await worktreePath(folder, worktreeDirectory, dirname(folder)));
+	const location = parent ?? (folder && await worktreeKey(folder));
 	const assigned = given && await worktreeKey(given.path);
 	const lanes = [];
 	for (const { path, ...registration } of listed ?? await gitWorktrees(project)) {

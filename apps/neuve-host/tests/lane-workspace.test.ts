@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { signInWorkspaceTab } from "../src/browser";
 import * as catalog from "../src/catalog";
 import { bindConfiguredCatalog, configure } from "../src/host-config";
-import { readLaneWorkspace, stopLaneWorkspace, workspaceLanes, writeLaneWorkspace } from "../src/lane-workspace";
+import { readLaneWorkspace, stopLaneWorkspace, writeLaneWorkspace } from "../src/lane-workspace";
 import { open as openLog } from "../src/log";
 import { archive } from "../src/manage";
 
@@ -20,26 +20,6 @@ async function fixture(run: (root: string) => Promise<void>) {
 		await rm(root, { recursive: true, force: true });
 	}
 }
-
-test("an unreadable validation marker protects only the checkout named by a private profile", async () => {
-	await fixture(async root => {
-		const scratch = await mkdtemp(join(root, "workspace-"));
-		const lane = join(root, "lane");
-		expect(await workspaceLanes(root)).toEqual(new Map());
-		await writeLaneWorkspace({ version: 1, scratch, lane, keeper: { pid: 49102, start: "keeper", host: hostname() }, ready: true });
-		expect(await workspaceLanes(root)).toEqual(new Map([[lane, scratch]]));
-		const marker = join(scratch, ".neuve-lane-workspace.json");
-		const profile = join(scratch, "profile.json");
-		await writeFile(profile, JSON.stringify({ sourceCheckout: lane, isolatedProject: true }), { mode: 0o600 });
-		await chmod(marker, 0o644);
-		expect(await workspaceLanes(root)).toEqual(new Map([[lane, scratch]]));
-		await chmod(marker, 0o600);
-		await writeFile(marker, "{");
-		expect(await workspaceLanes(root)).toEqual(new Map([[lane, scratch]]));
-		await chmod(profile, 0o644);
-		expect(await workspaceLanes(root)).toEqual(new Map());
-	});
-});
 
 test("stop signals only a recorded process with the same start time and removes only marked scratch", async () => {
 	await fixture(async (root) => {

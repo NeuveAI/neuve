@@ -2,7 +2,7 @@ import "./fixtures/memory-secrets";
 import { afterEach, expect, onTestFinished, spyOn, test } from "bun:test";
 import { hostBudget } from "../../../packages/harness/src/budget/local";
 import { existsSync, readdirSync, writeFileSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
@@ -39,7 +39,7 @@ import * as terminals from "../src/terminals";
 import { startHost } from "./fixture-host";
 import { isAuthor } from "../../../packages/channel/src/room";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { buildWorktree, worktreeExists } from "@ace/channel/external-lanes";
+import { buildWorktree } from "@ace/channel/external-lanes";
 import { plantNested, scratchEnv } from "../../../packages/channel/tests/helpers";
 
 const roots: string[] = [];
@@ -134,137 +134,43 @@ test.each(["new lane", "fork", "reopen"])("a missing lanes root is not created o
 	expect((await projects.gitWorktrees(project)).filter(tree => tree.path === join(place.lanes, "chat-1"))).toHaveLength(1);
 });
 
-test.each(["clean", "advanced", "staged", "locked", "private ref", "submodule", "missing", "moved", "pruned",
-	"earlier detached", "earlier branch", "detached", "reused", "linked index", "sparse", "deleted", "unlocked"])("two Git registrations share a checkout (%s)", async mode => {
-	const { record, project, root } = await local();
-	const { path, branch, base } = owned(record);
-	const earlier = git(path, "rev-parse", "--absolute-git-dir");
-	const place = { name: record.prefix, project, lanes: dirname(path), env: (dir: string) => scratchEnv(dir, root) };
-	const reopen = () => buildWorktree(place, "chat-1", BACKGROUND_CONTEXT, undefined, { path, base });
-	const commit = () => git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qam", mode);
-	if (mode.startsWith("earlier")) {
-		if (mode === "earlier detached") git(path, "switch", "--detach");
-		else git(path, "switch", "-c", "feature");
-		await writeFile(join(path, "README.md"), "unpublished commit");
-		commit();
-	}
-	if (mode === "sparse" || mode === "deleted") {
-		await mkdir(join(path, "other"));
-		await writeFile(join(path, "other/file"), "original");
-		git(path, "add", "other/file");
-		commit();
-	}
-	await writeFile(join(path, "README.md"), "staged in the first index");
+test("Git protects a disconnected lane and Neuve resumes only when it returns", async () => {
+	const { project, record, root, lanes } = await local();
+	git(project, "config", "worktree.useRelativePaths", "true");
+	const place = { name: record.prefix, project, lanes: catalog.paths(record).lanes!, env: (dir: string) => scratchEnv(dir, root) };
+	const { path, branch } = await buildWorktree(place, "chat-1", BACKGROUND_CONTEXT);
+	const reopen = () => buildWorktree(place, "chat-1", BACKGROUND_CONTEXT, undefined, { path });
+	expect(await readFile(join(path, ".git"), "utf8")).toStartWith("gitdir: /");
+	await writeFile(join(path, "README.md"), "staged");
 	git(path, "add", "README.md");
-	// Reproduce older Git's duplicate backlinks independently of the installed Git version.
-	const parked = join(root, "parked");
-	await rename(dirname(path), parked);
-	await rename(earlier, join(root, "first"));
-	await mkdir(dirname(path));
-	git(project, "worktree", "add", join(root, "second"), branch);
-	git(project, "worktree", "move", join(root, "second"), path);
-	await rename(join(root, "first"), earlier);
-	const rows = () => git(project, "worktree", "list", "--porcelain", "-z").split("\0").filter(line => line === "worktree " + path);
-	expect(rows()).toHaveLength(2);
-	if (mode === "locked") await writeFile(join(earlier, "locked"), "on another drive");
-	if (mode === "private ref") git(project, "--git-dir=" + earlier, "update-ref", "refs/worktree/draft", base);
-	if (mode === "submodule") await mkdir(join(earlier, "modules"));
-	if (mode === "missing") {
-		await rm(path, { recursive: true });
-		expect((await pruneMerged(place.env(project), path, branch, new Set())).status).toBe(1);
-		await reopen();
-		expect(rows()).toHaveLength(1);
-	}
-	const live = git(path, "rev-parse", "--absolute-git-dir");
-	if (mode !== "clean") await writeFile(join(path, "README.md"), "new work");
-	if (mode === "advanced" || mode === "staged") git(path, "add", "README.md");
-	if (mode === "advanced") commit();
-	if (mode === "reused" || mode === "linked index") {
-		if (mode === "reused") await rename(live, join(root, "pruned"));
-		const other = join(root, "user", "second");
-		git(project, "worktree", "add", "-b", "other", other);
-		if (mode === "reused") expect(git(other, "rev-parse", "--absolute-git-dir")).toBe(live);
-		else {
-			await rename(join(path, ".git"), join(root, "link"));
-			await symlink(join(other, ".git"), join(path, ".git"));
-		}
-		await writeFile(join(other, "mine"), "my edit");
-		git(other, "add", "mine");
-		const reason = mode === "reused" ? other : "symbolic link";
-		await expect(worktreeExists(place.env(path), path, BACKGROUND_CONTEXT)).rejects.toThrow(reason);
-		await expect(reopen()).rejects.toThrow(reason);
-		const warning = await remove(record.id);
-		expect(warning).toContain(reason);
-		expect(warning).toContain(path);
-		expect(git(other, "show", ":mine")).toBe("my edit");
-		expect(await readFile(join(path, "README.md"), "utf8")).toBe("new work");
-		return;
-	}
-	if (mode === "detached") {
-		git(path, "switch", "--detach");
-		commit();
-		expect((await archive(record.id, true)).kept).toContain(path);
-		expect(await remove(record.id)).toContain(path);
-		git(project, "gc", "--prune=now");
-		expect(git(path, "show", "HEAD:README.md")).toBe("new work");
-		expect(git(project, "--git-dir=" + earlier, "show", ":README.md")).toBe("staged in the first index");
-		return;
-	}
-	if (mode === "sparse" || mode === "deleted") {
-		if (mode === "sparse") git(path, "sparse-checkout", "set", "--cone", "included");
-		else await rm(join(path, "other/file"));
-		await rename(live, join(root, "pruned"));
-		if (mode === "sparse") {
-			const [item] = (await mapped()).worktrees;
-			expect((await cleanup([item!.key], "purge")).kept[0]?.reason).toContain("sparse checkout");
-		} else await expect(reopen()).rejects.toThrow("git status");
-		expect(git(path, "ls-files", "--deleted")).toBe("other/file");
-		expect(git(path, "diff", "--cached", "--name-only")).toBe("");
-		if (mode === "sparse") git(path, "restore", "--", "other/file");
-		else {
-			commit();
-			await writeFile(join(path, "README.md"), "next draft");
-		}
-	}
-	if (mode === "pruned") {
-		// Git maintenance can drop the registration the current folder still points at.
-		await rename(live, join(root, "pruned"));
-		await writeFile(join(project, "README.md"), "different tag");
-		git(project, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qam", "other revision");
-		git(project, "tag", branch, "HEAD");
-		await reopen();
-		expect(git(path, "show", ":README.md")).toBe("checkout");
-	}
-	const { worktrees } = await mapped();
-	expect(worktrees).toHaveLength(1);
-	const outcome = await cleanup([worktrees[0]!.key], "purge");
-	if (mode === "locked") {
-		expect(outcome.removed).toBe(0);
-		expect(rows()).toHaveLength(2);
-		expect(await readFile(join(earlier, "locked"), "utf8")).toBe("on another drive");
-		return;
-	}
-	expect(outcome).toEqual({ removed: 1, kept: [] });
-	expect(rows()).toHaveLength(0);
+	await writeFile(join(path, "README.md"), "edited again");
+	const away = join(root, "away");
+	await rename(lanes, away);
 	git(project, "worktree", "prune", "--expire", "now");
-	git(project, "gc", "--prune=now");
-	expect(git(project, "--git-dir=" + earlier, "show", ":README.md")).toBe("staged in the first index");
-	if (mode.startsWith("earlier")) expect(git(project, "--git-dir=" + earlier, "show", "HEAD:README.md")).toBe("unpublished commit");
-	if (mode === "unlocked") git(project, "worktree", "unlock", "--", join(earlier, "earlier"));
-	if (mode === "private ref") expect(git(project, "--git-dir=" + earlier, "rev-parse", "refs/worktree/draft")).toBe(base);
-	if (mode === "submodule") expect(existsSync(join(earlier, "modules"))).toBe(true);
-	if (mode === "moved") {
-		const folder = dirname(dirname(path)), moved = join(root, "moved");
-		await rename(folder, moved);
-		await symlink(moved, folder);
-	}
-	await reopen();
-	expect(git(path, "rev-parse", "--absolute-git-dir")).not.toBe(earlier);
-	expect(git(path, "diff", "--cached", "--name-only")).toBe("");
-	expect((await readFile(join(path, "README.md"), "utf8")).trim()).toBe(mode === "clean" ? "checkout" : mode === "deleted" ? "next draft" : "new work");
-	if (mode === "sparse") expect(await readFile(join(path, "other/file"), "utf8")).toBe("original");
-	if (mode === "deleted") expect(existsSync(join(path, "other/file"))).toBe(false);
-	await remove(record.id);
+	expect(git(project, "worktree", "list", "--porcelain")).toContain("locked Neuve work lane");
+	await expect(reopen()).rejects.toThrow(lanes);
+	expect(existsSync(lanes)).toBe(false);
+	await rename(away, lanes);
+	expect(await reopen()).toMatchObject({ path, branch });
+	expect(git(path, "show", ":README.md")).toBe("staged");
+	expect(await readFile(join(path, "README.md"), "utf8")).toBe("edited again");
+});
+
+test("reopening an older lane locks it, and Git refusing plan cleanup restores the lock", async () => {
+	const { record, project, root } = await local();
+	const { path, branch } = owned(record);
+	const place = { name: record.prefix, project, lanes: dirname(path), env: (dir: string) => scratchEnv(dir, root) };
+	await buildWorktree(place, "chat-1", BACKGROUND_CONTEXT, undefined, { path });
+	const locked = () => git(project, "worktree", "list", "--porcelain").includes("locked Neuve work lane");
+	expect(locked()).toBe(true);
+	await writeFile(join(path, "draft"), "kept");
+	expect((await pruneMerged(place.env(project), path, branch, new Set())).status).not.toBe(0);
+	expect(locked()).toBe(true);
+	expect(await readFile(join(path, "draft"), "utf8")).toBe("kept");
+	const [row] = (await mapped()).worktrees;
+	expect(row?.state).toBe("ready");
+	expect((await cleanup([row!.key], "purge")).removed).toBe(1);
+	expect(locked()).toBe(false);
 });
 
 test.each(["archive", "delete"])("sent work survives %s without the lanes drive or sandbox runtime", async mode => {
@@ -323,7 +229,7 @@ test.each(["link", "case", "checkout"])("an archived draft reopens after a lanes
 		}
 		expect((await mapped()).worktrees[0]).toMatchObject({ state: "ready", path, branch });
 	}
-	await archive(record.id, true);
+	expect((await archive(record.id, true)).kept).toBeUndefined();
 	expect(existsSync(path)).toBe(false);
 	await rename(folder, moved);
 	if (mode === "link") await symlink(moved, folder);
@@ -367,13 +273,13 @@ test.each(["channel link", "checkout link", "empty folder"])("a replaced checkou
 	await rename(source, moved);
 	if (kind === "empty folder") await mkdir(source);
 	else await symlink(moved, source);
-	const reason = kind === "empty folder" ? "has no Git worktree" : "points elsewhere";
+	const reason = path;
 	const place = { name: record.prefix, project, lanes: catalog.paths(record).lanes!, env: (dir: string) => scratchEnv(dir, root) };
 	await expect(buildWorktree(place, "chat-1", BACKGROUND_CONTEXT, undefined, { path })).rejects.toThrow(reason);
 	const [item] = (await mapped()).worktrees;
 	expect(item?.state).toBe("changed");
 	expect((await cleanup([item!.key], "purge")).removed).toBe(0);
-	await expect(remove(record.id)).rejects.toThrow(reason);
+	expect(await remove(record.id)).toContain(reason);
 	expect(await readFile(join(kind === "empty folder" ? moved : path, "draft"), "utf8")).toBe("kept");
 });
 
@@ -393,8 +299,8 @@ test.each(["registered", "unregistered"])("a redirected channel folder blocks pl
 		expect(git(path, "status", "--porcelain")).toBe("");
 		await rm(path, { recursive: true });
 	}
-	expect((await prune()).status).toBe(0);
-	expect(await projects.gitWorktrees(project)).toHaveLength(1);
+	expect((await prune()).status).toBe(1);
+	expect(await projects.gitWorktrees(project)).toHaveLength(mode === "registered" ? 2 : 1);
 });
 
 test("an accented lanes folder stays mapped through reopen, a missing checkout and cleanup", async () => {
@@ -409,15 +315,11 @@ test("an accented lanes folder stays mapped through reopen, a missing checkout a
 	expect((await mapped()).worktrees).toMatchObject([{ path, branch, state: "ready" }]);
 	expect(await reopen()).toMatchObject({ path, branch });
 	const parent = dirname(path), moved = join(root, "moved");
-	await rm(parent, { recursive: true });
-	expect((await mapped()).worktrees).toMatchObject([{ path, state: "missing" }]);
-	expect(await reopen()).toMatchObject({ path, branch });
-	expect((await projects.gitWorktrees(project)).filter(tree => tree.path === path)).toHaveLength(1);
 	await writeFile(join(path, "draft"), "kept");
 	git(path, "add", "draft");
 	await rename(parent, moved);
 	expect((await mapped()).worktrees).toMatchObject([{ path, state: "missing" }]);
-	await expect(reopen()).rejects.toThrow("staged work");
+	await expect(reopen()).rejects.toThrow("Worktree unavailable");
 	expect(existsSync(parent)).toBe(false);
 	await rename(moved, parent);
 	await rename(folder, moved);
@@ -451,7 +353,6 @@ for (const form of ["NFD", "NFC"] as const) test.skipIf(process.platform !== "da
 	const active = spyOn(workspaces, "workspaceLanes").mockResolvedValue(new Map([[actual, root]]));
 	try {
 		expect((await mapped()).worktrees[0]?.state).toBe("busy");
-		await expect(remove(record.id)).rejects.toThrow("validation workspace");
 	} finally { active.mockRestore(); }
 	const other = catalog.create(actual, undefined, "another");
 	expect((await mapped()).worktrees[0]?.state).toBe("external");
@@ -464,7 +365,7 @@ for (const form of ["NFD", "NFC"] as const) test.skipIf(process.platform !== "da
 	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "keep");
 	await rm(dirname(path), { recursive: true });
 	expect((await mapped()).worktrees).toMatchObject([{ path, state: "missing" }]);
-	await reopen();
+	await expect(reopen()).rejects.toThrow("Worktree unavailable");
 	expect(await projects.gitWorktrees(project)).toHaveLength(2);
 	await archive(record.id, true);
 	await remove(record.id);
@@ -498,7 +399,6 @@ test.each([["X\u212a", "XK"], ["Worktrees", "worktrees"]])("a checkout stays pro
 	const active = spyOn(workspaces, "workspaceLanes").mockResolvedValue(new Map([[claim, root]]));
 	try {
 		expect((await mapped()).worktrees[0]?.state).toBe("busy");
-		await expect(remove(record.id)).rejects.toThrow("validation workspace");
 	} finally { active.mockRestore(); }
 	catalog.create(claim, undefined, "another");
 	expect((await mapped()).worktrees[0]?.state).toBe("external");
@@ -520,9 +420,6 @@ test("distinct lanes folders with the same normalized name stay separate", async
 	expect((await mapped()).worktrees).toMatchObject([{ path, branch, state: "ready" }]);
 	await remove(record.id);
 	expect(existsSync(elsewhere)).toBe(true);
-	await mkdir(join(other, "alias"));
-	await symlink(join(other, "alias"), join(first, "alias"));
-	expect(await projects.worktreeDirectory(join(first, "alias"))).toBeNull();
 });
 
 test("deleting an archived channel needs no project once its worktrees have gone", async () => {
@@ -572,24 +469,21 @@ test("purge saves a file replaced by a folder and a folder replaced by a link", 
 	expect(git(project, "show", ref + ":cfg")).toBe("README.md");
 });
 
-test("purge and reopen preserve more deleted paths than fit on a command line", async () => {
-	const { record, project, root } = await local();
-	const { path, branch } = owned(record, "bulk");
-	// Seed the index directly so the checkout already has the deletions and needs no mass file creation.
-	const blob = git(path, "rev-parse", "HEAD:README.md");
-	const prefix = `100644 ${blob}\toutside/${"x".repeat(215)}`;
-	const input = Array.from({ length: 10000 }, (_, i) => `${prefix}${i}\0`).join("");
-	expect(Bun.spawnSync(["git", "-C", path, "update-index", "-z", "--index-info"], { stdin: Buffer.from(input) }).exitCode).toBe(0);
-	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "before");
+test("a same-size edit made immediately after commit survives purge and reopen", async () => {
+	const { project, record, root } = await local();
+	const { path, branch } = owned(record);
+	const file = join(path, "README.md");
+	await writeFile(file, "before");
+	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qam", "baseline");
+	await writeFile(file, "edited");
+	// A later copy can make Git trust cached file sizes for changes within one second.
+	await Bun.sleep(1100);
 	const { key } = (await mapped()).worktrees[0]!;
-	expect(await cleanup([key], "purge")).toEqual({ removed: 1, kept: [] });
-	const ref = `refs/neuve/snapshots/${branch}`;
-	expect(git(project, "ls-tree", "--name-only", ref)).toBe("README.md");
-	git(project, "sparse-checkout", "set", "--cone", "--sparse-index", "inside");
-	const place = { name: record.prefix || record.name, project, lanes: catalog.paths(record).lanes, env: (dir: string) => scratchEnv(dir, root) };
-	await buildWorktree(place, "bulk", BACKGROUND_CONTEXT, undefined, { path });
-	expect(git(path, "diff", "--diff-filter=D", "--shortstat")).toContain("10000 files changed");
-	expect(git(project, "for-each-ref", ref)).toBe("");
+	expect((await cleanup([key], "purge")).removed).toBe(1);
+	expect(git(project, "show", `refs/neuve/snapshots/${branch}:README.md`)).toBe("edited");
+	const place = { name: record.prefix, project, lanes: dirname(path), env: (dir: string) => scratchEnv(dir, root) };
+	await buildWorktree(place, "chat-1", BACKGROUND_CONTEXT, undefined, { path });
+	expect(await readFile(file, "utf8")).toBe("edited");
 });
 
 test("prune leaves a worktree draft and only a confirmed purge snapshots it, keeping the channel and branch", async () => {
@@ -642,8 +536,7 @@ test.each(["clean", "local commit", "folder gone", "never initialized", "files o
 	const notice = await remove(record.id);
 	expect(notice).toContain(path);
 	expect(notice).not.toContain("retrying cleanup");
-	if (tip) expect(notice).toMatch(/back up.*commits.*git worktree remove --force/i);
-	if (state === "files only") expect(notice).toContain("outside the worktree");
+	expect(notice).toContain("submodule");
 	expect(catalog.owns(record.id)).toBe(false);
 	expect(git(project, "worktree", "list", "--porcelain")).toContain(`worktree ${path}\n`);
 	if (tip) {
@@ -666,7 +559,6 @@ test("cleanup names an ignored dependency and succeeds after it moves outside th
 	for (const action of ["prune", "purge"] as const) {
 		const result = await cleanup([key], action);
 		expect(result.kept[0]?.reason).toContain(dependency);
-		expect(result.kept[0]?.reason).toContain("package manager");
 	}
 	const saved = join(root, "saved");
 	await rename(dependency, saved);
@@ -675,102 +567,30 @@ test("cleanup names an ignored dependency and succeeds after it moves outside th
 	expect(git(saved, "rev-parse", "HEAD")).toBe(git(project, "rev-parse", "HEAD"));
 });
 
-test.each(["linked", "separate", "visible", "ignored bare", "fixture", "fixture-linked", "fixture-record"])("cleanup recognizes Git storage inside a worktree (%s)", async kind => {
+test("an ignored bare repository retains the only copy of a commit", async () => {
 	const { record, root, project } = await local();
 	const { path, branch } = owned(record);
-	const store = join(path, ".build", kind === "fixture" || kind === "ignored bare" ? "Données [2]" : "repositories", "package.git");
-	const other = join(root, "other checkout");
-	if (kind !== "visible" && !kind.startsWith("fixture")) {
-		await writeFile(join(path, ".gitignore"), ".build/\n");
-		git(path, "add", ".gitignore");
-		git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "ignore builds");
-	}
-	await mkdir(dirname(store), { recursive: true });
-	if (kind === "separate") git(path, "clone", "-q", "--local", "--separate-git-dir=" + store, project, other);
-	else git(path, "clone", "-q", "--local", "--bare", project, store);
-	if (kind.startsWith("fixture")) {
-		if (kind === "fixture") git(store, "config", "core.bare", "false");
-		if (kind === "fixture-record") {
-			const registration = join(store, "worktrees", "sample");
-			await mkdir(registration, { recursive: true });
-			await writeFile(join(registration, "HEAD"), "ref: refs/heads/example\n");
-			await writeFile(join(registration, "gitdir"), "/example/.git\n");
-		}
-		git(path, "add", ".build");
-		git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "keep a test repository");
-	}
-	const linked = kind === "linked" || kind === "fixture-linked";
-	if (linked) git(store, "worktree", "add", "-q", "-b", "live", other);
-	const active = linked || kind === "separate";
-	if (active) {
-		await writeFile(join(other, "README.md"), "private");
-		git(other, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qam", "private");
-	}
+	const store = join(path, "cache.git");
+	await writeFile(join(project, ".git", "info", "exclude"), "cache.git/\n");
+	git(path, "clone", "--bare", project, store);
+	const draft = git(store, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit-tree", "HEAD^{tree}", "-m", "private");
+	git(store, "update-ref", "refs/heads/only-draft", draft);
+	expect(git(path, "status", "--porcelain")).toBe("");
 	const { key } = (await mapped()).worktrees[0]!;
-	if (kind === "ignored bare") {
-		git(project, "merge", "--ff-only", branch);
-		const draft = git(store, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit-tree", "HEAD^{tree}", "-m", "private");
-		git(store, "update-ref", "refs/heads/only-draft", draft);
-		git(store, "pack-refs", "--all");
-		expect(git(path, "status", "--porcelain")).toBe("");
-		expect((await pruneMerged(scratchEnv(project, root), path, branch, new Set())).stderr.normalize()).toContain(store.normalize());
-		expect(git(store, "rev-parse", "only-draft^{commit}")).toBe(draft);
-	}
-	if (kind === "fixture" || kind === "fixture-record") {
-		expect((await cleanup([key], "prune")).removed).toBe(1);
-		return;
-	}
-	expect((await cleanup([key], "purge")).kept[0]?.reason.normalize()).toContain(store.normalize());
+	expect((await pruneMerged(scratchEnv(project, root), path, branch, new Set())).stderr).toContain(store);
+	expect((await cleanup([key], "purge")).kept[0]?.reason).toContain(store);
 	expect(await remove(record.id)).toContain(path);
-	expect(catalog.owns(record.id)).toBe(false);
-	expect(git(active ? other : store, "show", "HEAD:README.md")).toBe(active ? "private" : "checkout");
+	expect(git(store, "rev-parse", "only-draft^{commit}")).toBe(draft);
 });
 
-test.each(["staged", "committed", "working copy", "staged mirror"])("a Git directory with local history is not a committed fixture (%s)", async kind => {
-	const { record, root, project } = await local();
-	const { path } = owned(record);
-	const store = join(path, "repositories", "live.git");
-	const other = kind === "staged mirror" ? store : join(root, "working copy");
-	await mkdir(dirname(store), { recursive: true });
-	if (other === store) git(path, "clone", "--bare", project, store);
-	else {
-		if (kind !== "working copy") await writeFile(join(path, ".gitignore"), "objects/\n");
-		git(path, "clone", "--separate-git-dir=" + store, project, other);
-		git(other, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "only here", "--allow-empty");
-	}
-	const commit = git(other, "rev-parse", "HEAD");
-	git(path, "add", "-A");
-	const committed = kind === "committed" || kind === "working copy";
-	if (committed) git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "add files");
-	const { key } = (await mapped()).worktrees[0]!;
-	const reason = (await cleanup([key], committed ? "prune" : "purge")).kept[0]?.reason;
-	expect(reason).toContain(store);
-	expect(reason).not.toContain(store + "/");
-	expect(await remove(record.id)).toContain(path);
-	expect(git(other, "rev-parse", "HEAD^{commit}")).toBe(commit);
-});
-
-test("deletion asks to keep detached commits before switching branches", async () => {
+test("a detached commit stays in its checkout after deleting the channel", async () => {
 	const { record } = await local();
-	const { path, branch } = owned(record);
+	const { path } = owned(record);
 	git(path, "switch", "--detach");
 	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "only here", "--allow-empty");
 	const head = git(path, "rev-parse", "HEAD");
-	await expect(remove(record.id)).rejects.toThrow("Keep any detached commits on a branch");
-	git(path, "branch", "keep", head);
-	git(path, "switch", branch);
-	await remove(record.id);
-	expect(git(record.project, "rev-parse", "keep")).toBe(head);
-});
-
-test("a renamed worktree branch can be renamed back before deleting the channel", async () => {
-	const { record } = await local();
-	const { path, branch } = owned(record);
-	git(path, "branch", "-m", "renamed");
-	await expect(remove(record.id)).rejects.toThrow(`rename it back to ${branch}`);
-	git(path, "branch", "-m", branch);
-	await remove(record.id);
-	expect(existsSync(path)).toBe(false);
+	expect(await remove(record.id)).toContain(path);
+	expect(git(path, "rev-parse", "HEAD")).toBe(head);
 });
 
 for (const ignored of [true, false]) test(`cleanup keeps a nested repository in a folder the project ${ignored ? "ignores" : "tracks"}`, async () => {
@@ -801,29 +621,6 @@ for (const ignored of [true, false]) test(`cleanup keeps a nested repository in 
 	else expect(await readFile(join(path, "README.md"), "utf8")).toBe("edited");
 });
 
-test.each(["--sparse-index", "--no-sparse-index"])("purge keeps a tracked edit outside a sparse checkout (%s)", async mode => {
-	const { record } = await local();
-	const { path, branch } = owned(record);
-	await mkdir(join(path, "outside"));
-	await writeFile(join(path, "outside", "note"), "original");
-	await writeFile(join(path, "outside", "other"), "omitted");
-	git(path, "add", "outside");
-	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "tracked");
-	git(path, "sparse-checkout", "set", "--cone", mode, "inside");
-	await mkdir(join(path, "outside"));
-	await writeFile(join(path, "outside", "note"), "local edit");
-	const { key } = (await mapped()).worktrees[0]!;
-	const ref = `refs/neuve/snapshots/${branch}`;
-	expect((await cleanup([key], "purge")).kept[0]?.reason).toContain("sparse checkout");
-	expect(git(record.project, "for-each-ref", ref)).toBe("");
-	expect(await readFile(join(path, "outside", "note"), "utf8")).toBe("local edit");
-	await rm(join(path, "outside", "note"));
-	await writeFile(join(path, "README.md"), "visible edit");
-	expect((await cleanup([key], "purge")).removed).toBe(1);
-	expect(git(record.project, "show", `${ref}:README.md`)).toBe("visible edit");
-	expect(git(record.project, "show", `${ref}:outside/other`)).toBe("omitted");
-});
-
 test("purging a sparse worktree saves a deletion without deleting the omitted sibling", async () => {
 	const { record } = await local();
 	const { path, branch } = owned(record);
@@ -835,7 +632,6 @@ test("purging a sparse worktree saves a deletion without deleting the omitted si
 	git(path, "update-index", "--no-skip-worktree", "--", "outside/a");
 	expect(git(path, "status", "--porcelain")).toBe("D outside/a");
 	const { key } = (await mapped()).worktrees[0]!;
-	await utimes(join(path, "README.md"), 1, 1);
 	const index = git(path, "rev-parse", "--path-format=absolute", "--git-path", "index");
 	const before = await readFile(index);
 	const ref = `refs/neuve/snapshots/${branch}`;
@@ -845,59 +641,6 @@ test("purging a sparse worktree saves a deletion without deleting the omitted si
 	git(record.project, "update-ref", "-d", ref);
 	expect((await cleanup([key], "purge")).removed).toBe(1);
 	expect(git(record.project, "ls-tree", "-r", "--name-only", ref, "--", "outside")).toBe("outside/b");
-});
-
-test.each(["plain", "sparse", "disabled"])("cleanup keeps a deletion hidden by a manual skip-worktree flag (%s)", async mode => {
-	const { record } = await local();
-	const { path } = owned(record);
-	if (mode === "sparse") git(path, "sparse-checkout", "set", "--cone", "--sparse-index", "inside");
-	if (mode === "disabled") {
-		git(path, "sparse-checkout", "set", "--no-cone", "/other");
-		git(path, "sparse-checkout", "disable");
-	}
-	git(path, "update-index", "--skip-worktree", "README.md");
-	await rm(join(path, "README.md"));
-	expect(git(path, "status", "--porcelain")).toBe("");
-	const { key } = (await mapped()).worktrees[0]!;
-	for (const action of ["prune", "purge"] as const) {
-		const result = await cleanup([key], action);
-		expect(result.removed).toBe(0);
-		expect(result.kept[0]?.reason).toContain("skip-worktree");
-	}
-	git(path, "update-index", "--no-skip-worktree", "README.md");
-	expect(git(path, "status", "--porcelain")).toBe("D README.md");
-});
-
-test.each(["active rules", "missing rules"])("cleanup of a sparse checkout (%s)", async mode => {
-	const { record } = await local();
-	const { path, branch } = owned(record);
-	await mkdir(join(path, "outside"));
-	await writeFile(join(path, "outside", "note"), "tracked");
-	await writeFile(join(path, "outside", "gone"), "deleted");
-	git(path, "add", "outside");
-	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "tracked");
-	git(path, "sparse-checkout", "set", "--cone", "--sparse-index", "inside");
-	expect(existsSync(join(path, "outside", "note"))).toBe(false);
-	const { key } = (await mapped()).worktrees[0]!;
-	if (mode === "active rules") {
-		expect((await cleanup([key])).removed).toBe(1);
-		return;
-	}
-	git(path, "update-index", "--skip-worktree", "README.md");
-	await rm(join(path, "README.md"));
-	git(path, "update-index", "--no-skip-worktree", "--", "outside/gone");
-	await rm(git(path, "rev-parse", "--path-format=absolute", "--git-path", "info/sparse-checkout"));
-	const result = await cleanup([key]);
-	expect(result.removed).toBe(0);
-	expect(result.kept[0]?.reason).toMatch(/skip-worktree.*then run git sparse-checkout disable.*other skipped files/i);
-	await expect(remove(record.id)).rejects.toThrow("git sparse-checkout disable");
-	git(path, "update-index", "--no-skip-worktree", "--", "README.md", "outside/gone");
-	git(path, "sparse-checkout", "disable");
-	expect(await readFile(join(path, "outside", "note"), "utf8")).toBe("tracked");
-	expect(git(path, "diff", "--name-only")).toBe("README.md\noutside/gone");
-	await remove(record.id);
-	expect(catalog.owns(record.id)).toBe(false);
-	expect(git(record.project, "ls-tree", "-r", "--name-only", `refs/neuve/snapshots/${branch}`, "--", "README.md", "outside")).toBe("outside/note");
 });
 
 for (const flag of ["skip-worktree", "assume-unchanged"]) test(`cleanup keeps tracked edits hidden by ${flag}`, async () => {
@@ -918,33 +661,15 @@ for (const flag of ["skip-worktree", "assume-unchanged"]) test(`cleanup keeps tr
 	expect(git(record.project, "show", `refs/neuve/snapshots/${branch}:README.md`)).toBe("local edit");
 });
 
-test.each([true, false])("purge keeps a file marked with git add -N (ignored %s)", async ignored => {
+test.each(["add", "intent"])("purge saves an indexed file even after it becomes ignored (%s)", async mode => {
 	const { record, project } = await local();
 	const { path, branch } = owned(record);
 	await writeFile(join(path, "draft"), "pending");
-	git(path, "add", "-N", "draft");
-	if (ignored) await writeFile(join(path, ".gitignore"), "draft\n");
-	const { key } = (await mapped()).worktrees[0]!;
-	const result = await cleanup([key], "purge");
-	if (ignored) {
-		expect(result.kept[0]?.reason).toMatch(/draft.*git add -N.*Commit.*ignore rule/);
-		expect(await readFile(join(path, "draft"), "utf8")).toBe("pending");
-	} else {
-		expect(result.removed).toBe(1);
-		expect(git(project, "show", `refs/neuve/snapshots/${branch}:draft`)).toBe("pending");
-	}
-});
-
-test("purge preserves a staged addition when a new ignore rule hides it", async () => {
-	const { record, project } = await local();
-	const { path, branch } = owned(record);
-	await writeFile(join(path, "draft"), "staged");
-	git(path, "add", "draft");
+	git(path, "add", ...mode === "intent" ? ["-N"] : [], "draft");
 	await writeFile(join(path, ".gitignore"), "draft\n");
 	const { key } = (await mapped()).worktrees[0]!;
-	expect((await cleanup([key], "purge")).kept[0]?.reason).toMatch(/staged changes.*commit.*unstag/i);
-	expect(git(path, "show", ":draft")).toBe("staged");
-	expect(git(project, "for-each-ref", `refs/neuve/snapshots/${branch}`)).toBe("");
+	expect((await cleanup([key], "purge")).removed).toBe(1);
+	expect(git(project, "show", `refs/neuve/snapshots/${branch}:draft`)).toBe("pending");
 });
 
 test.each(["path", "alias"])("cleanup keeps a worktree used as another channel’s project via its %s", async mode => {
@@ -1032,16 +757,13 @@ test.skipIf(process.getuid?.() === 0)("a purge that only partly removes the work
 	}
 });
 
-test.each(["live", "unreadable"])("an occupied worktree survives cleanup, plan merge, archive and deletion (%s record)", async kind => {
+test("an occupied worktree survives cleanup, plan merge, archive and deletion", async () => {
 	const { record, project, root } = await local();
 	const { path, branch } = owned(record);
 	const selected = (await mapped()).worktrees[0]!;
 	git(project, "merge", "--ff-only", branch);
 	const scratch = await mkdtemp(join(root, "workspace-"));
-	const marker = join(scratch, ".neuve-lane-workspace.json");
 	await workspaces.writeLaneWorkspace({ version: 1, scratch, lane: path, keeper: { pid: 49102, start: "start", host: "fixture" }, ready: true });
-	await writeFile(join(scratch, "profile.json"), JSON.stringify({ sourceCheckout: path, isolatedProject: true }), { mode: 0o600 });
-	if (kind === "unreadable") await writeFile(marker, "{");
 	const other = owned(catalog.create(project, undefined, "later"));
 	const list = workspaces.workspaceLanes;
 	const active = spyOn(workspaces, "workspaceLanes").mockImplementation(() => list(root));
@@ -1053,12 +775,10 @@ test.each(["live", "unreadable"])("an occupied worktree survives cleanup, plan m
 		expect((await pruneMerged(scratchEnv(project, root), path, branch, new Set())).status).toBe(1);
 		const archived = await archive(record.id, true, async () => { throw new Error("still running"); });
 		expect(archived.kept).toContain("validation workspace");
-		await expect(remove(record.id)).rejects.toThrow("validation workspace");
+		expect(await remove(record.id)).toContain(scratch);
 		expect(existsSync(path)).toBe(true);
 		expect(archived.kept).toContain(scratch);
-		await rm(marker);
-		expect(await remove(record.id)).toBeUndefined();
-		expect(existsSync(path)).toBe(false);
+		expect(catalog.owns(record.id)).toBe(false);
 	} finally { active.mockRestore(); }
 });
 
@@ -1687,7 +1407,7 @@ test.each(["finished", "rebase", "bisect", "index write", "earlier move", "earli
 	const linked = scenario === "linked folder";
 	const blocked = scenario === "unreadable";
 	const ignored = scenario.startsWith("ignored") || scenario === "collision" || linked || blocked;
-	const incomplete = scenario === "sparse" || ignored;
+	const incomplete = ignored;
 	if (scenario === "sparse") {
 		for (const dir of ["inside", "outside"]) {
 			await mkdir(join(project, dir));
@@ -1741,7 +1461,7 @@ test.each(["finished", "rebase", "bisect", "index write", "earlier move", "earli
 		expect(git(lane.path, "status", "--porcelain")).toBe("");
 		for (const repo of [project, mirror]) expect(git(repo, "rev-parse", refs.work)).toBe(sent);
 		expect((await leftBehind({ root: join(home, "isolates"), channel: record.id, project })).get(ROOT_CONVERSATION_ID)).toContain(refs.work);
-		await expect(remove(record.id)).rejects.toThrow("in progress");
+		expect((await archive(record.id, true)).kept).toContain("in progress");
 		if (scenario === "bisect") git(lane.path, "bisect", "reset");
 		else await rm(marker, { recursive: true });
 		await remove(record.id);
@@ -1789,6 +1509,13 @@ test.each(["finished", "rebase", "bisect", "index write", "earlier move", "earli
 		expect(await leftBehind({ root: join(home, "isolates"), channel: record.id, project })).toEqual(new Map());
 		return;
 	}
+	if (scenario === "sparse") {
+		expect(await readFile(join(lane.path, file), "utf8")).toBe("sent");
+		await remove(record.id);
+		const saved = git(project, "for-each-ref", "--format=%(refname)", "refs/neuve/snapshots/");
+		expect(git(project, "show", `${saved}:${file}`)).toBe("sent");
+		return;
+	}
 	const recovery = refs.head.replace("refs/neuve/agents/", "refs/neuve/snapshots/") + "-sent-" + sent;
 	if (incomplete || scenario === "changed submodule") {
 		const told = await leftBehind({ root: join(home, "isolates"), channel: record.id, project });
@@ -1814,11 +1541,6 @@ test.each(["finished", "rebase", "bisect", "index write", "earlier move", "earli
 	if (incomplete) {
 		if (linked) expect(await realpath(join(lane.path, "data"))).toBe(home);
 		if (scenario === "collision") expect(await readFile(join(lane.path, file), "utf8")).toBe("local");
-		if (scenario === "sparse") {
-			expect(await readFile(join(lane.path, file), "utf8")).toBe("sent");
-			await expect(remove(record.id)).rejects.toThrow("sparse checkout");
-			git(lane.path, "sparse-checkout", "add", "outside");
-		}
 		await remove(record.id);
 		expect(git(project, "show", `${recovery}:${file}`)).toBe("sent");
 		return;
@@ -2274,16 +1996,12 @@ test.each(["BISECT_LOG", "rebase-merge", "index.lock", "refs/worktree/pending/ne
 		expect(reason).toContain("in progress");
 		if (state.endsWith(".lock")) {
 			expect(reason).toContain(marker);
-			expect(reason).toContain("back up");
 		}
 	}
 	expect((await archive(record.id, true)).kept).toContain(path);
-	await expect(remove(record.id)).rejects.toThrow("in progress");
+	expect(await remove(record.id)).toContain("in progress");
 	expect(existsSync(marker)).toBe(true);
-	if (state === "BISECT_LOG") git(path, "bisect", "reset");
-	else await rm(state.startsWith("reftable/") ? join(marker, "..") : marker, { recursive: true });
-	await remove(record.id);
-	expect(existsSync(path)).toBe(false);
+	expect(existsSync(path)).toBe(true);
 });
 
 test.skipIf(!Bun.spawnSync(["git", "init", "-h"]).stdout.toString().includes("--ref-format"))("reftable keeps a pending Git notes merge until the operation ends", async () => {

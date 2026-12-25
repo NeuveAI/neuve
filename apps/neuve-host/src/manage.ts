@@ -1,14 +1,14 @@
 import {extendModels} from "./model-availability";
 import { existsSync } from "node:fs";
-import { lstat, mkdtemp, readdir, rm, rmdir, stat } from "node:fs/promises";
+import { cp, lstat, mkdtemp, readdir, rm, rmdir, stat } from "node:fs/promises";
 import { homedir, hostname, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import type { Models } from "@earendil-works/pi-ai";
 
-import { checkoutSubject, laneSnapshots, legacySubject, missingLanesFolder, restoreDraft } from "@ace/channel/external-lanes";
-import { type GitCommand, RetainedWorktree } from "@ace/channel/git";
+import { checkoutSubject, laneSnapshots, legacySubject, missingLanesFolder } from "@ace/channel/external-lanes";
+import { addLane, type GitCommand } from "@ace/channel/git";
 import type { Changes, ChannelInfo, ModelRef } from "@ace/channel/protocol";
 import { agentModels, available, choose, usable } from "@ace/channel/models";
 import { endpointRef, isEndpoint } from "@neuve/runtime/routing";
@@ -19,7 +19,7 @@ import * as catalog from "./catalog";
 import { Connection, hostedAuth, request } from "./client";
 import { frozen } from "./compute";
 import { config } from "./config";
-import { config as host, inside, requireHostedIsolation, settleIsolates } from "./host-config";
+import { config as host, requireHostedIsolation, settleIsolates } from "./host-config";
 import { chatRefs, clonedChats, clonedFolders, isolateName, mirrorOf, sentDraftRef, teardown, teardownChannel, type Teardown } from "./isolate";
 import { channelContainer, cleanupCheck, inventory, prepareVmRemoval } from "./vm-storage";
 import { acquireAgent } from "../../../packages/harness/src/budget/pool.ts";
@@ -32,7 +32,7 @@ import { checkout, git, workLanes, worktreeClaims } from "./projects";
 import { isInactive, type HostRequest, type VmCleanup, type WorktreeCleanup } from "./extension-protocol";
 import { failure, log } from "./log";
 import { stopLaneWorkspaces } from "./lane-workspace";
-import { assignedLanes, checkChangedCheckout, checkRemoval, hiddenEdits, prepareLaneFolder, selectedLane, worktreeInventory } from "./worktree-storage";
+import { assignedLanes, checkLocalWork, removeWorktree, prepareLaneFolder, selectedLane, worktreeInventory } from "./worktree-storage";
 
 export function parseModel(value: string): ModelRef {
 	const split = value.indexOf("/");
@@ -222,7 +222,7 @@ export async function archive(
 	if (archived && !record.hosted && !record.compute) {
 		await stopChannelLaneWorkspaces(record, stopWorkspaces);
 		const { left, offline } = await settled(record);
-		const kept = [offline, (await disposeLanes(left)).kept, await disposeIsolates(left)].filter(Boolean).join("\n");
+		const kept = [offline, await disposeLanes(left), await disposeIsolates(left)].filter(Boolean).join("\n");
 		return kept ? { ...left, kept } : left;
 	}
 	return record;
@@ -275,7 +275,7 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 			const { host, ref } = laneSnapshots(name, branch);
 			if (await commit(host ?? ref)) { kept("work of its own"); continue; }
 			await prepareLaneFolder(lanes);
-			await git(record.project, ["worktree", "add", "--", cwd, branch]);
+			await git(record.project, [...addLane, "--", cwd, branch]);
 		}
 		if (!existsSync(join(cwd, ".git"))) { kept("no folder"); continue; }
 		try { await verifyWorktree(record.project, cwd); }
@@ -284,13 +284,8 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 		// Do not let status.showUntrackedFiles=no hide the person's files from the restore.
 		const own = await git(cwd, ["status", "--porcelain", "--untracked-files=all"], ["status.showUntrackedFiles=normal"]);
 		if (own.status !== 0 || own.stdout.trim()) { kept("work of its own"); continue; }
-		try {
-			const hidden = await hiddenEdits(cwd);
-			if (hidden) { kept(hidden); continue; }
-		} catch (error) {
-			kept("Git could not check for local work", error);
-			continue;
-		}
+		try { await checkLocalWork(cwd); }
+		catch (error) { kept("Git could not check for local work", error); continue; }
 		if ((await git(cwd, ["merge", "--ff-only", "--no-overwrite-ignore", "--quiet", sent])).status !== 0) { kept("the commits don't follow from it"); continue; }
 		// A folder already ahead of the commits keeps its own; their working tree would undo them.
 		const at = await git(cwd, ["rev-parse", "HEAD"]);
@@ -298,7 +293,7 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 		const current = at.stdout.trim() === sent && draft && await commit(`${draft}^`) === sent;
 		// A successful restore can skip sparse paths or leave a new file ignored by the host.
 		if (current) {
-			const restored = await roomForDraft(cwd, sent, draft) && await restoreDraft((args, input) => saveGit(cwd, args, [], undefined, input), draft).then(() => true, () => false);
+			const restored = await roomForDraft(cwd, sent, draft) && (await git(cwd, ["restore", `--source=${draft}`, "--worktree", "--", "."])).status === 0;
 			if (!restored || await laneTree(cwd).catch(() => "") !== await saveGit(cwd, ["rev-parse", `${draft}^{tree}`])) {
 				const ref = sentDraftRef(id, chat, cwd, draft);
 				const saved = await git(record.project, ["update-ref", "--no-deref", ref, draft, ""]);
@@ -466,25 +461,22 @@ async function stopChannelLaneWorkspaces(record: catalog.Listing, stop = stopLan
 	}
 }
 
-/** Report retained paths separately from work that still needs its channel to recover. */
-async function disposeLanes(record: catalog.Listing): Promise<{ kept?: string; blocked?: string }> {
+/** An external checkout can outlive its channel. Report the path and why Git kept it. */
+async function disposeLanes(record: catalog.Listing): Promise<string | undefined> {
 	// Without a lanes folder, any fork lanes lie inside the channel's own folder.
 	const { lanes: directory, base } = catalog.paths(record);
 	const folder = directory ?? join(base, "lanes");
 	// An external checkout outlives a missing project. Leave it intact, and never treat an access error as absence.
-	if (await lstat(record.project).then(() => false, error => error.code === "ENOENT")) return {};
+	if (await lstat(record.project).then(() => false, error => error.code === "ENOENT")) return;
 	const entries = await readdir(folder, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
 		if (error.code !== "ENOENT") throw error;
 		return [];
 	});
-	if (!entries.some(entry => entry.isDirectory() || entry.isSymbolicLink())) return {};
+	if (!entries.some(entry => entry.isDirectory() || entry.isSymbolicLink())) return;
 	const kept: string[] = [];
-	let blocked: string | undefined;
 	const retained = (path: string, error: unknown) => {
 		log("warn", "lane.retained", { channel: record.id, path, ...failure(error) });
-		const message = `Kept ${path}. ${error instanceof Error ? error.message : String(error)}`;
-		kept.push(message);
-		if (!(error instanceof RetainedWorktree) || inside(path, base)) blocked ??= message;
+		kept.push(`Kept ${path}. ${error instanceof Error ? error.message : String(error)}`);
 	};
 	const lanes = await workLanes(record.project, folder).then(trees => assignedLanes(catalog.paths(record).storage, record.prefix, trees)).catch(error => {
 		retained(folder, error);
@@ -496,36 +488,36 @@ async function disposeLanes(record: catalog.Listing): Promise<{ kept?: string; b
 		try { await disposeLane(record, lane, "purge"); }
 		catch (error) { retained(lane.path, error); }
 	}
-	return { kept: kept.join("\n") || undefined, blocked };
+	return kept.join("\n") || undefined;
 }
 
-async function disposeLane(record: catalog.Listing, { name, path, branch, locked, head, holder, expected, registrations }: Awaited<ReturnType<typeof assignedLanes>>[number], action: "prune" | "purge") {
+async function disposeLane(record: catalog.Listing, { name, path, branch, locked, head, holder, expected }: Awaited<ReturnType<typeof assignedLanes>>[number], action: "prune" | "purge") {
 	if (locked) throw new Error("This worktree is locked.");
 	if (holder && holder.path !== path) throw new Error(`This chat uses a different worktree at ${holder.path}. Check its location before retrying.`);
-	if (branch !== expected) await checkChangedCheckout(record.project, path, registrations);
 	if (!branch) throw new Error(`Finish any rebase or bisect in progress first. Keep any detached commits on a branch before switching back to ${expected}.`);
 	if (branch !== expected) throw new Error(`The work lane's Git registration changed. If you renamed the branch, rename it back to ${expected}. Otherwise, switch back to that branch.`);
-	await checkRemoval(record.project, path, branch, registrations);
-	// Do not let status.showUntrackedFiles=no hide work from Git's removal check.
-	const visible = ["status.showUntrackedFiles=normal"];
-	const status = await git(path, ["status", "--porcelain", "--untracked-files=all"], visible);
-	if (status.status !== 0) throw new Error(status.stderr.trim() || "Git could not read the work lane's status");
-	if (action === "prune" && status.stdout.trim()) throw new Error("The worktree has unsaved changes. Purge can save them first.");
 	const refs = laneSnapshots(name, branch);
 	const ref = record.isolated && refs.host ? refs.host : refs.ref;
-	// An older named checkout can share a plan's naming pattern. Once removed, its branch alone cannot tell them apart.
-	if (record.isolated && refs.host && head && !record.chatLanes?.[name]) {
-		const current = catalog.read(record.id);
-		catalog.write({ ...current, chatLanes: { ...current.chatLanes, [name]: { path, branch, base: head } } });
-	}
-	const snapshot = status.stdout.trim() ? await snapshotLane(record.project, path, ref) : undefined;
-	if (!snapshot) {
-		const saved = await git(path, ["for-each-ref", "--format=%(parent) %(subject)", ref]);
-		if (saved.status !== 0 || saved.stdout.trim() === `${head} ${legacySubject(branch)}`) {
-			throw new Error(`Check the earlier draft at ${ref} in Git before removing this worktree.`);
+	const removed = await removeWorktree(record.project, path, branch, async () => {
+		// Do not let status.showUntrackedFiles=no hide work from Git's removal check.
+		const status = await git(path, ["status", "--porcelain", "--untracked-files=all"], ["status.showUntrackedFiles=normal"]);
+		if (status.status !== 0) throw new Error(status.stderr.trim() || "Git could not read the work lane's status");
+		if (action === "prune" && status.stdout.trim()) throw new Error("The worktree has unsaved changes. Purge can save them first.");
+		// An older named checkout can share a plan's naming pattern. Once removed, its branch alone cannot tell them apart.
+		if (record.isolated && refs.host && head && !record.chatLanes?.[name]) {
+			const current = catalog.read(record.id);
+			catalog.write({ ...current, chatLanes: { ...current.chatLanes, [name]: { path, branch, base: head } } });
 		}
-	}
-	const removed = await git(record.project, ["worktree", "remove", ...(snapshot ? ["--force"] : []), "--", path], visible);
+		const snapshot = status.stdout.trim() ? await snapshotLane(record.project, path, ref) : undefined;
+		if (!snapshot) {
+			const saved = await git(path, ["for-each-ref", "--format=%(parent) %(subject)", ref]);
+			if (saved.status !== 0 || saved.stdout.trim() === `${head} ${legacySubject(branch)}`) {
+				throw new Error(`Check the earlier draft at ${ref} in Git before removing this worktree.`);
+			}
+		}
+		return snapshot;
+	});
+	const { snapshot } = removed;
 	if (removed.status !== 0) {
 		if (snapshot) {
 			// Git can forget a worktree and delete part of it even when removal fails.
@@ -542,8 +534,8 @@ async function disposeLane(record: catalog.Listing, { name, path, branch, locked
 	log("info", "lane.removed", { channel: record.id, path, branch, ...(snapshot ? { snapshot } : {}) });
 }
 
-async function saveGit(dir: string, args: GitCommand, config: string[] = [], env?: Record<string, string>, input?: string) {
-	const result = await git(dir, args, config, env, undefined, input);
+async function saveGit(dir: string, args: GitCommand, config: string[] = [], env?: Record<string, string>) {
+	const result = await git(dir, args, config, env);
 	if (result.status !== 0) throw new Error(`Could not save the lane's work (${(result.stderr || result.stdout).trim()})`);
 	return args.includes("-z") ? result.stdout : result.stdout.trim();
 }
@@ -553,29 +545,15 @@ async function laneTree(path: string): Promise<string> {
 	const scratch = await mkdtemp(join(tmpdir(), "neuve-snapshot-"));
 	try {
 		const index = { GIT_INDEX_FILE: join(scratch, "index") };
-		const diff = (...args: string[]) => saveGit(path, ["diff", "--no-renames", "--name-only", "-z", ...args], ["diff.autoRefreshIndex=false"]);
-		const listed = async (...args: string[]) => new Set((await diff(...args)).split("\0").filter(Boolean));
-		// Only the live index distinguishes a deletion from a file omitted by sparse checkout.
-		const deleted = await diff("--diff-filter=D", "--");
-		if (deleted.includes("\uFFFD")) throw new Error("Cannot read the name of a deleted file. The worktree was kept.");
-		await saveGit(path, ["read-tree", "HEAD"], [], index);
-		if (deleted) await saveGit(path, ["update-index", "--force-remove", "-z", "--stdin"], [], index, deleted);
-		await saveGit(path, ["add", "-A"], [], index);
-		// Files omitted by sparse checkout look deleted in the temporary index, but an existing file must match.
-		if ((await git(path, ["diff", "--quiet", "--no-ext-diff", "--diff-filter=d", "--"], [], index)).status !== 0) {
-			throw new Error("The snapshot may miss local changes. Check the sparse checkout before retrying.");
-		}
+		const stagedAt = async (revision: string) => new Set((await saveGit(path, ["diff", "--no-renames", "--cached", "--name-only", "-z", revision, "--"])).split("\0").filter(Boolean));
+		// Git rechecks same-size edits against the index timestamp and tracks sparse omissions in the index.
+		const source = await saveGit(path, ["rev-parse", "--path-format=absolute", "--git-path", "index"]);
+		await cp(source, index.GIT_INDEX_FILE, { preserveTimestamps: true });
+		await saveGit(path, ["add", "--sparse", "-A"], [], index);
 		const tree = await saveGit(path, ["write-tree"], [], index);
-		// A later ignore rule can hide a staged addition even when its bytes still match the index.
-		const staged = await listed("--cached");
-		if (staged.size && [...await listed("--cached", tree, "--")].some(name => staged.has(name))) {
+		const staged = await stagedAt("HEAD");
+		if (staged.size && [...await stagedAt(tree)].some(name => staged.has(name))) {
 			throw new Error("The snapshot would lose staged changes. Commit them or save a binary patch outside the worktree before unstaging, then retry.");
-		}
-		// The cached diff omits files marked with git add -N, even when a later ignore rule hides them.
-		const intent = await listed("--diff-filter=A", "--");
-		if (intent.size) {
-			const missing = [...await listed("--cached", "--ita-visible-in-index", "--diff-filter=A", tree, "--")].find(name => intent.has(name));
-			if (missing) throw new Error(`The snapshot could not verify ${missing}, marked with git add -N. Commit the file or correct the ignore rule before retrying.`);
 		}
 		return tree;
 	} finally {
@@ -593,7 +571,7 @@ async function snapshotLane(project: string, path: string, ref: string): Promise
 	// A nested repository or submodule is only a pointer in a commit; its own files and history
 	// would be lost, so such a lane is kept for Git's own removal check.
 	for (const treeish of [tree, "HEAD"]) {
-		if (/^160000 /m.test(await saveGit(path, ["ls-tree", "-r", treeish]))) throw new RetainedWorktree("This worktree tracks a submodule. Save its work separately and commit the parent changes before removing the worktree with Git.");
+		if (/^160000 /m.test(await saveGit(path, ["ls-tree", "-r", treeish]))) throw new Error("This worktree tracks a submodule. Save its work separately and commit the parent changes before removing the worktree with Git.");
 	}
 	const commit = await saveGit(path, ["commit-tree", tree, "-p", "HEAD", "-m", await checkoutSubject(path)],
 		["user.name=Neuve", "user.email=neuve@localhost"]);
@@ -679,7 +657,6 @@ export async function remove(id: string, author?: string): Promise<string | unde
 		const { left, offline } = await settled(record);
 		const removal = await prepareVmRemoval(left);
 		const worktrees = await disposeLanes(left);
-		if (worktrees.blocked) throw new Error(`A worktree could not be removed, so the channel was kept. ${worktrees.blocked}`);
 		// Older forks can still be inside the channel after a different lanes folder is configured.
 		const folder = join(base, "lanes");
 		await rmdir(folder).catch((error: NodeJS.ErrnoException) => {
@@ -692,7 +669,7 @@ export async function remove(id: string, author?: string): Promise<string | unde
 		const kept = await disposeIsolates(left, removal);
 		if (kept) throw new Error(`An isolate holds work that could not be saved, so the channel was kept.\n${kept}`);
 		catalog.remove(id);
-		return [offline, worktrees.kept, sandbox].filter(Boolean).join("\n") || undefined;
+		return [offline, worktrees, sandbox].filter(Boolean).join("\n") || undefined;
 	} catch (error) {
 		if (!hosted) catalog.unlock(id);
 		throw error;
