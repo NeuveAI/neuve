@@ -531,9 +531,10 @@ async function laneTree(path: string): Promise<string> {
 	const scratch = await mkdtemp(join(tmpdir(), "neuve-snapshot-"));
 	try {
 		const index = { GIT_INDEX_FILE: join(scratch, "index") };
-		const listed = async (args: GitCommand) => new Set((await saveGit(path, args)).split("\0").filter(Boolean));
+		const diff = (...args: string[]) => saveGit(path, ["diff", "--no-renames", "--name-only", "-z", ...args], ["diff.autoRefreshIndex=false"]);
+		const listed = async (...args: string[]) => new Set((await diff(...args)).split("\0").filter(Boolean));
 		// Only the live index distinguishes a deletion from a file omitted by sparse checkout.
-		const deleted = await saveGit(path, ["diff", "--no-renames", "--diff-filter=D", "--name-only", "-z", "--"]);
+		const deleted = await diff("--diff-filter=D", "--");
 		if (deleted.includes("\uFFFD")) throw new Error("Cannot read the name of a deleted file. The worktree was kept.");
 		await saveGit(path, ["read-tree", "HEAD"], [], index);
 		if (deleted) await saveGit(path, ["update-index", "--force-remove", "-z", "--stdin"], [], index, deleted);
@@ -544,13 +545,13 @@ async function laneTree(path: string): Promise<string> {
 		}
 		const tree = await saveGit(path, ["write-tree"], [], index);
 		// A later ignore rule can hide a staged addition even when its bytes still match the index.
-		const staged = await listed(["diff", "--cached", "--no-renames", "--name-only", "-z"]);
-		if (staged.size && [...await listed(["diff", "--cached", "--no-renames", "--name-only", "-z", tree, "--"])].some(name => staged.has(name))) {
+		const staged = await listed("--cached");
+		if (staged.size && [...await listed("--cached", tree, "--")].some(name => staged.has(name))) {
 			throw new Error("The snapshot would lose staged changes. Commit them or save a binary patch outside the worktree before unstaging, then retry.");
 		}
 		// The cached diff omits files marked with git add -N, even when a later ignore rule hides them.
-		const intent = await listed(["diff", "--no-renames", "--diff-filter=A", "--name-only", "-z", "--"]);
-		if (intent.size && [...await listed(["diff", "--cached", "--ita-visible-in-index", "--no-renames", "--diff-filter=A", "--name-only", "-z", tree, "--"])].some(name => intent.has(name))) {
+		const intent = await listed("--diff-filter=A", "--");
+		if (intent.size && [...await listed("--cached", "--ita-visible-in-index", "--diff-filter=A", tree, "--")].some(name => intent.has(name))) {
 			throw new Error("The snapshot would miss a file marked with git add -N. Check your ignore rules and save the file before retrying.");
 		}
 		return tree;

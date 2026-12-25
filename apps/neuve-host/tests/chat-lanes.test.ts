@@ -1,7 +1,7 @@
 import "./fixtures/memory-secrets";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { existsSync, readdirSync, writeFileSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
@@ -346,8 +346,16 @@ test("purging a sparse worktree saves a deletion without deleting the omitted si
 	git(path, "update-index", "--no-skip-worktree", "--", "outside/a");
 	expect(git(path, "status", "--porcelain")).toBe("D outside/a");
 	const { key } = (await mapped()).worktrees[0]!;
+	await utimes(join(path, "README.md"), 1, 1);
+	const index = git(path, "rev-parse", "--path-format=absolute", "--git-path", "index");
+	const before = await readFile(index);
+	const ref = `refs/neuve/snapshots/${branch}`;
+	git(record.project, "update-ref", ref, "HEAD");
+	expect((await cleanup([key], "purge")).kept[0]?.reason).toContain("earlier snapshot");
+	expect(await readFile(index)).toEqual(before);
+	git(record.project, "update-ref", "-d", ref);
 	expect((await cleanup([key], "purge")).removed).toBe(1);
-	expect(git(record.project, "ls-tree", "-r", "--name-only", `refs/neuve/snapshots/${branch}`, "--", "outside")).toBe("outside/b");
+	expect(git(record.project, "ls-tree", "-r", "--name-only", ref, "--", "outside")).toBe("outside/b");
 });
 
 test.each(["plain", "sparse", "disabled"])("cleanup keeps a deletion hidden by a manual skip-worktree flag (%s)", async mode => {
