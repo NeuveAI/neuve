@@ -74,7 +74,7 @@ import { type Desktop, desktop, DESKTOP_EXTENSION } from "./desktop";
 import { HANDOFF, Handoffs } from "./handoffs";
 import { type Images, images } from "./images";
 import { ForeignLaneError, LanesDoc } from "./lanes";
-import { checkoutDrafts, laneSnapshots, worktreeExists } from "./external-lanes";
+import { checkoutDrafts, laneSnapshots, planAssignments, worktreeExists } from "./external-lanes";
 import { failure, type Log, logging, scoped } from "./log";
 import {
 	DeletionEntry,
@@ -1793,14 +1793,15 @@ export class Channel {
 		const lanes = (await this.#harness.snapshot(LanesDoc, callContext))?.lanes ?? {};
 		const recorded = lanes[name];
 		if (cwd !== this.#options.project) {
-			const [laneName, lane] = Object.entries(lanes).find(([, value]) => value.chat === chat && value.path === cwd) ?? [];
-			if (!laneName || !lane) return;
+			const laneName = Object.keys(lanes).find(key => lanes[key]!.chat === chat && lanes[key]!.path === cwd);
+			if (!laneName) return;
+			const lane = planAssignments(lanes, laneName.startsWith("build-") ? await this.#harness.snapshot(BuildsDoc, callContext) : undefined)[laneName]!;
 			const start = this.#options.lane;
 			const fork = start?.hostCreated && start.name === laneName && start.path === cwd;
 			if (laneName === name && !lane.hostCreated && !fork) return;
 			if (start?.name === laneName && start.path === cwd && !fork) return;
 			const drafts = this.#checkedLanes.has(cwd) ? undefined
-				: checkoutDrafts(laneSnapshots(laneName, `${host.branches}/${laneName}`), !!host.isolates);
+				: checkoutDrafts(laneSnapshots(laneName, lane.planBranch ?? `${host.branches}/${laneName}`), !!host.isolates);
 			if (await worktreeExists(this.#options.env(cwd), cwd, callContext, drafts)) {
 				this.#checkedLanes.add(cwd);
 				return;

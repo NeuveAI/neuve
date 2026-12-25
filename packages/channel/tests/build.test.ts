@@ -16,7 +16,7 @@ import { assignedLanes, pruneMerged } from "../../../apps/neuve-host/src/worktre
 import { policy } from "../../harness/src/chat-runtime/transcript";
 import { ApprovalRequestsDoc } from "../src/approvals";
 import { Builds, BuildsDoc, type BuildHost } from "../src/build";
-import { buildWorktree } from "../src/external-lanes";
+import { buildWorktree, checkoutSubject } from "../src/external-lanes";
 import { EventSchema } from "../src/frame";
 import { quote } from "../src/git";
 import { LanesDoc } from "../src/lanes";
@@ -1918,6 +1918,47 @@ test.each(["sparse", "nested", "supplied"])("merging checks a plan worktree befo
 	const assignments = (await run.harness.snapshot(LanesDoc, context))!.lanes;
 	expect(Object.values(assignments).some(lane => lane.path === plan.path)).toBe(kept);
 	if (scenario === "nested") expect(git(child, "log", "-1", "--format=%s").trim()).toBe("only here");
+});
+
+test.each(["return", "switch"])("a plan can %s to its retry branch and saved work after cleanup", async action => {
+	const github = await setupPulls();
+	const { fixture } = github.run;
+	const { project } = fixture;
+	const { chat, plan, lane, land, pull } = await landedDraft(github);
+	pull.state = "CLOSED";
+	const branch = `${plan.branch}-2`;
+	const head = await commitFile(lane.path, "README.md", "Landed after retry\n");
+	expect((await land("retry", {}, fauxAssistantMessage("Noted."))).text).toBe(`Landed ${head} on ${branch}.`);
+	const name = plan.branch.slice("one/".length);
+	const ref = `refs/neuve/snapshots/${branch}`;
+	await writeFile(join(plan.path, "README.md"), "Uncommitted retry work\n");
+	git(plan.path, "add", "README.md");
+	const snapshot = git(plan.path, "commit-tree", git(plan.path, "write-tree").trim(), "-p", head, "-m", await checkoutSubject(plan.path)).trim();
+	git(project, "update-ref", ref, snapshot);
+	git(project, "worktree", "remove", "--force", "--", plan.path);
+	if (action === "switch") git(project, "branch", plan.branch, "HEAD");
+	await fixture.restart();
+	if (action === "switch") fixture.script(tool("lane", { action: "switch", name }, "switch-retry"));
+	fixture.script(fauxAssistantMessage("Ready."));
+	const submission = action === "return"
+		? (await fixture.channel.submitInput((await github.run.harness.conversation(chat as ConversationId, context))!, { type: "input", content: "Resume the retry." }, context)).id
+		: (await fixture.request<{ submission: number }>({ op: "ask", author: OWNER, text: "Switch to the retry.", model: MODEL })).submission;
+	expect(await fixture.request({ op: "wait", submission })).toBe("done");
+	expect(git(plan.path, "branch", "--show-current").trim()).toBe(branch);
+	expect(git(plan.path, "rev-parse", "HEAD").trim()).toBe(head);
+	expect(await readFile(join(plan.path, "README.md"), "utf8")).toBe("Uncommitted retry work\n");
+	expect(git(project, "for-each-ref", ref)).toBe("");
+	const mapped = await assignedLanes(join(fixture.root, "state", "channel.sqlite"), "one", await workLanes(project, fixture.lanes));
+	expect(mapped.find(item => item.path === plan.path)).toMatchObject({
+		branch, expected: branch, holder: { chat: action === "return" ? chat : ROOT_CONVERSATION_ID },
+	});
+	// An interrupted removal may leave the checkout and its draft. A restart must find the new branch's draft first.
+	git(project, "update-ref", ref, snapshot);
+	await fixture.restart();
+	const owner = action === "return" ? chat as ConversationId : ROOT_CONVERSATION_ID;
+	const handle = (await github.run.harness.conversation(owner, context))!;
+	await expect(fixture.channel.submitInput(handle, { type: "input", content: "Try again." }, context)).rejects.toThrow(ref);
+	expect(git(project, "rev-parse", ref).trim()).toBe(snapshot);
 });
 
 test.each([false, true])("merging a moved plan checks the renamed branch and remembers any kept checkout (edited: %s)", async edited => {

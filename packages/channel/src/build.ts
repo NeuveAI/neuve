@@ -9,9 +9,9 @@ import {
 import { z } from "zod";
 import type { Channel } from "./channel";
 import type { Admission } from "./extensions";
-import { laneSnapshots, type WorktreeSource } from "./external-lanes";
+import type { RecordedWorktree, WorktreeSource } from "./external-lanes";
 import { forkPoint, type GitCommand } from "./git";
-import { LanesDoc } from "./lanes";
+import { LanesDoc, laneSnapshots } from "./lanes";
 import { failure, type Log } from "./log";
 import { PendingModelDoc } from "./model-settings";
 import { checkedPlanText, findPlan, PlansDoc, type StoredPlan } from "./plan";
@@ -29,7 +29,7 @@ export type BuildHost = {
 	paused?(): boolean;
 	share<T>(key: string, run: () => Promise<T>): Promise<T>;
 	worktree(...args:
-		| [name: string, source?: WorktreeSource, recorded?: { path: string; base?: string; hostCreated?: true }]
+		| [name: string, source?: WorktreeSource, recorded?: RecordedWorktree]
 		| [placement: { chat: ConversationId; recorded?: { path: string; base?: string } }]
 	): Promise<Worktree>;
 	git(dir: string, args: GitCommand, config?: readonly string[]): Promise<GitResult>;

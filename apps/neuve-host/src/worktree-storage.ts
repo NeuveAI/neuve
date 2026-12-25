@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { apply } from "@earendil-works/chord/delta";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { BuildsDoc } from "@ace/channel";
-import { LanesDoc } from "@ace/channel/external-lanes";
+import { LanesDoc, lanePlans, planAssignments } from "@ace/channel/external-lanes";
 import { readAsItStandsAsync } from "@neuve/records-core/read-only";
 import { SharedWork } from "@neuve/records-core/shared-work";
 import { z } from "zod";
@@ -63,17 +63,9 @@ export async function pruneMerged(project: string, path: string, branch: string,
 	}
 }
 
-const lanes = z.object({ lanes: z.record(z.string(), z.object({ path: z.string(), chat: z.int().positive() })) });
+const lanes = z.object({ lanes: z.record(z.string(), z.object({ path: z.string(), chat: z.int().positive(), planChat: z.int().positive().optional() })) });
 
-const plans = z.object({ records: z.record(z.string(), z.object({
-	build: z.object({ branch: z.string().optional() }),
-	starts: z.record(z.string(), z.object({
-		lane: z.string(),
-		brief: z.object({ chat: z.int().positive() }).optional(),
-		worktree: z.object({ path: z.string(), branch: z.string() }).optional(),
-	})),
-})) });
-type Holders = Record<string, { path: string; chat: number; branch?: string }>;
+type Holders = Record<string, { path: string; chat: number; planChat?: number; planBranch?: string }>;
 
 /** Read the lane and its plan at the same revision without starting a channel or creating its database. */
 async function holders(file: string): Promise<Holders> {
@@ -95,18 +87,8 @@ async function holders(file: string): Promise<Holders> {
 			return state;
 		};
 		const held: Holders = lanes.parse(current(LanesDoc.definition.kind) ?? { lanes: {} }).lanes;
-		// A retry renames the first implementer’s branch but keeps the original lane and checkout.
 		if (!Object.keys(held).some(name => name.startsWith("build-"))) return held;
-		const builds = plans.parse(current(BuildsDoc.definition.kind) ?? { records: {} });
-		for (const { build, starts } of Object.values(builds.records)) {
-			for (const { lane, brief, worktree } of Object.values(starts)) {
-				const holder = held[lane];
-				if (holder && holder.chat === brief?.chat && worktree && holder.path === worktree.path && worktree.branch === build.branch) {
-					holder.branch = worktree.branch;
-				}
-			}
-		}
-		return held;
+		return planAssignments(held, lanePlans.parse(current(BuildsDoc.definition.kind) ?? { records: {} }));
 	});
 	return value;
 }
@@ -116,7 +98,7 @@ export async function assignedLanes(file: string, prefix: string, trees: Awaited
 	const held = trees.length ? await holders(file) : {};
 	return trees.map(tree => {
 		const holder = held[tree.name];
-		const expected = holder?.branch ?? `${prefix}/${tree.name}`;
+		const expected = holder?.planBranch ?? `${prefix}/${tree.name}`;
 		return { ...tree, holder, expected };
 	});
 }

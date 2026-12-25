@@ -8,6 +8,8 @@ import {
 } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 
+import { z } from "zod";
+import { BuildsDoc } from "./build";
 import { git, type GitCommand } from "./git";
 import { digest } from "./requests";
 import {
@@ -16,13 +18,14 @@ import {
 	guard,
 	laneArguments,
 	LanesDoc,
+	laneSnapshots,
 	missingWorkLane,
 	select,
 	selectWorkLaneBase,
 	type Selection,
 } from "./lanes";
 
-export { LanesDoc } from "./lanes";
+export { LanesDoc, laneSnapshots } from "./lanes";
 
 /**
  * The initial channel name remains the lane prefix after a rename. `lanes` is the directory the
@@ -69,13 +72,32 @@ export function pushBranch(place: Pick<Place, "lanes" | "name"> | undefined, cwd
 	if (lane && !lane.name.startsWith("build-")) return lane.branch;
 }
 
-/** A sandbox owns the branch snapshot for every build-* name, even one chosen by a chat. */
-export function laneSnapshots(name: string, branch: string) {
-	return {
-		ref: `refs/neuve/snapshots/${branch}`,
-		host: name.startsWith("build-") ? `refs/neuve/host-snapshots/${branch}` : undefined,
-	};
+/** The host reads only the checkout assignments from a stopped plan. */
+export const lanePlans = z.object({ records: z.record(z.string(), z.object({
+	build: z.object({ branch: z.string().optional() }),
+	starts: z.record(z.string(), z.object({
+		lane: z.string(),
+		brief: z.object({ chat: z.int().positive() }).optional(),
+		worktree: z.object({ path: z.string(), branch: z.string() }).optional(),
+	})),
+})) });
+
+/** A retry can move the plan branch without changing the lane name, folder or original plan agent. */
+export function planAssignments<T extends { chat: number; path: string; planChat?: number }>(lanes: Record<string, T>, plans?: z.infer<typeof lanePlans>): Record<string, T & { planBranch?: string }> {
+	if (!plans) return lanes;
+	const current: Record<string, T & { planBranch?: string }> = { ...lanes };
+	for (const { build, starts } of Object.values(plans.records)) {
+		for (const { lane, brief, worktree } of Object.values(starts)) {
+			const held = lanes[lane];
+			if (held && (held.planChat ?? held.chat) === brief?.chat && worktree && held.path === worktree.path && worktree.branch === build.branch) {
+				current[lane] = { ...held, planBranch: worktree.branch };
+			}
+		}
+	}
+	return current;
 }
+
+export type RecordedWorktree = { path: string; base?: string; hostCreated?: true; planBranch?: string };
 
 /** The host keeps its own draft even when a plan’s sandbox uses the same branch name. */
 export function checkoutDrafts(refs: ReturnType<typeof laneSnapshots>, isolated?: boolean) {
@@ -137,9 +159,10 @@ export async function restoreDraft(run: (args: GitCommand) => Promise<string>, c
 	await run(["restore", `--source=${commit}`, "--worktree", "--", "."]);
 }
 
-export async function buildWorktree(place: Place, name: string, context: Context, source?: WorktreeSource, recorded?: { path: string; base?: string; hostCreated?: true }) {
+export async function buildWorktree(place: Place, name: string, context: Context, source?: WorktreeSource, recorded?: RecordedWorktree) {
 	const env = place.env(place.project);
-	const { path, branch } = lanePlace(place, name);
+	const { path, branch: original } = lanePlace(place, name);
+	const branch = recorded?.planBranch ?? original;
 	if (recorded && recorded.path !== path) throw new ForeignLaneError("The recorded work lane is outside its host-owned location.");
 	const refs = laneSnapshots(name, branch);
 	const commitAt = async (ref: string) => (await git(env, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], context, { cwd: place.project, ok: [0, 1] })).trim();
@@ -213,8 +236,10 @@ export function lanes(place: Place): Extension {
 					}
 					checkWorkLaneName(args);
 					const { action, name, base } = args;
-					const { path: created, branch } = lanePlace(place, name);
-					const recorded = (await api.snapshot(LanesDoc, context))?.lanes[name];
+					const { path: created, branch: original } = lanePlace(place, name);
+					const held = (await api.snapshot(LanesDoc, context))?.lanes ?? {};
+					const recorded = planAssignments(held, name.startsWith("build-") ? await api.snapshot(BuildsDoc, context) : undefined)[name];
+					const branch = recorded?.planBranch ?? original;
 					const previous = recorded?.path || created;
 					const drafts = previous === created ? checkoutDrafts(laneSnapshots(name, branch), place.isolated) : undefined;
 					const exists = await worktreeExists(env, previous, context, drafts);
@@ -253,10 +278,12 @@ export function lanes(place: Place): Extension {
 						const current = doc.lanes[name];
 						await guard(current?.chat, api.conversationId, (chat) => tx.doc(LiveDoc, chat), args);
 						const target = selection?.base || current?.base;
+						const planChat = recorded?.planBranch && recorded.path === path ? recorded.planChat ?? recorded.chat : undefined;
 						doc.lanes[name] = {
 							chat: api.conversationId,
 							path,
 							...(target ? { base: target } : {}),
+							...(planChat && planChat !== api.conversationId ? { planChat } : {}),
 							...(started || (current?.hostCreated && current.path === path) ? { hostCreated: true as const } : {}),
 						};
 						await configure(tx, api.conversationId, { cwd: path });
