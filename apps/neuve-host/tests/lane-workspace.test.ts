@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { signInWorkspaceTab } from "../src/browser";
 import * as catalog from "../src/catalog";
 import { bindConfiguredCatalog, configure } from "../src/host-config";
-import { readLaneWorkspace, stopLaneWorkspace, writeLaneWorkspace } from "../src/lane-workspace";
+import { readLaneWorkspace, stopLaneWorkspace, workspaceLanes, writeLaneWorkspace } from "../src/lane-workspace";
 import { open as openLog } from "../src/log";
 import { archive } from "../src/manage";
 
@@ -20,6 +20,22 @@ async function fixture(run: (root: string) => Promise<void>) {
 		await rm(root, { recursive: true, force: true });
 	}
 }
+
+test("an unreadable validation marker prevents a worktree from being reported idle", async () => {
+	await fixture(async root => {
+		const scratch = await mkdtemp(join(root, "workspace-"));
+		const lane = join(root, "lane");
+		expect(await workspaceLanes(root)).toEqual(new Set());
+		await writeLaneWorkspace({ version: 1, scratch, lane, keeper: { pid: 49102, start: "keeper", host: hostname() }, ready: true });
+		expect(await workspaceLanes(root)).toEqual(new Set([lane]));
+		const marker = join(scratch, ".neuve-lane-workspace.json");
+		await chmod(marker, 0o644);
+		expect(await workspaceLanes(root)).toBeUndefined();
+		await chmod(marker, 0o600);
+		await writeFile(marker, "{");
+		expect(await workspaceLanes(root)).toBeUndefined();
+	});
+});
 
 test("stop signals only a recorded process with the same start time and removes only marked scratch", async () => {
 	await fixture(async (root) => {

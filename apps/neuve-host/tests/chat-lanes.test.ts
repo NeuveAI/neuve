@@ -9,6 +9,8 @@ import type { Changes, ChannelInfo, Event } from "@ace/channel/protocol";
 import { RequestSchema } from "@ace/channel/parse";
 import * as catalog from "../src/catalog";
 import * as keys from "../src/keys";
+import * as workspaces from "../src/lane-workspace";
+import { pruneMerged } from "../src/worktree-storage";
 import * as projects from "../src/projects";
 import * as tailnet from "../src/tailnet";
 import { assign } from "../src/channel-create";
@@ -261,12 +263,12 @@ test("cleanup names an ignored dependency and succeeds after it moves outside th
 	expect(git(saved, "rev-parse", "HEAD")).toBe(git(project, "rev-parse", "HEAD"));
 });
 
-test.each(["linked", "separate", "visible", "cache"])("cleanup recognizes Git storage inside a worktree (%s)", async kind => {
+test.each(["linked", "separate", "visible", "cache", "fixture", "fixture-linked"])("cleanup recognizes Git storage inside a worktree (%s)", async kind => {
 	const { record, root, project } = await local();
 	const { path } = owned(record);
-	const store = join(path, ".build", "repositories", "package.git");
+	const store = join(path, ".build", kind === "fixture" || kind === "cache" ? "Données [2]" : "repositories", "package.git");
 	const other = join(root, "other checkout");
-	if (kind !== "visible") {
+	if (kind !== "visible" && !kind.startsWith("fixture")) {
 		await writeFile(join(path, ".gitignore"), ".build/\n");
 		git(path, "add", ".gitignore");
 		git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "ignore builds");
@@ -274,14 +276,20 @@ test.each(["linked", "separate", "visible", "cache"])("cleanup recognizes Git st
 	await mkdir(dirname(store), { recursive: true });
 	if (kind === "separate") git(path, "clone", "-q", "--local", "--separate-git-dir=" + store, project, other);
 	else git(path, "clone", "-q", "--local", "--bare", project, store);
-	if (kind === "linked") git(store, "worktree", "add", "-q", "-b", "live", other);
-	const active = kind === "linked" || kind === "separate";
+	if (kind.startsWith("fixture")) {
+		if (kind === "fixture") git(store, "config", "core.bare", "false");
+		git(path, "add", ".build");
+		git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "keep a test repository");
+	}
+	const linked = kind === "linked" || kind === "fixture-linked";
+	if (linked) git(store, "worktree", "add", "-q", "-b", "live", other);
+	const active = linked || kind === "separate";
 	if (active) {
 		await writeFile(join(other, "README.md"), "private");
 		git(other, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qam", "private");
 	}
 	const { key } = (await mapped()).worktrees[0]!;
-	if (kind === "cache") {
+	if (kind === "cache" || kind === "fixture") {
 		expect((await cleanup([key], "prune")).removed).toBe(1);
 		return;
 	}
@@ -569,6 +577,23 @@ test.skipIf(process.getuid?.() === 0)("a purge that only partly removes the work
 	} finally {
 		if (existsSync(cache)) await chmod(cache, 0o700);
 	}
+});
+
+test("a validation workspace protects a selected worktree and a merged plan even with an unreadable record", async () => {
+	const { record, project, root } = await local();
+	const { path, branch } = owned(record);
+	const selected = (await mapped()).worktrees[0]!;
+	git(project, "merge", "--ff-only", branch);
+	const active = spyOn(workspaces, "workspaceLanes");
+	try {
+		for (const paths of [new Set([path]), undefined]) {
+			active.mockResolvedValue(paths);
+			expect((await mapped()).worktrees[0]?.state).toBe("busy");
+			expect((await cleanup([selected.key], "purge")).removed).toBe(0);
+			expect((await pruneMerged(scratchEnv(project, root), path, branch, new Set())).status).toBe(1);
+			expect(existsSync(path)).toBe(true);
+		}
+	} finally { active.mockRestore(); }
 });
 
 test("changed, busy, replaced and locked worktrees survive cleanup even after being selected", async () => {

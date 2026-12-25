@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type { Context } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { type ExecutionEnv, getOrThrow } from "@earendil-works/pi-durable/env";
@@ -67,7 +68,8 @@ export async function git(
 	const shell = `GIT_LITERAL_PATHSPECS=1 GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 git ${command}${options.quiet ? " 2>/dev/null" : ""}`;
 	let output = "";
 	// ExecutionEnv has no stdin option. Keep NUL-delimited paths out of the shell command and its argument limit.
-	const file = options.input === undefined ? undefined : getOrThrow(await env.createTempFile(undefined, context));
+	const scratch = options.input === undefined ? undefined : getOrThrow(await env.createTempDir("neuve-git-", context));
+	const file = scratch && join(scratch, "input");
 	let result;
 	try {
 		if (file && options.input !== undefined) getOrThrow(await env.writeFile(file, options.input, context));
@@ -80,7 +82,7 @@ export async function git(
 			context,
 		);
 	} finally {
-		if (file) await env.remove(file, { force: true }, BACKGROUND_CONTEXT);
+		if (scratch) await env.remove(scratch, { recursive: true, force: true }, BACKGROUND_CONTEXT);
 	}
 	if (!result.ok) throw result.error;
 	if (!(options.ok ?? [0]).includes(result.value.exitCode)) {

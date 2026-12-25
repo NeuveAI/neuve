@@ -262,7 +262,7 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 			return found.status === 0 ? found.stdout.trim() : "";
 		};
 		const sent = await commit(head);
-		const kept = (reason: string) => log("warn", "isolate.left.kept", { channel: id, chat, path: cwd, ref: head, reason });
+		const kept = (reason: string, error?: unknown) => log("warn", "isolate.left.kept", { channel: id, chat, path: cwd, ref: head, reason, ...(error ? failure(error) : {}) });
 		if (!sent) { kept("nothing sent"); continue; }
 		const name = lanes && cwd.startsWith(`${lanes}/`) ? cwd.slice(lanes.length + 1) : "";
 		if (!name || name.includes("/") || supplied.has(cwd)) { kept("not a lane the host made"); continue; }
@@ -277,8 +277,13 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 		// Do not let status.showUntrackedFiles=no hide the person's files from the restore.
 		const own = await git(cwd, ["status", "--porcelain", "--untracked-files=all"], ["status.showUntrackedFiles=normal"]);
 		if (own.status !== 0 || own.stdout.trim()) { kept("work of its own"); continue; }
-		const hidden = await hiddenEdits(cwd).catch(() => "Git could not check for local work");
-		if (hidden) { kept(hidden); continue; }
+		try {
+			const hidden = await hiddenEdits(cwd);
+			if (hidden) { kept(hidden); continue; }
+		} catch (error) {
+			kept("Git could not check for local work", error);
+			continue;
+		}
 		if ((await git(cwd, ["merge", "--ff-only", "--no-overwrite-ignore", "--quiet", sent])).status !== 0) { kept("the commits don't follow from it"); continue; }
 		// A folder already ahead of the commits keeps its own; their working tree would undo them.
 		const at = await git(cwd, ["rev-parse", "HEAD"]);

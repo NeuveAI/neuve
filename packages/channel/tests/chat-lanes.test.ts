@@ -6,6 +6,7 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { AgentDoc, configure, ROOT_CONVERSATION_ID, type ConversationId, type Harness } from "@earendil-works/pi-durable";
 import type { BuildHost } from "../src/build";
 import { buildWorktree, checkoutSubject } from "../src/external-lanes";
+import { git as laneGit } from "../src/git";
 import { LanesDoc } from "../src/lanes";
 import type { Changes } from "../src/protocol";
 import { planFileAccess } from "../../../apps/neuve-host/src/plan-git";
@@ -37,6 +38,23 @@ async function setup(isolatedLanes = false) {
 	fixtures.push(fixture);
 	return { fixture, calls, host, checkouts, get harness() { return harness; }, fail(value: boolean) { fail = value; } };
 }
+test("Git input leaves no temporary directory after success or failure", async () => {
+	const { fixture } = await setup();
+	const env = scratchEnv(fixture.project, fixture.root);
+	const create = env.createTempDir.bind(env);
+	const allocated: string[] = [];
+	env.createTempDir = async (...args) => {
+		const result = await create(...args);
+		if (result.ok) allocated.push(result.value);
+		return result;
+	};
+	const input = "a\0b";
+	expect((await laneGit(env, ["hash-object", "--stdin"], context, { input })).trim()).toMatch(/^[a-f0-9]+$/);
+	await expect(laneGit(env, ["cat-file", "-e", "refs/heads/absent"], context, { input })).rejects.toThrow();
+	expect(allocated).toHaveLength(2);
+	for (const path of allocated) await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
 async function ask(fixture: Fixture, mode?: "plan" | "ace") {
 	const { submission } = await fixture.request<{ submission: number }>({ op: "ask", author: OWNER, text: "Use your tools", model: MODEL, ...(mode ? { mode } : {}) });
 	expect(await fixture.request({ op: "wait", submission })).toBe("done");
@@ -430,9 +448,14 @@ test.each(["locked", "detached"])("a missing %s checkout needs its folder back b
 	const place = { project, lanes, name: "one", env: (dir: string) => scratchEnv(dir, fixture.root) };
 	const { path } = await buildWorktree(place, "draft", context);
 	if (state === "locked") git(project, "worktree", "lock", path);
-	else git(path, "switch", "--detach");
+	else {
+		git(path, "switch", "--detach");
+		git(path, "commit", "--allow-empty", "-qm", "keep me");
+	}
+	const head = git(path, "rev-parse", "HEAD").trim();
 	await rm(path, { recursive: true });
-	await expect(buildWorktree(place, "draft", context, undefined, { path })).rejects.toThrow(/Reconnect.*git worktree list/);
+	const recovery = state === "locked" ? "git worktree unlock --" : `git branch saved ${head}`;
+	await expect(buildWorktree(place, "draft", context, undefined, { path })).rejects.toThrow(new RegExp(`Reconnect.*git worktree list.*${recovery}.*git worktree remove --`));
 	expect(git(project, "worktree", "list", "--porcelain")).toContain(`worktree ${path}\n`);
 });
 

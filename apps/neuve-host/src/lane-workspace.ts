@@ -261,13 +261,14 @@ export async function stopLaneWorkspace(
 	});
 }
 
-/** A separate workspace can still be using a dormant channel's worktree. */
-export async function workspaceLanes() {
+/** An unreadable workspace record leaves the set of occupied worktrees unknown. */
+export async function workspaceLanes(root?: string) {
 	const paths = new Set<string>();
-	const root = await validationRoot();
+	root ??= await validationRoot();
 	if (root) for (const scratch of await workspaceDirectories(root)) {
 		const state = await readLaneWorkspace(root, scratch);
 		if (state) paths.add(state.lane);
+		else if (await lstat(join(scratch, MARKER)).catch(ignoreMissing)) return undefined;
 	}
 	return paths;
 }

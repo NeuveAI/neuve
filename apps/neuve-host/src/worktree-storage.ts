@@ -73,21 +73,36 @@ export async function checkRemoval(project: string, path: string, branch: string
 	const nested = Bun.spawn(["find", ".", "-mindepth", "2", "(", "-iname", ".git", "-prune", "-o", "-name", "HEAD", ")", "-print0"], { cwd: path, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
 	const markers = await new Response(nested.stdout).text();
 	if (await nested.exited !== 0 || markers.includes("\uFFFD")) throw new Error("The worktree could not be inspected, so it was kept.");
+	const nestedAt = (dir: string) => new NestedRepository(`This worktree holds a nested repository at ${dir}. Back up local files and commits. For a download, follow your package manager’s removal instructions and check that the folder is gone.`);
+	const folders: string[] = [];
 	for (const marker of markers.split("\0")) {
 		if (!marker) continue;
 		const dir = dirname(join(path, marker));
-		if (marker.endsWith("/HEAD")) {
-			const entries = await readdir(dir);
-			if (!entries.includes("objects") || !entries.includes("refs")) continue;
-			// A bare package cache is disposable only if ignored and no checkout depends on it.
-			const config = join(dir, "config");
-			if (!entries.includes("worktrees") && entries.includes("config") && (await lstat(config)).isFile()
-				&& (await git(path, ["check-ignore", "-q", "--", dirname(marker) + "/"])).status === 0) {
-				const bare = await git(path, ["config", "--no-includes", "--file", config, "--bool", "--get", "core.bare"]);
-				if (bare.status === 0 && bare.stdout.trim() === "true") continue;
-			}
-		}
-		throw new NestedRepository(`This worktree holds a nested repository at ${dir}. Back up local files and commits. For a download, follow your package manager’s removal instructions and check that the folder is gone.`);
+		if (!marker.endsWith("/HEAD")) throw nestedAt(dir);
+		const entries = await readdir(dir);
+		if (!entries.includes("objects") || !entries.includes("refs")) continue;
+		if (entries.includes("worktrees")) throw nestedAt(dir);
+		folders.push(dirname(marker) + "/");
+	}
+	if (folders.length) {
+		// Query Git once per list, even for projects with hundreds of fixtures or ignored package caches.
+		const [tracked, ignored] = await Promise.all([
+			git(path, ["ls-files", "-z", "--", ":(glob)**/HEAD"]),
+			git(path, ["check-ignore", "-z", "--stdin"], [], undefined, undefined, folders.join("\0") + "\0"),
+		]);
+		// Git can precompose a filename that the Mac filesystem lists in decomposed form.
+		const key = (file: string) => process.platform === "darwin" ? file.normalize("NFC") : file;
+		const fixtures = new Set(tracked.status === 0 ? tracked.stdout.split("\0").map(key) : []);
+		const caches = new Set(ignored.status === 0 ? ignored.stdout.split("\0").map(key) : []);
+		const safe = await Promise.all(folders.map(async folder => {
+			if (fixtures.has(key(join(folder, "HEAD")))) return true;
+			const config = join(path, folder, "config");
+			if (!caches.has(key(folder)) || !await lstat(config).then(entry => entry.isFile(), () => false)) return false;
+			const bare = await git(path, ["config", "--no-includes", "--file", config, "--bool", "--get", "core.bare"]);
+			return bare.status === 0 && bare.stdout.trim() === "true";
+		}));
+		const kept = folders.find((_, index) => !safe[index]);
+		if (kept) throw nestedAt(join(path, kept));
 	}
 	if (hidden) throw new Error(hidden);
 }
@@ -97,6 +112,8 @@ export async function pruneMerged(env: ExecutionEnv, path: string, branch: strin
 	const project = env.cwd;
 	try {
 		if (supplied.has(path)) throw new Error("Another channel uses this worktree.");
+		const active = await workspaceLanes();
+		if (!active || active.has(path)) throw new Error("A validation workspace may be using this worktree.");
 		const missing = await lstat(path).then(() => false, error => error.code === "ENOENT");
 		if (missing) {
 			const registration = (await gitWorktrees(project)).find(tree => tree.path === path);
@@ -159,7 +176,7 @@ const reading = new SharedWork<Inventory>();
 
 /** A matching branch alone never grants cleanup. Supplied worktrees and duplicate assignments stay read-only. */
 async function channelEntries(record: catalog.Listing, listed: Awaited<ReturnType<typeof gitWorktrees>>,
-	active: Set<string>, supplied: Set<string>, held = false): Promise<Entry[]> {
+	active: Set<string> | undefined, supplied: Set<string>, held = false): Promise<Entry[]> {
 	const { id, name: channel, project } = record;
 	const paths = catalog.paths(record);
 	const folder = paths.lanes ?? join(paths.base, "lanes");
@@ -180,7 +197,7 @@ async function channelEntries(record: catalog.Listing, listed: Awaited<ReturnTyp
 		const state: StoredWorktree["state"] = !info ? "missing" : !current || !link?.isFile() ? "changed"
 			: !managed ? "external" : !head || branch !== expected || (holder && holder.path !== path)
 				|| (saved && (saved.path !== path || saved.branch !== branch)) ? "changed"
-			: locked ? "locked" : busy || active.has(path) ? "busy" : "ready";
+			: locked ? "locked" : busy || !active || active.has(path) ? "busy" : "ready";
 		const key = diskKey("worktree", id, project, path, branch, head, chat, info?.dev, info?.ino, info?.birthtimeMs, link?.ino, link?.size, link?.ctimeMs);
 		const item: StoredWorktree = { key, channel, chat, project, folder: managed ? dirname(folder) : dirname(path),
 			path, branch: branch ?? null, state, bytes: null };
@@ -215,7 +232,8 @@ export async function worktreeInventory(measure: boolean): Promise<Inventory> {
 					failed.push(record.name);
 				}
 			}
-			const problem = failed.length ? `Could not read the worktrees for ${failed.map(name => "#" + name).join(", ")}.` : undefined;
+			const problem = !active ? "A validation workspace record is unreadable. Check running workspaces before cleaning up worktrees."
+				: failed.length ? `Could not read the worktrees for ${failed.map(name => "#" + name).join(", ")}.` : undefined;
 			return { kind: "succeeded", value: { entries, ...(problem && { problem }) } };
 		},
 	});

@@ -201,9 +201,12 @@ export async function worktreeState(env: ExecutionEnv, dir: string, context: Con
 	return { entries };
 }
 
+const removeMissing = (path: string, locked = false) =>
+	`Only if you deleted the folder, Git is idle and you no longer need any staged work, private refs or submodule history, run ${locked ? `git worktree unlock -- ${quote(path)} && ` : ""}git worktree remove -- ${quote(path)} in the project and retry.`;
+
 /** A missing worktree can leave staged work and submodule history in its Git registration. */
 export async function checkMissingWorktree(env: ExecutionEnv, path: string, branch: string, context: Context) {
-	const kept = new Error(`Git may still hold staged work for ${path}. If you moved the folder, move it back there. If its drive is disconnected, reconnect it. Only if you deleted the folder, Git is idle and you no longer need any staged work, private refs or submodule history, run git worktree remove -- ${quote(path)} in the project and retry.`);
+	const kept = new Error(`Git may still hold staged work for ${path}. If you moved the folder, move it back there. If its drive is disconnected, reconnect it. ${removeMissing(path)}`);
 	const root = (await git(env, ["rev-parse", "--path-format=absolute", "--git-path", "worktrees"], context)).replace(/\n$/, "");
 	const entries = await env.listDir(root, context);
 	if (!entries.ok) throw kept;
@@ -252,8 +255,11 @@ export async function buildWorktree(place: Place, name: string, context: Context
 		const worktrees = await git(env, ["worktree", "list", "--porcelain", "-z"], context, { cwd: place.project });
 		const registration = worktrees.split("\0\0").map(record => record.split("\0")).find(fields => fields[0] === `worktree ${path}`);
 		const found = registration?.includes(`branch refs/heads/${branch}`) ? registration : undefined;
-		if (!exists && registration && (!found || registration.some(field => field === "locked" || field.startsWith("locked ")))) {
-			throw new Error(`Git still has a locked or changed worktree at ${path}. Reconnect the drive or move the folder back. Run git worktree list --porcelain in the project to check its branch and lock before retrying.`);
+		const locked = registration?.some(field => field === "locked" || field.startsWith("locked "));
+		if (!exists && registration && (!found || locked)) {
+			const head = registration.find(field => /^HEAD [0-9a-f]+$/.test(field))?.slice(5);
+			const save = registration.includes("detached") && head ? ` Save the detached commit first with git branch saved ${head}. Choose an unused name and verify the branch.` : "";
+			throw new Error(`Git still has a locked or changed worktree at ${path}. Reconnect the drive or move the folder back. Run git worktree list --porcelain in the project to check its branch and lock.${save} ${removeMissing(path, locked)}`);
 		}
 		if (exists) {
 			// Git may have created the worktree before the channel could record it.
