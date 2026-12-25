@@ -2170,24 +2170,48 @@ test("a chat's own lane is saved under the chat's name, not the branch the host 
 	});
 });
 
-test("a missing or changing sparse index cannot publish omitted files as deletions", async () => {
+test("a missing or changing sparse index still sends edits without publishing omitted files as deletions", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
 		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
 		const env = set.env(folder, 1);
+		const work = set.work(1, folder);
+		expect(await env.exec("git sparse-checkout set --cone inside && touch .git/index.lock", {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		expect(git(folder, "rev-parse", work + "^{tree}")).toBe(git(folder, "rev-parse", "HEAD^{tree}"));
 		const command = [
+			"mv .git/index.lock .git/empty-lock && git sparse-checkout disable",
 			"mkdir outside && echo original > outside/note && git add outside && git commit -qm outside",
-			"git sparse-checkout set --cone inside && mv .git/index .git/held-index",
+			"git sparse-checkout set --cone inside && echo first > note && mv .git/index .git/held-index",
 		].join(" && ");
 		expect(await env.exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
-		const work = set.work(1, folder);
-		expect(git(folder, "for-each-ref", work)).toBe("");
+		expect(git(folder, "show", work + ":outside/note")).toBe("original");
+		expect(git(folder, "show", work + ":note")).toBe("first");
 		expect((await set.teardown(1)).kept).toContain("sparse checkout");
-		expect(await env.exec("mv .git/held-index .git/index && touch .git/index.lock", {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
-		expect(git(folder, "for-each-ref", work)).toBe("");
+		expect(await env.exec("mv .git/held-index .git/index && touch .git/index.lock && echo second > note", {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		expect(git(folder, "show", work + ":outside/note")).toBe("original");
+		expect(git(folder, "show", work + ":note")).toBe("second");
 		expect((await set.teardown(1)).kept).toContain("sparse checkout");
 		expect(await env.exec("mv .git/index.lock .git/held-lock", {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
 		expect(git(folder, "show", work + ":outside/note")).toBe("original");
+		await set.close();
+	});
+});
+
+test.each(["unstaged", "staged"])("teardown saves a file replaced by a folder and a folder replaced by a link (%s)", async state => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
+		const command = [
+			"mkdir cfg && echo old > cfg/a && echo old > tool && git add tool cfg && git commit -qm before",
+			"rm tool cfg/a && rmdir cfg && mkdir tool && echo new > tool/index && ln -s tool cfg",
+			state === "staged" ? "git add -A" : "true",
+		].join(" && ");
+		expect(await set.env(folder, 1).exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		expect(await set.teardown(1)).toEqual({});
+		const saved = `refs/neuve/snapshots/${agentName("c", 1, folder)}`;
+		expect(git(folder, "show", saved + ":tool/index")).toBe("new");
+		expect(git(folder, "ls-tree", saved, "--", "cfg")).toStartWith("120000 ");
+		expect(git(folder, "show", saved + ":cfg")).toBe("tool");
 		await set.close();
 	});
 });
