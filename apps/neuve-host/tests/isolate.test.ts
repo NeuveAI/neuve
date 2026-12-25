@@ -2295,8 +2295,18 @@ test.each(["unstaged", "staged"])("teardown saves a file replaced by a folder an
 	});
 });
 
+const starter = "git init -q starter && echo saved > starter/index && git -C starter add index && git -C starter -c user.name=a -c user.email=a@b commit -qm sample";
+const committedStarter = `${starter} && git add starter && git commit -qm link`;
+
 test.each([
-	["starter repository", "git init -q starter && echo saved > starter/index && git -C starter add index && git -C starter -c user.name=a -c user.email=a@b commit -qm sample && git add -A && rm -rf starter/.git", "starter/index"],
+	["executable", "echo saved > tool && git add tool && git commit -qm base && git config core.filemode false && git add --chmod=+x tool", "tool"],
+	["renamed symlink", "ln -s saved old && git add old && git commit -qm base && git config core.symlinks false && rm old && git checkout -- old && git mv old next", "next"],
+	["staged starter", `${starter} && git add -A && rm -rf starter/.git`, "starter/index"],
+	["starter marked for addition", `${starter} && git add -N . && rm -rf starter/.git`, "starter/index"],
+	["committed starter", `${committedStarter} && rm -rf starter/.git`, "starter/index"],
+	["removed starter link", `${committedStarter} && git rm -q --cached starter && rm -rf starter/.git`, "starter/index"],
+	["restaged starter files", `${committedStarter} && git rm -q --cached starter && rm -rf starter/.git && git add -A`, "starter/index"],
+	["file replacing a sparse directory", "mkdir in out && echo base > out/a && echo keep > in/init && git add -A && git commit -qm base && git sparse-checkout set --cone --sparse-index in && test ! -e out && echo saved > out && echo saved > in/new && git add in/new", "out"],
 	["ignored addition", "name=$(printf 'line\\n-odd') && echo 'line*' > .gitignore && echo saved > \"$name\" && git add -f -N -- \"$name\"", "line\n-odd"],
 	["interrupted fetch", "mkdir -p .git/refs/remotes/origin && git commit-tree HEAD^{tree} -p HEAD -m remote > .git/refs/remotes/origin/main.lock", "draft"],
 	["replacement folder", "echo old > tool && git add -N tool && rm tool && mkdir tool && echo saved > tool/index", "tool/index"],
@@ -2311,14 +2321,44 @@ test.each([
 		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
 		const run = await set.env(folder, 1).exec(command + " && echo saved > draft", {}, BACKGROUND_CONTEXT);
 		expect(run).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		if (file === "starter/index" || file === "out") expect(git(folder, "show", set.work(1, folder) + ":" + file)).toBe("saved");
 		expect(await set.teardown(1)).toEqual({});
 		const ref = "refs/neuve/snapshots/" + agentName("c", 1, folder);
 		expect(git(folder, "show", ref + ":" + file)).toBe("saved");
+		if (file === "out") expect(git(folder, "show", ref + ":in/new")).toBe("saved");
+		if (kind === "executable") expect(git(folder, "ls-tree", ref, "--", file)).toStartWith("100755 ");
+		if (kind === "renamed symlink") expect(git(folder, "ls-tree", ref, "--", file)).toStartWith("120000 ");
 		if (kind === "replacement link") expect(git(folder, "show", ref + ":src")).toBe("lib");
 		if (kind === "staged submodule") {
 			const inner = git(folder, "rev-parse", ref + ":graph");
 			expect(git(join(folder, ".git/modules/graph"), "show", inner + ":note")).toBe("saved");
 		}
+		await set.close();
+	});
+});
+
+test.each([
+	"git config diff.ignoreSubmodules all",
+	"git config submodule.graph.ignore all",
+	"git update-index --skip-worktree graph",
+	"git update-index --assume-unchanged graph",
+])("a staged submodule commit survives cleanup after %s", async setting => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		submodule(git, folder);
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
+		const command = [
+			"git -C graph switch -q --detach && echo only > graph/unique && git -C graph add unique",
+			"git -C graph -c user.name=a -c user.email=a@b commit -qm pending && git add graph",
+			"git -C graph switch -q --detach HEAD^",
+			setting,
+		].join(" && ");
+		expect(await set.env(folder, 1).exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		const staged = git(folder, "rev-parse", ":graph");
+		await set.idle(1);
+		expect((await set.teardown(1, { action: "purge", unchanged: async () => true })).kept).toContain("staged changes");
+		expect((await set.teardown(1)).kept).toContain("staged changes");
+		expect(git(join(folder, "graph"), "show", staged + ":unique")).toBe("only");
 		await set.close();
 	});
 });
@@ -2425,6 +2465,30 @@ test.each([
 		await set.close();
 	});
 });
+
+for (const flag of ["--skip-worktree", "--assume-unchanged"]) {
+	test.each(["index", "index.lock"])("cleanup keeps an ignored addition hidden by " + flag + " in %s", async source => {
+		await fixture(async ({ root, folder, container }) => {
+			const { git } = await project(root, folder);
+			await writeFile(join(folder, ".gitignore"), "unsent\n");
+			git(folder, "add", ".gitignore");
+			git(folder, "commit", "-qm", "ignore local drafts");
+			const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
+			const prepare = source === "index" ? "" : "cp .git/index .git/index.lock && export GIT_INDEX_FILE=.git/index.lock && ";
+			const command = `${prepare}echo private > unsent && git add -f -N unsent && git update-index ${flag} unsent`;
+			expect(await set.env(folder, 1).exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			await set.idle(1);
+			for (const action of ["prune", "purge"] as const) {
+				const result = await set.teardown(1, { action, unchanged: async () => true });
+				expect(result.kept).toContain(source === "index" ? "git add -N" : "index.lock");
+				expect(await readFile(join(folder, "unsent"), "utf8")).toBe("private\n");
+			}
+			expect(await set.teardown(1)).toEqual({});
+			expect(git(folder, "show", "refs/neuve/snapshots/" + agentName("c", 1, folder) + ":unsent")).toBe("private");
+			await set.close();
+		});
+	});
+}
 
 test("a stopped sandbox can drop empty and redundant locks without losing a tracked addition", async () => {
 	await fixture(async ({ root, folder, container }) => {
