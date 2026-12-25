@@ -157,8 +157,8 @@ await isolated?.recover().catch((error: unknown) => {
 });
 const isolatedEnvs = new Map<string, ExecutionEnv>();
 /** What chats of a channel that left its isolates have yet to be told, each said once, at the chat's first shell call. */
-const waiting = isolated ? new Map<number, string>() : await leftBehind({ root: join(hostHome.home, "isolates"), channel: id, project: record.project })
-	.catch((error: unknown) => { log("warn", "isolate.left.unread", failure(error)); return new Map<number, string>(); });
+const waiting = isolated ? new Map<number | string, string>() : await leftBehind({ root: join(hostHome.home, "isolates"), channel: id, project: record.project, ...(isolationLanes && { lanes: isolationLanes }) })
+	.catch((error: unknown) => { log("warn", "isolate.left.unread", failure(error)); return new Map<number | string, string>(); });
 const storage = await workerStorage(id, paths.base, paths.storage);
 const closeSession = await Sessions.openAceChannelSession(record.project, id, (error) =>
 	log("warn", "worker.session.unavailable", failure(error)),
@@ -211,12 +211,14 @@ const channel: Channel = await openChannel({
 		if (!env) {
 			const shellEnv = chat === undefined ? undefined : Identity.aceChatEnvironment(id, chat);
 			envs.set(key, env = new NodeExecutionEnv({ cwd, shellEnv }));
-			if (chat !== undefined && waiting.has(chat)) {
+			if (chat !== undefined && (waiting.has(chat) || waiting.has(cwd))) {
 				const exec = env.exec.bind(env);
 				env.exec = async (command, options, context) => {
 					const result = await exec(command, options, context);
-					const notice = waiting.get(chat);
-					if (notice && waiting.delete(chat)) options?.onOutput?.(notice, context);
+					for (const key of [chat, cwd]) {
+						const notice = waiting.get(key);
+						if (notice && waiting.delete(key)) options?.onOutput?.(notice, context);
+					}
 					return result;
 				};
 			}

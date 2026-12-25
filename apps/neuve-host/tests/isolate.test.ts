@@ -1895,6 +1895,23 @@ test.each(["return", "archive", "delete"] as const)("cleanup keeps the chat's la
 	});
 });
 
+test.each(["ref", "packed-refs"] as const)("an obsolete chat %s lock cannot block channel deletion after cleanup", async kind => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const { head } = chatRefs("c", 1, folder);
+		git(folder, "update-ref", head, "HEAD");
+		if (kind === "packed-refs") git(folder, "pack-refs", "--all");
+		const lock = join(folder, ".git", kind === "ref" ? head + ".lock" : "packed-refs.lock");
+		await writeFile(lock, "");
+		const remove = () => teardownChannel({ root, channel: "c", project: folder, container, log, absent: true, abandon: true });
+		expect(await remove()).toEqual(new Map());
+		expect(git(folder, "rev-parse", head)).toBe(git(folder, "rev-parse", "HEAD"));
+		await rm(lock);
+		expect(await remove()).toEqual(new Map());
+		expect(git(folder, "for-each-ref", head)).toBe("");
+	});
+});
+
 test("cleanup refuses a running or replaced guest, prunes only clean work and leaves the worker ready to clone again", async () => {
 	await fixture(async ({ root, folder, calls, container }) => {
 		const { git } = await project(root, folder);
@@ -1984,6 +2001,8 @@ test("teardown sends a lane's uncommitted work and unlanded commits through the 
 		expect(git(folder, "show", `${snapshot}:notes.txt`)).toBe("draft");
 		expect(git(mirror, "for-each-ref", "--format=%(refname)", "refs/neuve/agents", "refs/neuve/isolates")).toBe("");
 		expect(git(folder, "show", `${chatRefs("c", 1, lane.path).work}:notes.txt`)).toBe("draft");
+		expect((await leftBehind({ root, channel: "c", project: folder, lanes })).get(lane.path)).toContain(ref);
+		expect(await leftBehind({ root, channel: "other", project: folder, lanes: { ...lanes, name: "other" } })).toEqual(new Map());
 		expect(git(folder, "rev-parse", `refs/heads/${lane.branch}`)).toBe(base);
 		expect(await readdir(join(root, "clones"))).toEqual([]);
 		expect(await readFile(join(root, "..", "vm"), "utf8").catch(() => "gone")).toBe("gone");
@@ -2225,7 +2244,7 @@ test("a missing or changing sparse index still sends edits without publishing om
 		expect(await env.exec("git reset --mixed HEAD && touch .git/index.lock && mkdir -p .git/hooks && printf '#!/bin/sh\\ntouch .git/ran-hook\\nexit 1\\n' > .git/hooks/post-checkout && chmod +x .git/hooks/post-checkout && echo second > note", {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
 		expect(git(folder, "show", work + ":outside/note")).toBe("original");
 		expect(git(folder, "show", work + ":note")).toBe("second");
-		expect((await set.teardown(1)).kept).toContain("sparse checkout");
+		expect((await set.teardown(1)).kept).toContain("index.lock");
 		expect(await env.exec("test ! -e .git/ran-hook && mv .git/index.lock .git/held-lock", {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
 		expect(git(folder, "show", work + ":outside/note")).toBe("original");
 		await set.close();
@@ -2307,6 +2326,12 @@ test("teardown keeps an isolate whose work only its own repository holds, and sa
 		["echo kept > draft && git add draft && echo draft > .gitignore", "has staged changes a snapshot would lose"],
 		["echo kept > t && git add t && git commit -q -m t && git rm -q --cached t", "has a file staged for removal that is still on disk"],
 		["echo kept > t && git add t && git stash -q", "has a stash"],
+		["for i in 1 2 3; do git commit -q --allow-empty -m step; done && git bisect start --no-checkout HEAD HEAD~3", "has a Git operation in progress (BISECT_LOG). Finish or cancel it before retrying"],
+		["git bisect start --no-checkout && rm .git/BISECT_LOG", "has a Git operation in progress (BISECT_START). Finish or cancel it before retrying"],
+		["cp .git/index .git/index.lock && echo staged > t && GIT_INDEX_FILE=.git/index.lock git add t && rm t", "has a Git lock at .git/index.lock. Reopen this chat and ask the agent to check it. Once Git is idle, save any work from the lock before removing it and retrying cleanup"],
+		["git update-ref MERGE_AUTOSTASH HEAD", "has a Git operation in progress (MERGE_AUTOSTASH). Finish or cancel it before retrying"],
+		["git update-ref NOTES_MERGE_PARTIAL HEAD", "has a Git operation in progress (NOTES_MERGE_PARTIAL). Finish or cancel it before retrying"],
+		["git update-ref refs/worktree/keep \"$(git commit-tree 'HEAD^{tree}' -p HEAD -m private)\"", "has refs that belong only to this checkout. Save their work on branches before removing the refs"],
 		["git checkout -q -b side && git commit -q --allow-empty -m side && git checkout -q main", "has commits on another branch or a tag that the host's repository does not hold"],
 		["git init -q -b main ../other && git -C ../other -c user.name=Other -c user.email=other@isolate.invalid commit -q --allow-empty -m other && git remote add other ../other && git fetch -q other && git branch -q side other/main", "has commits on another branch or a tag that the host's repository does not hold"],
 		["git tag kept \"$(git commit-tree 'HEAD^{tree}' -p HEAD -m kept)\"", "has commits on another branch or a tag that the host's repository does not hold"],
@@ -2318,7 +2343,7 @@ test("teardown keeps an isolate whose work only its own repository holds, and sa
 		await fixture(async ({ root, folder, container }) => {
 			const { git } = await project(root, folder);
 			const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
-			expect((await set.env(folder, 1).exec(command!, {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+			expect(await set.env(folder, 1).exec(command!, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
 
 			expect(await set.teardown(1)).toEqual({ kept: `Its clone of ${folder} ${why}.` });
 			expect(await readFile(join(root, "..", "vm"), "utf8")).toBe("stopped\n");

@@ -1491,6 +1491,19 @@ test("archive keeps a lane with a merge in progress, whose state a snapshot can'
 	expect(git(record.project, "for-each-ref", "refs/neuve/snapshots/")).toBe("");
 });
 
+test("archive and delete still work when a linked project loses its repository and no sandbox needs saving", async () => {
+	const { root, project, home } = await local();
+	const linked = join(root, "linked");
+	git(project, "worktree", "add", "-q", "--detach", linked);
+	const record = catalog.create(linked, undefined, "linked");
+	await rm(project, { recursive: true });
+	expect((await archive(record.id, true)).kept).toBeUndefined();
+	await remove(record.id);
+	expect(catalog.owns(record.id)).toBe(false);
+	expect(await readFile(join(linked, "README.md"), "utf8")).toBe("checkout\n");
+	expect(await readFile(join(home, "logs/host.jsonl"), "utf8")).toContain("isolate.refs.kept");
+});
+
 test("a host without a lanes folder, as the desktop helper runs, gives a channel no lanes and still deletes it", async () => {
 	const { record, lanes } = await local();
 	const saved = config.lanes;
