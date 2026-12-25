@@ -236,8 +236,10 @@ test("a restored build lane gives the agent its draft without a stale recovery n
 	await ask("Read the draft");
 	const events = await watch(client, id);
 	const read = events.find(event => event.kind === "result" && event.call === "read");
-	expect(read).toMatchObject({ error: false, text: expect.stringContaining("draft") });
-	expect(read).not.toMatchObject({ text: expect.stringContaining(ref) });
+	const output = read?.kind === "result" ? read.text : undefined;
+	expect(read).toMatchObject({ error: false });
+	expect(output).toContain("draft");
+	expect(output).not.toContain(ref);
 	expect(await git(at.project, "for-each-ref", ref)).toBe("");
 });
 

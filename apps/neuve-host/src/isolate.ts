@@ -436,7 +436,7 @@ const CHECK_INDEX = [
 const SAME_INDEX = 'cmp -s "$index" "$scratch/sparse"';
 const CHECK_SELECTION = `[ "$sparse" != true ] || { [ ! -e "$index.lock" ] && ${SAME_INDEX}; }`;
 const endingRefs = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"];
-const endingOperations = [...endingRefs, "sequencer", "rebase-apply", "rebase-merge", "NOTES_EDITMSG"];
+const endingOperations = [...endingRefs, "sequencer", "rebase-apply", "rebase-merge"];
 
 // Git can skip an untracked directory or reuse a tracked blob on denied access. Check both scans before staging.
 const CHECK_WORK_ACCESS = '{ git -c advice.sparseIndexExpanded=false ls-files --others --ignored --exclude-standard --directory && git -c advice.sparseIndexExpanded=false diff-files --name-only; } > /dev/null 2> "$scratch/error" && [ ! -s "$scratch/error" ] || { cat "$scratch/error" >&2; exit 1; }';
@@ -449,12 +449,12 @@ const CHECK_SNAPSHOT = 'git -c core.fsmonitor=false -c sparse.expectFilesOutside
  * on top of its HEAD, as archiving a lane does: its tracked and untracked files, without ignored
  * ones, built in a scratch index. Each further pair of arguments names a submodule's path and the
  * commit the snapshot points it at, already saved on its own. Only a continuing chat needs to resume
- * a bisect or inspect a temporary lock. Ending still checks private commits and the copied index. It
+ * a bisect or recover private refs. Ending checks branches, tags and the installed index. It
  * prints the clone's branch (empty when detached), its HEAD, the snapshot and the snapshot the clone
- * was restored from (empty when none), or only `gone` when the folder holds no repository. Its
+ * was restored from (empty when none), then any omitted private ref names. No repository prints only `gone`. Its
  * commit's author and date are fixed, so saving the same work again gives the same commit. It exits
  * 3, saying why on its errors, when the clone holds what one commit on its HEAD can't carry: Git
- * state for an unfinished operation, a private ref such as a Git note, a file staged at another version than the one on
+ * state for an unfinished operation, a file staged at another version than the one on
  * disk or staged for removal while still on disk, a linked worktree, a stash, commits of another
  * branch or tag that no branch of the host's mirror holds, a repository inside an ignored folder,
  * or a submodule not given or another nested repository with its own files.
@@ -480,16 +480,15 @@ export const snapshotScript = (keepChat: boolean) => [
 	"done",
 	'scratch="$(mktemp -d)"',
 	'trap \'rm -rf "$scratch"\' EXIT',
-	// A prepared ref update can hold the only pointer to the next commit.
+	// A pending ref can be the only pointer to a commit. Git’s root refs start with an uppercase letter or underscore.
 	'lock=""',
-	'for dir in "$git_dir/refs" "$git_dir/reftable"; do',
-	'	[ -d "$dir" ] || continue',
+	'for entry in "$git_dir/refs" "$git_dir/reftable" "$git_dir"/[[:upper:]_]*.lock; do',
+	'	[ -e "$entry" ] || continue',
 	// A loose ref lock holds a 40- or 64-digit object name and an optional newline. Only pass complete IDs to Git.
-	keepChat ? `	lock="$(find "$dir" -name '*.lock' ! -empty -print -o ${CHECK_DIRECTORIES})"` :
-	`	find "$dir" -name '*.lock' -type f -size -66c -exec awk '/^[0-9a-f]+$/ && (length == 40 || length == 64)' {} + -o ${CHECK_DIRECTORIES} >> "$scratch/pending"`,
-	'	[ -z "$lock" ] || break',
+	`	find "$entry" -name '*.lock' -type f -size -66c -exec awk '/^[0-9a-f]+$/ && (length == 40 || length == 64) { print ${keepChat ? "FILENAME" : "$0"} }' {} + -o ${CHECK_DIRECTORIES} >> "$scratch/pending"`,
 	"done",
-	'if [ -s "$git_dir/reftable/tables.list.lock" ]; then lock=$git_dir/reftable/tables.list.lock; fi',
+	keepChat ? 'if [ -s "$scratch/pending" ]; then read -r lock < "$scratch/pending"; fi' : "",
+	keepChat ? 'if [ -s "$git_dir/reftable/tables.list.lock" ]; then lock=$git_dir/reftable/tables.list.lock; fi' : "",
 	'if [ -n "$lock" ]; then echo "has a Git lock at $lock. Once Git is idle, save any pending work to the project before removing the lock and retrying cleanup" >&2; exit 3; fi',
 	'if [ -d "$git_dir/reftable" ]; then',
 	`	state="$(git for-each-ref --include-root-refs --count=1 --format='%(refname)' ${(keepChat ? worktreeRootRefs : endingRefs).join(" ")})"`,
@@ -507,18 +506,30 @@ export const snapshotScript = (keepChat: boolean) => [
 	// Only HEAD leaves through the door; a stash, and commits of a branch or tag that no branch of
 	// the host's mirror holds, live in this repository alone. The mirror's other refs are the chat's
 	// own, and teardown deletes them.
-	'git show-ref --head > "$scratch/refs"',
+	'git show-ref --head --dereference > "$scratch/refs"',
 	'if grep -q " refs/stash$" "$scratch/refs"; then echo "has a stash" >&2; exit 3; fi',
 	keepChat ? `if grep -Eq ' (${worktreeRefPrefixes.join("|")})/' "$scratch/refs"; then echo "has refs that belong only to this checkout. Save their work on the lane branch or in the project before removing the refs" >&2; exit 3; fi` : "",
-	keepChat ? `private="$(awk '$2 ~ /^refs\\// && $2 !~ /^refs\\/(heads|tags|remotes|prefetch|neuve)\\// { print $2; exit }' "$scratch/refs")"` : "",
-	keepChat ? 'if [ -n "$private" ]; then echo "has a Git ref at $private outside the snapshot. Save it in the project before removing it" >&2; exit 3; fi' : "",
+	// Private refs can be recovered in a continuing chat. An ended agent can no longer act on a refusal.
+	`awk '$2 ~ /^refs\\// && $2 !~ /^refs\\/(heads|tags|remotes|prefetch|neuve)\\// { print $2 }' "$scratch/refs" > "$scratch/private"`,
+	keepChat ? 'if [ -s "$scratch/private" ]; then read -r private < "$scratch/private"; echo "has a Git ref at $private outside the snapshot. Save it in the project before removing it" >&2; exit 3; fi' : "",
 	`git --git-dir="$mirror" for-each-ref --format='^%(objectname)' refs/heads refs/remotes > "$scratch/tips"`,
 	'if [ -s "$scratch/pending" ]; then cat "$scratch/pending" >> "$scratch/tips"; fi',
-	// Fetched annotated tags can name commits already held by the project. Only their target commits need to survive.
-	`if grep -q " refs/tags/" "$scratch/refs"; then git rev-list --no-walk=unsorted --tags >> "$scratch/tips"; fi`,
+	// Git lists each annotated tag before its peeled target. A tag can also point directly to a tree or blob.
+	String.raw`awk 'index($2,"refs/tags/")==1 { sub(/\^.*/, "", $2); tags[$2]=$1 } END { for (t in tags) print tags[t] }' "$scratch/refs" >> "$scratch/tips"`,
 	// show-ref has verified the local tips. A shallow clone can lack some of the mirror's exclusions.
-	`git rev-list -1 --ignore-missing --objects --no-object-names --exclude='refs/tags/*' --exclude='refs/remotes/*' --exclude='refs/prefetch/*' --exclude='refs/neuve/*' --all ^HEAD MERGE_AUTOSTASH NOTES_MERGE_PARTIAL --stdin -- < "$scratch/tips" > "$scratch/extra"`,
-	`if [ -s "$scratch/extra" ]; then echo "has commits on another branch, tag or private ref that the host's repository does not hold" >&2; exit 3; fi`,
+	'git rev-list -1 --ignore-missing --objects --no-object-names --branches ^HEAD MERGE_AUTOSTASH --stdin -- < "$scratch/tips" > "$scratch/extra"',
+	// An explicitly named tree or blob appears even when it is already reachable. Only walk held history in that case.
+	'if [ -s "$scratch/extra" ]; then',
+	'	read -r first < "$scratch/extra"',
+	'	if [ "$(git cat-file -t "$first")" != commit ]; then',
+	String.raw`		sed -n 's/^\^//p' "$scratch/tips" > "$scratch/held"`,
+	'		git rev-list --objects --no-object-names --ignore-missing HEAD --stdin -- < "$scratch/held" > "$scratch/objects"',
+	`		awk 'NR==FNR { need[$1]=1; next } { delete need[$1] } END { for (oid in need) print oid }' "$scratch/extra" "$scratch/objects" > "$scratch/unique"`,
+	'		if [ -s "$scratch/unique" ]; then echo "has work on a tag or private ref outside the snapshot. Save it in the project before removing the ref" >&2; exit 3; fi',
+	'	else',
+	`		echo "has commits on another branch, tag or private ref that the host's repository does not hold" >&2; exit 3`,
+	'	fi',
+	'fi',
 	CHECK_WORK_ACCESS,
 	// Git can omit a nested repository from the index if its .git is inaccessible, an ancestor
 	// is ignored or the parent tracks files there. Only submodules already saved may leave.
@@ -540,13 +551,19 @@ export const snapshotScript = (keepChat: boolean) => [
 	'		exit 3',
 	'	fi',
 	'fi',
+	// Git may stop after writing a complete replacement index. A partial write is not an index.
+	'locked=""',
+	'if [ -s "$index.lock" ] && [ -f "$index.lock" ] && [ ! -L "$index.lock" ]; then',
+	'	cp "$index.lock" "$scratch/locked"',
+	'	if GIT_INDEX_FILE="$scratch/locked" git ls-files --stage >/dev/null 2>&1; then locked="$scratch/locked"; fi',
+	'fi',
 	'export GIT_INDEX_FILE="$scratch/index"',
 	"git read-tree HEAD",
 	'if [ -s "$scratch/deleted" ]; then git update-index --force-remove -z --stdin < "$scratch/deleted"; fi',
 	"git add -A",
-	// An intent-to-add file is already tracked in the clone's index. An ending agent cannot lift a later ignore rule.
-	keepChat ? "" : '(unset GIT_INDEX_FILE; git -c diff.autoRefreshIndex=false diff --no-renames --diff-filter=A --name-only -z --) > "$scratch/added"',
-	keepChat ? "" : 'if [ -s "$scratch/added" ]; then git update-index --add -z --stdin < "$scratch/added"; fi',
+	// Keep files explicitly added with -f or -N on exit, even if they match an ignore rule.
+	keepChat ? "" : 'for source in "$index" ${locked:+"$locked"}; do GIT_INDEX_FILE="$source" git diff --cached --ita-visible-in-index --no-renames --diff-filter=A --name-only -z -- >> "$scratch/added"; done',
+	keepChat ? "" : 'if [ -s "$scratch/added" ]; then git update-index --add --remove -z --stdin < "$scratch/added"; fi',
 	CHECK_SNAPSHOT,
 	`[ "$sparse" != true ] || ${SAME_INDEX} || { echo "has a changing sparse checkout. Wait for Git to finish before retrying" >&2; exit 3; }`,
 	// A removed or deinitialised submodule can leave its whole repository behind. Prune only
@@ -563,32 +580,31 @@ export const snapshotScript = (keepChat: boolean) => [
 	'	[ ! -s "$scratch/unsaved" ] || { echo "has a submodule repository that a snapshot cannot save" >&2; exit 3; }',
 	'fi',
 	'tree="$(git write-tree)"',
-	// A staged path must survive in the snapshot, including a new file now hidden by an ignore rule.
+	// Check additions hidden by an ignore rule in both the live index and an interrupted replacement.
 	'check_index() {',
-	'	git diff --cached --no-renames --name-only > "$scratch/staged"',
-	'	[ -s "$scratch/staged" ] || return 0',
-	'	git diff --cached --no-renames --name-only "$tree" -- > "$scratch/changed"',
-	'	if grep -qxFf "$scratch/staged" "$scratch/changed"; then echo "has staged changes$1 a snapshot would lose. Commit them or back them up outside the sandbox before unstaging and retrying" >&2; exit 3; else [ "$?" = 1 ]; fi',
-	'}',
-	'(unset GIT_INDEX_FILE; check_index "")',
-	// Git may stop after writing a complete replacement index. A partial write is not an index.
-	'if [ -s "$index.lock" ] && [ -f "$index.lock" ] && [ ! -L "$index.lock" ]; then',
-	'	(cp "$index.lock" "$scratch/locked"; export GIT_INDEX_FILE="$scratch/locked"; if git ls-files --stage >/dev/null 2>&1; then check_index " in $index.lock"; fi)',
-	'fi',
-	// Git hides intent-to-add entries in the cached diff. A later ignore rule can hide them from add too.
-	'(',
-	'	unset GIT_INDEX_FILE',
 	'	git -c diff.autoRefreshIndex=false diff --no-renames --diff-filter=A --name-only -- > "$scratch/intent"',
 	'	if [ -s "$scratch/intent" ]; then',
 	'		git diff --cached --ita-visible-in-index --no-renames --diff-filter=A --name-only "$tree" -- > "$scratch/missing"',
-	'		if grep -qxFf "$scratch/intent" "$scratch/missing"; then echo "has files marked with git add -N outside the snapshot. Check the ignore rules. Commit the files or back them up outside the sandbox before retrying" >&2; exit 3; else [ "$?" = 1 ]; fi',
+	'		if grep -qxFf "$scratch/intent" "$scratch/missing"; then echo "has files marked with git add -N$1 outside the snapshot. Check the ignore rules. Commit the files or back them up outside the sandbox before retrying" >&2; exit 3; else [ "$?" = 1 ]; fi',
 	'	fi',
-	')',
+	'	git diff --cached --no-renames --name-only > "$scratch/staged"',
+	'	[ -s "$scratch/staged" ] || return 0',
+	'	git diff --cached --no-renames --name-only "$tree" -- > "$scratch/changed"',
+	'	if grep -qxFf "$scratch/staged" "$scratch/changed"; then',
+	'		if [ -n "$1" ]; then echo "has pending changes$1. Once Git is idle, back up that file before removing the lock and retrying" >&2; exit 3; fi',
+	'		echo "has staged changes a snapshot would lose. Commit them or back them up outside the sandbox before unstaging and retrying" >&2',
+	'		exit 3',
+	'	else [ "$?" = 1 ]; fi',
+	'}',
+	'(unset GIT_INDEX_FILE; check_index "")',
+	// A hook can format files after Git prepares a replacement index. On exit save what is on disk, as Git would after aborting the commit.
+	keepChat ? 'if [ -n "$locked" ]; then (export GIT_INDEX_FILE="$locked"; check_index " in $index.lock"); fi' : "",
 	'head="$(git rev-parse --verify HEAD)"',
 	"export GIT_AUTHOR_NAME=Neuve GIT_AUTHOR_EMAIL=neuve@localhost GIT_COMMITTER_NAME=Neuve GIT_COMMITTER_EMAIL=neuve@localhost",
 	'export GIT_AUTHOR_DATE="@0 +0000" GIT_COMMITTER_DATE="@0 +0000"',
 	'snapshot="$(git commit-tree "$tree" -p "$head" -m "Snapshot of $place before its isolate was torn down")"',
 	'printf "%s\\n%s\\n%s\\n%s\\n" "$(git symbolic-ref --short -q HEAD || true)" "$head" "$snapshot" "$(cat "$git_dir/neuve-restored" 2>/dev/null || true)"',
+	'cat "$scratch/private"',
 ].join("\n");
 
 // A push can be followed by an amendment before delivery. Only the outbox ref identifies
@@ -1010,6 +1026,12 @@ async function teardownGuest(
 	const name = isolateName(channel, chat);
 	const keepChat = cleanup !== undefined;
 	const capture = snapshotScript(keepChat);
+	const captured = (output: string, cwd: string) => {
+		// The branch name is empty for a detached HEAD, so preserve the first newline.
+		const [branch = "", head, snapshot, restored = "", ...refs] = output.replace(/\n$/, "").split("\n");
+		if (refs.length) log("warn", "isolate.snapshot.skipped", { chat, isolate: name, cwd, refs });
+		return { branch, head, snapshot, restored };
+	};
 	const mirror = mirrorOf(root, project, container, name);
 	let listed: Set<string> | undefined;
 	/** The submodule mirrors this teardown saved into, whose chat refs go with the project's. */
@@ -1135,7 +1157,7 @@ async function teardownGuest(
 					touched.add(module.mirror);
 					const saved = await run([...cli, "exec", name, "sh", "-c", capture, "sh", clone, `${MIRROR}/modules/${module.name}`], undefined, signal);
 					if (saved.code !== 0) return await kept(`Its clone of ${clone} ${saved.code === 3 ? saved.stderr.trim() : `could not be saved: ${saved.stderr.trim() || `exit ${saved.code}`}`}.`);
-					const [branch = "", head, snapshot, restored = ""] = saved.stdout.replace(/\n$/, "").split("\n");
+					const { branch, head, snapshot, restored } = captured(saved.stdout, clone);
 					if (!head || !snapshot) {
 						log("warn", "isolate.clone.gone", { chat, isolate: name, cwd: clone });
 						continue;
@@ -1154,8 +1176,7 @@ async function teardownGuest(
 				}
 				const saved = await run([...cli, "exec", name, "sh", "-c", capture, "sh", cwd, MIRROR, ...links], undefined, signal);
 				if (saved.code !== 0) return await kept(`Its clone of ${cwd} ${saved.code === 3 ? saved.stderr.trim() : `could not be saved: ${saved.stderr.trim() || `exit ${saved.code}`}`}.`);
-				// The first line is empty when the clone is on no branch, so only the last newline goes.
-				const [branch = "", head, snapshot, restored = ""] = saved.stdout.replace(/\n$/, "").split("\n");
+				const { branch, head, snapshot, restored } = captured(saved.stdout, cwd);
 				if (!head || !snapshot) {
 					log("warn", "isolate.clone.gone", { chat, isolate: name, cwd });
 					continue;

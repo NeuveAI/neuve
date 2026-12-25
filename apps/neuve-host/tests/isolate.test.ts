@@ -1906,19 +1906,20 @@ test("stopping an agent mid-commit saves its edit before removing the sandbox", 
 		git(folder, "branch", lane.branch);
 		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived(event) { await bringIn(folder, "c", event); } } });
 		const stop = new AbortController();
-		const command = "echo edited > note && mkdir -p .git/hooks && printf '#!/bin/sh\\ntest -e .git/index.lock && echo committing\\nsleep 20\\n' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit && git commit -qam interrupted";
+		const command = "echo edited > note && mkdir -p .git/hooks .git/info && echo new > extra && echo extra >> .git/info/exclude && git add -f extra && printf '#!/bin/sh\\necho formatted > note\\ntest -e .git/index.lock && echo committing\\nsleep 20\\n' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit && git commit -qam interrupted";
 		await set.env(lane.path, 1).exec(command, {
 			onOutput: text => { if (text.includes("committing")) stop.abort(); },
 		}, withAbortSignal(stop.signal, BACKGROUND_CONTEXT));
 		expect(stop.signal.aborted).toBe(true);
 		expect(await set.teardown(1)).toEqual({});
-		expect(git(folder, "show", `refs/neuve/snapshots/${lane.branch}:note`)).toBe("edited");
+		expect(git(folder, "show", `refs/neuve/snapshots/${lane.branch}:note`)).toBe("formatted");
+		expect(git(folder, "show", `refs/neuve/snapshots/${lane.branch}:extra`)).toBe("new");
 		expect(await readdir(join(root, "clones"))).toEqual([]);
 		await set.close();
 	});
 });
 
-test.each(["stopped", "sparse", "bisect", "moved"] as const)("teardown releases a merged plan after an interrupted Git command (%s)", async kind => {
+test.each(["stopped", "sparse", "bisect", "notes", "private", "moved"] as const)("teardown releases a merged plan after an interrupted Git command (%s)", async kind => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
 		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
@@ -1928,16 +1929,22 @@ test.each(["stopped", "sparse", "bisect", "moved"] as const)("teardown releases 
 		const set = isolates({ ...options, door: { async arrived(arrival) { await bringIn(folder, "c", arrival); } } });
 		const command = kind === "stopped" ? "touch .git/index.lock"
 			: kind === "sparse" ? "git sparse-checkout set --cone inside && touch .git/index.lock"
+			: kind === "notes" ? "! GIT_EDITOR=false git notes add && test -f .git/NOTES_EDITMSG"
+			: kind === "private" ? "git notes --ref=draft add -m review && git update-ref refs/worktree/keep HEAD && git update-ref refs/original/heads/main HEAD && git update-ref refs/pull/12/head HEAD"
 			: "git bisect start --no-checkout HEAD HEAD~1";
 		const result = await set.env(lane.path, 1).exec(`git commit -q --allow-empty -m landed && echo unsent > draft && ${command}`, {}, BACKGROUND_CONTEXT);
 		expect(result).toMatchObject({ ok: true, value: { exitCode: 0 } });
 		const landed = git(folder, "rev-parse", chatRefs("c", 1, lane.path).head);
 		git(folder, "branch", "plan", landed);
 		await set.idle(1);
-		expect((await set.teardown(1, { action: "prune", unchanged: async () => true })).kept).toMatch(/needs a snapshot|BISECT/);
+		expect((await set.teardown(1, { action: "prune", unchanged: async () => true })).kept).toMatch(/needs a snapshot|BISECT|NOTES_EDITMSG|only to this checkout|outside the snapshot/);
 		await set.close();
 		const left = kind === "moved";
-		expect(await teardownChannel({ ...options, left, abandon: true })).toEqual(new Map());
+		const skipped: unknown[] = [];
+		expect(await teardownChannel({ ...options, left, abandon: true, log(_, event, fields) {
+			if (event === "isolate.snapshot.skipped") skipped.push(fields?.refs);
+		} })).toEqual(new Map());
+		if (kind === "private") expect(skipped).toEqual([["refs/notes/draft", "refs/original/heads/main", "refs/pull/12/head", "refs/worktree/keep"]]);
 		const ref = `refs/neuve/snapshots/${left ? agentName("c", 1, lane.path) : lane.branch}`;
 		expect(git(folder, "show", `${ref}:draft`)).toBe("unsent");
 		expect(git(folder, "rev-parse", `${ref}^`)).toBe(landed);
@@ -2351,10 +2358,14 @@ test.each([
 	["git update-ref MERGE_AUTOSTASH HEAD", "MERGE_AUTOSTASH"],
 	["git update-ref NOTES_MERGE_PARTIAL HEAD", "NOTES_MERGE_PARTIAL"],
 	["git commit-tree 'HEAD^{tree}' -p HEAD -m draft > .git/refs/heads/draft.lock", ".git/refs/heads/draft.lock"],
+	["git switch -q --detach && git commit-tree 'HEAD^{tree}' -p HEAD -m draft > .git/HEAD.lock", ".git/HEAD.lock"],
+	["git tag draft \"$(echo only | git hash-object -w --stdin)\"", "tag"],
+	["blob=$(echo only | git hash-object -w --stdin) && tree=$(printf '100644 blob %s\\tnote\\n' \"$blob\" | git mktree) && git tag -am draft draft \"$tree\"", "tag"],
 	["mkdir .git/reftable && echo table > .git/reftable/tables.list.lock", ".git/reftable/tables.list.lock"],
 	["git notes --ref=draft add -m kept && git pack-refs --all", "refs/notes/draft"],
 	["echo draft > .git/NOTES_EDITMSG", "NOTES_EDITMSG"],
 	["echo pending > draft && git add -N draft && mkdir -p .git/info && echo draft >> .git/info/exclude", "git add -N"],
+	["echo draft > .gitignore && echo pending > draft && cp .git/index .git/index.lock && GIT_INDEX_FILE=.git/index.lock git add -f -N draft", ".git/index.lock"],
 	["a=$(echo before | git hash-object -w --stdin) && b=$(echo kept | git hash-object -w --stdin) && git replace \"$a\" \"$b\"", "refs/replace/"],
 ])("a confirmed purge keeps a Git ref or lock outside the snapshot (%s)", async (command, marker) => {
 	await fixture(async ({ root, folder, container }) => {
@@ -2378,11 +2389,13 @@ test("a stopped sandbox can drop empty and redundant locks without losing a trac
 		await set.idle(1);
 		expect(await set.teardown(1, { action: "prune", unchanged: async () => true })).toEqual({});
 		await rm(join(folder, ".git/index.lock"));
-		const pending = "echo work > draft && echo ignored > cache && git add -N draft && mkdir -p .git/info && printf 'draft\\ncache\\n' >> .git/info/exclude && git rev-parse HEAD > .git/refs/heads/saved.lock";
+		const pending = "echo work > draft && echo prepared > next && echo staged > forced && echo ignored > cache && git add -N draft && mkdir -p .git/info && printf 'draft\\nnext\\ncache\\nforced\\n' >> .git/info/exclude && cp .git/index .git/index.lock && GIT_INDEX_FILE=.git/index.lock git add -f -N next && GIT_INDEX_FILE=.git/index.lock git add -f forced && git rev-parse HEAD > .git/HEAD.lock && git rev-parse HEAD > .git/refs/heads/saved.lock";
 		expect(await env.exec(pending, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
 		expect(await set.teardown(1)).toEqual({});
 		const ref = `refs/neuve/snapshots/${agentName("c", 1, folder)}`;
 		expect(git(folder, "show", ref + ":draft")).toBe("work");
+		expect(git(folder, "show", ref + ":next")).toBe("prepared");
+		expect(git(folder, "show", ref + ":forced")).toBe("staged");
 		expect(git(folder, "ls-tree", "--name-only", ref, "cache")).toBe("");
 		await set.close();
 	});
@@ -2410,10 +2423,9 @@ test("a shallow checkout can discard prefetch refs but keeps an unpushed branch"
 
 test("teardown keeps an isolate whose work only its own repository holds, and says why", async () => {
 	const cases = [
-		["echo kept > draft && git add draft && echo draft > .gitignore", "has staged changes a snapshot would lose. Commit them or back them up outside the sandbox before unstaging and retrying"],
+		["echo kept > draft && git add draft && echo later > draft && echo draft > .gitignore", "has staged changes a snapshot would lose. Commit them or back them up outside the sandbox before unstaging and retrying"],
 		["echo kept > t && git add t && git commit -q -m t && git rm -q --cached t", "has a file staged for removal that is still on disk"],
 		["echo kept > t && git add t && git stash -q", "has a stash"],
-		["git update-ref refs/worktree/keep \"$(git commit-tree 'HEAD^{tree}' -p HEAD -m private)\"", "has commits on another branch, tag or private ref that the host's repository does not hold"],
 		["git checkout -q -b side && git commit -q --allow-empty -m side && git checkout -q main", "has commits on another branch, tag or private ref that the host's repository does not hold"],
 		["git init -q -b main ../other && git -C ../other -c user.name=Other -c user.email=other@isolate.invalid commit -q --allow-empty -m other && git remote add other ../other && git fetch -q other && git branch -q side other/main", "has commits on another branch, tag or private ref that the host's repository does not hold"],
 		["git tag kept \"$(git commit-tree 'HEAD^{tree}' -p HEAD -m kept)\"", "has commits on another branch, tag or private ref that the host's repository does not hold"],
