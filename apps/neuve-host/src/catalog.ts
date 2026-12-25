@@ -46,8 +46,8 @@ export type Listing = {
 	project: string;
 	/** The lanes root chosen at creation; older channels use the host's configured root. */
 	lanes?: string;
-	/** Chosen at channel creation. Cleared only when the channel moves to host folders. */
-	isolated?: true;
+	/** True runs in a sandbox. False records a move that retires both draft refs. Older moves and host-only channels omit it. */
+	isolated?: boolean;
 	/** An external VM store belongs to the channel until its last guest is removed. */
 	vmStore?: string;
 	model?: ModelRef;

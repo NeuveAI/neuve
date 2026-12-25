@@ -821,7 +821,7 @@ export type TeardownOptions = {
 	/** With `absent`, as a delete asks: once every chat's work is saved, the VMs are left to the runtime's own tooling and the host's lists of their clones go. */
 	abandon?: boolean;
 	/** The channel left its isolates, so no isolate will take up a plan's lane: its snapshot waits under the chat's own name, as any other folder's does. */
-	left?: boolean;
+	left?: boolean | "legacy";
 	log: Log;
 	signal?: AbortSignal;
 };
@@ -845,12 +845,13 @@ async function sentAt(repository: string, ref: string) {
  * when the clone sent nothing, and `submodule` when its work holds one, whose own work only the VM
  * has. An unverified send still needs its mirror, even when the project holds an older copy.
  */
-async function sentSnapshot(project: string, mirror: string, refs: ReturnType<typeof chatRefs>, cwd: string, saved: string[], left: boolean, signal?: AbortSignal) {
+async function sentSnapshot(project: string, mirror: string, refs: ReturnType<typeof chatRefs>, cwd: string, saved: string[], left: TeardownOptions["left"], signal?: AbortSignal) {
 	const git = ["env", "GIT_NO_LAZY_FETCH=1", "git", "-C", project, "--no-replace-objects"];
 	const commit = async (revision: string) => (await run([...git, "rev-parse", "--verify", "--quiet", `${revision}^{commit}`], undefined, signal)).stdout.trim();
 	const [head, work] = await Promise.all([commit(refs.head), commit(refs.work)]);
 	const current = head && work && await commit(`${work}^`) === head;
 	let earlier = "";
+	let checkModules = !left || !!work;
 	const makeSnapshot = (tree: string, parent: string, message: string) => must([
 		"env", "GIT_AUTHOR_NAME=Neuve", "GIT_AUTHOR_EMAIL=neuve@localhost", "GIT_COMMITTER_NAME=Neuve", "GIT_COMMITTER_EMAIL=neuve@localhost",
 		"GIT_AUTHOR_DATE=@0 +0000", "GIT_COMMITTER_DATE=@0 +0000",
@@ -866,6 +867,8 @@ async function sentSnapshot(project: string, mirror: string, refs: ReturnType<ty
 		};
 		for (const line of received.stdout.trim().split("\n").filter(Boolean)) {
 			const [name, tip, tree, parent, other] = line.split(" ");
+			// A failed final send drops only the project’s work ref. Only an earlier lane move left a mirror copy on success.
+			if (name === refs.work && left !== "legacy") checkModules = true;
 			if (tip && (name === refs.head ? tip === head : current && tip === work)) continue;
 			if (tip && await retained(tip)) continue;
 			// A draft can have the same tree as a lane while undoing an unlanded commit in its parent.
@@ -893,7 +896,7 @@ async function sentSnapshot(project: string, mirror: string, refs: ReturnType<ty
 	if (!head) return undefined;
 	const draft = earlier || (current ? work : "");
 	// An unmoved checkout or missing drive can still hold edits inside a submodule even when its link never changed.
-	if (!left || work) {
+	if (checkModules) {
 		for (const revision of draft ? [head, draft] : [head]) {
 			if (/^160000 /m.test(await must([...git, "ls-tree", "-r", revision], undefined, signal))) return "submodule" as const;
 		}
@@ -1055,7 +1058,8 @@ async function teardownGuest(
 				if (absent) {
 					const lane = left && laneAt(lanes, cwd);
 					const saved = lane ? [ref, snapshotRef(lane.branch), `refs/heads/${lane.branch}`] : [ref];
-					const sent = await sentSnapshot(project, mirror, chatRefs(channel, chat, cwd), cwd, saved, movedToHost, signal);
+					const move = movedToHost && lane && left === "legacy" ? "legacy" : movedToHost;
+					const sent = await sentSnapshot(project, mirror, chatRefs(channel, chat, cwd), cwd, saved, move, signal);
 					if (sent === "unverified") return await kept(`Work in its clone of ${cwd} reached the host but could not be verified in the project. Its Git mirror was kept. Check the project and sandbox storage before retrying.`);
 					if (sent === "submodule") return await kept(`Its clone of ${cwd} holds a submodule, whose work waits in its VM for ${runtime.name}.`);
 					if (!sent) continue;

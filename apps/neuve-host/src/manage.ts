@@ -291,7 +291,7 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 		// A working tree not sent since the last commits stays in the VM.
 		log("info", "isolate.left", { channel: id, chat, path: cwd, ...(current ? {} : { stale: work }) });
 	}
-	const { isolated: _, ...left } = catalog.read(id);
+	const left = { ...catalog.read(id), isolated: false };
 	catalog.write(left);
 	return left;
 }
@@ -307,6 +307,11 @@ async function settled(record: catalog.Listing): Promise<catalog.Listing> {
 	return record.isolated && !host.isolates ? leaveIsolates(record.id) : record;
 }
 
+/** A missing flag with a remaining clone list identifies a move that predates mirror retirement. */
+function leftIsolates(record: catalog.Listing) {
+	return record.isolated === undefined ? "legacy" as const : !record.isolated;
+}
+
 /**
  * Returns the reason for each isolate kept. Archive waits for a missing runtime.
  * Delete can leave a VM on an absent drive only after saving each chat's sent work.
@@ -317,7 +322,7 @@ async function disposeIsolates(record: catalog.Listing, removal = { absent: !hos
 		const root = host.isolates ?? join(config.home, "isolates");
 		const kept = await teardownChannel({
 			admit: acquireAgent,
-			root, ...removal, left: !record.isolated, channel: record.id, project: record.project, log,
+			root, ...removal, left: leftIsolates(record), channel: record.id, project: record.project, log,
 			container: channelContainer(record),
 			// As the channel's worker names them, so a lane's snapshot is keyed by its branch.
 			...(host.lanes && lanes ? { lanes: { lanes, name: record.prefix || record.name } } : {}),
@@ -349,7 +354,7 @@ async function releaseVm(id: string, chat: number, key: string, action: "prune" 
 		}
 		const lanes = catalog.paths(id).lanes;
 		return await teardown({
-			root: host.isolates, channel: id, project: record.project, chat, left: !record.isolated,
+			root: host.isolates, channel: id, project: record.project, chat, left: leftIsolates(record),
 			container: channelContainer(record), log, admit: acquireAgent,
 			cleanup: cleanupCheck(record, chat, action, key),
 			...(host.lanes && lanes ? { lanes: { lanes, name: record.prefix || record.name } } : {}),

@@ -547,8 +547,8 @@ test("a channel made with Apple's container carries on in the Mac's folders once
 
 	const left = await leaveIsolates(record.id);
 
-	expect(left.isolated).toBeUndefined();
-	expect(catalog.read(record.id).isolated).toBeUndefined();
+	expect(left.isolated).toBe(false);
+	expect(catalog.read(record.id).isolated).toBe(false);
 	expect(git(lane.path, "rev-parse", "HEAD")).toBe(git(record.project, "rev-parse", refs.head));
 	expect(git(lane.path, "symbolic-ref", "--short", "HEAD")).toBe(lane.branch);
 	expect(await readFile(join(lane.path, "draft.txt"), "utf8")).toBe("uncommitted\n");
@@ -575,7 +575,7 @@ test("a channel made with Apple's container carries on in the Mac's folders once
 	expect(git(plan, "status", "--porcelain", "--untracked-files=all")).toBe("");
 });
 
-test.each(["finished", "earlier move", "earlier move with submodule", "pruned move", "lane with submodule", "project with submodule", "newer send", "sparse", "ignored", "collision", "linked folder", "read only", "ignored with submodule", "changed submodule", "unreadable", "busy submodule", "unmoved submodule"])("delete after moving to the host keeps the right work (%s)", async scenario => {
+test.each(["finished", "earlier move", "earlier move with submodule", "failed send with submodule", "pruned move", "lane with submodule", "project with submodule", "newer send", "sparse", "ignored", "collision", "linked folder", "read only", "ignored with submodule", "changed submodule", "unreadable", "busy submodule", "unmoved submodule"])("delete after moving to the host keeps the right work (%s)", async scenario => {
 	const { home, project, record } = await local();
 	const user = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"];
 	const module = scenario.endsWith("submodule");
@@ -619,6 +619,8 @@ test.each(["finished", "earlier move", "earlier move with submodule", "pruned mo
 	const mirror = join(home, "isolates", "mirrors", `${new Bun.CryptoHasher("sha256").update(project).digest("hex").slice(0, 16)}.git`);
 	git(project, "init", "-q", "--bare", mirror);
 	git(project, "push", "-q", mirror, "refs/neuve/agents/*:refs/neuve/agents/*");
+	const interrupted = scenario === "failed send with submodule";
+	if (interrupted) git(project, "update-ref", "-d", refs.work);
 	const newer = scenario === "newer send" && await draft("not delivered");
 	if (newer) git(project, "push", "-q", "--force", mirror, `${newer}:${refs.work}`);
 	if (scenario === "sparse") git(lane.path, "sparse-checkout", "set", "--cone", "inside");
@@ -631,11 +633,10 @@ test.each(["finished", "earlier move", "earlier move with submodule", "pruned mo
 	}
 	try { await leaveIsolates(record.id); }
 	finally { if (blocked) await chmod(join(lane.path, "data"), 0o755); }
-	if (scenario === "busy submodule" || scenario === "unmoved submodule") {
-		expect(git(project, "rev-parse", refs.work)).toBe(sent);
+	if (interrupted || scenario === "busy submodule" || scenario === "unmoved submodule") {
 		await expect(remove(record.id)).rejects.toThrow("submodule");
 		expect(catalog.owns(record.id)).toBe(true);
-		expect(git(project, "rev-parse", refs.work)).toBe(sent);
+		expect(git(project, "for-each-ref", "--format=%(objectname)", refs.work)).toBe(interrupted ? "" : sent);
 		expect(git(mirror, "rev-parse", refs.work)).toBe(sent);
 		return;
 	}
@@ -682,7 +683,11 @@ test.each(["finished", "earlier move", "earlier move with submodule", "pruned mo
 	}
 	if (!newer) expect(git(mirror, "for-each-ref", refs.work)).toBe("");
 	const earlier = scenario.startsWith("earlier move") || scenario === "pruned move";
-	if (earlier) git(mirror, "update-ref", refs.work, sent);
+	if (earlier) {
+		// Earlier moves cleared the catalog flag and retired only the project’s copy.
+		catalog.write({ ...catalog.read(record.id), isolated: undefined });
+		git(mirror, "update-ref", refs.work, sent);
+	}
 	if (scenario === "pruned move") {
 		git(project, "gc", "--prune=now");
 		expect(git(project, "cat-file", "--batch-check", "--batch-all-objects")).not.toContain(sent);
@@ -763,7 +768,7 @@ test("with Apple's container gone, archive and delete save what each chat sent a
 	expect(refused).toBe(`An isolate holds work that could not be saved, so the channel was kept.\nThe isolate of chat 5 was kept: ${unsent}`);
 
 	// The channel stays, out of its isolates, with every clone list, those of the saved chats too, so the teardown with the container back finds their VMs' folders.
-	expect(catalog.read(record.id).isolated).toBeUndefined();
+	expect(catalog.read(record.id).isolated).toBe(false);
 	for (const chat of [ROOT_CONVERSATION_ID, 2, 5]) expect(existsSync(list(chat))).toBe(true);
 	// The log names each isolate the refused delete kept, the saved ones too.
 	const keptLog = (await readFile(join(home, "logs/host.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line)).filter(line => line.event === "isolate.kept");
