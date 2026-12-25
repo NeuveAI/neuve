@@ -575,7 +575,7 @@ test("a channel made with Apple's container carries on in the Mac's folders once
 	expect(git(plan, "status", "--porcelain", "--untracked-files=all")).toBe("");
 });
 
-test.each(["finished", "earlier move", "pruned move", "lane with submodule", "project with submodule", "newer send", "sparse", "ignored", "collision", "linked folder", "read only", "ignored with submodule", "changed submodule", "unreadable", "busy submodule", "unmoved submodule"])("delete after moving to the host keeps the right work (%s)", async scenario => {
+test.each(["finished", "earlier move", "earlier move with submodule", "pruned move", "lane with submodule", "project with submodule", "newer send", "sparse", "ignored", "collision", "linked folder", "read only", "ignored with submodule", "changed submodule", "unreadable", "busy submodule", "unmoved submodule"])("delete after moving to the host keeps the right work (%s)", async scenario => {
 	const { home, project, record } = await local();
 	const user = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"];
 	const module = scenario.endsWith("submodule");
@@ -673,14 +673,15 @@ test.each(["finished", "earlier move", "pruned move", "lane with submodule", "pr
 		expect(git(project, "show", `${recovery}:${file}`)).toBe("sent");
 		return;
 	}
-	if (!module) {
+	const finished = !module || scenario === "earlier move with submodule";
+	if (finished) {
 		expect(await readFile(join(lane.path, "README.md"), "utf8")).toBe("sent");
 		await writeFile(join(lane.path, "README.md"), "finished");
 		git(lane.path, ...user, "commit", "-qam", "finish on host");
 		git(project, "merge", "--ff-only", lane.branch);
 	}
 	if (!newer) expect(git(mirror, "for-each-ref", refs.work)).toBe("");
-	const earlier = scenario === "earlier move" || scenario === "pruned move";
+	const earlier = scenario.startsWith("earlier move") || scenario === "pruned move";
 	if (earlier) git(mirror, "update-ref", refs.work, sent);
 	if (scenario === "pruned move") {
 		git(project, "gc", "--prune=now");
@@ -697,7 +698,7 @@ test.each(["finished", "earlier move", "pruned move", "lane with submodule", "pr
 	await remove(record.id);
 	expect(catalog.owns(record.id)).toBe(false);
 	expect(git(mirror, "for-each-ref", refs.head, refs.work)).toBe("");
-	if (!module) expect(git(project, "show", "HEAD:README.md")).toBe("finished");
+	if (finished) expect(git(project, "show", "HEAD:README.md")).toBe("finished");
 	const snapshot = refs.head.replace("refs/neuve/agents/", "refs/neuve/snapshots/");
 	if (earlier) expect(git(project, "show", `${snapshot}:README.md`)).toBe("sent");
 	else expect(git(project, "for-each-ref", snapshot)).toBe("");

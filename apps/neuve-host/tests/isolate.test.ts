@@ -2151,12 +2151,12 @@ test("a missing or changing sparse index still sends edits without publishing om
 		expect(await env.exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
 		expect(git(folder, "show", work + ":outside/note")).toBe("original");
 		expect(git(folder, "show", work + ":note")).toBe("first");
-		expect((await set.teardown(1)).kept).toContain("sparse checkout");
-		expect(await env.exec("mv .git/held-index .git/index && touch .git/index.lock && echo second > note", {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		expect((await set.teardown(1)).kept).toContain("git reset --mixed HEAD");
+		expect(await env.exec("git reset --mixed HEAD && touch .git/index.lock && mkdir -p .git/hooks && printf '#!/bin/sh\\ntouch .git/ran-hook\\nexit 1\\n' > .git/hooks/post-checkout && chmod +x .git/hooks/post-checkout && echo second > note", {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
 		expect(git(folder, "show", work + ":outside/note")).toBe("original");
 		expect(git(folder, "show", work + ":note")).toBe("second");
 		expect((await set.teardown(1)).kept).toContain("sparse checkout");
-		expect(await env.exec("mv .git/index.lock .git/held-lock", {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		expect(await env.exec("test ! -e .git/ran-hook && mv .git/index.lock .git/held-lock", {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
 		expect(git(folder, "show", work + ":outside/note")).toBe("original");
 		await set.close();
 	});
@@ -2186,8 +2186,9 @@ test("teardown saves a deletion in a sparse checkout without deleting the omitte
 		const { git } = await project(root, folder);
 		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
 		const command = [
-			"mkdir outside && echo one > outside/a && echo two > outside/b && git add outside && git commit -qm outside",
+			"mkdir inside outside && echo keep > inside/note && echo one > outside/a && echo two > outside/b && git add inside outside && git commit -qm outside",
 			"git sparse-checkout set --cone --sparse-index inside && git update-index --no-skip-worktree -- outside/a",
+			"touch -t 202001010100 inside/note",
 		].join(" && ");
 		expect(await set.env(folder, 1).exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
 		expect(git(folder, "ls-tree", "-r", "--name-only", set.work(1, folder), "--", "outside")).toBe("outside/b");
