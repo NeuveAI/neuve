@@ -263,7 +263,7 @@ test("cleanup names an ignored dependency and succeeds after it moves outside th
 	expect(git(saved, "rev-parse", "HEAD")).toBe(git(project, "rev-parse", "HEAD"));
 });
 
-test.each(["linked", "separate", "visible", "cache", "fixture", "fixture-linked"])("cleanup recognizes Git storage inside a worktree (%s)", async kind => {
+test.each(["linked", "separate", "visible", "cache", "fixture", "fixture-linked", "fixture-record"])("cleanup recognizes Git storage inside a worktree (%s)", async kind => {
 	const { record, root, project } = await local();
 	const { path } = owned(record);
 	const store = join(path, ".build", kind === "fixture" || kind === "cache" ? "Données [2]" : "repositories", "package.git");
@@ -278,6 +278,12 @@ test.each(["linked", "separate", "visible", "cache", "fixture", "fixture-linked"
 	else git(path, "clone", "-q", "--local", "--bare", project, store);
 	if (kind.startsWith("fixture")) {
 		if (kind === "fixture") git(store, "config", "core.bare", "false");
+		if (kind === "fixture-record") {
+			const registration = join(store, "worktrees", "sample");
+			await mkdir(registration, { recursive: true });
+			await writeFile(join(registration, "HEAD"), "ref: refs/heads/example\n");
+			await writeFile(join(registration, "gitdir"), "/example/.git\n");
+		}
 		git(path, "add", ".build");
 		git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "keep a test repository");
 	}
@@ -289,7 +295,7 @@ test.each(["linked", "separate", "visible", "cache", "fixture", "fixture-linked"
 		git(other, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qam", "private");
 	}
 	const { key } = (await mapped()).worktrees[0]!;
-	if (kind === "cache" || kind === "fixture") {
+	if (kind === "cache" || kind === "fixture" || kind === "fixture-record") {
 		expect((await cleanup([key], "prune")).removed).toBe(1);
 		return;
 	}
@@ -297,6 +303,30 @@ test.each(["linked", "separate", "visible", "cache", "fixture", "fixture-linked"
 	expect(await remove(record.id)).toContain(path);
 	expect(catalog.owns(record.id)).toBe(false);
 	expect(git(active ? other : store, "show", "HEAD:README.md")).toBe(active ? "private" : "checkout");
+});
+
+test.each(["staged", "committed", "working copy", "staged mirror"])("a Git directory with local history is not a committed fixture (%s)", async kind => {
+	const { record, root, project } = await local();
+	const { path } = owned(record);
+	const store = join(path, "repositories", "live.git");
+	const other = kind === "staged mirror" ? store : join(root, "working copy");
+	await mkdir(dirname(store), { recursive: true });
+	if (other === store) git(path, "clone", "--bare", project, store);
+	else {
+		if (kind !== "working copy") await writeFile(join(path, ".gitignore"), "objects/\n");
+		git(path, "clone", "--separate-git-dir=" + store, project, other);
+		git(other, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "only here", "--allow-empty");
+	}
+	const commit = git(other, "rev-parse", "HEAD");
+	git(path, "add", "-A");
+	const committed = kind === "committed" || kind === "working copy";
+	if (committed) git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "add files");
+	const { key } = (await mapped()).worktrees[0]!;
+	const reason = (await cleanup([key], committed ? "prune" : "purge")).kept[0]?.reason;
+	expect(reason).toContain(store);
+	expect(reason).not.toContain(store + "/");
+	expect(await remove(record.id)).toContain(path);
+	expect(git(other, "rev-parse", "HEAD^{commit}")).toBe(commit);
 });
 
 test("deletion asks to keep detached commits before switching branches", async () => {
@@ -579,20 +609,33 @@ test.skipIf(process.getuid?.() === 0)("a purge that only partly removes the work
 	}
 });
 
-test("a validation workspace protects a selected worktree and a merged plan even with an unreadable record", async () => {
+test.each(["live", "unreadable"])("an occupied worktree survives cleanup, plan merge, archive and deletion (%s record)", async kind => {
 	const { record, project, root } = await local();
 	const { path, branch } = owned(record);
 	const selected = (await mapped()).worktrees[0]!;
 	git(project, "merge", "--ff-only", branch);
-	const active = spyOn(workspaces, "workspaceLanes");
+	const scratch = await mkdtemp(join(root, "workspace-"));
+	const marker = join(scratch, ".neuve-lane-workspace.json");
+	await workspaces.writeLaneWorkspace({ version: 1, scratch, lane: path, keeper: { pid: 49102, start: "start", host: "fixture" }, ready: true });
+	await writeFile(join(scratch, "profile.json"), JSON.stringify({ sourceCheckout: path, isolatedProject: true }), { mode: 0o600 });
+	if (kind === "unreadable") await writeFile(marker, "{");
+	const other = owned(catalog.create(project, undefined, "later"));
+	const list = workspaces.workspaceLanes;
+	const active = spyOn(workspaces, "workspaceLanes").mockImplementation(() => list(root));
 	try {
-		for (const paths of [new Set([path]), undefined]) {
-			active.mockResolvedValue(paths);
-			expect((await mapped()).worktrees[0]?.state).toBe("busy");
-			expect((await cleanup([selected.key], "purge")).removed).toBe(0);
-			expect((await pruneMerged(scratchEnv(project, root), path, branch, new Set())).status).toBe(1);
-			expect(existsSync(path)).toBe(true);
-		}
+		const inventory = await mapped();
+		expect(inventory.worktrees.find(tree => tree.path === path)?.state).toBe("busy");
+		expect(inventory.worktrees.find(tree => tree.path === other.path)?.state).toBe("ready");
+		expect((await cleanup([selected.key], "purge")).removed).toBe(0);
+		expect((await pruneMerged(scratchEnv(project, root), path, branch, new Set())).status).toBe(1);
+		const archived = await archive(record.id, true, async () => { throw new Error("still running"); });
+		expect(archived.kept).toContain("validation workspace");
+		await expect(remove(record.id)).rejects.toThrow("validation workspace");
+		expect(existsSync(path)).toBe(true);
+		expect(archived.kept).toContain(scratch);
+		await rm(marker);
+		expect(await remove(record.id)).toBeUndefined();
+		expect(existsSync(path)).toBe(false);
 	} finally { active.mockRestore(); }
 });
 

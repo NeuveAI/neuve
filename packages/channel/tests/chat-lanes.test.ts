@@ -442,7 +442,7 @@ test("a clean lane reopens from a linked project with explicit bare repositories
 	}
 });
 
-test.each(["locked", "detached"])("a missing %s checkout needs its folder back before the chat can resume", async state => {
+test.each(["locked", "detached", "rebasing"])("a missing %s checkout needs its folder back before the chat can resume", async state => {
 	const { fixture } = await setup();
 	const { project, lanes } = fixture;
 	const place = { project, lanes, name: "one", env: (dir: string) => scratchEnv(dir, fixture.root) };
@@ -453,9 +453,22 @@ test.each(["locked", "detached"])("a missing %s checkout needs its folder back b
 		git(path, "commit", "--allow-empty", "-qm", "keep me");
 	}
 	const head = git(path, "rev-parse", "HEAD").trim();
+	const dir = git(path, "rev-parse", "--absolute-git-dir").trim();
+	git(path, "update-ref", "refs/worktree/private", "HEAD");
+	if (state === "rebasing") {
+		await mkdir(join(dir, "rebase-merge"));
+		await writeFile(join(dir, "rebase-merge", "autostash"), head + "\n");
+	}
 	await rm(path, { recursive: true });
-	const recovery = state === "locked" ? "git worktree unlock --" : `git branch saved ${head}`;
-	await expect(buildWorktree(place, "draft", context, undefined, { path })).rejects.toThrow(new RegExp(`Reconnect.*git worktree list.*${recovery}.*git worktree remove --`));
+	const reopen = () => buildWorktree(place, "draft", context, undefined, { path });
+	if (state === "locked") {
+		await expect(reopen()).rejects.toThrow("git worktree unlock --");
+		await expect(reopen()).rejects.not.toThrow("git worktree remove");
+		git(project, "worktree", "unlock", "--", path);
+	} else await expect(reopen()).rejects.toThrow(`git branch saved-head ${head}`);
+	if (state === "rebasing") await expect(reopen()).rejects.toThrow(`git branch saved-autostash ${head}`);
+	await expect(reopen()).rejects.toThrow(`git branch saved 'worktrees/${basename(dir)}/refs/worktree/private'`);
+	await expect(reopen()).rejects.toThrow("git worktree remove --");
 	expect(git(project, "worktree", "list", "--porcelain")).toContain(`worktree ${path}\n`);
 });
 

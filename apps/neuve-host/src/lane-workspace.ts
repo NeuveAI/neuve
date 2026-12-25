@@ -76,21 +76,25 @@ export async function validationRoot(create = false): Promise<string | undefined
 	}
 }
 
-export async function readLaneWorkspace(root: string, scratch: string): Promise<LaneWorkspace | undefined> {
+async function workspaceRecord(root: string, scratch: string, name: string): Promise<unknown> {
 	if (dirname(scratch) !== root || !NAME.test(basename(scratch))) return;
 	try {
 		const [directory, parent] = await Promise.all([lstat(scratch), stat(root)]);
 		if (!directory.isDirectory() || directory.uid !== process.getuid?.() || directory.dev !== parent.dev ||
 			(directory.mode & 0o077) !== 0) return;
-		const path = join(scratch, MARKER);
+		const path = join(scratch, name);
 		const file = await lstat(path);
 		if (!file.isFile() || file.uid !== directory.uid || file.nlink !== 1 ||
 			(file.mode & 0o077) !== 0) return;
-		const marker = Marker.safeParse(JSON.parse(await readFile(path, "utf8")));
-		if (marker.success && marker.data.scratch === scratch) return marker.data;
+		return JSON.parse(await readFile(path, "utf8"));
 	} catch (error) {
 		if (!missing(error) && !(error instanceof SyntaxError)) throw error;
 	}
+}
+
+export async function readLaneWorkspace(root: string, scratch: string): Promise<LaneWorkspace | undefined> {
+	const marker = Marker.safeParse(await workspaceRecord(root, scratch, MARKER));
+	if (marker.success && marker.data.scratch === scratch) return marker.data;
 }
 
 export async function writeLaneWorkspace(state: LaneWorkspace): Promise<void> {
@@ -261,14 +265,22 @@ export async function stopLaneWorkspace(
 	});
 }
 
-/** An unreadable workspace record leaves the set of occupied worktrees unknown. */
-export async function workspaceLanes(root?: string) {
-	const paths = new Set<string>();
+/** A private workspace profile can reserve its checkout, but never authorizes stopping the workspace. */
+export async function workspaceLanes(root?: string): Promise<Map<string, string>> {
+	const paths = new Map<string, string>();
 	root ??= await validationRoot();
 	if (root) for (const scratch of await workspaceDirectories(root)) {
-		const state = await readLaneWorkspace(root, scratch);
-		if (state) paths.add(state.lane);
-		else if (await lstat(join(scratch, MARKER)).catch(ignoreMissing)) return undefined;
+		const state = await readLaneWorkspace(root, scratch).catch(() => undefined);
+		if (state) {
+			paths.set(state.lane, scratch);
+			continue;
+		}
+		const marker = join(scratch, MARKER);
+		if (await lstat(marker).then(() => false, missing)) continue;
+		const profile = z.object({ sourceCheckout: absolutePath, isolatedProject: z.literal(true) })
+			.safeParse(await workspaceRecord(root, scratch, "profile.json").catch(() => undefined));
+		if (profile.success) paths.set(profile.data.sourceCheckout, scratch);
+		log("warn", "lane.workspace.unreadable", { marker, lane: profile.data?.sourceCheckout });
 	}
 	return paths;
 }

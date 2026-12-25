@@ -65,8 +65,14 @@ export async function hiddenEdits(path: string, removing = false) {
 /** A checkout containing another repository must stay in Git even when its channel goes. */
 export class NestedRepository extends Error {}
 
+async function checkWorkspace(path: string) {
+	const scratch = (await workspaceLanes()).get(path);
+	if (scratch) throw new Error(`A validation workspace at ${scratch} is using this worktree. Run neuve workspace lane stop from the worktree. If the record is damaged, confirm the workspace has stopped before moving its folder out of the validation directory. Then retry.`);
+}
+
 /** Storage cleanup and plan merges both leave a checkout that Git cannot remove safely. */
 export async function checkRemoval(project: string, path: string, branch: string) {
+	await checkWorkspace(path);
 	await verifyWorktree(project, path, branch);
 	const hidden = await hiddenEdits(path, true);
 	// A checkout elsewhere can keep its Git directory inside an ignored folder in this lane.
@@ -75,24 +81,52 @@ export async function checkRemoval(project: string, path: string, branch: string
 	if (await nested.exited !== 0 || markers.includes("\uFFFD")) throw new Error("The worktree could not be inspected, so it was kept.");
 	const nestedAt = (dir: string) => new NestedRepository(`This worktree holds a nested repository at ${dir}. Back up local files and commits. For a download, follow your package manager’s removal instructions and check that the folder is gone.`);
 	const folders: string[] = [];
+	const registrations: string[] = [];
+	const indexed = new Set<string>();
 	for (const marker of markers.split("\0")) {
 		if (!marker) continue;
 		const dir = dirname(join(path, marker));
 		if (!marker.endsWith("/HEAD")) throw nestedAt(dir);
 		const entries = await readdir(dir);
 		if (!entries.includes("objects") || !entries.includes("refs")) continue;
-		if (entries.includes("worktrees")) throw nestedAt(dir);
-		folders.push(dirname(marker) + "/");
+		if (entries.includes("gitdir") || entries.includes("commondir")) throw nestedAt(dir);
+		if (entries.includes("worktrees")) registrations.push(join(dirname(marker), "worktrees"));
+		const folder = join(dirname(marker), "/");
+		folders.push(folder);
+		if (entries.includes("index")) indexed.add(folder);
 	}
 	if (folders.length) {
-		// Query Git once per list, even for projects with hundreds of fixtures or ignored package caches.
-		const [tracked, ignored] = await Promise.all([
-			git(path, ["ls-files", "-z", "--", ":(glob)**/HEAD"]),
-			git(path, ["check-ignore", "-z", "--stdin"], [], undefined, undefined, folders.join("\0") + "\0"),
-		]);
+		// The index also lists newly staged repositories. Only a committed fixture can be recovered from the branch.
+		const literal = { GIT_LITERAL_PATHSPECS: "1" };
 		// Git can precompose a filename that the Mac filesystem lists in decomposed form.
 		const key = (file: string) => process.platform === "darwin" ? file.normalize("NFC") : file;
-		const fixtures = new Set(tracked.status === 0 ? tracked.stdout.split("\0").map(key) : []);
+		const repository = (files: string) => {
+			const first = key(files.split("\0", 1)[0]!);
+			return nestedAt(join(path, folders.find(folder => first.startsWith(key(folder))) ?? first, "."));
+		};
+		// A committed test repository can include example worktrees. A new or changed registration may belong to a live checkout.
+		if (registrations.length) {
+			const links = await git(path, ["status", "--porcelain", "-z", "--ignored", "--untracked-files=all", "--", ...registrations], [], literal);
+			if (links.status !== 0 || links.stderr) throw new Error("Git could not check for linked worktrees.");
+			if (links.stdout) throw repository(links.stdout.slice(3));
+		}
+		const [tracked, ignored] = await Promise.all([
+			git(path, ["ls-tree", "-z", "--name-only", "HEAD", "--", ...folders.map(folder => join(folder, "HEAD"))], [], literal),
+			git(path, ["check-ignore", "-z", "--stdin"], [], undefined, undefined, folders.join("\0") + "\0"),
+		]);
+		if (tracked.status !== 0) throw new Error("Git could not check for committed test repositories.");
+		const fixtures = new Set(tracked.stdout.split("\0").map(key));
+		const committed = folders.filter(folder => fixtures.has(key(join(folder, "HEAD"))));
+		// A separate working copy can keep its index here. Git omits even its empty storage directories.
+		// In a bare fixture, a draft can save new objects unless the parent ignores them.
+		for (const working of [true, false]) {
+			const stores = committed.filter(folder => indexed.has(folder) === working);
+			if (!stores.length) continue;
+			const ignoredOnly = working ? [] : ["--ignored", "--exclude-standard"];
+			const omitted = await git(path, ["ls-files", "-z", "--others", ...ignoredOnly, "--directory", "--", ...stores], [], literal);
+			if (omitted.status !== 0 || omitted.stderr) throw new Error("Git could not check the files inside the test repositories.");
+			if (omitted.stdout) throw repository(omitted.stdout);
+		}
 		const caches = new Set(ignored.status === 0 ? ignored.stdout.split("\0").map(key) : []);
 		const safe = await Promise.all(folders.map(async folder => {
 			if (fixtures.has(key(join(folder, "HEAD")))) return true;
@@ -102,7 +136,7 @@ export async function checkRemoval(project: string, path: string, branch: string
 			return bare.status === 0 && bare.stdout.trim() === "true";
 		}));
 		const kept = folders.find((_, index) => !safe[index]);
-		if (kept) throw nestedAt(join(path, kept));
+		if (kept) throw nestedAt(join(path, kept, "."));
 	}
 	if (hidden) throw new Error(hidden);
 }
@@ -112,10 +146,9 @@ export async function pruneMerged(env: ExecutionEnv, path: string, branch: strin
 	const project = env.cwd;
 	try {
 		if (supplied.has(path)) throw new Error("Another channel uses this worktree.");
-		const active = await workspaceLanes();
-		if (!active || active.has(path)) throw new Error("A validation workspace may be using this worktree.");
 		const missing = await lstat(path).then(() => false, error => error.code === "ENOENT");
 		if (missing) {
+			await checkWorkspace(path);
 			const registration = (await gitWorktrees(project)).find(tree => tree.path === path);
 			if (!registration) return { status: 0, stdout: "", stderr: "" };
 			if (registration.branch !== branch || registration.locked) throw new Error("The plan’s worktree registration changed or is locked.");
@@ -176,7 +209,7 @@ const reading = new SharedWork<Inventory>();
 
 /** A matching branch alone never grants cleanup. Supplied worktrees and duplicate assignments stay read-only. */
 async function channelEntries(record: catalog.Listing, listed: Awaited<ReturnType<typeof gitWorktrees>>,
-	active: Set<string> | undefined, supplied: Set<string>, held = false): Promise<Entry[]> {
+	active: ReadonlyMap<string, string>, supplied: Set<string>, held = false): Promise<Entry[]> {
 	const { id, name: channel, project } = record;
 	const paths = catalog.paths(record);
 	const folder = paths.lanes ?? join(paths.base, "lanes");
@@ -197,7 +230,7 @@ async function channelEntries(record: catalog.Listing, listed: Awaited<ReturnTyp
 		const state: StoredWorktree["state"] = !info ? "missing" : !current || !link?.isFile() ? "changed"
 			: !managed ? "external" : !head || branch !== expected || (holder && holder.path !== path)
 				|| (saved && (saved.path !== path || saved.branch !== branch)) ? "changed"
-			: locked ? "locked" : busy || !active || active.has(path) ? "busy" : "ready";
+			: locked ? "locked" : busy || active.has(path) ? "busy" : "ready";
 		const key = diskKey("worktree", id, project, path, branch, head, chat, info?.dev, info?.ino, info?.birthtimeMs, link?.ino, link?.size, link?.ctimeMs);
 		const item: StoredWorktree = { key, channel, chat, project, folder: managed ? dirname(folder) : dirname(path),
 			path, branch: branch ?? null, state, bytes: null };
@@ -232,8 +265,7 @@ export async function worktreeInventory(measure: boolean): Promise<Inventory> {
 					failed.push(record.name);
 				}
 			}
-			const problem = !active ? "A validation workspace record is unreadable. Check running workspaces before cleaning up worktrees."
-				: failed.length ? `Could not read the worktrees for ${failed.map(name => "#" + name).join(", ")}.` : undefined;
+			const problem = failed.length ? `Could not read the worktrees for ${failed.map(name => "#" + name).join(", ")}.` : undefined;
 			return { kind: "succeeded", value: { entries, ...(problem && { problem }) } };
 		},
 	});

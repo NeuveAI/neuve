@@ -194,6 +194,12 @@ export async function worktreeState(env: ExecutionEnv, dir: string, context: Con
 			const source = quote(`worktrees/${missing}/${name}`);
 			return `git ${type === "commit" ? "branch" : "tag"} saved${i ? "-" + (i + 1) : ""} ${source}`;
 		});
+		const rebase = entries.find(file => file.name === "rebase-merge" || file.name === "rebase-apply");
+		if (rebase) {
+			const stash = await env.readTextFile(join(rebase.path, "autostash"), context);
+			if (stash.ok && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(stash.value.trim())) save.push(`git branch saved-autostash ${stash.value.trim()}`);
+			else if (stash.ok || stash.error.code !== "not_found") return { entries, reason: `Back up ${rebase.path} before removing this checkout. Git could not identify its autostash.` };
+		}
 		if (save.length) return { entries, reason: `Before removing this worktree, run ${save.join(" && ")} in the project. Choose unused names and check each saved item.` };
 	}
 	if (operation) return { entries, reason: `Git has an operation in progress (${operation}).${missing ? "" : " Finish or cancel it in that checkout before retrying."}` };
@@ -201,12 +207,9 @@ export async function worktreeState(env: ExecutionEnv, dir: string, context: Con
 	return { entries };
 }
 
-const removeMissing = (path: string, locked = false) =>
-	`Only if you deleted the folder, Git is idle and you no longer need any staged work, private refs or submodule history, run ${locked ? `git worktree unlock -- ${quote(path)} && ` : ""}git worktree remove -- ${quote(path)} in the project and retry.`;
-
 /** A missing worktree can leave staged work and submodule history in its Git registration. */
 export async function checkMissingWorktree(env: ExecutionEnv, path: string, branch: string, context: Context) {
-	const kept = new Error(`Git may still hold staged work for ${path}. If you moved the folder, move it back there. If its drive is disconnected, reconnect it. ${removeMissing(path)}`);
+	const kept = new Error(`Git may still hold staged work for ${path}. If you moved the folder, move it back there. If its drive is disconnected, reconnect it. Only if you deleted the folder, Git is idle and you no longer need any staged work, private refs or submodule history, run git worktree remove -- ${quote(path)} in the project and retry.`);
 	const root = (await git(env, ["rev-parse", "--path-format=absolute", "--git-path", "worktrees"], context)).replace(/\n$/, "");
 	const entries = await env.listDir(root, context);
 	if (!entries.ok) throw kept;
@@ -257,9 +260,12 @@ export async function buildWorktree(place: Place, name: string, context: Context
 		const found = registration?.includes(`branch refs/heads/${branch}`) ? registration : undefined;
 		const locked = registration?.some(field => field === "locked" || field.startsWith("locked "));
 		if (!exists && registration && (!found || locked)) {
+			const help = `Git still has a locked or changed worktree at ${path}. Reconnect the drive or move the folder back. Run git worktree list --porcelain in the project to check its branch and lock.`;
+			if (locked) throw new Error(`${help} Only if you deleted the folder and know why it was locked, run git worktree unlock -- ${quote(path)} in the project and retry.`);
 			const head = registration.find(field => /^HEAD [0-9a-f]+$/.test(field))?.slice(5);
-			const save = registration.includes("detached") && head ? ` Save the detached commit first with git branch saved ${head}. Choose an unused name and verify the branch.` : "";
-			throw new Error(`Git still has a locked or changed worktree at ${path}. Reconnect the drive or move the folder back. Run git worktree list --porcelain in the project to check its branch and lock.${save} ${removeMissing(path, locked)}`);
+			const save = registration.includes("detached") && head ? ` Save the detached commit first with git branch saved-head ${head}. Choose an unused name and verify the branch.` : "";
+			const recovery = await checkMissingWorktree(env, path, branch, context).then(() => "", error => error instanceof Error ? error.message : String(error));
+			throw new Error(`${help}${save} ${recovery}`);
 		}
 		if (exists) {
 			// Git may have created the worktree before the channel could record it.
