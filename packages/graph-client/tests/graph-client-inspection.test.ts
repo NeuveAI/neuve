@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmod, mkdtemp, readdir, stat, symlink } from "node:fs/promises";
+import {
+  chmod,
+  mkdtemp,
+  readdir,
+  rename,
+  rm,
+  stat,
+  symlink,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import {
@@ -23,6 +31,28 @@ import {
 } from "./graph-client-support.ts";
 
 afterEach(removeRoots);
+
+/** A second worktree whose staged version is its only copy, moved by hand as in Finder. */
+const movedWorktree = async (repository: string) => {
+  const root = await mkdtemp(join(tmpdir(), "neuve-moved-worktree-"));
+  roots.push(root);
+  const [before, after] = [join(root, "before"), join(root, "after")];
+  run(
+    ["git", "worktree", "add", "--quiet", "--detach", before, "HEAD"],
+    repository,
+  );
+  await Bun.write(join(before, "staged.txt"), "only copy");
+  run(["git", "add", "staged.txt"], before);
+  await rm(join(before, "staged.txt"));
+  await rename(before, after);
+  return {
+    /** What Git's own repair of the moved folder brings back. */
+    staged: () => {
+      run(["git", "worktree", "repair", after], repository);
+      return run(["git", "show", ":staged.txt"], after);
+    },
+  };
+};
 
 describe("inspectGraph", () => {
   test.each([
@@ -1090,27 +1120,29 @@ describe("inspectGraph", () => {
   );
 
   test.each([
-    { scenario: "recovery succeeds", prune: "run", failOperation: true },
+    { scenario: "retry succeeds", retry: "run", failOperation: true },
     {
-      scenario: "prune leaves the registration",
-      prune: "skip",
+      scenario: "retry fails with the registration already gone",
+      retry: "gone",
       failOperation: true,
     },
+    { scenario: "retry fails", retry: "fail", failOperation: true },
     {
-      scenario: "prune leaves a relative registration through a symlink",
-      prune: "skip",
+      scenario: "retry fails for a relative registration through a symlink",
+      retry: "fail",
       failOperation: false,
       relativePaths: true,
     },
-    { scenario: "recovery fails", prune: "fail", failOperation: true },
     {
-      scenario: "inspection completes after recovery",
-      prune: "run",
+      scenario: "inspection completes after the retry",
+      retry: "run",
       failOperation: false,
     },
   ])("worktree removal ($scenario)", async (scenario) => {
-    const { prune, failOperation, relativePaths } = scenario;
+    const { retry, failOperation, relativePaths } = scenario;
     const repository = await fixtureRepository();
+    // A person's worktree moved outside Git: only its registration holds what they staged.
+    const moved = await movedWorktree(repository.root);
     const temporaryDirectory = await mkdtemp(
       join(tmpdir(), "neuve-cleanup-failure-"),
     );
@@ -1139,24 +1171,19 @@ describe("inspectGraph", () => {
     await Bun.write(
       gitPath,
       `#!${process.execPath}
+import { existsSync } from "node:fs";
 const args = process.argv.slice(2);
 const [command, action] = args.slice(args.indexOf("-C") + 2);
-if (command === "worktree" && action === "remove") {
+const removing = command === "worktree" && action === "remove";
+const retry = removing && !existsSync(args.at(-1));
+if (removing && (!retry || ${JSON.stringify(retry)} === "fail")) {
   console.error(${JSON.stringify(removalStderr)});
-  process.exit(128);
-}
-if (command === "worktree" && action === "prune") {
-  const prune = ${JSON.stringify(prune)};
-  if (prune === "skip") process.exit(0);
-  if (prune === "fail") {
-    console.error("forced worktree prune failure");
-    process.exit(91);
-  }
+  process.exit(retry ? 91 : 128);
 }
 const child = Bun.spawnSync([${JSON.stringify(realGit)}, ...args], { stdin: "inherit", stdout: "pipe", stderr: "pipe" });
 process.stdout.write(child.stdout);
 process.stderr.write(child.stderr);
-process.exit(child.exitCode ?? 1);
+process.exit(retry && ${JSON.stringify(retry)} === "gone" ? 91 : child.exitCode ?? 1);
 `,
     );
     await chmod(gitPath, 0o755);
@@ -1188,8 +1215,7 @@ const messages = (value) => value instanceof AggregateError ? value.errors.flatM
 console.log(JSON.stringify({
   returnedOperationError: failure === operationError,
   failureMessages: failure === undefined ? [] : messages(failure),
-  removeExitCode: receipts.find(({ stage }) => stage === "worktree_remove")?.exitCode,
-  pruneExitCode: receipts.find(({ stage }) => stage === "worktree_prune")?.exitCode,
+  removeExitCodes: receipts.filter(({ stage }) => stage === "worktree_remove").map(({ exitCode }) => exitCode),
   events,
   viewCaptured: view !== "",
   viewExists: await stat(view).then(() => true, () => false),
@@ -1220,27 +1246,23 @@ console.log(JSON.stringify({
         ),
       ).toBe("true");
     }
-    expect(await pathExists(registration)).toBe(prune !== "run");
+    expect(await pathExists(registration)).toBe(retry === "fail");
+    expect(moved.staged()).toBe("only copy");
     const failureMessages = failOperation ? ["output closed"] : [];
-    if (prune !== "run")
+    if (retry === "fail")
       failureMessages.push(
-        `Git isolated view removal exited with 128. ${removalStderr}`,
-      );
-    if (prune === "fail")
-      failureMessages.push(
-        "Git worktree cleanup recovery exited with 91. forced worktree prune failure",
+        `Git isolated view removal exited with 91. ${removalStderr}`,
       );
     expect(JSON.parse(stdout)).toEqual({
-      returnedOperationError: failOperation && prune === "run",
+      returnedOperationError: failOperation && retry !== "fail",
       failureMessages,
-      removeExitCode: 128,
-      pruneExitCode: prune === "fail" ? 91 : 0,
+      removeExitCodes: [128, retry === "run" ? 0 : 91],
       events: failOperation
         ? ["retrieval"]
         : [
             "retrieval",
             "relationship",
-            ...(prune === "run" ? ["complete"] : []),
+            ...(retry === "fail" ? [] : ["complete"]),
           ],
       viewCaptured: true,
       viewExists: false,

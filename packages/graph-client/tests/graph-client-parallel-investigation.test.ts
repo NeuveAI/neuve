@@ -54,7 +54,7 @@ if (args.includes("worktree") && args.includes("remove")) {
     return { name, alive };
   });
   writeFileSync(${JSON.stringify(removalEntry)}, JSON.stringify(states));
-  if (${JSON.stringify(failure)} === "output_failure_cleanup") {
+  if (${JSON.stringify(failure)} === "output_failure_cleanup" && existsSync(args.at(-1))) {
     console.error("forced worktree removal failure");
     process.exit(91);
   }
@@ -107,7 +107,7 @@ if (${JSON.stringify(failure)} === "abort") {
   controller.abort();
 }
 await settled;
-console.log(JSON.stringify({ caught, events, viewExists: existsSync(view), removalEntry: JSON.parse(readFileSync(${JSON.stringify(removalEntry)}, "utf8")), worktrees: Bun.spawnSync([${JSON.stringify(gitPath)}, "-C", ${JSON.stringify(repository.root)}, "worktree", "list", "--porcelain"]).stdout.toString().split("\\n").filter((line) => line.startsWith("worktree ")).length, ...(${JSON.stringify(failure)} === "output_failure_cleanup" ? { removeExitCode: receipts.find(({ stage }) => stage === "worktree_remove")?.exitCode, recoveryPruned: receipts.some(({ stage }) => stage === "worktree_prune") } : {}) }));
+console.log(JSON.stringify({ caught, events, viewExists: existsSync(view), removalEntry: JSON.parse(readFileSync(${JSON.stringify(removalEntry)}, "utf8")), worktrees: Bun.spawnSync([${JSON.stringify(gitPath)}, "-C", ${JSON.stringify(repository.root)}, "worktree", "list", "--porcelain"]).stdout.toString().split("\\n").filter((line) => line.startsWith("worktree ")).length, ...(${JSON.stringify(failure)} === "output_failure_cleanup" ? { removeExitCode: receipts.find(({ stage }) => stage === "worktree_remove")?.exitCode, retryExitCode: receipts.findLast(({ stage }) => stage === "worktree_remove")?.exitCode } : {}) }));
 `,
       );
       const child = Bun.spawn([process.execPath, harness], {
@@ -138,7 +138,7 @@ console.log(JSON.stringify({ caught, events, viewExists: existsSync(view), remov
         ],
         worktrees: 1,
         ...(failure === "output_failure_cleanup"
-          ? { removeExitCode: 91, recoveryPruned: true }
+          ? { removeExitCode: 91, retryExitCode: 0 }
           : {}),
       });
     },
