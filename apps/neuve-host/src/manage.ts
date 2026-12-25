@@ -20,7 +20,7 @@ import { Connection, hostedAuth, request } from "./client";
 import { frozen } from "./compute";
 import { config } from "./config";
 import { config as host, inside, requireHostedIsolation, settleIsolates } from "./host-config";
-import { chatRefs, clonedFolders, isolateName, mirrorOf, sentDraftRef, teardown, teardownChannel, type Teardown } from "./isolate";
+import { chatRefs, clonedChats, clonedFolders, isolateName, mirrorOf, sentDraftRef, teardown, teardownChannel, type Teardown } from "./isolate";
 import { channelContainer, cleanupCheck, inventory, prepareVmRemoval } from "./vm-storage";
 import { acquireAgent } from "../../../packages/harness/src/budget/pool.ts";
 import { forkLane } from "./fork-origin";
@@ -481,7 +481,7 @@ async function disposeLanes(record: catalog.Listing): Promise<{ kept?: string; b
 async function disposeLane(record: catalog.Listing, { name, path, branch, locked, head, holder, expected }: Awaited<ReturnType<typeof assignedLanes>>[number], action: "prune" | "purge") {
 	if (locked) throw new Error("This worktree is locked.");
 	if (holder && holder.path !== path) throw new Error(`This chat uses a different worktree at ${holder.path}. Check its location before retrying.`);
-	if (!branch) throw new Error(`Finish any rebase in progress first. Keep any detached commits on a branch before switching back to ${expected}.`);
+	if (!branch) throw new Error(`Finish any rebase or bisect in progress first. Keep any detached commits on a branch before switching back to ${expected}.`);
 	if (branch !== expected) throw new Error(`The work lane's Git registration changed. If you renamed the branch, rename it back to ${expected}. Otherwise, switch back to that branch.`);
 	await checkRemoval(record.project, path, branch);
 	// Do not let status.showUntrackedFiles=no hide work from Git's removal check.
@@ -658,11 +658,11 @@ export async function remove(id: string, author?: string): Promise<string | unde
 			if (error.code !== "ENOTEMPTY" && error.code !== "EEXIST") throw error;
 			throw new Error(`The work lanes folder still contains files, so the channel was kept. Check ${folder} for hidden files. Back up any worktrees and their submodule history before removing them with Git.`);
 		});
+		const sandbox = removal.absent && left.vmStore && (await clonedChats(host.isolates ?? join(config.home, "isolates"), id)).length
+			? `Sandbox storage at ${left.vmStore} was left untouched. Check that location for work the sandbox did not send.` : undefined;
 		const kept = await disposeIsolates(left, removal);
 		if (kept) throw new Error(`An isolate holds work that could not be saved, so the channel was kept.\n${kept}`);
 		catalog.remove(id);
-		const sandbox = removal.absent && left.vmStore
-			? `Sandbox storage at ${left.vmStore} was left untouched. Check that drive for work the sandbox did not send.` : undefined;
 		return [worktrees.kept, sandbox].filter(Boolean).join("\n") || undefined;
 	} catch (error) {
 		if (!hosted) catalog.unlock(id);

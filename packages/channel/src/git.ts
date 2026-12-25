@@ -4,6 +4,12 @@ import { type ExecutionEnv, getOrThrow } from "@earendil-works/pi-durable/env";
 
 export type GitCommand = readonly [subcommand: string, ...args: string[]];
 
+/** Git records these operations per checkout, even when status shows no changes. */
+export const worktreeOperations: readonly string[] = ["locked", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "BISECT_START", "MERGE_AUTOSTASH", "NOTES_MERGE_PARTIAL", "NOTES_MERGE_REF", "sequencer", "rebase-apply", "rebase-merge"];
+
+/** Git deletes these ref namespaces with their checkout. */
+export const worktreeRefPrefixes = ["refs/worktree", "refs/bisect", "refs/rewritten"] as const;
+
 /** Finds the merge base with a lane's base and, for a local branch, its configured upstream. */
 export async function forkPoint(run: (args: GitCommand) => Promise<string>, head: string, base: string): Promise<string> {
 	const local = "refs/heads/";

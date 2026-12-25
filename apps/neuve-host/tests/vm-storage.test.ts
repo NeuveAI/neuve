@@ -90,7 +90,7 @@ test("only new channels and forks follow the operator's saved mode and storage",
 	expect(catalog.read(plain.id).isolated).toBeUndefined();
 	start(false);
 	expect(await vmStorage()).toMatchObject({ enabled: true, available: false, bytes: null, budgetBytes: null });
-	await remove(next.id);
+	expect(await remove(next.id)).toBeUndefined();
 	expect(() => catalog.create(project)).toThrow("runtime is unavailable");
 	await configureVm({ op: "vm-configure", enabled: false });
 	await expect(configureVm({ op: "vm-configure", enabled: true })).rejects.toThrow("No microVM runtime");

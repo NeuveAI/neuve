@@ -228,6 +228,8 @@ test.each(["clean", "local commit", "folder gone", "never initialized", "files o
 	const notice = await remove(record.id);
 	expect(notice).toContain(path);
 	expect(notice).not.toContain("retrying cleanup");
+	if (tip) expect(notice).toMatch(/back up.*commits.*git worktree remove --force/i);
+	if (state === "files only") expect(notice).toContain("outside the worktree");
 	expect(catalog.owns(record.id)).toBe(false);
 	expect(git(project, "worktree", "list", "--porcelain")).toContain(`worktree ${path}\n`);
 	if (tip) {
@@ -1114,7 +1116,7 @@ test("a channel made with Apple's container carries on in the Mac's folders once
 	expect(git(plan, "status", "--porcelain", "--untracked-files=all")).toBe("");
 });
 
-test.each(["finished", "earlier move", "earlier move with submodule", "failed send with submodule", "squashed", "squashed with submodule", "pruned move", "lane with submodule", "project with submodule", "newer send", "sparse", "ignored", "collision", "linked folder", "read only", "ignored with submodule", "changed submodule", "unreadable", "busy submodule", "unmoved submodule"])("delete after moving to the host keeps the right work (%s)", async scenario => {
+test.each(["finished", "rebase", "bisect", "index write", "earlier move", "earlier move with submodule", "failed send with submodule", "squashed", "squashed with submodule", "pruned move", "lane with submodule", "project with submodule", "newer send", "sparse", "ignored", "collision", "linked folder", "read only", "ignored with submodule", "changed submodule", "unreadable", "busy submodule", "unmoved submodule"])("delete after moving to the host keeps the right work (%s)", async scenario => {
 	const { home, project, record } = await local();
 	const user = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"];
 	const module = scenario.endsWith("submodule");
@@ -1134,6 +1136,7 @@ test.each(["finished", "earlier move", "earlier move with submodule", "failed se
 		git(project, "update-index", "--add", "--cacheinfo", `160000,${git(project, "rev-parse", "HEAD")},graph`);
 		git(project, ...user, "commit", "-qm", "link the submodule");
 	}
+	if (scenario === "bisect") for (let i = 0; i < 3; i++) git(project, ...user, "commit", "-q", "--allow-empty", "-m", "step");
 	catalog.write({ ...record, isolated: true });
 	const lane = owned(record, "build-part");
 	const cwd = scenario === "project with submodule" || scenario === "unmoved submodule" || scenario === "read only" ? project : lane.path;
@@ -1142,7 +1145,7 @@ test.each(["finished", "earlier move", "earlier move with submodule", "failed se
 	await mkdir(clones, { recursive: true });
 	await writeFile(join(clones, isolateName(record.id, ROOT_CONVERSATION_ID)), `${cwd}\0`);
 	const squashed = scenario.startsWith("squashed");
-	const tip = squashed ? git(project, ...user, "commit-tree", "HEAD^{tree}", "-p", lane.base, "-m", "sent commit") : lane.base;
+	const tip = squashed || scenario === "bisect" ? git(project, ...user, "commit-tree", "HEAD^{tree}", "-p", lane.base, "-m", "sent commit") : lane.base;
 	git(project, "update-ref", refs.head, tip);
 	const file = scenario === "sparse" ? "outside/note" : linked || blocked ? "data/note" : ignored ? "notes.local" : "README.md";
 	if (linked || blocked) await mkdir(join(lane.path, "data"));
@@ -1164,6 +1167,25 @@ test.each(["finished", "earlier move", "earlier move with submodule", "failed se
 	if (interrupted) git(project, "update-ref", "-d", refs.work);
 	const newer = scenario === "newer send" && await draft("not delivered");
 	if (newer) git(project, "push", "-q", "--force", mirror, `${newer}:${refs.work}`);
+	if (scenario === "rebase" || scenario === "bisect" || scenario === "index write") {
+		const marker = git(lane.path, "rev-parse", "--path-format=absolute", "--git-path", scenario === "rebase" ? "rebase-merge" : "index.lock");
+		if (scenario === "bisect") git(lane.path, "bisect", "start", "--no-checkout", "HEAD", "HEAD~3");
+		else if (scenario === "rebase") await mkdir(marker);
+		else await writeFile(marker, "");
+		await leaveIsolates(record.id);
+		expect(git(lane.path, "rev-parse", "HEAD")).toBe(lane.base);
+		expect(git(lane.path, "status", "--porcelain")).toBe("");
+		for (const repo of [project, mirror]) expect(git(repo, "rev-parse", refs.work)).toBe(sent);
+		expect((await leftBehind({ root: join(home, "isolates"), channel: record.id, project })).get(ROOT_CONVERSATION_ID)).toContain(refs.work);
+		await expect(remove(record.id)).rejects.toThrow("in progress");
+		if (scenario === "bisect") git(lane.path, "bisect", "reset");
+		else await rm(marker, { recursive: true });
+		await remove(record.id);
+		const saved = git(project, "for-each-ref", "--format=%(refname)", "refs/neuve/snapshots/");
+		expect(git(project, "rev-parse", `${saved}^`)).toBe(tip);
+		expect(git(project, "show", `${saved}:${file}`)).toBe("sent");
+		return;
+	}
 	if (scenario === "sparse") git(lane.path, "sparse-checkout", "set", "--cone", "inside");
 	if (ignored) await writeFile(join(project, ".git", "info", "exclude"), "notes.local\ndata\n");
 	if (linked) await symlink(home, join(lane.path, "data"));
@@ -1656,7 +1678,7 @@ test("deleting a fork whose lane a host without a lanes folder made in the chann
 	}
 });
 
-test.each(["BISECT_LOG", "rebase-merge", "index.lock"])("cleanup waits for a Git operation even when status is clean (%s)", async state => {
+test.each(["BISECT_LOG", "rebase-merge", "index.lock", "MERGE_AUTOSTASH", "NOTES_MERGE_PARTIAL"])("cleanup waits for a Git operation even when status is clean (%s)", async state => {
 	const { record } = await local();
 	const { path } = owned(record);
 	const marker = git(path, "rev-parse", "--path-format=absolute", "--git-path", state);
@@ -1664,11 +1686,17 @@ test.each(["BISECT_LOG", "rebase-merge", "index.lock"])("cleanup waits for a Git
 		for (let i = 0; i < 3; i++) git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "--allow-empty", "-m", "step");
 		git(path, "bisect", "start", "--no-checkout", "HEAD", "HEAD~3");
 	} else if (state === "rebase-merge") await mkdir(marker);
-	else await writeFile(marker, "");
+	else if (state === "index.lock") await writeFile(marker, "");
+	else git(path, "update-ref", state, "HEAD");
 	expect(git(path, "status", "--porcelain")).toBe("");
 	const { key } = (await mapped()).worktrees[0]!;
 	for (const action of ["prune", "purge"] as const) {
-		expect((await cleanup([key], action)).kept[0]?.reason).toContain("in progress");
+		const reason = (await cleanup([key], action)).kept[0]?.reason;
+		expect(reason).toContain("in progress");
+		if (state === "index.lock") {
+			expect(reason).toContain(marker);
+			expect(reason).toContain("back up");
+		}
 	}
 	expect((await archive(record.id, true)).kept).toContain(path);
 	await expect(remove(record.id)).rejects.toThrow("in progress");
@@ -1677,6 +1705,21 @@ test.each(["BISECT_LOG", "rebase-merge", "index.lock"])("cleanup waits for a Git
 	else await rm(marker, { recursive: true });
 	await remove(record.id);
 	expect(existsSync(path)).toBe(false);
+});
+
+test("worktree-only refs keep their commits until moved to a branch", async () => {
+	const { record } = await local();
+	const { path } = owned(record);
+	const ref = "refs/worktree/keep";
+	const commit = git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "private");
+	git(path, "update-ref", ref, commit);
+	const { key } = (await mapped()).worktrees[0]!;
+	expect((await cleanup([key], "purge")).kept[0]?.reason).toContain(ref);
+	expect(git(path, "rev-parse", ref)).toBe(commit);
+	git(path, "branch", "saved", ref);
+	git(path, "update-ref", "-d", ref);
+	await remove(record.id);
+	expect(git(record.project, "rev-parse", "saved")).toBe(commit);
 });
 
 test("archive keeps a clean lane with a merge in progress that changes no file", async () => {

@@ -436,8 +436,29 @@ test("reopening a missing worktree preserves local submodule history in its regi
 	const store = git(lib, "rev-parse", "--absolute-git-dir").trim();
 	git(path, "restore", "--staged", "--", ".");
 	await rm(path, { recursive: true });
-	await expect(buildWorktree(place, "draft", context, undefined, { path })).rejects.toThrow("submodule");
+	await expect(buildWorktree(place, "draft", context, undefined, { path })).rejects.toThrow(/submodule.*modules.*git worktree remove --/);
 	expect(git(project, "--git-dir", store, "--work-tree", project, "cat-file", "-t", tip).trim()).toBe("commit");
+});
+
+test("a missing checkout keeps its private refs and an unfinished index until both are safe", async () => {
+	const { fixture } = await setup();
+	const { project, lanes } = fixture;
+	const place = { project, lanes, name: "one", env: (dir: string) => scratchEnv(dir, fixture.root) };
+	const { path, branch } = await buildWorktree(place, "draft", context);
+	const dir = git(path, "rev-parse", "--absolute-git-dir").trim();
+	const ref = "refs/worktree/kept";
+	git(path, "update-ref", ref, "HEAD");
+	const lock = join(dir, "index.lock");
+	await writeFile(lock, "pending");
+	await rm(path, { recursive: true });
+	const reopen = () => buildWorktree(place, "draft", context, undefined, { path });
+	await expect(reopen()).rejects.toThrow(lock);
+	expect(await readFile(lock, "utf8")).toBe("pending");
+	await rm(lock);
+	await expect(reopen()).rejects.toThrow(ref);
+	expect(git(project, "--git-dir", dir, "rev-parse", ref)).toBe(git(project, "rev-parse", branch));
+	git(project, "--git-dir", dir, "update-ref", "-d", ref);
+	expect(await reopen()).toMatchObject({ path, branch });
 });
 
 test("a deleted worktree with staged work waits for a decision before reopening", async () => {

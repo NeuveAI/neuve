@@ -130,8 +130,8 @@ const MarkerEvent = z.discriminatedUnion("type", [
 ]);
 const markerEvents = (path: string) =>
   readFileSync(path, "utf8")
-    .trim()
     .split("\n")
+    .slice(0, -1)
     .map((line) => MarkerEvent.parse(JSON.parse(line)));
 
 function temporary() {
