@@ -3,6 +3,7 @@ import type { ModelOption } from "@ace/channel";
 import type { ApprovalRequest } from "@ace/channel/protocol";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { once } from "node:events";
+import { createServer, type Socket as WorkerSocket } from "node:net";
 import { mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -321,6 +322,63 @@ test.each(["open", "retired"])("an approved plan waits through a hosted pause an
 	expect(await Bun.file(join(root, "responses.json.cursor")).text()).toBe("2");
 	expect(catalog.read(id).isolated).toBe(true);
 }, 35_000);
+
+test("host shutdown waits for a hosted worker to resume without delaying the switch", async () => {
+	const { host, project, root } = await fixture();
+	const operator = await browser(`http://127.0.0.1:${host.port}`, `ace-${host.port}=${host.token}`);
+	await operator.value({ op: "vm-configure", enabled: false });
+	const { id } = catalog.create(project, undefined, "exports", "user-100");
+	catalog.plans(id, { branches: [], resume: true });
+	const order: string[] = [];
+	const connecting = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const open = spyOn(Connection, "open").mockImplementationOnce(async () => {
+		connecting.resolve();
+		await release.promise;
+		order.push("resume");
+		throw new Error("Resume refused during shutdown");
+	});
+	try {
+		await operator.value({ op: "vm-configure", enabled: true });
+		await connecting.promise;
+		const closing = host.close().then(() => order.push("closed"));
+		await operator.closed;
+		release.resolve();
+		await closing;
+		expect(order).toEqual(["resume", "closed"]);
+		expect(await Bun.file(join(root, "h/logs/host.jsonl")).text()).toContain("Resume refused during shutdown");
+	} finally {
+		release.resolve();
+		open.mockRestore();
+	}
+}, 20_000);
+
+test("closing the host disconnects a silent worker instead of waiting indefinitely for resume", async () => {
+	const { host, project, root } = await fixture();
+	const operator = await browser(`http://127.0.0.1:${host.port}`, `ace-${host.port}=${host.token}`);
+	await operator.value({ op: "vm-configure", enabled: false });
+	const { id } = catalog.create(project, undefined, "exports", "user-100");
+	catalog.plans(id, { branches: [], resume: true });
+	const accepted = Promise.withResolvers<WorkerSocket>();
+	const server = createServer(socket => accepted.resolve(socket));
+	await new Promise<void>((resolve, reject) => {
+		server.once("error", reject);
+		server.listen(catalog.paths(id).socket, resolve);
+	});
+	try {
+		await operator.value({ op: "vm-configure", enabled: true });
+		const worker = await accepted.promise;
+		server.close();
+		const closed = once(worker, "close");
+		const [request] = await once(worker, "data");
+		expect(JSON.parse(request.toString()).op).toBe("resume-agents");
+		await host.close();
+		await closed;
+		expect(await Bun.file(join(root, "h/logs/host.jsonl")).text()).toContain("worker.resume.failed");
+	} finally {
+		if (server.listening) server.close();
+	}
+}, 20_000);
 
 test("verified people see one project and keep channel permissions through reconnect and revocation", async () => {
 	const { root, origin, project, signIn, restart } = await fixture();

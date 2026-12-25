@@ -2,6 +2,7 @@ import { frameError, parseFrame } from "@ace/channel/frame";
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, openSync } from "node:fs";
 import { connect as dial, type Socket } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
 
 import type { Frame, Request as NativeRequest } from "@ace/channel/protocol";
 import type { ExtensionRequest } from "@ace/channel/operations-protocol";
@@ -41,9 +42,11 @@ function start(id: string): void {
 	}
 }
 
-function attempt(path: string): Promise<Socket> {
+const WORKER_CONNECT_MS = 10_000;
+
+function attempt(path: string, signal?: AbortSignal): Promise<Socket> {
 	return new Promise((resolve, reject) => {
-		const socket = dial(path);
+		const socket = dial({ path, signal });
 		socket.once("connect", () => resolve(socket));
 		socket.once("error", reject);
 	});
@@ -175,23 +178,24 @@ export class Connection {
 		}
 	}
 
-	static async open(id: string): Promise<Connection> {
+	static async open(id: string, workerSignal?: AbortSignal): Promise<Connection> {
 		const record = catalog.read(id);
 		requireHostedIsolation(record);
 		if (record.moving) throw new Error("The channel is moving");
 		if (record.hosted) return Connection.hosted(record.hosted, id);
 		const { socket } = catalog.paths(id);
 		let started = false;
-		for (let wait = 50; wait < 10_000; wait *= 1.5) {
+		for (let wait = 50; wait < WORKER_CONNECT_MS; wait *= 1.5) {
 			try {
-				const connected = await attempt(socket);
+				const connected = await attempt(socket, workerSignal);
 				return Connection.#connect(async (receive) => local(connected, receive));
 			} catch {
+				workerSignal?.throwIfAborted();
 				// A delete holds the worker lock until the record is gone; nothing is left to start.
 				if (!existsSync(catalog.paths(id).record)) throw new Error("The channel was deleted");
 				if (!started) start(id);
 				started = true;
-				await Bun.sleep(wait);
+				await delay(wait, undefined, { signal: workerSignal });
 			}
 		}
 		log("error", "worker.unreachable", { channel: id });
@@ -244,7 +248,9 @@ export class Connection {
 }
 
 export async function request<T = unknown>(id: string, body: Request | WorkerRequest): Promise<T> {
-	const connection = await Connection.open(id);
+	// A resume is a local notification. Bound the connection and the reply, including a worker that accepts but stays silent.
+	const signal = body.op === "resume-agents" ? AbortSignal.timeout(WORKER_CONNECT_MS) : undefined;
+	const connection = await Connection.open(id, signal);
 	try {
 		return await connection.request<T>(body);
 	} finally {

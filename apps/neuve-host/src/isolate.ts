@@ -400,13 +400,22 @@ export function cloneScript(mirror: string, published?: { branch: string; tip: s
 		'if [ -n "$6" ]; then',
 		'	head_tree=$(git rev-parse "$2^{tree}")',
 		'	saved_tree=$(git rev-parse "$6^{tree}")',
-		'	[ "$head_tree" = "$saved_tree" ] || git restore --quiet --source="$6" --worktree -- .',
+		'	if [ "$head_tree" != "$saved_tree" ]; then',
+		'		git restore --quiet --source="$6" --worktree -- .',
+		// A stale gitlink hides the restored files from git add and can make a clone overwrite them.
+		'		changes="$(git diff-tree --raw --no-renames --ignore-submodules=none --diff-filter=DT -r "$head_tree" "$saved_tree")"',
+		`		printf "%s\\n" "$changes" | sed -n 's/^:160000 [^	]*	//p' | git update-index --force-remove --stdin`,
+		'	fi',
 		'	printf "%s" "$6" > .git/neuve-restored',
 		'fi',
 		"submodules() {",
 		"	[ $# -gt 6 ] || return 0",
 		"	shift 6",
 		"	while [ $# -ge 4 ]; do",
+		'		if [ -n "$saved_tree" ]; then',
+		'			tracked="$(git --literal-pathspecs ls-files -- "$2")"',
+		'			if [ -z "$tracked" ]; then shift 4; continue; fi',
+		'		fi',
 		'		git submodule init --quiet -- "$2"',
 		`		git clone --quiet --shared --no-checkout "${mirror}/modules/$1" "$2"`,
 		'		git -C "$2" checkout --quiet --detach "$3"',
@@ -441,22 +450,31 @@ const endingOperations = [...endingRefs, "sequencer", "rebase-apply", "rebase-me
 // Git can skip an untracked directory or reuse a tracked blob on denied access. Check both scans before staging.
 const CHECK_WORK_ACCESS = '{ git -c advice.sparseIndexExpanded=false ls-files --others --ignored --exclude-standard --directory && git -c advice.sparseIndexExpanded=false diff-files --name-only; } > /dev/null 2> "$scratch/error" && [ ! -s "$scratch/error" ] || { cat "$scratch/error" >&2; exit 1; }';
 
-// A registered submodule keeps its link even when stray files occupy its uninitialized folder.
+// A copied repository can become ordinary files. An empty index asks Git what it would add without the link.
+// A registered submodule keeps the link. A conflicted .gitmodules can still identify it through HEAD.
 const UNPACKED_REPOSITORIES = [
 	'git -c advice.sparseIndexExpanded=false ls-files --stage -z > "$scratch/paths"',
 	'LC_ALL=C grep -z "^160000 " "$scratch/paths" > "$scratch/links" || [ "$?" = 1 ]',
 	`if [ -s "$scratch/links" ]; then
-		xargs -0 -r sh -c 'for entry; do
-			dir="./\${entry#*	}"
-			if [ -d "$dir" ] && [ ! -L "$dir" ] && [ ! -e "$dir/.git" ]; then
-				if [ -f .gitmodules ]; then
-					git config --file .gitmodules --fixed-value --get-regexp "^submodule[.].*[.]path$" "\${dir#./}" > /dev/null && continue
-					[ "$?" = 1 ] || exit 1
+		xargs -0 -r sh -c 'scratch="$1"; shift
+			listed() { git config "$@" --fixed-value --get-regexp "^submodule[.].*[.]path$" "$path" > /dev/null 2>&1; }
+			for entry; do
+				path="\${entry#*	}"
+				dir="./$path"
+				if [ -d "$dir" ] && [ ! -L "$dir" ] && [ ! -e "$dir/.git" ]; then
+					file="$(GIT_INDEX_FILE="$scratch/empty" git --literal-pathspecs ls-files --others --exclude-standard --directory --no-empty-directory -- "$dir")" || exit 1
+					[ -n "$file" ] || continue
+					if [ -f .gitmodules ]; then
+						listed --file .gitmodules
+						status=$?
+						if [ "$status" = 0 ] || { [ "$status" != 1 ] && listed --blob HEAD:.gitmodules; }; then
+							printf "%s\\n" "$path" >> "$scratch/unsaved-link" || exit 1
+							continue
+						fi
+					fi
+					printf "%s\\0" "$path"
 				fi
-				file="$(find "$dir" -mindepth 1 -maxdepth 1 -print -quit)" || exit 1
-				if [ -n "$file" ]; then printf "%s\\0" "\${dir#./}"; fi
-			fi
-		done' sh < "$scratch/links" > "$scratch/unpacked"
+			done' sh "$scratch" < "$scratch/links" > "$scratch/unpacked"
 		if [ -s "$scratch/unpacked" ]; then git update-index --force-remove -z --stdin < "$scratch/unpacked"; fi
 	fi`,
 ].join("\n");
@@ -582,14 +600,18 @@ export const snapshotScript = (keepChat: boolean) => [
 	'export GIT_INDEX_FILE="$scratch/index"',
 	"git read-tree HEAD",
 	UNPACKED_REPOSITORIES,
+	keepChat ? 'if [ -s "$scratch/unsaved-link" ]; then echo "has files in submodule folder $(head -n 1 "$scratch/unsaved-link") without its Git repository. Move those files outside the submodule or restore its repository before retrying" >&2; exit 3; fi' : "",
 	// Keep staged modes, sparse paths and forced additions on exit. Rebuild submodule links from the saved clones.
 	// An added Git directory can now be an ordinary folder, so copying its old link would hide the files inside.
 	keepChat ? "" : [
 		// A pending index can name an ignored file, but only the installed index proves an omitted file should survive.
 		'if [ -n "$locked" ]; then',
-		'	GIT_INDEX_FILE="$locked" git -c index.sparse=false diff --cached --ita-visible-in-index --no-renames --diff-filter=A --name-only -z > "$scratch/added"',
-		`	xargs -0 -r sh -c 'for path; do if [ -L "$path" ] || [ -f "$path" ]; then printf "%s\\0" "$path"; fi; done' sh < "$scratch/added" > "$scratch/present"`,
-		'	if [ -s "$scratch/present" ]; then git update-index --add --replace -z --stdin < "$scratch/present"; fi',
+		'	GIT_INDEX_FILE="$locked" git -c index.sparse=false diff --cached --ita-visible-in-index --no-renames --diff-filter=A --name-only > "$scratch/added"',
+		'	if [ -s "$scratch/added" ]; then',
+		'		git -c advice.sparseIndexExpanded=false ls-files --others > "$scratch/others"',
+		`		LC_ALL=C awk 'NR == FNR { seen[$0]=1; next } $0 in seen' "$scratch/added" "$scratch/others" > "$scratch/present"`,
+		'		git update-index --add --replace --stdin < "$scratch/present"',
+		'	fi',
 		'fi',
 		'GIT_INDEX_FILE="$index" git -c advice.sparseIndexExpanded=false ls-files --stage > "$scratch/entries"',
 		"sed '/^160000 /d' \"$scratch/entries\" > \"$scratch/files\"",
@@ -601,7 +623,17 @@ export const snapshotScript = (keepChat: boolean) => [
 	CHECK_SNAPSHOT,
 	`[ "$sparse" != true ] || ${SAME_INDEX} || { echo "has a changing sparse checkout. Wait for Git to finish before retrying" >&2; exit 3; }`,
 	// An ending draft can advance a submodule. Compare staged links to the checkout before installing its draft.
-	keepChat ? "" : 'disk=""; if [ "$#" -gt 0 ]; then disk="$(git write-tree)"; fi',
+	'disk=""',
+	keepChat ? "" : [
+		'checkout_links() {',
+		'	while [ "$#" -ge 2 ]; do',
+		'		tip="$(git --git-dir="$1/.git" rev-parse --verify HEAD)"',
+		'		git update-index --add --cacheinfo "160000,$tip,$1"',
+		'		shift 2',
+		'	done',
+		'}',
+		'if [ "$#" -gt 0 ]; then checkout_links "$@"; disk="$(git write-tree)"; fi',
+	].join("\n"),
 	// A removed or deinitialised submodule can leave its whole repository behind. Prune only
 	// the Git directories of checkouts already saved, whose names can differ from their paths.
 	'remaining=$#',
@@ -619,27 +651,32 @@ export const snapshotScript = (keepChat: boolean) => [
 	// Expand the index for comparisons with the draft. A file can replace an omitted directory with the same name.
 	// Compare Git's quoted names without building a pattern for each staged file.
 	`overlap() {
-		LC_ALL=C awk 'NR == FNR { seen[$0]=1; next } $0 in seen { print; exit }' "$@" > "$scratch/match" || exit 1
-		[ -s "$scratch/match" ]
+		LC_ALL=C awk 'NR == FNR { seen[$0]=1; next } $0 in seen { print }' "$1" "$2" > "$scratch/$3" || exit 1
+		[ -s "$scratch/$3" ]
 	}`,
 	'check_index() {',
 	'	git -c index.sparse=false diff --cached --ignore-submodules=none --ita-visible-in-index --no-renames --diff-filter=A --name-only "$tree" -- > "$scratch/missing"',
 	'	if [ -s "$scratch/missing" ]; then',
 	'		GIT_INDEX_FILE="$scratch/index" git -c advice.sparseIndexExpanded=false ls-files --others > "$scratch/others"',
-	'		if overlap "$scratch/missing" "$scratch/others"; then',
-	'			if [ -n "$1" ]; then echo "has files marked with git add -N$1. Once Git is idle, back up the lock and these files before removing the lock and retrying" >&2; exit 3; fi',
-	'			echo "has files marked with git add -N outside the snapshot. Check the ignore rules. Commit the files or back them up outside the sandbox before retrying" >&2; exit 3',
+	'		if overlap "$scratch/missing" "$scratch/others" match; then',
+	'			if [ -n "$1" ]; then echo "has added files (git add -f or git add -N)$1. Once Git is idle, back up the lock and these files before removing the lock and retrying" >&2; exit 3; fi',
+	'			echo "has added files (git add -f or git add -N) outside the snapshot. Check the ignore rules. Commit the files or back them up outside the sandbox before retrying" >&2; exit 3',
 	'		fi',
 	'	fi',
 	'	git diff --cached --ignore-submodules=none --no-renames --name-only > "$scratch/staged"',
 	'	[ -s "$scratch/staged" ] || return 0',
-	`	git -c index.sparse=false diff --cached --ignore-submodules=${keepChat ? "none" : "all"} --no-renames --name-only "$tree" -- > "$scratch/changed"`,
-	keepChat ? "" : '	if [ -n "$disk" ]; then git -c index.sparse=false diff --cached --ignore-submodules=none --no-renames --diff-filter=M --name-only "$disk" -- >> "$scratch/changed"; fi',
-	'	if overlap "$scratch/staged" "$scratch/changed"; then',
-	'		if [ -n "$1" ]; then echo "has pending changes$1. Once Git is idle, back up that file before removing the lock and retrying" >&2; exit 3; fi',
-	'		echo "has staged changes a snapshot would lose. Commit them or back them up outside the sandbox before unstaging and retrying" >&2',
-	'		exit 3',
-	'	fi',
+	'	git -c index.sparse=false diff --cached --ignore-submodules=none --no-renames --name-only "${disk:-$tree}" -- > "$scratch/changed"',
+	'	overlap "$scratch/staged" "$scratch/changed" unmatched || return 0',
+	// A new attribute can normalize a staged file during the final add. Trust the disk comparison only for paths Git checks.
+	keepChat ? "" : [
+		'	git -c diff.autoRefreshIndex=false diff --ignore-submodules=dirty --no-renames --name-only -- > "$scratch/disk"',
+		'	git -c advice.sparseIndexExpanded=false ls-files -v > "$scratch/flags"',
+		"	sed -n 's/^[Sa-z] //p' \"$scratch/flags\" >> \"$scratch/disk\"",
+		'	overlap "$scratch/unmatched" "$scratch/disk" match || return 0',
+	].join("\n"),
+	'	if [ -n "$1" ]; then echo "has pending changes$1. Once Git is idle, back up that file before removing the lock and retrying" >&2; exit 3; fi',
+	'	echo "has staged changes a snapshot would lose. Commit them or back them up outside the sandbox before unstaging and retrying" >&2',
+	'	exit 3',
 	'}',
 	'(unset GIT_INDEX_FILE; check_index "")',
 	// A hook can format files after Git prepares a replacement index. On exit save what is on disk, as Git would after aborting the commit.
