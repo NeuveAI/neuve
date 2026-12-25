@@ -173,6 +173,8 @@ async function recoverGuest(runtime: ReturnType<typeof isolateRuntime>, root: st
 }
 /** Where an isolate's work waits for the next isolate that clones the same place. */
 const snapshotRef = (key: string) => `refs/neuve/snapshots/${key}`;
+/** A draft the host couldn't reproduce stays visible to its chat without becoming an automatic restore. */
+export const sentDraftRef = (channel: string, chat: number, cwd: string, draft: string) => snapshotRef(`${agentName(channel, chat, cwd)}-sent-${draft}`);
 /** The lanes option of `isolates`: where a channel's lanes live and what their branches are named under. */
 type Lanes = { lanes: string; name: string };
 /**
@@ -427,12 +429,10 @@ const CHECK_DIRECTORIES = '-type d -exec sh -ec \'for d; do [ -r "$d" ] && [ -x 
 // Without a stable index, a sparse checkout cannot distinguish omitted files from deletions.
 const CHECK_INDEX = [
 	'index="$(git rev-parse --git-path index)"',
-	'if [ "$(git config --bool core.sparseCheckout)" = true ]; then',
-	'	[ -f "$index" ] || { echo "has a sparse checkout with no index. Restore its Git index before retrying" >&2; exit 3; }',
-	'	cp "$index" "$scratch/sparse"',
-	'fi',
+	'sparse="$(git config --bool core.sparseCheckout || :)"',
+	'if [ "$sparse" = true ] && [ -f "$index" ]; then cp "$index" "$scratch/sparse"; fi',
 ].join("\n");
-const CHECK_SELECTION = 'if [ -f "$scratch/sparse" ]; then [ ! -e "$index.lock" ] && cmp -s "$index" "$scratch/sparse" || { echo "has a changing sparse checkout. Wait for Git to finish before retrying" >&2; exit 3; }; fi';
+const CHECK_SELECTION = '[ "$sparse" != true ] || { [ ! -e "$index.lock" ] && cmp -s "$index" "$scratch/sparse"; }';
 
 // Git can skip an untracked directory or reuse a tracked blob on denied access. Check both scans before staging.
 const CHECK_WORK_ACCESS = '{ git -c advice.sparseIndexExpanded=false ls-files --others --ignored --exclude-standard --directory && git -c advice.sparseIndexExpanded=false diff-files --name-only; } > /dev/null 2> "$scratch/error" && [ ! -s "$scratch/error" ] || { cat "$scratch/error" >&2; exit 1; }';
@@ -475,14 +475,16 @@ export const SNAPSHOT_SCRIPT = [
 	"done",
 	'scratch="$(mktemp -d)"',
 	'trap \'rm -rf "$scratch"\' EXIT',
+	"export GIT_OPTIONAL_LOCKS=0",
 	CHECK_INDEX,
+	'if [ "$sparse" = true ] && [ ! -f "$scratch/sparse" ]; then echo "has a sparse checkout with no index. Restore its Git index before retrying" >&2; exit 3; fi',
 	// Git can silently skip inaccessible directories and reuse old blobs. Check search as well as
 	// read access, including loose ref directories. Prune Git metadata and keep nested markers.
 	`find . "$git_dir/refs" -path ./.git -prune -o -name .git -prune -print0 -o ${CHECK_DIRECTORIES} > "$scratch/markers"`,
 	'git diff --cached --no-renames --name-only > "$scratch/staged"',
 	// The live index knows which absent files are deletions and which are outside the sparse checkout.
 	'git diff --no-renames --diff-filter=D --name-only -z -- > "$scratch/deleted"',
-	'git diff --cached --no-renames --diff-filter=D --name-only -z | xargs -0 -r sh -c \'for path; do if [ -e "$path" ] || [ -L "$path" ]; then exit 1; fi; done\' sh || { echo "has a file staged for removal that is still on disk" >&2; exit 3; }',
+	'git diff --cached --no-renames --diff-filter=D --name-only -z | xargs -0 -r sh -c \'for path; do if [ -L "$path" ] || { [ -e "$path" ] && [ ! -d "$path" ]; }; then exit 1; fi; done\' sh || { echo "has a file staged for removal that is still on disk" >&2; exit 3; }',
 	// Only HEAD leaves through the door; a stash, and commits of a branch or tag that no branch of
 	// the host's mirror holds, live in this repository alone. The mirror's other refs are the chat's
 	// own, and teardown deletes them.
@@ -514,10 +516,10 @@ export const SNAPSHOT_SCRIPT = [
 	'fi',
 	'export GIT_INDEX_FILE="$scratch/index"',
 	"git read-tree HEAD",
+	'if [ -s "$scratch/deleted" ]; then git update-index --force-remove -z --stdin < "$scratch/deleted"; fi',
 	"git add -A",
-	'if [ -s "$scratch/deleted" ]; then git update-index --remove -z --stdin < "$scratch/deleted"; fi',
 	CHECK_SNAPSHOT,
-	CHECK_SELECTION,
+	`${CHECK_SELECTION} || { echo "has a changing sparse checkout. Wait for Git to finish or check its index lock before retrying" >&2; exit 3; }`,
 	// A removed or deinitialised submodule can leave its whole repository behind. Prune only
 	// the Git directories of checkouts already saved, whose names can differ from their paths.
 	'remaining=$#',
@@ -574,8 +576,16 @@ export const WORK_SCRIPT = [
 	'[ -f "$scratch/index" ] || git read-tree "$head"',
 	CHECK_WORK_ACCESS,
 	// The copied index marks omitted files. Capture edits outside the cone without rechecking a live writer.
-	"git -c sparse.expectFilesOutsideOfPatterns=false add -A --sparse",
-	CHECK_SELECTION,
+	"stage() { git -c sparse.expectFilesOutsideOfPatterns=false add -A --sparse; }",
+	// Changing a sparse selection can remove a file between Git's scan and read. Retry that scan once.
+	'stage || { [ "$sparse" = true ] || exit 1; stage; }',
+	// Only a stable index proves a deletion. Overlay captured edits on HEAD without rereading a changing checkout.
+	`${CHECK_SELECTION} || {`,
+	'	captured="$(git write-tree)"',
+	'	export GIT_INDEX_FILE="$scratch/fallback"',
+	'	git read-tree --no-sparse-checkout "$head"',
+	'	[ "$captured" = "$(git hash-object -t tree --stdin </dev/null)" ] || git restore --overlay --staged --source="$captured" --ignore-skip-worktree-bits -- .',
+	"}",
 	"export GIT_AUTHOR_NAME=Neuve GIT_AUTHOR_EMAIL=neuve@localhost GIT_COMMITTER_NAME=Neuve GIT_COMMITTER_EMAIL=neuve@localhost",
 	'export GIT_AUTHOR_DATE="@0 +0000" GIT_COMMITTER_DATE="@0 +0000"',
 	'git commit-tree "$(git write-tree)" -p "$head" -m "Work in $1"',
@@ -882,22 +892,11 @@ async function sentSnapshot(project: string, mirror: string, refs: ReturnType<ty
 	}
 	if (!head) return undefined;
 	const draft = earlier || (current ? work : "");
-	// A move can retain a draft after host-side normalization. Its unchanged submodule links are already on the host.
-	// An absent drive can still hold unreported edits even when every link matches.
+	// An unmoved checkout or missing drive can still hold edits inside a submodule even when its link never changed.
 	if (!left || work || draft) {
-		const links = async (rev: string) => (await must([...git, "ls-tree", "-r", rev], undefined, signal))
-			.split("\n").filter(line => line.startsWith("160000 ")).join("\n");
-		const before = await links(head);
-		const after = draft ? await links(draft) : before;
-		if (left && draft) {
-			if (before !== after) {
-				// Restoring files cannot advance an unpopulated submodule. The host can have committed the change itself.
-				const tree = await must([...git, "rev-parse", `${draft}^{tree}`], undefined, signal);
-				const landed = await must([...git, "rev-list", "--branches", "--ancestry-path", `^${head}`, "--format=%T", "--no-commit-header", "--"], undefined, signal);
-				if (!landed.split("\n").includes(tree)) return "submodule" as const;
-				return { head, snapshot: head };
-			}
-		} else if (before || after) return "submodule" as const;
+		for (const revision of draft ? [head, draft] : [head]) {
+			if (/^160000 /m.test(await must([...git, "ls-tree", "-r", revision], undefined, signal))) return "submodule" as const;
+		}
 	}
 	if (!draft) return { head, snapshot: head };
 	const snapshot = await makeSnapshot(`${draft}^{tree}`, head, `${SENT}${cwd}, saved while its isolate could not be torn down`);
@@ -1238,7 +1237,7 @@ export async function leftBehind({ root, channel, project }: { root: string; cha
 	const wait = (chat: number, line: string) => waits.set(chat, [...waits.get(chat) ?? [], line]);
 	for (const { chat, cwd } of await clonedFolders(root, channel)) {
 		const { head, work } = chatRefs(channel, chat, cwd);
-		if ((await run(["git", "-C", project, "diff-tree", "--quiet", "--no-ext-diff", `${work}^`, work, "--"])).code === 1) {
+		if ((await run(["git", "-C", project, "diff-tree", "--quiet", "--no-ext-diff", "--ignore-submodules=none", `${work}^`, work, "--"])).code === 1) {
 			wait(chat, `${work} (edits last sent from ${cwd}. Compare with local files before restoring)`);
 		}
 		const sent = (await run(["git", "-C", project, "rev-parse", "--verify", "--quiet", `${head}^{commit}`])).stdout.trim();

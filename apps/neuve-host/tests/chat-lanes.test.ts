@@ -1,7 +1,7 @@
 import "./fixtures/memory-secrets";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { existsSync, readdirSync, writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
@@ -575,12 +575,13 @@ test("a channel made with Apple's container carries on in the Mac's folders once
 	expect(git(plan, "status", "--porcelain", "--untracked-files=all")).toBe("");
 });
 
-test.each(["finished", "earlier move", "pruned move", "lane with submodule", "project with submodule", "newer send", "sparse", "ignored", "collision", "linked folder", "read only", "ignored with submodule", "changed submodule"])("delete after moving to the host keeps the right work (%s)", async scenario => {
+test.each(["finished", "earlier move", "pruned move", "lane with submodule", "project with submodule", "newer send", "sparse", "ignored", "collision", "linked folder", "read only", "ignored with submodule", "changed submodule", "unreadable", "busy submodule", "unmoved submodule"])("delete after moving to the host keeps the right work (%s)", async scenario => {
 	const { home, project, record } = await local();
 	const user = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"];
 	const module = scenario.endsWith("submodule");
 	const linked = scenario === "linked folder";
-	const ignored = scenario.startsWith("ignored") || scenario === "collision" || linked;
+	const blocked = scenario === "unreadable";
+	const ignored = scenario.startsWith("ignored") || scenario === "collision" || linked || blocked;
 	const incomplete = scenario === "sparse" || ignored;
 	if (scenario === "sparse") {
 		for (const dir of ["inside", "outside"]) {
@@ -596,14 +597,14 @@ test.each(["finished", "earlier move", "pruned move", "lane with submodule", "pr
 	}
 	catalog.write({ ...record, isolated: true });
 	const lane = owned(record, "build-part");
-	const cwd = scenario === "project with submodule" || scenario === "read only" ? project : lane.path;
+	const cwd = scenario === "project with submodule" || scenario === "unmoved submodule" || scenario === "read only" ? project : lane.path;
 	const refs = chatRefs(record.id, ROOT_CONVERSATION_ID, cwd);
 	const clones = join(home, "isolates", "clones");
 	await mkdir(clones, { recursive: true });
 	await writeFile(join(clones, isolateName(record.id, ROOT_CONVERSATION_ID)), `${cwd}\0`);
 	git(project, "update-ref", refs.head, lane.base);
-	const file = scenario === "sparse" ? "outside/note" : linked ? "data/note" : ignored ? "notes.local" : "README.md";
-	if (linked) await mkdir(join(lane.path, "data"));
+	const file = scenario === "sparse" ? "outside/note" : linked || blocked ? "data/note" : ignored ? "notes.local" : "README.md";
+	if (linked || blocked) await mkdir(join(lane.path, "data"));
 	const draft = async (text: string) => {
 		await writeFile(join(lane.path, file), text);
 		git(lane.path, "add", file);
@@ -623,28 +624,44 @@ test.each(["finished", "earlier move", "pruned move", "lane with submodule", "pr
 	if (scenario === "sparse") git(lane.path, "sparse-checkout", "set", "--cone", "inside");
 	if (ignored) await writeFile(join(project, ".git", "info", "exclude"), "notes.local\ndata\n");
 	if (linked) await symlink(home, join(lane.path, "data"));
-	if (scenario === "collision") await writeFile(join(lane.path, file), "local");
-	await leaveIsolates(record.id);
+	if (scenario === "collision" || scenario === "busy submodule") await writeFile(join(lane.path, file), "local");
+	if (blocked) {
+		await mkdir(join(lane.path, "data"));
+		await chmod(join(lane.path, "data"), 0);
+	}
+	try { await leaveIsolates(record.id); }
+	finally { if (blocked) await chmod(join(lane.path, "data"), 0o755); }
+	if (scenario === "busy submodule" || scenario === "unmoved submodule") {
+		expect(git(project, "rev-parse", refs.work)).toBe(sent);
+		await expect(remove(record.id)).rejects.toThrow("submodule");
+		expect(catalog.owns(record.id)).toBe(true);
+		expect(git(project, "rev-parse", refs.work)).toBe(sent);
+		expect(git(mirror, "rev-parse", refs.work)).toBe(sent);
+		return;
+	}
 	if (scenario === "read only") {
 		expect(git(project, "rev-parse", refs.work)).toBe(sent);
 		expect(await leftBehind({ root: join(home, "isolates"), channel: record.id, project })).toEqual(new Map());
 		return;
 	}
+	const recovery = refs.head.replace("refs/neuve/agents/", "refs/neuve/snapshots/") + "-sent-" + sent;
+	if (incomplete || scenario === "changed submodule") {
+		const told = await leftBehind({ root: join(home, "isolates"), channel: record.id, project });
+		expect(told.get(ROOT_CONVERSATION_ID)).toContain(recovery);
+		expect(git(project, "rev-parse", recovery)).toBe(sent);
+		expect(git(project, "for-each-ref", refs.work)).toBe("");
+		expect(git(mirror, "for-each-ref", refs.work)).toBe("");
+	}
 	if (scenario === "changed submodule") {
-		const tree = git(project, "rev-parse", `${sent}^{tree}`);
-		git(project, "branch", "unrelated", git(project, ...user, "commit-tree", tree, "-m", "same files without the sent history"));
-		await expect(remove(record.id)).rejects.toThrow("submodule");
-		expect(git(project, "rev-parse", refs.work)).toBe(sent);
+		await writeFile(join(lane.path, file), "finished");
 		git(lane.path, "add", file);
 		git(lane.path, "update-index", "--cacheinfo", `160000,${lane.base},graph`);
-		git(lane.path, ...user, "commit", "-qm", "also update the link");
-		expect(git(lane.path, "rev-parse", "HEAD^{tree}")).toBe(tree);
-		await writeFile(join(lane.path, file), "finished");
-		git(lane.path, ...user, "commit", "-qam", "finish after the link change");
+		git(lane.path, ...user, "commit", "-qm", "land link with a later edit");
 		git(project, "merge", "--ff-only", lane.branch);
 		await remove(record.id);
 		expect(catalog.owns(record.id)).toBe(false);
 		expect(git(project, "rev-parse", "HEAD:graph")).toBe(lane.base);
+		expect(git(project, "show", recovery + ":README.md")).toBe("sent");
 		expect(git(project, "show", "HEAD:README.md")).toBe("finished");
 		expect(git(mirror, "for-each-ref", refs.head, refs.work)).toBe("");
 		return;
@@ -652,11 +669,8 @@ test.each(["finished", "earlier move", "pruned move", "lane with submodule", "pr
 	if (incomplete) {
 		if (linked) expect(await realpath(join(lane.path, "data"))).toBe(home);
 		if (scenario === "collision") expect(await readFile(join(lane.path, file), "utf8")).toBe("local");
-		const told = await leftBehind({ root: join(home, "isolates"), channel: record.id, project });
-		expect(told.get(ROOT_CONVERSATION_ID)).toContain(refs.work);
 		await remove(record.id);
-		const snapshot = refs.head.replace("refs/neuve/agents/", "refs/neuve/snapshots/");
-		expect(git(project, "show", `${snapshot}:${file}`)).toBe("sent");
+		expect(git(project, "show", `${recovery}:${file}`)).toBe("sent");
 		return;
 	}
 	if (!module) {

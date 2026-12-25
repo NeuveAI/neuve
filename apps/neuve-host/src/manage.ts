@@ -19,7 +19,7 @@ import { Connection, hostedAuth, request } from "./client";
 import { frozen } from "./compute";
 import { config } from "./config";
 import { config as host, requireHostedIsolation, settleIsolates } from "./host-config";
-import { chatRefs, clonedFolders, isolateName, mirrorOf, teardown, teardownChannel, type Teardown } from "./isolate";
+import { chatRefs, clonedFolders, isolateName, mirrorOf, sentDraftRef, teardown, teardownChannel, type Teardown } from "./isolate";
 import { channelContainer, cleanupCheck, inventory, prepareVmRemoval } from "./vm-storage";
 import { acquireAgent } from "../../../packages/harness/src/budget/pool.ts";
 import { forkLane } from "./fork-origin";
@@ -229,11 +229,9 @@ async function roomForDraft(cwd: string, sent: string, draft: string) {
 		let path = cwd;
 		for (const part of file.split("/")) {
 			path = join(path, part);
-			const entry = await lstat(path).catch((error: NodeJS.ErrnoException) => {
-				if (error.code !== "ENOENT") throw error;
-			});
-			if (!entry) break;
-			if (!entry.isDirectory() || path === join(cwd, file)) return false;
+			const entry = await lstat(path).catch((error: NodeJS.ErrnoException) => error.code === "ENOENT" ? undefined : null);
+			if (entry === undefined) break;
+			if (!entry?.isDirectory() || path === join(cwd, file)) return false;
 		}
 	}
 	return true;
@@ -276,15 +274,16 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 		const at = await git(cwd, ["rev-parse", "HEAD"]);
 		const draft = await commit(work);
 		const current = at.stdout.trim() === sent && draft && await commit(`${draft}^`) === sent;
-		// Retire only the exact draft restored here. A later send must still be checked against the project.
+		// A successful restore can skip sparse paths or leave a new file ignored by the host.
 		if (current) {
-			if (!await roomForDraft(cwd, sent, draft)) { kept("a new draft file could replace work on the host"); continue; }
-			const restored = await git(cwd, ["restore", `--source=${draft}`, "--worktree", "--", "."]);
-			// A successful restore can skip sparse paths or leave a new file ignored by the host.
-			if (restored.status !== 0 || await laneTree(cwd).catch(() => "") !== await saveGit(cwd, ["rev-parse", `${draft}^{tree}`])) {
-				kept("the lane cannot save the full draft");
-				continue;
+			const restored = await roomForDraft(cwd, sent, draft) && (await git(cwd, ["restore", `--source=${draft}`, "--worktree", "--", "."])).status === 0;
+			if (!restored || await laneTree(cwd).catch(() => "") !== await saveGit(cwd, ["rev-parse", `${draft}^{tree}`])) {
+				const ref = sentDraftRef(id, chat, cwd, draft);
+				const saved = await git(record.project, ["update-ref", "--no-deref", ref, draft, ""]);
+				if (saved.status !== 0 && await commit(ref) !== draft) { kept("the full draft could not be saved"); continue; }
+				log("info", "isolate.left.saved", { channel: id, chat, path: cwd, ref });
 			}
+			// Retire exactly the work the lane or its separate recovery ref now holds.
 			const mirror = mirrorOf(join(config.home, "isolates"), record.project, channelContainer(record), isolateName(id, chat));
 			const drop = ["update-ref", "--no-deref", "-d", work, draft] as const;
 			if (!existsSync(mirror) || (await git(mirror, drop)).status === 0) await git(record.project, drop);
