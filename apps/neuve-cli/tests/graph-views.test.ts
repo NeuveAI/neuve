@@ -3,7 +3,7 @@
 // link; a planted folder must never be deleted; an ended view is unregistered in the repository it
 // belongs to before it goes; and every level is removed once empty. The cases run at
 // the temporary folder; the same checks guard the folder at a volume's top.
-import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { existsSync } from "node:fs";
 import {
   chmod,
@@ -236,6 +236,69 @@ test("cleaning up views keeps the staged work of a worktree moved outside Git", 
   git("worktree", "repair", after);
   const staged = Bun.spawnSync(["git", "-C", after, "show", ":staged.txt"]);
   expect(staged.stdout.toString()).toBe("only copy");
+});
+
+// Why: Git's removal reads every registration, so it fails when another view's removal crosses it.
+// The run folder is the only record of a view left registered: it must outlast a failed cleanup,
+// and must not outlast the repository.
+test("a view Git fails to remove is tried again, and its folder stays until it is unregistered", async () => {
+  const { repo, git } = await repository("repo");
+  // The next `failing` removals exit as Git does when another view's removal crosses them.
+  let failing = 0;
+  const realSpawn = Bun.spawn;
+  const spawn = spyOn(Bun, "spawn").mockImplementation(((
+    argv: string[],
+    options: Parameters<typeof realSpawn>[1],
+  ) => {
+    const fails = argv.includes("remove") && failing > 0;
+    if (fails) failing--;
+    return realSpawn(fails ? ["sh", "-c", "exit 128"] : argv, options);
+  }) as typeof Bun.spawn);
+  const registered = (folder: string) =>
+    git("worktree", "list", "--porcelain").includes(folder);
+  const used = async () => {
+    const views = await viewFolder(repo);
+    if (views === undefined) throw new Error("no view folder");
+    git("worktree", "add", "-q", "--detach", join(views.parent, "view"));
+    return views;
+  };
+  try {
+    // One failure: the second try clears it, for a release and for an ended use.
+    const own = await used();
+    failing = 1;
+    await own.release();
+    expect(failing).toBe(0);
+    expect([registered(own.parent), existsSync(own.parent)]).toEqual([
+      false,
+      false,
+    ]);
+    const ended = endedView(repo);
+    failing = 1;
+    await (await viewFolder(repo))?.release();
+    expect(failing).toBe(0);
+    expect([registered(ended), existsSync(ended)]).toEqual([false, false]);
+    // Both tries fail: the folder stays, and the next use clears it.
+    const stuck = await used();
+    failing = 2;
+    await stuck.release();
+    expect([registered(stuck.parent), existsSync(stuck.parent)]).toEqual([
+      true,
+      true,
+    ]);
+    await (await viewFolder(repo))?.release();
+    expect([registered(stuck.parent), existsSync(stuck.parent)]).toEqual([
+      false,
+      false,
+    ]);
+    // A folder where the repository was: nothing can be unregistered, so the ended use goes.
+    const orphan = endedView(repo);
+    await rm(join(repo, ".git"), { recursive: true });
+    const other = await repository("other");
+    await (await viewFolder(other.repo))?.release();
+    expect(existsSync(orphan)).toBe(false);
+  } finally {
+    spawn.mockRestore();
+  }
 });
 
 // Why: a use that ends removes each of our levels once empty, and another use may be starting in
