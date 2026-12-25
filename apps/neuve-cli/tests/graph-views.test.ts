@@ -12,6 +12,7 @@ import {
   mkdtemp,
   readFile,
   realpath,
+  rename,
   rm,
   symlink,
   writeFile,
@@ -191,6 +192,50 @@ test("an ended view of another repository is unregistered there before it goes; 
   expect(existsSync(again)).toBe(false);
   expect(a.git("worktree", "list", "--porcelain")).toContain(heldView);
   await held.release();
+});
+
+// Why: a worktree moved outside Git keeps what its person staged only in its registration, which
+// looks as abandoned as a view's. Cleaning up a view must take the view's registration, in whatever
+// state the ended use left it, and no other.
+test("cleaning up views keeps the staged work of a worktree moved outside Git", async () => {
+  const { repo, git } = await repository("repo");
+  const before = join(root, "before");
+  const after = join(root, "after");
+  git("worktree", "add", "-q", "--detach", before);
+  await writeFile(join(before, "staged.txt"), "only copy");
+  Bun.spawnSync(["git", "-C", before, "add", "staged.txt"]);
+  await rm(join(before, "staged.txt"));
+  await rename(before, after);
+  const states: Record<string, (view: string) => unknown> = {
+    whole: () => undefined,
+    "without its .git": (view) => rm(join(view, ".git")),
+    "without its folder": (view) => rm(view, { recursive: true }),
+    "locked by a killed add": (view) =>
+      git("worktree", "lock", "--reason", "initializing", view),
+  };
+  for (const [state, leave] of Object.entries(states)) {
+    const ended = endedView(repo);
+    const view = join(ended, "neuve-graph-client-x", "source", "view");
+    expect(git("worktree", "list", "--porcelain")).toContain(view);
+    await leave(view);
+    const next = await viewFolder(repo);
+    expect({
+      state,
+      folder: existsSync(ended),
+      registered: git("worktree", "list", "--porcelain").includes(view),
+    }).toEqual({ state, folder: false, registered: false });
+    await next?.release();
+  }
+  // A release takes a view its use left behind.
+  const own = await viewFolder(repo);
+  if (own === undefined) throw new Error("no view folder");
+  git("worktree", "add", "-q", "--detach", join(own.parent, "view"));
+  await own.release();
+  expect(existsSync(own.parent)).toBe(false);
+  expect(git("worktree", "list", "--porcelain")).not.toContain(own.parent);
+  git("worktree", "repair", after);
+  const staged = Bun.spawnSync(["git", "-C", after, "show", ":staged.txt"]);
+  expect(staged.stdout.toString()).toBe("only copy");
 });
 
 // Why: a use that ends removes each of our levels once empty, and another use may be starting in

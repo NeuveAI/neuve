@@ -3140,77 +3140,73 @@ const outcome = async <Value>(
   }
 };
 
+/**
+ * Removes the isolated view, its registration in `repository` and `temporaryRoot`. No other
+ * worktree's registration is touched: a missing folder's can hold the only copy of a person's
+ * staged work. Git's removal fails when another view's crosses it, or when the view is incomplete,
+ * so a failed one runs once more with the view's folder gone. It rejects if the registration is
+ * still there, or, for a view that was added, can't be shown to be gone.
+ */
 const cleanupView = async (
   repository: string,
   view: string,
   temporaryRoot: string,
   cwd: string,
   recorder: Recorder,
-  removalFailureIsError = true,
+  viewAdded: boolean,
 ): Promise<void> => {
   const failures: unknown[] = [];
-  let recoveryRequired = false;
-  try {
-    const removal = await command(
-      ["git", "-C", repository, "worktree", "remove", "--force", view],
-      cwd,
-      "worktree_remove",
-      recorder,
-      { ignoreAbort: true },
-    );
-    if (removal.exitCode !== 0) {
-      recoveryRequired = true;
-      if (removalFailureIsError) {
-        try {
-          successfulText(removal, "Git isolated view removal");
-        } catch (error) {
-          failures.push(error);
-        }
-      }
+  /** Why Git's removal failed; undefined once it succeeds. */
+  const removalError = async (): Promise<unknown> => {
+    try {
+      successfulText(
+        await command(
+          [
+            "git",
+            "-C",
+            repository,
+            "worktree",
+            "remove",
+            "--force",
+            "--force",
+            view,
+          ],
+          cwd,
+          "worktree_remove",
+          recorder,
+          { ignoreAbort: true },
+        ),
+        "Git isolated view removal",
+      );
+      return undefined;
+    } catch (error) {
+      return error;
     }
-  } catch (error) {
-    recoveryRequired = true;
-    if (removalFailureIsError) failures.push(error);
-  }
-  if (recoveryRequired) {
-    const failuresBeforeRecovery = failures.length;
+  };
+  if ((await removalError()) !== undefined) {
     const gitFile = await readFile(join(view, ".git"), "utf8").catch(() => "");
-    const registration = /^gitdir: ([^\0\r\n]+)\r?\n?$/.exec(gitFile)?.[1];
+    const gitdir = /^gitdir: ([^\0\r\n]+)\r?\n?$/.exec(gitFile)?.[1];
     const realView = await realpath(view).catch(() => undefined);
     try {
       await rm(view, { recursive: true, force: true });
     } catch (error) {
       failures.push(error);
     }
-    try {
-      successfulText(
-        await command(
-          ["git", "-C", repository, "worktree", "prune"],
-          cwd,
-          "worktree_prune",
-          recorder,
-          { ignoreAbort: true },
-        ),
-        "Git worktree cleanup recovery",
-      );
-    } catch (error) {
-      failures.push(error);
-    }
-    if (
-      failures.length === failuresBeforeRecovery &&
-      registration !== undefined &&
-      realView !== undefined
-    ) {
-      try {
-        await lstat(resolve(realView, registration));
-      } catch (error) {
-        if (
-          error instanceof Error &&
-          "code" in error &&
-          error.code === "ENOENT"
-        )
-          failures.length = 0;
-      }
+    const error = await removalError();
+    if (error !== undefined) {
+      const registered =
+        gitdir === undefined || realView === undefined
+          ? viewAdded
+          : await lstat(resolve(realView, gitdir)).then(
+              () => true,
+              (missing: unknown) =>
+                !(
+                  missing instanceof Error &&
+                  "code" in missing &&
+                  missing.code === "ENOENT"
+                ),
+            );
+      if (registered) failures.push(error);
     }
   }
   try {

@@ -235,6 +235,26 @@ const worktreesOf = async (repository: string) =>
     .map((line) => line.slice("worktree ".length));
 
 /**
+ * Removes the views under `folder` from disk and from the worktrees `repository` has registered.
+ * Every other registration stays, a missing folder's too: it can hold the only copy of a person's
+ * staged work. Git refuses a view that has lost its `.git`, so each folder goes first; the second
+ * `--force` takes a view left locked by a `worktree add` that was killed.
+ */
+const removeViews = async (repository: string, folder: string) => {
+  for (const worktree of await worktreesOf(repository))
+    if (inside(worktree, folder)) {
+      await rm(worktree, { recursive: true, force: true });
+      await git(repository, [
+        "worktree",
+        "remove",
+        "--force",
+        "--force",
+        worktree,
+      ]);
+    }
+};
+
+/**
  * Removes the folders of ended uses under `base`: a real `run-*` folder with its lock file and its
  * owner record, whose lock is free. Its view is unregistered first, in the repository it belongs
  * to, then the folder goes. A folder still held, or one missing either file, is left alone.
@@ -258,12 +278,8 @@ const pruneEnded = async (base: string) => {
     if (lock._tag === "Failure" || lock.success === undefined) continue;
     try {
       // A repository that is gone has nothing left to unregister.
-      if ((await lstat(owner).catch(() => undefined)) !== undefined) {
-        for (const worktree of await worktreesOf(owner))
-          if (inside(worktree, folder))
-            await git(owner, ["worktree", "remove", "--force", worktree]);
-        await git(owner, ["worktree", "prune"]);
-      }
+      if ((await lstat(owner).catch(() => undefined)) !== undefined)
+        await removeViews(owner, folder);
       await rm(folder, { recursive: true, force: true });
     } finally {
       lock.success.close();
@@ -304,9 +320,9 @@ export const viewFolder = async (repository: string) => {
     parent: folder,
     store: chosen.store,
     release: async () => {
+      await removeViews(repo, folder);
       lock.close();
       await rm(folder, { recursive: true, force: true });
-      await git(repo, ["worktree", "prune"]);
       await removeEmptyLevels(chosen.levels);
     },
   };
