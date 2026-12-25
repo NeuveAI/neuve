@@ -24,7 +24,7 @@ import { Scheduler, type Request } from "../../../packages/harness/src/budget/sc
 import { answerNeuve, neuveAdmission } from "../src/isolate-neuve";
 import { config } from "../src/host-config";
 import * as runtimes from "../src/isolate-runtime";
-import { type Arrival, agentName, chatRefs, cloneScript, isolateName, isolates, leftBehind, planRecovery, OUTBOX_SCRIPT, snapshotScript, teardown, teardownChannel } from "../src/isolate";
+import { type Arrival, agentName, chatRefs, cloneScript, isolateName, isolates, leftBehind, planRecovery, OUTBOX_SCRIPT, snapshotScript, teardown, teardownChannel, WORK_SCRIPT } from "../src/isolate";
 import { MAX_LINE } from "../src/isolate-wire";
 import { bringIn, forwardOutbox, pushedLine } from "../src/arrivals";
 import { pushNotes } from "../src/push-notes";
@@ -2292,6 +2292,42 @@ test.each(["unstaged", "staged"])("teardown saves a file replaced by a folder an
 		expect(git(folder, "ls-tree", saved, "--", "cfg")).toStartWith("120000 ");
 		expect(git(folder, "show", saved + ":cfg")).toBe("tool");
 		await set.close();
+	});
+});
+
+test.each(["", "touch graph/.DS_Store", "mkdir graph/node_modules && touch graph/node_modules/pkg", "mkdir graph/build", "touch graph/out.log"])("an uninitialized submodule keeps its link during sends and cleanup (%s)", async command => {
+	await fixture(async ({ root, folder }) => {
+		const { git } = await project(root, folder);
+		const link = submodule(git, folder, "different");
+		const copy = join(folder, "..", "copy");
+		git(folder, "clone", "-q", "--no-recurse-submodules", folder, copy);
+		await writeFile(join(copy, ".git/info/exclude"), ".DS_Store\nnode_modules/\n");
+		expect(Bun.spawnSync(["sh", "-ec", command], { cwd: copy }).exitCode).toBe(0);
+		for (const script of [WORK_SCRIPT, snapshotScript(true), snapshotScript(false)]) {
+			const result = Bun.spawnSync(["sh", "-c", script, "snapshot", copy, join(folder, ".git")]);
+			expect(result.exitCode).toBe(0);
+			const snapshot = result.stdout.toString().trimEnd().split("\n").at(-1)!;
+			expect(git(copy, "rev-parse", snapshot + ":graph")).toBe(link);
+		}
+	});
+});
+
+test.each(["--sparse-index", "--no-sparse-index"])("a pending index cannot restore a discarded file outside the sparse selection (%s)", async mode => {
+	await fixture(async ({ root, folder }) => {
+		const { git } = await project(root, folder);
+		const command = [
+			"mkdir inside outside && echo base > outside/base && echo 'data*' > .gitignore && git add outside .gitignore && git commit -qm base",
+			"git sparse-checkout set --cone " + mode + " inside && mkdir -p outside",
+			"echo discard > outside/data1 && echo discard > outside/data2 && echo save > outside/data3 && cp .git/index .git/index.lock",
+			"GIT_INDEX_FILE=.git/index.lock git add -f --sparse outside/data1 outside/data3 && GIT_INDEX_FILE=.git/index.lock git add -f -N --sparse outside/data2",
+			"rm outside/data1 outside/data2",
+		].join(" && ");
+		expect(Bun.spawnSync(["sh", "-ec", command], { cwd: folder }).exitCode).toBe(0);
+		const result = Bun.spawnSync(["sh", "-c", snapshotScript(false), "snapshot", folder, join(folder, ".git")]);
+		expect(result.exitCode).toBe(0);
+		const snapshot = result.stdout.toString().trimEnd().split("\n").at(-1)!;
+		expect(git(folder, "ls-tree", "--name-only", snapshot, "--", "outside/")).toBe("outside/base\noutside/data3");
+		expect(git(folder, "show", snapshot + ":outside/data3")).toBe("save");
 	});
 });
 
