@@ -25,13 +25,25 @@ import { allocated, diskKey } from "./vm-storage";
 export async function hiddenEdits(path: string) {
 	const files = await git(path, ["ls-files", "-v", "-z", "--sparse"]);
 	if (files.status !== 0) return "Git could not check the worktree index, so the worktree was kept.";
+	const absent: string[] = [];
+	const kept = (file: string | undefined, flag = "skip-worktree") => `Git may be hiding edits to ${file}. Check the ${flag} flag before cleanup.`;
 	for (const [, tag, file] of files.stdout.matchAll(/(?:^|\0)([a-zS]) ([^\0]+)/g)) {
 		if (tag === "S" && file && !file.includes("\uFFFD")) {
 			const omitted = await lstat(join(path, file)).then(() => false, error => error.code === "ENOENT");
-			if (omitted) continue;
+			if (omitted) {
+				absent.push(file);
+				continue;
+			}
 		}
-		return `Git may be hiding edits to ${file}. Check the ${tag === "S" ? "skip-worktree" : "assume-unchanged"} flag before cleanup.`;
+		return kept(file, tag === "S" ? "skip-worktree" : "assume-unchanged");
 	}
+	if (!absent.length) return;
+	// Git retains patterns after sparse checkout is disabled. A manual flag can hide a deletion inside the selection.
+	const sparse = await git(path, ["config", "--bool", "core.sparseCheckout"]);
+	if (sparse.status !== 0 || sparse.stdout.trim() !== "true") return kept(absent[0]);
+	const included = await git(path, ["sparse-checkout", "check-rules", "-z"], [], undefined, undefined, absent.join("\0") + "\0");
+	if (included.status !== 0) return kept(absent[0]);
+	if (included.stdout) return kept(included.stdout.split("\0", 1)[0]);
 }
 
 /** Storage cleanup and plan merges both leave a checkout that Git cannot remove safely. */
@@ -64,6 +76,8 @@ export async function pruneMerged(env: ExecutionEnv, path: string, branch: strin
 			const registration = (await gitWorktrees(project)).find(tree => tree.path === path);
 			if (!registration) return { status: 0, stdout: "", stderr: "" };
 			if (registration.branch !== branch || registration.locked) throw new Error("The plan’s worktree registration changed or is locked.");
+			// A disconnected drive is not evidence that a plan’s checkout was deleted.
+			await realpath(dirname(path));
 			await checkMissingWorktree(env, path, branch, BACKGROUND_CONTEXT);
 		} else await checkRemoval(project, path, branch);
 		return await git(project, ["worktree", "remove", "--", path], ["status.showUntrackedFiles=normal"]);

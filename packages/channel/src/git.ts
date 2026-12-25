@@ -50,9 +50,11 @@ export async function git(
 	env: ExecutionEnv,
 	args: GitCommand,
 	context: Context,
-	options: { cwd?: string; ok?: number[]; quiet?: boolean; input?: string } = {},
+	options: { cwd?: string; gitDir?: string; ok?: number[]; quiet?: boolean; input?: string } = {},
 ): Promise<string> {
-	const command = gitArgs(args).map(quote).join(" ");
+	const argv = gitArgs(args);
+	if (options.gitDir) argv.unshift(`--git-dir=${options.gitDir}`);
+	const command = argv.map(quote).join(" ");
 	const shell = `GIT_LITERAL_PATHSPECS=1 GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 git ${command}${options.quiet ? " 2>/dev/null" : ""}`;
 	let output = "";
 	// ExecutionEnv has no stdin option. Keep NUL-delimited paths out of the shell command and its argument limit.

@@ -385,7 +385,7 @@ test("Plan can read its existing snapshot and keep its Diff base after archive",
 	await watch.stop();
 });
 
-test("reopening a moved worktree leaves its staged version available for Git repair", async () => {
+test("putting a moved worktree back reopens the lane with both versions of its file", async () => {
 	const { fixture } = await setup();
 	const { project, lanes } = fixture;
 	const place = { project, lanes, name: "one", env: (dir: string) => scratchEnv(dir, fixture.root) };
@@ -395,20 +395,57 @@ test("reopening a moved worktree leaves its staged version available for Git rep
 	await writeFile(join(path, "README.md"), "edited again");
 	const moved = path + "-moved";
 	await rename(path, moved);
-	await expect(buildWorktree(place, "draft", context, undefined, { path })).rejects.toThrow("git worktree repair");
-	git(project, "worktree", "repair", moved);
-	expect(git(moved, "branch", "--show-current").trim()).toBe(branch);
-	expect(git(moved, "show", ":README.md")).toBe("staged");
-	expect(await readFile(join(moved, "README.md"), "utf8")).toBe("edited again");
+	const reopen = () => buildWorktree(place, "draft", context, undefined, { path });
+	await expect(reopen()).rejects.toThrow("move it back");
+	await rename(moved, path);
+	expect(await reopen()).toMatchObject({ path, branch });
+	expect(git(path, "show", ":README.md")).toBe("staged");
+	expect(await readFile(join(path, "README.md"), "utf8")).toBe("edited again");
 });
 
-test("a later turn restores a chat lane deleted outside Git", async () => {
+test("a clean lane reopens from a linked project with explicit bare repositories", async () => {
+	const { fixture } = await setup();
+	const { root, lanes } = fixture;
+	const bare = join(root, "origin.git"), project = join(root, "linked");
+	git(root, "clone", "-q", "--bare", fixture.project, bare);
+	git(bare, "worktree", "add", "-q", "-b", "linked", project);
+	const place = { project, lanes, name: "one", env: (dir: string) => scratchEnv(dir, root) };
+	const { path, branch } = await buildWorktree(place, "draft", context);
+	await rm(path, { recursive: true });
+	const previous = process.env.GIT_CONFIG_GLOBAL;
+	const config = join(root, "explicit.gitconfig");
+	await writeFile(config, "[safe]\n\tbareRepository = explicit\n");
+	process.env.GIT_CONFIG_GLOBAL = config;
+	try {
+		expect(await buildWorktree(place, "draft", context, undefined, { path })).toMatchObject({ path, branch });
+	} finally {
+		if (previous === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+		else process.env.GIT_CONFIG_GLOBAL = previous;
+	}
+});
+
+test("a deleted worktree with staged work waits for a decision before reopening", async () => {
+	const { fixture } = await setup();
+	const { project, lanes } = fixture;
+	const place = { project, lanes, name: "one", env: (dir: string) => scratchEnv(dir, fixture.root) };
+	const { path, branch } = await buildWorktree(place, "draft", context);
+	await writeFile(join(path, "README.md"), "staged");
+	git(path, "add", "README.md");
+	await rm(path, { recursive: true });
+	const reopen = () => buildWorktree(place, "draft", context, undefined, { path });
+	await expect(reopen()).rejects.toThrow("git worktree remove");
+	expect(git(project, "worktree", "list", "--porcelain")).toContain(`worktree ${path}\n`);
+	git(project, "worktree", "remove", "--", path);
+	expect(await reopen()).toMatchObject({ path, branch });
+});
+
+test.each(["lane", "parent"])("a later turn restores a chat after deleting its %s outside Git", async what => {
 	const run = await setup(), { fixture } = run;
 	fixture.script(fauxAssistantMessage("Placed"));
 	await ask(fixture);
 	const path = join(fixture.lanes, `chat-${ROOT_CONVERSATION_ID}`);
 	const head = git(path, "rev-parse", "HEAD");
-	await rm(path, { recursive: true, force: true });
+	await rm(what === "lane" ? path : fixture.lanes, { recursive: true, force: true });
 	fixture.script(shell("pwd > restored.txt"), fauxAssistantMessage("Restored"));
 	await ask(fixture);
 	expect(await readFile(join(path, "restored.txt"), "utf8")).toBe(`${path}\n`);

@@ -254,6 +254,27 @@ test("purging a sparse worktree saves a deletion without deleting the omitted si
 	expect(git(record.project, "ls-tree", "-r", "--name-only", `refs/neuve/snapshots/${branch}`, "--", "outside")).toBe("outside/b");
 });
 
+test.each(["plain", "sparse", "disabled"])("cleanup keeps a deletion hidden by a manual skip-worktree flag (%s)", async mode => {
+	const { record } = await local();
+	const { path } = owned(record);
+	if (mode === "sparse") git(path, "sparse-checkout", "set", "--cone", "--sparse-index", "inside");
+	if (mode === "disabled") {
+		git(path, "sparse-checkout", "set", "--no-cone", "/other");
+		git(path, "sparse-checkout", "disable");
+	}
+	git(path, "update-index", "--skip-worktree", "README.md");
+	await rm(join(path, "README.md"));
+	expect(git(path, "status", "--porcelain")).toBe("");
+	const { key } = (await mapped()).worktrees[0]!;
+	for (const action of ["prune", "purge"] as const) {
+		const result = await cleanup([key], action);
+		expect(result.removed).toBe(0);
+		expect(result.kept[0]?.reason).toContain("skip-worktree");
+	}
+	git(path, "update-index", "--no-skip-worktree", "README.md");
+	expect(git(path, "status", "--porcelain")).toBe("D README.md");
+});
+
 test("a clean sparse checkout without the omitted files can be pruned", async () => {
 	const { record } = await local();
 	const { path } = owned(record);

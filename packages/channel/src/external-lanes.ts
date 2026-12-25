@@ -1,4 +1,4 @@
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import type { Context } from "@earendil-works/chord";
 import {
 	configure,
@@ -7,11 +7,11 @@ import {
 	type Extension,
 	LiveDoc,
 } from "@earendil-works/pi-durable";
-import { type ExecutionEnv, getOrThrow } from "@earendil-works/pi-durable/env";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 
 import { z } from "zod";
 import { BuildsDoc } from "./build";
-import { git, type GitCommand } from "./git";
+import { git, type GitCommand, quote } from "./git";
 import { digest } from "./requests";
 import {
 	checkWorkLaneName,
@@ -162,21 +162,22 @@ export async function restoreDraft(run: (args: GitCommand, input?: string) => Pr
 
 /** A folder moved outside Git can leave the only copy of staged work in its old registration. */
 export async function checkMissingWorktree(env: ExecutionEnv, path: string, branch: string, context: Context) {
-	const kept = new Error(`Git still holds work or cannot verify the missing worktree at ${path}. If it moved, run git worktree repair on its new folder before retrying.`);
-	if (getOrThrow(await env.fileInfo(dirname(path), context)).kind !== "directory") throw kept;
+	const kept = new Error(`Git may still hold staged work for ${path}. If you moved the folder, move it back there. If its drive is disconnected, reconnect it. Only if you deleted the folder and no longer need its staged work, run git worktree remove -- ${quote(path)} in the project and retry.`);
 	const root = (await git(env, ["rev-parse", "--path-format=absolute", "--git-path", "worktrees"], context)).replace(/\n$/, "");
-	for (const entry of getOrThrow(await env.listDir(root, context))) {
+	const entries = await env.listDir(root, context);
+	if (!entries.ok) throw kept;
+	for (const entry of entries.value) {
 		if (entry.kind !== "directory") continue;
 		// Git can suffix a repeated folder name. Its backlink identifies the registration even for relative worktrees.
-		const cwd = join(root, entry.name);
-		const link = await env.readTextFile(join(cwd, "gitdir"), context);
-		if (!link.ok || resolve(cwd, link.value.replace(/\n$/, "")) !== join(path, ".git")) continue;
-		const state = getOrThrow(await env.listDir(cwd, context));
-		if (!state.some(file => file.name === "index" && file.kind === "file")) throw kept;
+		const gitDir = join(root, entry.name);
+		const link = await env.readTextFile(join(gitDir, "gitdir"), context);
+		if (!link.ok || resolve(gitDir, link.value.replace(/\n$/, "")) !== join(path, ".git")) continue;
+		const state = await env.listDir(gitDir, context);
+		if (!state.ok || !state.value.some(file => file.name === "index" && file.kind === "file")) throw kept;
 		const pending = ["locked", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "sequencer", "rebase-apply", "rebase-merge"];
-		if (state.some(({ name }) => name.endsWith(".lock") || pending.includes(name))) throw kept;
-		if ((await git(env, ["symbolic-ref", "--quiet", "HEAD"], context, { cwd })).trim() !== `refs/heads/${branch}`) throw kept;
-		await git(env, ["diff-index", "--cached", "--quiet", "--no-ext-diff", "--ignore-submodules=none", "HEAD", "--"], context, { cwd }).catch(() => { throw kept; });
+		if (state.value.some(({ name }) => name.endsWith(".lock") || pending.includes(name))) throw kept;
+		if ((await git(env, ["symbolic-ref", "--quiet", "HEAD"], context, { gitDir }).catch(() => "")).trim() !== `refs/heads/${branch}`) throw kept;
+		await git(env, ["diff-index", "--cached", "--quiet", "--no-ext-diff", "--ignore-submodules=none", "HEAD", "--"], context, { gitDir }).catch(() => { throw kept; });
 		return;
 	}
 	throw kept;
