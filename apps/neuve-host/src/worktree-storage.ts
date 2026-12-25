@@ -42,7 +42,7 @@ export async function hiddenEdits(path: string) {
 	const sparse = await git(path, ["config", "--bool", "core.sparseCheckout"]);
 	if (sparse.status !== 0 || sparse.stdout.trim() !== "true") return kept(absent[0]);
 	const included = await git(path, ["sparse-checkout", "check-rules", "-z"], [], undefined, undefined, absent.join("\0") + "\0");
-	if (included.status !== 0) return "Git could not check the sparse selection. Update Git or run git sparse-checkout disable in this worktree to restore the omitted files, then retry.";
+	if (included.status !== 0) return "Git could not check the sparse selection. Repair the rules or update Git. Clear skip-worktree on any deletion you want to keep. Run git sparse-checkout disable in this worktree only to restore all skipped files, including files you deleted.";
 	if (included.stdout) return kept(included.stdout.split("\0", 1)[0]);
 }
 

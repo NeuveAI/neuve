@@ -275,8 +275,8 @@ test.each(["plain", "sparse", "disabled"])("cleanup keeps a deletion hidden by a
 	expect(git(path, "status", "--porcelain")).toBe("D README.md");
 });
 
-test.each(["active rules", "older Git"])("a clean sparse checkout without the omitted files can be pruned (%s)", async mode => {
-	const { record, root } = await local();
+test.each(["active rules", "missing rules"])("cleanup of a sparse checkout (%s)", async mode => {
+	const { record } = await local();
 	const { path } = owned(record);
 	await mkdir(join(path, "outside"));
 	await writeFile(join(path, "outside", "note"), "tracked");
@@ -285,30 +285,23 @@ test.each(["active rules", "older Git"])("a clean sparse checkout without the om
 	git(path, "sparse-checkout", "set", "--cone", "--sparse-index", "inside");
 	expect(existsSync(join(path, "outside", "note"))).toBe(false);
 	const { key } = (await mapped()).worktrees[0]!;
-	if (mode === "older Git") {
-		const bin = join(root, "bin");
-		await mkdir(bin);
-		await writeFile(join(bin, "git"), `#!/bin/sh
-case " $* " in *" sparse-checkout check-rules "*) exit 129;; esac
-exec "${Bun.which("git")}" "$@"
-`, { mode: 0o755 });
-		const previous = process.env.PATH;
-		process.env.PATH = `${bin}:${previous}`;
-		try {
-			const result = await cleanup([key]);
-			expect(result.removed).toBe(0);
-			expect(result.kept[0]?.reason).toContain("git sparse-checkout disable");
-			await expect(remove(record.id)).rejects.toThrow("git sparse-checkout disable");
-			git(path, "sparse-checkout", "disable");
-			expect(await readFile(join(path, "outside", "note"), "utf8")).toBe("tracked");
-			await remove(record.id);
-			expect(catalog.owns(record.id)).toBe(false);
-		} finally {
-			process.env.PATH = previous;
-		}
+	if (mode === "active rules") {
+		expect((await cleanup([key])).removed).toBe(1);
 		return;
 	}
-	expect((await cleanup([key])).removed).toBe(1);
+	git(path, "update-index", "--skip-worktree", "README.md");
+	await rm(join(path, "README.md"));
+	await rm(git(path, "rev-parse", "--path-format=absolute", "--git-path", "info/sparse-checkout"));
+	const result = await cleanup([key]);
+	expect(result.removed).toBe(0);
+	expect(result.kept[0]?.reason).toContain("including files you deleted");
+	await expect(remove(record.id)).rejects.toThrow("git sparse-checkout disable");
+	git(path, "update-index", "--no-skip-worktree", "--", "README.md");
+	git(path, "sparse-checkout", "disable");
+	expect(await readFile(join(path, "outside", "note"), "utf8")).toBe("tracked");
+	expect(git(path, "status", "--porcelain")).toBe("D README.md");
+	await remove(record.id);
+	expect(catalog.owns(record.id)).toBe(false);
 });
 
 for (const flag of ["skip-worktree", "assume-unchanged"]) test(`cleanup keeps tracked edits hidden by ${flag}`, async () => {
