@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/isolates.yml"
+      - ".github/actions/kata/action.yml"
       - "apps/neuve-*/src/isolate*.ts"
       - "apps/neuve-host/src/vm-*.ts"
       - "apps/neuve-host/src/storage-folder.ts"
@@ -71,21 +72,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.4"
-      - name: Register Kata with the disposable runner's Docker Engine
-        working-directory: ${{ runner.temp }}
-        run: |
-          set -euo pipefail
-          test -c /dev/kvm
-          curl -fsSL --retry 3 -o kata.tar.zst https://github.com/kata-containers/kata-containers/releases/download/4.4.0/kata-static-4.4.0-amd64.tar.zst
-          echo "ccbc0cbc591089d0c57012b78da64b23ef43e0bac0f869dc7bfebe8588c33986  kata.tar.zst" | sha256sum --check
-          sudo tar -xf kata.tar.zst -C /
-          rm kata.tar.zst
-          if sudo test -f /etc/docker/daemon.json; then sudo cat /etc/docker/daemon.json; else echo '{}'; fi > daemon.json
-          jq '.runtimes.kata = {
-            runtimeType: "/opt/kata/runtime-rs/bin/containerd-shim-kata-v2",
-            options: {ConfigPath: "/opt/kata/share/defaults/kata-containers/runtime-rs/configuration-qemu-runtime-rs.toml"}
-          }' daemon.json | sudo tee /etc/docker/daemon.json >/dev/null
-          sudo systemctl restart docker
+      - uses: ./.github/actions/kata
       - run: bun --no-env-file install --frozen-lockfile
       - name: Boot real chat VMs, exchange work and resume after idle
         env:

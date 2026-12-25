@@ -419,9 +419,14 @@ jobs:
         run: |
           docker run --rm -v "$RUNNER_TEMP/releases:/releases:ro" -v "$PWD/scripts/install.sh:/install.sh:ro" \
             -v "$PWD/tests/release:/tests:ro" amazonlinux:2023 bash /tests/linux-install.sh
+      - uses: ./.github/actions/kata
+        if: matrix.shard == 'workspace' && runner.arch == 'X64'
       - name: Run the installed workspace with a private Secret Service
         if: matrix.shard == 'workspace'
+        env:
+          NEUVE_TEST_MICROVM: ${{ runner.arch == 'X64' && '1' || '' }}
         run: |
+          if test -c /dev/kvm; then echo "Linux $(uname -m) has /dev/kvm"; else echo "Linux $(uname -m) has no /dev/kvm"; fi
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends dbus-user-session gnome-keyring libsecret-1-0
           dbus-run-session -- bash -eu <<'SH'
