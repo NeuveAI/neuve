@@ -152,7 +152,8 @@ const realGit = () => Bun.spawnSync([${JSON.stringify(realGit)}, ...args], {
   stdin: "inherit", stdout: "inherit", stderr: "inherit",
 }).exitCode ?? 1;
 const [command, action] = args.slice(args.indexOf("-C") + 2);
-if (command !== "worktree" || action !== "remove") process.exit(realGit());
+// A removal whose view is already gone is the retry, which nothing crosses.
+if (command !== "worktree" || action !== "remove" || !existsSync(args.at(-1))) process.exit(realGit());
 
 const [firstView, secondView] = ${JSON.stringify(viewFiles)}.map((file) => readFileSync(file, "utf8"));
 const firstRemoved = ${JSON.stringify(firstRemoved)};

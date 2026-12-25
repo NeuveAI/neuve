@@ -832,7 +832,6 @@ export type GraphCommandStage =
   | "index"
   | "query"
   | "worktree_remove"
-  | "worktree_prune"
   | "cache_declare"
   | `relationship:${string}:resolution`
   | `relationship:${string}:observation`
