@@ -195,6 +195,46 @@ test("prune leaves a worktree draft and only a confirmed purge snapshots it, kee
 	expect(git(project, "rev-parse", `refs/neuve/snapshots/${branch}^`)).toBe(git(project, "rev-parse", branch));
 });
 
+test.each(["clean", "local commit", "folder gone", "never initialized", "files only"])("a channel can leave its submodule worktree in Git (%s)", async state => {
+	const { record, root, project } = await local();
+	const source = join(root, "library");
+	git(root, "clone", "-q", "--local", project, source);
+	const user = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"];
+	const add = ["-c", "protocol.file.allow=always", "submodule", "add", "-q", source, "lib"];
+	if (state !== "folder gone") {
+		git(project, ...add);
+		git(project, ...user, "commit", "-qm", "link the library");
+	}
+	const { path } = owned(record);
+	const lib = join(path, "lib");
+	let tip: string | undefined;
+	if (state === "files only") {
+		await writeFile(join(lib, "notes"), "local only");
+	} else if (state === "never initialized") {
+		await writeFile(join(path, "README.md"), "edited");
+	} else {
+		if (state === "folder gone") git(path, ...add);
+		else git(path, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "-q");
+		if (state !== "clean") git(lib, ...user, "commit", "--allow-empty", "-qm", "only here");
+		tip = git(lib, "rev-parse", "HEAD");
+		if (state === "folder gone") {
+			await rename(lib, join(root, "moved"));
+			git(path, "restore", "--staged", "--", ".");
+		}
+	}
+	const { key } = (await mapped()).worktrees[0]!;
+	expect((await cleanup([key], "purge")).kept[0]?.reason).toContain("submodule");
+	expect((await archive(record.id, true)).kept).toContain(path);
+	expect(await remove(record.id)).toContain(path);
+	expect(catalog.owns(record.id)).toBe(false);
+	expect(git(project, "worktree", "list", "--porcelain")).toContain(`worktree ${path}\n`);
+	if (tip) {
+		const store = git(path, "rev-parse", "--path-format=absolute", "--git-path", "modules/lib");
+		expect(git(project, "--git-dir", store, "--work-tree", project, "cat-file", "-t", tip)).toBe("commit");
+	} else if (state === "files only") expect(await readFile(join(lib, "notes"), "utf8")).toBe("local only");
+	else expect(await readFile(join(path, "README.md"), "utf8")).toBe("edited");
+});
+
 test("cleanup names an ignored dependency and succeeds after it moves outside the worktree", async () => {
 	const { record, root, project } = await local();
 	const { path } = owned(record);
@@ -208,14 +248,26 @@ test("cleanup names an ignored dependency and succeeds after it moves outside th
 	for (const action of ["prune", "purge"] as const) {
 		const result = await cleanup([key], action);
 		expect(result.kept[0]?.reason).toContain(dependency);
-		expect(result.kept[0]?.reason).toContain("outside the worktree");
+		expect(result.kept[0]?.reason).toContain("package manager");
 	}
-	await expect(remove(record.id)).rejects.toThrow(dependency);
 	const saved = join(root, "saved");
 	await rename(dependency, saved);
 	await remove(record.id);
 	expect(existsSync(path)).toBe(false);
 	expect(git(saved, "rev-parse", "HEAD")).toBe(git(project, "rev-parse", "HEAD"));
+});
+
+test("deletion asks to keep detached commits before switching branches", async () => {
+	const { record } = await local();
+	const { path, branch } = owned(record);
+	git(path, "switch", "--detach");
+	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "only here", "--allow-empty");
+	const head = git(path, "rev-parse", "HEAD");
+	await expect(remove(record.id)).rejects.toThrow("Keep any detached commits on a branch");
+	git(path, "branch", "keep", head);
+	git(path, "switch", branch);
+	await remove(record.id);
+	expect(git(record.project, "rev-parse", "keep")).toBe(head);
 });
 
 test("a renamed worktree branch can be renamed back before deleting the channel", async () => {
@@ -244,8 +296,9 @@ for (const ignored of [true, false]) test(`cleanup keeps a nested repository in 
 	if (!ignored) await writeFile(join(path, "README.md"), "edited");
 	const { key } = (await mapped()).worktrees[0]!;
 	expect((await cleanup([key], ignored ? "prune" : "purge")).kept[0]?.reason).toContain("nested repository");
-	await expect(remove(record.id)).rejects.toThrow(path);
 	expect((await mapped()).worktrees.some(item => item.path === path)).toBe(true);
+	expect(await remove(record.id)).toContain(path);
+	expect(catalog.owns(record.id)).toBe(false);
 	expect(git(nested, "rev-parse", "HEAD")).toBe(tip);
 });
 
@@ -313,6 +366,7 @@ test.each(["active rules", "missing rules"])("cleanup of a sparse checkout (%s)"
 	const { path, branch } = owned(record);
 	await mkdir(join(path, "outside"));
 	await writeFile(join(path, "outside", "note"), "tracked");
+	await writeFile(join(path, "outside", "gone"), "deleted");
 	git(path, "add", "outside");
 	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "tracked");
 	git(path, "sparse-checkout", "set", "--cone", "--sparse-index", "inside");
@@ -324,17 +378,16 @@ test.each(["active rules", "missing rules"])("cleanup of a sparse checkout (%s)"
 	}
 	git(path, "update-index", "--skip-worktree", "README.md");
 	await rm(join(path, "README.md"));
+	git(path, "update-index", "--no-skip-worktree", "--", "outside/gone");
 	await rm(git(path, "rev-parse", "--path-format=absolute", "--git-path", "info/sparse-checkout"));
 	const result = await cleanup([key]);
 	expect(result.removed).toBe(0);
-	expect(result.kept[0]?.reason).toMatch(/skip-worktree.*repair.*including files you deleted/i);
+	expect(result.kept[0]?.reason).toMatch(/skip-worktree.*then run git sparse-checkout disable.*other skipped files/i);
 	await expect(remove(record.id)).rejects.toThrow("git sparse-checkout disable");
-	git(path, "update-index", "--no-skip-worktree", "--", "README.md");
-	git(path, "sparse-checkout", "set", "--cone", "--sparse-index", "inside");
-	expect(existsSync(join(path, "README.md"))).toBe(false);
+	git(path, "update-index", "--no-skip-worktree", "--", "README.md", "outside/gone");
 	git(path, "sparse-checkout", "disable");
 	expect(await readFile(join(path, "outside", "note"), "utf8")).toBe("tracked");
-	expect(git(path, "status", "--porcelain")).toBe("D README.md");
+	expect(git(path, "diff", "--name-only")).toBe("README.md\noutside/gone");
 	await remove(record.id);
 	expect(catalog.owns(record.id)).toBe(false);
 	expect(git(record.project, "ls-tree", "-r", "--name-only", `refs/neuve/snapshots/${branch}`, "--", "README.md", "outside")).toBe("outside/note");
@@ -1547,7 +1600,7 @@ test("an older fork inside its channel survives deletion after the host gains a 
 	expect((await mapped()).worktrees.find(item => item.path === path)?.state).toBe("external");
 
 	await archive(id, true);
-	await expect(remove(id)).rejects.toThrow("Move any remaining worktrees out with Git");
+	await expect(remove(id)).rejects.toThrow("Back up any worktrees");
 	expect(catalog.owns(id)).toBe(true);
 	const moved = join(root, "safe");
 	git(project, "worktree", "move", path, moved);

@@ -160,9 +160,9 @@ export async function restoreDraft(run: (args: GitCommand, input?: string) => Pr
 	await run(["restore", `--source=${commit}`, "--worktree", "--", "."]);
 }
 
-/** A folder moved outside Git can leave the only copy of staged work in its old registration. */
+/** A missing worktree can leave staged work and submodule history in its Git registration. */
 export async function checkMissingWorktree(env: ExecutionEnv, path: string, branch: string, context: Context) {
-	const kept = new Error(`Git may still hold staged work for ${path}. If you moved the folder, move it back there. If its drive is disconnected, reconnect it. Only if you deleted the folder and no longer need its staged work, run git worktree remove -- ${quote(path)} in the project and retry.`);
+	const kept = new Error(`Git may still hold staged work for ${path}. If you moved the folder, move it back there. If its drive is disconnected, reconnect it. Only if you deleted the folder and no longer need its staged work or submodule history, run git worktree remove -- ${quote(path)} in the project and retry.`);
 	const root = (await git(env, ["rev-parse", "--path-format=absolute", "--git-path", "worktrees"], context)).replace(/\n$/, "");
 	const entries = await env.listDir(root, context);
 	if (!entries.ok) throw kept;
@@ -173,6 +173,7 @@ export async function checkMissingWorktree(env: ExecutionEnv, path: string, bran
 		const link = await env.readTextFile(join(gitDir, "gitdir"), context);
 		if (!link.ok || resolve(gitDir, link.value.replace(/\n$/, "")) !== join(path, ".git")) continue;
 		const state = await env.listDir(gitDir, context);
+		if (state.ok && state.value.some(file => file.name === "modules")) throw new Error(`Git still holds submodule history for ${path}. Restore the worktree there or reconnect its drive. Back up the submodule repositories before removing the worktree with Git.`);
 		if (!state.ok || !state.value.some(file => file.name === "index" && file.kind === "file")) throw kept;
 		const pending = ["locked", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "sequencer", "rebase-apply", "rebase-merge"];
 		if (state.value.some(({ name }) => name.endsWith(".lock") || pending.includes(name))) throw kept;

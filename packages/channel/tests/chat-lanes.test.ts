@@ -424,6 +424,22 @@ test("a clean lane reopens from a linked project with explicit bare repositories
 	}
 });
 
+test("reopening a missing worktree preserves local submodule history in its registration", async () => {
+	const { fixture } = await setup();
+	const { project, lanes } = fixture;
+	const place = { project, lanes, name: "one", env: (dir: string) => scratchEnv(dir, fixture.root) };
+	const { path } = await buildWorktree(place, "draft", context);
+	git(path, "-c", "protocol.file.allow=always", "submodule", "add", "-q", project, "lib");
+	const lib = join(path, "lib");
+	git(lib, "commit", "--allow-empty", "-qm", "only here");
+	const tip = git(lib, "rev-parse", "HEAD").trim();
+	const store = git(lib, "rev-parse", "--absolute-git-dir").trim();
+	git(path, "restore", "--staged", "--", ".");
+	await rm(path, { recursive: true });
+	await expect(buildWorktree(place, "draft", context, undefined, { path })).rejects.toThrow("submodule");
+	expect(git(project, "--git-dir", store, "--work-tree", project, "cat-file", "-t", tip).trim()).toBe("commit");
+});
+
 test("a deleted worktree with staged work waits for a decision before reopening", async () => {
 	const { fixture } = await setup();
 	const { project, lanes } = fixture;

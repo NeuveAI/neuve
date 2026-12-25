@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, readdir, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { apply } from "@earendil-works/chord/delta";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -22,12 +22,20 @@ import { hasTerminal } from "./terminals";
 import { allocated, diskKey } from "./vm-storage";
 
 /** Git trusts these index flags even during removal. Only a verified omission in a sparse checkout can be skipped. */
-export async function hiddenEdits(path: string) {
-	const files = await git(path, ["ls-files", "-v", "-z", "--sparse"]);
+export async function hiddenEdits(path: string, removing = false) {
+	const files = await git(path, ["ls-files", "-v", "-z", "--sparse", "--stage"]);
 	if (files.status !== 0) return "Git could not check the worktree index, so the worktree was kept.";
+	// Git can report a clean worktree and remove files inside a submodule that was never initialized.
+	if (removing) {
+		for (const [, file] of files.stdout.matchAll(/(?:^|\0). 160000 [^\t\0]*\t([^\0]+)/g)) {
+			if (!file || file.includes("\uFFFD")) return "Git could not identify a submodule folder, so the worktree was kept.";
+			const empty = await readdir(join(path, file)).then(entries => !entries.length, error => error.code === "ENOENT");
+			if (!empty) throw new NestedRepository(`Check the submodule folder at ${join(path, file)}. Save its files separately before retrying cleanup.`);
+		}
+	}
 	const absent: string[] = [];
 	const kept = (file: string | undefined, flag = "skip-worktree") => `Git may be hiding edits to ${file}. Check the ${flag} flag before cleanup.`;
-	for (const [, tag, file] of files.stdout.matchAll(/(?:^|\0)([a-zS]) ([^\0]+)/g)) {
+	for (const [, tag, file] of files.stdout.matchAll(/(?:^|\0)([a-zS]) [^\t\0]*\t([^\0]+)/g)) {
 		if (tag === "S" && file && !file.includes("\uFFFD")) {
 			const omitted = await lstat(join(path, file)).then(() => false, error => error.code === "ENOENT");
 			if (omitted) {
@@ -42,9 +50,12 @@ export async function hiddenEdits(path: string) {
 	const sparse = await git(path, ["config", "--bool", "core.sparseCheckout"]);
 	if (sparse.status !== 0 || sparse.stdout.trim() !== "true") return kept(absent[0]);
 	const included = await git(path, ["sparse-checkout", "check-rules", "-z"], [], undefined, undefined, absent.join("\0") + "\0");
-	if (included.status !== 0) return "Git could not check the sparse selection. First clear skip-worktree on any deletion you want to keep. Then repair the rules or update Git. Run git sparse-checkout disable in this worktree only to restore all skipped files, including files you deleted.";
+	if (included.status !== 0) return "Git could not check the sparse selection. First clear skip-worktree on files you meant to delete. Then run git sparse-checkout disable in this worktree to restore all other skipped files. Save your changes before setting new rules.";
 	if (included.stdout) return kept(included.stdout.split("\0", 1)[0]);
 }
+
+/** A checkout containing another repository must stay in Git even when its channel goes. */
+export class NestedRepository extends Error {}
 
 /** Storage cleanup and plan merges both leave a checkout that Git cannot remove safely. */
 export async function checkRemoval(project: string, path: string, branch: string) {
@@ -53,17 +64,18 @@ export async function checkRemoval(project: string, path: string, branch: string
 	for (const ref of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"]) {
 		if ((await git(path, ["rev-parse", "--quiet", "--verify", ref])).status === 0) throw new Error(`The lane has a ${ref.split("_")[0]!.toLowerCase().replace("cherry", "cherry-pick")} in progress, so it was kept`);
 	}
-	// A cherry-pick or revert series paused between commits, or a stopped git am, keeps only a folder in Git's state.
-	for (const state of ["sequencer", "rebase-apply"]) {
-		const found = await git(path, ["rev-parse", "--path-format=absolute", "--git-path", state]);
-		if (found.status !== 0 || existsSync(found.stdout.trim())) throw new Error("The lane has a cherry-pick, revert or git am in progress, so it was kept");
-	}
+	const registration = await git(path, ["rev-parse", "--absolute-git-dir"]);
+	if (registration.status !== 0) throw new Error("Git could not locate the worktree registration.");
+	const state = await readdir(registration.stdout.replace(/\n$/, ""));
+	if (state.includes("sequencer") || state.includes("rebase-apply")) throw new Error("The lane has a cherry-pick, revert or git am in progress, so it was kept");
+	// A submodule's history can live in the registration even after its working folder has gone.
+	if (state.includes("modules")) throw new NestedRepository("Git holds submodule history for this worktree. Keep the checkout and its Git registration together.");
 	// Git can omit a nested repository inside an ignored folder or a folder with tracked files.
 	const nested = Bun.spawn(["find", ".", "-mindepth", "2", "-iname", ".git", "-print", "-quit"], { cwd: path, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
 	if (await nested.exited !== 0) throw new Error("The worktree could not be inspected, so it was kept.");
 	const found = (await new Response(nested.stdout).text()).trim();
-	if (found) throw new Error(`The worktree holds a nested repository at ${dirname(join(path, found))}. Move that folder outside the worktree and retry. If it is only a download you can recreate, you can delete it instead.`);
-	const hidden = await hiddenEdits(path);
+	if (found) throw new NestedRepository(`This worktree holds a nested repository at ${dirname(join(path, found))}. For a downloaded dependency, save any local work and clear the download with your package manager before retrying cleanup.`);
+	const hidden = await hiddenEdits(path, true);
 	if (hidden) throw new Error(hidden);
 }
 

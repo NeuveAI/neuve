@@ -1028,15 +1028,18 @@ async function handle(
 			}
 			return;
 		}
-		case "delete":
+		case "delete": {
 			terminals.closeChannel(request.channel);
 			deleting.add(request.channel);
+			let kept: string | undefined;
 			try {
-				await remove(request.channel, authored(client, request.author));
+				kept = await remove(request.channel, authored(client, request.author));
 			} finally {
 				deleting.delete(request.channel);
 			}
-			return broadcast();
+			await broadcast();
+			return kept;
+		}
 		case "terminal": {
 			if (!catalog.owns(request.channel)) throw new Error("Terminals open on the channel's host");
 			if (catalog.read(request.channel).compute) {
