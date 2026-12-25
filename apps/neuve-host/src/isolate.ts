@@ -441,7 +441,7 @@ const endingOperations = [...endingRefs, "sequencer", "rebase-apply", "rebase-me
 // Git can skip an untracked directory or reuse a tracked blob on denied access. Check both scans before staging.
 const CHECK_WORK_ACCESS = '{ git -c advice.sparseIndexExpanded=false ls-files --others --ignored --exclude-standard --directory && git -c advice.sparseIndexExpanded=false diff-files --name-only; } > /dev/null 2> "$scratch/error" && [ ! -s "$scratch/error" ] || { cat "$scratch/error" >&2; exit 1; }';
 
-// An unpacked repository can still be a gitlink in the scratch index. Empty folders may be uninitialized submodules.
+// A registered submodule keeps its link even when stray files occupy its uninitialized folder.
 const UNPACKED_REPOSITORIES = [
 	'git -c advice.sparseIndexExpanded=false ls-files --stage -z > "$scratch/paths"',
 	'LC_ALL=C grep -z "^160000 " "$scratch/paths" > "$scratch/links" || [ "$?" = 1 ]',
@@ -449,6 +449,10 @@ const UNPACKED_REPOSITORIES = [
 		xargs -0 -r sh -c 'for entry; do
 			dir="./\${entry#*	}"
 			if [ -d "$dir" ] && [ ! -L "$dir" ] && [ ! -e "$dir/.git" ]; then
+				if [ -f .gitmodules ]; then
+					git config --file .gitmodules --fixed-value --get-regexp "^submodule[.].*[.]path$" "\${dir#./}" > /dev/null && continue
+					[ "$?" = 1 ] || exit 1
+				fi
 				file="$(find "$dir" -mindepth 1 -maxdepth 1 -print -quit)" || exit 1
 				if [ -n "$file" ]; then printf "%s\\0" "\${dir#./}"; fi
 			fi
@@ -581,9 +585,13 @@ export const snapshotScript = (keepChat: boolean) => [
 	// Keep staged modes, sparse paths and forced additions on exit. Rebuild submodule links from the saved clones.
 	// An added Git directory can now be an ordinary folder, so copying its old link would hide the files inside.
 	keepChat ? "" : [
-		'for source in ${locked:+"$locked"} "$index"; do',
-		'	GIT_INDEX_FILE="$source" git -c advice.sparseIndexExpanded=false ls-files --stage >> "$scratch/entries"',
-		'done',
+		// A pending index can name an ignored file, but only the installed index proves an omitted file should survive.
+		'if [ -n "$locked" ]; then',
+		'	GIT_INDEX_FILE="$locked" git -c index.sparse=false diff --cached --ita-visible-in-index --no-renames --diff-filter=A --name-only -z > "$scratch/added"',
+		`	xargs -0 -r sh -c 'for path; do if [ -L "$path" ] || [ -f "$path" ]; then printf "%s\\0" "$path"; fi; done' sh < "$scratch/added" > "$scratch/present"`,
+		'	if [ -s "$scratch/present" ]; then git update-index --add --replace -z --stdin < "$scratch/present"; fi',
+		'fi',
+		'GIT_INDEX_FILE="$index" git -c advice.sparseIndexExpanded=false ls-files --stage > "$scratch/entries"',
 		"sed '/^160000 /d' \"$scratch/entries\" > \"$scratch/files\"",
 		'git -c advice.sparseIndexExpanded=false update-index --index-info < "$scratch/files"',
 		'GIT_INDEX_FILE="$index" git diff --cached --ignore-submodules=none --no-renames --diff-filter=D --name-only -z -- >> "$scratch/deleted"',
