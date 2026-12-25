@@ -830,6 +830,7 @@ test.skipIf(!process.env.NEUVE_TEST_VM_FOLDER)("a real guest preserves replaced 
 	await restart();
 	expect(await exec("test ! -s .gitmodules && cat file && readlink link && cat graph/note")).toBe("content\n../target\nkeep");
 	await exec("mv unlisted moved && ln -s moved unlisted && mv absent other && ln -s other absent");
+	await exec("git diff --cached --exit-code -- gone later-file later-link && printf 'later-file\\nlater-link\\n' > .gitignore");
 	await exec("test ! -e gone/.git && mkdir -p gone && echo new > gone/note && echo later > later-file && ln -s . later-link");
 	expect(await save()).toEqual({});
 	await restart();

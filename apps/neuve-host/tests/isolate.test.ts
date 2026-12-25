@@ -2413,9 +2413,69 @@ test.each([
 		expect(await env.exec(edit, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
 		if (when === "before") expect(git(lane.path, "show", ":graph/patch")).toBe("again");
 		await set.idle(1);
-		expect(await set.teardown(1)).toEqual({});
+		expect(await set.teardown(1, action === "purge" ? { action, unchanged: async () => true } : undefined)).toEqual({});
 		expect(git(folder, "show", ref + ":graph/patch")).toBe("again");
 		await set.close();
+	});
+});
+
+test.each(["file", "link", "cache", "clone"])("a restored submodule deletion stays unstaged and accepts a new %s", async kind => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const tip = submodule(git, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
+		const env = set.env(lane.path, 1);
+		const purge = async () => {
+			await set.idle(1);
+			expect(await set.teardown(1, { action: "purge", unchanged: async () => true })).toEqual({});
+			await rm(lane.path, { recursive: true });
+		};
+		try {
+			expect(await env.exec("git rm -q --cached graph && rm -rf graph .git/modules", {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			await purge();
+			const edit = "test ! -e graph/.git && echo graph > .gitignore && git add .gitignore && git -c user.name=a -c user.email=a@b commit -qm unrelated";
+			expect(await env.exec(edit, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			expect(git(lane.path, "rev-parse", "HEAD:graph")).toBe(tip);
+			const path = join(lane.path, "graph");
+			if (kind === "file") await writeFile(path, "replacement");
+			if (kind === "link") await symlink("target", path);
+			if (kind === "cache") await mkdir(path, { recursive: true });
+			if (kind === "clone") git(lane.path, "clone", "-q", "--no-local", join(folder, "graph"), "graph");
+			if (kind === "clone" || kind === "cache") await writeFile(join(path, "note"), kind);
+			await purge();
+			const ref = "refs/neuve/snapshots/" + lane.branch;
+			if (kind === "cache") expect(git(folder, "ls-tree", ref, "--", "graph")).toBe("");
+			else if (kind === "clone") expect(git(join(folder, ".git/modules/graph"), "show", ref + ":note")).toBe(kind);
+			else expect(git(folder, "show", ref + ":graph")).toBe(kind === "link" ? "target" : "replacement");
+		} finally { await set.close(); }
+	});
+});
+
+test.each(["purge", "end"])("a submodule linked to a separate checkout saves its commit and draft at %s", async action => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		submodule(git, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
+		try {
+			const env = set.env(lane.path, 1);
+			const change = "git clone -q --no-local graph ../separate && rm -rf graph .git/modules && ln -s ../separate graph"
+				+ " && git -C graph -c user.name=a -c user.email=a@b commit -qm unpushed --allow-empty && echo draft > graph/note";
+			expect(await env.exec(change, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			const commit = git(join(lane.path, "graph"), "rev-parse", "HEAD");
+			await set.idle(1);
+			expect(await set.teardown(1, action === "purge" ? { action, unchanged: async () => true } : undefined)).toEqual({});
+			const ref = "refs/neuve/snapshots/" + lane.branch;
+			const repository = join(folder, ".git/modules/graph");
+			expect(git(repository, "show", ref + ":note")).toBe("draft");
+			expect(git(repository, "rev-parse", ref + "^")).toBe(commit);
+			expect(git(folder, "rev-parse", ref + ":graph")).toBe(git(repository, "rev-parse", ref));
+		} finally { await set.close(); }
 	});
 });
 
@@ -2492,7 +2552,7 @@ test.each([
 	["mapping renamed", "git config -f .gitmodules --rename-section submodule.before submodule.after && git add .gitmodules"],
 	["path changed", "git config -f .gitmodules submodule.before.path elsewhere && git add .gitmodules"],
 	["url removed", "git config -f .gitmodules --unset submodule.before.url && git add .gitmodules"],
-])("a sandbox keeps work in a submodule its latest commit cannot restore (%s)", async (_, change) => {
+])("a sandbox keeps work in a submodule its latest commit cannot restore (%s)", async (scenario, change) => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
 		submodule(git, folder, "before");
@@ -2523,6 +2583,14 @@ test.each([
 				expect(await readFile(join(lane.path, "graph/draft"), "utf8")).toBe("kept\n");
 			}
 			expect(recovery).toEqual([]);
+			if (scenario === "link removed") {
+				for (const failure of ["delete", "lost-delete-reply"]) {
+					process.env.HANG = failure;
+					try { await expect(set.teardown(1)).rejects.toThrow("container delete failed"); }
+					finally { process.env.HANG = ""; }
+					expect(recovery).toHaveLength(failure === "delete" ? 0 : 1);
+				}
+			}
 			expect(await set.teardown(1)).toEqual({});
 			const repository = join(folder, ".git/modules/before");
 			const ref = "refs/neuve/snapshots/" + lane.branch;

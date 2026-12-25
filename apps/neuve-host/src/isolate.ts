@@ -424,9 +424,9 @@ export function cloneScript(mirror: string, published?: { branch: string; tip: s
 		// Initialize from the commit before a draft can remove or change its .gitmodules entries.
 		'if [ "$head_tree" != "$saved_tree" ]; then',
 		'	git restore --quiet --source="$6" --worktree -- .',
-		// A deleted Git link would hide new files in that folder. File and symlink replacements are type changes.
-		'	changes="$(git diff-tree --raw --no-renames --ignore-submodules=none --diff-filter=D -r "$head_tree" "$saved_tree")"',
-		`	printf "%s\\n" "$changes" | LC_ALL=C sed -n 's/^:160000 [^	]*	//p' | git update-index --force-remove --stdin`,
+		// Only a directory needs the link out of the way for git add. Leave a deletion unstaged.
+		'	changes="$(git diff-tree --raw --no-renames --ignore-submodules=none --diff-filter=AD -t "$head_tree" "$saved_tree")"',
+		`	printf "%s\\n" "$changes" | LC_ALL=C awk -F '	' '/^:160000 / { links[$2]=1 } /^:000000 040000 / { dirs[$2]=1 } END { for (p in links) if (p in dirs) print p }' | git update-index --force-remove --stdin`,
 		'fi',
 		"cd /",
 		// What `mv -T` does, which BSD mv lacks: an empty folder is replaced, any other refused.
@@ -460,11 +460,18 @@ const UNPACKED_REPOSITORIES = [
 	'LC_ALL=C grep -z "^160000 " "$scratch/paths" > "$scratch/links" || [ "$?" = 1 ]',
 	`if [ -s "$scratch/links" ]; then
 		xargs -0 -r sh -c 'scratch="$1"; shift
+			marker="$(git rev-parse --git-path neuve-restored)" || exit 1
+			restored=""
+			if [ -f "$marker" ]; then read -r restored other < "$marker" || :; fi
 			listed() { git config "$@" --fixed-value --get-regexp "^submodule[.].*[.]path$" "$path" > /dev/null 2>&1; }
 			for entry; do
 				path="\${entry#*	}"
 				dir="./$path"
 				if [ -d "$dir" ] && [ ! -L "$dir" ] && [ ! -e "$dir/.git" ]; then
+					# A restored removal can now hold ordinary files, including only an ignored cache.
+					if [ -n "$restored" ] && change="$(git --literal-pathspecs diff-tree --no-renames --ignore-submodules=none --diff-filter=DT -r --end-of-options "$restored^" "$restored" -- "$path")"; then
+						case "$change" in ":160000 "*) printf "%s\\0" "$path"; continue ;; esac
+					fi
 					file="$(GIT_INDEX_FILE="$scratch/empty" git --literal-pathspecs ls-files --others --exclude-standard --directory --no-empty-directory -- "$dir")" || exit 1
 					[ -n "$file" ] || continue
 					if [ -f .gitmodules ]; then
@@ -1123,8 +1130,11 @@ async function teardownGuest(
 	const name = isolateName(channel, chat);
 	const keepChat = cleanup !== undefined;
 	const capture = snapshotScript(keepChat);
-	// A file or symlink in place of a submodule belongs to the parent snapshot, even if the symlink points at a repository.
-	const captureSubmodule = 'if [ -L "$1" ] || [ -f "$1" ]; then echo gone; exit 0; fi\n' + capture;
+	// An external checkout can hold the only copy of a draft. A link back to the parent belongs to the parent snapshot.
+	const captureSubmodule = `if [ -f "$1" ]; then echo gone; exit 0; fi
+if [ -L "$1" ] && { [ ! -d "$1" ] || [ "$1" -ef "$3" ]; }; then echo gone; exit 0; fi
+set -- "$1" "$2"
+` + capture;
 	const captured = (output: string, cwd: string) => {
 		// The command runner retains the tail of long output. Keep the four result lines after any omitted refs.
 		const refs = output.replace(/\n$/, "").split("\n");
@@ -1256,7 +1266,7 @@ async function teardownGuest(
 					const clone = `${cwd}/${module.path}`;
 					await seed(module, hostedContainer(container), signal);
 					touched.add(module.mirror);
-					const saved = await run([...cli, "exec", name, "sh", "-c", captureSubmodule, "sh", clone, `${MIRROR}/modules/${module.name}`], undefined, signal);
+					const saved = await run([...cli, "exec", name, "sh", "-c", captureSubmodule, "sh", clone, `${MIRROR}/modules/${module.name}`, cwd], undefined, signal);
 					if (saved.code !== 0) return await kept(`Its clone of ${clone} ${saved.code === 3 ? saved.stderr.trim() : `could not be saved: ${saved.stderr.trim() || `exit ${saved.code}`}`}.`);
 					const { branch, head, snapshot, restored } = captured(saved.stdout, clone);
 					if (!head || !snapshot) {
@@ -1309,7 +1319,7 @@ async function teardownGuest(
 					const modules = await submodules(project, mirror, async () => head, missing, signal);
 					for (const saved of inner) {
 						if (modules.some(item => item.repository === saved.repository && `${cwd}/${item.path}` === saved.cwd)) continue;
-						if (keepChat) return await kept(`The latest commit cannot restore the submodule at ${saved.cwd}. Restore its registration and link in a commit, or save the repository outside the sandbox before removing it.`);
+						if (keepChat) return await kept(`The latest commit cannot restore the submodule at ${saved.cwd}. Restore its registration and link in a commit. Otherwise, back up the checkout and its Git history outside the sandbox, including any data in .git/modules, before removing them.`);
 						manual.add(saved);
 					}
 				}
@@ -1348,7 +1358,7 @@ async function teardownGuest(
 				}
 				if (now !== save.snapshot) written.push({ ...save, old });
 				markers.push(save.cwd, old && old !== save.snapshot ? `${save.snapshot} ${old}` : save.snapshot);
-				log("info", "isolate.snapshot", { chat, isolate: name, cwd: save.cwd, branch: save.branch, ref: save.ref, snapshot: save.snapshot });
+				log("info", "isolate.snapshot", { chat, isolate: name, cwd: save.cwd, branch: save.branch, repository: save.repository, ref: save.ref, snapshot: save.snapshot });
 			}
 			if (!absent) {
 				// If the engine goes away during deletion, a surviving clone can still identify its own save.
@@ -1373,18 +1383,22 @@ async function teardownGuest(
 			throw error;
 		}
 		const deleted = !absent ? await run([...cli, ...runtime.remove(name)], undefined, signal) : { code: 0, stderr: "" };
-		if (deleted.code !== 0 && !runtime.missing(deleted.stderr)) {
+		const failed = deleted.code !== 0 && !runtime.missing(deleted.stderr);
+		if (failed) {
 			if (forcedExit(chat, deleted.code)) needsExitCheck = false;
 			else await stop().catch(() => {});
 			// A failed command can still have removed the guest. Keep the new snapshots if unsure.
 			const retained = await inspect().catch(() => undefined);
-			if (retained === "stopped" || retained === "exited" || retained === "running") await undo();
-			throw new Error(`container delete failed: ${deleted.stderr.trim() || `exit ${deleted.code}`}`);
+			if (retained === "stopped" || retained === "exited" || retained === "running") {
+				await undo();
+				manual.clear();
+			}
 		}
-		needsExitCheck = false;
 		for (const { repository, ref, snapshot, cwd } of manual) {
 			log("warn", "isolate.submodule.recovery", { chat, isolate: name, cwd, repository, ref, snapshot });
 		}
+		if (failed) throw new Error(`container delete failed: ${deleted.stderr.trim() || `exit ${deleted.code}`}`);
+		needsExitCheck = false;
 		if (!absent) await runtime.discard(name);
 	}
 	// A hosted mirror leaves as a whole. A retry can meet a partially removed bare repository.
