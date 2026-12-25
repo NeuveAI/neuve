@@ -110,33 +110,22 @@ export async function checkRemoval(project: string, path: string, branch: string
 			if (links.status !== 0 || links.stderr) throw new Error("Git could not check for linked worktrees.");
 			if (links.stdout) throw repository(links.stdout.slice(3));
 		}
-		const [tracked, ignored] = await Promise.all([
-			git(path, ["ls-tree", "-z", "--name-only", "HEAD", "--", ...folders.map(folder => join(folder, "HEAD"))], [], literal),
-			git(path, ["check-ignore", "-z", "--stdin"], [], undefined, undefined, folders.join("\0") + "\0"),
-		]);
+		const tracked = await git(path, ["ls-tree", "-z", "--name-only", "HEAD", "--", ...folders.map(folder => join(folder, "HEAD"))], [], literal);
 		if (tracked.status !== 0) throw new Error("Git could not check for committed test repositories.");
 		const fixtures = new Set(tracked.stdout.split("\0").map(key));
-		const committed = folders.filter(folder => fixtures.has(key(join(folder, "HEAD"))));
+		// Even an ignored bare clone can be the only copy of a branch.
+		const kept = folders.find(folder => !fixtures.has(key(join(folder, "HEAD"))));
+		if (kept) throw nestedAt(join(path, kept, "."));
 		// A separate working copy can keep its index here. Git omits even its empty storage directories.
 		// In a bare fixture, a draft can save new objects unless the parent ignores them.
 		for (const working of [true, false]) {
-			const stores = committed.filter(folder => indexed.has(folder) === working);
+			const stores = folders.filter(folder => indexed.has(folder) === working);
 			if (!stores.length) continue;
 			const ignoredOnly = working ? [] : ["--ignored", "--exclude-standard"];
 			const omitted = await git(path, ["ls-files", "-z", "--others", ...ignoredOnly, "--directory", "--", ...stores], [], literal);
 			if (omitted.status !== 0 || omitted.stderr) throw new Error("Git could not check the files inside the test repositories.");
 			if (omitted.stdout) throw repository(omitted.stdout);
 		}
-		const caches = new Set(ignored.status === 0 ? ignored.stdout.split("\0").map(key) : []);
-		const safe = await Promise.all(folders.map(async folder => {
-			if (fixtures.has(key(join(folder, "HEAD")))) return true;
-			const config = join(path, folder, "config");
-			if (!caches.has(key(folder)) || !await lstat(config).then(entry => entry.isFile(), () => false)) return false;
-			const bare = await git(path, ["config", "--no-includes", "--file", config, "--bool", "--get", "core.bare"]);
-			return bare.status === 0 && bare.stdout.trim() === "true";
-		}));
-		const kept = folders.find((_, index) => !safe[index]);
-		if (kept) throw nestedAt(join(path, kept, "."));
 	}
 	if (hidden) throw new Error(hidden);
 }

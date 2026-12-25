@@ -263,10 +263,10 @@ test("cleanup names an ignored dependency and succeeds after it moves outside th
 	expect(git(saved, "rev-parse", "HEAD")).toBe(git(project, "rev-parse", "HEAD"));
 });
 
-test.each(["linked", "separate", "visible", "cache", "fixture", "fixture-linked", "fixture-record"])("cleanup recognizes Git storage inside a worktree (%s)", async kind => {
+test.each(["linked", "separate", "visible", "ignored bare", "fixture", "fixture-linked", "fixture-record"])("cleanup recognizes Git storage inside a worktree (%s)", async kind => {
 	const { record, root, project } = await local();
-	const { path } = owned(record);
-	const store = join(path, ".build", kind === "fixture" || kind === "cache" ? "Données [2]" : "repositories", "package.git");
+	const { path, branch } = owned(record);
+	const store = join(path, ".build", kind === "fixture" || kind === "ignored bare" ? "Données [2]" : "repositories", "package.git");
 	const other = join(root, "other checkout");
 	if (kind !== "visible" && !kind.startsWith("fixture")) {
 		await writeFile(join(path, ".gitignore"), ".build/\n");
@@ -295,11 +295,20 @@ test.each(["linked", "separate", "visible", "cache", "fixture", "fixture-linked"
 		git(other, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qam", "private");
 	}
 	const { key } = (await mapped()).worktrees[0]!;
-	if (kind === "cache" || kind === "fixture" || kind === "fixture-record") {
+	if (kind === "ignored bare") {
+		git(project, "merge", "--ff-only", branch);
+		const draft = git(store, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit-tree", "HEAD^{tree}", "-m", "private");
+		git(store, "update-ref", "refs/heads/only-draft", draft);
+		git(store, "pack-refs", "--all");
+		expect(git(path, "status", "--porcelain")).toBe("");
+		expect((await pruneMerged(scratchEnv(project, root), path, branch, new Set())).stderr.normalize()).toContain(store.normalize());
+		expect(git(store, "rev-parse", "only-draft^{commit}")).toBe(draft);
+	}
+	if (kind === "fixture" || kind === "fixture-record") {
 		expect((await cleanup([key], "prune")).removed).toBe(1);
 		return;
 	}
-	expect((await cleanup([key], "purge")).kept[0]?.reason).toContain(store);
+	expect((await cleanup([key], "purge")).kept[0]?.reason.normalize()).toContain(store.normalize());
 	expect(await remove(record.id)).toContain(path);
 	expect(catalog.owns(record.id)).toBe(false);
 	expect(git(active ? other : store, "show", "HEAD:README.md")).toBe(active ? "private" : "checkout");
