@@ -2295,6 +2295,53 @@ test.each(["unstaged", "staged"])("teardown saves a file replaced by a folder an
 	});
 });
 
+test.each([
+	["starter repository", "git init -q starter && echo saved > starter/index && git -C starter add index && git -C starter -c user.name=a -c user.email=a@b commit -qm sample && git add -A && rm -rf starter/.git", "starter/index"],
+	["ignored addition", "name=$(printf 'line\\n-odd') && echo 'line*' > .gitignore && echo saved > \"$name\" && git add -f -N -- \"$name\"", "line\n-odd"],
+	["interrupted fetch", "mkdir -p .git/refs/remotes/origin && git commit-tree HEAD^{tree} -p HEAD -m remote > .git/refs/remotes/origin/main.lock", "draft"],
+	["replacement folder", "echo old > tool && git add -N tool && rm tool && mkdir tool && echo saved > tool/index", "tool/index"],
+	["replacement link", "mkdir src && echo old > src/note && git add -N src/note && mv src lib && ln -s lib src && echo saved > lib/note", "lib/note"],
+	["line endings", "printf 'saved\\r\\n' > old && git add old && git commit -qm old && echo '* text=auto' > .gitattributes && git add .gitattributes && git commit -qm attrs && git mv old next", "next"],
+	["file and tree tags", "blob=$(echo only | git hash-object -w --stdin) && git tag file \"$blob\" && printf '100644 blob %s\\tnote\\n' \"$blob\" | git mktree | xargs git tag -am tree tree", "draft"],
+	["staged submodule", "git -C graph -c user.name=a -c user.email=a@b commit -qm inner --allow-empty && git add graph && echo saved > graph/note", "draft"],
+])("ending a sandbox saves the last work on disk with %s", async (kind, command, file) => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		if (kind === "staged submodule") submodule(git, folder);
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
+		const run = await set.env(folder, 1).exec(command + " && echo saved > draft", {}, BACKGROUND_CONTEXT);
+		expect(run).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		expect(await set.teardown(1)).toEqual({});
+		const ref = "refs/neuve/snapshots/" + agentName("c", 1, folder);
+		expect(git(folder, "show", ref + ":" + file)).toBe("saved");
+		if (kind === "replacement link") expect(git(folder, "show", ref + ":src")).toBe("lib");
+		if (kind === "staged submodule") {
+			const inner = git(folder, "rev-parse", ref + ":graph");
+			expect(git(join(folder, ".git/modules/graph"), "show", inner + ":note")).toBe("saved");
+		}
+		await set.close();
+	});
+});
+
+test("ending a sandbox carries staged additions, edits and deletions outside the sparse selection", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
+		const command = [
+			"mkdir in out && echo keep > in/file && echo original > out/base && echo gone > out/delete && git add in out && git commit -qm base",
+			"echo staged > out/base && echo staged > out/new && rm out/delete && git add -A",
+			"git sparse-checkout set --cone --sparse-index in && test ! -e out",
+		].join(" && ");
+		expect(await set.env(folder, 1).exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		expect(await set.teardown(1)).toEqual({});
+		const ref = "refs/neuve/snapshots/" + agentName("c", 1, folder);
+		expect(git(folder, "show", ref + ":out/new")).toBe("staged");
+		expect(git(folder, "show", ref + ":out/base")).toBe("staged");
+		expect(git(folder, "ls-tree", ref, "--", "out/delete")).toBe("");
+		await set.close();
+	});
+});
+
 test("teardown saves a deletion in a sparse checkout without deleting the omitted sibling", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
@@ -2423,6 +2470,11 @@ test("a shallow checkout can discard prefetch refs but keeps an unpushed branch"
 
 test("teardown keeps an isolate whose work only its own repository holds, and says why", async () => {
 	const cases = [
+		...["--assume-unchanged", "--skip-worktree"].map(flag => [
+			`echo staged > draft && git add draft && git update-index ${flag} draft && echo later > draft`,
+			"has staged changes a snapshot would lose. Commit them or back them up outside the sandbox before unstaging and retrying",
+		]),
+		["echo old > tool && git add -f tool && rm tool && mkdir tool && echo saved > tool/index", "has staged changes a snapshot would lose. Commit them or back them up outside the sandbox before unstaging and retrying"],
 		["echo kept > draft && git add draft && echo later > draft && echo draft > .gitignore", "has staged changes a snapshot would lose. Commit them or back them up outside the sandbox before unstaging and retrying"],
 		["echo kept > t && git add t && git commit -q -m t && git rm -q --cached t", "has a file staged for removal that is still on disk"],
 		["echo kept > t && git add t && git stash -q", "has a stash"],
