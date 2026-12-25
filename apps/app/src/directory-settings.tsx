@@ -1,9 +1,11 @@
-import { type ReactNode, useState } from "react";
+import { atom, useAtom } from "jotai";
+import { type ReactNode, useMemo, useState } from "react";
 
 import { Button, Input } from "@ace/ui";
 import { type Diagnostics, type Share, TEAM } from "@ace/host/protocol";
 
 import { desktop } from "./desktop";
+import { FolderRow } from "./folder-chooser";
 import { host } from "./host";
 import { useDiagnostics } from "./host-settings";
 import { parse } from "./invite";
@@ -212,27 +214,41 @@ function shared(shares: Share[]): string {
  * this host is in a directory, so a join or leave made elsewhere, as with `ace directory`, hides it.
  */
 type Action = {
-	row?: "directory" | "secret";
+	row?: "directory" | "storage" | "secret";
 	busy?: string;
 	error?: string;
 	message?: string;
 	joined?: boolean;
 };
 
+/** One Team page's own question about its directory, and the last move of it. */
+const directoryState = () => ({
+	/** The one question being asked. */
+	confirm: atom<"leave" | "forget" | "stop" | "disconnect" | undefined>(undefined),
+	/** Where the last move put the directory, shown until the host reports again. */
+	moved: atom<{ from: Diagnostics["directory"]; folder: string | null } | undefined>(undefined),
+});
+
 const link =
 	"rounded-sm underline hover:text-foreground";
 
-/** Join, change, or leave the team's directory, and save or remove the team's shared secret. */
+/** Join, change, move, or leave the team's directory, and save or remove the team's shared secret. */
 function TeamDirectory(
 	{ directory, onChange }: { directory: Diagnostics["directory"]; onChange: () => void },
 ) {
+	const state = useMemo(directoryState, []);
 	const [editing, setEditing] = useState(false);
 	const [url, setUrl] = useState("");
 	const [secret, setSecret] = useState("");
-	const [confirm, setConfirm] = useState<"leave" | "forget" | "stop">();
+	const [confirm, setConfirm] = useAtom(state.confirm);
+	/** Stopping deletes the shares, or leaves them on a missing drive. A question about one never answers the other. */
+	const stop = directory.storageMissing ? "disconnect" : "stop";
 	const tailnet = served(directory);
 	const [action, setAction] = useState<Action>({});
 	const saved = directory.secret.source === "keychain" || directory.secret.source === "environment";
+	const movable = directory.serving && directory.storageFolder !== undefined;
+	const [moved, setMoved] = useAtom(state.moved);
+	const folder = moved?.from === directory ? moved.folder : directory.storageFolder;
 
 	async function run(
 		row: Action["row"],
@@ -250,6 +266,18 @@ function TeamDirectory(
 			setAction({ row, message, joined });
 		} catch (error) {
 			setAction({ row, error: (error as Error).message });
+		}
+		onChange();
+	}
+
+	/** Moves the directory this host serves to `folder`, or to the default when null. Rejects if the host refuses. */
+	async function move(folder: string | null) {
+		setAction({ row: "storage", busy: "Moving the directory…" });
+		try {
+			await host.request({ op: "directory-storage", folder });
+			setMoved({ from: directory, folder });
+		} finally {
+			setAction({});
 		}
 		onChange();
 	}
@@ -361,7 +389,25 @@ function TeamDirectory(
 								</div>
 							</form>
 						)}
-						{confirm === "stop" && (
+						{confirm === "disconnect" && stop === "disconnect" && (
+							<Confirm
+								action="Stop serving"
+								busy={!!action.busy}
+								onConfirm={() =>
+									void run(
+										"directory",
+										"Stopping the directory…",
+										"Stopped serving the directory.",
+										() => host.request({ op: "directory-serve", serve: false, forgetMissing: true }),
+									)}
+								onCancel={() => setConfirm(undefined)}
+							>
+								Stop serving without the drive? This disconnects the directory. Its files stay on the
+								missing drive, its shares stop working, and teammates stop seeing channels on offline Macs.
+								To keep using it, cancel and reconnect the drive.
+							</Confirm>
+						)}
+						{confirm === "stop" && stop === "stop" && (
 							<Confirm
 								action="Stop serving"
 								busy={!!action.busy}
@@ -379,6 +425,8 @@ function TeamDirectory(
 									? `, and these shares are deleted, ending the access they give: ${
 										shared(directory.shares)
 									}.`
+									: directory.storageError
+									? ", and its shares are deleted, ending the access they give."
 									: "."}
 							</Confirm>
 						)}
@@ -405,6 +453,7 @@ function TeamDirectory(
 								{directory.error}
 							</Problem>
 						)}
+						{!movable && directory.storageError && <Problem>{directory.storageError}</Problem>}
 						{results("directory")}
 					</>
 				}
@@ -440,11 +489,11 @@ function TeamDirectory(
 						{directory.url ? "Change…" : "Join…"}
 					</Button>
 				)}
-				{directory.serving && confirm !== "stop" && (
+				{directory.serving && confirm !== stop && (
 					<Button
 						variant="ghost"
 						disabled={!!action.busy}
-						onClick={() => setConfirm("stop")}
+						onClick={() => setConfirm(stop)}
 					>
 						Stop serving…
 					</Button>
@@ -462,6 +511,23 @@ function TeamDirectory(
 					</Button>
 				)}
 			</Row>
+			{movable && (
+				<FolderRow
+					label="Directory storage folder"
+					description="Listings and shares move with it."
+					placeholder="Default"
+					reset
+					saved={folder ?? ""}
+					disabled={!!action.busy}
+					onSave={(value) => move(value || null)}
+					footer={
+						<>
+							{directory.storageError && <Problem>{directory.storageError}</Problem>}
+							{results("storage")}
+						</>
+					}
+				/>
+			)}
 			{(directory.secret.stored || (directory.url && !tailnet)) && (
 				<Row
 					label="Team secret"

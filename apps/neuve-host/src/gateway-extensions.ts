@@ -9,13 +9,25 @@ import type { HostOptions } from "./host";
 import type { HostRequest, ReviewReceipt } from "./extension-protocol";
 import type { HostRequest as NativeHostRequest } from "./protocol";
 import * as catalog from "./catalog";
-import { Connection } from "./client";
+import { type Connection, request as requestWorker } from "./client";
 import * as projects from "./projects";
+import * as served from "./directory-server";
 import * as reviewProjects from "./review-projects";
 import * as github from "./review-github";
 import { handoff, nativeHandoff, validateNative, pullHandoff } from "./review";
 import { failure, log } from "./log";
 import { runtimeHooks } from "./runtime-hooks";
+import { cleanupVms } from "./manage";
+import { configureVm, vmStorage } from "./vm-storage";
+import { track } from "./shutdown";
+
+async function resumeHostedAgents(): Promise<void> {
+	await Promise.all(catalog.list().map(async ({ id, archived, hosted, plans }) => {
+		if (archived || hosted || (!plans?.resume && !catalog.isWorkerAlive(id))) return;
+		await requestWorker(id, { op: "resume-agents" })
+			.catch(error => log("warn", "worker.resume.failed", { channel: id, ...failure(error) }));
+	}));
+}
 
 function owned(channel: string): void {
 	if (!catalog.owns(channel)) throw new Error("This channel does not belong to this host");
@@ -28,13 +40,15 @@ export async function dispatchGateway(
 	connection: (channel: string) => Promise<Connection>,
 	native: (request: NativeHostRequest) => Promise<unknown>,
 	signal?: AbortSignal,
+	settingsChanged?: () => void,
 ): Promise<unknown> {
 	const options: Partial<HostOptions> = runtimeHooks().host || {};
-	if (request.op.startsWith("routing") && (!client.local || client.peer || client.user !== catalog.user)) {
+	const owner = !client.peer && client.user === catalog.user;
+	if (request.op.startsWith("routing") && (!client.local || !owner)) {
 		throw new Error("Only this host's owner can use routing and usage from the local app.");
 	}
 	const requireOwner = () => {
-		if (!client.local || client.peer || client.user !== catalog.user) throw new Error("Neuve review is available only to this host's authenticated local owner");
+		if (!client.local || !owner) throw new Error("This action is available only to this host's authenticated local owner");
 	};
 	if (request.op === "channel") {
 		const extension = ExtensionRequestSchema.safeParse(request.request);
@@ -73,8 +87,31 @@ export async function dispatchGateway(
 		return assigned ?? value;
 	}
 	if (NativeOperations.has(request.op)) return native(NativeHostRequestSchema.parse(request));
+	// Like project-open, browsing is available on the owner's other devices. A dialog opens only here.
+	if (owner && request.op === "folders") return await projects.folders(request.path);
+	if (owner && request.op === "folder-pick") return client.local && await projects.pickFolder(request.path, signal);
 	requireOwner();
 	switch (request.op) {
+		case "directory-storage":
+			await served.relocate(request.folder);
+			return settingsChanged?.();
+		case "vm-storage":
+			return await vmStorage();
+		case "vm-configure": {
+			const saved = configureVm(request);
+			// A worker can start before its connection opens. Track it before yielding, without delaying the switch.
+			if (options.hosted && request.enabled) {
+				const waking = saved.then(resumeHostedAgents, () => {});
+				void track(waking.catch(error => log("error", "worker.resume.failed", failure(error))));
+			}
+			await saved;
+			return settingsChanged?.();
+		}
+		case "vm-cleanup": {
+			const result = await cleanupVms(request);
+			settingsChanged?.();
+			return result;
+		}
 		case "review-prepare": {
 			owned(request.channel);
 			if (!options.reviewPrepare) throw new Error("Native Neuve review is unavailable on this host");

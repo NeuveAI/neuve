@@ -60,6 +60,38 @@ class Isolation(unittest.TestCase):
         with self.assertRaises(ValueError):
             guest.shares(self.root, self.name, self.spec)
 
+    def test_storage_moves_only_guest_disks_and_rejects_replaced_or_shared_folders(self):
+        storage = self.root.parent / "private storage"
+        storage.mkdir(mode=0o700)
+        command = [str(self.root), "kvm", "--storage", str(storage)]
+        external = storage / "guests" / self.name
+        external.mkdir(parents=True)
+        (external / "machine.json").write_text(json.dumps(dict(self.spec, user=guest.USER)))
+        (external / "disk.qcow2").write_bytes(b"selected")
+        (self.path / "disk.qcow2").write_bytes(b"original")
+        with redirect_stdout(io.StringIO()) as output:
+            guest.run(command + ["list", "channel"])
+        self.assertEqual(json.loads(output.getvalue())[0]["configuration"]["id"], self.name)
+        with chdir(external), patch.dict(os.environ, clear=True):
+            with patch("socket.socket"), patch("socket.socketpair", side_effect=RuntimeError("ready for QEMU")):
+                with self.assertRaisesRegex(RuntimeError, "ready for QEMU"):
+                    guest.run(["boot", os.fsencode(self.root).hex()])
+            self.assertTrue((self.root / f"{self.name}.monitor.jsonl").is_file())
+            self.assertFalse((storage / f"{self.name}.monitor.jsonl").exists())
+            with self.assertRaises(ValueError):
+                guest.run(["boot", os.fsencode(storage).hex()])
+        storage.chmod(0o755)
+        with self.assertRaises(ValueError):
+            guest.run(command + ["remove", self.name])
+        storage.chmod(0o700)
+        link = storage.parent / "link"
+        link.symlink_to(storage)
+        with self.assertRaises(ValueError):
+            guest.run([*command[:-1], str(link), "remove", self.name])
+        guest.run(command + ["remove", self.name])
+        self.assertFalse(external.exists())
+        self.assertEqual((self.path / "disk.qcow2").read_bytes(), b"original")
+
     def test_other_runtimes_and_paths_never_remove_a_disk(self):
         for mode, name in [("tcg", self.name), ("kvm", "../" + self.name), ("kvm", ".")]:
             with self.assertRaises(ValueError):
@@ -238,11 +270,11 @@ class Isolation(unittest.TestCase):
                     spawn.return_value.pid = 52
                     spawn.return_value.poll.return_value = 0 if case in ("exited", "reused") else None
                     if case == "ready":
-                        guest.run(["boot"])
+                        guest.run(["boot", os.fsencode(self.root).hex()])
                         marker, (fd,), _, _ = socket.recv_fds(master, 1, 1)
                     else:
                         with self.assertRaisesRegex(ValueError, "Guest did not open its command port"):
-                            guest.run(["boot"])
+                            guest.run(["boot", os.fsencode(self.root).hex()])
                 if case == "ready":
                     with socket.socket(fileno=fd) as stream:
                         stream.settimeout(1)
@@ -281,7 +313,7 @@ class Isolation(unittest.TestCase):
              patch.object(signal, "pidfd_send_signal", create=True):
             grant.return_value.family = guest.socket.AF_UNIX
             with self.assertRaisesRegex(guest.ForcedStop, "boot diagnostic.*forced"):
-                guest.start(self.path, os.getppid())
+                guest.start(self.root, self.path, os.getppid())
         log = (self.root / f"{self.name}.monitor.jsonl").read_text()
         self.assertNotIn("boot diagnostic", log)
         incident = json.loads(log)
@@ -321,7 +353,7 @@ class Isolation(unittest.TestCase):
              patch.object(signal, "pidfd_send_signal", create=True) as send:
             grant.return_value.family = guest.socket.AF_UNIX
             with self.assertRaises(SystemExit):
-                guest.start(self.path, os.getppid())
+                guest.start(self.root, self.path, os.getppid())
         if first in ("vm", "error"):
             os.close(vm)
             self.assertEqual(controls, [])
@@ -391,7 +423,7 @@ class Isolation(unittest.TestCase):
             for link in (log.symlink_to, log.hardlink_to):
                 link(target)
                 with self.assertRaises((OSError, ValueError)):
-                    guest.start(self.path, os.getppid())
+                    guest.start(self.root, self.path, os.getppid())
                 log.unlink()
             launch.assert_not_called()
         self.assertEqual(target.read_bytes(), b"untouched")

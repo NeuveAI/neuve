@@ -86,7 +86,7 @@ import {
 	settings,
 	storeKey,
 } from "./settings";
-import { resume, shutdown } from "./shutdown";
+import { pending, resume, shutdown, track } from "./shutdown";
 import { deploy as deployTeam } from "./team";
 import * as terminals from "./terminals";
 import { chatAssetResponse, isChatAssetPath } from "./chat-assets";
@@ -125,7 +125,6 @@ let pulls: PullReaders;
 let updating = false;
 let update = 0;
 let suspending: Promise<unknown> | undefined;
-const pending = new Set<Promise<unknown>>();
 /** Deleting kills the worker first; the watches that ends must not start it again. */
 const deleting = new Set<string>();
 /** Moves under way here; a fence an interrupted move left behind is not one. */
@@ -177,7 +176,8 @@ async function local(records = catalog.list()): Promise<Listing[]> {
 				const pull = pulls.current(repo, branch);
 				return pull?.state === "open" && pull.merge === "ready";
 			});
-			listing.plans = { ...record.plans, ...(ready ? { ready } : {}) };
+			const { resume: _, ...plans } = record.plans;
+			listing.plans = { ...plans, ...(ready ? { ready } : {}) };
 		}
 		listing.root = root;
 		if (repo) listing.repo = repo;
@@ -303,7 +303,8 @@ let frames = Promise.resolve();
  * took longer must never replace a newer one. A failed frame is logged and never blocks later ones.
  */
 function queue(send: () => Promise<void>): Promise<void> {
-	frames = frames.then(send).catch((error) => log("error", "gateway.frame.failed", failure(error)));
+	frames = frames.then(() => closing ? undefined : send())
+		.catch((error) => log("error", "gateway.frame.failed", failure(error)));
 	return frames;
 }
 
@@ -584,7 +585,7 @@ const localOps = new Set<HostRequest["op"]>([
 ]);
 
 /** Worker requests come from this host's own processes, never through the gateway. */
-const WORKER = new Set<string>(["worker", "freeze", "export"] satisfies WorkerRequest["op"][]);
+const WORKER = new Set<string>(["worker", "freeze", "export", "release-vm", "resume-agents"] satisfies WorkerRequest["op"][]);
 
 function authored(client: Client, claim?: string): string {
 	return client.local && claim !== undefined && isAgent(claim) ? claim : client.user;
@@ -674,11 +675,9 @@ async function serveChatAsset(
 		corsOrigin,
 		client.hosted,
 	);
-	pending.add(serving);
 	try {
-		return await serving;
+		return await track(serving);
 	} finally {
-		pending.delete(serving);
 		releaseClient(client);
 	}
 }
@@ -864,9 +863,9 @@ async function handle(
 				void Promise.resolve().then(() => runtimeHooks().checkAccounts?.())
 					.catch((error) => log("warn", "settings.accounts.check.failed", failure(error)));
 			}
-			return settings(request.fresh);
+			return { ...await settings(request.fresh), canManageSandboxes: client.local };
 		case "diagnostics":
-			return diagnostics(request.sync);
+			return diagnostics(request.sync, client.local && !client.peer);
 		case "key-set":
 			await setKey(request.provider, request.value);
 			return settingsChanged();
@@ -902,14 +901,14 @@ async function handle(
 		}
 		case "directory-serve": {
 			if (!request.serve) {
-				served.remove();
+				served.remove(request.forgetMissing);
 				if (directory.url() === servedUrl) await setDirectory(null);
 				return null;
 			}
 			if (!servedUrl) {
 				throw new Error("Connect to Tailscale first: the directory serves your tailnet.");
 			}
-			served.create();
+			await served.create(request.folder);
 			await setDirectory(servedUrl);
 			return servedUrl;
 		}
@@ -1179,13 +1178,12 @@ function websocket(): Bun.WebSocketHandler<Client> {
 				|| request.op === "terminal-resize"
 				|| (request.op === "channel"
 					&& ["watch", "history", "info", "models", "typing"].includes(request.request.op));
-			let handling: Promise<unknown> | undefined;
 			try {
 				if (closing || (updating && request.op !== "update-cancel")) throw new Error("Neuve is pausing or shutting down");
 				if (socket.data.hosted) requireHostedAccess(socket.data.hosted, request, name);
-				handling = dispatchGateway(socket.data, request, trace, (channel) => connection(socket.data, channel), (native) => handle(socket, native, send, id, trace), socket.data.disconnected.signal);
-				if (request.op !== "review-requests") pending.add(handling);
-				const value = await handling;
+				const handling = dispatchGateway(socket.data, request, trace, (channel) => connection(socket.data, channel),
+					(native) => handle(socket, native, send, id, trace), socket.data.disconnected.signal, settingsChanged);
+				const value = await (request.op === "review-requests" ? handling : track(handling));
 				const refusal = ReviewRefusalSchema.safeParse(value);
 				if (refusal.success) log("info", "gateway.refused", { ...fields, ms: Date.now() - start, reason: refusal.data.reason, message: refusal.data.detail });
 				else log(quiet ? "debug" : "info", "gateway.request", { ...fields, ms: Date.now() - start });
@@ -1194,8 +1192,6 @@ function websocket(): Bun.WebSocketHandler<Client> {
 				if (error instanceof ReviewRefusalError) log("info", "gateway.refused", { ...fields, ms: Date.now() - start, reason: error.reason, message: error.message });
 				else log("warn", "gateway.failed", { ...fields, ms: Date.now() - start, ...failure(error) });
 				send(errorFrame(id, error));
-			} finally {
-				if (handling) pending.delete(handling);
 			}
 		},
 		close(socket, code) {
@@ -1419,6 +1415,7 @@ function team(machine: Machine, listener: web.Listener, tls?: Bun.TLSOptions): S
 	const server = Bun.serve<Client>({
 		port: listener.port,
 		hostname: machine.address,
+		development: false,
 		...(tls ? { tls } : {}),
 		async fetch(request, server) {
 			const url = new URL(request.url);
@@ -1611,7 +1608,8 @@ export async function start(port: number, loopback = false, script?: string, man
 		log("info", "host.stop", { pending: pending.size });
 		const cleaning = cleanup.map(async close => close());
 		const listeners = await Promise.allSettled(servers.map((server) => server.stop(true)));
-		await Promise.allSettled(pending);
+		// A listing already reading Git still owns the catalog and log until it settles.
+		await Promise.allSettled([...pending, frames]);
 		const results = await Promise.allSettled([workspace.close(), shutdown(), terminals.closeAll(), ...cleaning]);
 		for (const result of results) {
 			if (result.status === "rejected") {

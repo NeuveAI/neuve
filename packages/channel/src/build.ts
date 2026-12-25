@@ -25,6 +25,8 @@ type Worktree = { path: string; branch: string; base: string };
 type ReviewSource = Pick<Worktree, "branch" | "base">;
 type GitResult = { status: number | null; stdout: string; stderr: string };
 export type BuildHost = {
+	/** While a hosted operator pauses agents, pending briefs stay in the build record. */
+	paused?(): boolean;
 	share<T>(key: string, run: () => Promise<T>): Promise<T>;
 	worktree(...args:
 		| [name: string, source?: WorktreeSource, recorded?: { path: string; base?: string }]
@@ -537,7 +539,7 @@ export class Builds {
 	isolatePlanRef(chat: number, cwd?: string): string | undefined {
 		const agent = this.agent(chat);
 		const host = this.options.host;
-		if (!agent || !host?.isolates || !this.#canSend(agent.build)) return;
+		if (!agent || !host?.isolates || this.#closing || !this.#active(agent.build)) return;
 		const record = this.#document!.records[agent.build]!;
 		const lane = record.starts[agentKey(agent.role, agent.part)]?.worktree;
 		if (!lane || (cwd !== undefined && cwd !== lane.path)) return;
@@ -566,14 +568,25 @@ export class Builds {
 		const branches: string[] = [];
 		let humanRequired = 0;
 		let waiting = false;
-		for (const { build } of Object.values(this.#document?.records ?? {})) {
+		// The host can wake a retired worker without opening every channel to inspect its build record.
+		let resume = this.options.hosted && (
+			!!this.#document?.messages.some(({ requestId, submission, message }) =>
+				submission === undefined && (requestId.startsWith(keptPrefix) || this.#active(message.build)))
+			|| !!this.#document?.mentions?.some(mention => "thread" in mention && mention.entry !== undefined
+				&& mention.agents.some(chat => mention.deliveries?.[chat] === undefined && this.#active(this.agent(chat)!.build)))
+		);
+		for (const { build, starts, revision } of Object.values(this.#document?.records ?? {})) {
+			if (this.options.hosted && !resume) {
+				resume = (revision !== undefined && build.state.kind === "delivered" && this.#active(build.state.to))
+					|| (this.#active(build.id) && Object.values(starts).some(start => isPendingStart(start.state)));
+			}
 			if (build.merged) continue;
 			if (build.branch) branches.push(build.branch);
 			humanRequired += build.review?.humanRequired ?? 0;
 			waiting ||= build.agents.some(agent => agent.state === "waiting");
 		}
-		if (branches.length || humanRequired || waiting) {
-			return { branches, ...(humanRequired ? { humanRequired } : {}), ...(waiting ? { waiting } : {}) };
+		if (branches.length || humanRequired || waiting || resume) {
+			return { branches, ...(humanRequired ? { humanRequired } : {}), ...(waiting ? { waiting } : {}), ...(resume ? { resume: true } : {}) };
 		}
 	}
 
@@ -1632,7 +1645,7 @@ export class Builds {
 	async #resumePending(host: BuildHost, id: string, key: string, run: () => Promise<void>, pending: () => boolean) {
 		await host.share(key, run);
 		// A caller can join an attempt that already yielded to a pause.
-		if (this.#canSend(id) && pending()) await host.share(key, run);
+		if (this.#canSend(id, key) && pending()) await host.share(key, run);
 	}
 
 	async close(): Promise<void> {
@@ -1640,9 +1653,14 @@ export class Builds {
 		await Promise.allSettled(this.#pending);
 	}
 
-	#canSend(build: string) {
+	#active(build: string) {
 		const record = this.#document?.records[build]?.build;
-		return !this.#closing && !record?.merged && (record?.state.kind === "starting" || record?.state.kind === "started");
+		return !record?.merged && (record?.state.kind === "starting" || record?.state.kind === "started");
+	}
+
+	#canSend(build: string, requestId?: string) {
+		// A kept guest can wake the planner after the plan ends, once the operator resumes agents.
+		return !this.#closing && (requestId?.startsWith(keptPrefix) || this.#active(build)) && !this.options.host?.paused?.();
 	}
 
 	async #send(build: string, chat: ConversationId, draft: Omit<InputSubmissionDraft, "content"> & {
@@ -1651,7 +1669,7 @@ export class Builds {
 	}) {
 		const existing = await this.harness.commit(tx => tx.submissionByRequest(chat, draft.requestId), context);
 		if (existing) return existing.id;
-		const open = () => draft.requestId.startsWith(keptPrefix) ? !this.#closing : this.#canSend(build);
+		const open = () => this.#canSend(build, draft.requestId);
 		if (!open()) return;
 		const conversation = await this.harness.conversation(chat, context);
 		if (!conversation) throw new Error("The agent's chat could not be found.");

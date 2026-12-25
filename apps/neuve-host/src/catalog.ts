@@ -19,7 +19,7 @@ import { Starter } from "@neuve/records-core/capture";
 
 import { config } from "./config";
 import { config as host, inside, isolatedRecord, settleIsolates } from "./host-config";
-import { lanePreferences } from "./preferences";
+import { lanePreferences, vmPreferences } from "./preferences";
 import { identity } from "./tailnet";
 
 export type Listing = {
@@ -46,10 +46,10 @@ export type Listing = {
 	project: string;
 	/** The lanes root chosen at creation; older channels use the host's configured root. */
 	lanes?: string;
-	/**
-	 * Set on creation when the VM runtime is available. Cleared when the channel moves to host folders.
-	 */
-	isolated?: true;
+	/** True runs in a sandbox. False records a move that retires both draft refs. Older moves and host-only channels omit it. */
+	isolated?: boolean;
+	/** An external VM store belongs to the channel until its last guest is removed. */
+	vmStore?: string;
 	model?: ModelRef;
 	/** A fork's starting lane, which its root chat records only when its pi state is created. */
 	lane?: { name: string; path: string; base: string };
@@ -292,6 +292,9 @@ export function draft(project: string, model?: ModelRef, name?: string, hosted?:
 	while (names.has(chosen)) chosen = random();
 	const { lanesFolder, branchPrefix } = lanePreferences();
 	if (lanesFolder && inside(lanesFolder, existsSync(project) ? realpathSync(project) : project)) throw new Error("Choose a lanes folder outside the project checkout");
+	const vm = vmPreferences();
+	if (!hosted && vm.enabled && !host.isolates) throw new Error("MicroVMs are on but the runtime is unavailable. Restart the workspace or turn off microVMs in General.");
+	const isolated = host.isolates && (host.hosted || vm.enabled !== false);
 	const record: Listing = {
 		version: 2,
 		id: randomBytes(8).toString("hex"),
@@ -302,7 +305,7 @@ export function draft(project: string, model?: ModelRef, name?: string, hosted?:
 		...(local ? {local: true as const} : {tailnet}),
 		project,
 		...(lanesFolder ? { lanes: lanesFolder } : {}),
-		...(host.isolates ? { isolated: true as const } : {}),
+		...(isolated ? { isolated: true as const, ...(vm.store && !hosted ? { vmStore: vm.store } : {}) } : {}),
 		model,
 		created: Date.now(),
 		...(hosted ? { hosted } : {}),
@@ -444,6 +447,18 @@ export function lock(id: string): boolean {
 	writeFileSync(temporary, String(process.pid));
 	renameSync(temporary, pid);
 	return true;
+}
+
+/** PID liveness also covers startup, before the worker has opened its listener. */
+export function isWorkerAlive(id: string): boolean {
+	try {
+		const owner = Number(readFileSync(paths(id).pid, "utf8"));
+		if (!Number.isSafeInteger(owner) || owner <= 0) return false;
+		process.kill(owner, 0);
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 /** The pid file goes first: removed after the release, it could already be a new owner's. */

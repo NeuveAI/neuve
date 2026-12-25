@@ -18,7 +18,7 @@ A person writes in a thread and an agent works in the chat's work lane, on the m
 
 ## How an agent reaches it
 
-- The chat's tools, which run in the chat's sandbox and work lane.
+- The chat's tools run in its work lane. [The host's sandbox choice](manage-sandboxes.md) determines where a new channel runs.
 - Raise a question, or a permission request, and wait. An agent cannot answer a permission request or set whether a chat is attended.
 
 ## What shows it worked
@@ -36,6 +36,7 @@ A person writes in a thread and an agent works in the chat's work lane, on the m
 - A lane whose state a snapshot cannot hold is kept on archive, not removed: a merge in progress, a nested repository, staged changes that differ from its files, or a locked lane.
 - Saved work is never restored onto a branch that has moved on.
 - A lanes folder inside the project is refused.
+- A stopped sandbox keeps its files and counts toward the storage budget. [Manage storage](manage-sandboxes.md#how-a-person-reaches-it) to free space or raise the budget.
 - The app's words for the waiting mark differ from the vocabulary's "Waiting on you", which is [open for the owner](../../state-flows/ace/ace.md#open-for-the-owner).
 
 ## Flows behind it

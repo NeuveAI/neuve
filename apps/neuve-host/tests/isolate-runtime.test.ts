@@ -1,6 +1,6 @@
 import { expect, onTestFinished, spyOn, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, open, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -11,6 +11,7 @@ import { bringIn } from "../src/arrivals";
 import { isolateName, isolates, teardown, teardownChannel, type TeardownOptions } from "../src/isolate";
 import { isolateRuntime } from "../src/isolate-runtime";
 import * as runtimes from "../src/isolate-runtime";
+import { StorageRefusal } from "../src/vm-disks";
 import { confirmClose, recordClose } from "../src/worker-close";
 import { isInactive } from "../src/protocol";
 
@@ -118,22 +119,28 @@ test.each(["pid", "machine.json"])("a damaged KVM %s blocks its own chat without
 	expect(await readFile(join(broken, "disk.qcow2"), "utf8")).toBe("only draft");
 });
 
-test.each(["verification", "idle", "close", "creation", "creation then idle", "boot", "boot then idle"])("a confirmed forced KVM stop at %s releases the place and fails the close receipt", async stage => {
+test.each(["verification", "idle", "close", "creation", "creation then idle", "boot", "boot then idle", "budget", "budget then idle"])("a confirmed forced KVM stop at %s releases the place and fails the close receipt", async stage => {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "guest-place-")));
 	onTestFinished(() => rm(root, { recursive: true, force: true }));
 	await mkdir(join(root, ".git"));
 	const container = { root, acceleration: "kvm" as const };
 	const runtime = isolateRuntime(container);
-	const creating = stage.startsWith("creation");
+	const budget = stage.startsWith("budget");
+	const creating = budget || stage.startsWith("creation");
+	if (stage === "budget then idle") {
+		// A clone list from a previous disk does not prove that the replacement passed admission.
+		await mkdir(join(root, "clones"));
+		await writeFile(join(root, "clones", guest.name), root);
+	}
 	let inspected = false;
 	runtime.state = async () => {
 		if (stage === "boot then idle" && inspected) throw new Error("Cannot verify the guest exited");
 		inspected = true;
 		return creating ? "missing" : stage.startsWith("boot") ? "stopped" : "running";
 	};
-	runtime.verify = async () => { throw new Error("Guest kernel verification failed"); };
+	runtime.verify = async () => { if (!budget) throw new Error("Guest kernel verification failed"); };
 	const forced = "echo 'forced' >&2; exit 4";
-	const immediate = ["verification", "creation", "boot"].includes(stage);
+	const immediate = ["verification", "creation", "boot", "budget"].includes(stage);
 	const stop = immediate ? forced : "exit 1";
 	runtime.cli = ["sh", "-c", creating ? 'case "$0" in create|start) exit 0 ;; esac; ' + stop : stop];
 	const mock = spyOn(runtimes, "isolateRuntime").mockReturnValue(runtime);
@@ -144,6 +151,7 @@ test.each(["verification", "idle", "close", "creation", "creation then idle", "b
 	let releases = 0;
 	let refusal: unknown;
 	const set = isolates({ root, project: root, channel: "channel", container,
+		async checkStorage(created) { if (budget && created) throw new StorageRefusal("Storage budget exceeded"); },
 		log: (_, event, fields) => {
 			events.push(event);
 			if (event === "isolate.unavailable") refusal = fields?.message;
@@ -151,9 +159,19 @@ test.each(["verification", "idle", "close", "creation", "creation then idle", "b
 		async admit() { return { descriptor: grant.fd, release() { releases++; } }; },
 	});
 	expect((await set.env(root, 1).exec("false", {}, BACKGROUND_CONTEXT)).ok).toBe(false);
-	expect(refusal).toContain(stage.startsWith("boot") ? "Guest launch failed" : "Guest kernel verification failed");
+	if (budget) expect(refusal).toContain("Storage budget exceeded");
+	else expect(refusal).toContain(stage.startsWith("boot") ? "Guest launch failed" : "Guest kernel verification failed");
 	if (stage === "boot") expect(refusal).toContain("forced");
 	expect(releases).toBe(immediate ? 1 : 0);
+	if (stage === "budget then idle") {
+		expect(events).toContain("isolate.kept");
+		runtime.state = async () => "running";
+		runtime.verify = async () => { throw new Error("Tried to attach a refused guest"); };
+		const retry = await set.env(root, 1).exec("false", {}, BACKGROUND_CONTEXT);
+		if (retry.ok) throw new Error("An over-budget guest ran a command");
+		expect(retry.error.message).toContain("Storage budget exceeded");
+		expect(releases).toBe(0);
+	}
 	runtime.cli[2] = forced;
 	if (stage.endsWith("idle")) {
 		runtime.state = async () => "running";
@@ -431,7 +449,9 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 	}
 	const project = join(root, "project with spaces");
 	const channel = phase ? "controller-replacement" : randomUUID();
-	const container = process.env.NEUVE_TEST_MICROVM_RUNTIME === "kvm" ? { root, acceleration: "kvm" as const } : undefined;
+	const store = join(root, "Neuve VMs-test");
+	const container = process.env.NEUVE_TEST_MICROVM_RUNTIME === "kvm" ? { root, acceleration: "kvm" as const, store } : undefined;
+	if (container && phase !== "replacement") await mkdir(store, { mode: 0o700 });
 	const runtime = isolateRuntime(container);
 	if (container) expect(Bun.spawnSync([...runtime.cli, "check"]).success).toBe(true);
 	const git = (...args: string[]) => {
@@ -440,7 +460,7 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 		return result.stdout.toString().trim();
 	};
 	const directory = join(root, "budget");
-	const workerCommand = [process.execPath, "--no-env-file", join(import.meta.dir, "fixtures/guest-worker.ts"), root, project, channel];
+	const workerCommand = [process.execPath, "--no-env-file", join(import.meta.dir, "fixtures/guest-worker.ts"), root, project, channel, store];
 	// Allow one bounded boot (130s), the probe and the 45s admission check.
 	const workerTimeout = 3 * 60_000;
 	const previous = process.env.NEUVE_BUDGET_DIRECTORY;
@@ -529,6 +549,7 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 	expect(first).toMatch(/^[a-f0-9-]{36}$/);
 	expect(linked).toBe(git("rev-parse", "HEAD:deps/lib"));
 	if (container) {
+		expect((await stat(join(store, "guests", isolateName(channel, 1), "disk.qcow2"))).blocks).toBeGreaterThan(0);
 		// The regular clone exercises a nonstandard folder with spaces. Check the service's paths too.
 		await exec(1, [
 			'test "$(id -u)" = 33 && test "$(id -g)" = 33 && test -w "$HOME"',
@@ -608,6 +629,12 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 	expect(inner).toBe("inner");
 	if (container) expect(await exec(1, "git hash-object draft.bin")).toBe(large);
 	await set.idle(1);
+	if (!container) {
+		// A failed final send drops the project copy. The mirror cannot account for the edit in deps/lib.
+		const work = set.work(1, project);
+		git("update-ref", "-d", work, git("rev-parse", work));
+		expect((await teardown({ ...options, chat: 1, absent: true, left: true })).kept).toContain("submodule");
+	}
 	if (container) {
 		// Interrupt between publishing the submodule and its parent. A fresh worker must finish the same save.
 		await set.close();

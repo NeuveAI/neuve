@@ -12,14 +12,16 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { realpath } from "node:fs/promises";
+import { readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 import * as catalog from "./catalog";
 import { config } from "./config";
+import { config as host, inside, LanesDirectory } from "./host-config";
+import { lanePreferences } from "./preferences";
 import { clone, parse, remote, REMOTES } from "./github";
-import type { Project } from "./protocol";
+import type { FolderListing, Project } from "./protocol";
 
 /** `commit` is whether lanes can start: the folder is a Git repository with a commit. */
 type Checkout = { root: string; repo?: string; commit: boolean };
@@ -33,7 +35,7 @@ let running = 0;
 const waiting: (() => void)[] = [];
 
 /** Git runs off the gateway's event loop, so a slow repository cannot stall every client. */
-export async function git(dir: string, args: GitCommand, config?: readonly string[], env?: Record<string, string>, cancelled?: () => boolean): Promise<Git> {
+export async function git(dir: string, args: GitCommand, config?: readonly string[], env?: Record<string, string>, cancelled?: () => boolean, input?: string): Promise<Git> {
 	const command = gitArgs(args, config);
 	// A finishing call hands its slot straight to the next waiter, so the limit holds.
 	if (running < LIMIT) running++;
@@ -43,7 +45,7 @@ export async function git(dir: string, args: GitCommand, config?: readonly strin
 		// Without `env`, Bun resolves `git` on the startup PATH, before the login shell's is adopted.
 		const child = Bun.spawn(["git", "-C", dir, ...command], {
 			env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", ...env },
-			stdin: "ignore",
+			stdin: input === undefined ? "ignore" : Buffer.from(input),
 			stdout: "pipe",
 			stderr: "pipe",
 		});
@@ -158,6 +160,113 @@ export async function list(channels: readonly catalog.Listing[] = catalog.list()
 
 const expand = (value: string) =>
 	value === "~" ? homedir() : value.startsWith("~/") ? homedir() + value.slice(1) : value;
+
+/** A missing Git process cannot establish that the folder is outside a checkout. */
+export async function inCheckout(path: string) {
+	const { status } = await git(path, ["rev-parse", "--git-dir"]);
+	if (status === null) throw new Error("Git is unavailable. Check that the host can run Git, then try again.");
+	return status === 0;
+}
+
+/** Pick an existing parent outside checkouts and other managed data. Only a new private child is used. */
+export async function storageParent(value: string) {
+	const expanded = expand(value);
+	const folder = LanesDirectory.safeParse(expanded);
+	if (!folder.success) throw new Error("Choose an existing folder for storage.");
+	const path = folder.data;
+	if ([host.home, config.settings, host.lanes, lanePreferences().lanesFolder].some(root => root && inside(path, root))
+		|| /\/Neuve (VMs|team)-[^/]+(?:\/|$)/.test(path)
+		|| await inCheckout(path)) {
+		throw new Error("Choose a folder outside the workspace state, work lanes and Git checkouts.");
+	}
+	return path;
+}
+
+const browsing = new SharedWork<FolderListing>();
+const picking = new SharedWork<string | null | false>();
+
+const chooseFolder = `on run argv
+	ignoring application responses
+		activate
+	end ignoring
+	try
+		return POSIX path of (choose folder default location (POSIX file (item 1 of argv)))
+	on error number -128
+		return ""
+	end try
+end run`;
+
+/** A browser cannot give the host an absolute path. Null cancels, false means there is no graphical picker. */
+export async function pickFolder(value = "~", signal?: AbortSignal): Promise<string | null | false> {
+	const path = expand(value);
+	const home = homedir();
+	const start = path !== home && isAbsolute(path) && await stat(path).then(info => info.isDirectory(), () => false) ? path : home;
+	let command: string[];
+	if (process.platform === "darwin" && statSync("/dev/console", { throwIfNoEntry: false })?.uid === process.getuid?.()) {
+		command = ["/usr/bin/osascript", "-e", chooseFolder, start];
+	} else if (process.platform === "linux" && (host.environment.DISPLAY || host.environment.WAYLAND_DISPLAY)) {
+		const system = { PATH: "/usr/bin:/bin" };
+		const kde = Bun.which("kdialog", system), gtk = Bun.which("zenity", system);
+		if (kde && (!gtk || host.environment.KDE_FULL_SESSION)) command = [kde, "--getexistingdirectory", start];
+		else if (gtk) command = [gtk, "--file-selection", "--directory", "--filename=" + join(start, "/")];
+		else return false;
+	} else return false;
+	// One system dialog per display. Only the window that opened it may apply the answer.
+	let opened = false;
+	const { outcome } = await picking.run({
+		scope: "folder-pick", key: "system", signal, run: async signal => {
+			opened = true;
+			const child = Bun.spawn(command, { signal, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: host.environment });
+			const [code, output, error] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+			if (code !== 0 && process.platform === "linux") {
+				// A stale display variable can give the same exit status as Cancel.
+				if (/cannot open display|could not connect to display|failed to create wl_display/i.test(error)) return { kind: "succeeded", value: false };
+				if (code === 1) return { kind: "succeeded", value: null };
+			}
+			if (code !== 0) throw new Error("Could not open the system folder picker.");
+			const choice = output.replace(/\n$/, "");
+			if (choice && (!isAbsolute(choice) || !(await stat(choice)).isDirectory())) throw new Error("Choose an existing folder.");
+			return { kind: "succeeded", value: choice ? await realpath(choice) : null };
+		},
+	});
+	if (outcome.kind === "failed") throw outcome.error;
+	return opened ? outcome.value : null;
+}
+
+function folderProblem(error: NodeJS.ErrnoException): never {
+	switch (error.code) {
+		case "ENOENT": throw new Error("This folder is unavailable. Choose another folder or reconnect the drive.");
+		case "ENOTDIR": throw new Error("Choose a folder instead of a file.");
+		case "EACCES":
+		case "EPERM": throw new Error("You don’t have permission to use this folder.");
+		default: throw error;
+	}
+}
+
+/** List only directories, including links to directories. Browsing never opens or registers a project. */
+export async function folders(value = "~"): Promise<FolderListing> {
+	const expanded = expand(value);
+	if (!isAbsolute(expanded)) throw new Error("Choose a folder or enter a full path.");
+	const { outcome } = await browsing.run({
+		scope: "folders",
+		key: expanded,
+		run: async () => {
+			const path = await realpath(expanded);
+			const entries = await readdir(path, { withFileTypes: true });
+			const folders = [];
+			for (const entry of entries) {
+				if (entry.isDirectory() || (entry.isSymbolicLink() &&
+					await stat(join(path, entry.name)).then(info => info.isDirectory(), () => false))) {
+					folders.push(entry.name);
+				}
+			}
+			const parent = dirname(path);
+			return { kind: "succeeded", value: { path, parent: parent === path ? null : parent, folders: folders.sort() } };
+		},
+	}).catch(folderProblem);
+	if (outcome.kind === "failed") throw outcome.error;
+	return outcome.value;
+}
 
 /**
  * Opening a folder must not require model credentials or create a channel. A folder inside a

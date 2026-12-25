@@ -1,7 +1,6 @@
 import {assertNativeSourceClosed, checkpointNativeBackup, nativeSourceStorage, prepareNativeRestore, verifyNativeRestore} from "./native-source-lifecycle";
 import { createHash } from "node:crypto";
 import {
-	chmodSync,
 	copyFileSync,
 	createReadStream,
 	existsSync,
@@ -11,7 +10,6 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 
 import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 
@@ -22,44 +20,12 @@ import { hostedAuth, request } from "./client";
 import { refusal } from "./http";
 import { project } from "./manage";
 import { offline } from "./seed";
+import { snapshot } from "./sqlite-snapshot";
 
 async function checksum(path: string): Promise<string> {
 	const hash = createHash("sha256");
 	for await (const chunk of createReadStream(path)) hash.update(chunk);
 	return hash.digest("hex");
-}
-
-function vacuumInto(database: DatabaseSync, target: string): void {
-	try {
-		// INTO includes committed WAL data without changing or stopping the live channel.
-		database.exec("PRAGMA synchronous = FULL");
-		// exec holds no statement, so the close is real on Bun versions that wait to collect statements.
-		database.exec(`VACUUM INTO '${target.replaceAll("'", "''")}'`);
-	} finally {
-		database.close();
-	}
-}
-
-function snapshot(source: string, target: string): void {
-	try {
-		vacuumInto(new DatabaseSync(source, { readOnly: true, timeout: 5_000 }), target);
-	} catch (error) {
-		if ((error as { errcode?: number }).errcode !== 14) throw error;
-		// A clean close deletes the WAL, and Apple's SQLite then refuses a read-only open. A normal
-		// connection opens it and keeps SQLite's locks, so a channel opening meanwhile can't mix
-		// states into the copy. VACUUM INTO writes nothing to the source, and its sidecars go when it closes.
-		vacuumInto(new DatabaseSync(source, { timeout: 5_000 }), target);
-	}
-	chmodSync(target, 0o600);
-	const copy = new DatabaseSync(target, { readOnly: true });
-	try {
-		const rows = copy.prepare("PRAGMA quick_check").all();
-		if (rows.length !== 1 || rows[0]!.quick_check !== "ok") {
-			throw new Error("The channel backup failed SQLite's integrity check");
-		}
-	} finally {
-		copy.close();
-	}
 }
 
 /** The hosting service's consistent export of a hosted channel's pi state, taken without freezing it. */

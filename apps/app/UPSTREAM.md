@@ -65,6 +65,7 @@ The boundary rules that hold today:
 - `apps/app/src/remove-project.tsx`
 - `apps/app/src/settings-layout.tsx`
 - `apps/app/src/settings.tsx`
+- `apps/app/src/setup-project.tsx`
 - `apps/app/src/share-project.tsx`
 - `apps/app/src/styles.css`
 - `apps/app/src/team-asks.tsx`

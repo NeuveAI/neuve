@@ -1,15 +1,6 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useState } from "react";
 
-import {
-	Button,
-	Dialog,
-	DialogContent,
-	DialogDescription,
-	DialogFooter,
-	DialogHeader,
-	DialogTitle,
-	Input,
-} from "@ace/ui";
+import { Button } from "@ace/ui";
 import { IconArrowDownToLine, IconBranch, IconFolderSearch } from "@ace/ui/icons";
 
 import { desktop } from "./desktop";
@@ -134,74 +125,5 @@ export function InitGit({ path, name, empty, ignored, disabled, onInit }: {
 					</>
 				)}
 		</div>
-	);
-}
-
-/** Browsers cannot pick a host directory; the desktop uses the native folder dialog. */
-export function OpenProject({ onOpen, onClose }: {
-	onOpen: (path: string) => Promise<void>;
-	onClose: () => void;
-}) {
-	const id = useId();
-	const [path, setPath] = useState("");
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState("");
-
-	async function open() {
-		if (busy || !path.trim()) return;
-		setBusy(true);
-		setError("");
-		try {
-			await onOpen(path.trim());
-			onClose();
-		} catch (error) {
-			setError((error as Error).message);
-		} finally {
-			setBusy(false);
-		}
-	}
-
-	return (
-		<Dialog
-			open
-			onOpenChange={(value) => {
-				if (!value) onClose();
-			}}
-		>
-			<DialogContent>
-				<DialogHeader>
-					<DialogTitle>Open a folder</DialogTitle>
-					<DialogDescription>Enter the folder’s path on this host.</DialogDescription>
-				</DialogHeader>
-				<form
-					id={id}
-					onSubmit={(event) => {
-						event.preventDefault();
-						void open();
-					}}
-				>
-					<Input
-						autoFocus
-						aria-label="Project folder"
-						placeholder="~/code/project"
-						value={path}
-						disabled={busy}
-						onChange={(event) => {
-							setPath(event.target.value);
-							setError("");
-						}}
-					/>
-					{error && (
-						<p role="alert" className="mt-2 text-xs text-destructive wrap-anywhere">{error}</p>
-					)}
-				</form>
-				<DialogFooter>
-					<Button variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
-					<Button type="submit" form={id} disabled={busy || !path.trim()}>
-						{busy ? "Opening…" : "Open folder"}
-					</Button>
-				</DialogFooter>
-			</DialogContent>
-		</Dialog>
 	);
 }

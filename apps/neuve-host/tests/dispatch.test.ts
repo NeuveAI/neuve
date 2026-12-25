@@ -1,6 +1,7 @@
 import "./fixtures/memory-secrets";
 import {expect, mock, spyOn, test} from "bun:test";
-import {mkdir, mkdtemp, realpath, rm, writeFile} from "node:fs/promises";
+import {Database} from "bun:sqlite";
+import {mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {configure, bindConfiguredCatalog} from "../src/host-config";
@@ -8,6 +9,7 @@ import {configureRuntime} from "../src/runtime-hooks";
 import {dispatchGateway} from "../src/gateway-extensions";
 import * as catalog from "../src/catalog";
 import {projectId, type HostRequest} from "../src/protocol";
+import type {HostRequest as GatewayRequest} from "../src/extension-protocol";
 import {Connection} from "../src/client";
 import type {Gateway} from "../src/gateway";
 import {parseHostFrame} from "../src/host-frame";
@@ -85,6 +87,7 @@ test("the gateway resolves authors and rechecks a peer's channel access after un
 		return directory.handle(url.pathname.slice("/directory".length), request, {login: machine.login, host: machine.name}, () => {});
 	}, globalThis.fetch);
 	const mocks: {mockRestore(): void}[] = [open, serve, spyOn(globalThis, "fetch").mockImplementation(fetchDirectory),
+		spyOn(await import("../src/catalog-watch"), "watchCatalog").mockReturnValue({ready: Promise.resolve(), close: async () => {}}),
 		spyOn(tailnet, "self").mockResolvedValue(machine),
 		spyOn(tailnet, "peers").mockResolvedValue([]),
 		spyOn(tailnet, "watch").mockReturnValue(() => {}),
@@ -111,12 +114,12 @@ test("the gateway resolves authors and rechecks a peer's channel access after un
 		if (!message || !connected || !close) throw new Error("Gateway did not register its WebSocket handler");
 		type Client = NonNullable<NonNullable<Parameters<Gateway["server"]["upgrade"]>[1]>["data"]>;
 		let id = 0;
-		const socket = (user: string, peer: boolean) => {
+		const socket = (user: string, peer: boolean, local = !peer) => {
 			const send = mock((frame: string) => frame.length);
-			const data: Client = {user, peer, local: !peer, disconnected: new AbortController(),
+			const data: Client = {user, peer, local, disconnected: new AbortController(),
 				channels: new Map(), remotes: new Map(), terminals: new Map(), pulls: new Map()};
 			const connection = {data, send, readyState: WebSocket.OPEN};
-			return {connection, async request(request: HostRequest) {
+			return {connection, async request(request: GatewayRequest) {
 				const requestId = ++id;
 				await Reflect.apply(message, handler, [connection, JSON.stringify({id: requestId, ...request})]);
 				return send.mock.calls.map(([frame]) => parseHostFrame(frame))
@@ -128,10 +131,87 @@ test("the gateway resolves authors and rechecks a peer's channel access after un
 		await Reflect.apply(connected, handler, [peer.connection]);
 		closePeer = () => Reflect.apply(close, handler, [peer.connection, 1000, ""]);
 
+		// The owner's other device can open a project without launching a dialog on the host.
+		const other = socket(machine.login, false, false);
+		const projects = await import("../src/projects");
+		const prompt = spyOn(projects, "pickFolder").mockRejectedValue(new Error("Unexpected native dialog"));
+		mocks.push(prompt);
+		const pick = {op: "folder-pick", path: project} as const;
+		const folders = {op: "folders", path: project} as const;
+		expect(await other.request(pick)).toMatchObject({ok: true, value: false});
+		expect(await other.request(folders)).toMatchObject({ok: true, value: {path: project, folders: []}});
+		expect(await other.request({op: "project-open", path: project})).toMatchObject({ok: true, value: {path: project}});
+		for (const denied of [peer, socket(machine.login, true), socket(person, false, false)]) {
+			expect(await denied.request(pick)).toMatchObject({ok: false});
+			expect(await denied.request(folders)).toMatchObject({ok: false});
+		}
+		expect(prompt).not.toHaveBeenCalled();
+		expect(await owner.request({op: "settings"})).toMatchObject({ok: true, value: {canManageSandboxes: true}});
+		expect(await other.request({op: "settings"})).toMatchObject({ok: true, value: {canManageSandboxes: false}});
+		expect(await other.request({op: "vm-storage"})).toMatchObject({ok: false});
+		expect(await other.request({op: "vm-configure", enabled: false})).toMatchObject({ok: false});
+
 		const channel = catalog.create(project).id;
 		const share = {op: "project-share", project: projectId(machine.name, project), person, shared: true} satisfies HostRequest;
-		expect(await owner.request({op: "directory-serve", serve: true})).toMatchObject({ok: true});
+		const team = await import("../src/directory-server");
+		const folder = join(await realpath(root), "team's directory");
+		await mkdir(folder);
+		const unrelated = join(folder, "directory.sqlite");
+		await writeFile(unrelated, "unrelated");
+		const serveHere = {op: "directory-serve", serve: true, folder} as const;
+		expect(await peer.request(serveHere)).toMatchObject({ok: false});
+		expect(await owner.request(serveHere)).toMatchObject({ok: true});
+		expect(team.status(true).storageFolder).toBe(folder);
+		expect(team.status(false)).not.toHaveProperty("storageFolder");
+		expect((await realpath(join(root, "home", "directory.sqlite"))).startsWith(folder + "/Neuve team-")).toBe(true);
 		expect(await owner.request(share)).toMatchObject({ok: true});
+		const previous = team.status(true).shares;
+		expect(previous).toMatchObject([{ person, project: share.project }]);
+		const move = {op: "directory-storage", folder: null} as const;
+		expect(await peer.request(move)).toMatchObject({ok: false});
+		expect(await other.request(move)).toMatchObject({ok: false});
+		expect(await owner.request({...move, folder: join(root, "missing")})).toMatchObject({ok: false});
+		const activeFile = await realpath(join(root, "home", "directory.sqlite"));
+		// Taking the drive offline needs the idle server to release its SQLite connection.
+		{
+			using maintenance = new Database(activeFile, {readwrite: true});
+			maintenance.run("PRAGMA locking_mode = EXCLUSIVE");
+			expect(maintenance.query("SELECT person FROM shares").all()).toEqual([{person}]);
+		}
+		await rename(activeFile, activeFile + ".original");
+		try {
+			await writeFile(activeFile, "replacement");
+			expect(team.status(true).storageError).toContain("file changed");
+			expect(await owner.request(move)).toMatchObject({ok: false});
+			expect(await owner.request({op: "directory-serve", serve: false})).toMatchObject({ok: false});
+			expect(await readFile(activeFile, "utf8")).toBe("replacement");
+		} finally {
+			await rename(activeFile + ".original", activeFile);
+		}
+		const disconnect = {op: "directory-serve", serve: false, forgetMissing: true} as const;
+		await rename(folder, folder + ".offline");
+		try {
+			expect(team.status(true)).toMatchObject({ serving: true, storageFolder: folder, storageError: expect.any(String), storageMissing: true });
+			expect(team.status(false)).not.toHaveProperty("storageMissing");
+			expect(await peer.request(disconnect)).toMatchObject({ok: false});
+			expect(await owner.request({op: "directory-serve", serve: false})).toMatchObject({ok: false});
+			expect(await owner.request(move)).toMatchObject({ok: false});
+			expect(await owner.request({op: "directory-serve", serve: true})).toMatchObject({ok: false});
+		} finally {
+			await rename(folder + ".offline", folder);
+		}
+		expect(await owner.request(disconnect)).toMatchObject({ok: false});
+		expect(team.status(true)).toMatchObject({storageFolder: folder, shares: previous});
+		const base = join(root, "home", "directory.sqlite");
+		await writeFile(base + "-wal", "old log");
+		expect(await owner.request(move)).toMatchObject({ok: true});
+		expect(team.status(true)).toMatchObject({storageFolder: null, shares: previous});
+		await expect(realpath(activeFile)).rejects.toMatchObject({code: "ENOENT"});
+		expect((await readdir(join(root, "home"))).filter(name => name.startsWith("Neuve team-"))).toEqual([]);
+		expect(await owner.request({...move, folder})).toMatchObject({ok: true});
+		await expect(readFile(base + "-wal")).rejects.toThrow();
+		expect(team.status(true)).toMatchObject({storageFolder: folder, shares: previous});
+		expect(await readFile(unrelated, "utf8")).toBe("unrelated");
 		const first = {op: "history", before: 41, turns: 20} satisfies Extract<HostRequest, {op: "channel"}>["request"];
 		expect(await peer.request({op: "channel", channel, request: first})).toMatchObject({ok: true, value: page});
 		for (const author of ["agent@7", "teammate"]) {
@@ -164,6 +244,36 @@ test("the gateway resolves authors and rechecks a peer's channel access after un
 			{op: "kill", author: "owner"},
 			{op: "kill", author: "owner"},
 		]);
+		const saved = await realpath(base);
+		await rename(folder, folder + ".offline");
+		try {
+			expect(await owner.request(disconnect)).toMatchObject({ok: true});
+			expect(team.isServing()).toBe(false);
+			expect(await owner.request({ op: "directory-serve", serve: true })).toMatchObject({ok: true});
+			expect(team.status(true)).toMatchObject({serving: true, storageFolder: null, shares: []});
+		} finally {
+			await rename(folder + ".offline", folder);
+		}
+		expect((await readFile(saved)).length).toBeGreaterThan(0);
+		expect(await readFile(unrelated, "utf8")).toBe("unrelated");
+
+		// A listing can still be waiting on Git when the host gives up its home.
+		await closePeer();
+		closePeer = undefined;
+		const reading = Promise.withResolvers<void>();
+		let finished = false;
+		mocks.push(spyOn(Connection, "running").mockResolvedValue(undefined),
+			spyOn(projects, "list").mockImplementationOnce(async () => {
+				reading.resolve();
+				await new Promise<void>(resolve => setImmediate(resolve));
+				finished = true;
+				return [];
+			}));
+		Reflect.apply(connected, handler, [owner.connection]);
+		await reading.promise;
+		Reflect.apply(close, handler, [owner.connection, 1000, ""]);
+		await host.close();
+		expect(finished).toBe(true);
 	} finally {
 		try {
 			await closePeer?.();

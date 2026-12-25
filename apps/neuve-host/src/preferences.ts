@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { z } from "zod";
 
 import type { ModelRef } from "@ace/channel/protocol";
 
@@ -18,7 +19,26 @@ export function isModel(value: unknown): value is ModelRef {
 type LanePreferences = Pick<Settings, "lanesFolder" | "branchPrefix">;
 /** New channels' branches are `neuve/<channel>/<lane>` unless the person sets another prefix. */
 const DEFAULT_BRANCH_PREFIX = "neuve";
-type Saved = Partial<LanePreferences> & { model?: ModelRef | null; compute?: Compute; folder?: string; plugins?: Record<string, boolean> };
+const vm = z.strictObject({
+	enabled: z.boolean().optional(),
+	store: z.string().min(1).optional(),
+	budgetBytes: z.int().positive().optional(),
+});
+type VmPreferences = z.infer<typeof vm>;
+type Saved = Partial<LanePreferences> & { model?: ModelRef | null; compute?: Compute; folder?: string; plugins?: Record<string, boolean>; vm?: VmPreferences };
+
+/** Unset follows runtime availability. A saved choice also applies to workers that are already open. */
+export function vmPreferences(): VmPreferences {
+	return vm.parse(saved().vm ?? {});
+}
+
+export function hostedAgentsPaused(): boolean {
+	return !!host.hosted && vmPreferences().enabled === false;
+}
+
+export function saveVmPreferences(patch: Partial<VmPreferences>): void {
+	save({ vm: vm.parse({ ...vmPreferences(), ...patch }) });
+}
 
 function saved(): Saved {
 	let text: string;

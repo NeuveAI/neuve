@@ -28,6 +28,7 @@ import { useCompute } from "./compute";
 import { desktop } from "./desktop";
 import { TeamSettings } from "./directory-settings";
 import { useFolder } from "./folder";
+import { FolderRow } from "./folder-chooser";
 import { host } from "./host";
 import { hosted } from "./hosted";
 import { HostStatus } from "./host-settings";
@@ -35,6 +36,7 @@ import { NativeStatus } from "./native-settings";
 import { Plugin } from "./plugin-settings";
 import { routeLabel, serverName } from "./route-label";
 import { RoutingSettings } from "./routing-settings";
+import { Sandboxes } from "./sandbox-settings";
 import {
 	Group,
 	KeyRow,
@@ -449,7 +451,7 @@ export function Settings(
 									{!hosted && (
 										<>
 											<Group title="Projects">
-												<TextRow
+												<FolderRow
 													label="Projects folder"
 													description="Where Clone from URL puts repositories"
 													placeholder="~/code"
@@ -460,7 +462,7 @@ export function Settings(
 														await host.request({ op: "preferences", folder: value });
 													}}
 												/>
-												<TextRow
+												<FolderRow
 													label="Lanes folder"
 													description="Where new channels keep their work lanes"
 													saved={result.settings?.lanesFolder}
@@ -480,6 +482,9 @@ export function Settings(
 													}}
 												/>
 											</Group>
+											{result.settings?.canManageSandboxes && (
+												<Sandboxes active={section === "general"} offline={offline} />
+											)}
 											<Group title="Models">
 												<DefaultModel settings={result.settings} disabled={offline} onRouting={() => show("routing")} />
 											</Group>

@@ -12,8 +12,9 @@ import {
 } from "@ace/ui";
 import { githubRepo, NOT_GITHUB, type Project } from "@ace/host/protocol";
 
-import { desktop, here } from "./desktop";
+import { here } from "./desktop";
 import { useFolder } from "./folder";
+import { ChooseFolder, inside, PathEnd, PathInput } from "./folder-chooser";
 import type { AppProject } from "./projects";
 
 /**
@@ -44,8 +45,8 @@ export function SetupProject({ project, opened, starting, onSetup, onClose }: {
 	const existing = !project && full
 		&& opened.find((value) => value.repo?.toLowerCase() === full.toLowerCase());
 	// The host expands `~`, so the app never assumes where this machine's home folder is.
-	const base = (parent ?? folder)?.replace(/\/$/, "");
-	const path = edited ?? (base && name ? `${base}/${name}` : "");
+	const base = parent ?? folder;
+	const path = edited ?? (base && name ? inside(base, name) : "");
 	const ready = !!repo && !!path.trim();
 
 	async function setup() {
@@ -57,19 +58,6 @@ export function SetupProject({ project, opened, starting, onSetup, onClose }: {
 		} catch (error) {
 			setError((error as Error).message);
 			setBusy(false);
-		}
-	}
-
-	async function choose() {
-		if (!desktop) return;
-		try {
-			const chosen = await desktop.project();
-			if (!chosen) return;
-			setParent(chosen);
-			setEdited(undefined);
-			setError("");
-		} catch (error) {
-			setError((error as Error).message);
 		}
 	}
 
@@ -134,28 +122,33 @@ export function SetupProject({ project, opened, starting, onSetup, onClose }: {
 						<label htmlFor={`${id}-path`} className="mb-1.5 block text-xs font-medium">
 							Folder
 						</label>
-						<div className="flex gap-2">
-							<Input
+						<div className="flex flex-wrap gap-2">
+							<PathInput
 								id={`${id}-path`}
+								className="min-w-48 flex-1"
+								title={path}
 								value={path}
 								disabled={busy}
 								spellCheck={false}
-								placeholder={base && `${base}/name`}
+								placeholder={base && inside(base, "name")}
 								onChange={(event) => {
 									setEdited(event.target.value);
 									setError("");
 								}}
 							/>
-							{desktop && (
-								<Button
-									type="button"
-									variant="outline"
-									disabled={busy}
-									onClick={() => void choose()}
-								>
-									Choose another folder…
-								</Button>
-							)}
+							<ChooseFolder
+								title="Choose another folder"
+								start={base}
+								disabled={busy}
+								onChoose={(chosen) => {
+									setParent(chosen);
+									setEdited(undefined);
+									setError("");
+								}}
+								onError={setError}
+							>
+								Choose another folder…
+							</ChooseFolder>
 						</div>
 					</div>
 					{error && (
@@ -173,9 +166,7 @@ export function SetupProject({ project, opened, starting, onSetup, onClose }: {
 						disabled={busy || !ready}
 						className="min-w-0 shrink"
 					>
-						<span className="truncate">
-							{busy ? "Setting up…" : ready ? `Clone to ${path.trim()}` : "Clone"}
-						</span>
+						{busy ? "Setting up…" : ready ? <>Clone to <PathEnd>{path.trim()}</PathEnd></> : "Clone"}
 					</Button>
 				</DialogFooter>
 			</DialogContent>

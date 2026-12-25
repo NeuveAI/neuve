@@ -7,6 +7,8 @@ import { dirname, join } from "node:path";
 import { copyInstaller } from "../../website/src/build/installer";
 import { closeChild } from "../../neuve-cli/src/workspace-child";
 import { ACE_ASSET, ASSET, TARGET, announcement, installedTools, run, workspaceAnnouncement } from "../../../tests/release/release-fixture";
+import { endpointRef } from "@neuve/runtime/routing";
+import type { RoutingView, VmStorage } from "../src/protocol";
 import type { GatewayClient } from "../src/gateway-client";
 import { inTerminal, withSignedInBrowser } from "./fixtures/browser-sign-in";
 import type { Listing } from "../src/catalog";
@@ -14,6 +16,83 @@ import type { ChannelInfo, ReviewReceipt, Settings, TerminalOpened } from "../sr
 
 const archive = process.env.NEUVE_RELEASE_ARCHIVE;
 const bus = process.env.NEUVE_TEST_SECRET_BUS;
+
+/** An OpenAI-compatible loopback model sends real tool calls to the installed worker, without a model account. */
+function storageModel() {
+	const steps: { name: string; args: object }[] = [];
+	let readId: string | undefined;
+	let read = false;
+	return {
+		steps,
+		restored: () => read,
+		async respond(request: Request) {
+			if (request.method === "GET") return Response.json({ data: [{ id: "storage" }] });
+			const { tools, messages, response_format } = await request.json() as {
+				tools?: { function: { name: string } }[]; messages: { role: string; content: unknown; tool_call_id?: string }[]; response_format?: object;
+			};
+			const last = messages.at(-1);
+			if (readId && messages.some(m => m.role === "tool" && m.tool_call_id === readId && JSON.stringify(m.content).includes("retained draft"))) read = true;
+			const offers = (name: string) => tools?.some(tool => tool.function.name === name);
+			// The endpoint check calls echo before the worker gets the model.
+			const call = offers("echo") && last?.role !== "tool" ? { name: "echo", args: { value: "blue" } }
+				: steps[0] && offers(steps[0].name) ? steps.shift() : undefined;
+			const id = crypto.randomUUID();
+			if (call?.name === "read") readId = id;
+			const frame = (data: object) => "data: " + JSON.stringify({ model: "storage", id, ...data }) + "\n\n";
+			const delta = call ? { tool_calls: [{ index: 0, id, type: "function", function: { name: call.name, arguments: JSON.stringify(call.args) } }] }
+				: { content: response_format ? '{"ok":true}' : "blue" };
+			return new Response(
+				frame({ choices: [{ index: 0, delta: { role: "assistant", ...delta }, finish_reason: call ? "tool_calls" : "stop" }] }) +
+				frame({ choices: [], usage: { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15 } }) + "data: [DONE]\n\n",
+				{ headers: { "Content-Type": "text/event-stream" } },
+			);
+		},
+	};
+}
+
+async function checkDraft(session: (run: (client: GatewayClient) => Promise<void>) => Promise<void>, project: string, folder: string, baseUrl: string, model: ReturnType<typeof storageModel>) {
+	let record: Listing;
+	const ask = async (client: GatewayClient) => {
+		const { submission } = await client.channel<{ submission: number }>(record.id, { op: "ask", author: record.owner, text: "Check notes", attended: true });
+		expect(await client.channel(record.id, { op: "wait", submission })).toBe("done");
+		expect(model.steps).toHaveLength(0);
+	};
+	await session(async client => {
+		const { version, config } = await client.request<RoutingView>({ op: "routing" });
+		expect(config.endpoints).toEqual([]);
+		const saved = await client.request<RoutingView>({ op: "routing-endpoint", version, createOnly: true, endpoint: {
+			id: "storage", baseUrl, auth: "none", location: "local", modelId: "storage", contextWindow: 128000, maxOutputTokens: 4096,
+		} });
+		await client.request({ op: "vm-configure", enabled: true, folder, budgetBytes: 16 * 1024 ** 3 });
+		record = await client.request<Listing>({ op: "create", project, name: "storage-check", model: endpointRef(saved.config.endpoints[0]!) });
+		expect(record.isolated).toBe(true);
+		model.steps.push({ name: "write", args: { path: "notes.txt", content: "retained draft" } });
+		await ask(client);
+		// A workspace restart resumes active workers. Wait for this chat to stop before checking its storage.
+		const closed = Promise.withResolvers<void>();
+		await client.channel(record.id, { op: "watch" }, { event() {}, closed: () => closed.resolve() });
+		await client.channel(record.id, { op: "kill", author: record.owner });
+		await closed.promise;
+	});
+	await session(async client => {
+		const targets = async () => {
+			const view = await client.request<VmStorage>({ op: "vm-storage" });
+			expect(view).toMatchObject({ runtime: "kata", folder, guests: [{ channel: record.name, folder, state: "stopped" }] });
+			return [view.guests[0]!.key];
+		};
+		expect(await client.request({ op: "vm-cleanup", action: "prune", targets: await targets() })).toMatchObject({ removed: 0, kept: [{ reason: expect.stringContaining("snapshot") }] });
+		expect(await client.request({ op: "vm-cleanup", action: "purge", targets: await targets(), confirm: true })).toEqual({ removed: 1, kept: [] });
+		expect((await client.request<VmStorage>({ op: "vm-storage" })).guests).toHaveLength(0);
+		model.steps.push({ name: "read", args: { path: "notes.txt" } });
+		await ask(client);
+		expect(model.restored()).toBe(true);
+		await client.request({ op: "delete", channel: record.id });
+		expect(await client.request<Listing[]>({ op: "channels" })).toEqual([]);
+		expect((await client.request<VmStorage>({ op: "vm-storage" })).guests).toHaveLength(0);
+		await client.request({ op: "routing-remove", endpointId: "storage", version: (await client.request<RoutingView>({ op: "routing" })).version });
+		console.info("Installed Kata chat verified selected storage, draft retained on Prune, Purge, restart, read and channel deletion");
+	});
+}
 
 test.skipIf(process.platform !== "linux" || !archive || !bus)("Linux release runs an Ace worktree, opens its review and resumes after restart", async () => {
 	if (!archive || !bus) throw new Error("Missing native release fixture");
@@ -38,19 +117,22 @@ test.skipIf(process.platform !== "linux" || !archive || !bus)("Linux release run
 	const metadata = JSON.parse(await command(["tar", "-xOzf", archive, `neuve-${TARGET}/lib/neuve/release.json`], home));
 	const version = metadata.version;
 	console.info("Installed workspace source", metadata.commit, metadata.graphRevision, version);
+	const model = storageModel();
+	const kata = process.env.NEUVE_TEST_MICROVM === "1";
 	const staged = Bun.serve({
 		hostname: "127.0.0.1", port: 0,
 		fetch(request) {
 			const path = new URL(request.url).pathname;
+			if (path.startsWith("/v1/")) return model.respond(request);
 			downloads.push(path);
 			const file = [ASSET, ACE_ASSET, "SHA256SUMS"].find(name => path.endsWith("/" + name));
 			return file ? new Response(Bun.file(join(assets, file))) : new Response(null, { status: 404 });
 		},
 	});
-	const session = async (address: string, exercise: (client: GatewayClient, web: URL) => Promise<void>) => {
+	const session = async (address: string, exercise: (client: GatewayClient, web: URL) => Promise<void>, storage = false) => {
 		const child = Bun.spawn([cli, "workspace", "--loopback", "--repo", project, "--web-port", "0"], {
-			env: { ...env, DBUS_SESSION_BUS_ADDRESS: address, ACE_OPENAI_API_KEY: "fixture-only" },
-			cwd: project, stdin: "pipe", stdout: "pipe", stderr: "inherit", timeout: 150_000,
+			env: { ...env, DBUS_SESSION_BUS_ADDRESS: address, ...!storage && { ACE_OPENAI_API_KEY: "fixture-only" } },
+			cwd: project, stdin: "pipe", stdout: "pipe", stderr: "inherit", timeout: kata ? 900_000 : 150_000,
 		});
 		try {
 			const ready = await announcement(child.stdout, line => {
@@ -115,6 +197,7 @@ test.skipIf(process.platform !== "linux" || !archive || !bus)("Linux release run
 		let channel = "", head = "", review = "";
 		await session(`unix:path=${home}/absent`, async (client, web) => {
 			await expect(client.request(save)).rejects.toThrow("Secret Service");
+			if (kata) await client.request({ op: "vm-configure", enabled: false });
 			const record = await client.request<Listing>({ op: "create", project, lane: { name: "work", path: lane } });
 			expect(record.isolated).toBeFalsy();
 			channel = record.id;
@@ -166,6 +249,7 @@ test.skipIf(process.platform !== "linux" || !archive || !bus)("Linux release run
 		// An assigned worktree is the person's. Deleting its channel must leave the commit there.
 		expect(await readFile(join(lane, "file.txt"), "utf8")).toBe("base\nchanged\n");
 		await git("worktree", "remove", lane);
+		if (kata) await checkDraft(run => session(bus, run, true), project, await mkdtemp(join(home, "VM storage ")), staged.url.origin + "/v1", model);
 		expect(await git("rev-parse", "HEAD")).toBe(base);
 		expect(await git("status", "--porcelain")).toBe("");
 	} finally {
@@ -173,4 +257,4 @@ test.skipIf(process.platform !== "linux" || !archive || !bus)("Linux release run
 		if (await Bun.file(cli).exists()) await run([cli, "worker", "stop"], env, { cwd: project });
 		await rm(home, { recursive: true, force: true });
 	}
-}, 360_000);
+}, process.env.NEUVE_TEST_MICROVM === "1" ? 1_200_000 : 360_000);

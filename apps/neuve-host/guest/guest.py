@@ -235,14 +235,14 @@ def qemu(path, mounts, fd, console):
     return args
 
 
-def boot():
+def boot(root):
     """Pass the virtio-serial connection to OpenSSH once the guest has opened its endpoint."""
     path = Path.cwd()
-    mounts = shares(path.parent.parent, path.name, agent_disk(path))
+    mounts = shares(root, path.name, agent_disk(path))
     if running(path):
         raise ValueError("Guest already running")
     # Keep the proxy open until cleanup finishes so the launcher cannot race the child's stop.
-    with socket.socket(fileno=1) as ssh, stop_log(path) as report:
+    with socket.socket(fileno=1) as ssh, stop_log(root, path) as report:
         client, device = socket.socketpair()
         log, console = socket.socketpair()
         with device, console:
@@ -258,17 +258,17 @@ def boot():
                 socket.send_fds(ssh, [b"\x00"], [client.fileno()])
         except Exception as error:
             try:
-                stop(path, "boot", report=report, child=vm)
+                stop(root, path, "boot", report=report, child=vm)
             except ForcedStop as forced:
                 raise ForcedStop(f"{error} {forced}") from error
             raise
 
 
 @contextmanager
-def stop_log(path, owner=None):
+def stop_log(root, path, owner=None):
     """Pin the private log and disk identity across a fork and any later reuse of the guest name."""
     flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_SYNC
-    fd = os.open(path.parent.parent / f"{path.name}.monitor.jsonl", flags, 0o600)
+    fd = os.open(root / f"{path.name}.monitor.jsonl", flags, 0o600)
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_mode & 0o077:
@@ -290,7 +290,7 @@ def stop_log(path, owner=None):
         os.close(fd)
 
 
-def start(path, owner):
+def start(root, path, owner):
     # Descriptor 3 is the engine's connected grant. Only this launcher retains it across a worker crash.
     grant = socket.socket(fileno=3)
     worker = os.pidfd_open(owner)
@@ -298,12 +298,12 @@ def start(path, owner):
             or select.select([grant, worker], [], [], 0)[0]):
         raise ValueError("The guest has no live worker and agent grant")
     available()
-    with chdir(path), stop_log(path, owner) as report:
-        vm = launch(path, report)
+    with chdir(path), stop_log(root, path, owner) as report:
+        vm = launch(root, path, report)
         try:
             monitor = os.fork()
         except OSError:
-            stop(path, "launcher", vm, report)
+            stop(root, path, "launcher", vm, report)
             raise
         if monitor:
             return
@@ -320,7 +320,7 @@ def start(path, owner):
         try:
             # A normal stop frees the monitor. Losing the worker or engine first must stop this exact VM.
             if vm not in ready:
-                stop(path, "monitor", vm, report)
+                stop(root, path, "monitor", vm, report)
         except ForcedStop:
             os._exit(4)
         except (OSError, ValueError, subprocess.SubprocessError):
@@ -328,13 +328,15 @@ def start(path, owner):
         os._exit(0)
 
 
-def launch(path, report):
+def launch(root, path, report):
     """Boot the SSH master and return the process handle for this guest's QEMU."""
     (path / "control").unlink(missing_ok=True)
+    # OpenSSH expands percent tokens and runs ProxyCommand through a shell. Pass only hex digits.
+    proxy = f"/usr/bin/python3 -I {BUNDLE}/guest.py boot {os.fsencode(root).hex()}"
     master = SSH + [
         "-M", "-N", "-f", "-oIdentitiesOnly=yes", "-i", "client", "-oStrictHostKeyChecking=yes",
         "-oGlobalKnownHostsFile=/dev/null", "-oUserKnownHostsFile=known_hosts", "-oUpdateHostKeys=no",
-        "-oProxyUseFdpass=yes", f"-oProxyCommand=/usr/bin/python3 -I {BUNDLE}/guest.py boot", DESTINATION,
+        "-oProxyUseFdpass=yes", f"-oProxyCommand={proxy}", DESTINATION,
     ]
     # The detached master must never hold the caller's stdout or stderr pipe open.
     with tempfile.TemporaryFile(dir=path) as log:
@@ -345,7 +347,7 @@ def launch(path, report):
             log.seek(0)
             message = "Guest boot failed: " + log.read(1024).decode(errors="replace").strip()
             try:
-                stop(path, "launcher", report=report)
+                stop(root, path, "launcher", report=report)
             except ForcedStop as forced:
                 raise ForcedStop(f"{message} {forced}") from error
             raise ValueError(message) from error
@@ -355,7 +357,7 @@ def launch(path, report):
     return vm
 
 
-def stop(path, caller, fd=None, report=None, *, child=None):
+def stop(root, path, caller, fd=None, report=None, *, child=None):
     """Stop only the pinned guest. A direct stop must attempt shutdown even if logging fails."""
     if fd is None and child is None:
         fd = process(path)
@@ -390,21 +392,28 @@ def stop(path, caller, fd=None, report=None, *, child=None):
             os.close(fd)
         if event:
             if report is None:
-                with stop_log(path) as direct:
+                with stop_log(root, path) as direct:
                     direct(caller, event)
             else:
                 report(caller, event)
 
 
 def run(argv):
-    if argv == ["boot"]:
-        boot()
+    if len(argv) == 2 and argv[0] == "boot":
+        boot(Path(os.fsdecode(bytes.fromhex(argv[1]))))
         return
     directory, acceleration, action, *args = argv
     root = Path(directory)
     if acceleration != "kvm" or not root.is_absolute() or root.resolve(strict=True) != root:
         raise ValueError("Invalid guest runtime or state root")
-    guests = root / "guests"
+    storage = root
+    if action == "--storage":
+        folder, action, *args = args
+        storage = Path(folder)
+        if (not storage.is_absolute() or storage.resolve(strict=True) != storage
+                or not storage.is_dir() or storage.stat().st_uid != os.getuid() or storage.stat().st_mode & 0o077):
+            raise ValueError("Invalid private guest storage")
+    guests = storage / "guests"
     if guests.is_symlink():
         raise ValueError("Invalid guest directory")
     if action == "check":
@@ -472,7 +481,7 @@ def run(argv):
         owner, = rest
         if running(path):
             raise ValueError("Guest already running")
-        start(path, int(owner))
+        start(root, path, int(owner))
     elif action == "exec":
         if not running(path):
             raise ValueError("Guest is not running")
@@ -481,7 +490,7 @@ def run(argv):
         os.execv(SSH[0], SSH + ["-oProxyCommand=false", DESTINATION, prefix + "exec " + shlex.join(rest)])
     elif action in ("stop", "remove"):
         with chdir(path):
-            stop(path, action)
+            stop(root, path, action)
         if action == "remove":
             with staging(guests) as tmp:
                 path.rename(tmp)

@@ -12,11 +12,16 @@ function quoteFailures(failures: PushFailure[]): string {
 }
 
 /** After an idle push, submits all untold failures in one note to an available, unstopped chat. */
-export function pushNotes(isolates: Pick<Isolates, "idle" | "untold"> & Partial<Pick<Isolates, "waitPushAcknowledgements">>, available: () => boolean, log: Log): { feed: Feed; onIdle(chat: ConversationId): Promise<void> } {
+export function pushNotes(isolates: Pick<Isolates, "idle" | "untold"> & Partial<Pick<Isolates, "waitPushAcknowledgements">>, available: () => boolean, log: Log, paused?: () => boolean): { feed: Feed; onIdle(chat: ConversationId): Promise<void>; resume(): Promise<void> } {
 	let binding: Parameters<Feed> | undefined;
 	let pending = 0;
 	const turns = new Map<ConversationId, SubmissionId>();
 	const stopped = new Set<ConversationId>();
+	const deferred = new Set<ConversationId>();
+	const stop = (chat: ConversationId) => {
+		deferred.delete(chat);
+		stopped.add(chat);
+	};
 	const peek = (chat: ConversationId) => isolates.untold(chat, () => false);
 	const skip = (chat: ConversationId, reason: string) => log("info", "isolate.push.note.skipped", { chat, reason });
 	const feed: Feed = async (harness, submitInput) => {
@@ -26,23 +31,29 @@ export function pushNotes(isolates: Pick<Isolates, "idle" | "untold"> & Partial<
 				if (change.type !== "submission" || change.value.type !== "input") continue;
 				const input = change.value;
 				if (input.status === "placed") {
+					deferred.delete(input.conversationId);
 					turns.set(input.conversationId, input.id);
 					stopped.delete(input.conversationId);
 				} else if (input.status === "unanswered" && (input.reason === "aborted" || input.reason === "reset")
 					&& (turns.get(input.conversationId) ?? input.id) === input.id) {
-					stopped.add(input.conversationId);
+					stop(input.conversationId);
 				}
 			}
 		});
-		return { pending: () => pending > 0, async close() { binding = undefined; unsubscribe(); } };
+		return { stop, pending: () => pending > 0 || deferred.size > 0, async close() { binding = undefined; unsubscribe(); } };
 	};
-	return {
+	const notes = {
 		feed,
-		async onIdle(chat: ConversationId): Promise<void> {
+		async resume(): Promise<void> {
+			const chats = [...deferred];
+			deferred.clear();
+			await Promise.all(chats.map(chat => notes.onIdle(chat, true)));
+		},
+		async onIdle(chat: ConversationId, retry = false): Promise<void> {
 			const turn = turns.get(chat);
 			pending++;
 			try {
-				const ended = await isolates.idle(chat).then(() => true, (error: unknown) => {
+				const ended = retry || await isolates.idle(chat).then(() => true, (error: unknown) => {
 					log("warn", "isolate.stop.failed", { chat, message: error instanceof Error ? error.message : String(error) });
 					return false;
 				});
@@ -64,8 +75,14 @@ export function pushNotes(isolates: Pick<Isolates, "idle" | "untold"> & Partial<
 					await isolates.waitPushAcknowledgements?.(chat);
 					return;
 				}
-				const canSubmit = () => binding === current && available() && !stopped.has(chat)
-					&& turns.get(chat) === turn && peek(chat).filter(matches).length === ids.size;
+				const canSubmit = () => {
+					if (binding !== current || !available() || stopped.has(chat)
+						|| turns.get(chat) !== turn || peek(chat).filter(matches).length !== ids.size) return false;
+					if (!paused?.()) return true;
+					// The outcome stays unacknowledged. Resume only delivery, never another guest stop.
+					deferred.add(chat);
+					return false;
+				};
 				const submission = await submitInput(conversation, {
 					type: "input", whenBusy: "reject", requestId: key,
 					content: `[Neuve system note] A push of your commits failed after your turn ended. Its output:\n${quoteFailures(failures)}\n\nTell the person what failed.`,
@@ -81,4 +98,5 @@ export function pushNotes(isolates: Pick<Isolates, "idle" | "untold"> & Partial<
 			}
 		},
 	};
+	return notes;
 }

@@ -50,6 +50,12 @@ export type NativeReviewCallbacks = {
 };
 
 export type ExtensionRequest =
+	| { op: "folders"; path?: string }
+	| { op: "folder-pick"; path?: string }
+	| { op: "directory-storage"; folder: string | null }
+	| { op: "vm-storage" }
+	| { op: "vm-configure"; enabled?: boolean; folder?: string | null; budgetBytes?: number | null }
+	| { op: "vm-cleanup"; action: "prune" | "purge"; targets: string[]; confirm?: true }
 	| { op: "review-link"; channel: string; chat?: number }
 	| { op: "reviews"; channel: string; chat?: number; project?: never; item?: never }
 	| { op: "reviews"; project: string; item: GitHubExternalRef; channel?: never; chat?: never }

@@ -34,12 +34,14 @@ import type { People, WorkerInfo, WorkerRequest } from "./protocol";
 import { tabs } from "./tabs";
 import { config, requireHostedIsolation } from "./host-config";
 import { config as hostHome } from "./config";
-import { isolates, leftBehind } from "./isolate";
+import { isolates, leftBehind, planRecovery } from "./isolate";
+import { channelContainer, checkVmStorage, cleanupCheck } from "./vm-storage";
 import { neuveAdmission } from "./isolate-neuve";
 import { isolatedLane } from "./review";
 import { runtimeHooks } from "./runtime-hooks";
 import { bringIn, forwardOutbox } from "./arrivals";
 import { pushNotes } from "./push-notes";
+import { hostedAgentsPaused } from "./preferences";
 
 const RETIRE_AFTER = 10 * 60_000;
 /** An archived channel keeps its history as it was archived. */
@@ -67,6 +69,7 @@ if (!existsSync(paths.record)) {
 	process.exit(0);
 }
 let record = catalog.read(id);
+if (config.hosted) catalog.bind({ home: config.home, user: config.user, local: true, hostedProject: record.project });
 try {
 	requireHostedIsolation(record);
 } catch (error) {
@@ -107,7 +110,8 @@ const isolationLanes = config.lanes && paths.lanes ? { lanes: paths.lanes, name:
 const neuve = runtimeHooks().worker?.neuve;
 const isolated = isolatesRoot ? isolates({
 	root: isolatesRoot,
-	...(config.hosted ? { container: { root: isolatesRoot, acceleration: config.guestRuntime } } : {}),
+	container: channelContainer(record),
+	checkStorage: checkVmStorage,
 	channel: id,
 	project: record.project,
 	planRef: (chat, cwd) => channel.isolatePlanRef(chat, cwd),
@@ -163,7 +167,7 @@ let frozen = false;
 const pushOutcomes = isolated && pushNotes(isolated, () => {
 	const current = catalog.read(id);
 	return !exiting && !frozen && !current.archived && !current.moving && !current.hosted;
-}, log);
+}, log, hostedAgentsPaused);
 let people: People = {};
 const channel: Channel = await openChannel({
 	id,
@@ -206,12 +210,19 @@ const channel: Channel = await openChannel({
 		if (!env) {
 			const shellEnv = chat === undefined ? undefined : Identity.aceChatEnvironment(id, chat);
 			envs.set(key, env = new NodeExecutionEnv({ cwd, shellEnv }));
-			if (chat !== undefined && waiting.has(chat)) {
+			let plan = planRecovery(record.project, isolationLanes, cwd);
+			if (chat !== undefined && (waiting.has(chat) || plan)) {
 				const exec = env.exec.bind(env);
 				env.exec = async (command, options, context) => {
 					const result = await exec(command, options, context);
-					const notice = waiting.get(chat);
-					if (notice && waiting.delete(chat)) options?.onOutput?.(notice, context);
+					if (options?.onOutput) {
+						const notice = waiting.get(chat);
+						if (notice && waiting.delete(chat)) options.onOutput(notice, context);
+						const check = plan;
+						plan = undefined;
+						const saved = await check?.().catch((error: unknown) => { log("warn", "isolate.left.unread", failure(error)); });
+						if (saved) options.onOutput(saved, context);
+					}
 					return result;
 				};
 			}
@@ -321,6 +332,18 @@ function serve(socket: Socket) {
 			if (admitted) admitting++;
 			let value: unknown;
 			try {
+				if (body.op === "resume-agents") {
+					if (config.hosted && !catalog.read(id).archived && !hostedAgentsPaused()) {
+						void channel.resumeBuilds();
+						void pushOutcomes?.resume();
+					}
+					return send({ id: frame, ok: true, value: null });
+				}
+				if (body.op === "release-vm") {
+					if (!isolated || admitting > 1 || !await channel.isIdle()) throw new Error("The channel is busy.");
+					const released = await isolated.teardown(body.chat, cleanupCheck(record, body.chat, body.action, body.key));
+					return send({ id: frame, ok: true, value: released });
+				}
 				const extension = await extensionRequest(channel, body, !!catalog.read(id).archived);
 				value = extension.handled ? extension.value : await channel.handle(parseNativeChannelRequest(body), (event) => send({ id: parsedId, event }), trace);
 			} finally {

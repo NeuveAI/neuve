@@ -45,7 +45,9 @@ export type MoveTarget = { target: string; label: string; place: "local" | "host
 export type WorkerInfo = { id: string; pid: number };
 /** `freeze` drains admitted requests and exits the worker for a move, or fails if work remains. */
 /** Only this host's own processes send these; the gateway refuses them from clients. */
-export type WorkerRequest = { op: "worker" } | { op: "freeze" } | { op: "export" };
+export type WorkerRequest = { op: "worker" } | { op: "freeze" } | { op: "export" }
+	| { op: "resume-agents" }
+	| { op: "release-vm"; chat: number; key: string; action: "prune" | "purge" };
 
 export type Diagnostics = {
 	tools: { name: string; path?: string; version?: string; account?: string; error?: string }[];
@@ -77,6 +79,10 @@ export type Diagnostics = {
 		services: { hosted?: string; app?: string; compute?: string };
 		/** This host serves the team's directory on the tailnet. */
 		serving: boolean;
+		/** Present for the local owner while serving. Null means the workspace's own state folder. */
+		storageFolder?: string | null;
+		storageError?: string;
+		storageMissing?: boolean;
 		/** The project shares in the directory this host serves, which stopping it deletes. */
 		shares: Share[];
 		/** Hosts in the directory's last answer, and when each last published to it; older hosts omit it. */
@@ -276,6 +282,36 @@ export type Person = {
 /** `direct` is whether this host's owner can share and unshare the project. */
 export type ProjectAccess = { direct: boolean; shares: Share[]; people: Person[] };
 
+/** A host directory and the names of its immediate subfolders. Only the root has no parent. */
+export type FolderListing = { path: string; parent: string | null; folders: string[] };
+
+export type VmGuest = {
+	/** Identifies this particular guest for cleanup, including its creation. */
+	key: string;
+	channel: string;
+	chat: number;
+	folder: string;
+	state: "starting" | "running" | "stopped" | "kept";
+	bytes: number | null;
+};
+
+export type VmStorage = {
+	enabled: boolean;
+	available: boolean;
+	hosted: boolean;
+	runtime: "apple" | "kata" | "kvm";
+	folder: string | null;
+	budgetBytes: number | null;
+	bytes: number | null;
+	guests: VmGuest[];
+	problem?: string;
+};
+
+export type VmCleanup = {
+	removed: number;
+	kept: { channel: string; chat: number; reason: string }[];
+};
+
 /** A folder opened on this host, independent of its channels and provider setup. */
 export type Project = {
 	/** The repository's main checkout, or the folder itself outside Git. */
@@ -325,6 +361,8 @@ export type PluginSettings = {
 };
 
 export type Settings = {
+	/** Only the local operator can manage sandboxes, even when the owner opens projects from another device. */
+	canManageSandboxes?: boolean;
 	providers: ProviderSettings[];
 	plugins: PluginSettings[];
 	lanesFolder: string;
@@ -454,7 +492,7 @@ export type HostRequest =
 	 * Serve the team's directory from this host on the tailnet and join it, or stop serving it.
 	 * Answers with its URL; teammates' hosts join it from this host's hello.
 	 */
-	| { op: "directory-serve"; serve: boolean }
+	| { op: "directory-serve"; serve: boolean; folder?: string; forgetMissing?: true }
 	/**
 	 * Deploy the tailnet's directory to the owner's Cloudflare account, then join it. Answers with
 	 * the directory URL and the secret to send teammates.

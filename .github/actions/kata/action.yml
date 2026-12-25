@@ -1,0 +1,20 @@
+name: Set up Kata
+description: Register the pinned Kata runtime with Docker on a disposable Linux x64 runner.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      working-directory: ${{ runner.temp }}
+      run: |
+        set -euo pipefail
+        test -c /dev/kvm
+        curl -fsSL --retry 3 -o kata.tar.zst https://github.com/kata-containers/kata-containers/releases/download/4.4.0/kata-static-4.4.0-amd64.tar.zst
+        echo "ccbc0cbc591089d0c57012b78da64b23ef43e0bac0f869dc7bfebe8588c33986  kata.tar.zst" | sha256sum --check
+        sudo tar -xf kata.tar.zst -C /
+        rm kata.tar.zst
+        if sudo test -f /etc/docker/daemon.json; then sudo cat /etc/docker/daemon.json; else echo '{}'; fi > daemon.json
+        jq '.runtimes.kata = {
+          runtimeType: "/opt/kata/runtime-rs/bin/containerd-shim-kata-v2",
+          options: {ConfigPath: "/opt/kata/share/defaults/kata-containers/runtime-rs/configuration-qemu-runtime-rs.toml"}
+        }' daemon.json | sudo tee /etc/docker/daemon.json >/dev/null
+        sudo systemctl restart docker

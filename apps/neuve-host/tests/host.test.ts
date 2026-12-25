@@ -212,6 +212,37 @@ async function setup(steps: Step[] = []) {
 	return at;
 }
 
+test("a restored build lane gives the agent its draft without a stale recovery notice", async () => {
+	const at = await setup([
+		{ tool: "lane", args: { action: "start", name: "build-login" }, id: "start" },
+		{ text: "Started" },
+		{ tool: "bash", args: { command: "echo draft > draft.txt" }, id: "write" },
+		{ text: "Drafted" },
+		{ tool: "bash", args: { command: "cat draft.txt" }, id: "read" },
+		{ text: "Reopened" },
+	]);
+	const client = await connect(await host(at));
+	const { id, prefix } = await client.request<ChannelRecord>({ op: "create", project: at.project });
+	const ask = async (text: string) => {
+		const { submission } = await client.channel<{ submission: number }>(id, { op: "ask", author: OWNER, text });
+		expect(await client.channel(id, { op: "wait", submission })).toBe("done");
+	};
+	await ask("Start the lane");
+	await ask("Write the draft");
+	await client.request({ op: "archive", channel: id, archived: true });
+	const ref = `refs/neuve/snapshots/${prefix}/build-login`;
+	expect(await git(at.project, "show", `${ref}:draft.txt`)).toBe("draft");
+	await client.request({ op: "archive", channel: id, archived: false });
+	await ask("Read the draft");
+	const events = await watch(client, id);
+	const read = events.find(event => event.kind === "result" && event.call === "read");
+	const output = read?.kind === "result" ? read.text : undefined;
+	expect(read).toMatchObject({ error: false });
+	expect(output).toContain("draft");
+	expect(output).not.toContain(ref);
+	expect(await git(at.project, "for-each-ref", ref)).toBe("");
+});
+
 // The worker socket can receive plan writes directly, so a gateway test alone would miss this gate.
 test("the archived worker refuses plan approval and changes to plan comments", async () => {
 	const text = "# Archive this draft\n";

@@ -3,6 +3,7 @@ import type { JSONType } from "zod";
 import type { HostRequest } from "./extension-protocol";
 import type { HostedPrincipal } from "./host";
 import { inside } from "./host-config";
+import { vmPreferences } from "./preferences";
 import type { Listing, Project } from "./protocol";
 import { runtimeHooks } from "./runtime-hooks";
 
@@ -50,10 +51,11 @@ function teamPolicy() {
 	const host = runtimeHooks().host;
 	try {
 		if (!host?.hosted) throw new Error();
-		return host.models();
+		if (vmPreferences().enabled !== false) return host.models();
 	} catch {
 		throw new Error("Hosted models are unavailable. Try again later.");
 	}
+	throw new Error("The host has paused microVMs. You can still chat with your team.");
 }
 
 export function hostedModels() {

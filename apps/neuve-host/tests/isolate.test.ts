@@ -24,7 +24,7 @@ import { Scheduler, type Request } from "../../../packages/harness/src/budget/sc
 import { answerNeuve, neuveAdmission } from "../src/isolate-neuve";
 import { config } from "../src/host-config";
 import * as runtimes from "../src/isolate-runtime";
-import { type Arrival, agentName, chatRefs, cloneScript, isolateName, isolates, leftBehind, OUTBOX_SCRIPT, teardown, teardownChannel } from "../src/isolate";
+import { type Arrival, agentName, chatRefs, cloneScript, isolateName, isolates, leftBehind, planRecovery, OUTBOX_SCRIPT, snapshotScript, teardown, teardownChannel, WORK_SCRIPT } from "../src/isolate";
 import { MAX_LINE } from "../src/isolate-wire";
 import { bringIn, forwardOutbox, pushedLine } from "../src/arrivals";
 import { pushNotes } from "../src/push-notes";
@@ -35,13 +35,19 @@ echo "$*" >> "$STATE/calls"
 case "$1" in
 	image|build) [ "$1:$HANG" = build:build ] && { echo $$ > "$STATE/build.pid"; exec sleep 30; }; [ "$HANG" = build ] && exit 1; exit 0 ;;
 	inspect)
+		[ "$HANG" = offline ] && [ -f "$STATE/offline" ] && exit 1
 		[ -f "$STATE/vm" ] || { echo "Error: container not found: $2" >&2; exit 1; }
 		printf '[{"configuration":{"id":"%s","labels":{"neuve.channel":"c","neuve.chat":"%s"}},"status":{"state":"%s"}}]' "$2" "\${2##*-}" "$(cat "$STATE/vm")" ;;
 	run|start) [ "$1:$HANG" = start:start ] && exec sleep 30; echo running > "$STATE/vm" ;;
-	stop) echo stopped > "$STATE/vm" ;;
-	delete) [ "$HANG" = delete ] && { echo "Error: the VM is busy" >&2; exit 1; }; rm -f "$STATE/vm" ;;
+	stop) [ "$HANG" = lost-delete-reply ] && [ ! -f "$STATE/vm" ] && exit 1; echo stopped > "$STATE/vm" ;;
+	delete)
+		[ "$HANG" = offline ] && { touch "$STATE/offline"; echo "offline" >&2; exit 1; }
+		[ "$HANG" = delete ] && { echo "Error: the VM is busy" >&2; exit 1; }
+		rm -f "$STATE/vm"
+		if [ "$HANG" = lost-delete-reply ]; then echo "connection closed" >&2; exit 1; fi ;;
 	list) [ -f "$STATE/vm" ] && printf '[{"configuration":{"id":"${isolateName("c", 1)}","labels":{"neuve.channel":"c","neuve.chat":"1"}},"status":{"state":"%s"}}]' "$(cat "$STATE/vm")" || echo "[]" ;;
 	exec)
+		[ "$HANG" = lost ] && exit 1
 		shift; [ "$1" = "--interactive" ] && shift
 		[ "$1" = "-i" ] && shift && [ "$1" = "-w" ] && cd "$2" && shift 2
 		shift
@@ -993,6 +999,15 @@ async function publishedLane({ root, folder, container }: { root: string; folder
 			return result.error.message;
 		},
 		marker: join(mirror, agentName("c", chat, path) + ".refused"),
+		async purgeAfterPrune() {
+			const unchanged = async () => true;
+			await set.idle(chat);
+			expect((await set.teardown(chat, { action: "prune", unchanged })).kept).toContain("snapshot");
+			expect(existsSync(this.marker)).toBe(true);
+			expect(await set.teardown(chat, { action: "purge", unchanged })).toEqual({});
+			expect(existsSync(this.marker)).toBe(false);
+			await rename(path, path + "-old");
+		},
 		async owed() {
 			await set.waitPushAcknowledgements(chat);
 			return pushOutcomeLog(history).owed(chat);
@@ -1064,7 +1079,7 @@ test.each([
 	});
 });
 
-test.each(["same worker", "restart", "coordinator change", "holder change"])("a refused push stays refused when the guest cannot write either ref (%s)", async state => {
+test.each(["same worker", "restart", "coordinator change", "holder change", "purge"])("a refused push stays refused when the guest cannot write either ref (%s)", async state => {
 	await withPublishedLane(async lane => {
 		const { git, remote, path, ref, original, branch, run } = lane;
 		const replace = state === "coordinator change";
@@ -1087,6 +1102,13 @@ test.each(["same worker", "restart", "coordinator change", "holder change"])("a 
 		if (!replace && state !== "holder change") await rm(hook);
 		lane.reclaim(replace);
 		expect(await lane.owed()).toEqual([]);
+		if (state === "purge") {
+			await lane.purgeAfterPrune();
+			expect(git(remote, "rev-parse", ref)).toBe(original);
+			expect(await run(push)).toContain(pushedLine(branch));
+			expect(git(remote, "rev-parse", ref)).toBe(tip);
+			return;
+		}
 		if (state === "restart") {
 			await lane.restart();
 		} else {
@@ -1839,6 +1861,137 @@ async function project(root: string, folder: string) {
 	return { git, mirror };
 }
 
+test.each(["return", "archive", "delete"] as const)("cleanup keeps the chat's landed commit until teardown (%s)", async next => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git, mirror } = await project(root, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const options = { root, channel: "c", project: folder, lanes, container, log };
+		const set = isolates({ ...options, door: { async arrived(arrival) { await bringIn(folder, "c", arrival); } } });
+		const env = set.env(lane.path, 1);
+		expect((await env.exec("git commit -q --allow-empty -m landed", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		const { head, work } = chatRefs("c", 1, lane.path);
+		const landed = git(folder, "rev-parse", head);
+		git(folder, "branch", "plan", landed);
+		const other = chatRefs("another", 1, lane.path).head;
+		git(folder, "update-ref", other, "HEAD");
+		await set.idle(1);
+		expect(await set.teardown(1, { action: "prune", unchanged: async () => true })).toEqual({});
+		expect(git(mirror, "for-each-ref", "--format=%(refname)", "refs/neuve/agents", "refs/neuve/isolates")).toBe("");
+		expect(await readdir(join(root, "clones"))).toEqual([]);
+		expect(git(folder, "rev-parse", head, work + "^")).toBe(`${landed}\n${landed}`);
+		await rm(lane.path, { recursive: true });
+		if (next === "return") {
+			expect((await env.exec("git status --short", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+			expect(git(lane.path, "rev-parse", "HEAD")).toBe(landed);
+			await set.idle(1);
+			expect(await set.teardown(1)).toEqual({});
+		}
+		await set.close();
+		expect(await teardownChannel({ ...options, abandon: next === "delete" })).toEqual(new Map());
+		expect(git(folder, "for-each-ref", "--format=%(refname)", "refs/neuve/agents")).toBe(other);
+		expect(git(folder, "rev-parse", "plan")).toBe(landed);
+	});
+});
+
+test("stopping an agent mid-commit saves its edit before removing the sandbox", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		await writeFile(join(folder, "note"), "original");
+		git(folder, "add", "note");
+		git(folder, "commit", "-qm", "note");
+		git(folder, "branch", lane.branch);
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived(event) { await bringIn(folder, "c", event); } } });
+		const stop = new AbortController();
+		const command = "echo edited > note && mkdir -p .git/hooks .git/info && echo new > extra && echo extra >> .git/info/exclude && git add -f extra && printf '#!/bin/sh\\necho formatted > note\\ntest -e .git/index.lock && echo committing\\nsleep 20\\n' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit && git commit -qam interrupted";
+		await set.env(lane.path, 1).exec(command, {
+			onOutput: text => { if (text.includes("committing")) stop.abort(); },
+		}, withAbortSignal(stop.signal, BACKGROUND_CONTEXT));
+		expect(stop.signal.aborted).toBe(true);
+		expect(await set.teardown(1)).toEqual({});
+		expect(git(folder, "show", `refs/neuve/snapshots/${lane.branch}:note`)).toBe("formatted");
+		expect(git(folder, "show", `refs/neuve/snapshots/${lane.branch}:extra`)).toBe("new");
+		expect(await readdir(join(root, "clones"))).toEqual([]);
+		await set.close();
+	});
+});
+
+test.each(["stopped", "sparse", "bisect", "notes", "private", "moved"] as const)("teardown releases a merged plan after an interrupted Git command (%s)", async kind => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const options = { root, channel: "c", project: folder, lanes, container, log };
+		const set = isolates({ ...options, door: { async arrived(arrival) { await bringIn(folder, "c", arrival); } } });
+		const command = kind === "stopped" ? "touch .git/index.lock"
+			: kind === "sparse" ? "git sparse-checkout set --cone inside && touch .git/index.lock"
+			: kind === "notes" ? "! GIT_EDITOR=false git notes add && test -f .git/NOTES_EDITMSG"
+			: kind === "private" ? "git notes --ref=draft add -m review && git update-ref refs/worktree/keep HEAD && git update-ref refs/original/heads/main HEAD && git update-ref refs/pull/12/head HEAD"
+			: "git bisect start --no-checkout HEAD HEAD~1";
+		const result = await set.env(lane.path, 1).exec(`git commit -q --allow-empty -m landed && echo unsent > draft && ${command}`, {}, BACKGROUND_CONTEXT);
+		expect(result).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		const landed = git(folder, "rev-parse", chatRefs("c", 1, lane.path).head);
+		git(folder, "branch", "plan", landed);
+		await set.idle(1);
+		expect((await set.teardown(1, { action: "prune", unchanged: async () => true })).kept).toMatch(/needs a snapshot|BISECT|NOTES_EDITMSG|only to this checkout|outside the snapshot/);
+		await set.close();
+		const left = kind === "moved";
+		const skipped: unknown[] = [];
+		expect(await teardownChannel({ ...options, left, abandon: true, log(_, event, fields) {
+			if (event === "isolate.snapshot.skipped") skipped.push(fields?.refs);
+		} })).toEqual(new Map());
+		if (kind === "private") expect(skipped).toEqual([["refs/notes/draft", "refs/original/heads/main", "refs/pull/12/head", "refs/worktree/keep"]]);
+		const ref = `refs/neuve/snapshots/${left ? agentName("c", 1, lane.path) : lane.branch}`;
+		expect(git(folder, "show", `${ref}:draft`)).toBe("unsent");
+		expect(git(folder, "rev-parse", `${ref}^`)).toBe(landed);
+		expect(await readdir(join(root, "clones"))).toEqual([]);
+	});
+});
+
+test.each(["ref", "packed-refs"] as const)("an obsolete chat %s lock cannot block channel deletion after cleanup", async kind => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const { head } = chatRefs("c", 1, folder);
+		git(folder, "update-ref", head, "HEAD");
+		if (kind === "packed-refs") git(folder, "pack-refs", "--all");
+		const lock = join(folder, ".git", kind === "ref" ? head + ".lock" : "packed-refs.lock");
+		await writeFile(lock, "");
+		const remove = () => teardownChannel({ root, channel: "c", project: folder, container, log, absent: true, abandon: true });
+		expect(await remove()).toEqual(new Map());
+		expect(git(folder, "rev-parse", head)).toBe(git(folder, "rev-parse", "HEAD"));
+		await rm(lock);
+		expect(await remove()).toEqual(new Map());
+		expect(git(folder, "for-each-ref", head)).toBe("");
+	});
+});
+
+test("cleanup refuses a running or replaced guest, prunes only clean work and leaves the worker ready to clone again", async () => {
+	await fixture(async ({ root, folder, calls, container }) => {
+		const { git } = await project(root, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
+		const env = set.env(lane.path, 1);
+		const prune = (same = true) => set.teardown(1, { action: "prune", unchanged: async () => same });
+		expect((await env.exec("git status --short", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		expect((await prune()).kept).toContain("no longer stopped");
+		expect(await calls()).not.toContain("stop");
+		await set.idle(1);
+		expect((await prune(false)).kept).toContain("changed");
+		expect(await calls()).not.toContain("delete");
+		expect(await prune()).toEqual({});
+		expect(await calls()).toContain("delete");
+		await rm(lane.path, { recursive: true });
+		expect((await env.exec("git status --short", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		await set.close();
+	});
+});
+
 test("teardown sends a lane's uncommitted work and unlanded commits through the door as a snapshot, leaves nothing of the isolate, and the lane's next isolate restores it", async () => {
 	await fixture(async ({ root, folder, calls, container }) => {
 		const { git, mirror } = await project(root, folder);
@@ -1856,7 +2009,11 @@ test("teardown sends a lane's uncommitted work and unlanded commits through the 
 		const read = () => readThrough(file, join(lane.path, "notes.txt"), BACKGROUND_CONTEXT);
 		expect(Buffer.from(await read()).toString()).toBe("draft\n");
 
-		expect(await set.teardown(1)).toEqual({});
+		await set.idle(1);
+		const unchanged = async () => true;
+		expect((await set.teardown(1, { action: "prune", unchanged })).kept).toContain("snapshot");
+		expect(await calls()).not.toContain("delete");
+		expect(await set.teardown(1, { action: "purge", unchanged })).toEqual({});
 		const afterTeardown = (await calls()).length;
 		await expect(read()).rejects.toMatchObject({ status: 410 });
 		expect((await calls()).slice(afterTeardown)).toEqual(["inspect"]);
@@ -1864,7 +2021,11 @@ test("teardown sends a lane's uncommitted work and unlanded commits through the 
 		const snapshot = git(folder, "rev-parse", ref);
 		expect(git(folder, "rev-parse", `${snapshot}^`)).toBe(head);
 		expect(git(folder, "show", `${snapshot}:notes.txt`)).toBe("draft");
-		for (const repository of [folder, mirror]) expect(git(repository, "for-each-ref", "--format=%(refname)", "refs/neuve/agents", "refs/neuve/isolates")).toBe("");
+		expect(git(mirror, "for-each-ref", "--format=%(refname)", "refs/neuve/agents", "refs/neuve/isolates")).toBe("");
+		expect(git(folder, "show", `${chatRefs("c", 1, lane.path).work}:notes.txt`)).toBe("draft");
+		const checkPlan = planRecovery(folder, lanes, lane.path)!;
+		expect(await checkPlan()).toContain(ref);
+		expect(await planRecovery(folder, { ...lanes, name: "other" }, lane.path)!()).toBeUndefined();
 		expect(git(folder, "rev-parse", `refs/heads/${lane.branch}`)).toBe(base);
 		expect(await readdir(join(root, "clones"))).toEqual([]);
 		expect(await readFile(join(root, "..", "vm"), "utf8").catch(() => "gone")).toBe("gone");
@@ -1876,6 +2037,7 @@ test("teardown sends a lane's uncommitted work and unlanded commits through the 
 		expect(output).toBe("draft\nunlanded\n");
 		expect(git(lane.path, "symbolic-ref", "--short", "HEAD")).toBe(lane.branch);
 		expect(git(lane.path, "status", "--porcelain")).toBe("?? notes.txt");
+		expect(await checkPlan()).toBeUndefined();
 		expect(() => git(folder, "rev-parse", "--verify", ref)).toThrow();
 		await set.close();
 	});
@@ -1891,7 +2053,7 @@ function submodule(git: (cwd: string, ...args: string[]) => string, folder: stri
 	return git(folder, "rev-parse", "HEAD:graph");
 }
 
-test("a submodule's work leaves as its own snapshot that the lane's points at, and the lane's next isolate restores both", async () => {
+test.each(["kept", "cleared"])("a submodule's work leaves as its own snapshot and the next sandbox restores both drafts with .gitmodules %s", async mapping => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git, mirror } = await project(root, folder);
 		submodule(git, folder);
@@ -1902,6 +2064,7 @@ test("a submodule's work leaves as its own snapshot that the lane's points at, a
 		const env = set.env(lane.path, 1);
 		expect((await env.exec("git -C graph -c user.name=a -c user.email=a@b commit -q --allow-empty -m inner && echo wip > graph/work.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 		const inner = git(join(lane.path, "graph"), "rev-parse", "HEAD");
+		if (mapping === "cleared") expect(await env.exec(": > .gitmodules", {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
 
 		expect(await set.teardown(1)).toEqual({});
 		const ref = `refs/neuve/snapshots/${lane.branch}`;
@@ -1916,6 +2079,7 @@ test("a submodule's work leaves as its own snapshot that the lane's points at, a
 		let output = "";
 		expect((await env.exec("cat graph/work.txt && git -C graph log -1 --format=%s", { onOutput: (text) => { output += text; } }, BACKGROUND_CONTEXT)).ok).toBe(true);
 		expect(output).toBe("wip\ninner\n");
+		if (mapping === "cleared") expect(await readFile(join(lane.path, ".gitmodules"), "utf8")).toBe("");
 		for (const repository of [folder, modules]) expect(() => git(repository, "rev-parse", "--verify", ref)).toThrow();
 		await set.close();
 	});
@@ -1949,7 +2113,10 @@ for (const repo of [".", "graph"]) test(`teardown keeps a linked worktree outsid
 	});
 });
 
+const saveInnerCommit = "echo draft > graph/note && git -C graph add note && git -C graph -c user.name=a -c user.email=a@b commit -qm draft && rm -rf graph";
 for (const [change, command] of [
+	["replaced by a file", saveInnerCommit + " && echo replacement > graph"],
+	["replaced by a symlink", saveInnerCommit + " && ln -s . graph"],
 	["deinitialized with a linked draft", 'git -C graph worktree add -q --detach "$PWD/../linked" HEAD && echo draft > ../linked/note && git submodule deinit -q -- graph'],
 	["removed in a commit with a stash", "echo draft > graph/note && git -C graph add note && git -C graph -c user.name=a -c user.email=a@b stash -q && git rm -q graph && git commit -qm remove"],
 ] as const) test(`teardown keeps the Git repository of a submodule ${change}`, async () => {
@@ -1967,7 +2134,7 @@ for (const [change, command] of [
 		expect(await readdir(join(root, "clones"))).toEqual([isolateName("c", 1)]);
 		expect(git(folder, "for-each-ref", "refs/neuve/snapshots")).toBe("");
 		if (change === "deinitialized with a linked draft") expect(await readFile(join(lane.path, "..", "linked", "note"), "utf8")).toBe("draft\n");
-		else expect(git(lane.path, "--git-dir=.git/modules/vendor/graph", "--work-tree=.", "show", "stash:note")).toBe("draft");
+		else expect(git(lane.path, "--git-dir=.git/modules/vendor/graph", "--work-tree=.", "show", change === "removed in a commit with a stash" ? "stash:note" : "HEAD:note")).toBe("draft");
 		await set.close();
 	});
 });
@@ -2086,13 +2253,682 @@ test("a chat's own lane is saved under the chat's name, not the branch the host 
 	});
 });
 
+test("a missing or changing sparse index still sends edits without publishing omitted files as deletions", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
+		const env = set.env(folder, 1);
+		const work = set.work(1, folder);
+		expect(await env.exec("git sparse-checkout set --cone inside && touch .git/index.lock", {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		expect(git(folder, "rev-parse", work + "^{tree}")).toBe(git(folder, "rev-parse", "HEAD^{tree}"));
+		const command = [
+			"mv .git/index.lock .git/empty-lock && git sparse-checkout disable",
+			"mkdir outside && echo original > outside/note && git add outside && git commit -qm outside",
+			"git sparse-checkout set --cone inside && echo first > note && mv .git/index .git/held-index",
+		].join(" && ");
+		expect(await env.exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		expect(git(folder, "show", work + ":outside/note")).toBe("original");
+		expect(git(folder, "show", work + ":note")).toBe("first");
+		expect((await set.teardown(1)).kept).toContain("git reset --mixed HEAD");
+		expect(await env.exec("git reset --mixed HEAD && touch .git/index.lock && mkdir -p .git/hooks && printf '#!/bin/sh\\ntouch .git/ran-hook\\nexit 1\\n' > .git/hooks/post-checkout && chmod +x .git/hooks/post-checkout && echo second > note", {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		expect(git(folder, "show", work + ":outside/note")).toBe("original");
+		expect(git(folder, "show", work + ":note")).toBe("second");
+		await set.idle(1);
+		expect((await set.teardown(1, { action: "prune", unchanged: async () => true })).kept).toContain("needs a snapshot");
+		expect(await env.exec("test ! -e .git/ran-hook && mv .git/index.lock .git/held-lock", {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		expect(git(folder, "show", work + ":outside/note")).toBe("original");
+		await set.close();
+	});
+});
+
+test.each(["unstaged", "staged"])("teardown saves a file replaced by a folder and a folder replaced by a link (%s)", async state => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
+		const command = [
+			"mkdir cfg && echo old > cfg/a && echo old > tool && git add tool cfg && git commit -qm before",
+			"rm tool cfg/a && rmdir cfg && mkdir tool && echo new > tool/index && ln -s tool cfg",
+			state === "staged" ? "git add -A" : "true",
+		].join(" && ");
+		expect(await set.env(folder, 1).exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		expect(await set.teardown(1)).toEqual({});
+		const saved = `refs/neuve/snapshots/${agentName("c", 1, folder)}`;
+		expect(git(folder, "show", saved + ":tool/index")).toBe("new");
+		expect(git(folder, "ls-tree", saved, "--", "cfg")).toStartWith("120000 ");
+		expect(git(folder, "show", saved + ":cfg")).toBe("tool");
+		await set.close();
+	});
+});
+
+test.each([
+	["registered", ""], ["registered", "touch graph/.DS_Store"],
+	["registered", "mkdir graph/node_modules && touch graph/node_modules/pkg"],
+	["registered", "mkdir graph/build"], ["registered", "touch graph/out.log"],
+	["unlisted", "mkdir graph/build"], ["unlisted", "touch graph/.env"],
+	["conflict", "touch graph/out.log"],
+])("an uninitialized submodule keeps its link during sends and cleanup (%s, %s)", async (kind, command) => {
+	await fixture(async ({ root, folder }) => {
+		const { git } = await project(root, folder);
+		const link = submodule(git, folder, "different");
+		if (kind === "unlisted") {
+			git(folder, "rm", "-q", ".gitmodules");
+			git(folder, "commit", "-qm", "unlisted link");
+		}
+		const copy = join(folder, "..", "copy");
+		git(folder, "clone", "-q", "--no-recurse-submodules", folder, copy);
+		await writeFile(join(copy, ".git/info/exclude"), ".DS_Store\nnode_modules/\n.env\n");
+		if (kind === "conflict") {
+			git(copy, "config", "user.name", "Agent");
+			git(copy, "config", "user.email", "agent@isolate.invalid");
+			git(copy, "config", "--file", ".gitmodules", "submodule.different.url", "one");
+			git(copy, "commit", "-qam", "one");
+			git(copy, "switch", "-qc", "other", "HEAD^");
+			git(copy, "config", "--file", ".gitmodules", "submodule.different.url", "two");
+			git(copy, "commit", "-qam", "two");
+			expect(() => git(copy, "merge", "main")).toThrow();
+			expect(git(copy, "ls-files", "-u", "--", ".gitmodules")).not.toBe("");
+			await writeFile(join(copy, "draft"), "saved");
+		}
+		expect(Bun.spawnSync(["sh", "-ec", command], { cwd: copy }).exitCode).toBe(0);
+		const cleanup = snapshotScript(true);
+		for (const script of kind === "conflict" ? [WORK_SCRIPT] : [WORK_SCRIPT, cleanup, snapshotScript(false)]) {
+			const result = Bun.spawnSync(["sh", "-c", script, "snapshot", copy, join(folder, ".git")]);
+			if (command === "touch graph/out.log" && script === cleanup) {
+				expect(result.exitCode).toBe(3);
+				expect(result.stderr.toString()).toContain("submodule folder graph");
+				continue;
+			}
+			expect(result.exitCode).toBe(0);
+			const snapshot = result.stdout.toString().trimEnd().split("\n").at(-1)!;
+			expect(git(copy, "rev-parse", snapshot + ":graph")).toBe(link);
+			if (kind === "conflict") expect(git(copy, "show", snapshot + ":draft")).toBe("saved");
+		}
+	});
+});
+
+test("a late line ending rule does not strand a staged file during final cleanup", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
+		const command = [
+			"printf 'a\\r\\nb\\r\\n' > run.bat && touch -t 200001010000 run.bat && git add run.bat",
+			"echo '*.bat text eol=crlf' > .gitattributes && git add -A && git diff --quiet",
+		].join(" && ");
+		expect(await set.env(folder, 1).exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		expect(git(folder, "show", ":run.bat")).toBe("a\r\nb");
+		expect(await set.teardown(1)).toEqual({});
+		const ref = "refs/neuve/snapshots/" + agentName("c", 1, folder);
+		expect(git(folder, "show", ref + ":run.bat")).toBe("a\nb");
+		expect(git(folder, "show", ref + ":.gitattributes")).toBe("*.bat text eol=crlf");
+		await set.close();
+	});
+});
+
+test("a staged submodule outside the sparse selection survives final cleanup", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		submodule(git, folder);
+		await mkdir(join(folder, "vendor"));
+		git(folder, "mv", "graph", "vendor/graph");
+		git(folder, "commit", "-qm", "move submodule");
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
+		const command = [
+			"git sparse-checkout set --cone src",
+			"git -C vendor/graph -c user.name=a -c user.email=a@b commit -qm advanced --allow-empty",
+			"git add --sparse vendor/graph",
+		].join(" && ");
+		expect(await set.env(folder, 1).exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		const staged = git(folder, "rev-parse", ":vendor/graph");
+		expect(staged).not.toBe(git(folder, "rev-parse", "HEAD:vendor/graph"));
+		expect(await set.teardown(1)).toEqual({});
+		const ref = "refs/neuve/snapshots/" + agentName("c", 1, folder);
+		expect(git(folder, "rev-parse", ref + ":vendor/graph")).toBe(staged);
+		expect(git(join(folder, ".git/modules/graph"), "log", "-1", "--format=%s", staged)).toBe("advanced");
+		await set.close();
+	});
+});
+
+test.each([
+	["purge", "before"], ["end", "before"], ["purge", "after"], ["end", "after"],
+])("a submodule converted to plain files survives %s (files written %s cleanup)", async (action, when) => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		submodule(git, folder, "different");
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
+		const env = set.env(lane.path, 1);
+		const convert = when === "after" ? "git rm -q --cached graph && rm -rf graph .git/modules"
+			: "git rm -q --cached graph && rm -rf graph/.git .git/modules && git rm -qf .gitmodules && echo patched > graph/patch && git add -A";
+		expect(await env.exec(convert, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		await set.idle(1);
+		expect(await set.teardown(1, action === "purge" ? { action, unchanged: async () => true } : undefined)).toEqual({});
+		const ref = "refs/neuve/snapshots/" + lane.branch;
+		if (when === "before") expect(git(folder, "show", ref + ":graph/patch")).toBe("patched");
+		else expect(git(folder, "ls-tree", ref, "--", "graph")).toBe("");
+		await rm(lane.path, { recursive: true });
+		const edit = when === "after" ? "test ! -e graph/.git && mkdir -p graph && echo again > graph/patch"
+			: "test ! -e graph/.git && grep -qx patched graph/patch && echo again > graph/patch && git add -A";
+		expect(await env.exec(edit, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		if (when === "before") expect(git(lane.path, "show", ":graph/patch")).toBe("again");
+		await set.idle(1);
+		expect(await set.teardown(1, action === "purge" ? { action, unchanged: async () => true } : undefined)).toEqual({});
+		expect(git(folder, "show", ref + ":graph/patch")).toBe("again");
+		await set.close();
+	});
+});
+
+test.each(["deletion", "folder"])("undoing a restored submodule %s keeps the link through cleanup and the next commit", async kind => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const tip = submodule(git, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
+		const env = set.env(lane.path, 1);
+		const run = async (command: string) => {
+			expect(await env.exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		};
+		const save = async (purge = false) => {
+			await set.idle(1);
+			expect(await set.teardown(1, purge ? { action: "purge", unchanged: async () => true } : undefined)).toEqual({});
+			await rm(lane.path, { recursive: true });
+		};
+		try {
+			const ref = "refs/neuve/snapshots/" + lane.branch;
+			await run("rm -rf graph .git/modules" + (kind === "folder" ? " && git rm -q --cached graph && mkdir graph && echo old > graph/note" : ""));
+			await save();
+			if (kind === "folder") expect(git(folder, "show", ref + ":graph/note")).toBe("old");
+			else expect(git(folder, "ls-tree", ref, "--", "graph")).toBe("");
+			await run(kind === "folder" ? "git reset --hard HEAD && git clean -fdq" : "git restore .");
+			expect(git(lane.path, "status", "--porcelain")).toBe("");
+			await run("echo note > note");
+			await save(kind === "deletion");
+			expect(git(folder, "rev-parse", ref + ":graph")).toBe(tip);
+			await run("git add -A && git -c user.name=a -c user.email=a@b commit -qm unrelated && echo follow-up >> note");
+			expect(git(lane.path, "rev-parse", "HEAD:graph")).toBe(tip);
+			await save();
+			expect(git(folder, "rev-parse", ref + ":graph")).toBe(tip);
+		} finally { await set.close(); }
+	});
+}, 60_000);
+
+test.each(["file", "link", "cache", "clone"])("a restored submodule deletion stays unstaged and accepts a new %s", async kind => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const tip = submodule(git, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
+		const env = set.env(lane.path, 1);
+		const purge = async () => {
+			await set.idle(1);
+			expect(await set.teardown(1, { action: "purge", unchanged: async () => true })).toEqual({});
+			await rm(lane.path, { recursive: true });
+		};
+		try {
+			expect(await env.exec("git rm -q --cached graph && rm -rf graph .git/modules", {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			await purge();
+			const edit = "test ! -e graph/.git && echo graph > .gitignore && git add .gitignore && git -c user.name=a -c user.email=a@b commit -qm unrelated";
+			expect(await env.exec(edit, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			expect(git(lane.path, "rev-parse", "HEAD:graph")).toBe(tip);
+			const path = join(lane.path, "graph");
+			if (kind === "file") await writeFile(path, "replacement");
+			if (kind === "link") await symlink("target", path);
+			if (kind === "cache") await mkdir(path, { recursive: true });
+			if (kind === "clone") git(lane.path, "clone", "-q", "--no-local", join(folder, "graph"), "graph");
+			if (kind === "clone" || kind === "cache") await writeFile(join(path, "note"), kind);
+			await purge();
+			const ref = "refs/neuve/snapshots/" + lane.branch;
+			if (kind === "cache") expect(git(folder, "rev-parse", ref + ":graph")).toBe(tip);
+			else if (kind === "clone") expect(git(join(folder, ".git/modules/graph"), "show", ref + ":note")).toBe(kind);
+			else expect(git(folder, "show", ref + ":graph")).toBe(kind === "link" ? "target" : "replacement");
+		} finally { await set.close(); }
+	});
+});
+
+test.each(["purge", "end"])("a submodule linked to a separate checkout saves its commit and draft at %s", async action => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		submodule(git, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
+		try {
+			const env = set.env(lane.path, 1);
+			const change = "git clone -q --no-local graph ../separate && rm -rf graph .git/modules && ln -s ../separate graph"
+				+ " && git -C graph -c user.name=a -c user.email=a@b commit -qm unpushed --allow-empty && echo draft > graph/note";
+			expect(await env.exec(change, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			const commit = git(join(lane.path, "graph"), "rev-parse", "HEAD");
+			await set.idle(1);
+			expect(await set.teardown(1, action === "purge" ? { action, unchanged: async () => true } : undefined)).toEqual({});
+			const ref = "refs/neuve/snapshots/" + lane.branch;
+			const repository = join(folder, ".git/modules/graph");
+			expect(git(repository, "show", ref + ":note")).toBe("draft");
+			expect(git(repository, "rev-parse", ref + "^")).toBe(commit);
+			expect(git(folder, "rev-parse", ref + ":graph")).toBe(git(repository, "rev-parse", ref));
+		} finally { await set.close(); }
+	});
+});
+
+test.each(["file", "symlink"])("an undownloaded submodule replaced by a %s survives two sandbox exits", async kind => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		submodule(git, folder);
+		git(folder, "submodule", "deinit", "-q", "--", "graph");
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
+		const env = set.env(lane.path, 1);
+		const expected = kind === "file" ? "changed" : "../shared";
+		const replace = kind === "file" ? "echo changed > graph" : "ln -s ../shared graph";
+		expect(await env.exec("rmdir graph && " + replace, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		await set.idle(1);
+		expect(await set.teardown(1, { action: "purge", unchanged: async () => true })).toEqual({});
+		const ref = "refs/neuve/snapshots/" + lane.branch;
+		expect(git(folder, "show", ref + ":graph")).toBe(expected);
+		await rm(lane.path, { recursive: true });
+		expect(await env.exec("echo second > note", {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		await set.idle(1);
+		expect(await set.teardown(1)).toEqual({});
+		expect(git(folder, "show", ref + ":graph")).toBe(expected);
+		expect(git(folder, "show", ref + ":note")).toBe("second");
+		await set.close();
+	});
+});
+
+test.each(["file", "symlink"])("a removed gitlink keeps an ignored replacement %s until Git can save it", async kind => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		submodule(git, folder);
+		git(folder, "submodule", "deinit", "-q", "--", "graph");
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
+		const env = set.env(lane.path, 1);
+		const replace = kind === "file" ? "echo changed > graph" : "ln -s . graph";
+		const command = "git rm -q --cached graph && rmdir graph && echo graph > .gitignore && " + replace;
+		expect(await env.exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		await set.idle(1);
+		expect((await set.teardown(1)).kept).toContain("staged for removal");
+		expect(await env.exec("rm .gitignore", {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		await set.idle(1);
+		expect(await set.teardown(1)).toEqual({});
+		expect(git(folder, "show", `refs/neuve/snapshots/${lane.branch}:graph`)).toBe(kind === "file" ? "changed" : ".");
+		await set.close();
+	});
+});
+
+test("ending a sandbox keeps a staged submodule removal when its repository is still there", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		submodule(git, folder);
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
+		const command = "git rm -q --cached graph && echo graph > .gitignore";
+		expect(await set.env(folder, 1).exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		await set.idle(1);
+		for (const cleanup of [undefined, { action: "purge" as const, unchanged: async () => true }]) {
+			expect((await set.teardown(1, cleanup)).kept).toContain("staged for removal");
+			expect(git(folder, "diff", "--cached", "--name-status")).toBe("D\tgraph");
+			expect(git(join(folder, "graph"), "rev-parse", "HEAD")).toBe(git(folder, "rev-parse", "HEAD:graph"));
+		}
+		await set.close();
+	});
+});
+
+test.each([
+	["link removed", "git rm -q --cached graph && echo graph > .gitignore && git add .gitignore"],
+	["mapping cleared", ": > .gitmodules && git add .gitmodules"],
+	["mapping renamed", "git config -f .gitmodules --rename-section submodule.before submodule.after && git add .gitmodules"],
+	["path changed", "git config -f .gitmodules submodule.before.path elsewhere && git add .gitmodules"],
+	["url removed", "git config -f .gitmodules --unset submodule.before.url && git add .gitmodules"],
+])("a sandbox keeps work in a submodule its latest commit cannot restore (%s)", async (scenario, change) => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		submodule(git, folder, "before");
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		process.env.MIRROR = join(root, "mirrors", isolateName("c", 1) + ".git");
+		const standIn = runtimes.isolateRuntime(container);
+		const runtime = spyOn(runtimes, "isolateRuntime").mockReturnValue(standIn);
+		const cli = spyOn(runtimes, "containerCommand").mockReturnValue([container]);
+		const recovery: unknown[] = [];
+		const set = isolates({
+			root, channel: "c", project: folder, lanes, container: { root }, door: { async arrived() {} },
+			log(level, event, fields) { if (level === "warn" && event === "isolate.submodule.recovery") recovery.push(fields); },
+			neuve: {
+				command: [], admit: async () => undefined, reviews: () => [],
+				async lane(chat, cwd) {
+					if (chat === 1 && cwd === lane.path) return { branch: lane.branch, base: undefined, refs: { head: "" } };
+				},
+			},
+		});
+		try {
+			const command = change + " && git -c user.name=a -c user.email=a@b commit -qm remove && echo kept > graph/draft";
+			expect(await set.env(lane.path, 1).exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			await set.idle(1);
+			for (const action of ["prune", "purge"] as const) {
+				expect((await set.teardown(1, { action, unchanged: async () => true })).kept).toContain("submodule");
+				expect(await readFile(join(lane.path, "graph/draft"), "utf8")).toBe("kept\n");
+			}
+			expect(recovery).toEqual([]);
+			if (scenario === "link removed") {
+				for (const failure of ["delete", "lost-delete-reply"]) {
+					process.env.HANG = failure;
+					try { await expect(set.teardown(1)).rejects.toThrow("container delete failed"); }
+					finally { process.env.HANG = ""; }
+					expect(recovery).toHaveLength(failure === "delete" ? 0 : 1);
+				}
+			}
+			expect(await set.teardown(1)).toEqual({});
+			const repository = join(folder, ".git/modules/before");
+			const ref = "refs/neuve/snapshots/" + lane.branch;
+			const snapshot = git(repository, "rev-parse", ref);
+			expect(recovery).toMatchObject([{ repository, ref, snapshot }]);
+			expect(git(folder, "rev-parse", ref + ":graph")).toBe(snapshot);
+			await rm(lane.path, { recursive: true });
+			expect(await set.env(lane.path, 1).exec("git rev-parse HEAD", {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			expect(git(repository, "show", ref + ":draft")).toBe("kept");
+		} finally { runtime.mockRestore(); cli.mockRestore(); await set.close(); }
+	});
+});
+
+test("cleanup keeps files in a listed submodule that lost its repository", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		submodule(git, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
+		const edit = "rm -rf graph/.git .git/modules && echo patched > graph/patch";
+		expect(await set.env(lane.path, 1).exec(edit, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		await set.idle(1);
+		for (const action of ["prune", "purge"] as const) {
+			expect((await set.teardown(1, { action, unchanged: async () => true })).kept).toContain("submodule folder graph");
+			expect(await readFile(join(lane.path, "graph/patch"), "utf8")).toBe("patched\n");
+		}
+		await set.close();
+	});
+});
+
+test.each(["--sparse-index", "--no-sparse-index"])("a pending index cannot restore a discarded file outside the sparse selection (%s)", async mode => {
+	await fixture(async ({ root, folder }) => {
+		const { git } = await project(root, folder);
+		const command = [
+			"mkdir inside outside && echo base > outside/base && echo 'data*' > .gitignore && git add outside .gitignore && git commit -qm base",
+			"git sparse-checkout set --cone " + mode + " inside && mkdir -p outside",
+			"echo discard > outside/data1 && echo discard > outside/data2 && echo save > outside/data3 && cp .git/index .git/index.lock",
+			"GIT_INDEX_FILE=.git/index.lock git add -f --sparse outside/data1 outside/data3 && GIT_INDEX_FILE=.git/index.lock git add -f -N --sparse outside/data2",
+			"rm outside/data1 outside/data2",
+		].join(" && ");
+		expect(Bun.spawnSync(["sh", "-ec", command], { cwd: folder }).exitCode).toBe(0);
+		const result = Bun.spawnSync(["sh", "-c", snapshotScript(false), "snapshot", folder, join(folder, ".git")]);
+		expect(result.exitCode).toBe(0);
+		const snapshot = result.stdout.toString().trimEnd().split("\n").at(-1)!;
+		expect(git(folder, "ls-tree", "--name-only", snapshot, "--", "outside/")).toBe("outside/base\noutside/data3");
+		expect(git(folder, "show", snapshot + ":outside/data3")).toBe("save");
+	});
+});
+
+const starter = "git init -q starter && echo saved > starter/index && git -C starter add index && git -C starter -c user.name=a -c user.email=a@b commit -qm sample";
+const committedStarter = `${starter} && git add starter && git commit -qm link`;
+
+test.each([
+	["executable", "echo saved > tool && git add tool && git commit -qm base && git config core.filemode false && git add --chmod=+x tool", "tool"],
+	["renamed symlink", "ln -s saved old && git add old && git commit -qm base && git config core.symlinks false && rm old && git checkout -- old && git mv old next", "next"],
+	["staged starter", `${starter} && git add -A && rm -rf starter/.git`, "starter/index"],
+	["starter marked for addition", `${starter} && git add -N . && rm -rf starter/.git`, "starter/index"],
+	["committed starter", `${committedStarter} && rm -rf starter/.git`, "starter/index"],
+	["removed starter link", `${committedStarter} && git rm -q --cached starter && rm -rf starter/.git`, "starter/index"],
+	["restaged starter files", `${committedStarter} && git rm -q --cached starter && rm -rf starter/.git && git add -A`, "starter/index"],
+	["file replacing a sparse directory", "mkdir in out && echo base > out/a && echo keep > in/init && git add -A && git commit -qm base && git sparse-checkout set --cone --sparse-index in && test ! -e out && echo saved > out && echo saved > in/new && git add in/new", "out"],
+	["ignored addition", "name=$(printf 'line\\n-odd') && echo 'line*' > .gitignore && echo saved > \"$name\" && git add -f -N -- \"$name\"", "line\n-odd"],
+	["interrupted fetch", "mkdir -p .git/refs/remotes/origin && git commit-tree HEAD^{tree} -p HEAD -m remote > .git/refs/remotes/origin/main.lock", "draft"],
+	["replacement folder", "echo old > tool && git add -N tool && rm tool && mkdir tool && echo saved > tool/index", "tool/index"],
+	["pending file under a replaced folder", "mkdir src && echo old > src/note && cp .git/index .git/index.lock && GIT_INDEX_FILE=.git/index.lock git add src/note && mv src lib && ln -s lib src && echo saved > lib/note", "lib/note"],
+	["replacement link", "mkdir src && echo old > src/note && git add -N src/note && mv src lib && ln -s lib src && echo saved > lib/note", "lib/note"],
+	["line endings", "printf 'saved\\r\\n' > old && git add old && git commit -qm old && echo '* text=auto' > .gitattributes && git add .gitattributes && git commit -qm attrs && git mv old next", "next"],
+	["file and tree tags", "blob=$(echo only | git hash-object -w --stdin) && git tag file \"$blob\" && printf '100644 blob %s\\tnote\\n' \"$blob\" | git mktree | xargs git tag -am tree tree", "draft"],
+	["staged submodule", "git -C graph -c user.name=a -c user.email=a@b commit -qm inner --allow-empty && git add graph && echo saved > graph/note", "draft"],
+])("ending a sandbox saves the last work on disk with %s", async (kind, command, file) => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		if (kind === "staged submodule") submodule(git, folder);
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
+		const run = await set.env(folder, 1).exec(command + " && echo saved > draft", {}, BACKGROUND_CONTEXT);
+		expect(run).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		if (file === "starter/index" || file === "out") expect(git(folder, "show", set.work(1, folder) + ":" + file)).toBe("saved");
+		expect(await set.teardown(1)).toEqual({});
+		const ref = "refs/neuve/snapshots/" + agentName("c", 1, folder);
+		expect(git(folder, "show", ref + ":" + file)).toBe("saved");
+		if (file === "out") expect(git(folder, "show", ref + ":in/new")).toBe("saved");
+		if (kind === "executable") expect(git(folder, "ls-tree", ref, "--", file)).toStartWith("100755 ");
+		if (kind === "renamed symlink") expect(git(folder, "ls-tree", ref, "--", file)).toStartWith("120000 ");
+		if (kind === "replacement link" || kind === "pending file under a replaced folder") expect(git(folder, "show", ref + ":src")).toBe("lib");
+		if (kind === "staged submodule") {
+			const inner = git(folder, "rev-parse", ref + ":graph");
+			expect(git(join(folder, ".git/modules/graph"), "show", inner + ":note")).toBe("saved");
+		}
+		await set.close();
+	});
+});
+
+test.each([
+	"git config diff.ignoreSubmodules all",
+	"git config submodule.graph.ignore all",
+	"git update-index --skip-worktree graph",
+	"git update-index --assume-unchanged graph",
+])("a staged submodule commit survives cleanup after %s", async setting => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		submodule(git, folder);
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
+		const command = [
+			"git -C graph switch -q --detach && echo only > graph/unique && git -C graph add unique",
+			"git -C graph -c user.name=a -c user.email=a@b commit -qm pending && git add graph",
+			"git -C graph switch -q --detach HEAD^",
+			setting,
+		].join(" && ");
+		expect(await set.env(folder, 1).exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		const staged = git(folder, "rev-parse", ":graph");
+		await set.idle(1);
+		expect((await set.teardown(1, { action: "purge", unchanged: async () => true })).kept).toContain("staged changes");
+		expect((await set.teardown(1)).kept).toContain("staged changes");
+		expect(git(join(folder, "graph"), "show", staged + ":unique")).toBe("only");
+		await set.close();
+	});
+});
+
+test("ending a sandbox carries staged additions, edits and deletions outside the sparse selection", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
+		const command = [
+			"mkdir in out && echo keep > in/file && echo original > out/base && echo gone > out/delete && git add in out && git commit -qm base",
+			"echo staged > out/base && echo staged > out/new && rm out/delete && git add -A",
+			"git sparse-checkout set --cone --sparse-index in && test ! -e out",
+		].join(" && ");
+		expect(await set.env(folder, 1).exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		expect(await set.teardown(1)).toEqual({});
+		const ref = "refs/neuve/snapshots/" + agentName("c", 1, folder);
+		expect(git(folder, "show", ref + ":out/new")).toBe("staged");
+		expect(git(folder, "show", ref + ":out/base")).toBe("staged");
+		expect(git(folder, "ls-tree", ref, "--", "out/delete")).toBe("");
+		await set.close();
+	});
+});
+
+test("teardown saves a deletion in a sparse checkout without deleting the omitted sibling", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
+		const command = [
+			"mkdir inside outside && echo keep > inside/note && echo one > outside/a && echo two > outside/b && git add inside outside && git commit -qm outside",
+			"git sparse-checkout set --cone --sparse-index inside && git update-index --no-skip-worktree -- outside/a",
+			"touch -t 202001010100 inside/note",
+		].join(" && ");
+		expect(await set.env(folder, 1).exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		expect(git(folder, "ls-tree", "-r", "--name-only", set.work(1, folder), "--", "outside")).toBe("outside/b");
+		await set.idle(1);
+		const index = join(folder, ".git/index");
+		const before = await readFile(index);
+		expect((await set.teardown(1, { action: "prune", unchanged: async () => true })).kept).toContain("needs a snapshot");
+		expect(await readFile(index)).toEqual(before);
+		expect(await set.teardown(1)).toEqual({});
+		const saved = `refs/neuve/snapshots/${agentName("c", 1, folder)}`;
+		expect(git(folder, "ls-tree", "-r", "--name-only", saved, "--", "outside")).toBe("outside/b");
+		await set.close();
+	});
+});
+
+test.each(["--sparse-index", "--no-sparse-index"])("teardown keeps a sparse checkout with an edit outside its selected folders (%s)", async mode => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
+		const env = set.env(folder, 1);
+		const edit = [
+			"mkdir inside outside",
+			"echo original > outside/note && echo other > outside/other && echo inside > inside/file",
+			"git add inside outside && git commit -qm folders",
+			`git sparse-checkout set --cone ${mode} inside`,
+			"git config --worktree sparse.expectFilesOutsideOfPatterns true",
+			"test ! -e outside/note && mkdir outside && echo edited > outside/note",
+			"echo changed > inside/file && echo added > outside/new",
+		].join(" && ");
+		const run = async (command: string) => {
+			expect(await env.exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		};
+		const ref = set.work(1, folder);
+		await run(edit);
+		expect(git(folder, "show", ref + ":inside/file")).toBe("changed");
+		expect(git(folder, "show", ref + ":outside/note")).toBe("edited");
+		expect(git(folder, "show", ref + ":outside/new")).toBe("added");
+		expect(git(folder, "show", ref + ":outside/other")).toBe("other");
+		await run("mv outside/new inside/new && git status --porcelain");
+		expect(await set.teardown(1)).toEqual({ kept: `Its clone of ${folder} has changes outside the snapshot. Stop writing or check the sparse checkout before retrying.` });
+		expect(git(folder, "for-each-ref", "--format=%(refname)", "refs/neuve/snapshots")).toBe("");
+		await run("test \"$(cat outside/note)\" = edited && test ! -e outside/other && git sparse-checkout add outside");
+		expect(git(folder, "show", ref + ":outside/note")).toBe("edited");
+		expect(git(folder, "show", ref + ":outside/other")).toBe("other");
+		await set.close();
+	});
+});
+
+test.each([
+	["for i in 1 2 3; do git commit -q --allow-empty -m step; done && git bisect start --no-checkout HEAD HEAD~3", "BISECT_LOG"],
+	["git bisect start --no-checkout && rm .git/BISECT_LOG", "BISECT_START"],
+	["cp .git/index .git/index.lock && echo staged > t && GIT_INDEX_FILE=.git/index.lock git add t && rm t", ".git/index.lock"],
+	["git update-ref MERGE_AUTOSTASH HEAD", "MERGE_AUTOSTASH"],
+	["git update-ref NOTES_MERGE_PARTIAL HEAD", "NOTES_MERGE_PARTIAL"],
+	["git commit-tree 'HEAD^{tree}' -p HEAD -m draft > .git/refs/heads/draft.lock", ".git/refs/heads/draft.lock"],
+	["git switch -q --detach && git commit-tree 'HEAD^{tree}' -p HEAD -m draft > .git/HEAD.lock", ".git/HEAD.lock"],
+	["git tag draft \"$(echo only | git hash-object -w --stdin)\"", "tag"],
+	["blob=$(echo only | git hash-object -w --stdin) && tree=$(printf '100644 blob %s\\tnote\\n' \"$blob\" | git mktree) && git tag -am draft draft \"$tree\"", "tag"],
+	["mkdir .git/reftable && echo table > .git/reftable/tables.list.lock", ".git/reftable/tables.list.lock"],
+	["git notes --ref=draft add -m kept && git pack-refs --all", "refs/notes/draft"],
+	["echo draft > .git/NOTES_EDITMSG", "NOTES_EDITMSG"],
+	["echo pending > draft && git add -N draft && mkdir -p .git/info && echo draft >> .git/info/exclude", "git add -N"],
+	["echo draft > .gitignore && echo pending > draft && cp .git/index .git/index.lock && GIT_INDEX_FILE=.git/index.lock git add -f -N draft", ".git/index.lock"],
+	["a=$(echo before | git hash-object -w --stdin) && b=$(echo kept | git hash-object -w --stdin) && git replace \"$a\" \"$b\"", "refs/replace/"],
+])("a confirmed purge keeps a Git ref or lock outside the snapshot (%s)", async (command, marker) => {
+	await fixture(async ({ root, folder, container }) => {
+		await project(root, folder);
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
+		expect(await set.env(folder, 1).exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		await set.idle(1);
+		expect((await set.teardown(1, { action: "purge", unchanged: async () => true })).kept).toContain(marker);
+		expect(await readFile(join(root, "..", "vm"), "utf8")).toBe("stopped\n");
+		await set.close();
+	});
+});
+
+for (const flag of ["--skip-worktree", "--assume-unchanged"]) {
+	test.each(["index", "index.lock"])("cleanup keeps an ignored addition hidden by " + flag + " in %s", async source => {
+		await fixture(async ({ root, folder, container }) => {
+			const { git } = await project(root, folder);
+			await writeFile(join(folder, ".gitignore"), "unsent\n");
+			git(folder, "add", ".gitignore");
+			git(folder, "commit", "-qm", "ignore local drafts");
+			const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
+			const prepare = source === "index" ? "" : "cp .git/index .git/index.lock && export GIT_INDEX_FILE=.git/index.lock && ";
+			const command = `${prepare}echo private > unsent && git add -f -N unsent && git update-index ${flag} unsent`;
+			expect(await set.env(folder, 1).exec(command, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			await set.idle(1);
+			for (const action of ["prune", "purge"] as const) {
+				const result = await set.teardown(1, { action, unchanged: async () => true });
+				expect(result.kept).toContain(source === "index" ? "git add -N" : "index.lock");
+				expect(await readFile(join(folder, "unsent"), "utf8")).toBe("private\n");
+			}
+			expect(await set.teardown(1)).toEqual({});
+			expect(git(folder, "show", "refs/neuve/snapshots/" + agentName("c", 1, folder) + ":unsent")).toBe("private");
+			await set.close();
+		});
+	});
+}
+
+test("a stopped sandbox can drop empty and redundant locks without losing a tracked addition", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
+		const env = set.env(folder, 1);
+		const locks = "touch .git/refs/heads/empty.lock .git/HEAD.lock && echo gc > .git/gc.log.lock && cp .git/index .git/index.lock";
+		expect(await env.exec(locks, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		await set.idle(1);
+		expect(await set.teardown(1, { action: "prune", unchanged: async () => true })).toEqual({});
+		await rm(join(folder, ".git/index.lock"));
+		const pending = "echo work > draft && echo prepared > next && echo staged > forced && echo ignored > cache && git add -N draft && mkdir -p .git/info && printf 'draft\\nnext\\ncache\\nforced\\n' >> .git/info/exclude && cp .git/index .git/index.lock && GIT_INDEX_FILE=.git/index.lock git add -f -N next && GIT_INDEX_FILE=.git/index.lock git add -f forced && git rev-parse HEAD > .git/HEAD.lock && git rev-parse HEAD > .git/refs/heads/saved.lock";
+		expect(await env.exec(pending, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		expect(await set.teardown(1)).toEqual({});
+		const ref = `refs/neuve/snapshots/${agentName("c", 1, folder)}`;
+		expect(git(folder, "show", ref + ":draft")).toBe("work");
+		expect(git(folder, "show", ref + ":next")).toBe("prepared");
+		expect(git(folder, "show", ref + ":forced")).toBe("staged");
+		expect(git(folder, "ls-tree", "--name-only", ref, "cache")).toBe("");
+		await set.close();
+	});
+});
+
+test("a shallow checkout can discard prefetch refs but keeps an unpushed branch", async () => {
+	await fixture(async ({ root, folder }) => {
+		const { git } = await project(root, folder);
+		git(folder, "branch", "older");
+		git(folder, "commit", "-qm", "next", "--allow-empty");
+		const copy = join(root, "shallow");
+		git(folder, "clone", "-q", "--depth=1", pathToFileURL(folder).href, copy);
+		git(copy, "update-ref", "refs/prefetch/remotes/origin/main", "HEAD");
+		git(copy, "-c", "user.name=Agent", "-c", "user.email=agent@isolate.invalid", "tag", "-am", "release", "published", "HEAD");
+		const snapshot = () => Bun.spawnSync(["sh", "-c", snapshotScript(true), "snapshot", copy, join(folder, ".git")]);
+		expect(snapshot().exitCode).toBe(0);
+		const tip = git(copy, "-c", "user.name=Agent", "-c", "user.email=agent@isolate.invalid", "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "private");
+		git(copy, "branch", "draft", tip);
+		expect(snapshot().stderr.toString()).toContain("commits on another branch");
+		git(copy, "branch", "-D", "draft");
+		git(copy, "-c", "user.name=Agent", "-c", "user.email=agent@isolate.invalid", "tag", "-am", "private", "unpublished", tip);
+		expect(snapshot().stderr.toString()).toContain("commits on another branch");
+	});
+});
+
 test("teardown keeps an isolate whose work only its own repository holds, and says why", async () => {
 	const cases = [
+		...["--assume-unchanged", "--skip-worktree"].map(flag => [
+			`echo staged > draft && git add draft && git update-index ${flag} draft && echo later > draft`,
+			"has staged changes a snapshot would lose. Commit them or back them up outside the sandbox before unstaging and retrying",
+		]),
+		["echo old > tool && git add -f tool && rm tool && mkdir tool && echo saved > tool/index", "has staged changes a snapshot would lose. Commit them or back them up outside the sandbox before unstaging and retrying"],
+		["echo kept > draft && git add draft && echo later > draft && echo draft > .gitignore", "has staged changes a snapshot would lose. Commit them or back them up outside the sandbox before unstaging and retrying"],
 		["echo kept > t && git add t && git commit -q -m t && git rm -q --cached t", "has a file staged for removal that is still on disk"],
 		["echo kept > t && git add t && git stash -q", "has a stash"],
-		["git checkout -q -b side && git commit -q --allow-empty -m side && git checkout -q main", "has commits on another branch or a tag that the host's repository does not hold"],
-		["git init -q -b main ../other && git -C ../other -c user.name=Other -c user.email=other@isolate.invalid commit -q --allow-empty -m other && git remote add other ../other && git fetch -q other && git branch -q side other/main", "has commits on another branch or a tag that the host's repository does not hold"],
-		["git tag kept \"$(git commit-tree 'HEAD^{tree}' -p HEAD -m kept)\"", "has commits on another branch or a tag that the host's repository does not hold"],
+		["git checkout -q -b side && git commit -q --allow-empty -m side && git checkout -q main", "has commits on another branch, tag or private ref that the host's repository does not hold"],
+		["git init -q -b main ../other && git -C ../other -c user.name=Other -c user.email=other@isolate.invalid commit -q --allow-empty -m other && git remote add other ../other && git fetch -q other && git branch -q side other/main", "has commits on another branch, tag or private ref that the host's repository does not hold"],
+		["git tag kept \"$(git commit-tree 'HEAD^{tree}' -p HEAD -m kept)\"", "has commits on another branch, tag or private ref that the host's repository does not hold"],
 		["mkdir tracked && echo file > tracked/note && git add tracked && git commit -qm tracked && git init -q tracked && git -C tracked -c user.name=Agent -c user.email=agent@isolate.invalid commit --allow-empty -qm hidden", "holds a submodule or nested repository with its own files at tracked"],
 		["echo tmp/ > .gitignore && git add .gitignore && git commit -qm ignore && git init -q -b main tmp/r && git -C tmp/r -c user.name=Agent -c user.email=agent@isolate.invalid commit -q --allow-empty -m own", "holds a repository in an ignored folder at tmp/r"],
 		["printf '%s\\n' -odd/ > .gitignore && git add .gitignore && git commit -qm ignore && git init -q -b main ./-odd/r && git -C ./-odd/r -c user.name=Agent -c user.email=agent@isolate.invalid commit -q --allow-empty -m own", "holds a repository in an ignored folder at -odd/r"],
@@ -2101,7 +2937,7 @@ test("teardown keeps an isolate whose work only its own repository holds, and sa
 		await fixture(async ({ root, folder, container }) => {
 			const { git } = await project(root, folder);
 			const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
-			expect((await set.env(folder, 1).exec(command!, {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+			expect(await set.env(folder, 1).exec(command!, {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
 
 			expect(await set.teardown(1)).toEqual({ kept: `Its clone of ${folder} ${why}.` });
 			expect(await readFile(join(root, "..", "vm"), "utf8")).toBe("stopped\n");
@@ -2189,6 +3025,10 @@ test.each(["amended", "missing reflog", "inaccessible outbox", "chat ref", "head
 					const read = await env.exec("git status --short", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
 					expect(read).toMatchObject({ ok: true, value: { exitCode: 0 } });
 					expect(await set.teardown(1)).toMatchObject({ kept: expect.stringContaining("another branch") });
+					for (const action of ["prune", "purge"] as const) {
+						const cleanup = await set.teardown(1, { action, unchanged: async () => true });
+						expect(cleanup.kept).toContain("another branch");
+					}
 					expect(output).toContain(recovered);
 					expect(git(path, "rev-parse", recovered)).toBe(tip);
 					expect(git(path, "rev-parse", "HEAD")).toBe(head);
@@ -2223,7 +3063,7 @@ test("a side branch's commits that only the chat's own ref in the mirror holds, 
 		expect((await env.exec("git checkout -q main", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 		git(mirror, "update-ref", ref, side);
 
-		expect(await set.teardown(1)).toEqual({ kept: `Its clone of ${folder} has commits on another branch or a tag that the host's repository does not hold.` });
+		expect(await set.teardown(1)).toEqual({ kept: `Its clone of ${folder} has commits on another branch, tag or private ref that the host's repository does not hold.` });
 		expect(git(mirror, "rev-parse", ref)).toBe(side);
 		await set.close();
 	});
@@ -2397,6 +3237,152 @@ test("teardown can skip a listed clone that never landed on disk", async () => {
 		await mkdir(join(root, "clones"));
 		await writeFile(join(root, "clones", isolateName("c", 1)), join(folder, "missing") + "\0");
 		expect(await teardown({ root, channel: "c", project: folder, chat: 1, container, log })).toEqual({});
+	});
+});
+
+test("a failed last send from the project keeps its edited submodule when the host still has the mirror", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git, mirror } = await project(root, folder);
+		submodule(git, folder);
+		const options = { root, channel: "c", project: folder, container, log };
+		const set = isolates({ ...options, door: { async arrived(event) { await bringIn(folder, "c", event); } } });
+		const refs = chatRefs("c", 1, folder);
+		expect(await set.env(folder, 1).exec("echo sent > note && echo draft > graph/work.txt", {}, BACKGROUND_CONTEXT)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+		process.env.HANG = "lost";
+		await set.idle(1);
+		await set.close();
+		expect(git(folder, "for-each-ref", refs.work)).toBe("");
+		expect(git(mirror, "show", refs.work + ":note")).toBe("sent");
+		for (const left of [true, "legacy"] as const) {
+			const kept = await teardownChannel({ ...options, absent: true, abandon: true, left });
+			expect(kept.get(1)).toContain("submodule");
+			expect(await readFile(join(root, "clones", isolateName("c", 1)), "utf8")).toContain(folder);
+		}
+		process.env.HANG = "";
+		expect(await teardownChannel(options)).toEqual(new Map());
+		const ref = `refs/neuve/snapshots/${agentName("c", 1, folder)}`;
+		expect(git(join(folder, ".git", "modules", "graph"), "show", ref + ":work.txt")).toBe("draft");
+		expect(git(folder, "show", ref + ":note")).toBe("sent");
+	});
+});
+
+test("an edited submodule keeps its chat when the drive vanishes before idle", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		submodule(git, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const options = { root, channel: "c", project: folder, lanes, container, log };
+		const set = isolates({ ...options, door: { async arrived(event) { await bringIn(folder, "c", event); } } });
+		expect((await set.env(lane.path, 1).exec("echo draft > graph/work.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		process.env.HANG = "lost";
+		await set.idle(1);
+		await set.close();
+		for (const left of [false, true]) {
+			const kept = await teardownChannel({ ...options, container: { store: join(root, "unmounted") }, absent: true, abandon: true, left });
+			expect(kept.get(1)).toContain("submodule");
+		}
+		expect(await readFile(join(root, "clones", isolateName("c", 1)), "utf8")).toContain(lane.path);
+		process.env.HANG = "";
+		expect(await teardownChannel(options)).toEqual(new Map());
+		expect(git(join(folder, ".git", "modules", "graph"), "show", `refs/neuve/snapshots/${lane.branch}:work.txt`)).toBe("draft");
+	});
+});
+
+test("a budget refusal before cloning can be cleaned up once the engine accepts removal", async () => {
+	await fixture(async ({ root, folder, container, calls }) => {
+		await project(root, folder);
+		const options = { root, channel: "c", project: folder, container, log };
+		const set = isolates({ ...options, async checkStorage(created) { if (created) throw new Error("Budget exceeded"); } });
+		process.env.HANG = "delete";
+		expect((await set.env(folder, 1).exec("false", {}, BACKGROUND_CONTEXT)).ok).toBe(false);
+		await set.close();
+		expect(await calls()).toContain("delete");
+		expect(await calls()).not.toContain("exec");
+		process.env.HANG = "";
+		expect(await teardownChannel(options)).toEqual(new Map());
+		expect(existsSync(join(root, "..", "vm"))).toBe(false);
+	});
+});
+
+test.each(["before idle", "after refused cleanup", "after older cleanup"])("a lost drive does not strand a read-only turn (%s)", async loss => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git, mirror } = await project(root, folder);
+		const options = { root, channel: "c", project: folder, container, log };
+		const set = isolates({ ...options, door: { async arrived(event) { await bringIn(folder, "c", event); } } });
+		const env = set.env(folder, 1);
+		const refs = chatRefs("c", 1, folder);
+		if (loss === "after refused cleanup") {
+			await writeFile(join(folder, "README.md"), "hello");
+			git(folder, "add", "README.md");
+			git(folder, "commit", "-qm", "base");
+			expect((await env.readTextFile(join(folder, "README.md"), BACKGROUND_CONTEXT)).ok).toBe(true);
+		} else {
+			expect((await env.exec("ls", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+			if (loss === "before idle") process.env.HANG = "lost";
+			await set.idle(1);
+		}
+		await set.close();
+		if (loss === "before idle") {
+			expect(git(folder, "for-each-ref", refs.work)).toBe("");
+		} else {
+			process.env.HANG = "delete";
+			await expect(teardown({ ...options, chat: 1 })).rejects.toThrow("container delete failed");
+			if (loss === "after older cleanup") {
+				// An actual empty commit must survive even when it has the same tree and parent as a teardown snapshot.
+				const empty = git(mirror, "-c", "user.name=Agent", "-c", "user.email=agent@test.invalid", "commit-tree", `${refs.head}^{tree}`, "-p", refs.head, "-m", "intentional");
+				git(mirror, "update-ref", refs.head, empty);
+				expect((await teardownChannel({ ...options, absent: true, abandon: true })).get(1)).toContain("reached the host");
+				expect(git(mirror, "rev-parse", refs.head)).toBe(empty);
+				// Earlier guests sent the teardown snapshot to their commit ref.
+				git(mirror, "update-ref", refs.head, refs.work);
+			}
+		}
+		expect(git(mirror, "rev-parse", `${refs.work}^{tree}`)).toBe(git(folder, "rev-parse", "HEAD^{tree}"));
+		expect(await teardownChannel({ ...options, absent: true, abandon: true })).toEqual(new Map());
+		expect(git(folder, "for-each-ref", "refs/neuve/snapshots")).toBe("");
+		expect(git(mirror, "for-each-ref", refs.head, refs.work)).toBe("");
+	});
+});
+
+test.each(["second save", "delete", "lost-delete-reply", "offline"])("an interrupted cleanup preserves edits and retires a discarded draft (%s)", async failure => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git, mirror } = await project(root, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const first = lanePlace(lanes, "build-a"), second = lanePlace(lanes, "build-b");
+		const options = { root, channel: "c", project: folder, lanes, container, log };
+		const set = isolates({ ...options, door: { async arrived({ ref }) { git(folder, "fetch", "-q", mirror, `+${ref}:${ref}`); } } });
+		for (const lane of [first, second]) {
+			git(folder, "branch", lane.branch);
+			expect((await set.env(lane.path, 1).exec("echo sent > notes.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		}
+		await set.close();
+		expect((await teardown({ ...options, chat: 1, absent: true })).saved).toBe(true);
+		const ref = `refs/neuve/snapshots/${first.branch}`, other = `refs/neuve/snapshots/${second.branch}`;
+		const sent = git(folder, "rev-parse", ref), earlier = git(folder, "rev-parse", other);
+		await writeFile(join(first.path, "notes.txt"), "unsent");
+		if (failure === "second save") {
+			git(folder, "update-ref", other, "HEAD");
+			expect((await teardown({ ...options, chat: 1 })).kept).toContain("earlier snapshot");
+			git(folder, "update-ref", other, earlier, "HEAD");
+			await rm(join(second.path, "notes.txt"));
+		} else {
+			await rm(join(second.path, "notes.txt"));
+			process.env.HANG = failure;
+			await expect(teardown({ ...options, chat: 1 })).rejects.toThrow("container delete failed");
+			process.env.HANG = "";
+		}
+		if (failure === "second save" || failure === "delete") {
+			expect(git(folder, "rev-parse", ref)).toBe(sent);
+			expect(git(folder, "rev-parse", other)).toBe(earlier);
+		} else {
+			expect(git(folder, "show", `${ref}:notes.txt`)).toBe("unsent");
+		}
+		if (failure !== "lost-delete-reply") await writeFile(join(first.path, "notes.txt"), "later");
+		expect(await teardown({ ...options, chat: 1 })).toEqual({});
+		expect(git(folder, "show", `${ref}:notes.txt`)).toBe(failure === "lost-delete-reply" ? "unsent" : "later");
+		expect(git(folder, "for-each-ref", other)).toBe("");
 	});
 });
 
@@ -2591,7 +3577,12 @@ test("the Codex relay checks a different command folder before forwarding the st
 	await fixture(async ({ root, folder, container }) => {
 		const bin = join(root, "bin");
 		await mkdir(bin);
-		await writeFile(join(bin, "codex"), '#!/bin/sh\ntee "$ROOT/forwarded"\n');
+		// Record each request before acknowledging it. Closing the socket can stop the relay immediately.
+		await writeFile(join(bin, "codex"), String.raw`#!/bin/sh
+while IFS= read -r line; do
+	printf '%s\n' "$line" >> "$ROOT/forwarded" && printf '%s\n' "$line"
+done
+`);
 		await chmod(join(bin, "codex"), 0o755);
 		const other = join(folder, "..", "sibling folder");
 		const checked: string[] = [];

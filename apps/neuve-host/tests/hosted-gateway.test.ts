@@ -3,7 +3,8 @@ import type { ModelOption } from "@ace/channel";
 import type { ApprovalRequest } from "@ace/channel/protocol";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { once } from "node:events";
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { createServer, type Socket as WorkerSocket } from "node:net";
+import { mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import type WebSocket from "ws";
@@ -13,8 +14,9 @@ import { Connection } from "../src/client";
 import { startHost, type HostedPrincipal } from "../src/host";
 import { hostedApprovals } from "../src/hosted-access";
 import { parseHostFrame } from "../src/host-frame";
-import type { HostFrame, Listing, Project } from "../src/protocol";
+import type { HostFrame, Listing, Project, VmStorage } from "../src/protocol";
 import { testTemporaryDirectory } from "./fixtures/temporary";
+import { until } from "../../../packages/channel/tests/helpers";
 
 const Socket: typeof WebSocket = createRequire(import.meta.url)("../node_modules/ws/index.js");
 const cleanup: Array<() => Promise<void> | void> = [];
@@ -24,10 +26,10 @@ afterEach(async () => {
 
 async function browser(origin: string, cookie: string) {
 	const socket = new Socket(origin.replace("http:", "ws:") + "/ws", { headers: { cookie } });
-	cleanup.push(() => socket.close());
 	const frames: HostFrame[] = [];
 	socket.on("message", data => frames.push(parseHostFrame(data.toString())));
 	const closed = once(socket, "close");
+	cleanup.push(async () => { socket.close(); await closed; });
 	await once(socket, "open");
 	let next = 0;
 	async function frame(matches: (value: HostFrame) => boolean) {
@@ -57,7 +59,7 @@ function models(defaultModel = teamModel, models: ModelOption[] = [{ ...defaultM
 	return { defaultModel, models };
 }
 
-async function fixture(available: () => ReturnType<typeof models> = models, steps?: Step[], login?: "oidc") {
+async function fixture(available: () => ReturnType<typeof models> = models, steps?: Step[], login?: "oidc", retire = false) {
 	const root = await realpath(await mkdtemp(join(testTemporaryDirectory(), "hg-")));
 	cleanup.push(() => rm(root, { force: true, recursive: true }));
 	const [home, project, lanes, isolates, app, bin] = ["h", "private-checkout", "lanes", "isolates", "app", "bin"].map(dir => join(root, dir));
@@ -94,7 +96,7 @@ async function fixture(available: () => ReturnType<typeof models> = models, step
 		config: {
 			home, app, isolates, hosted: true, lanes, user: "service", port: 0,
 			environment: { PATH: `${bin}:${process.env.PATH}`, HOME: home, TMPDIR: root, NEUVE_TEST_SCRIPT: script },
-			worker: [process.execPath, "--no-env-file",
+			worker: [...(retire ? ["/usr/bin/env", `NEUVE_TEST_RETIRE_NOW=${join(root, "retire")}`] : []), process.execPath, "--no-env-file",
 				"--preload", process.env.NEUVE_TEST_PRELOAD!,
 				...(steps ? ["--preload", join(import.meta.dir, "fixtures/hosted-approvals.ts")] : []),
 				join(import.meta.dir, "worker.ts")],
@@ -217,6 +219,167 @@ test("the hosted probe identifies OpenID Connect without treating a person's dis
 	expect(await client.value({ op: "hello" })).toEqual({ user: "oidc-opaque", hosted: true, host: "team.example" });
 	expect(client.frames).toContainEqual({ people: { "oidc-opaque": "Casey Lee" } });
 });
+
+test("only the local operator can browse and manage hosted storage, and pausing agents keeps the team conversation open", async () => {
+	const { origin, host, signIn, root } = await fixture();
+	const operator = await browser(`http://127.0.0.1:${host.port}`, `ace-${host.port}=${host.token}`);
+	const owner = await browser(origin, signIn("user-100", "alice", true).cookie);
+	const guest = await browser(origin, signIn("user-200", "bob").cookie);
+	const read = { op: "vm-storage" };
+	const pause = { op: "vm-configure", enabled: false, budgetBytes: 12345 };
+	const folders = { op: "folders", path: root };
+	const pick = { op: "folder-pick", path: root };
+	const purge = { op: "vm-cleanup", action: "purge", targets: ["0".repeat(64)], confirm: true };
+	// The controller fixture has no Linux display. On Mac, intercept the native prompt before it opens.
+	const launch = Bun.spawn;
+	const dialog = spyOn(Bun, "spawn").mockImplementation((command, options) => {
+		if (!Array.isArray(command) || command[0] !== "/usr/bin/osascript") throw new Error("Expected the system picker");
+		expect(command.at(-1)).toBe(root);
+		return launch(["/usr/bin/printf", "%s/\n", root], options);
+	});
+	try {
+		for (const person of [owner, guest]) {
+			for (const request of [read, folders, pick, pause, purge, {op: "directory-storage", folder: root}]) {
+				expect(await person.send(request)).toMatchObject({ ok: false, error: "This action is unavailable in the hosted workspace." });
+			}
+		}
+		expect(await operator.value(folders)).toMatchObject({ path: root });
+		expect(dialog).not.toHaveBeenCalled();
+		const desktop = process.platform === "darwin" && (await stat("/dev/console")).uid === process.getuid?.();
+		expect(await operator.value(pick)).toBe(desktop ? root : false);
+	} finally {
+		dialog.mockRestore();
+	}
+	expect(await operator.value<VmStorage>(read)).toMatchObject({ hosted: true, enabled: true, guests: [], bytes: 0 });
+	const create = { op: "create", project: "workspace", name: "shared" };
+	const { id } = await owner.value<Listing>(create);
+	const channel = (request: object) => ({ op: "channel", channel: id, request });
+	await owner.value(channel({ op: "share", shared: true }));
+	await operator.value(pause);
+	expect(await operator.value<VmStorage>(read)).toMatchObject({ hosted: true, enabled: false, budgetBytes: 12345 });
+	await owner.value(channel({ op: "say", text: "Still talking" }));
+	await owner.value(channel({ op: "share", shared: false }));
+	expect(await owner.value(channel({ op: "info" }))).toMatchObject({ shared: false });
+	for (const request of [create, channel({ op: "ask", text: "do not run" }), channel({ op: "say", agents: [1], text: "no" })]) {
+		expect((await owner.send(request)).ok).toBe(false);
+	}
+	expect(catalog.read(id).isolated).toBe(true);
+	await operator.value({ op: "vm-configure", enabled: true, budgetBytes: null });
+	expect((await operator.value<VmStorage>(read)).budgetBytes).toBeNull();
+	const next = await owner.value<Listing>({ ...create, name: "resumed" });
+	expect(catalog.read(next.id).isolated).toBe(true);
+}, 35_000);
+
+test.each(["open", "retired"])("an approved plan waits through a hosted pause and resumes with the worker %s", async state => {
+	const { origin, host, signIn, root } = await fixture(models, [
+		{ tool: "plan_write", args: { text: "# Export retries\n\nRetry in the export queue." }, id: "draft" },
+		{ text: "Brief read." },
+	], undefined, state === "retired");
+	const operator = await browser(`http://127.0.0.1:${host.port}`, `ace-${host.port}=${host.token}`);
+	const session = signIn("user-100", "alice", true);
+	const owner = await browser(origin, session.cookie);
+	const { id } = await owner.value<Listing>({ op: "create", project: "workspace", name: "exports" });
+	const channel = (request: object) => ({ op: "channel", channel: id, request });
+	await owner.value(channel({ op: "watch", chat: 1, plans: true, builds: true }));
+	const { submission } = await owner.value<{ submission: number }>(channel({ op: "ask", mode: "plan", text: "Plan the fix" }));
+	expect(await owner.value(channel({ op: "wait", submission }))).toBe("done");
+	const draft = await owner.frame(frame => "event" in frame && frame.event.kind === "plans" && frame.event.plans.length === 1);
+	if (!("event" in draft) || draft.event.kind !== "plans") throw new Error("Missing plan");
+	const plan = draft.event.plans[0]!;
+	const build = (state: string) => owner.frame(frame => "event" in frame && frame.event.kind === "builds"
+		&& frame.event.builds[0]?.state.kind === state);
+	await owner.value(channel({ op: "share", shared: true }));
+	await owner.value(channel({ op: "plan-approve", plan: plan.id, hash: plan.hash }));
+	await build("unavailable");
+	await operator.value({ op: "vm-configure", enabled: false });
+	await owner.value(channel({ op: "share", shared: false }));
+	await build("starting");
+	const cursor = Bun.file(join(root, "responses.json.cursor"));
+	expect(catalog.read(id).plans?.resume).toBe(true);
+	expect((await owner.value<Listing[]>({ op: "channels" }))[0]?.plans).not.toHaveProperty("resume");
+	if (state === "retired") {
+		session.revoke();
+		await owner.closed;
+		await writeFile(join(root, "retire"), "");
+		await until(() => !catalog.isWorkerAlive(id), 10_000, "the idle worker to retire");
+		await rm(join(root, "retire"));
+	}
+	expect(await cursor.text()).toBe("1");
+	await operator.value({ op: "vm-configure", enabled: true });
+	if (state === "retired") {
+		await until(async () => await cursor.text() === "2" && !catalog.read(id).plans?.resume, 10_000, "the plan brief without another connection");
+		expect(catalog.read(id).isolated).toBe(true);
+		return;
+	}
+	const started = await build("started");
+	if (!("event" in started) || started.event.kind !== "builds") throw new Error("Missing build");
+	const agents = started.event.builds[0]!.agents;
+	expect(agents).toHaveLength(1);
+	await owner.value(channel({ op: "watch", chat: agents[0]!.chat }));
+	await owner.frame(frame => "event" in frame && frame.event.kind === "reply" && frame.event.text === "Brief read.");
+	expect(await Bun.file(join(root, "responses.json.cursor")).text()).toBe("2");
+	expect(catalog.read(id).isolated).toBe(true);
+}, 35_000);
+
+test("host shutdown waits for a hosted worker to resume without delaying the switch", async () => {
+	const { host, project, root } = await fixture();
+	const operator = await browser(`http://127.0.0.1:${host.port}`, `ace-${host.port}=${host.token}`);
+	await operator.value({ op: "vm-configure", enabled: false });
+	const { id } = catalog.create(project, undefined, "exports", "user-100");
+	catalog.plans(id, { branches: [], resume: true });
+	const order: string[] = [];
+	const connecting = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const open = spyOn(Connection, "open").mockImplementationOnce(async () => {
+		connecting.resolve();
+		await release.promise;
+		order.push("resume");
+		throw new Error("Resume refused during shutdown");
+	});
+	try {
+		await operator.value({ op: "vm-configure", enabled: true });
+		await connecting.promise;
+		const closing = host.close().then(() => order.push("closed"));
+		await operator.closed;
+		expect(order).toEqual([]);
+		release.resolve();
+		await closing;
+		expect(order).toEqual(["resume", "closed"]);
+		const log = await Bun.file(join(root, "h/logs/host.jsonl")).text();
+		expect(log.trim().split("\n").map(line => JSON.parse(line)).find(entry => entry.event === "host.stop")).toMatchObject({ pending: 1 });
+		expect(log).toContain("Resume refused during shutdown");
+	} finally {
+		release.resolve();
+		open.mockRestore();
+	}
+}, 20_000);
+
+test("closing the host disconnects a silent worker instead of waiting indefinitely for resume", async () => {
+	const { host, project, root } = await fixture();
+	const operator = await browser(`http://127.0.0.1:${host.port}`, `ace-${host.port}=${host.token}`);
+	await operator.value({ op: "vm-configure", enabled: false });
+	const { id } = catalog.create(project, undefined, "exports", "user-100");
+	catalog.plans(id, { branches: [], resume: true });
+	const accepted = Promise.withResolvers<WorkerSocket>();
+	const server = createServer(socket => accepted.resolve(socket));
+	await new Promise<void>((resolve, reject) => {
+		server.once("error", reject);
+		server.listen(catalog.paths(id).socket, resolve);
+	});
+	try {
+		await operator.value({ op: "vm-configure", enabled: true });
+		const worker = await accepted.promise;
+		server.close();
+		const closed = once(worker, "close");
+		const [request] = await once(worker, "data");
+		expect(JSON.parse(request.toString()).op).toBe("resume-agents");
+		await host.close();
+		await closed;
+		expect(await Bun.file(join(root, "h/logs/host.jsonl")).text()).toContain("worker.resume.failed");
+	} finally {
+		if (server.listening) server.close();
+	}
+}, 20_000);
 
 test("verified people see one project and keep channel permissions through reconnect and revocation", async () => {
 	const { root, origin, project, signIn, restart } = await fixture();

@@ -68,7 +68,7 @@ async function gh(): Promise<Diagnostics["tools"][number]> {
 	return { name, path, account: account.login };
 }
 
-export async function diagnostics(sync?: boolean): Promise<Diagnostics> {
+export async function diagnostics(sync?: boolean, owner = false): Promise<Diagnostics> {
 	const secret = latest("ACE_SECRET", sync);
 	if (sync) {
 		const synced = directory.sync();
@@ -87,8 +87,7 @@ export async function diagnostics(sync?: boolean): Promise<Diagnostics> {
 			...directory.status(),
 			secret: await secret,
 			services: { hosted, app, compute },
-			serving: served.isServing(),
-			shares: served.shares(),
+			...served.status(owner),
 			hosts: hosts.map(({ address: _, ...host }) => host),
 			offered: directory.offered(),
 		},

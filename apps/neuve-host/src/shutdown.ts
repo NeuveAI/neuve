@@ -8,6 +8,17 @@ import { Connection } from "./client";
 import { failure, log } from "./log";
 import type { WorkerInfo } from "./protocol";
 
+/** Requests that must settle before the host can suspend its workers. */
+export const pending = new Set<Promise<unknown>>();
+
+/** Keep the original result and rejection while making unfinished work visible to shutdown. */
+export function track<T>(work: Promise<T>): Promise<T> {
+	pending.add(work);
+	const done = () => pending.delete(work);
+	void work.then(done, done);
+	return work;
+}
+
 function receipt(): string[] {
 	const path = join(catalog.home, "resume.json");
 	return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : [];
