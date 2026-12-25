@@ -50,14 +50,14 @@ test("plain nonlocal native creation retains native authorization and result", a
 	} finally {await rm(root, {recursive: true, force: true});}
 });
 
-type WorkerRequest = Parameters<Connection["request"]>[0];
+type WorkerCall = Parameters<Connection["request"]>;
 
-function workerConnection(receive: (request: WorkerRequest) => Promise<unknown>) {
+function workerConnection(receive: (...call: WorkerCall) => Promise<unknown>) {
 	const closed = Promise.withResolvers<void>();
 	const worker = {
-		async request(request: WorkerRequest) {
-			const value = await receive(request);
-			if (request.op === "kill") closed.resolve();
+		async request(...call: WorkerCall) {
+			const value = await receive(...call);
+			if (call[0].op === "kill") closed.resolve();
 			return value;
 		},
 		closed: closed.promise,
@@ -72,7 +72,7 @@ test("the gateway resolves authors and rechecks a peer's channel access after un
 	const person = "teammate";
 	const port = 31000;
 	const page = {events: [], before: 21};
-	const receive = mock(async (request: WorkerRequest) => request.op === "history" ? page : null);
+	const receive = mock(async (...call: WorkerCall) => call[0].op === "history" ? page : null);
 	const open = spyOn(Connection, "open").mockImplementation(async () => workerConnection(receive));
 	const serve = spyOn(Bun, "serve").mockImplementation(new Proxy(Bun.serve, {
 		apply: () => ({hostname: "127.0.0.1", port, stop: async () => {}}),
@@ -117,7 +117,7 @@ test("the gateway resolves authors and rechecks a peer's channel access after un
 		const socket = (user: string, peer: boolean, local = !peer) => {
 			const send = mock((frame: string) => frame.length);
 			const data: Client = {user, peer, local, disconnected: new AbortController(),
-				channels: new Map(), remotes: new Map(), terminals: new Map(), pulls: new Map()};
+				channels: new Map(), remotes: new Map(), terminals: new Map(), pulls: new Map(), readable: new Map()};
 			const connection = {data, send, readyState: WebSocket.OPEN};
 			return {connection, async request(request: GatewayRequest) {
 				const requestId = ++id;
@@ -244,6 +244,18 @@ test("the gateway resolves authors and rechecks a peer's channel access after un
 			{op: "kill", author: "owner"},
 			{op: "kill", author: "owner"},
 		]);
+		for (const request of [
+			{op: "ask", author: "owner", text: "Storage", attended: true},
+			{op: "approval-answer", author: "owner", chat: 1, requestId: "storage", decision: "allow"},
+		] as const) {
+			for (const client of [owner, other]) {
+				if (request.op === "approval-answer") client.connection.data.readable.set(`${channel}:${request.chat}`, new Set([request.requestId]));
+				expect(await client.request({op: "channel", channel, request})).toMatchObject({ok: true});
+				const [sent, , , origin] = receive.mock.calls.at(-1)!;
+				expect(sent).toMatchObject(request);
+				expect(origin?.localOwner).toBe(client === owner ? true : undefined);
+			}
+		}
 		const saved = await realpath(base);
 		await rename(folder, folder + ".offline");
 		try {

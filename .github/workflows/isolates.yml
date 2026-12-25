@@ -7,6 +7,8 @@ on:
       - "apps/neuve-host/src/vm-*.ts"
       - "apps/neuve-host/src/storage-folder.ts"
       - "apps/neuve-host/tests/vm-storage.test.ts"
+      - "apps/neuve-host/src/worktree-storage.ts"
+      - "apps/neuve-host/tests/chat-lanes.test.ts"
       - "apps/neuve-cli/src/apple-container.ts"
       - "apps/neuve-cli/tests/ace-isolation.test.ts"
       - "apps/neuve-host/tests/isolate-runtime.test.ts"
@@ -51,7 +53,12 @@ jobs:
               --mount "type=volume,src=$state,dst=/var/tmp" --env NEUVE_TEST_CONTROLLER="$phase" --env NEUVE_TEST_VOLUME="$state" \
               --env HOME=/tmp --env NEUVE_MODE=check --env NEUVE_TEST_MICROVM=1 --env NEUVE_TEST_MICROVM_RUNTIME=kvm \
               --env NEUVE_TEST_VM_FOLDER=/var/tmp \
-              neuve-controller bun scripts/test-budget.ts --isolate "${tests[@]}"
+              neuve-controller sh -ec '
+                if [ "$NEUVE_TEST_CONTROLLER" = initial ]; then
+                  bun scripts/test-budget.ts apps/neuve-host/tests/chat-lanes.test.ts --test-name-pattern "^a sandboxed worktree"
+                fi
+                exec bun scripts/test-budget.ts --isolate "$@"
+              ' sh "${tests[@]}"
           done
   kata:
     runs-on: ubuntu-24.04
@@ -85,4 +92,6 @@ jobs:
           NEUVE_MODE: check
           NEUVE_TEST_MICROVM: "1"
           NEUVE_TEST_VM_FOLDER: ${{ runner.temp }}
-        run: bun scripts/test-budget.ts apps/neuve-cli/tests/ace-isolation.test.ts apps/neuve-host/tests/isolate-runtime.test.ts apps/neuve-host/tests/vm-storage.test.ts
+        run: |
+          bun scripts/test-budget.ts apps/neuve-cli/tests/ace-isolation.test.ts apps/neuve-host/tests/isolate-runtime.test.ts apps/neuve-host/tests/vm-storage.test.ts
+          bun scripts/test-budget.ts apps/neuve-host/tests/chat-lanes.test.ts --test-name-pattern "^a sandboxed worktree"

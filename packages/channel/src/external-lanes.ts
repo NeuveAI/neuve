@@ -1,4 +1,4 @@
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { Context } from "@earendil-works/chord";
 import {
 	configure,
@@ -11,7 +11,7 @@ import { type ExecutionEnv, getOrThrow } from "@earendil-works/pi-durable/env";
 
 import { z } from "zod";
 import { BuildsDoc } from "./build";
-import { git, type GitCommand, quote, worktreeOperations, worktreeRefPrefixes, worktreeRootRefs } from "./git";
+import { git, type GitCommand, quote, worktreeList, worktreeOperations, worktreePath, worktreeRefPrefixes, worktreeRootRefs } from "./git";
 import { digest } from "./requests";
 import {
 	checkWorkLaneName,
@@ -207,6 +207,13 @@ export async function worktreeState(env: ExecutionEnv, dir: string, context: Con
 	return { entries };
 }
 
+function diskPath(env: ExecutionEnv, context: Context) {
+	return async (path: string) => {
+		const result = await env.canonicalPath(path, context);
+		return result.ok ? result.value : undefined;
+	};
+}
+
 /** A missing worktree can leave staged work and submodule history in its Git registration. */
 export async function checkMissingWorktree(env: ExecutionEnv, path: string, branch: string, context: Context) {
 	const kept = new Error(`Git may still hold staged work for ${path}. If you moved the folder, move it back there. If its drive is disconnected, reconnect it. Only if you deleted the folder, Git is idle and you no longer need any staged work, private refs or submodule history, run git worktree remove -- ${quote(path)} in the project and retry.`);
@@ -218,7 +225,9 @@ export async function checkMissingWorktree(env: ExecutionEnv, path: string, bran
 		// Git can suffix a repeated folder name. Its backlink identifies the registration even for relative worktrees.
 		const gitDir = join(root, entry.name);
 		const link = await env.readTextFile(join(gitDir, "gitdir"), context);
-		if (!link.ok || resolve(gitDir, link.value.replace(/\n$/, "")) !== join(path, ".git")) continue;
+		if (!link.ok) continue;
+		const file = resolve(gitDir, link.value.replace(/\n$/, ""));
+		if (basename(file) !== ".git" || await worktreePath(dirname(file), diskPath(env, context)) !== path) continue;
 		const { entries: state, reason } = await worktreeState(env, gitDir, context, entry.name).catch(() => { throw kept; });
 		if (reason) throw new Error(`${reason} ${kept.message}`);
 		if (state.some(file => file.name === "modules")) throw new Error(`Git still holds submodule history at ${join(gitDir, "modules")}. Reconnect the drive or return the checkout to ${path}. If you deleted it, back up that history and any staged work first. Only then run git worktree remove -- ${quote(path)} in the project.`);
@@ -256,14 +265,14 @@ export async function buildWorktree(place: Place, name: string, context: Context
 	const exists = await worktreeExists(env, path, context, checkoutDrafts(refs, place.isolated));
 	if (exists || recorded) {
 		const worktrees = await git(env, ["worktree", "list", "--porcelain", "-z"], context, { cwd: place.project });
-		const registration = worktrees.split("\0\0").map(record => record.split("\0")).find(fields => fields[0] === `worktree ${path}`);
-		const found = registration?.includes(`branch refs/heads/${branch}`) ? registration : undefined;
-		const locked = registration?.some(field => field === "locked" || field.startsWith("locked "));
+		const registration = (await worktreeList(worktrees, diskPath(env, context))).find(tree => tree.path === path);
+		const found = registration?.branch === branch ? registration : undefined;
+		const locked = registration?.locked;
 		if (!exists && registration && (!found || locked)) {
 			const help = `Git still has a locked or changed worktree at ${path}. Reconnect the drive or move the folder back. Run git worktree list --porcelain in the project to check its branch and lock.`;
 			if (locked) throw new Error(`${help} Only if you deleted the folder and know why it was locked, run git worktree unlock -- ${quote(path)} in the project and retry.`);
-			const head = registration.find(field => /^HEAD [0-9a-f]+$/.test(field))?.slice(5);
-			const save = registration.includes("detached") && head ? ` Save the detached commit first with git branch saved-head ${head}. Choose an unused name and verify the branch.` : "";
+			const head = registration.head;
+			const save = registration.detached && head && /^[0-9a-f]+$/.test(head) ? ` Save the detached commit first with git branch saved-head ${head}. Choose an unused name and verify the branch.` : "";
 			const recovery = await checkMissingWorktree(env, path, branch, context).then(() => "", error => error instanceof Error ? error.message : String(error));
 			throw new Error(`${help}${save} ${recovery}`);
 		}
@@ -276,7 +285,7 @@ export async function buildWorktree(place: Place, name: string, context: Context
 		// Archive removes the folder, not its branch or the chat's durable lane assignment.
 		const head = await commitAt(`refs/heads/${branch}`);
 		if (!head) throw new Error(`The recorded branch ${branch} is missing.`);
-		const prunable = found?.some(field => field === "prunable" || field.startsWith("prunable "));
+		const prunable = found?.prunable;
 		if (prunable) await checkMissingWorktree(env, path, branch, context);
 		await git(env, ["worktree", "add", ...(prunable ? ["-f"] : []), path, branch], context, { cwd: place.project });
 		// Only a fresh registration can take an older host draft or bring a sandbox's branch back to the host.

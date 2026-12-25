@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { Context } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { type ExecutionEnv, getOrThrow } from "@earendil-works/pi-durable/env";
@@ -13,6 +13,32 @@ export const worktreeOperations: readonly string[] = [...worktreeRootRefs, "lock
 
 /** Git deletes these ref namespaces with their checkout. */
 export const worktreeRefPrefixes = ["refs/worktree", "refs/bisect", "refs/rewritten"] as const;
+
+type DiskPath = (path: string) => Promise<string | undefined>;
+
+/** Git can compose accents that the Mac volume decomposes. Keep the disk spelling only for that difference. */
+export async function worktreePath(path: string, disk: DiskPath) {
+	if (path.normalize("NFC") === path.normalize("NFD")) return path;
+	// A missing checkout can still have a registration and staged work under its original parent.
+	const actual = await disk(path) ?? join(await disk(dirname(path)) ?? dirname(path), basename(path));
+	return actual.normalize("NFC") === path.normalize("NFC") ? actual : path;
+}
+
+/** Inventory and reopening read the same NUL-delimited Git registrations, including locks on missing checkouts. */
+export function worktreeList(output: string, disk: DiskPath) {
+	return Promise.all(output.split("\0\0").filter(block => block.startsWith("worktree ")).map(async block => {
+		const [worktree, ...fields] = block.split("\0");
+		const flag = (name: string) => fields.some(field => field === name || field.startsWith(name + " "));
+		return {
+			path: await worktreePath(worktree!.slice("worktree ".length), disk),
+			head: fields.find(field => field.startsWith("HEAD "))?.slice("HEAD ".length),
+			branch: fields.find(field => field.startsWith("branch refs/heads/"))?.slice("branch refs/heads/".length),
+			...(flag("locked") && { locked: true }),
+			...(flag("prunable") && { prunable: true }),
+			...(flag("detached") && { detached: true }),
+		};
+	}));
+}
 
 /** Finds the merge base with a lane's base and, for a local branch, its configured upstream. */
 export async function forkPoint(run: (args: GitCommand) => Promise<string>, head: string, base: string): Promise<string> {

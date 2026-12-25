@@ -113,6 +113,31 @@ test("worktree storage maps the old and new folders with no VM, and never offers
 	}
 });
 
+test("an accented lanes folder stays mapped through reopen, a missing checkout and cleanup", async () => {
+	const { project, root } = await local();
+	const folder = join(root, "Re\u0301visions");
+	await mkdir(folder);
+	await setLanePreferences({ lanesFolder: folder });
+	const record = catalog.create(project, undefined, "accented");
+	const { path, branch } = owned(record);
+	const place = { name: record.prefix, project, lanes: catalog.paths(record).lanes, env: (dir: string) => scratchEnv(dir, root) };
+	const reopen = () => buildWorktree(place, "chat-1", BACKGROUND_CONTEXT, undefined, { path });
+	expect((await mapped()).worktrees).toMatchObject([{ path, branch, state: "ready" }]);
+	expect(await reopen()).toMatchObject({ path, branch });
+	await writeFile(join(path, "draft"), "kept");
+	git(path, "add", "draft");
+	const moved = join(root, "moved");
+	await rename(path, moved);
+	expect((await mapped()).worktrees).toMatchObject([{ path, state: "missing" }]);
+	await expect(reopen()).rejects.toThrow("staged work");
+	await rename(moved, path);
+	expect(git(path, "show", ":draft")).toBe("kept");
+	const { key } = (await mapped()).worktrees[0]!;
+	expect(await cleanup([key], "purge")).toEqual({ removed: 1, kept: [] });
+	await reopen();
+	expect(await readFile(join(path, "draft"), "utf8")).toBe("kept");
+});
+
 test("deleting an archived channel needs no project once its worktrees have gone", async () => {
 	const { project, record } = await local();
 	const lane = owned(record);
@@ -2039,6 +2064,7 @@ test("a caller-supplied explicit chat-* worktree is not host disposal authority"
 async function storageHost(place: Awaited<ReturnType<typeof setup>>, script: string, isolates?: string) {
 	const host = await startHost({ models: () => [{ provider: "faux", modelId: "coder", efforts: ["off"] }], config: {
 		home: place.home, lanes: place.lanes, isolates, user: "owner", port: 0,
+		...(isolates && process.env.NEUVE_TEST_MICROVM_RUNTIME === "kvm" ? { hosted: true, guestRuntime: "kvm" as const } : {}),
 		environment: { ...Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)), ACE_CONFIG_HOME: join(place.home, "settings"), NEUVE_TEST_SCRIPT: script, NEUVE_TEST_OFFERED_TOOLS: script + ".tools" },
 		worker: [process.execPath, "--preload", join(import.meta.dir, "fixtures/memory-secrets.ts"), ...(process.env.NEUVE_TEST_TSCONFIG ? ["--tsconfig-override", process.env.NEUVE_TEST_TSCONFIG] : []), join(import.meta.dir, "worker.ts")],
 	} });
@@ -2120,7 +2146,7 @@ for (const kind of ["forked", "named", "sandboxed"]) test.skipIf(kind === "sandb
 		try { if (active) await remove(active); }
 		finally { client.close(); await host.close(); }
 	}
-}, 180_000);
+}, kind === "sandboxed" ? 900_000 : 180_000);
 
 test("an owner's messages and approvals reach a cloud channel without private worker fields", async () => {
 	const place = await setup();

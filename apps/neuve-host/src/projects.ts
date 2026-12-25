@@ -1,5 +1,5 @@
 import { SharedWork } from "@neuve/records-core/shared-work";
-import { gitArgs, type GitCommand } from "@ace/channel/git";
+import { gitArgs, type GitCommand, worktreeList } from "@ace/channel/git";
 import { randomUUID } from "node:crypto";
 import {
 	existsSync,
@@ -68,16 +68,7 @@ export async function git(dir: string, args: GitCommand, config?: readonly strin
 export async function gitWorktrees(project: string) {
 	const listed = await git(project, ["worktree", "list", "--porcelain", "-z"]);
 	if (listed.status !== 0) throw new Error(listed.stderr.trim() || "Could not read Git worktrees");
-	return listed.stdout.split("\0\0").flatMap(block => {
-		const [worktree, ...fields] = block.split("\0");
-		if (!worktree?.startsWith("worktree ")) return [];
-		return [{
-			path: worktree.slice("worktree ".length),
-			head: fields.find(field => field.startsWith("HEAD "))?.slice("HEAD ".length),
-			branch: fields.find(field => field.startsWith("branch refs/heads/"))?.slice("branch refs/heads/".length),
-			...(fields.some(field => field === "locked" || field.startsWith("locked ")) && { locked: true }),
-		}];
-	});
+	return worktreeList(listed.stdout, path => realpath(path).catch(() => undefined));
 }
 
 /** A channel's lanes in Git's worktree list: those in its lanes folder, and the worktree it was given. */
