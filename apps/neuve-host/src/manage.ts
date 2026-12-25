@@ -548,6 +548,11 @@ async function laneTree(path: string): Promise<string> {
 		if (staged.size && [...await listed(["diff", "--cached", "--no-renames", "--name-only", "-z", tree, "--"])].some(name => staged.has(name))) {
 			throw new Error("The snapshot would lose staged changes. Commit them or save a binary patch outside the worktree before unstaging, then retry.");
 		}
+		// The cached diff omits files marked with git add -N, even when a later ignore rule hides them.
+		const intent = await listed(["diff", "--no-renames", "--diff-filter=A", "--name-only", "-z", "--"]);
+		if (intent.size && [...await listed(["diff", "--cached", "--ita-visible-in-index", "--no-renames", "--diff-filter=A", "--name-only", "-z", tree, "--"])].some(name => intent.has(name))) {
+			throw new Error("The snapshot would miss a file marked with git add -N. Check your ignore rules and save the file before retrying.");
+		}
 		return tree;
 	} finally {
 		await rm(scratch, { recursive: true, force: true });

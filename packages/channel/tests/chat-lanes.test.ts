@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { AgentDoc, configure, ROOT_CONVERSATION_ID, type ConversationId, type Harness } from "@earendil-works/pi-durable";
@@ -440,25 +440,52 @@ test("reopening a missing worktree preserves local submodule history in its regi
 	expect(git(project, "--git-dir", store, "--work-tree", project, "cat-file", "-t", tip).trim()).toBe("commit");
 });
 
-test("a missing checkout keeps its private refs and an unfinished index until both are safe", async () => {
+test.each(["index.lock", "refs/worktree/pending/new.lock", "reftable/tables.list.lock"])("a missing checkout keeps private refs and %s until both are safe", async file => {
 	const { fixture } = await setup();
 	const { project, lanes } = fixture;
 	const place = { project, lanes, name: "one", env: (dir: string) => scratchEnv(dir, fixture.root) };
 	const { path, branch } = await buildWorktree(place, "draft", context);
 	const dir = git(path, "rev-parse", "--absolute-git-dir").trim();
 	const ref = "refs/worktree/kept";
-	git(path, "update-ref", ref, "HEAD");
-	const lock = join(dir, "index.lock");
+	const commit = git(path, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "private work").trim();
+	git(path, "update-ref", ref, commit);
+	const lock = join(dir, file);
+	await mkdir(join(lock, ".."), { recursive: true });
 	await writeFile(lock, "pending");
 	await rm(path, { recursive: true });
 	const reopen = () => buildWorktree(place, "draft", context, undefined, { path });
 	await expect(reopen()).rejects.toThrow(lock);
 	expect(await readFile(lock, "utf8")).toBe("pending");
-	await rm(lock);
-	await expect(reopen()).rejects.toThrow(ref);
-	expect(git(project, "--git-dir", dir, "rev-parse", ref)).toBe(git(project, "rev-parse", branch));
-	git(project, "--git-dir", dir, "update-ref", "-d", ref);
+	await rm(file.startsWith("reftable/") ? join(lock, "..") : lock, { recursive: true });
+	const source = `worktrees/${basename(dir)}/${ref}`;
+	await expect(reopen()).rejects.toThrow(`git branch saved '${source}'`);
+	git(project, "branch", "saved", source);
+	git(project, "worktree", "remove", "--", path);
 	expect(await reopen()).toMatchObject({ path, branch });
+	expect(git(project, "rev-parse", "saved").trim()).toBe(commit);
+});
+
+test("a missing checkout during a merge tells the chat how to recover without changing the project", async () => {
+	const { fixture } = await setup();
+	const { project, lanes } = fixture;
+	fixture.script(fauxAssistantMessage("Ready"));
+	await ask(fixture);
+	const path = join(lanes, `chat-${ROOT_CONVERSATION_ID}`);
+	for (const dir of [project, path]) {
+		await writeFile(join(dir, "README.md"), dir);
+		git(dir, "commit", "-qam", "different edits");
+	}
+	const head = git(path, "rev-parse", "HEAD");
+	expect(() => git(path, "merge", git(project, "rev-parse", "HEAD").trim())).toThrow();
+	expect(git(path, "rev-parse", "--verify", "MERGE_HEAD")).toBeTruthy();
+	await writeFile(join(project, "README.md"), "unsaved");
+	await rm(path, { recursive: true });
+	await expect(ask(fixture)).rejects.toThrow(/MERGE_HEAD.*reconnect.*git worktree remove --/);
+	git(project, "worktree", "remove", "--", path);
+	fixture.script(fauxAssistantMessage("Back"));
+	await ask(fixture);
+	expect(git(path, "rev-parse", "HEAD")).toBe(head);
+	expect(await readFile(join(project, "README.md"), "utf8")).toBe("unsaved");
 });
 
 test("a deleted worktree with staged work waits for a decision before reopening", async () => {

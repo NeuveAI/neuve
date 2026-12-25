@@ -7,11 +7,11 @@ import {
 	type Extension,
 	LiveDoc,
 } from "@earendil-works/pi-durable";
-import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import { type ExecutionEnv, getOrThrow } from "@earendil-works/pi-durable/env";
 
 import { z } from "zod";
 import { BuildsDoc } from "./build";
-import { git, type GitCommand, quote, worktreeOperations, worktreeRefPrefixes } from "./git";
+import { git, type GitCommand, quote, worktreeOperations, worktreeRefPrefixes, worktreeRootRefs } from "./git";
 import { digest } from "./requests";
 import {
 	checkWorkLaneName,
@@ -160,20 +160,36 @@ export async function restoreDraft(run: (args: GitCommand, input?: string) => Pr
 	await run(["restore", `--source=${commit}`, "--worktree", "--", "."]);
 }
 
-export const worktreeRefQuery = ["for-each-ref", "--count=1", "--format=%(refname)", ...worktreeRefPrefixes] as const;
-
-/** A clean or missing checkout can still hold an unfinished operation or the last ref to a commit. */
-export function worktreeBlocker(dir: string, names: string[], ref: string) {
-	const lock = names.find(name => name.endsWith(".lock"));
-	if (lock) return `Git may have an operation in progress. If no Git command is running, back up ${join(dir, lock)} before removing the leftover lock and retrying.`;
-	const operation = names.find(name => worktreeOperations.includes(name));
-	if (operation) return `Git has an operation in progress (${operation}). Finish or cancel it before retrying.`;
-	if (ref.trim()) return `Only this checkout holds the Git ref ${ref.trim()}. Save its work on a branch before removing the ref.`;
+/** A missing or clean checkout may still hold pending writes or the only ref to a commit. */
+export async function worktreeState(env: ExecutionEnv, dir: string, context: Context, missing?: string) {
+	const list = async (path: string) => getOrThrow(await env.listDir(path, context));
+	let entries = await list(dir);
+	// A background Git status may have already released the index lock.
+	if (entries.some(file => file.name.endsWith(".lock"))) entries = await list(dir);
+	const pending = entries.filter(file => file.name === "refs" || file.name === "reftable");
+	let lock = entries.find(file => file.name.endsWith(".lock"));
+	while (pending.length && !lock) {
+		const next = pending.pop()!;
+		if (next.name.endsWith(".lock")) lock = next;
+		else if (next.kind === "directory") pending.push(...await list(next.path));
+	}
+	if (lock) return { entries, reason: `Git may have an operation in progress. If no Git command is running, back up ${lock.path} before removing the leftover lock and retrying.` };
+	const roots = entries.some(file => file.name === "reftable") ? ["--include-root-refs", ...worktreeRootRefs] : [];
+	const ref = (await git(env, ["for-each-ref", "--count=1", "--format=%(refname)", ...roots, ...worktreeRefPrefixes], context, { gitDir: dir })).trim();
+	const operation = entries.find(file => worktreeOperations.includes(file.name))?.name ?? (worktreeOperations.includes(ref) ? ref : undefined);
+	if (operation === "locked") return { entries, reason: "This worktree is locked. Check why before using git worktree unlock in the project." };
+	if (missing && (ref || operation === "MERGE_AUTOSTASH")) {
+		const source = quote(`worktrees/${missing}/${ref || operation}`);
+		return { entries, reason: `To save the commit before removing this worktree, run git branch saved ${source} in the project. Verify the saved branch first.` };
+	}
+	if (operation) return { entries, reason: `Git has an operation in progress (${operation}).${missing ? "" : " Finish or cancel it in that checkout before retrying."}` };
+	if (ref) return { entries, reason: `Only this checkout holds the Git ref ${ref}. Save its work on a branch before removing the ref.` };
+	return { entries };
 }
 
 /** A missing worktree can leave staged work and submodule history in its Git registration. */
 export async function checkMissingWorktree(env: ExecutionEnv, path: string, branch: string, context: Context) {
-	const kept = new Error(`Git may still hold staged work for ${path}. If you moved the folder, move it back there. If its drive is disconnected, reconnect it. Only if you deleted the folder and no longer need its staged work or submodule history, run git worktree remove -- ${quote(path)} in the project and retry.`);
+	const kept = new Error(`Git may still hold staged work for ${path}. If you moved the folder, move it back there. If its drive is disconnected, reconnect it. Only if you deleted the folder, Git is idle and you no longer need any staged work, private refs or submodule history, run git worktree remove -- ${quote(path)} in the project and retry.`);
 	const root = (await git(env, ["rev-parse", "--path-format=absolute", "--git-path", "worktrees"], context)).replace(/\n$/, "");
 	const entries = await env.listDir(root, context);
 	if (!entries.ok) throw kept;
@@ -183,13 +199,10 @@ export async function checkMissingWorktree(env: ExecutionEnv, path: string, bran
 		const gitDir = join(root, entry.name);
 		const link = await env.readTextFile(join(gitDir, "gitdir"), context);
 		if (!link.ok || resolve(gitDir, link.value.replace(/\n$/, "")) !== join(path, ".git")) continue;
-		const state = await env.listDir(gitDir, context);
-		if (!state.ok) throw kept;
-		const ref = await git(env, worktreeRefQuery, context, { gitDir }).catch(() => { throw kept; });
-		const reason = worktreeBlocker(gitDir, state.value.map(file => file.name), ref);
-		if (reason) throw new Error(reason);
-		if (state.value.some(file => file.name === "modules")) throw new Error(`Git still holds submodule history at ${join(gitDir, "modules")}. Reconnect the drive or return the checkout to ${path}. If you deleted it, back up that history and any staged work first. Only then run git worktree remove -- ${quote(path)} in the project.`);
-		if (!state.value.some(file => file.name === "index" && file.kind === "file")) throw kept;
+		const { entries: state, reason } = await worktreeState(env, gitDir, context, entry.name).catch(() => { throw kept; });
+		if (reason) throw new Error(`${reason} ${kept.message}`);
+		if (state.some(file => file.name === "modules")) throw new Error(`Git still holds submodule history at ${join(gitDir, "modules")}. Reconnect the drive or return the checkout to ${path}. If you deleted it, back up that history and any staged work first. Only then run git worktree remove -- ${quote(path)} in the project.`);
+		if (!state.some(file => file.name === "index" && file.kind === "file")) throw kept;
 		if ((await git(env, ["symbolic-ref", "--quiet", "HEAD"], context, { gitDir }).catch(() => "")).trim() !== `refs/heads/${branch}`) throw kept;
 		await git(env, ["diff-index", "--cached", "--quiet", "--no-ext-diff", "--ignore-submodules=none", "HEAD", "--"], context, { gitDir }).catch(() => { throw kept; });
 		return;

@@ -4,9 +4,10 @@ import { dirname, join } from "node:path";
 import { apply } from "@earendil-works/chord/delta";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { BuildsDoc } from "@ace/channel";
-import { checkMissingWorktree, LanesDoc, lanePlans, planAssignments, worktreeBlocker, worktreeRefQuery } from "@ace/channel/external-lanes";
+import { checkMissingWorktree, LanesDoc, lanePlans, planAssignments, worktreeState } from "@ace/channel/external-lanes";
 import { readAsItStandsAsync } from "@neuve/records-core/read-only";
 import { SharedWork } from "@neuve/records-core/shared-work";
 import { z } from "zod";
@@ -26,15 +27,10 @@ export async function hiddenEdits(path: string, removing = false) {
 	const registration = await git(path, ["rev-parse", "--absolute-git-dir"]);
 	if (registration.status !== 0) return "Git could not locate the worktree registration.";
 	const dir = registration.stdout.replace(/\n$/, "");
-	let state = await readdir(dir);
-	const ref = await git(path, worktreeRefQuery);
-	if (ref.status !== 0 || ref.stderr.trim()) return "Git could not check the refs for this worktree.";
-	// A background Git status may have already released the lock.
-	if (state.some(name => name.endsWith(".lock"))) state = await readdir(dir);
-	const reason = worktreeBlocker(dir, state, ref.stdout);
+	const { entries, reason } = await worktreeState(new NodeExecutionEnv({ cwd: path }), dir, BACKGROUND_CONTEXT);
 	if (reason) return reason;
 	// A submodule's history can live in the registration even after its working folder has gone.
-	if (removing && state.includes("modules")) throw new NestedRepository("Back up all files and push or back up local submodule commits first. To retire this checkout, use git worktree remove --force from the project. This deletes the local submodule history.");
+	if (removing && entries.some(file => file.name === "modules")) throw new NestedRepository("Back up all files and push or back up local submodule commits first. To retire this checkout, use git worktree remove --force from the project. This deletes the local submodule history.");
 	const files = await git(path, ["ls-files", "-v", "-z", "--sparse", "--stage"]);
 	if (files.status !== 0) return "Git could not check the worktree index, so the worktree was kept.";
 	// Git can report a clean worktree and remove files inside a submodule that was never initialized.
@@ -72,17 +68,13 @@ export class NestedRepository extends Error {}
 /** Storage cleanup and plan merges both leave a checkout that Git cannot remove safely. */
 export async function checkRemoval(project: string, path: string, branch: string) {
 	await verifyWorktree(project, path, branch);
-	// A merge, cherry-pick or revert in progress lives in Git's own state, which removal would drop, even with no file changed.
-	for (const ref of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"]) {
-		if ((await git(path, ["rev-parse", "--quiet", "--verify", ref])).status === 0) throw new Error(`The lane has a ${ref.split("_")[0]!.toLowerCase().replace("cherry", "cherry-pick")} in progress, so it was kept`);
-	}
 	const hidden = await hiddenEdits(path, true);
-	if (hidden) throw new Error(hidden);
 	// Git can omit a nested repository inside an ignored folder or a folder with tracked files.
 	const nested = Bun.spawn(["find", ".", "-mindepth", "2", "-iname", ".git", "-print", "-quit"], { cwd: path, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
 	if (await nested.exited !== 0) throw new Error("The worktree could not be inspected, so it was kept.");
 	const found = (await new Response(nested.stdout).text()).trim();
 	if (found) throw new NestedRepository(`This worktree holds a nested repository at ${dirname(join(path, found))}. Back up local files and commits. For a download, follow your package manager’s removal instructions and check that the folder is gone.`);
+	if (hidden) throw new Error(hidden);
 }
 
 /** A merged plan may prune only its own clean checkout. The caller retains the branch and mapping on refusal. */

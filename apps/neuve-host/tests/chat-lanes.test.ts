@@ -45,19 +45,19 @@ function git(project: string, ...args: string[]) {
 	if (result.exitCode !== 0) throw new Error(result.stderr.toString());
 	return result.stdout.toString().trim();
 }
-async function setup() {
+async function setup(reftable = false) {
 	// Short enough for the native Unix socket even when TMPDIR is long.
 	const root = await realpath(await mkdtemp(join(tmpdir(), "cl"))); roots.push(root);
 	const home = join(root, "h"), lanes = join(root, "l"), project = join(root, "p");
 	for (const path of [home, lanes, project]) await mkdir(path);
-	git(project, "init", "-q", "-b", "main");
+	git(project, "init", "-q", "-b", "main", ...reftable ? ["--ref-format=reftable"] : []);
 	await writeFile(join(project, "README.md"), "checkout\n");
 	git(project, "add", "README.md");
 	git(project, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "-m", "fixture");
 	return { root, home, lanes, project };
 }
-async function local() {
-	const place = await setup();
+async function local(reftable = false) {
+	const place = await setup(reftable);
 	configure({ home: place.home, lanes: place.lanes, user: "owner", port: 0, environment: {}, worker: [process.execPath] });
 	await bindConfiguredCatalog(); openLog("host");
 	return { ...place, record: catalog.create(place.project, undefined, "cleanup") };
@@ -297,13 +297,19 @@ for (const ignored of [true, false]) test(`cleanup keeps a nested repository in 
 	git(nested, "add", "notes");
 	git(nested, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "nested");
 	const tip = git(nested, "rev-parse", "HEAD");
-	if (!ignored) await writeFile(join(path, "README.md"), "edited");
+	if (ignored) git(path, "update-ref", "refs/worktree/nested", "HEAD");
+	else {
+		git(path, "update-index", "--assume-unchanged", "README.md");
+		await writeFile(join(path, "README.md"), "edited");
+	}
 	const { key } = (await mapped()).worktrees[0]!;
 	expect((await cleanup([key], ignored ? "prune" : "purge")).kept[0]?.reason).toContain("nested repository");
 	expect((await mapped()).worktrees.some(item => item.path === path)).toBe(true);
 	expect(await remove(record.id)).toContain(path);
 	expect(catalog.owns(record.id)).toBe(false);
 	expect(git(nested, "rev-parse", "HEAD")).toBe(tip);
+	if (ignored) expect(git(path, "rev-parse", "refs/worktree/nested")).toBe(git(path, "rev-parse", "HEAD"));
+	else expect(await readFile(join(path, "README.md"), "utf8")).toBe("edited");
 });
 
 test.each(["--sparse-index", "--no-sparse-index"])("purge keeps a tracked edit outside a sparse checkout (%s)", async mode => {
@@ -413,6 +419,23 @@ for (const flag of ["skip-worktree", "assume-unchanged"]) test(`cleanup keeps tr
 	git(path, "update-index", `--no-${flag}`, "README.md");
 	expect((await cleanup([key], "purge")).removed).toBe(1);
 	expect(git(record.project, "show", `refs/neuve/snapshots/${branch}:README.md`)).toBe("local edit");
+});
+
+test.each([true, false])("purge keeps a file marked with git add -N (ignored %s)", async ignored => {
+	const { record, project } = await local();
+	const { path, branch } = owned(record);
+	await writeFile(join(path, "draft"), "pending");
+	git(path, "add", "-N", "draft");
+	if (ignored) await writeFile(join(path, ".gitignore"), "draft\n");
+	const { key } = (await mapped()).worktrees[0]!;
+	const result = await cleanup([key], "purge");
+	if (ignored) {
+		expect(result.kept[0]?.reason).toContain("git add -N");
+		expect(await readFile(join(path, "draft"), "utf8")).toBe("pending");
+	} else {
+		expect(result.removed).toBe(1);
+		expect(git(project, "show", `refs/neuve/snapshots/${branch}:draft`)).toBe("pending");
+	}
 });
 
 test("purge preserves a staged addition when a new ignore rule hides it", async () => {
@@ -1691,22 +1714,24 @@ test("deleting a fork whose lane a host without a lanes folder made in the chann
 	}
 });
 
-test.each(["BISECT_LOG", "rebase-merge", "index.lock", "MERGE_AUTOSTASH", "NOTES_MERGE_PARTIAL"])("cleanup waits for a Git operation even when status is clean (%s)", async state => {
+test.each(["BISECT_LOG", "rebase-merge", "index.lock", "refs/worktree/pending/new.lock", "reftable/tables.list.lock", "MERGE_AUTOSTASH", "NOTES_MERGE_PARTIAL"])("cleanup waits for a Git operation even when status is clean (%s)", async state => {
 	const { record } = await local();
 	const { path } = owned(record);
-	const marker = git(path, "rev-parse", "--path-format=absolute", "--git-path", state);
+	const marker = join(git(path, "rev-parse", "--absolute-git-dir"), state);
 	if (state === "BISECT_LOG") {
 		for (let i = 0; i < 3; i++) git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "--allow-empty", "-m", "step");
 		git(path, "bisect", "start", "--no-checkout", "HEAD", "HEAD~3");
 	} else if (state === "rebase-merge") await mkdir(marker);
-	else if (state === "index.lock") await writeFile(marker, "");
-	else git(path, "update-ref", state, "HEAD");
+	else if (state.endsWith(".lock")) {
+		await mkdir(join(marker, ".."), { recursive: true });
+		await writeFile(marker, git(path, "rev-parse", "HEAD"));
+	} else git(path, "update-ref", state, "HEAD");
 	expect(git(path, "status", "--porcelain")).toBe("");
 	const { key } = (await mapped()).worktrees[0]!;
 	for (const action of ["prune", "purge"] as const) {
 		const reason = (await cleanup([key], action)).kept[0]?.reason;
 		expect(reason).toContain("in progress");
-		if (state === "index.lock") {
+		if (state.endsWith(".lock")) {
 			expect(reason).toContain(marker);
 			expect(reason).toContain("back up");
 		}
@@ -1715,9 +1740,20 @@ test.each(["BISECT_LOG", "rebase-merge", "index.lock", "MERGE_AUTOSTASH", "NOTES
 	await expect(remove(record.id)).rejects.toThrow("in progress");
 	expect(existsSync(marker)).toBe(true);
 	if (state === "BISECT_LOG") git(path, "bisect", "reset");
-	else await rm(marker, { recursive: true });
+	else await rm(state.startsWith("reftable/") ? join(marker, "..") : marker, { recursive: true });
 	await remove(record.id);
 	expect(existsSync(path)).toBe(false);
+});
+
+test.skipIf(!Bun.spawnSync(["git", "init", "-h"]).stdout.toString().includes("--ref-format"))("reftable keeps a pending Git notes merge until the operation ends", async () => {
+	const { record } = await local(true);
+	const { path } = owned(record);
+	git(path, "update-ref", "NOTES_MERGE_PARTIAL", "HEAD");
+	const { key } = (await mapped()).worktrees[0]!;
+	expect((await cleanup([key], "purge")).kept[0]?.reason).toContain("NOTES_MERGE_PARTIAL");
+	expect(git(path, "rev-parse", "NOTES_MERGE_PARTIAL")).toBe(git(path, "rev-parse", "HEAD"));
+	git(path, "update-ref", "-d", "NOTES_MERGE_PARTIAL");
+	expect((await cleanup([key], "prune")).removed).toBe(1);
 });
 
 test("worktree-only refs keep their commits until moved to a branch", async () => {
