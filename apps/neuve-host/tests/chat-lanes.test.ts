@@ -29,7 +29,7 @@ import { GatewayClient } from "../src/private-gateway-client";
 import type { Settings, WorktreeStorage, WorktreeCleanup } from "../src/protocol";
 import { dispatchGateway } from "../src/gateway-extensions";
 import { HostRequestSchema } from "../src/parse";
-import { chatRefs, isolateName, leftBehind } from "../src/isolate";
+import { agentName, chatRefs, isolateName, leftBehind } from "../src/isolate";
 import { nativeHandoff, validateNative } from "../src/review";
 import { validatePath } from "../src/review-projects";
 import { configureRuntime } from "../src/runtime-hooks";
@@ -39,7 +39,7 @@ import * as terminals from "../src/terminals";
 import { startHost } from "./fixture-host";
 import { isAuthor } from "../../../packages/channel/src/room";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { buildWorktree } from "@ace/channel/external-lanes";
+import { buildWorktree, worktreeExists } from "@ace/channel/external-lanes";
 import { plantNested, scratchEnv } from "../../../packages/channel/tests/helpers";
 
 const roots: string[] = [];
@@ -134,12 +134,26 @@ test.each(["new lane", "fork", "reopen"])("a missing lanes root is not created o
 	expect((await projects.gitWorktrees(project)).filter(tree => tree.path === join(place.lanes, "chat-1"))).toHaveLength(1);
 });
 
-test.each(["clean", "advanced", "staged", "locked", "private ref", "submodule", "missing", "moved", "pruned"])("two Git registrations share a checkout (%s)", async mode => {
+test.each(["clean", "advanced", "staged", "locked", "private ref", "submodule", "missing", "moved", "pruned",
+	"earlier detached", "earlier branch", "detached", "reused", "linked index", "sparse", "deleted", "unlocked"])("two Git registrations share a checkout (%s)", async mode => {
 	const { record, project, root } = await local();
 	const { path, branch, base } = owned(record);
 	const earlier = git(path, "rev-parse", "--absolute-git-dir");
 	const place = { name: record.prefix, project, lanes: dirname(path), env: (dir: string) => scratchEnv(dir, root) };
 	const reopen = () => buildWorktree(place, "chat-1", BACKGROUND_CONTEXT, undefined, { path, base });
+	const commit = () => git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qam", mode);
+	if (mode.startsWith("earlier")) {
+		if (mode === "earlier detached") git(path, "switch", "--detach");
+		else git(path, "switch", "-c", "feature");
+		await writeFile(join(path, "README.md"), "unpublished commit");
+		commit();
+	}
+	if (mode === "sparse" || mode === "deleted") {
+		await mkdir(join(path, "other"));
+		await writeFile(join(path, "other/file"), "original");
+		git(path, "add", "other/file");
+		commit();
+	}
 	await writeFile(join(path, "README.md"), "staged in the first index");
 	git(path, "add", "README.md");
 	// Reproduce older Git's duplicate backlinks independently of the installed Git version.
@@ -164,7 +178,54 @@ test.each(["clean", "advanced", "staged", "locked", "private ref", "submodule", 
 	const live = git(path, "rev-parse", "--absolute-git-dir");
 	if (mode !== "clean") await writeFile(join(path, "README.md"), "new work");
 	if (mode === "advanced" || mode === "staged") git(path, "add", "README.md");
-	if (mode === "advanced") git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "advance");
+	if (mode === "advanced") commit();
+	if (mode === "reused" || mode === "linked index") {
+		if (mode === "reused") await rename(live, join(root, "pruned"));
+		const other = join(root, "user", "second");
+		git(project, "worktree", "add", "-b", "other", other);
+		if (mode === "reused") expect(git(other, "rev-parse", "--absolute-git-dir")).toBe(live);
+		else {
+			await rename(join(path, ".git"), join(root, "link"));
+			await symlink(join(other, ".git"), join(path, ".git"));
+		}
+		await writeFile(join(other, "mine"), "my edit");
+		git(other, "add", "mine");
+		const reason = mode === "reused" ? other : "symbolic link";
+		await expect(worktreeExists(place.env(path), path, BACKGROUND_CONTEXT)).rejects.toThrow(reason);
+		await expect(reopen()).rejects.toThrow(reason);
+		const warning = await remove(record.id);
+		expect(warning).toContain(reason);
+		expect(warning).toContain(path);
+		expect(git(other, "show", ":mine")).toBe("my edit");
+		expect(await readFile(join(path, "README.md"), "utf8")).toBe("new work");
+		return;
+	}
+	if (mode === "detached") {
+		git(path, "switch", "--detach");
+		commit();
+		expect((await archive(record.id, true)).kept).toContain(path);
+		expect(await remove(record.id)).toContain(path);
+		git(project, "gc", "--prune=now");
+		expect(git(path, "show", "HEAD:README.md")).toBe("new work");
+		expect(git(project, "--git-dir=" + earlier, "show", ":README.md")).toBe("staged in the first index");
+		return;
+	}
+	if (mode === "sparse" || mode === "deleted") {
+		if (mode === "sparse") git(path, "sparse-checkout", "set", "--cone", "included");
+		else await rm(join(path, "other/file"));
+		await rename(live, join(root, "pruned"));
+		if (mode === "sparse") {
+			const [item] = (await mapped()).worktrees;
+			expect((await cleanup([item!.key], "purge")).kept[0]?.reason).toContain("sparse checkout");
+		} else await expect(reopen()).rejects.toThrow("git status");
+		expect(git(path, "ls-files", "--deleted")).toBe("other/file");
+		expect(git(path, "diff", "--cached", "--name-only")).toBe("");
+		if (mode === "sparse") git(path, "restore", "--", "other/file");
+		else {
+			commit();
+			await writeFile(join(path, "README.md"), "next draft");
+		}
+	}
 	if (mode === "pruned") {
 		// Git maintenance can drop the registration the current folder still points at.
 		await rename(live, join(root, "pruned"));
@@ -188,6 +249,8 @@ test.each(["clean", "advanced", "staged", "locked", "private ref", "submodule", 
 	git(project, "worktree", "prune", "--expire", "now");
 	git(project, "gc", "--prune=now");
 	expect(git(project, "--git-dir=" + earlier, "show", ":README.md")).toBe("staged in the first index");
+	if (mode.startsWith("earlier")) expect(git(project, "--git-dir=" + earlier, "show", "HEAD:README.md")).toBe("unpublished commit");
+	if (mode === "unlocked") git(project, "worktree", "unlock", "--", join(earlier, "earlier"));
 	if (mode === "private ref") expect(git(project, "--git-dir=" + earlier, "rev-parse", "refs/worktree/draft")).toBe(base);
 	if (mode === "submodule") expect(existsSync(join(earlier, "modules"))).toBe(true);
 	if (mode === "moved") {
@@ -198,8 +261,36 @@ test.each(["clean", "advanced", "staged", "locked", "private ref", "submodule", 
 	await reopen();
 	expect(git(path, "rev-parse", "--absolute-git-dir")).not.toBe(earlier);
 	expect(git(path, "diff", "--cached", "--name-only")).toBe("");
-	expect((await readFile(join(path, "README.md"), "utf8")).trim()).toBe(mode === "clean" ? "checkout" : "new work");
+	expect((await readFile(join(path, "README.md"), "utf8")).trim()).toBe(mode === "clean" ? "checkout" : mode === "deleted" ? "next draft" : "new work");
+	if (mode === "sparse") expect(await readFile(join(path, "other/file"), "utf8")).toBe("original");
+	if (mode === "deleted") expect(existsSync(join(path, "other/file"))).toBe(false);
 	await remove(record.id);
+});
+
+test.each(["archive", "delete"])("sent work survives %s without the lanes drive or sandbox runtime", async mode => {
+	const { home, project, root, record, lanes } = await local();
+	catalog.write({ ...record, lanes, isolated: true });
+	const { path, base } = owned(record);
+	const refs = chatRefs(record.id, ROOT_CONVERSATION_ID, path);
+	await writeFile(join(path, "README.md"), "sent draft");
+	git(path, "add", "README.md");
+	const draft = git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit-tree", git(path, "write-tree"), "-p", base, "-m", "sent");
+	git(path, "restore", "--source=HEAD", "--staged", "--worktree", "--", "README.md");
+	git(project, "update-ref", refs.head, base);
+	git(project, "update-ref", refs.work, draft);
+	const clones = join(home, "isolates", "clones");
+	await mkdir(clones, { recursive: true });
+	await writeFile(join(clones, isolateName(record.id, ROOT_CONVERSATION_ID)), path + "\0");
+	config.lanes = join(root, "default");
+	const moved = join(root, "moved");
+	await rename(lanes, moved);
+	await expect(leaveIsolates(record.id)).rejects.toThrow("Reconnect");
+	const kept = mode === "archive" ? (await archive(record.id, true)).kept : await remove(record.id);
+	expect(kept).toContain(lanes);
+	expect(existsSync(lanes)).toBe(false);
+	expect(await readFile(join(moved, record.id, "chat-1", "README.md"), "utf8")).toBe("checkout\n");
+	git(project, "gc", "--prune=now");
+	expect(git(project, "show", "refs/neuve/snapshots/" + agentName(record.id, ROOT_CONVERSATION_ID, path) + ":README.md")).toBe("sent draft");
 });
 
 test("a missing worktree on another drive keeps its branch", async () => {
@@ -214,7 +305,7 @@ test("a missing worktree on another drive keeps its branch", async () => {
 	expect(git(project, "worktree", "list", "--porcelain")).toContain("branch refs/heads/" + branch);
 });
 
-test.each(["link", "case"])("an archived draft reopens after a lanes folder move (%s)", async mode => {
+test.each(["link", "case", "checkout"])("an archived draft reopens after a lanes folder move (%s)", async mode => {
 	const { project, root } = await local();
 	const folder = join(root, "Trees"), moved = join(root, "moved");
 	await mkdir(folder);
@@ -222,6 +313,16 @@ test.each(["link", "case"])("an archived draft reopens after a lanes folder move
 	const record = catalog.create(project, undefined, "returned");
 	const { path, branch } = owned(record);
 	await writeFile(join(path, "draft"), "kept");
+	if (mode === "checkout") {
+		const upper = join(dirname(path), "Chat-1");
+		await rename(path, upper);
+		if (!existsSync(path)) {
+			expect((await mapped()).worktrees[0]?.state).toBe("missing");
+			expect(await readFile(join(upper, "draft"), "utf8")).toBe("kept");
+			return;
+		}
+		expect((await mapped()).worktrees[0]).toMatchObject({ state: "ready", path, branch });
+	}
 	await archive(record.id, true);
 	expect(existsSync(path)).toBe(false);
 	await rename(folder, moved);

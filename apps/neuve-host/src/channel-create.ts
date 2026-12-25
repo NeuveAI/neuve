@@ -3,7 +3,7 @@ import { isAbsolute } from "node:path";
 import type { GitCommand } from "@ace/channel/git";
 import * as catalog from "./catalog";
 import { config, inside } from "./host-config";
-import { git, worktreeClaims, worktreeKey } from "./projects";
+import { checkoutLink, git, worktreeClaims, worktreeKey } from "./projects";
 import type {LaneAssignment} from "./extension-protocol";
 const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 async function output(dir: string, args: GitCommand): Promise<string> {
@@ -20,6 +20,7 @@ const common = async (dir: string) =>
 
 /** Check the checkout itself. Git's list can still contain a registration for a replaced folder. */
 export async function verifyWorktree(project: string, path: string, branch?: string) {
+	await checkoutLink(path);
 	if (realpathSync(await output(path, ["rev-parse", "--show-toplevel"])) !== await worktreeKey(path)) {
 		throw new Error(`${path} is not the top of a Git worktree`);
 	}

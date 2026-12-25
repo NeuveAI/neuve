@@ -7,6 +7,7 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { BuildsDoc } from "@ace/channel";
+import { earlierCheckout, quote, RetainedWorktree } from "@ace/channel/git";
 import { ensureLaneFolder, checkMissingWorktree, LanesDoc, lanePlans, planAssignments, relinkCheckout, separateRegistrations, worktreeExists, worktreeState } from "@ace/channel/external-lanes";
 import { readAsItStandsAsync } from "@neuve/records-core/read-only";
 import { SharedWork } from "@neuve/records-core/shared-work";
@@ -17,7 +18,7 @@ import { workspaceLanes } from "./lane-workspace";
 import { failure, log } from "./log";
 import { lanePreferences } from "./preferences";
 import { verifyWorktree } from "./channel-create";
-import { git, gitWorktrees, prepareLaneRoot, workLanes, worktreeClaims, worktreeDirectory, worktreeKey } from "./projects";
+import { checkoutLink, git, gitWorktrees, prepareLaneRoot, workLanes, worktreeClaims, worktreeDirectory, worktreeKey } from "./projects";
 import type { StoredWorktree, WorktreeStorage } from "./protocol";
 import { hasTerminal } from "./terminals";
 import { allocated, diskKey } from "./vm-storage";
@@ -34,7 +35,7 @@ export async function hiddenEdits(path: string, removing = false) {
 	const { entries, reason } = await worktreeState(new NodeExecutionEnv({ cwd: path }), dir, BACKGROUND_CONTEXT);
 	if (reason) return reason;
 	// A submodule's history can live in the registration even after its working folder has gone.
-	if (removing && entries.some(file => file.name === "modules")) throw new NestedRepository("Back up all files and push or back up local submodule commits first. To retire this checkout, use git worktree remove --force from the project. This deletes the local submodule history.");
+	if (removing && entries.some(file => file.name === "modules")) throw new RetainedWorktree("Back up all files and push or back up local submodule commits first. To retire this checkout, use git worktree remove --force from the project. This deletes the local submodule history.");
 	const files = await git(path, ["ls-files", "-v", "-z", "--sparse", "--stage"]);
 	if (files.status !== 0) return "Git could not check the worktree index, so the worktree was kept.";
 	// Git can report a clean worktree and remove files inside a submodule that was never initialized.
@@ -42,7 +43,7 @@ export async function hiddenEdits(path: string, removing = false) {
 		for (const [, file] of files.stdout.matchAll(/(?:^|\0). 160000 [^\t\0]*\t([^\0]+)/g)) {
 			if (!file || file.includes("\uFFFD")) return "Git could not identify a submodule folder, so the worktree was kept.";
 			const empty = await readdir(join(path, file)).then(entries => !entries.length, error => error.code === "ENOENT");
-			if (!empty) throw new NestedRepository(`Move the files in the submodule folder at ${join(path, file)} outside the worktree before removing it with Git.`);
+			if (!empty) throw new RetainedWorktree(`Move the files in the submodule folder at ${join(path, file)} outside the worktree before removing it with Git.`);
 		}
 	}
 	const absent: string[] = [];
@@ -66,8 +67,21 @@ export async function hiddenEdits(path: string, removing = false) {
 	if (included.stdout) return kept(included.stdout.split("\0", 1)[0]);
 }
 
-/** A checkout containing another repository must stay in Git even when its channel goes. */
-export class NestedRepository extends Error {}
+/** A detached or switched duplicate can be kept without losing the channel's other work. */
+export async function checkChangedCheckout(project: string, path: string, count: number) {
+	const link = await checkoutLink(path);
+	if (link?.missing) throw new RetainedWorktree(`Git no longer has the index at ${link.missing}. Back up this folder before trying to recover its files.`);
+	if (!link?.dir) return;
+	if (count > 1) {
+		await verifyWorktree(project, path);
+		await separateRegistrations(new NodeExecutionEnv({ cwd: project }), path, BACKGROUND_CONTEXT, count, link.dir);
+	} else {
+		// A previous attempt can have separated this checkout before another lane stopped deletion.
+		const rows = await git(project, ["worktree", "list", "--porcelain", "-z"]);
+		if (!rows.stdout.includes(`\0locked ${earlierCheckout} for ${quote(path)}. `)) return;
+	}
+	throw new RetainedWorktree("This checkout is on another branch or a detached commit. Back up its files and commits before removing it with Git.");
+}
 
 async function checkWorkspace(path: string) {
 	const workspaces = await workspaceLanes();
@@ -80,15 +94,15 @@ async function checkWorkspace(path: string) {
 export async function checkRemoval(project: string, path: string, branch: string, count: number) {
 	const env = new NodeExecutionEnv({ cwd: project });
 	await checkWorkspace(path);
-	if (!await worktreeExists(env, path, BACKGROUND_CONTEXT)) throw new Error(`The worktree at ${path} is missing. Reconnect its drive or move it back before trying again.`);
-	const relinked = await relinkCheckout(env, path, branch, count, BACKGROUND_CONTEXT);
+	const present = await worktreeExists(env, path, BACKGROUND_CONTEXT);
+	if (!present && !await relinkCheckout(env, path, branch, count, BACKGROUND_CONTEXT)) throw new Error(`The worktree at ${path} is missing. Reconnect its drive or move it back before trying again.`);
 	await verifyWorktree(project, path, branch);
 	const hidden = await hiddenEdits(path, true);
 	// A checkout elsewhere can keep its Git directory inside an ignored folder in this lane.
 	const nested = Bun.spawn(["find", ".", "-mindepth", "2", "(", "-iname", ".git", "-prune", "-o", "-name", "HEAD", ")", "-print0"], { cwd: path, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
 	const markers = await new Response(nested.stdout).text();
 	if (await nested.exited !== 0 || markers.includes("\uFFFD")) throw new Error("The worktree could not be inspected, so it was kept.");
-	const nestedAt = (dir: string) => new NestedRepository(`This worktree holds a nested repository at ${dir}. Back up local files and commits. For a download, follow your package manager’s removal instructions and check that the folder is gone.`);
+	const nestedAt = (dir: string) => new RetainedWorktree(`This worktree holds a nested repository at ${dir}. Back up local files and commits. For a download, follow your package manager’s removal instructions and check that the folder is gone.`);
 	const folders: string[] = [];
 	const registrations: string[] = [];
 	const indexed = new Set<string>();
@@ -137,7 +151,7 @@ export async function checkRemoval(project: string, path: string, branch: string
 		}
 	}
 	if (hidden) throw new Error(hidden);
-	if (count > 1 && !relinked) {
+	if (count > 1 && present) {
 		const live = await realpath((await git(path, ["rev-parse", "--absolute-git-dir"])).stdout.replace(/\n$/, ""));
 		await separateRegistrations(env, path, BACKGROUND_CONTEXT, count, live);
 	}

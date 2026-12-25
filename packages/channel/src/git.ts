@@ -1,4 +1,4 @@
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { Context } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { type ExecutionEnv, getOrThrow } from "@earendil-works/pi-durable/env";
@@ -38,6 +38,38 @@ export async function worktreePath(path: string, disk: DiskPath, root = dirname(
 	return join(await worktreePath(dirname(path), disk, root), basename(path));
 }
 
+/** The checkout must remain on disk, even if its external channel is deleted. */
+export class RetainedWorktree extends Error {}
+
+export async function gitWorktrees(env: ExecutionEnv, context: Context) {
+	return (await git(env, ["rev-parse", "--path-format=absolute", "--git-path", "worktrees"], context)).replace(/\n$/, "");
+}
+
+/** Git can reuse a pruned worktree ID. Never read or change the index of the checkout that took its place. */
+export async function worktreeLink(env: ExecutionEnv, path: string, context: Context) {
+	const marker = join(path, ".git");
+	const info = await env.fileInfo(marker, context);
+	if (!info.ok && info.error.code === "not_found") return;
+	const kind = getOrThrow(info).kind;
+	if (kind === "symlink") throw new RetainedWorktree(`The Git file at ${marker} is a symbolic link. Restore the original Git file before reopening this worktree.`);
+	if (kind !== "file") return;
+	const value = /^gitdir: (.*?)\r?\n?$/s.exec(getOrThrow(await env.readTextFile(marker, context)))?.[1];
+	if (!value) return;
+	const dir = resolve(path, value);
+	const location = await env.readTextFile(join(dir, "gitdir"), context);
+	if (!location.ok && location.error.code === "not_found") {
+		const current = await env.fileInfo(dir, context);
+		if (!current.ok && current.error.code === "not_found") return { missing: dir };
+		if (basename(dirname(dir)) !== "worktrees") return;
+	}
+	const target = resolve(dir, getOrThrow(location).replace(/\n$/, ""));
+	const disk = worktreeDisk(env, context);
+	if (basename(target) !== ".git" || dirname(target) !== path && await worktreePath(dirname(target), disk) !== await worktreePath(path, disk)) {
+		throw new RetainedWorktree(`The Git index at ${path} belongs to ${dirname(target)}. Do not run Git in this folder. Back up your files, move the folder aside and reopen the chat.`);
+	}
+	return { dir: getOrThrow(await env.canonicalPath(dir, context)) };
+}
+
 export const earlierCheckout = "Neuve kept the earlier checkout";
 
 /** Inventory and reopening read the same NUL-delimited Git registrations, including locks on missing checkouts. */
@@ -61,13 +93,21 @@ export async function worktreeEntries(output: string, disk: DiskPath) {
 }
 
 /** A checkout can outlive two registrations for its path. No ordering tells us which one it uses. */
-export async function worktreeList(output: string, disk: DiskPath) {
-	const trees = await worktreeEntries(output, disk);
-	return Array.from(Map.groupBy(trees, tree => tree.path).values(), group => {
+export async function worktreeList(output: string, env: ExecutionEnv, context: Context) {
+	const trees = await worktreeEntries(output, worktreeDisk(env, context));
+	return Promise.all(Array.from(Map.groupBy(trees, tree => tree.path).values(), async group => {
 		const first = group[0]!;
 		const agree = group.every(tree => tree.branch === first.branch && tree.head === first.head);
-		return { ...first, registrations: group.length, branch: agree ? first.branch : undefined, locked: group.some(tree => tree.locked), pending: group.some(tree => tree.pending) };
-	});
+		let live = agree ? first : undefined;
+		if (!agree) {
+			const link = await worktreeLink(env, first.path, context).catch(() => undefined);
+			if (link?.dir && dirname(link.dir) === await gitWorktrees(env, context)) {
+				const ref = await git(env, ["symbolic-ref", "--quiet", "HEAD"], context, { gitDir: link.dir, ok: [0, 1] });
+				live = group.find(tree => tree.branch && ref.trim() === `refs/heads/${tree.branch}`);
+			}
+		}
+		return { ...first, branch: live?.branch, head: live?.head, registrations: group.length, locked: group.some(tree => tree.locked), pending: group.some(tree => tree.pending) };
+	}));
 }
 
 /** Finds the merge base with a lane's base and, for a local branch, its configured upstream. */

@@ -1,6 +1,6 @@
 import {extendModels} from "./model-availability";
 import { existsSync } from "node:fs";
-import { lstat, mkdtemp, readdir, rm, rmdir } from "node:fs/promises";
+import { lstat, mkdtemp, readdir, rm, rmdir, stat } from "node:fs/promises";
 import { homedir, hostname, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -8,7 +8,7 @@ import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import type { Models } from "@earendil-works/pi-ai";
 
 import { checkoutSubject, laneSnapshots, legacySubject, missingLanesFolder, restoreDraft } from "@ace/channel/external-lanes";
-import type { GitCommand } from "@ace/channel/git";
+import { type GitCommand, RetainedWorktree } from "@ace/channel/git";
 import type { Changes, ChannelInfo, ModelRef } from "@ace/channel/protocol";
 import { agentModels, available, choose, usable } from "@ace/channel/models";
 import { endpointRef, isEndpoint } from "@neuve/runtime/routing";
@@ -32,7 +32,7 @@ import { checkout, git, workLanes, worktreeClaims } from "./projects";
 import { isInactive, type HostRequest, type VmCleanup, type WorktreeCleanup } from "./extension-protocol";
 import { failure, log } from "./log";
 import { stopLaneWorkspaces } from "./lane-workspace";
-import { assignedLanes, checkRemoval, hiddenEdits, NestedRepository, prepareLaneFolder, selectedLane, worktreeInventory } from "./worktree-storage";
+import { assignedLanes, checkChangedCheckout, checkRemoval, hiddenEdits, prepareLaneFolder, selectedLane, worktreeInventory } from "./worktree-storage";
 
 export function parseModel(value: string): ModelRef {
 	const split = value.indexOf("/");
@@ -221,8 +221,8 @@ export async function archive(
 	catalog.write(record);
 	if (archived && !record.hosted && !record.compute) {
 		await stopChannelLaneWorkspaces(record, stopWorkspaces);
-		const left = await settled(record);
-		const kept = [(await disposeLanes(left)).kept, await disposeIsolates(left)].filter(Boolean).join("\n");
+		const { left, offline } = await settled(record);
+		const kept = [offline, (await disposeLanes(left)).kept, await disposeIsolates(left)].filter(Boolean).join("\n");
 		return kept ? { ...left, kept } : left;
 	}
 	return record;
@@ -323,10 +323,19 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
  * moves a channel still isolated without it onto host folders first, so its chats' work is in
  * its lanes when they are saved.
  */
-async function settled(record: catalog.Listing): Promise<catalog.Listing> {
+async function settled(record: catalog.Listing): Promise<{ left: catalog.Listing; offline?: string }> {
 	// A channel that left its isolates keeps its clone lists, and its VMs wait for the teardown.
 	if (record.isolated || (await clonedFolders(join(config.home, "isolates"), record.id)).length) settleIsolates();
-	return record.isolated && !host.isolates ? leaveIsolates(record.id) : record;
+	if (!record.isolated || host.isolates) return { left: record };
+	// An absent lanes drive leaves sent work in Git, without moving the channel to the host.
+	const folder = catalog.paths(record).lanes;
+	if (folder && !await stat(dirname(folder)).catch((error: NodeJS.ErrnoException) => {
+		if (error.code !== "ENOENT") throw error;
+		return undefined;
+	})) {
+		return { left: record, offline: `The lanes folder at ${dirname(folder)} is offline. Its worktrees were left untouched.` };
+	}
+	return { left: await leaveIsolates(record.id) };
 }
 
 /** A missing flag with a remaining clone list identifies a move that predates mirror retirement. */
@@ -475,7 +484,7 @@ async function disposeLanes(record: catalog.Listing): Promise<{ kept?: string; b
 		log("warn", "lane.retained", { channel: record.id, path, ...failure(error) });
 		const message = `Kept ${path}. ${error instanceof Error ? error.message : String(error)}`;
 		kept.push(message);
-		if (!(error instanceof NestedRepository) || inside(path, base)) blocked ??= message;
+		if (!(error instanceof RetainedWorktree) || inside(path, base)) blocked ??= message;
 	};
 	const lanes = await workLanes(record.project, folder).then(trees => assignedLanes(catalog.paths(record).storage, record.prefix, trees)).catch(error => {
 		retained(folder, error);
@@ -493,6 +502,7 @@ async function disposeLanes(record: catalog.Listing): Promise<{ kept?: string; b
 async function disposeLane(record: catalog.Listing, { name, path, branch, locked, head, holder, expected, registrations }: Awaited<ReturnType<typeof assignedLanes>>[number], action: "prune" | "purge") {
 	if (locked) throw new Error("This worktree is locked.");
 	if (holder && holder.path !== path) throw new Error(`This chat uses a different worktree at ${holder.path}. Check its location before retrying.`);
+	if (branch !== expected) await checkChangedCheckout(record.project, path, registrations);
 	if (!branch) throw new Error(`Finish any rebase or bisect in progress first. Keep any detached commits on a branch before switching back to ${expected}.`);
 	if (branch !== expected) throw new Error(`The work lane's Git registration changed. If you renamed the branch, rename it back to ${expected}. Otherwise, switch back to that branch.`);
 	await checkRemoval(record.project, path, branch, registrations);
@@ -583,7 +593,7 @@ async function snapshotLane(project: string, path: string, ref: string): Promise
 	// A nested repository or submodule is only a pointer in a commit; its own files and history
 	// would be lost, so such a lane is kept for Git's own removal check.
 	for (const treeish of [tree, "HEAD"]) {
-		if (/^160000 /m.test(await saveGit(path, ["ls-tree", "-r", treeish]))) throw new NestedRepository("This worktree tracks a submodule. Save its work separately and commit the parent changes before removing the worktree with Git.");
+		if (/^160000 /m.test(await saveGit(path, ["ls-tree", "-r", treeish]))) throw new RetainedWorktree("This worktree tracks a submodule. Save its work separately and commit the parent changes before removing the worktree with Git.");
 	}
 	const commit = await saveGit(path, ["commit-tree", tree, "-p", "HEAD", "-m", await checkoutSubject(path)],
 		["user.name=Neuve", "user.email=neuve@localhost"]);
@@ -666,7 +676,7 @@ export async function remove(id: string, author?: string): Promise<string | unde
 	}
 	try {
 		const base = catalog.dir(id);
-		const left = await settled(record);
+		const { left, offline } = await settled(record);
 		const removal = await prepareVmRemoval(left);
 		const worktrees = await disposeLanes(left);
 		if (worktrees.blocked) throw new Error(`A worktree could not be removed, so the channel was kept. ${worktrees.blocked}`);
@@ -682,7 +692,7 @@ export async function remove(id: string, author?: string): Promise<string | unde
 		const kept = await disposeIsolates(left, removal);
 		if (kept) throw new Error(`An isolate holds work that could not be saved, so the channel was kept.\n${kept}`);
 		catalog.remove(id);
-		return [worktrees.kept, sandbox].filter(Boolean).join("\n") || undefined;
+		return [offline, worktrees.kept, sandbox].filter(Boolean).join("\n") || undefined;
 	} catch (error) {
 		if (!hosted) catalog.unlock(id);
 		throw error;

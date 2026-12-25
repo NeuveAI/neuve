@@ -1,5 +1,5 @@
 import { SharedWork } from "@neuve/records-core/shared-work";
-import { gitArgs, type GitCommand, worktreeDisk, worktreeList, worktreePath } from "@ace/channel/git";
+import { gitArgs, type GitCommand, worktreeDisk, worktreeLink, worktreeList, worktreePath } from "@ace/channel/git";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { randomUUID } from "node:crypto";
@@ -66,7 +66,9 @@ export async function git(dir: string, args: GitCommand, config?: readonly strin
 	}
 }
 
-export const worktreeDirectory = worktreeDisk(new NodeExecutionEnv({ cwd: "/" }), BACKGROUND_CONTEXT);
+const filesystem = new NodeExecutionEnv({ cwd: "/" });
+export const worktreeDirectory = worktreeDisk(filesystem, BACKGROUND_CONTEXT);
+export const checkoutLink = (path: string) => worktreeLink(filesystem, path, BACKGROUND_CONTEXT);
 export const worktreeKey = (path: string) => worktreePath(path, worktreeDirectory);
 
 /** Match protective claims to the directory on disk. A matching name or alias can block cleanup, never authorize it. */
@@ -86,7 +88,7 @@ export function worktreeClaims(paths: Iterable<string>) {
 export async function gitWorktrees(project: string) {
 	const listed = await git(project, ["worktree", "list", "--porcelain", "-z"]);
 	if (listed.status !== 0) throw new Error(listed.stderr.trim() || "Could not read Git worktrees");
-	return worktreeList(listed.stdout, worktreeDirectory);
+	return worktreeList(listed.stdout, new NodeExecutionEnv({ cwd: project }), BACKGROUND_CONTEXT);
 }
 
 /** A channel's lanes in Git's worktree list: those in its lanes folder, and the worktree it was given. */
@@ -97,11 +99,17 @@ export async function workLanes(project: string, folder: string | undefined, giv
 	if (parent === undefined && !given && !listed) return [];
 	const location = folder && (parent === folder ? parent : await worktreePath(folder, worktreeDirectory, dirname(folder)));
 	const assigned = given && await worktreeKey(given.path);
-	return (listed ?? await gitWorktrees(project)).flatMap(({ path, ...registration }) => {
-		const lane = path === assigned ? given : folder !== undefined && dirname(path) === location
-			? { name: basename(path), path: join(folder, basename(path)) } : undefined;
-		return lane ? [{ ...lane, ...registration }] : [];
-	});
+	const lanes = [];
+	for (const { path, ...registration } of listed ?? await gitWorktrees(project)) {
+		if (given && path === assigned) lanes.push({ ...given, ...registration });
+		else if (folder && dirname(path) === location) {
+			// A lane keeps its lowercase name after a change of spelling only if the volume still resolves it.
+			const original = basename(path), lower = original.toLowerCase();
+			const name = original !== lower && await worktreeKey(join(folder, lower)) === path ? lower : original;
+			lanes.push({ name, path: join(folder, name), ...registration });
+		}
+	}
+	return lanes;
 }
 
 /**

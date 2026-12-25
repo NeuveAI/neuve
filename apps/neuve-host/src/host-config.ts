@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 
 import { z } from "zod";
@@ -116,6 +116,7 @@ export const config = {} as HostConfig;
 /** Only the host's default lanes directory belongs to Neuve. Never recreate the volume above it. */
 export function ensureDefaultLanes(root = config.lanes) {
 	if (!root || root !== config.lanes || existsSync(root)) return;
+	if (lstatSync(root, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`Reconnect the lanes folder at ${root}.`);
 	if (!existsSync(dirname(root)) || realpathSync(dirname(root)) !== dirname(root)) throw new Error(`Reconnect the lanes folder at ${dirname(root)}.`);
 	try { mkdirSync(root, { mode: 0o700 }); }
 	catch (error) { if (!existsSync(root)) throw error; }

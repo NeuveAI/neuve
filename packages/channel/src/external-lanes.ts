@@ -11,7 +11,7 @@ import { type ExecutionEnv, getOrThrow } from "@earendil-works/pi-durable/env";
 
 import { z } from "zod";
 import { BuildsDoc } from "./build";
-import { earlierCheckout, git, type GitCommand, quote, worktreeDisk, worktreeEntries, worktreeList, worktreeOperations, worktreePath, worktreeRefPrefixes, worktreeRootRefs } from "./git";
+import { earlierCheckout, git, type GitCommand, gitWorktrees, quote, RetainedWorktree, worktreeDisk, worktreeEntries, worktreeLink, worktreeList, worktreeOperations, worktreePath, worktreeRefPrefixes, worktreeRootRefs } from "./git";
 import { digest } from "./requests";
 import {
 	checkWorkLaneName,
@@ -61,9 +61,10 @@ export async function ensureLaneFolder(env: ExecutionEnv, directory: string, con
 	const root = dirname(directory);
 	const current = await disk(directory, root);
 	if (current === directory) return;
-	if (current !== null) await ensureRoot?.(root);
+	if (current === null) throw new Error(`The channel folder at ${directory} points elsewhere. Restore its original directory before trying again.`);
+	await ensureRoot?.(root);
 	if (current) return;
-	if (current === null || !await disk(root, root)) throw missingLanesFolder(root);
+	if (!await disk(root, root)) throw missingLanesFolder(root);
 	const created = await env.createDir(directory, { recursive: false }, context);
 	if (!created.ok && !await disk(directory, root)) throw created.error;
 }
@@ -156,17 +157,6 @@ async function checkoutDraft(env: ExecutionEnv, path: string, context: Context, 
 	}
 }
 
-async function missingRegistration(env: ExecutionEnv, path: string, context: Context) {
-	const marker = join(path, ".git");
-	const info = await env.fileInfo(marker, context);
-	if (!info.ok || info.value.kind !== "file") return;
-	const dir = /^gitdir: (.*)\n?$/.exec(getOrThrow(await env.readTextFile(marker, context)))?.[1];
-	if (!dir) return;
-	const missing = resolve(path, dir);
-	const current = await env.fileInfo(missing, context);
-	if (!current.ok && current.error.code === "not_found") return missing;
-}
-
 /** A failed Git removal can leave a folder behind. Only a missing folder admits restoration. */
 export async function worktreeExists(env: ExecutionEnv, path: string, context: Context, drafts?: string[]) {
 	const marker = await env.exists(`${path}/.git`, context);
@@ -178,8 +168,8 @@ export async function worktreeExists(env: ExecutionEnv, path: string, context: C
 		return false;
 	}
 	if (!await worktreeDisk(env, context)(path)) throw new Error(`The worktree at ${path} points elsewhere. Restore its original directory before trying again.`);
+	if ((await worktreeLink(env, path, context))?.missing) return false;
 	if (!drafts) return true;
-	if (await missingRegistration(env, path, context)) return false;
 	const saved = await checkoutDraft(env, path, context, drafts);
 	if (saved) throw new Error(`The checkout at ${path} still has a saved draft at ${saved.ref}. Move any remaining files and clear the folder before trying again.`);
 	return true;
@@ -240,11 +230,7 @@ export async function worktreeState(env: ExecutionEnv, dir: string, context: Con
 	return { entries };
 }
 
-const lockReason = (path: string, earlier: string) => `${earlierCheckout} for ${quote(path)}. Only after saving its work, run git worktree unlock -- ${quote(earlier)}\n`;
-
-async function gitWorktrees(env: ExecutionEnv, context: Context) {
-	return (await git(env, ["rev-parse", "--path-format=absolute", "--git-path", "worktrees"], context)).replace(/\n$/, "");
-}
+const lockReason = (path: string, earlier: string) => `${earlierCheckout} for ${quote(path)}. Only after saving its work, run git worktree unlock -- ${quote(earlier)} && git worktree remove -- ${quote(earlier)}\n`;
 
 /** Only this checkout and its retained indexes can share the branch. Another drive may be offline. */
 async function branchInUse(env: ExecutionEnv, path: string, branch: string, context: Context, list?: string) {
@@ -254,11 +240,12 @@ async function branchInUse(env: ExecutionEnv, path: string, branch: string, cont
 	for (const tree of await worktreeEntries(output, disk)) {
 		if (tree.branch !== branch || tree.path === key) continue;
 		const dir = dirname(tree.path);
-		if (tree.locked && basename(tree.path) === "earlier" && dirname(dir) === await gitWorktrees(env, context)) {
-			const lock = await env.readTextFile(join(dir, "locked"), context);
-			if (lock.ok && lock.value === lockReason(path, tree.path)) continue;
+		if (basename(tree.path) === "earlier" && dirname(dir) === await gitWorktrees(env, context) && !getOrThrow(await env.exists(tree.path, context))) {
+			const link = await env.readTextFile(join(dir, "gitdir"), context);
+			const file = link.ok && resolve(dir, link.value.replace(/\n$/, ""));
+			if (file && basename(file) === ".git" && await worktreePath(dirname(file), disk) === tree.path) continue;
 		}
-		throw new Error(`The branch ${branch} is in use at ${tree.path}. Reconnect its drive or move that worktree back before trying again.`);
+		throw new Error(`The branch ${branch} is in use at ${tree.path}. If it is offline, reconnect its drive. Switch that worktree to another branch or move it back before trying again.`);
 	}
 	return true;
 }
@@ -300,11 +287,9 @@ async function retainIndexes(env: ExecutionEnv, dirs: string[], path: string, co
 		if (lock.ok && lock.value !== reason) throw new Error(`The worktree at ${path} is locked.`);
 		if (!lock.ok) {
 			if (lock.error.code !== "not_found") throw lock.error;
-			// Publish only a complete reason and never overwrite somebody else's lock.
-			const next = join(dir, crypto.randomUUID());
-			getOrThrow(await env.writeFile(next, reason, context));
-			if (getOrThrow(await env.exec(`ln ${quote(next)} ${quote(file)}`, {}, context)).exitCode !== 0) throw new Error(`Check the lock at ${file}.`);
-			await env.remove(next, { force: true }, context);
+			// Exclusive creation also works on drives without hard links. An interrupted write leaves a lock.
+			const result = getOrThrow(await env.exec(`set -C; printf '%s' ${quote(reason)} > ${quote(file)}`, {}, context));
+			if (result.exitCode !== 0) throw new Error(`Check the lock at ${file}.`);
 		}
 	}
 }
@@ -320,7 +305,7 @@ export async function separateRegistrations(env: ExecutionEnv, path: string, con
 
 /** Git can prune the live registration of a doubled path. Restore just its missing index from HEAD without checking out files. */
 export async function relinkCheckout(env: ExecutionEnv, path: string, branch: string, count: number, context: Context) {
-	const missing = await missingRegistration(env, path, context);
+	const missing = (await worktreeLink(env, path, context))?.missing;
 	if (!missing) return;
 	const dirs = await registrations(env, path, context);
 	const root = dirs[0] && dirname(dirs[0]);
@@ -341,6 +326,10 @@ export async function relinkCheckout(env: ExecutionEnv, path: string, branch: st
 		// Publish the rebuilt registration only after Git has written a complete index.
 		getOrThrow(await env.renameFile(live, missing, context));
 		for (const dir of dirs) await setLocation(env, dir, join(dir, "earlier"), context);
+		// Git discarded any sparse selection with the index. Show the deletions before a save can capture them.
+		if (await git(env, ["ls-files", "--deleted", "-z"], context, { cwd: path })) {
+			throw new RetainedWorktree(`Neuve rebuilt the Git index at ${path}. Git sees missing files as deletions. Review git status and restore any files omitted by a sparse checkout before retrying.`);
+		}
 		return true;
 	} finally {
 		await env.remove(scratch, { recursive: true, force: true }, context);
@@ -389,10 +378,12 @@ export async function buildWorktree(place: Place, name: string, context: Context
 	if (exists || recorded) {
 		const worktrees = await git(env, ["worktree", "list", "--porcelain", "-z"], context, { cwd: place.project });
 		const disk = worktreeDisk(env, context), key = await worktreePath(path, disk);
-		const registration = (await worktreeList(worktrees, disk)).find(tree => tree.path === key);
+		const registration = (await worktreeList(worktrees, env, context)).find(tree => tree.path === key);
 		const found = registration?.branch === branch ? registration : undefined;
 		const locked = registration?.locked;
-		if (!exists && registration && (!found || locked)) {
+		const relinked = !exists && recorded && registration && !locked && !registration.prunable
+			&& await relinkCheckout(env, path, branch, registration.registrations, context);
+		if (!exists && !relinked && registration && (!found || locked)) {
 			const help = `Git still has a locked or changed worktree at ${path}. Reconnect the drive or move the folder back. Run git worktree list --porcelain in the project to check its branch and lock.`;
 			if (locked) throw new Error(`${help} Only if you deleted the folder and know why it was locked, run git worktree unlock -- ${quote(path)} in the project and retry.`);
 			const head = registration.head;
@@ -400,9 +391,9 @@ export async function buildWorktree(place: Place, name: string, context: Context
 			const recovery = await checkMissingWorktree(env, path, branch, context).then(() => "", error => error instanceof Error ? error.message : String(error));
 			throw new Error(`${help}${save} ${recovery}`);
 		}
-		if (exists || recorded && found && !locked && !found.prunable && await relinkCheckout(env, path, branch, found.registrations, context)) {
+		if (exists || relinked) {
 			// Git may have created the worktree before the channel could record it.
-			if (!found) throw new Error("The worktree path is already in use.");
+			if (!relinked && !found) throw new Error("The worktree path is already in use.");
 			if (!exists && !await worktreeExists(env, path, context, drafts)) throw new Error(`Check the worktree at ${path}.`);
 			const base = recorded?.base ?? source?.base ?? (await select(env, place.project, source && `refs/heads/${source.branch}`, context)).base;
 			return { path, branch, base };
