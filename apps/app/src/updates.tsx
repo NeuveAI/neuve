@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
 
 import { Button, Switch, toast } from "@ace/ui";
+import { recordTime } from "@ace/ui/time";
 import type { UpdateAction, UpdateState } from "@ace/desktop/protocol";
 
 import { desktop } from "./desktop";
@@ -108,7 +109,7 @@ export function UpdateSettings() {
 									? labels[update.phase]
 									: undefined,
 								channel,
-								update.checked && `Checked ${new Date(update.checked).toLocaleString()}`,
+								update.checked && `Checked ${recordTime(update.checked)}`,
 							].filter(Boolean).join(" · ")}
 						</span>
 					}

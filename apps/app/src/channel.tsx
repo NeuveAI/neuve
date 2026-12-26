@@ -24,6 +24,7 @@ import {
 	useLayoutRight,
 } from "@ace/ui";
 import { IconCloud, IconGlobe, IconHash } from "@ace/ui/icons";
+import { recordTime } from "@ace/ui/time";
 
 import { AgentModel } from "./agent-model";
 import { agentName, buildBranches, planDetails } from "./build-card";
@@ -67,7 +68,6 @@ type Props = {
 const LINK = /https?:\/\/[^\s<>()[\]{}"'`]+/g;
 const GITHUB = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/(issues|pull)\/(\d+)\/?$/;
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
-const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 /** Links people and agents wrote in the chat, newest mention first; tool output is left out. */
 function links(items: Item[], repo?: string): DetailsLink[] {
@@ -190,7 +190,7 @@ function facts(channel: Listing, info: ChannelInfo | undefined, chat: number, pe
 				{ label: "Cost", value: chatCost(usage.cost) },
 			]
 			: []),
-		{ label: "Created", value: date.format(channel.created) },
+		{ label: "Created", value: recordTime(channel.created) },
 	];
 }
 

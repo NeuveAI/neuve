@@ -1,9 +1,5 @@
-import type {
-  AccountStatus,
-  LimitWindow,
-  SignInState,
-} from "@neuve/runtime/status";
-import { unavailableText } from "@neuve/runtime/sign-in-command";
+import type { AccountStatus, LimitWindow, SignInState } from "./status.ts";
+import { unavailableText } from "./sign-in-command.ts";
 
 export const accountsCopy = {
   title: "Accounts",
@@ -12,7 +8,6 @@ export const accountsCopy = {
   copy: "Copy",
   copied: "Copied",
   copyFailed: "Couldn't copy the command",
-  settings: "Add a key in Settings",
   checked: "Checked",
   resets: "resets",
   reached: "reached",
@@ -77,6 +72,7 @@ export function limitDescription(window: LimitWindow) {
     : `${label}: ${Math.round(window.utilization * 100)}% ${accountsCopy.used}`;
 }
 
+/** Keeps limit windows whose reset time is missing or falls after `now`. */
 export function currentLimits(
   limits: readonly LimitWindow[],
   now = Date.now(),
@@ -87,6 +83,7 @@ export function currentLimits(
   );
 }
 
+/** Shows the check time when credentials were rejected or the check failed. */
 export function showsCheckTime(signIn: SignInState) {
   return (
     signIn.state === "credential-rejected" ||
@@ -98,12 +95,13 @@ export function accountHint(signIn: SignInState) {
   return "hint" in signIn ? signIn.hint : undefined;
 }
 
-export function accountTime(value: string) {
+/** Formats a timestamp in local time, adding the weekday when it is at least 24 hours from `now`. */
+export function accountTime(value: string, now = Date.now()) {
   const date = new Date(value);
   return date.toLocaleTimeString(undefined, {
     hour: "2-digit",
     minute: "2-digit",
-    ...(Math.abs(date.getTime() - Date.now()) >= 86_400_000
+    ...(Math.abs(date.getTime() - now) >= 86_400_000
       ? { weekday: "short" }
       : {}),
   });

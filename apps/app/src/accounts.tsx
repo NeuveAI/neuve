@@ -13,7 +13,7 @@ import {
   currentLimits,
   limitDescription,
   showsCheckTime,
-} from "./accounts-copy";
+} from "@neuve/runtime/account-wording";
 
 const copyListeners = new Set<() => void>();
 let confirmation = "";
@@ -152,7 +152,7 @@ export function Accounts({
                   )}
                   {hint?.kind === "settings" && (
                     <p className="text-xs text-muted-foreground">
-                      {accountsCopy.settings}
+                      Add a key in Settings
                     </p>
                   )}
                   {command && (

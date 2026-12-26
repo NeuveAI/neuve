@@ -15,13 +15,14 @@ import {
 	Spinner,
 } from "@ace/ui";
 import { IconArrowUpRight, IconCheck, IconCopy, IconUsers } from "@ace/ui/icons";
+import { recordTime } from "@ace/ui/time";
 import { type Diagnostics, TEAM_ASK_EXPIRES, type TeamPeer } from "@ace/host/protocol";
 
 import { here } from "./desktop";
 import { host } from "./host";
 import { useDiagnostics } from "./host-settings";
 import { type Invite as Team, link, page, parse } from "./invite";
-import { Link, Row, Status, Value, when } from "./settings-layout";
+import { Link, Row, Status, Value } from "./settings-layout";
 import { parseTeamLink } from "./team-link";
 
 const DOCS = "https://github.com/githubnext/ace/blob/main/docs/setup.md";
@@ -526,8 +527,6 @@ function useTeamPeers(): TeamPeer[] {
 	return peers;
 }
 
-const CLOCK = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
-
 /** Ask a teammate's host to let this one in; their owner approves in their Ace. */
 function Nearby({ peers: all, onJoined, team }: {
 	peers: TeamPeer[];
@@ -591,7 +590,7 @@ function Nearby({ peers: all, onJoined, team }: {
 				<p className="text-xs text-muted-foreground">
 					Asked {asking.who}{" "}
 					to approve it in their Neuve. You join as soon as they do; the request lapses at{" "}
-					{CLOCK.format(asking.lapses)} if nobody answers.
+					{recordTime(asking.lapses)} if nobody answers.
 				</p>
 			)}
 			{error && <p role="alert" className="text-xs text-destructive">{error}</p>}
@@ -852,7 +851,7 @@ export function DirectoryHosts(
 					label={host.name === self ? `${host.name} (this Mac)` : host.name}
 					description={host.github || host.login}
 				>
-					<Value>Synced {when(host.seen)}</Value>
+					<Value>Synced {recordTime(host.seen)}</Value>
 				</Row>
 			))}
 		</>

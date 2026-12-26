@@ -29,6 +29,7 @@ import {
 	IconPlus,
 	IconRotate,
 } from "@ace/ui/icons";
+import { recordTime } from "@ace/ui/time";
 import type { GitHubExternalRef } from "@ace/host/extension-protocol";
 import type { GithubList, ModelOption, ModelRef } from "@ace/channel/protocol";
 import type { Listing, People, Presence, Settings } from "@ace/host/protocol";
@@ -220,16 +221,6 @@ function WorkRow({ work, owner, busy, onChannel, onStart }: {
 	);
 }
 
-const CLOCK = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
-const DATED = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
-
-/** When a run ended: the time today, with the date before that. */
-function ended(at: number) {
-	return new Date(at).toDateString() === new Date().toDateString()
-		? CLOCK.format(at)
-		: DATED.format(at);
-}
-
 function TeammateRow({ teammate, onChannel }: {
 	teammate: Teammate;
 	onChannel: (channel: Listing) => void;
@@ -241,7 +232,7 @@ function TeammateRow({ teammate, onChannel }: {
 			<span key={channel.id}>
 				{index > 0 && ", "}
 				<ChannelLink channel={channel} onChannel={onChannel} />
-				{channel.ran && ` at ${ended(channel.ran.at)}`}
+				{channel.ran && ` at ${recordTime(channel.ran.at)}`}
 			</span>
 		));
 	return (
