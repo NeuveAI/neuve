@@ -165,6 +165,7 @@ const closeSession = await Sessions.openAceChannelSession(record.project, id, (e
 	log("warn", "worker.session.unavailable", failure(error)),
 );
 let exiting = false;
+let restart: ((environment: NodeJS.ProcessEnv) => never) | undefined;
 let frozen = false;
 const pushOutcomes = isolated && pushNotes(isolated, () => {
 	const current = catalog.read(id);
@@ -271,7 +272,9 @@ async function freeze(): Promise<void> {
 	throw new Error("The channel is busy; stop its work before moving it");
 }
 
-async function exit(kill: boolean, reason: string, replace?: (environment: NodeJS.ProcessEnv) => never) {
+async function exit(kill: boolean, reason: string, replace?: typeof restart) {
+	// A stop during upgrade cleanup cancels replacement without starting cleanup twice.
+	restart = replace;
 	if (exiting) return;
 	exiting = true;
 	const deadline = performance.now() + config.workerCloseTimeoutMs;
@@ -292,7 +295,7 @@ async function exit(kill: boolean, reason: string, replace?: (environment: NodeJ
 	rmSync(paths.socket, { force: true });
 	rmSync(paths.pid, { force: true });
 	for (const client of clients) client.destroy();
-	if (!errors.length && replace) replace(workerEnv());
+	if (!errors.length) restart?.(workerEnv());
 	process.exit(errors.length || reason === "resume-failed" ? 1 : 0);
 }
 
