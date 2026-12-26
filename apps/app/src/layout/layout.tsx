@@ -332,7 +332,7 @@ function Add({ choices, onAdd }: { choices: Offer[]; onAdd: (choice: Offer) => v
 			<DropdownMenuContent
 				align="start"
 				sideOffset={6}
-				className="max-h-80 w-56 overflow-y-auto"
+				className="max-h-80 inline-auto max-inline-80 overflow-y-auto"
 			>
 				<DropdownMenuGroup>
 					{choices.map((choice) => {
@@ -380,7 +380,7 @@ function More({
 			<DropdownMenuContent
 				align="end"
 				sideOffset={6}
-				className="max-h-80 w-56 overflow-y-auto"
+				className="max-h-80 inline-auto max-inline-80 overflow-y-auto"
 			>
 				<DropdownMenuGroup>
 					{pane.tabs.map((id) => {
