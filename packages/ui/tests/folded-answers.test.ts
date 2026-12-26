@@ -3,11 +3,11 @@ import "./canvas";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { itemHeight } from "../src/components/timeline/layout";
-import { tool as toolBlock } from "../src/components/blocks/tool";
-import { titleFor, type ToolData } from "../src/components/blocks/tool-layout";
+import { itemHeight, toBlocks } from "../src/components/timeline/layout";
+import { detailsId, titleFor, type ToolData } from "../src/components/blocks/tool-layout";
 import { compile, type TimelineItem } from "../src/lib/timeline";
-import type { Event } from "../src/types";
+import { toToolNode } from "../src/lib/tool-summary";
+import type { Event, Tool } from "../src/types";
 
 type TimelineGroup = Extract<TimelineItem, { kind: "group" }>;
 
@@ -61,11 +61,13 @@ test("a row holds every line of a command, with a mark where each one ends", () 
 // Why: a runtime's raw input can be a screen long. Shown in an opened step, it pushes the command, the
 // answer and the result out of sight, so it takes one closed line until someone opens it.
 test("an opened step keeps each request's raw input closed, and as tall as it is once opened", () => {
-	const step = (lines: number, open: boolean) =>
-		toolBlock({
-			...{ id: "t", name: "bash", args: "ls", status: "success", result: "(no output)" },
-			requests: [1, 2].map(() => ({ answer: "Allowed by you", text: "ls", details: Array(lines).fill("raw").join("\n"), partial: false, open })),
-		}, true);
+	const step = (lines: number, open: boolean) => {
+		const id = `${lines} ${open}`;
+		const request = { answer: "Allowed by you", text: "ls", details: Array(lines).fill("raw").join("\n"), partial: false };
+		const ran = { ...toToolNode(tool(id) as unknown as Tool), args: "ls", result: "(no output)", requests: [request, request] };
+		const pressed = new Set(open ? [detailsId(id, 0), detailsId(id, 1)] : []);
+		return toBlocks({ kind: "tool-group", tools: [ran] }, new Set([id]), pressed)[0]!;
+	};
 	const height = (lines: number, open: boolean) => step(lines, open).measure(600).height;
 	expect(height(60, false)).toBe(height(1, false));
 	expect(height(60, true) - height(1, true)).toBe(2 * 59 * 20);

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { MENTION } from "@ace/channel/protocol";
 import {
@@ -7,6 +7,7 @@ import {
 	ChatStatus,
 	PlanActionsProvider,
 	ReviewActionsProvider,
+	type ScrollViewHandle,
 	Timeline,
 	toast,
 } from "@ace/ui";
@@ -255,6 +256,9 @@ export function Conversation(
 			builds,
 		],
 	);
+	const timeline = useRef<ScrollViewHandle>(null);
+	/** Brings the person's own message into view, wherever they had scrolled. */
+	const follow = () => timeline.current?.follow();
 	const returnFromPlan = usePlanReturn(channel.id, id);
 	const planActions = useMemo(
 		() => ({
@@ -300,7 +304,10 @@ export function Conversation(
 				mayAsk && !locked,
 				(text) =>
 					host.channel(channel.id, { op: "ask", chat: id, author: user, text }).then(
-						() => void toast.dismiss(refusal(channel.id, id).id),
+						() => {
+							toast.dismiss(refusal(channel.id, id).id);
+							follow();
+						},
 						(error: Error) => {
 							toast.error("Could not ask for a new review", { ...refusal(channel.id, id), description: error.message });
 						},
@@ -501,6 +508,7 @@ export function Conversation(
 							<PlanActionsProvider value={planActions}>
 								<BuildActionsProvider value={buildActions}>
 									<Timeline
+										ref={timeline}
 										className="h-full min-h-0 contain-paint scroll-fade scroll-pt-12 [--fade:3rem]"
 										events={events}
 										working={transcript.busy || undefined}
@@ -685,6 +693,7 @@ export function Conversation(
 							ready={transcript.live && !transition && channel.state !== "archived"}
 							draft={draft}
 							onDraftLoaded={onDraftLoaded}
+							onSent={follow}
 							returned={transcript.returned}
 							failure={failure}
 							onProviders={onProviders}

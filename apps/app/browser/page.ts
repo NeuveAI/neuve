@@ -17,6 +17,7 @@ interface AxNode {
 }
 
 const KEYS: Record<string, { code: string; key: string; windowsVirtualKeyCode: number }> = {
+	Enter: { code: "Enter", key: "Enter", windowsVirtualKeyCode: 13 },
 	Escape: { code: "Escape", key: "Escape", windowsVirtualKeyCode: 27 },
 	End: { code: "End", key: "End", windowsVirtualKeyCode: 35 },
 	Tab: { code: "Tab", key: "Tab", windowsVirtualKeyCode: 9 },
