@@ -83,3 +83,29 @@ test("a saved Plan tab and each chat's opened plan come back, and malformed valu
 	expect(restored.meta["tab-2"]).toEqual({ type: "plan", chat: 3 });
 	expect(restored.plans).toEqual({ "2": "p7" });
 });
+
+// Why: a newer build saves kinds of tab this one doesn't have. Let through, one would have no icon
+// or title to draw; refused whole, the layout would lose every other tab.
+test("a saved tab of an unknown kind comes back blank in its place, and its neighbours come back whole", () => {
+	const api = Split.create(Split.initial("chat"));
+	for (const tab of ["tab-1", "tab-2", "tab-3"]) api.open({ tab });
+	const state = api.get();
+	write("newer", state, {
+		"tab-1": { type: "plan", chat: 1, plan: "p1", name: "Mine" },
+		"tab-2": { type: "work" },
+		"tab-3": { type: "diff", chat: 1 },
+	}, false);
+	const key = "ace:channel-layout:newer";
+	const saved = JSON.parse(sessionStorage.getItem(key)!);
+	saved.tabs["tab-2"] = { type: "newer" };
+	sessionStorage.setItem(key, JSON.stringify(saved));
+
+	const restored = read("newer");
+	expect(restored.meta).toEqual({
+		chat: { type: "chat" },
+		"tab-1": { type: "plan", chat: 1, plan: "p1", name: "Mine" },
+		"tab-2": { type: "blank" },
+		"tab-3": { type: "diff", chat: 1 },
+	});
+	expect(restored.state.panes).toEqual(state.panes);
+});

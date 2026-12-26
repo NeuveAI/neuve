@@ -5,6 +5,8 @@
 import { afterEach, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
 
+import type { Asked } from "../src/layout/layout";
+
 const dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
 const { window } = dom;
 let box = { width: 1600, height: 900 };
@@ -36,15 +38,20 @@ for (const name of ["customElements", "HTMLElement", "HTMLIFrameElement", "Eleme
 }
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
-mock.module("../src/host", () => ({
-	host: { status: "open", subscribe: () => () => {}, request: async () => {} },
-}));
+const host = {
+	status: "open",
+	subscribe: () => () => {},
+	request: async () => {},
+	onRename: undefined as ((request: object) => unknown) | undefined,
+};
+mock.module("../src/host", () => ({ host }));
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const Split = await import("@ace/split-tabs");
 const { Layout: Shell } = await import("@ace/ui");
 const { Layout } = await import("../src/layout/layout");
 const { read, write } = await import("../src/layout/storage");
+const { openReview, openReviewWhenShown } = await import("../src/review-destination");
 
 const review = "01M67KE42FHX345RCRHW57DRQ5";
 const path = `/review/${"a".repeat(64)}/cycles/${review}`;
@@ -209,4 +216,202 @@ test("a window wider than the narrow layout that shows one pane brings the revie
 	} finally {
 		box = { width: 1600, height: 900 };
 	}
+});
+
+type Given = Partial<Parameters<typeof Layout>[0]>;
+
+/** A channel's tabs as saved, or only its chat, and every way one of them is asked for. */
+function channel(id: string) {
+	const element = document.createElement("div");
+	document.body.append(element);
+	root = createRoot(element);
+	const opener: { current?: (tab: Asked) => void } = {};
+	const run = async (open: () => unknown) => {
+		act(() => void open());
+		await settle();
+	};
+	const draw = (given: Given = {}) =>
+		run(() =>
+			root!.render(
+				<Shell>
+					<Layout
+						id={id}
+						name="channel"
+						chat={1}
+						terminals
+						opener={opener}
+						render={(data, uid) => <textarea data-input={uid} defaultValue={data.type} />}
+						{...given}
+					/>
+				</Shell>,
+			)
+		);
+	return {
+		draw,
+		ask: (tab: Asked) => run(() => opener.current!(tab)),
+		review: (path: string) => run(() => openReview(id, path)),
+		watch: (live: number, name: string) =>
+			run(() => host.onRename!({ channel: id, live, name, expires: Date.now() + 60_000 })),
+	};
+}
+
+/** The one tab of this kind: whether it shares the chat's pane, is in front, and has the keyboard. */
+function where(id: string, type: string) {
+	const { state, meta } = read(id);
+	const [uid, ...others] = state.tabs.filter((uid) => meta[uid]!.type === type);
+	expect(others).toEqual([]);
+	const pane = Split.host(state, uid!)!;
+	return {
+		type,
+		pane: pane.tabs.includes("chat") ? "chat's" : "beside",
+		front: pane.active === uid,
+		keyboard: document.activeElement === label(uid!),
+	};
+}
+
+const asks: Asked[] = [{ type: "plan", plan: "p1" }, { type: "work", chat: 2 }, { type: "diff" }];
+
+// Why: each kind of tab has its own place on purpose, and only that place tells a shared opener's
+// callers apart. What opens by itself never takes the keyboard.
+test("each kind of tab opens in its own place with room beside the chat", async () => {
+	for (const asked of asks) {
+		const id = `room-${asked.type}`;
+		const { draw, ask } = channel(id);
+		await draw();
+		await ask(asked);
+		expect(where(id, asked.type)).toEqual({
+			type: asked.type,
+			pane: asked.type === "diff" ? "chat's" : "beside",
+			front: true,
+			keyboard: true,
+		});
+		act(() => root!.unmount());
+	}
+
+	const linked = channel("room-review");
+	await linked.draw();
+	await linked.review(path);
+	expect(where("room-review", "review")).toEqual({ type: "review", pane: "chat's", front: true, keyboard: true });
+	act(() => root!.unmount());
+
+	const watched = channel("room-live");
+	await watched.draw();
+	await watched.watch(7, "Safari");
+	expect(where("room-live", "live")).toEqual({ type: "live", pane: "beside", front: true, keyboard: false });
+	// Its app opened again: the tab follows the app's new window.
+	await watched.watch(8, "Safari");
+	expect(where("room-live", "live")).toEqual({ type: "live", pane: "beside", front: true, keyboard: true });
+	expect(Object.values(read("room-live").meta)).toContainEqual({ type: "live", window: 8, name: "Safari" });
+	act(() => root!.unmount());
+
+	const started = channel("room-started");
+	await started.draw({ reviews: { finished: [] } });
+	await started.draw({ reviews: { newest: reviews.newest, finished: [] } });
+	expect(where("room-started", "review")).toEqual({ type: "review", pane: "beside", front: true, keyboard: false });
+	act(() => root!.unmount());
+
+	const itself = channel("room-itself");
+	await itself.draw();
+	await itself.draw({ plan: "p1", changed: true, work: 1, shells: [{ terminal: "t1" }] });
+	expect(where("room-itself", "plan")).toEqual({ type: "plan", pane: "beside", front: true, keyboard: false });
+	for (const type of ["diff", "work", "terminal"])
+		expect(where("room-itself", type)).toEqual({ type, pane: "chat's", front: false, keyboard: false });
+});
+
+test("each kind of tab opens in its own place in a window with no room for two panes", async () => {
+	box = { width: 780, height: 900 };
+	try {
+		for (const asked of asks) {
+			const id = `one-${asked.type}`;
+			const { draw, ask } = channel(id);
+			await draw();
+			await ask(asked);
+			expect(where(id, asked.type)).toEqual({ type: asked.type, pane: "chat's", front: true, keyboard: true });
+			act(() => root!.unmount());
+		}
+		const itself = channel("one-itself");
+		await itself.draw({ reviews: { finished: [] } });
+		await itself.draw({ plan: "p1", changed: true, work: 1, reviews: { newest: reviews.newest, finished: [] } });
+		for (const type of ["plan", "diff", "work", "review"])
+			expect(where("one-itself", type)).toEqual({ type, pane: "chat's", front: false, keyboard: false });
+	} finally {
+		box = { width: 1600, height: 900 };
+	}
+});
+
+// The narrow layout shows only the pane last used. What a person asks for opens there, in view.
+test("each kind of tab opens in its own place when a narrow window hides the chat's pane", async () => {
+	box = { width: 780, height: 900 };
+	const save = (id: string) => {
+		const api = Split.create(Split.initial("chat"));
+		api.open({ tab: "tab-1", to: { side: "right" } });
+		write(id, api.get(), { "tab-1": { type: "terminal", chat: 1, terminal: "t1" } }, false);
+	};
+	try {
+		for (const asked of asks) {
+			const id = `narrow-${asked.type}`;
+			save(id);
+			const { draw, ask } = channel(id);
+			await draw();
+			expect(document.querySelectorAll("[data-layout-zone]")).toHaveLength(1);
+			await ask(asked);
+			expect(where(id, asked.type)).toEqual({ type: asked.type, pane: "beside", front: true, keyboard: true });
+			act(() => root!.unmount());
+		}
+		save("narrow-itself");
+		const itself = channel("narrow-itself");
+		await itself.draw();
+		await itself.draw({ plan: "p1", changed: true, work: 1 });
+		expect(where("narrow-itself", "plan")).toEqual({ type: "plan", pane: "beside", front: false, keyboard: false });
+		for (const type of ["diff", "work"])
+			expect(where("narrow-itself", type)).toEqual({ type, pane: "chat's", front: false, keyboard: false });
+	} finally {
+		box = { width: 1600, height: 900 };
+	}
+});
+
+test("asking again shows the open tab, at what was asked for, under the person's name", async () => {
+	const api = Split.create(Split.initial("chat"));
+	for (const tab of ["tab-1", "tab-2", "tab-3", "tab-4"]) api.open({ tab, background: true });
+	write("again", api.get(), {
+		"tab-1": { type: "plan", chat: 1, plan: "p1", name: "My plan" },
+		"tab-2": { type: "work", chat: 2, name: "My log" },
+		"tab-3": { type: "diff", chat: 1, name: "My diff" },
+		"tab-4": { type: "review", path, title: "First review", name: "My review" },
+	}, true, { 1: "p1" }, 1);
+	const { draw, ask, review: link } = channel("again");
+	await draw({ plan: "p1", changed: true, work: 1 });
+
+	// The agent's newer plan is shown in the open tab without bringing it forward.
+	await draw({ plan: "p2", changed: true, work: 1 });
+	expect(front("chat")).toBe(true);
+
+	for (const asked of [{ type: "plan", plan: "p3" }, { type: "work" }, { type: "diff" }] satisfies Asked[]) {
+		await ask(asked);
+		expect(where("again", asked.type)).toMatchObject({ front: true, keyboard: true });
+	}
+	await link(path);
+	expect(read("again").meta["tab-4"]).toMatchObject({ title: "First review" });
+	const next = path.replace(review, "01M67KE42FHX345RCRHW57DRQ6");
+	await link(next);
+	expect(read("again").meta).toEqual({
+		chat: { type: "chat" },
+		"tab-1": { type: "plan", chat: 1, plan: "p3", name: "My plan" },
+		"tab-2": { type: "work", name: "My log" },
+		"tab-3": { type: "diff", chat: 1, name: "My diff" },
+		"tab-4": { type: "review", path: next, name: "My review" },
+	});
+});
+
+// Why: a review picked from a pull request's history reaches the tabs while they mount, before
+// anything has subscribed to what they hold. Missed there, its tab opens blank.
+test("a review picked before its channel shows opens when it mounts", async () => {
+	openReviewWhenShown("picked", path);
+	await channel("picked").draw();
+	const { state, meta } = read("picked");
+	const uid = state.tabs.find((uid) => uid !== "chat")!;
+	expect(front(uid)).toBe(true);
+	expect(label(uid).textContent).toBe("Review");
+	expect(input(uid).value).toBe("review");
+	expect(meta[uid]).toEqual({ type: "review", path });
 });
