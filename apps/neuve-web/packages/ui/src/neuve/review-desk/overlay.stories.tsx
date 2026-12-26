@@ -479,7 +479,8 @@ export const LongFileVirtualized: Story = {
       },
       { timeout: 8000 }
     )
-    let scroller = canvasElement.querySelector("diffs-container")!.parentElement!
+    let scroller =
+      canvasElement.querySelector("diffs-container")!.parentElement!
     while (
       !/auto|scroll/.test(getComputedStyle(scroller).overflowY) ||
       scroller.scrollHeight <= scroller.clientHeight
