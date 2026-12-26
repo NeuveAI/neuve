@@ -479,6 +479,25 @@ export const LongFileVirtualized: Story = {
       },
       { timeout: 8000 }
     )
+    let scroller = canvasElement.querySelector("diffs-container")!.parentElement!
+    while (
+      !/auto|scroll/.test(getComputedStyle(scroller).overflowY) ||
+      scroller.scrollHeight <= scroller.clientHeight
+    )
+      scroller = scroller.parentElement!
+    await waitFor(
+      () => {
+        scroller.scrollTop = scroller.scrollHeight
+        const rows = [
+          ...diffRoot(canvasElement)!.querySelectorAll<HTMLElement>(
+            "[data-content] [data-line]"
+          ),
+        ]
+        expect(rows.at(-1)?.dataset.line).toBe("2400")
+        expect(rows.length).toBeLessThan(400)
+      },
+      { timeout: 8000 }
+    )
   },
 }
 
