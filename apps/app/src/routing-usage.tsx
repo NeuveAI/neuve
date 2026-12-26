@@ -2,6 +2,7 @@ import { useId, useMemo, useState } from "react";
 
 import { Button, Popover, PopoverContent, PopoverTrigger, Spinner } from "@ace/ui";
 import { IconChevronRight, IconListFilter, IconRotate, IconX } from "@ace/ui/icons";
+import { recordTime } from "@ace/ui/time";
 import type { RouteDecision, RoutingModel, RoutingUsage, RoutingUsageRow } from "@ace/host/protocol";
 
 import {
@@ -33,8 +34,6 @@ import {
 } from "./routing-data";
 import { Chart, type Series } from "./routing-usage-chart";
 import { Problem, Segmented, Select, Status } from "./settings-layout";
-
-const stamp = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
 const PERIODS: Period[] = [7, 30, 90];
 const MEASURES: { value: Measure; label: string }[] = [
@@ -447,7 +446,7 @@ function Calls({ rows }: { rows: RoutingUsageRow[] }) {
 			{rows.slice(0, count).map((row, index) => (
 				<li key={`${row.at}-${index}`} className="flex flex-col gap-1 py-2">
 					<div className="flex flex-wrap items-baseline gap-x-2">
-						<time dateTime={row.at} className="tabular-nums text-muted-foreground">{stamp.format(new Date(row.at))}</time>
+						<time dateTime={row.at} className="tabular-nums text-muted-foreground">{recordTime(Date.parse(row.at))}</time>
 						<span className="min-w-0 text-foreground">{row.label}</span>
 						<span className="text-muted-foreground">{WORK[row.work]} · {row.workspace}</span>
 						<span className="ml-auto tabular-nums">

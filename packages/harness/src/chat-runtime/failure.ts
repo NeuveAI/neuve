@@ -3,6 +3,7 @@ import {
   signInCommand,
   type RuntimeFailure,
 } from "@neuve/runtime";
+import { accountTime } from "@neuve/runtime/account-wording";
 import type { AssistantMessage, Model, Api } from "@earendil-works/pi-ai";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
@@ -48,18 +49,6 @@ export function terminalText(
     case "CapabilityUnsupported":
       return `The selected account ${failure.account} cannot continue this turn.`;
   }
-}
-
-// Copied from apps/neuve-web/packages/ui/src/neuve/settings/accounts-copy.ts, accountTime.
-function accountTime(value: string, now: number): string {
-  const date = new Date(value);
-  return date.toLocaleTimeString(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-    ...(Math.abs(date.getTime() - now) >= 86_400_000
-      ? { weekday: "short" }
-      : {}),
-  });
 }
 
 function signInText(
