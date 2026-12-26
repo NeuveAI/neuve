@@ -380,6 +380,11 @@ async function watchOnce(session: Session, { after, duration, milliseconds }: Wa
 	}
 }
 
+/** Warns on stderr, since scripts read a new channel's name from stdout. */
+function warnUnsandboxed({ unsandboxed }: catalog.Listing): void {
+	if (unsandboxed) console.error("Warning: Sandboxes aren't available, so this channel's agents run directly on this computer, with your permissions.");
+}
+
 function ago(at: number): string {
 	const minutes = Math.round((Date.now() - at) / 6e4);
 	if (minutes < 1) return "just now";
@@ -639,6 +644,7 @@ async function main(args: string[]) {
 			const model = flags.model ? parseModel(flags.model) : undefined;
 			if (model) await checkModel(model, await hostModels());
 			const record = catalog.create(dir, model, flags.name);
+			warnUnsandboxed(record);
 			return console.log(`${record.name}\t${record.id}`);
 		}
 		case "ls": {
@@ -673,6 +679,7 @@ async function main(args: string[]) {
 				throw usageFailure("ace restore <backup-directory> [--project <dir>] [--name <name>]");
 			}
 			const record = await restore(ref!, { dir: flags.project, name: flags.name });
+			warnUnsandboxed(record);
 			return console.log(`${record.name}\t${record.id}`);
 		}
 		case "import": {
@@ -684,6 +691,7 @@ async function main(args: string[]) {
 				name: flags.name,
 				now: flags.now,
 			});
+			warnUnsandboxed(record);
 			return console.log(`${record.name}\t${record.id}`);
 		}
 		case "routing": {
@@ -971,8 +979,11 @@ async function main(args: string[]) {
 			if (rest.length !== 1) throw usageFailure("ace rename <channel> <name>");
 			await request(record.id, { op: "rename", author: authorFor(record.id), name: rest[0]! });
 			return console.log(`Renamed ${record.name} to ${rest[0]}.`);
-		case "fork":
-			return console.log((await fork(record.id, authorFor())).name);
+		case "fork": {
+			const forked = await fork(record.id, authorFor());
+			warnUnsandboxed(forked);
+			return console.log(forked.name);
+		}
 		case "kill": {
 			const agent = cliAgent(record.id);
 			const work = record.busy ? "stopped its agent's run" : "no agent was working";

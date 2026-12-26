@@ -35,7 +35,7 @@ def available():
         raise ValueError("A non-root x86_64 KVM controller is required")
     for item in ["vmlinuz", "initrd", "root.qcow2"]:
         if not (BUNDLE / item).is_file() or os.access(BUNDLE / item, os.W_OK):
-            raise ValueError(f"Missing or writable guest image component {item}")
+            raise ValueError(f"Missing or writable sandbox image component {item}")
     for path in [QEMU, "/usr/bin/ssh", "/usr/bin/ssh-keygen", "/usr/bin/cp"]:
         if not os.access(path, os.X_OK):
             raise ValueError(f"Missing {path}")
@@ -49,7 +49,7 @@ class InvalidGuest(ValueError):
     """Only a damaged per-chat record may be isolated from the rest of the inventory."""
 
     def __init__(self, path, record, reason="invalid"):
-        super().__init__(f"Cannot verify {path.name}: {reason} {record}. Keep the guest disk for recovery.")
+        super().__init__(f"Cannot verify {path.name}: {reason} {record}. Keep the sandbox disk for recovery.")
 
 
 class ForcedStop(ValueError):
@@ -59,7 +59,7 @@ class ForcedStop(ValueError):
 def identity(name, spec):
     if (not isinstance(spec, dict) or not isinstance(spec.get("channel"), str)
             or type(spec.get("chat")) is not int or not isinstance(spec.get("mounts"), list)):
-        raise ValueError("Invalid guest identity")
+        raise ValueError("Invalid sandbox identity")
     channel = hashlib.sha256(spec["channel"].encode()).hexdigest()[:12]
     if spec.get("name") != name or name != f"neuve-{channel}-{spec['chat']}" or spec.get("memory") != "8G":
         raise ValueError("The VM identity or resources do not match")
@@ -98,11 +98,11 @@ def shares(root, name, spec):
         skills = root.parent / "skills"
         allowed.append((skills, str(skills)))
     if len(mounts) != len(allowed):
-        raise ValueError("Unexpected guest mounts")
+        raise ValueError("Unexpected sandbox mounts")
     for mount, (source, target) in zip(mounts, allowed):
         if (mount != {"source": str(source), "target": target} or source.resolve(strict=True) != source
                 or not source.is_dir() or any(c in target for c in "\t\r\n")):
-            raise ValueError("Unexpected guest share")
+            raise ValueError("Unexpected sandbox share")
     return allowed
 
 
@@ -134,9 +134,9 @@ def agent_disk(path):
     """The disk retains its own init and account database across controller upgrades."""
     spec = machine(path)
     if spec.get("user") != USER:
-        raise ValueError("Incompatible guest disk. Use the previous controller to save and verify drafts before upgrading.")
+        raise ValueError("Incompatible sandbox disk. Use the previous controller to save and verify drafts before upgrading.")
     if not os.access(path / "disk.qcow2", os.R_OK | os.W_OK):
-        raise ValueError("Guest disk inaccessible. Restore access before retrying.")
+        raise ValueError("Sandbox disk inaccessible. Restore access before retrying.")
     return spec
 
 
@@ -240,7 +240,7 @@ def boot(root):
     path = Path.cwd()
     mounts = shares(root, path.name, agent_disk(path))
     if running(path):
-        raise ValueError("Guest already running")
+        raise ValueError("Sandbox already running")
     # Keep the proxy open until cleanup finishes so the launcher cannot race the child's stop.
     with socket.socket(fileno=1) as ssh, stop_log(root, path) as report:
         client, device = socket.socketpair()
@@ -254,7 +254,7 @@ def boot(root):
                 if not select.select([client], [], [], 90)[0] or not client.recv(1, socket.MSG_PEEK):
                     # Retain only bounded, private boot diagnostics. The console closes before any guest command.
                     output = log.recv(65536) if select.select([log], [], [], 1)[0] else b""
-                    raise ValueError(f"Guest did not open its command port. Console: {output[-720:]!r}")
+                    raise ValueError(f"Sandbox did not open its command port. Console: {output[-720:]!r}")
                 socket.send_fds(ssh, [b"\x00"], [client.fileno()])
         except Exception as error:
             try:
@@ -272,7 +272,7 @@ def stop_log(root, path, owner=None):
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_mode & 0o077:
-            raise ValueError("Guest monitor log is not a private file")
+            raise ValueError("Sandbox monitor log is not a private file")
         disk = os.stat("disk.qcow2")
 
         def report(caller, event):
@@ -283,7 +283,7 @@ def stop_log(root, path, owner=None):
                 incident["worker"] = owner
             line = (json.dumps(incident) + "\n").encode()
             if os.write(fd, line) != len(line):
-                raise OSError("Could not record the guest stop")
+                raise OSError("Could not record the sandbox stop")
 
         yield report
     finally:
@@ -296,7 +296,7 @@ def start(root, path, owner):
     worker = os.pidfd_open(owner)
     if (owner != os.getppid() or grant.family != socket.AF_UNIX
             or select.select([grant, worker], [], [], 0)[0]):
-        raise ValueError("The guest has no live worker and agent grant")
+        raise ValueError("The sandbox has no live worker and agent grant")
     available()
     with chdir(path), stop_log(root, path, owner) as report:
         vm = launch(root, path, report)
@@ -345,7 +345,7 @@ def launch(root, path, report):
                            stderr=log, timeout=130, check=True)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
             log.seek(0)
-            message = "Guest boot failed: " + log.read(1024).decode(errors="replace").strip()
+            message = "Sandbox boot failed: " + log.read(1024).decode(errors="replace").strip()
             try:
                 stop(root, path, "launcher", report=report)
             except ForcedStop as forced:
@@ -353,7 +353,7 @@ def launch(root, path, report):
             raise ValueError(message) from error
     vm = process(path)
     if vm is None:
-        raise ValueError("Guest exited during boot")
+        raise ValueError("Sandbox exited during boot")
     return vm
 
 
@@ -383,9 +383,9 @@ def stop(root, path, caller, fd=None, report=None, *, child=None):
             if not select.select([fd], [], [], 5)[0]:
                 signal.pidfd_send_signal(fd, signal.SIGKILL)
                 if not select.select([fd], [], [], 5)[0]:
-                    raise ValueError("Guest failed to stop, retaining its disk")
+                    raise ValueError("Sandbox failed to stop, retaining its disk")
             event = "isolate.stop.forced"
-            raise ForcedStop("Guest needed a forced stop. Keep the guest disk and verify its drafts.")
+            raise ForcedStop("Sandbox needed a forced stop. Keep the sandbox disk and verify its drafts.")
         event = None
     finally:
         if fd is not None:
@@ -405,20 +405,20 @@ def run(argv):
     directory, acceleration, action, *args = argv
     root = Path(directory)
     if acceleration != "kvm" or not root.is_absolute() or root.resolve(strict=True) != root:
-        raise ValueError("Invalid guest runtime or state root")
+        raise ValueError("Invalid sandbox runtime or state root")
     storage = root
     if action == "--storage":
         folder, action, *args = args
         storage = Path(folder)
         if (not storage.is_absolute() or storage.resolve(strict=True) != storage
                 or not storage.is_dir() or storage.stat().st_uid != os.getuid() or storage.stat().st_mode & 0o077):
-            raise ValueError("Invalid private guest storage")
+            raise ValueError("Invalid private sandbox storage")
     guests = storage / "guests"
     if guests.is_symlink():
-        raise ValueError("Invalid guest directory")
+        raise ValueError("Invalid sandbox directory")
     if action == "check":
         if not root.is_dir() or not os.access(root, os.W_OK | os.X_OK):
-            raise ValueError("The controller cannot create its guest state")
+            raise ValueError("The controller cannot create its sandbox state")
         available()
         if guests.is_dir():
             reclaim(guests)
@@ -453,13 +453,13 @@ def run(argv):
         args = args[2:]
     name, *rest = args
     if not NAME.fullmatch(name):
-        raise ValueError("Invalid guest name")
+        raise ValueError("Invalid sandbox name")
     path = guests / name
     if path.resolve() != path:
-        raise ValueError("Invalid guest directory")
+        raise ValueError("Invalid sandbox directory")
     if action == "create":
         if path.exists():
-            raise ValueError("Guest already exists. Keep the existing guest disk.")
+            raise ValueError("Sandbox already exists. Keep the existing sandbox disk.")
         create(root, path, json.loads(rest[0]))
         return
     if not path.is_dir():
@@ -480,11 +480,11 @@ def run(argv):
     elif action == "start":
         owner, = rest
         if running(path):
-            raise ValueError("Guest already running")
+            raise ValueError("Sandbox already running")
         start(root, path, int(owner))
     elif action == "exec":
         if not running(path):
-            raise ValueError("Guest is not running")
+            raise ValueError("Sandbox is not running")
         os.chdir(path)
         # With no control socket the only possible connection attempt runs /usr/bin/false.
         os.execv(SSH[0], SSH + ["-oProxyCommand=false", DESTINATION, prefix + "exec " + shlex.join(rest)])
@@ -495,7 +495,7 @@ def run(argv):
             with staging(guests) as tmp:
                 path.rename(tmp)
     else:
-        raise ValueError("Unknown guest operation")
+        raise ValueError("Unknown sandbox operation")
 
 
 if __name__ == "__main__":

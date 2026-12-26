@@ -48,6 +48,8 @@ export type Listing = {
 	lanes?: string;
 	/** True runs in a sandbox. False records a move that retires both draft refs. Older moves and host-only channels omit it. */
 	isolated?: boolean;
+	/** Created without the sandbox the person had switched on, since the host had no runtime for it. */
+	unsandboxed?: true;
 	/** An external VM store belongs to the channel until its last guest is removed. */
 	vmStore?: string;
 	model?: ModelRef;
@@ -298,7 +300,6 @@ export function draft(project: string, model?: ModelRef, name?: string, hosted?:
 	const { lanesFolder, branchPrefix } = lanePreferences();
 	if (lanesFolder && inside(lanesFolder, existsSync(project) ? realpathSync(project) : project)) throw new Error("Choose a lanes folder outside the project checkout");
 	const vm = vmPreferences();
-	if (!hosted && vm.enabled && !host.isolates) throw new Error("MicroVMs are on but the runtime is unavailable. Restart the workspace or turn off microVMs in General.");
 	const isolated = host.isolates && (host.hosted || vm.enabled !== false);
 	const record: Listing = {
 		version: 2,
@@ -311,6 +312,7 @@ export function draft(project: string, model?: ModelRef, name?: string, hosted?:
 		project,
 		...(lanesFolder ? { lanes: lanesFolder } : {}),
 		...(isolated ? { isolated: true as const, ...(vm.store && !hosted ? { vmStore: vm.store } : {}) } : {}),
+		...(vm.enabled && !isolated && !hosted ? { unsandboxed: true as const } : {}),
 		model,
 		created: Date.now(),
 		...(hosted ? { hosted } : {}),

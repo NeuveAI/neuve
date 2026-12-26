@@ -104,7 +104,7 @@ test("an isolated chat sees the Linux shell and the commands the host answers", 
 	fixture = await Fixture.create({ hostEnvironment: { ...hostEnvironment, isolated: true } });
 	fixture.script(request => {
 		const prompt = getCurrentSystemPrompt(request.messages);
-		expect(prompt).toContain("Linux micro-VM");
+		expect(prompt).toContain("Linux sandbox");
 		expect(prompt).toContain("after each shell call");
 		expect(prompt).toContain("proof record");
 		expect(prompt).toContain("VM runtime");

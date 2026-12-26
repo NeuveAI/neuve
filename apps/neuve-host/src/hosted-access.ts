@@ -55,7 +55,7 @@ function teamPolicy() {
 	} catch {
 		throw new Error("Hosted models are unavailable. Try again later.");
 	}
-	throw new Error("The host has paused microVMs. You can still chat with your team.");
+	throw new Error("The host has paused sandboxes. You can still chat with your team.");
 }
 
 export function hostedModels() {

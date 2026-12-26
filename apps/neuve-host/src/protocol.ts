@@ -39,6 +39,12 @@ export type HostInfo = {
 	version?: string;
 };
 
+/** What creating or forking a channel answers. */
+export type NewChannel = Pick<Listing, "id" | "name" | "project"> & {
+	/** Sandboxes are switched on but the host has no runtime, so the channel's agents run on the host itself. */
+	unsandboxed?: true;
+};
+
 /** A place a channel can move to: "local" for this host, or a hosting service's base URL. */
 export type MoveTarget = { target: string; label: string; place: "local" | "hosted" | "cloud" };
 
@@ -548,7 +554,7 @@ export type HostRequest =
 	 * `compute-stop` checkpoints and stops it.
 	 */
 	| { op: "create"; project: string; name?: string; model?: ModelRef; cloud?: true }
-	/** A new sibling channel seeded from one this host runs, which resolves to its listing. */
+	/** A new sibling channel seeded from one this host runs, which resolves to a `NewChannel`. */
 	| { op: "fork"; channel: string }
 	| { op: "compute-start"; channel: string }
 	| { op: "compute-stop"; channel: string }

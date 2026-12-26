@@ -114,7 +114,7 @@ test.each(["pid", "machine.json"])("a damaged KVM %s blocks its own chat without
 	expect(healthy).toBe("stopped");
 	const call = await set.env(project, 1).exec("false", {}, BACKGROUND_CONTEXT);
 	expect(call.ok).toBe(false);
-	if (!call.ok) expect(call.error.message).toMatch(/guest.*nothing ran.*disk.*operator/i);
+	if (!call.ok) expect(call.error.message).toMatch(/sandbox.*nothing ran.*disk.*operator/i);
 	await expect(set.close()).rejects.toThrow(/chat 1/i);
 	expect(await readFile(join(broken, "disk.qcow2"), "utf8")).toBe("only draft");
 });
@@ -160,7 +160,7 @@ test.each(["verification", "idle", "close", "creation", "creation then idle", "b
 	});
 	expect((await set.env(root, 1).exec("false", {}, BACKGROUND_CONTEXT)).ok).toBe(false);
 	if (budget) expect(refusal).toContain("Storage budget exceeded");
-	else expect(refusal).toContain(stage.startsWith("boot") ? "Guest launch failed" : "Guest kernel verification failed");
+	else expect(refusal).toContain(stage.startsWith("boot") ? "Sandbox launch failed" : "Guest kernel verification failed");
 	if (stage === "boot") expect(refusal).toContain("forced");
 	expect(releases).toBe(immediate ? 1 : 0);
 	if (stage === "budget then idle") {
@@ -349,7 +349,7 @@ test.each(["refused", "timed out"])("a KVM stop that %s cannot produce a clean w
 	const errors: unknown[] = [];
 	await set.close(outcome === "refused" ? 10_000 : 100).catch(error => { errors.push(error); });
 	recordClose(root, errors);
-	expect(() => confirmClose(root, process.pid)).toThrow(/chat 1.*guest disk/i);
+	expect(() => confirmClose(root, process.pid)).toThrow(/chat 1.*sandbox disk/i);
 	expect(events).toContain("isolate.stop.failed");
 	if (outcome === "timed out") expect(events).toContain("isolate.cut");
 });
@@ -430,7 +430,7 @@ test.skipIf(process.platform !== "linux")("a new guest with a shared or missing 
 			if (args.includes("create")) return id;
 			return args[0] === "exec" ? boot : "";
 		});
-		await expect(create).rejects.toThrow("separate guest kernel");
+		await expect(create).rejects.toThrow("sandbox with its own kernel");
 		expect(calls.at(-1)).toEqual(["rm", "--force", id]);
 	}
 });

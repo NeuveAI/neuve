@@ -422,8 +422,8 @@ export function cleanupVms(request: Extract<CleanupRequest, { op: "vm-cleanup" }
 	return cleanupSelected(request, async () => (await inventory()).disks,
 		({ guest: { key, channel, chat } }) => ({ key, label: { channel, chat } }),
 		async ({ guest: { state, chat, key }, record, unmanaged }) => {
-			if (state === "kept") throw new Error("The runtime no longer has this guest. Its files have been kept for recovery.");
-			if (state !== "stopped") throw new Error(`This guest is ${state}.`);
+			if (state === "kept") throw new Error("The runtime no longer has this sandbox. Its files have been kept for recovery.");
+			if (state !== "stopped") throw new Error(`This sandbox is ${state}.`);
 			if (unmanaged) throw new Error("The disk was moved outside Neuve. Its files have been left in place.");
 			return releaseVm(record.id, chat, key, request.action);
 		});

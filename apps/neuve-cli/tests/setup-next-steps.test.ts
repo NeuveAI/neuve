@@ -121,7 +121,7 @@ test.skipIf(prerequisite.skip)(
       `to do   Reviews      choose how reviews run: --route anthropic for an Anthropic API key, --route claude for a Claude subscription, or for ChatGPT: neuve setup${repo} --route openai`,
       ...(process.platform === "linux"
         ? [
-            `skipped Isolates     Chats use host worktrees with your permissions because ${existsSync("/dev/kvm") ? "local Docker has no Kata shim registered as kata" : "KVM is unavailable (/dev/kvm is missing)"}. For micro-VMs see https://github.com/kata-containers/kata-containers/blob/main/docs/installation.md#use-kata-containers-with-docker`,
+            `skipped Isolates     Chats use host worktrees with your permissions because ${existsSync("/dev/kvm") ? "local Docker has no Kata shim registered as kata" : "KVM is unavailable (/dev/kvm is missing)"}. For sandboxes see https://github.com/kata-containers/kata-containers/blob/main/docs/installation.md#use-kata-containers-with-docker`,
           ]
         : []),
       "",
