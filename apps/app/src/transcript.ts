@@ -232,7 +232,7 @@ export function apply(state: Transcript, event: Event): Transcript {
 			const { [event.author]: _, ...typing } = state.typing;
 			// The channel's input that starts the turn after Plan mode turns on is no one's message, and
 			// leaving it out keeps that turn credited to whoever asked for the plan.
-			if (event.system?.kind === "neuve:plan:entered") return { ...state, typing };
+			if (event.system?.kind === "neuve:plan:entered") return { ...state, typing, turn: event.turn };
 			return {
 				...state,
 				typing,
@@ -288,7 +288,7 @@ export function apply(state: Transcript, event: Event): Transcript {
 				...(event.unrun ? { unrun: true } : {}),
 			};
 			const last = state.items.at(-1);
-			if (last?.kind === "reply" && !last.text) {
+			if (last?.kind === "reply" && !last.text && last.turn === event.turn) {
 				return {
 					...state,
 					items: [...state.items.slice(0, -1), { ...last, tools: [...last.tools, tool] }],
