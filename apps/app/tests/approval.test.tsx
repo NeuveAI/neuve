@@ -375,7 +375,7 @@ test("each settled request is drawn once: on its step, or in its own row where i
 	const denied = { kind: "answered", by: "me", at: 6000, decision: "deny" } as const;
 	const asked = (id: string, callId: string, openedAt: number, state: ApprovalRequest["state"] = denied) =>
 		({ ...request(state, id), callId, openedAt }) as ApprovalRequest;
-	const step = (call: string, at: number) => ({ call, name: "runtime_work", args: { kind: "command", input: { command: `/bin/bash -lc ${call}` } }, result: { at, error: false, text: "ran" } });
+	const step = (call: string, at: number) => ({ call, name: "runtime_work", args: { kind: "command", input: { command: `/bin/bash -lc "${call}"` } }, result: { at, error: false, text: "ran" } });
 	const patch = { ...step("work-b", 9000), args: { kind: "file-change", input: { changes: [{ path: "/repo/src/a.ts", kind: "update" }] } } };
 	const items: Item[] = [
 		{ kind: "message", key: "e1", entry: 1, at: 2000, author: "me", text: "go", invoked: true },

@@ -63,9 +63,9 @@ function holdsHidden(value: unknown): boolean {
 	return false;
 }
 
-/** A command on one line, without the shell a runtime wraps it in. */
+/** A command on one line, without the shell and quotes a runtime wraps it in. */
 export function commandLine(command: string) {
-	return visible(command.replace(/^(?:\S*\/)?(?:ba|z)?sh -l?c /, ""));
+	return visible(command.replace(/^(?:\S*\/)?(?:ba|z)?sh -l?c (["']?)([^]*)\1$/, "$2"));
 }
 
 /** Files on one line, each name before its folder so a line cut to fit keeps the name. */
