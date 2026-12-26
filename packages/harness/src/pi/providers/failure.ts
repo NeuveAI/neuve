@@ -23,6 +23,29 @@ import {
 } from "../capture/credential-loss-reserve.ts";
 import { CaptureFailed } from "../capture/types.ts";
 
+/** An assistant message for a call that failed before the provider's stream produced one. */
+export const failedMessage = (
+  model: Model<Api>,
+  message?: string,
+): AssistantMessage => ({
+  role: "assistant",
+  content: [],
+  api: model.api,
+  provider: model.provider,
+  model: model.id,
+  usage: {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 0,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+  },
+  stopReason: "error",
+  ...(message === undefined ? {} : { errorMessage: message }),
+  timestamp: Date.now(),
+});
+
 /** An early EOF on a serving request is an overflow only near the selected model's limit. */
 export function streamEndedNearContextLimit(
   model: Model<Api>,

@@ -1,6 +1,6 @@
 import { preserveUnknown } from "@neuve/records-schema/preserve-unknown";
-import { readData } from "@neuve/records-core";
-import { createHash, randomUUID } from "node:crypto";
+import { readData, sha256Hex } from "@neuve/records-core";
+import { randomUUID } from "node:crypto";
 import {
   closeSync,
   fsyncSync,
@@ -80,44 +80,34 @@ const routeIdentity = (input: Omit<RouteAdmissionInput, "path">) => {
 export const providerAccountKey = (
   input: Omit<RouteAdmissionInput, "path">,
 ): string => {
-  requireDirectRoute(input.route);
-  const identity = routeIdentity(input);
-  return createHash("sha256")
-    .update(
-      JSON.stringify([identity.provider, identity.baseUrl, identity.source]),
-    )
-    .digest("hex");
+  const { provider, baseUrl, source } = routeIdentity(input);
+  return sha256Hex(JSON.stringify([provider, baseUrl, source]));
 };
 
 /** The worker owns this file under its channel lock. No token value enters its bytes. */
 export const openRouteAdmission = (
   input: RouteAdmissionInput,
 ): RouteAdmission => {
-  requireDirectRoute(input.route);
-  const identity = routeIdentity(input);
-  // Keep the original persisted gate identity, independently of the shared capacity identity.
-  const key = createHash("sha256")
-    .update(
-      JSON.stringify([
-        identity.provider,
-        input.route.model,
-        identity.baseUrl,
-        identity.source,
-      ]),
-    )
-    .digest("hex");
-  let until = 0;
-  try {
-    const stored = readData(
-      Deadline,
-      JSON.parse(readFileSync(input.path, "utf8")),
-      { source: input.path },
-    );
-    if (stored.key === key) until = stored.until;
-  } catch (cause) {
-    if (!(cause instanceof Error && "code" in cause && cause.code === "ENOENT"))
+  const { provider, baseUrl, source } = routeIdentity(input);
+  // Persisted deadlines are model-specific even when capacity is shared.
+  const key = sha256Hex(
+    JSON.stringify([provider, input.route.model, baseUrl, source]),
+  );
+  const readStored = (): unknown => {
+    try {
+      return JSON.parse(readFileSync(input.path, "utf8"));
+    } catch (cause) {
+      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+        return undefined;
       throw cause;
-  }
+    }
+  };
+  const initial = readStored();
+  const saved =
+    initial === undefined
+      ? undefined
+      : readData(Deadline, initial, { source: input.path });
+  let until = saved?.key === key ? saved.until : 0;
   let failed = false;
   const requireHealthy = () => {
     if (failed)
@@ -146,27 +136,15 @@ export const openRouteAdmission = (
           retryAfter: parsed !== undefined,
         });
       if (parsed === undefined) return;
-      const next = Math.ceil(parsed);
-      if (next <= until || next <= Date.now()) return;
-      until = next;
+      const deadline = Math.ceil(parsed);
+      if (deadline <= until || deadline <= Date.now()) return;
+      until = deadline;
       const temporary = `${input.path}.${randomUUID()}.partial`;
       try {
         const fd = openSync(temporary, "wx", 0o600);
         try {
           const next = { version: 1, key, until };
-          const stored = (() => {
-            try {
-              return JSON.parse(readFileSync(input.path, "utf8")) as unknown;
-            } catch (error) {
-              if (!(
-                error instanceof Error &&
-                "code" in error &&
-                error.code === "ENOENT"
-              ))
-                throw error;
-              return undefined;
-            }
-          })();
+          const stored = readStored();
           writeFileSync(
             fd,
             JSON.stringify(

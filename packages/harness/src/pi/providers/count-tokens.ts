@@ -21,6 +21,7 @@ import { rememberEphemeralCredentials } from "../capture/safety.ts";
 import {
   refusalEvidence,
   historicalEvidence,
+  markExposed,
   type CredentialCapture,
 } from "./credential-evidence.ts";
 import { readRefusal } from "./response-observer.ts";
@@ -145,15 +146,7 @@ export const createCountTokens = (options: CountTokensOptions) => {
         const historical = await historicalEvidence(
           evidence.body,
           options.credentialInspection,
-          (epochs) => {
-            for (const epoch of epochs)
-              options.capture({
-                type: "credential.guard",
-                scope: { runId: options.runId },
-                callId: epoch,
-                status: "exposed",
-              });
-          },
+          markExposed(options.capture, options.runId),
           signal,
         );
         if (historical.exposedEpochs.length > 0) {
