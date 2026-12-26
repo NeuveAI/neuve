@@ -221,7 +221,7 @@ const listedFilesExist = {
  *
  * @type {import("eslint").Linter.Config}
  */
-const stateRule = {
+export const stateRule = {
   files: ["**/*.{js,jsx,cjs,mjs,ts,tsx,cts,mts}"],
   plugins: { "neuve-state": { rules: { "no-react-state": noReactState } } },
   linterOptions: { noInlineConfig: true },

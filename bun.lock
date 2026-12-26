@@ -13,6 +13,7 @@
         "@microsoft/api-extractor": "7.59.1",
         "@types/bun": "1.4.4",
         "@typescript/native-preview": "7.0.0-dev.20260304.1",
+        "eslint": "10.11.0",
         "prettier": "3.9.6",
         "typescript": "7.0.2",
       },
