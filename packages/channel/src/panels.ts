@@ -1,6 +1,6 @@
 import { Type } from "@earendil-works/pi-ai";
 import { defineDoc, defineExtension, defineTool, type ToolExecutionResult, type Tx } from "@earendil-works/pi-durable";
-import { applyChange, interfaceVersion, stateOps, type Json, type Panel, type RequestedChange } from "./panel-change";
+import { applyChange, interfaceChanges, stateOps, type Json, type Panel, type RequestedChange } from "./panel-change";
 import { CANVAS_TOOL } from "./protocol";
 
 declare const crypto: { randomUUID(): string };
@@ -48,15 +48,15 @@ const parameters = Type.Object({
 	change: Type.Optional(Type.Object({
 		text: Type.String({ description: "What changed and any new value, briefly in past tense." }),
 		ops: Type.Optional(Type.Array(Type.Object({
-			path: Type.Array(Type.String(), { description: "The keys that lead to the value." }),
+			path: Type.Array(Type.String(), { description: "Keys to the value." }),
 			now: Type.Optional(Type.Unsafe<Json>({ description: "The new value." })),
 		}, { additionalProperties: false }), { description: "The values to set, in order." })),
 		part: Type.Optional(Type.String({ description: "The data-part this change is about. Your pointer shows there." })),
 	}, { additionalProperties: false, description: "One change, listed under your name." })),
 }, { additionalProperties: false });
 
-/** What an agent is told of a canvas. `seen` names the version, and gives the source, of an interface the agent knows; a value change leaves it out. */
-function told({ id, title, state }: Panel, seen: { version?: string; source?: string } = {}) {
+/** What an agent is told of a canvas. `seen` is what it now knows of the interface; a value change, which shows it none, names no version. */
+function told({ id, title, state }: Panel, seen: { version?: string; source?: string; changes?: string[] } = {}) {
 	return JSON.stringify({ id, title, ...seen, state });
 }
 
@@ -74,7 +74,7 @@ export function canvasTool(point: (author: string, panel: string, part: string) 
 		name: "neuve-panels",
 		tools: [defineTool({
 			name: CANVAS_TOOL,
-			description: "Build a live canvas: a small interactive interface beside this chat where people and you change the same values. Use it when someone asks to see, try or play with how something behaves, or to explore an idea as an interface or prototype. Build the canvas instead of describing the behaviour in text or writing an HTML file. Leave it out when they ask about the code itself, such as what it does or how two parts of it differ, or for a change to their project. Send title and source without id to create, id alone to read the interface and values, or id and change to set values. To replace the interface, edit the current one: send id, source, the version this tool last gave you and, in change.text, what you changed; the values stay. In replies, use its title.",
+			description: "Build a live canvas: a small interactive interface beside this chat where people and you change the same values. Use it when someone asks to see, try or play with how something behaves, or to explore an idea as an interface or prototype. Build the canvas instead of describing the behaviour in text or writing an HTML file. Leave it out when they ask about the code itself, such as what it does or how two parts of it differ, or for a change to their project. Send title and source without id to create, id alone to read the interface and values, or id and change to set values. To replace the interface, edit the current one, leaving out what was undone: send id, source, the version this tool last gave you and, in change.text, what you changed; the values stay. In replies, use its title.",
 			parameters,
 			async execute({ id, version, title, source, state, change }, api, context) {
 				const chat = api.conversationId;
@@ -87,23 +87,23 @@ export function canvasTool(point: (author: string, panel: string, part: string) 
 							source, state: state ?? {}, changes: [],
 						};
 						(await tx.doc(PanelsDoc)).panels[panel.id] = panel;
-						return success(told(panel, { version: interfaceVersion(panel) }));
+						return success(told(panel, { version: panel.id }));
 					}
 					const panel = await findPanel(tx, id);
 					if (!panel) return refuse(unknownCanvas);
-					const current = { version: interfaceVersion(panel), source: panel.source };
+					const changes = interfaceChanges(panel);
+					const current = { version: changes.at(-1)?.id ?? panel.id, source: panel.source, changes: changes.map(change => change.text) };
 					if (source !== undefined) {
-						if (version !== current.version) {
-							return refuse(`The interface has changed since the version you started from, so nothing was recorded; make your change to the current one below and send it with its version.\n${told(panel, current)}`);
-						}
+						if (version !== current.version) return refuse(`The interface has changed since the version you started from, so nothing was recorded; make your change to the current one below and send it with its version.\n${told(panel, current)}`);
 						if (!change) return refuse("Say what you changed in change.text when you replace the interface.");
 					}
 					if (!change) return success(told(panel, current));
-					changePanel(panel, by, crypto.randomUUID(), {
+					const next = crypto.randomUUID();
+					changePanel(panel, by, next, {
 						text: change.text,
 						ops: [...stateOps(change.ops ?? []), ...(source === undefined ? [] : [{ path: ["source"], now: source }])],
 					});
-					return success(source === undefined ? told(panel) : told(panel, { version: interfaceVersion(panel) }));
+					return success(told(panel, source === undefined ? {} : { version: next }));
 				}, context);
 				if (!result.isError && id !== undefined && change?.part !== undefined) point(by, id, change.part);
 				return result;
