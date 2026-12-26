@@ -54,6 +54,8 @@ stateDiagram-v2
 
 | Behaviour | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- |
+| A comment stays with the passage selected in the rendered plan | A revision marks the passage changed, removed or ambiguous. A duplicated passage never takes over the comment. The open comment control stays visible while scrolling | [Anchor tests](../../../packages/review-rules/tests/file-lines-anchor.test.ts) exercise edits and repeated lines | [Plan comments](../../../packages/ui/src/components/plan/plan-comments.tsx) |
+| Send delivers comments only to the drafting chat | A reply follows its queued parent. If the parent is unsent, hold the reply until the author sends the comment. Show a delivery message only on failure | [Delivery tests](../../../packages/channel/tests/plan-comments.test.ts) cover retries, held replies and their order | [Plan comment delivery](../../../packages/channel/src/plan-comments.ts) |
 | Only a person approves a plan, and only the text they read | The plan reads "approved" in `ace watch` | [`plans.test.ts`]: "plan approvals are versioned, human-only, idempotent and confined to the chat" | `approve` in [`plan.ts`]; [`channel.ts`] |
 | Plan mode starts only with the person's agreement, after the current turn | "Plan mode will start after this turn." | [`plan-mode.test.ts`]: "Plan mode follows the person's response of %s" | `reconcilePlanEntry` in [`plan-mode.ts`] |
 | A planning chat and the chats it started cannot write files | The write is refused | [`plan-mode.test.ts`]: "the plan tool guard refuses writes in the planning chat and its child" | `planTools` in [`plan-mode.ts`] |
