@@ -12,13 +12,12 @@ import "./styles.css";
 
 import { ApprovalCard } from "./approval";
 import { approvalView } from "./approval-card";
-import { fixture, KINDS, PROBES, T } from "./approval.fixtures";
+import { fixture, KINDS, PROBES } from "./approval.fixtures";
 
 const params = new URLSearchParams(location.search);
 document.documentElement.classList.toggle("dark", params.get("theme") === "dark");
 
 const USER = "vinicius@example.com";
-const name = (author: string) => author === USER ? "you" : author.split("@")[0]!;
 
 const STATES: { label: string; state: ApprovalRequest["state"]; error?: string; mayAnswer?: boolean; sending?: "allow"; unreadable?: true }[] = [
 	{ label: "Waiting", state: { kind: "open" } },
@@ -26,13 +25,6 @@ const STATES: { label: string; state: ApprovalRequest["state"]; error?: string; 
 	{ label: "Refused", state: { kind: "open" }, error: "This request closed when its turn ended." },
 	{ label: "May not answer", state: { kind: "open" }, mayAnswer: false },
 	{ label: "Can't be read", state: { kind: "open" }, unreadable: true },
-	{ label: "Allowed", state: { kind: "answered", by: USER, at: T + 60_000, decision: "allow" } },
-	{ label: "Denied", state: { kind: "answered", by: "alice@example.com", at: T + 60_000, decision: "deny" } },
-	{ label: "Turn ended", state: { kind: "closed", reason: "turn-ended" } },
-	{ label: "Withdrawn before an answer", state: { kind: "closed", reason: "runtime-resolved" } },
-	{ label: "Stopped", state: { kind: "closed", reason: "stopped" } },
-	{ label: "Restarted", state: { kind: "closed", reason: "restarted" } },
-	{ label: "Message instead", state: { kind: "closed", reason: "message", by: USER } },
 ];
 
 const request = (kind: number, state: ApprovalRequest["state"], id = `${kind}`) => fixture(KINDS[kind]!, state, id);
@@ -57,8 +49,9 @@ function Grid() {
 			{cells.map(({ label, index, value }) => (
 				<Column key={label} label={label}>
 					<ApprovalCard
-						view={approvalView({ ...request(index, value.state), ...(value.unreadable && { asked: { kind: "unrecognised" }, unreadable: true }) } as ApprovalRequest, name)}
+						view={approvalView({ ...request(index, value.state), ...(value.unreadable && { asked: { kind: "unrecognised" }, unreadable: true }) } as ApprovalRequest)}
 						mayAnswer={value.mayAnswer ?? true}
+						owner={USER}
 						sending={value.sending}
 						error={value.error}
 						answer={() => {}}
@@ -76,8 +69,9 @@ function Probes() {
 			{PROBES.map((value) => (
 				<Column key={value.label} label={value.label}>
 					<ApprovalCard
-						view={approvalView(fixture(value), name)}
+						view={approvalView(fixture(value))}
 						mayAnswer
+						owner={USER}
 						answer={() => {}}
 					/>
 				</Column>
@@ -86,7 +80,7 @@ function Probes() {
 	);
 }
 
-/** Two requests for one call; the channel sends the first's answer after a delay and refuses the second. */
+/** Two requests for one call; the first leaves once the channel says it was answered, and the second is refused. */
 function Live() {
 	const [requests, setRequests] = useState([request(0, { kind: "open" }, "a"), request(3, { kind: "open" }, "b")]);
 	const [sending, setSending] = useState<Record<string, "allow" | "deny" | undefined>>({});
@@ -99,11 +93,7 @@ function Live() {
 				setSending((value) => ({ ...value, [id]: undefined }));
 				return setErrors((value) => ({ ...value, [id]: "This request closed when its turn ended." }));
 			}
-			setRequests((list) =>
-				list.map((value) => value.requestId === id
-						? ({ ...value, state: { kind: "answered", by: USER, at: Date.now(), decision } }) as ApprovalRequest
-						: value)
-			);
+			setRequests((list) => list.filter((value) => value.requestId !== id));
 		}, 900);
 	};
 	return (
@@ -111,9 +101,10 @@ function Live() {
 			{requests.map((value) => (
 				<ApprovalCard
 					key={value.requestId}
-					view={approvalView(value, name)}
+					view={approvalView(value)}
 					mayAnswer
-					sending={value.state.kind === "open" ? sending[value.requestId] : undefined}
+					owner={USER}
+					sending={sending[value.requestId]}
 					error={errors[value.requestId]}
 					answer={(decision) => answer(value.requestId, decision)}
 				/>

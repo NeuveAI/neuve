@@ -16,7 +16,7 @@ import { AgentAsks } from "./agent-asks";
 import { origin } from "./address";
 import { useAgentAvatar } from "./agent-avatar";
 import { Approval } from "./approval";
-import { approvalView, shownApprovals } from "./approval-card";
+import { approvalView, withRequests } from "./approval-card";
 import { isAgentAlias } from "./agent-mention";
 import { agentAuthor, agentAuthors, agentName, buildBranches, buildCards, mentionName, readOnly } from "./build-card";
 import { Checks } from "./checks";
@@ -182,11 +182,18 @@ export function Conversation(
 		[started],
 	);
 	const approvals = useMemo(
+		() => transcript.approvals.flatMap((request) => request.state.kind === "open" ? [approvalView(request)] : []),
+		[transcript.approvals],
+	);
+	const drawn = useMemo(
 		() =>
-			shownApprovals(transcript.approvals, transcript.items, transcript.older).map((request) =>
-				approvalView(request, (author) => author === user ? "you" : names[author] || unnamed(author))
+			withRequests(
+				transcript.items,
+				transcript.approvals,
+				(author, label) => author === user ? "you" : names[author] || label || unnamed(author),
+				transcript.older,
 			),
-		[transcript.approvals, transcript.items, transcript.older, user, names],
+		[transcript.items, transcript.approvals, transcript.older, user, names],
 	);
 	const sends = useMemo(() => commentSends(transcript.planComments), [transcript.planComments]);
 	const said = useMemo(
@@ -197,7 +204,7 @@ export function Conversation(
 		() =>
 			withCards(
 				toEvents(
-					transcript.items,
+					drawn,
 					channel.id,
 					transcript.busy,
 					{
@@ -217,7 +224,7 @@ export function Conversation(
 					own,
 					origin,
 				),
-				transcript.items,
+				drawn,
 				reviews,
 				plans,
 				channel.id,
@@ -226,7 +233,7 @@ export function Conversation(
 				builds,
 			),
 		[
-			transcript.items,
+			drawn,
 			channel.id,
 			transcript.busy,
 			transcript.draft,
@@ -608,6 +615,7 @@ export function Conversation(
 								user={user}
 								view={view}
 								mayAnswer={mayAsk}
+								owner={names[channel.owner] || unnamed(channel.owner)}
 							/>
 						))}
 					</div>

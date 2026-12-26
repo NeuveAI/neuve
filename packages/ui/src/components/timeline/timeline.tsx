@@ -310,7 +310,7 @@ function AgentWorkingItemView(
 ) {
 	let b = blocks.get(item.id) || [];
 	let delay = live ? `${Math.min(index, 4) * 45}ms` : undefined;
-	if (item.type === "text") {
+	if (item.type === "text" || !item.summary) {
 		return (
 			<div
 				className={cn("flex flex-col", live && "timeline-stream-in")}
@@ -345,7 +345,7 @@ function AgentWorkingItemView(
 			>
 				<Icon className="size-4 shrink-0" />
 				<span className="min-w-0 truncate">{label}</span>
-				{item.caption && (
+				{item.caption && item.summary && (
 					<span className="shrink-0 text-xs text-muted-foreground/70">{item.summary}</span>
 				)}
 				<IconChevronDownMicro
@@ -436,7 +436,10 @@ function AgentWorkingContextView(
 						className={cn("flex min-w-0 items-center gap-1.5", turn.recap && "text-xs")}
 						style={{ blockSize: WORKING_SUMMARY_HEIGHT }}
 					>
-						<span className="min-w-0 truncate">{turn.summary}</span>
+						{turn.summary && (
+							<span className="min-w-0 truncate">{turn.answers ? `${turn.summary},` : turn.summary}</span>
+						)}
+						{turn.answers && <span className="shrink-0 text-foreground">{turn.answers}</span>}
 						<IconChevronDownMicro
 							className={cn(
 								"size-3 shrink-0 origin-center rotate-0 transition-[rotate] duration-200 ease-out motion-reduce:transition-none",
@@ -450,7 +453,7 @@ function AgentWorkingContextView(
 				<div
 					id={panel}
 					role={collapsed ? "region" : undefined}
-					aria-label={collapsed ? turn.recap || turn.summary : undefined}
+					aria-label={collapsed ? turn.recap || turn.summary || turn.answers : undefined}
 					className={cn(
 						"flex min-w-0 flex-col",
 						collapsed && (settling ? "timeline-working-rollup-out" : "timeline-working-rollup-in"),

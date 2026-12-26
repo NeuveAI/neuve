@@ -4,13 +4,17 @@ import { cached, highlight } from "../../lib/highlighter";
 import { iconFor } from "../../lib/tool-icon";
 import { cn } from "../../lib/utils";
 import { Button } from "../../ui/button";
-import { SMALL_CODE_FONT, SMALL_LINE_HEIGHT } from "./constants";
+import { SMALL_CODE_FONT, SMALL_FONT, SMALL_LINE_HEIGHT } from "./constants";
 import { useToolContext } from "./tool-context";
 import {
 	agentPreview,
+	answers,
+	answersHeight,
+	failed,
 	isSubagent,
 	language,
 	loadingStatus,
+	NAME_INDENT,
 	RESULT_PAD_X,
 	RESULT_PAD_Y,
 	ROW_HEIGHT,
@@ -24,7 +28,7 @@ import "./tool.css";
 type HighlightState = { source: string; lang?: string; html: string };
 
 function ToolView(
-	{ data, expanded, settling, height, clipped, diff, images, width }: {
+	{ data, expanded, settling, height, clipped, diff, images, requests, width }: {
 		data: ToolData;
 		expanded: boolean;
 		settling: boolean;
@@ -32,17 +36,27 @@ function ToolView(
 		clipped: boolean;
 		diff?: Block;
 		images?: Block;
+		requests?: Block;
 		width: number;
 	},
 ) {
 	let preview = agentPreview(data);
 	let subagent = isSubagent(data);
-	let open = expanded && Boolean(data.result || preview || images);
-	let total = ROW_HEIGHT + (open ? height + (images?.measure(width).height || 0) : 0);
+	let open = expanded && Boolean(data.result || preview || images || requests);
+	let below = answersHeight(data, width);
+	let total = ROW_HEIGHT + below
+		+ (open
+			? height + (images?.measure(width).height || 0) + (requests?.measure(width).height || 0)
+			: 0);
 
 	return (
 		<div className="overflow-hidden [--focus-offset:-2px]" style={{ blockSize: total }}>
-			<ToolHeader data={data} expanded={expanded} settling={settling} open={open} />
+			<ToolHeader data={data} expanded={expanded} settling={settling} open={open} below={below} />
+			{open && requests && (
+				<div className={settling ? "tool-result-expand-out" : "tool-result-expand-in"}>
+					{requests.render(width)}
+				</div>
+			)}
 			{open && height > 0 && (
 				subagent && preview
 					? <ToolAgentResult data={data} height={height} settling={settling} />
@@ -69,7 +83,7 @@ function ToolView(
 
 function headerClass(interactive: boolean, open: boolean, error: boolean) {
 	return cn(
-		"flex items-center gap-1.5 border-x border-t border-transparent px-1.5 text-left text-sm text-muted-foreground transition-[background-color,border-color,color] duration-150 ease-out contain-strict",
+		"flex flex-col border-x border-t border-transparent px-1.5 text-left text-sm text-muted-foreground transition-[background-color,border-color,color] duration-150 ease-out contain-strict",
 		interactive
 			&& (
 				error
@@ -83,56 +97,79 @@ function headerClass(interactive: boolean, open: boolean, error: boolean) {
 }
 
 function ToolLabel(
-	{ data, expanded, settling, interactive }: {
+	{ data, expanded, settling, interactive, below }: {
 		data: ToolData;
 		expanded: boolean;
 		settling: boolean;
 		interactive: boolean;
+		below: number;
 	},
 ) {
 	let Icon = iconFor(isSubagent(data) ? "subagent" : data.name);
 	let title = titleFor(data);
 	let loading = loadingStatus(data.status) || data.agent?.status === "pending"
 		|| data.agent?.status === "running";
-	let error = data.status === "error" || data.agent?.status === "error";
+	let error = failed(data);
+	let answered = answers(data);
 	return (
 		<>
-			<Icon className="size-4 text-muted-foreground shrink-0" />
-			<span className={cn("min-w-0 truncate", loading && "text-shimmer")}>{title}</span>
-			<span className="flex size-3 shrink-0 items-center justify-center">
-				{interactive && (
-					<IconChevronRightMicro
-						className={cn(
-							"size-3 shrink-0 origin-center rotate-0 text-muted-foreground transition-[rotate] duration-200 ease-out motion-reduce:transition-none",
-							expanded && !settling && "rotate-90",
-						)}
+			<span className="flex w-full shrink-0 items-center gap-1.5" style={{ blockSize: ROW_HEIGHT - 1 }}>
+				<Icon className="size-4 text-muted-foreground shrink-0" />
+				<span className={cn("min-w-0 truncate", loading && "text-shimmer")}>{title}</span>
+				<span className="flex size-3 shrink-0 items-center justify-center">
+					{interactive && (
+						<IconChevronRightMicro
+							className={cn(
+								"size-3 shrink-0 origin-center rotate-0 text-muted-foreground transition-[rotate] duration-200 ease-out motion-reduce:transition-none",
+								expanded && !settling && "rotate-90",
+							)}
+						/>
+					)}
+				</span>
+				{answered && !below && (
+					<span className="ml-auto shrink-0 pl-2 text-xs text-foreground">{answered}</span>
+				)}
+				{error && (
+					<IconCircleX
+						aria-label="error"
+						className={cn("size-3.5 shrink-0 text-destructive", (!answered || below) && "ml-auto")}
 					/>
 				)}
 			</span>
-			{error && (
-				<IconCircleX
-					aria-label="error"
-					className="ml-auto size-3.5 shrink-0 text-destructive"
-				/>
+			{below > 0 && (
+				<span
+					className="text-foreground"
+					style={{
+						font: SMALL_FONT,
+						lineHeight: `${SMALL_LINE_HEIGHT}px`,
+						marginInlineStart: NAME_INDENT - 7,
+						marginInlineEnd: RESULT_PAD_X - 7,
+					}}
+				>
+					{answered}
+				</span>
 			)}
 		</>
 	);
 }
 
 function ToolHeader(
-	{ data, expanded, settling, open }: {
+	{ data, expanded, settling, open, below }: {
 		data: ToolData;
 		expanded: boolean;
 		settling: boolean;
 		open: boolean;
+		below: number;
 	},
 ) {
 	let context = useToolContext();
 	let toggle = context?.toggle;
 	let preview = agentPreview(data);
-	let interactive = Boolean((data.result || preview || data.images?.length) && toggle);
-	let title = titleFor(data);
-	let error = data.status === "error" || data.agent?.status === "error";
+	let interactive = Boolean(
+		(data.result || preview || data.images?.length || data.requests?.length) && toggle,
+	);
+	let title = [titleFor(data), answers(data)].filter(Boolean).join(", ");
+	let error = failed(data);
 	let cls = headerClass(interactive, open, error);
 
 	return (
@@ -146,26 +183,28 @@ function ToolHeader(
 						aria-expanded={expanded && !settling}
 						aria-label={title}
 						className={cls}
-						style={{ inlineSize: "100%", blockSize: ROW_HEIGHT, ...TOOL_TEXT_FONT }}
+						style={{ inlineSize: "100%", blockSize: ROW_HEIGHT + below, ...TOOL_TEXT_FONT }}
 					>
 						<ToolLabel
 							data={data}
 							expanded={expanded}
 							settling={settling}
 							interactive={interactive}
+							below={below}
 						/>
 					</button>
 				)
 				: (
 					<div
 						className={cls}
-						style={{ inlineSize: "100%", blockSize: ROW_HEIGHT, ...TOOL_TEXT_FONT }}
+						style={{ inlineSize: "100%", blockSize: ROW_HEIGHT + below, ...TOOL_TEXT_FONT }}
 					>
 						<ToolLabel
 							data={data}
 							expanded={expanded}
 							settling={settling}
 							interactive={interactive}
+							below={below}
 						/>
 					</div>
 				)}

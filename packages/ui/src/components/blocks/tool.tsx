@@ -1,17 +1,25 @@
+import { layoutWithLines, prepareWithSegments } from "@chenglou/pretext";
+import { Fragment } from "react";
+
 import type { Block } from "../../lib/block";
+import { cn } from "../../lib/utils";
+import { CODE_FONT, CODE_LINE_HEIGHT } from "./constants";
 import { image as imageBlock } from "./image";
-import { RESULT_PAD_X, RESULT_PAD_Y, resultFrame, ROW_HEIGHT, type ToolData } from "./tool-layout";
+import { Wrap } from "./text";
+import { answersHeight, RESULT_PAD_X, RESULT_PAD_Y, resultFrame, ROW_HEIGHT, type ToolData } from "./tool-layout";
 import { ToolView } from "./tool-view";
 
 /** Tool call block. Fixed height when collapsed, expands to show result. */
 function tool(data: ToolData, expanded = false, resultExpanded = false, settling = false): Block {
 	let images = expanded || settling ? imageResult(data) : undefined;
+	let requests = expanded || settling ? requestText(data) : undefined;
 	return {
 		key: `tool:${data.id}`,
 		measure(width) {
 			let result = resultFrame(data, expanded, resultExpanded, width);
-			let h = ROW_HEIGHT;
+			let h = ROW_HEIGHT + answersHeight(data, width);
 			if (expanded && result.height > 0) h += result.height;
+			if (expanded && requests) h += requests.measure(width).height;
 			if (expanded && images) h += images.measure(width).height;
 			return { height: h, fit: width };
 		},
@@ -26,9 +34,66 @@ function tool(data: ToolData, expanded = false, resultExpanded = false, settling
 					clipped={result.clipped}
 					diff={result.diff}
 					images={images}
+					requests={requests}
 					width={width}
 				/>
 			);
+		},
+	};
+}
+
+/** Each permission request about the call, in full, its long lines wrapped. */
+function requestText(data: ToolData): Block | undefined {
+	if (!data.requests?.length) return;
+	let blocks = data.requests.map(({ text }) => wrapped(text));
+	let last = !data.result && !data.images?.length;
+	return {
+		measure: (width) => ({
+			height: blocks.reduce((sum, block) => sum + block.measure(width).height, 0),
+			fit: width,
+		}),
+		render: (width) =>
+			blocks.map((block, index) => (
+				<div
+					key={index}
+					className={cn(
+						"content box-border overflow-hidden border-x border-b border-border bg-code text-foreground",
+						last && index === blocks.length - 1 && "rounded-b-md",
+					)}
+					style={{
+						blockSize: block.measure(width).height,
+						padding: `${RESULT_PAD_Y}px ${RESULT_PAD_X}px`,
+						font: CODE_FONT,
+						lineHeight: `${CODE_LINE_HEIGHT}px`,
+						whiteSpace: "pre",
+					}}
+				>
+					{block.render(width)}
+				</div>
+			)),
+	};
+}
+
+/** Plain text broken where it was measured to break; copying it leaves those breaks out. */
+function wrapped(text: string): Block {
+	let prepared = prepareWithSegments(text, CODE_FONT, { whiteSpace: "pre-wrap" });
+	let wrap = (width: number) => layoutWithLines(prepared, width - RESULT_PAD_X * 2 - 2, CODE_LINE_HEIGHT);
+	return {
+		measure: (width) => ({ height: wrap(width).height + RESULT_PAD_Y * 2 + 1, fit: width }),
+		render(width) {
+			let at = 0;
+			return wrap(width).lines.map((line, index) => {
+				let start = at;
+				at += line.text.length;
+				let hard = text[at] === "\n";
+				if (hard) at++;
+				return (
+					<Fragment key={index}>
+						{text.slice(start, at)}
+						{!hard && at < text.length && <Wrap />}
+					</Fragment>
+				);
+			});
 		},
 	};
 }

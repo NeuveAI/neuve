@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { Button, Code, Diff, patchFile, RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, StatePill } from "@ace/ui";
+import { Button, Code, Diff, patchFile, RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead } from "@ace/ui";
 
 import type { ApprovalCardView } from "./approval-card";
 import { host } from "./host";
@@ -25,12 +25,6 @@ async function answerApproval(
 	}
 }
 
-const SETTLED = {
-	allowed: ["success", "Allowed"],
-	denied: ["destructive", "Denied"],
-	closed: ["muted", "Closed"],
-} as const;
-
 const CODE =
 	"rounded-md border border-border bg-code px-2.5 py-2 text-xs leading-[18px] [&_pre]:!whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere]";
 
@@ -43,33 +37,18 @@ function Change({ patch }: { patch: string }) {
 }
 
 /**
- * One request's card. `sending` and `error` belong to this request's own answer; `requester` names
+ * One open request's card. Someone who may not answer reads that it waits for `owner`. `sending` and `error` belong to this request's own answer; `requester` names
  * a plan's agent whose request shows in the chat that planned it.
  */
-export function ApprovalCard({ view, mayAnswer, sending, error, answer, requester }: {
+export function ApprovalCard({ view, mayAnswer, owner, sending, error, answer, requester }: {
 	view: ApprovalCardView;
 	mayAnswer: boolean;
+	owner: string;
 	sending?: Decision;
 	error?: string;
 	answer: (decision: Decision) => void;
 	requester?: string;
 }) {
-	if (view.state !== "open") {
-		const [tone, label] = SETTLED[view.state];
-		return (
-			<RequestCard aria-label={`${view.title}, ${label}`} className="mb-2 overflow-hidden">
-				<RequestCardHead
-					title={
-						<>
-							<span className="min-w-0 [overflow-wrap:anywhere]">{view.title}</span>
-							<StatePill tone={tone}>{label}</StatePill>
-						</>
-					}
-					meta={view.meta}
-				/>
-			</RequestCard>
-		);
-	}
 	return (
 		<RequestCard aria-label={view.title} className="mb-2 overflow-hidden">
 			<RequestCardHead
@@ -114,6 +93,11 @@ export function ApprovalCard({ view, mayAnswer, sending, error, answer, requeste
 					<Code className={`${CODE} mt-1`} source={view.details} language="json" />
 				</details>
 			</RequestCardBody>
+			{!mayAnswer && (
+				<RequestCardFooter>
+					<p className="text-xs">Waiting for {owner} to answer</p>
+				</RequestCardFooter>
+			)}
 			{mayAnswer && (
 				<RequestCardFooter className="items-center justify-between gap-3">
 					<p role={error ? "alert" : undefined} className="min-w-0 text-xs text-muted-foreground">{error}</p>
@@ -148,12 +132,13 @@ export function ApprovalCard({ view, mayAnswer, sending, error, answer, requeste
  * Answers one request. After a sent answer the buttons stay disabled until the channel's event
  * changes the request; a refusal shows its reason and lets the person answer again.
  */
-export function Approval({ channel, chat, user, view, mayAnswer, requester }: {
+export function Approval({ channel, chat, user, view, mayAnswer, owner, requester }: {
 	channel: string;
 	chat: number;
 	user: string;
 	view: ApprovalCardView;
 	mayAnswer: boolean;
+	owner: string;
 	requester?: string;
 }) {
 	const [sending, setSending] = useState<Decision>();
@@ -163,6 +148,7 @@ export function Approval({ channel, chat, user, view, mayAnswer, requester }: {
 			view={view}
 			requester={requester}
 			mayAnswer={mayAnswer}
+			owner={owner}
 			sending={sending}
 			error={error}
 			answer={(decision) => {

@@ -21,6 +21,7 @@ import type {
 import type { ReviewCard } from "@ace/channel/review-cards";
 import { DISCONNECTED } from "@ace/host/gateway-client";
 import { CHANNEL_CLOSED, type ChannelInfo, type Event } from "@ace/host/protocol";
+import type { Tool as Step } from "@ace/ui";
 
 export type TurnRetry = NonNullable<Extract<Event, { kind: "turn-retry-status" }>["status"]>;
 
@@ -45,6 +46,10 @@ export type Tool = {
 	progress?: { text: string; truncated?: boolean };
 	/** The reply ended while the agent was still writing this call, so it never ran. */
 	unrun?: boolean;
+	/** The settled permission requests about this call, oldest first. */
+	requests?: Step.Request[];
+	/** The row is a permission request about no call, so nothing ran. */
+	requestOnly?: true;
 };
 
 export type Item =

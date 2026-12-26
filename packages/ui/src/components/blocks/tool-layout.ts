@@ -1,11 +1,20 @@
+import { layout, prepare } from "@chenglou/pretext";
+
 import type { Tool } from "../../types";
 import { languages, patchFile } from "../../lib/highlighter";
-import { SMALL_LINE_HEIGHT } from "./constants";
+import { width as textWidth } from "../../lib/truncate";
+import { SMALL_FONT, SMALL_LINE_HEIGHT } from "./constants";
 import { diff as diffBlock } from "./diff";
 import { fonts as blockFonts } from "./parse";
 
 const ROW_HEIGHT = 26;
 const BORDER = 1;
+/** Where a row's name starts: its border, padding, icon and gap. */
+const NAME_INDENT = 29;
+/** What a row holds beside its name: the chevron, the answer's gap and the row's end. */
+const NAME_END = 39;
+const ERROR_MARK = 20;
+const ANSWER_PAD_END = 4;
 const RESULT_PAD_X = 16;
 const RESULT_PAD_Y = 10;
 const RESULT_MAX_HEIGHT = 320;
@@ -23,7 +32,35 @@ type ToolData = {
 	args?: string;
 	result?: string;
 	images?: string[];
+	requests?: Tool["requests"];
 };
+
+/** The row's words for what became of its permission requests, each different answer once. */
+function answers(data: ToolData): string {
+	let words = (data.requests ?? [])
+		.map(({ answer, why, at }) => [why ? `${answer}: ${why}` : answer, at].filter(Boolean).join(", "));
+	return [...new Set(words)].join(" · ");
+}
+
+/**
+ * The height the answers add below the row's name, or 0 when they fit beside it. The name keeps at
+ * least half of the space the two share.
+ */
+function answersHeight(data: ToolData, width: number): number {
+	let text = answers(data);
+	if (!text) return 0;
+	let room = width - NAME_INDENT - NAME_END - (failed(data) ? ERROR_MARK : 0);
+	// A name this long fills its half of any row, so the rest of it needs no measuring.
+	let name = textWidth(titleFor(data).slice(0, 200), toolTextFonts.font);
+	if (textWidth(text, SMALL_FONT) <= room - Math.min(name, room / 2)) return 0;
+	return layout(prepare(text, SMALL_FONT), width - NAME_INDENT - RESULT_PAD_X, SMALL_LINE_HEIGHT).height
+		+ ANSWER_PAD_END;
+}
+
+function failed(data: ToolData): boolean {
+	return data.status === "error" || data.agent?.status === "error";
+}
+
 /** Tool names whose result is a verbatim file body and should be highlighted
  *  by the file's extension. Normalized via `normalize()` so PascalCase,
  *  snake_case, and kebab-case spellings all collapse to the same key. */
@@ -116,9 +153,13 @@ function agentPreview(data: ToolData) {
 
 export {
 	agentPreview,
+	answers,
+	answersHeight,
+	failed,
 	isSubagent,
 	language,
 	loadingStatus,
+	NAME_INDENT,
 	RESULT_PAD_X,
 	RESULT_PAD_Y,
 	resultFrame,

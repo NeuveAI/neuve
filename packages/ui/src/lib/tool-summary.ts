@@ -17,11 +17,14 @@ type ToolNode = {
 	result?: string;
 	images?: string[];
 	children?: ToolNode[];
+	requests?: Tool["requests"];
+	requestOnly?: true;
 };
 
 type ToolGroup = {
 	id: string;
 	uid: string;
+	/** What the tools did; empty when the group holds only permission requests. */
 	summary: string;
 	/** The newest caption among the group's tools. */
 	caption?: string;
@@ -125,11 +128,13 @@ function toToolNode(t: Tool): ToolNode {
 	if (t.result?.content) node.result = t.result.content;
 	if (t.result?.images?.length) node.images = t.result.images;
 	if (t.children?.length) node.children = t.children.map(toToolNode);
+	if (t.requests) node.requests = t.requests;
+	if (t.requestOnly) node.requestOnly = true;
 	return node;
 }
 
 function summarizeTools(tools: readonly ToolNode[]): string {
-	let counts = countTools(tools);
+	let counts = countTools(ran(tools));
 	let parts: string[] = [];
 	let discovery: string[] = [];
 
@@ -144,10 +149,29 @@ function summarizeTools(tools: readonly ToolNode[]): string {
 	if (counts.agent) parts.push(`Used ${plural(counts.agent, "agent tool")}`);
 	if (counts.tool) parts.push(`Used ${plural(counts.tool, "tool")}`);
 
-	return parts.join(", ") || "Used tools";
+	return parts.join(", ");
 }
 
+/** What became of the permission requests among these tools, such as `1 denied by you`. */
+function summarizeAnswers(tools: readonly ToolNode[]): string | undefined {
+	let counts = new Map<string, number>();
+	for (let { answer } of tools.flatMap(tool => tool.requests ?? [])) {
+		counts.set(answer, (counts.get(answer) ?? 0) + 1);
+	}
+	return [...counts]
+		.map(([answer, count]) => `${count} ${answer.charAt(0).toLowerCase()}${answer.slice(1)}`)
+		.join(", ") || undefined;
+}
+
+/** The tools that ran, without the rows that are only a permission request. */
+function ran(tools: readonly ToolNode[]): ToolNode[] {
+	return tools.filter(tool => !tool.requestOnly);
+}
+
+/** How long the work took and what it ran; empty when it was only permission requests. */
 function summarizeWorkingTools(tools: readonly ToolNode[], start: number, end: number): string {
+	let calls = ran(tools).length;
+	if (tools.length && !calls) return "";
 	let seconds = Math.max(0, Math.round(end - start));
 	let minutes = Math.floor(seconds / 60);
 	let remaining = seconds % 60;
@@ -156,7 +180,7 @@ function summarizeWorkingTools(tools: readonly ToolNode[], start: number, end: n
 		: minutes === 0
 		? plural(seconds, "second")
 		: `${plural(minutes, "minute")}${remaining ? ` ${plural(remaining, "second")}` : ""}`;
-	return `Worked for ${duration}, ran ${plural(tools.length, "tool call")}`;
+	return `Worked for ${duration}, ran ${plural(calls, "tool call")}`;
 }
 
 function captionTools(tools: readonly ToolNode[]): string | undefined {
@@ -233,5 +257,13 @@ function plural(count: number, one: string, many = one + "s"): string {
 	return `${count} ${count === 1 ? one : many}`;
 }
 
-export { captionTools, createsFile, editsFile, summarizeTools, summarizeWorkingTools, toToolNode };
+export {
+	captionTools,
+	createsFile,
+	editsFile,
+	summarizeAnswers,
+	summarizeTools,
+	summarizeWorkingTools,
+	toToolNode,
+};
 export type { Status, ToolGroup, ToolKind, ToolNode };

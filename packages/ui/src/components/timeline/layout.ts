@@ -156,6 +156,7 @@ function key(
 					t.args,
 					t.result,
 					...(t.images || []),
+					...(t.requests || []).flatMap(r => [r.answer, r.why, r.at, r.text]),
 					expanded.has(t.id),
 					expandedResults.has(t.id),
 					settling.has(t.id),
@@ -194,6 +195,7 @@ function tools(
 				args: t.args,
 				result: t.result,
 				images: t.images,
+				requests: t.requests,
 			},
 			expanded.has(t.id),
 			expandedResults.has(t.id),
@@ -716,7 +718,7 @@ function workingHeight(
 	live: boolean,
 ): number {
 	let b = blocks.get(item.id) || [];
-	if (item.type === "text") {
+	if (item.type === "text" || !item.summary) {
 		let h = measureRow(b, width).height;
 		if (b.length > 1) h += (b.length - 1) * CONTENT_GAP;
 		return h;

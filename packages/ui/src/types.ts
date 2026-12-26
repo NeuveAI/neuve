@@ -38,9 +38,24 @@ export type Tool = {
 	recap?: string;
 	result?: { content: string; images?: string[] };
 	children?: Tool[];
+	/** The settled permission requests about this call, oldest first. */
+	requests?: Tool.Request[];
+	/** The row is a permission request about no call, so nothing ran. */
+	requestOnly?: true;
 };
 
 export namespace Tool {
+	/** What became of a permission request, and everything it asked, as text ready to show. */
+	export type Request = {
+		/** Such as `Denied by you`, or `Not answered`. */
+		answer: string;
+		/** What ended a request nobody answered. */
+		why?: string;
+		/** When it was settled; absent when no time was stored. */
+		at?: string;
+		text: string;
+	};
+
 	export type Agent = {
 		kind: "subagent";
 		id?: string;

@@ -1,9 +1,9 @@
 import type { ApprovalAsked, ApprovalPath, ApprovalRequest } from "@ace/channel/protocol";
+import type { Tool as Step } from "@ace/ui";
 import { recordTime } from "@ace/ui/time";
+import { isRequestFor } from "@neuve/runtime/approval";
 
-import type { Item } from "./transcript";
-
-export type ApprovalState = "open" | "allowed" | "denied" | "closed";
+import type { Item, Tool } from "./transcript";
 
 /**
  * What one request's card shows, drawn from what the request asks and nothing else. Every string
@@ -12,11 +12,8 @@ export type ApprovalState = "open" | "allowed" | "denied" | "closed";
 export type ApprovalCardView = {
 	request: string;
 	title: string;
-	state: ApprovalState;
 	/** This version can't read the whole request, so Allow is not offered. */
 	unreadable?: true;
-	/** Who answered and when, or why it closed; none while open. */
-	meta?: string;
 	/** The command, exactly as sent. */
 	code?: { text: string; language?: string };
 	/** Labelled values such as the folder, each path asked for, or the network. */
@@ -66,23 +63,37 @@ function holdsHidden(value: unknown): boolean {
 	return false;
 }
 
-const CLOSED: Record<Exclude<Extract<ApprovalRequest["state"], { kind: "closed" }>["reason"], "message">, string> = {
-	"turn-ended": "The turn ended",
-	"runtime-resolved": "Withdrawn before an answer",
-	stopped: "The chat was stopped",
-	restarted: "Neuve restarted",
-};
+/** A command on one line, without the shell a runtime wraps it in. */
+export function commandLine(command: string) {
+	return visible(command.replace(/^(?:\S*\/)?(?:ba|z)?sh -l?c /, ""));
+}
 
-const capital = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
+/** The viewer's word for a person: "you", their current name, or the one stored with what they did. */
+type Name = (author: string, label?: string) => string;
 
-function status(request: ApprovalRequest, name: (author: string) => string): [ApprovalState, string?] {
+const CLOSED = {
+	"turn-ended": "the turn ended",
+	"runtime-resolved": "Codex closed it",
+	restarted: "the channel restarted",
+} as const;
+
+function closed(state: Extract<ApprovalRequest["state"], { kind: "closed" }>, name: Name): string {
+	if (state.reason === "message") return `${name(state.by, state.label)} sent a message instead`;
+	if (state.reason === "stopped") return state.by === undefined ? "stopped" : `stopped by ${name(state.by, state.label)}`;
+	return CLOSED[state.reason];
+}
+
+/**
+ * What became of a request, or undefined while it is open. The time names its day unless that is
+ * the day of `shown`. An unreadable request's stored reason is a placeholder, so it gives none.
+ */
+export function answerOf(request: ApprovalRequest, name: Name, shown?: number): Omit<Step.Request, "text"> | undefined {
 	const { state } = request;
-	if (state.kind === "open") return ["open"];
-	if (state.kind === "answered") {
-		return [state.decision === "allow" ? "allowed" : "denied", `${name(state.by)} · ${recordTime(state.at)}`];
-	}
-	if (state.reason === "message") return ["closed", `${capital(name(state.by))} sent a message instead`];
-	return ["closed", CLOSED[state.reason]];
+	if (state.kind === "open") return undefined;
+	const at = state.at === undefined ? {} : { at: recordTime(state.at, shown) };
+	return state.kind === "answered"
+		? { answer: `${state.decision === "allow" ? "Allowed" : "Denied"} by ${name(state.by, state.label)}`, ...at }
+		: { answer: "Not answered", ...(request.unreadable ? {} : { why: closed(state, name) }), ...at };
 }
 
 /**
@@ -140,7 +151,7 @@ function parts(asked: ApprovalAsked, toolName: string | undefined): Parts {
 	switch (asked.kind) {
 		case "command":
 			return {
-				title: "Command",
+				title: "Asked to run a command",
 				code: { text: visible(asked.command), language: "bash" },
 				rows: [
 					{ key: "Folder", value: visiblePath(asked.folder) },
@@ -152,7 +163,9 @@ function parts(asked: ApprovalAsked, toolName: string | undefined): Parts {
 			};
 		case "file-change":
 			return {
-				title: "File change",
+				title: `Asked to change ${
+					asked.changes === null ? "files" : asked.changes.length === 1 ? "a file" : `${asked.changes.length} files`
+				}`,
 				rows: [],
 				changes: (asked.changes ?? []).map((change) => ({
 					kind: CHANGE[change.kind],
@@ -164,7 +177,7 @@ function parts(asked: ApprovalAsked, toolName: string | undefined): Parts {
 			};
 		case "wider-access":
 			return {
-				title: "More access",
+				title: "Asked for more access",
 				rows: [
 					...asked.paths.map((path) => ({ key: ACCESS[path.access], value: target(path.target) })),
 					...(asked.paths.length ? [] : [{ key: "Paths", value: "None" }]),
@@ -177,13 +190,13 @@ function parts(asked: ApprovalAsked, toolName: string | undefined): Parts {
 			};
 		case "server-prompt":
 			return {
-				title: `Prompt from ${visible(asked.server)}`,
+				title: `Asked by ${visible(asked.server)}`,
 				rows: asked.url === undefined ? [] : [{ key: "Link", value: visiblePath(asked.url) }],
 				changes: [],
 				text: visible(asked.message),
 			};
 		case "unrecognised":
-			return { title: toolName === undefined ? "Request" : visible(toolName), rows: [], changes: [] };
+			return { title: `Asked to use ${toolName === undefined ? "a tool" : visible(toolName)}`, rows: [], changes: [] };
 	}
 }
 
@@ -210,17 +223,14 @@ function paths(asked: ApprovalAsked): string[] {
 	}
 }
 
-export function approvalView(request: ApprovalRequest, name: (author: string) => string): ApprovalCardView {
-	const [state, meta] = status(request, name);
+export function approvalView(request: ApprovalRequest): ApprovalCardView {
 	const { notes = [], ...shown } = parts(request.asked, request.toolName);
 	const hidden = holdsHidden(request.asked) || holdsHidden(request.input)
 		|| paths(request.asked).some((path) => visiblePath(path) !== path);
 	return {
 		request: request.requestId,
-		state,
-		meta,
 		...shown,
-		...(request.unreadable && { unreadable: true, title: "This version can’t read this request", ...(state === "closed" && { meta: undefined }) }),
+		...(request.unreadable && { unreadable: true, title: "This version can’t read this request" }),
 		...(request.asked.reason === undefined ? {} : { reason: visible(request.asked.reason) }),
 		notes: [...(hidden ? [HIDDEN_NOTE] : []), ...notes],
 		details: visible(JSON.stringify(request.input, null, 2)),
@@ -228,18 +238,98 @@ export function approvalView(request: ApprovalRequest, name: (author: string) =>
 	};
 }
 
+/** What a request is about, in the few words its row has room for. */
+function subject({ asked, unreadable }: ApprovalRequest): string | undefined {
+	if (unreadable) return undefined;
+	switch (asked.kind) {
+		case "command":
+			return commandLine(asked.command);
+		case "file-change":
+			return asked.changes?.map(({ path }) => visiblePath(path)).join(", ");
+		case "wider-access":
+			return [
+				...asked.paths.map((path) => `${ACCESS[path.access]} ${target(path.target)}`),
+				...(asked.network ? ["Network"] : []),
+			].join(", ");
+		case "server-prompt":
+			return visible(asked.message);
+		case "unrecognised":
+			return undefined;
+	}
+}
+
+/** A request in full, as the plain lines its step opens to. */
+export function requestText(request: ApprovalRequest, name: Name): string {
+	const view = approvalView(request);
+	const settled = answerOf(request, name);
+	return [
+		[view.title, `Asked: ${recordTime(request.openedAt)}`, ...view.notes],
+		[view.code?.text],
+		[...view.rows.map(({ key, value }) => `${key}: ${value}`), view.note],
+		...view.changes.map(({ kind, path, to, patch }) => [`${kind}: ${path}`, to && `Moved to: ${to}`, patch]),
+		[view.text],
+		[view.reason && `Reason: ${view.reason}`],
+		[settled && [settled.why ? `${settled.answer}: ${settled.why}` : settled.answer, settled.at].filter(Boolean).join(", ")],
+		["Details", view.details],
+	].map((lines) => lines.filter(Boolean).join("\n")).filter(Boolean).join("\n\n");
+}
+
 /**
- * The requests shown above the composer: every open one, and the settled ones of the latest turn.
- * A settled request goes once a later message starts a new turn; a request closed by a message
- * stays through the turn that message started, so the card still says who sent it. When `older`
- * turns were left out of `items`, a settled request opened before them belongs to an earlier turn.
+ * The chat's items with each settled request on the step it was about. One about no step becomes a
+ * row of its own where it was asked. When `older` turns were left out of `items`, a request asked
+ * before them belongs to one of those turns and is left out too.
  */
-export function shownApprovals(requests: ApprovalRequest[], items: Item[], older = false): ApprovalRequest[] {
-	const asks = items.flatMap((item) => item.kind === "message" && item.invoked ? [item.at] : []);
-	return requests.filter((request) => {
-		if (request.state.kind === "open") return true;
-		if (older && request.openedAt < (items[0]?.at ?? Infinity)) return false;
-		const later = asks.filter((at) => at > request.openedAt).length;
-		return later === 0 || (request.state.kind === "closed" && request.state.reason === "message" && later === 1);
+export function withRequests(items: Item[], requests: ApprovalRequest[], name: Name, older = false): Item[] {
+	const start = older ? items[0]?.at ?? Infinity : 0;
+	const shown = (request: ApprovalRequest, at: number): Step.Request[] => {
+		const answer = answerOf(request, name, at);
+		return answer ? [{ ...answer, text: requestText(request, name) }] : [];
+	};
+	const alone = new Set(requests.filter((request) => request.state.kind !== "open" && request.openedAt >= start));
+	const out = items.map((item): Item => {
+		if (item.kind !== "reply") return item;
+		return {
+			...item,
+			tools: item.tools.map((tool) => {
+				const about = [...alone].filter((request) => isRequestFor(request, tool.call));
+				for (const request of about) alone.delete(request);
+				return about.length ? { ...tool, requests: about.flatMap((request) => shown(request, item.at)) } : tool;
+			}),
+		};
 	});
+	for (const request of alone) {
+		const { openedAt: at, requestId } = request;
+		const later = out.findIndex((item) => item.at > at);
+		const index = later < 0 ? out.length : later;
+		const [before, next] = [out[index - 1], out[index]];
+		const row = (shownAt: number): Tool => ({
+			call: requestId,
+			name: approvalView(request).title,
+			args: { summary: subject(request) },
+			result: { error: false, text: "" },
+			requests: shown(request, shownAt),
+			requestOnly: true,
+		});
+		if (before?.kind === "reply" && before.tools.length) {
+			// A run's steps share one item, so the row goes before the first that ended after it was asked.
+			const step = before.tools.findIndex(({ result }) => !result || (result.at ?? 0) > at);
+			const tools = before.tools.toSpliced(step < 0 ? before.tools.length : step, 0, row(before.at));
+			out[index - 1] = { ...before, tools };
+			continue;
+		}
+		// A reply's time is when it began, so one with no steps was still being written when this was asked.
+		const during = before?.kind === "reply";
+		const reply = during ? before : next?.kind === "reply" ? next : undefined;
+		const shownAt = during ? before.at : at;
+		out.splice(during ? index - 1 : index, 0, {
+			kind: "reply",
+			key: `a${requestId}`,
+			turn: reply?.turn,
+			at: shownAt,
+			model: reply?.model ?? "",
+			text: "",
+			tools: [row(shownAt)],
+		});
+	}
+	return out;
 }
