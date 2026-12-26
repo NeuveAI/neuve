@@ -30,8 +30,8 @@ async function open() {
 	fixture = await Fixture.create();
 	const watch = await fixture.watch({ op: "watch", panels: true });
 	const { id: panel } = await call(watch, "create", canvas);
-	const change = (author: string, id: string, ops: RequestedOp[], undoes?: string) =>
-		fixture.request({ op: "panel-change", panel, author, change: id, text: id, ops, undoes });
+	const change = (author: string, id: string, action: RequestedOp[] | string) =>
+		fixture.request({ op: "panel-change", panel, author, change: id, text: id, ...(typeof action === "string" ? { undoes: action } : { ops: action }) });
 	return { watch, panel, change };
 }
 
@@ -46,7 +46,7 @@ test("concurrent changes keep both authors and only the last write to a field wi
 	const replace = () => change("jo", "lower", [{ path: ["state", "floor"], now: 16 }]);
 	expect(await replace()).toEqual({ recorded: true });
 	expect(await replace()).toEqual({ recorded: true });
-	expect(await change(OWNER, "undo", [{ path: ["state", "floor"], now: 12, if: { value: 24 } }], "raise")).toEqual({ recorded: false });
+	expect(await change(OWNER, "undo", "raise")).toEqual({ recorded: false });
 	const replay = await fixture.watch({ op: "watch", panels: true });
 	expect(replay.of("panel")).toHaveLength(2);
 	const current = replay.of("panel").find(event => event.panel.id === panel)!.panel;
@@ -62,15 +62,38 @@ test("concurrent changes keep both authors and only the last write to a field wi
 	await watch.stop();
 });
 
+// Why: A window that has not heard of a change would undo to the value from before it, losing that change.
+test.each([OWNER, "jo"])("undo restores the floor and interface set by %s in another window", async other => {
+	const { watch, change } = await open();
+	const set = (floor: number) => [
+		{ path: ["state", "floor"], now: floor },
+		{ path: ["source"], now: `export default () => () => ${floor}` },
+	];
+	expect((await watch.until("panel")).panel.state.floor).toBe(12);
+	await change(other, "first", set(32));
+	await change(OWNER, "second", set(68));
+	await change(OWNER, "undo", "second");
+	const { panel } = await watch.until("panel", event => event.panel.changes.length === 3);
+	expect(panel.state.floor).toBe(32);
+	expect(panel.source).toBe("export default () => () => 32");
+	expect(panel.changes.map(({ id, by, undoes }) => [id, by, undoes])).toEqual([
+		["first", other, undefined], ["second", OWNER, undefined], ["undo", OWNER, "second"],
+	]);
+	await change(OWNER, "redo", "undo");
+	const { panel: redone } = await watch.until("panel", event => event.panel.changes.length === 4);
+	expect(redone.state.floor).toBe(68);
+	expect(redone.source).toBe("export default () => () => 68");
+	await watch.stop();
+});
+
 // Why: A second window can redo its missed undo if only the current value is checked.
 test("a second window cannot redo its refused undo", async () => {
 	const { watch, change } = await open();
 	const path = ["state", "floor"];
-	const undo = [{ path, now: 12, if: { value: 24 } }];
 	expect(await change(OWNER, "raise", [{ path, now: 24 }])).toEqual({ recorded: true });
-	expect(await change(OWNER, "left", undo, "raise")).toEqual({ recorded: true });
-	expect(await change(OWNER, "right", undo, "raise")).toEqual({ recorded: false });
-	expect(await change(OWNER, "redo", [{ path, now: 24, if: { value: 12 } }], "right")).toEqual({ recorded: false });
+	expect(await change(OWNER, "left", "raise")).toEqual({ recorded: true });
+	expect(await change(OWNER, "right", "raise")).toEqual({ recorded: false });
+	expect(await change(OWNER, "redo", "right")).toEqual({ recorded: false });
 	const replay = await fixture.watch({ op: "watch", panels: true });
 	const { panel } = await replay.until("panel");
 	expect(panel.state.floor).toBe(12);
@@ -86,8 +109,8 @@ test("undoing a field edit and then the addition restores the first state", asyn
 	const start = [...path, "start"];
 	await change(OWNER, "add", [{ path, now: { start: 0, name: "Build" }, if: {} }]);
 	await change("jo", "move", [{ path: start, now: 4 }]);
-	await change("jo", "back", [{ path: start, now: 0, if: { value: 4 } }], "move");
-	await change(OWNER, "remove", [{ path, if: { value: { name: "Build", start: 0 } } }], "add");
+	await change("jo", "back", "move");
+	await change(OWNER, "remove", "add");
 	const { panel } = await watch.until("panel", event => event.panel.changes.length === 4);
 	expect(panel.state).toEqual(canvas.state);
 	expect(panel.changes.slice(2).map(item => item.undoes)).toEqual(["move", "add"]);
@@ -139,8 +162,7 @@ test("live_canvas changes a value, replaces the source and reads the shared stat
 		] },
 	]);
 	const [replacement] = panel.changes;
-	const inverse = replacement.ops.toReversed().map(({ path, was, now }) => ({ path, now: was, if: { value: now } }));
-	expect(await undo(OWNER, "undo", inverse, replacement.id)).toEqual({ recorded: true });
+	expect(await undo(OWNER, "undo", replacement.id)).toEqual({ recorded: true });
 	expect(await call(watch, "restored", { id })).toEqual({ id, ...canvas });
 	expect(await call(watch, "raise", { id, change })).toEqual(current);
 	await call(watch, "interface", { id, source, change: { text: "Showed the floor" } });

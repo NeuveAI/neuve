@@ -1,7 +1,7 @@
 import type { TurnRetryStatus } from "@neuve/records-schema/turn-recovery";
 import type { ApprovalAsked as RuntimeApprovalAsked, WorkKind } from "@neuve/runtime/approval";
 import type { JSONType } from "zod";
-import type { Panel, RequestedOp } from "./panel-change";
+import type { Panel, RequestedChange } from "./panel-change";
 export type { Json, Panel, PanelChange, PanelOp, RequestedOp } from "./panel-change";
 import type { ReviewCard } from "./review-cards";
 export type { ReviewCard } from "./review-cards";
@@ -772,8 +772,11 @@ export type Request =
 	 * plan. A retried `requestId` answers as the first send.
 	 */
 	| { op: "plan-comments-send"; chat?: ChatId; author: string; plan: string; requestId?: string }
-	/** Resolves with `{ recorded: boolean }`. A repeat of the same change id counts as recorded. */
-	| { op: "panel-change"; author: string; panel: string; change: string; text: string; ops: RequestedOp[]; undoes?: string }
+	/**
+	 * Send either `ops` or `undoes`, the id of the recorded change to take back.
+	 * Resolves with `{ recorded: boolean }`. A repeat of the same change id counts as recorded.
+	 */
+	| ({ op: "panel-change"; author: string; panel: string; change: string; text: string } & RequestedChange)
 	/** Share this window's pointer without storing it. A missing `part` means the pointer left. */
 	| { op: "panel-pointer"; author: string; window: string; panel: string; part?: string }
 	/** Add, or `remove`, the author's reaction to a human message or agent reply. */

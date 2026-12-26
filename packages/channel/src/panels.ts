@@ -1,6 +1,6 @@
 import { Type } from "@earendil-works/pi-ai";
 import { defineDoc, defineExtension, defineTool, type ToolExecutionResult, type Tx } from "@earendil-works/pi-durable";
-import { applyOps, stateOps, type Json, type Panel, type RequestedOp } from "./panel-change";
+import { applyChange, stateOps, type Json, type Panel, type RequestedChange } from "./panel-change";
 import { CANVAS_TOOL } from "./protocol";
 
 declare const crypto: { randomUUID(): string };
@@ -21,18 +21,18 @@ export async function findPanel(tx: Tx, id: string) {
 	return Object.hasOwn(panels, id) ? panels[id] : undefined;
 }
 
-type Change = { text: string; ops: RequestedOp[]; undoes?: string };
+type Change = RequestedChange & { text: string };
 
 /**
  * Says whether the canvas holds the change. A retry counts; a change that takes back one it doesn't hold,
  * or whose operations all missed, does not.
  */
-export function changePanel(panel: Panel | undefined, by: string, id: string, { text, ops, undoes }: Change) {
+export function changePanel(panel: Panel | undefined, by: string, id: string, request: Change) {
 	if (!panel) throw new Error(unknownCanvas);
 	if (panel.changes.some(change => change.id === id)) return true;
-	if (undoes !== undefined && !panel.changes.some(change => change.id === undoes)) return false;
-	const applied = applyOps(panel, ops);
+	const applied = applyChange(panel, request);
 	if (!applied.ops.length) return false;
+	const { text, undoes } = request;
 	panel.changes.push({ id, by, at: Date.now(), text, ops: applied.ops, ...(undoes === undefined ? {} : { undoes }) });
 	panel.source = applied.source;
 	panel.state = applied.state;

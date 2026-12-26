@@ -6,6 +6,9 @@ export type PanelOp = { path: string[]; was?: Json; now?: Json };
 /** Set or remove a value, optionally only if it still matches the expected value. */
 export type RequestedOp = { path: string[]; now?: Json; if?: { value?: Json } };
 
+/** Operations to apply, or the recorded change to take back. */
+export type RequestedChange = { ops?: RequestedOp[]; undoes?: string };
+
 export type PanelChange = {
 	id: string;
 	by: string;
@@ -69,4 +72,20 @@ export function applyOps({ source, state }: Pick<Panel, "source" | "state">, req
 		root = (apply(root, 0) ?? root) as typeof root;
 	}
 	return { ...root, ops };
+}
+
+/** Restore each replaced value in reverse order while it still matches what the change left. */
+export function inverse(change: PanelChange): RequestedOp[] {
+	return change.ops.toReversed().map(({ path, was, now }) => ({
+		path,
+		...(was === undefined ? {} : { now: was }),
+		if: now === undefined ? {} : { value: now },
+	}));
+}
+
+/** Apply the requested operations or undo a recorded change. A missing change applies nothing. */
+export function applyChange(panel: Panel, { ops, undoes }: RequestedChange) {
+	if (undoes === undefined) return applyOps(panel, ops ?? []);
+	const change = panel.changes.find(change => change.id === undoes);
+	return applyOps(panel, change ? inverse(change) : []);
 }
