@@ -1,8 +1,8 @@
 // Why: purging loses files for good, so only stopped sandboxes and ready worktrees a person picked may
 // ever be sent, and only after a second confirmation. A refused setting, a failed read or a lost
 // connection must leave the person able to try again, and each setting must be saved alone in the form
-// the host accepts. Measuring is slow, so worktrees wait until they are listed and nothing is measured
-// twice. Worktrees and sandboxes share one list, so a problem with one must not hide or block the other.
+// the host accepts. Measuring worktrees is slow, so they wait until they are listed, and opening the list
+// measures both kinds once. Worktrees and sandboxes share one list, so a problem with one must not hide or block the other.
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
 
@@ -264,11 +264,18 @@ test("a shared workspace's operator is told that off pauses agents", async () =>
 });
 
 test("without a VM runtime sandboxes can only be turned off, the budget saved and only worktrees cleaned", async () => {
-	storage = { ...storage, available: false };
+	storage = { ...storage, available: false, bytes: null, guests: [], problem: "The sandbox runtime is unavailable." };
 	await open();
-	expect(text()).toContain("New channels can't start until it returns or you turn this off.");
+	const warning = () => document.querySelector(".text-warning-strong")?.textContent;
+	expect(warning()).toContain("so new channels' agents run directly on this host, with your permissions.");
+	expect(alert()).toBeUndefined();
+	expect(text()).toContain("Size unknown");
+	expect(text()).not.toContain("No sandboxes");
+	storage = { ...storage, guests: [A] };
+	await click("Try again");
 	await click(toggle());
 	expect(text()).toContain("so new channels' agents run directly on this host, with your permissions.");
+	expect(warning()).toBeUndefined();
 	expect(toggle().hasAttribute("data-disabled")).toBe(true);
 	await type(BUDGET, "10");
 	await click("Save");
@@ -452,6 +459,30 @@ test("results that arrive while the list is closed show when it next opens, and 
 	expect(alert()).toBeUndefined();
 	expect(of("worktree-cleanup")).toHaveLength(1);
 	expect(of("vm-cleanup")).toHaveLength(1);
+});
+
+test("a cleanup that empties storage while the list is closed shows its result when the list next opens", async () => {
+	lanes = { ...lanes, worktrees: [] };
+	storage = { ...storage, guests: [A] };
+	await open();
+	await click(MANAGE);
+	await click(box("#deploy"));
+	let finish = () => {};
+	working = new Promise((resolve) => {
+		finish = resolve;
+	});
+	await click("Prune");
+	await escape();
+	cleaned = { removed: 1, kept: [] };
+	storage = { ...storage, bytes: 0, guests: [] };
+	finish();
+	await settle();
+	await click(MANAGE);
+	expect(listed("Sandboxes").textContent).toBe("SandboxesNo sandboxes");
+	expect(text()).toContain("Removed 1 sandbox.");
+	await escape();
+	await click(MANAGE);
+	expect(text()).not.toContain("Removed 1 sandbox.");
 });
 
 test("a starting sandbox is shown and can't be cleaned until it stops", async () => {
@@ -673,21 +704,23 @@ test("a purge question closes when its last pick ends, and a new pick doesn't op
 	expect(of("vm-cleanup")).toEqual([]);
 });
 
-test("worktrees are measured only while they are listed, and listing them measures no sandbox again", async () => {
+test("worktrees are measured only while they are listed, and opening the list measures sandboxes again", async () => {
 	const reads = () => [of("worktree-storage").length, of("vm-storage").length];
 	await open();
 	await changed();
 	expect(reads()).toEqual([0, 2]);
+	storage = { ...storage, guests: [{ ...RUNNING, state: "stopped" }] };
 	await click(MANAGE);
-	expect(reads()).toEqual([1, 2]);
+	expect(reads()).toEqual([1, 3]);
+	expect(box("#billing").disabled).toBe(false);
 	await click("Refresh");
-	expect(reads()).toEqual([2, 3]);
+	expect(reads()).toEqual([2, 4]);
 	await escape();
 	expect(find("Prune")).toBeUndefined();
 	await changed();
-	expect(reads()).toEqual([2, 4]);
+	expect(reads()).toEqual([2, 5]);
 	await click(MANAGE);
-	expect(reads()).toEqual([3, 4]);
+	expect(reads()).toEqual([3, 6]);
 });
 
 test("both kinds are cleaned from one selection, and one that fails doesn't stop the other", async () => {

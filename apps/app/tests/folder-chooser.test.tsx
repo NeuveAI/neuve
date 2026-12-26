@@ -191,9 +191,11 @@ test("one system dialog is asked for at a time, whichever setting asks", async (
 	picked = answer.promise;
 	await settings();
 	await click(PROJECTS);
+	expect(find(LANES)!.hasAttribute("data-disabled")).toBe(true);
 	await click(LANES);
 	expect(asked("folder-pick")).toHaveLength(1);
 	await answer.release("/Volumes");
+	expect(find(LANES)!.hasAttribute("data-disabled")).toBe(false);
 	expect(saves()).toEqual([{ op: "preferences", folder: "/Volumes" }]);
 	picked = null;
 	await click(LANES);

@@ -1483,12 +1483,16 @@ test("a guest reads whether the agent can be asked, not that it always can", asy
 	}
 });
 
-/** The two ways a service says its team has no model: it lists none, or refuses to list any. */
+/** The ways a service leaves its team without a model: it lists none, or refuses to list any. */
 const WITHDRAWN: [string, () => void][] = [
 	["no team model", () => void (models = [])],
 	["the team's models refused", () => {
 		refusing = ["models"];
 		because = "Hosted models are unavailable. Try again later.";
+	}],
+	["agents paused by the host", () => {
+		refusing = ["models"];
+		because = "The host has paused sandboxes. You can still chat with your team.";
 	}],
 ];
 
@@ -1496,7 +1500,7 @@ const WITHDRAWN: [string, () => void][] = [
 test.each(WITHDRAWN)("with %s no channel can start, the draft waits, and it sends once a model is back", async (_, withdraw) => {
 	withdraw();
 	await open("/#dashboard");
-	await until(() => document.body.textContent!.includes("The team's model account isn't available. New channels can't start"));
+	await until(() => document.body.textContent!.includes("The team's agents aren't available right now. New channels can't start"));
 	const editor = await paste();
 	await settle();
 	expect(button("New channel")!.hasAttribute("disabled")).toBe(true);
@@ -1524,7 +1528,7 @@ test.each(WITHDRAWN)("with %s no channel can start, the draft waits, and it send
 test("the channels page offers no new channel without a team model, and does once the person comes back to one", async () => {
 	models = [];
 	await open("/#channels");
-	await until(() => document.body.textContent!.includes("New channels can't start until it is"));
+	await until(() => document.body.textContent!.includes("New channels can't start until they are"));
 	const offers = () =>
 		[...document.querySelectorAll("button")].filter((element) => !element.disabled)
 			.map((element) => element.getAttribute("aria-label") || element.textContent!)
@@ -1547,7 +1551,7 @@ test("a refused new channel keeps the draft and never points at a person's own p
 	await act(async () => button("Send")!.click());
 	await until(() => document.body.textContent!.includes("Could not start channel"));
 	await until(() => button("Send")!.hasAttribute("disabled"));
-	expect(document.body.textContent).toContain("The team's model account isn't available. Chat is still available.");
+	expect(document.body.textContent).toContain("The team's agents aren't available right now. Chat is still available.");
 	expect(document.body.textContent).not.toMatch(/provider/i);
 	expect(editor.textContent).toContain("add the export");
 });
@@ -1587,12 +1591,16 @@ test("a connection lost while asking the agent is told as that, not as a missing
 	await act(async () => sockets.at(-1)!.end());
 	await until(() => document.body.textContent!.includes("Could not invoke agent"));
 	expect(document.body.textContent).toContain("Disconnected from the host");
-	expect(document.body.textContent).not.toContain("The team's model account isn't available");
+	expect(document.body.textContent).not.toContain("The team's agents aren't available right now");
 	expect(editor.textContent).toContain("add the export");
 	expect(sent("ask")).toBeUndefined();
 	unsaid = undefined;
 	await until(() => host.status === "open" && !button("Send")!.hasAttribute("disabled"));
-	expect(document.body.textContent).not.toContain("The team's model account isn't available");
+	expect(document.body.textContent).not.toContain("The team's agents aren't available right now");
+	// The refusal stays until the agent is asked again.
+	expect(document.body.textContent).toContain("Could not invoke agent");
+	await act(async () => button("Send")!.click());
+	await until(() => sent("ask") && !document.body.textContent!.includes("Could not invoke agent"));
 });
 
 test("someone the service no longer names goes by a neutral label, never an ID or a stranger's picture", async () => {
