@@ -6,7 +6,7 @@ The [Design System file in Figma](https://www.figma.com/design/Ye2zTyk0LbcwufrAK
 
 Tell the owner when rules for sizing, overrides, component descriptions or commit wording change.
 
-Only owner-approved design changes reach Figma. Edits use the Figma integration after reading the file, with the `figma:figma-use` skill loaded before `use_figma`. The library stays private and unpublished. Other Figma files are outside this scope. The implementation is authoritative for shape and motion.
+Only owner-approved design changes reach Figma. Edits use the Figma integration after reading the file, with the `figma:figma-use` skill loaded before `use_figma`. The library stays private and unpublished. Other Figma files are outside this scope. Changing these privacy or file scope rules requires separate owner approval. The implementation is authoritative for shape and motion.
 
 The [brand guide](../brand/README.md) defines the Neuve mark, logotype, colour and spacing. The [header lockup](../../apps/neuve-web/packages/ui/src/neuve/shared/brand-mark.tsx) pairs the 22px mark with Neuve in 17px Geist 600. Gold marks focus, selection and landing in the product.
 
@@ -218,7 +218,7 @@ Two variants lack stories. `Delivery / Dial / Compact / Briefed / Set by workspa
 ## Keeping every surface in step
 
 1. A visual change starts at the lowest affected atom or component. Screens inherit it through instances. A detached instance requires a documented reason.
-2. The same change covers the approved Figma component, Storybook, the running web app, every live canvas board showing the part and the [published canvas export](design-export/). This includes fixes that start in code, motion and tokens. Review checks each affected component across all five surfaces. The commit names them and explains any exceptions.
+2. The same change covers the approved Figma component, Storybook, the running web app, every live canvas board showing the part, including older boards, and the [published canvas export](design-export/). This includes fixes that start in code, motion and tokens. Review checks each affected component across all five surfaces. The commit names them and gives a reason for any surface that does not apply.
 3. Storybook covers every interactive state. The live boards read the generated tokens after they load. Figma’s motion sheet, the canvas and its export follow [the app’s motion values](../../apps/neuve-web/packages/ui/src/lib/motion.ts). [Delivery transitions](review-interactions.md#delivery-transitions) describe the timing of the desk and settings preview.
 
 ## What Figma can't match
@@ -260,7 +260,7 @@ Placement changes size alone. Avatars are 24px in Agents, 20px on cards, threads
 
 ### Code
 
-The [shared UI](../../apps/neuve-web/packages/ui) uses the installed library’s official guidance. The [diff package](../../apps/neuve-web/packages/diffs) extends Pierre’s renderer for the diff and margin. The [web server layer](../../apps/neuve-web/apps/web/src/server) connects the review interface to the records.
+UI work covers only the frontend and the BFF under `apps/web/src` unless the owner expands the scope. The [shared UI](../../apps/neuve-web/packages/ui) uses the installed library’s official guidance. The [diff package](../../apps/neuve-web/packages/diffs) extends Pierre’s renderer for the diff and margin. The [web server layer](../../apps/neuve-web/apps/web/src/server) connects the review interface to the records.
 
 - [State](#state) lives in Jotai. A `useEffect` requires an external effect and a `// Effect:` justification.
 - Bun supplies the runtime and package manager. The [release age floor](../../bunfig.toml) is ten days and the [trusted dependency list](../../package.json) limits install scripts. Exceptions require owner approval.
