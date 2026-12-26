@@ -1255,6 +1255,12 @@ export const digests = (
     );
   });
 
+const appendById = <T>(index: Map<string, T[]>, id: string, value: T) => {
+  const held = index.get(id);
+  if (held) held.push(value);
+  else index.set(id, [value]);
+};
+
 /** Both packet versions read delivery stops and references from the batch's frozen events. */
 const readBatch = (
   entry: ManifestBatch,
@@ -1289,7 +1295,7 @@ const readBatch = (
     const byUnit = new Map<string, RecordEvent[]>();
     for (const event of events)
       for (const id of event.attribution?.unitIds ?? [])
-        byUnit.getOrInsertComputed(id, () => []).push(event);
+        appendById(byUnit, id, event);
     const readUnit = (unit: ManifestUnit) =>
       Effect.gen(function* () {
         const mine = byUnit.get(unit.unitId) ?? [];
@@ -2050,20 +2056,24 @@ const readPacketV2 = (
             stops.push(["explained", { before, after }]);
           }
           // Without a hunk ID per range, only the section's Facts identify its hunks.
-          const named = rangeHunks
-            ? Map.groupBy(ownedRanges, (_, index) => rangeHunks[index]!)
-            : new Map(
-                (content?.facts.cites ?? []).map((id) => [id, ownedRanges]),
-              );
+          let named: ReadonlyMap<string, ReadonlyArray<OwnedRange>>;
+          if (rangeHunks) {
+            const grouped = new Map<string, OwnedRange[]>();
+            for (const [index, range] of ownedRanges.entries())
+              appendById(grouped, rangeHunks[index]!, range);
+            named = grouped;
+          } else {
+            named = new Map(
+              (content?.facts.cites ?? []).map((id) => [id, ownedRanges]),
+            );
+          }
           for (const [id, ranges] of named)
-            hunks
-              .getOrInsertComputed(id, () => [])
-              .push({
-                path: section.parts.path,
-                ranges,
-                own: rangeHunks !== undefined,
-                hunks: named.size,
-              });
+            appendById(hunks, id, {
+              path: section.parts.path,
+              ranges,
+              own: rangeHunks !== undefined,
+              hunks: named.size,
+            });
         }
         // A duplicate key is disclosed by unitRanges. Only the first section
         // with that key owns the judgement's anchors.

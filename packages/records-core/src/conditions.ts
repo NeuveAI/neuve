@@ -85,7 +85,7 @@ const idsOnBranch = (branch: string | undefined) =>
       const event = yield* decodeEnvelope(row.envelope, `event seq ${row.seq}`);
       if (event.kind !== "cycle.conditions-recorded@1") continue;
       for (const { text, conditionId } of event.payload.conditions)
-        held.getOrInsert(text, conditionId);
+        if (!held.has(text)) held.set(text, conditionId);
     }
     return held;
   });
