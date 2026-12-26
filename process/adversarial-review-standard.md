@@ -41,7 +41,9 @@ About 30 minutes per review (7.1). Spend it on what could be wrong in ways that 
 
 | Finding | Outcome |
 | --- | --- |
-| Correctness defect | Blocks |
+| Correctness defect that happens in use, however rarely, or that the code shows can happen without contrived conditions. This includes lost work, wrong results and races | Blocks. Where the cause is outside Neuve, such as a missing drive, stopping with a clear error before harm is a sufficient fix |
+| A case someone has to construct, with no sign that it happens ([17.242](decisions.md#build-the-least-as-a-thin-layer)) | Noted; does not block |
+| Code for such a case, or code that repairs its way around a missing dependency where a clear error or a simple fallback would do, unless a decision asks for it (17.242) | Blocks; the fix is to remove it |
 | Security defect | Blocks |
 | Bogus or forged tests or proof, including a record that claims to describe the reviewed code while its artefact shows another revision ([10.63](decisions.md#area-10-harness-m3-18-october-2026); [11.10](decisions.md#area-11-verification-and-review-delivery-19-october-2026)) | Blocks |
 | [Stale proof](../apps/neuve-cli/skills/neuve/references/review-verification.md#who-recorded-it-and-when) ([11.10](decisions.md#area-11-verification-and-review-delivery-19-october-2026)): honest but possibly outdated | Disclosed; not a defect. Like missing proof, the reviewer weighs it |
