@@ -7,6 +7,7 @@ import {
   type RecordEvent,
 } from "@neuve/records-schema";
 import { BlobStore } from "./blobs.ts";
+import { firstIssue, ownedRangeOf } from "./packet-codec.ts";
 
 /**
  * A unit's owned ranges whatever version recorded it: the one definition every reader of a unit's
@@ -63,15 +64,6 @@ const byPlace = (a: OwnedRange, b: OwnedRange) =>
         : (a.kind === "lines" ? a.startLine : 0) -
           (b.kind === "lines" ? b.startLine : 0);
 
-const firstIssue = (
-  issues: ReadonlyArray<{ path: PropertyKey[]; message: string }>,
-) => {
-  const issue = issues[0];
-  return issue === undefined
-    ? "does not decode"
-    : `${issue.path.map(String).join(".") || "(root)"}: ${issue.message}${issues.length > 1 ? ` (and ${issues.length - 1} more)` : ""}`;
-};
-
 /** A recorded unit's owned ranges in `OwnedRange` form; version 3 reads its sections blob. */
 export const unitRanges = (event: UnitEvent) =>
   Effect.gen(function* () {
@@ -116,31 +108,20 @@ export const unitRanges = (event: UnitEvent) =>
         }
         const parsed = safeRead(UnitSectionsRead, json);
         if (!parsed.success)
-          return unreadable("undecodable", firstIssue(parsed.error.issues));
+          return unreadable(
+            "undecodable",
+            firstIssue(parsed.error, "does not decode"),
+          );
         // Each range in today's form, checked as an owned range is: a range whose end precedes its
         // start makes the blob unreadable, never a silently wrong range.
         const ranges: Array<OwnedRange> = [];
         for (const [s, section] of parsed.data.sections.entries())
           for (const [r, range] of section.ownedRanges.entries()) {
-            const owned = OwnedRangeSchema.safeParse(
-              range.kind === "lines"
-                ? {
-                    kind: "lines",
-                    path: range.path,
-                    side: range.side,
-                    startLine: range.startLine,
-                    endLine: range.endLine,
-                  }
-                : {
-                    kind: "whole-nontext",
-                    path: range.path,
-                    side: range.side,
-                  },
-            );
+            const owned = OwnedRangeSchema.safeParse(ownedRangeOf(range));
             if (!owned.success)
               return unreadable(
                 "undecodable",
-                `sections.${s}.ownedRanges.${r}: ${firstIssue(owned.error.issues)}`,
+                `sections.${s}.ownedRanges.${r}: ${firstIssue(owned.error, "does not decode")}`,
               );
             ranges.push(owned.data);
           }

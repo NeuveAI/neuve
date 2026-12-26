@@ -8,7 +8,7 @@ import {
   type Range,
   type UnitConditionsAttached,
 } from "@neuve/records-schema";
-import { sha256Hex } from "./canonical.ts";
+import { sha256Hex, utf8Length } from "./canonical.ts";
 import { decodeEnvelope } from "./codec.ts";
 import { mintUlid } from "./ids.ts";
 import { append, get, history } from "./log.ts";
@@ -46,14 +46,29 @@ export interface StatedScope {
 /** A short opaque id that fits a proof record's `requirement.scopeItem`. */
 const mintId = () => `c${mintUlid().slice(-12).toLowerCase()}`;
 
+const branchCycles = (sql: SqlClient, branch: string) =>
+  sql`SELECT json_extract(envelope, '$.attribution.cycleId') AS cycle_id
+      FROM events WHERE kind = 'cycle.opened@2'
+        AND json_extract(envelope, '$.payload.branch') = ${branch}`;
+
 const cyclesOf = (branch: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
-    const rows = yield* sql<{ cycleId: string }>`SELECT DISTINCT
-        json_extract(envelope, '$.attribution.cycleId') AS cycle_id
-      FROM events WHERE kind = 'cycle.opened@2'
-        AND json_extract(envelope, '$.payload.branch') = ${branch}`;
+    const rows = yield* sql<{ cycleId: string }>`SELECT DISTINCT cycle_id
+      FROM (${branchCycles(sql, branch)}) ORDER BY cycle_id DESC`;
     return rows.map(({ cycleId }) => cycleId);
+  });
+
+const conditionRows = (
+  branch: string,
+  kind: CycleConditionsRecorded["kind"] | UnitConditionsAttached["kind"],
+) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    return yield* sql<{ seq: number; envelope: string }>`
+      SELECT seq, envelope FROM events WHERE kind = ${kind}
+        AND json_extract(envelope, '$.attribution.cycleId') IN (${branchCycles(sql, branch)})
+      ORDER BY seq ${kind === "cycle.conditions-recorded@1" ? sql`DESC` : sql`ASC`}`;
   });
 
 /**
@@ -61,37 +76,19 @@ const cyclesOf = (branch: string) =>
  * writing first. A wording keeps one id across the branch's cycles: the same words are the same
  * record, so a line a later plan states again takes the id it already has.
  */
-const onBranch = (branch: string) =>
+const idsOnBranch = (branch: string | undefined) =>
   Effect.gen(function* () {
-    const sql = yield* SqlClient;
-    const rows = yield* sql<{
-      seq: number;
-      envelope: string;
-    }>`SELECT e.seq, e.envelope
-      FROM events e
-      WHERE e.kind = 'cycle.conditions-recorded@1'
-        AND json_extract(e.envelope, '$.attribution.cycleId') IN (
-          SELECT json_extract(o.envelope, '$.attribution.cycleId') FROM events o
-          WHERE o.kind = 'cycle.opened@2'
-            AND json_extract(o.envelope, '$.payload.branch') = ${branch})
-      ORDER BY e.seq DESC`;
-    const held = new Map<string, CycleCondition>();
+    const held = new Map<string, string>();
+    if (branch === undefined) return held;
+    const rows = yield* conditionRows(branch, "cycle.conditions-recorded@1");
     for (const row of rows) {
       const event = yield* decodeEnvelope(row.envelope, `event seq ${row.seq}`);
       if (event.kind !== "cycle.conditions-recorded@1") continue;
-      for (const condition of event.payload.conditions)
-        if (!held.has(condition.text)) held.set(condition.text, condition);
+      for (const { text, conditionId } of event.payload.conditions)
+        held.getOrInsert(text, conditionId);
     }
-    return [...held.values()];
+    return held;
   });
-
-/** The id each wording already has on the branch's earlier cycles. */
-const idsOnBranch = (branch: string) =>
-  Effect.map(
-    onBranch(branch),
-    (conditions) =>
-      new Map(conditions.map((entry) => [entry.text, entry.conditionId])),
-  );
 
 /** The cycles of `cycleId`'s branch up to it, newest first: the cycle itself, then each earlier one. */
 const lineOf = (cycleId: string) =>
@@ -100,10 +97,7 @@ const lineOf = (cycleId: string) =>
     const earlier =
       branch === undefined
         ? []
-        : (yield* cyclesOf(branch))
-            .filter((id) => id < cycleId)
-            .sort()
-            .reverse();
+        : (yield* cyclesOf(branch)).filter((id) => id < cycleId);
     return [cycleId, ...earlier];
   });
 
@@ -117,7 +111,6 @@ const branchOf = (cycleId: string) =>
         : undefined,
   );
 
-const bytesOf = (text: string) => new TextEncoder().encode(text).length;
 /** Bytes an event adds to each kept line beyond the line's own fields: its id and fixed keys. */
 const STORED_ENTRY_ALLOWANCE = 160;
 
@@ -139,7 +132,7 @@ const fitted = <T extends { readonly text: string }>(
     if (seen.has(line.text)) continue;
     seen.add(line.text);
     // The line as the event stores it: its fields escaped, with room for the ids the event adds.
-    const size = bytesOf(JSON.stringify(line)) + STORED_ENTRY_ALLOWANCE;
+    const size = utf8Length(JSON.stringify(line)) + STORED_ENTRY_ALLOWANCE;
     if (kept.length >= MAX_CYCLE_CONDITIONS || bytes + size > budget) {
       omitted++;
       continue;
@@ -214,10 +207,7 @@ export const opening = (input: {
       branch === undefined
         ? []
         : (yield* cyclesOf(branch)).filter((id) => id !== input.cycleId);
-    const known =
-      branch === undefined
-        ? new Map<string, string>()
-        : yield* idsOnBranch(branch);
+    const known = yield* idsOnBranch(branch);
     return eventOf(input.cycleId, input.actor, input.occurredAt, {
       branchCycle: branch === undefined ? null : earlier.length + 1,
       writtenAt: "cycle-open",
@@ -299,10 +289,7 @@ export const recordFirstReview = (input: {
     const earlier = yield* inForce(input.cycleId);
     if (earlier.conditions.length > 0 && !isProvisional(earlier)) return held;
     const branch = yield* branchOf(input.cycleId);
-    const known =
-      branch === undefined
-        ? new Map<string, string>()
-        : yield* idsOnBranch(branch);
+    const known = yield* idsOnBranch(branch);
     const event = eventOf(
       input.cycleId,
       input.actor,
@@ -371,11 +358,7 @@ export const recordLaterRead = (input: {
       (held.conditions.length > 0 && held.writtenAt !== "first-review")
     )
       return held;
-    const branch = yield* branchOf(input.cycleId);
-    const known =
-      branch === undefined
-        ? new Map<string, string>()
-        : yield* idsOnBranch(branch);
+    const known = yield* idsOnBranch(yield* branchOf(input.cycleId));
     const event = eventOf(input.cycleId, input.actor, input.occurredAt, {
       branchCycle: held.branchCycle,
       writtenAt: "later-read",
@@ -403,18 +386,7 @@ export interface Attachment {
  */
 export const attachedOnBranch = (branch: string) =>
   Effect.gen(function* () {
-    const sql = yield* SqlClient;
-    const rows = yield* sql<{
-      seq: number;
-      envelope: string;
-    }>`SELECT e.seq, e.envelope
-      FROM events e
-      WHERE e.kind = 'unit.conditions-attached@1'
-        AND json_extract(e.envelope, '$.attribution.cycleId') IN (
-          SELECT json_extract(o.envelope, '$.attribution.cycleId') FROM events o
-          WHERE o.kind = 'cycle.opened@2'
-            AND json_extract(o.envelope, '$.payload.branch') = ${branch})
-      ORDER BY e.seq ASC`;
+    const rows = yield* conditionRows(branch, "unit.conditions-attached@1");
     const found: Array<Attachment> = [];
     for (const row of rows) {
       const event = yield* decodeEnvelope(row.envelope, `event seq ${row.seq}`);
@@ -560,10 +532,15 @@ export const inForce = (
  */
 export const inForceOnBranch = (branch: string) =>
   Effect.gen(function* () {
-    const newest = [...(yield* cyclesOf(branch))].sort().at(-1);
+    const newest = yield* newestCycleOnBranch(branch);
     return newest === undefined ? undefined : yield* inForce(newest);
   });
 
 /** The branch's newest cycle, the one its next record belongs to; none when no read opened one. */
 export const newestCycleOnBranch = (branch: string) =>
-  Effect.map(cyclesOf(branch), (ids) => [...ids].sort().at(-1));
+  Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    const [row] = yield* sql<{ cycleId: string }>`SELECT cycle_id
+      FROM (${branchCycles(sql, branch)}) ORDER BY cycle_id DESC LIMIT 1`;
+    return row?.cycleId;
+  });

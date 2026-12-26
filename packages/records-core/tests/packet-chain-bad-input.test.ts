@@ -4,6 +4,7 @@
 // and the unit is still listed with its recorded lane.
 import { afterAll, expect, test } from "bun:test";
 import { Effect } from "effect";
+import { SqlClient } from "effect/sql/SqlClient";
 import {
   Log,
   PublishedPackets,
@@ -15,6 +16,24 @@ import { newShapeReview } from "./review-fixtures.ts";
 import { freshLocation, removeTemporaryDirectories, runOn } from "./support.ts";
 
 afterAll(removeTemporaryDirectories);
+
+test("review stats report a corrupt assessment envelope before following its missing reference", async () => {
+  const { large } = newShapeReview().events.assessments;
+  const failure = await runOn(
+    freshLocation(),
+    Effect.gen(function* () {
+      const sql = yield* SqlClient;
+      yield* sql`INSERT INTO events
+        (id, kind, idempotency_key, fingerprint, actor_id, occurred_at, recorded_at, envelope)
+        VALUES (${large.id}, ${large.kind}, ${large.idempotencyKey}, '', ${large.actor},
+          ${large.occurredAt}, ${large.occurredAt}, ${JSON.stringify({ ...large, refs: [] })})`;
+      yield* sql`INSERT INTO projection_units (unit_id, assessment_event_id)
+        VALUES ('unit', ${large.id})`;
+      return yield* Effect.flip(ReviewStats.reviewStats());
+    }),
+  );
+  expect(failure._tag).toBe("CorruptRecord");
+});
 
 /** Stores a new-shape review without the content labelled in `skip`, and reads its standing packet. */
 const readWith = async (

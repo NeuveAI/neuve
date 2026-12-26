@@ -102,6 +102,16 @@ const shapeField = (schema: z.ZodObject, key: PropertyKey) => {
   return field instanceof z.core.$ZodType ? field : undefined;
 };
 
+const wrapsSchema = (schema: z.core.$ZodType) =>
+  schema instanceof z.ZodOptional ||
+  schema instanceof z.ZodNullable ||
+  schema instanceof z.ZodDefault ||
+  schema instanceof z.ZodPrefault ||
+  schema instanceof z.ZodCatch ||
+  schema instanceof z.ZodReadonly ||
+  schema instanceof z.ZodNonOptional ||
+  schema instanceof z.ZodLazy;
+
 // Transparent wrappers around unknown/any still impose no value constraint on a catchall key.
 const unconstrained = (
   schema: z.core.$ZodType,
@@ -110,15 +120,7 @@ const unconstrained = (
   if (seen.has(schema) || schema._zod.def.checks?.length) return false;
   const visited = new Set(seen).add(schema);
   if (schema instanceof z.ZodUnknown || schema instanceof z.ZodAny) return true;
-  if (
-    schema instanceof z.ZodOptional ||
-    schema instanceof z.ZodNullable ||
-    schema instanceof z.ZodDefault ||
-    schema instanceof z.ZodPrefault ||
-    schema instanceof z.ZodCatch ||
-    schema instanceof z.ZodReadonly ||
-    schema instanceof z.ZodLazy
-  )
+  if (wrapsSchema(schema) && !(schema instanceof z.ZodNonOptional))
     return unconstrained(schema.unwrap(), visited);
   if (schema instanceof z.ZodUnion)
     return schema.options.some((option) => unconstrained(option, visited));
@@ -208,6 +210,16 @@ const usesCatchFallback = (
   return fallback;
 };
 
+const skipsInnerSchema = (
+  schema: z.core.$ZodType,
+  input: unknown,
+  index?: OccurrenceIndex,
+) =>
+  (input === undefined &&
+    (schema instanceof z.ZodOptional || schema instanceof z.ZodDefault)) ||
+  (input === null && schema instanceof z.ZodNullable) ||
+  (schema instanceof z.ZodCatch && usesCatchFallback(schema, input, index));
+
 type Ownership = "declared" | "rejected" | "neutral" | "undecidable";
 const combineOwnership = (left: Ownership, right: Ownership): Ownership =>
   left === "declared" || right === "declared"
@@ -253,24 +265,8 @@ const ownership = (
     const option = selectedBranch(schema, input, index);
     return option ? inspect(option) : "undecidable";
   }
-  if (
-    schema instanceof z.ZodOptional ||
-    schema instanceof z.ZodNullable ||
-    schema instanceof z.ZodDefault ||
-    schema instanceof z.ZodPrefault ||
-    schema instanceof z.ZodCatch ||
-    schema instanceof z.ZodReadonly ||
-    schema instanceof z.ZodNonOptional ||
-    schema instanceof z.ZodLazy
-  ) {
-    // Only actual short circuits make the inner declarations inactive.
-    if (
-      (input === undefined &&
-        (schema instanceof z.ZodOptional || schema instanceof z.ZodDefault)) ||
-      (input === null && schema instanceof z.ZodNullable) ||
-      (schema instanceof z.ZodCatch && usesCatchFallback(schema, input, index))
-    )
-      return "neutral";
+  if (wrapsSchema(schema)) {
+    if (skipsInnerSchema(schema, input, index)) return "neutral";
     return inspect(schema.unwrap());
   }
   let nested: z.core.$ZodType | undefined;
@@ -395,17 +391,7 @@ const rootRejections = (
   }
   const parsed = z.core.safeParse(schema, input);
   if (parsed.success) return new Set();
-  if (
-    schema instanceof z.ZodOptional ||
-    schema instanceof z.ZodNullable ||
-    schema instanceof z.ZodDefault ||
-    schema instanceof z.ZodPrefault ||
-    schema instanceof z.ZodCatch ||
-    schema instanceof z.ZodReadonly ||
-    schema instanceof z.ZodNonOptional ||
-    schema instanceof z.ZodLazy
-  )
-    return inspect(schema.unwrap());
+  if (wrapsSchema(schema)) return inspect(schema.unwrap());
   return new Set(
     parsed.error.issues.flatMap((issue) =>
       issue.code === "unrecognized_keys" && !issue.path.length
@@ -597,16 +583,7 @@ function copyOccurrence(
     owners: ReadonlyArray<z.core.$ZodType> = [],
   ) => copyOccurrence(child, raw, steps, publicPath, ancestors, owners);
 
-  if (
-    schema instanceof z.ZodOptional ||
-    schema instanceof z.ZodNullable ||
-    schema instanceof z.ZodDefault ||
-    schema instanceof z.ZodPrefault ||
-    schema instanceof z.ZodCatch ||
-    schema instanceof z.ZodReadonly ||
-    schema instanceof z.ZodNonOptional ||
-    schema instanceof z.ZodLazy
-  ) {
+  if (wrapsSchema(schema)) {
     // An accepting modifier may have short-circuited without entering its child.
     return z.core.safeParse(schema, input).success
       ? unchanged(input)
@@ -998,24 +975,8 @@ const strippedKeys = (
         ]
       : [];
   }
-  if (
-    schema instanceof z.ZodOptional ||
-    schema instanceof z.ZodNullable ||
-    schema instanceof z.ZodDefault ||
-    schema instanceof z.ZodPrefault ||
-    schema instanceof z.ZodCatch ||
-    schema instanceof z.ZodReadonly ||
-    schema instanceof z.ZodNonOptional ||
-    schema instanceof z.ZodLazy
-  ) {
-    if (
-      (input === undefined &&
-        (schema instanceof z.ZodOptional || schema instanceof z.ZodDefault)) ||
-      (input === null && schema instanceof z.ZodNullable) ||
-      (schema instanceof z.ZodCatch &&
-        !z.core.safeParse(schema.unwrap(), input).success)
-    )
-      return [];
+  if (wrapsSchema(schema)) {
+    if (skipsInnerSchema(schema, input)) return [];
     return walk(schema.unwrap());
   }
   const raw = objectEntries(input),
@@ -1246,17 +1207,7 @@ const refusalsAt = (
     const option = selectedBranch(schema, input, index);
     return option ? inspect(option) : [];
   }
-  if (
-    schema instanceof z.ZodOptional ||
-    schema instanceof z.ZodNullable ||
-    schema instanceof z.ZodDefault ||
-    schema instanceof z.ZodPrefault ||
-    schema instanceof z.ZodCatch ||
-    schema instanceof z.ZodReadonly ||
-    schema instanceof z.ZodNonOptional ||
-    schema instanceof z.ZodLazy
-  )
-    return inspect(schema.unwrap());
+  if (wrapsSchema(schema)) return inspect(schema.unwrap());
   const [step, ...rest] = path;
   if (!step) return [];
   let child: z.core.$ZodType | undefined;

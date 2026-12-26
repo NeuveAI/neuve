@@ -186,7 +186,14 @@ test("newer packet, assembled-batch and Dispose fields read through the packet a
               dispose: reviewed.computation.key,
               future: true,
             })),
-            events: [],
+            // A manifest controls the order across SQL pages, even with missing and repeated IDs.
+            events: [
+              { id: fixture.comments.bloat.id },
+              { id: fixture.comments.defect.id },
+              ...Array.from({ length: 500 }, () => ({ id: mintUlid() })),
+              { id: fixture.comments.plain.id },
+              { id: fixture.comments.bloat.id },
+            ],
           },
         ],
       };
@@ -202,6 +209,9 @@ test("newer packet, assembled-batch and Dispose fields read through the packet a
       yield* Log.append([
         ...fixture.registrations,
         ...fixture.structure,
+        fixture.comments.plain,
+        fixture.comments.defect,
+        fixture.comments.bloat,
         packet,
       ]);
       const result = yield* PublishedPackets.exactPacket(packet.id);
@@ -226,5 +236,14 @@ test("newer packet, assembled-batch and Dispose fields read through the packet a
   );
   expect(read.result?.undecoded).toEqual([]);
   expect(read.result?.batches[0]?.units).toHaveLength(3);
+  expect(
+    read.result?.batches[0]?.units.map((unit) =>
+      unit.comments.map((c) => c.id),
+    ),
+  ).toEqual([
+    [fixture.comments.plain.id],
+    [fixture.comments.bloat.id, fixture.comments.defect.id],
+    [],
+  ]);
   expect(read.immutable).toEqual([true, true, true]);
 });

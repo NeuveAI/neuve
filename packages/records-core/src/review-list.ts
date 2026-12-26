@@ -3,6 +3,7 @@ import { SqlClient } from "effect/sql/SqlClient";
 import { Lane } from "@neuve/records-schema";
 import { dispositionRowsOn, liveDisposition } from "./dispositions.ts";
 import { CorruptRecord } from "./errors.ts";
+import { REVIEW_RUN_KINDS } from "./jobs.ts";
 import { toStored } from "./log.ts";
 import {
   standingManifests,
@@ -136,24 +137,25 @@ export const reviews = (options: {
     const ended = sql`(${endedAfter} IS NULL OR julianday((SELECT coalesce(
         (SELECT r.ended_at FROM projection_runs r WHERE r.run_id = q.id),
         (SELECT coalesce(j.finished_at, j.started_at) FROM jobs j
-          WHERE j.event_id = q.id AND j.kind IN ('review.run', 'review.run@2')
+          WHERE j.event_id = q.id AND ${sql.in("j.kind", REVIEW_RUN_KINDS)}
           ORDER BY j.job_seq DESC LIMIT 1),
         q.occurred_at) FROM events q WHERE q.seq = n.seq)) > julianday(${endedAfter}))`;
+    const newest = sql`FROM (
+        SELECT json_extract(e.envelope, '$.attribution.cycleId') AS cycle_id, max(e.seq) AS seq
+        FROM events e
+        WHERE e.kind = 'review.requested@1'
+          AND (EXISTS (SELECT 1 FROM jobs j WHERE j.event_id = e.id AND ${sql.in("j.kind", REVIEW_RUN_KINDS)})
+            OR EXISTS (SELECT 1 FROM projection_runs r WHERE r.run_id = e.id))
+          AND (${cycle} IS NULL OR json_extract(e.envelope, '$.attribution.cycleId') = ${cycle})
+        GROUP BY cycle_id HAVING ${before} IS NULL OR max(e.seq) < ${before}) n
+      WHERE ${ended}`;
     // One row more than the page tells whether an older page exists; the window counts every
     // review the read pages through, in the same grouping pass.
     const runs = yield* sql<{
       cycleId: string;
       seq: number;
       total: number;
-    }>`SELECT cycle_id, seq, count(*) OVER () AS total FROM (
-        SELECT json_extract(e.envelope, '$.attribution.cycleId') AS cycle_id, max(e.seq) AS seq
-        FROM events e
-        WHERE e.kind = 'review.requested@1'
-          AND (EXISTS (SELECT 1 FROM jobs j WHERE j.event_id = e.id AND j.kind IN ('review.run', 'review.run@2'))
-            OR EXISTS (SELECT 1 FROM projection_runs r WHERE r.run_id = e.id))
-          AND (${cycle} IS NULL OR json_extract(e.envelope, '$.attribution.cycleId') = ${cycle})
-        GROUP BY cycle_id HAVING ${before} IS NULL OR max(e.seq) < ${before}) n
-      WHERE ${ended}
+    }>`SELECT cycle_id, seq, count(*) OVER () AS total ${newest}
       ORDER BY seq DESC LIMIT ${limit + 1} OFFSET ${offset}`;
     const page = runs.slice(0, limit);
     // Past the last review no row carries the window's count, so it is read on its own.
@@ -163,14 +165,7 @@ export const reviews = (options: {
         ? 0
         : ((yield* sql<{
             total: number;
-          }>`SELECT count(*) AS total FROM (SELECT max(e.seq) AS seq FROM events e
-              WHERE e.kind = 'review.requested@1'
-                AND (EXISTS (SELECT 1 FROM jobs j WHERE j.event_id = e.id AND j.kind IN ('review.run', 'review.run@2'))
-                  OR EXISTS (SELECT 1 FROM projection_runs r WHERE r.run_id = e.id))
-                AND (${cycle} IS NULL OR json_extract(e.envelope, '$.attribution.cycleId') = ${cycle})
-              GROUP BY json_extract(e.envelope, '$.attribution.cycleId')
-              HAVING ${before} IS NULL OR max(e.seq) < ${before}) n
-              WHERE ${ended}`)[0]?.total ?? 0));
+          }>`SELECT count(*) AS total ${newest}`)[0]?.total ?? 0));
     const requests = yield* sql<{
       seq: number;
       id: string;
@@ -191,7 +186,7 @@ export const reviews = (options: {
       FROM events e
       LEFT JOIN projection_runs r ON r.run_id = e.id
       LEFT JOIN jobs j ON j.job_seq = (SELECT max(job_seq) FROM jobs
-        WHERE event_id = e.id AND kind IN ('review.run', 'review.run@2'))
+        WHERE event_id = e.id AND ${sql.in("kind", REVIEW_RUN_KINDS)})
       WHERE ${sql.in(
         "e.seq",
         page.map((run) => run.seq),
