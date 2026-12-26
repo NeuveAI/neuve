@@ -1,17 +1,12 @@
 import {
 	codeToHtml,
 	createCSSVariablesTheme,
-	type FileContents,
 	type FileDiffMetadata,
 	type FileDiffOptions,
-	type FileOptions,
 	getSharedHighlighter,
-	getSingularPatch,
-	parseDiffFromFile,
 	parsePatchFiles,
 	registerCustomTheme,
-} from "@pierre/diffs";
-import { preloadDiffHTML, preloadFile } from "@pierre/diffs/ssr";
+} from "@workspace/diffs";
 import { bundledLanguagesInfo } from "shiki";
 
 /** Shared Shiki theme. Token colors resolve to `--syntax-*` CSS variables
@@ -120,6 +115,15 @@ const options = {
 			inset-inline-start: 4px;
 		}
 
+		/* A changed word's tint is painted once, by the word and not again by its tokens. */
+		[data-diff-span] span {
+			background-color: transparent;
+		}
+
+		[data-unmodified-lines][data-hidden-range]::after {
+			content: none;
+		}
+
 		[data-separator='line-info'] {
 			background-color: var(--diffs-bg-separator);
 			color: var(--muted-foreground);
@@ -203,37 +207,15 @@ const options = {
 		}
 
 	`,
-} satisfies FileDiffOptions<undefined>;
+} satisfies FileDiffOptions<undefined, undefined>;
 
-const source = {
-	disableFileHeader: true,
-	overflow: "scroll",
-	theme: "ace",
-	unsafeCSS: `
-		:host {
-			color-scheme: inherit;
-		}
-
-		[data-file] {
-			--diffs-grid-number-column-width: minmax(min-content, max-content);
-		}
-
-		[data-file] [data-code],
-		[data-file] [data-content],
-		[data-file] [data-line] {
-			-webkit-user-select: text;
-			user-select: text;
-		}
-	`,
-} satisfies FileOptions<undefined>;
-
-type DiffStyle = NonNullable<FileDiffOptions<undefined>["diffStyle"]>;
-type DiffOptionsOverride = Partial<Pick<FileDiffOptions<undefined>, "hunkSeparators" | "overflow">>;
+type DiffStyle = NonNullable<FileDiffOptions<undefined, undefined>["diffStyle"]>;
+type DiffOptionsOverride = Partial<Pick<FileDiffOptions<undefined, undefined>, "hunkSeparators" | "overflow">>;
 
 function diffOptions(
 	style: DiffStyle = "unified",
 	overrides?: DiffOptionsOverride,
-): FileDiffOptions<undefined> {
+): FileDiffOptions<undefined, undefined> {
 	return { ...options, ...overrides, diffStyle: style };
 }
 
@@ -243,54 +225,6 @@ function lang(value: string | undefined) {
 
 function key(language: string | undefined, source: string) {
 	return lang(language) + "\0" + source;
-}
-
-type DiffContents = {
-	oldFile?: FileContents;
-	newFile?: FileContents;
-};
-
-function hash(value: string) {
-	let hash = 0x811c9dc5;
-	for (let i = 0; i < value.length; i++) {
-		hash ^= value.charCodeAt(i);
-		hash = Math.imul(hash, 0x01000193);
-	}
-	return (hash >>> 0).toString(36);
-}
-
-function contentKey(contents?: DiffContents) {
-	if (!contents?.oldFile || !contents.newFile) return "";
-	return [
-		contents.oldFile.name,
-		contents.oldFile.contents.length,
-		hash(contents.oldFile.contents),
-		contents.newFile.name,
-		contents.newFile.contents.length,
-		hash(contents.newFile.contents),
-	].join("\0");
-}
-
-function fileKey(file: FileContents) {
-	return `file:${
-		file.cacheKey ?? [
-			file.name,
-			file.lang ?? "",
-			file.contents.length,
-			hash(file.contents),
-		].join("\0")
-	}`;
-}
-
-function diffKey(
-	style: DiffStyle,
-	patch: string,
-	file?: FileDiffMetadata | null,
-	overrides?: DiffOptionsOverride,
-) {
-	return `file-diff:${style}:${overrides?.hunkSeparators ?? options.hunkSeparators}:${overrides?.overflow ?? ""}\0${
-		file?.cacheKey ?? patch
-	}`;
 }
 
 function get(key: string) {
@@ -344,19 +278,6 @@ function highlight(source: string, language?: string) {
 		.promise;
 }
 
-function cachedDiff(
-	patch: string,
-	style: DiffStyle = "unified",
-	file?: FileDiffMetadata | null,
-	overrides?: DiffOptionsOverride,
-) {
-	return get(diffKey(style, patch, file, overrides))?.html;
-}
-
-function cachedFile(file: FileContents) {
-	return get(fileKey(file))?.html;
-}
-
 function complete(patch: string) {
 	return (
 		/^diff --git\s+\S+\s+\S+/m.test(patch)
@@ -368,24 +289,11 @@ function complete(patch: string) {
 	);
 }
 
-function parseDiff(patch: string, contents?: DiffContents): FileDiffMetadata | null {
+function parseDiff(patch: string): FileDiffMetadata | null {
 	if (!complete(patch)) return null;
-	try {
-		if (contents?.oldFile && contents.newFile) {
-			let key = contentKey(contents);
-			return parseDiffFromFile(
-				{ ...contents.oldFile, cacheKey: `${key}:old` },
-				{ ...contents.newFile, cacheKey: `${key}:new` },
-			);
-		}
-		return getSingularPatch(patch);
-	} catch {
-		try {
-			return getSingularPatch(patch);
-		} catch {
-			return null;
-		}
-	}
+	let patches = parsePatchFiles(patch);
+	let files = patches.flatMap(({ files }) => files);
+	return patches.length === 1 && files.length === 1 ? files[0]! : null;
 }
 
 /** The patch's only file diff, or null when the text has anything the diff
@@ -426,44 +334,5 @@ function isHunksOnly(text: string) {
 	return old === 0 && next === 0;
 }
 
-function highlightDiff(
-	patch: string,
-	file = parseDiff(patch),
-	style: DiffStyle = "unified",
-	overrides?: DiffOptionsOverride,
-) {
-	if (!file) return Promise.resolve("");
-	return render(
-		diffKey(style, patch, file, overrides),
-		() => preloadDiffHTML({ fileDiff: file, options: diffOptions(style, overrides) }),
-	).promise;
-}
-
-function fileOptions(): FileOptions<undefined> {
-	return source;
-}
-
-function highlightFile(file: FileContents) {
-	return render(
-		fileKey(file),
-		() => preloadFile({ file, options: fileOptions() }).then(result => result.prerenderedHTML),
-	).promise;
-}
-
-export {
-	cached,
-	cachedDiff,
-	cachedFile,
-	diffOptions,
-	fileOptions,
-	getHighlighter,
-	highlight,
-	highlightDiff,
-	highlightFile,
-	languages,
-	LIMIT,
-	parseDiff,
-	patchFile,
-	theme,
-};
-export type { DiffContents, DiffOptionsOverride, DiffStyle };
+export { cached, diffOptions, getHighlighter, highlight, languages, parseDiff, patchFile, theme };
+export type { DiffOptionsOverride, DiffStyle };

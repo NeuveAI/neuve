@@ -1,3 +1,4 @@
+// Modified by Neuve AI in 2026: expose the observed line number width. See NOTICE.md.
 import type { ObservedAnnotationNodes, ObservedGridNodes } from '../types';
 
 interface CodeColumnUpdate {
@@ -66,6 +67,14 @@ export class ResizeManager {
     HTMLElement,
     ObservedAnnotationNodes | ObservedGridNodes
   >();
+
+  /** NEUVE FORK: the line number column's width as last observed, 0 before that. */
+  get numberWidth(): number {
+    for (const item of this.observedNodes.values()) {
+      if (item.type === 'code') return item.numberWidth;
+    }
+    return 0;
+  }
 
   setup(
     pre: HTMLPreElement,

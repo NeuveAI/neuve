@@ -1970,6 +1970,12 @@
     display: block;
   }
 
+  /* Over the renderer's own placeholder, which already has the file's height. */
+  slot[name='placeholder']:has(~ [data-placeholder]) {
+    position: absolute;
+    inset-inline: 0;
+  }
+
   slot[name='placeholder']:has(~ :is(pre, [data-virtualizer-buffer])),
   :is(pre, [data-virtualizer-buffer]) ~ slot[name='placeholder'] {
     display: none;

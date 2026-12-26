@@ -14,7 +14,7 @@ beside the code instead of as rows inside it, so code rows never shift. See
 stacked.
 
 ```bash
-# from apps/neuve-web
+# from the repository root
 bun run --filter @workspace/diffs test       # bun test
 bun run --filter @workspace/diffs typecheck  # tsc + declaration emit
 ```

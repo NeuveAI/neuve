@@ -26,15 +26,11 @@ function PrIcon({ state }: { state: DiffViewPr["state"] }) {
 function PrAction({
 	pr,
 	creatingPr = false,
-	preparingPr = false,
-	onOpenPr,
 	onCreatePr,
 	onCreateDraftPr,
 }: {
 	pr?: DiffViewPr;
 	creatingPr?: boolean;
-	preparingPr?: boolean;
-	onOpenPr?: () => void;
 	onCreatePr?: () => void;
 	onCreateDraftPr?: () => void;
 }) {
@@ -46,7 +42,7 @@ function PrAction({
 			</>
 		);
 
-		if (pr.url && !onOpenPr) {
+		if (pr.url) {
 			return (
 				<a
 					href={pr.url}
@@ -66,29 +62,25 @@ function PrAction({
 				variant="outline"
 				size="sm"
 				title={pr.title}
-				disabled={!onOpenPr}
-				onClick={onOpenPr}
+				disabled
 			>
 				{content}
 			</Button>
 		);
 	}
 
-	let busy = creatingPr || preparingPr;
-	let label = preparingPr ? "Preparing PR" : creatingPr ? "Creating PR" : "Create PR";
-
-	if (!busy && !onCreatePr) return null;
+	if (!creatingPr && !onCreatePr) return null;
 
 	let content = (
 		<>
-			{busy
+			{creatingPr
 				? (
 					<span className="grid size-4 shrink-0 place-items-center text-muted-foreground">
 						<Spinner />
 					</span>
 				)
 				: null}
-			<span>{label}</span>
+			<span>{creatingPr ? "Creating PR" : "Create PR"}</span>
 		</>
 	);
 
@@ -101,7 +93,7 @@ function PrAction({
 				primaryClassName="disabled:opacity-100"
 				triggerClassName="disabled:opacity-100"
 				contentClassName="inline-[max-content]"
-				disabled={busy || !onCreatePr}
+				disabled={creatingPr || !onCreatePr}
 				onClick={onCreatePr}
 				menu={
 					<CreatePrMenu
@@ -121,7 +113,7 @@ function PrAction({
 			variant="outline"
 			size="sm"
 			className="disabled:opacity-100"
-			disabled={busy || !onCreatePr}
+			disabled={creatingPr || !onCreatePr}
 			onClick={onCreatePr}
 		>
 			{content}

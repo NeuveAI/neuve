@@ -449,7 +449,9 @@ describe('overlay annotation layout in a virtualized diff', () => {
     const virtualizer = {
       config: { resizeDebugging: false, overscrollSize: 0 },
       type: 'simple',
-      connect() {},
+      connect(_: unknown, instance: { measureTop(): void }) {
+        instance.measureTop();
+      },
       disconnect() {},
       getOffsetInScrollContainer() {
         return 0;

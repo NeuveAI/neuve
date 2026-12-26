@@ -388,6 +388,7 @@ describe.each(['diff'] as const)(
 
     if (kind === 'diff') {
       test('updates placeholder height for split and unified rows', async () => {
+        fixture.flushFrames(10);
         fixture.replaceContents(
           'new one\nnew two\nnew three',
           'old one\nold two\nold three'
