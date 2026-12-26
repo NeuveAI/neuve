@@ -41,4 +41,4 @@ Read other commits over a prepared base and their changed files. Bound the separ
 
 ## Consequences
 
-The service shares work across callers while keeping results independent of arrival order. Changes to which matches Graph returns require the owner's approval. Measure cache hits and misses, joined and computed work, failures, queue and execution time, engine phases, CPU including Git children, and concurrency through Effect telemetry. Record work that completes after its caller stops waiting. Choose the idle timeout from measurements.
+The service shares work across callers while keeping results independent of arrival order. Changes to the search performance and concurrency design or to which matches Graph returns require the owner's approval. Measure cache hits and misses, joined and computed work, failures, queue and execution time, engine phases, CPU including Git children, and concurrency through Effect telemetry. Record work that completes after its caller stops waiting. Choose the idle timeout from measurements.

@@ -107,7 +107,7 @@ Use the machine budget's existing queues, classes and connection-held grants. A 
                     └───────────────────────────────────────────────────────────────┘
 ```
 
-Each caller adds one step to what it already does: it asks before it spawns.
+Each caller asks for admission before spawning work. Claude Code and Codex sessions outside Ace come under engine control by moving their lanes to Ace channels. Capture hooks record activity. They never decide which shell commands require admission. Personal DevTools settings stay unchanged.
 
 A build waiting for admission shows `queued`. Reviewers use the same path as implementers. A runtime keeps the grant descriptor for the lifetime of the loop. Tool commands inherit the pool mark without the descriptor. A lane build takes the lane grant before building. Subprocesses that already share the footprint inherit the grant.
 
