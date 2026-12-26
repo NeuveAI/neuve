@@ -29,6 +29,7 @@ test('requestHeightReconcile reconciles instances the pass did not repaint', asy
         return true;
       },
       setVisibility: () => {},
+      getLinePosition: () => undefined,
     };
 
     const container = document.createElement('diffs-container');

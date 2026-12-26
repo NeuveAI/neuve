@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { type CSSProperties, useMemo } from "react";
 
 import { cn } from "../../lib/utils";
 
@@ -13,6 +13,8 @@ type NumberedSourceProps = {
  *  never part of a selection. */
 function NumberedSource({ source, html, className }: NumberedSourceProps) {
 	let lines = source.split("\n");
+	// React writes the lines again when this object is another one, which would drop a selection in them.
+	let highlighted = useMemo(() => html ? { __html: html } : undefined, [html]);
 	return (
 		<div
 			className={cn(
@@ -22,8 +24,8 @@ function NumberedSource({ source, html, className }: NumberedSourceProps) {
 			)}
 			style={{ "--digits": String(lines.length).length } as CSSProperties}
 		>
-			{html
-				? <div dangerouslySetInnerHTML={{ __html: html }} />
+			{highlighted
+				? <div dangerouslySetInnerHTML={highlighted} />
 				: (
 					<pre>
 						<code>

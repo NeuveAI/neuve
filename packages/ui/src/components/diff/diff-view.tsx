@@ -348,16 +348,16 @@ function useDiffView({
 		};
 	}, [virtualizer]);
 
-	/** Brings a file's header to the top: smoothly when it is near, at once when it is far. */
+	/** Brings a file's header to the top, smoothly when it is near and at once when it is far. */
 	function scrollTo(file: string) {
 		requestAnimationFrame(() => {
 			let view = scroller.current;
 			let section = view?.firstElementChild?.children[paths.indexOf(file)];
-			if (!view || !section) return;
+			if (!view || !(section instanceof HTMLElement)) return;
 			let distance = section.getBoundingClientRect().top - view.getBoundingClientRect().top;
 			let smooth = Math.abs(distance) <= view.clientHeight * 10
 				&& !matchMedia("(prefers-reduced-motion: reduce)").matches;
-			view.scrollBy({ top: distance, behavior: smooth ? "smooth" : "instant" });
+			virtualizer.scrollToElement(section, smooth ? "smooth" : "instant");
 		});
 	}
 
@@ -578,7 +578,9 @@ function DiffViewContent(props: DiffViewProps & { kept: Kept }) {
 				<main className="min-h-0 min-w-0 overflow-hidden scheme-light dark:scheme-dark">
 					<div
 						ref={attach}
-						className="h-full w-full overflow-x-hidden overflow-y-auto overscroll-contain"
+						// Focusable, so that a click in the code lets the keyboard scroll it.
+						tabIndex={-1}
+						className="h-full w-full overflow-x-hidden overflow-y-auto overscroll-contain outline-none"
 					>
 						<div>{sections}</div>
 					</div>

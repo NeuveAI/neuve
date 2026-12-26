@@ -41,31 +41,31 @@ type DiffCodeProps = {
 
 /** One file's changed lines, drawn by @workspace/diffs into an element React keeps. */
 function DiffCode({ file, options, virtualizer, className, style }: DiffCodeProps) {
-	let drawn = useRef<{ host: HTMLElement; diff: FileDiff } | null>(null);
+	let host = useRef<HTMLElement | null>(null);
+	let drawn = useRef<FileDiff | null>(null);
 
-	let attach = useCallback((host: HTMLElement | null) => {
-		if (!host) return;
-		let diff = virtualizer
-			? new VirtualizedFileDiff(options, virtualizer, METRICS, undefined, true)
-			: new FileDiff(options, undefined, true);
-		drawn.current = { host, diff };
+	let attach = useCallback((element: HTMLElement) => {
+		host.current = element;
 		return () => {
+			drawn.current?.cleanUp();
 			drawn.current = null;
-			diff.cleanUp();
 			// The next diff drawn here starts from an empty element.
-			for (let child of [...host.shadowRoot!.children]) {
+			for (let child of [...element.shadowRoot!.children]) {
 				if (!(child instanceof HTMLSlotElement)) child.remove();
 			}
 		};
-	}, [options, virtualizer]);
+	}, [virtualizer]);
 
 	useLayoutEffect(() => {
-		if (!drawn.current) return;
-		let { host, diff } = drawn.current;
-		diff.render({ fileContainer: host, fileDiff: file });
+		let diff = drawn.current ??= virtualizer
+			? new VirtualizedFileDiff(options, virtualizer, METRICS, undefined, true)
+			: new FileDiff(options, undefined, true);
+		// Changed in place, so that the virtualizer can keep the reader's line.
+		diff.setOptions(options);
+		diff.render({ fileContainer: host.current!, fileDiff: file });
 		// Its lines can wait for a language to load, and mustn't push what is below them once drawn.
-		if (diff instanceof VirtualizedFileDiff) host.style.minBlockSize = `${diff.height}px`;
-	}, [attach, file]);
+		if (diff instanceof VirtualizedFileDiff) host.current!.style.minBlockSize = `${diff.height}px`;
+	}, [virtualizer, options, file]);
 
 	return (
 		<diffs-container

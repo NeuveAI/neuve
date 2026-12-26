@@ -19,6 +19,7 @@ interface AxNode {
 const KEYS: Record<string, { code: string; key: string; windowsVirtualKeyCode: number }> = {
 	Escape: { code: "Escape", key: "Escape", windowsVirtualKeyCode: 27 },
 	End: { code: "End", key: "End", windowsVirtualKeyCode: 35 },
+	PageDown: { code: "PageDown", key: "PageDown", windowsVirtualKeyCode: 34 },
 	Tab: { code: "Tab", key: "Tab", windowsVirtualKeyCode: 9 },
 	k: { code: "KeyK", key: "k", windowsVirtualKeyCode: 75 },
 };
@@ -190,6 +191,16 @@ export class Page {
 		await this.mouse("mousePressed", x, y);
 		for (let move = 1; move <= moves; move++) await this.mouse("mouseMoved", x + step * move, y);
 		await this.mouse("mouseReleased", x + step * moves, y);
+	}
+
+	/** Drags across text from one point to another, as a person selects it, and answers what is selected. */
+	async select(from: { x: number; y: number }, to: { x: number; y: number }): Promise<string> {
+		await this.moveTo(from.x, from.y);
+		await this.mouse("mousePressed", from.x, from.y);
+		await this.mouse("mouseMoved", (from.x + to.x) / 2, (from.y + to.y) / 2);
+		await this.mouse("mouseMoved", to.x, to.y);
+		await this.mouse("mouseReleased", to.x, to.y);
+		return this.tab.evaluate("String(getSelection())");
 	}
 
 	/** Turns the mouse wheel over a point; a positive `by` scrolls down. */
