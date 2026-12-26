@@ -51,7 +51,7 @@ const parameters = Type.Object({
 			now: Type.Optional(Type.Unsafe<Json>({ description: "The new value." })),
 		}, { additionalProperties: false }), { description: "The values to set, in order." })),
 		part: Type.Optional(Type.String({ description: "The data-part this change is about. Your pointer shows there." })),
-	}, { additionalProperties: false, description: "One change, listed under your name in its history." })),
+	}, { additionalProperties: false, description: "One change, listed under your name." })),
 }, { additionalProperties: false });
 
 function refuse(text: string): ToolExecutionResult {
@@ -64,7 +64,7 @@ export function canvasTool(point: (author: string, panel: string, part: string) 
 		name: "neuve-panels",
 		tools: [defineTool({
 			name: CANVAS_TOOL,
-			description: "Build a live canvas: a small interactive interface that opens beside this chat, where people and you change the same values together. Use it when someone asks to see, try or play with how something behaves, or to explore an idea as an interface or prototype. Build the canvas instead of describing the behaviour in text or writing an HTML file. Leave it out when they ask about the code itself, such as what it does or how two parts of it differ, or for a change to their project. Without an id it makes a canvas from title and source. With an id it changes that canvas: change sets values, source with a change replaces the interface and keeps the values. A call with only the id reads the canvas and what people have set. In replies, use its title.",
+			description: "Build a live canvas: a small interactive interface that opens beside this chat, where people and you change the same values together. Use it when someone asks to see, try or play with how something behaves, or to explore an idea as an interface or prototype. Build the canvas instead of describing the behaviour in text or writing an HTML file. Leave it out when they ask about the code itself, such as what it does or how two parts of it differ, or for a change to their project. Without an id it makes a canvas from title and source. With an id it changes that canvas: change sets values. To replace the interface, send source and, in change.text, what you changed; the values stay. A call with only the id reads it and what people have set. In replies, use its title.",
 			parameters,
 			async execute({ id, title, source, state, change }, api, context) {
 				if (id !== undefined && source !== undefined && !change) {
