@@ -174,17 +174,14 @@ export const oneRequestedOverviewFixture = withDecisions(
 )
 
 /** The branch now points past the head the batch reviewed (a3f9c2e). */
-export const branchMovedStartFixture: ReviewStart =
-  startPreviewFixture.status === "ready"
-    ? {
-        status: "ready",
-        preview: {
-          ...startPreviewFixture.preview,
-          branch: realVolumeOverviewFixture.branch,
-          headOid: "9c41d07e5b2a4f6c8d1e3a7b9c0d2e4f6a8b0c1d",
-        },
-      }
-    : startPreviewFixture
+export const branchMovedStartFixture = {
+  status: "ready",
+  preview: {
+    ...startPreviewFixture.preview,
+    branch: realVolumeOverviewFixture.branch,
+    headOid: "9c41d07e5b2a4f6c8d1e3a7b9c0d2e4f6a8b0c1d",
+  },
+} satisfies ReviewStart
 
 /** A review of the moved branch, requested from the overview, running. */
 export const branchMovedRunningFixture: ReviewStart = {
