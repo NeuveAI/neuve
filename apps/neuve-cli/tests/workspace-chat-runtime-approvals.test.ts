@@ -174,7 +174,7 @@ test("commits and forwards approvals while a question holds recording, then clos
     expect((await run.records()).map((record) => record.state)).toEqual([
       { kind: "answered", by: "person", at: 1, decision: "allow" },
       { kind: "closed", reason: "message", by: "person" },
-      { kind: "closed", reason: "turn-ended" },
+      { kind: "closed", reason: "turn-ended", at: expect.any(Number) },
     ]);
     expect(
       (await run.harness.snapshot(QuestionsDoc, run.chat, context))?.questions[
@@ -223,11 +223,13 @@ test.each(["runtime-resolved", "turn-ended", "stopped"] as const)(
             (record) => record.state.kind === "closed",
           ).length === (reason === "runtime-resolved" ? 1 : 2),
       );
+      const closed: ApprovalRequest["state"] =
+        reason === "stopped"
+          ? { kind: "closed", reason, by: "person", at: expect.any(Number) }
+          : { kind: "closed", reason, at: expect.any(Number) };
       expect((await run.records()).map((record) => record.state)).toEqual([
-        { kind: "closed", reason },
-        reason === "runtime-resolved"
-          ? { kind: "open" }
-          : { kind: "closed", reason },
+        closed,
+        reason === "runtime-resolved" ? { kind: "open" } : closed,
       ]);
     } finally {
       await run.close();
@@ -254,7 +256,7 @@ test("attach closes approvals left open in the stored channel before any turn st
         context,
       );
       expect(restored?.requests.map((record) => record.state)).toEqual([
-        { kind: "closed", reason: "restarted" },
+        { kind: "closed", reason: "restarted", at: expect.any(Number) },
       ]);
       expect(reopened.fake.opened).toEqual([]);
     } finally {

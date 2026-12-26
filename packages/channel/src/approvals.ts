@@ -4,16 +4,20 @@ import type { SystemMessage } from "@earendil-works/pi-ai";
 import type { SessionPolicy } from "@neuve/runtime";
 import { AgentDoc, ToolTask, defineDoc, defineExtension, GenerationTask, hook, type ConversationId, type Harness } from "@earendil-works/pi-durable";
 import { ApprovalRequestsDefinition, ChannelRefusal, STORAGE_TOOL, type ApprovalRequest, type ApprovalRequestsState, type ChannelPermissions, type Event, type Request } from "./protocol";
-import type { PersonWaits } from "./questions";
+import type { Dismissed, PersonWaits } from "./questions";
 import { commandDecision } from "./permissions";
 import type { Log } from "./log";
 import { isAgent } from "./room";
 
 export const ATTENDED_SECTION = "neuve.chat.request-attended";
 export const ApprovalRequestsDoc = defineDoc<ApprovalRequestsState>(ApprovalRequestsDefinition);
+type Person = { by: string; label?: string };
+type StopListener = (chat: ConversationId, person: Person) => Promise<void>;
+type LocalRequest = { chat: ConversationId; ownerOnly: boolean; stoppedBy?: Person; resolve(allowed: boolean): void };
+
 export type ApprovalAdmission = {
 	/** Stop waits for the listener before it aborts the conversation. */
-	onStop?(listener: (chat: ConversationId) => Promise<void>): void;
+	onStop?(listener: StopListener): void;
 	/** Only providers handled by the bridge receive the attendance section. */
 	requestAttendance?(owns: (provider: string) => boolean): void;
 	/** The runtime calls record only after delivering the answer. */
@@ -25,7 +29,7 @@ export type ApprovalAdmission = {
 	} | undefined;
 };
 
-type ApprovalAnswer = Extract<Request, { op: "approval-answer" }>;
+type ApprovalAnswer = Extract<Request, { op: "approval-answer" }> & { label?: string };
 type SendApprovalAnswer = (
 	chat: ConversationId,
 	answer: Pick<ApprovalAnswer, "requestId" | "decision">,
@@ -62,7 +66,7 @@ async function openApproval(harness: Harness, chat: ConversationId, answer: Appr
 			const choice = state.decision === "allow" ? "Allow" : "Deny";
 			throw new Error(`This request already has an answer. It was ${choice}.`);
 		}
-		if (record) request.state = { kind: "answered", by: answer.author, at: Date.now(), decision: answer.decision };
+		if (record) request.state = { kind: "answered", by: answer.author, ...(answer.label && { label: answer.label }), at: Date.now(), decision: answer.decision };
 	}, context);
 }
 
@@ -84,12 +88,12 @@ export async function watchApprovals(harness: Harness, chat: ConversationId, sen
 }
 
 export class Approvals {
-	#waiting = new Map<ConversationId, { ids: ReadonlySet<string>; wait: ReturnType<PersonWaits["listen"]>; dismiss: (author: string) => void }>();
+	#waiting = new Map<ConversationId, { ids: ReadonlySet<string>; wait: ReturnType<PersonWaits["listen"]>; dismiss: (sender: Dismissed) => void }>();
 	#pending = new Set<Promise<void>>();
 	#admitting = new Map<ConversationId, Promise<unknown>>();
-	#localRequests = new Map<string, { chat: ConversationId; ownerOnly: boolean; resolve(allowed: boolean): void }>();
+	#localRequests = new Map<string, LocalRequest>();
 	#closing = false;
-	#stop?: (chat: ConversationId) => Promise<void>;
+	#stop?: StopListener;
 	#send?: SendApprovalAnswer;
 	#runtimeModels?: (provider: string) => boolean;
 
@@ -164,7 +168,8 @@ export class Approvals {
 		const { promise, resolve } = Promise.withResolvers<boolean>();
 		const abort = () => resolve(false);
 		if (signal?.aborted || this.#closing) return false;
-		this.#localRequests.set(requestId, { chat, ownerOnly: "message" in input, resolve });
+		const pending: LocalRequest = { chat, ownerOnly: "message" in input, resolve };
+		this.#localRequests.set(requestId, pending);
 		signal?.addEventListener("abort", abort, { once: true });
 		try {
 			await harness.commit(async tx => {
@@ -182,7 +187,10 @@ export class Approvals {
 			this.#localRequests.delete(requestId);
 			if (signal?.aborted || this.#closing) await harness.commit(async tx => {
 				const request = (await tx.doc(ApprovalRequestsDoc, chat)).requests.find(r => r.requestId === requestId);
-				if (request?.state.kind === "open") request.state = { kind: "closed", reason: "stopped" };
+				if (request?.state.kind !== "open") return;
+				request.state = pending.stoppedBy
+					? { kind: "closed", reason: "stopped", ...pending.stoppedBy, at: Date.now() }
+					: { kind: "closed", reason: this.#closing ? "restarted" : "turn-ended", at: Date.now() };
 			}, context);
 		}
 	}
@@ -236,7 +244,7 @@ export class Approvals {
 		}
 	}
 
-	registerStop(stop: (chat: ConversationId) => Promise<void>) {
+	registerStop(stop: StopListener) {
 		this.#stop = stop;
 	}
 
@@ -248,8 +256,9 @@ export class Approvals {
 		return this.#runtimeModels?.(provider) ?? false;
 	}
 
-	async stop(chat: ConversationId) {
-		await this.#stop?.(chat);
+	async stop(chat: ConversationId, person: Person) {
+		for (const pending of this.#localRequests.values()) if (pending.chat === chat) pending.stoppedBy = person;
+		await this.#stop?.(chat, person);
 	}
 
 	changed(harness: Harness, chat: ConversationId, value: ApprovalRequestsState | null) {
@@ -268,7 +277,7 @@ export class Approvals {
 		if (previous) {
 			previous.ids = ids;
 		} else {
-			const dismiss = (by: string) => {
+			const dismiss = ({ dismissedBy: by, label }: Dismissed) => {
 				const waiting = this.#waiting.get(chat)?.ids;
 				if (!waiting || this.#closing) return;
 				// The commit listener must return before asking pi to commit another document.
@@ -276,7 +285,7 @@ export class Approvals {
 					const doc = await tx.doc(ApprovalRequestsDoc, chat);
 					for (const request of doc.requests) {
 						if (request.state.kind === "open" && waiting.has(request.requestId))
-							request.state = { kind: "closed", reason: "message", by };
+							request.state = { kind: "closed", reason: "message", by, ...(label && { label }), at: Date.now() };
 					}
 				}, context))).catch(this.report);
 				this.#pending.add(task);
@@ -286,8 +295,8 @@ export class Approvals {
 			this.#waiting.set(chat, { ids, wait, dismiss });
 			wait.start();
 		}
-		const author = this.waits.queued(chat, "approval");
-		if (author) this.#waiting.get(chat)?.dismiss(author);
+		const sender = this.waits.queued(chat, "approval");
+		if (sender) this.#waiting.get(chat)?.dismiss(sender);
 	}
 
 	async close() {
