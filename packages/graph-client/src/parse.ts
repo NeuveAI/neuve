@@ -35,32 +35,31 @@ type JsonRecord = Readonly<Record<string, unknown>>;
 export const fullRevisionPattern = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const nonEmptyPath = z.string().regex(/^[^\0]+$/);
-export const PreparationInput = z.strictObject({
-  executable: nonEmptyPath,
-  repository: nonEmptyPath,
-  revision: z.string().regex(fullRevisionPattern),
-  expectedGeneration: digest.exactOptional(),
-});
-
-const preparedFields = {
+const prepared = z.object({
   policy_id: digest,
   producer_build_id: digest,
   source: z.object({ common_dir: z.string(), scope: z.string() }),
   external_policy_origin: z.literal("serving-directory-captured"),
   gitignore_origin: z.literal("target-commit"),
+});
+export const preparationSchemas = {
+  request: z.strictObject({
+    executable: nonEmptyPath,
+    repository: nonEmptyPath,
+    revision: z.string().regex(fullRevisionPattern),
+    expectedGeneration: digest.exactOptional(),
+  }),
+  receipt: z.discriminatedUnion("artifact_family", [
+    prepared.extend({
+      artifact_family: z.literal("syntax-generation"),
+      generation_id: digest,
+    }),
+    prepared.extend({
+      artifact_family: z.literal("search-snapshot"),
+      generation_id: z.never().exactOptional(),
+    }),
+  ]),
 };
-const PreparedRead = z.discriminatedUnion("artifact_family", [
-  z.object({
-    ...preparedFields,
-    artifact_family: z.literal("syntax-generation"),
-    generation_id: digest,
-  }),
-  z.object({
-    ...preparedFields,
-    artifact_family: z.literal("search-snapshot"),
-    generation_id: z.never().exactOptional(),
-  }),
-]);
 
 export class PreparedReceiptError extends Data.TaggedError(
   "PreparedReceiptError",
@@ -80,7 +79,7 @@ const parsePreparedRead = (
   profile: GraphProfile,
   expected: PreparedQualification,
 ): GraphPreparedRead => {
-  const parsed = PreparedRead.safeParse(root.prepared_read);
+  const parsed = preparationSchemas.receipt.safeParse(root.prepared_read);
   if (!parsed.success)
     throw new PreparedReceiptError({
       message: "Invalid prepared receipt.",

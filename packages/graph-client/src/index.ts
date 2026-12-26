@@ -168,7 +168,7 @@ import type {
 import {
   PreparedReceiptError,
   type PreparedQualification,
-  PreparationInput,
+  preparationSchemas,
   fullRevision,
   fullRevisionPattern,
   isRelativeSourcePath,
@@ -1166,7 +1166,7 @@ const preparationBoundary = async (
 ): Promise<GraphPreparationPlan | GraphGenerationPreparation> => {
   let request: typeof input;
   try {
-    request = PreparationInput.parse(input);
+    request = preparationSchemas.request.parse(input);
     if (operation === "prepare" && request.expectedGeneration === undefined)
       throw new Error("Expected generation required.");
   } catch (cause) {
