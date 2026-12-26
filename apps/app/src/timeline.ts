@@ -6,6 +6,7 @@ import { AGENT_ALIAS, withAgentMention } from "./agent-mention";
 import { agentAuthor, agentName, mentionName } from "./build-card";
 import { agentError, hosted, unnamed } from "./hosted";
 import { placement } from "./placement";
+import { panelTool } from "./panel-card";
 import { planTool } from "./plan-card";
 import { commentWords, type Said } from "./plan-comments";
 import { type ReviewCards, reviewNotice, reviewTool, wakeNote, wakePhase } from "./review-card";
@@ -165,8 +166,8 @@ function tool(
 	recap?: string,
 ): Event.Message.Content.Tool {
 	const status = tool.result ? (tool.result.error ? "error" : "success") : busy ? "start" : "error";
-	// Neuve's review tools and the plan's writing tool read as one plain line; their state lives in their card.
-	const review = reviewTool(tool, reviews) ?? planTool(tool);
+	// Neuve's review tools and the tools that write plans and canvases read as one plain line; their state lives in their card.
+	const review = reviewTool(tool, reviews) ?? planTool(tool) ?? panelTool(tool);
 	return {
 		type: "tool",
 		id: tool.call,

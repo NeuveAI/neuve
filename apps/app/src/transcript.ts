@@ -25,6 +25,7 @@ import { CHANNEL_CLOSED, type ChannelInfo, type Event } from "@ace/host/protocol
 export type TurnRetry = NonNullable<Extract<Event, { kind: "turn-retry-status" }>["status"]>;
 
 import { host, onOpen } from "./host";
+import { takePanelEvent } from "./panel-state";
 import { reviewCommits } from "./review-card";
 
 export type Tool = {
@@ -466,22 +467,6 @@ function pick(event: Extract<Event, { kind: "message" }>) {
 	};
 }
 
-/** Typists send a signal every few seconds while writing; one this old has stopped. */
-const TYPING = 5000;
-
-/** Who said they were typing within the last few seconds, read again as each goes stale. */
-export function useTyping(typing: Record<string, number>): string[] {
-	const [now, setNow] = useState(Date.now);
-	const fresh = Object.entries(typing).filter(([, at]) => at > now - TYPING);
-	const next = Math.min(...fresh.map(([, at]) => at + TYPING));
-	useEffect(() => {
-		if (next === Infinity) return;
-		const timer = setTimeout(() => setNow(Date.now()), next - Date.now());
-		return () => clearTimeout(timer);
-	}, [next]);
-	return fresh.map(([author]) => author);
-}
-
 /** Puts an older page of the chat above what is shown, as T3 Code merges an older page into a thread. */
 export function prepend(state: Transcript, events: Event[], before: number | undefined): Transcript {
 	const page = events.reduce(apply, EMPTY);
@@ -661,12 +646,14 @@ export function useTranscript(
 				approvals: true,
 				planComments: true,
 				builds: true,
+				panels: true,
 				// A re-watch replays as many turns as were loaded.
 				turns: latest.current?.turns ?? turns,
 				...shown,
 			}, {
 				event(event) {
 					if (!current()) return;
+					if (event.kind === "panel" || event.kind === "panel-pointer") return takePanelEvent(channel, event);
 					if (!replay) setState((state) => apply(state, event));
 					else if (event.kind !== "live") replay = apply(replay, event);
 					else {

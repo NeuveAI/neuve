@@ -644,6 +644,7 @@ function eventIcon(row: EventRow): EventIcon {
 		case "review-told":
 		case "plan-card":
 		case "build-card":
+		case "canvas-card":
 			return NeuveMark;
 		default:
 			return IconCommit;

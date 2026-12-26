@@ -40,6 +40,10 @@ export const LIMITS = {
 		parts: 1_220, changed: 136, layouts: 11, nodes: 800,
 		why: "Ten pointer moves, one layout each. A move needs only the two panes' sizes; today it runs about 110 parts.",
 	},
+	canvas: {
+		parts: 140, changed: 104, layouts: 14, nodes: 885,
+		why: "Ten pointer moves drawn in the canvas's own root, then one change for everyone. The rest of Ace needs nothing until the hand is lifted.",
+	},
 } satisfies Record<string, Limit>;
 
 /**

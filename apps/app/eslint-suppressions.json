@@ -144,6 +144,11 @@
       "count": 2
     }
   },
+  "src/panels/canvas.tsx": {
+    "neuve-state/no-react-state": {
+      "count": 1
+    }
+  },
   "src/panels/diff.tsx": {
     "neuve-state/no-react-state": {
       "count": 5
@@ -251,7 +256,7 @@
   },
   "src/transcript.ts": {
     "neuve-state/no-react-state": {
-      "count": 10
+      "count": 9
     }
   },
   "src/updates.tsx": {

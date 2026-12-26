@@ -36,6 +36,8 @@ import { host, onOpen as onHostOpen } from "./host";
 import { unnamed } from "./hosted";
 import { type Asked, CHAT, Layout } from "./layout/layout";
 import { EFFORTS, useModels } from "./model-choice";
+import { usePanelFacts } from "./panel-state";
+import { Canvas } from "./panels/canvas";
 import { Diff, GROUPS } from "./panels/diff";
 import { Live } from "./panels/live";
 import { Note } from "./panels/note";
@@ -375,12 +377,16 @@ export function Channel(
 			},
 			plan: (plan) => opener.current?.({ type: "plan", plan }),
 			work: (chat) => opener.current?.({ type: "work", chat }),
+			canvas: (panel) => opener.current?.({ type: "canvas", panel }),
 		});
 		return () => forget(channel.id);
 	}, [channel.id, chat]);
 	const plan = useNewestPlan(channel.id, chat);
 	const reviews = useShownReviews(channel.id, chat);
-	const { builds } = useDetails(channel.id);
+	const canvases = usePanelFacts(channel.id);
+	const { builds, plans } = useDetails(channel.id);
+	// Opened only once the chat has loaded, so a channel opened for the first time shows its newest canvas alone.
+	const canvas = plans?.chat === chat ? canvases.findLast((value) => value.chat === chat)?.id : undefined;
 	// Agents and messages, so a new one marks the Work log tab; none while the channel has no build.
 	const work = builds?.list.length
 		? builds.list.reduce((sum, build) => sum + build.agents.length, 0) + builds.messages.length
@@ -414,6 +420,8 @@ export function Channel(
 			plan={plan}
 			reviews={reviews}
 			work={work}
+			canvases={canvases}
+			canvas={canvas}
 			shells={shells}
 			terminals={!elsewhere}
 			actions={<ChannelAccess channel={channel} user={user} />}
@@ -448,6 +456,9 @@ export function Channel(
 							onOpen={onOpen}
 						/>
 					);
+				}
+				if (data.type === "canvas") {
+					return <Canvas channel={channel.id} id={data.panel} user={user} />;
 				}
 				if (data.type === "diff") {
 					return <Diff channel={channel} chat={data.chat} user={user} active={active} />;

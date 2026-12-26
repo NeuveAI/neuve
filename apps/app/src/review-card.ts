@@ -1,5 +1,5 @@
 import * as Split from "@ace/split-tabs";
-import type { BuildCardView, Event, PlanCardView, ReviewActions, ReviewCardView } from "@ace/ui";
+import type { BuildCardView, CanvasCardView, Event, PlanCardView, ReviewActions, ReviewCardView } from "@ace/ui";
 
 import { AGENT_ALIAS } from "./agent-mention";
 import type { Event as ChannelEvent, QueuedMessage, ReviewNotice } from "@ace/channel/protocol";
@@ -437,6 +437,7 @@ export function withCards(
 	busy: boolean,
 	connected: boolean,
 	builds: ReadonlyMap<string, BuildCardView> = new Map(),
+	canvases: ReadonlyMap<string, CanvasCardView> = new Map(),
 ): Event[] {
 	const out: Event[] = [];
 	let pending: Event[] = [];
@@ -474,6 +475,17 @@ export function withCards(
 					topic,
 					created_at: Math.floor(item.at / 1000),
 					card: build,
+				});
+			}
+			const canvas = canvases.get(tool.call);
+			if (canvas) {
+				pending.push({
+					id: `${topic}::canvas:${canvas.canvas}`,
+					uid: `canvas:${canvas.canvas}`,
+					type: "neuve:canvas:card",
+					topic,
+					created_at: Math.floor(item.at / 1000),
+					card: canvas,
 				});
 			}
 			const card = reviewCard(tool, cards, busy, connected);
