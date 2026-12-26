@@ -24,6 +24,7 @@ import {
 } from "../src/git-read-qualification.ts";
 import {
   describeQualifiedCommitSource,
+  enumerateQualifiedCommitTree,
   readQualifiedCommitSource,
   createQualifiedCommitSourceEntryResolver,
   resolveQualifiedCommitSourceView,
@@ -246,6 +247,23 @@ test("wrong views, absent and non-regular paths refuse without substituting anot
   expect({ path: valid.path, mode: valid.mode }).toEqual({
     path: "mode",
     mode: "100755",
+  });
+  const inventory = (tree: string) =>
+    enumerateQualifiedCommitTree(input.qualified, {
+      commit: input.after.commit,
+      tree,
+      maximumEntries: 100,
+      maximumTreeBytes: 4096,
+      maximumTotalTreeBytes: 8192,
+    });
+  const { entries, omissions } = await inventory(input.after.tree);
+  expect(entries).toContainEqual(valid);
+  expect(omissions.map(({ path, reason }) => [path, reason])).toEqual([
+    ["link", "symlink"],
+    ["vendor/link", "submodule"],
+  ]);
+  await expect(inventory(input.before.tree)).rejects.toMatchObject({
+    detail: "source-inventory-view",
   });
   for (const path of [
     "missing",

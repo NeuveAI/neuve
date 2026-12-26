@@ -56,7 +56,6 @@ import {
   observeGraphProvider,
   planGraphPreparation,
   runGraphInspection,
-  type GraphCapabilityLimitation,
   type GraphContainedCallable,
   type GraphDiagnostic,
   type GraphEndpoint,
@@ -64,7 +63,6 @@ import {
   type GraphEvidence,
   type GraphFrontierSummary,
   type GraphFocus,
-  type GraphInspection,
   type GraphInspectionEvent,
   type GraphInspectionRequest,
   type GraphLocation,
@@ -74,10 +72,10 @@ import {
   type GraphPreparedRead,
   type GraphProviderObservation,
   type GraphReadQualification,
+  type GraphSectionError,
   type GraphQueryResultWithContainedCallables,
   type GraphRelationObservation,
   type GraphRelationshipOutcome,
-  type GraphSymbolSelector,
 } from "@neuve/graph-client";
 
 import type {
@@ -88,14 +86,12 @@ import type {
   PublicEndpoint,
   PublicFocus,
   PublicFrontierSummary,
-  PublicLimitation,
   PublicLocation,
   PublicQueryResult,
   PublicQueryScopeSource,
   PublicQueryEvent,
   PublicQueryIdentity,
   PublicRange,
-  RelationshipRequest,
   PublicRelationObservation,
   PublicRetrieval,
   PublicSymbol,
@@ -139,7 +135,7 @@ const publicQualification = (
       };
 
 const capabilities = (
-  value: GraphInspection["provider"]["capabilities"],
+  value: GraphProviderObservation["capabilities"],
 ): PublicCapabilities => ({
   schema_version: value.schemaVersion,
   file_extensions: value.supportedFileExtensions,
@@ -162,7 +158,7 @@ const capabilities = (
   features_requiring_network: value.featuresRequiringNetworkAccess,
 });
 
-const isExecutableFile = async (path: string): Promise<boolean> => {
+export const isExecutableFile = async (path: string): Promise<boolean> => {
   try {
     if (!(await stat(path)).isFile()) return false;
     await access(path, constants.X_OK);
@@ -173,11 +169,19 @@ const isExecutableFile = async (path: string): Promise<boolean> => {
 };
 
 export const discoverGraphBinary = async (
-  input: Readonly<{ override: string | undefined; executable: string }> = {
-    override: process.env.NEUVE_GRAPH_BINARY,
-    executable: process.execPath,
-  },
+  input?: Parameters<typeof discoverSearchGraphBinary>[0],
 ): Promise<string> => discoverSearchGraphBinary(input);
+
+/** An explicitly selected engine must run. A missing recorded copy falls back to CLI discovery. */
+export const configuredGraphBinary = async (recorded?: string) =>
+  discoverGraphBinary({
+    override:
+      process.env.NEUVE_GRAPH_BINARY ??
+      (recorded !== undefined && (await isExecutableFile(recorded))
+        ? recorded
+        : undefined),
+    executable: process.execPath,
+  });
 
 const diagnostic = (value: GraphDiagnostic): PublicDiagnostic =>
   value.kind === "message"
@@ -186,51 +190,20 @@ const diagnostic = (value: GraphDiagnostic): PublicDiagnostic =>
         kind: value.kind,
         code: value.code,
         severity: value.severity,
-        ...(value.filePath === undefined
-          ? {}
-          : { file_path: String(value.filePath) }),
+        ...(value.filePath === undefined ? {} : { file_path: value.filePath }),
         ...(value.language === undefined ? {} : { language: value.language }),
         effect_on_completeness: value.effectOnCompleteness,
         ...(value.detail === undefined ? {} : { detail: value.detail }),
       };
 
-const limitation = (value: GraphCapabilityLimitation): PublicLimitation => {
-  if (value.kind === "unclassified_language") {
-    return { kind: value.kind, subject: value.subject };
-  }
-  if (value.kind === "unsupported_relation_for_language") {
-    return {
-      kind: value.kind,
-      subject: value.subject,
-      language: value.language,
-      relation: value.relation,
-    };
-  }
-  return {
-    kind: value.kind,
-    subject: value.subject,
-    language: value.language,
-  };
-};
-
-const location = (value: GraphLocation): PublicLocation => {
-  if (value.kind === "absent") return { kind: "absent" };
-  if (value.kind === "path") return { kind: "path", path: String(value.path) };
-  if (value.kind === "point")
-    return { kind: "point", path: String(value.path), line: value.line };
-  return {
-    kind: "range",
-    path: String(value.path),
-    start_line: value.startLine,
-    end_line: value.endLine,
-  };
-};
+const location = (value: GraphLocation): PublicLocation =>
+  value.kind === "range" ? range(value) : value;
 
 const range = (
   value: GraphQueryResultWithContainedCallables["source"],
 ): PublicRange => ({
   kind: "range",
-  path: String(value.path),
+  path: value.path,
   start_line: value.startLine,
   end_line: value.endLine,
 });
@@ -389,17 +362,18 @@ const candidate = (
   throw new Error("Graph partial symbol has no identity metadata.");
 };
 
+const publicError = (error: GraphSectionError) => ({
+  status: "error" as const,
+  error: error.message,
+  ...(error.preparedFailure === undefined
+    ? {}
+    : { prepared_failure: error.preparedFailure }),
+});
+
 const queryOutcome = (
   outcome: GraphOutcome<GraphQueryObservation>,
 ): PublicRetrieval => {
-  if (outcome.kind === "error")
-    return {
-      status: "error",
-      error: outcome.error.message,
-      ...(outcome.error.preparedFailure === undefined
-        ? {}
-        : { prepared_failure: outcome.error.preparedFailure }),
-    };
+  if (outcome.kind === "error") return publicError(outcome.error);
   const value = outcome.value;
   return {
     status: "ok",
@@ -412,7 +386,7 @@ const queryOutcome = (
     candidates: value.results.map(candidate),
     warnings: value.warnings.map(diagnostic),
     partial_failures: value.partialFailures.map(diagnostic),
-    limitations: value.limitations.map(limitation),
+    limitations: value.limitations,
     budget: {
       requested_top_k: value.budget.requestedTopK,
       requested_max_context_bytes: value.budget.requestedMaxContextBytes,
@@ -439,14 +413,7 @@ const relationshipOutcome = (
       relation: outcome.relation,
     };
   if (outcome.kind === "error")
-    return {
-      request_id: requestId,
-      status: "error",
-      error: outcome.error.message,
-      ...(outcome.error.preparedFailure === undefined
-        ? {}
-        : { prepared_failure: outcome.error.preparedFailure }),
-    };
+    return { request_id: requestId, ...publicError(outcome.error) };
   const value = outcome.value;
   const result = {
     request_id: requestId,
@@ -463,65 +430,14 @@ const relationshipOutcome = (
     focus_matches_truncated: value.focusMatchesTruncated,
     warnings: value.warnings.map(diagnostic),
     partial_failures: value.partialFailures.map(diagnostic),
-    limitations: value.limitations.map(limitation),
+    limitations: value.limitations,
   } as const;
   return value.summary === undefined
     ? result
     : { ...result, summary: frontierSummary(value.summary) };
 };
 
-export const toPublicQueryResult = (
-  request: QueryRequest,
-  inspection: GraphInspection,
-): PublicQueryResult => {
-  return {
-    schema_version: 2,
-    provider: {
-      name: inspection.provider.name,
-      version: inspection.provider.version,
-      identity_revision: inspection.provider.identityRevision,
-      capabilities: capabilities(inspection.provider.capabilities),
-    },
-    query: request.question,
-    source: {
-      repository: String(inspection.source.repository),
-      revision: String(inspection.source.revision),
-    },
-    retrieval: queryOutcome(inspection.query),
-    structural_observations: inspection.relationships.map((item) =>
-      relationshipOutcome(item.requestId, item.outcome),
-    ),
-  };
-};
-
-const graphFocus = (
-  focus: RelationshipRequest["focus"],
-): GraphSymbolSelector => {
-  if (focus.symbolKind === undefined) {
-    return focus.path === undefined
-      ? { name: focus.symbol }
-      : {
-          name: focus.symbol,
-          path: focus.path,
-          ...(focus.line === undefined ? {} : { line: focus.line }),
-        };
-  }
-  return focus.path === undefined
-    ? {
-        name: focus.symbol,
-        symbolKind: focus.symbolKind,
-        qualifiedName: focus.qualifiedName,
-      }
-    : {
-        name: focus.symbol,
-        path: focus.path,
-        ...(focus.line === undefined ? {} : { line: focus.line }),
-        symbolKind: focus.symbolKind,
-        qualifiedName: focus.qualifiedName,
-      };
-};
-
-export const toGraphInspectionRequest = (
+const toGraphInspectionRequest = (
   request: QueryRequest,
   executable: string,
 ): GraphInspectionRequest => ({
@@ -535,18 +451,12 @@ export const toGraphInspectionRequest = (
     topK: request.maxResults,
     maxContextBytes: request.maxContextBytes,
   },
-  relationships: request.relationships.map((relationship) => ({
-    id: relationship.id,
-    focus: graphFocus(relationship.focus),
-    relation: relationship.relation,
-    selection: relationship.selection,
-    direction: relationship.direction,
-    depth: relationship.depth,
-    limit: relationship.limit,
-    ...(relationship.summary === undefined
-      ? {}
-      : { summary: relationship.summary }),
-  })),
+  relationships: request.relationships.map(
+    ({ focus: { symbol, ...selector }, ...relationship }) => ({
+      ...relationship,
+      focus: { ...selector, name: symbol },
+    }),
+  ),
 });
 
 const publicIdentity = (
@@ -559,12 +469,12 @@ const publicIdentity = (
     capabilities: capabilities(value.provider.capabilities),
   },
   source: {
-    repository: String(value.source.repository),
-    revision: String(value.source.revision),
+    repository: value.source.repository,
+    revision: value.source.revision,
   },
 });
 
-export const toPublicQueryEvent = (
+const toPublicQueryEvent = (
   request: QueryRequest,
   event: GraphInspectionEvent,
 ): PublicQueryEvent => {
@@ -629,7 +539,7 @@ export const collectPublicQueryResult = (
 };
 
 /** The request a query ran for; source evidence is read against it. */
-export type QuerySourceContext = Readonly<
+type QuerySourceContext = Readonly<
   {
     request: QueryRequest;
   } & (
@@ -844,16 +754,7 @@ const inspectQuery = async (
     // Host reads must not run an executable chosen by the working tree.
     allowLegacy: trustWorkingTree,
   });
-  // The engine setup recorded, while it still runs; else the one beside this CLI.
-  const recorded =
-    installation !== undefined &&
-    (await isExecutableFile(installation.graphBinary))
-      ? installation.graphBinary
-      : undefined;
-  const binary = await discoverGraphBinary({
-    override: process.env.NEUVE_GRAPH_BINARY ?? recorded,
-    executable: process.execPath,
-  });
+  const binary = await configuredGraphBinary(installation?.graphBinary);
   // A prepared read makes no view; a refresh gets a folder of its own (graph-views.ts).
   const views =
     request.cache === "prepared"
@@ -1178,18 +1079,19 @@ export const checkGraphEngine = async (
   revision: string,
 ) => {
   const git = await assessLocalGitEnvironment(repository);
+  const check = {
+    schemaVersion: 1,
+    check: "graph-engine",
+    revision,
+    git,
+  } as const;
+  const failed = (error: string) =>
+    ({ ...check, status: "error", error }) as const;
   try {
     requireOfflineGitRead(git);
   } catch (error) {
     if (!(error instanceof GitReadRefusal)) throw error;
-    return {
-      schemaVersion: 1,
-      check: "graph-engine",
-      status: "error",
-      revision,
-      git,
-      error: error.detail,
-    } as const;
+    return failed(error.detail);
   }
   const plan = await Effect.runPromise(
     Effect.result(
@@ -1204,11 +1106,8 @@ export const checkGraphEngine = async (
     plan: "planned" | "alternates",
   ) =>
     ({
-      schemaVersion: 1,
-      check: "graph-engine",
+      ...check,
       status: "ok",
-      revision,
-      git,
       plan,
       engine: {
         version: provider.version,
@@ -1217,11 +1116,7 @@ export const checkGraphEngine = async (
       },
     }) as const;
   if (plan._tag === "Success") return ok(plan.success.provider, "planned");
-  const failure = plan.failure as {
-    message?: unknown;
-    reason?: unknown;
-    cause?: unknown;
-  };
+  const failure = plan.failure;
   if (
     failure.cause instanceof GitReadRefusal &&
     failure.cause.reason === "unsupported-store" &&
@@ -1231,52 +1126,18 @@ export const checkGraphEngine = async (
       Effect.result(observeGraphProvider({ executable })),
     );
     if (provider._tag === "Success") return ok(provider.success, "alternates");
-    return {
-      schemaVersion: 1,
-      check: "graph-engine",
-      status: "error",
-      revision,
-      git,
-      error: String(
-        (provider.failure as { message?: unknown }).message ?? provider.failure,
-      ).slice(0, 500),
-    } as const;
+    return failed(provider.failure.message.slice(0, 500));
   }
-  return {
-    schemaVersion: 1,
-    check: "graph-engine",
-    status: "error",
-    revision,
-    git,
-    error:
-      `${String(failure.message ?? plan.failure)}${failure.reason === undefined ? "" : ` (${String(failure.reason)})`}`.slice(
-        0,
-        500,
-      ),
-  } as const;
+  return failed(`${failure.message} (${failure.reason})`.slice(0, 500));
 };
-export type GraphEngineCheck = Awaited<ReturnType<typeof checkGraphEngine>>;
 
 /** What `neuve query` says when Graph refuses its view in the last place it can go. */
-export const VIEW_REFUSED =
+const VIEW_REFUSED =
   "Neuve found no folder of its own on this repository's disk for Graph's temporary view, and Graph refuses one inside the Git folder because the repository commits a link that leaves the disk. Set TMPDIR to a folder on the same disk as the repository, or make the disk's top folder writable for you, then run this again.";
 
 /** The machine's one Graph cache: `<budget directory>/graph/cache`. */
-export const graphCacheDirectory = () =>
-  join(budgetDirectory(), "graph", "cache");
+const graphCacheDirectory = () => join(budgetDirectory(), "graph", "cache");
 
 export class QueryInputError extends Data.TaggedError("QueryInputError")<{
   readonly message: string;
 }> {}
-
-export const queryGraph = async (
-  request: QueryRequest,
-): Promise<PublicQueryResult> => {
-  const events: PublicQueryEvent[] = [];
-  await runQueryGraph(request, {
-    emit: async (event) => {
-      events.push(event);
-    },
-  });
-  return collectPublicQueryResult(events);
-};
