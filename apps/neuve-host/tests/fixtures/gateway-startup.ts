@@ -112,7 +112,7 @@ try {
 	}
 	const started = await gateway.start(Number(process.argv[3] ?? 0), false, undefined, true);
 	const web = await import("../../src/web");
-	mark("ready", JSON.stringify({address: web.address, ownerPort: started.server.port}));
+	mark("ready", JSON.stringify({address: web.address, ownerPort: started.server.port, webPort: config.webPort}));
 	await wait("finish");
 	await started.stop();
 	mark("done");

@@ -23,6 +23,7 @@ import * as store from "@neuve/runtime/routing-store";
 
 import { nativeReview } from "../src/native-review";
 import { runWorker } from "../src/worker-runtime";
+import { configureRuntime } from "../src/runtime-hooks";
 import { fauxNonTurnModels } from "./fixtures/non-turn-models";
 
 export type Step =
@@ -119,6 +120,15 @@ if (retirement) {
 	const interval = globalThis.setInterval;
 	globalThis.setInterval = (callback, ms, ...args) => interval(callback, ms === 30_000 ? 20 : ms, ...args);
 }
+
+// Give the test control of when the installation changes without replacing its own executable.
+configureRuntime({ onUpgrade(restart) {
+	const upgraded = process.env.NEUVE_TEST_REPLACEMENT;
+	if (upgraded) process.once("SIGUSR2", () => restart(() => {
+		writeFileSync(upgraded, "");
+		process.exit(0);
+	}));
+} });
 
 let reviewAdapter: ReturnType<typeof nativeReview> | undefined;
 const agents = process.env.NEUVE_TEST_MICROVM_RUNTIME === "kvm"

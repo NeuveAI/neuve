@@ -26,7 +26,8 @@ import { browser } from "./browser";
 import { desktop, desktopAvailable } from "./desktop";
 import { installEndpoints } from "./endpoint";
 import { images } from "./images";
-import { models, seal } from "./keys";
+import { models, seal, workerEnv } from "./keys";
+import { hasHost } from "./ownership";
 import { defaultModel, leaveIsolates } from "./manage";
 import { lines } from "./lines";
 import { failure, log, open } from "./log";
@@ -163,6 +164,7 @@ const closeSession = await Sessions.openAceChannelSession(record.project, id, (e
 	log("warn", "worker.session.unavailable", failure(error)),
 );
 let exiting = false;
+let restart: ((environment: NodeJS.ProcessEnv) => never) | undefined;
 let frozen = false;
 const pushOutcomes = isolated && pushNotes(isolated, () => {
 	const current = catalog.read(id);
@@ -269,7 +271,9 @@ async function freeze(): Promise<void> {
 	throw new Error("The channel is busy; stop its work before moving it");
 }
 
-async function exit(kill: boolean, reason: string) {
+async function exit(kill: boolean, reason: string, replace?: typeof restart) {
+	// A stop during upgrade cleanup cancels replacement without starting cleanup twice.
+	restart = replace;
 	if (exiting) return;
 	exiting = true;
 	const deadline = performance.now() + config.workerCloseTimeoutMs;
@@ -290,6 +294,7 @@ async function exit(kill: boolean, reason: string) {
 	rmSync(paths.socket, { force: true });
 	rmSync(paths.pid, { force: true });
 	for (const client of clients) client.destroy();
+	if (!errors.length) restart?.(workerEnv());
 	process.exit(errors.length || reason === "resume-failed" ? 1 : 0);
 }
 
@@ -367,6 +372,9 @@ function serve(socket: Socket) {
 
 const server = createServer(serve);
 server.listen(paths.socket);
+runtimeHooks().onUpgrade?.(replace => {
+	if (!exiting && !hasHost(config.home)) void exit(false, "upgrade", replace);
+});
 void channel.recovered?.catch(() => exit(false, "resume-failed"));
 
 // Dormant channels are files, not processes: retire once nobody is attached and no work is live.
