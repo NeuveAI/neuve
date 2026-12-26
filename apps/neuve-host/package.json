@@ -4,7 +4,7 @@
 	"type": "module",
 	"license": "MIT",
 	"scripts": {
-		"types": "tsgo --noEmit",
+		"types": "bun run typecheck",
 		"typecheck": "tsc --noEmit -p tsconfig.json",
 		"test": "bun ../../scripts/test-budget.ts --isolate --timeout 60000 ./tests"
 	},
