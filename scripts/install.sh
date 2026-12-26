@@ -1493,6 +1493,9 @@ refresh_ownership
 compare_installed "$installed_version"
 if wants_ace; then
     [ -n "$ace_payload" ] || fail 'Another install added Ace to this prefix. Run the same command again to upgrade both parts.'
+    if [ "$installed_ace" = 1 ] && [ "$old_version" != "$installed_version" ]; then
+        say "Running Ace workspaces restart after the upgrade, closing their terminals. If an older workspace stays on $old_version, restart it once."
+    fi
 else
     ace_payload=
 fi

@@ -27,7 +27,8 @@ import { browser } from "./browser";
 import { desktop, desktopAvailable } from "./desktop";
 import { installEndpoints } from "./endpoint";
 import { images } from "./images";
-import { models, seal } from "./keys";
+import { models, seal, workerEnv } from "./keys";
+import { hasHost } from "./ownership";
 import { defaultModel, leaveIsolates } from "./manage";
 import { lines } from "./lines";
 import { failure, log, open } from "./log";
@@ -270,7 +271,7 @@ async function freeze(): Promise<void> {
 	throw new Error("The channel is busy; stop its work before moving it");
 }
 
-async function exit(kill: boolean, reason: string) {
+async function exit(kill: boolean, reason: string, replace?: (environment: NodeJS.ProcessEnv) => never) {
 	if (exiting) return;
 	exiting = true;
 	const deadline = performance.now() + config.workerCloseTimeoutMs;
@@ -291,6 +292,7 @@ async function exit(kill: boolean, reason: string) {
 	rmSync(paths.socket, { force: true });
 	rmSync(paths.pid, { force: true });
 	for (const client of clients) client.destroy();
+	if (!errors.length && replace) replace(workerEnv());
 	process.exit(errors.length || reason === "resume-failed" ? 1 : 0);
 }
 
@@ -368,6 +370,9 @@ function serve(socket: Socket) {
 
 const server = createServer(serve);
 server.listen(paths.socket);
+runtimeHooks().onUpgrade?.(replace => {
+	if (!exiting && !hasHost(config.home)) void exit(false, "upgrade", replace);
+});
 void channel.recovered?.catch(() => exit(false, "resume-failed"));
 
 // Dormant channels are files, not processes: retire once nobody is attached and no work is live.

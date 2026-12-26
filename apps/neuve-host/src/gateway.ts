@@ -6,6 +6,7 @@ import * as accounts from "./accounts";
 import { routingRequest } from "./routing";
 import { ReviewRefusalError, ReviewRefusalSchema } from "@ace/channel/review-protocol";
 import { runtimeHooks } from "./runtime-hooks";
+import { acquireHome } from "./ownership";
 import { parseHostEnvelope, Refused } from "./parse";
 import { dispatchGateway } from "./gateway-extensions";
 import type { HostedAccess } from "./host";
@@ -1580,7 +1581,7 @@ export async function start(port: number, loopback = false, script?: string, man
 	port = server.port!;
 	config.port = port;
 	process.env.ACE_PORT = String(server.port);
-	runtimeHooks().listening?.(server.port!);
+	await runtimeHooks().listening?.(server.port!);
 	if (managed) await resume();
 	await Bun.write(SERVED(), String(server.port));
 	log("info", "host.start", { port: server.port, user: catalog.user, bun: Bun.version });
@@ -1606,6 +1607,7 @@ export async function start(port: number, loopback = false, script?: string, man
 		tick = now;
 	}, 1000);
 	cleanup.push(() => clearInterval(stalls));
+	let restart: (() => never) | undefined;
 	let stopping: Promise<void> | undefined;
 	function stop(code = 0): Promise<void> {
 		return stopping ??= close(code);
@@ -1623,14 +1625,21 @@ export async function start(port: number, loopback = false, script?: string, man
 				log("error", "host.shutdown.failed", failure(result.reason));
 			}
 		}
-		if (!managed) process.exit(results.some((result) => result.status === "rejected") ? 1 : code);
 		const errors = [...results, ...listeners].filter((result) => result.status === "rejected");
+		if (!managed) {
+			if (!errors.length && restart) restart();
+			process.exit(errors.length ? 1 : code);
+		}
 		if (errors.length) throw new AggregateError(errors.map((result) => result.reason), "Host shutdown failed");
 	}
 	abortStartup = () => stop();
 	if (!managed) {
-		process.on("SIGTERM", () => void stop());
-		process.on("SIGINT", () => void stop());
+		const onSignal = () => {
+			restart = undefined;
+			void stop();
+		};
+		process.on("SIGTERM", onSignal);
+		process.on("SIGINT", onSignal);
 	}
 	// The owner's login, the channels' tailnet, and every tailnet listener are read once at startup.
 	cleanup.push(tailscale(catalog.tailnet, (tailnet) => {
@@ -1759,6 +1768,11 @@ export async function start(port: number, loopback = false, script?: string, man
 	workspace.sync();
 	const listener = hosted && await shared(hosted);
 	if (listener) servers.push(listener);
+	if (!managed) runtimeHooks().onUpgrade?.(replace => {
+		if (stopping) return;
+		restart = replace;
+		void stop();
+	});
 	return { server, hostedPort: listener?.port, stop: () => stop() };
 	} catch (error) {
 		try { if (abortStartup) await abortStartup(); else await server.stop(true); }
@@ -1768,6 +1782,7 @@ export async function start(port: number, loopback = false, script?: string, man
 }
 
 export async function serve(port: number, loopback = false, script?: string): Promise<never> {
+	if (runtimeHooks().onUpgrade) acquireHome(config.home);
 	await start(port, loopback, script);
 	return new Promise(() => {});
 }

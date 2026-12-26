@@ -141,7 +141,7 @@ test.skipIf(process.platform !== "linux" || !archive || !bus)("Linux release run
 			return file ? new Response(Bun.file(join(assets, file))) : new Response(null, { status: 404 });
 		},
 	});
-	const session = async (address: string, exercise: (client: GatewayClient, web: URL) => Promise<void>, storage = false) => {
+	const session = async (address: string, exercise: (client: GatewayClient, web: URL) => Promise<void>, { storage, upgrade }: { storage?: boolean; upgrade?: () => string } = {}) => {
 		const child = Bun.spawn([cli, "workspace", "--loopback", "--repo", project, "--web-port", "0"], {
 			env: { ...env, DBUS_SESSION_BUS_ADDRESS: address, ...!storage && { ACE_OPENAI_API_KEY: "fixture-only" } },
 			cwd: project, stdin: "pipe", stdout: "pipe", stderr: "inherit", timeout: kata ? 900_000 : 150_000,
@@ -169,10 +169,24 @@ test.skipIf(process.platform !== "linux" || !archive || !bus)("Linux release run
 			const manual = await inTerminal([...open, "link"], env, home);
 			expect(manual.code).toBe(0);
 			const secret = await withSignedInBrowser(web, manual.output, client => exercise(client, web));
+			const state = dirname(ready.tokenFile);
+			const next = process.env.NEUVE_UPGRADE_ARCHIVE;
+			if (upgrade && next) {
+				// Use the same verified installer as neuve upgrade with the second native release.
+				const worker = join(state, "channels", upgrade(), "worker.pid");
+				const previous = await readFile(worker, "utf8");
+				await command(["sh", join(home, "install.sh"), "--no-agent", "--no-modify-path", "--no-skills",
+					"--archive", next, "--ace-archive", join(dirname(next), ACE_ASSET), "--checksums", join(dirname(next), "SHA256SUMS")]);
+				expect(await announcement(child.stdout, workspaceAnnouncement)).toEqual(ready);
+				const running = JSON.parse(await readFile(join(state, "workspace-runtime.json"), "utf8")).configuration.build.version;
+				expect(running).not.toBe(version);
+				expect(await command([cli, "--version"])).toBe(`neuve ${running}`);
+				expect(await readFile(worker, "utf8")).not.toBe(previous);
+				expect(JSON.parse(await command([cli, "ace", "say", upgrade(), "--json", "After upgrade"])).submission).toBeNumber();
+			}
 			await child.stdin.end();
 			expect(await child.exited).toBe(0);
 			await expect(fetch(web)).rejects.toThrow();
-			const state = dirname(ready.tokenFile);
 			const log = await readFile(join(state, "logs/host.jsonl"), "utf8");
 			const cliLog = await readFile(join(state, "logs/cli.jsonl"), "utf8");
 			const receipt = await readFile(join(state, "workspace-runtime.json"), "utf8");
@@ -235,7 +249,7 @@ test.skipIf(process.platform !== "linux" || !archive || !bus)("Linux release run
 			const desk = await fetch(receipt.url);
 			expect(desk.status).toBe(200);
 			expect(desk.headers.get("content-type")).toContain("text/html");
-		});
+		}, { upgrade: () => channel });
 		await session(bus, async client => {
 			await client.request(save);
 			// Settings never waits on a slow keychain read; like the app, poll while the key is waiting.
@@ -261,7 +275,7 @@ test.skipIf(process.platform !== "linux" || !archive || !bus)("Linux release run
 		// An assigned worktree is the person's. Deleting its channel must leave the commit there.
 		expect(await readFile(join(lane, "file.txt"), "utf8")).toBe("base\nchanged\n");
 		await git("worktree", "remove", lane);
-		const storageSession = (run: (client: GatewayClient) => Promise<void>) => session(bus, run, true);
+		const storageSession = (run: (client: GatewayClient) => Promise<void>) => session(bus, run, { storage: true });
 		const folder = await mkdtemp(join(home, "VM storage "));
 		if (kata) await checkDraft(storageSession, project, folder, staged.url.origin + "/v1", model, true);
 		await checkDraft(storageSession, project, folder, staged.url.origin + "/v1", model, false);

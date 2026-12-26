@@ -12,7 +12,7 @@ A person, or an agent the person asked, sets Neuve up in a repository, signs in 
 - **Install the skill.** `neuve skills install` gives agents the instructions for using Neuve. *(Command)*
 - **Check health.** `neuve doctor` names each missing thing with its fix, the Graph engine and the installed review desk among them.
 - **Settings.** `neuve settings` reads or sets one key. *(Command)*
-- **Upgrade.** `neuve upgrade` installs a release. `neuve setup upgrade` brings every repository set up on the machine to the new version's steps. *(Command)*
+- **Upgrade.** `neuve upgrade` installs a release. A running Ace workspace restarts at the same address and resumes its channel workers. Standalone channel workers restart too. [Finish terminal work first](../../../apps/neuve-cli/SETUP.md#upgrading-a-running-workspace) because restarting closes open terminals. `neuve setup upgrade` brings every repository set up on the machine to the new version's steps. *(Command)*
 
 ## How a person reaches it
 

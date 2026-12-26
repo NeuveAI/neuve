@@ -19,7 +19,7 @@ import { join } from "node:path";
 import type { Listing } from "../src/catalog";
 import { GatewayClient } from "../src/private-gateway-client";
 import { startHost } from "./fixture-host";
-import { acquireHome } from "../src/ownership";
+import { acquireHome, hasHost } from "../src/ownership";
 
 const roots: string[] = [];
 const children: Bun.Subprocess[] = [];
@@ -147,11 +147,13 @@ test("simultaneous physical-home aliases accept one host and preserve its worker
 	await client.channel(record.id, { op: "wait", submission: asked.submission });
 	winner.child.kill("SIGTERM");
 	await until(() => existsSync(join(root, "release.closing")));
+	expect(hasHost(join(root, "h"))).toBe(true);
 	const during = launch(root, "during");
 	expect((await during.ready()).error).toContain("already served");
 	expect(await during.child.exited).toBe(1);
 	writeFileSync(join(root, "release"), "");
 	expect(await winner.child.exited).toBe(0);
+	expect(hasHost(join(root, "h"))).toBe(false);
 	const restarted = launch(root, "restarted");
 	expect((await restarted.ready()).url).toContain("ws://127.0.0.1:");
 	restarted.child.kill("SIGTERM");

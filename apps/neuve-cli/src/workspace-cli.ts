@@ -12,7 +12,7 @@ import { nativeReviewCallbacks } from "./workspace-native-review";
 import { rearmWaitingReviews } from "./review-worker";
 import { RELEASE_BUILD } from "./cli-version.ts";
 import { requireInstalledAce } from "./installed-ace.ts";
-import { installedAceRestart } from "./workspace-upgrade.ts";
+import { restartOnAceUpgrade } from "./workspace-upgrade.ts";
 import { workspaceNativeSources } from "./workspace-native-sources.ts";
 import { routeHostModels, routeModelRef } from "./workspace-models.ts";
 import { hostedAccess } from "./hosted-access.ts";
@@ -789,10 +789,13 @@ async function workspace(args: readonly string[]): Promise<number> {
       const flags = Object.entries(options).flatMap(([key, value]) =>
         value === true ? [`--${key}`] : [`--${key}=${value}`],
       );
-      restart = installedAceRestart(
+      restartOnAceUpgrade(
         ["workspace", ...flags],
+        (replace) => {
+          restart = replace;
+          stop();
+        },
         launchEnvironment,
-        stop,
         abort.signal,
       );
     }
