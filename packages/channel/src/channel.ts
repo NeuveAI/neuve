@@ -321,7 +321,7 @@ export class Channel {
 			admit: (chat, action) => this.#admitted(chat, action),
 			submitInput: this.submitInput.bind(this),
 			stop: async (chat, by, at, requestId, label) =>
-				this.#stopChat(await this.#conversation(chat), requestId ? { by, at, requestId, label } : undefined, true),
+				this.#stopChat(await this.#conversation(chat), { by, label }, requestId ? { at, requestId } : undefined, true),
 			host: options.build,
 		});
 		this.#approvals = approvals;
@@ -836,7 +836,8 @@ export class Channel {
 					requirePerson(request.author);
 					this.#author(request.author);
 					await this.#mayInvoke(request.author);
-					return this.#approvals.answer(this.#harness, (await this.#conversation(request.chat)).id, request);
+					const { id } = await this.#conversation(request.chat);
+					return this.#approvals.answer(this.#harness, id, { ...request, label: room.label(request.author, this.#options.people) });
 				});
 			case "plan":
 				return this.#admitted(request.chat, async () => {
@@ -915,8 +916,7 @@ export class Channel {
 				// Whoever can't start a run here can't end the owner's either.
 				await this.#mayInvoke(request.author);
 				const conversation = await this.#conversation(request.chat);
-				return this.#stopChat(conversation, this.#runs.has(conversation.id)
-					? { by: request.author, at: Date.now(), label: room.label(request.author, this.#options.people) } : undefined);
+				return this.#stopChat(conversation, { by: request.author }, this.#runs.has(conversation.id) ? { at: Date.now() } : undefined);
 			}
 			case "build-merge":
 				this.#author(request.author);
@@ -1310,15 +1310,17 @@ export class Channel {
 		if (this.#closed) throw new Error("The channel is shutting down");
 		const { chats } = await this.info();
 		const busy = chats.filter((chat) => chat.busy);
+		const label = author && room.label(author, this.#options.people);
 		this.#log("warn", "channel.kill", { chats: busy.map((c) => c.id) });
 		await Promise.all(chats.map(async (chat) => {
 			const conversation = await this.#harness.conversation(chat.id as ConversationId, context);
-			await conversation?.abort(context, { background: true });
+			if (!conversation) return;
+			if (author) await this.#approvals.stop(conversation.id, { by: author, ...(label && { label }) });
+			await conversation.abort(context, { background: true });
 		}));
 		await this.#flushPlanDeliveries();
 		if (!author) return;
 		const at = Date.now();
-		const label = room.label(author, this.#options.people);
 		await Promise.all(busy.map(async (chat) => {
 			const conversation = await this.#conversation(chat.id);
 			await conversation.submit({ type: "write", entry: room.stop(author, at, !!this.#options.people, label) }, context);
@@ -1419,13 +1421,18 @@ export class Channel {
 		return conversation;
 	}
 
-	async #stopChat(conversation: Conversation, note?: { by: string; at: number; label: string | undefined; requestId?: string }, background = false) {
+	async #stopChat(
+		conversation: Conversation,
+		{ by, label = room.label(by, this.#options.people) }: { by: string; label?: string },
+		note?: { at: number; requestId?: string },
+		background = false,
+	) {
 		// An idle chat has no unanswered submission to tell the feed that it was stopped.
 		this.#feed?.stop?.(conversation.id);
-		await this.#approvals.stop(conversation.id);
+		await this.#approvals.stop(conversation.id, { by, ...(label && { label }) });
 		await conversation.abort(context, { background });
 		await this.#flushPlanDeliveries();
-		if (note) await conversation.submit({ type: "write", entry: room.stop(note.by, note.at, !!this.#options.people, note.label), requestId: note.requestId }, context);
+		if (note) await conversation.submit({ type: "write", entry: room.stop(by, note.at, !!this.#options.people, label), requestId: note.requestId }, context);
 	}
 
 	#author(author: string) {

@@ -33,6 +33,8 @@ const queued = z.object({
 const base = { chat: id };
 const message = { ...base, entry: id, at: z.number(), text };
 
+const label = text.regex(PERSON_LABEL).optional();
+const closed = { kind: z.literal("closed"), at: z.number().optional() };
 const approvalRequest = {
 	requestId: ApprovalAnswerSchema.shape.requestId,
 	callId: z.string().min(1),
@@ -45,15 +47,14 @@ const approvalRequest = {
 		z.strictObject({
 			kind: z.literal("answered"),
 			by: text,
+			label,
 			at: z.number(),
 			decision: ApprovalAnswerSchema.shape.decision,
 		}),
 		z.discriminatedUnion("reason", [
-			z.strictObject({
-				kind: z.literal("closed"),
-				reason: z.enum(["turn-ended", "runtime-resolved", "stopped", "restarted"]),
-			}),
-			z.strictObject({ kind: z.literal("closed"), reason: z.literal("message"), by: text }),
+			z.strictObject({ ...closed, reason: z.enum(["turn-ended", "runtime-resolved", "restarted"]) }),
+			z.strictObject({ ...closed, reason: z.literal("stopped"), by: text.optional(), label }),
+			z.strictObject({ ...closed, reason: z.literal("message"), by: text, label }),
 		]),
 	]),
 };
@@ -221,7 +222,7 @@ export const EventSchema = z.discriminatedUnion("kind", [
 		kind: z.literal("message"),
 		...message,
 		author: text,
-		label: text.regex(PERSON_LABEL).optional(),
+		label,
 		images,
 		files,
 		invoked: z.boolean(),

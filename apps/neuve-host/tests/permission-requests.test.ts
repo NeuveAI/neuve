@@ -15,25 +15,22 @@ const command = { kind: "command", command: "git push", folder: "/work" };
 const request = (requestId: string, state: object, asked: object = command) =>
 	({ requestId, callId: "call", work: "command", input: { command: "git push", sudo: true }, openedAt: 1, asked, state });
 
-/** What a channel on the next release sends, and what this release makes of it. */
-const settled: [sent: object, read: object][] = [
-	[{ kind: "answered", by: "ines", label: "Ines", at: 2, decision: "allow" }, { kind: "answered", by: "ines", at: 2, decision: "allow" }],
-	[{ kind: "closed", reason: "stopped", by: "ines", label: "Ines", at: 2 }, { kind: "closed", reason: "stopped" }],
-	[{ kind: "closed", reason: "message", by: "ines", label: "Ines", at: 2 }, { kind: "closed", reason: "message", by: "ines" }],
-	[{ kind: "closed", reason: "turn-ended", at: 2 }, { kind: "closed", reason: "turn-ended" }],
-	[{ kind: "closed", reason: "runtime-resolved", at: 2 }, { kind: "closed", reason: "runtime-resolved" }],
-	[{ kind: "closed", reason: "restarted", at: 2 }, { kind: "closed", reason: "restarted" }],
-];
+const settled = [
+	{ kind: "answered", by: "ines", label: "Ines", at: 2, decision: "allow" },
+	{ kind: "closed", reason: "stopped", by: "ines", label: "Ines", at: 2 },
+	{ kind: "closed", reason: "message", by: "ines", label: "Ines", at: 2 },
+	{ kind: "closed", reason: "turn-ended", at: 2 },
+	{ kind: "closed", reason: "runtime-resolved", at: 2 },
+	{ kind: "closed", reason: "restarted", at: 2 },
+].map((state, index) => request(`settled-${index}`, state));
 
-// Why: the host ended the connection on any field it didn't know, and a window dropped one silently
-// and offered Allow for the rest.
 test("a newer channel's permission requests keep the connection, and one this version can't read is never allowed", async () => {
 	const root = await realpath(await mkdtemp(join(testTemporaryDirectory(), "pr-")));
 	const servers: Server[] = [];
 	const sockets: Socket[] = [];
 	let connections = 0;
 	const answers: unknown[] = [];
-	let host: Host | undefined, client: GatewayClient | undefined;
+	let host: Host | undefined, client: GatewayClient | undefined, second: GatewayClient | undefined;
 	try {
 		for (const name of ["home", "lanes", "project"]) await mkdir(join(root, name));
 		host = await startHost({
@@ -59,7 +56,7 @@ test("a newer channel's permission requests keep the connection, and one this ve
 			return id;
 		};
 		const newer = await channel([
-			...settled.map(([state], index) => request(`settled-${index}`, state)),
+			...settled,
 			request("unknown", { kind: "open" }, { ...command, sudo: true }),
 			request("twice", { kind: "open" }, { ...command, sudo: true }),
 			request("twice", { kind: "open" }),
@@ -82,7 +79,7 @@ test("a newer channel's permission requests keep the connection, and one this ve
 
 		const requests = await watch(newer);
 		await watch(other);
-		expect<unknown>(requests.slice(0, settled.length)).toEqual(settled.map(([, state], index) => request(`settled-${index}`, state)));
+		expect<unknown>(requests.slice(0, settled.length)).toEqual(settled);
 		expect<unknown>(requests.slice(settled.length)).toEqual([
 			{ ...request("unknown", { kind: "open" }, { kind: "unrecognised" }), unreadable: true },
 			{ ...request("twice", { kind: "open" }, { kind: "unrecognised" }), unreadable: true },
@@ -90,10 +87,19 @@ test("a newer channel's permission requests keep the connection, and one this ve
 			request("readable", { kind: "open" }),
 		]);
 
-		for (const id of ["unknown", "twice"]) {
-			const refused = await answer(newer, id, "allow").catch((error: Error) => error.message);
+		const unwatched = second = new GatewayClient(host.url, host.token);
+		await new Promise<void>((resolve) => { unwatched.onOpen = resolve; });
+		for (const [sender, chat, requestId] of [
+			[window, 1, "unknown"],
+			[window, 1, "twice"],
+			[unwatched, 1, "readable"],
+			[window, 2, "readable"],
+		] as const) {
+			const refused = await sender.channel(newer, { op: "approval-answer", chat, author: "owner", requestId, decision: "allow" })
+				.catch((error: Error) => error.message);
 			expect(refused).toBe("This version hasn’t read the whole request, so it can’t be allowed.");
 		}
+		expect(answers).toEqual([]);
 		await answer(newer, "unknown", "deny");
 		// A request without a chat means the channel's first.
 		await window.channel(newer, { op: "approval-answer", author: "owner", requestId: "readable", decision: "allow" });
@@ -105,6 +111,7 @@ test("a newer channel's permission requests keep the connection, and one this ve
 		]);
 		expect(connections).toBe(2);
 	} finally {
+		second?.close();
 		client?.close();
 		for (const socket of sockets) socket.destroy();
 		for (const server of servers) server.close();

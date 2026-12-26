@@ -483,19 +483,33 @@ test.each([
 	} finally { await fixture.dispose(); }
 });
 
-test("stopping an attended chat closes its command request and never runs the command", async () => {
-	const fixture = await Fixture.create();
+test.each(["Stop", "Kill", "the turn ends", "the channel closes"] as const)("a pending command never runs after %s", async end => {
+	const fixture = await Fixture.create({ people: () => ({ [OWNER]: "Ines" }) });
 	try {
 		await fixture.request(save({ ...full, ask: ["touch *"] }));
 		const watch = await fixture.watch({ op: "watch", approvals: true });
 		fixture.script(shell("touch stopped", "pending"), fauxAssistantMessage("Done."));
 		await fixture.request({ op: "ask", author: OWNER, model: MODEL, text: "Work", attended: true });
 		const { requests } = await watch.until("approval-requests", event => event.requests.some(r => r.state.kind === "open"));
-		await fixture.request({ op: "stop", author: OWNER });
-		const ended = await watch.until("approval-requests", event => event.requests[0]?.state.kind === "closed");
-		expect(ended.requests[0]?.state).toEqual({ kind: "closed", reason: "stopped" });
-		await expect(fixture.request({ op: "approval-answer", requestId: requests[0]!.requestId, author: OWNER, decision: "allow" })).rejects.toThrow("stopped");
+		const { requestId } = requests[0]!;
+		if (end === "the channel closes") {
+			await watch.stop();
+			await fixture.restart();
+			const reopened = await fixture.watch({ op: "watch", approvals: true });
+			expect(reopened.of("approval-requests")[0]?.requests.find(r => r.requestId === requestId)?.state).toEqual({ kind: "open" });
+			await reopened.stop();
+		} else {
+			if (end === "Stop") await fixture.request({ op: "stop", author: OWNER });
+			else if (end === "Kill") await fixture.channel.kill(OWNER);
+			else await fixture.channel.kill();
+			const ended = await watch.until("approval-requests", event => event.requests[0]?.state.kind === "closed");
+			const stopped = end === "Stop" || end === "Kill";
+			expect(ended.requests[0]?.state).toEqual(stopped
+				? { kind: "closed", reason: "stopped", by: OWNER, label: "Ines", at: expect.any(Number) }
+				: { kind: "closed", reason: "turn-ended", at: expect.any(Number) });
+			await expect(fixture.request({ op: "approval-answer", requestId, author: OWNER, decision: "allow" })).rejects.toThrow(stopped ? "stopped" : "turn ended");
+			await watch.stop();
+		}
 		expect(existsSync(join(fixture.lane.path, "stopped"))).toBe(false);
-		await watch.stop();
 	} finally { await fixture.dispose(); }
 }, 15000);

@@ -32,7 +32,7 @@ type Answered = { question: string; choices: string[] } | { question: string; cu
 /** Who answered, or with `skipped`, who declined to; a skip records no answers. */
 type Recorded = { author: string; label?: string; at: number; answers: Answered[]; skipped?: true };
 
-type Dismissed = { dismissedBy: string; label: string | undefined };
+export type Dismissed = { dismissedBy: string; label: string | undefined };
 type Reply = Recorded | Dismissed;
 
 /** Each pending question and its submitted answer, keyed by call ID. */
@@ -78,7 +78,7 @@ function dismissed(author: string): ToolExecutionResult {
 	};
 }
 
-type Queued = { question?: Dismissed; approval?: string };
+type Queued = { question?: Dismissed; approval?: Dismissed };
 type WaitKind = keyof Queued;
 
 /** Questions accept any queued input. Approvals require a person's invocation. */
@@ -87,11 +87,12 @@ function queued(state: Readonly<InboxState> | null | undefined): Queued {
 	for (const item of state?.items ?? []) {
 		if (item.mode === "write") continue;
 		const author = room.input(item.content).author;
-		authors.question ??= { dismissedBy: author, label: room.savedDisplay(item.content) };
+		const sender = { dismissedBy: author, label: room.savedDisplay(item.content) };
+		authors.question ??= sender;
 		const first = typeof item.content === "string" ? item.content : item.content[0];
 		const text = typeof first === "string" ? first : first?.type === "text" ? first.text : undefined;
 		if (!room.isAgent(author) && text?.startsWith(`${author}: `)) {
-			authors.approval = author;
+			authors.approval = sender;
 			break;
 		}
 	}
@@ -99,7 +100,7 @@ function queued(state: Readonly<InboxState> | null | undefined): Queued {
 }
 
 type WaitPhase = Extract<RunEnd["outcome"], "question" | "answered">;
-type Wait = { kind: WaitKind; dismiss: (author: string, label?: string) => void; active: boolean };
+type Wait = { kind: WaitKind; dismiss: (sender: Dismissed) => void; active: boolean };
 
 /** A chat can wait on a question and a runtime request at the same time. */
 export class PersonWaits {
@@ -112,8 +113,8 @@ export class PersonWaits {
 		if (!authors.question) return void this.#queued.delete(chat);
 		this.#queued.set(chat, authors);
 		for (const wait of this.#waiting.get(chat) ?? []) {
-			if (wait.kind === "question") wait.dismiss(authors.question.dismissedBy, authors.question.label);
-			else if (authors.approval) wait.dismiss(authors.approval);
+			const sender = authors[wait.kind];
+			if (sender) wait.dismiss(sender);
 		}
 	}
 
@@ -166,7 +167,7 @@ export class Questions {
 		const call = api.callId;
 		const { promise, resolve, reject } = Promise.withResolvers<Reply>();
 		// Listen before reading the inbox, so a message queued in between is not missed.
-		const waiting = this.#waits.listen(chat, "question", (author, label) => resolve({ dismissedBy: author, label }));
+		const waiting = this.#waits.listen(chat, "question", resolve);
 		try {
 			const before = this.#waits.queued(chat, "question")
 				|| queued(await api.snapshot(InboxDoc, chat, context)).question;
