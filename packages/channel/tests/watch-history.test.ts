@@ -91,7 +91,7 @@ test("watch and older history preserve the live turn after compaction", async ()
 	const channel = fixture = await Fixture.create();
 	const ask = (text: string) => channel.request({ op: "ask", author: OWNER, text });
 	channel.script(
-		async () => { await ask("Second? ".repeat(7_500)); return fauxAssistantMessage("First"); },
+		async () => { await ask("Second? ".repeat(6_500)); return fauxAssistantMessage("First"); },
 		fauxAssistantMessage("Second"),
 		fauxAssistantMessage("Summary"),
 		fauxAssistantMessage("Third"),
