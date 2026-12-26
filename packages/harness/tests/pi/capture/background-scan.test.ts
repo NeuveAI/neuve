@@ -252,7 +252,7 @@ test("filing freezes the authority by receipt, scans after deletion, and prunes 
     await import("@earendil-works/pi-durable/storage/sqlite/node");
   const { BACKGROUND_CONTEXT } = await import("@earendil-works/chord/context");
   const { existsSync, realpathSync } = await import("node:fs");
-  const { SqlClient } = await import("effect/sql/SqlClient");
+
   const { Blobs } = await import("@neuve/records-core");
   const { captureCheckpointSweep } =
     await import("../../../src/pi/capture/retention.ts");

@@ -13,7 +13,7 @@ import type { sharedWorkOwnership } from "@neuve/records-core/shared-work-socket
 const digest = (text: string) =>
   createHash("sha256").update(text).digest("hex");
 /** Only the socket is replaced. The real authority owns claims, delivery acknowledgements and pushed replies. */
-export const publicationHost = (directory: string) => {
+export const publicationHost = (_directory: string) => {
   let host = new SharedWorkHost(false);
   const transport: SharedWorkTransport = {
     claim: async (request) => {

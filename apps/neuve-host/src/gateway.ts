@@ -55,20 +55,7 @@ import { pluginOAuth } from "./plugin-oauth";
 import { authorizePluginRefresh, PLUGIN_REFRESH_PATH } from "./plugin-oauth-client";
 import { folder, savePlugins } from "./preferences";
 import * as projects from "./projects";
-import {
-	channelProject,
-	HOST_PROTOCOL,
-	type HostEnvelope,
-	type HostFrame,
-	type HostInfo,
-	type HostRequest,
-	type Listing,
-	type Member,
-	type People,
-	type Presence,
-	projectId,
-	type WorkerRequest,
-} from "./protocol";
+import { channelProject, HOST_PROTOCOL, type HostFrame, type HostInfo, type HostRequest, type Listing, type Member, type People, type Presence, projectId, type WorkerRequest } from "./protocol";
 import { type Machine, self, watch as tailscale, whois } from "./tailnet";
 import {
 	checkKey,

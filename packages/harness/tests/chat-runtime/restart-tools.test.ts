@@ -36,7 +36,7 @@ test("reopening during tools must stop before its automatic successor sends", as
       calls: [{ callId: "held", toolName: "probe", input: { n: 1 } }],
     });
     await until(() => source.executed.length === 1);
-    const inspection = await source.harness.inspect(context);
+    await source.harness.inspect(context);
     const copy = await storage.snapshot();
     await source.bridge.close();
     gate.resolve();

@@ -42,6 +42,12 @@ jobs:
           from=''; to=''
           if [ "$EVENT" = pull_request ]; then
             from=$BASE; to=$HEAD
+            # Run the base branch's policy even when the pull request edits it.
+            if git cat-file -e "$BASE:scripts/check-validation.sh" 2>/dev/null; then
+              git show "$BASE:scripts/check-validation.sh" | bash -s -- "$BASE" "$HEAD"
+            else
+              bash scripts/check-validation.sh "$BASE" "$HEAD"
+            fi
           elif [ "$EVENT" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             from=$BEFORE; to=$AFTER
           fi

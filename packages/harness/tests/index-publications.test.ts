@@ -4,7 +4,6 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, statSync, rmSync } from "node:fs";
 import { join, basename } from "node:path";
 import { tmpdir } from "node:os";
-import { deserialize } from "node:v8";
 import { Effect } from "effect";
 import { Computations, storeLocationIn } from "@neuve/records-core";
 import { SharedWork } from "@neuve/records-core/shared-work";

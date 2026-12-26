@@ -15,9 +15,8 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 
-import { Channel, type Envelope, type Frame } from "@ace/channel";
+import { Channel, type Frame } from "@ace/channel";
 import { Identity, Sessions } from "@neuve/records-core/capture";
 
 import * as catalog from "./catalog";
@@ -31,7 +30,7 @@ import { models, seal } from "./keys";
 import { defaultModel, leaveIsolates } from "./manage";
 import { lines } from "./lines";
 import { failure, log, open } from "./log";
-import type { People, WorkerInfo, WorkerRequest } from "./protocol";
+import type { People, WorkerInfo } from "./protocol";
 import { tabs } from "./tabs";
 import { config, requireHostedIsolation } from "./host-config";
 import { config as hostHome } from "./config";

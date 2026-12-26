@@ -1,6 +1,6 @@
 # neuve-web in Figma
 
-**Since 2026-10-23 the Figma file is the design system** and design.pen (kept in the private archive) is retired ([decision 10.105](../../../process/decisions.md#area-10-harness-m3-18-october-2026)). [design-system.md](../design-system.md) describes the file as it is now. This README records the port from the Pen and what each round mirrored; the local-copy steps below still apply.
+**Since 2026-10-23 the Figma file is the design system** and design.pen (kept in the private archive) is retired. [design-system.md](../design-system.md) describes the file as it is now. This README records the port from the Pen and what each round mirrored; the local-copy steps below still apply.
 
 
 ## The Figma file

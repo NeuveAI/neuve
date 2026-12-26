@@ -7,17 +7,10 @@ import {
 } from "../../freshness.ts";
 import { DATA_NOTE, READER_PROSE } from "../../lookups.ts";
 import { dataBlock } from "../../data-block.ts";
-import {
-  ScopeChangeStored,
-  contextNote,
-  type RunContext,
-} from "../../pipeline.ts";
+import { ScopeChangeStored, contextNote } from "../../pipeline.ts";
 import type { AgentStep } from "./agent.ts";
 
-export const scopeChangeStep = (
-  ctx: RunContext["Service"],
-  change: ChangeToJudge,
-) => {
+export const scopeChangeStep = (change: ChangeToJudge) => {
   const step: AgentStep<ScopeChangeSubmission, ScopeChangeStored> = {
     spec: {
       stage: "frame",

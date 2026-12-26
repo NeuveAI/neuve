@@ -47,7 +47,7 @@ Proposed evaluation safeguards, still to be specified:
 
 - A passing check only supports the behavior it actually observes. Check counts and artifact volume do not establish correctness.
 - Missing, fabricated, stale, or inapplicable evidence must not receive verification credit.
-- Verification is convergence: code, tests, telemetry, logs, and screenshots and video where they apply must point to the same result; one kind alone is not enough ([11.1](../process/decisions.md#area-11-verification-and-review-delivery-19-october-2026)).
+- Verification is convergence: code, tests, telemetry, logs, and screenshots and video where they apply must point to the same result; one kind alone is not enough.
 - Pair approval without revision with later defects and reopened work. Silence alone does not demonstrate quality.
 - Keep revision reasons visible. A reviewer catching a real defect is useful even when the cycle count rises.
 - Separate genuine removal of an obligation from concealment, relabeling, or avoidance of review.

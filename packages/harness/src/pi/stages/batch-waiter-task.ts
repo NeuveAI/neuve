@@ -302,7 +302,7 @@ export const batchWaiterTask = (
     initial: () => ({ phase: "wait" }),
     phases: {
       wait: async (task, runtime, context) => {
-        using phaseSpan = scopedLogSpan(
+        using _phaseSpan = scopedLogSpan(
           log,
           "harness.pi.phase",
           attributes(runtime, "wait"),
@@ -337,7 +337,7 @@ export const batchWaiterTask = (
         );
       },
       publish: async (task, runtime, context) => {
-        using phaseSpan = scopedLogSpan(
+        using _phaseSpan = scopedLogSpan(
           log,
           "harness.pi.phase",
           attributes(runtime, "publish"),

@@ -1,6 +1,8 @@
 # 0001: Layers and responsibilities
 
-Status: accepted, 16 October 2026; revised 17 October 2026. Source: decisions [1.7, 2.2, 5.1 and 8.3](../../process/decisions.md).
+## Status
+
+Accepted.
 
 ## Context
 
@@ -18,7 +20,7 @@ There are six base layers: harness, system of records, graph, CLI, MCP and web a
 
 ## Find in the web app
 
-The [owner's rule for Find](../../process/decisions.md#find-on-the-current-page-22-december-2026) puts matches on the current page before destinations such as Reviews and Settings. The [web projection](../../apps/neuve-web/apps/web/src/server/projection.ts) supplies the file paths of each review unit from its owned ranges, using the same names as the diff. Two units can own different lines in one file. Each remains a separate destination.
+The Find command puts matches on the current page before destinations such as Reviews and Settings. The [web projection](../../apps/neuve-web/apps/web/src/server/projection.ts) supplies the file paths of each review unit from its owned ranges, using the same names as the diff. Two units can own different lines in one file. Each remains a separate destination.
 
 The browser matches the current page's data. Typing makes no request to Records or Graph. A unit opens through the page's links. A file in the open unit uses the [same navigation as the Files tab](../../apps/neuve-web/packages/ui/src/neuve/review-desk/landing.ts), so the diff owns scrolling and unfolding.
 

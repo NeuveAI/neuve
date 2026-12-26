@@ -73,11 +73,7 @@ import {
 } from "./git-available.ts";
 import { argumentRefusal, repositoryRoot } from "./records-cli.ts";
 import { z } from "zod";
-import {
-  checkGraphEngine,
-  discoverGraphBinary,
-  type GraphEngineCheck,
-} from "./graph-query.ts";
+import { checkGraphEngine, discoverGraphBinary } from "./graph-query.ts";
 
 import {
   legacySetupLayout,

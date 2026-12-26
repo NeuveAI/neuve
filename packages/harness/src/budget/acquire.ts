@@ -47,9 +47,7 @@ export async function admitForJob(
         abort();
         return;
       }
-      const deferred = onYield
-        ? onYield(signal)
-        : new Promise<void>((r) => setTimeout(r, 0));
+      const deferred = onYield ? onYield(signal) : Bun.sleep(0);
       deferred.then(
         () => {
           signal.removeEventListener("abort", abort);

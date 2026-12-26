@@ -507,7 +507,7 @@ export const frontTask = (
     initial: () => ({ phase: "setup" }),
     phases: {
       setup: async (task, runtime, context) => {
-        using phaseSpan = phaseOf(runtime, "setup");
+        using _phaseSpan = phaseOf(runtime, "setup");
         await services.run(
           recordStageStart(ctx, "frame", "frame"),
           runtime.signal,
@@ -533,9 +533,9 @@ export const frontTask = (
         );
       },
       frame: async (task, runtime, context) => {
-        using phaseSpan = phaseOf(runtime, "frame");
+        using _phaseSpan = phaseOf(runtime, "frame");
         const setup = await run.setup(runtime, context);
-        const view = await run.view(
+        await run.view(
           { precompute: task.input.precompute, setup },
           runtime.signal,
         );
@@ -550,7 +550,7 @@ export const frontTask = (
         await waitFor("frame", {}, "map", task.input, runtime, context);
       },
       map: async (task, runtime, context) => {
-        using phaseSpan = phaseOf(runtime, "map");
+        using _phaseSpan = phaseOf(runtime, "map");
         if (await failIf(runtime, context)) return;
         const frame = await frameOf(task.input, runtime, context);
         const manifest = await manifestOf(task.input, runtime, context);
@@ -572,7 +572,7 @@ export const frontTask = (
           );
       },
       done: async (task, runtime, context) => {
-        using phaseSpan = phaseOf(runtime, "done");
+        using _phaseSpan = phaseOf(runtime, "done");
         if (await failIf(runtime, context)) return;
         const result = await compose(task.input, runtime, context);
         await commitSpan(runtime, "done", "terminal", () =>

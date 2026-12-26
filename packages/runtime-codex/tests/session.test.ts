@@ -7,7 +7,6 @@ import {
   AccountRejected,
   AccountName,
   RuntimeEvent,
-  SignInRequired,
   TurnLimit,
   type RuntimeSession,
   type SessionPolicy,
@@ -26,14 +25,7 @@ import {
 import { COMMAND_HOOK, launchArguments, turnSettings } from "../src/launch.ts";
 import type { LogEntry } from "../src/log.ts";
 import { openCodexSession, type CodexSignInCheck } from "../src/session.ts";
-import {
-  codex,
-  completed,
-  OWN,
-  OWN_EXCLUDE,
-  SILENT,
-  type Process,
-} from "./codex-fake.ts";
+import { codex, completed, OWN, SILENT, type Process } from "./codex-fake.ts";
 
 const account = AccountName.parse("codex");
 const policy: SessionPolicy = {

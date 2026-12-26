@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { Effect, Option } from "effect";
-import { Computations } from "@neuve/records-core";
+import { Computations, sha256Hex } from "@neuve/records-core";
 import {
   sharedPublication,
   PublicationPolicy,
@@ -171,11 +171,9 @@ type Execute = <A>(
   run: (permits: number) => Promise<A>,
   signal: AbortSignal,
 ) => Promise<A>;
-const sha256 = (data: Uint8Array | string) =>
-  createHash("sha256").update(data).digest("hex");
 type Inputs = ReadonlyArray<readonly [path: string, sha256: string]>;
 const keyOf = (inputs: Inputs, source: OutlineSource) =>
-  sha256(
+  sha256Hex(
     JSON.stringify({
       recipe: "graph-outline@3",
       source: source.key,
@@ -195,7 +193,7 @@ export const outlineReadKey = (
   source: OutlineSource,
 ) => {
   const inputs = sortedInputs(
-    files.map((file) => [file.path, sha256(file.bytes)] as const),
+    files.map((file) => [file.path, sha256Hex(file.bytes)] as const),
   );
   return { key: keyOf(inputs, source), inputs };
 };
@@ -230,7 +228,7 @@ export const outlineParts = <F extends OutlineFile>(
   files: readonly F[],
   maximumBytes: number = PublicationPolicy.defaultValue().maximumBytes,
 ): ReadonlyArray<ReadonlyArray<{ file: F; sha256: string }>> => {
-  const hashed = files.map((file) => ({ file, sha256: sha256(file.bytes) }));
+  const hashed = files.map((file) => ({ file, sha256: sha256Hex(file.bytes) }));
   if (new Set(files.map((file) => file.path)).size !== files.length)
     return [hashed];
   const bound = maximumBytes / 2;
@@ -251,7 +249,10 @@ export const outlineParts = <F extends OutlineFile>(
     part.push(item);
     held += estimate;
     const draw =
-      parseInt(sha256(`${item.file.path}\0${item.sha256}`).slice(0, 12), 16) /
+      parseInt(
+        sha256Hex(`${item.file.path}\0${item.sha256}`).slice(0, 12),
+        16,
+      ) /
       2 ** 48;
     if (held >= bound / 2 && draw < estimate / (bound / 2)) {
       parts.push(part);

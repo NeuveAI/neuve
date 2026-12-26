@@ -1,6 +1,6 @@
 # State flows
 
-This folder tells how Neuve works underneath its features: each process as a flow, each stage with what it receives and passes on, and each rule with the check that covers it. The owner asked for it on 5 December 2026, in the [ruling that Neuve keeps a feature map and state flows](../../process/decisions.md#reviews-and-isolates-4-december-2026), so that a regression names the feature and the stage where it broke. It builds what the [verification principle](../../foundations/07-verification-and-evidence.md#what-the-reference-contributes) already asked for.
+This folder tells how Neuve works underneath its features: each process as a flow, each stage with what it receives and passes on, and each rule with the check that covers it. A regression names the feature and the stage where it broke. It builds what the [verification principle](../../foundations/07-verification-and-evidence.md#what-the-reference-contributes) already asked for.
 
 The [feature map](../feature-map/README.md) says what a person or an agent can do and see, one file per feature. The [architecture records](../README.md) say how the system is built and why. This folder sits between them: it follows a feature down to the stage and the check. It points at code, records and decisions and repeats none of them.
 

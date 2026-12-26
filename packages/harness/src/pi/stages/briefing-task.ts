@@ -628,7 +628,7 @@ export const briefingTask = (
       // plan and start every part at once; a digest whose groups' Assess has not ended waits on
       // those alone while the parts run.
       wait: async (task, runtime, context) => {
-        using phaseSpan = span(runtime, "wait");
+        using _phaseSpan = span(runtime, "wait");
         const { input } = task;
         const role = input.role ?? "parts";
         const keys = await keysOf(input, runtime, context);
@@ -792,7 +792,7 @@ export const briefingTask = (
       },
       // Every Assess a digest needs has ended: start the digests, then wait on all.
       digests: async (task, runtime, context) => {
-        using phaseSpan = span(runtime, "digests");
+        using _phaseSpan = span(runtime, "digests");
         const at = task.state.checkpoint;
         const plan = await readPlan(
           ctx,
@@ -830,7 +830,7 @@ export const briefingTask = (
         );
       },
       end: async (task, runtime, context) => {
-        using phaseSpan = span(runtime, "end");
+        using _phaseSpan = span(runtime, "end");
         const result = await gather(
           task.input,
           runtime,

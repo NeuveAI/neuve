@@ -1,4 +1,3 @@
-import type { Models } from "@earendil-works/pi-ai";
 import { AgentDoc, defineExtension, defineTool, type ConversationId, type ToolExecutionResult, type Tx } from "@earendil-works/pi-durable";
 import { key as modelKey, modelGroups } from "@neuve/runtime/listed-models";
 import { z } from "zod";

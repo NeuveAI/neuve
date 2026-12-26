@@ -491,7 +491,7 @@ export const relationsTask = (
     initial: () => ({ phase: "run" }),
     phases: {
       run: async (task, runtime, context: Context) => {
-        using phaseSpan = scopedLogSpan(ctx.log, "harness.pi.phase", {
+        using _phaseSpan = scopedLogSpan(ctx.log, "harness.pi.phase", {
           "harness.task_id": runtime.taskId,
           "harness.phase": "run",
           "harness.task_kind": "relations",

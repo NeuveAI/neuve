@@ -350,8 +350,8 @@ const runReview = async (
     version: 1,
     initial: () => ({ phase: "run" }),
     phases: {
-      run: (task, runtime, context) =>
-        runtime.commit(async (tx) => {
+      run: (_task, runtime, context) =>
+        runtime.commit(async () => {
           return {
             status: "terminal",
             outcome: {

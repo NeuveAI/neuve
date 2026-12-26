@@ -1,6 +1,6 @@
 # Local code search under a machine-wide budget
 
-Research date: 23 October 2026. Status: research and proposals; nothing here is built or ruled. It answers the owner's ask of 23 October: how other local code-search and graph tools stay fast, what they compute ahead of time, how they share a machine's CPU, and what would stop Neuve Graph's searches from being a bottleneck. It builds on the accepted [machine-wide budget design](../process/decisions.md#area-10-harness-m3-18-october-2026) and the [harness decisions of 21 October](../process/decisions.md#area-10-harness-m3-18-october-2026) (heavy work within one budget, work computed once, ahead-of-time work from git hooks, measurement through telemetry). The source notes (kept in the private archive) hold what each outside source says, with its figures.
+Research date: 23 October 2026. Status: research and proposals; nothing here is built or ruled. It answers the owner's ask of 23 October: how other local code-search and graph tools stay fast, what they compute ahead of time, how they share a machine's CPU, and what would stop Neuve Graph's searches from being a bottleneck. It builds on the accepted [machine-wide budget design](../architecture/decisions/0019-agent-control-plane.md) and the [admission rules](../architecture/decisions/0019-agent-control-plane.md) (heavy work within one budget, work computed once, ahead-of-time work from git hooks, measurement through telemetry). The source notes (kept in the private archive) hold what each outside source says, with its figures.
 
 ## In short
 
@@ -72,13 +72,13 @@ The harness's embedding search is already fast (median 107 ms) and is not the bo
 
 ## 3. What can be computed ahead of time
 
-Everything a Graph search reads from the base tree is a function of the blobs in that tree, and a review's base is known when the commits are made. So the cheapest place to pay is at commit time, per changed blob, in the background, as the [ahead-of-time decision](../process/decisions.md#area-10-harness-m3-18-october-2026) already asks:
+Everything a Graph search reads from the base tree is a function of the blobs in that tree, and a review's base is known when the commits are made. So the cheapest place to pay is at commit time, per changed blob, in the background, as the [ahead-of-time decision](../architecture/decisions/0013-graph-search-service.md) already asks:
 
 1. **Per blob, once, shared by every tree and repository clone that contains it:** its trigram (or sparse n-gram) set, its symbols (Graph already extracts these), and its answers to patterns already asked. Blob ids make this safe: equal content, equal answer. Blackbird, Bazel and the harness's own BM25 index all key this way.
 2. **Per tree, assembled from blobs:** the posting lists for the tree, built by merging the blobs' sets, the way the harness assembles a tree's BM25 index. When a commit changes a few files, the new tree's index is the old one with a small layer for those files (Zoekt's delta shards, Glean's stacks, CodeQL's overlays, Cursor's layer on a commit).
 3. **Per review, from the hunks:** the lead searches whose text comes from the hunks are known at commit time, so their answers can be computed in the background and found ready.
 
-**Invalidation** is by key, never by time: a blob's facts are keyed by its id, the engine's version and the index recipe; a tree's index by the tree id and those versions. A version change cold-misses, as Graph's cache already does for the producer and policy. **Sharing across processes and repositories** follows the [computed-once decision](../process/decisions.md#area-10-harness-m3-18-october-2026): a claim per key through the budget host, so two reviews or a review and commit preparation never build the same piece twice. Watchman's merge-base queries show the same idea for working trees: load prebuilt state at the merge base and apply only the delta.
+**Invalidation** is by key, never by time: a blob's facts are keyed by its id, the engine's version and the index recipe; a tree's index by the tree id and those versions. A version change cold-misses, as Graph's cache already does for the producer and policy. **Sharing across processes and repositories** follows the [computed-once decision](../architecture/decisions/0016-shared-work.md): a claim per key through the budget host, so two reviews or a review and commit preparation never build the same piece twice. Watchman's merge-base queries show the same idea for working trees: load prebuilt state at the merge base and apply only the delta.
 
 ## 4. Sharing a machine's CPU
 
@@ -141,7 +141,7 @@ The budget stays necessary in every case: index building, the encoder, commit pr
 
 ### What to measure, through standard telemetry
 
-Every measure is a span, span event or metric through Effect's tracing, written to the run log, as the [telemetry decision](../process/decisions.md#area-10-harness-m3-18-october-2026) requires; no measurement scripts.
+Every measure is a span, span event or metric through Effect's tracing, written to the run log; no measurement scripts.
 
 | Change | Measure | Proof |
 | --- | --- | --- |

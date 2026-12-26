@@ -3392,7 +3392,7 @@ const statesRepository = async (script: string) => {
   git(root, "init", "-q");
   git(root, "add", "-A");
   git(root, "commit", "-qm", "head");
-  return (await headTestFilesOf(root, git(root, "rev-parse", "HEAD"))).files;
+  return headTestFilesOf(root, git(root, "rev-parse", "HEAD"));
 };
 
 // A caller's file is a test, not a test or undecided, by the head's declarations read as a decision

@@ -456,8 +456,6 @@ const keyOf = (step: AgentStep<unknown, unknown>) =>
     .key;
 
 /** The run key of `defaultConfig()` before the probe existed (`readings-probe.test.ts`). */
-const BASE_RUN_KEY =
-  "eb644e039b6bd267141e4fac4fd924486e3867fc70fdc0a37ce2a046631c5419";
 
 test("sections that remove nothing keep their text and key, groups without a removing section are byte for byte the unpaired plan's, and with no texts given pairing changes nothing", () => {
   const range = watchRange();

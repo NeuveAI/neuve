@@ -235,11 +235,11 @@ These are points where the code and a record say different things. The map state
 | --- | --- | --- |
 | A provider quota refusal | The [pipeline record](../../decisions/0005-harness-pipeline.md) says it leaves its batches pending with a disclosed gap | Publish has that path and a test for it. Nothing marks a reading as refused. A quota refusal holds the reading step, and the held step ends the run attempt as failed (`holdsFor` in [`agent-step.ts`]; the `held-failure` stop in [`handler.ts`]). What is published after that was not traced |
 | The note on work no agent judged | Both records give the note "No agent decision in this run" | The current path writes one note per cause, such as "No reading of this section completed, so a person decides it." The recorded wording is only in the older digest code in [`link.ts`] |
-| How many calls the briefing makes | The owner's [ruling on the briefing step](../../../process/decisions.md#area-14-lane-assignment-and-agent-dispositions-redesigned-12-november-2026): one call per Map group | Two tasks per reading group: its briefing, and a digest task that writes the digests of batches the group shares with other groups and owns. That task makes one child task per such batch and ends at once when the group owns none. A briefing makes a call for each part of its group (`briefingTaskInputs` in [`collect.ts`]; [`briefing-task.ts`]) |
+| How many calls the briefing makes | The owner's [ruling on the briefing step](../../decisions/0005-harness-pipeline.md): one call per Map group | Two tasks per reading group: its briefing, and a digest task that writes the digests of batches the group shares with other groups and owns. That task makes one child task per such batch and ends at once when the group owns none. A briefing makes a call for each part of its group (`briefingTaskInputs` in [`collect.ts`]; [`briefing-task.ts`]) |
 | Risk floors | Both records say Decide applies risk floors | The one floor, for removals, is switched off in every review (`decideSections` in [`settled.ts`]) |
 | Frame and Map deadlines | The pipeline record says 90 and 120 seconds from their starts | The deadline is checked only when a turn ends and never interrupts a call. Past it the step asks for a final answer, sent back once if refused, bounded only by the cut-off. Frame and Map have one turn each, so the deadline changes only whether the stage reads as ended by `timeout` or by its turn limit |
 
-**A record that is out of date, not an open point.** The [batch and unit record](../../decisions/0007-batches-units-lanes-and-cycles.md) says code writes the batch digest and that an agent's request for changes can stay on an agentic or human-suggested unit. The owner's later [rulings on lanes and dispositions](../../../process/decisions.md#area-14-lane-assignment-and-agent-dispositions-redesigned-12-november-2026) settle both: the briefing step writes the digest with code's text as the fallback ([`briefing.ts`]), and a confirmed defect makes its section human-required. The code follows the rulings, and the record wants amending.
+**A record that is out of date, not an open point.** The [batch and unit record](../../decisions/0007-batches-units-lanes-and-cycles.md) says code writes the batch digest and that an agent's request for changes can stay on an agentic or human-suggested unit. The owner's later [rulings on lanes and dispositions](../../../foundations/02-review-modes-and-cycles.md) settle both: the briefing step writes the digest with code's text as the fallback ([`briefing.ts`]), and a confirmed defect makes its section human-required. The code follows the rulings, and the record wants amending.
 
 ## Judging a measurement
 
@@ -265,7 +265,7 @@ Each item also gets its kind from the left column as a class, and a tag when it 
 
 ### What a change must hold to
 
-These four conditions were the bar for the last measured change. They follow the owner's ruling that [a review would rather miss something than make something up](../../../process/decisions.md#reviews-and-isolates-4-december-2026).
+These four conditions were the bar for the last measured change. They follow the owner's ruling that [a review would rather miss something than make something up](../../decisions/0005-harness-pipeline.md).
 
 1. False items stay inside main's spread.
 2. Lane review's own false defects stay at main's rate.

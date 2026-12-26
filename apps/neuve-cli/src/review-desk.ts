@@ -1,4 +1,4 @@
-import { access, mkdir, realpath, stat } from "node:fs/promises";
+import { access, mkdir, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { Effect } from "effect";

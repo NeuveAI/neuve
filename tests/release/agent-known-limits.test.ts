@@ -2,7 +2,6 @@ import { test, expect } from "bun:test";
 import {
   agentService,
   agentTimer,
-  agentUnitPaths,
 } from "../../packages/records-core/src/systemd.ts";
 import { spawn } from "node:child_process";
 import { readFile, writeFile, lstat } from "node:fs/promises";

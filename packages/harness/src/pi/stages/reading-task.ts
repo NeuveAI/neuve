@@ -2653,17 +2653,17 @@ export const readingTask = (
     initial: () => ({ phase: "read" }),
     phases: {
       read: async (task, runtime, context) => {
-        using phaseSpan = span(runtime, "read", task.input.kind);
+        using _phaseSpan = span(runtime, "read", task.input.kind);
         await begin(task.input, runtime, context, true);
       },
       // The head gate ended (and, for a Lane review that also waited on it, the front task): the
       // read starts as the `read` phase would start it, with no second wait on the gate.
       relations: async (task, runtime, context) => {
-        using phaseSpan = span(runtime, "relations", task.input.kind);
+        using _phaseSpan = span(runtime, "relations", task.input.kind);
         await begin(task.input, runtime, context, false);
       },
       front: async (task, runtime, context) => {
-        using phaseSpan = span(runtime, "front", task.input.kind);
+        using _phaseSpan = span(runtime, "front", task.input.kind);
         const found = await frontKeys(task.input, runtime, context);
         // Ended with no Frame or Map: not reached. (Undefined cannot follow the wait; read as the
         // same, it never starts a read without both keys.)
@@ -2672,7 +2672,7 @@ export const readingTask = (
         await startRead(task.input, runtime, found, context);
       },
       reread: async (task, runtime, context) => {
-        using phaseSpan = span(runtime, "reread", task.input.kind);
+        using _phaseSpan = span(runtime, "reread", task.input.kind);
         const at = task.state.checkpoint;
         const [outcome] = await runtime.outcomes(
           [childId<StageRecord>(at.read)],
@@ -2732,7 +2732,7 @@ export const readingTask = (
         );
       },
       claims: async (task, runtime, context) => {
-        using phaseSpan = span(runtime, "claims", task.input.kind);
+        using _phaseSpan = span(runtime, "claims", task.input.kind);
         const at = task.state.checkpoint;
         const claims = await claimsOf(task.input, runtime, context);
         // Past the cut-off no check is started: those claims are recorded as not reached.
@@ -2767,7 +2767,7 @@ export const readingTask = (
         );
       },
       done: async (task, runtime, context) => {
-        using phaseSpan = span(runtime, "done", task.input.kind);
+        using _phaseSpan = span(runtime, "done", task.input.kind);
         const result = await gather(
           task.input,
           runtime,

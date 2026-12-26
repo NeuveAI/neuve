@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync, writeSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { Context } from "@earendil-works/chord";
 import { createModels } from "@earendil-works/pi-ai";
 import { readThrough } from "@ace/channel/workspace";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
@@ -579,7 +578,7 @@ export function codingWorkerSetup(
         },
       };
     },
-    async close({ worker, reads }) {
+    async close({ worker }) {
       const runtime =
         chatRuntimes.get(worker.sessionId) ??
         (await openingChats.get(worker.sessionId)?.catch(() => undefined));

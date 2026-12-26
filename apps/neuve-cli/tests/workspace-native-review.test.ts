@@ -19,7 +19,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
 import { z } from "zod";
-import { Effect, Layer, Option } from "effect";
+import { Effect, Option } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import {
   Actors,

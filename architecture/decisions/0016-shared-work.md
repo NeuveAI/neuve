@@ -1,6 +1,8 @@
 # 0016: Shared work: one run per request, and every caller subscribes
 
-Status: accepted, 7 November 2026. The shared helper is built in `packages/records-core/src/shared-work.ts` and the modules beside it; not every caller named below has moved onto it (checked by search on 19 November 2026). Source: decisions [10.94 and 12.51](../../process/decisions.md), the shared-work section (section 5) of the machine budget proposal, and the local claim of [0002](0002-event-driven-processes.md). This is the only design for work that more than one caller can ask for. **Don't put this choice to the owner again:** they settled it on 21 October and again on 7 November.
+## Status
+
+Accepted. Adoption is partial.
 
 ## Context
 
@@ -32,7 +34,7 @@ A request is identified by its idempotency key: the operation, its version and i
 | Across processes on one machine | The budget host, one claim per store and key, held over its socket like a grant (10.94). Until that's built, a process-wide claim is an OS socket claimed under SQLite's write lock, as the worker's is ([0002](0002-event-driven-processes.md)) |
 | Cloudflare                      | The repository's Durable Object holds the keys in flight and wakes waiters with an event |
 
-A [hosted workspace with one controller](../../process/decisions.md#hosted-workspaces) runs on one machine. Its callers share that controller and use the same in-process and cross-process rules above. The deployment must stop the previous controller before assigning the volume to its replacement. A persistent volume alone cannot coordinate multiple controllers.
+A [hosted workspace with one controller](../../docs/hosted-workspace.md) runs on one machine. Its callers share that controller and use the same in-process and cross-process rules above. The deployment must stop the previous controller before assigning the volume to its replacement. A persistent volume alone cannot coordinate multiple controllers.
 
 **Never do these, and never offer them as a simplification:** run a duplicate and discard it, poll for readiness, use a timed lock or lease on one machine (8.2; hosted, 10.93 allows one), decide liveness by process ID, or write a new claim or keys-in-flight map where the shared one applies.
 
