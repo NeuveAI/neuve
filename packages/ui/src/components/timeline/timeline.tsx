@@ -46,7 +46,6 @@ import {
 	type Missed,
 	missed,
 	type TimelineItem,
-	type TimelineWorking,
 	turnKey,
 	type WorkingItem,
 } from "../../lib/timeline";
@@ -1213,7 +1212,7 @@ type TimelineProps =
 		/** Optional channel metadata shown on the first day divider. */
 		intro?: TimelineIntro;
 		/** Whether the agent is actively working — controls intent row visibility. */
-		working?: TimelineWorking;
+		working?: boolean;
 		/** Avatar URLs keyed by sender value (e.g. `"terkelg"`, `"ace:bot"`); an agent's replaces Ace's own. */
 		avatars?: Record<string, string>;
 		/** Roles keyed by sender value; an agent with one is drawn under its role's avatar. */

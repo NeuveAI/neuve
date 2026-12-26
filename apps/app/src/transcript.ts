@@ -73,6 +73,8 @@ export type Item =
 		key: string;
 		/** Absent for a reply that only called tools, which takes no reactions. */
 		entry?: number;
+		/** The entry of the input that started its turn; absent when the channel sent none. */
+		turn?: number;
 		at: number;
 		model: string;
 		text: string;
@@ -143,6 +145,8 @@ export type Transcript = {
 	typing: Record<string, number>;
 	/** The chat's turn retry, as the host last sent it. */
 	turnRetry?: TurnRetry;
+	/** The entry of the input that started the newest turn, which the draft belongs to. */
+	turn?: number;
 	/** Text streamed for the reply being generated. */
 	draft: string;
 	busy: boolean;
@@ -228,10 +232,11 @@ export function apply(state: Transcript, event: Event): Transcript {
 			const { [event.author]: _, ...typing } = state.typing;
 			// The channel's input that starts the turn after Plan mode turns on is no one's message, and
 			// leaving it out keeps that turn credited to whoever asked for the plan.
-			if (event.system?.kind === "neuve:plan:entered") return { ...state, typing };
+			if (event.system?.kind === "neuve:plan:entered") return { ...state, typing, turn: event.turn };
 			return {
 				...state,
 				typing,
+				turn: event.turn ?? state.turn,
 				items: [...state.items, { kind: "message", key: `e${event.entry}`, ...pick(event) }],
 			};
 		}
@@ -264,6 +269,7 @@ export function apply(state: Transcript, event: Event): Transcript {
 				kind: "reply",
 				key: `e${event.entry}`,
 				entry: event.entry,
+				turn: event.turn,
 				at: event.at,
 				model: event.model,
 				text: event.text,
@@ -272,7 +278,7 @@ export function apply(state: Transcript, event: Event): Transcript {
 				...(event.stopped ? { stopped: true } : {}),
 				...(event.mode ? { mode: event.mode } : {}),
 			};
-			return { ...state, draft: "", items: [...state.items, item] };
+			return { ...state, turn: event.turn, draft: "", items: [...state.items, item] };
 		}
 		case "tool": {
 			const tool: Tool = {
@@ -282,7 +288,7 @@ export function apply(state: Transcript, event: Event): Transcript {
 				...(event.unrun ? { unrun: true } : {}),
 			};
 			const last = state.items.at(-1);
-			if (last?.kind === "reply" && !last.text) {
+			if (last?.kind === "reply" && !last.text && last.turn === event.turn) {
 				return {
 					...state,
 					items: [...state.items.slice(0, -1), { ...last, tools: [...last.tools, tool] }],
@@ -297,12 +303,13 @@ export function apply(state: Transcript, event: Event): Transcript {
 			const item: Item = {
 				kind: "reply",
 				key: `t${event.call}`,
+				turn: event.turn,
 				at: event.at,
 				model: event.model,
 				text: "",
 				tools: [tool],
 			};
-			return { ...state, draft: "", items: [...state.items, item] };
+			return { ...state, turn: event.turn, draft: "", items: [...state.items, item] };
 		}
 		case "progress": {
 			const progress = { text: event.text, ...(event.truncated ? { truncated: true } : {}) };
