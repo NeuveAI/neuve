@@ -10,7 +10,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
-import ts from "../../../node_modules/.bun/typescript@5.9.3/node_modules/typescript";
+import ts from "typescript";
 import { z } from "zod";
 import { schemaEdges, transformingInput } from "@neuve/records-schema";
 

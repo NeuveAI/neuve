@@ -43,12 +43,13 @@
   },
   "devDependencies": {
     "@ace/host": "workspace:*",
-    "openai": "7.19.0"
+    "openai": "7.19.0",
+    "typescript": "6.0.3"
   },
   "scripts": {
     "format": "prettier --write src tests package.json tsconfig.json",
     "format:check": "prettier --check src tests package.json tsconfig.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "bun run --cwd ../.. tsc --noEmit -p packages/harness",
     "test": "bun ../../scripts/test-budget.ts --shards=4 --shard-timings=test-timings.json ./tests",
     "timings": "bun ../../scripts/test-budget.ts --timings=test-timings.json --update-timings ./tests"
   }
