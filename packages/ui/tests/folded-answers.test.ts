@@ -54,9 +54,10 @@ test("a folded turn is taller by its answers' own lines only when they don't fit
 	expect(extra(320, 3)).toBeGreaterThan(line);
 });
 
-// Why: a command's later lines are cut from its row, so without a mark two commands read as one.
-test("a row shows the first line of a command of several, and says there is more", () => {
-	const title = (args: string) => titleFor({ id: "t", name: "bash", args, status: "success" } as ToolData);
-	expect(title("\ncd /repo\nrm -rf dist\n")).toBe("bash cd /repo …");
-	expect(title("cd /repo\n")).toBe("bash cd /repo");
+// Why: a step nobody was asked about opens to its output, so its row is the only place its command can
+// be read. A line missing there, or run into the next, is a command nobody can check.
+test("a row holds every line of a command, with a mark where each one ends", () => {
+	const args = "\ncd /repo\nrm -rf dist\nbun run build\n";
+	expect(titleFor({ id: "t", name: "bash", args, status: "success" } as ToolData))
+		.toBe("bash cd /repo \\u{000A} rm -rf dist \\u{000A} bun run build");
 });

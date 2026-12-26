@@ -114,6 +114,7 @@ function loadingStatus(status: Status) {
 	return status === "pending" || status === "start" || status === "running";
 }
 
+/** A row's name and what it was given, on one line: a line break shows as `\u{000A}`. */
 function titleFor(data: ToolData): string {
 	if (isSubagent(data)) {
 		let name = data.agent?.display ?? data.agent?.name ?? data.args ?? "sub-agent";
@@ -123,13 +124,7 @@ function titleFor(data: ToolData): string {
 	if (!data.args) return data.name;
 	let name = normalize(data.name);
 	if (READ.has(name)) return `${data.name} ${basename(data.args)}`;
-	return `${data.name} ${firstLine(data.args)}`;
-}
-
-/** The first line that says anything, with a mark when more follow. */
-function firstLine(text: string): string {
-	let [first = "", ...more] = text.trim().split("\n");
-	return more.length ? `${first} …` : first;
+	return `${data.name} ${data.args.trim().replaceAll("\n", " \\u{000A} ")}`;
 }
 
 function basename(path: string): string {
