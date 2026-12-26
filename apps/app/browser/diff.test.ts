@@ -14,7 +14,7 @@ import { describeAce } from "./setup";
 const SMALL = EDITED;
 
 /** Lines in each of them, all changed: stacked they take twice the rows that they take side by side. */
-const SMALL_LINES = 20;
+const SMALL_LINES = 40;
 
 /** The most lines the page may hold: several screens of them, and far fewer than the long file has. */
 const ROWS = 400;
@@ -67,9 +67,9 @@ describeAce("Ace's Diff tab", (use, ace) => {
 		writeFileSync(path, text);
 	};
 
-	/** Lines that name their file, so that a reader's place in one can be told from the others. */
+	/** Lines that name their file, so that a reader's place in one can be told from the others. One is wider than the pane. */
 	const small = (file: string, value: number) =>
-		Array.from({ length: SMALL_LINES }, (_, line) => `export const ${file.replace(/\W/g, "_")}_${line} = ${value};\n`).join("");
+		Array.from({ length: SMALL_LINES }, (_, line) => `export const ${file.replace(/\W/g, "_")}_${line} = ${value};${line === 3 ? ` // ${"wide ".repeat(80)}` : ""}\n`).join("");
 
 	const tall = (value: number, lines: number) => Array.from({ length: lines }, (_, line) => `export const line${line} = ${value};\n`).join("");
 
@@ -172,16 +172,36 @@ describeAce("Ace's Diff tab", (use, ace) => {
 		expect(top - (await page.tab.evaluate<number>(inDiff("top")))).toBeWithin(0, 32);
 	}));
 
-	test("Page Down and End scroll the code after a click in it", use(async (page) => {
+	test("after a click in the code, Page Down scrolls it, End reaches the end and Home the top", use(async (page) => {
 		await openDiff(page);
 		const { x, y } = await page.tab.evaluate<{ x: number; y: number }>(inDiff("(({ x, y }) => ({ x: x + 60, y: y + 5 }))(shown[5].getBoundingClientRect())"));
 		await page.pressAt(x, y);
-		for (const key of ["PageDown", "End"]) {
-			const before = await scrolled(page, { x, y });
-			await page.key(key);
+		await page.key("End");
+		await page.rest();
+		expect(await page.tab.evaluate<number>(inDiff("scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop"))).toBeLessThan(1);
+		await page.key("Home");
+		await page.rest();
+		expect(await scrolled(page, { x, y })).toBe(0);
+		await page.key("PageDown");
+		await page.rest();
+		expect(await scrolled(page, { x, y })).toBeGreaterThan(0);
+	}));
+
+	test("with the keyboard alone, Tab reaches a file's wide code, Page Down reads on past the file, and Tab goes on from there", use(async (page) => {
+		await openDiff(page);
+		const focused = () => page.tab.evaluate<string>("(document.activeElement.shadowRoot?.activeElement ?? document.activeElement).outerHTML");
+		while (!(await focused()).startsWith("<code")) await page.key("Tab");
+		for (let press = 1; press <= 12; press++) {
+			const before = await page.tab.evaluate<number>(inDiff("scroller.scrollTop"));
+			await page.key("PageDown");
 			await page.rest();
-			expect(await scrolled(page, { x, y })).toBeGreaterThan(before);
+			expect(await page.tab.evaluate<number>(inDiff("scroller.scrollTop"))).toBeGreaterThan(before);
 		}
+		const before = await page.tab.evaluate<number>(inDiff("scroller.scrollTop"));
+		do await page.key("Tab");
+		while (!(await focused()).startsWith("<button"));
+		await page.rest();
+		expect(Math.abs((await page.tab.evaluate<number>(inDiff("scroller.scrollTop"))) - before)).toBeLessThan(await page.tab.evaluate<number>(inDiff("scroller.clientHeight * 2")));
 	}));
 
 	test("dragging over an attachment selects its text", use(async (page) => {

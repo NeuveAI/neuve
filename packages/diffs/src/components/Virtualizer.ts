@@ -1,4 +1,4 @@
-// Modified by Neuve AI in 2026: read every position before any render; draw changed instances in the current window; keep the reader's line when the layout changes, and hold an element scrolled to. See NOTICE.md.
+// Modified by Neuve AI in 2026: read every position before any render; draw changed instances in the current window; keep the reader's line when options change the layout, hold an element scrolled to, and keep the keyboard in the scroll container. See NOTICE.md.
 import {
   dequeueRender,
   queueRender,
@@ -93,7 +93,7 @@ export class Virtualizer {
   private scrollHeightDirty = true;
   private renderedObservers = 0;
   private connectQueue: Map<HTMLElement, SubscribedInstance> = new Map();
-  // NEUVE FORK: the reader's place, taken before an instance's layout changes.
+  // NEUVE FORK: the reader's place, taken before new options change the layout.
   private pendingAnchor: ScrollAnchor | undefined;
   // NEUVE FORK: the element kept at the top, and the scroll position that puts
   // it there.
@@ -146,10 +146,17 @@ export class Virtualizer {
     queueRender(this.computeRenderRangeAndEmit);
   }
 
+  /**
+   * Notes the reader's line, to be put back once new options are drawn. Call it
+   * before they change the layout.
+   */
+  keepPlace(): void {
+    this.pendingAnchor ??= this.getScrollAnchor(this.getHeight());
+  }
+
   instanceChanged(instance: SubscribedInstance, domDirty: boolean): void {
     this.instancesChanged.add(instance);
     if (domDirty) {
-      this.pendingAnchor ??= this.getScrollAnchor(this.getHeight());
       this.markDOMDirty();
     }
     queueRender(this.computeRenderRangeAndEmit);
@@ -404,6 +411,7 @@ export class Virtualizer {
     this.renderedObservers = this.observers.size;
     const anchor = this.pendingAnchor ?? this.getScrollAnchor(this.height);
     this.pendingAnchor = undefined;
+    const releaseFocus = this.holdFocus(anchor?.fileElement);
     const updatedInstances = new Set<SubscribedInstance>();
     // NOTE(amadeus): If the wrapper is dirty, we need to force every component
     // to re-render
@@ -428,6 +436,8 @@ export class Virtualizer {
     }
 
     const anchorDrawn = this.scrollFix(anchor);
+
+    releaseFocus();
 
     for (const instance of updatedInstances) {
       this.reconcileQueue.delete(instance);
@@ -458,6 +468,40 @@ export class Virtualizer {
       this.computeRenderRangeAndEmit();
     }
   };
+
+  /**
+   * Keeps the keyboard in the scroll container while lines come and go. Call
+   * what it answers once they are drawn: code that is gone leaves the keyboard
+   * to its file, and anything scrolled far out of view to the file being read.
+   */
+  private holdFocus(reading: HTMLElement | undefined): () => void {
+    const root = this.getScrollContainerElement();
+    const { activeElement } = document;
+    if (
+      !(activeElement instanceof HTMLElement) ||
+      activeElement === root ||
+      root?.contains(activeElement) !== true
+    ) {
+      return () => {};
+    }
+    const code = activeElement.shadowRoot?.activeElement;
+    // Without a tabindex, a browser takes the keyboard from code that no longer
+    // needs to scroll sideways.
+    if (code instanceof HTMLElement && code.dataset.code != null) {
+      code.tabIndex = 0;
+    }
+    const near = this.isInstanceVisible(
+      this.getOffsetInScrollContainer(activeElement),
+      activeElement.offsetHeight
+    );
+    return () => {
+      if (!near) {
+        reading?.focus({ preventScroll: true });
+      } else if (code?.isConnected === false) {
+        activeElement.focus({ preventScroll: true });
+      }
+    };
+  }
 
   /** Puts the anchor back where it was. False when its line isn't drawn there. */
   private scrollFix(anchor: ScrollAnchor | undefined): boolean {
@@ -741,6 +785,7 @@ export class Virtualizer {
   }
 
   private release = () => {
+    this.pendingAnchor = undefined;
     this.held = undefined;
   };
 

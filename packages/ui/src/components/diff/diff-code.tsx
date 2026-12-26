@@ -61,6 +61,7 @@ function DiffCode({ file, options, virtualizer, className, style }: DiffCodeProp
 			? new VirtualizedFileDiff(options, virtualizer, METRICS, undefined, true)
 			: new FileDiff(options, undefined, true);
 		// Changed in place, so that the virtualizer can keep the reader's line.
+		if (diff.options !== options) virtualizer?.keepPlace();
 		diff.setOptions(options);
 		diff.render({ fileContainer: host.current!, fileDiff: file });
 		// Its lines can wait for a language to load, and mustn't push what is below them once drawn.
@@ -70,7 +71,9 @@ function DiffCode({ file, options, virtualizer, className, style }: DiffCodeProp
 	return (
 		<diffs-container
 			ref={attach}
-			className={cn("scheme-light dark:scheme-dark", className)}
+			// Its lines come and go; it stays, and so can hold the keyboard while they are scrolled past.
+			tabIndex={0}
+			className={cn("scheme-light outline-none dark:scheme-dark", className)}
 			style={style}
 		/>
 	);
