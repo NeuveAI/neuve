@@ -1,20 +1,26 @@
-import { Avatar as AvatarPrimitive } from "@base-ui/react/avatar";
+import type { ComponentProps } from "react";
+import {
+	Avatar as AvatarPrimitive,
+	AvatarFallback as AvatarFallbackPrimitive,
+	AvatarImage as AvatarImagePrimitive,
+} from "@ui-sdk/react/avatar";
 
 import { cn } from "../lib/utils";
 
+/** A round picture of someone, with the fallback in its place until the picture has loaded. */
 function Avatar({
 	className,
 	size = "default",
 	...props
-}: AvatarPrimitive.Root.Props & {
-	size?: "default" | "sm" | "lg";
+}: ComponentProps<typeof AvatarPrimitive> & {
+	size?: "default" | "sm";
 }) {
 	return (
-		<AvatarPrimitive.Root
+		<AvatarPrimitive
 			data-slot="avatar"
 			data-size={size}
 			className={cn(
-				"group/avatar relative flex size-8 shrink-0 overflow-hidden rounded-full bg-black/5 dark:bg-black/20 backdrop-blur-sm select-none contain-strict data-[size=lg]:size-10 data-[size=sm]:size-6",
+				"group/avatar relative flex size-8 shrink-0 overflow-hidden rounded-full select-none contain-strict data-[size=sm]:size-4",
 				className,
 			)}
 			{...props}
@@ -22,9 +28,9 @@ function Avatar({
 	);
 }
 
-function AvatarImage({ className, ...props }: AvatarPrimitive.Image.Props) {
+function AvatarImage({ className, ...props }: ComponentProps<typeof AvatarImagePrimitive>) {
 	return (
-		<AvatarPrimitive.Image
+		<AvatarImagePrimitive
 			data-slot="avatar-image"
 			className={cn(
 				"aspect-square size-full rounded-full object-cover",
@@ -35,15 +41,12 @@ function AvatarImage({ className, ...props }: AvatarPrimitive.Image.Props) {
 	);
 }
 
-function AvatarFallback({
-	className,
-	...props
-}: AvatarPrimitive.Fallback.Props) {
+function AvatarFallback({ className, ...props }: ComponentProps<typeof AvatarFallbackPrimitive>) {
 	return (
-		<AvatarPrimitive.Fallback
+		<AvatarFallbackPrimitive
 			data-slot="avatar-fallback"
 			className={cn(
-				"flex size-full items-center justify-center rounded-full bg-muted text-sm text-muted-foreground group-data-[size=sm]/avatar:text-xs",
+				"flex size-full items-center justify-center rounded-full bg-(--nv-raised-2) text-xs font-semibold text-foreground group-data-[size=sm]/avatar:text-2xs group-data-[size=sm]/avatar:font-medium",
 				className,
 			)}
 			{...props}

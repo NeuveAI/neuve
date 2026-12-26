@@ -23,7 +23,7 @@ Object.assign(globalThis, {
 	matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
-for (const name of ["customElements", "HTMLElement", "Element", "Node", "Text", "Event", "MutationObserver"]) {
+for (const name of ["customElements", "HTMLElement", "HTMLButtonElement", "HTMLFieldSetElement", "Element", "Node", "Text", "Event", "MutationObserver"]) {
 	Object.assign(globalThis, { [name]: window[name as keyof typeof window] });
 }
 
