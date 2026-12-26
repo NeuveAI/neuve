@@ -37,4 +37,4 @@ On one machine, use the shared claim. Do not start a duplicate, poll for readine
 
 ## Consequences
 
-The [shared helper](../../packages/records-core/src/shared-work.ts) and its Effect wrapper, host, protocol and socket cover Records computations, Graph search, tree indexing and review desk builds. Another authority for the same key violates the single-run guarantee and blocks under the [review standard](../../CONTRIBUTING.md#how-review-works).
+The [shared helper](../../packages/records-core/src/shared-work.ts) and its Effect wrapper, host, protocol and socket cover Records computations, the Graph clone, tree indexing and review desk builds. Another authority for the same key violates the single-run guarantee and blocks under the [review standard](../../CONTRIBUTING.md#how-review-works).
