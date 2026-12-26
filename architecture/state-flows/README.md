@@ -151,13 +151,8 @@ Each part lists its own, with both sides. Together:
 | How harness searches are shared | [Graph and search](neuve/graph-and-search.md#open-for-the-owner) |
 | Which structural lookups exist | [Graph and search](neuve/graph-and-search.md#open-for-the-owner) |
 | Whether parallel Graph reads are built | [Graph and search](neuve/graph-and-search.md#open-for-the-owner) |
-| What of the agent control record is built | [Ace](ace/ace.md#open-for-the-owner) |
-| Whether held starts are built | [Ace](ace/ace.md#open-for-the-owner) |
-| How many built-in accounts there are | [Ace](ace/ace.md#open-for-the-owner) |
 | The words of the waiting mark | [Ace](ace/ace.md#open-for-the-owner) |
 | What "stopped" means for an agent | [Ace](ace/ace.md#open-for-the-owner) |
-
-
 
 ## Keeping it true
 

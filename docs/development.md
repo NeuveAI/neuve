@@ -105,6 +105,8 @@ For an offline install or upgrade, pass `--archive`, `--ace-archive`, and `--che
 
 ## CLI failure output
 
+External agents must be able to drive interactions through `neuve` and `ace` without opening the web app. Agents inside Ace keep using the host's built-in tools.
+
 `neuve` and `ace` exit with `0` on success, `1` on a refusal or failure, `2` on misuse, and `130` when interrupted. The JSON `class` is `usage`, `refused`, `failed`, or `interrupted`. A refusal means the command declined because of a condition the caller can change. A failure means the command tried and could not finish.
 
 Misuse is invalid regardless of machine state, such as bad syntax, an unknown command or option, or a missing or malformed argument. Conditions that depend on machine state, such as a folder outside Git, an unresolved ref, or an unavailable engine, exit `1`.
