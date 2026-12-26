@@ -916,7 +916,8 @@ export class Channel {
 				// Whoever can't start a run here can't end the owner's either.
 				await this.#mayInvoke(request.author);
 				const conversation = await this.#conversation(request.chat);
-				return this.#stopChat(conversation, { by: request.author }, this.#runs.has(conversation.id) ? { at: Date.now() } : undefined);
+				return this.#stopChat(conversation, { by: request.author, label: room.label(request.author, this.#options.people) },
+					this.#runs.has(conversation.id) ? { at: Date.now() } : undefined);
 			}
 			case "build-merge":
 				this.#author(request.author);
@@ -1423,7 +1424,7 @@ export class Channel {
 
 	async #stopChat(
 		conversation: Conversation,
-		{ by, label = room.label(by, this.#options.people) }: { by: string; label?: string },
+		{ by, label }: { by: string; label: string | undefined },
 		note?: { at: number; requestId?: string },
 		background = false,
 	) {
