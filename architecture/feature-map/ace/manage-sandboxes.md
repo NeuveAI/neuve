@@ -31,7 +31,7 @@ The [chat permission flow](../../state-flows/ace/sandboxes.md#managing-storage-i
 
 - Reopen settings. The chosen folder and budget are still there. A long path shows the folder name at the end.
 - A new channel uses the new choice. An earlier one returns to its own sandbox, even on a different drive.
-- After cleanup the list shows what remains and explains why an item was kept. When you return to [the chat’s work lane](work-in-a-thread.md), the worktree and sandbox each recover their own edits if the branch hasn’t moved. When a sandboxed plan merges, Neuve keeps the branch if a host worktree or either draft remains.
+- After cleanup the list shows what remains and explains why an item was kept. When you return to [the chat’s work lane](work-in-a-thread.md), the worktree and sandbox each recover their own edits if the branch hasn’t moved. If a sparse checkout hides a deletion, Neuve stops and shows where Git kept the draft. When a sandboxed plan merges, Neuve keeps the branch if a host worktree or either draft remains.
 
 ## Gotchas
 

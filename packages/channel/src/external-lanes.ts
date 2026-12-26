@@ -231,6 +231,10 @@ export async function buildWorktree(place: Place, name: string, context: Context
 		const saved = await checkoutDraft(env, path, context, drafts, { branch, ...(!place.isolated && refs.host && { guest: refs.ref }) });
 		if (saved) {
 			await git(env, ["restore", `--source=${saved.commit}`, "--worktree", "--", "."], context, { cwd: path });
+			// A sparse checkout can hide a tracked file the draft deleted. Git still sees it as added against the draft.
+			await git(env, ["diff", "--quiet", "--no-renames", "--diff-filter=A", saved.commit, "--"], context, { cwd: path }).catch(() => {
+				throw new Error(`Git could not confirm all deletions at ${path}. The draft remains at ${saved.ref}. Check the sparse checkout before continuing.`);
+			});
 			await git(env, ["update-ref", "-d", saved.ref, saved.commit], context, { cwd: place.project });
 		}
 		return { path, branch, base: recorded.base ?? head };

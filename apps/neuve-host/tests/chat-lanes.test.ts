@@ -622,6 +622,33 @@ for (const ignored of [true, false]) test(`cleanup keeps a nested repository in 
 	else expect(await readFile(join(path, "README.md"), "utf8")).toBe("edited");
 });
 
+test.each(["inside", "outside"])("returning a sparse worktree restores or retains a purged deletion (%s)", async folder => {
+	const { project, root, record } = await local();
+	for (const dir of ["inside", "outside"]) {
+		await mkdir(join(project, dir));
+		await writeFile(join(project, dir, "a"), "original");
+	}
+	git(project, "add", ".");
+	git(project, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "both folders");
+	git(project, "sparse-checkout", "set", "--cone", "--sparse-index", "inside");
+	const { path, branch } = owned(record);
+	if (folder === "outside") git(path, "sparse-checkout", "add", "outside");
+	await rm(join(path, folder, "a"));
+	const { key } = (await mapped()).worktrees[0]!;
+	expect(await cleanup([key], "purge")).toEqual({ removed: 1, kept: [] });
+	const ref = `refs/neuve/snapshots/${branch}`;
+	const place = { name: record.prefix, project, lanes: dirname(path), env: (dir: string) => scratchEnv(dir, root) };
+	const reopen = buildWorktree(place, "chat-1", BACKGROUND_CONTEXT, undefined, { path });
+	if (folder === "outside") {
+		await expect(reopen).rejects.toThrow(ref);
+		expect(git(project, "diff", "--name-status", "HEAD", ref)).toBe("D\toutside/a");
+	} else {
+		await reopen;
+		expect(git(path, "status", "--porcelain")).toBe("D inside/a");
+		expect(git(project, "for-each-ref", ref)).toBe("");
+	}
+});
+
 test("purging a sparse worktree saves a deletion without deleting the omitted sibling", async () => {
 	const { record } = await local();
 	const { path, branch } = owned(record);
