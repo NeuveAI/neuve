@@ -49,7 +49,7 @@ export function applyOps({ source, state }: Pick<Panel, "source" | "state">, req
 			throw new Error(`Invalid canvas path: ${JSON.stringify(path)}`);
 		}
 		function apply(parent: Json | undefined, depth: number): Panel["state"] | undefined {
-			const key = path[depth];
+			const key = path[depth]!;
 			if (!parent || typeof parent !== "object" || Array.isArray(parent)) {
 				if (expected) return;
 				throw new Error(`Invalid canvas path: ${JSON.stringify(path)}`);
