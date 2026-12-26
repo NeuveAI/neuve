@@ -104,6 +104,7 @@ const shapeField = (schema: z.ZodObject, key: PropertyKey) => {
 
 const wrapsSchema = (schema: z.core.$ZodType) =>
   schema instanceof z.ZodOptional ||
+  schema instanceof z.ZodExactOptional ||
   schema instanceof z.ZodNullable ||
   schema instanceof z.ZodDefault ||
   schema instanceof z.ZodPrefault ||
