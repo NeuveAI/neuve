@@ -3,8 +3,12 @@
 # @workspace/diffs
 
 Neuve's fork of `@pierre/diffs`, the [Diffs](https://diffs.com) library by
-[The Pierre Computer Company](https://pierre.computer). It renders code and
-diffs with vanilla DOM. The React binding lives in [`../ui`](../ui).
+[The Pierre Computer Company](https://pierre.computer). It renders diffs with
+vanilla DOM and web components. The React binding lives in [`../ui`](../ui).
+
+This copy keeps only what the review desk runs, which is `FileDiff`,
+`VirtualizedFileDiff`, `Virtualizer`, the patch and file parsers, the
+highlighter and its worker pool. Upstream syncs preserve this boundary.
 
 The fork adds an overlay annotation layer. With `annotationLayout: 'overlay'`,
 annotations render beside the code, one can be expanded at a time, and nearby
