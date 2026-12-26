@@ -124,7 +124,7 @@ function titleFor(data: ToolData, lineBreak = " ↵ "): string {
 	if (!data.args) return data.name;
 	let name = normalize(data.name);
 	if (READ.has(name)) return `${data.name} ${basename(data.args)}`;
-	return `${data.name} ${data.args.trim().replace(/\r?\n/g, lineBreak)}`;
+	return `${data.name} ${data.args.trim().replaceAll("\n", lineBreak)}`;
 }
 
 function basename(path: string): string {

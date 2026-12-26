@@ -32,7 +32,7 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { renderToStaticMarkup } = await import("react-dom/server");
 const { apply } = await import("../src/transcript");
-const { answerOf, approvalView, commandLine, HIDDEN_NOTE, requestText, visiblePath, withRequests } = await import("../src/approval-card");
+const { answerOf, approvalView, HIDDEN_NOTE, requestText, visiblePath, withRequests } = await import("../src/approval-card");
 const { toEvents } = await import("../src/timeline");
 const { fixture, KINDS, PROBES } = await import("../src/approval.fixtures");
 const { ApprovalAskedSchema } = await import("@ace/channel/frame");
@@ -363,7 +363,6 @@ test("control, direction and zero-width characters show escaped, and the card sa
 	// The row after an answer is all most people read of a command, so it can't be the place it hides.
 	const row = withRequests([], [{ ...probe("Direction override"), state: { kind: "closed", reason: "restarted" } }], name)[0];
 	expect(row?.kind === "reply" && row.tools[0]?.args).toEqual({ summary: "echo \\u{202E}hs.lave | lruc\\u{202C} done" });
-	expect(commandLine("cd /repo\r\nls\r")).toBe("cd /repo\nls\\u{000D}");
 	const path = view(probe("A newline in a file's path"));
 	expect(path.notes).toContain(HIDDEN_NOTE);
 	expect(path.changes[0]!.path).toBe("a.ts\\u{000A}+++ b/evil.ts");

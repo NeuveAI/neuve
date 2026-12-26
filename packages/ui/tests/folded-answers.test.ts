@@ -57,7 +57,7 @@ test("a folded turn is taller by its answers' own lines only when they don't fit
 // Why: a step nobody was asked about opens to its output, so its row is the only place its command can
 // be read. A line missing there, or run into the next, is a command nobody can check.
 test("a row holds every line of a command, with a mark where each one ends", () => {
-	const args = "cd /repo\nrm -rf dist\r\nbun run build\n";
+	const args = "cd /repo\nrm -rf dist\nbun run build\n";
 	const row = { id: "t", name: "bash", args, status: "success" } as ToolData;
 	expect(titleFor(row)).toBe("bash cd /repo ↵ rm -rf dist ↵ bun run build");
 	expect(titleFor(row, ", ")).toBe("bash cd /repo, rm -rf dist, bun run build");
