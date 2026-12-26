@@ -13,6 +13,9 @@ export const PanelsDoc = defineDoc<PanelsState>({
 	initial: () => ({ panels: {} }),
 });
 
+/** Limit recent interface changes to keep the words small beside the source. */
+const MAX_INTERFACE_CHANGES = 10;
+
 const unknownCanvas = "Unknown canvas in this channel.";
 
 /** Return the canvas in this transaction, or undefined if the channel has no such canvas. */
@@ -74,7 +77,7 @@ export function canvasTool(point: (author: string, panel: string, part: string) 
 		name: "neuve-panels",
 		tools: [defineTool({
 			name: CANVAS_TOOL,
-			description: "Build a live canvas: a small interactive interface beside this chat where people and you change the same values. Use it when someone asks to see, try or play with how something behaves, or to explore an idea as an interface or prototype. Build the canvas instead of describing the behaviour in text or writing an HTML file. Leave it out when they ask about the code itself, such as what it does or how two parts of it differ, or for a change to their project. Send title and source without id to create, id alone to read the interface and values, or id and change to set values. To replace the interface, edit the current one, leaving out what was undone: send id, source, the version this tool last gave you and, in change.text, what you changed; the values stay. In replies, use its title.",
+			description: "Build a live canvas: a small interactive interface beside this chat where people and you change the same values. Use it when someone asks to see, try or play with how something behaves, or to explore an idea as an interface or prototype. Build the canvas instead of describing the behaviour in text or writing an HTML file. Leave it out when they ask about the code itself, such as what it does or how two parts of it differ, or for a change to their project. Send title and source without id to create, id alone to read the interface and values, or id and change to set values. To replace the interface, first read it, then send id, its version, the edited source and, in change.text, what you changed; the values stay. In replies, use its title.",
 			parameters,
 			async execute({ id, version, title, source, state, change }, api, context) {
 				const chat = api.conversationId;
@@ -91,7 +94,7 @@ export function canvasTool(point: (author: string, panel: string, part: string) 
 					}
 					const panel = await findPanel(tx, id);
 					if (!panel) return refuse(unknownCanvas);
-					const changes = interfaceChanges(panel);
+					const changes = interfaceChanges(panel).slice(-MAX_INTERFACE_CHANGES);
 					const current = { version: changes.at(-1)?.id ?? panel.id, source: panel.source, changes: changes.map(change => change.text) };
 					if (source !== undefined) {
 						if (version !== current.version) return refuse(`The interface has changed since the version you started from, so nothing was recorded; make your change to the current one below and send it with its version.\n${told(panel, current)}`);

@@ -205,12 +205,22 @@ test("live_canvas refuses the whole stale change and accepts an edit of the retu
 
 // Why: Without a version the tool cannot tell which interface the agent edited.
 test("live_canvas returns the current interface when a rewrite omits its version", async () => {
-	const { watch, panel: id } = await open();
+	const { watch, panel: id, change } = await open();
 	const result = await toolResult(watch, "missing", { id, source: "replacement", change: { text: "Replaced the interface" } });
 	expect(result.error).toBe(true);
 	const [message, json] = result.text.split("\n");
 	expect(message).toBe(stale);
 	expect(JSON.parse(json!)).toEqual({ id, version: id, ...canvas, changes: [] });
+	const words = Array.from({ length: 11 }, (_, i) => `Showed “${i}”`);
+	for (const [i, text] of words.entries()) {
+		await change(OWNER, `edit-${i}`, [{ path: ["source"], now: `export default () => () => ${i}` }], text);
+	}
+	await change(OWNER, "raise", [{ path: ["state", "floor"], now: 24 }]);
+	const current = await call(watch, "read", { id });
+	expect(current).toMatchObject({ version: "edit-10", changes: words.slice(1) });
+	const refused = await toolResult(watch, "stale", { id, version: id, source: "replacement", change: { text: "Replaced the interface" } });
+	expect(refused.error).toBe(true);
+	expect(JSON.parse(refused.text.split("\n")[1]!)).toEqual(current);
 	await watch.stop();
 });
 
