@@ -33,7 +33,7 @@ With hybrid preparation enabled, key reusable facts by blob, engine and recipe. 
 - Local branches active in the past 14 days against the default branch, and the default branch against its upstream.
 - Available first parents of pending preparations and those in the last day.
 
-Read other commits over a prepared base and their changed files. Bound the separate Graph store beside each repository store to 4 GiB and keep 10 GiB free. Protect the running engine, active reads and declared bases. Release read pins on disconnect. Evict expired engine versions first, then the oldest last use recorded by the store. Run eviction while idle with the budget host reachable. Report size and evictions.
+Keep whole snapshots only for declared bases. Read other commits over a prepared base and their changed files. Bound the separate Graph store beside each repository store to 4 GiB and keep 10 GiB free. Protect the running engine, active reads and declared bases. Release read pins on disconnect. Evict expired engine versions first, then the oldest last use recorded by the store. Run eviction while idle with the budget host reachable. Report size and evictions.
 
 ### Review boundary
 
