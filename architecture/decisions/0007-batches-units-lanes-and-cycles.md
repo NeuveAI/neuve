@@ -43,7 +43,7 @@ Frame sets the goal and done-when conditions. Map groups the changed files by in
 
 ### Attribution
 
-Freeze the package for its reviewed range. Record the source, revision, owner and cycle of each unit, fragment, disposition and comment. A later comment appends to history without changing the package. Preserve which inputs were shown separately from claims about their support, relevance and coverage. Keep the work under review distinct from context outside the range, including related work in the same batch.
+Freeze the package for its reviewed range. Record the source, revision, owner and cycle of each unit, fragment, disposition and comment. A later comment appends to history without changing the package. Preserve which inputs were shown separately from claims about their support, relevance and coverage. A unit owns only its assigned lines. Label other changes in the selected range as unapproved same-batch context. They confer no approval. Work outside the range keeps its own review status.
 
 ## Consequences
 

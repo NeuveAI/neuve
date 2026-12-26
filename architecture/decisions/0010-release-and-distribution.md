@@ -20,7 +20,9 @@ Accepted.
 
 Keep the browser app optional and support the desktop source separately. Contributors can install a build from source. Maintainers use the official release channel and `neuve upgrade`. Setup and upgrade retarget managed hooks, preserving unrelated hooks. Report startup success only when the elected worker is running.
 
-Preserve licensing, notices and upstream credits. Changes to visibility and external launch actions require explicit agreement. Keep private evaluation corpora, source captures, raw model runs and evidence out of the public tree and benchmark scores out of public copy.
+Preserve licensing, notices and upstream credits. Cut the public source from the release tree into a new private repository with fresh history. Keep this repository and its history private. Publish Graph separately as a credited fork with upstream history and license intact. Only the owner makes the new repository public. Each external release step, including repository settings, site deployment and announcements, requires explicit consent.
+
+Exclude private evaluation corpora, source captures, raw model runs, design originals and evidence from the public tree. Public copy describes what ships. Omit benchmark scores and promises that Neuve will always be local, have no hosted service or never require an account.
 
 ## Consequences
 
