@@ -2,12 +2,14 @@
 set -euo pipefail
 
 # Local checks compare tracked edits to HEAD. CI checks the proposed commits.
-protected=(AGENTS.md .github/workflows 'tsconfig*.json' '*/tsconfig*.json'
+protected=(AGENTS.md docs/ci-gates.md .github/workflows .github/actions
+  'tsconfig*.json' '*/tsconfig*.json'
   'eslint*' '*/eslint*' '*/eslint/*' '.prettier*' '*/.prettier*'
   'bunfig.toml' '*/bunfig.toml' 'scripts/check-*' 'scripts/test-*'
   scripts/ci-plan.ts scripts/build-ace-types.ts scripts/graph-test-prerequisite.ts
-  apps/neuve-cli/scripts/check-receipt.ts)
-scripts='^[[:space:]]*"(check|typecheck|lint|test|format|build:ace-types)(:[^"]+)?"[[:space:]]*:'
+  scripts/release/case-shard.ts apps/neuve-cli/scripts/check-receipt.ts
+  apps/app/browser/limits.ts apps/desktop/scripts/ci.ts)
+scripts='"(check|typecheck|lint|test|format|build:ace-types)(:[^"]+)?"[[:space:]]*:'
 
 check_change() {
   local instruction=$1
@@ -25,15 +27,22 @@ check_change() {
   fi
 }
 
-# Only the generated router may opt out of type checking and linting.
-if git grep -nE '^[[:space:]]*(//|/[*]|[*])[[:space:]]*(@ts-(ignore|nocheck)|eslint-disable)' ${2:+"$2"} -- \
-  '*.ts' '*.tsx' '*.js' '*.jsx' ':!apps/neuve-web/apps/web/src/routeTree.gen.ts'; then
-  echo "Fix the diagnostic instead of disabling validation." >&2
-  exit 1
-else
-  status=$?
-  if (( status != 1 )); then exit "$status"; fi
-fi
+reject_directive() {
+  local pattern=$1 tree=$2
+  shift 2
+  if git grep -nE "^[[:space:]]*(//|/[*]|[*])[[:space:]]*($pattern)" ${tree:+"$tree"} -- \
+    '*.ts' '*.tsx' '*.js' '*.jsx' ':!apps/neuve-web/apps/web/src/routeTree.gen.ts' "$@"; then
+    echo "Fix the diagnostic instead of disabling validation." >&2
+    exit 1
+  else
+    local status=$?
+    if (( status != 1 )); then exit "$status"; fi
+  fi
+}
+
+reject_directive '@ts-(ignore|nocheck)|eslint-disable' "${2:-}"
+# Negative type tests must fail if the expected diagnostic disappears.
+reject_directive '@ts-expect-error' "${2:-}" ':!*/tests/*' ':!tests/*' ':!*.test.ts' ':!*.test.tsx'
 
 if (( $# == 0 )); then
   check_change "${OWNER_INSTRUCTION:-}" HEAD

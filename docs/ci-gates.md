@@ -6,11 +6,11 @@ The required check remains `portable`. It checks the scope result and requires a
 
 ## Validation changes
 
-Agents need a direct instruction from the owner to change compiler settings, lint rules, suppressions, test launchers, validation scripts, workflow files or repository instructions. Fix the code when a check fails. Never add a suppression or narrow coverage to pass a check.
+Agents need a direct instruction from the owner to change compiler settings, lint rules, suppressions, test launchers, validation scripts, local CI actions, browser limits, release test selection, workflow files, this procedure or repository instructions. Fix the code when a check fails. Never add a suppression or narrow coverage to pass a check.
 
 For an authorized change, set `OWNER_INSTRUCTION` to the relevant instruction when checking the working tree. Stage new files before checking. Record that instruction in an `Owner-Instruction:` Git trailer on each commit that changes validation. Run `bun run check:validation origin/main HEAD` to check the branch. The [validation check](../scripts/check-validation.sh) lists the paths and package scripts it covers.
 
-The check rejects line-leading TypeScript ignore and nocheck directives and ESLint disable comments in tracked TypeScript and JavaScript files, except the generated route tree.
+The check rejects line-leading TypeScript ignore and nocheck directives and ESLint disable comments in tracked TypeScript and JavaScript files, except the generated route tree. Only test files can use `@ts-expect-error` to assert that a type is rejected.
 
 Pull requests use the base branch's script once present. The check requires a written instruction on non-merge commits. It cannot authenticate the writer. Reviewers verify authorization and inspect changes to the workflow itself.
 
