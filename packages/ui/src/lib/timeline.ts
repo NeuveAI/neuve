@@ -1,4 +1,4 @@
-import type { BuildCardView, Event, PlanCardView, ReviewCardView } from "../types";
+import type { BuildCardView, CanvasCardView, Event, PlanCardView, ReviewCardView } from "../types";
 
 import {
 	captionTools,
@@ -49,6 +49,7 @@ type Chunk =
 	| { kind: "review-card"; call: string; card: ReviewCardView }
 	| { kind: "plan-card"; card: PlanCardView }
 	| { kind: "build-card"; card: BuildCardView }
+	| { kind: "canvas-card"; card: CanvasCardView }
 	| { kind: "review-new-commits"; review: string; branch: string; head: string; label: string }
 	| { kind: "review-told"; review: string; phase: "finished" | "stopped" | null };
 
@@ -319,6 +320,10 @@ function eventToRow(event: Event): Row | null {
 		// Neuve: the agents an approved plan started, right after the plan's card.
 		case "neuve:build:card":
 			return { ...base, role: "system", chunks: [{ kind: "build-card", card: event.card }] };
+
+		// Neuve: a live canvas's card, under the turn whose call made it.
+		case "neuve:canvas:card":
+			return { ...base, role: "system", chunks: [{ kind: "canvas-card", card: event.card }] };
 
 		// Neuve: the reviewed branch moved after the review was admitted.
 		case "neuve:review:new-commits":

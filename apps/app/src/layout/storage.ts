@@ -8,7 +8,7 @@ export const CHAT = "chat";
 
 const STORAGE = "ace:channel-layout";
 const VERSION = 1;
-const KINDS = new Set<Kind>(["blank", "chat", "plan", "diff", "terminal", "live", "review", "work"]);
+const KINDS = new Set<Kind>(["blank", "chat", "plan", "diff", "terminal", "live", "review", "work", "canvas"]);
 
 /** Plan, Diff and Terminal tabs belong to the chat whose plan or lane they show. */
 export type Content =
@@ -27,6 +27,7 @@ export type Content =
 		| { type: "review"; path?: string; title?: string }
 		// The channel's work log, showing agent chat `chat` when one is chosen.
 		| { type: "work"; chat?: number }
+		| { type: "canvas"; panel: string }
 	)
 	& { name?: string };
 
@@ -37,7 +38,7 @@ export type Meta = Record<string, Content>;
  * `diff` records that a Diff tab already opened for the chat's current changes, `plans` the
  * newest plan a Plan tab opened for, by chat, `work` how much of the work log was seen, once a
  * Work log tab opened, and `reviews` the newest review a Review tab opened for, by chat; an empty
- * id marks a chat seen with no review. `raised` lists the finished reviews waiting on a person that
+ * id marks a chat seen with no review, and `canvases` the newest canvas a tab opened for, by chat. `raised` lists the finished reviews waiting on a person that
  * the Review tab already came forward for.
  */
 export type Planned = Record<string, string>;
@@ -49,6 +50,7 @@ type Layout = {
 	work?: number;
 	reviews: Planned;
 	raised: string[];
+	canvases: Planned;
 };
 
 type Saved = {
@@ -60,6 +62,7 @@ type Saved = {
 	work?: number;
 	reviews?: Planned;
 	raised?: string[];
+	canvases?: Planned;
 };
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -68,7 +71,7 @@ function object(value: unknown): value is Record<string, unknown> {
 
 export function content(kind: Kind, chat: number): Content {
 	if (kind === "diff" || kind === "terminal" || kind === "plan") return { type: kind, chat };
-	if (kind === "live") return { type: "blank" };
+	if (kind === "live" || kind === "canvas") return { type: "blank" };
 	return { type: kind };
 }
 
@@ -93,6 +96,13 @@ function clean(state: Split.State, meta?: unknown): Meta {
 					...(typeof value.app === "string" ? { app: value.app } : undefined),
 					...(typeof value.name === "string" ? { name: value.name } : undefined),
 				}
+				: fallback(uid);
+			continue;
+		}
+		if (value.type === "canvas") {
+			const name = typeof value.name === "string" ? value.name.trim() : "";
+			next[uid] = typeof value.panel === "string"
+				? { type: "canvas", panel: value.panel, ...(name ? { name } : undefined) }
 				: fallback(uid);
 			continue;
 		}
@@ -158,13 +168,14 @@ export function read(id: string): Layout {
 				work,
 				reviews: planned(data.reviews),
 				raised: Array.isArray(data.raised) ? data.raised.filter((id) => typeof id === "string") : [],
+				canvases: planned(data.canvases),
 			};
 		} catch {
 			remove(`${STORAGE}:${id}`);
 		}
 	}
 	const state = Split.initial(CHAT);
-	return { state, meta: clean(state), diff: false, plans: {}, reviews: {}, raised: [] };
+	return { state, meta: clean(state), diff: false, plans: {}, reviews: {}, raised: [], canvases: {} };
 }
 
 export function write(
@@ -176,6 +187,7 @@ export function write(
 	work?: number,
 	reviews: Planned = {},
 	raised: string[] = [],
+	canvases: Planned = {},
 ) {
 	const data = {
 		version: VERSION,
@@ -186,6 +198,7 @@ export function write(
 		...(work === undefined ? {} : { work }),
 		reviews,
 		raised,
+		canvases,
 	} satisfies Saved;
 	save(`${STORAGE}:${id}`, JSON.stringify(data));
 }

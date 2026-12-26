@@ -70,11 +70,16 @@ const seed = (name: string, turns: number): Seed => ({
 /** Models enough that their menu is taller than the window. */
 const MODELS = ["coder", ...Array.from({ length: 40 }, (_, index) => `model-${index + 1}`)];
 
+/** One turn of the scripted model: a tool it calls, or what it says. */
+export type Step = { tool: string; args: object; id: string } | { text: string };
+
 export interface Ace {
 	/** The address that signs a browser in at the project. */
 	readonly url: string;
 	/** Adds one piece to the reply that is streaming; `null` ends it. */
 	readonly reply: (piece: string | null) => void;
+	/** What the agent does from its next turn on, before the reply that streams. */
+	readonly play: (steps: Step[]) => void;
 	readonly stop: () => Promise<void>;
 }
 
@@ -96,8 +101,11 @@ export async function startAce(): Promise<Ace> {
 	const replies = join(root, "reply.jsonl");
 	const script = join(root, "script.json");
 	writeFileSync(replies, "");
-	writeFileSync(script, JSON.stringify([{ follow: replies }]));
-	writeFileSync(`${script}.cursor`, "0");
+	const play = (steps: Step[]) => {
+		writeFileSync(script, JSON.stringify([...steps, { follow: replies }]));
+		writeFileSync(`${script}.cursor`, "0");
+	};
+	play([]);
 	const seeds = [["long", LONG], ["short", 2], ["other", 2]].map(([name, turns]) => {
 		const file = join(root, `${name}.json`);
 		writeFileSync(file, JSON.stringify(seed(String(name), Number(turns))));
@@ -146,6 +154,7 @@ export async function startAce(): Promise<Ace> {
 	return {
 		url: `${url}#token=${token}`,
 		reply: (piece) => appendFileSync(replies, `${JSON.stringify(piece)}\n`),
+		play,
 		stop: () => release.disposeAsync(),
 	};
 }

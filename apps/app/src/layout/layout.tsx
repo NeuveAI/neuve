@@ -40,6 +40,7 @@ import {
 	TooltipTrigger,
 } from "@ace/ui";
 import {
+	IconCanvas,
 	IconChevronDown,
 	IconFileDiff,
 	IconFork,
@@ -85,7 +86,9 @@ export const switcher: {
 } = {};
 
 type Icon = ComponentType<{ className?: string }>;
-type Choice = Exclude<Kind, "blank">;
+type Choice = Exclude<Kind, "blank" | "canvas">;
+/** What a new tab can hold: a kind of tab, or one of the channel's canvases. */
+type Offer = { title: string } & ({ type: Choice } | { type: "canvas"; panel: string });
 
 type Item = {
 	uid: string;
@@ -97,8 +100,12 @@ type Item = {
 	fresh?: boolean;
 };
 
-/** A tab to show: the chat's Diff, its Plan at a plan, or the Work log at an agent's chat. */
-export type Asked = { type: "diff" } | { type: "plan"; plan?: string } | { type: "work"; chat?: number };
+/** A tab to show: the chat's Diff, its Plan at a plan, the Work log at an agent's chat, or a canvas. */
+export type Asked =
+	| { type: "diff" }
+	| { type: "plan"; plan?: string }
+	| { type: "work"; chat?: number }
+	| { type: "canvas"; panel: string };
 
 /** Renders a tab's content; `update` merges into the tab's persisted content. */
 export type Render = (
@@ -137,6 +144,10 @@ type Props = {
 	 * build, when Work log is not offered. The first agent opens a Work log tab behind the chat, once.
 	 */
 	work?: number;
+	/** The channel's canvases, oldest first, each offered as a tab. */
+	canvases?: { id: string; title: string }[];
+	/** The chat's newest canvas, once known; one the layout hasn't opened a tab for opens one. */
+	canvas?: string;
 	/** Running shells no client shows; each without a tab here opens as a background Terminal tab. */
 	shells?: { terminal: string; chat?: number }[];
 	/** Whether this host opens the channel's shells; only then is Terminal offered. */
@@ -156,6 +167,7 @@ const ICONS: Record<Kind, Icon> = {
 	live: IconMonitor,
 	review: IconListTree,
 	work: IconFork,
+	canvas: IconCanvas,
 };
 const TITLES: Record<Kind, string> = {
 	blank: "Blank",
@@ -166,6 +178,7 @@ const TITLES: Record<Kind, string> = {
 	live: "Live",
 	review: "Review",
 	work: "Work log",
+	canvas: "Canvas",
 };
 
 /** An atom's value and its setter. A write made while the layout mounts is not missed. */
@@ -184,6 +197,7 @@ function layoutState(id: string) {
 		reviewed: atom(saved.reviews),
 		raised: atom(saved.raised),
 		seen: atom(saved.work),
+		drawn: atom(saved.canvases),
 	};
 }
 
@@ -272,15 +286,17 @@ function enter(uid: string) {
 	else focus(uid);
 }
 
-function Blank({ choices, onChoose }: { choices: Choice[]; onChoose: (choice: Choice) => void }) {
+const offerKey = (offer: Offer) => offer.type === "canvas" ? offer.panel : offer.type;
+
+function Blank({ choices, onChoose }: { choices: Offer[]; onChoose: (choice: Offer) => void }) {
 	return (
 		<div className="flex h-full min-h-0 items-center justify-center px-4 contain-content">
 			<div className="flex max-h-full min-w-0 flex-col overflow-y-auto py-2 contain-style">
 				{choices.map((choice) => {
-					const Icon = ICONS[choice];
+					const Icon = ICONS[choice.type];
 					return (
 						<Button
-							key={choice}
+							key={offerKey(choice)}
 							type="button"
 							variant="ghost"
 							size="lg"
@@ -288,7 +304,7 @@ function Blank({ choices, onChoose }: { choices: Choice[]; onChoose: (choice: Ch
 							onClick={() => onChoose(choice)}
 						>
 							<Icon data-icon="inline-start" aria-hidden />
-							<span className="min-w-0 flex-1 truncate text-left">{TITLES[choice]}</span>
+							<span className="min-w-0 flex-1 truncate text-left">{choice.title}</span>
 						</Button>
 					);
 				})}
@@ -297,7 +313,7 @@ function Blank({ choices, onChoose }: { choices: Choice[]; onChoose: (choice: Ch
 	);
 }
 
-function Add({ choices, onAdd }: { choices: Choice[]; onAdd: (choice: Choice) => void }) {
+function Add({ choices, onAdd }: { choices: Offer[]; onAdd: (choice: Offer) => void }) {
 	return (
 		<DropdownMenu>
 			<DropdownMenuTrigger
@@ -316,18 +332,18 @@ function Add({ choices, onAdd }: { choices: Choice[]; onAdd: (choice: Choice) =>
 			<DropdownMenuContent
 				align="start"
 				sideOffset={6}
-				className="max-h-80 w-56 overflow-y-auto"
+				className="max-h-80 inline-auto max-inline-80 overflow-y-auto"
 			>
 				<DropdownMenuGroup>
 					{choices.map((choice) => {
-						const Icon = ICONS[choice];
+						const Icon = ICONS[choice.type];
 						return (
-							<DropdownMenuItem key={choice} onClick={() => onAdd(choice)}>
+							<DropdownMenuItem key={offerKey(choice)} onClick={() => onAdd(choice)}>
 								<Icon
 									aria-hidden
 									className="size-3.5 text-muted-foreground group-focus/dropdown-menu-item:text-popover-foreground"
 								/>
-								<span className="min-w-0 flex-1 truncate">{TITLES[choice]}</span>
+								<span className="min-w-0 flex-1 truncate">{choice.title}</span>
 							</DropdownMenuItem>
 						);
 					})}
@@ -364,7 +380,7 @@ function More({
 			<DropdownMenuContent
 				align="end"
 				sideOffset={6}
-				className="max-h-80 w-56 overflow-y-auto"
+				className="max-h-80 inline-auto max-inline-80 overflow-y-auto"
 			>
 				<DropdownMenuGroup>
 					{pane.tabs.map((id) => {
@@ -640,8 +656,8 @@ type BarProps = {
 	onFork: (side: "right" | "bottom") => void;
 	can: (side: "right" | "bottom") => boolean;
 	onSelect: (id: string) => void;
-	choices: Choice[];
-	onAdd: (choice: Choice) => void;
+	choices: Offer[];
+	onAdd: (choice: Offer) => void;
 	onClose: (id: string) => void;
 	onRename: (id: string, name: string) => void;
 	onStart: (event: PointerEvent<HTMLElement>, id: string) => void;
@@ -758,7 +774,7 @@ type PaneProps = BarProps & {
 	header: boolean;
 	render: Render;
 	onFocus: () => void;
-	onChoose: (uid: string, choice: Choice) => void;
+	onChoose: (uid: string, choice: Offer) => void;
 	onUpdate: (uid: string, patch: Partial<Content>) => void;
 	/** Goes back to the chat, as Escape does in a Review tab. */
 	onLeave: () => void;
@@ -862,6 +878,8 @@ function useLayout(
 		reviews,
 		shells,
 		work,
+		canvases,
+		canvas,
 	}: Props,
 ) {
 	const { api, ...saved } = useMemo(() => layoutState(id), []);
@@ -871,6 +889,7 @@ function useLayout(
 	const [reviewed, setReviewed] = useNow(saved.reviewed);
 	const [raised, setRaised] = useNow(saved.raised);
 	const [seen, setSeen] = useNow(saved.seen);
+	const [drawn, setDrawn] = useNow(saved.drawn);
 	const state = useSyncExternalStore(api.subscribe, api.get, api.get);
 	const status = useSyncExternalStore(host.subscribe, () => host.status);
 	const focused = useSyncExternalStore(onFocus, isFocused);
@@ -882,6 +901,11 @@ function useLayout(
 	const fit = { width: box.width, height: box.height, min: minimum } satisfies Split.Fit;
 	const dnd = useDnd(api, flat, fit);
 	const items = list(view.tabs, name, icon, meta);
+	for (const item of items.values()) {
+		const data = meta[item.uid];
+		if (data?.type !== "canvas" || data.name) continue;
+		item.name = canvases?.find((value) => value.id === data.panel)?.title ?? item.name;
+	}
 	const shown = view.panes.some((pane) => pane.active && meta[pane.active]?.type === "work");
 	if (!shown && work !== undefined && work > (seen ?? 0)) {
 		for (const item of items.values()) if (item.kind === "work") item.fresh = true;
@@ -892,8 +916,8 @@ function useLayout(
 		: undefined;
 
 	useEffect(() => {
-		write(id, state, meta, diff, planned, seen, reviewed, raised);
-	}, [id, state, meta, diff, planned, seen, reviewed, raised]);
+		write(id, state, meta, diff, planned, seen, reviewed, raised, drawn);
+	}, [id, state, meta, diff, planned, seen, reviewed, raised, drawn]);
 
 	const snapshot = useEffectEvent((): WindowState => {
 		const active = new Set(view.panes.map((pane) => pane.active));
@@ -908,7 +932,7 @@ function useLayout(
 			focused,
 		};
 	});
-	const persist = useEffectEvent(() => write(id, api.get(), meta, diff, planned, seen, reviewed, raised));
+	const persist = useEffectEvent(() => write(id, api.get(), meta, diff, planned, seen, reviewed, raised, drawn));
 	const command = useEffectEvent((request: TabRename) => {
 		if (request.expires <= Date.now()) throw new Error("Tab rename expired");
 		if (request.channel !== id) throw new Error("This window is showing another channel");
@@ -941,7 +965,7 @@ function useLayout(
 		// Tab control is the owner's, on their own host.
 		if (status !== "open" || hosted) return;
 		host.request({ op: "window", value: snapshot() }).catch(() => {});
-	}, [id, name, state, meta, flat, status, focused]);
+	}, [id, name, state, meta, canvases, flat, status, focused]);
 
 	/**
 	 * Where a new tab goes: in front of the chat, behind it, or beside it. Without room beside the
@@ -969,11 +993,12 @@ function useLayout(
 		return uid;
 	}
 
-	/** The open tab of a kind that has one: Plan and Diff for each chat, Work log for the channel. */
-	function find(type: Asked["type"]) {
+	/** The open tab of what has one: Plan and Diff for each chat, Work log for the channel, and each canvas. */
+	function find(asked: Asked) {
 		return api.get().tabs.find((uid) => {
 			const value = meta[uid];
-			return value?.type === type && (value.type === "work" || value.chat === chat);
+			if (value?.type === "canvas") return asked.type === "canvas" && value.panel === asked.panel;
+			return value?.type === asked.type && (value.type === "work" || value.chat === chat);
 		});
 	}
 
@@ -984,13 +1009,13 @@ function useLayout(
 		if (!changed) return setDiff(false);
 		if (diff) return;
 		setDiff(true);
-		if (!find("diff")) put(content("diff", chat), place("behind"));
+		if (!find({ type: "diff" })) put(content("diff", chat), place("behind"));
 	}, [api, chat, changed, diff, meta]);
 
 	// A Plan tab opens beside the chat once for each new plan, or behind it when there is no room;
 	// a closed one stays closed until the agent writes another plan.
 	const showPlan = useEffectEvent((plan?: string) => {
-		const open = find("plan");
+		const open = find({ type: "plan" });
 		return put(
 			{ type: "plan", chat, plan, name: open && meta[open]?.name },
 			open ?? place("quietly beside"),
@@ -1003,6 +1028,13 @@ function useLayout(
 		showPlan();
 	}, [chat, plan, planned]);
 
+	// A canvas opens beside the chat that made it once, as a new plan does; a closed one stays closed.
+	useEffect(() => {
+		if (!canvas || canvas === drawn[chat]) return;
+		setDrawn((drawn) => ({ ...drawn, [chat]: canvas }));
+		if (!find({ type: "canvas", panel: canvas })) put({ type: "canvas", panel: canvas }, place("quietly beside"));
+	}, [chat, canvas, drawn]);
+
 	// The work log's tab opens behind the chat once, when the channel's first agent starts; a
 	// closed one stays closed. Showing it marks everything in it seen.
 	useEffect(() => {
@@ -1013,7 +1045,7 @@ function useLayout(
 		}
 		if (seen !== undefined) return;
 		setSeen(0);
-		if (!find("work")) put({ type: "work" }, place("behind"));
+		if (!find({ type: "work" })) put({ type: "work" }, place("behind"));
 	}, [api, work, seen, shown, meta]);
 
 	// Tabs are kept per browser window, so a shell whose tab was lost would otherwise run unseen.
@@ -1033,7 +1065,7 @@ function useLayout(
 	}, [shells]);
 
 	const ask = useEffectEvent((asked: Asked) => {
-		const open = find(asked.type);
+		const open = find(asked);
 		const uid = asked.type === "diff"
 			? open ?? put(content("diff", chat), place("front"))
 			: asked.type === "plan"
@@ -1189,12 +1221,13 @@ function useLayout(
 		requestAnimationFrame(() => focus(uid, ring));
 	}
 
-	function add(pane: Split.Pane, choice: Choice | "blank", side?: "right" | "bottom") {
-		// There is one Chat tab per chat and one Work log per channel, so choosing either shows it.
-		if (choice === "chat") return activate(CHAT);
-		if (choice === "work") return ask({ type: "work" });
+	function add(pane: Split.Pane, offer: Offer | { type: "blank" }, side?: "right" | "bottom") {
+		// There is one Chat tab per chat, one Work log per channel and one tab per canvas, so choosing one shows it.
+		if (offer.type === "chat") return activate(CHAT);
+		if (offer.type === "work") return ask({ type: "work" });
+		if (offer.type === "canvas") return ask({ type: "canvas", panel: offer.panel });
 		const uid = put(
-			content(choice, chat),
+			content(offer.type, chat),
 			side ? { to: { pane: pane.uid, side }, fit } : { to: flat ? undefined : { pane: pane.uid } },
 		);
 		if (!uid) return;
@@ -1216,16 +1249,21 @@ function useLayout(
 		if (open) activate(open);
 	}
 
-	function swap(uid: string, choice: Choice) {
-		if (choice === "chat") {
+	function swap(uid: string, offer: Offer) {
+		if (offer.type === "chat") {
 			close(uid);
 			return activate(CHAT);
 		}
-		if (choice === "work" && find("work")) {
+		const asked: Asked | undefined = offer.type === "work"
+			? { type: "work" }
+			: offer.type === "canvas"
+			? { type: "canvas", panel: offer.panel }
+			: undefined;
+		if (asked && find(asked)) {
 			close(uid);
-			return ask({ type: "work" });
+			return ask(asked);
 		}
-		put(content(choice, chat), uid);
+		put(asked ?? content(offer.type, chat), uid);
 		requestAnimationFrame(() => focus(uid));
 	}
 
@@ -1328,15 +1366,15 @@ export function Layout(props: Props) {
 			flat,
 			drag: ghost,
 			drop: dnd.drop?.pane === pane.uid ? dnd.drop : undefined,
-			onFork: (side: "right" | "bottom") => add(pane, "blank", side),
+			onFork: (side: "right" | "bottom") => add(pane, { type: "blank" }, side),
 			can: (side: "right" | "bottom") => allow(pane, side),
 			onSelect: (uid: string) => choose(uid, pane),
-			choices: CHOICES.filter((choice) =>
+			choices: [...CHOICES.filter((choice) =>
 				(choice !== "terminal" || props.terminals) && (choice !== "work" || props.work !== undefined)
 				// A hosted service has no review desk, and may refuse to read a lane's changes.
 				&& (!hosted || (choice !== "review" && (choice !== "diff" || props.changed !== undefined)))
-			),
-			onAdd: (choice: Choice) => add(pane, choice),
+			).map((type) => ({ type, title: TITLES[type] })), ...(props.canvases ?? []).map(({ id, title }) => ({ type: "canvas" as const, panel: id, title }))],
+			onAdd: (offer: Offer) => add(pane, offer),
 			onClose: close,
 			onRename: rename,
 			onStart: (event: PointerEvent<HTMLElement>, uid: string) => dnd.start(event, uid, pane.uid),

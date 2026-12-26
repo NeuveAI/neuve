@@ -64,6 +64,7 @@ export type Event =
 	| Event.Neuve.Review.Told
 	| Event.Neuve.Plan.Card
 	| Event.Neuve.Build.Card
+	| Event.Neuve.Canvas.Card
 	| Event.ReviewNewCommits;
 
 export namespace Event {
@@ -167,6 +168,11 @@ export namespace Event {
 		export type Card = KIND<"neuve:build:card"> & { card: BuildCardView };
 	}
 
+	export namespace Neuve.Canvas {
+		/** The app's card for one live canvas, under the turn whose call made it. */
+		export type Card = KIND<"neuve:canvas:card"> & { card: CanvasCardView };
+	}
+
 	export namespace Neuve.Review {
 		/** The app's card for one review start call, placed under the turn that made it. */
 		export type Card = KIND<"neuve:review:card"> & { call: string; card: ReviewCardView };
@@ -193,6 +199,9 @@ export type PlanCardView = {
 	/** Whether this person may start it now, on the approval it already has. */
 	startable?: boolean;
 };
+
+/** What a live canvas's card shows; `meta` says who made it and when. */
+export type CanvasCardView = { canvas: string; title: string; meta: string };
 
 /** The role the host gave an agent it started for an approved plan. */
 export type AgentRole = "implementer" | "reviewer";
