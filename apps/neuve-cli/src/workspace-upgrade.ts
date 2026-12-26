@@ -1,3 +1,4 @@
+import { config as native } from "@ace/host/config";
 import { existsSync, watch } from "node:fs";
 import { dirname, join } from "node:path";
 import { CLI_VERSION } from "./cli-version.ts";
@@ -45,6 +46,9 @@ export function restartOnAceUpgrade(
   signal?: AbortSignal,
 ) {
   const executable = process.execPath;
+  // The tailnet HTTPS listener binds independently of the local coding app.
+  if (env && native.webPort !== undefined)
+    env.ACE_WEB_PORT = String(native.webPort);
   watchAceUpgrade(
     dirname(dirname(executable)),
     CLI_VERSION,

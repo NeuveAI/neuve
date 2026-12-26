@@ -183,7 +183,8 @@ test.skipIf(process.platform !== "linux" || !archive || !bus)("Linux release run
 				const previous = await readFile(worker, "utf8");
 				await installArchive(next);
 				expect(await announcement(child.stdout, workspaceAnnouncement)).toEqual(ready);
-				const running = JSON.parse(await readFile(join(state, "workspace-runtime.json"), "utf8")).configuration.build.version;
+				const { build: { version: running }, webPort } = JSON.parse(await readFile(join(state, "workspace-runtime.json"), "utf8")).configuration;
+				expect(webPort).toBe(0);
 				expect(running).not.toBe(version);
 				expect(await command([cli, "--version"])).toBe(`neuve ${running}`);
 				expect(await readFile(worker, "utf8")).not.toBe(previous);

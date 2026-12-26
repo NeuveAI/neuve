@@ -1705,6 +1705,7 @@ export async function start(port: number, loopback = false, script?: string, man
 		if (tls && !closing) {
 			const listener = { port: config.webPort ?? port + 1000, secure: true };
 			servers.push(team(machine, listener, tls));
+			config.webPort = listener.port;
 			web.served(machine, listener);
 			console.log(`and ${web.address}`);
 		}

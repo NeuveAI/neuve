@@ -438,6 +438,7 @@ export async function configureWorkspaceCli(
     ...(serve &&
       app && {
         worker: bundledWorker,
+        ...(native.webPort !== undefined && { webPort: native.webPort }),
         build: { version: CLI_VERSION, release: true },
       }),
     environment: {
