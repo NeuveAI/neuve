@@ -607,6 +607,10 @@ export const Citation = z.strictObject({
     .refine((entry) => !/["\\]/.test(entry), "Expected no quote or backslash")
     .optional(),
 });
+/** Proof citations use the event reference format, which requires uppercase identifiers. */
+export const canCiteEvent = (id: string) =>
+  Citation.shape.ref.safeParse(`event:${id}`).success;
+
 const citations = (max: number) => z.array(Citation).max(max);
 
 /**

@@ -15,7 +15,7 @@ import {
 import {
   Citation,
   GapKind,
-  Ulid,
+  canCiteEvent,
   OwnedRange,
   type Range,
 } from "@neuve/records-schema";
@@ -1051,9 +1051,7 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
                         6,
                       ),
                       coverage: r.coverage,
-                      proof: r.proof
-                        .filter((id) => Ulid.safeParse(id).success)
-                        .slice(0, 8),
+                      proof: r.proof.filter(canCiteEvent).slice(0, 8),
                       kinds: [...new Set(r.kinds)].slice(0, 6),
                       agree: r.agree,
                       testable: r.untested === "",
@@ -1582,7 +1580,7 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
 
     // Every proof artefact the packet cites becomes durable: re-reviews reuse it.
     const promotions = yield* Proofs.promoteCited(
-      [...citedProofs].filter((id) => Ulid.safeParse(id).success),
+      [...citedProofs].filter(canCiteEvent),
     );
 
     // One packet of record per cycle: this one supersedes the cycle's newest earlier packet, of

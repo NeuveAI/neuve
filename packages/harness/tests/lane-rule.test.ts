@@ -178,7 +178,12 @@ test("public surface excludes stories, helpers and unrelated variables and names
   expect(
     publicSurface([line("pkg/a.go", 'theme := prefs.String("theme")')]),
   ).toEqual([]);
-  // An export line names what it exports.
+  expect(
+    publicSurface([line("src/a.ts", "export const enum Mode { A }")])[0]?.names,
+  ).toEqual(["Mode"]);
+  expect(
+    publicSurface([line("src/a.ts", "export { a, /* note */ b };")])[0]?.names,
+  ).toEqual(["a", "b"]);
   expect(
     publicSurface([line("src/a.ts", "export { a, b as c, type D };")])[0]
       ?.names,

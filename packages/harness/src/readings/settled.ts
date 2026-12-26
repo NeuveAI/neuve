@@ -5,7 +5,7 @@ import {
   Citation,
   OwnedRange,
   PHRASE_LINK,
-  Ulid,
+  canCiteEvent,
   lineCiteOf,
   type Lane,
 } from "@neuve/records-schema";
@@ -1352,7 +1352,7 @@ export const readingCitation = (
     readonly proofs: ReadonlySet<string>;
   },
 ) => {
-  if (context.proofs.has(cite) && Ulid.safeParse(cite).success)
+  if (context.proofs.has(cite) && canCiteEvent(cite))
     return [{ ref: `event:${cite}` }];
   if (FACT_CITE.test(cite) && !LINES_CITE.test(cite))
     return [citation(`computation:${context.planKey}`, cite)];

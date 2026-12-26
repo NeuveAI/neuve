@@ -18,7 +18,7 @@ import {
   GapKind,
   PAYLOAD_MAX_BYTES,
   UNDECIDED_GAP_PREFIX,
-  Ulid,
+  canCiteEvent,
   type AssembledUnit,
   type OwnedRange,
   type RecordEvent,
@@ -1583,7 +1583,7 @@ const writePublication = (
           for (const requirement of entry.assess?.easeOfValidation
             .requirements ?? [])
             for (const id of requirement.proof)
-              if (Ulid.safeParse(id).success) proofs.add(id);
+              if (canCiteEvent(id)) proofs.add(id);
         const contents = blob.sections.flatMap((section) =>
           section.content === undefined ? [] : [section.content],
         );
@@ -1708,9 +1708,10 @@ const writePublication = (
               unitIds: [unitId],
             });
           else {
-            const proof = [
-              ...new Set(unit.proof.filter((id) => Ulid.safeParse(id).success)),
-            ].slice(0, 64);
+            const proof = [...new Set(unit.proof.filter(canCiteEvent))].slice(
+              0,
+              64,
+            );
             for (const id of proof) proofs.add(id);
             const note =
               unit.message === undefined
