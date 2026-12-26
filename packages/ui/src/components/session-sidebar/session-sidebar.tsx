@@ -143,7 +143,7 @@ function rowKey(row: SidebarRow) {
 }
 
 function fallback(name: string) {
-	return name.slice(0, 2).toUpperCase();
+	return name.charAt(0).toUpperCase();
 }
 
 function byOrg(repos: SessionSidebarRepo[]) {
@@ -162,7 +162,7 @@ function RepoAvatar({ repo, className }: { repo: SessionSidebarRepo; className?:
 	let name = repo.org || repo.name;
 	let source = repo.avatar || (repo.org ? format.avatar(repo.org) : undefined);
 	return (
-		<Avatar className={cn("size-4 bg-transparent ring-0", className)}>
+		<Avatar size="sm" className={className}>
 			{source && <AvatarImage src={source} alt={name} />}
 			<AvatarFallback>{fallback(name)}</AvatarFallback>
 		</Avatar>

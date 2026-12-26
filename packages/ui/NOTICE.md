@@ -30,6 +30,7 @@ These are installed from npm, not copied. Distributed bundles must carry their n
 | ---------------------------------------------------------------------------- | ---------- |
 | `@pierre/diffs`, `@pierre/trees`                                             | Apache-2.0 |
 | `class-variance-authority`                                                   | Apache-2.0 |
+| `@ui-sdk/core`, `@ui-sdk/react`                                              | Apache-2.0 |
 | `lucide-react`                                                               | ISC        |
 | `@fontsource-variable/geist`, `@fontsource-variable/geist-mono` (font files) | OFL-1.1    |
 

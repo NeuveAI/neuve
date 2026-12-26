@@ -66,7 +66,8 @@ export function Plugin({ plugin, disabled, request }: {
 				<Switch
 					aria-label={plugin.displayName}
 					checked={plugin.enabled}
-					disabled={disabled || action.busy}
+					disabled={disabled}
+					readOnly={action.busy}
 					onCheckedChange={(enabled) => void toggle(enabled)}
 				/>
 			</Row>

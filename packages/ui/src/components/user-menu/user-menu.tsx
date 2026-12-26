@@ -105,12 +105,10 @@ function UserMenu({
 				onPointerDownCapture={press}
 				{...rest}
 			>
-				<span className="relative grid size-7.75 shrink-0 place-items-center rounded-full">
-					<Avatar className="size-full rounded-full border-0 bg-transparent ring-0">
-						{avatar && <AvatarImage src={avatar} alt={name} />}
-						<AvatarFallback className="bg-transparent">{initials(name)}</AvatarFallback>
-					</Avatar>
-				</span>
+				<Avatar>
+					{avatar && <AvatarImage src={avatar} alt={name} />}
+					<AvatarFallback className="bg-(--nv-own)">{initials(name)}</AvatarFallback>
+				</Avatar>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent
 				align={align}
