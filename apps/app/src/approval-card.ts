@@ -63,7 +63,7 @@ function holdsHidden(value: unknown): boolean {
 	return false;
 }
 
-/** A command on one line, without the shell and quotes a runtime wraps it in. */
+/** A command without the shell and quotes a runtime wraps it in. */
 export function commandLine(command: string) {
 	return visible(command.replace(/^(?:\S*\/)?(?:ba|z)?sh -l?c (["']?)([^]*)\1$/, "$2"));
 }
