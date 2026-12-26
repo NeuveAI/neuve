@@ -21,6 +21,7 @@ import {
 	type ConversationHandle,
 	type ConversationId,
 	type ConversationRecord,
+	type ConversationWatch,
 	type DocumentWatch,
 	createRegistry,
 	type Registry,
@@ -2377,7 +2378,7 @@ export class Channel {
 		const events: Event[] = [];
 		const send: Send = event => { events.push(event); };
 		const forward = this.#entrySender(request, notices, messages?.deleted || {}, send);
-		const calls = replayEntries(entries, page, !!request.captions, forward);
+		const calls = replayEntries(entries, page, await entryEvents(conversation, page), !!request.captions, forward);
 		if (request.captions) await this.#replayCaptions(conversation.id, calls, send);
 		return { events, ...(start > 0 ? { before: page[0]!.id } : {}) };
 	}
@@ -2454,6 +2455,8 @@ export class Channel {
 		let builds: DocumentWatch<BuildsState> | undefined;
 		let approvals: Awaited<ReturnType<typeof watchApprovals>> | undefined;
 		let recovery: Awaited<ReturnType<typeof watchTurnRecovery>> | undefined;
+		let view: ConversationWatch | undefined;
+		let mapEntry: EntryEvents;
 		const stopDocs = () => Promise.all([reviews?.stop(), main?.stop(), plans?.stop(), builds?.stop(), approvals?.stop(), recovery?.stop()]);
 		try {
 			if (request.planComments) await this.#flushPlanDeliveries();
@@ -2509,24 +2512,18 @@ export class Channel {
 				await sendPlanComments(plans.value);
 				plans.start(async value => { sendPlans(value); await sendPlanComments(value); });
 			}
+			// Agent events expose only inbox IDs. The shared conversation mount carries their content,
+			// including an atomic initial snapshot and updates when the inbox is first created.
+			if (request.queue) view = await conversation.watch(context);
+			mapEntry = await entryEvents(conversation, page, after);
 		} catch (error) {
+			await view?.stop();
 			await stopDocs();
 			tools?.stop();
 			await stopNotices();
 			await stream.stop();
 			throw error;
 		}
-		// Agent events expose only inbox IDs. The shared conversation mount carries their content,
-		// including an atomic initial snapshot and updates when the inbox is first created.
-		const view = request.queue
-			? await conversation.watch(context).catch(async (error) => {
-				await stopDocs();
-				tools?.stop();
-				await stopNotices();
-				await stream.stop();
-				throw error;
-			})
-			: undefined;
 		const actions = !!request.actions;
 		const listener: Listener = {
 			chat: conversation.id,
@@ -2558,7 +2555,7 @@ export class Channel {
 		void view?.closed.then(() => stream.stop());
 		send(this.#event(conversation.id));
 		const limited = after !== undefined || turns !== undefined;
-		const calls = replayEntries(after === undefined ? entries : page, page, limited && !!request.captions, forward);
+		const calls = replayEntries(after === undefined ? entries : page, page, mapEntry, limited && !!request.captions, forward);
 		// A commit while the document was read has already sent its newer state.
 		if (actions && !listener.reacted && Object.keys(messages?.reactions || {}).length) {
 			send({ kind: "reactions", chat: conversation.id, reactions: messages!.reactions });
@@ -2599,7 +2596,7 @@ export class Channel {
 			for (const event of batch) {
 				if (event.type === "snapshot") tools?.snapshot(event.tools);
 				else tools?.update(event);
-				for (const mapped of live(conversation.id, event)) forward(mapped);
+				for (const mapped of live(conversation.id, event, mapEntry)) forward(mapped);
 			}
 		});
 		return {
@@ -2634,7 +2631,40 @@ async function replayAfter(conversation: Conversation, after: EntryId, snapshot:
 	return entries.reverse();
 }
 
-function replayEntries(entries: readonly EntryRecord[], page: readonly EntryRecord[], trackCalls: boolean, send: Send) {
+type EntryEvents = (entry: EntryRecord) => Event[];
+
+/** Every event carries the turn it belongs to, even when the page starts inside a turn. */
+async function entryEvents(conversation: Conversation, page: readonly EntryRecord[], after?: number): Promise<EntryEvents> {
+	let turn: EntryId | undefined;
+	let running = false;
+	function advance(entry: EntryRecord) {
+		const message = entry.model?.[0];
+		if (message?.role === "assistant") running = message.content.some(block => block.type === "toolCall");
+		else if (entry.kind === "pi.user") {
+			if (entry.byTaskId === undefined || !running) turn = entry.id;
+			running = true;
+		}
+		return turn;
+	}
+
+	const maxEntryId = (after ?? (page[0]?.id ?? 0) - 1) as EntryId;
+	if (maxEntryId > 0) {
+		const prior: EntryRecord[] = [];
+		let cursor: Cursor | undefined;
+		scan: do {
+			const batch = await conversation.entries({ maxEntryId }, 256, cursor, context);
+			for (const entry of batch.items) {
+				prior.push(entry);
+				if (entry.kind === "pi.user" && entry.byTaskId === undefined) break scan;
+			}
+			cursor = batch.next;
+		} while (cursor !== undefined);
+		for (const entry of prior.reverse()) advance(entry);
+	}
+	return entry => events(entry, advance(entry));
+}
+
+function replayEntries(entries: readonly EntryRecord[], page: readonly EntryRecord[], mapEntry: EntryEvents, trackCalls: boolean, send: Send) {
 	// Edits outside the page still affect the messages it contains.
 	const edits = new Map<number, { text: string; at: number }>();
 	for (const entry of entries) {
@@ -2642,7 +2672,7 @@ function replayEntries(entries: readonly EntryRecord[], page: readonly EntryReco
 	}
 	const calls = trackCalls ? new Set<string>() : undefined;
 	for (const entry of page) {
-		for (const event of events(entry)) {
+		for (const event of mapEntry(entry)) {
 			if (event.kind === "edited") continue;
 			if (event.kind === "tool") calls?.add(event.call);
 			if (event.kind !== "message") {
@@ -2730,8 +2760,8 @@ function failed(message: AssistantMessage): string {
 	return `${error.replace(/\.?$/, ".")} ${hint}`;
 }
 
-function live(chat: ChatId, event: AgentEvent): Event[] {
-	if (event.type === "message_end" || event.type === "entry_appended") return events(event.entry);
+function live(chat: ChatId, event: AgentEvent, mapEntry: EntryEvents): Event[] {
+	if (event.type === "message_end" || event.type === "entry_appended") return mapEntry(event.entry);
 	if (event.type === "message_update") {
 		const text = event.changes.flatMap((change) =>
 			change.type === "text_delta" ? [change.delta] : []
@@ -2744,7 +2774,7 @@ function live(chat: ChatId, event: AgentEvent): Event[] {
 	return [];
 }
 
-function events(entry: EntryRecord): Event[] {
+function events(entry: EntryRecord, turn: EntryId | undefined): Event[] {
 	const chat = entry.conversationId;
 	if (ReviewNewCommitsEntry.is(entry)) return [{ kind: "neuve:review:new-commits", chat, entry: entry.id, ...entry.data }];
 	if (ReviewRequestedEntry.is(entry)) return [{ kind: "neuve:review:requested", chat, entry: entry.id, ...entry.data }];
@@ -2758,7 +2788,7 @@ function events(entry: EntryRecord): Event[] {
 		return [{ kind: "stopped", chat, at, author: entry.data.author }];
 	}
 	const human = room.human(entry);
-	if (human) return [{ kind: "message", chat, entry: entry.id, ...human }];
+	if (human) return [{ kind: "message", chat, entry: entry.id, ...human, ...(human.invoked && { turn }) }];
 	const message = entry.model?.[0];
 	if (message?.role === "assistant") {
 		const out: Event[] = [];
@@ -2775,6 +2805,7 @@ function events(entry: EntryRecord): Event[] {
 				kind: "reply",
 				chat,
 				entry: entry.id,
+				turn,
 				at,
 				model,
 				text,
@@ -2788,6 +2819,7 @@ function events(entry: EntryRecord): Event[] {
 			out.push({
 				kind: "tool",
 				chat,
+				turn,
 				at,
 				model,
 				call: block.id,

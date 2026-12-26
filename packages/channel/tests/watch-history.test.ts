@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { parseFrame } from "../src/frame";
 import { RequestSchema } from "../src/parse";
-import type { HistoryPage } from "../src/protocol";
+import type { Event, HistoryPage } from "../src/protocol";
 import type { SeedChat, SeedItem } from "../src/seed";
 import { Fixture, OWNER } from "./helpers";
 
@@ -84,6 +84,55 @@ test("history follows the watch cursor back to the start with each page's captio
 	}
 	expect(second.before).toBe(second.events.find(event => event.kind === "message")?.entry);
 	expect(first).not.toHaveProperty("before");
+});
+
+// Loading older steps must keep the same turn even when its starting message is outside the page.
+test("a steer joins the running turn and a message queued behind the final answer starts its own", async () => {
+	const channel = fixture = await Fixture.create();
+	const ask = (text: string) => channel.request({ op: "ask", author: OWNER, text });
+	const read = (text: string) => fauxAssistantMessage([
+		fauxText(text), fauxToolCall("read", { path: "README.md" }),
+	], { stopReason: "toolUse" });
+	const start = Promise.withResolvers<void>();
+	const finish = Promise.withResolvers<void>();
+	channel.script(
+		async () => { await start.promise; return read("Reading"); },
+		read("Checking"),
+		async () => {
+			await finish.promise;
+			await ask("Next");
+			return fauxAssistantMessage("Done");
+		},
+		fauxAssistantMessage("Next answer"),
+	);
+	const live = await channel.watch();
+	await ask("Start");
+	const { entry: first } = await live.until("message");
+	const resumed = await channel.watch({ op: "watch", after: first });
+	await ask("Join");
+	start.resolve();
+	await live.until("reply", event => event.text === "Checking");
+	const recent = await channel.watch({ op: "watch", turns: 1 });
+	finish.resolve();
+	for (const watch of [live, resumed, recent]) {
+		await watch.until("reply", event => event.text === "Next answer");
+		await watch.stop();
+	}
+	const { entry: next } = live.of("message")[2]!;
+	const history = await channel.request<HistoryPage>({ op: "history", before: next, turns: 1 });
+	const turns = (events: Event[]) => events.filter(event =>
+		event.kind === "message" || event.kind === "reply" || event.kind === "tool"
+	).map(event => {
+		expect(parseFrame(JSON.stringify({ id: 0, event }))).toEqual({ id: 0, event });
+		return [event.kind, event.turn];
+	});
+	const joined = [["message", first], ["reply", first], ["tool", first], ["reply", first]];
+	const following = [["message", next], ["reply", next]];
+	const tail = [["reply", first], ["tool", first], ...joined, ...following];
+	expect(turns(live.events)).toEqual([["message", first], ...tail]);
+	expect(turns(resumed.events)).toEqual(tail);
+	expect(turns(recent.events)).toEqual([...joined, ...following]);
+	expect(turns(history.events)).toEqual(joined);
 });
 
 // A longer request must always return more, or a person scrolling up past a long agent turn sees nothing load.

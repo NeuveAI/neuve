@@ -220,6 +220,7 @@ export const EventSchema = z.discriminatedUnion("kind", [
 	z.object({
 		kind: z.literal("message"),
 		...message,
+		turn: id.optional(),
 		author: text,
 		label: text.regex(PERSON_LABEL).optional(),
 		images,
@@ -240,6 +241,7 @@ export const EventSchema = z.discriminatedUnion("kind", [
 	z.object({
 		kind: z.literal("reply"),
 		...message,
+		turn: id.optional(),
 		model: text,
 		mode: ChatModeSchema.optional(),
 		error: text.optional(),
@@ -249,6 +251,7 @@ export const EventSchema = z.discriminatedUnion("kind", [
 	z.object({
 		kind: z.literal("tool"),
 		...base,
+		turn: id.optional(),
 		at: z.number(),
 		model: text,
 		call: text,

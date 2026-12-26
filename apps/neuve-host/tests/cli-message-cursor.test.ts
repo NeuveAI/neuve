@@ -130,7 +130,7 @@ test("ace watch --once returns a live or replayed answer and reports silence", (
 		expect({ code: result.code, stderr: result.stderr }).toEqual({ code: 0, stderr: "" });
 		const reply = JSON.parse(result.stdout);
 		expect(reply).toEqual({
-			kind: "reply", chat: 1, entry: expect.any(Number), at: expect.any(Number),
+			kind: "reply", chat: 1, entry: expect.any(Number), turn: Number(cursor), at: expect.any(Number),
 			text: "Here is the answer.", model: "coder", mode: "ace",
 		});
 		expect(reply.entry).toBeGreaterThan(Number(cursor));
