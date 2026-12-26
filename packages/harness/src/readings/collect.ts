@@ -79,7 +79,6 @@ import {
   type CodeGapKind,
   type Claim,
   type NotJudgedCause,
-  type ReadingOutcome,
   type SectionEntry,
 } from "./decide.ts";
 import {
@@ -1553,28 +1552,22 @@ export const readingsPort = (
             ? outcome.result
             : undefined;
         // The step a judgement came from is what its comments' line cites name.
-        const set = (
+        const field = kind === "assess" ? "assess" : "review";
+        const set = <K extends "assess" | "review">(
           key: string,
-          value: ReadingOutcome<never>,
+          reading: K,
+          value: NoInfer<Collected[K]>,
           step: string | null = null,
         ) => {
           const held = collected.get(key);
-          if (held === undefined) return;
-          collected.set(
-            key,
-            kind === "assess"
-              ? {
-                  ...held,
-                  assess: value,
-                  steps: { ...held.steps, assess: step },
-                }
-              : {
-                  ...held,
-                  review: value,
-                  steps: { ...held.steps, review: step },
-                },
-          );
+          if (held)
+            collected.set(key, {
+              ...held,
+              [reading]: value,
+              steps: { ...held.steps, [reading]: step },
+            });
         };
+
         // A failed, faulted, orphaned or missing reading leaves its group failed; one stopped
         // before it returned anything leaves it not reached.
         // A plan cut at its cut-off made no reading: its sections are not reached, never failed.
@@ -1582,7 +1575,8 @@ export const readingsPort = (
           outcome?.status === "aborted" || dropped === "not-reached"
             ? "not-reached"
             : "failed";
-        for (const key of group.keys) set(key, { judged: false, cause: whole });
+        for (const key of group.keys)
+          set(key, field, { judged: false, cause: whole });
         figures.push({
           name,
           kind,
@@ -1645,7 +1639,7 @@ export const readingsPort = (
               stored,
               plan,
             ))
-              if (judged.judged) set(section, judged as never, key);
+              if (judged.judged) set(section, "assess", judged, key);
           } else {
             const stored = await read(key, LaneReviewStored);
             if (stored === undefined) continue;
@@ -1655,13 +1649,13 @@ export const readingsPort = (
               plan,
             ))
               if (judged.judged) {
-                set(section, judged as never, key);
+                set(section, "review", judged, key);
                 reviewComments.set(section, judged.judgement);
               }
           }
         }
         for (const entry of result.notJudged)
-          set(entry.section, { judged: false, cause: entry.cause });
+          set(entry.section, field, { judged: false, cause: entry.cause });
         // Each claim is checked once, however many sections it sits on (one check per claim key).
         // Its outcome goes to every section of the group whose final Lane review judgement holds a
         // claim with that key: read from the judgement each section ends with, so a

@@ -103,7 +103,7 @@ export const commitHunksSpec = (
   op: "harness.commit-hunks",
   opVersion: 2,
   inputs: { from: `git-tree:${fromTree}`, to: `git-tree:${toTree}` },
-  config: { index: indexRecipe(source), query: QUERY_RECIPE } as never,
+  config: { index: indexRecipe(source), query: QUERY_RECIPE },
 });
 
 /** Step 1: the hunks of `fromTree..toTree`, their symbols, queries and facts. */

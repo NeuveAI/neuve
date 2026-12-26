@@ -171,11 +171,8 @@ const otherCaller = (location: string, spec: Computations.ComputationSpec) => {
 const contested = async (name: string) => {
   const run = await world(name, 6);
   const { step } = run.agentFor();
-  const spec = agentStageSpec(run.ctx.config, step.spec, {
-    op: step.op,
-    opVersion: step.opVersion,
-    inputs: step.inputs as Record<string, unknown>,
-  });
+  const spec = agentStageSpec(run.ctx.config, step.spec, step);
+
   const other = otherCaller(run.root, spec);
   await other.ready;
   const attempts = () => {

@@ -221,7 +221,7 @@ describe("the Anthropic route's free count", () => {
     ]);
   });
 
-  test("a missing key or a request that cannot be recorded sends nothing", async () => {
+  test("missing credentials, invalid tools and capture failures send nothing", async () => {
     const sent = endpoint.received.length;
     const missing = await counter([])(REQUEST).catch((error: unknown) => error);
     expect(missing).toMatchObject({
@@ -231,6 +231,21 @@ describe("the Anthropic route's free count", () => {
     });
 
     process.env[VARIABLE] = KEY;
+    const invalid = await counter([])({
+      ...REQUEST,
+      tools: [
+        {
+          name: "submit",
+          description: "Submit.",
+          input_schema: { type: "string" },
+        },
+      ],
+    }).catch((error: unknown) => error);
+    expect(invalid).toMatchObject({
+      _tag: "PreflightFailed",
+      retryable: false,
+    });
+
     const unrecorded = await counter([], () => {
       throw new Error("journal write failed");
     })(REQUEST).catch((error: unknown) => error);

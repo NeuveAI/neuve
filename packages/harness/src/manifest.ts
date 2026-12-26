@@ -192,7 +192,7 @@ export const manifestSpec = (
     query: QUERY_RECIPE,
     // The `linguist` reader's pinned standard and rules: its marks are in the hunks' `declared`.
     linguist: LINGUIST_READER_RECIPE,
-  } as never,
+  },
 });
 
 /** File facts share blob pairs across commits, range heads and cycles. Paths, modes and

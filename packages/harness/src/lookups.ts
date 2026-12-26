@@ -92,7 +92,7 @@ const handleIdOf = (
 
 const sightingKey = (sighting: Sighting) =>
   `${String(sighting.turn).padStart(6, "0")}\0${sighting.lookup}\0${canonicalJson(
-    (sighting.args ?? null) as never,
+    sighting.args ?? null,
   )}\0${sighting.parent ?? ""}`;
 
 /**
@@ -1542,30 +1542,6 @@ const indexWithin = (ctx: LookupContext, tree: string, waitMs: number) =>
 const indexPendingReason = (view: RevisionView) =>
   `the index for ${view.label} ${view.commit.slice(0, 12)} is still being built; try again later in this step or use uses`;
 
-/**
- * A disclosed gap kept for one call in one attempt of a run (its run, agent and turn), so the same
- * call answers the same in a replay while a later turn asks again; none outside a run's attempt.
- */
-const gapSpecOf = (
-  ctx: LookupContext,
-  op: string,
-  inputs: Record<string, string>,
-  config: Record<string, unknown>,
-): Computations.ComputationSpec | undefined =>
-  ctx.attempt === undefined
-    ? undefined
-    : ({
-        op,
-        opVersion: 1,
-        inputs: {
-          ...inputs,
-          run: ctx.attempt.runId,
-          agent: ctx.attempt.agent,
-          turn: ctx.handles.turn,
-        },
-        config: config as never,
-      } satisfies Computations.ComputationSpec);
-
 const UsesInput = z.strictObject({
   identifier: z
     .string()
@@ -1965,21 +1941,27 @@ export const defsTool = (ctx: LookupContext): ToolSpec<unknown> =>
           const view = viewOf(ctx, input.rev ?? "head");
           // The answer is the index's, so an index still being built past the bound is a gap,
           // kept for this call in this attempt as the ranked searches keep theirs.
-          const gapSpec = gapSpecOf(
-            ctx,
-            "harness.lookup-gap",
-            {
-              tool: "defs",
-              tree: `git-tree:${view.tree}`,
-              args: sha256Hex(
-                canonicalJson({
-                  identifier: input.identifier,
-                  page: input.page ?? 1,
-                }),
-              ),
-            },
-            { index: indexRecipe(ctx.source) },
-          );
+          const gapSpec: Computations.ComputationSpec | undefined =
+            ctx.attempt === undefined
+              ? undefined
+              : {
+                  op: "harness.lookup-gap",
+                  opVersion: 1,
+                  inputs: {
+                    run: ctx.attempt.runId,
+                    agent: ctx.attempt.agent,
+                    turn: ctx.handles.turn,
+                    tool: "defs",
+                    tree: `git-tree:${view.tree}`,
+                    args: sha256Hex(
+                      canonicalJson({
+                        identifier: input.identifier,
+                        page: input.page ?? 1,
+                      }),
+                    ),
+                  },
+                  config: { index: indexRecipe(ctx.source) },
+                };
           const gapAnswer = (reason: string): ToolOutcome => ({
             text: `defs has not answered for ${input.identifier} at ${view.label} yet: ${reason}. This is a gap, not an empty result.`,
             error: "IndexPending",

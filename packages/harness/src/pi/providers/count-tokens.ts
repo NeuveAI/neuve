@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { enforceRoute } from "@neuve/runtime/routing-store";
-import { AnthropicClient } from "@effect/ai-anthropic";
-import { Data, Effect, Layer, Redacted } from "effect";
+import { AnthropicClient, Generated } from "@effect/ai-anthropic";
+import { Data, Effect, Layer, Redacted, Schema } from "effect";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import {
   requireDirectRoute,
@@ -71,6 +71,7 @@ type Answer =
   | { readonly status: number; readonly body: unknown }
   | { readonly error: string };
 
+const isCountPayload = Schema.is(Generated.CountMessageTokensParams);
 const encoder = new TextEncoder();
 const messageOf = (cause: unknown) =>
   cause instanceof Error && cause.message !== ""
@@ -284,19 +285,22 @@ export const createCountTokens = (options: CountTokensOptions) => {
       return response;
     }) as typeof globalThis.fetch;
 
-    const count = Effect.gen(function* () {
-      const client = yield* AnthropicClient.AnthropicClient;
-      return yield* client.client.messagesCountTokensPost({
-        payload: {
-          model: route.model,
-          system: request.system,
-          messages: [{ role: "user", content: request.user }],
-          ...(request.tools.length === 0
-            ? {}
-            : { tools: request.tools as never }),
-        },
-      });
-    }).pipe(
+    const payload = {
+      model: route.model,
+      system: request.system,
+      messages: [{ role: "user", content: request.user }],
+      ...(request.tools.length === 0 ? {} : { tools: request.tools }),
+    };
+    if (!isCountPayload(payload))
+      throw failed(
+        "the request does not match the provider's token count schema",
+        false,
+      );
+
+    const count = AnthropicClient.AnthropicClient.pipe(
+      Effect.flatMap(({ client }) =>
+        client.messagesCountTokensPost({ payload }),
+      ),
       Effect.provide(
         AnthropicClient.layer({
           apiKey: Redacted.make(key),

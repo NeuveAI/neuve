@@ -343,7 +343,7 @@ export const runSpec = (
         ? {}
         : { localPlan: config.localPlan }),
     }),
-  ) as never,
+  ),
   route: computationRoute(config.route),
 });
 

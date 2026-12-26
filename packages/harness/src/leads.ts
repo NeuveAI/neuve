@@ -61,7 +61,7 @@ export const legacyLeadsSpec = (
     index,
     query: hunk.query?.recipe ?? null,
     limit: LEADS_PER_HUNK,
-  } as never,
+  },
 });
 
 /** A file's range queries depend on both blobs. Keep the hunk identity inside the file. */
