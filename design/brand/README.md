@@ -4,7 +4,9 @@ The files here are exported from the Figma page **Brand and launch** in the [Des
 
 ## Public copy
 
-Keep both approved headline and subline pairs verbatim. The [landing copy](copy/landing.md) gives the page hero. The [launch copy](copy/social.md) gives the README hero and launch images. Publish only approved copy, with feature claims verified on main and platform claims backed by published builds.
+Keep both approved headline and subline pairs verbatim. The [website copy](../../apps/website/src/content.ts) defines the page hero and calls to action. The [launch copy](copy/social.md) gives the README hero and launch images. Publish only approved copy, with feature claims verified on main and platform claims backed by published builds.
+
+Use British spelling and sentence case for headings, buttons and labels. Keep the original spelling in quotations. Keep the hero free of an eyebrow. Use real desk captures and link each callout to its number. Change “View on GitHub” to “Get started” only when the installer works, then link it to the install block.
 
 Use “parts” in public copy. Agents and people review together. Only a person approves human-required work. Avoid promises of correctness or complete coverage. Leave internal budgets, benchmark scores and performance estimates out of public copy.
 

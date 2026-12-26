@@ -6,6 +6,8 @@ Paths below are relative to `apps/neuve-web/packages/ui/src/`.
 
 ## Working in the file
 
+Tell the owner when rules for sizing, overrides, component descriptions or commit wording change.
+
 - **Approval first.** A change reaches Figma only after the owner approves it.
 - **Through the Figma integration.** Load the `figma:figma-use` skill before any `use_figma` call, and read the file before changing it.
 - **The code wins** where Figma and the code differ, for shape and for motion.
