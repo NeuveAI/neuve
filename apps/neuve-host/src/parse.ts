@@ -1,6 +1,6 @@
 import { ReviewLookupSchema } from "@ace/channel/review-protocol";
 import {NativeSourceRequestSchema} from "./native-source-protocol";
-import { GitHubExternalRefSchema } from "@neuve/records-schema";
+import { GitHubExternalRefSchema, GitOid } from "@neuve/records-schema";
 import { ReviewSubmissionSchema, ReviewFeedQuerySchema, ReviewTargetSchema, ReviewSnapshotSchema, ReviewStatusQuerySchema } from "./review-protocol";
 import { z } from "zod";
 import { Endpoint, EndpointName, EndpointUrl, RoutingPolicy, RoutingTask } from "@neuve/runtime/routing";
@@ -166,7 +166,7 @@ z.strictObject({
 }).refine(value => value.action !== "purge" || value.confirm === true, "Confirm the purge first."),
 z.strictObject({ op: z.literal("review-link"), channel, chat }),
 reviewHistoryRequest,
-z.strictObject({ op: z.literal("review-pull"), project: z.string(), repo: z.string(), number: z.int().positive(), expectedHead: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/).optional() }),
+z.strictObject({ op: z.literal("review-pull"), project: z.string(), repo: z.string(), number: z.int().positive(), expectedHead: GitOid.optional() }),
 z.strictObject({ op: z.literal("github-descriptor"), repo: z.string(), number: z.int().positive() }),
 z.strictObject({
 		op: z.literal("create"),

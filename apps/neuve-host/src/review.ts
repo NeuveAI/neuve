@@ -1,14 +1,16 @@
-import { realpath } from "node:fs/promises";
-import { basename } from "node:path";
+import { randomUUID } from "node:crypto";
+import { link, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { z } from "zod";
+import type { GithubPullDescriptor } from "@ace/channel/github";
 import { lanePlace } from "@ace/channel/external-lanes";
 import { forkPoint, type GitCommand } from "@ace/channel/git";
 import { ReviewRefusalError } from "@ace/channel/review-protocol";
 import { reviewPaths } from "./app-gateway";
 import type { ReviewCard } from "@ace/channel/review-cards";
-import type { ReviewFeedSnapshot } from "./review-protocol";
-import {githubRef} from "./external-ref";
-import type { ReviewTarget, ReviewSnapshot, NativeHandoff, PreparedReview } from "./review-protocol";
-import { GitHubExternalRefSchema, ExternalReviewSourceSchema, type GitHubExternalRef } from "@neuve/records-schema";
+import { githubRef } from "./external-ref";
+import type { ReviewFeedSnapshot, ReviewTarget, ReviewSnapshot, NativeHandoff, PreparedReview } from "./review-protocol";
+import { GitHubExternalRefSchema, ExternalReviewSourceSchema, GitOid, type GitHubExternalRef } from "@neuve/records-schema";
 import { hostname } from "node:os";
 import * as github from "./review-github";
 import * as projects from "./projects";
@@ -143,7 +145,7 @@ function references(items: GitHubExternalRef[]): GitHubExternalRef[] {
 }
 
 /** Fetch exact provider objects, without changing refs, branches, index or checkout files. */
-export async function acquirePull(project: string, source: github.GithubPullDescriptor): Promise<{ base: string; head: string }> {
+export async function acquirePull(project: string, source: GithubPullDescriptor): Promise<{ base: string; head: string }> {
 	await validateRepository(project);
 	const localRepo = await repository(project);
 	if (localRepo !== source.baseRepo.toLowerCase() && localRepo !== source.headRepo.toLowerCase()) throw new ReviewRefusalError("pull_request_unavailable", "The selected project does not match this pull request's base or head repository.");
@@ -449,14 +451,16 @@ export async function projectReviewCard(card: Extract<ReviewCard, { kind: "revie
 	};
 }
 
+const ReviewNotification = z.strictObject({
+	review: z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/),
+	notify: z.boolean(),
+	branch: z.string(),
+	head: z.string().optional(),
+});
+
 /** Pin the person's notification choice before admission, including a lost admission reply. */
 export async function rememberReviewNotification(directory: string, review: string, notify: boolean, branch = "", head?: string): Promise<boolean> {
-	const { mkdir, writeFile, readFile, link, rm } = await import("node:fs/promises");
-	const { join } = await import("node:path");
-	const { randomUUID } = await import("node:crypto");
-	const { z } = await import("zod");
-	const schema = z.strictObject({ review: z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/), notify: z.boolean(), branch: z.string(), head: z.string().optional() });
-	const value = schema.parse({ review, notify, branch, ...(head ? { head } : {}) });
+	const value = ReviewNotification.parse({ review, notify, branch, ...(head ? { head } : {}) });
 	const root = join(directory, "review-admissions");
 	await mkdir(root, { recursive: true, mode: 0o700 });
 	const path = join(root, `${value.review}.json`);
@@ -465,7 +469,7 @@ export async function rememberReviewNotification(directory: string, review: stri
 		await writeFile(temporary, JSON.stringify(value), { flag: "wx", mode: 0o600 });
 		try { await link(temporary, path); }
 		catch (error) { if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error; }
-		const saved = schema.parse(JSON.parse(await readFile(path, "utf8")));
+		const saved = ReviewNotification.parse(JSON.parse(await readFile(path, "utf8")));
 		if (saved.review !== review || saved.notify !== notify || saved.branch !== branch || saved.head !== head) throw new Error("Records admission identity was reused with a different notification choice");
 		return saved.notify;
 	} finally { await rm(temporary, { force: true }); }
@@ -473,14 +477,11 @@ export async function rememberReviewNotification(directory: string, review: stri
 
 /** Status reads the same branch captured at admission, even after the checkout switches branches. */
 export async function reviewHasNewCommits(directory: string, review: string, project: string): Promise<boolean> {
-	const { readFile } = await import("node:fs/promises");
-	const { join } = await import("node:path");
-	const { z } = await import("zod");
-	const id = z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/).parse(review);
+	const id = ReviewNotification.shape.review.parse(review);
 	let raw: string;
 	try { raw = await readFile(join(directory, "review-admissions", `${id}.json`), "utf8"); }
 	catch (error) { if (error instanceof Error && "code" in error && error.code === "ENOENT") return false; throw error; }
-	const saved = z.object({ review: z.literal(id), branch: z.string(), head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/).optional() }).parse(JSON.parse(raw));
+	const saved = z.object({ review: z.literal(id), branch: z.string(), head: GitOid.optional() }).parse(JSON.parse(raw));
 	if (!saved.branch || !saved.head) return false;
 	const current = await git(project, ["rev-parse", "--verify", "--end-of-options", `refs/heads/${saved.branch}^{commit}`]);
 	const head = current.stdout.trim();

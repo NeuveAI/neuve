@@ -5,7 +5,7 @@ This package comes from `apps/host/` in [Ace fe662779](https://github.com/github
 The boundary rules that hold today:
 
 - Ace's request and frame types stay in `protocol.ts`. Neuve's own host requests are declared in `extension-protocol.ts` and dispatched by `gateway-extensions.ts`. `parse.ts`, our own, validates both at the gateway.
-- Browser code uses `gateway-client.ts`. Server code that holds the owner's token uses `private-gateway-client.ts`, which is built on the `ws` package and is never bundled for the browser.
+- [The browser client](src/gateway-client.ts) and [the private client](src/private-gateway-client.ts) share [request handling, watches and reconnection](src/gateway-connection.ts). The browser uses its native WebSocket. The private client's server token and `ws` decoder stay out of the browser bundle.
 
 ## Changed upstream files
 
