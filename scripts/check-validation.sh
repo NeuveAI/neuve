@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Local checks compare tracked edits to HEAD. CI checks the proposed commits.
-protected=(AGENTS.md docs/ci-gates.md .github/workflows .github/actions
+protected=(AGENTS.md CONSTITUTION.md CONTRIBUTING.md docs/ci-gates.md .github/workflows .github/actions
   'tsconfig*.json' '*/tsconfig*.json'
   'eslint*' '*/eslint*' '*/eslint/*' '.prettier*' '*/.prettier*'
   'bunfig.toml' '*/bunfig.toml' 'scripts/check-*' 'scripts/test-*'

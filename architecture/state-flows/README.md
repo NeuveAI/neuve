@@ -79,7 +79,6 @@ Each row is a behaviour whose "Shows it broken" field reads "None today". These 
 
 | Behaviour | Part |
 | --- | --- |
-| A requirement appears only in the commit body | [What Frame hands to Lane review](neuve/review-pipeline.md#what-frame-hands-to-lane-review) |
 | A requirement Frame was shown reaches its done-when rows | [Review pipeline](neuve/review-pipeline.md#what-frame-hands-to-lane-review) |
 | A whole scope fetch that fails becomes a gap and the review goes on | [Review pipeline](neuve/review-pipeline.md#precompute-map-and-plan) |
 | Lane review never sees a complexity or validation level | [Review pipeline](neuve/review-pipeline.md#assess-and-lane-review) |

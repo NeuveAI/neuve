@@ -20,7 +20,7 @@ Use one admission interface in the harness, Ace and the CLI. Keep differences in
 
 ## Decision
 
-The control plane uses the [shared schemas](0011-zod-schemas.md). Channel documents own chats and plans, Records owns durable review work, and the engine owns live grants.
+The control plane uses the [shared schemas](0011-zod-schemas.md). Channel documents own chats and plans. Records owns durable review work. The engine holds only live grants. After a restart, clients declare their grants again so the engine can rebuild its state without a durable store.
 
 ### The entities
 
@@ -30,9 +30,9 @@ The control plane uses the [shared schemas](0011-zod-schemas.md). Channel docume
 | **Coordinator** | The planning chat: the chat that drafted the plan and messages its agents; the host starts them, and a person stops them | Not a type of its own: the build's `chat` names it | Channel documents | `ChatId` | `AgentState` |
 | **Agent** | A chat the host started for an approved plan | `BuildAgent` and its `Chat`. In Records, proposed: an actor whose `parentActor` is the coordinator's, once the sessions link registers Ace's chats | Channel documents hold it; Records reads it after the run, from the channel's session dump | The build's id (`buildId(chat, hash)`) with the agent's role and part, which names one `ChatId`. In Records, its fingerprint (0009) | `running`, **`queued`** (new), `waiting`, `done`, `failed`, `stopped` |
 | **Job** | One piece of heavy work | A Records job when an event enqueues it; a budget `Request` when its caller is present | Records for durable jobs; the engine for live ones | Its idempotency key (0016): the operation, its version and its inputs | Records' states: `waiting`, `delayed`, `active`, `completed`, and `failed` with its cause |
-| **Process** | The OS processes a running job starts | The child that inherits the grant's descriptor, in its own process group (the budget's bound at every spawn: row MB8 of the machine budget proposal) | The starter, which ends it when its scope closes (0017). The engine sees only the grant | The grant's connection | Alive while the grant is open |
+| **Process** | The OS processes a running job starts | Each child inherits the grant's descriptor and starts in its own process group | The starter, which ends it when its scope closes (0017). The engine sees only the grant | The grant's connection | Alive while the grant is open |
 | **Resource** | What a job draws on | `Request.resource`: `cpu` permits and `provider` calls. New: a `pool` with a name and a count | Engine | Its kind, and a pool's name | — |
-| **Cap** | How much of a resource may run at once | The scheduler's sizes, from the machine (the budget's default size: row MB2 of the machine budget proposal) | Engine | One per resource | — |
+| **Cap** | How much of a resource may run at once | The scheduler derives the default size from the machine | Engine | One per resource | — |
 | **Owner** | Whom a job is for | `Request.owner`, a flat string of up to 128 characters | Engine (live) | A path of existing ids (below) | Ends when its starter ends |
 
 **One job, not two.** The word and the states are Records' own. A job is durable when an event enqueues it, as today, and live when its caller is present and waiting. A live job is `active` only while it holds a grant; a durable job stays `active` while its slot runs it. A `failed` job carries its cause, as Records keeps `last_error`: `reaped` when its owner ended, and `cancelled` when no subscriber still wants it (0016). On the wire it stays the budget's `Request` and `Grant`.
