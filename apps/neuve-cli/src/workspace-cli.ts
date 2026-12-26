@@ -12,6 +12,7 @@ import { nativeReviewCallbacks } from "./workspace-native-review";
 import { rearmWaitingReviews } from "./review-worker";
 import { RELEASE_BUILD } from "./cli-version.ts";
 import { requireInstalledAce } from "./installed-ace.ts";
+import { restartOnAceUpgrade } from "./workspace-upgrade.ts";
 import { workspaceNativeSources } from "./workspace-native-sources.ts";
 import { routeHostModels, routeModelRef } from "./workspace-models.ts";
 import { hostedAccess } from "./hosted-access.ts";
@@ -167,6 +168,7 @@ async function workspace(args: readonly string[]): Promise<number> {
     RELEASE_BUILD && compiledWithoutSource
       ? await requireInstalledAce()
       : undefined;
+  const launchEnvironment = installed ? { ...process.env } : undefined;
   const useProfileCheckout = !RELEASE_BUILD && compiledWithoutSource;
   if (useProfileCheckout && values.profile === "local")
     throw new CliFailure(
@@ -300,6 +302,7 @@ async function workspace(args: readonly string[]): Promise<number> {
   const abort = new AbortController();
   let host: Host | undefined;
   let coding: Awaited<ReturnType<typeof serveCodingUi>> | undefined;
+  let restart: (() => void) | undefined;
   let stopping = false;
   let failure: unknown;
   let release: () => void = () => {};
@@ -312,8 +315,11 @@ async function workspace(args: readonly string[]): Promise<number> {
     abort.abort();
     release();
   };
-  const onSignal = () => stop();
-  const onInputEnd = () => stop();
+  const onSignal = () => {
+    restart = undefined;
+    stop();
+  };
+  const onInputEnd = onSignal;
   const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
   for (const signal of signals) process.on(signal, onSignal);
   if (!values.hosted && !process.stdin.isTTY) {
@@ -773,6 +779,27 @@ async function workspace(args: readonly string[]): Promise<number> {
     } else {
       await openPersonal(startup.route);
     }
+    if (launchEnvironment && host && !stopping) {
+      // A port chosen by the OS is now the address the browser and CLI are using.
+      const options = {
+        ...values,
+        port: String(host.port),
+        ...(coding &&
+          webPort === 0 && { "web-port": new URL(coding.url).port }),
+      };
+      const flags = Object.entries(options).flatMap(([key, value]) =>
+        value === true ? [`--${key}`] : [`--${key}=${value}`],
+      );
+      restartOnAceUpgrade(
+        ["workspace", ...flags],
+        (replace) => {
+          restart = replace;
+          stop();
+        },
+        launchEnvironment,
+        abort.signal,
+      );
+    }
     await done;
   } catch (error) {
     if (!stopping || failure !== undefined) failure ??= error;
@@ -800,5 +827,6 @@ async function workspace(args: readonly string[]): Promise<number> {
     writeSync(2, `neuve workspace: ${message(failure)}\n`);
     return 1;
   }
+  restart?.();
   return 0;
 }

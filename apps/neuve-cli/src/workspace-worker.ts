@@ -1,3 +1,6 @@
+import { configureRuntime } from "@ace/host/runtime-hooks";
+import { CLI_VERSION, RELEASE_BUILD } from "./cli-version.ts";
+import { restartOnAceUpgrade } from "./workspace-upgrade.ts";
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync, writeSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -693,6 +696,15 @@ export async function runWorkspaceWorker(): Promise<number> {
       profile,
       source === undefined ? {} : { checkout: source },
     );
+    if (RELEASE_BUILD && source === undefined) {
+      // A detached worker can outlive the launcher that stamped its configuration.
+      configuration.build = { version: CLI_VERSION, release: true };
+      process.env[CONFIG_VARIABLE] = JSON.stringify(configuration);
+      const args = process.argv.slice(2);
+      configureRuntime({
+        onUpgrade: (restart) => restartOnAceUpgrade(args, restart),
+      });
+    }
     await runWorker(workspaceWorkerSetup(storage, configuration));
     return 0;
   } catch (error) {
