@@ -55,7 +55,7 @@ test("a limit whose reset has passed is not drawn, and a live one is", async () 
 // Why: an account with no folder of its own must not read as signed in through "not this account".
 // The card names where the sign-in comes from instead.
 test("a sign-in from outside Claude Code's login names its source", async () => {
-	const { accountDescription } = await import("../src/accounts-copy");
+	const { accountDescription } = await import("@neuve/runtime/account-wording");
 	const signedIn = { state: "signed-in", sourceMatchesAccount: false } as const;
 	expect(
 		accountDescription("claude-subscription", { ...signedIn, credentialSource: "environment" }),

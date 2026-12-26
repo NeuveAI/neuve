@@ -8,6 +8,7 @@ import { publish, useDetails } from "../details";
 import { useGit } from "../git";
 import { host } from "../host";
 import { hosted } from "../hosted";
+import { Note } from "./note";
 
 type Props = { channel: Listing; chat: number; user: string; active: boolean };
 
@@ -75,14 +76,6 @@ function subscribe(listener: () => void) {
 		window.removeEventListener("focus", listener);
 		window.removeEventListener("blur", listener);
 	};
-}
-
-function Note({ children }: { children: string }) {
-	return (
-		<section className="grid h-full min-h-0 place-items-center bg-background px-4 text-center text-sm text-muted-foreground">
-			{children}
-		</section>
-	);
 }
 
 /** The chat's changes, polled while the tab is visible and the window focused. */

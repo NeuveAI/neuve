@@ -1,6 +1,6 @@
 import { atom } from "jotai"
 import type { AccountStatus } from "@neuve/runtime/status"
-import { accountsCopy } from "./accounts-copy"
+import { accountsCopy } from "@neuve/runtime/account-wording"
 
 /** Undefined until the stream has spoken. An empty set is an authoritative update. */
 export const accountsAtom = atom<readonly AccountStatus[] | undefined>(

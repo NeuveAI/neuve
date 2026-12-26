@@ -27,7 +27,7 @@ import { fixture, KINDS } from "./approval.fixtures";
 import { agentAuthor, agentAuthors, agentName, buildCards, planDetails } from "./build-card";
 import { Question } from "./question";
 import { publish } from "./details";
-import { CHAT, Layout } from "./layout/layout";
+import { type Asked, CHAT, Layout } from "./layout/layout";
 import { WorkLog } from "./panels/work-log";
 import { planCards } from "./plan-card";
 import { withCards } from "./review-card";
@@ -513,7 +513,7 @@ const LAYOUT = "build-harness";
 function Tabs() {
 	let [builds, setBuilds] = useState<Build[]>([]);
 	let [messages, setMessages] = useState<WorkMessage[]>([]);
-	let opener = useRef<(chat?: number) => void>(undefined);
+	let opener = useRef<(tab: Asked) => void>(undefined);
 	useEffect(() => publish(LAYOUT, { builds: { list: builds, messages } }), [builds, messages]);
 	let work = builds.length
 		? builds.reduce((sum, value) => sum + value.agents.length, 0) + messages.length
@@ -546,10 +546,10 @@ function Tabs() {
 					chat={1}
 					terminals={false}
 					work={work}
-					workOpener={opener}
+					opener={opener}
 					render={(data, uid, _, update) => {
 						if (uid === CHAT) {
-							return <Chat builds={builds} onOpen={(chat) => opener.current?.(chat)} />;
+							return <Chat builds={builds} onOpen={(chat) => opener.current?.({ type: "work", chat })} />;
 						}
 						if (data.type !== "work") return null;
 						return (

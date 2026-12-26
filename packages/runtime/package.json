@@ -13,6 +13,10 @@
       "types": "./.types/src/account.d.ts",
       "default": "./src/account.ts"
     },
+    "./account-wording": {
+      "types": "./.types/src/account-wording.d.ts",
+      "default": "./src/account-wording.ts"
+    },
     "./allowance": {
       "types": "./.types/src/allowance.d.ts",
       "default": "./src/allowance.ts"
