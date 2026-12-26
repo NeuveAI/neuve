@@ -170,7 +170,8 @@ export function UpdateSettings() {
 						<Switch
 							aria-labelledby="automatic-updates-label"
 							checked={update.automatic}
-							disabled={acting || update.needsRecovery}
+							disabled={update.needsRecovery}
+							readOnly={acting}
 							onCheckedChange={(value) => void act({ op: "automatic", value })}
 						/>
 					</Row>

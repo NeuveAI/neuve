@@ -33,6 +33,8 @@ const queued = z.object({
 const base = { chat: id };
 const message = { ...base, entry: id, at: z.number(), text };
 
+const label = text.regex(PERSON_LABEL).optional();
+const closed = { kind: z.literal("closed"), at: z.number().optional() };
 const approvalRequest = {
 	requestId: ApprovalAnswerSchema.shape.requestId,
 	callId: z.string().min(1),
@@ -45,15 +47,14 @@ const approvalRequest = {
 		z.strictObject({
 			kind: z.literal("answered"),
 			by: text,
+			label,
 			at: z.number(),
 			decision: ApprovalAnswerSchema.shape.decision,
 		}),
 		z.discriminatedUnion("reason", [
-			z.strictObject({
-				kind: z.literal("closed"),
-				reason: z.enum(["turn-ended", "runtime-resolved", "stopped", "restarted"]),
-			}),
-			z.strictObject({ kind: z.literal("closed"), reason: z.literal("message"), by: text }),
+			z.strictObject({ ...closed, reason: z.enum(["turn-ended", "runtime-resolved", "restarted"]) }),
+			z.strictObject({ ...closed, reason: z.literal("stopped"), by: text.optional(), label }),
+			z.strictObject({ ...closed, reason: z.literal("message"), by: text, label }),
 		]),
 	]),
 };
@@ -231,8 +232,9 @@ export const EventSchema = z.discriminatedUnion("kind", [
 	z.object({
 		kind: z.literal("message"),
 		...message,
+		turn: id.optional(),
 		author: text,
-		label: text.regex(PERSON_LABEL).optional(),
+		label,
 		images,
 		files,
 		invoked: z.boolean(),
@@ -251,6 +253,7 @@ export const EventSchema = z.discriminatedUnion("kind", [
 	z.object({
 		kind: z.literal("reply"),
 		...message,
+		turn: id.optional(),
 		model: text,
 		mode: ChatModeSchema.optional(),
 		error: text.optional(),
@@ -260,6 +263,7 @@ export const EventSchema = z.discriminatedUnion("kind", [
 	z.object({
 		kind: z.literal("tool"),
 		...base,
+		turn: id.optional(),
 		at: z.number(),
 		model: text,
 		call: text,
