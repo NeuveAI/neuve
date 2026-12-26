@@ -33,7 +33,7 @@ export const PendingModelDoc = defineDoc<ModelState>({
 	initial: () => ({}), checkpointWhen: () => true,
 });
 
-export const OwnerInputDoc = defineDoc<{ input?: { requestId: string; text: string } }>({
+export const OwnerInputDoc = defineDoc<{ input?: { requestId: string; text: string; localOwner?: true } }>({
 	kind: "neuve.model-owner-input", version: 1, scope: "conversation", history: "latest", fork: "initial",
 	initial: () => ({}),
 });
@@ -74,13 +74,17 @@ function routeOrThrow(decision: RouteDecision): ModelRef {
 const endpoint = (model: ModelRef | undefined) => model !== undefined && isEndpoint(model.provider);
 
 export async function ownerInput(tx: Tx, chat: ConversationId): Promise<string | undefined> {
+	return (await activeInput(tx, chat, true))?.text;
+}
+
+export async function activeInput(tx: Tx, chat: ConversationId, includeQueued = false) {
 	const { input } = await tx.doc(OwnerInputDoc, chat);
 	if (!input) return;
 	// The settings commit precedes submit. Only a submission Pi accepted can authorize a tool.
 	const submission = await tx.submissionByRequest(chat, input.requestId);
 	if (submission?.type !== "input") return;
 	const { run } = await tx.doc(LiveDoc, chat);
-	if (run && (submission.status === "queued" || run.inputs.includes(submission.id))) return input.text;
+	if (run && ((includeQueued && submission.status === "queued") || run.inputs.includes(submission.id))) return input;
 }
 
 export type ModelSettingsOptions = {

@@ -121,7 +121,10 @@ if (retirement) {
 }
 
 let reviewAdapter: ReturnType<typeof nativeReview> | undefined;
+const agents = process.env.NEUVE_TEST_MICROVM_RUNTIME === "kvm"
+	? (await import("../../neuve-cli/src/workspace-chat-runtime")).channelAgents() : undefined;
 await runWorker({
+	...(agents ? { neuve: { command: [], admit: () => agents.askAgent, holdsAgent: (_, chat) => agents.holdsAgent(chat) } } : {}),
  review(worker) { reviewAdapter = nativeReview(worker.sessionId); return reviewAdapter.review; },
 	async close({ worker, reads, context }) {
  reviewAdapter?.close();

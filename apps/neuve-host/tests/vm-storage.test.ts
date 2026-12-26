@@ -90,7 +90,7 @@ test("only new channels and forks follow the operator's saved mode and storage",
 	expect(catalog.read(plain.id).isolated).toBeUndefined();
 	start(false);
 	expect(await vmStorage()).toMatchObject({ enabled: true, available: false, bytes: null, budgetBytes: null });
-	await remove(next.id);
+	expect(await remove(next.id)).toBeUndefined();
 	expect(() => catalog.create(project)).toThrow("runtime is unavailable");
 	await configureVm({ op: "vm-configure", enabled: false });
 	await expect(configureVm({ op: "vm-configure", enabled: true })).rejects.toThrow("No microVM runtime");
@@ -287,7 +287,9 @@ test("deleting a channel on a lost drive saves sent work before releasing its bu
 	await writeFile(join(project, "draft"), "last sent");
 	git("add", "draft");
 	git("update-ref", refs.work, git("commit-tree", git("write-tree"), "-p", head, "-m", "draft"));
-	await remove(id);
+	const notice = await remove(id);
+	expect(notice).toContain(store);
+	expect(notice).toContain("did not send");
 	expect(catalog.owns(id)).toBe(false);
 	expect(git("show", `refs/neuve/snapshots/${agentName(id, 1, project)}:draft`)).toBe("last sent");
 	await expect(stat(clone)).rejects.toThrow();

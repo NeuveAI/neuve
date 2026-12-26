@@ -12,7 +12,7 @@ import { assertBranchPrefixAvailable } from "./catalog";
 import { computeSettings } from "./compute";
 import { config } from "./config";
 import * as directory from "./directory";
-import { config as host, LanesDirectory, separateDirectories } from "./host-config";
+import { config as host, LanesDirectory } from "./host-config";
 import { rejection } from "./http";
 import {
 	forget,
@@ -33,6 +33,7 @@ import { pluginOAuth, type PluginOAuth } from "./plugin-oauth";
 import { defaultModel, models, parseModel } from "./manage";
 import { canonical } from "./move";
 import {
+	DEFAULT_PROJECTS_FOLDER,
 	isModel,
 	lanePreferences,
 	preference,
@@ -42,7 +43,7 @@ import {
 	saveLanePreferences,
 	savePreference,
 } from "./preferences";
-import { git, inCheckout } from "./projects";
+import { checkLanesFolder, git } from "./projects";
 import type { Compute, Invite, PluginSettings, ProviderId, Settings } from "./protocol";
 import * as tailnet from "./tailnet";
 
@@ -299,7 +300,7 @@ function fullFolder(value: string, example: string): string {
 }
 
 export function setFolder(value: string): void {
-	saveFolder(fullFolder(value, "~/code"));
+	saveFolder(fullFolder(value, DEFAULT_PROJECTS_FOLDER));
 }
 
 export async function setLanePreferences({ lanesFolder, branchPrefix }: {
@@ -313,12 +314,7 @@ export async function setLanePreferences({ lanesFolder, branchPrefix }: {
 		const directory = LanesDirectory.safeParse(expanded);
 		if (!directory.success) throw new Error("Choose an existing directory for work lanes");
 		lanesFolder = directory.data;
-		if (!separateDirectories(lanesFolder, host.home)) {
-			throw new Error("Choose a lanes folder separate from the host's state folder");
-		}
-		if (await inCheckout(lanesFolder)) {
-			throw new Error("Choose a lanes folder outside Git checkouts");
-		}
+		await checkLanesFolder(lanesFolder);
 	}
 	if (branchPrefix && (!isBranchPrefix(branchPrefix)
 		|| (await git(host.home, ["check-ref-format", "--branch", branchPrefix])).status !== 0)) {

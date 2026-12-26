@@ -74,6 +74,7 @@ import { type Desktop, desktop, DESKTOP_EXTENSION } from "./desktop";
 import { HANDOFF, Handoffs } from "./handoffs";
 import { type Images, images } from "./images";
 import { ForeignLaneError, LanesDoc } from "./lanes";
+import { checkoutDrafts, laneSnapshots, planAssignments, registeredWorktree } from "./external-lanes";
 import { failure, type Log, logging, scoped } from "./log";
 import {
 	DeletionEntry,
@@ -88,6 +89,7 @@ import { metadata, MetadataDoc, validateName } from "./metadata";
 import { sameModel } from "./models";
 import { measuredContext, ModelSettings, OwnerInputDoc, PendingModelDoc, type ModelSelection, type ModelSettingsOptions } from "./model-settings";
 import { modelNamedByOwner, modelTool } from "./model-tool";
+import { storageTool, type ManageStorage } from "./storage-tool";
 import { Plans, PlansDoc, type PlanCommentReceipt, type PlanFiles, type PlansState } from "./plan";
 import {
 	changePlanComment, discardPlanCommentBatch, keepPlanComment, KEPT_PLAN_REPLIES_REASON, planCommentAnswers, planCommentBatch,
@@ -123,7 +125,7 @@ import type {
 	QueuedMessage,
 	Said,
 } from "./protocol";
-import { buildId, ChannelRefusal, MENTION, reservedBuildRequestId, reservedPlanRequestId, reservedReviewRequestId, ReviewFeedDefinition } from "./protocol";
+import { buildId, ChannelRefusal, MENTION, reservedBuildRequestId, reservedPlanRequestId, reservedReviewRequestId, ReviewFeedDefinition, STORAGE_TOOL } from "./protocol";
 import { queue, withdrawn } from "./queue";
 import * as room from "./room";
 import { exportSeed, importSeed, type Seed } from "./seed";
@@ -151,7 +153,11 @@ const LEGACY: Settings = { shared: true, desktop: true };
 /** Inactivity is measured in hours, so activity is published at most this often. */
 const ACTIVITY_INTERVAL = 5 * 60_000;
 
+/** Only the local gateway can attest to the origin of an owner action. */
+type ChannelRequest = Request & { localOwner?: true };
+
 export type Options = ModelSettingsOptions & {
+	manageStorage?: ManageStorage;
 	id: string;
 	name: string;
 	/** Existing and explicitly named channels keep their name until a requested rename. */
@@ -168,7 +174,7 @@ export type Options = ModelSettingsOptions & {
 	 * The lane a forked channel's root chat starts in, recorded only in the commit that creates the
 	 * root chat, so reopening never moves a chat that has since switched lanes.
 	 */
-	lane?: { name: string; path: string; base: string };
+	lane?: { name: string; path: string; base: string; hostCreated?: boolean };
 	/**
 	 * For a copy restored into another project: every chat moves to the project checkout and the
 	 * original's lanes, which are worktrees of the original project, are forgotten before work resumes.
@@ -283,6 +289,8 @@ export class Channel {
 	#feed?: Awaited<ReturnType<NonNullable<Options["feed"]>>>;
 	#backgroundTasks = new Set<Promise<void>>();
 	#admissions = new Map<ChatId, Promise<unknown>>();
+	// Only a dormant worker’s checkout can be purged. Check its recovery refs once per opening.
+	#checkedLanes = new Set<string>();
 	#changingModes = new Map<ChatId, Promise<unknown>>();
 	#listeners = new Set<Listener>();
 	/** Chats with a captioning pass in progress; `true` when another pass must follow it. */
@@ -389,6 +397,7 @@ export class Channel {
 			(tx, chat, requested) => modelNamedByOwner(tx, chat, requested, modelSettings),
 			questions.extension,
 		));
+		if (options.manageStorage) registry.install(storageTool(options.manageStorage, approvals, () => !channel.#settings.shared));
 		registry.install(modelTool(modelSettings, async (tx, from, role, part) => {
 			if (role === "main") return part === undefined
 				? { chat: ROOT_CONVERSATION_ID }
@@ -519,7 +528,8 @@ export class Channel {
 			...(lane
 				? {
 					init: async (tx, chat) => {
-						(await tx.doc(LanesDoc)).lanes[lane.name] = { chat, path: lane.path, base: lane.base };
+						const { name, hostCreated, ...assigned } = lane;
+						(await tx.doc(LanesDoc)).lanes[name] = { chat, ...assigned, ...(hostCreated && { hostCreated }) };
 					},
 				}
 				: {}),
@@ -766,7 +776,7 @@ export class Channel {
 	get recovered(): Promise<void> | undefined { return this.#resuming; }
 
 	/** Runs a client request, logging its outcome with the caller's `trace` id. */
-	async handle(request: Request, send: Send, trace?: string): Promise<unknown> {
+	async handle(request: ChannelRequest, send: Send, trace?: string): Promise<unknown> {
 		if (this.#closed) throw new Error("The channel is shutting down");
 		const start = Date.now();
 		const fields = {
@@ -794,7 +804,7 @@ export class Channel {
 		}
 	}
 
-	async #handle(request: Request, send: Send): Promise<unknown> {
+	async #handle(request: ChannelRequest, send: Send): Promise<unknown> {
 		switch (request.op) {
 			case "info":
 				return this.info();
@@ -1524,7 +1534,7 @@ export class Channel {
 		}
 	}
 
-	#ask(request: Extract<Request, { op: "ask" }>) {
+	#ask(request: Extract<ChannelRequest, { op: "ask" }>) {
 		this.#clientRequestId(request.requestId);
 		return this.#admitted(request.chat, settled => this.#admit(request, settled));
 	}
@@ -1641,7 +1651,7 @@ export class Channel {
 		return this.#submit(handle, input, selection, ownerText, callContext);
 	}
 
-	async #submit(handle: Pick<ConversationHandle, "id" | "submit">, input: InputSubmissionDraft, selection: ModelSelection, ownerText: string | undefined, callContext: Context): Promise<Submission> {
+	async #submit(handle: Pick<ConversationHandle, "id" | "submit">, input: InputSubmissionDraft, selection: ModelSelection, ownerText: string | undefined, callContext: Context, localOwner = false): Promise<Submission> {
 		const chat = handle.id;
 		const requestId = input.requestId ?? (ownerText === undefined ? undefined : crypto.randomUUID());
 		const undo = await this.#harness.commit(async tx => {
@@ -1661,7 +1671,7 @@ export class Channel {
 			const selected = { model: agent.model && { ...agent.model }, effort: agent.thinkingLevel };
 			const applied = { model: change.pending?.model && { ...change.pending.model }, effort: change.pending?.effort };
 			const lastEntry = configured ? (await tx.scanEntries({ conversationId: chat }, 1)).items[0]?.id : undefined;
-			owner.input = ownerText !== undefined && requestId !== undefined ? { requestId, text: ownerText } : undefined;
+			owner.input = ownerText !== undefined && requestId !== undefined ? { requestId, text: ownerText, ...(localOwner && { localOwner: true as const }) } : undefined;
 			return async (tx: Tx) => {
 				if (requestId !== undefined && await tx.submissionByRequest(chat, requestId)) return;
 				(await tx.doc(OwnerInputDoc, chat)).input = priorInput;
@@ -1695,7 +1705,7 @@ export class Channel {
 		}
 	}
 
-	async #admit(request: Extract<Request, { op: "ask" }>, settled: Promise<unknown>) {
+	async #admit(request: Extract<ChannelRequest, { op: "ask" }>, settled: Promise<unknown>) {
 		this.#author(request.author);
 		if (request.model !== undefined || request.effort !== undefined || request.automatic !== undefined) {
 			this.#maySelect(request.author);
@@ -1730,6 +1740,7 @@ export class Channel {
 		const ownerText = author === this.#options.owner ? text : undefined;
 		const submission = await this.#afterMentionStops(() => this.#invoke(conversation, {
 			bound, mode, attended, input, settled, selection: request, ownerText,
+			localOwner: !!request.localOwner && !!attended && !mention && !agents && conversation.id === ROOT_CONVERSATION_ID,
 		}));
 		return this.#messagePosted(submission);
 	}
@@ -1782,15 +1793,24 @@ export class Channel {
 		const lanes = (await this.#harness.snapshot(LanesDoc, callContext))?.lanes ?? {};
 		const recorded = lanes[name];
 		if (cwd !== this.#options.project) {
-			const [laneName, lane] = Object.entries(lanes).find(([, value]) => value.chat === chat && value.path === cwd) ?? [];
-			if (!laneName || !lane || (laneName === name && !lane.hostCreated)) return;
-			const exists = await this.#options.env(cwd).exists(cwd, callContext);
-			if (!exists.ok) throw exists.error;
-			if (exists.value) return;
-			if (laneName !== name) {
+			const laneName = Object.keys(lanes).find(key => lanes[key]!.chat === chat && lanes[key]!.path === cwd);
+			if (!laneName) return;
+			const lane = planAssignments(lanes, laneName.startsWith("build-") ? await this.#harness.snapshot(BuildsDoc, callContext) : undefined)[laneName]!;
+			const start = this.#options.lane;
+			const fork = start?.hostCreated && start.name === laneName && start.path === cwd;
+			if (laneName === name && !lane.hostCreated && !fork) return;
+			if (start?.name === laneName && start.path === cwd && !fork) return;
+			const branch = lane.planBranch ?? `${host.branches}/${laneName}`;
+			const drafts = this.#checkedLanes.has(cwd) ? undefined
+				: checkoutDrafts(laneSnapshots(laneName, branch), !!host.isolates);
+			if (await registeredWorktree(this.#options.env(this.#options.project), cwd, callContext, branch, drafts)) {
+				this.#checkedLanes.add(cwd);
+				return;
+			}
+			if (laneName !== name || fork) {
 				// Archive removed a lane the chat started; it comes back from its branch, with its saved work.
 				// The host refuses a folder it doesn't own, such as a worktree the channel was given.
-				const restored = await host.worktree(laneName, undefined, lane).catch(error => {
+				const restored = await host.worktree(laneName, undefined, fork ? { ...lane, hostCreated: true } : lane).catch(error => {
 					if (!(error instanceof ForeignLaneError)) throw error;
 					this.#log("warn", "chat.lane.kept", { chat, path: cwd, ...failure(error) });
 				});
@@ -1843,7 +1863,7 @@ export class Channel {
 
 	async #invoke(
 		conversation: Conversation,
-		{ bound, mode, attended, input, settled, selection, ownerText }: {
+		{ bound, mode, attended, input, settled, selection, ownerText, localOwner }: {
 			bound: ((tx: Tx) => Promise<void>) | undefined;
 			mode: ChatMode | undefined;
 			attended: boolean | undefined;
@@ -1851,6 +1871,7 @@ export class Channel {
 			settled: Promise<unknown>;
 			selection?: ModelSelection;
 			ownerText?: string | undefined;
+			localOwner?: boolean;
 		},
 		callContext = context,
 	): Promise<SubmissionId> {
@@ -1869,7 +1890,7 @@ export class Channel {
 			}
 			await this.#placeChatLane(chat, callContext);
 			submission = (await this.#approvals.admit(this.#harness, chat, attended, settled,
-				() => this.#submit(conversation, input, selection ?? {}, ownerText, callContext))).id;
+				() => this.#submit(conversation, input, selection ?? {}, ownerText, callContext, localOwner))).id;
 		} catch (error) {
 			if (modeChange) {
 				const { previous, pendingExit } = modeChange;
@@ -2156,6 +2177,8 @@ export class Channel {
 		const { people } = this.#options;
 		const messages = people ? view.messages.map(message => room.attributed(message, true)) : view.messages;
 		for (const segment of segments(messages, !!live?.run)) {
+			// Caption and recap models see tool status only. A declined storage request also completes successfully.
+			if (segment.groups.some(group => group.calls.some(call => call.name === STORAGE_TOOL))) continue;
 			for (const [index, group] of segment.groups.entries()) {
 				const key = group.calls[0]!.id;
 				if (!isStale(group, captions[key])) continue;

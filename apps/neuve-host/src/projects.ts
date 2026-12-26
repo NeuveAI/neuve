@@ -1,5 +1,5 @@
 import { SharedWork } from "@neuve/records-core/shared-work";
-import { gitArgs, type GitCommand } from "@ace/channel/git";
+import { gitArgs, type GitCommand, parseWorktrees } from "@ace/channel/git";
 import { randomUUID } from "node:crypto";
 import {
 	existsSync,
@@ -18,7 +18,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 import * as catalog from "./catalog";
 import { config } from "./config";
-import { config as host, inside, LanesDirectory } from "./host-config";
+import { config as host, ensureDefaultLanes, inside, LanesDirectory, separateDirectories } from "./host-config";
 import { lanePreferences } from "./preferences";
 import { clone, parse, remote, REMOTES } from "./github";
 import type { FolderListing, Project } from "./protocol";
@@ -64,26 +64,46 @@ export async function git(dir: string, args: GitCommand, config?: readonly strin
 	}
 }
 
+/** An offline checkout can still be listed under its original folder. */
+export const worktreeKey = (path: string) => realpath(path).catch(async () =>
+	join(await realpath(dirname(path)).catch(() => dirname(path)), basename(path)));
+
+/** Match protective claims to the directory on disk. A matching name or alias can block cleanup, never authorize it. */
+export function worktreeClaims(paths: Iterable<string>) {
+	const names = new Set(paths);
+	let index: Promise<Map<string, string>> | undefined;
+	return async (path: string) => {
+		if (!names.size) return;
+		if (names.has(path)) return path;
+		index ??= Promise.all(Array.from(names, async name => [await worktreeKey(name), name] as const)).then(entries => new Map(entries));
+		return (await index).get(await worktreeKey(path));
+	};
+}
+
+/** Git is the authority for the path, checked-out branch, and lock. Preserve paths containing newlines. */
+export async function gitWorktrees(project: string) {
+	const listed = await git(project, ["worktree", "list", "--porcelain", "-z"]);
+	if (listed.status !== 0) throw new Error(listed.stderr.trim() || "Could not read Git worktrees");
+	return Promise.all(parseWorktrees(listed.stdout).map(async row => ({ ...row, path: join(await worktreeKey(dirname(row.path)), basename(row.path)) })));
+}
+
 /** A channel's lanes in Git's worktree list: those in its lanes folder, and the worktree it was given. */
-export async function workLanes(project: string, folder: string | undefined, given?: { name: string; path: string }) {
+export async function workLanes(project: string, folder: string | undefined, given?: { name: string; path: string }, listed?: Awaited<ReturnType<typeof gitWorktrees>>) {
 	const parent = folder === undefined ? undefined : await realpath(folder).catch((error: NodeJS.ErrnoException) => {
 		if (error.code !== "ENOENT") throw error;
 	});
-	if (parent === undefined && !given) return [];
-	const listed = await git(project, ["worktree", "list", "--porcelain", "-z"]);
-	if (listed.status !== 0) throw new Error(listed.stderr.trim() || "Could not read Git worktrees");
-	return listed.stdout.split("\0\0").flatMap(block => {
-		const [worktree, ...fields] = block.split("\0");
-		if (!worktree?.startsWith("worktree ")) return [];
-		const path = worktree.slice("worktree ".length);
-		const lane = path === given?.path ? given : folder !== undefined && dirname(path) === parent ? { name: basename(path), path: join(folder, basename(path)) } : undefined;
-		if (!lane) return [];
-		return [{
-			...lane,
-			head: fields.find(field => field.startsWith("HEAD "))?.slice("HEAD ".length),
-			branch: fields.find(field => field.startsWith("branch refs/heads/"))?.slice("branch refs/heads/".length),
-		}];
-	});
+	if (parent === undefined && !given && !listed) return [];
+	const location = parent ?? (folder && await worktreeKey(folder));
+	const assigned = given && await worktreeKey(given.path);
+	const lanes = [];
+	for (const { path, ...registration } of listed ?? await gitWorktrees(project)) {
+		if (given && path === assigned) lanes.push({ ...given, ...registration });
+		else if (folder && dirname(path) === location) {
+			const name = basename(path);
+			lanes.push({ name, path: join(folder, name), ...registration });
+		}
+	}
+	return lanes;
 }
 
 /**
@@ -166,6 +186,18 @@ export async function inCheckout(path: string) {
 	const { status } = await git(path, ["rev-parse", "--git-dir"]);
 	if (status === null) throw new Error("Git is unavailable. Check that the host can run Git, then try again.");
 	return status === 0;
+}
+
+export async function checkLanesFolder(path: string) {
+	if (!separateDirectories(path, host.home)) throw new Error("Choose a lanes folder separate from the host's state folder");
+	if (await inCheckout(path)) throw new Error("Choose a lanes folder outside Git checkouts");
+}
+
+/** A moved root must satisfy the same placement rules as a newly selected folder. */
+export async function prepareLaneRoot(root: string) {
+	ensureDefaultLanes(root);
+	const folder = LanesDirectory.safeParse(root);
+	if (folder.success && folder.data !== root) await checkLanesFolder(folder.data);
 }
 
 /** Pick an existing parent outside checkouts and other managed data. Only a new private child is used. */

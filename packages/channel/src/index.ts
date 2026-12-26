@@ -1,4 +1,5 @@
 export type { Directory } from "./agents";
+export { BuildsDoc } from "./build";
 export { Channel, type Options } from "./channel";
 export { failure, type Fields, type Level, type Log, scoped } from "./log";
 export { channelNameFromPrefix, validateName } from "./metadata";

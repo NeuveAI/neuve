@@ -226,6 +226,7 @@ test("only the local operator can browse and manage hosted storage, and pausing 
 	const owner = await browser(origin, signIn("user-100", "alice", true).cookie);
 	const guest = await browser(origin, signIn("user-200", "bob").cookie);
 	const read = { op: "vm-storage" };
+	const trees = { op: "worktree-storage" };
 	const pause = { op: "vm-configure", enabled: false, budgetBytes: 12345 };
 	const folders = { op: "folders", path: root };
 	const pick = { op: "folder-pick", path: root };
@@ -239,7 +240,7 @@ test("only the local operator can browse and manage hosted storage, and pausing 
 	});
 	try {
 		for (const person of [owner, guest]) {
-			for (const request of [read, folders, pick, pause, purge, {op: "directory-storage", folder: root}]) {
+			for (const request of [read, trees, folders, pick, pause, purge, { ...purge, op: "worktree-cleanup" }, {op: "directory-storage", folder: root}]) {
 				expect(await person.send(request)).toMatchObject({ ok: false, error: "This action is unavailable in the hosted workspace." });
 			}
 		}
@@ -251,6 +252,7 @@ test("only the local operator can browse and manage hosted storage, and pausing 
 		dialog.mockRestore();
 	}
 	expect(await operator.value<VmStorage>(read)).toMatchObject({ hosted: true, enabled: true, guests: [], bytes: 0 });
+	expect(await operator.value(trees)).toMatchObject({ worktrees: [] });
 	const create = { op: "create", project: "workspace", name: "shared" };
 	const { id } = await owner.value<Listing>(create);
 	const channel = (request: object) => ({ op: "channel", channel: id, request });

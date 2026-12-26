@@ -9,9 +9,9 @@ import {
 import { z } from "zod";
 import type { Channel } from "./channel";
 import type { Admission } from "./extensions";
-import type { WorktreeSource } from "./external-lanes";
+import type { RecordedWorktree, WorktreeSource } from "./external-lanes";
 import { forkPoint, type GitCommand } from "./git";
-import { LanesDoc } from "./lanes";
+import { LanesDoc, laneSnapshots } from "./lanes";
 import { failure, type Log } from "./log";
 import { PendingModelDoc } from "./model-settings";
 import { checkedPlanText, findPlan, PlansDoc, type StoredPlan } from "./plan";
@@ -29,7 +29,7 @@ export type BuildHost = {
 	paused?(): boolean;
 	share<T>(key: string, run: () => Promise<T>): Promise<T>;
 	worktree(...args:
-		| [name: string, source?: WorktreeSource, recorded?: { path: string; base?: string }]
+		| [name: string, source?: WorktreeSource, recorded?: RecordedWorktree]
 		| [placement: { chat: ConversationId; recorded?: { path: string; base?: string } }]
 	): Promise<Worktree>;
 	git(dir: string, args: GitCommand, config?: readonly string[]): Promise<GitResult>;
@@ -55,6 +55,7 @@ export type BuildHost = {
 	pulls?: {
 		repo: string;
 		gh(args: string[], body?: string): Promise<string>;
+		prune(path: string, branch: string): Promise<GitResult>;
 		git(args: GitCommand): Promise<GitResult>;
 	};
 	query?: {
@@ -761,32 +762,48 @@ export class Builds {
 			for (const { lane, worktree, chat } of lanes) {
 				if (!worktree) continue;
 				const { path, branch } = worktree;
+				const holder = (await this.harness.snapshot(LanesDoc, context))?.lanes[lane];
+				if (holder && (holder.chat !== chat || holder.path !== path)) {
+					this.log("warn", "build.lane.kept", { branch, path, reason: "The lane has changed hands." });
+					continue;
+				}
 				const ref = `refs/heads/${branch}`;
 				const tip = await git(["rev-parse", "--verify", ref]);
 				if (isolates) {
-					// An isolated lane is only a branch; it goes once the merge holds all of it and its isolate left nothing behind.
 					if (chat === undefined || !torn.has(chat) || tip.status !== 0) continue;
 					if ((await git(["merge-base", "--is-ancestor", tip.stdout.trim(), head])).status !== 0) {
 						this.log("warn", "build.lane.kept", { branch, path, reason: "The lane branch holds commits the merge does not." });
 						continue;
 					}
-					if ((await git(["rev-parse", "--verify", "--quiet", `refs/neuve/snapshots/${branch}`])).status === 0) {
-						this.log("warn", "build.lane.kept", { branch, path, reason: "Its isolate's work waits in a snapshot of the lane." });
+				} else {
+					if (tip.status !== 0 || tip.stdout.trim() !== head) {
+						this.log("warn", "build.lane.kept", { branch, path, reason: tip.stderr.trim() || "The lane branch is at a different head." });
 						continue;
 					}
-				} else if (tip.status !== 0 || tip.stdout.trim() !== head) {
-					this.log("warn", "build.lane.kept", { branch, path, reason: tip.stderr.trim() || "The lane branch is at a different head." });
+					const removed = await commands.prune(path, branch);
+					if (removed.status !== 0) {
+						this.log("warn", "build.lane.kept", { branch, path, reason: removed.stderr.trim() || "Git did not remove the lane." });
+						continue;
+					}
+				}
+				// A checkout may have moved, or storage cleanup may have saved a draft before removing it.
+				const refs = Object.values(laneSnapshots(lane, branch)).filter(ref => ref !== undefined);
+				const listed = await git(["for-each-ref", "--format=%(refname) %(worktreepath)", ref, ...refs]);
+				if (listed.status !== 0 || listed.stdout.trim() !== ref) {
+					const reason = listed.status !== 0 ? "Could not check the lane's worktree and snapshots." : "The lane still has a worktree or a saved draft.";
+					this.log("warn", "build.lane.kept", { branch, path, reason });
 					continue;
 				}
-				const removed = isolates ? { status: 0, stdout: "", stderr: "" } : await git(["worktree", "remove", "--", path]);
-				const result = removed.status === 0 ? await git(["update-ref", "-d", ref, tip.stdout.trim()]) : removed;
+				const result = await git(["update-ref", "-d", ref, tip.stdout.trim()]);
 				if (result.status !== 0) {
 					this.log("warn", "build.lane.kept", { branch, path, reason: result.stderr.trim() || "Git did not complete the lane cleanup." });
 					continue;
 				}
 				await this.harness.commit(async tx => {
 					const { lanes } = await tx.doc(LanesDoc);
-					if (lanes[lane]?.chat === chat) delete lanes[lane];
+					if (lanes[lane]?.chat === chat && lanes[lane]?.path === path) delete lanes[lane];
+					const { starts } = (await tx.doc(BuildsDoc)).records[id]!;
+					for (const start of Object.values(starts)) if (start.lane === lane && start.worktree?.branch === branch) delete start.worktree;
 				}, context);
 				this.log("info", "build.lane.removed", { branch, path });
 			}

@@ -19,6 +19,7 @@ export function isModel(value: unknown): value is ModelRef {
 type LanePreferences = Pick<Settings, "lanesFolder" | "branchPrefix">;
 /** New channels' branches are `neuve/<channel>/<lane>` unless the person sets another prefix. */
 const DEFAULT_BRANCH_PREFIX = "neuve";
+export const DEFAULT_PROJECTS_FOLDER = "~/code";
 const vm = z.strictObject({
 	enabled: z.boolean().optional(),
 	store: z.string().min(1).optional(),
@@ -68,7 +69,7 @@ export function computePreference(): Compute | undefined {
 
 /** Kept as entered, with `~` unexpanded, so the app shows and suggests paths the way people type them. */
 export function folder(): string {
-	return saved().folder || "~/code";
+	return saved().folder || DEFAULT_PROJECTS_FOLDER;
 }
 
 export function lanePreferences(): LanePreferences {

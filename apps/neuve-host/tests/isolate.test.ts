@@ -15,7 +15,7 @@ import { images } from "../src/images";
 import { createHash } from "node:crypto";
 
 import { quote } from "@ace/channel/git";
-import { lanePlace } from "@ace/channel/external-lanes";
+import { buildWorktree, lanePlace } from "@ace/channel/external-lanes";
 import { readThrough } from "@ace/channel/workspace";
 
 import { repositoryOwner } from "../../../packages/harness/src/budget/owner.ts";
@@ -1989,6 +1989,41 @@ test("cleanup refuses a running or replaced guest, prunes only clean work and le
 		await rm(lane.path, { recursive: true });
 		expect((await env.exec("git status --short", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 		await set.close();
+	});
+});
+
+test.each(["teardown", "last send", "other folder", "newer commit"])("a plan leaving its sandbox restores only its own draft (%s)", async state => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git, mirror } = await project(root, folder);
+		await writeFile(join(folder, "README.md"), "original\n");
+		git(folder, "add", "README.md");
+		git(folder, "commit", "-qm", "base");
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const name = "build-notes";
+		const lane = lanePlace(lanes, name);
+		git(folder, "branch", lane.branch);
+		const options = { root, channel: "c", project: folder, lanes, container, log };
+		const set = isolates({ ...options, door: { async arrived({ ref }) { git(folder, "fetch", "-q", mirror, `+${ref}:${ref}`); } } });
+		expect((await set.env(lane.path, 1).exec("echo edited > README.md && echo untracked > notes.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		await set.close();
+		if (state === "last send") expect((await teardown({ ...options, chat: 1, absent: true })).saved).toBe(true);
+		else expect(await teardown({ ...options, chat: 1 })).toEqual({});
+		const ref = `refs/neuve/snapshots/${lane.branch}`;
+		const saved = git(folder, "rev-parse", ref);
+		// The test container shares the host's filesystem. Only the guest has this clone.
+		await rm(lane.path, { recursive: true });
+		if (state === "newer commit") git(folder, "branch", "-f", lane.branch, git(folder, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "New work"));
+		const place = { ...lanes, lanes: state === "other folder" ? join(root, "other") : lanes.lanes, project: folder, env: (cwd: string) => new NodeExecutionEnv({ cwd }) };
+		const { path } = lanePlace(place, name);
+		await buildWorktree(place, name, BACKGROUND_CONTEXT, undefined, { path });
+		if (state === "other folder" || state === "newer commit") {
+			expect(git(path, "status", "--porcelain")).toBe("");
+			expect(git(folder, "rev-parse", ref)).toBe(saved);
+		} else {
+			expect(await readFile(join(path, "README.md"), "utf8")).toBe("edited\n");
+			expect(await readFile(join(path, "notes.txt"), "utf8")).toBe("untracked\n");
+			expect(git(folder, "for-each-ref", ref)).toBe("");
+		}
 	});
 });
 

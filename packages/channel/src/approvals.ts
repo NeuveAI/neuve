@@ -3,7 +3,7 @@ import type { Context } from "@earendil-works/chord";
 import type { SystemMessage } from "@earendil-works/pi-ai";
 import type { SessionPolicy } from "@neuve/runtime";
 import { AgentDoc, ToolTask, defineDoc, defineExtension, GenerationTask, hook, type ConversationId, type Harness } from "@earendil-works/pi-durable";
-import { ApprovalRequestsDefinition, ChannelRefusal, type ApprovalRequest, type ApprovalRequestsState, type ChannelPermissions, type Event, type Request } from "./protocol";
+import { ApprovalRequestsDefinition, ChannelRefusal, STORAGE_TOOL, type ApprovalRequest, type ApprovalRequestsState, type ChannelPermissions, type Event, type Request } from "./protocol";
 import type { PersonWaits } from "./questions";
 import { commandDecision } from "./permissions";
 import type { Log } from "./log";
@@ -87,7 +87,7 @@ export class Approvals {
 	#waiting = new Map<ConversationId, { ids: ReadonlySet<string>; wait: ReturnType<PersonWaits["listen"]>; dismiss: (author: string) => void }>();
 	#pending = new Set<Promise<void>>();
 	#admitting = new Map<ConversationId, Promise<unknown>>();
-	#commands = new Map<string, { chat: ConversationId; resolve(allowed: boolean): void }>();
+	#localRequests = new Map<string, { chat: ConversationId; ownerOnly: boolean; resolve(allowed: boolean): void }>();
 	#closing = false;
 	#stop?: (chat: ConversationId) => Promise<void>;
 	#send?: SendApprovalAnswer;
@@ -108,9 +108,13 @@ export class Approvals {
 		this.#send = send;
 	}
 
-	async answer(harness: Harness, chat: ConversationId, answer: ApprovalAnswer) {
+	async answer(harness: Harness, chat: ConversationId, answer: ApprovalAnswer & { localOwner?: true }) {
 		const { requestId, decision } = answer;
-		if (this.#commands.get(requestId)?.chat === chat) return openApproval(harness, chat, answer, true);
+		const pending = this.#localRequests.get(requestId);
+		if (pending?.chat === chat) {
+			if (pending.ownerOnly && !answer.localOwner) throw new Error("Only the local owner can answer this storage request.");
+			return openApproval(harness, chat, answer, true);
+		}
 		await openApproval(harness, chat, answer);
 		if (await this.#send?.(chat, { requestId, decision }, () => openApproval(harness, chat, answer, true))) return;
 		await openApproval(harness, chat, answer);
@@ -144,32 +148,38 @@ export class Approvals {
 					if (!unreadable) return skipped;
 					return skipped + " Ace could not read this command, so write the program name and arguments literally or run the inner command directly.";
 				}
-				return await this.#request(harness, chat, command, folder, call, signal)
+				return await this.#request(harness, chat, { command, folder }, call, signal)
 					? undefined : "The command was not allowed. Continue without it.";
 			},
 		};
 	}
 
+	confirmStorage(chat: ConversationId, message: string, callId: string, signal?: AbortSignal) {
+		return this.#request(this.channel().harness, chat, { message }, callId, signal);
+	}
+
 	/** A local tool and a runtime hook wait on the same recorded answer as a runtime request. */
-	async #request(harness: Harness, chat: ConversationId, command: string, folder: string, callId: string, signal?: AbortSignal) {
+	async #request(harness: Harness, chat: ConversationId, input: { command: string; folder: string } | { message: string }, callId: string, signal?: AbortSignal) {
 		const requestId = crypto.randomUUID();
 		const { promise, resolve } = Promise.withResolvers<boolean>();
 		const abort = () => resolve(false);
 		if (signal?.aborted || this.#closing) return false;
-		this.#commands.set(requestId, { chat, resolve });
+		this.#localRequests.set(requestId, { chat, ownerOnly: "message" in input, resolve });
 		signal?.addEventListener("abort", abort, { once: true });
 		try {
 			await harness.commit(async tx => {
 				const doc = await tx.doc(ApprovalRequestsDoc, chat);
 				doc.requests.push({
-					requestId, callId, work: "command", input: { command, folder },
-					asked: { kind: "command", command, folder }, openedAt: Date.now(), state: { kind: "open" },
+					requestId, callId, input, openedAt: Date.now(), state: { kind: "open" },
+					...("message" in input
+						? { toolName: STORAGE_TOOL, asked: { kind: "server-prompt", server: "Storage", ...input } as const }
+						: { work: "command" as const, asked: { kind: "command", ...input } as const }),
 				});
 			}, context);
 			return await promise;
 		} finally {
 			signal?.removeEventListener("abort", abort);
-			this.#commands.delete(requestId);
+			this.#localRequests.delete(requestId);
 			if (signal?.aborted || this.#closing) await harness.commit(async tx => {
 				const request = (await tx.doc(ApprovalRequestsDoc, chat)).requests.find(r => r.requestId === requestId);
 				if (request?.state.kind === "open") request.state = { kind: "closed", reason: "stopped" };
@@ -245,7 +255,7 @@ export class Approvals {
 	changed(harness: Harness, chat: ConversationId, value: ApprovalRequestsState | null) {
 		if (this.#closing) return;
 		for (const { requestId, state } of value?.requests ?? []) {
-			const pending = this.#commands.get(requestId);
+			const pending = this.#localRequests.get(requestId);
 			if (pending?.chat === chat && state.kind !== "open") pending.resolve(state.kind === "answered" && state.decision === "allow");
 		}
 		const ids = new Set(value?.requests.filter(request => request.state.kind === "open").map(request => request.requestId));
@@ -282,7 +292,7 @@ export class Approvals {
 
 	async close() {
 		this.#closing = true;
-		for (const pending of this.#commands.values()) pending.resolve(false);
+		for (const pending of this.#localRequests.values()) pending.resolve(false);
 		for (const { wait } of this.#waiting.values()) wait.stop();
 		this.#waiting.clear();
 		await Promise.allSettled(this.#pending);

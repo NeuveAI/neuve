@@ -25,6 +25,11 @@ type Terminal = {
 
 const terminals = new Map<string, Terminal>();
 
+/** A detached tab can still have a live shell in the channel's worktree. */
+export function hasTerminal(channel: string): boolean {
+	return [...terminals.values()].some(terminal => terminal.channel === channel);
+}
+
 /** Where a chat works on this host: its lane's worktree, or the project checkout. */
 async function cwd(channel: string, chat: number | undefined): Promise<string> {
 	const info = await request<ChannelInfo>(channel, { op: "info" });

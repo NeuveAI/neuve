@@ -80,8 +80,8 @@ async function command(argv: string[]) {
 
 const dockerDisk = z.object({ id: z.string().min(1), bytes: z.int().nonnegative(), stopped: z.string() });
 
-const allocated = async (path: string) => z.int().nonnegative().parse(Number((await command(["du", "-sk", path])).split(/\s/)[0]) * 1024);
-const diskKey = (...identity: unknown[]) => createHash("sha256").update(JSON.stringify(identity)).digest("hex");
+export const allocated = async (path: string) => z.int().nonnegative().parse(Number((await command(["du", "-sk", path])).split(/\s/)[0]) * 1024);
+export const diskKey = (...identity: unknown[]) => createHash("sha256").update(JSON.stringify(identity)).digest("hex");
 
 /** Count allocated disk blocks, never the capacity advertised by a sparse disk. */
 async function measure(record: catalog.Listing, name: string, containers?: string) {
@@ -215,7 +215,7 @@ export async function prepareVmRemoval(record: catalog.Listing) {
 		const { disks, problem } = await scan([record], true);
 		if (problem) throw new Error(`Could not verify this channel’s sandbox storage. ${problem}`);
 		if (disks.some(d => d.guest.state === "kept")) {
-			throw new Error("A lost sandbox left files behind. Move them to safety before deleting the channel. Find them in General → Sandboxes → Manage.");
+			throw new Error("A lost sandbox left files behind. Move them to safety before deleting the channel. Find them in General → Storage → Manage storage.");
 		}
 	}
 	return { absent, abandon: true };
@@ -260,13 +260,13 @@ export async function vmStorage(created?: string): Promise<VmStorage> {
 /** Unlimited workspaces do no accounting on the execution path. Recovery is never subject to a budget. */
 export async function checkVmStorage(created?: string) {
 	const { enabled, budgetBytes } = vmPreferences();
-	if (config.hosted && enabled === false) throw new StorageRefusal("Sandboxes are paused. The owner can turn them back on in General.");
+	if (config.hosted && enabled === false) throw new StorageRefusal("Sandboxes are paused. The owner can turn them back on in General → Storage.");
 	if (!budgetBytes) return;
 	const { bytes } = await vmStorage(created);
 	if (bytes === null || bytes > budgetBytes || (!created && bytes === budgetBytes)) {
 		log("warn", "vm.budget.refused", { bytes, budgetBytes, created: !!created });
-		throw new StorageRefusal(bytes === null ? "Cannot verify the sandbox budget. The owner can check usage in General."
-			: "The sandbox budget is full. The owner can free up space or raise it in General.");
+		throw new StorageRefusal(bytes === null ? "Cannot verify the sandbox budget. The owner can check usage in General → Storage."
+			: "The sandbox budget is full. The owner can free up space or raise it in General → Storage.");
 	}
 }
 

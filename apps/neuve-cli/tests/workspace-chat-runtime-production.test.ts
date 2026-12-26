@@ -92,7 +92,10 @@ import {
   hostBudget,
   localBudget,
 } from "../../../packages/harness/src/budget/local.ts";
-import { until as waitForChannel } from "../../../packages/channel/tests/helpers.ts";
+import {
+  git,
+  until as waitForChannel,
+} from "../../../packages/channel/tests/helpers.ts";
 
 // The host's config is one object for the whole test process, and other test files fill it too:
 // each test here replaces every field rather than merging into what an earlier file left.
@@ -127,8 +130,8 @@ const MarkerEvent = z.discriminatedUnion("type", [
 ]);
 const markerEvents = (path: string) =>
   readFileSync(path, "utf8")
-    .trim()
     .split("\n")
+    .slice(0, -1)
     .map((line) => MarkerEvent.parse(JSON.parse(line)));
 
 function temporary() {
@@ -319,6 +322,8 @@ for (const [end, name] of [
           expect(await budget.jobs()).toEqual([]);
           return;
         }
+        git(at.root, "init", "-q", "-b", "main");
+        git(at.root, "commit", "-q", "--allow-empty", "-m", "base");
         const model = { provider: "claude", modelId: "default" };
         const logs: { event: string; chat: unknown }[] = [];
         const opened = await Channel.open({
@@ -346,7 +351,8 @@ for (const [end, name] of [
               const branch =
                 typeof lane === "string" ? lane : `chat-${lane.chat}`;
               const path = join(at.root, branch);
-              mkdirSync(path, { recursive: true });
+              if (!existsSync(path))
+                git(at.root, "worktree", "add", "-q", "-b", branch, path);
               return { path, branch, base: "main" };
             },
             git: async () => {

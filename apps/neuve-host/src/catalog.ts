@@ -13,7 +13,7 @@ import {
 import { userInfo } from "node:os";
 import { join } from "node:path";
 
-import { channelNameFromPrefix, type Metadata, type ModelRef, type PlanSummary, type RunEnd, type Said, validateName } from "@ace/channel";
+import { channelNameFromPrefix, type Metadata, type ModelRef, type Options, type PlanSummary, type RunEnd, type Said, validateName } from "@ace/channel";
 import { gitArgs } from "@ace/channel/git";
 import { Starter } from "@neuve/records-core/capture";
 
@@ -51,9 +51,9 @@ export type Listing = {
 	/** An external VM store belongs to the channel until its last guest is removed. */
 	vmStore?: string;
 	model?: ModelRef;
-	/** A fork's starting lane, which its root chat records only when its pi state is created. */
-	lane?: { name: string; path: string; base: string };
-	/** Only worktrees the host provisioned for chat admission; archive may remove these folders. */
+	/** Only a starting worktree created by the host can be removed and restored. */
+	lane?: Options["lane"];
+	/** Verified host checkouts, including older named lanes that need to return after cleanup. */
 	chatLanes?: Record<string, { path: string; branch: string; base: string }>;
 	created: number;
 	/** When the transcript last grew; channels from older builds have none until they next do. */
@@ -211,10 +211,15 @@ function lanePrefix(project: string, name: string, branchPrefix: string, channel
 	if (existsSync(join(project, ".git"))) {
 		const env = { ...process.env };
 		for (const key of Starter.GIT_LOCAL) delete env[key];
-		const args = gitArgs(["for-each-ref", "--format=%(refname:lstrip=2)", `refs/heads/${branchPrefix}`]);
+		// A deleted channel can still have a saved draft after its branch is gone.
+		const roots = ["refs/heads", "refs/neuve/snapshots", "refs/neuve/host-snapshots"];
+		const args = gitArgs(["for-each-ref", "--format=%(refname)", ...roots.map(root => `${root}/${branchPrefix}`)]);
 		const refs = Bun.spawnSync(["git", "-C", project, ...args], { env });
 		if (!refs.success) throw new Error(refs.stderr.toString().trim() || "Could not read the project's Git branches.");
-		for (const ref of refs.stdout.toString().trimEnd().split("\n")) {
+		for (const full of refs.stdout.toString().trimEnd().split("\n")) {
+			const root = roots.find(root => full.startsWith(root + "/"));
+			if (!root) continue;
+			const ref = full.slice(root.length + 1);
 			if (namespace && ref === branchPrefix) {
 				throw new Error(`The project already has a branch named like that branch prefix. ${settings}`);
 			}
@@ -346,6 +351,11 @@ export function read(id: string): Listing {
 			`Channel ${id} uses catalog version ${record.version}. Open it with a compatible Neuve build.`,
 		);
 	}
+	// Before forks recorded ownership, only the host could create a starting checkout in a new channel's private folder.
+	if (record.lane && record.lane.hostCreated === undefined) {
+		const { lanes, base } = paths(record);
+		record.lane.hostCreated = record.lane.path === join(lanes ?? join(base, "lanes"), record.lane.name);
+	}
 	if (record.version === 2) return record as Listing;
 	// Older channels retain both their chosen name and their existing lane branch prefix.
 	return { ...record, version: 2, prefix: record.name, named: true };
@@ -408,9 +418,18 @@ function records(): Listing[] {
 		.map(read);
 }
 
-/** This tailnet's channels; the others stay on disk untouched. */
+const listed = (all: Listing[]) => all.filter(isListed).sort((a, b) => a.created - b.created);
+
+/** Only the channels visible to the current host. */
 export function list(): Listing[] {
-	return records().filter(isListed).sort((a, b) => a.created - b.created);
+	return listed(records());
+}
+
+/** Hidden channels protect their folders without contributing rows to storage management. */
+export function storageChannels() {
+	const all = records();
+	const supplied = new Set(all.flatMap(record => record.lane && !record.lane.hostCreated ? [record.project, record.lane.path] : [record.project]));
+	return { records: listed(all), supplied };
 }
 
 /** Resolve a channel by ID or name. */

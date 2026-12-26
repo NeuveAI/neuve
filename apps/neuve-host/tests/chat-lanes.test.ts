@@ -1,24 +1,35 @@
 import "./fixtures/memory-secrets";
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { afterEach, expect, onTestFinished, spyOn, test } from "bun:test";
+import { hostBudget } from "../../../packages/harness/src/budget/local";
 import { existsSync, readdirSync, writeFileSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import type { Changes, ChannelInfo, Event } from "@ace/channel/protocol";
+import { RequestSchema } from "@ace/channel/parse";
 import * as catalog from "../src/catalog";
+import { forkLane } from "../src/fork-origin";
+import * as keys from "../src/keys";
+import * as workspaces from "../src/lane-workspace";
+import { pruneMerged } from "../src/worktree-storage";
+import * as projects from "../src/projects";
+import * as tailnet from "../src/tailnet";
 import { assign } from "../src/channel-create";
 import { Connection } from "../src/client";
 import * as compute from "../src/compute";
 import { config as ace } from "../src/config";
-import { config, configure, bindConfiguredCatalog, CONFIG_VARIABLE } from "../src/host-config";
-import { archive, kill, leaveIsolates, remove } from "../src/manage";
+import { config, configure, bindConfiguredCatalog, CONFIG_VARIABLE, ensureDefaultLanes } from "../src/host-config";
+import { archive, cleanupVms, kill, leaveIsolates, remove } from "../src/manage";
 import { open as openLog } from "../src/log";
 import { move, targets } from "../src/move";
 import { lanePreferences, saveCompute, saveLanePreferences } from "../src/preferences";
+import { configureVm, vmStorage } from "../src/vm-storage";
 import { GatewayClient } from "../src/private-gateway-client";
-import type { Settings } from "../src/protocol";
-import { chatRefs, isolateName, leftBehind } from "../src/isolate";
+import type { Settings, WorktreeStorage, WorktreeCleanup } from "../src/protocol";
+import { dispatchGateway } from "../src/gateway-extensions";
+import { HostRequestSchema } from "../src/parse";
+import { agentName, chatRefs, isolateName, leftBehind } from "../src/isolate";
 import { nativeHandoff, validateNative } from "../src/review";
 import { validatePath } from "../src/review-projects";
 import { configureRuntime } from "../src/runtime-hooks";
@@ -27,7 +38,9 @@ import * as workspace from "../src/workspace";
 import * as terminals from "../src/terminals";
 import { startHost } from "./fixture-host";
 import { isAuthor } from "../../../packages/channel/src/room";
-import { plantNested } from "../../../packages/channel/tests/helpers";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { buildWorktree } from "@ace/channel/external-lanes";
+import { plantNested, scratchEnv } from "../../../packages/channel/tests/helpers";
 
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
@@ -36,19 +49,19 @@ function git(project: string, ...args: string[]) {
 	if (result.exitCode !== 0) throw new Error(result.stderr.toString());
 	return result.stdout.toString().trim();
 }
-async function setup() {
+async function setup(reftable = false) {
 	// Short enough for the native Unix socket even when TMPDIR is long.
 	const root = await realpath(await mkdtemp(join(tmpdir(), "cl"))); roots.push(root);
 	const home = join(root, "h"), lanes = join(root, "l"), project = join(root, "p");
 	for (const path of [home, lanes, project]) await mkdir(path);
-	git(project, "init", "-q", "-b", "main");
+	git(project, "init", "-q", "-b", "main", ...reftable ? ["--ref-format=reftable"] : []);
 	await writeFile(join(project, "README.md"), "checkout\n");
 	git(project, "add", "README.md");
 	git(project, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "-m", "fixture");
 	return { root, home, lanes, project };
 }
-async function local() {
-	const place = await setup();
+async function local(reftable = false) {
+	const place = await setup(reftable);
 	configure({ home: place.home, lanes: place.lanes, user: "owner", port: 0, environment: {}, worker: [process.execPath] });
 	await bindConfiguredCatalog(); openLog("host");
 	return { ...place, record: catalog.create(place.project, undefined, "cleanup") };
@@ -60,6 +73,815 @@ function owned(record: catalog.Listing, name = `chat-${ROOT_CONVERSATION_ID}`) {
 	catalog.write({ ...catalog.read(record.id), chatLanes: { ...catalog.read(record.id).chatLanes, [name]: lane } });
 	return lane;
 }
+
+const localOwner = { local: true, peer: false, user: "owner" };
+const storageCall = <T>(request: unknown, client = localOwner) => dispatchGateway(
+	client, HostRequestSchema.parse(request), "storage",
+	async () => { throw new Error("Reading storage must not start a worker."); },
+	async () => { throw new Error("Storage is a host operation."); },
+) as Promise<T>;
+const mapped = () => storageCall<WorktreeStorage>({ op: "worktree-storage" });
+const cleanup = (targets: string[], action: "prune" | "purge" = "prune") =>
+	storageCall<WorktreeCleanup>({ op: "worktree-cleanup", action, targets, ...(action === "purge" && { confirm: true }) });
+
+test("worktree storage maps the old and new folders with no VM, and never offers a supplied worktree for removal", async () => {
+	const { record, root, lanes, project } = await local();
+	const first = owned(record);
+	const folder = join(root, "new worktrees");
+	await mkdir(folder);
+	await setLanePreferences({ lanesFolder: folder });
+	const later = catalog.create(project, undefined, "later");
+	const second = owned(later, "chat-2");
+	const outside = join(root, "their worktree");
+	git(project, "worktree", "add", "-b", "someone/else", outside);
+	const given = await assign(catalog.create(project, undefined, "borrowed"), { name: "work", path: outside });
+	const data = await mapped();
+	expect(data.folder).toBe(folder);
+	expect(data.worktrees).toHaveLength(3);
+	const at = (path: string) => data.worktrees.find(item => item.path === path)!;
+	expect(at(first.path)).toMatchObject({ project, branch: first.branch, channel: record.name, chat: ROOT_CONVERSATION_ID, state: "ready", folder: lanes });
+	expect(at(first.path).bytes).toBeGreaterThan(0);
+	expect(at(second.path)).toMatchObject({ channel: later.name, chat: 2, state: "ready", folder });
+	expect(at(outside)).toMatchObject({ channel: given.name, state: "external", branch: "someone/else" });
+	expect((await cleanup([at(outside).key], "purge")).removed).toBe(0);
+	expect((await cleanup([at(first.path).key])).removed).toBe(1);
+	expect(existsSync(first.path)).toBe(false);
+	expect(git(project, "rev-parse", first.branch)).toBe(first.base);
+	expect(existsSync(second.path)).toBe(true);
+	expect(existsSync(outside)).toBe(true);
+	for (const client of [{ ...localOwner, peer: true }, { ...localOwner, local: false }, { ...localOwner, user: "member" }]) {
+		await expect(storageCall({ op: "worktree-storage" }, client)).rejects.toThrow("local owner");
+		await expect(storageCall({ op: "worktree-cleanup", targets: [at(second.path).key], action: "prune" }, client)).rejects.toThrow("local owner");
+	}
+});
+
+test.each(["new lane", "fork", "reopen"])("a missing lanes root is not created on another disk (%s)", async mode => {
+	const { project, root } = await local();
+	const lanes = join(root, "selected");
+	await mkdir(lanes);
+	await setLanePreferences({ lanesFolder: lanes });
+	const record = catalog.create(project, undefined, "selected");
+	const place = { name: record.prefix, project, lanes: catalog.paths(record).lanes!, ensureRoot: ensureDefaultLanes, env: (dir: string) => scratchEnv(dir, root) };
+	const lane = mode === "reopen" ? owned(record) : undefined;
+	const offline = join(root, "away");
+	await rename(lanes, offline);
+	const act = () => mode === "fork" ? forkLane(record, "HEAD", "chat-1")
+		: buildWorktree(place, "chat-1", BACKGROUND_CONTEXT, undefined, lane);
+	await expect(act()).rejects.toThrow(`Reconnect the lanes folder at ${lanes}`);
+	expect(existsSync(lanes)).toBe(false);
+	await rename(offline, lanes);
+	await act();
+	expect((await projects.gitWorktrees(project)).filter(tree => tree.path === join(place.lanes, "chat-1"))).toHaveLength(1);
+});
+
+test("Git protects a disconnected lane and Neuve resumes only when it returns", async () => {
+	const { project, record, root, lanes } = await local();
+	git(project, "config", "worktree.useRelativePaths", "true");
+	const place = { name: record.prefix, project, lanes: catalog.paths(record).lanes!, env: (dir: string) => scratchEnv(dir, root) };
+	const { path, branch } = await buildWorktree(place, "chat-1", BACKGROUND_CONTEXT);
+	const reopen = () => buildWorktree(place, "chat-1", BACKGROUND_CONTEXT, undefined, { path });
+	expect(await readFile(join(path, ".git"), "utf8")).toStartWith("gitdir: /");
+	await writeFile(join(path, "README.md"), "staged");
+	git(path, "add", "README.md");
+	await writeFile(join(path, "README.md"), "edited again");
+	const away = join(root, "away");
+	await rename(lanes, away);
+	git(project, "worktree", "prune", "--expire", "now");
+	expect(git(project, "worktree", "list", "--porcelain")).toContain("locked Neuve work lane");
+	await expect(reopen()).rejects.toThrow(lanes);
+	expect(existsSync(lanes)).toBe(false);
+	await rename(away, lanes);
+	expect(await reopen()).toMatchObject({ path, branch });
+	expect(git(path, "show", ":README.md")).toBe("staged");
+	expect(await readFile(join(path, "README.md"), "utf8")).toBe("edited again");
+});
+
+test("reopening an older lane locks it, and Git refusing plan cleanup restores the lock", async () => {
+	const { record, project, root } = await local();
+	const { path, branch } = owned(record);
+	const place = { name: record.prefix, project, lanes: dirname(path), env: (dir: string) => scratchEnv(dir, root) };
+	await buildWorktree(place, "chat-1", BACKGROUND_CONTEXT, undefined, { path });
+	const locked = () => git(project, "worktree", "list", "--porcelain").includes("locked Neuve work lane");
+	expect(locked()).toBe(true);
+	await writeFile(join(path, "draft"), "kept");
+	expect((await pruneMerged(place.env(project), path, branch, new Set())).status).not.toBe(0);
+	expect(locked()).toBe(true);
+	expect(await readFile(join(path, "draft"), "utf8")).toBe("kept");
+	const [row] = (await mapped()).worktrees;
+	expect(row?.state).toBe("ready");
+	expect((await cleanup([row!.key], "purge")).removed).toBe(1);
+	expect(locked()).toBe(false);
+});
+
+test.each(["archive", "delete"])("%s reports the missing lanes drive for a channel on the host", async mode => {
+	const { root, project, record, lanes } = await local();
+	const { path } = owned(record);
+	await writeFile(join(path, "draft"), "pending");
+	const moved = join(root, "away");
+	await rename(lanes, moved);
+	const kept = mode === "archive" ? (await archive(record.id, true)).kept : await remove(record.id);
+	expect(kept).toContain(lanes);
+	expect(existsSync(lanes)).toBe(false);
+	expect(git(project, "worktree", "list", "--porcelain")).toContain(path);
+	expect(await readFile(join(moved, record.id, "chat-1", "draft"), "utf8")).toBe("pending");
+});
+
+test.each(["archive", "delete"])("sent work survives %s without the lanes drive or sandbox runtime", async mode => {
+	const { home, project, root, record, lanes } = await local();
+	catalog.write({ ...record, lanes, isolated: true });
+	const { path, base } = owned(record);
+	const refs = chatRefs(record.id, ROOT_CONVERSATION_ID, path);
+	await writeFile(join(path, "README.md"), "sent draft");
+	git(path, "add", "README.md");
+	const draft = git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit-tree", git(path, "write-tree"), "-p", base, "-m", "sent");
+	git(path, "restore", "--source=HEAD", "--staged", "--worktree", "--", "README.md");
+	git(project, "update-ref", refs.head, base);
+	git(project, "update-ref", refs.work, draft);
+	const clones = join(home, "isolates", "clones");
+	await mkdir(clones, { recursive: true });
+	await writeFile(join(clones, isolateName(record.id, ROOT_CONVERSATION_ID)), path + "\0");
+	config.lanes = join(root, "default");
+	const moved = join(root, "moved");
+	await rename(lanes, moved);
+	await expect(leaveIsolates(record.id)).rejects.toThrow("Reconnect");
+	const kept = mode === "archive" ? (await archive(record.id, true)).kept : await remove(record.id);
+	expect(kept).toContain(lanes);
+	expect(existsSync(lanes)).toBe(false);
+	expect(await readFile(join(moved, record.id, "chat-1", "README.md"), "utf8")).toBe("checkout\n");
+	git(project, "gc", "--prune=now");
+	expect(git(project, "show", "refs/neuve/snapshots/" + agentName(record.id, ROOT_CONVERSATION_ID, path) + ":README.md")).toBe("sent draft");
+});
+
+test("a missing worktree on another drive keeps its branch", async () => {
+	const { record, project, root } = await local();
+	const { path, branch } = owned(record);
+	const moved = join(root, "other");
+	git(project, "worktree", "move", path, moved);
+	await rename(moved, join(root, "offline"));
+	const place = { name: record.prefix, project, lanes: dirname(path), env: (dir: string) => scratchEnv(dir, root) };
+	await expect(buildWorktree(place, "chat-1", BACKGROUND_CONTEXT, undefined, { path })).rejects.toThrow(moved);
+	expect(existsSync(path)).toBe(false);
+	expect(git(project, "worktree", "list", "--porcelain")).toContain("branch refs/heads/" + branch);
+});
+
+test.each(["link", "case", "checkout"])("an archived draft reopens after a lanes folder move (%s)", async mode => {
+	const { project, root } = await local();
+	const folder = join(root, "Trees"), moved = join(root, "moved");
+	await mkdir(folder);
+	await setLanePreferences({ lanesFolder: folder });
+	const record = catalog.create(project, undefined, "returned");
+	const { path, branch } = owned(record);
+	await writeFile(join(path, "draft"), "kept");
+	if (mode === "checkout") {
+		const upper = join(dirname(path), "Chat-1");
+		await rename(path, upper);
+		if (!existsSync(path)) {
+			expect((await mapped()).worktrees[0]?.state).toBe("missing");
+			expect(await readFile(join(upper, "draft"), "utf8")).toBe("kept");
+			return;
+		}
+		expect((await mapped()).worktrees[0]).toMatchObject({ state: "ready", path, branch });
+	}
+	expect((await archive(record.id, true)).kept).toBeUndefined();
+	expect(existsSync(path)).toBe(false);
+	await rename(folder, moved);
+	if (mode === "link") await symlink(moved, folder);
+	else await rename(moved, join(root, "trees"));
+	await archive(record.id, false);
+	const place = { name: record.prefix, project, lanes: catalog.paths(record).lanes!, env: (dir: string) => scratchEnv(dir, root), ensureRoot: projects.prepareLaneRoot };
+	const reopen = () => buildWorktree(place, "chat-1", BACKGROUND_CONTEXT, undefined, { path });
+	if (!existsSync(folder)) {
+		await expect(reopen()).rejects.toThrow("Reconnect the lanes folder");
+		expect(existsSync(folder)).toBe(false);
+		return;
+	}
+	expect(await reopen()).toMatchObject({ path, branch });
+	expect(await readFile(join(path, "draft"), "utf8")).toBe("kept");
+	const [item] = (await mapped()).worktrees;
+	expect(item).toMatchObject({ path, branch, state: "ready" });
+	expect((await cleanup([item!.key], "purge")).removed).toBe(1);
+	await reopen();
+	expect(await readFile(join(path, "draft"), "utf8")).toBe("kept");
+	expect(await projects.gitWorktrees(project)).toHaveLength(2);
+});
+
+test.each(["project", "host"])("a moved lanes folder cannot create a fork inside the %s", async kind => {
+	const { project, home, root } = await local();
+	const folder = join(root, "selected");
+	await mkdir(folder);
+	await setLanePreferences({ lanesFolder: folder });
+	const record = catalog.create(project, undefined, "relocated");
+	await rename(folder, join(root, "away"));
+	const target = kind === "project" ? project : home;
+	await symlink(target, folder);
+	await expect(forkLane(record, "HEAD", "chat-1")).rejects.toThrow(kind === "project" ? "outside Git checkouts" : "separate from the host");
+	expect(existsSync(join(target, record.id))).toBe(false);
+});
+
+test.each(["channel link", "checkout link", "empty folder"])("a replaced checkout blocks reopening and removal (%s)", async kind => {
+	const { project, record, root } = await local();
+	const { path } = owned(record);
+	const source = kind === "channel link" ? dirname(path) : path, moved = join(root, "elsewhere");
+	await writeFile(join(path, "draft"), "kept");
+	await rename(source, moved);
+	if (kind === "empty folder") await mkdir(source);
+	else await symlink(moved, source);
+	const reason = path;
+	const place = { name: record.prefix, project, lanes: catalog.paths(record).lanes!, env: (dir: string) => scratchEnv(dir, root) };
+	await expect(buildWorktree(place, "chat-1", BACKGROUND_CONTEXT, undefined, { path })).rejects.toThrow(reason);
+	const [item] = (await mapped()).worktrees;
+	expect(item?.state).toBe("changed");
+	expect((await cleanup([item!.key], "purge")).removed).toBe(0);
+	expect(await remove(record.id)).toContain(reason);
+	expect(await readFile(join(kind === "empty folder" ? moved : path, "draft"), "utf8")).toBe("kept");
+});
+
+test.each(["registered", "unregistered"])("a redirected channel folder blocks plan cleanup of a missing checkout (%s)", async mode => {
+	const { project, record, root } = await local();
+	const { path, branch } = owned(record, "build-1");
+	const folder = dirname(path), moved = join(root, "away"), empty = join(root, "empty");
+	if (mode === "unregistered") git(project, "worktree", "remove", path);
+	await rename(folder, moved);
+	await mkdir(empty);
+	await symlink(empty, folder);
+	const prune = () => pruneMerged(scratchEnv(project, root), path, branch, new Set());
+	expect((await prune()).status).toBe(1);
+	await rm(folder);
+	await rename(moved, folder);
+	if (mode === "registered") {
+		expect(git(path, "status", "--porcelain")).toBe("");
+		await rm(path, { recursive: true });
+	}
+	expect((await prune()).status).toBe(1);
+	expect(await projects.gitWorktrees(project)).toHaveLength(mode === "registered" ? 2 : 1);
+});
+
+test("an accented lanes folder stays mapped through reopen, a missing checkout and cleanup", async () => {
+	const { project, root } = await local();
+	const folder = join(root, "Re\u0301visions");
+	await mkdir(folder);
+	await setLanePreferences({ lanesFolder: folder });
+	const record = catalog.create(project, undefined, "accented");
+	const { path, branch } = owned(record);
+	const place = { name: record.prefix, project, lanes: catalog.paths(record).lanes, env: (dir: string) => scratchEnv(dir, root) };
+	const reopen = () => buildWorktree(place, "chat-1", BACKGROUND_CONTEXT, undefined, { path });
+	expect((await mapped()).worktrees).toMatchObject([{ path, branch, state: "ready" }]);
+	expect(await reopen()).toMatchObject({ path, branch });
+	const parent = dirname(path), moved = join(root, "moved");
+	await writeFile(join(path, "draft"), "kept");
+	git(path, "add", "draft");
+	await rename(parent, moved);
+	expect((await mapped()).worktrees).toMatchObject([{ path, state: "missing" }]);
+	await expect(reopen()).rejects.toThrow();
+	expect(existsSync(parent)).toBe(false);
+	await rename(moved, parent);
+	await rename(folder, moved);
+	await expect(reopen()).rejects.toThrow();
+	expect(existsSync(folder)).toBe(false);
+	await rename(moved, folder);
+	expect(git(path, "show", ":draft")).toBe("kept");
+	const { key } = (await mapped()).worktrees[0]!;
+	expect(await cleanup([key], "purge")).toEqual({ removed: 1, kept: [] });
+	await reopen();
+	expect(await readFile(join(path, "draft"), "utf8")).toBe("kept");
+});
+
+for (const form of ["NFD", "NFC"] as const) test.skipIf(process.platform !== "darwin")(`a lanes folder returned with ${form} accents keeps its chat and can be removed`, async () => {
+	const { project, root } = await local();
+	const folder = join(root, "R\u00e9visions".normalize(form === "NFC" ? "NFD" : "NFC")), moved = join(root, "moved");
+	await mkdir(folder);
+	await setLanePreferences({ lanesFolder: folder });
+	const record = catalog.create(project, undefined, "returned");
+	const { path, branch } = owned(record);
+	const place = { name: record.prefix, project, lanes: catalog.paths(record).lanes!, env: (dir: string) => scratchEnv(dir, root) };
+	const reopen = () => buildWorktree(place, "chat-1", BACKGROUND_CONTEXT, undefined, { path });
+	await writeFile(join(path, "draft"), "kept");
+	git(path, "add", "draft");
+	await rename(folder, moved);
+	await rename(moved, folder.normalize(form));
+	expect((await mapped()).worktrees).toMatchObject([{ path, branch, state: "ready" }]);
+	expect(await reopen()).toMatchObject({ path, branch });
+	expect(git(path, "show", ":draft")).toBe("kept");
+	const actual = await realpath(path);
+	const active = spyOn(workspaces, "workspaceLanes").mockResolvedValue(new Map([[actual, root]]));
+	try {
+		expect((await mapped()).worktrees[0]?.state).toBe("busy");
+	} finally { active.mockRestore(); }
+	const other = catalog.create(actual, undefined, "another");
+	expect((await mapped()).worktrees[0]?.state).toBe("external");
+	await remove(other.id);
+	const { key } = (await mapped()).worktrees[0]!;
+	expect(await cleanup([key], "purge")).toEqual({ removed: 1, kept: [] });
+	await reopen();
+	expect(await readFile(join(path, "draft"), "utf8")).toBe("kept");
+	git(path, "add", "draft");
+	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "keep");
+	await rm(dirname(path), { recursive: true });
+	expect((await mapped()).worktrees).toMatchObject([{ path, state: "missing" }]);
+	await expect(reopen()).rejects.toThrow();
+	expect(existsSync(dirname(path))).toBe(false);
+	expect(await projects.gitWorktrees(project)).toHaveLength(2);
+	await archive(record.id, true);
+	await remove(record.id);
+	expect(catalog.owns(record.id)).toBe(false);
+	expect(existsSync(path)).toBe(false);
+});
+
+test.each([["X\u212a", "XK"], ["Worktrees", "worktrees"]])("a checkout stays protected when its folder returns from %s via %s", async (original, renamed) => {
+	const { project, root } = await local();
+	const folder = join(root, original), alternate = join(root, renamed);
+	await mkdir(folder);
+	if (!existsSync(alternate)) {
+		await mkdir(alternate);
+		expect(await projects.worktreeClaims([alternate])(folder)).toBeUndefined();
+		return;
+	}
+	await setLanePreferences({ lanesFolder: folder });
+	const record = catalog.create(project, undefined, "returned");
+	const { path } = owned(record);
+	const { key } = (await mapped()).worktrees[0]!;
+	const other = catalog.create(path, undefined, "existing");
+	const away = join(root, "away");
+	await rename(folder, away);
+	await rename(away, alternate);
+	expect((await mapped()).worktrees).toMatchObject([{ path, state: "external" }]);
+	await remove(other.id);
+	const claim = await realpath(path);
+	await rename(alternate, away);
+	await rename(away, folder);
+	expect(claim).not.toBe(path);
+	const active = spyOn(workspaces, "workspaceLanes").mockResolvedValue(new Map([[claim, root]]));
+	try {
+		expect((await mapped()).worktrees[0]?.state).toBe("busy");
+	} finally { active.mockRestore(); }
+	catalog.create(claim, undefined, "another");
+	expect((await mapped()).worktrees[0]?.state).toBe("external");
+	expect((await cleanup([key], "purge")).removed).toBe(0);
+	await archive(record.id, true);
+	expect(existsSync(path)).toBe(true);
+});
+
+test("distinct lanes folders with the same normalized name stay separate", async () => {
+	const { project, root } = await local();
+	const first = join(root, "X\u212b"), other = join(root, "X\u00c5");
+	await mkdir(first);
+	if (existsSync(other)) return;
+	await setLanePreferences({ lanesFolder: first });
+	const record = catalog.create(project, undefined, "separate");
+	const { path, branch } = owned(record);
+	const elsewhere = join(other, record.id, "chat-1");
+	git(project, "worktree", "add", "-b", "other/chat-1", elsewhere, "HEAD");
+	expect((await mapped()).worktrees).toMatchObject([{ path, branch, state: "ready" }]);
+	await remove(record.id);
+	expect(existsSync(elsewhere)).toBe(true);
+});
+
+test("deleting an archived channel needs no project once its worktrees have gone", async () => {
+	const { project, record } = await local();
+	const lane = owned(record);
+	await archive(record.id, true);
+	expect(existsSync(lane.path)).toBe(false);
+	await rm(project, { recursive: true });
+	await remove(record.id);
+	expect(catalog.owns(record.id)).toBe(false);
+});
+
+test.each(["missing", "metadata", "no Git"])("deleting a channel leaves files outside it when its project is gone (%s)", async state => {
+	const { project, record } = await local();
+	const { path } = owned(record);
+	const draft = join(path, "draft");
+	const metadata = join(catalog.paths(record).lanes, ".DS_Store");
+	if (state === "missing") await writeFile(draft, "keep");
+	else {
+		await archive(record.id, true);
+		if (state === "metadata") await writeFile(metadata, "finder");
+	}
+	await rm(state === "no Git" ? join(project, ".git") : project, { recursive: true });
+	await remove(record.id);
+	expect(catalog.owns(record.id)).toBe(false);
+	if (state === "missing") expect(await readFile(draft, "utf8")).toBe("keep");
+	if (state === "metadata") expect(await readFile(metadata, "utf8")).toBe("finder");
+});
+
+test("purge saves a file replaced by a folder and a folder replaced by a link", async () => {
+	const { record, project } = await local();
+	const { path, branch } = owned(record);
+	await mkdir(join(path, "cfg"));
+	await writeFile(join(path, "cfg", "a"), "before");
+	git(path, "add", "cfg");
+	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "before");
+	await rm(join(path, "cfg"), { recursive: true });
+	await rm(join(path, "README.md"));
+	await mkdir(join(path, "README.md"));
+	await writeFile(join(path, "README.md", "index"), "after");
+	await symlink("README.md", join(path, "cfg"));
+	const { key } = (await mapped()).worktrees[0]!;
+	expect(await cleanup([key], "purge")).toEqual({ removed: 1, kept: [] });
+	const ref = `refs/neuve/snapshots/${branch}`;
+	expect(git(project, "show", ref + ":README.md/index")).toBe("after");
+	expect(git(project, "ls-tree", ref, "--", "cfg")).toStartWith("120000 ");
+	expect(git(project, "show", ref + ":cfg")).toBe("README.md");
+});
+
+test("a staged rename that changes only capitalization keeps the file and its edits", async () => {
+	const { project, record } = await local();
+	const { path, branch } = owned(record);
+	git(path, "mv", "README.md", "Readme.md");
+	await writeFile(join(path, "Readme.md"), "edited");
+	git(path, "add", "Readme.md");
+	const sameFile = existsSync(join(path, "README.md"));
+	const { key } = (await mapped()).worktrees[0]!;
+	const result = await cleanup([key], "purge");
+	if (sameFile) {
+		expect(result.kept[0]?.reason).toContain("staged changes");
+		expect(await readFile(join(path, "Readme.md"), "utf8")).toBe("edited");
+		expect(git(path, "show", ":Readme.md")).toBe("edited");
+	} else {
+		expect(result.removed).toBe(1);
+		expect(git(project, "show", `refs/neuve/snapshots/${branch}:Readme.md`)).toBe("edited");
+	}
+});
+
+test("a same-size edit made immediately after commit survives purge and reopen", async () => {
+	const { project, record, root } = await local();
+	const { path, branch } = owned(record);
+	const file = join(path, "README.md");
+	await writeFile(file, "before");
+	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qam", "baseline");
+	await writeFile(file, "edited");
+	// A later copy can make Git trust cached file sizes for changes within one second.
+	await Bun.sleep(1100);
+	const { key } = (await mapped()).worktrees[0]!;
+	expect((await cleanup([key], "purge")).removed).toBe(1);
+	expect(git(project, "show", `refs/neuve/snapshots/${branch}:README.md`)).toBe("edited");
+	const place = { name: record.prefix, project, lanes: dirname(path), env: (dir: string) => scratchEnv(dir, root) };
+	await buildWorktree(place, "chat-1", BACKGROUND_CONTEXT, undefined, { path });
+	expect(await readFile(file, "utf8")).toBe("edited");
+});
+
+test("prune leaves a worktree draft and only a confirmed purge snapshots it, keeping the channel and branch", async () => {
+	const { record, project } = await local();
+	const { path, branch } = owned(record);
+	await writeFile(join(path, "draft"), "unsaved");
+	const { key } = (await mapped()).worktrees[0]!;
+	expect(HostRequestSchema.safeParse({ op: "worktree-cleanup", action: "purge", targets: [key] }).success).toBe(false);
+	expect(HostRequestSchema.safeParse({ op: "worktree-cleanup", action: "prune", targets: [path] }).success).toBe(false);
+	expect(await cleanup([key])).toMatchObject({ removed: 0, kept: [{ path }] });
+	expect(await readFile(join(path, "draft"), "utf8")).toBe("unsaved");
+	expect(git(project, "for-each-ref", "refs/neuve/snapshots/")).toBe("");
+	expect(await cleanup([key, key], "purge")).toEqual({ removed: 1, kept: [] });
+	expect(existsSync(path)).toBe(false);
+	expect(catalog.read(record.id).archived).toBeUndefined();
+	expect(git(project, "show", `refs/neuve/snapshots/${branch}:draft`)).toBe("unsaved");
+	expect(git(project, "rev-parse", `refs/neuve/snapshots/${branch}^`)).toBe(git(project, "rev-parse", branch));
+});
+
+test.each(["clean", "local commit", "folder gone", "never initialized", "files only"])("a channel can leave its submodule worktree in Git (%s)", async state => {
+	const { record, root, project } = await local();
+	const source = join(root, "library");
+	git(root, "clone", "-q", "--local", project, source);
+	const user = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"];
+	const add = ["-c", "protocol.file.allow=always", "submodule", "add", "-q", source, "lib"];
+	if (state !== "folder gone") {
+		git(project, ...add);
+		git(project, ...user, "commit", "-qm", "link the library");
+	}
+	const { path } = owned(record);
+	const lib = join(path, "lib");
+	let tip: string | undefined;
+	if (state === "files only") {
+		await writeFile(join(lib, "notes"), "local only");
+	} else if (state === "never initialized") {
+		await writeFile(join(path, "README.md"), "edited");
+	} else {
+		if (state === "folder gone") git(path, ...add);
+		else git(path, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "-q");
+		if (state !== "clean") git(lib, ...user, "commit", "--allow-empty", "-qm", "only here");
+		tip = git(lib, "rev-parse", "HEAD");
+		if (state === "folder gone") {
+			await rename(lib, join(root, "moved"));
+			git(path, "restore", "--staged", "--", ".");
+		}
+	}
+	const { key } = (await mapped()).worktrees[0]!;
+	expect((await cleanup([key], "purge")).kept[0]?.reason).toContain("submodule");
+	expect((await archive(record.id, true)).kept).toContain(path);
+	const notice = await remove(record.id);
+	expect(notice).toContain(path);
+	expect(notice).not.toContain("retrying cleanup");
+	expect(notice).toContain("submodule");
+	expect(catalog.owns(record.id)).toBe(false);
+	expect(git(project, "worktree", "list", "--porcelain")).toContain(`worktree ${path}\n`);
+	if (tip) {
+		const store = git(path, "rev-parse", "--path-format=absolute", "--git-path", "modules/lib");
+		expect(git(project, "--git-dir", store, "--work-tree", project, "cat-file", "-t", tip)).toBe("commit");
+	} else if (state === "files only") expect(await readFile(join(lib, "notes"), "utf8")).toBe("local only");
+	else expect(await readFile(join(path, "README.md"), "utf8")).toBe("edited");
+});
+
+test("cleanup names an ignored dependency and succeeds after it moves outside the worktree", async () => {
+	const { record, root, project } = await local();
+	const { path } = owned(record);
+	const dependency = join(path, ".build", "checkouts", "local package");
+	await writeFile(join(path, ".gitignore"), ".build/\n");
+	git(path, "add", ".gitignore");
+	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "ignore builds");
+	git(path, "clone", "-q", "--local", project, dependency);
+	expect(git(path, "status", "--porcelain")).toBe("");
+	const { key } = (await mapped()).worktrees[0]!;
+	for (const action of ["prune", "purge"] as const) {
+		const result = await cleanup([key], action);
+		expect(result.kept[0]?.reason).toContain(dependency);
+	}
+	const saved = join(root, "saved");
+	await rename(dependency, saved);
+	await remove(record.id);
+	expect(existsSync(path)).toBe(false);
+	expect(git(saved, "rev-parse", "HEAD")).toBe(git(project, "rev-parse", "HEAD"));
+});
+
+test.each(["ignored", "committed", "updated"])("cleanup keeps only bare repositories with work outside the project commit (%s)", async mode => {
+	const { record, root, project } = await local();
+	const { path, branch } = owned(record);
+	const store = join(path, "cache.git");
+	git(path, "clone", "--bare", project, store);
+	if (mode !== "ignored") {
+		git(path, "add", "cache.git");
+		git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "test fixture");
+	}
+	const { key } = (await mapped()).worktrees[0]!;
+	if (mode === "committed") {
+		expect((await cleanup([key])).removed).toBe(1);
+		expect(existsSync(path)).toBe(false);
+		return;
+	}
+	await writeFile(join(project, ".git", "info", "exclude"), "cache.git/\n");
+	const draft = git(store, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit-tree", "HEAD^{tree}", "-m", "private");
+	git(store, "update-ref", "refs/heads/only-draft", draft);
+	expect(git(path, "status", "--porcelain")).toBe("");
+	expect((await pruneMerged(scratchEnv(project, root), path, branch, new Set())).stderr).toContain(store);
+	expect((await cleanup([key], "purge")).kept[0]?.reason).toContain(store);
+	expect(await remove(record.id)).toContain(path);
+	expect(git(store, "rev-parse", "only-draft^{commit}")).toBe(draft);
+});
+
+test("a detached commit stays in its checkout after deleting the channel", async () => {
+	const { record } = await local();
+	const { path } = owned(record);
+	git(path, "switch", "--detach");
+	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "only here", "--allow-empty");
+	const head = git(path, "rev-parse", "HEAD");
+	expect(await remove(record.id)).toContain(path);
+	expect(git(path, "rev-parse", "HEAD")).toBe(head);
+});
+
+for (const ignored of [true, false]) test(`cleanup keeps a nested repository in a folder the project ${ignored ? "ignores" : "tracks"}`, async () => {
+	const { record } = await local();
+	const { path } = owned(record);
+	const nested = join(path, "docs");
+	await mkdir(nested);
+	await writeFile(join(nested, "notes"), "local only");
+	if (ignored) await writeFile(join(path, ".gitignore"), "docs/\n");
+	git(path, "add", "-A");
+	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "parent");
+	git(nested, "init", "-q");
+	git(nested, "add", "notes");
+	git(nested, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "nested");
+	const tip = git(nested, "rev-parse", "HEAD");
+	if (ignored) git(path, "update-ref", "refs/worktree/nested", "HEAD");
+	else {
+		git(path, "update-index", "--assume-unchanged", "README.md");
+		await writeFile(join(path, "README.md"), "edited");
+	}
+	const { key } = (await mapped()).worktrees[0]!;
+	expect((await cleanup([key], ignored ? "prune" : "purge")).kept[0]?.reason).toContain("nested repository");
+	expect((await mapped()).worktrees.some(item => item.path === path)).toBe(true);
+	expect(await remove(record.id)).toContain(path);
+	expect(catalog.owns(record.id)).toBe(false);
+	expect(git(nested, "rev-parse", "HEAD")).toBe(tip);
+	if (ignored) expect(git(path, "rev-parse", "refs/worktree/nested")).toBe(git(path, "rev-parse", "HEAD"));
+	else expect(await readFile(join(path, "README.md"), "utf8")).toBe("edited");
+});
+
+test.each(["inside", "outside"])("returning a sparse worktree restores or retains a purged deletion (%s)", async folder => {
+	const { project, root, record } = await local();
+	for (const dir of ["inside", "outside"]) {
+		await mkdir(join(project, dir));
+		await writeFile(join(project, dir, "a"), "original");
+	}
+	git(project, "add", ".");
+	git(project, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "both folders");
+	git(project, "sparse-checkout", "set", "--cone", "--sparse-index", "inside");
+	const { path, branch } = owned(record);
+	if (folder === "outside") git(path, "sparse-checkout", "add", "outside");
+	await rm(join(path, folder, "a"));
+	const { key } = (await mapped()).worktrees[0]!;
+	expect(await cleanup([key], "purge")).toEqual({ removed: 1, kept: [] });
+	const ref = `refs/neuve/snapshots/${branch}`;
+	const place = { name: record.prefix, project, lanes: dirname(path), env: (dir: string) => scratchEnv(dir, root) };
+	const reopen = buildWorktree(place, "chat-1", BACKGROUND_CONTEXT, undefined, { path });
+	if (folder === "outside") {
+		await expect(reopen).rejects.toThrow(ref);
+		expect(git(project, "diff", "--name-status", "HEAD", ref)).toBe("D\toutside/a");
+	} else {
+		await reopen;
+		expect(git(path, "status", "--porcelain")).toBe("D inside/a");
+		expect(git(project, "for-each-ref", ref)).toBe("");
+	}
+});
+
+test("purging a sparse worktree saves a deletion without deleting the omitted sibling", async () => {
+	const { record } = await local();
+	const { path, branch } = owned(record);
+	await mkdir(join(path, "outside"));
+	for (const file of ["a", "b"]) await writeFile(join(path, "outside", file), file);
+	git(path, "add", "outside");
+	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "outside");
+	git(path, "sparse-checkout", "set", "--cone", "--sparse-index", "inside");
+	git(path, "update-index", "--no-skip-worktree", "--", "outside/a");
+	expect(git(path, "status", "--porcelain")).toBe("D outside/a");
+	const { key } = (await mapped()).worktrees[0]!;
+	const index = git(path, "rev-parse", "--path-format=absolute", "--git-path", "index");
+	const before = await readFile(index);
+	const ref = `refs/neuve/snapshots/${branch}`;
+	git(record.project, "update-ref", ref, "HEAD");
+	expect((await cleanup([key], "purge")).kept[0]?.reason).toContain(ref);
+	expect(await readFile(index)).toEqual(before);
+	git(record.project, "update-ref", "-d", ref);
+	expect((await cleanup([key], "purge")).removed).toBe(1);
+	expect(git(record.project, "ls-tree", "-r", "--name-only", ref, "--", "outside")).toBe("outside/b");
+});
+
+for (const flag of ["skip-worktree", "assume-unchanged"]) test(`cleanup keeps tracked edits hidden by ${flag}`, async () => {
+	const { record } = await local();
+	const { path, branch } = owned(record);
+	git(path, "update-index", `--${flag}`, "README.md");
+	await writeFile(join(path, "README.md"), "local edit\n");
+	expect(git(path, "status", "--porcelain")).toBe("");
+	const { key } = (await mapped()).worktrees[0]!;
+	for (const action of ["prune", "purge"] as const) {
+		const result = await cleanup([key], action);
+		expect(result.removed).toBe(0);
+		expect(result.kept[0]?.reason).toContain(flag);
+		expect(await readFile(join(path, "README.md"), "utf8")).toBe("local edit\n");
+	}
+	git(path, "update-index", `--no-${flag}`, "README.md");
+	expect((await cleanup([key], "purge")).removed).toBe(1);
+	expect(git(record.project, "show", `refs/neuve/snapshots/${branch}:README.md`)).toBe("local edit");
+});
+
+test.each(["add", "intent"])("purge keeps the checkout when an indexed file becomes ignored (%s)", async mode => {
+	const { record, project } = await local();
+	const { path } = owned(record);
+	await writeFile(join(path, "draft"), "pending");
+	git(path, "add", ...mode === "intent" ? ["-N"] : [], "draft");
+	await writeFile(join(path, ".gitignore"), "draft\n");
+	const { key } = (await mapped()).worktrees[0]!;
+	expect((await cleanup([key], "purge")).kept[0]?.reason).toContain("staged changes");
+	expect(await readFile(join(path, "draft"), "utf8")).toBe("pending");
+	expect(git(project, "for-each-ref", "refs/neuve/snapshots/")).toBe("");
+});
+
+test.each(["path", "alias"])("cleanup keeps a worktree used as another channel’s project via its %s", async mode => {
+	const { root, record } = await local();
+	const { path } = owned(record);
+	const { key } = (await mapped()).worktrees[0]!;
+	const claim = mode === "path" ? path : join(root, "alias");
+	if (claim !== path) await symlink(path, claim);
+	const other = catalog.create(claim, undefined, "another");
+	expect((await mapped()).worktrees.find(item => item.path === path)?.state).toBe("external");
+	expect((await cleanup([key])).removed).toBe(0);
+	await archive(record.id, true);
+	expect(git(catalog.read(other.id).project, "rev-parse", "--show-toplevel")).toBe(path);
+});
+
+test("a hidden channel's supplied worktree stays protected without exposing the channel", async () => {
+	const { home, project, record } = await local();
+	const { path, branch } = owned(record);
+	const { key } = (await mapped()).worktrees[0]!;
+	catalog.bind({ home, user: "another", local: true });
+	await assign(catalog.create(project, undefined, "hidden"), { name: "work", path });
+	catalog.bind({ home, user: "owner", local: true });
+	const { worktrees } = await mapped();
+	expect(worktrees.map(row => row.channel)).toEqual([record.name]);
+	expect(worktrees[0]?.state).toBe("external");
+	expect((await cleanup([key])).removed).toBe(0);
+	await archive(record.id, true);
+	expect(git(path, "branch", "--show-current")).toBe(branch);
+});
+
+test("a clean checkout never adopts an ambiguous draft from a deleted channel on prune", async () => {
+	const { project, record } = await local();
+	const { path, branch } = owned(record);
+	const ref = `refs/neuve/snapshots/${branch}`;
+	const saved = git(path, "-c", "user.name=Neuve", "-c", "user.email=neuve@localhost", "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", `Snapshot of ${branch} before its lane was removed`);
+	git(project, "update-ref", ref, saved);
+	const { key } = (await mapped()).worktrees[0]!;
+	expect((await cleanup([key])).kept[0]?.reason).toContain(ref);
+	expect(git(path, "rev-parse", ref)).toBe(saved);
+	git(path, "-c", "user.name=Neuve", "-c", "user.email=neuve@localhost", "commit", "-q", "--allow-empty", "-m", "New work");
+	await remove(record.id);
+	expect(existsSync(path)).toBe(false);
+	expect(git(project, "rev-parse", ref)).toBe(saved);
+});
+
+test("an interrupted Git removal can leave a registered worktree without its edited file", async () => {
+	const { project, record } = await local();
+	const { path, branch } = owned(record);
+	await writeFile(join(path, "README.md"), "edited");
+	const { key } = (await mapped()).worktrees[0]!;
+	const run = projects.git;
+	const remove = spyOn(projects, "git").mockImplementation(async (dir, args, ...rest) => {
+		if (args[0] !== "worktree" || args[1] !== "remove") return run(dir, args, ...rest);
+		await rm(join(path, "README.md"));
+		return { status: 1, stderr: "interrupted", stdout: "" };
+	});
+	try {
+		const result = await cleanup([key], "purge");
+		expect(result.kept[0]?.reason).toContain("saved in Git");
+		expect(git(path, "rev-parse", "--show-toplevel")).toBe(path);
+		expect(existsSync(join(path, "README.md"))).toBe(false);
+		expect(git(project, "show", `refs/neuve/snapshots/${branch}:README.md`)).toBe("edited");
+	} finally { remove.mockRestore(); }
+});
+
+test.skipIf(process.getuid?.() === 0)("a purge that only partly removes the worktree keeps its draft in Git", async () => {
+	const { record, project } = await local();
+	const { path, branch } = owned(record);
+	await writeFile(join(path, "a-draft"), "unsaved");
+	const cache = join(path, "zz-cache");
+	await mkdir(cache);
+	await writeFile(join(cache, "read-only"), "ignored");
+	await writeFile(join(path, ".gitignore"), "zz-cache/\n");
+	const { key } = (await mapped()).worktrees[0]!;
+	await chmod(cache, 0o500);
+	try {
+		const result = await cleanup([key], "purge");
+		expect(existsSync(join(cache, "read-only"))).toBe(true);
+		expect(git(project, "worktree", "list", "--porcelain")).not.toContain(path);
+		expect(git(project, "show", `refs/neuve/snapshots/${branch}:a-draft`)).toBe("unsaved");
+		expect(result.kept[0]?.reason).toContain("saved in Git");
+		expect(result.kept[0]?.reason).toContain("remaining folder");
+	} finally {
+		if (existsSync(cache)) await chmod(cache, 0o700);
+	}
+});
+
+test("an occupied worktree survives cleanup, plan merge, archive and deletion", async () => {
+	const { record, project, root } = await local();
+	const { path, branch } = owned(record);
+	const selected = (await mapped()).worktrees[0]!;
+	git(project, "merge", "--ff-only", branch);
+	const scratch = await mkdtemp(join(root, "workspace-"));
+	await workspaces.writeLaneWorkspace({ version: 1, scratch, lane: path, keeper: { pid: 49102, start: "start", host: "fixture" }, ready: true });
+	const other = owned(catalog.create(project, undefined, "later"));
+	const list = workspaces.workspaceLanes;
+	const active = spyOn(workspaces, "workspaceLanes").mockImplementation(() => list(root));
+	try {
+		const inventory = await mapped();
+		expect(inventory.worktrees.find(tree => tree.path === path)?.state).toBe("busy");
+		expect(inventory.worktrees.find(tree => tree.path === other.path)?.state).toBe("ready");
+		expect((await cleanup([selected.key], "purge")).removed).toBe(0);
+		expect((await pruneMerged(scratchEnv(project, root), path, branch, new Set())).status).toBe(1);
+		const archived = await archive(record.id, true, async () => { throw new Error("still running"); });
+		expect(archived.kept).toContain("validation workspace");
+		expect(await remove(record.id)).toContain(scratch);
+		expect(existsSync(path)).toBe(true);
+		expect(archived.kept).toContain(scratch);
+		expect(catalog.owns(record.id)).toBe(false);
+	} finally { active.mockRestore(); }
+});
+
+test("changed, busy, replaced and locked worktrees survive cleanup even after being selected", async () => {
+	const { record, project } = await local();
+	const { path, branch } = owned(record);
+	const initial = (await mapped()).worktrees[0]!;
+	expect(catalog.lock(record.id)).toBe(true);
+	try {
+		expect((await mapped()).worktrees[0]?.state).toBe("busy");
+		expect((await cleanup([initial.key])).removed).toBe(0);
+	} finally { catalog.unlock(record.id); }
+	git(project, "worktree", "lock", path);
+	expect((await mapped()).worktrees[0]?.state).toBe("locked");
+	expect((await cleanup([initial.key], "purge")).removed).toBe(0);
+	git(project, "worktree", "unlock", path);
+	git(path, "switch", "-c", "another");
+	expect((await mapped()).worktrees[0]?.state).toBe("changed");
+	git(project, "worktree", "remove", path);
+	git(project, "worktree", "add", path, branch);
+	await expect(cleanup([initial.key], "purge")).rejects.toThrow("changed");
+	expect(existsSync(path)).toBe(true);
+	const fresh = (await mapped()).worktrees[0]!;
+	const link = join(path, ".git");
+	const pointer = await readFile(link, "utf8");
+	try {
+		await writeFile(link, `gitdir: ${join(project, ".git")}\n`);
+		await expect(cleanup([fresh.key], "purge")).rejects.toThrow("changed");
+		const swapped = (await mapped()).worktrees[0]!;
+		expect((await cleanup([swapped.key], "purge")).removed).toBe(0);
+		expect(existsSync(path)).toBe(true);
+	} finally { await writeFile(link, pointer); }
+});
 
 test("lane preferences choose new worktree locations and branch namespaces without moving old lanes", async () => {
 	const { record, root, lanes, project, home } = await local();
@@ -106,6 +928,12 @@ test("lane preferences choose new worktree locations and branch namespaces witho
 	expect(git(join(lanes, cleared.id, "work"), "branch", "--show-current")).toBe("neuve/cleared/work");
 	await remove(next.id);
 	expect(existsSync(path)).toBe(false);
+});
+
+test("a saved host draft reserves its prefix even after a plan-shaped branch is removed", async () => {
+	const { project } = await local();
+	git(project, "update-ref", "refs/neuve/host-snapshots/neuve/fresh/build-notes", "HEAD");
+	expect(catalog.create(project, undefined, "fresh").prefix).toBe("neuve/fresh-2");
 });
 
 test("a branch prefix cannot reuse an existing channel's branch namespace", async () => {
@@ -460,6 +1288,7 @@ for (const hosted of [true, false]) test(`a ${hosted ? "hosted" : "personal"} wo
 		expect(await connection.request({ op: "wait", submission })).toBe("done");
 		const { tools, results } = JSON.parse(await readFile(offered, "utf8"));
 		for (const tool of ["read", "write", "bash"]) expect(tools).toContain(tool);
+		expect(tools).not.toContain("manage_storage");
 		for (const tool of ["desktop_inspect", "browser_tabs", "tabs", "neuve_review_branch"]) expect(tools.includes(tool)).toBe(!hosted);
 		expect(existsSync(join(home, "plugin-started"))).toBe(!hosted);
 		expect(results).toContainEqual({ name: "message", failed: hosted });
@@ -544,8 +1373,71 @@ test("a channel made with Apple's container carries on in the Mac's folders once
 	git(switched.path, "checkout", "-q", "-b", "person/elsewhere");
 	await listed(5, theirs);
 	await listed(6, switched.path);
+	// An already purged worktree still has work of its own. Its guest must not take its place.
+	const purged = owned(record, "build-notes");
+	const saved = `refs/neuve/host-snapshots/${purged.branch}`;
+	git(record.project, "update-ref", saved, commit(purged.path, "mine.txt", "host draft\n"));
+	git(record.project, "worktree", "remove", purged.path);
+	const agent = chatRefs(record.id, 7, purged.path);
+	git(record.project, "update-ref", agent.head, purged.base);
+	await listed(7, purged.path);
+
+	const shared = owned(record, "chat-8");
+	const protectedRefs = chatRefs(record.id, 8, shared.path);
+	git(record.project, "update-ref", protectedRefs.head, commit(shared.path, "mine.txt", "sandbox commit\n"));
+	git(shared.path, "checkout", "-q", protectedRefs.head);
+	git(record.project, "update-ref", protectedRefs.work, commit(shared.path, "draft.txt", "sandbox draft\n"));
+	git(shared.path, "checkout", "-q", shared.branch);
+	await listed(8, shared.path);
+	catalog.create(shared.path, undefined, "another");
+
+	const hidden = [];
+	for (const [chat, flag] of [[9, "skip-worktree"], [10, "assume-unchanged"]] as const) {
+		const host = owned(record, `chat-${chat}`);
+		const sent = chatRefs(record.id, chat, host.path);
+		git(project, "update-ref", sent.head, host.base);
+		git(project, "update-ref", sent.work, commit(host.path, "README.md", "sent draft\n"));
+		await listed(chat, host.path);
+		git(host.path, "update-index", `--${flag}`, "README.md");
+		await writeFile(join(host.path, "README.md"), "local edit\n");
+		expect(git(host.path, "status", "--porcelain")).toBe("");
+		hidden.push({ host, sent });
+	}
+
+	const sparse = owned(record, "chat-11");
+	const sparseDraft = chatRefs(record.id, 11, sparse.path);
+	await mkdir(join(sparse.path, "outside"));
+	git(project, "update-ref", sparseDraft.head, sparse.base);
+	git(project, "update-ref", sparseDraft.work, commit(sparse.path, "outside/draft", "sent draft\n"));
+	git(sparse.path, "sparse-checkout", "set", "--cone", "inside");
+	await listed(11, sparse.path);
+
+	const redirected = owned(record, "chat-12");
+	const incoming = chatRefs(record.id, 12, redirected.path);
+	git(project, "update-ref", incoming.head, redirected.base);
+	git(project, "update-ref", incoming.work, commit(redirected.path, "README.md", "sent draft\n"));
+	await listed(12, redirected.path);
+	const destination = join(dirname(home), "moved");
+	git(project, "worktree", "move", redirected.path, destination);
+	await symlink(destination, redirected.path);
 
 	const left = await leaveIsolates(record.id);
+
+	expect(await readFile(join(destination, "README.md"), "utf8")).toBe("checkout\n");
+	expect(git(project, "show", `${incoming.work}:README.md`)).toBe("sent draft");
+
+	expect(await readFile(join(sparse.path, "outside", "draft"), "utf8")).toBe("sent draft\n");
+
+	for (const { host, sent } of hidden) {
+		expect(await readFile(join(host.path, "README.md"), "utf8")).toBe("local edit\n");
+		expect(git(project, "show", `${sent.work}:README.md`)).toBe("sent draft");
+		expect(git(project, "rev-parse", sent.head)).toBe(host.base);
+	}
+
+	expect(git(shared.path, "rev-parse", "HEAD")).toBe(shared.base);
+	expect(git(shared.path, "status", "--porcelain", "--untracked-files=all")).toBe("");
+	expect(git(record.project, "show", `${protectedRefs.head}:mine.txt`)).toBe("sandbox commit");
+	expect(git(record.project, "show", `${protectedRefs.work}:draft.txt`)).toBe("sandbox draft");
 
 	expect(left.isolated).toBe(false);
 	expect(catalog.read(record.id).isolated).toBe(false);
@@ -558,6 +1450,9 @@ test("a channel made with Apple's container carries on in the Mac's folders once
 	expect(await readFile(join(kept.path, "mine.txt"), "utf8")).toBe("the person's own\n");
 	const logs = (await readFile(join(home, "logs/host.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
 	expect(logs).toContainEqual(expect.objectContaining({ event: "isolate.left.kept", channel: record.id, chat: 2, path: kept.path, ref: other.head }));
+	expect(existsSync(purged.path)).toBe(false);
+	expect(git(record.project, "show", `${saved}:mine.txt`)).toBe("host draft");
+	expect(logs).toContainEqual(expect.objectContaining({ event: "isolate.left.kept", chat: 7, ref: agent.head }));
 	expect(logs).toContainEqual(expect.objectContaining({ event: "isolate.left.kept", channel: record.id, chat: ROOT_CONVERSATION_ID, path: record.project, reason: "not a lane the host made" }));
 	// A folder the host didn't make is the person's: its branch stays where it was, and the commits wait at the chat's ref.
 	expect(git(theirs, "rev-parse", "HEAD")).toBe(lane.base);
@@ -575,14 +1470,14 @@ test("a channel made with Apple's container carries on in the Mac's folders once
 	expect(git(plan, "status", "--porcelain", "--untracked-files=all")).toBe("");
 });
 
-test.each(["finished", "earlier move", "earlier move with submodule", "failed send with submodule", "squashed", "squashed with submodule", "pruned move", "lane with submodule", "project with submodule", "newer send", "sparse", "ignored", "collision", "linked folder", "read only", "ignored with submodule", "changed submodule", "unreadable", "busy submodule", "unmoved submodule"])("delete after moving to the host keeps the right work (%s)", async scenario => {
+test.each(["finished", "rebase", "bisect", "index write", "earlier move", "earlier move with submodule", "failed send with submodule", "squashed", "squashed with submodule", "pruned move", "lane with submodule", "project with submodule", "newer send", "sparse", "ignored", "collision", "linked folder", "read only", "ignored with submodule", "changed submodule", "unreadable", "busy submodule", "unmoved submodule"])("delete after moving to the host keeps the right work (%s)", async scenario => {
 	const { home, project, record } = await local();
 	const user = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"];
 	const module = scenario.endsWith("submodule");
 	const linked = scenario === "linked folder";
 	const blocked = scenario === "unreadable";
 	const ignored = scenario.startsWith("ignored") || scenario === "collision" || linked || blocked;
-	const incomplete = scenario === "sparse" || ignored;
+	const incomplete = ignored;
 	if (scenario === "sparse") {
 		for (const dir of ["inside", "outside"]) {
 			await mkdir(join(project, dir));
@@ -595,6 +1490,7 @@ test.each(["finished", "earlier move", "earlier move with submodule", "failed se
 		git(project, "update-index", "--add", "--cacheinfo", `160000,${git(project, "rev-parse", "HEAD")},graph`);
 		git(project, ...user, "commit", "-qm", "link the submodule");
 	}
+	if (scenario === "bisect") for (let i = 0; i < 3; i++) git(project, ...user, "commit", "-q", "--allow-empty", "-m", "step");
 	catalog.write({ ...record, isolated: true });
 	const lane = owned(record, "build-part");
 	const cwd = scenario === "project with submodule" || scenario === "unmoved submodule" || scenario === "read only" ? project : lane.path;
@@ -603,7 +1499,7 @@ test.each(["finished", "earlier move", "earlier move with submodule", "failed se
 	await mkdir(clones, { recursive: true });
 	await writeFile(join(clones, isolateName(record.id, ROOT_CONVERSATION_ID)), `${cwd}\0`);
 	const squashed = scenario.startsWith("squashed");
-	const tip = squashed ? git(project, ...user, "commit-tree", "HEAD^{tree}", "-p", lane.base, "-m", "sent commit") : lane.base;
+	const tip = squashed || scenario === "bisect" ? git(project, ...user, "commit-tree", "HEAD^{tree}", "-p", lane.base, "-m", "sent commit") : lane.base;
 	git(project, "update-ref", refs.head, tip);
 	const file = scenario === "sparse" ? "outside/note" : linked || blocked ? "data/note" : ignored ? "notes.local" : "README.md";
 	if (linked || blocked) await mkdir(join(lane.path, "data"));
@@ -625,6 +1521,25 @@ test.each(["finished", "earlier move", "earlier move with submodule", "failed se
 	if (interrupted) git(project, "update-ref", "-d", refs.work);
 	const newer = scenario === "newer send" && await draft("not delivered");
 	if (newer) git(project, "push", "-q", "--force", mirror, `${newer}:${refs.work}`);
+	if (scenario === "rebase" || scenario === "bisect" || scenario === "index write") {
+		const marker = git(lane.path, "rev-parse", "--path-format=absolute", "--git-path", scenario === "rebase" ? "rebase-merge" : "index.lock");
+		if (scenario === "bisect") git(lane.path, "bisect", "start", "--no-checkout", "HEAD", "HEAD~3");
+		else if (scenario === "rebase") await mkdir(marker);
+		else await writeFile(marker, "");
+		await leaveIsolates(record.id);
+		expect(git(lane.path, "rev-parse", "HEAD")).toBe(lane.base);
+		expect(git(lane.path, "status", "--porcelain")).toBe("");
+		for (const repo of [project, mirror]) expect(git(repo, "rev-parse", refs.work)).toBe(sent);
+		expect((await leftBehind({ root: join(home, "isolates"), channel: record.id, project })).get(ROOT_CONVERSATION_ID)).toContain(refs.work);
+		expect((await archive(record.id, true)).kept).toContain("in progress");
+		if (scenario === "bisect") git(lane.path, "bisect", "reset");
+		else await rm(marker, { recursive: true });
+		await remove(record.id);
+		const saved = git(project, "for-each-ref", "--format=%(refname)", "refs/neuve/snapshots/");
+		expect(git(project, "rev-parse", `${saved}^`)).toBe(tip);
+		expect(git(project, "show", `${saved}:${file}`)).toBe("sent");
+		return;
+	}
 	if (scenario === "sparse") git(lane.path, "sparse-checkout", "set", "--cone", "inside");
 	if (ignored) await writeFile(join(project, ".git", "info", "exclude"), "notes.local\ndata\n");
 	if (linked) await symlink(home, join(lane.path, "data"));
@@ -652,6 +1567,7 @@ test.each(["finished", "earlier move", "earlier move with submodule", "failed se
 		return;
 	}
 	if (interrupted || scenario === "busy submodule" || scenario === "unmoved submodule") {
+		if (scenario === "busy submodule") git(lane.path, ...user, "commit", "-qam", "finish only the host file");
 		await expect(remove(record.id)).rejects.toThrow("submodule");
 		expect(catalog.owns(record.id)).toBe(true);
 		expect(git(project, "for-each-ref", "--format=%(objectname)", refs.work)).toBe(interrupted ? "" : sent);
@@ -661,6 +1577,13 @@ test.each(["finished", "earlier move", "earlier move with submodule", "failed se
 	if (scenario === "read only") {
 		expect(git(project, "rev-parse", refs.work)).toBe(sent);
 		expect(await leftBehind({ root: join(home, "isolates"), channel: record.id, project })).toEqual(new Map());
+		return;
+	}
+	if (scenario === "sparse") {
+		expect(await readFile(join(lane.path, file), "utf8")).toBe("sent");
+		await remove(record.id);
+		const saved = git(project, "for-each-ref", "--format=%(refname)", "refs/neuve/snapshots/");
+		expect(git(project, "show", `${saved}:${file}`)).toBe("sent");
 		return;
 	}
 	const recovery = refs.head.replace("refs/neuve/agents/", "refs/neuve/snapshots/") + "-sent-" + sent;
@@ -875,7 +1798,7 @@ for (const reason of ["a snapshot that can't be saved", "locked", "locked with u
 	expect((await archive(record.id, true)).archived).toBe(true);
 	expect(existsSync(lane.path)).toBe(true);
 	const logs = (await readFile(join(home, "logs/host.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
-	const error = reason === "changed registration" ? "The work lane's Git registration changed, so it was kept" : expect.any(String);
+	const error = reason === "changed registration" ? `The work lane's Git registration changed. If you renamed the branch, rename it back to ${lane.branch}. Otherwise, switch back to that branch.` : expect.any(String);
 	expect(logs).toContainEqual(expect.objectContaining({ event: "lane.retained", channel: record.id, path: lane.path, error }));
 	if (reason !== "locked" && reason !== "changed registration") expect(await readFile(join(lane.path, "untracked.txt"), "utf8")).toBe("do not discard");
 	expect(git(record.project, "for-each-ref", "--format=%(objectname)", snapshot)).toBe(reason === "a snapshot that can't be saved" ? lane.base : "");
@@ -891,7 +1814,7 @@ test("archive keeps a lane holding a nested repository, whose files a snapshot c
 	await writeFile(join(nested, "s.txt"), "nested work");
 	git(nested, "add", "s.txt");
 	git(nested, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "nested");
-	await archive(record.id, true);
+	expect((await archive(record.id, true)).kept).toContain(lane.path);
 	expect(await readFile(join(nested, "s.txt"), "utf8")).toBe("nested work");
 	expect(git(record.project, "for-each-ref", "refs/neuve/snapshots/")).toBe("");
 });
@@ -1059,6 +1982,32 @@ test("a command that started no host asks where isolates run only once it makes 
 	}
 });
 
+test("an older fork inside its channel survives deletion after the host gains a lanes folder", async () => {
+	const { record, project, root } = await local();
+	const { id } = record;
+	const path = join(catalog.dir(id), "lanes", "work");
+	git(project, "worktree", "add", "-q", "-b", `${record.prefix}/work`, path, "HEAD");
+	delete record.lanes;
+	catalog.write({ ...record, lane: { name: "work", path, base: "HEAD" } });
+	await writeFile(join(path, "notes.txt"), "the person's work");
+	expect((await mapped()).worktrees.find(item => item.path === path)?.state).toBe("external");
+
+	await archive(id, true);
+	await expect(remove(id)).rejects.toThrow("Back up any worktrees");
+	expect(catalog.owns(id)).toBe(true);
+	const moved = join(root, "safe");
+	git(project, "worktree", "move", path, moved);
+	const folder = join(catalog.dir(id), "lanes");
+	const leftover = join(folder, ".DS_Store");
+	await writeFile(leftover, "metadata");
+	await expect(remove(id)).rejects.toThrow(folder);
+	expect(await readFile(leftover, "utf8")).toBe("metadata");
+	await rm(leftover);
+	await remove(id);
+	expect(catalog.owns(id)).toBe(false);
+	expect(await readFile(join(moved, "notes.txt"), "utf8")).toBe("the person's work");
+});
+
 test("deleting a fork whose lane a host without a lanes folder made in the channel's folder saves its work, or keeps the channel", async () => {
 	const { record, lanes } = await local();
 	const saved = config.lanes;
@@ -1096,6 +2045,59 @@ test("deleting a fork whose lane a host without a lanes folder made in the chann
 	} finally {
 		Object.assign(config, { lanes: saved ?? lanes });
 	}
+});
+
+test.each(["BISECT_LOG", "rebase-merge", "index.lock", "refs/worktree/pending/new.lock", "reftable/tables.list.lock", "MERGE_AUTOSTASH", "NOTES_MERGE_PARTIAL"])("cleanup waits for a Git operation even when status is clean (%s)", async state => {
+	const { record } = await local();
+	const { path } = owned(record);
+	const marker = join(git(path, "rev-parse", "--absolute-git-dir"), state);
+	if (state === "BISECT_LOG") {
+		for (let i = 0; i < 3; i++) git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "--allow-empty", "-m", "step");
+		git(path, "bisect", "start", "--no-checkout", "HEAD", "HEAD~3");
+	} else if (state === "rebase-merge") await mkdir(marker);
+	else if (state.endsWith(".lock")) {
+		await mkdir(join(marker, ".."), { recursive: true });
+		await writeFile(marker, git(path, "rev-parse", "HEAD"));
+	} else git(path, "update-ref", state, "HEAD");
+	expect(git(path, "status", "--porcelain")).toBe("");
+	const { key } = (await mapped()).worktrees[0]!;
+	for (const action of ["prune", "purge"] as const) {
+		const reason = (await cleanup([key], action)).kept[0]?.reason;
+		expect(reason).toContain("in progress");
+		if (state.endsWith(".lock")) {
+			expect(reason).toContain(marker);
+		}
+	}
+	expect((await archive(record.id, true)).kept).toContain(path);
+	expect(await remove(record.id)).toContain("in progress");
+	expect(existsSync(marker)).toBe(true);
+	expect(existsSync(path)).toBe(true);
+});
+
+test.skipIf(!Bun.spawnSync(["git", "init", "-h"]).stdout.toString().includes("--ref-format"))("reftable keeps a pending Git notes merge until the operation ends", async () => {
+	const { record } = await local(true);
+	const { path } = owned(record);
+	git(path, "update-ref", "NOTES_MERGE_PARTIAL", "HEAD");
+	const { key } = (await mapped()).worktrees[0]!;
+	expect((await cleanup([key], "purge")).kept[0]?.reason).toContain("NOTES_MERGE_PARTIAL");
+	expect(git(path, "rev-parse", "NOTES_MERGE_PARTIAL")).toBe(git(path, "rev-parse", "HEAD"));
+	git(path, "update-ref", "-d", "NOTES_MERGE_PARTIAL");
+	expect((await cleanup([key], "prune")).removed).toBe(1);
+});
+
+test("worktree-only refs keep their commits until moved to a branch", async () => {
+	const { record } = await local();
+	const { path } = owned(record);
+	const ref = "refs/worktree/keep";
+	const commit = git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "private");
+	git(path, "update-ref", ref, commit);
+	const { key } = (await mapped()).worktrees[0]!;
+	expect((await cleanup([key], "purge")).kept[0]?.reason).toContain(ref);
+	expect(git(path, "rev-parse", ref)).toBe(commit);
+	git(path, "branch", "saved", ref);
+	git(path, "update-ref", "-d", ref);
+	await remove(record.id);
+	expect(git(record.project, "rev-parse", "saved")).toBe(commit);
 });
 
 test("archive keeps a clean lane with a merge in progress that changes no file", async () => {
@@ -1168,21 +2170,77 @@ test("archive keeps lanes paused in a cherry-pick or revert series, or a stopped
 	}
 });
 
-test("deleting a forked channel removes the lane the host made for the fork", async () => {
-	const { record, project } = await local();
-	const path = join(catalog.paths(record.id).lanes, "work"), branch = `${record.prefix}/work`;
-	git(project, "worktree", "add", "-b", branch, path, "HEAD");
-	catalog.write({ ...catalog.read(record.id), lane: { name: "work", path, base: git(project, "rev-parse", "HEAD") } });
-	await remove(record.id);
-	expect(existsSync(path)).toBe(false);
-	expect(git(project, "rev-parse", `refs/heads/${branch}`)).toBeTruthy();
-});
+for (const name of ["work", `chat-${ROOT_CONVERSATION_ID}`]) {
+	for (const action of ["archive", "delete"] as const) {
+		for (const dirty of [false, true]) test(`${action} removes an older fork’s ${dirty ? "edited" : "clean"} ${name} worktree and keeps its branch`, async () => {
+			const { record, project } = await local();
+			const path = join(catalog.paths(record.id).lanes, name), branch = `${record.prefix}/${name}`;
+			git(project, "worktree", "add", "-b", branch, path, "HEAD");
+			const base = git(project, "rev-parse", "HEAD");
+			catalog.write({ ...record, lane: { name, path, base } });
+			if (dirty) await writeFile(join(path, "draft"), "unsaved");
+			expect((await mapped()).worktrees[0]).toMatchObject({ state: "ready", path, branch });
+			if (action === "archive") await archive(record.id, true);
+			else await remove(record.id);
+			expect(existsSync(path)).toBe(false);
+			expect(git(project, "rev-parse", `refs/heads/${branch}`)).toBe(base);
+			if (dirty) expect(git(project, "show", `refs/neuve/snapshots/${branch}:draft`)).toBe("unsaved");
+		});
+	}
+}
+
+test("a new fork leaves a deleted fork's draft alone even after its branch is gone", async () => {
+	const place = await setup();
+	const script = join(place.root, "refork.json");
+	await writeFile(script, JSON.stringify([{ text: "Source" }, { text: "New" }, { text: "More" }]));
+	await writeFile(script + ".cursor", "0");
+	const { client, host, turn } = await storageHost(place, script);
+	try {
+		const source = catalog.create(place.project, undefined, "original");
+		await turn(source.id);
+		const fork = () => client.request<catalog.Listing>({ op: "fork", channel: source.id });
+		const old = await fork();
+		const branch = `${old.prefix}/${old.lane!.name}`;
+		await writeFile(join(old.lane!.path, "draft"), "previous");
+		await kill(old.id);
+		await remove(old.id);
+		git(place.project, "branch", "-d", branch);
+		const next = await fork();
+		await turn(next.id);
+		await kill(next.id);
+		await turn(next.id);
+		expect(next.prefix).not.toBe(old.prefix);
+		expect(existsSync(join(next.lane!.path, "draft"))).toBe(false);
+		expect(git(place.project, "show", `refs/neuve/snapshots/${branch}:draft`)).toBe("previous");
+	} finally { client.close(); await host.close(); }
+}, 60_000);
+
+test("deleting a fork removes only the worktree the host made for the fork", async () => {
+	const place = await setup();
+	const { client, host } = await storageHost(place, join(place.root, "fork.json"));
+	try {
+		const path = join(place.root, "original");
+		git(place.project, "worktree", "add", "-b", "caller/original", path);
+		const source = await assign(catalog.create(place.project, undefined, "original"), { name: "work", path });
+		const fork = await client.request<catalog.Listing>({ op: "fork", channel: source.id });
+		await kill(fork.id);
+		const item = (await mapped()).worktrees.find(row => row.channel === fork.name);
+		expect(item).toMatchObject({ state: "ready", path: fork.lane!.path, branch: `${fork.prefix}/work` });
+		await remove(fork.id);
+		expect(existsSync(fork.lane!.path)).toBe(false);
+		expect(git(place.project, "rev-parse", `refs/heads/${fork.prefix}/work`)).toBeTruthy();
+		expect(existsSync(path)).toBe(true);
+	} finally { client.close(); await host.close(); }
+}, 60_000);
 
 test("a caller-supplied explicit chat-* worktree is not host disposal authority", async () => {
 	const { record } = await local();
 	const name = `chat-${ROOT_CONVERSATION_ID}`, path = join(catalog.paths(record.id).lanes, name);
-	git(record.project, "worktree", "add", "-b", "caller/chat", path, "HEAD");
+	git(record.project, "worktree", "add", "-b", `${record.prefix}/${name}`, path, "HEAD");
 	await assign(record, { name, path, base: "HEAD" });
+	const item = (await mapped()).worktrees[0]!;
+	expect(item.state).toBe("external");
+	expect((await cleanup([item.key], "purge")).removed).toBe(0);
 	await writeFile(join(path, "given.txt"), "the person's work");
 	await archive(record.id, true);
 	expect(existsSync(path)).toBe(true);
@@ -1191,6 +2249,238 @@ test("a caller-supplied explicit chat-* worktree is not host disposal authority"
 	expect(await readFile(join(path, "given.txt"), "utf8")).toBe("the person's work");
 	expect(git(record.project, "for-each-ref", "refs/neuve/snapshots/")).toBe("");
 });
+
+async function storageHost(place: Awaited<ReturnType<typeof setup>>, script: string, isolates?: string) {
+	const host = await startHost({ models: () => [{ provider: "faux", modelId: "coder", efforts: ["off"] }], config: {
+		home: place.home, lanes: place.lanes, isolates, user: "owner", port: 0,
+		...(isolates && process.env.NEUVE_TEST_MICROVM_RUNTIME === "kvm" ? { hosted: true, guestRuntime: "kvm" as const } : {}),
+		environment: { ...Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)), ACE_CONFIG_HOME: join(place.home, "settings"), NEUVE_TEST_SCRIPT: script, NEUVE_TEST_OFFERED_TOOLS: script + ".tools" },
+		worker: [process.execPath, "--preload", join(import.meta.dir, "fixtures/memory-secrets.ts"), ...(process.env.NEUVE_TEST_TSCONFIG ? ["--tsconfig-override", process.env.NEUVE_TEST_TSCONFIG] : []), join(import.meta.dir, "worker.ts")],
+	} });
+	const client = new GatewayClient(host.url, host.token);
+	await new Promise<void>(resolve => {
+		const stop = client.subscribe(() => { if (client.status === "open") { stop(); resolve(); } });
+		if (client.status === "open") { stop(); resolve(); }
+	});
+	const turn = async (id: string) => {
+		const { submission } = await client.channel<{ submission: number }>(id, { op: "ask", author: "owner", text: "Check notes", attended: true });
+		expect(await client.channel(id, { op: "wait", submission })).toBe("done");
+	};
+	return { host, client, turn };
+}
+
+for (const kind of ["forked", "relocated", "named", "sandboxed"]) test.skipIf(kind === "sandboxed" && !process.env.NEUVE_TEST_VM_FOLDER)(`a ${kind} worktree follows its chat and restores its draft when the same chat returns after purge`, async () => {
+	const place = await setup();
+	const fork = kind === "forked" || kind === "relocated";
+	const isolates = kind === "sandboxed" ? join(place.home, "isolates") : undefined;
+	if (isolates) await mkdir(isolates);
+	if (isolates && process.env.NEUVE_TEST_MICROVM_RUNTIME === "kvm") {
+		const directory = join(place.root, "budget");
+		const engine = await hostBudget({ directory, threads: 2 });
+		if (!engine) throw new Error("Could not start the disposable agent pool");
+		const previous = process.env.NEUVE_BUDGET_DIRECTORY;
+		process.env.NEUVE_BUDGET_DIRECTORY = directory;
+		onTestFinished(async () => {
+			await engine.close();
+			if (previous === undefined) delete process.env.NEUVE_BUDGET_DIRECTORY;
+			else process.env.NEUVE_BUDGET_DIRECTORY = previous;
+		});
+	}
+	const name = fork ? `chat-${ROOT_CONVERSATION_ID}` : isolates ? "build-notes" : "notes";
+	const script = join(place.root, "lanes.json");
+	await writeFile(script, JSON.stringify([
+		fork ? { text: "Source" } : { tool: "lane", args: { action: "start", name }, id: "switch" },
+		{ tool: "write", args: { path: "notes.txt", content: isolates ? "Guest draft" : "Remember the draft" }, id: "write" },
+		{ text: "Ready" },
+		{ tool: "read", args: { path: "notes.txt" }, id: "read" },
+		{ text: "Restored" },
+	]));
+	await writeFile(script + ".cursor", "0");
+	const { host, client, turn } = await storageHost(place, script, isolates);
+	let active: string | undefined;
+	try {
+		if (isolates) {
+			const folder = await realpath(await mkdtemp(join(process.env.NEUVE_TEST_VM_FOLDER!, "lane ")));
+			roots.push(folder);
+			await configureVm({ op: "vm-configure", enabled: true, folder });
+		}
+		const source = catalog.create(place.project, undefined, "notes");
+		if (isolates) active = source.id;
+		if (kind === "relocated") {
+			await turn(source.id);
+			const moved = join(place.root, "more space");
+			await rename(place.lanes, moved);
+			await expect(client.request({ op: "fork", channel: source.id })).rejects.toThrow("Reconnect the lanes folder");
+			await symlink(moved, place.lanes);
+		} else if (!isolates) await rm(place.lanes, { recursive: true });
+		if (kind === "forked") await turn(source.id);
+		const { id, prefix } = fork ? await client.request<catalog.Listing>({ op: "fork", channel: source.id }) : source;
+		await turn(id);
+		const path = join(place.lanes, id, name);
+		const draft = join(path, "notes.txt");
+		await kill(id);
+		const guest = chatRefs(id, ROOT_CONVERSATION_ID, path).work;
+		if (isolates) {
+			expect(git(place.project, "show", `${guest}:notes.txt`)).toBe("Guest draft");
+			await writeFile(draft, "Remember the draft");
+		}
+		expect(await readFile(draft, "utf8")).toBe("Remember the draft");
+		const view = await mapped();
+		expect(view.problem).toBeUndefined();
+		expect(view.worktrees).toHaveLength(2);
+		const picked = view.worktrees.find(item => item.path === path)!;
+		expect(picked).toMatchObject({ chat: ROOT_CONVERSATION_ID, branch: `${prefix}/${name}`, state: "ready" });
+		expect((await cleanup([picked.key], "purge")).removed).toBe(1);
+		expect(existsSync(path)).toBe(false);
+		const snapshot = `refs/neuve/${isolates ? "host-snapshots" : "snapshots"}/${prefix}/${name}`;
+		expect(git(place.project, "show", `${snapshot}:notes.txt`)).toBe("Remember the draft");
+		if (isolates) {
+			expect(catalog.read(id).chatLanes?.[name]?.path).toBe(path);
+			const targets = (await vmStorage()).guests.map(g => g.key);
+			expect(targets).toHaveLength(1);
+			expect(await cleanupVms({ op: "vm-cleanup", action: "purge", targets, confirm: true })).toEqual({ removed: 1, kept: [] });
+			expect(git(place.project, "show", `refs/neuve/snapshots/${prefix}/${name}:notes.txt`)).toBe("Guest draft");
+		}
+		await turn(id);
+		if (isolates) {
+			await kill(id);
+			expect(git(place.project, "show", `${guest}:notes.txt`)).toBe("Guest draft");
+		}
+		expect(await readFile(draft, "utf8")).toBe("Remember the draft");
+		expect(git(path, "status", "--porcelain")).toBe("?? notes.txt");
+		expect(git(place.project, "for-each-ref", "refs/neuve/snapshots", "refs/neuve/host-snapshots")).toBe("");
+		expect((await mapped()).worktrees.find(item => item.path === path)?.key).not.toBe(picked.key);
+	} catch (error) {
+		if (active) for (const name of ["host", "channel-" + active]) {
+			const log = await readFile(join(place.home, "logs", name + ".jsonl"), "utf8").catch(() => "");
+			for (const line of log.split("\n")) {
+				if (line.includes('"event":"isolate.') && /"level":"(warn|error)"/.test(line)) console.error(line);
+			}
+		}
+		throw error;
+	} finally {
+		try { if (active) await remove(active); }
+		finally { client.close(); await host.close(); }
+	}
+}, kind === "sandboxed" ? 900_000 : 180_000);
+
+test("an owner's messages and approvals reach a cloud channel without private worker fields", async () => {
+	const place = await setup();
+	const { host, client } = await storageHost(place, join(place.root, "unused"));
+	const service = Bun.serve({
+		hostname: "127.0.0.1", port: 0,
+		fetch(request, server) { if (!server.upgrade(request)) return new Response(null, { status: 400 }); },
+		websocket: { message(socket, message) {
+			const { id, trace, ...body } = JSON.parse(String(message));
+			socket.send(JSON.stringify({ id, ok: true, value: body }));
+		} },
+	});
+	const domain = spyOn(tailnet, "domain").mockResolvedValue("fixture.ts.net");
+	const key = spyOn(keys, "key").mockResolvedValue("fixture");
+	try {
+		const { id } = catalog.save(catalog.draft(place.project, undefined, "cloud", service.url.origin));
+		const ask = { op: "ask", author: "owner", text: "Hello", attended: true } as const;
+		const answer = { op: "approval-answer", author: "owner", requestId: "question", decision: "deny" } as const;
+		const received = [await client.channel(id, ask), await client.channel(id, answer)];
+		expect(RequestSchema.array().parse(received)).toEqual([ask, answer]);
+	} finally {
+		key.mockRestore();
+		domain.mockRestore();
+		client.close();
+		await service.stop(true);
+		await host.close();
+	}
+});
+
+test("only the local owner's attended main chat can manage storage and each change needs its own answer", async () => {
+	const place = await setup();
+	const script = join(place.root, "storage.json");
+	const chosen = join(place.root, "Work trees");
+	await mkdir(chosen);
+	const { host, client } = await storageHost(place, script);
+	try {
+		const old = catalog.create(place.project, undefined, "old");
+		const lane = owned(old);
+		const key = (await mapped()).worktrees[0]!.key;
+		const record = catalog.create(place.project, undefined, "agent");
+		const tool = "manage_storage";
+		const run = async (args: unknown, attended: boolean, chat?: number) => {
+			await writeFile(script, JSON.stringify([{ tool, args, id: crypto.randomUUID() }, { text: "Done" }]));
+			await writeFile(script + ".cursor", "0");
+			const { submission } = await client.channel<{ submission: number }>(record.id, {
+				op: "ask", author: "owner", text: "Help with storage", attended, ...(chat && { chat }),
+			});
+			return client.channel(record.id, { op: "wait", submission });
+		};
+		const readOffer = async () => JSON.parse(await readFile(script + ".tools", "utf8"));
+		const events: Event[] = [];
+		type Prompt = Extract<Event, { kind: "approval-requests" }>["requests"][number];
+		let next = Promise.withResolvers<Prompt>();
+		await client.channel(record.id, { op: "watch", approvals: true }, { event(value) {
+			events.push(value);
+			if (value.kind !== "approval-requests") return;
+			const open = value.requests.find(request => request.state.kind === "open");
+			if (open) next.resolve(open);
+		} });
+		const decide = async (args: unknown, description: string, decision: "allow" | "deny", beforeAnswer?: () => Promise<unknown>) => {
+			next = Promise.withResolvers<Prompt>();
+			const done = run(args, true);
+			const prompt = await Promise.race([next.promise, done.then(() => { throw new Error("Missing storage approval"); })]);
+			expect(prompt.asked).toMatchObject({ kind: "server-prompt", server: "Storage" });
+			if (prompt.asked.kind !== "server-prompt") throw new Error("Missing storage question");
+			expect(prompt.asked.message).toContain(description);
+			const answer = { op: "approval-answer" as const, author: "owner", requestId: prompt.requestId, decision };
+			const other = await Connection.running(record.id);
+			try { await expect(other!.request(answer)).rejects.toThrow("local owner"); }
+			finally { other?.close(); }
+			await beforeAnswer?.();
+			await client.channel(record.id, answer);
+			expect(await done).toBe("done");
+		};
+		const budget = { action: "budget", gib: 4 };
+		expect(HostRequestSchema.safeParse({ op: "channel", channel: record.id,
+			request: { op: "ask", author: "owner", attended: true, text: "spoof", localOwner: true } }).success).toBe(false);
+		expect(await run({ action: "inspect" }, true)).toBe("done");
+		expect((await readOffer()).tools).toContain(tool);
+		const result = events.find(event => event.kind === "result");
+		expect(result?.error).toBe(false);
+		expect(result?.text).toContain(lane.path);
+		expect(result?.text).toContain("budgetBytes");
+		expect((await mapped()).worktrees).toContainEqual(expect.objectContaining({ channel: record.name, chat: ROOT_CONVERSATION_ID, state: "busy" }));
+		const usage = () => client.request<{ enabled: boolean; budgetBytes: number | null }>({ op: "vm-storage" });
+		await decide(budget, "4 GiB", "deny");
+		expect((await usage()).budgetBytes).toBeNull();
+		await decide(budget, "4 GiB", "allow");
+		expect((await usage()).budgetBytes).toBe(4 * 1024 ** 3);
+		await decide({ action: "microvms", enabled: false }, "Turn off microVMs", "allow");
+		expect((await usage()).enabled).toBe(false);
+		await decide({ action: "folder", kind: "projects", folder: chosen }, chosen, "deny");
+		expect(await client.request({ op: "folder" })).toBe("~/code");
+		await decide({ action: "folder", kind: "projects", folder: chosen }, chosen, "allow");
+		expect(await client.request({ op: "folder" })).toBe(chosen);
+		await decide({ action: "folder", kind: "projects", folder: null }, "default folder", "allow");
+		expect(await client.request({ op: "folder" })).toBe("~/code");
+		await decide({ action: "folder", kind: "worktrees", folder: chosen }, chosen, "allow");
+		expect(lanePreferences().lanesFolder).toBe(chosen);
+		await decide({ action: "purge", kind: "worktrees", targets: [key] }, lane.branch, "deny");
+		expect(existsSync(lane.path)).toBe(true);
+		await decide({ action: "prune", kind: "worktrees", targets: [key] }, lane.branch, "allow");
+		expect(existsSync(lane.path)).toBe(false);
+		expect(await run({ action: "purge", kind: "worktrees", targets: [key] }, true)).toBe("done");
+		expect(events.findLast(event => event.kind === "result")?.text).toContain("selection changed");
+		expect(await run({ action: "budget", gib: null }, false)).toBe("done");
+		expect((await readOffer()).tools).not.toContain(tool);
+		const { chat: child } = await client.channel<{ chat: number }>(record.id, { op: "chat", author: "owner" });
+		expect(await run({ action: "budget", gib: null }, true, child)).toBe("done");
+		expect((await readOffer()).tools).not.toContain(tool);
+		await decide({ action: "budget", gib: null }, "Remove the sandbox storage budget", "allow",
+			() => client.channel(record.id, { op: "share", author: "owner", shared: true }));
+		expect((await usage()).budgetBytes).toBe(4 * 1024 ** 3);
+		expect(await run({ action: "budget", gib: null }, true)).toBe("done");
+		expect((await readOffer()).tools).not.toContain(tool);
+		expect((await usage()).budgetBytes).toBe(4 * 1024 ** 3);
+	} finally { client.close(); await host.close(); }
+}, 60_000);
 
 test("native catalog creation reaches shell/files on first worker turn; archive/unarchive restores work, history and the Diff base", async () => {
 	const place = await setup();
@@ -1206,18 +2496,9 @@ test("native catalog creation reaches shell/files on first worker turn; archive/
 		{ text: "Reopened successfully" },
 	]));
 	await writeFile(`${script}.cursor`, "0");
-	const host = await startHost({ models: () => [{ provider: "faux", modelId: "coder", efforts: ["off"] }], config: {
-		home: place.home, lanes: place.lanes, user: "owner", port: 0,
-		environment: { ...Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)), ACE_CONFIG_HOME: join(place.home, "settings"), NEUVE_TEST_SCRIPT: script },
-		worker: [process.execPath, "--preload", join(import.meta.dir, "fixtures/memory-secrets.ts"), ...(process.env.NEUVE_TEST_TSCONFIG ? ["--tsconfig-override", process.env.NEUVE_TEST_TSCONFIG] : []), join(import.meta.dir, "worker.ts")],
-	} });
-	const client = new GatewayClient(host.url, host.token);
+	const { host, client } = await storageHost(place, script);
 	let record: catalog.Listing | undefined;
 	try {
-		await new Promise<void>(resolve => {
-			const stop = client.subscribe(() => { if (client.status === "open") { stop(); resolve(); } });
-			if (client.status === "open") { stop(); resolve(); }
-		});
 		expect(await client.request<Settings>({ op: "settings" })).toMatchObject({ lanesFolder: place.lanes, branchPrefix: "neuve" });
 		await client.request({ op: "preferences", lanesFolder: custom, branchPrefix: "worker.Test" });
 		expect(await client.request<Settings>({ op: "settings" })).toMatchObject({ lanesFolder: custom, branchPrefix: "worker.Test" });

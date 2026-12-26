@@ -10,10 +10,11 @@ import { toolArguments, toolRefusal } from "./tool-arguments";
  * Which chat last took each lane, which only that chat may write to while it is busy, and the
  * base its range forks from: a full ref name, or a commit for a pinned base. A local branch
  * also compares against its upstream when it has one.
+ * When another chat takes a plan lane, planChat still identifies the agent whose plan records its branch.
  * Version 1 lanes have no base.
  */
 export const LanesDoc = defineDoc<
-	{ lanes: Record<string, { chat: ConversationId; path: string; base?: string; hostCreated?: true }> }
+	{ lanes: Record<string, { chat: ConversationId; path: string; base?: string; hostCreated?: true; planChat?: ConversationId }> }
 >({
 	kind: "ace.lanes",
 	version: 2,
@@ -23,6 +24,14 @@ export const LanesDoc = defineDoc<
 		lanes: value.lanes as Record<string, { chat: ConversationId; path: string }>,
 	}),
 });
+
+/** A sandbox owns the branch snapshot for every build-* name, even one chosen by a chat. */
+export function laneSnapshots(name: string, branch: string) {
+	return {
+		ref: `refs/neuve/snapshots/${branch}`,
+		host: name.startsWith("build-") ? `refs/neuve/host-snapshots/${branch}` : undefined,
+	};
+}
 
 const nameDescription = "Lowercase kebab-case name, such as implement-auth.";
 const baseDescription = "Branch, tag, or commit, such as HEAD, release, or origin/release.";

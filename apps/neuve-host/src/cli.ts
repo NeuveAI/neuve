@@ -1062,9 +1062,12 @@ async function main(args: string[]) {
 				}
 			}
 			const author = authorFor(record.id);
-			if (await isHostRunning()) await local({ op: "delete", channel: record.id, author });
-			else await remove(record.id, author);
-			return console.log(`Deleted ${record.name}. Its lane branches remain in ${record.project}.`);
+			const kept = await isHostRunning()
+				? await local<string | undefined>({ op: "delete", channel: record.id, author })
+				: await remove(record.id, author);
+			console.log(`Deleted ${record.name}. Its lane branches remain in ${record.project}.`);
+			if (kept) console.log(kept);
+			return;
 		}
 	}
 }

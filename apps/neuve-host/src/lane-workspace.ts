@@ -261,6 +261,17 @@ export async function stopLaneWorkspace(
 	});
 }
 
+/** A validation workspace keeps its checkout until its recorded work stops. */
+export async function workspaceLanes(root?: string): Promise<Map<string, string>> {
+	const paths = new Map<string, string>();
+	root ??= await validationRoot();
+	if (root) for (const scratch of await workspaceDirectories(root)) {
+		const state = await readLaneWorkspace(root, scratch);
+		if (state) paths.set(state.lane, scratch);
+	}
+	return paths;
+}
+
 export async function stopLaneWorkspaces(lanes: readonly string[], onError?: (error: unknown) => void): Promise<void> {
 	if (lanes.length === 0) return;
 	const root = await validationRoot();

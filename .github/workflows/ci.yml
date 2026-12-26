@@ -107,6 +107,8 @@ jobs:
             packages,
             browser-1,
             browser-2,
+            host-1,
+            host-2,
             cli-1,
             cli-2,
             harness-1,
@@ -174,36 +176,32 @@ jobs:
           cd apps/neuve-web/packages/diffs
           bun --no-env-file node_modules/typescript/bin/tsc -p tsconfig.build.json
       - name: Run the CI plan
-        # Each heavy suite uses file shards on separate Linux runners, so one shard can use both
-        # CPUs without starving another shard's scan children. The browser group runs the browser
-        # tests, their files split between two runners; the packages group owns all other tests,
-        # typechecks and formatting. Every selected part runs even after a failure.
+        # Bun splits host and browser tests by file. The CLI and harness also supply file timings.
+        # Every selected part runs even after a failure.
         run: |
           bun --no-env-file --eval '
             import { ciPlan } from "./scripts/ci-plan.ts";
             const failed = [];
             const plan = await ciPlan(process.cwd());
-            const group = process.env.NEUVE_CI_GROUP;
-            const heavy = /^test-neuve-(cli|harness)$/;
-            const browser = /^test-browser-/;
-            const parts = group === "packages"
-              ? plan.filter(part => !heavy.test(part.id) && !browser.test(part.id))
-              : group.startsWith("browser")
-              ? plan.filter(part => browser.test(part.id))
-              : plan.filter(part => part.id === `test-neuve-${group.split("-")[0]}`);
+            const [group, shard] = process.env.NEUVE_CI_GROUP.split("-");
+            const parts = plan.filter(({ id }) => {
+              if (id.startsWith("test-browser-")) return group === "browser";
+              if (id === "test-ace-host") return group === "host";
+              if (id === "test-neuve-cli") return group === "cli";
+              if (id === "test-neuve-harness") return group === "harness";
+              return group === "packages";
+            });
             if (parts.length === 0) throw new Error(`No check parts selected for ${group}`);
+            const timed = group === "cli" || group === "harness";
             for (const part of parts) {
-              const whole = group === "packages";
-              if (!whole && !group.startsWith("browser") && part.testArguments === undefined)
+              if (timed && part.testArguments === undefined)
                 throw new Error(`No test arguments for ${part.id}`);
-              const command = whole ? part.command : group.startsWith("browser")
-                ? [...part.command, `--shard=${group.split("-")[1]}/2`]
-                : [
+              const command = timed ? [
                 process.execPath, "--no-env-file", `${process.cwd()}/scripts/test-budget.ts`,
                 "./tests", ...part.testArguments,
-                `--shard=${group.split("-")[1]}/${group.startsWith("cli") ? 2 : 8}`,
+                `--shard=${shard}/${group === "cli" ? 2 : 8}`,
                 "--timings=test-timings.json",
-              ];
+              ] : shard ? [...part.command, `--shard=${shard}/2`] : part.command;
               console.log(`Running ${part.id}`);
               const child = Bun.spawn(command, {
                 cwd: part.cwd, stdin: "ignore", stdout: "inherit", stderr: "inherit",

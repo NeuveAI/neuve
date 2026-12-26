@@ -1,9 +1,9 @@
-import { existsSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { existsSync, lstatSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
 import type { GitCommand } from "@ace/channel/git";
 import * as catalog from "./catalog";
 import { config, inside } from "./host-config";
-import {git} from "./projects";
+import { git, gitWorktrees, worktreeClaims, worktreeKey } from "./projects";
 import type {LaneAssignment} from "./extension-protocol";
 const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 async function output(dir: string, args: GitCommand): Promise<string> {
@@ -17,6 +17,26 @@ async function output(dir: string, args: GitCommand): Promise<string> {
 /** The repository's shared Git directory, which every worktree of one repository names. */
 const common = async (dir: string) =>
 	realpathSync(await output(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]));
+
+/** Check the checkout itself. Git's list can still contain a registration for a replaced folder. */
+export async function verifyWorktree(project: string, path: string, branch?: string) {
+	if (!lstatSync(dirname(path)).isDirectory() || !lstatSync(path).isDirectory()) throw new Error(`The worktree at ${path} points elsewhere.`);
+	const key = await worktreeKey(path);
+	if (realpathSync(await output(path, ["rev-parse", "--show-toplevel"])) !== key) {
+		throw new Error(`${path} is not the top of a Git worktree`);
+	}
+	if (await common(path) !== await common(project)) {
+		throw new Error(`${path} is not a worktree of ${project}`);
+	}
+	if (!lstatSync(join(path, ".git")).isFile()) throw new Error(`Expected a linked Git worktree at ${path}.`);
+	const matches = (await gitWorktrees(project)).filter(tree => tree.path === path || tree.path === key);
+	const row = matches[0];
+	if (matches.length !== 1 || !row) throw new Error(`Git does not list a unique worktree at ${path}.`);
+	if (branch && (row.branch !== branch || await output(path, ["symbolic-ref", "HEAD"]) !== `refs/heads/${branch}`)) {
+		throw new Error("The checkout is on a different branch.");
+	}
+	return row;
+}
 
 /** A branch's full ref name, or else the commit `revision` names. */
 async function base(dir: string, revision: string): Promise<string> {
@@ -48,13 +68,11 @@ export async function lane(
 		throw new Error("A lane must be a worktree outside the project checkout");
 	}
 	if (inside(path, config.home)) throw new Error("A lane can't be inside the host's state");
-	if (realpathSync(await output(path, ["rev-parse", "--show-toplevel"])) !== path) {
-		throw new Error(`${requested.path} is not the top of a Git worktree`);
-	}
-	if (await common(path) !== await common(record.project)) {
-		throw new Error(`${requested.path} is not a worktree of ${record.project}`);
-	}
-	const taken = catalog.list().find((other) => other.lane?.path === path);
+	await verifyWorktree(record.project, path);
+	const channels = catalog.list();
+	const claimed = worktreeClaims(channels.flatMap(other => other.lane ? [other.lane.path] : []));
+	const saved = await claimed(path);
+	const taken = saved && channels.find(other => other.lane?.path === saved);
 	if (taken) throw new Error(`Channel ${taken.name} already started in ${requested.path}`);
 	return { name: requested.name, path, base: against };
 }
@@ -64,7 +82,7 @@ export async function lane(
 export async function assign(record: catalog.Listing, requested: LaneAssignment): Promise<catalog.Listing> {
 	try {
 		const assigned = await lane(record, requested);
-		catalog.write({...record, lane: assigned});
+		catalog.write({ ...record, lane: { ...assigned, hostCreated: false } });
 		return catalog.read(record.id);
 	} catch (error) {
 		catalog.remove(record.id);

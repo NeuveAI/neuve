@@ -51,6 +51,7 @@ const SANDBOX_TOOLS: ReadonlySet<string> = new Set([
   "agent_message",
   // The channel verifies the owner's latest message before it changes another agent's settings.
   "set_agent_model",
+  "manage_storage",
   // The host chooses the repository, revision, branch and plan and bounds every scope path.
   "neuve_query",
 ]);

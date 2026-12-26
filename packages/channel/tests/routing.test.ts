@@ -879,6 +879,37 @@ test("a model that cannot fit mandatory reasoning leaves the caption to the next
 	expect(sent).toEqual([2060]);
 });
 
+test("storage decisions stay out of automatic captions and recaps without silencing the following turn", async () => {
+	const actions: string[] = [];
+	const { run, config, server, wait } = await setup({
+		manageStorage: async command => { actions.push(command.action); return { changed: false }; },
+	});
+	config.policy.rules = [
+		{ name: "Labels", purpose: "caption", prefer: [route], fallback: "hold" },
+		{ name: "Summaries", purpose: "recap", prefer: [route], fallback: "hold" },
+	];
+	const prompts: string[] = [];
+	server.setResponses(Array.from({ length: 10 }, () => request => {
+		prompts.push(JSON.stringify(request.messages));
+		return fauxAssistantMessage("Checked files");
+	}));
+	const watch = await run.watch();
+	const storage = fauxToolCall("manage_storage", { action: "folder", kind: "worktrees", folder: "/private/lanes" });
+	const read = () => fauxToolCall("read", { path: "README.md" });
+	run.script(fauxAssistantMessage([read(), storage], { stopReason: "toolUse" }), fauxAssistantMessage("No changes"));
+	const request = { ...ask, requestId: crypto.randomUUID(), attended: true, localOwner: true } as const;
+	expect(await wait(await run.channel.handle(request, () => {}) as { submission: number })).toBe("done");
+	expect(actions).toEqual(["folder"]);
+	const next = read();
+	run.script(fauxAssistantMessage(next, { stopReason: "toolUse" }), fauxAssistantMessage("Done"));
+	expect(await wait(await run.request({ ...ask, text: "Next turn" }))).toBe("done");
+	await watch.until("recap", event => event.calls.includes(next.id));
+	expect(watch.of("caption").some(event => event.calls.includes(next.id))).toBe(true);
+	expect(prompts.join(" ")).toContain("README.md");
+	expect(prompts.join(" ")).not.toContain("manage_storage");
+	expect(prompts.join(" ")).not.toContain("/private/lanes");
+});
+
 test("a failed running caption still counts toward the next doubling and the group gets one final attempt", () => {
 	const call = (id: string) => ({ id, name: "read", args: {}, status: "completed" as const });
 	const group = { calls: [call("a"), call("b")], closed: false, narration: "" };

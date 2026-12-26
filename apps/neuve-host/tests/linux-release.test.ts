@@ -8,7 +8,7 @@ import { copyInstaller } from "../../website/src/build/installer";
 import { closeChild } from "../../neuve-cli/src/workspace-child";
 import { ACE_ASSET, ASSET, TARGET, announcement, installedTools, run, workspaceAnnouncement } from "../../../tests/release/release-fixture";
 import { endpointRef } from "@neuve/runtime/routing";
-import type { RoutingView, VmStorage } from "../src/protocol";
+import type { RoutingView, VmStorage, WorktreeStorage } from "../src/protocol";
 import type { GatewayClient } from "../src/gateway-client";
 import { inTerminal, withSignedInBrowser } from "./fixtures/browser-sign-in";
 import type { Listing } from "../src/catalog";
@@ -37,7 +37,7 @@ function storageModel() {
 			const call = offers("echo") && last?.role !== "tool" ? { name: "echo", args: { value: "blue" } }
 				: steps[0] && offers(steps[0].name) ? steps.shift() : undefined;
 			const id = crypto.randomUUID();
-			if (call?.name === "read") readId = id;
+			if (call?.name === "read") { read = false; readId = id; }
 			const frame = (data: object) => "data: " + JSON.stringify({ model: "storage", id, ...data }) + "\n\n";
 			const delta = call ? { tool_calls: [{ index: 0, id, type: "function", function: { name: call.name, arguments: JSON.stringify(call.args) } }] }
 				: { content: response_format ? '{"ok":true}' : "blue" };
@@ -50,7 +50,7 @@ function storageModel() {
 	};
 }
 
-async function checkDraft(session: (run: (client: GatewayClient) => Promise<void>) => Promise<void>, project: string, folder: string, baseUrl: string, model: ReturnType<typeof storageModel>) {
+async function checkDraft(session: (run: (client: GatewayClient) => Promise<void>) => Promise<void>, project: string, folder: string, baseUrl: string, model: ReturnType<typeof storageModel>, sandbox: boolean) {
 	let record: Listing;
 	const ask = async (client: GatewayClient) => {
 		const { submission } = await client.channel<{ submission: number }>(record.id, { op: "ask", author: record.owner, text: "Check notes", attended: true });
@@ -63,9 +63,10 @@ async function checkDraft(session: (run: (client: GatewayClient) => Promise<void
 		const saved = await client.request<RoutingView>({ op: "routing-endpoint", version, createOnly: true, endpoint: {
 			id: "storage", baseUrl, auth: "none", location: "local", modelId: "storage", contextWindow: 128000, maxOutputTokens: 4096,
 		} });
-		await client.request({ op: "vm-configure", enabled: true, folder, budgetBytes: 16 * 1024 ** 3 });
+		await client.request(sandbox ? { op: "vm-configure", enabled: true, folder, budgetBytes: 16 * 1024 ** 3 } : { op: "vm-configure", enabled: false });
 		record = await client.request<Listing>({ op: "create", project, name: "storage-check", model: endpointRef(saved.config.endpoints[0]!) });
-		expect(record.isolated).toBe(true);
+		expect(!!record.isolated).toBe(sandbox);
+		if (!sandbox) model.steps.push({ name: "lane", args: { action: "start", name: "notes" } });
 		model.steps.push({ name: "write", args: { path: "notes.txt", content: "retained draft" } });
 		await ask(client);
 		// A workspace restart resumes active workers. Wait for this chat to stop before checking its storage.
@@ -75,22 +76,33 @@ async function checkDraft(session: (run: (client: GatewayClient) => Promise<void
 		await closed.promise;
 	});
 	await session(async client => {
+		const op = sandbox ? "vm-cleanup" : "worktree-cleanup";
+		const worktree = async () => (await client.request<WorktreeStorage>({ op: "worktree-storage" })).worktrees.find(item => item.branch === record.prefix + "/notes");
+		const checkRemoved = async () => {
+			if (sandbox) expect((await client.request<VmStorage>({ op: "vm-storage" })).guests).toHaveLength(0);
+			else expect(await worktree()).toBeUndefined();
+		};
 		const targets = async () => {
+			if (!sandbox) {
+				const lane = await worktree();
+				expect(lane).toMatchObject({ channel: record.name, state: "ready" });
+				return [lane!.key];
+			}
 			const view = await client.request<VmStorage>({ op: "vm-storage" });
 			expect(view).toMatchObject({ runtime: "kata", folder, guests: [{ channel: record.name, folder, state: "stopped" }] });
 			return [view.guests[0]!.key];
 		};
-		expect(await client.request({ op: "vm-cleanup", action: "prune", targets: await targets() })).toMatchObject({ removed: 0, kept: [{ reason: expect.stringContaining("snapshot") }] });
-		expect(await client.request({ op: "vm-cleanup", action: "purge", targets: await targets(), confirm: true })).toEqual({ removed: 1, kept: [] });
-		expect((await client.request<VmStorage>({ op: "vm-storage" })).guests).toHaveLength(0);
+		expect(await client.request({ op, action: "prune", targets: await targets() })).toMatchObject({ removed: 0, kept: [{ reason: expect.stringContaining(sandbox ? "snapshot" : "unsaved changes") }] });
+		expect(await client.request({ op, action: "purge", targets: await targets(), confirm: true })).toEqual({ removed: 1, kept: [] });
+		await checkRemoved();
 		model.steps.push({ name: "read", args: { path: "notes.txt" } });
 		await ask(client);
 		expect(model.restored()).toBe(true);
 		await client.request({ op: "delete", channel: record.id });
 		expect(await client.request<Listing[]>({ op: "channels" })).toEqual([]);
-		expect((await client.request<VmStorage>({ op: "vm-storage" })).guests).toHaveLength(0);
+		await checkRemoved();
 		await client.request({ op: "routing-remove", endpointId: "storage", version: (await client.request<RoutingView>({ op: "routing" })).version });
-		console.info("Installed Kata chat verified selected storage, draft retained on Prune, Purge, restart, read and channel deletion");
+		console.info("Installed chat verified", sandbox ? "Kata" : "host worktree", "draft retained on Prune, Purge, restart, read and channel deletion");
 	});
 }
 
@@ -249,7 +261,10 @@ test.skipIf(process.platform !== "linux" || !archive || !bus)("Linux release run
 		// An assigned worktree is the person's. Deleting its channel must leave the commit there.
 		expect(await readFile(join(lane, "file.txt"), "utf8")).toBe("base\nchanged\n");
 		await git("worktree", "remove", lane);
-		if (kata) await checkDraft(run => session(bus, run, true), project, await mkdtemp(join(home, "VM storage ")), staged.url.origin + "/v1", model);
+		const storageSession = (run: (client: GatewayClient) => Promise<void>) => session(bus, run, true);
+		const folder = await mkdtemp(join(home, "VM storage "));
+		if (kata) await checkDraft(storageSession, project, folder, staged.url.origin + "/v1", model, true);
+		await checkDraft(storageSession, project, folder, staged.url.origin + "/v1", model, false);
 		expect(await git("rev-parse", "HEAD")).toBe(base);
 		expect(await git("status", "--porcelain")).toBe("");
 	} finally {

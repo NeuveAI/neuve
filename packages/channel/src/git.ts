@@ -12,6 +12,25 @@ export const worktreeOperations: readonly string[] = [...worktreeRootRefs, "lock
 /** Git deletes these ref namespaces with their checkout. */
 export const worktreeRefPrefixes = ["refs/worktree", "refs/bisect", "refs/rewritten"] as const;
 
+/** Only a lock bearing this reason belongs to Neuve. A user lock always prevents cleanup. */
+export const laneLock = "Neuve work lane";
+export const addLane = ["worktree", "add", "--lock", "--reason", laneLock] as const;
+
+/** Parse Git's NUL-delimited records so a newline in a path or lock reason stays in that field. */
+export function parseWorktrees(output: string) {
+	return output.split("\0\0").filter(block => block.startsWith("worktree ")).map(block => {
+		const [worktree, ...fields] = block.split("\0");
+		const lock = fields.find(field => field === "locked" || field.startsWith("locked "));
+		return {
+			path: worktree!.slice("worktree ".length),
+			head: fields.find(field => field.startsWith("HEAD "))?.slice("HEAD ".length),
+			branch: fields.find(field => field.startsWith("branch refs/heads/"))?.slice("branch refs/heads/".length),
+			locked: lock !== undefined && lock !== `locked ${laneLock}`,
+			managedLock: lock === `locked ${laneLock}`,
+		};
+	});
+}
+
 /** Finds the merge base with a lane's base and, for a local branch, its configured upstream. */
 export async function forkPoint(run: (args: GitCommand) => Promise<string>, head: string, base: string): Promise<string> {
 	const local = "refs/heads/";
@@ -37,6 +56,7 @@ export function gitArgs([command, ...args]: GitCommand, config: readonly string[
 	if (!command || command.startsWith("-")) throw new Error("Expected a Git subcommand first");
 	return [
 		...config.flatMap(value => ["-c", value]),
+		...(command === "worktree" && args[0] === "add" ? ["-c", "worktree.useRelativePaths=false"] : []),
 		"-c", "core.fsmonitor=false",
 		// A relative hooks path resolves inside the lane, where an agent writes.
 		"-c", "core.hooksPath=/dev/null",

@@ -103,6 +103,7 @@ test("channel agent tools reach runtimes with or without their own tools", () =>
     "agent_start",
     "agent_message",
     "set_agent_model",
+    "manage_storage",
   ];
   const offered = conversation([...channelTools, "lane"]);
   const own = policy(offered, handle, undefined, { ownTools: true });

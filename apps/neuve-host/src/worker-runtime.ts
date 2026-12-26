@@ -2,10 +2,11 @@ import { project as githubProject, runGh } from "./github";
 import { hostname, platform, arch } from "node:os";
 import * as catalog from "./catalog";
 import { hostedAgentsPaused } from "./preferences";
+import { pruneMerged } from "./worktree-storage";
 import { nativeReview, startReviewFeed } from "./native-review";
 import {NativeSourceRequestSchema, NativeAuthorityReceiptSchema, type NativeSourceRequest, type NativeAuthorityReceipt} from "./native-source-protocol";
 import * as privateLog from "./private-log";
-import {buildBranch, buildWorktree, lanes as externalLanes, isPlaced} from "@ace/channel/external-lanes";
+import {buildWorktree, lanes as externalLanes, isPlaced} from "@ace/channel/external-lanes";
 import { SharedWork } from "@neuve/records-core/shared-work";
 import { Starter } from "@neuve/records-core/capture";
 import { createHash } from "node:crypto";
@@ -30,7 +31,7 @@ import { below, planExplore, planFileAccess, readBranch } from "./plan-git";
 import { installedNeuve } from "./environment";
 import { pluginTools } from "./plugin-tools";
 import { secretName } from "./plugin-manifest";
-import { git } from "./projects";
+import { git, prepareLaneRoot } from "./projects";
 import { defaultModel, modelOverride } from "./manage";
 import type { AdmitIsolate } from "./isolate";
 /**
@@ -181,7 +182,8 @@ export async function openChannel(options: Options, stateDirectory: string, isol
 	const plans = resolve(stateDirectory, "plans");
 	const lanes = catalog.paths(options.id).lanes;
 	const place = config.lanes && lanes && {
-		name: options.prefix || options.name, project: options.project, lanes, env: options.env, isolated: !!isolates,
+		name: options.prefix || options.name, project: options.project, lanes, env: options.env, isolated: !!isolates, ensureRoot: prepareLaneRoot,
+		checkout: (name: string) => catalog.read(options.id).chatLanes?.[name]?.path,
 	};
 	const laneExtensions = place ? [externalLanes(place)] : [];
 	const files = planFiles(plans);
@@ -204,12 +206,12 @@ export async function openChannel(options: Options, stateDirectory: string, isol
 		...(isolates ? { isolates } : {}),
 		...(repo ? { pulls: {
 			repo, gh: runGh,
+			prune: (path, branch) => pruneMerged(place.env(place.project), path, branch, catalog.storageChannels().supplied),
 			// Do not let status.showUntrackedFiles=no hide work from a merged plan's lane removal.
 			git: args => git(place.project, args, ["protocol.ext.allow=never", "status.showUntrackedFiles=normal"]),
 		} } : {}),
 		async worktree(...[target, source, recorded]) {
-			// A plan's lane whose agent works in an isolate is only a branch: nothing is checked out on the host.
-			if (typeof target === "string") return (isolates ? buildBranch : buildWorktree)(place, target, BACKGROUND_CONTEXT, source, recorded);
+			if (typeof target === "string") return buildWorktree(place, target, BACKGROUND_CONTEXT, source, recorded);
 			const name = `chat-${target.chat}`;
 			const known = catalog.read(options.id).chatLanes?.[name];
 			// The chat can change its Diff base after the host records ownership.

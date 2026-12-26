@@ -11,7 +11,7 @@ import { credential } from "@ace/directory/credential";
 
 import * as catalog from "./catalog";
 import { config } from "./config";
-import { config as host, requireHostedIsolation, settleIsolates } from "./host-config";
+import { config as host, ensureDefaultLanes, requireHostedIsolation, settleIsolates } from "./host-config";
 import type { Watch } from "./gateway-client";
 import { key, workerEnv } from "./keys";
 import { lines } from "./lines";
@@ -20,6 +20,7 @@ import { CHANNEL_CLOSED, type People, type WorkerRequest } from "./protocol";
 import * as tailnet from "./tailnet";
 
 function start(id: string): void {
+	ensureDefaultLanes();
 	if (catalog.read(id).isolated) settleIsolates();
 	// Output the worker didn't log itself, such as a crash before its log opens.
 	const out = openSync(catalog.paths(id).log, "a");
@@ -53,6 +54,8 @@ function attempt(path: string, signal?: AbortSignal): Promise<Socket> {
 }
 
 type Transport = {
+	/** Only the private worker connection accepts the host's people and approval metadata. */
+	worker?: true;
 	write(text: string): void;
 	end(): void;
 	closed: Promise<void>;
@@ -61,6 +64,7 @@ type Transport = {
 function local(socket: Socket, receive: (text: string) => void): Transport {
 	lines(socket, receive);
 	return {
+		worker: true,
 		write: (text) => socket.write(`${text}\n`),
 		end: () => socket.end(),
 		closed: new Promise((resolve) => socket.once("close", () => resolve())),
@@ -203,12 +207,12 @@ export class Connection {
 		request: Request | WorkerRequest,
 		watch?: Watch,
 		trace?: string,
-		people?: People,
+		origin?: { people?: People; localOwner?: true },
 	): Promise<T> {
 		if (this.#released) return Promise.reject(new Error(CHANNEL_CLOSED));
 		const id = this.#next++;
 		if (watch || request.op === "watch") this.#watchers.set(id, watch);
-		this.#transport.write(JSON.stringify({ id, ...(trace ? { trace } : {}), ...request, people }));
+		this.#transport.write(JSON.stringify({ id, ...(trace ? { trace } : {}), ...request, ...(this.#transport.worker && origin) }));
 		return new Promise((resolve, reject) =>
 			this.#pending.set(id, { resolve: resolve as (value: unknown) => void, reject })
 		);

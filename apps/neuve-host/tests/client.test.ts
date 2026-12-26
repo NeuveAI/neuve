@@ -14,15 +14,17 @@ test("hosted names travel only on the private worker connection", async () => {
 	const people = { [who]: "Jo" };
 	const request = { op: "ask", author: who, text: "Hi" } as const;
 	const external = { id: 1, op: "channel", channel: "abcdef0012345678", request };
-	for (const forged of [{ ...external, people }, { ...external, request: { ...request, people } }]) {
-		expect(() => parseHostEnvelope(JSON.stringify(forged), who)).toThrow();
+	for (const stamp of [{ people }, { localOwner: true }]) {
+		expect(() => parseHostEnvelope(JSON.stringify({ ...external, ...stamp }), who)).toThrow();
+		expect(() => parseHostEnvelope(JSON.stringify({ ...external, request: { ...request, ...stamp } }), who)).toThrow();
 	}
 	await withWorker(async (connection, socket) => {
 		lines(socket, line => {
 			const { id, ...body } = parseWorkerEnvelope(line);
 			socket.write(JSON.stringify({id, ok:true, value:body}) + "\n");
 		});
-		expect(await connection.request(request, undefined, undefined, people)).toEqual({ ...request, people });
+		expect(await connection.request(request, undefined, undefined, { people })).toEqual({ ...request, people });
+		expect(await connection.request(request, undefined, undefined, { localOwner: true })).toEqual({ ...request, localOwner: true });
 		expect(await connection.request(request)).toEqual(request);
 		connection.close();
 	});
