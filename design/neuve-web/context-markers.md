@@ -1,110 +1,102 @@
 # Contextual marker identity
 
-
-
-This document gives one visual identity to everything the context margin shows: its pins, previews, cards, source sheets and briefing citation chips. Terms are defined in [vocabulary.md](../../vocabulary.md#review-interface): contextual marker, marker pin, marker kind, the disclosure layers, review comment and draft.
-
-## Why
-
-The live app (localhost:3000, 2026-10-06) shows markers in three conflicting ways:
-- **File names as labels.** Captured-source markers use the cited file's name as the pin label, so a file with six citations shows six identical `start-review-operation.ts` chips.
-- **Kinds that look alike.** Doc, Graph and History share one grey chip.
-- **Colour that doesn't match the need.** Recorded decision signals and failed native checks look no different from context that only informs.
-
-## Three channels, one job each
-
-| Channel | Carries | Values |
-|---|---|---|
-| Icon | What kind of marker it is | A Lucide icon at 12px, stroke 2.2. Never the lane primitives ◆ ◐ ○ □, which belong to [review lanes](../../vocabulary.md#responsibility-and-review-flow). |
-| Colour | Whether it asks something of the reviewer | **Magenta** (`req`): it needs your decision (conflict, decision signal). **Amber** (`sug`): evidence is missing or failed. **Neutral**: it only informs. |
-| Edge | Where it comes from | Filled: committed, retrieved context. Dashed: transient same-batch context, or unsaved work. Speech bubble: written by a person. |
-
-Colour never separates two kinds on its own: each kind also has its own icon. A dashed edge is a secondary cue, so the label and icon still identify the pin without it.
+A [contextual marker](../../vocabulary.md#review-units-and-context) connects a claim to a source fragment. Pins, previews, cards, source sheets and briefing citations use the same kind icon. A marker can inform several units without deciding any of them.
 
 ## Kinds
 
-Listed in priority order. When several markers share a line, the pin shows the highest-priority kind and counts the rest (rule 3).
+The [kind table](../../apps/neuve-web/packages/ui/src/neuve/shared/marker-kind.tsx) sets priority from top to bottom. A 12px Lucide icon with stroke 2.2 identifies the kind. Lane glyphs identify responsibility separately. Magenta (`req`) asks for a decision, amber (`sug`) indicates failed or missing evidence and neutral informs. A filled edge indicates retrieved context. A 1px dashed `--nv-line-strong` edge identifies unapproved same-batch context or an unsaved draft.
 
-| Pin label | Family | L2 kind label | Lucide icon | Data today → identity (`MarkerTone`) |
-|---|---|---|---|---|
-| Conflict | asks you · magenta | Conflict | `arrow-right-left` | `conflict` (unchanged) |
-| Decision | asks you · magenta | Recorded decision signal | `flag` | `conflict` "Decision" → **`decision`** |
-| Failed | asks you · amber | Failed or invalidated check | `flask-conical-off` | `test` "Check" whose outcome is failed or invalidated → **`failed`** |
-| Gap | asks you · amber | Reported assessment gap | `circle-dashed` | `test` "Gap" → **`gap`** |
-| Unavailable | asks you · amber | Linked evidence unavailable | `circle-dashed` with an x | `test` "Check" for linked evidence that is missing, or a native check that is not usable but neither failed nor invalidated → **`unavailable`** |
-| Same batch | transient | Same batch · unreviewed | `layers` | `batch` (unchanged) |
-| Signal | informs | Recorded contextual signal | `activity` | `history` "Context" → **`signal`** |
-| Test | informs | Test / recorded native check | `flask-conical` | `test`, when the check is usable |
-| Source | informs | Captured source | `code` | `graph` + file name as label → **`source`** |
-| Graph | informs | Graph · blast radius | `git-fork` | `graph` (unchanged) |
-| History | informs | Unit history | `history` | `history` (unchanged) |
-| Doc | informs | Doc / ticket | `file-text` | `doc` (unchanged) |
+| Pin | Family | Card meaning | Icon | Data tone |
+| --- | --- | --- | --- | --- |
+| Conflict | Magenta | Conflicting sources | `arrow-right-left` | `conflict` |
+| Decision | Magenta | Recorded decision signal | `flag` | `decision` |
+| Failed | Amber | Failed or invalidated check | `flask-conical-off` | `failed` |
+| Gap | Amber | Reported assessment gap | `circle-dashed` | `gap` |
+| Unavailable | Amber | Linked evidence missing or a check unusable for another reason | `circle-dashed-x` | `unavailable` |
+| Author | Comment | Review comment | Author’s avatar | `comment` |
+| Draft | Unsaved | Parked draft | `pencil-line` in a dashed bubble | UI only |
+| Same batch | Transient | Same batch · unreviewed | `layers` | `batch` |
+| Signal | Neutral | Recorded contextual signal | `activity` | `signal` |
+| Test | Neutral | Test or usable recorded native check | `flask-conical` | `test` |
+| Source | Neutral | Captured source | `code` | `source` |
+| Graph | Neutral | Graph · blast radius | `git-fork` | `graph` |
+| History | Neutral | Unit history, including regression | `history` | `history` |
+| Doc | Neutral | Document or ticket | `file-text` | `doc` |
+| Checkpoint | Neutral in lists and citations | Proof for an obligation | `target` | `checkpoint` |
 
-### Margin items that are not markers
-
-Review comments and drafts share the margin, the pin anatomy and the grouping rule. They are not contextual markers in the [vocabulary](../../vocabulary.md#review-units-and-context) sense, because they are not retrieved context. Carrying a review comment into later cycles as a marker is still a proposal (see `ContextualMarker.sourceKind` in `packages/ui/src/neuve/types.ts`).
-
-| Pin | Family | Shape | Data |
-|---|---|---|---|
-| Author initials | person | speech bubble, radius 11 11 11 3 | `comment` |
-| Draft (icon only) | person · unsaved | dashed bubble with `pencil-line` | UI only (parked draft) |
-
-For grouping they rank after Unavailable and before Same batch.
+Comments and drafts are margin items outside retrieved context. They share pin grouping and rank between Unavailable and Same batch. [Citation names](../../apps/neuve-web/packages/ui/src/neuve/citation-name.ts) use the same labels on the server and desk. A citation of unknown kind stays neutral and names only its target.
 
 ## Rules
 
-1. **One pin per line.** It sits on the first line of its anchored row (pins are 22px, rows 24px), flush left in the 300px margin column. The one exception is rule 4.
-2. **The label is the kind, never the file.** A cited file appears as a faint target after the kind, and only when it differs from the file being reviewed. The target truncates before the kind does.
-3. **A shared line** shows its highest-priority kind plus a count badge. The peek lists every item on that line; choosing one opens its card.
-4. **Markers in collapsed lines** collect on the gap row as an outlined "N hidden" pin. Clicking it opens the gap.
-5. **Shared with other units:** one dot per other unit, up to three, in the current text colour at 50%. This is unchanged from [round 2, item 11](changes/round-2.md#context-margin).
-6. **Hover means real pointer hover; keyboard uses focus-visible.** Either one tints exactly the lines the item is about (`--nv-lit`, 140ms) and raises the peek: a light card with one short row per item on that line. There is no grey translucent tooltip. The open state (`--diffs-overlay-range-strong`) always reads stronger than hover.
-7. **States:**
+1. **One reference pin per line.** Anchor the pin at the first line of the measured row, flush left in the 300px margin. Rows start at 24px high. Pins are 22px high, up to 220px wide, with 6px corners, padding `0 8px 0 6px`, a 5px gap, Geist Mono 11px and a 16px count badge. The hit area extends 4px around the pin and across the opposite margin strip for touch.
+2. **Kind first.** A single marker can show a muted target basename after its kind when the cited path differs from the reviewed file. The target truncates first and takes the pin’s ink on hover. The accessible name includes the kind, line, count, number of linked units and any visible rated count.
+3. **Shared line.** The highest-priority kind leads with the total count. A pinned list keeps the other pins usable. Choosing an item opens its card and Back returns to the list.
+4. **Collapsed lines.** One outlined “N hidden” pin on the gap row opens the gap.
+5. **Shared units.** A reference pin shows one 4px dot per other unit, up to three, in the current text colour at 75% on a fill and 100% on an outline. Hover or open shifts linked rail rows in tone over 160ms. A unit shows a link glyph and a lane group one dot per linked unit.
+6. **Hover and focus.** Real pointer hover or keyboard focus-visible shows the peek and lights the exact lines with `--nv-lit` over 140ms. The pin darkens one step on hover and gains a 2px focus ring with 2px offset on keyboard focus. A layer opened with the pointer never forces a keyboard ring.
+7. **Engaged range.** The open list or card holds the tint with a 2px `--nv-engaged-ring` around code cells alone and a stronger `--diffs-overlay-range-strong` tint on number cells. Closing it clears both. An open kind pin uses ink fill. A read-only neighbor uses neutral outlined pins at rest.
+8. **Isolation.** An open card or composer dims the other pins to 35% over 160ms and makes them inert. Briefing links still light their lines. One press on a phrase, chip, delivery trigger or dock action closes the card and performs that control’s action. Find opens above it. The file being commented on remains interactive. Elsewhere an outside press just dismisses the card. Touch and pen require a tap, so scrolling leaves it open.
 
-   | State | Treatment |
-   |---|---|
-   | Rest | The kind's tint |
-   | Hover | One tint step darker |
-   | Focus | 2px focus ring, offset 2px |
-   | Open | Ink fill while its card is open (kind pins). A comment pin is its author's avatar, so open, hover and resolved draw a ring around the avatar and never change the avatar itself. |
-   | Read-only neighbor | Outline only, no colour |
-   | Resolved comment | Hidden behind "N resolved" |
+### Checkpoints
 
-8. **The same mark at every depth.** The kind icon appears on the L0 pin, in the L1 peek row, in the L2 card header (24px tile), in the L3 source-sheet header (32px tile) and on the briefing citation chip. Tile and chip colours follow the family.
-9. **Accessible name:** kind, line, count, and the units it's shared with. For example: "Gap on line 1179, 2 markers, shared with 2 units".
+[Checkpoint pins](../../apps/neuve-web/packages/ui/src/neuve/review-desk/checkpoint-parts.tsx) group separately beside the line’s reference pin. Each anchored range gets a marker. A checkpoint with no matching line appears as a row. One shared pin and card lead with the first proof state present in this order.
 
-## Measures
+| Proof state | Icon | Family |
+| --- | --- | --- |
+| Missing | `circle-dashed` | Amber |
+| Out of date | `clock-alert` | Amber |
+| Conflicting | `arrow-right-left` | Magenta |
+| Thin | `contrast` | Amber |
+| Proven | `circle-check` | Neutral |
 
-| Part | Value |
-|---|---|
-| Pin | 22px high, 6px radius, padding 0 8 0 6, gap 5, max width 220px |
-| Text | Geist Mono 11px. The count badge is 16px. |
-| Comment pin | Its author's avatar from the [review identity](changes/round-4.md#review-identity-round-42): a person's chat bubble or an agent's antenna square, 20px in the margin |
-| Dashed edge | 1px dashed `--nv-line-strong` |
-| Hit area | The pin plus 4px. On touch, the margin strip opposite the line. |
+Only the first three count as unmet. The proof records behind a checkpoint remain separate from the review verdict. Where a test applies, Proven requires a current test run. When none applies, the checkpoint card must explain why. [Guided scope](review-interactions.md#guided-scope) shows unmet checkpoints under their items and groups the rest in one disclosure.
 
-## Changes this needs
+## Briefing links
 
-The web server layer (`apps/neuve-web/apps/web/src/server`) is the BFF, owned by the round-3 markers agent. No backend package changes.
+The [generator](../../architecture/decisions/0005-harness-pipeline.md#review-delivery) supplies each describing phrase as its own segment with a target. The server passes through the target. The desk keeps a phrase intact and reads [one claim per line](../../apps/neuve-web/packages/ui/src/neuve/review-desk/briefing-claims.ts) without rewriting claims or adding bold lead-ins. The [batch digest](../../apps/neuve-web/packages/ui/src/neuve/shared/briefing-paragraphs.ts) preserves line breaks and [bold text](../../apps/neuve-web/packages/ui/src/neuve/shared/digest-emphasis.ts). Blank lines separate paragraphs when phrases are present. Closing punctuation at the start of the text after a chip stays on the chip’s line. Without phrases, each text segment begins a paragraph and keeps its punctuation before the chip.
 
-| Where | Change |
-|---|---|
-| `live-review.ts`, captured-source citations | `tone: "source"`, `short: "Source"`, and the cited path in a new `target` field instead of the label |
-| `live-review.ts`, recorded signals | decision → `tone: "decision"`; contextual → `tone: "signal"` |
-| `overview-briefing.ts`, captured-source citations | `tone: "source"` (currently `graph`) |
-| `live-model.ts`, recorded native checks | usable → `test`; failed or invalidated → `failed`; otherwise not usable → `unavailable` |
-| `live-model.ts`, linked evidence unavailable | `unavailable` |
-| `live-model.ts`, reported assessment gap | `gap` |
-| `unit-history.ts`, `unit-responsibility.ts` | No change. `unitHistoryMarker` already uses `history` / "History". `unit-responsibility.ts` builds line anchors, not markers. |
+A phrase is underlined ink. Its underline darkens on hover and keyboard focus shows a ring. The icon-only chip follows its claim. Tooltip and accessible name say kind and target, such as “Source, lines 29–36”. A phrase and its chip point to the same lines. Hover or focus on either lights them like a pin.
 
-**Types** (`packages/ui/src/neuve/types.ts`):
-- Extend `MarkerTone` with `source`, `decision`, `failed`, `gap`, `unavailable` and `signal`.
-- Add an optional `target` to `ContextualMarker`.
+| Control | Activation |
+| --- | --- |
+| Phrase | Land on the named hunk or file. A marker phrase also opens its card. A recorded review link lands on that review. |
+| Citation chip | Land and open the marker card. Open the source sheet directly when the diff lacks the source. |
+| Marker pin | Land and open the card or list. Skip scrolling when the lines are visible. |
+| Comment pin | Open the comment thread. Hover lights the lines without a landing. |
 
-**UI** (`packages/ui/src/neuve/review-desk/context-margin.tsx`, plus `shared/marker-kind.tsx`):
-- A kind table holding icon, family, label and priority.
-- Grouping of same-line items by priority.
-- The hidden-lines pin.
-- The kind icon reused in the card, sheet and briefing chip.
+A [landing](../../apps/neuve-web/packages/ui/src/neuve/review-desk/landing.ts) opens the folded file or gap, scrolls below the sticky header and holds `--nv-land` for 275ms before fading over 825ms. Reduced motion scrolls instantly and holds the tint until the next action. The engaged state is the same from every entry point.
 
-Storybook covers each kind, each state, a shared line and the hidden pin.
+## Disclosure layers
+
+The [floating layers](../../apps/neuve-web/packages/ui/src/neuve/review-desk/floating.tsx) follow the pin on scroll, resize, content changes and anchor movement. Align to its start, 6px below, flip above as needed and shift to stay 8px inside the viewport. Cap height to the available space and scroll vertically inside. The margin never scrolls horizontally. A pin that scrolls away hides its card. Opening context leaves code in place.
+
+| Layer | Contents |
+| --- | --- |
+| L0 pin | Kind icon and label, or author avatar. |
+| L1 peek | A light card with one short row per item. A saved comment previews its author and text inside the margin. |
+| L2 context card | A 24px kind tile, one ellipsized label including status, close, title and mono metadata. Show the excerpt and one line explaining its relevance. “Before you decide” gives one concrete check and one action. The quiet footer offers “Open source →”. A context reference leads with file, folder, relation and reason, keeping the code in the sheet. |
+| L3 source sheet | A 32px kind tile, label and status chips, title, mono subtitle, actions, two to four facts with status colour where relevant, and the highlighted source. The footer has “Cited by” chips and “Go to its unit” where applicable. |
+
+**Excerpts.** Graph shows a mono read-by tree with `├` and `└` branches, file on the right, and untraced edges labelled “not traced” in red. A truncated path reveals wrapped `path:line` on hover or keyboard focus, anchored to its row inside the visible card and viewport, including while scrolling. Conflicts put two sources side by side with “vs”. Code and tests use wrapped highlighted Geist Mono. Documents and history quote the relevant passage.
+
+**Sources.** The [source sheet](../../apps/neuve-web/packages/ui/src/neuve/review-desk/source-sheet.tsx) can open code in VS Code, Cursor or Zed, copy a path, open a ticket in Linear or show the commit and incident. Blocks include numbered highlighted code, highlighted requirements, observed or no-evidence rows, file changes with +/− counts, readers and proof records. Missing evidence and unresolved graph coverage use amber. Status words carry meaning and decorative icons stay hidden from screen readers. Back or Escape restores the opener without scrolling, falling back to the card trigger if needed. A card underneath reappears in place.
+
+**Reference feedback.** With feedback enabled, “Give feedback” opens the [unit feedback layer](../../apps/neuve-web/packages/ui/src/neuve/review-desk/feedback/feedback-controls.tsx). Rate relevance as Necessary, Useful, Irrelevant or Misleading, optionally between two grades. Four optional yes/no answers cover whether the note explains why it appears, ties to the lines, offers an actionable check and is accurate including its stance. Ask about actionability only when a check is present. A fifth rates length as Too short, Right or Too long. Unanswered fields stay blank. Show the harness’s grade on its option. Keep the grade, its visibility and the reader’s answers distinct. Feedback never changes the review.
+
+## Comments and threads
+
+“Comment on this unit” records an [unanchored unit comment](../../apps/neuve-web/apps/web/src/server/review-commands.ts) and shows it at unit level. A comment on a marker the unit owns uses that marker’s lines.
+
+The gutter’s “+” handle accepts click, drag, Shift-click, Shift+↑/↓ and touch. The “Comment · L20–23” chip at the selection’s end, Enter or C opens the composer on the first line. Escape with text or an outside press parks a draft as a pin until the reader leaves. A saved pin uses its author’s [20px avatar](design-system.md#review-identity). Only the owning unit receives the comment. “N resolved” reveals hidden resolved comments and “Hide resolved” folds them away.
+
+| Pin state | Person | Agent |
+| --- | --- | --- |
+| Rest | Bubble | Antenna square |
+| Hover | 1.5px `--nv-line-strong` around bubble | 1.4-unit `--nv-line-strong` ring outside the dashed edge |
+| Focus | 2px focus ring | 1.8-unit focus ring |
+| Open | 2px ink ring | 1.8-unit ink ring |
+| Resolved | 1px `--nv-line-strong` and muted check | Dashed edge alone and muted check |
+
+The agent’s ring leaves the antenna opening clear. On hover, focus and open, the ball rises 1.6 units and the rod stretches by `scaleY(1.32)` from y=6.4 on `SPRING.snappy`. Rings enter over 140ms and leave over 100ms. Reduced motion makes both changes instant.
+
+The [thread component](../../apps/neuve-web/packages/ui/src/neuve/review-desk/thread-card.tsx) models queued → sent → picked up → working → replied, plus “needs your input” (Allow once or Deny) and failed (Retry). Only the final reply counts as a message. Working folds narration and tool calls into steps, without read receipts. The steps toggle leaves permission controls and the first step unobstructed. The [live desk’s limits](../../architecture/state-flows/neuve/review-desk.md#open-for-the-owner) distinguish recorded comments from this agent conversation.
