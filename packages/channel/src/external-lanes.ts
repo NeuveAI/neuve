@@ -153,6 +153,10 @@ async function checkoutDraft(env: ExecutionEnv, path: string, context: Context, 
 	}
 }
 
+function pendingDraft(path: string, ref: string) {
+	return new Error(`The checkout at ${path} still has a saved draft at ${ref}. Check the files and any sparse checkout settings. Recover the work before deleting the saved ref with git update-ref -d, then retry.`);
+}
+
 /** A missing checkout that Git still lists may be on a disconnected drive. Only Git can release it. */
 export async function registeredWorktree(env: ExecutionEnv, path: string, context: Context, branch?: string, drafts?: string[]) {
 	const root = dirname(dirname(path));
@@ -182,12 +186,12 @@ export async function registeredWorktree(env: ExecutionEnv, path: string, contex
 	const common = ["rev-parse", "--path-format=absolute", "--git-common-dir"] as const;
 	const [project, checkout] = await Promise.all([
 		git(env, common, context),
-		git(env, [...common, "--symbolic-full-name", "HEAD"], context, { cwd: path }),
+		git(env, common, context, { cwd: path }),
 	]).catch(() => { throw changed; });
-	if (checkout !== project + (row.branch ? `refs/heads/${row.branch}` : "HEAD") + "\n") throw changed;
+	if (checkout !== project) throw changed;
 	if (drafts) {
 		const saved = await checkoutDraft(env, path, context, drafts);
-		if (saved) throw new Error(`The checkout at ${path} still has a saved draft at ${saved.ref}. Check the remaining files before retrying.`);
+		if (saved) throw pendingDraft(path, saved.ref);
 	}
 	if (branch && row.branch === branch && !row.locked && !row.managedLock) await git(env, ["worktree", "lock", "--reason", laneLock, "--", path], context);
 	return row;
@@ -233,7 +237,7 @@ export async function buildWorktree(place: Place, name: string, context: Context
 			await git(env, ["restore", `--source=${saved.commit}`, "--worktree", "--", "."], context, { cwd: path });
 			// A sparse checkout can hide a tracked file the draft deleted. Git still sees it as added against the draft.
 			await git(env, ["diff", "--quiet", "--no-renames", "--diff-filter=A", saved.commit, "--"], context, { cwd: path }).catch(() => {
-				throw new Error(`Git could not confirm all deletions at ${path}. The draft remains at ${saved.ref}. Check the sparse checkout before continuing.`);
+				throw pendingDraft(path, saved.ref);
 			});
 			await git(env, ["update-ref", "-d", saved.ref, saved.commit], context, { cwd: place.project });
 		}

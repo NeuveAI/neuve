@@ -99,9 +99,7 @@ export async function workLanes(project: string, folder: string | undefined, giv
 	for (const { path, ...registration } of listed ?? await gitWorktrees(project)) {
 		if (given && path === assigned) lanes.push({ ...given, ...registration });
 		else if (folder && dirname(path) === location) {
-			// A lane keeps its lowercase name after a change of spelling only if the volume still resolves it.
-			const original = basename(path), lower = original.toLowerCase();
-			const name = original !== lower && await worktreeKey(join(folder, lower)) === path ? lower : original;
+			const name = basename(path);
 			lanes.push({ name, path: join(folder, name), ...registration });
 		}
 	}

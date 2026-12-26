@@ -222,7 +222,7 @@ export async function archive(
 	if (archived && !record.hosted && !record.compute) {
 		await stopChannelLaneWorkspaces(record, stopWorkspaces);
 		const { left, offline } = await settled(record);
-		const kept = [offline, await disposeLanes(left), await disposeIsolates(left)].filter(Boolean).join("\n");
+		const kept = [offline ?? await disposeLanes(left), await disposeIsolates(left)].filter(Boolean).join("\n");
 		return kept ? { ...left, kept } : left;
 	}
 	return record;
@@ -313,16 +313,10 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 	return left;
 }
 
-/**
- * Finds whether the local VM runtime runs before a channel's lanes and isolates are cleaned up, and
- * moves a channel still isolated without it onto host folders first, so its chats' work is in
- * its lanes when they are saved.
- */
+/** Leave an offline folder alone. Otherwise recover sent work before cleanup if the VM runtime stopped. */
 async function settled(record: catalog.Listing): Promise<{ left: catalog.Listing; offline?: string }> {
 	// A channel that left its isolates keeps its clone lists, and its VMs wait for the teardown.
 	if (record.isolated || (await clonedFolders(join(config.home, "isolates"), record.id)).length) settleIsolates();
-	if (!record.isolated || host.isolates) return { left: record };
-	// An absent lanes drive leaves sent work in Git, without moving the channel to the host.
 	const folder = catalog.paths(record).lanes;
 	if (folder && !await stat(dirname(folder)).catch((error: NodeJS.ErrnoException) => {
 		if (error.code !== "ENOENT") throw error;
@@ -330,6 +324,7 @@ async function settled(record: catalog.Listing): Promise<{ left: catalog.Listing
 	})) {
 		return { left: record, offline: `The lanes folder at ${dirname(folder)} is offline. Its worktrees were left untouched.` };
 	}
+	if (!record.isolated || host.isolates) return { left: record };
 	return { left: await leaveIsolates(record.id) };
 }
 
@@ -549,6 +544,10 @@ async function laneTree(path: string): Promise<string> {
 		// Git rechecks same-size edits against the index timestamp and tracks sparse omissions in the index.
 		const source = await saveGit(path, ["rev-parse", "--path-format=absolute", "--git-path", "index"]);
 		await cp(source, index.GIT_INDEX_FILE, { preserveTimestamps: true });
+		// Start from Git’s spelling so a case-only rename that would lose a file on restore is caught below.
+		await saveGit(path, ["read-tree", "-m", "HEAD"], [], index).catch(() => {
+			throw new Error("Git could not prepare the draft. Save or commit your staged changes before retrying.");
+		});
 		await saveGit(path, ["add", "--sparse", "-A"], [], index);
 		const tree = await saveGit(path, ["write-tree"], [], index);
 		const staged = await stagedAt("HEAD");
@@ -656,7 +655,7 @@ export async function remove(id: string, author?: string): Promise<string | unde
 		const base = catalog.dir(id);
 		const { left, offline } = await settled(record);
 		const removal = await prepareVmRemoval(left);
-		const worktrees = await disposeLanes(left);
+		const worktrees = offline ?? await disposeLanes(left);
 		// Older forks can still be inside the channel after a different lanes folder is configured.
 		const folder = join(base, "lanes");
 		await rmdir(folder).catch((error: NodeJS.ErrnoException) => {
@@ -669,7 +668,7 @@ export async function remove(id: string, author?: string): Promise<string | unde
 		const kept = await disposeIsolates(left, removal);
 		if (kept) throw new Error(`An isolate holds work that could not be saved, so the channel was kept.\n${kept}`);
 		catalog.remove(id);
-		return [offline, worktrees, sandbox].filter(Boolean).join("\n") || undefined;
+		return [worktrees, sandbox].filter(Boolean).join("\n") || undefined;
 	} catch (error) {
 		if (!hosted) catalog.unlock(id);
 		throw error;

@@ -173,6 +173,19 @@ test("reopening an older lane locks it, and Git refusing plan cleanup restores t
 	expect(locked()).toBe(false);
 });
 
+test.each(["archive", "delete"])("%s reports the missing lanes drive for a channel on the host", async mode => {
+	const { root, project, record, lanes } = await local();
+	const { path } = owned(record);
+	await writeFile(join(path, "draft"), "pending");
+	const moved = join(root, "away");
+	await rename(lanes, moved);
+	const kept = mode === "archive" ? (await archive(record.id, true)).kept : await remove(record.id);
+	expect(kept).toContain(lanes);
+	expect(existsSync(lanes)).toBe(false);
+	expect(git(project, "worktree", "list", "--porcelain")).toContain(path);
+	expect(await readFile(join(moved, record.id, "chat-1", "draft"), "utf8")).toBe("pending");
+});
+
 test.each(["archive", "delete"])("sent work survives %s without the lanes drive or sandbox runtime", async mode => {
 	const { home, project, root, record, lanes } = await local();
 	catalog.write({ ...record, lanes, isolated: true });
@@ -470,6 +483,25 @@ test("purge saves a file replaced by a folder and a folder replaced by a link", 
 	expect(git(project, "show", ref + ":cfg")).toBe("README.md");
 });
 
+test("a staged rename that changes only capitalization keeps the file and its edits", async () => {
+	const { project, record } = await local();
+	const { path, branch } = owned(record);
+	git(path, "mv", "README.md", "Readme.md");
+	await writeFile(join(path, "Readme.md"), "edited");
+	git(path, "add", "Readme.md");
+	const sameFile = existsSync(join(path, "README.md"));
+	const { key } = (await mapped()).worktrees[0]!;
+	const result = await cleanup([key], "purge");
+	if (sameFile) {
+		expect(result.kept[0]?.reason).toContain("staged changes");
+		expect(await readFile(join(path, "Readme.md"), "utf8")).toBe("edited");
+		expect(git(path, "show", ":Readme.md")).toBe("edited");
+	} else {
+		expect(result.removed).toBe(1);
+		expect(git(project, "show", `refs/neuve/snapshots/${branch}:Readme.md`)).toBe("edited");
+	}
+});
+
 test("a same-size edit made immediately after commit survives purge and reopen", async () => {
 	const { project, record, root } = await local();
 	const { path, branch } = owned(record);
@@ -568,16 +600,25 @@ test("cleanup names an ignored dependency and succeeds after it moves outside th
 	expect(git(saved, "rev-parse", "HEAD")).toBe(git(project, "rev-parse", "HEAD"));
 });
 
-test("an ignored bare repository retains the only copy of a commit", async () => {
+test.each(["ignored", "committed", "updated"])("cleanup keeps only bare repositories with work outside the project commit (%s)", async mode => {
 	const { record, root, project } = await local();
 	const { path, branch } = owned(record);
 	const store = join(path, "cache.git");
-	await writeFile(join(project, ".git", "info", "exclude"), "cache.git/\n");
 	git(path, "clone", "--bare", project, store);
+	if (mode !== "ignored") {
+		git(path, "add", "cache.git");
+		git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "test fixture");
+	}
+	const { key } = (await mapped()).worktrees[0]!;
+	if (mode === "committed") {
+		expect((await cleanup([key])).removed).toBe(1);
+		expect(existsSync(path)).toBe(false);
+		return;
+	}
+	await writeFile(join(project, ".git", "info", "exclude"), "cache.git/\n");
 	const draft = git(store, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit-tree", "HEAD^{tree}", "-m", "private");
 	git(store, "update-ref", "refs/heads/only-draft", draft);
 	expect(git(path, "status", "--porcelain")).toBe("");
-	const { key } = (await mapped()).worktrees[0]!;
 	expect((await pruneMerged(scratchEnv(project, root), path, branch, new Set())).stderr).toContain(store);
 	expect((await cleanup([key], "purge")).kept[0]?.reason).toContain(store);
 	expect(await remove(record.id)).toContain(path);
@@ -689,15 +730,16 @@ for (const flag of ["skip-worktree", "assume-unchanged"]) test(`cleanup keeps tr
 	expect(git(record.project, "show", `refs/neuve/snapshots/${branch}:README.md`)).toBe("local edit");
 });
 
-test.each(["add", "intent"])("purge saves an indexed file even after it becomes ignored (%s)", async mode => {
+test.each(["add", "intent"])("purge keeps the checkout when an indexed file becomes ignored (%s)", async mode => {
 	const { record, project } = await local();
-	const { path, branch } = owned(record);
+	const { path } = owned(record);
 	await writeFile(join(path, "draft"), "pending");
 	git(path, "add", ...mode === "intent" ? ["-N"] : [], "draft");
 	await writeFile(join(path, ".gitignore"), "draft\n");
 	const { key } = (await mapped()).worktrees[0]!;
-	expect((await cleanup([key], "purge")).removed).toBe(1);
-	expect(git(project, "show", `refs/neuve/snapshots/${branch}:draft`)).toBe("pending");
+	expect((await cleanup([key], "purge")).kept[0]?.reason).toContain("staged changes");
+	expect(await readFile(join(path, "draft"), "utf8")).toBe("pending");
+	expect(git(project, "for-each-ref", "refs/neuve/snapshots/")).toBe("");
 });
 
 test.each(["path", "alias"])("cleanup keeps a worktree used as another channel’s project via its %s", async mode => {
@@ -2380,7 +2422,7 @@ test("only the local owner's attended main chat can manage storage and each chan
 			const open = value.requests.find(request => request.state.kind === "open");
 			if (open) next.resolve(open);
 		} });
-		const decide = async (args: unknown, description: string, decision: "allow" | "deny") => {
+		const decide = async (args: unknown, description: string, decision: "allow" | "deny", beforeAnswer?: () => Promise<unknown>) => {
 			next = Promise.withResolvers<Prompt>();
 			const done = run(args, true);
 			const prompt = await Promise.race([next.promise, done.then(() => { throw new Error("Missing storage approval"); })]);
@@ -2391,6 +2433,7 @@ test("only the local owner's attended main chat can manage storage and each chan
 			const other = await Connection.running(record.id);
 			try { await expect(other!.request(answer)).rejects.toThrow("local owner"); }
 			finally { other?.close(); }
+			await beforeAnswer?.();
 			await client.channel(record.id, answer);
 			expect(await done).toBe("done");
 		};
@@ -2430,7 +2473,9 @@ test("only the local owner's attended main chat can manage storage and each chan
 		const { chat: child } = await client.channel<{ chat: number }>(record.id, { op: "chat", author: "owner" });
 		expect(await run({ action: "budget", gib: null }, true, child)).toBe("done");
 		expect((await readOffer()).tools).not.toContain(tool);
-		await client.channel(record.id, { op: "share", author: "owner", shared: true });
+		await decide({ action: "budget", gib: null }, "Remove the sandbox storage budget", "allow",
+			() => client.channel(record.id, { op: "share", author: "owner", shared: true }));
+		expect((await usage()).budgetBytes).toBe(4 * 1024 ** 3);
 		expect(await run({ action: "budget", gib: null }, true)).toBe("done");
 		expect((await readOffer()).tools).not.toContain(tool);
 		expect((await usage()).budgetBytes).toBe(4 * 1024 ** 3);

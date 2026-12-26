@@ -20,7 +20,7 @@ const common = async (dir: string) =>
 
 /** Check the checkout itself. Git's list can still contain a registration for a replaced folder. */
 export async function verifyWorktree(project: string, path: string, branch?: string) {
-	if (!lstatSync(dirname(path)).isDirectory() || !lstatSync(path).isDirectory() || !lstatSync(join(path, ".git")).isFile()) throw new Error(`The worktree at ${path} points elsewhere.`);
+	if (!lstatSync(dirname(path)).isDirectory() || !lstatSync(path).isDirectory()) throw new Error(`The worktree at ${path} points elsewhere.`);
 	const key = await worktreeKey(path);
 	if (realpathSync(await output(path, ["rev-parse", "--show-toplevel"])) !== key) {
 		throw new Error(`${path} is not the top of a Git worktree`);
@@ -28,6 +28,7 @@ export async function verifyWorktree(project: string, path: string, branch?: str
 	if (await common(path) !== await common(project)) {
 		throw new Error(`${path} is not a worktree of ${project}`);
 	}
+	if (!lstatSync(join(path, ".git")).isFile()) throw new Error(`Expected a linked Git worktree at ${path}.`);
 	const matches = (await gitWorktrees(project)).filter(tree => tree.path === path || tree.path === key);
 	const row = matches[0];
 	if (matches.length !== 1 || !row) throw new Error(`Git does not list a unique worktree at ${path}.`);

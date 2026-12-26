@@ -68,9 +68,13 @@ export async function removeWorktree(project: string, path: string, branch: stri
 	for (const marker of markers.split("\0")) {
 		if (!marker) continue;
 		const folder = dirname(join(path, marker));
-		if (!marker.endsWith("/HEAD") || existsSync(join(folder, "objects")) && existsSync(join(folder, "refs"))) {
-			throw new Error(`This worktree contains a nested repository or submodule at ${folder}.`);
+		if (marker.endsWith("/HEAD")) {
+			if (!existsSync(join(folder, "objects")) || !existsSync(join(folder, "refs"))) continue;
+			// A bare test fixture can be committed in full. An ignored object can be a private commit.
+			const changed = await git(path, ["status", "--porcelain", "--ignored", "--untracked-files=all", "--", `:(literal)${folder}`]);
+			if (changed.status === 0 && !changed.stdout) continue;
 		}
+		throw new Error(`This worktree contains a nested repository or submodule at ${folder}.`);
 	}
 	await checkLocalWork(path, true);
 	const snapshot = await save?.();

@@ -70,6 +70,7 @@ test("ordinary first write admission persists a registered external lane before 
 
 for (const { label, checkout, branch } of [
 	{ label: "switching branches", checkout: ["-b", "other"], branch: "other" },
+	{ label: "switching to an unborn branch", checkout: ["--orphan", "gh-pages"], branch: "gh-pages" },
 	{ label: "detaching HEAD", checkout: ["--detach"], branch: "" },
 ]) test(`later turns stay in the recorded lane after ${label}`, async () => {
 	const run = await setup(), { fixture } = run;
@@ -77,13 +78,14 @@ for (const { label, checkout, branch } of [
 	await ask(fixture);
 	const path = join(fixture.lanes, `chat-${ROOT_CONVERSATION_ID}`);
 	git(path, "checkout", ...checkout);
-	const head = git(path, "rev-parse", "HEAD");
+	const head = () => git(path, "status", "--porcelain=v2", "--branch").split("\n")[0];
+	const before = head();
 	for (const file of ["first-turn.txt", "second-turn.txt"]) {
 		fixture.script(shell(`pwd > ${file}`, file), fauxAssistantMessage("Done"));
 		await ask(fixture);
 		expect(await readFile(join(path, file), "utf8")).toBe(`${path}\n`);
 		expect(git(path, "branch", "--show-current").trim()).toBe(branch);
-		expect(git(path, "rev-parse", "HEAD")).toBe(head);
+		expect(head()).toBe(before);
 	}
 });
 

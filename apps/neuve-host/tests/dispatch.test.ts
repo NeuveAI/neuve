@@ -248,11 +248,11 @@ test("the gateway resolves authors and rechecks a peer's channel access after un
 			{op: "ask", author: "owner", text: "Storage", attended: true},
 			{op: "approval-answer", author: "owner", chat: 1, requestId: "storage", decision: "allow"},
 		] as const) {
-			for (const client of [owner, other]) {
+			for (const client of [owner, other, socket(person, false)]) {
 				if (request.op === "approval-answer") client.connection.data.readable.set(`${channel}:${request.chat}`, new Set([request.requestId]));
 				expect(await client.request({op: "channel", channel, request})).toMatchObject({ok: true});
 				const [sent, , , origin] = receive.mock.calls.at(-1)!;
-				expect(sent).toMatchObject(request);
+				expect(sent).toMatchObject({ ...request, author: client.connection.data.user });
 				expect(origin?.localOwner).toBe(client === owner ? true : undefined);
 			}
 		}
