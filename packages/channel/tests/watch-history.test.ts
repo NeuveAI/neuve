@@ -86,6 +86,32 @@ test("history follows the watch cursor back to the start with each page's captio
 	expect(first).not.toHaveProperty("before");
 });
 
+// A reply kept across compaction must stay with its original question.
+test("watch and older history preserve the live turn after compaction", async () => {
+	const channel = fixture = await Fixture.create();
+	const ask = (text: string) => channel.request({ op: "ask", author: OWNER, text });
+	channel.script(
+		async () => { await ask("Second? ".repeat(7_500)); return fauxAssistantMessage("First"); },
+		fauxAssistantMessage("Second"),
+		fauxAssistantMessage("Summary"),
+		fauxAssistantMessage("Third"),
+	);
+	const live = await channel.watch();
+	await ask("First? ".repeat(86_000));
+	const { entry, turn } = await live.until("reply", event => event.text === "Second");
+	await ask("Third? ".repeat(10_500));
+	await live.until("reply", event => event.text === "Third");
+	await live.stop();
+	expect(channel.log.some(row => row.event === "chat.compacted")).toBe(true);
+	const reopened = await channel.watch();
+	await reopened.stop();
+	const before = live.of("message")[2]!.entry;
+	const history = await channel.request<HistoryPage>({ op: "history", before, turns: 2 });
+	const replayed = (events: Event[]) => events.filter(event => event.kind === "reply").find(reply => reply.entry === entry)?.turn;
+	expect(turn).toBe(live.of("message")[1]!.entry);
+	expect([replayed(reopened.events), replayed(history.events)]).toEqual([turn, turn]);
+});
+
 // Loading older steps must keep the same turn even when its starting message is outside the page.
 test("a steer joins the running turn and a message queued behind the final answer starts its own", async () => {
 	const channel = fixture = await Fixture.create();

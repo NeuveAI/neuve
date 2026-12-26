@@ -2647,7 +2647,7 @@ async function entryEvents(conversation: Conversation, page: readonly EntryRecor
 		return turn;
 	}
 
-	const maxEntryId = (after ?? (page[0]?.id ?? 0) - 1) as EntryId;
+	const maxEntryId = (after ?? (page.find(entry => entry.head === undefined)?.id ?? 0) - 1) as EntryId;
 	if (maxEntryId > 0) {
 		const prior: EntryRecord[] = [];
 		let cursor: Cursor | undefined;
