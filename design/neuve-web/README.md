@@ -18,7 +18,7 @@ The design system is the Figma file [Design System](https://www.figma.com/design
 1. **Design and approval.** A design change reaches Figma only after the owner approves it. Where a round calls for a prototype, iterate on new screens and micro-interactions in the Claude design canvas with the owner until the round is approved. The real batch in the desk has no design round: it is built from the Figma components and the Storybook stories ([decision 10.101](../../process/decisions.md#area-10-harness-m3-18-october-2026)).
 2. **After approval, every surface is updated in the same round** (see [design-system.md](design-system.md#keeping-every-surface-in-step)):
    - Figma: update the [Design System](https://www.figma.com/design/Ye2zTyk0LbcwufrAKv3HAS/Design-System) file through the Figma integration, from the lowest layer the change touches, following [design-system.md](design-system.md). Re-save `design.fig` as [figma/README.md](figma/README.md#the-figma-file) describes.
-   - Code: implement in `apps/neuve-web`. UI goes in `packages/ui`, validated in Storybook. Diff and margin behaviour goes in `packages/diffs`.
+   - Code: implement in `apps/neuve-web`. UI goes in `packages/ui`, validated in Storybook. Diff and margin behaviour goes in the repository's own `packages/diffs`.
    - Canvas: bring every board that shows the changed part up to date, older rounds included.
    - Export: refresh `design-export/` from the published canvas.
 3. **Back-port code-only fixes in the same round.** Bugs found in the running code are fixed in code, and the same round updates the Figma component (once the owner approves the change), the canvas boards that show it and the export.

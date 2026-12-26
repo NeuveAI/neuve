@@ -350,7 +350,7 @@ describe.skipIf(!available)("the native release archive", () => {
     expect(license).toBe(await readFile(join(root, "LICENSE"), "utf8"));
     expect(license).toContain("Copyright (c) 2026 Neuve AI");
     expect(fullLicences(license)).toEqual(["MIT"]);
-    const diffs = join(notices, "apps/neuve-web/packages/diffs");
+    const diffs = join(notices, "packages/diffs");
     expect(
       fullLicences(await readFile(join(diffs, "LICENSE.md"), "utf8")),
     ).toContain("Apache-2.0");
