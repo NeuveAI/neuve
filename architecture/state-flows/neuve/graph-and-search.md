@@ -105,6 +105,7 @@ The provider declares its structural coverage. Use line windows or textual match
 | --- | --- | --- |
 | Cache location | The [Graph service](../../decisions/0013-graph-search-service.md#preparation-and-retention) budgets storage per repository | `graphCacheDirectory` in [`graph-query.ts`] uses the machine cache. [Harness searches](../../../packages/harness/src/search-config.ts) use the repository store’s Graph directory. |
 | Overall command deadline | The [service](../../decisions/0013-graph-search-service.md) gives individual tasks deadlines | [`relations-cli.ts`] bounds the whole preparation only with `--timeout`. [`graph-query.ts`] passes a cancellation signal but sets no overall deadline for inspection. |
+| Search coordination | The [shared-work contract](../../decisions/0016-shared-work.md) calls for one claim per key on a machine | [`graph-search.ts`] uses the shared helper for the clone. The `running` map joins search callers only within one harness process. |
 | Structural lookup coverage | The [retrieval design](../../decisions/0006-hybrid-retrieval-and-context-references.md#decision) also calls for `symbol_at`, `tree` and `same_batch` | [`lookups.ts`] provides `read`, `read_many`, `uses`, `defs` and `outline`. |
 
 **Not built.** The [snapshot policy](../../decisions/0013-graph-search-service.md#preparation-and-retention) limits whole snapshots to declared bases. The worker declares bases, but the service can still keep other snapshots.
