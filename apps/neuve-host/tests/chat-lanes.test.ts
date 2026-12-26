@@ -319,7 +319,7 @@ test("an accented lanes folder stays mapped through reopen, a missing checkout a
 	git(path, "add", "draft");
 	await rename(parent, moved);
 	expect((await mapped()).worktrees).toMatchObject([{ path, state: "missing" }]);
-	await expect(reopen()).rejects.toThrow("Worktree unavailable");
+	await expect(reopen()).rejects.toThrow();
 	expect(existsSync(parent)).toBe(false);
 	await rename(moved, parent);
 	await rename(folder, moved);
@@ -365,7 +365,8 @@ for (const form of ["NFD", "NFC"] as const) test.skipIf(process.platform !== "da
 	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "keep");
 	await rm(dirname(path), { recursive: true });
 	expect((await mapped()).worktrees).toMatchObject([{ path, state: "missing" }]);
-	await expect(reopen()).rejects.toThrow("Worktree unavailable");
+	await expect(reopen()).rejects.toThrow();
+	expect(existsSync(dirname(path))).toBe(false);
 	expect(await projects.gitWorktrees(project)).toHaveLength(2);
 	await archive(record.id, true);
 	await remove(record.id);

@@ -2360,6 +2360,21 @@ test("with isolates, a plan's lanes are only branches: nothing is checked out on
 	expect(await run.fixture.request<string>({ op: "patch", chat: scoped, file: "landed.txt", state: "committed" })).toContain("+From the isolate");
 });
 
+test("a sandboxed agent still receives messages when its branch is open in the project", async () => {
+	const run = await setup({ isolates: door().isolates });
+	const { fixture } = run;
+	const { chat, agent, scoped, lane } = await startPathScope(run);
+	git(fixture.project, "switch", lane.branch);
+	const recipient = await fixture.watch({ op: "watch", chat: scoped });
+	const text = "Keep working on the README.";
+	fixture.script(tool("agent_message", { to: "implementer", part: "README.md", text }, "send"),
+		fauxAssistantMessage("Sent."), fauxAssistantMessage("Received."));
+	await fixture.request({ op: "wait", submission: await wake(run, "Ask for an update.", chat) });
+	expect(await agent.until("result", event => event.call === "send")).toMatchObject({ error: false });
+	await recipient.until("message", event => event.text === text);
+	expect(await fs.stat(lane.path).catch(() => undefined)).toBeUndefined();
+});
+
 test("with isolates, agent_land moves the plan's branch to the agent's ref by compare-and-swap and pushes it", async () => {
 	const doors = door();
 	const run = await setup({ isolates: doors.isolates });

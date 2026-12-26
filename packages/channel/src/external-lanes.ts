@@ -55,7 +55,7 @@ export function missingLanesFolder(root: string) {
 	return new Error(`Reconnect the lanes folder at ${root} and retry.`);
 }
 
-/** Only create the channel directory below an available lanes folder. */
+/** Check the selected root and reject redirected channel folders before Git creates the worktree. */
 export async function ensureLaneFolder(env: ExecutionEnv, directory: string, context: Context, ensureRoot?: Place["ensureRoot"]) {
 	const root = dirname(directory);
 	await ensureRoot?.(root);
@@ -63,7 +63,6 @@ export async function ensureLaneFolder(env: ExecutionEnv, directory: string, con
 	const folder = await env.fileInfo(directory, context);
 	if (folder.ok && folder.value.kind !== "directory") throw new Error(`The channel folder at ${directory} points elsewhere.`);
 	if (!folder.ok && folder.error.code !== "not_found") throw folder.error;
-	if (!folder.ok) getOrThrow(await env.createDir(directory, { recursive: false }, context));
 }
 
 async function addWorktree(env: ExecutionEnv, place: Place, context: Context, args: string[]) {
@@ -168,13 +167,12 @@ export async function registeredWorktree(env: ExecutionEnv, path: string, contex
 			if (resolved.ok && resolved.value === location) matching.push(row);
 		}
 	}
-	if (!checked.ok) {
-		const held = matching[0] ?? (branch && records.find(row => row.branch === branch));
-		if (held && !getOrThrow(await env.exists(root, context))) throw missingLanesFolder(root);
-		if (held) throw new Error(`Worktree unavailable at ${held.path}. Reconnect the drive or return the folder and retry. If you deleted it, check git worktree list in the project before removing its registration.`);
-		return false;
-	}
 	const row = matching[0];
+	if (!checked.ok) {
+		if (!row) return false;
+		if (!getOrThrow(await env.exists(root, context))) throw missingLanesFolder(root);
+		throw new Error(`Worktree unavailable at ${path}. Reconnect the drive or return the folder and retry. If you deleted it, check git worktree list in the project before removing its registration.`);
+	}
 	const changed = new Error(`Git no longer lists the expected worktree at ${path}. Check its location and branch.`);
 	if (matching.length !== 1 || !row) throw changed;
 	if (branch && (getOrThrow(await env.fileInfo(dirname(path), context)).kind !== "directory"
