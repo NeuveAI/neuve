@@ -589,7 +589,7 @@ function Nearby({ peers: all, onJoined, team }: {
 			{asking && (
 				<p className="text-xs text-muted-foreground">
 					Asked {asking.who}{" "}
-					to approve it in their Neuve. You join as soon as they do; the request lapses at{" "}
+					to approve it in their Neuve. You join as soon as they do; the request lapses on{" "}
 					{recordTime(asking.lapses)} if nobody answers.
 				</p>
 			)}

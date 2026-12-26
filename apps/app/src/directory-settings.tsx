@@ -450,7 +450,7 @@ function TeamDirectory(
 						)}
 						{directory.error && (
 							<Problem>
-								{directory.failed ? `Sync failed at ${recordTime(directory.failed)}: ` : ""}
+								{directory.failed ? `Sync failed on ${recordTime(directory.failed)}: ` : ""}
 								{directory.error}
 							</Problem>
 						)}

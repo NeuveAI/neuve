@@ -232,7 +232,7 @@ function TeammateRow({ teammate, onChannel }: {
 			<span key={channel.id}>
 				{index > 0 && ", "}
 				<ChannelLink channel={channel} onChannel={onChannel} />
-				{channel.ran && ` at ${recordTime(channel.ran.at)}`}
+				{channel.ran && ` on ${recordTime(channel.ran.at)}`}
 			</span>
 		));
 	return (

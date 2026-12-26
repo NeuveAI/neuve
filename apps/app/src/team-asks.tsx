@@ -68,7 +68,7 @@ export function TeamAsks() {
 						{ask.login} on {ask.host}{" "}
 						asked from Neuve. Approving sends this host's directory URL and team secret to {ask.host}
 						{" "}
-						over your tailnet. The request lapses at {recordTime(ask.expires)}.
+						over your tailnet. The request lapses on {recordTime(ask.expires)}.
 					</DialogDescription>
 				</DialogHeader>
 				{error && <p role="alert" className="text-xs text-destructive">{error}</p>}
