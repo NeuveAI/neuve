@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
 import { Effect, Layer } from "effect";
+import { z } from "zod";
 import {
   Blobs,
   Computations,
@@ -65,6 +66,7 @@ const integrations: Integrations = {
 const provider = new Map<string, string>();
 /** Fields the provider's answer carries beside the title, by ticket key; an update time by default. */
 const fields = new Map<string, Record<string, string>>();
+const issue = z.object({ id: z.string() });
 let calls = 0;
 const clients = Layer.succeed(McpClients, {
   integrations,
@@ -75,7 +77,7 @@ const clients = Layer.succeed(McpClients, {
       refused: [],
       call: (_tool: string, input: unknown) => {
         calls++;
-        const key = (input as { id: string }).id;
+        const { id: key } = issue.parse(input);
         const text = provider.get(key);
         return text === undefined
           ? Effect.fail(
@@ -94,8 +96,8 @@ const clients = Layer.succeed(McpClients, {
               isError: false,
             });
       },
-    } as never),
-} as never);
+    }),
+});
 
 const ticket = (
   id: string,
@@ -160,15 +162,12 @@ const snapshot: ScopeSnapshot = {
   gaps: [],
 };
 
-const run = <A, E>(program: Effect.Effect<A, E, never>) =>
-  Effect.runPromise(program);
-
 const freshness = (
   snapshotKey: string,
   of: ScopeSnapshot = snapshot,
   judge?: JudgeChange<never>,
 ) =>
-  run(
+  Effect.runPromise(
     Effect.andThen(
       Store.prepareForWrite,
       sourceFreshness({
@@ -190,7 +189,7 @@ const freshness = (
       ),
       Effect.provide(clients),
       Effect.provide(BunFileSystem.layer),
-    ) as Effect.Effect<Freshness, unknown, never>,
+    ),
   );
 
 test("a later run checks every pinned ticket: unchanged stays current, a change is refreshed, an unreachable or unpinned one is out of date", async () => {

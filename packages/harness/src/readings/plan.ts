@@ -7,21 +7,18 @@ import {
   type ReadingItem,
 } from "../reading-groups.ts";
 import {
+  identifiedSections,
   matchSymbols,
   sectionFactsOf,
   type SectionFact,
 } from "../section-facts.ts";
-import { sectionIdentities } from "../section-identity.ts";
 import {
-  asStructure,
   declarationCounterparts,
   sectionLabel,
-  sectionsOf,
   spanIndexAt,
   StructureReason,
   type BlobStructure,
   type Section,
-  type Structure,
 } from "../sections.ts";
 import {
   readingOrder,
@@ -39,7 +36,7 @@ import {
 /**
  * The reading plan: which changed sections of a range are read, in which reading groups, and in
  * which order the scheduler takes the groups. Pure and synchronous; the caller runs it off the event
- * loop. It computes the sections (`sectionsOf`) and their identities (`sectionIdentities`) itself
+ * loop. It computes the sections and their identities together (`identifiedSections`)
  * from the hunks and the stored structures, so a plan can never pair a section with another run's
  * identity. The value is stored as a computation, so it holds plain arrays only, in one order that
  * does not depend on the order of the input. Before it is stored, `pairPlan` adds each removing
@@ -481,14 +478,8 @@ export const removalAttribution = (
 /** What the plan reads, in which groups and in which order: see the module comment. */
 export const planReadings = (input: PlanInput): ReadingPlan => {
   const bounds = ReadingBoundsSchema.parse(input.bounds ?? {});
-  const hunks = new Map(input.hunks.map((hunk) => [hunk.hunkId, hunk]));
-  const sections = sectionsOf(
-    input.hunks,
-    new Map<string, Structure>(
-      [...input.structures].map(([oid, stored]) => [oid, asStructure(stored)]),
-    ),
-  );
-  const identities = sectionIdentities(sections, hunks, input.structures);
+  const identified = identifiedSections(input.hunks, input.structures);
+  const { sections, identities, hunks } = identified;
   // Code facts per section, from the same sections, identities and structures. When they cannot be
   // computed, no section has any, rather than the plan stopping.
   const factsOf = new Map<string, Array<{ id: string; statement: string }>>();
@@ -496,12 +487,7 @@ export const planReadings = (input: PlanInput): ReadingPlan => {
   const removedFacts = new Map<string, SectionFact>();
   const declarationFacts = new Map<string, SectionFact>();
   try {
-    for (const fact of sectionFactsOf(
-      sections,
-      identities,
-      hunks,
-      input.structures,
-    )) {
+    for (const fact of sectionFactsOf(identified)) {
       if (fact.fact === "symbols-removed")
         removedFacts.set(fact.about.key, fact);
       if (fact.fact === "declaration")

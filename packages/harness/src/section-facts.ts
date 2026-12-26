@@ -1,7 +1,6 @@
 import { z } from "zod";
-import { canonicalJson } from "@neuve/records-core";
 import type { ManifestHunk } from "./manifest.ts";
-import { sectionIdentities, type SectionIdentity } from "./section-identity.ts";
+import { sectionIdentities } from "./section-identity.ts";
 import {
   asStructure,
   codePoints,
@@ -11,7 +10,6 @@ import {
   spanIndexAt,
   type BlobStructure,
   type Section,
-  type Structure,
 } from "./sections.ts";
 
 /**
@@ -484,18 +482,32 @@ const ownName = (span: StoredSpan) =>
 const plural = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`;
 
-/**
- * The change facts of each section, in the sections' order. `identities` is `sectionIdentities`'s
- * output for the same sections, `hunks` the sections' hunks by hunk id and `structures` each blob's
- * stored structure by object id, as `sectionsOf` was given them. A section without an identity, or
- * one that claims a span its structure does not have, throws.
- */
-export const sectionFactsOf = (
-  sections: ReadonlyArray<Section>,
-  identities: ReadonlyMap<string, SectionIdentity>,
-  hunks: ReadonlyMap<string, ManifestHunk>,
+/** Cut and identify sections from one manifest before computing optional change facts. */
+export const identifiedSections = (
+  manifestHunks: ReadonlyArray<ManifestHunk>,
   structures: ReadonlyMap<string, BlobStructure>,
-): ReadonlyArray<SectionFact> => {
+) => {
+  const hunks: ReadonlyMap<string, ManifestHunk> = new Map(
+    manifestHunks.map((hunk) => [hunk.hunkId, hunk]),
+  );
+  const sections = sectionsOf(
+    manifestHunks,
+    new Map([...structures].map(([oid, stored]) => [oid, asStructure(stored)])),
+  );
+  const identities = sectionIdentities(sections, hunks, structures);
+  return { sections, identities, hunks, structures };
+};
+
+/**
+ * Change facts in section order. A section without an identity or with a span missing
+ * from its structure throws.
+ */
+export const sectionFactsOf = ({
+  sections,
+  identities,
+  hunks,
+  structures,
+}: ReturnType<typeof identifiedSections>): ReadonlyArray<SectionFact> => {
   const facts: Array<SectionFact> = [];
   for (const section of sections) {
     const identity = identities.get(section.key);
@@ -864,53 +876,4 @@ export const sectionFactsOf = (
     }
   }
   return facts;
-};
-
-/** The order a set of hunks is computed in, whatever order it is given in. */
-const canonicalHunks = (hunks: ReadonlyArray<ManifestHunk>) => {
-  const byId = new Map<string, ManifestHunk>();
-  for (const hunk of hunks) {
-    const held = byId.get(hunk.hunkId);
-    if (held !== undefined && canonicalJson(held) !== canonicalJson(hunk))
-      throw new Error(`Two different hunks share the id ${hunk.hunkId}`);
-    byId.set(hunk.hunkId, hunk);
-  }
-  return [...byId.values()].sort(
-    (a, b) =>
-      byCodeUnits(a.path, b.path) ||
-      a.newStart - b.newStart ||
-      a.oldStart - b.oldStart ||
-      byCodeUnits(a.hunkId, b.hunkId),
-  );
-};
-
-/** The sections of a set of hunks, with their identities and facts. */
-export interface SectionFactsResult {
-  readonly sections: ReadonlyArray<Section>;
-  readonly identities: ReadonlyMap<string, SectionIdentity>;
-  readonly facts: ReadonlyArray<SectionFact>;
-}
-
-/** The sections, identities and facts of a set of hunks, whatever order they are given in. */
-export const computeSectionFacts = (
-  hunks: ReadonlyArray<ManifestHunk>,
-  structures: ReadonlyMap<string, BlobStructure>,
-): SectionFactsResult => {
-  const ordered = canonicalHunks(hunks);
-  const sections = sectionsOf(
-    ordered,
-    new Map<string, Structure>(
-      [...structures].map(([blob, structure]) => [
-        blob,
-        asStructure(structure),
-      ]),
-    ),
-  );
-  const byId = new Map(ordered.map((hunk) => [hunk.hunkId, hunk]));
-  const identities = sectionIdentities(sections, byId, structures);
-  return {
-    sections,
-    identities,
-    facts: sectionFactsOf(sections, identities, byId, structures),
-  };
 };
