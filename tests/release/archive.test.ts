@@ -418,6 +418,8 @@ describe.skipIf(!available)("the native release archive", () => {
     expect(notices.code).toBe(0);
     expect(notices.stdout).toContain("under the [MIT license](LICENSE)");
     expect(notices.stdout).toContain("| react |");
+    // The diff engine is compiled from this repository, and its license travels with every copy.
+    expect(notices.stdout).toContain("(packages/diffs/LICENSE.md)");
     expect(notices.stdout).toContain("| tailwindcss |");
     expect(
       members.some((member) => member.startsWith(`${NAME}/lib/neuve/ace/`)),

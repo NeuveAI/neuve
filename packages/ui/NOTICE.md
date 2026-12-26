@@ -28,7 +28,7 @@ These are installed from npm, not copied. Distributed bundles must carry their n
 
 | Package                                                                      | License    |
 | ---------------------------------------------------------------------------- | ---------- |
-| `@pierre/diffs`, `@pierre/trees`                                             | Apache-2.0 |
+| `@pierre/trees`                                                              | Apache-2.0 |
 | `class-variance-authority`                                                   | Apache-2.0 |
 | `lucide-react`                                                               | ISC        |
 | `@fontsource-variable/geist`, `@fontsource-variable/geist-mono` (font files) | OFL-1.1    |

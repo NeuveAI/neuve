@@ -84,6 +84,7 @@ The boundary rules that hold today:
 - `packages/ui/src/components/blocks/blocks.css`
 - `packages/ui/src/components/blocks/code-view.tsx`
 - `packages/ui/src/components/blocks/constants.ts`
+- `packages/ui/src/components/blocks/diff.tsx`
 - `packages/ui/src/components/blocks/file-view.tsx`
 - `packages/ui/src/components/blocks/image-view.tsx`
 - `packages/ui/src/components/blocks/image.tsx`
@@ -109,6 +110,7 @@ The boundary rules that hold today:
 - `packages/ui/src/components/diff/diff-actions.tsx`
 - `packages/ui/src/components/diff/diff-view.tsx`
 - `packages/ui/src/components/diff/diff.tsx`
+- `packages/ui/src/components/diff/types.ts`
 - `packages/ui/src/components/divider.tsx`
 - `packages/ui/src/components/facepile/facepile.tsx`
 - `packages/ui/src/components/file-tree/file-tree.tsx`
@@ -188,6 +190,7 @@ Removed from the pin:
 - `packages/ui/src/components/appearance.tsx`
 - `packages/ui/src/components/blocks/system-context.ts`
 - `packages/ui/src/components/blocks/system-layout.ts`
+- `packages/ui/src/components/diff/selection.ts`
 - `packages/ui/src/components/dither.tsx`
 - `packages/ui/src/components/layout/canvas-renderer.ts`
 - `packages/ui/src/components/layout/layout-background.tsx`

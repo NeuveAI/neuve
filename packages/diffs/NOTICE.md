@@ -108,11 +108,11 @@ headers to them.
 
 ## What was removed
 
-The following 227 upstream files are omitted. Neuve's React binding lives in
-`apps/neuve-web/packages/ui` and keeps its state in jotai; this copy keeps the vanilla DOM
+The following 227 upstream files are omitted. Neuve's React bindings live in
+`apps/neuve-web/packages/ui` and `packages/ui` and keep their state in jotai; this copy keeps the vanilla DOM
 and web component implementation. The build uses Bun rather than the
 upstream pnpm, moon and tsdown setup. The copy also keeps only what the
-review desk runs: `FileDiff`, `VirtualizedFileDiff`, `Virtualizer`, the
+review desk and Ace run: `FileDiff`, `VirtualizedFileDiff`, `Virtualizer`, the
 patch and file parsers, the highlighter and its worker pool. Upstream's code
 editor, multi-file `CodeView`, single-file `File` and `VirtualizedFile`
 viewers, merge-conflict tooling, streaming tokenizer and their tests are
