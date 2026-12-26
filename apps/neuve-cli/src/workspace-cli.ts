@@ -784,7 +784,8 @@ async function workspace(args: readonly string[]): Promise<number> {
       const options = {
         ...values,
         port: String(host.port),
-        ...(coding && { "web-port": new URL(coding.url).port }),
+        ...(coding &&
+          webPort === 0 && { "web-port": new URL(coding.url).port }),
       };
       const flags = Object.entries(options).flatMap(([key, value]) =>
         value === true ? [`--${key}`] : [`--${key}=${value}`],
