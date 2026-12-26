@@ -14,7 +14,7 @@ import { Main, PlanActionsProvider, PlanView, type PlanViewProps, Layout as Shel
 
 import "./styles.css";
 
-import { CHAT, Layout } from "./layout/layout";
+import { type Asked, CHAT, Layout } from "./layout/layout";
 import { planCards, planView } from "./plan-card";
 import { planCommentViews } from "./plan-comments";
 import { withCards } from "./review-card";
@@ -466,13 +466,13 @@ const LAYOUT = "plan-harness";
 /** The real tab layout: writing a plan opens the Plan tab beside the chat, once per plan. */
 function Tabs() {
 	let [plans, setPlans] = useState<Plan[]>([]);
-	let opener = useRef<(plan?: string) => void>(undefined);
+	let opener = useRef<(tab: Asked) => void>(undefined);
 	let write = () =>
 		setPlans((list) => [
 			...list.map((value) => value.state === "draft" ? { ...value, state: "approved" as const, approved: APPROVED } : value),
 			plan({ id: `p${list.length + 1}`, call: `write-${list.length + 1}`, title: list.length ? "Retry failed exports, keeping ids" : "Retry failed exports" }),
 		]);
-	let open = (id?: string) => opener.current?.(id);
+	let open = (id?: string) => opener.current?.({ type: "plan", plan: id });
 	return (
 		<div className="flex h-full flex-col gap-3">
 			<div className="flex gap-2">
@@ -487,7 +487,7 @@ function Tabs() {
 					chat={1}
 					terminals={false}
 					plan={plans.at(-1)?.id}
-					planOpener={opener}
+					opener={opener}
 					render={(data, uid) => {
 						if (uid === CHAT) {
 							return <Chat plans={plans} onOpen={open} ask="plan retries for failed exports, then check plan.md" />;

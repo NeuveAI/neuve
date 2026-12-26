@@ -5,6 +5,8 @@
 import { afterEach, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
 
+import type { Asked } from "../src/layout/layout";
+
 const dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
 const { window } = dom;
 let box = { width: 1600, height: 900 };
@@ -216,7 +218,6 @@ test("a window wider than the narrow layout that shows one pane brings the revie
 	}
 });
 
-type Asked = { type: "diff" } | { type: "plan"; plan?: string } | { type: "work"; chat?: number };
 type Given = Partial<Parameters<typeof Layout>[0]>;
 
 /** A channel's tabs as saved, or only its chat, and every way one of them is asked for. */
@@ -224,9 +225,7 @@ function channel(id: string) {
 	const element = document.createElement("div");
 	document.body.append(element);
 	root = createRoot(element);
-	const diff: { current?: () => void } = {};
-	const plan: { current?: (plan?: string) => void } = {};
-	const work: { current?: (chat?: number) => void } = {};
+	const opener: { current?: (tab: Asked) => void } = {};
 	const run = async (open: () => unknown) => {
 		act(() => void open());
 		await settle();
@@ -240,9 +239,7 @@ function channel(id: string) {
 						name="channel"
 						chat={1}
 						terminals
-						opener={diff}
-						planOpener={plan}
-						workOpener={work}
+						opener={opener}
 						render={(data, uid) => <textarea data-input={uid} defaultValue={data.type} />}
 						{...given}
 					/>
@@ -251,12 +248,7 @@ function channel(id: string) {
 		);
 	return {
 		draw,
-		ask: (tab: Asked) =>
-			run(() => {
-				if (tab.type === "diff") diff.current!();
-				else if (tab.type === "plan") plan.current!(tab.plan);
-				else work.current!(tab.chat);
-			}),
+		ask: (tab: Asked) => run(() => opener.current!(tab)),
 		review: (path: string) => run(() => openReview(id, path)),
 		watch: (live: number, name: string) =>
 			run(() => host.onRename!({ channel: id, live, name, expires: Date.now() + 60_000 })),
