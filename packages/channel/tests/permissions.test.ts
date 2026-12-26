@@ -496,7 +496,9 @@ test.each(["Stop", "Kill", "the turn ends", "the channel closes"] as const)("a p
 			await watch.stop();
 			await fixture.restart();
 			const reopened = await fixture.watch({ op: "watch", approvals: true });
-			expect(reopened.of("approval-requests")[0]?.requests.find(r => r.requestId === requestId)?.state).toEqual({ kind: "open" });
+			expect(reopened.of("approval-requests")[0]?.requests.find(r => r.requestId === requestId)?.state).toEqual({
+				kind: "closed", reason: "restarted", at: expect.any(Number),
+			});
 			await reopened.stop();
 		} else {
 			if (end === "Stop") await fixture.request({ op: "stop", author: OWNER });

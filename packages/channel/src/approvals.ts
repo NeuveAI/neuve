@@ -185,12 +185,12 @@ export class Approvals {
 		} finally {
 			signal?.removeEventListener("abort", abort);
 			this.#localRequests.delete(requestId);
-			if (signal?.aborted && !this.#closing) await harness.commit(async tx => {
+			if (signal?.aborted || this.#closing) await harness.commit(async tx => {
 				const request = (await tx.doc(ApprovalRequestsDoc, chat)).requests.find(r => r.requestId === requestId);
 				if (request?.state.kind !== "open") return;
 				request.state = pending.stoppedBy
 					? { kind: "closed", reason: "stopped", ...pending.stoppedBy, at: Date.now() }
-					: { kind: "closed", reason: "turn-ended", at: Date.now() };
+					: { kind: "closed", reason: this.#closing ? "restarted" : "turn-ended", at: Date.now() };
 			}, context);
 		}
 	}
