@@ -5,6 +5,7 @@ import {
   Citation,
   OwnedRange,
   PHRASE_LINK,
+  Ulid,
   lineCiteOf,
   type Lane,
 } from "@neuve/records-schema";
@@ -1314,8 +1315,6 @@ export const decideSections = (input: {
 
 const LINES_CITE = /^.+:(?:old|new):\d+-\d+$/;
 const FACT_CITE = /^[0-9a-f]{64}\./;
-const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
-
 /** A citation of `ref`, with `entry` only where the records' bounds take it; the ref alone otherwise. */
 export const citation = (
   ref: string,
@@ -1353,7 +1352,7 @@ export const readingCitation = (
     readonly proofs: ReadonlySet<string>;
   },
 ) => {
-  if (context.proofs.has(cite) && ULID.test(cite))
+  if (context.proofs.has(cite) && Ulid.safeParse(cite).success)
     return [{ ref: `event:${cite}` }];
   if (FACT_CITE.test(cite) && !LINES_CITE.test(cite))
     return [citation(`computation:${context.planKey}`, cite)];

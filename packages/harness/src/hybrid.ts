@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256Hex } from "@neuve/records-core/canonical";
 import { Data, Effect, Metric, Option } from "effect";
 import { z } from "zod";
 import type { Blobs, Computations } from "@neuve/records-core";
@@ -168,9 +168,6 @@ export const BENCH_R_IDENTITY = {
 export const rerankDocument = (path: string, text: string) =>
   `${path}\n${text}`;
 
-const sha256 = (text: string) =>
-  createHash("sha256").update(text).digest("hex");
-
 /** One (query, document) score, keyed as the benchmark's `bench.rerank` with this machine's device. */
 export const pairSpec = (
   querySha256: string,
@@ -181,7 +178,7 @@ export const pairSpec = (
   opVersion: 1,
   inputs: {
     query: `blob:${querySha256}`,
-    document: `blob:${sha256(document)}`,
+    document: `blob:${sha256Hex(document)}`,
   },
   config: { model: { ...BENCH_R_IDENTITY, device } },
 });

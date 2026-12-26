@@ -1,4 +1,4 @@
-import { LinkedReview, guidedBasis } from "../src/disposition.ts";
+import { LinkedReview, unitGuidedBasis } from "../src/disposition.ts";
 import type { BatchInputs, AssembledUnit } from "../src/compose.ts";
 type Finding = FindStored["findings"][number];
 // Why: the Link-to-Records boundary must preserve anchors, defect restsOn, Guided citations,
@@ -116,7 +116,14 @@ const linkedReview = (
   const batch = assembled.batches.find((batch) => batch.id === unit.batchId);
   if (batch === undefined || findings.length === 0)
     throw new Error("Link needs a touched unit in a batch");
-  const guided = guidedBasis(inputs, batch, unit);
+  const guided = unitGuidedBasis(
+    {
+      obligations: inputs.behaviour.obligations,
+      unlinked: inputs.changeMap.unlinked,
+    },
+    batch,
+    unit,
+  );
   const citations = citationIndex(inputs, {
     units: assembled.units,
     proofs: assembled.proofs.map((proof) => ({ ...proof, listing: "" })),

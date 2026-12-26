@@ -12,16 +12,19 @@ import {
   UnitRanges,
   canonicalJson,
   sha256Hex,
+  ulidTime,
 } from "@neuve/records-core";
 import {
   GapKind,
   PAYLOAD_MAX_BYTES,
   UNDECIDED_GAP_PREFIX,
+  Ulid,
   type AssembledUnit,
   type OwnedRange,
   type RecordEvent,
   type StoredEvent,
 } from "@neuve/records-schema";
+import { LANE_ORDER } from "./lane-rule.ts";
 import { verdictWordsIn } from "./compose.ts";
 import { publishedConfig } from "./config.ts";
 import {
@@ -165,8 +168,6 @@ const EVENT_WORDS: Readonly<Record<string, string>> = {
   "gap.disclosed@1": "a note on what this review can't show",
 };
 
-const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
-
 /** A request for changes resting on more comments than a disposition can name, said on its unit. */
 const restsOnCut = (uh: string, unitId: string, title: string, n: number) => ({
   base: `${uh}:gap:rests-on-cut:${n}`,
@@ -178,25 +179,7 @@ const restsOnCut = (uh: string, unitId: string, title: string, n: number) => ({
 /** The most earlier units a `lineage.recorded@1` names, and the most comments a disposition rests on. */
 const LINEAGE_MAX = 64;
 const RESTS_ON_MAX = 64;
-const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-
-/** The time a ULID was minted at, in milliseconds. */
-const ulidTime = (id: string) => {
-  let time = 0;
-  for (const char of id.slice(0, 10))
-    time = time * 32 + CROCKFORD.indexOf(char);
-  return time;
-};
-
-const sortedKeys = (keys: Iterable<string>) =>
-  [...new Set(keys)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-
-const LANE_ORDER: Readonly<Record<string, number>> = {
-  "static-automation": 0,
-  agentic: 1,
-  "human-suggested": 2,
-  "human-required": 3,
-};
+const sortedKeys = (keys: Iterable<string>) => [...new Set(keys)].sort();
 
 // ---------------------------------------------------------------------------------------------
 // What is stored: the plan and the writing
@@ -1019,10 +1002,8 @@ const carryDecisions = (input: {
     )) {
       if (item.verdict === "approve") {
         const higher =
-          LANE_ORDER[input.lane]! >
-          (item.earlierLane === null
-            ? -1
-            : (LANE_ORDER[item.earlierLane] ?? -1));
+          LANE_ORDER.indexOf(input.lane) >
+          LANE_ORDER.findIndex((lane) => lane === item.earlierLane);
         const why = input.disputedBy ?? (higher ? "higher" : undefined);
         if (why !== undefined) {
           notCarried.set(why, (notCarried.get(why) ?? 0) + 1);
@@ -1444,7 +1425,7 @@ const writePublication = (
               : a.unit.path > b.unit.path
                 ? 1
                 : 0) ||
-            LANE_ORDER[a.unit.lane]! - LANE_ORDER[b.unit.lane]! ||
+            LANE_ORDER.indexOf(a.unit.lane) - LANE_ORDER.indexOf(b.unit.lane) ||
             (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
         );
       const unitIdOf = new Map(
@@ -1602,7 +1583,7 @@ const writePublication = (
           for (const requirement of entry.assess?.easeOfValidation
             .requirements ?? [])
             for (const id of requirement.proof)
-              if (ULID.test(id)) proofs.add(id);
+              if (Ulid.safeParse(id).success) proofs.add(id);
         const contents = blob.sections.flatMap((section) =>
           section.content === undefined ? [] : [section.content],
         );
@@ -1728,7 +1709,7 @@ const writePublication = (
             });
           else {
             const proof = [
-              ...new Set(unit.proof.filter((id) => ULID.test(id))),
+              ...new Set(unit.proof.filter((id) => Ulid.safeParse(id).success)),
             ].slice(0, 64);
             for (const id of proof) proofs.add(id);
             const note =

@@ -15,6 +15,7 @@ import {
 import {
   Citation,
   GapKind,
+  Ulid,
   OwnedRange,
   type Range,
 } from "@neuve/records-schema";
@@ -168,8 +169,6 @@ export const clipText = (text: string, max: number, fallback = "-") => {
   const trimmed = out.trim();
   return trimmed === "" ? fallback : trimmed;
 };
-
-const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 
 const readOutput = <O>(key: string, parse: (value: unknown) => O) =>
   Effect.gen(function* () {
@@ -1052,7 +1051,9 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
                         6,
                       ),
                       coverage: r.coverage,
-                      proof: r.proof.filter((id) => ULID.test(id)).slice(0, 8),
+                      proof: r.proof
+                        .filter((id) => Ulid.safeParse(id).success)
+                        .slice(0, 8),
                       kinds: [...new Set(r.kinds)].slice(0, 6),
                       agree: r.agree,
                       testable: r.untested === "",
@@ -1581,7 +1582,7 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
 
     // Every proof artefact the packet cites becomes durable: re-reviews reuse it.
     const promotions = yield* Proofs.promoteCited(
-      [...citedProofs].filter((id) => ULID.test(id)),
+      [...citedProofs].filter((id) => Ulid.safeParse(id).success),
     );
 
     // One packet of record per cycle: this one supersedes the cycle's newest earlier packet, of

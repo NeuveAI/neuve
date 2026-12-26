@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256Hex } from "@neuve/records-core/canonical";
 import {
   accessSync,
   constants,
@@ -150,8 +150,7 @@ const semanticWorker = (file = "worker.py") => {
   return existsSync(installed) ? installed : undefined;
 };
 
-const sha256File = (path: string) =>
-  createHash("sha256").update(readFileSync(path)).digest("hex");
+const sha256File = (path: string) => sha256Hex(readFileSync(path));
 
 const GIB = 1024 ** 3;
 

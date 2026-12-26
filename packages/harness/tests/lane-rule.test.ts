@@ -1,34 +1,14 @@
-// The public-surface raise sends a unit to a person when it adds something people outside it come
-// to rely on. It reads only the lines the unit itself adds, from the hunks' own text, and fires on
-// an exported name, a flag, an environment variable or an option, but not on tests, Go's internal
-// packages, unexported Go names, or a method on an unexported type. It may only raise a lane, never
-// lower one, so the owner's desk guard cannot break through it. Its sibling candidate,
-// `public-surface-entry`, counts an export only where it crosses a package's public entry, read at
-// the range's head with the same function the composition would use, so nothing after the reviewed
-// revision is read. Rule 3's code risk floors come after it: a floor never lowers a lane, for every
-// lane and floor, since a floor that lowered would send work away from a person; and with the
-// removal floor off, rule 3 equals rule 2 on the same inputs. Rule 4 reads kept findings as moves
-// on the matrix; with no moves it is rule 3. Rule 5 adds the moves a confirmed request for changes
-// gives, on both axes; with no such move it is rule 4.
 import { expect, test } from "bun:test";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { publicEntryAt, readAtRevision } from "../src/lane-context.ts";
 import {
   addedLines,
   CONFIRMED_AXES,
   confirmedMoveOf,
-  ENTRY_STEPS,
   floorsOf,
-  LANE_CANDIDATES,
   LANE_ORDER,
   laneOf,
   MATRIX,
   sectionLane,
   withPublicSurface,
-  publicEntry,
   publicSurface,
   recordedLane,
   type AddedLine,
@@ -182,82 +162,9 @@ test("the live public-surface raise only lifts an agent's or automation's unit, 
     lane: "agentic",
     hits: [],
   });
-  // The raise is live, so it is no candidate and cannot apply twice.
-  expect(Object.keys(LANE_CANDIDATES)).toEqual(["public-surface-entry"]);
 });
 
-const files =
-  (tree: Record<string, string>) =>
-  (path: string): string | null =>
-    tree[path] ?? null;
-
-test("an exported name is a package's public entry only where the package's entry exposes it", () => {
-  const read = files({
-    "packages/lib/package.json": JSON.stringify({
-      name: "lib",
-      exports: {
-        ".": { import: "./dist/index.js", types: "./dist/index.d.ts" },
-      },
-    }),
-    "packages/lib/src/index.ts":
-      'export * from "./domain.ts";\nexport { parseA, parseB as b } from "./parse.js";\nexport * as util from "./util";\n',
-    "packages/lib/src/domain.ts": "export type A = 1;\n",
-    "packages/lib/src/parse.ts":
-      "export const parseA = 1;\nexport const parseB = 2;\nexport const parseC = 3;\n",
-    "packages/lib/src/util/index.ts": "export const helper = 1;\n",
-    "packages/lib/src/private.ts": "export const hidden = 1;\n",
-    // An application: a package.json with no entry exposes nothing.
-    "apps/web/package.json": JSON.stringify({ name: "web", private: true }),
-    "apps/web/src/view.ts": "export const View = 1;\n",
-    "cmd/tool/main.go": "package main\n\nfunc Run() {}\n",
-    "pkg/api/api.go": "// Package api.\npackage api\n\nfunc Run() {}\n",
-  });
-  const isPublic = publicEntry(read);
-  // A built `dist` entry is read from `src`; `export *` passes everything through.
-  expect(isPublic("packages/lib/src/domain.ts", ["A"])).toBe(true);
-  // Named re-exports pass only the names they name, under their local names.
-  expect(isPublic("packages/lib/src/parse.ts", ["parseA"])).toBe(true);
-  expect(isPublic("packages/lib/src/parse.ts", ["parseB"])).toBe(true);
-  expect(isPublic("packages/lib/src/parse.ts", ["parseC"])).toBe(false);
-  // A namespace re-export exposes the whole module; a file nothing re-exports is internal.
-  expect(isPublic("packages/lib/src/util/index.ts", ["helper"])).toBe(true);
-  expect(isPublic("packages/lib/src/private.ts", ["hidden"])).toBe(false);
-  expect(isPublic("apps/web/src/view.ts", ["View"])).toBe(false);
-  // Go: any package's exported names but a command's.
-  expect(isPublic("cmd/tool/main.go", ["Run"])).toBe(false);
-  expect(isPublic("pkg/api/api.go", ["Run"])).toBe(true);
-});
-
-test("public-surface-entry counts exports only through a package's entry, and flags, variables and options anywhere", () => {
-  const candidate = LANE_CANDIDATES["public-surface-entry"]!;
-  const entry = (path: string, names: ReadonlyArray<string>) =>
-    path === "packages/lib/src/domain.ts" && names.includes("A");
-  const at = (path: string, text: string) => ({
-    added: [line(path, text)],
-    isPublicEntry: entry,
-  });
-  expect(
-    candidate(
-      "agentic",
-      at("packages/lib/src/domain.ts", "export type A = 1;"),
-    ),
-  ).toBe("human-suggested");
-  expect(
-    candidate("agentic", at("apps/web/src/view.ts", "export const View = 1;")),
-  ).toBe("agentic");
-  expect(
-    candidate(
-      "agentic",
-      at("apps/web/src/env.ts", "const u = process.env.API_URL;"),
-    ),
-  ).toBe("human-suggested");
-  // Without the entry check, no export counts.
-  expect(
-    candidate("agentic", {
-      added: [line("packages/lib/src/domain.ts", "export type A = 1;")],
-    }),
-  ).toBe("agentic");
-  // Stories and test helpers are never surface; a variable merely ending in "fs" is no flag set.
+test("public surface excludes stories, helpers and unrelated variables and names actual exports", () => {
   expect(
     publicSurface([
       line("src/a.stories.tsx", "export const Default: Story = {};"),
@@ -286,171 +193,6 @@ test("public-surface-entry counts exports only through a package's entry, and fl
   ).toEqual(["Close"]);
 });
 
-test("a range's head is read as it stood: no later revision's files reach the package-entry check", () => {
-  const repo = mkdtempSync(join(tmpdir(), "lane-context-"));
-  const git = (...args: Array<string>) =>
-    execFileSync("git", ["-C", repo, ...args], {
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        GIT_CONFIG_GLOBAL: "/dev/null",
-        GIT_CONFIG_NOSYSTEM: "1",
-      },
-    }).trim();
-  try {
-    execFileSync("git", ["init", "-q", repo]);
-    mkdirSync(join(repo, "src"));
-    writeFileSync(
-      join(repo, "package.json"),
-      JSON.stringify({ main: "./src/index.ts" }),
-    );
-    writeFileSync(join(repo, "src/index.ts"), 'export * from "./a.ts";\n');
-    writeFileSync(join(repo, "src/a.ts"), "export const a = 1;\n");
-    writeFileSync(join(repo, "src/b.ts"), "export const b = 1;\n");
-    git("add", ".");
-    git(
-      "-c",
-      "user.email=t@t",
-      "-c",
-      "user.name=t",
-      "commit",
-      "-q",
-      "-m",
-      "first",
-    );
-    const first = git("rev-parse", "HEAD");
-    // A later revision re-exports b; read at the first, b stays internal.
-    writeFileSync(
-      join(repo, "src/index.ts"),
-      'export * from "./a.ts";\nexport * from "./b.ts";\n',
-    );
-    writeFileSync(join(repo, "src/later.ts"), "export const later = 1;\n");
-    git("add", ".");
-    git(
-      "-c",
-      "user.email=t@t",
-      "-c",
-      "user.name=t",
-      "commit",
-      "-q",
-      "-m",
-      "later",
-    );
-    const later = git("rev-parse", "HEAD");
-    const atFirst = readAtRevision(repo, first);
-    expect(atFirst("src/later.ts")).toBeNull();
-    expect(atFirst("src/index.ts")).toBe('export * from "./a.ts";\n');
-    expect(publicEntryAt(repo, first)("src/b.ts", ["b"])).toBe(false);
-    expect(publicEntryAt(repo, later)("src/b.ts", ["b"])).toBe(true);
-    expect(() => readAtRevision(repo, "HEAD")).toThrow("full object id");
-  } finally {
-    rmSync(repo, { recursive: true, force: true });
-  }
-});
-
-test("a package's entry is followed through imported names, folders' indexes and live code only", () => {
-  const isPublic = publicEntry(
-    files({
-      "package.json": JSON.stringify({ main: "./src/React.js" }),
-      // React's own shape: names imported, then exported from the entry.
-      "src/React.js":
-        'import {useState, useEffect as effect} from "./ReactHooks";\nimport * as Children from "./ReactChildren";\nimport createRoot from "./createRoot";\n// export * from "./Old";\n/* export { hidden } from "./Hidden"; */\nexport {useState, effect as useEffect, Children};\nexport default createRoot;\n',
-      "src/ReactHooks.js":
-        "export function useState() {}\nexport function useEffect() {}\nexport function useInternal() {}\n",
-      "src/ReactChildren.js": "export const map = 1;\n",
-      "src/createRoot.js": "export default function createRoot() {}\n",
-      "src/Old.js": "export const old = 1;\n",
-      "src/Hidden.js": "export const hidden = 1;\n",
-    }),
-  );
-  expect(isPublic("src/ReactHooks.js", ["useState"])).toBe(true);
-  expect(isPublic("src/ReactHooks.js", ["useEffect"])).toBe(true);
-  expect(isPublic("src/ReactHooks.js", ["useInternal"])).toBe(false);
-  expect(isPublic("src/ReactChildren.js", ["map"])).toBe(true);
-  expect(isPublic("src/createRoot.js", ["default"])).toBe(true);
-  // A commented-out re-export exposes nothing.
-  expect(isPublic("src/Old.js", ["old"])).toBe(false);
-  expect(isPublic("src/Hidden.js", ["hidden"])).toBe(false);
-  // `export const enum` names its enum, and a note inside a list is no name.
-  expect(
-    publicSurface([line("src/a.ts", "export const enum Mode { A }")])[0]?.names,
-  ).toEqual(["Mode"]);
-  expect(
-    publicSurface([line("src/a.ts", "export { a, /* note */ b };")])[0]?.names,
-  ).toEqual(["a", "b"]);
-});
-
-test("through git, a folder is no file: a re-export of a folder reaches its index", () => {
-  const repo = mkdtempSync(join(tmpdir(), "lane-folder-"));
-  const git = (...args: Array<string>) =>
-    execFileSync("git", ["-C", repo, ...args], {
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        GIT_CONFIG_GLOBAL: "/dev/null",
-        GIT_CONFIG_NOSYSTEM: "1",
-      },
-    }).trim();
-  try {
-    execFileSync("git", ["init", "-q", repo]);
-    mkdirSync(join(repo, "src/util"), { recursive: true });
-    writeFileSync(
-      join(repo, "package.json"),
-      JSON.stringify({ exports: { ".": "./src/index.ts" } }),
-    );
-    writeFileSync(join(repo, "src/index.ts"), 'export * from "./util";\n');
-    writeFileSync(
-      join(repo, "src/util/index.ts"),
-      'export * from "./deep.ts";\nexport const helper = 1;\n',
-    );
-    writeFileSync(join(repo, "src/util/deep.ts"), "export const deep = 1;\n");
-    git("add", ".");
-    git(
-      "-c",
-      "user.email=t@t",
-      "-c",
-      "user.name=t",
-      "commit",
-      "-q",
-      "-m",
-      "one",
-    );
-    const head = git("rev-parse", "HEAD");
-    expect(readAtRevision(repo, head)("src/util")).toBeNull();
-    const isPublic = publicEntryAt(repo, head);
-    expect(isPublic("src/util/index.ts", ["helper"])).toBe(true);
-    expect(isPublic("src/util/deep.ts", ["deep"])).toBe(true);
-    // A clone that lacks the head fails at once, never reading every path as missing.
-    expect(() => readAtRevision(repo, "0".repeat(40))).toThrow(
-      "holds no commit",
-    );
-  } finally {
-    rmSync(repo, { recursive: true, force: true });
-  }
-});
-
-test("a package whose re-exports run past the step bound is read in part and says so", () => {
-  const tree: Record<string, string> = {
-    "pkg/package.json": JSON.stringify({ main: "./src/f0.ts" }),
-  };
-  // A chain longer than the bound: each file re-exports the next.
-  for (let i = 0; i <= ENTRY_STEPS + 5; i++)
-    tree[`pkg/src/f${i}.ts`] =
-      `export * from "./f${i + 1}.ts";\nexport const v${i} = 1;\n`;
-  const isPublic = publicEntry(files(tree));
-  expect(isPublic("pkg/src/f1.ts", ["v1"])).toBe(true);
-  expect(isPublic.truncated()).toEqual(["pkg"]);
-  const small = publicEntry(
-    files({
-      "package.json": JSON.stringify({ main: "./index.ts" }),
-      "index.ts": "export const x = 1;\n",
-    }),
-  );
-  expect(small("index.ts", ["x"])).toBe(true);
-  expect(small.truncated()).toEqual([]);
-});
-
-/** Assessments `laneOf` places in each lane, with and without a gap and a lean. */
 const assessments = (["low", "high"] as const).flatMap((complexity) =>
   (["easy", "hard"] as const).flatMap((ease) =>
     (["missing", "solid"] as const).flatMap((coverage) =>

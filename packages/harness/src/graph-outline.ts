@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { readFileSync, statSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -57,9 +56,7 @@ const outlineSourceKey = (
     if (held?.stamp !== stamp)
       held = {
         stamp,
-        sha256: createHash("sha256")
-          .update(readFileSync(executable))
-          .digest("hex"),
+        sha256: sha256Hex(readFileSync(executable)),
       };
     return { sha256: held.sha256 };
   } catch {

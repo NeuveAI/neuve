@@ -9,7 +9,12 @@ import type {
   TaskOutcome,
   Tx,
 } from "@earendil-works/pi-durable";
-import { Computations, canonicalJson, sha256Hex } from "@neuve/records-core";
+import {
+  Computations,
+  canonicalJson,
+  sha256Hex,
+  ulidTime,
+} from "@neuve/records-core";
 import { Effect } from "effect";
 import { z } from "zod";
 import { cpuWork } from "../budget/cpu.ts";
@@ -163,16 +168,6 @@ interface CarriedReadings {
   readonly from: ReadonlyMap<string, CarriedFrom>;
   readonly readings: ReadonlyMap<string, ReadonlyArray<CarriedReading>>;
 }
-
-const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-
-/** The time a ULID was minted at, in milliseconds. */
-const ulidTime = (id: string) => {
-  let time = 0;
-  for (const char of id.slice(0, 10).toUpperCase())
-    time = time * 32 + CROCKFORD.indexOf(char);
-  return time;
-};
 
 export type CollectInput = Parameters<Port["collect"]>[0];
 

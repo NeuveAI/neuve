@@ -11,13 +11,13 @@ export {
   Sighting,
   HandleRegistryState,
 } from "./handle-schema.ts";
-import { createHash } from "node:crypto";
 import { Cause, Context, Effect, Exit, Fiber, Option } from "effect";
 import { z } from "zod";
 import {
   Blobs,
   Computations,
   canonicalJson,
+  sha256Hex,
   type StoreLocation,
 } from "@neuve/records-core";
 import {
@@ -88,8 +88,7 @@ const handleIdOf = (
   path: string,
   startLine: number,
   endLine: number,
-) =>
-  `h${createHash("sha256").update(`${blob}\0${path}\0${startLine}\0${endLine}`).digest("hex").slice(0, 9)}`;
+) => `h${sha256Hex(`${blob}\0${path}\0${startLine}\0${endLine}`).slice(0, 9)}`;
 
 const sightingKey = (sighting: Sighting) =>
   `${String(sighting.turn).padStart(6, "0")}\0${sighting.lookup}\0${canonicalJson(
@@ -1447,8 +1446,7 @@ export const sectionBody = (
       .split("\n")
       .slice(section.startLine - 1, section.endLine)
       .join("\n");
-    const matches =
-      createHash("sha256").update(body).digest("hex") === section.sha256;
+    const matches = sha256Hex(body) === section.sha256;
     return {
       text: body,
       disclosure:
@@ -1973,14 +1971,12 @@ export const defsTool = (ctx: LookupContext): ToolSpec<unknown> =>
             {
               tool: "defs",
               tree: `git-tree:${view.tree}`,
-              args: createHash("sha256")
-                .update(
-                  canonicalJson({
-                    identifier: input.identifier,
-                    page: input.page ?? 1,
-                  } as never),
-                )
-                .digest("hex"),
+              args: sha256Hex(
+                canonicalJson({
+                  identifier: input.identifier,
+                  page: input.page ?? 1,
+                }),
+              ),
             },
             { index: indexRecipe(ctx.source) },
           );
