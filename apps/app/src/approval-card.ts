@@ -68,6 +68,14 @@ export function commandLine(command: string) {
 	return visible(command.replace(/^(?:\S*\/)?(?:ba|z)?sh -l?c /, ""));
 }
 
+/** Files on one line, each name before its folder so a line cut to fit keeps the name. */
+export function filesLine(paths: string[]) {
+	return paths.map((path) => {
+		const at = path.lastIndexOf("/");
+		return visiblePath(at < 0 ? path : `${path.slice(at + 1)} in ${path.slice(0, at) || "/"}`);
+	}).join(", ");
+}
+
 /** The viewer's word for a person: "you", their current name, or the one stored with what they did. */
 type Name = (author: string, label?: string) => string;
 
@@ -245,7 +253,7 @@ function subject({ asked, unreadable }: ApprovalRequest): string | undefined {
 		case "command":
 			return commandLine(asked.command);
 		case "file-change":
-			return asked.changes?.map(({ path }) => visiblePath(path)).join(", ");
+			return asked.changes ? filesLine(asked.changes.map(({ path }) => path)) : undefined;
 		case "wider-access":
 			return [
 				...asked.paths.map((path) => `${ACCESS[path.access]} ${target(path.target)}`),

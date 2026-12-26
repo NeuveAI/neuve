@@ -373,9 +373,10 @@ test("each settled request is drawn once: on its step, or in its own row where i
 	const asked = (id: string, callId: string, openedAt: number, state: ApprovalRequest["state"] = denied) =>
 		({ ...request(state, id), callId, openedAt }) as ApprovalRequest;
 	const step = (call: string, at: number) => ({ call, name: "runtime_work", args: { kind: "command", input: { command: `/bin/bash -lc ${call}` } }, result: { at, error: false, text: "ran" } });
+	const patch = { ...step("work-b", 9000), args: { kind: "file-change", input: { changes: [{ path: "/repo/src/a.ts", kind: "update" }] } } };
 	const items: Item[] = [
 		{ kind: "message", key: "e1", entry: 1, at: 2000, author: "me", text: "go", invoked: true },
-		{ kind: "reply", key: "t1", turn: 1, at: 3000, model: "m", text: "", tools: [step("work-a", 4000), step("work-b", 9000)] },
+		{ kind: "reply", key: "t1", turn: 1, at: 3000, model: "m", text: "", tools: [step("work-a", 4000), patch] },
 		{ kind: "reply", key: "e2", entry: 2, turn: 1, at: 10000, model: "m", text: "I’ll delete it. It is still there.", tools: [] },
 	];
 	const requests = [
@@ -393,7 +394,7 @@ test("each settled request is drawn once: on its step, or in its own row where i
 	expect(drawn.map(({ id, name, arguments: args, status, requests, requestOnly }) => [id, `${name} ${args.summary}`, status, requests?.map((value) => value.answer), requestOnly])).toEqual([
 		["work-a", "bash work-a", "success", ["Denied by me", "Not answered"], undefined],
 		["prompt", "Asked to run a command git push origin lane", "success", ["Denied by me"], true],
-		["work-b", "bash work-b", "success", undefined, undefined],
+		["work-b", "patch a.ts in /repo/src", "success", undefined, undefined],
 		["refused", "Asked to run a command git push origin lane", "success", ["Denied by me"], true],
 	]);
 	// The answer the turn ends on stays its last words, or the turn would never fold.

@@ -4,7 +4,7 @@ import type { Event } from "@ace/ui";
 import type { WorkKind } from "@neuve/runtime/approval";
 
 import { AGENT_ALIAS, withAgentMention } from "./agent-mention";
-import { commandLine, visible, visiblePath } from "./approval-card";
+import { commandLine, filesLine, visible } from "./approval-card";
 import { agentAuthor, agentName, mentionName } from "./build-card";
 import { agentError, hosted, unnamed } from "./hosted";
 import { placement } from "./placement";
@@ -168,7 +168,7 @@ function ownWork({ name, args }: Tool): { name: string; summary?: string } | und
 			return { name: "bash", summary: commandLine(text(input?.command)) };
 		case "file-change": {
 			const changes = Array.isArray(input?.changes) ? input.changes as { path?: unknown }[] : [];
-			return { name: "patch", summary: changes.map(({ path }) => visiblePath(text(path))).join(", ") };
+			return { name: "patch", summary: filesLine(changes.map(({ path }) => text(path))) };
 		}
 		case "web-search":
 			return { name: "web_search", summary: visible(text(input?.query)) };
