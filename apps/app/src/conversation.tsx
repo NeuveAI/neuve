@@ -203,6 +203,7 @@ export function Conversation(
 					{
 						text: transcript.draft,
 						model: model?.modelId,
+						turn: transcript.turn,
 					},
 					names,
 					senders,
@@ -229,6 +230,7 @@ export function Conversation(
 			channel.id,
 			transcript.busy,
 			transcript.draft,
+			transcript.turn,
 			model,
 			names,
 			senders,

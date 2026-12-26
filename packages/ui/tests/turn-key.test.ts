@@ -23,3 +23,9 @@ test("a finished turn keeps its key as older steps join it", () => {
 	expect(keys(agent.slice(10))).toEqual(["a39"]);
 	expect(keys([person, ...agent])).toEqual(["p1", "a39"]);
 });
+
+// Why: a long tool call leaves minutes between two steps of one run.
+test("a run is one group however long a step takes", () => {
+	const step = (uid: string, minute: number) => ({ ...agent[0], uid, created_at: t0 + minute * 60, run: "1" });
+	expect(compile([step("a1", 0), step("a2", 6)] as Event[]).filter((item) => item.kind === "group")).toHaveLength(1);
+});
