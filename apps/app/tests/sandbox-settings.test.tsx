@@ -267,14 +267,14 @@ test("without a VM runtime sandboxes can only be turned off, the budget saved an
 	storage = { ...storage, available: false, bytes: null, guests: [], problem: "The sandbox runtime is unavailable." };
 	await open();
 	const warning = () => document.querySelector(".text-warning-strong")?.textContent;
-	expect(warning()).toContain("so new channels' agents run directly on this host, with your permissions.");
+	expect(warning()).toContain("so agents run directly on this host, with your permissions.");
 	expect(alert()).toBeUndefined();
 	expect(text()).toContain("Size unknown");
 	expect(text()).not.toContain("No sandboxes");
 	storage = { ...storage, guests: [A] };
 	await click("Try again");
 	await click(toggle());
-	expect(text()).toContain("so new channels' agents run directly on this host, with your permissions.");
+	expect(text()).toContain("so agents run directly on this host, with your permissions.");
 	expect(warning()).toBeUndefined();
 	expect(toggle().hasAttribute("data-disabled")).toBe(true);
 	await type(BUDGET, "10");

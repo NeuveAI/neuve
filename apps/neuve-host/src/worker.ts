@@ -42,7 +42,7 @@ import { isolatedLane } from "./review";
 import { runtimeHooks } from "./runtime-hooks";
 import { bringIn, forwardOutbox } from "./arrivals";
 import { pushNotes } from "./push-notes";
-import { hostedAgentsPaused } from "./preferences";
+import { hostedAgentsPaused, vmPreferences } from "./preferences";
 
 const RETIRE_AFTER = 10 * 60_000;
 /** An archived channel keeps its history as it was archived. */
@@ -86,7 +86,7 @@ if (record.hosted || record.moving) {
 }
 log("info", "worker.start", { bun: Bun.version });
 // Only personal workspaces may carry on in host folders when their VM runtime is gone.
-if (record.isolated && !config.isolates) record = await leaveIsolates(id);
+if (record.isolated && !config.isolates) record = await leaveIsolates(id, vmPreferences().enabled);
 
 // Model SDKs turn a failed request into "Connection error." and pi-ai keeps only that message, so
 // the network error that explains it is logged here before it is wrapped.

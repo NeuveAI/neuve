@@ -7,7 +7,7 @@ import { acquireAgent } from "../../../packages/harness/src/budget/pool";
 
 import { bringIn } from "../src/arrivals";
 import * as catalog from "../src/catalog";
-import { configure } from "../src/host-config";
+import { CONFIG_VARIABLE, configure } from "../src/host-config";
 import { agentName, chatRefs, isolateName, isolates, teardownChannel } from "../src/isolate";
 import { isolateRuntime } from "../src/isolate-runtime";
 import * as runtimes from "../src/isolate-runtime";
@@ -112,6 +112,28 @@ test("only new channels and forks follow the operator's saved mode and storage",
 	expect(await vmStorage()).toMatchObject({ problem: expect.stringContaining("unavailable"), bytes: null });
 	await symlink(join(root, "other"), store);
 	await expect(checkStore(store)).rejects.toThrow("unavailable");
+});
+
+test.each([true, false])("a channel whose worker starts without the runtime is marked only if sandboxes were switched on (%s), and an archived one never is", async (enabled) => {
+	const { home, project, start } = await setup();
+	saveVmPreferences({ enabled: true });
+	const [moved, archived] = [catalog.create(project), catalog.create(project)];
+	saveVmPreferences({ enabled });
+	start(false);
+	await archive(archived.id, true);
+	expect(catalog.read(archived.id).isolated).toBe(false);
+	expect(catalog.read(archived.id)).not.toHaveProperty("unsandboxed");
+	const worker = Bun.spawn([process.execPath, "--no-env-file", join(import.meta.dir, "worker.ts"), moved.id], {
+		env: { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, ACE_HOME: home, [CONFIG_VARIABLE]: process.env[CONFIG_VARIABLE] },
+		stdout: "ignore", stderr: "ignore",
+	});
+	try {
+		while (catalog.read(moved.id).isolated !== false) await Bun.sleep(20);
+		expect(catalog.read(moved.id).unsandboxed).toBe(enabled || undefined);
+	} finally {
+		worker.kill();
+		await worker.exited;
+	}
 });
 
 test("replaced Kata bind sources cannot be mounted or deleted, even inside a private store", async () => {

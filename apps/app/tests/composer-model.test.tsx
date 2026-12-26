@@ -75,6 +75,7 @@ const host = {
 	presence: NOBODY,
 	asks: NONE,
 	settingsVersion: 0,
+	onUnsandboxed: undefined as ((channel: Listing) => void) | undefined,
 	subscribe: (listener: () => void) => {
 		listeners.add(listener);
 		return () => listeners.delete(listener);
@@ -331,6 +332,17 @@ test("a new channel and a fork made without the sandbox the person switched on e
 	expect(document.querySelectorAll("[data-sonner-toast][data-removed=false]")).toHaveLength(1);
 	expect(warning()?.textContent).toBe("Sandboxes aren't available, so this channel's agents run directly on this host, with your permissions.Forked new-1 into new-3");
 	expect(warning()?.getAttribute("data-y-position")).toBe("top");
+});
+
+test("a channel on this host that lost its sandbox warns, and one on another host does not", async () => {
+	await app("channels", "work/opus");
+	const warnings = () => [...document.querySelectorAll("[data-sonner-toast][data-type=warning]")].map((element) => element.textContent);
+	await act(async () => host.onUnsandboxed!({ ...channel, host: "elsewhere" }));
+	await settle();
+	expect(warnings()).toEqual([]);
+	await act(async () => host.onUnsandboxed!(channel));
+	await settle();
+	expect(warnings()).toEqual(["Sandboxes aren't available, so this channel's agents run directly on this host, with your permissions.Work"]);
 });
 
 test("New channel starts on a remembered model the host lists", async () => {

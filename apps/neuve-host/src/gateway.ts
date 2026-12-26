@@ -184,6 +184,7 @@ async function local(records = catalog.list()): Promise<Listing[]> {
 		if (hosted) listing.hosted = hosted;
 		if (record.compute) listing.compute = true;
 		if (record.stopped) listing.stopped = true;
+		if (record.unsandboxed) listing.unsandboxed = true;
 		const transition = computing.get(id);
 		if (transition) listing.computing = transition;
 		if (record.moving && moves.has(id)) {

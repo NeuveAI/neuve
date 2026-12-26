@@ -48,7 +48,7 @@ export type Listing = {
 	lanes?: string;
 	/** True runs in a sandbox. False records a move that retires both draft refs. Older moves and host-only channels omit it. */
 	isolated?: boolean;
-	/** Created without the sandbox the person had switched on, since the host had no runtime for it. */
+	/** Runs without the sandbox the person had switched on, since the host had no runtime for it. */
 	unsandboxed?: true;
 	/** An external VM store belongs to the channel until its last guest is removed. */
 	vmStore?: string;

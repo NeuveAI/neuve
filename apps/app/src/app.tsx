@@ -483,6 +483,14 @@ export function App() {
 		host.request<Hello>({ op: "hello" }).then(setHello, () => {});
 	}, [status]);
 
+	useEffect(() => {
+		host.onUnsandboxed = (moved) => {
+			if (moved.host !== hello.host) return;
+			toast.warning(unsandboxed("this channel's agents"), { id: `unsandboxed-${moved.id}`, description: moved.name, ...UNSANDBOXED });
+		};
+		return () => void (host.onUnsandboxed = undefined);
+	}, [hello.host]);
+
 	// Until this host names itself and lists its projects, its own channels read as a teammate's.
 	const loaded = !!opened && !!hello.host;
 	const available = useMemo(
@@ -924,7 +932,7 @@ export function App() {
 						: text || items?.length ? lastModel() : await openingModel(),
 				}),
 			});
-			if (value.unsandboxed) toast.warning(unsandboxed("this channel"), { id: "unsandboxed", ...UNSANDBOXED });
+			if (value.unsandboxed) toast.warning(unsandboxed("this channel's agents"), { id: "unsandboxed", ...UNSANDBOXED });
 			if (cloud) {
 				onCreated?.();
 				select({ ...value, host: hello.host, root: target.path, repo: target.repo });
@@ -1011,7 +1019,7 @@ export function App() {
 				channel: source.id,
 			});
 			const forked = `Forked ${source.name} into ${value.name}`;
-			if (value.unsandboxed) toast.warning(unsandboxed("this channel"), { id, description: forked, ...UNSANDBOXED });
+			if (value.unsandboxed) toast.warning(unsandboxed("this channel's agents"), { id, description: forked, ...UNSANDBOXED });
 			else toast.success(forked, { id });
 			select({ ...value, host: source.host, root: source.root, repo: source.repo });
 		} catch (error) {

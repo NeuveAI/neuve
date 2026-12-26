@@ -1,6 +1,7 @@
 import "./fixtures/memory-secrets";
 import { expect, test } from "bun:test";
 
+import { GatewayClient as BrowserClient } from "../src/gateway-client";
 import { GatewayClient } from "../src/private-gateway-client";
 
 async function until(read: () => boolean) {
@@ -225,6 +226,36 @@ test("a malformed frame ends an accepted watch and reconnects without replay", a
 		await until(() => connections === 2 && client.status === "open");
 		expect(reason).toBe("Malformed frame from the host (1 bytes)");
 		expect(watches).toBe(1);
+	} finally {
+		client.close();
+		await server.stop(true);
+	}
+});
+
+test("a channel that loses its sandbox is told once, and one first seen without it is not", async () => {
+	const listed = (id: string, change = {}) => ({ id, host: "box", name: id, owner: "me", project: "/work", created: 0, state: "running", ...change });
+	const server = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		fetch: (request, server) => server.upgrade(request) ? undefined : new Response("Expected a WebSocket", { status: 400 }),
+		websocket: {
+			message(socket, raw) {
+				const { id, op } = JSON.parse(String(raw));
+				if (op !== "hello") return void socket.send(JSON.stringify({ id, ok: true, value: [listed("moved"), listed("same")] }));
+				const channels = [listed("moved", { unsandboxed: true }), listed("same"), listed("new", { unsandboxed: true })];
+				for (let sent = 0; sent < 2; sent++) socket.send(JSON.stringify({ channels }));
+				socket.send(JSON.stringify({ id, ok: true, value: null }));
+			},
+		},
+	});
+	const client = new BrowserClient(`ws://127.0.0.1:${server.port}/ws`, "test");
+	const told: string[] = [];
+	client.onUnsandboxed = ({ id }) => told.push(id);
+	try {
+		await until(() => client.channels.length === 2);
+		await client.request({ op: "hello" });
+		expect(client.channels).toHaveLength(3);
+		expect(told).toEqual(["moved"]);
 	} finally {
 		client.close();
 		await server.stop(true);

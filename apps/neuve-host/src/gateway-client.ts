@@ -78,6 +78,8 @@ export class GatewayClient {
 	settingsVersion = 0;
 	/** Called after every connect so watches can be re-established. */
 	onOpen?: () => void;
+	/** A listed channel lost the sandbox its person had switched on. */
+	onUnsandboxed?: (channel: Listing) => void;
 	/** The mounted channel layout owns tab names and acknowledges changes after persisting them. */
 	onRename?: (request: TabRename) => WindowState | Promise<WindowState>;
 
@@ -227,6 +229,9 @@ export class GatewayClient {
 
 	/** A hosted channel can advance while its workspace's catalog is offline. */
 	#listings(channels: Listing[]): Listing[] {
+		for (const channel of channels) {
+			if (channel.unsandboxed && this.channels.some(({ id, unsandboxed }) => id === channel.id && !unsandboxed)) this.onUnsandboxed?.(channel);
+		}
 		return channels.map((channel) => {
 			const metadata = this.#metadata.get(channel.id);
 			if (!metadata) return channel;

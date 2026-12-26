@@ -86,9 +86,9 @@ function budgetOf(text: string) {
 	throw new Error("Enter a size in GiB above 0, or leave it empty for no limit.");
 }
 
-/** Where the agents of `channels` run when the host has no runtime for sandboxes. */
-export const unsandboxed = (channels: "this channel" | "new channels") =>
-	`Sandboxes aren't available, so ${channels === "this channel" ? "this channel's" : "new channels'"} agents run directly on ${here}, with your permissions.`;
+/** Where `agents` run when the host has no runtime for sandboxes. */
+export const unsandboxed = (agents: "agents" | "this channel's agents") =>
+	`Sandboxes aren't available, so ${agents} run directly on ${here}, with your permissions.`;
 
 /** Where agents run, and what turning sandboxes off does. */
 function effect({ available, enabled, hosted }: VmStorage) {
@@ -96,7 +96,7 @@ function effect({ available, enabled, hosted }: VmStorage) {
 		return `${enabled ? "Off pauses new agent starts" : "New agent starts are paused"}. Running agents and chat continue.`;
 	}
 	if (available) return `For new channels. Off runs their agents directly on ${here}, with your permissions.`;
-	const fallback = unsandboxed("new channels");
+	const fallback = unsandboxed("agents");
 	return enabled ? <span className="text-warning-strong">{fallback}</span> : fallback;
 }
 
