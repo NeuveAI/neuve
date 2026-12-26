@@ -936,6 +936,7 @@ export function App() {
 				} catch (error) {
 					setDraft({ channel: value.id, text });
 					toast.error("Could not invoke agent", {
+						...refusal(value.id, 1),
 						description: agentError((error as Error).message),
 						...(hosted
 							? {}
@@ -1014,7 +1015,7 @@ export function App() {
 			else toast.success(forked, { id });
 			select({ ...value, host: source.host, root: source.root, repo: source.repo });
 		} catch (error) {
-			toast.error(`Could not fork ${source.name}`, { id, description: (error as Error).message });
+			toast.error(`Could not fork ${source.name}`, { id, description: (error as Error).message, ...LASTING });
 		}
 	}
 
@@ -1026,12 +1027,12 @@ export function App() {
 		}
 	}
 
-	/** Archives or deletes a channel. What the host kept, or why it refused, stays until it is dismissed or a retry answers. */
+	/** Archives, unarchives or deletes a channel. What the host kept, or why it refused, stays until it is dismissed or a retry answers. */
 	async function retire(request: Extract<HostRequest, { op: "archive" | "delete" }>, name: string) {
 		try {
 			const kept = await host.request<unknown>(request);
-			toast.dismiss(refusal(request.channel).id);
-			if (typeof kept === "string" && kept) toast(`${request.op === "delete" ? "Deleted" : "Archived"} ${name}`, { description: kept, ...LASTING });
+			if (typeof kept !== "string" || !kept) return void toast.dismiss(refusal(request.channel).id);
+			toast.info(`${request.op === "delete" ? "Deleted" : "Archived"} ${name}`, { ...refusal(request.channel), description: kept });
 		} catch (error) {
 			explain(request.channel, error);
 		}
@@ -1199,7 +1200,7 @@ export function App() {
 										onArchive={(allProjects || local) && connected && !hosted
 											? (item) =>
 												void (item.lifecycle === "archived"
-													? change({ op: "archive", channel: item.uid, archived: false })
+													? retire({ op: "archive", channel: item.uid, archived: false }, item.name)
 													: archive(item.uid, item.name))
 											: undefined}
 										onArchiveInactive={!allProjects && local && connected && !hosted

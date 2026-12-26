@@ -5,6 +5,6 @@ export const LASTING = {
 	classNames: { description: "line-clamp-none! max-h-[60dvh] overflow-y-auto!" },
 } as const;
 
-/** A refusal about a channel or one of its chats. The next one takes its place, without its button. */
+/** What the host refused or kept for a channel or one of its chats. The next one takes its place, without its button. */
 export const refusal = (channel: string, chat?: number) =>
 	({ id: `refused-${channel}-${chat ?? ""}`, action: undefined, ...LASTING });

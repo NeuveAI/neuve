@@ -17,7 +17,7 @@ const answer = (page: Page, answers: Record<string, unknown>) =>
 	page.tab.evaluate(`(() => {
 		const answers = ${JSON.stringify(Object.fromEntries(Object.entries(answers).map(([op, value]) => [op, value instanceof Error ? { ok: false, error: value.message } : { ok: true, value }])))}, send = WebSocket.prototype.send;
 		WebSocket.prototype.send = function (data) {
-			const { id, op } = JSON.parse(data);
+			const { id, op: outer, request } = JSON.parse(data), op = request?.op ?? outer;
 			if (!(op in answers)) return send.call(this, data);
 			setTimeout(() => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ id, ...answers[op] }) })));
 		};
@@ -164,6 +164,19 @@ describeAce("Ace's layers", (use) => {
 		await page.press("button", "Archived channel other", "right");
 		await page.press("menuitem", "Unarchive channel");
 		await page.find("button", "Channel other");
+	}));
+
+	test("a refused first message stays until it is closed", use(async (page) => {
+		await answer(page, { ask: new Error("Reconnect the lanes folder at /Volumes/Work and retry.") });
+		await page.press("link", "Dashboard");
+		await page.press("generic", "Message");
+		await page.type("go");
+		await page.press("button", "Send");
+		await page.text("Could not invoke agent");
+		// Longer than a toast stays by default.
+		await Bun.sleep(5_000);
+		await page.press("button", "Close toast");
+		await page.gone("button", "Close toast");
 	}));
 
 	test("a menu at the window's bottom edge opens upward and stays inside it", use(async (page) => {
