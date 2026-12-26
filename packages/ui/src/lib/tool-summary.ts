@@ -168,9 +168,10 @@ function ran(tools: readonly ToolNode[]): ToolNode[] {
 	return tools.filter(tool => !tool.requestOnly);
 }
 
-/** How long the work took and what it ran, if it was more than permission requests. */
+/** How long the work took and what it ran, or that it only asked for permission. */
 function summarizeWorkingTools(tools: readonly ToolNode[], start: number, end: number): string {
 	let calls = ran(tools).length;
+	if (tools.length && !calls) return "Asked for permission";
 	let seconds = Math.max(0, Math.round(end - start));
 	let minutes = Math.floor(seconds / 60);
 	let remaining = seconds % 60;
@@ -179,7 +180,7 @@ function summarizeWorkingTools(tools: readonly ToolNode[], start: number, end: n
 		: minutes === 0
 		? plural(seconds, "second")
 		: `${plural(minutes, "minute")}${remaining ? ` ${plural(remaining, "second")}` : ""}`;
-	return `Worked for ${duration}${tools.length && !calls ? "" : `, ran ${plural(calls, "tool call")}`}`;
+	return `Worked for ${duration}, ran ${plural(calls, "tool call")}`;
 }
 
 function captionTools(tools: readonly ToolNode[]): string | undefined {

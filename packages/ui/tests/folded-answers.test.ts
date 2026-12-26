@@ -38,7 +38,7 @@ test("a folded turn says what was answered inside it and counts only the calls t
 	const mixed = turn(tool("t1", denied), asked, tool("t2"));
 	expect([mixed.summary, mixed.answers]).toEqual(["Worked for 9 seconds, ran 2 tool calls", "2 denied by you"]);
 	const only = turn(asked);
-	expect([only.summary, only.answers]).toEqual(["Worked for 9 seconds", "1 denied by you"]);
+	expect([only.summary, only.answers]).toEqual(["Asked for permission", "1 denied by you"]);
 });
 
 // Why: on a phone the answers have pushed out the summary, their own end and the arrow. They go below
