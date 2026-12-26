@@ -348,16 +348,23 @@ function useDiffView({
 		};
 	}, [virtualizer]);
 
-	/** Brings a file's header to the top, smoothly when it is near and at once when it is far. */
-	function scrollTo(file: string) {
+	function sectionOf(file: string) {
+		return scroller.current?.firstElementChild?.children[paths.indexOf(file)] as HTMLElement | undefined;
+	}
+
+	/** How far a file's section starts below the top of the view, in pixels. */
+	function distance(section: HTMLElement) {
+		return section.getBoundingClientRect().top - scroller.current!.getBoundingClientRect().top;
+	}
+
+	/** Brings a file's header to the top: smoothly when it is near, unless told otherwise, and at once when it is far. */
+	function scrollTo(file: string, near: ScrollBehavior = "smooth") {
 		requestAnimationFrame(() => {
-			let view = scroller.current;
-			let section = view?.firstElementChild?.children[paths.indexOf(file)];
-			if (!view || !(section instanceof HTMLElement)) return;
-			let distance = section.getBoundingClientRect().top - view.getBoundingClientRect().top;
-			let smooth = Math.abs(distance) <= view.clientHeight * 10
+			let section = sectionOf(file);
+			if (!section) return;
+			let smooth = Math.abs(distance(section)) <= scroller.current!.clientHeight * 10
 				&& !matchMedia("(prefers-reduced-motion: reduce)").matches;
-			virtualizer.scrollToElement(section, smooth ? "smooth" : "instant");
+			virtualizer.scrollToElement(section, smooth ? near : "instant");
 		});
 	}
 
@@ -393,6 +400,8 @@ function useDiffView({
 		select(id(file));
 		if (fixed(file)) return;
 		if (!open) onFileOpen?.(file);
+		// Closing a file from inside it would leave the view on whatever comes after it.
+		else if (distance(sectionOf(id(file))!) < 0) scrollTo(id(file), "instant");
 		setCollapsed(previous => {
 			let next = new Set(previous);
 			if (open) next.add(id(file));

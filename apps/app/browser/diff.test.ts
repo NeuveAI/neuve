@@ -13,6 +13,9 @@ import { describeAce } from "./setup";
 /** Files changed beside the long one, listed before it. */
 const SMALL = EDITED;
 
+/** Lines in each of them, all changed: stacked they take twice the rows that they take side by side. */
+const SMALL_LINES = 20;
+
 /** The most lines the page may hold: several screens of them, and far fewer than the long file has. */
 const ROWS = 400;
 
@@ -64,14 +67,17 @@ describeAce("Ace's Diff tab", (use, ace) => {
 		writeFileSync(path, text);
 	};
 
-	/** One line that names its file, so that a reader's place in one can be told from the others. */
-	const line = (file: string, value: number) => `export const ${file.replace(/\W/g, "_")} = ${value};\n`;
+	/** Lines that name their file, so that a reader's place in one can be told from the others. */
+	const small = (file: string, value: number) =>
+		Array.from({ length: SMALL_LINES }, (_, line) => `export const ${file.replace(/\W/g, "_")}_${line} = ${value};\n`).join("");
+
+	const tall = (value: number, lines: number) => Array.from({ length: lines }, (_, line) => `export const line${line} = ${value};\n`).join("");
 
 	beforeAll(async () => {
-		for (const file of SMALL) write(file, line(file, 1));
+		for (const file of SMALL) write(file, small(file, 1));
 		const git = Bun.$.cwd(ace().project);
 		await git`git add . && git -c user.name=Test -c user.email=test@example.invalid commit --quiet -m small`;
-		for (const file of SMALL) write(file, line(file, 2));
+		for (const file of SMALL) write(file, small(file, 2));
 		write(LONG_FILE_PATH, `${longNew.join("\n")}\n`);
 	});
 
@@ -105,7 +111,6 @@ describeAce("Ace's Diff tab", (use, ace) => {
 	}));
 
 	test("a tall change to a file above keeps the reader's lines in place in every painted frame", use(async (page) => {
-		const tall = (value: number, lines: number) => Array.from({ length: lines }, (_, line) => `export const line${line} = ${value};\n`).join("");
 		write(SMALL[0]!, tall(1, 120));
 		await openDiff(page);
 		await page.tab.evaluate(inDiff("void (scroller.scrollTop = scroller.scrollHeight / 2)"));
@@ -123,7 +128,7 @@ describeAce("Ace's Diff tab", (use, ace) => {
 			});
 		})()`);
 		write(SMALL[0]!, tall(2, 121));
-		await page.wait("the new total", () => page.tab.evaluate<boolean>(`document.body.textContent.includes("+${SMALL.length - 1 + 121}-${SMALL.length}")`));
+		await page.wait("the new total", () => page.tab.evaluate<boolean>(`document.body.textContent.includes("+${(SMALL.length - 1) * SMALL_LINES + 121}-${SMALL.length * SMALL_LINES}")`));
 		await page.rest();
 		expect(await page.tab.evaluate(first)).toEqual(before);
 		expect(await page.tab.evaluate<number>("Math.min(...__shown)")).toBeGreaterThan(10);
@@ -143,17 +148,28 @@ describeAce("Ace's Diff tab", (use, ace) => {
 		await page.press("button", "Show file tree");
 		await page.press("treeitem", "small-20.ts");
 		await page.rest();
-		const before = await place(page);
-		expect(before.trim()).toBe(line(EDITED[19]!, 1).trim());
 		// Turning the wheel takes the page over from the jump.
 		const { x, y } = await page.find("button", `Collapse ${EDITED[19]}`);
-		await page.wheel(x, y, 1);
+		await page.wheel(x, y, 200);
 		await page.rest();
+		const before = await place(page);
+		expect(before).toContain("small_20_ts");
 		for (const style of ["split", "unified"]) {
 			await page.press("button", `Switch to ${style} diff`);
 			await page.rest();
 			expect(await place(page)).toEqual(before);
 		}
+	}));
+
+	test("closing a file from inside it leaves its header at the top", use(async (page) => {
+		write(SMALL[0]!, tall(1, 120));
+		await openDiff(page);
+		await page.tab.evaluate(inDiff("void (scroller.scrollTop = 1500)"));
+		await page.rest();
+		await page.press("button", `Collapse ${SMALL[0]}`);
+		await page.rest();
+		const { top } = await page.find("button", `Expand ${SMALL[0]}`);
+		expect(top - (await page.tab.evaluate<number>(inDiff("top")))).toBeWithin(0, 32);
 	}));
 
 	test("Page Down and End scroll the code after a click in it", use(async (page) => {
@@ -168,9 +184,17 @@ describeAce("Ace's Diff tab", (use, ace) => {
 		}
 	}));
 
-	test("an attachment's text is selected by dragging, and Page Down and End scroll it", use(async (page) => {
+	test("dragging over an attachment selects its text", use(async (page) => {
 		const { x, y } = await openAttachment(page);
 		expect(await page.select({ x: x - 300, y }, { x: x - 300, y: y + 60 })).toMatch(/link\d+[^]*link\d+/);
+	}));
+
+	test("Page Down and End scroll an attachment, once open and after a press in it", use(async (page) => {
+		const { x, y } = await openAttachment(page);
+		await page.key("PageDown");
+		await page.rest();
+		expect(await scrolled(page, { x, y })).toBeGreaterThan(0);
+		await page.pressAt(x, y);
 		for (const key of ["PageDown", "End"]) {
 			const before = await scrolled(page, { x, y });
 			await page.key(key);

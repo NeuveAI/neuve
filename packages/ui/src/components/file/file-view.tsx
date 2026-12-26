@@ -36,8 +36,8 @@ function FileView({ path, source, className, ...props }: FileViewProps) {
 					<FilePath path={path} />
 				</div>
 			</header>
-			{/* Focusable, so that a click in the text lets the keyboard scroll it. */}
-			<div tabIndex={-1} className="min-h-0 flex-1 overflow-auto bg-code outline-none">
+			{/* The dialog puts the keyboard here when it opens, so that it scrolls the text. */}
+			<div tabIndex={0} className="min-h-0 flex-1 overflow-auto bg-code outline-none">
 				<NumberedSource
 					source={text}
 					html={html}
