@@ -72,6 +72,12 @@ describeAce("Ace's Diff tab", (use, ace) => {
 		expect(top - start).toBeWithin(0, 32);
 	}));
 
+	test("drawing every file again lays the page out fewer times than there are files", use(async (page) => {
+		await openDiff(page);
+		const { layouts } = await page.cost(() => page.press("button", "Switch to split diff"));
+		expect(layouts).toBeLessThan(SMALL.length);
+	}));
+
 	test("a change to a file above leaves the reader where they were", use(async (page) => {
 		await openDiff(page);
 		await page.tab.evaluate(inDiff("void (scroller.scrollTop = scroller.scrollHeight / 2)"));

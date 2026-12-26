@@ -11,13 +11,15 @@ function createSimpleVirtualizer(root: HTMLElement) {
   return {
     type: 'simple',
     config: {},
-    connect() {},
+    connect(_: unknown, instance: { measureTop(): void }) {
+      instance.measureTop();
+    },
     disconnect() {},
     getRoot: () => root,
     getWindowSpecs: () => ({ top: 0, bottom: 800 }),
     getOffsetInScrollContainer: () => 0,
-    instanceChanged(instance: { onRender(dirty: boolean): boolean }) {
-      instance.onRender(true);
+    instanceChanged(instance: { onRender(): boolean }) {
+      instance.onRender();
     },
     isInstanceVisible: () => true,
     markDOMDirty() {},

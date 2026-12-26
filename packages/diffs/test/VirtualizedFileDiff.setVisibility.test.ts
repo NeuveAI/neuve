@@ -1,3 +1,5 @@
+// Modified by Neuve AI in 2026: measure the position before the replacement. See NOTICE.md.
+
 import { expect, test } from 'bun:test';
 
 import { VirtualizedFileDiff } from '../src/components/VirtualizedFileDiff';
@@ -71,6 +73,7 @@ test('renders a replacement after an off-screen placeholder', async () => {
       container.shadowRoot?.querySelectorAll('[data-placeholder]').length
     ).toBe(1);
     expect(instance.getRenderedDiffForTest()).toBeUndefined();
+    instance.measureTop();
 
     instance.render({
       fileDiff: replacementDiff,
