@@ -496,7 +496,7 @@ describe("inherited Git state", () => {
 });
 
 describe("retained lane names", () => {
-	test("delete reports each checkout retained in Git and still refuses unrelated blockers", async () => {
+	test("delete reports each checkout retained in Git and preserves a user lock", async () => {
 		const at = await setup();
 		const client = await connect(await host(at));
 		const record = await client.request<ChannelRecord>({ op: "create", project: at.project, name: "multi" });
@@ -505,14 +505,10 @@ describe("retained lane names", () => {
 			await git(at.project, "worktree", "add", "-qb", `${record.prefix}/${name}`, lane(name));
 			if (name !== "locked") await git(lane(name), "init", "-q", "vendor");
 		}
-		await git(at.project, "worktree", "lock", lane("locked"));
-		const remove = () => client.request<string | undefined>({ op: "delete", channel: record.id });
-		await expect(remove()).rejects.toThrow("locked");
-		await git(at.project, "worktree", "unlock", lane("locked"));
-		const kept = await remove();
-		expect(kept).toContain(lane("one"));
-		expect(kept).toContain(lane("two"));
-		await expect(readdir(lane("locked"))).rejects.toMatchObject({ code: "ENOENT" });
+		await git(at.project, "worktree", "lock", "--reason", "owner work", lane("locked"));
+		const kept = await client.request<string | undefined>({ op: "delete", channel: record.id });
+		for (const name of ["one", "two", "locked"]) expect(kept).toContain(lane(name));
+		expect(await git(at.project, "worktree", "list", "--porcelain")).toContain("locked owner work");
 	});
 
 	test("a deleted channel's name returns with new branches while its dirty work is saved and old branches survive", async () => {
