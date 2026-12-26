@@ -6,7 +6,7 @@ import { planning, PlanningDoc, type Planning } from "./planning";
 import { review, type Review } from "./review";
 import { ReviewContextDoc } from "./review-context";
 
-import {ExtensionRequestSchema, type ExtensionRequest} from "./operations-protocol";
+import { type ExtensionRequest } from "./operations-protocol";
 export {ExtensionRequestSchema, type ExtensionRequest} from "./operations-protocol";
 export const MUTATING = new Set<ExtensionRequest["op"]>(["review-origin-set", "planning-reviewed"]);
 export const HOST_ONLY = new Set<ExtensionRequest["op"]>(["review-origin-set", "planning-reviewed"]);

@@ -1286,7 +1286,7 @@ export const agentStepTask = (
     initial: () => ({ phase: "start" }),
     phases: {
       start: async (task, runtime, context) => {
-        using phaseSpan = scopedLogSpan(ctx.log, "harness.pi.phase", {
+        using _phaseSpan = scopedLogSpan(ctx.log, "harness.pi.phase", {
           "harness.task_id": runtime.taskId,
           "harness.phase": "start",
           "harness.task_kind": "agent",
@@ -1366,7 +1366,7 @@ export const agentStepTask = (
         await open(runtime, agent, startedAt, context);
       },
       "stub-hold": async (task, runtime, context) => {
-        using phaseSpan = scopedLogSpan(ctx.log, "harness.pi.phase", {
+        using _phaseSpan = scopedLogSpan(ctx.log, "harness.pi.phase", {
           "harness.task_id": runtime.taskId,
           "harness.phase": "stub-hold",
           "harness.task_kind": "agent",
@@ -1517,7 +1517,7 @@ export const agentStepTask = (
         return store(runtime, step, task.state.checkpoint, ending, context);
       },
       bind: async (task, runtime, context) => {
-        using phaseSpan = scopedLogSpan(ctx.log, "harness.pi.phase", {
+        using _phaseSpan = scopedLogSpan(ctx.log, "harness.pi.phase", {
           "harness.task_id": runtime.taskId,
           "harness.phase": "bind",
           "harness.task_kind": "agent",
@@ -1636,7 +1636,7 @@ export const agentStepTask = (
         }, context);
       },
       running: async (task, runtime, context) => {
-        using phaseSpan = scopedLogSpan(ctx.log, "harness.pi.phase", {
+        using _phaseSpan = scopedLogSpan(ctx.log, "harness.pi.phase", {
           "harness.task_id": runtime.taskId,
           "harness.phase": "running",
           "harness.task_kind": "agent",
@@ -1825,7 +1825,7 @@ export const agentStepTask = (
         );
       },
       final: async (task, runtime, context) => {
-        using phaseSpan = scopedLogSpan(ctx.log, "harness.pi.phase", {
+        using _phaseSpan = scopedLogSpan(ctx.log, "harness.pi.phase", {
           "harness.task_id": runtime.taskId,
           "harness.phase": "final",
           "harness.task_kind": "agent",
@@ -1950,7 +1950,7 @@ export const agentStepTask = (
        * the phase runs again on reopen; the cut-off ends the step as interrupted.
        */
       "provider-held": async (task, runtime, context) => {
-        using phaseSpan = scopedLogSpan(ctx.log, "harness.pi.phase", {
+        using _phaseSpan = scopedLogSpan(ctx.log, "harness.pi.phase", {
           "harness.task_id": runtime.taskId,
           "harness.phase": "provider-held",
           "harness.task_kind": "agent",

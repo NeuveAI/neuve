@@ -5,7 +5,7 @@ import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { Effect, Layer } from "effect";
+import { Effect } from "effect";
 import {
   JobQueue,
   Starter,

@@ -62,24 +62,20 @@ const FALLBACK_REASON = "the frame is unavailable";
 
 // A stand-in for the front task, ending in its one commit with a Frame and a Map. `before` runs
 // as it starts; `atEnd` inside its terminal commit; `fallback` ends it without a Frame or a Map.
-const frontTask = (
-  clock: (now: number) => number,
-  log: RunLog,
-  hooks: {
-    readonly before?: () => Promise<void>;
-    readonly atEnd?: (tx: Tx) => Promise<void>;
-    readonly fallback?: boolean;
-    /** It ends failed, as a front task whose step failed does. */
-    readonly fails?: boolean;
-    readonly ended?: () => void;
-  },
-) =>
+const frontTask = (hooks: {
+  readonly before?: () => Promise<void>;
+  readonly atEnd?: (tx: Tx) => Promise<void>;
+  readonly fallback?: boolean;
+  /** It ends failed, as a front task whose step failed does. */
+  readonly fails?: boolean;
+  readonly ended?: () => void;
+}) =>
   defineTask<FrontInput, { phase: "run" }, FrontResult>({
     name: "test.front",
     version: 1,
     initial: () => ({ phase: "run" }),
     phases: {
-      run: async (task, runtime, context) => {
+      run: async (_task, runtime, context) => {
         await hooks.before?.();
         await runtime.commit(async (tx) => {
           await hooks.atEnd?.(tx);
@@ -291,11 +287,6 @@ const runReview = async (options: {
     | "ignores"
     | "stops"
     | "stopsBeforeCommit";
-  /**
-   * The time the front task's clock reads, this long before the cut-off; the review's phases read
-   * true time.
-   */
-  readonly frontAtMsBeforeCutoff?: number;
   /** The front task waits (up to 5 s) for the plan's commit before its own. */
   readonly frontWaitsForPlan?: boolean;
   /** The front task ends without a Frame or a Map. */
@@ -424,28 +415,21 @@ const runReview = async (options: {
             };
           },
         };
-  const front = frontTask(
-    (now) =>
-      options.frontAtMsBeforeCutoff === undefined
-        ? now
-        : cutoffAt - options.frontAtMsBeforeCutoff,
-    log,
-    {
-      ...(options.frontFallback ? { fallback: true } : {}),
-      ...(options.frontFails ? { fails: true } : {}),
-      ended: () => seen.calls.push("front.end"),
-      ...(options.frontWaitsForPlan
-        ? {
-            before: () => Promise.race([planYet, sleep(5_000)]),
-            atEnd: async (tx) => {
-              seen.readingsAtFrontEnd = (
-                await tx.scanTasks({}, 1000)
-              ).items.filter((t) => t.kind === "test.reading").length;
-            },
-          }
-        : {}),
-    },
-  );
+  const front = frontTask({
+    ...(options.frontFallback ? { fallback: true } : {}),
+    ...(options.frontFails ? { fails: true } : {}),
+    ended: () => seen.calls.push("front.end"),
+    ...(options.frontWaitsForPlan
+      ? {
+          before: () => Promise.race([planYet, sleep(5_000)]),
+          atEnd: async (tx) => {
+            seen.readingsAtFrontEnd = (
+              await tx.scanTasks({}, 1000)
+            ).items.filter((t) => t.kind === "test.reading").length;
+          },
+        }
+      : {}),
+  });
 
   // Every commit's next state and the tasks created inside it, as pi stores them.
   type Commit = (
@@ -556,7 +540,7 @@ const runReview = async (options: {
       fillStarted();
       return { record: record("link", "link.fill"), groups: [] };
     },
-    link: async (input) => {
+    link: async () => {
       seen.calls.push("link");
       seen.linkAt = Date.now();
       return {
@@ -699,20 +683,6 @@ const PRE = record("precompute", "precompute");
 const FRAME = record("frame", "frame");
 const FILL = record("link", "link.fill");
 const LINK = record("link", "link");
-const SOURCES = {
-  sources: { manifest: "manifest-key", changeMap: null, scope: "scope-key" },
-  strongestStratum: "nothing",
-  disclosures: [],
-};
-const KEYS = {
-  frameKey: "frame-key",
-  mapKey: "map-key",
-  manifestKey: "manifest-key",
-};
-// Task IDs on a fresh store: the front is 7 and, with the port, the plan 8, created in the same
-// commit; the readings follow.
-const PLAN = 8;
-
 const THREE: ReadonlyArray<ReadingEnd> = [
   "completed",
   "completed",
@@ -876,7 +846,7 @@ for (const mode of ["throws", "throwsSync"] as const)
 // that no reading ran. The run's cut-off is 76 s away, so the bound comes in about a second.
 for (const mode of ["held", "ignores"] as const)
   test(`a prepare that is ${mode === "held" ? "held to its bound" : "deaf to its signal"} ends the plan at its bound, without readings`, async () => {
-    const options = { cutoffAfterMs: 76_000, frontAtMsBeforeCutoff: 200_000 };
+    const options = { cutoffAfterMs: 76_000 };
     const absent = await runReview(options);
     const run = await runReview({ ...options, readings: THREE, prepare: mode });
     expect(run.outcome.status).toBe("completed");
@@ -976,9 +946,8 @@ test("when Frame falls back, no reading starts and the review publishes its fall
 // schedule and what it publishes are a run's without it. The review owns it, so the review stays
 // `completing` after Publish and becomes terminal only once it ends.
 test("a held relations task delays nothing before Publish, and the review ends only after it", async () => {
-  const options = { frontAtMsBeforeCutoff: 200_000 };
-  const absent = await runReview(options);
-  const run = await runReview({ ...options, relations: true });
+  const absent = await runReview({});
+  const run = await runReview({ relations: true });
   expect(run.outcome).toEqual(absent.outcome);
   const review = reviewOf(run);
   const pre = run.seen.commits.filter((c) => c.phase === "precompute");

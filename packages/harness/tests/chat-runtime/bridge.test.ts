@@ -15,7 +15,6 @@ import { terminalText, resumeFailed } from "../../src/chat-runtime/failure.ts";
 import { handoff } from "../../src/chat-runtime/handoff.ts";
 import { pointer, usage } from "../../src/chat-runtime/transcript.ts";
 import { STOP_ENTRY_KIND } from "../../src/chat-runtime/extension.ts";
-import { Effect } from "effect";
 import { type RuntimeFailure } from "@neuve/runtime";
 
 const statusModels = testModels.map((model) => ({

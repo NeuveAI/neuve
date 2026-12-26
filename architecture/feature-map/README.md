@@ -1,6 +1,6 @@
 # Feature map
 
-A feature here is an outcome for a person or an agent: something they come to Neuve to get done. Each feature has one file, written from the user's side: what the feature is, its sub-features, how a person reaches it, how an agent reaches it, what shows it worked, and its gotchas. The owner asked for the map on 5 December 2026, in the [ruling that Neuve keeps a feature map and state flows](../../process/decisions.md#reviews-and-isolates-4-december-2026), so that a regression names the feature it broke.
+A feature here is an outcome for a person or an agent: something they come to Neuve to get done. Each feature has one file, written from the user's side: what the feature is, its sub-features, how a person reaches it, how an agent reaches it, what shows it worked, and its gotchas. A regression names the feature it broke.
 
 The map says what a user can do and see. How each feature works underneath, stage by stage, with the check that covers each rule, is in the [state flows](../state-flows/README.md). Every feature file ends with the flows behind it. When something got worse and nobody knows where, start from the [symptom table](../state-flows/README.md#from-a-symptom-to-a-feature-and-a-flow).
 
@@ -61,7 +61,7 @@ The feature files use the [product vocabulary](../../vocabulary.md)'s terms. The
 | Reviews list | The desk's first page | Nothing |
 | Follow-on run | The run that takes up what a cut-off left | Nothing |
 | Path scope, channel | A plan's part with its own implementer; where Ace's chats live | Used in the text of other entries, with no entries of their own |
-| Hosted workspace | The [owner's decision on where a team works](../../process/decisions.md#hosted-workspaces) | The Sandbox entry covers where tools run |
+| Hosted workspace | The [hosted workspace guide](../../docs/hosted-workspace.md) | The Sandbox entry covers where tools run |
 | Agent session | What proof, vents and commits are tied to | Nothing |
 | Chat, review card | What a person and an agent write in, inside a thread; the card a review shows as in a chat | "Chat" is used in many entries, with no entry of its own |
 | Sign-in, skill | What a route needs before a review runs; the instructions Neuve ships for agents | Nothing |

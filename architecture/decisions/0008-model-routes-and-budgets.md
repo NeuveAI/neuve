@@ -1,10 +1,16 @@
 # 0008: Model routes and budgets
 
-Status: accepted on 16 October 2026, amended on 10 November 2026 for the local runtime contract and accounts. The [model and budget decisions](../../process/decisions.md#area-10-harness-m3-18-october-2026) set route accounting and limits. The [local runtime decision 12.59](../../process/decisions.md#area-12-ace-style-pi-transition-28-october-2026) adds isolated Claude subscription accounts. The [runtime contract record](0017-runtime-contract-and-accounts.md) defines the account boundary and states how review stages run on each kind of account.
+## Status
+
+Accepted.
+
+## Context
+
+Review stages and coding sessions share account limits. A route must identify which deployment and budget a call consumes.
 
 ## Choose a deployment
 
-The [owner's routing decision](../../process/decisions.md#model-routing-16-december-2026) extends the built-in routes. The [connection guide](../../docs/model-routing.md) shows how to configure one host. The router runs in the caller and uses pi's existing Chat Completions adapter. The developer can choose a local model, a gateway, a direct key or a native account without an additional service.
+The [owner's routing decision](../../docs/model-routing.md) extends the built-in routes. The [connection guide](../../docs/model-routing.md) shows how to configure one host. The router runs in the caller and uses pi's existing Chat Completions adapter. The developer can choose a local model, a gateway, a direct key or a native account without an additional service.
 
 The [selector](../../packages/runtime/src/routing.ts) takes the task, permitted destinations, tested capabilities, account windows, policy and current time. Preview and admission use the same function. The first matching rule owns its ordered alternatives and its fallback. An unavailable pin holds. A reset makes an earlier observation unusable. Only a recent provider report can satisfy a threshold. A task with no evidence of complexity stays unknown. The selector sends no prompt to a classifier.
 
@@ -29,11 +35,11 @@ Compatible servers use the operator's deployment limits. A server may list a mod
 
 A built-in chat's limits can change. The chat worker takes each model's window and output cap from the serving runtime's turn report, then the account's model list, then a table cited from that route's documentation in [the model limits](../../packages/harness/src/model-limits.ts), then pi-ai's entry for the same provider. For a limit still missing, the worker uses a cautious default of 128,000 context tokens or 16,384 output tokens that it logs. The worker uses the same route admission for model-list requests and inference. pi compacts against the resolved limits. Claude Code and Codex keep their own compaction.
 
-The Anthropic route remains the default when no route is selected. The ChatGPT subscription route follows the [accepted route decision 10.85](../../process/decisions.md#area-10-harness-m3-18-october-2026), which replaced the earlier ACP-first choice. The ChatGPT consumer-backend route through EVE remains removed.
+The Anthropic route remains the default when no route is selected. The ChatGPT subscription route follows the [routing policy](../../docs/model-routing.md), which replaced the earlier ACP-first choice. The ChatGPT consumer-backend route through EVE remains removed.
 
 Routes freeze the account's name and kind alongside the provider, model, effort, context window, output cap, price table and legacy credential reference. Anthropic consumers read the environment reference through `routeCredentialVariable`; OpenAI uses the Neuve sign-in. The [credential presence check](../../packages/harness/src/route-provider.ts) follows those separate paths. The [receipt](../../packages/harness/src/receipt.ts) names the route's account beside its credential source, usage and cost by stage, and the organisation when reported; the legacy credential fields leave the default routes once nothing reads them. No credential value is stored in a route or receipt. Later consumer migration will resolve credentials through the [runtime contract and account directory](0017-runtime-contract-and-accounts.md), whose registry selects the account's runtime.
 
-The [default account declarations](../../packages/runtime/src/defaults.ts) name `anthropic` with an `ANTHROPIC_API_KEY` environment reference, `chatgpt` with Neuve's existing sign-in reference, and `claude` with Claude Code's default configuration reference. The [account store](../../packages/runtime/src/store/index.ts) supplies these defaults when no account file exists and owns additional accounts. Claude runtime integration uses Claude Code's own login. The [credential separation decision 12.59](../../process/decisions.md#area-12-ace-style-pi-transition-28-october-2026) requires direct API routes to refuse subscription tokens; the [subscription-token check](../../packages/harness/src/subscription-token.ts) does so before any request or token count.
+The [default account declarations](../../packages/runtime/src/defaults.ts) name `anthropic` with an `ANTHROPIC_API_KEY` environment reference, `chatgpt` with Neuve's existing sign-in reference, and `claude` with Claude Code's default configuration reference. The [account store](../../packages/runtime/src/store/index.ts) supplies these defaults when no account file exists and owns additional accounts. Claude runtime integration uses Claude Code's own login. The [account boundary](0017-runtime-contract-and-accounts.md) requires direct API routes to refuse subscription tokens; the [subscription-token check](../../packages/harness/src/subscription-token.ts) does so before any request or token count.
 
 This migration is additive. The Anthropic route retains `credentialVariable`, and the OpenAI route retains `credentialSource`, until their consumers migrate. Both route schemas accept older frozen routes without `account` and leave their JSON unchanged on parse. For display, the legacy `ANTHROPIC_API_KEY` reference implies `anthropic`, and `neuve-sign-in` implies `chatgpt`. A custom legacy variable implies no account.
 
@@ -55,3 +61,7 @@ The declared route on a Claude subscription account has provider `claude`, a req
 - **Direct API paths.** The route provider, token counting, provider admission, credential presence check and model descriptor each refuse a Claude route before reading a credential.
 - **Window.** It must be the context window Claude Code itself uses, so that Claude Code doesn't compact before the stage reaches its ceiling at half the window.
 - **Cost.** Subscription usage is recorded with `null` cost, never priced at API rates.
+
+## Consequences
+
+A route change can change the account charged for work. Enforce the selected deployment's limits before starting the call.

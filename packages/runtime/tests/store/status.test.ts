@@ -8,19 +8,9 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import {
-  Deferred,
-  Effect,
-  Exit,
-  Fiber,
-  PubSub,
-  Queue,
-  Scope,
-  Stream,
-} from "effect";
+import { Effect, Exit, Fiber, PubSub, Queue, Scope, Stream } from "effect";
 import {
   AccountName,
-  RuntimeUnavailable,
   TurnFailed,
   TurnLimit,
   type AccountProbe,

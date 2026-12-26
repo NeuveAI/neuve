@@ -1,6 +1,5 @@
-import { createHash } from "node:crypto";
 import { z } from "zod";
-import type { Computations } from "@neuve/records-core";
+import { type Computations, sha256Hex } from "@neuve/records-core";
 import { GRAPH_SOURCE_BINDING, type OutlineSource } from "./graph-outline.ts";
 import {
   CHUNK_RECIPE,
@@ -345,9 +344,6 @@ const spansOf = (
   return joined.filter((span) => span.end >= span.start);
 };
 
-const sha256 = (text: string) =>
-  createHash("sha256").update(text).digest("hex");
-
 /** The number of characters (code points) in `text`, as the stored structure counts them. */
 export const codePoints = (text: string) => {
   let count = 0;
@@ -410,7 +406,7 @@ const describeSpans = (
       kind: span.kind,
       name: span.name ?? null,
       nodeType: span.nodeType,
-      textSha256: sha256(text),
+      textSha256: sha256Hex(text),
       characters: codePoints(text),
       lines: span.end - span.start + 1,
       symbols: inside[index] ?? [],

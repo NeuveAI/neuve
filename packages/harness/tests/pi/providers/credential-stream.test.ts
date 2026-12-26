@@ -8,7 +8,6 @@ import { SourceOwnership } from "../../../src/pi/source-ownership.ts";
 import { createPrivateInspection } from "../../../src/pi/capture/private-inspection.ts";
 import {
   CredentialEpochId,
-  CredentialJson,
   InspectionBudget,
 } from "../../../src/pi/capture/credential-detectors.ts";
 import { openCaptureJournal } from "../../../src/pi/capture/journal.ts";

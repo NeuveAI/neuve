@@ -1,13 +1,4 @@
-# neuve-web design round 7: the delivery glyph joins the dock
-
-The round started on 2026-10-17. It closes the open item from [round 6](round-6.md#open-items): what happens to the [review delivery](../../../vocabulary.md#surfaces) glyph once the unit title has scrolled away. The design is the board `DialScrolled.dc.html` ("Delivery dial after the title scrolls away") on the Claude design canvas, kept privately. The repo copy is in [design-export/](../design-export/).
-
-| Topic | Decision | Decided by |
-|---|---|---|
-| [Where the glyph goes](#where-the-glyph-goes) | Option B: the [decision dock](../../../vocabulary.md#surfaces) | User |
-| [The dock cell](#the-dock-cell) | The glyph lives in a cell that slides out from behind the dock's left edge. The dock's body never moves until the change is over, then the whole dock re-centres. | User |
-| [Arrival and exit](#arrival-and-exit) | No travel between the title and the dock. The cell and the glyph take turns: the cell lands, then the glyph's bars grow in one by one, each fill following once its bar is 90% up. The way out is the reverse, at twice the speed. | User; values from the motion tokens |
-| [The dial and the trigger](#the-dial-and-the-trigger) | Opened from the dock, the dial wears the dock. Both triggers get an open state that differs from rest and hover. | User |
+# Decision dock
 
 ## Where the glyph goes
 
@@ -105,17 +96,3 @@ The 2026-10-17 version timed the glyph's arrival at `TIMING.card × SHARE.conten
 | Dial from the dock | The same dial as the title's, opening above the glyph, in the dock's colours: background `--nv-dock` with the dock shadow; the thumb on `--nv-dock-hover` with an inset 1px `--nv-dock-line` ring; stops in `--nv-dock-muted`, with hover and the selected stop in `--nv-dock-fg`; the stop focus ring in `--nv-focus-inverse`. Opened from the title, the dial keeps its surface look (`--nv-surface`). |
 | Title trigger, open | `--nv-raised-2` fill, `--nv-ink` ticks and an inset 1px `--nv-line` ring; hollow ticks outlined in `--nv-ink-2`. Rest and hover are unchanged (hover is the `--nv-raised` fill). |
 | Dock trigger, open | `--nv-dock-line` fill, `--nv-dock-fg` ticks and an inset 1px `--nv-dock-muted` ring. Hover is the `--nv-dock-hover` fill. |
-
-## Open items
-
-None. The retiming item closed with the refinements of 2026-10-18 ([Arrival and exit](#arrival-and-exit)). The bar pace, at first written in the code and the board, became the token `SHARE.dockBarPace` at the user's request the same day; the board reads it from `tokens.css`.
-
-## Surfaces
-
-| Surface | Status |
-|---|---|
-| Canvas | `DialScrolled.dc.html`, approved at version 1792266740-cdad; `tokens.css` republished at 1792276761-d96d. The 10-18 refinements: version 1792280304-fff9, with the `tokens.css` regenerated in `8b089cc8`; the pace token: version 1792306542-ac19, with `tokens.css` from `a966f42d` |
-| Export | [design-export/](../design-export/): `5d1080d1`, `070b99cd`, and `tokens.css` in `c3e0a634`; the 10-18 board with the Pen's R7e (`500fccbd`), and `tokens.css` in `8b089cc8`; the board reading the pace token with the Pen's R7f, and `tokens.css` in `a966f42d` |
-| Code and Storybook | `c3e0a634`, with 13 new plays; the 10-18 refinements in `8b089cc8`, with a new play for the bars' exit; the pace token in `a966f42d` |
-| Pen | `0ece360d` (the first version), `f564329d` (the cell), `e2aaa4f8` (dark mode), `70f4a1a3` (the tooltip slot), `500fccbd` (R7e: the bars take turns, and the `fillStart` row); R7f (the `dockBarPace` row) with the pace token |
-| Figma | `b4dfdb0c`, mirroring Pen R7d, with design.fig (kept in the private archive) re-saved; F8 mirrors R7e (`830f2985`, `.fig` in `311e352b`); F9 mirrors R7f (`share/dock-bar-pace`) |

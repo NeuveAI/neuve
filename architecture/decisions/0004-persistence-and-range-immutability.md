@@ -1,6 +1,8 @@
 # 0004: Persistence and range immutability
 
-Status: accepted, 16 October 2026; revised 28 October 2026 for the [pi execution boundary](0014-ace-style-pi-harness.md). Source: decisions [1.4, 2.7, 5.3–5.6, 5.8, Area 8, 11.10, 11.18, 11.22 and Area 12](../../process/decisions.md).
+## Status
+
+Accepted.
 
 ## Context
 

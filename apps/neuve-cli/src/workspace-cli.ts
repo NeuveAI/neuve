@@ -2,9 +2,8 @@ import { hostedModels } from "@neuve/runtime/routing-store";
 import { CliFailure, usageFailure } from "@neuve/runtime/failure";
 import { createHash } from "node:crypto";
 import { closeSync, mkdirSync, openSync, writeSync } from "node:fs";
-import { readFile, realpath, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { realpath, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { routeCandidate } from "@neuve/runtime/routing";
 import { previewReviewRoute, reviewRoutingInput } from "@neuve/harness/request";
@@ -33,11 +32,7 @@ import {
 import { GatewayClient } from "@ace/host/private-gateway-client";
 import type { Project } from "@ace/host/protocol";
 import type { ReviewHistoryQuery } from "@ace/host/extension-protocol";
-import {
-  routeModel,
-  settingsRoute,
-  type AnyRouteConfig,
-} from "@neuve/harness/coding";
+import { routeModel, settingsRoute } from "@neuve/harness/coding";
 import { Identity, Starter } from "@neuve/records-core/capture";
 import {
   writeWorkspaceRuntime,

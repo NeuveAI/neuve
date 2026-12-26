@@ -1,12 +1,9 @@
 import { afterAll, expect, test } from "bun:test";
-import { Effect } from "effect";
-import { SqlClient } from "effect/sql/SqlClient";
-import { RecordEvent, type ReviewOrigin } from "@neuve/records-schema";
+import { type ReviewOrigin } from "@neuve/records-schema";
 import {
   Admin,
   Log,
   ReviewOrigins,
-  Store,
   canonicalJson,
   mintUlid,
   sha256Hex,

@@ -33,7 +33,6 @@ import {
   freshLocation,
   removeTemporaryDirectories,
   runExisting,
-  runOn,
 } from "./support.ts";
 
 afterAll(removeTemporaryDirectories);

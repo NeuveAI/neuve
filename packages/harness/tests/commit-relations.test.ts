@@ -43,7 +43,7 @@ import {
   storedRelations,
 } from "../src/relations.ts";
 import { runLogTracer, type RunLogRecord } from "../src/run-log.ts";
-import { Settings, settingsPath } from "../src/settings.ts";
+import { settingsPath } from "../src/settings.ts";
 import { fakeRelationsEngine } from "./fixtures/relations-engine.ts";
 
 const cli = resolve(import.meta.dir, "../../../apps/neuve-cli/src/cli.ts");
@@ -62,14 +62,6 @@ afterEach(async () => {
   for (const root of roots.splice(0))
     rmSync(root, { recursive: true, force: true });
 });
-
-const READINGS_ON = Option.some(
-  Settings.parse({ version: 1, review: { sectionReadings: "probe" } }),
-);
-/** A settings file naming the retired `review.sectionReadings: "off"`, which turns nothing off. */
-const READINGS_OFF = Option.some(
-  Settings.parse({ version: 1, review: { sectionReadings: "off" } }),
-);
 
 const git = (cwd: string, ...args: string[]) => {
   const result = Bun.spawnSync(

@@ -68,7 +68,6 @@ const STEP = {
 } as const;
 const PLAN_KEY = "c".repeat(64);
 const MANIFEST_KEY = "d".repeat(64);
-const FIND_KEY = "e".repeat(64);
 
 const MARKS = {
   impact: "IMPACT-MARK callers can now count the parsed items",

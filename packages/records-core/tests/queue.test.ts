@@ -6,14 +6,8 @@ import { afterAll, expect, test } from "bun:test";
 import { Effect, Option } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import type { JobKind } from "@neuve/records-schema";
-import { Admin, JobQueue, Store } from "../src/index.ts";
-import {
-  commitEvent,
-  freshLocation,
-  removeTemporaryDirectories,
-  runFs,
-  runOn,
-} from "./support.ts";
+import { Admin, JobQueue } from "../src/index.ts";
+import { freshLocation, removeTemporaryDirectories, runOn } from "./support.ts";
 import { claimWorkerLock, workerPathsFor } from "../src/worker-socket.ts";
 
 afterAll(removeTemporaryDirectories);

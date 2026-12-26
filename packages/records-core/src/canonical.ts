@@ -8,11 +8,8 @@ export const canonicalJson = (value: unknown): string => {
   return text;
 };
 
-export const sha256Hex = (text: string): string =>
-  new Bun.CryptoHasher("sha256").update(text).digest("hex");
-
-export const sha256Bytes = (bytes: Uint8Array): string =>
-  new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+export const sha256Hex = (value: string | Uint8Array): string =>
+  Bun.CryptoHasher.hash("sha256", value, "hex");
 
 export const utf8Length = (text: string): number =>
   Buffer.byteLength(text, "utf8");

@@ -11,11 +11,7 @@ import {
   settled as stageSettled,
 } from "../stages/fixture.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import {
-  createModels,
-  type AssistantMessage,
-  type MutableModels,
-} from "@earendil-works/pi-ai";
+import { createModels, type AssistantMessage } from "@earendil-works/pi-ai";
 import {
   Harness,
   MemoryStorage,

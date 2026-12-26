@@ -1,10 +1,16 @@
 # 0009: Identity without auth
 
-Status: accepted, 16 October 2026. Source: decisions [1.5, 5.7 and 6.6](../../process/decisions.md).
+## Status
+
+Accepted.
+
+## Context
+
+Local records need attribution before a person has connected an external identity.
 
 ## Decision
 
-Git controls repository access. Records needs no separate login. The [hosted workspace decision](../../process/decisions.md#hosted-workspaces) adds a sign-in boundary at the team's HTTPS listener. The service verifies the person, checks membership and attributes incoming requests to the session. A link, a device tag and a display name confer no access. Each channel still controls who can ask its agents to work.
+Git controls repository access. Records needs no separate login. The [hosted workspace decision](../../docs/hosted-workspace.md) adds a sign-in boundary at the team's HTTPS listener. The service verifies the person, checks membership and attributes incoming requests to the session. A link, a device tag and a display name confer no access. Each channel still controls who can ask its agents to work.
 
 Commits link to agent sessions through `post-commit` and `post-rewrite` records. The hook finds the session from the process ancestry first. When it cannot read the process table, as inside an agent's sandbox, it uses the agent session ID the harness sets in its shells, recorded as a declared link with its source (8.13). Otherwise the commit has no known author; the hook never guesses. In users' repositories an opt-in `Neuve-Session` trailer is also available. It is never used in this repository, which forbids agent attribution trailers (8.1).
 

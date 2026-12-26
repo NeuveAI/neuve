@@ -199,10 +199,20 @@ test("raw manifest additive fields read through BlobStore but invalid hashes and
       const badHash = "c".repeat(64);
       yield* sql`INSERT INTO blobs (hash,size,media_type,retention,placement,captured_at,pruned_at,content) SELECT ${badHash},size,media_type,retention,placement,captured_at,pruned_at,content FROM blobs WHERE hash=${newer.blob.hash}`;
       const integrity = yield* Effect.result(readRawManifest(badHash));
-      return { decoded, size: size._tag, hash: hash._tag };
+      return {
+        decoded,
+        size: size._tag,
+        hash: hash._tag,
+        integrity: integrity._tag,
+      };
     }),
   );
-  expect(result).toEqual({ decoded: raw, size: "Failure", hash: "Failure" });
+  expect(result).toEqual({
+    decoded: raw,
+    size: "Failure",
+    hash: "Failure",
+    integrity: "Failure",
+  });
 });
 
 test("dump manifests accept additive keys while hashes, sizes and portable inspection requirements remain checked", () => {

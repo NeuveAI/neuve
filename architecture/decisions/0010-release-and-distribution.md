@@ -1,6 +1,8 @@
 # 0010: Release and distribution
 
-Status: accepted, 16 October 2026. Source: decisions [6.5](../../process/decisions.md).
+## Status
+
+Accepted.
 
 ## Context
 
@@ -13,3 +15,7 @@ Status: accepted, 16 October 2026. Source: decisions [6.5](../../process/decisio
 - Development and tests run from source. They never build into, or overwrite, the installed binary.
 - One local-development command starts the stack from one config. It checks ports and orphaned processes first and never rebuilds on start. Old launch scripts are deleted rather than patched.
 - End-to-end tests exercise the release build, because the final distribution is what users get.
+
+## Consequences
+
+Tests can run alongside an installed release. A change to source reaches users only through an explicit install or upgrade.

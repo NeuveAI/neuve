@@ -26,6 +26,8 @@
 		"noUncheckedSideEffectImports": true,
 		"noFallthroughCasesInSwitch": true,
 		"noUncheckedIndexedAccess": false,
-		"noUnusedParameters": false
+		"allowUnusedLabels": false,
+		"noUnusedLocals": true,
+		"noUnusedParameters": true
 	}
 }

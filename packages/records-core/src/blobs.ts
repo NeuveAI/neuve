@@ -6,7 +6,7 @@ import type { PlatformError } from "effect/PlatformError";
 import { SqlClient } from "effect/sql/SqlClient";
 import { BlobRow, type BlobRetention } from "@neuve/records-schema";
 import { ByteStorage, localFileSystem } from "./byte-storage.ts";
-import { sha256Bytes } from "./canonical.ts";
+import { sha256Hex } from "./canonical.ts";
 import { CorruptRecord } from "./errors.ts";
 import type { StoreLocation } from "./location.ts";
 import { assertCompatible, type StoreError } from "./store.ts";
@@ -308,7 +308,7 @@ export const layerOnStorage = (location: StoreLocation) =>
 
       const put = (request: PutRequest) =>
         Effect.gen(function* () {
-          const hash = sha256Bytes(request.bytes);
+          const hash = sha256Hex(request.bytes);
           const size = request.bytes.byteLength;
           const placement = size <= INLINE_MAX_BYTES ? "inline" : "file";
           const at = new Date(yield* Clock.currentTimeMillis).toISOString();
@@ -467,7 +467,7 @@ export const layerOnStorage = (location: StoreLocation) =>
               );
             bytes = read.success.value;
           }
-          if (bytes.byteLength !== blob.size || sha256Bytes(bytes) !== hash)
+          if (bytes.byteLength !== blob.size || sha256Hex(bytes) !== hash)
             return yield* new BlobCorrupt({
               hash,
               message: `stored bytes (${bytes.byteLength}) do not hash to the blob's name`,

@@ -833,7 +833,7 @@ export const reviewTask = (
     }),
     phases: {
       precompute: async (task, runtime, context) => {
-        using phaseSpan = span(runtime, "precompute");
+        using _phaseSpan = span(runtime, "precompute");
         const at = task.state.checkpoint;
         if (at.coverage === undefined && stages.coverage !== undefined) {
           const coverage = await stages.coverage(runtime.signal);
@@ -1012,7 +1012,7 @@ export const reviewTask = (
         waiting(runtime, "front", [{ kind: "front", task: created.front }]);
       },
       front: async (task, runtime, context) => {
-        using phaseSpan = span(runtime, "front");
+        using _phaseSpan = span(runtime, "front");
         const at = task.state.checkpoint;
         const [outcome] = await runtime.outcomes([at.front], context);
         if (outcome === undefined) throw new Error("front outcome is missing");
@@ -1062,7 +1062,7 @@ export const reviewTask = (
         );
       },
       fill: async (task, runtime, context) => {
-        using phaseSpan = span(runtime, "fill");
+        using _phaseSpan = span(runtime, "fill");
         const at = task.state.checkpoint;
         const stop = new AbortController();
         const timer = setTimeout(
@@ -1103,7 +1103,7 @@ export const reviewTask = (
         if (on.length > 0) waiting(runtime, "link", on);
       },
       link: async (task, runtime, context) => {
-        using phaseSpan = span(runtime, "link");
+        using _phaseSpan = span(runtime, "link");
         const at = task.state.checkpoint;
         // The plan's readings: once it ended with a plan, the review waits on them itself, as their
         // owner, in a commit of this phase that names them. A plan that failed, was cut off or
@@ -1336,7 +1336,7 @@ export const reviewTask = (
         );
       },
       publish: async (task, runtime, context) => {
-        using phaseSpan = span(runtime, "publish");
+        using _phaseSpan = span(runtime, "publish");
         const at = task.state.checkpoint;
         // Per batch: the ending call, then a commit that holds it, and only then the follow-on ask,
         // so a retried attempt never makes this run's ending call after its follow-on published.

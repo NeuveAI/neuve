@@ -2,7 +2,7 @@
 
 Design sources for the Neuve web UI ([`apps/neuve-web`](../../apps/neuve-web)).
 
-The design system is the Figma file [Design System](https://www.figma.com/design/Ye2zTyk0LbcwufrAKv3HAS/Design-System); [design-system.md](design-system.md) describes it. design.pen (kept in the private archive) was retired on 2026-10-23 ([decision 10.105](../../process/decisions.md#area-10-harness-m3-18-october-2026)).
+The design system is the Figma file [Design System](https://www.figma.com/design/Ye2zTyk0LbcwufrAKv3HAS/Design-System); [design-system.md](design-system.md) describes it. design.pen (kept in the private archive) was retired on 2026-10-23.
 
 | Path | What it is |
 | --- | --- |
@@ -15,7 +15,7 @@ The design system is the Figma file [Design System](https://www.figma.com/design
 
 ## Workflow
 
-1. **Design and approval.** A design change reaches Figma only after the owner approves it. Where a round calls for a prototype, iterate on new screens and micro-interactions in the Claude design canvas with the owner until the round is approved. The real batch in the desk has no design round: it is built from the Figma components and the Storybook stories ([decision 10.101](../../process/decisions.md#area-10-harness-m3-18-october-2026)).
+1. **Design and approval.** A design change reaches Figma only after the owner approves it. Where a round calls for a prototype, iterate on new screens and micro-interactions in the Claude design canvas with the owner until the round is approved. The real batch in the desk has no design round: it is built from the Figma components and the Storybook stories.
 2. **After approval, every surface is updated in the same round** (see [design-system.md](design-system.md#keeping-every-surface-in-step)):
    - Figma: update the [Design System](https://www.figma.com/design/Ye2zTyk0LbcwufrAKv3HAS/Design-System) file through the Figma integration, from the lowest layer the change touches, following [design-system.md](design-system.md). Re-save `design.fig` as [figma/README.md](figma/README.md#the-figma-file) describes.
    - Code: implement in `apps/neuve-web`. UI goes in `packages/ui`, validated in Storybook. Diff and margin behaviour goes in `packages/diffs`.

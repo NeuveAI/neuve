@@ -2,7 +2,7 @@
 
 This is maintainers' tooling, not part of a release. Release users install Neuve on Linux with the [README's one-line install](../../../README.md#quick-start).
 
-The pull-request replays ran on Modal, one machine per pull request ([decision 10.129](../../../process/decisions.md)), until Modal was retired on 12 November 2026 ([decision 14.10](../../../process/decisions.md#area-14-lane-assignment-and-agent-dispositions-redesigned-12-november-2026)). The image and the shared sign-in below are still in the code. This folder builds the Linux image those machines started from. It also sets how they share one ChatGPT sign-in without signing each other out.
+The pull-request replays ran on Modal, one machine per pull request ([decision 10.129](../../../process/decisions.md)), until Modal was retired on 12 November 2026. The image and the shared sign-in below are still in the code. This folder builds the Linux image those machines started from. It also sets how they share one ChatGPT sign-in without signing each other out.
 
 ## The image
 

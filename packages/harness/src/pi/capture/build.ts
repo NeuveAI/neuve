@@ -585,7 +585,6 @@ const build = async (
     ),
     losses,
   );
-  const { records, bytes, calls } = progress.inventory;
   const budget = closeInspectionBudget(
     progress.inventory,
     started,
