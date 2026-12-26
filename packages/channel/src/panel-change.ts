@@ -1,5 +1,9 @@
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+
+/** A recorded change at ["source"] or ["state", key, ...], with the values before and after. */
 export type PanelOp = { path: string[]; was?: Json; now?: Json };
+
+/** Set or remove a value, optionally only if it still matches the expected value. */
 export type RequestedOp = { path: string[]; now?: Json; if?: { value?: Json } };
 
 export type PanelChange = {
@@ -31,14 +35,23 @@ function equal(a: Json | undefined, b: Json | undefined): boolean {
 	return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && equal(a[key], b[key]));
 }
 
-/** Apply changes in order, sharing untouched branches and keeping the value each operation replaced. */
-export function applyOps(state: Panel["state"], requested: RequestedOp[]) {
+/** Extend paths relative to the canvas values to start at the canvas. */
+export function stateOps(ops: RequestedOp[]) {
+	return ops.map(op => ({ ...op, path: ["state", ...op.path] }));
+}
+
+/** Apply interface and value changes in order, sharing untouched branches and recording each replacement. */
+export function applyOps({ source, state }: Pick<Panel, "source" | "state">, requested: RequestedOp[]) {
+	let root = { source, state };
 	const ops: PanelOp[] = [];
 	for (const { path, now, if: expected } of requested) {
+		if (path.length < 2 && path[0] !== "source") {
+			throw new Error(`Invalid canvas path: ${JSON.stringify(path)}`);
+		}
 		function apply(parent: Json | undefined, depth: number): Panel["state"] | undefined {
 			const key = path[depth];
-			if (key === undefined || !parent || typeof parent !== "object" || Array.isArray(parent)) {
-				if (key !== undefined && expected) return;
+			if (!parent || typeof parent !== "object" || Array.isArray(parent)) {
+				if (expected) return;
 				throw new Error(`Invalid canvas path: ${JSON.stringify(path)}`);
 			}
 			const was = Object.hasOwn(parent, key) ? parent[key] : undefined;
@@ -53,7 +66,7 @@ export function applyOps(state: Panel["state"], requested: RequestedOp[]) {
 			delete copy[key];
 			return copy;
 		}
-		state = apply(state, 0) ?? state;
+		root = (apply(root, 0) ?? root) as typeof root;
 	}
-	return { state, ops };
+	return { ...root, ops };
 }

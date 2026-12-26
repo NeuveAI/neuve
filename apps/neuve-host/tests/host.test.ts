@@ -277,7 +277,7 @@ test("the archived worker refuses plan approval and changes to plan comments and
 	const archived = await Connection.open(record.id);
 	try {
 		const change = {
-			op: "panel-change" as const, author: OWNER, panel, change: "raise", text: "Raised the floor", ops: [{ path: ["floor"], now: 24 }],
+			op: "panel-change" as const, author: OWNER, panel, change: "raise", text: "Raised the floor", ops: [{ path: ["state", "floor"], now: 24 }],
 		};
 		await expect(archived.request(change)).rejects.toThrow("The channel is archived");
 		const approval = { op: "plan-approve", author: OWNER, plan: draft.id, hash: draft.hash } as const;

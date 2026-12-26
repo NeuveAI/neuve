@@ -299,7 +299,7 @@ test("approved Markdown and anchored comments survive a native backup, restore a
 			for (const now of [12, 24]) {
 				await run.request({
 					op: "panel-change", author: owner, panel: panel.id, change: String(now),
-					text: `Set the floor to ${now}`, ops: [{ path: ["floor"], now }],
+					text: `Set the floor to ${now}`, ops: [{ path: ["state", "floor"], now }],
 				});
 			}
 			canvas = (await watch.until("panel", event => event.panel.changes.length === 2)).panel;

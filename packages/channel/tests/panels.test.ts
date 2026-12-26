@@ -10,14 +10,18 @@ isolateClaudeConfig();
 
 const canvas = { title: "Queue", source: "export default () => () => null", state: { jobs: {}, floor: 12 } };
 
-async function call(watch: Watch, name: string, args: JsonObject) {
+async function toolResult(watch: Watch, name: string, args: JsonObject) {
 	fixture.script(
 		fauxAssistantMessage(fauxToolCall("live_canvas", args, { id: name }), { stopReason: "toolUse" }),
 		fauxAssistantMessage("Ready"),
 	);
 	const { submission } = await fixture.request<{ submission: number }>({ op: "ask", author: OWNER, text: name });
 	expect(await fixture.request({ op: "wait", submission })).toBe("done");
-	const result = await watch.until("result", event => event.call === name);
+	return watch.until("result", event => event.call === name);
+}
+
+async function call(watch: Watch, name: string, args: JsonObject) {
+	const result = await toolResult(watch, name, args);
 	expect(result.error, result.text).toBe(false);
 	return JSON.parse(result.text);
 }
@@ -36,21 +40,21 @@ test("concurrent changes keep both authors and only the last write to a field wi
 	const { watch, panel, change } = await open();
 	await call(watch, "another", canvas);
 	await Promise.all([
-		change(OWNER, "raise", [{ path: ["floor"], now: 24 }]),
-		change("jo", "add", [{ path: ["jobs", "a"], now: true }]),
+		change(OWNER, "raise", [{ path: ["state", "floor"], now: 24 }]),
+		change("jo", "add", [{ path: ["state", "jobs", "a"], now: true }]),
 	]);
-	const replace = () => change("jo", "lower", [{ path: ["floor"], now: 16 }]);
+	const replace = () => change("jo", "lower", [{ path: ["state", "floor"], now: 16 }]);
 	expect(await replace()).toEqual({ recorded: true });
 	expect(await replace()).toEqual({ recorded: true });
-	expect(await change(OWNER, "undo", [{ path: ["floor"], now: 12, if: { value: 24 } }], "raise")).toEqual({ recorded: false });
+	expect(await change(OWNER, "undo", [{ path: ["state", "floor"], now: 12, if: { value: 24 } }], "raise")).toEqual({ recorded: false });
 	const replay = await fixture.watch({ op: "watch", panels: true });
 	expect(replay.of("panel")).toHaveLength(2);
 	const current = replay.of("panel").find(event => event.panel.id === panel)!.panel;
 	expect(current.state).toEqual({ jobs: { a: true }, floor: 16 });
 	expect(current.changes).toHaveLength(3);
-	expect(current.changes.filter(item => item.ops[0].path[0] === "floor")).toMatchObject([
-		{ id: "raise", by: OWNER, ops: [{ path: ["floor"], was: 12, now: 24 }] },
-		{ id: "lower", by: "jo", ops: [{ path: ["floor"], was: 24, now: 16 }] },
+	expect(current.changes.filter(item => item.ops[0].path[1] === "floor")).toMatchObject([
+		{ id: "raise", by: OWNER, ops: [{ path: ["state", "floor"], was: 12, now: 24 }] },
+		{ id: "lower", by: "jo", ops: [{ path: ["state", "floor"], was: 24, now: 16 }] },
 	]);
 	await watch.until("panel", event => event.panel.changes.length === 3);
 	expect(watch.of("panel").filter(event => event.panel.id !== panel)).toHaveLength(1);
@@ -58,10 +62,27 @@ test("concurrent changes keep both authors and only the last write to a field wi
 	await watch.stop();
 });
 
+// Why: A second window can redo its missed undo if only the current value is checked.
+test("a second window cannot redo its refused undo", async () => {
+	const { watch, change } = await open();
+	const path = ["state", "floor"];
+	const undo = [{ path, now: 12, if: { value: 24 } }];
+	expect(await change(OWNER, "raise", [{ path, now: 24 }])).toEqual({ recorded: true });
+	expect(await change(OWNER, "left", undo, "raise")).toEqual({ recorded: true });
+	expect(await change(OWNER, "right", undo, "raise")).toEqual({ recorded: false });
+	expect(await change(OWNER, "redo", [{ path, now: 24, if: { value: 12 } }], "right")).toEqual({ recorded: false });
+	const replay = await fixture.watch({ op: "watch", panels: true });
+	const { panel } = await replay.until("panel");
+	expect(panel.state.floor).toBe(12);
+	expect(panel.changes.map(item => item.id)).toEqual(["raise", "left"]);
+	await replay.stop();
+	await watch.stop();
+});
+
 // Why: A later field edit must not rewrite the saved item that a conditional undo compares.
 test("undoing a field edit and then the addition restores the first state", async () => {
 	const { watch, change } = await open();
-	const path = ["jobs", "a"];
+	const path = ["state", "jobs", "a"];
 	const start = [...path, "start"];
 	await change(OWNER, "add", [{ path, now: { start: 0, name: "Build" }, if: {} }]);
 	await change("jo", "move", [{ path: start, now: 4 }]);
@@ -77,37 +98,53 @@ test("undoing a field edit and then the addition restores the first state", asyn
 // Why: Local previews must keep untouched branches and see earlier operations without editing the shared state.
 test("paths step only through objects and compare whole lists", () => {
 	const state = { jobs: { a: [1, null] }, other: {} };
-	const path = ["jobs", "a"];
-	const result = applyOps(state, [
+	const path = ["state", "jobs", "a"];
+	const panel = { source: canvas.source, state };
+	const result = applyOps(panel, [
+		{ path: ["source"], now: "replacement", if: { value: "stale" } },
 		{ path, now: null, if: { value: [1, null] } },
 		{ path, if: { value: null } },
 		{ path: [...path, "start"], now: 1, if: {} },
 	]);
 	expect(result.ops).toStrictEqual([{ path, was: [1, null], now: null }, { path, was: null }]);
+	expect(result.source).toBe(canvas.source);
 	expect(result.state.other).toBe(state.other);
 	expect(result.state.jobs).toEqual({});
 	expect(state.jobs.a).toEqual([1, null]);
-	for (const bad of [[], [...path, "0"], ["missing", "key"]]) {
-		expect(() => applyOps(state, [{ path: bad, now: 2 }])).toThrow(JSON.stringify(bad));
+	for (const bad of [[], ["state"], ["floor"], ["source", "key"], [...path, "0"], ["state", "missing", "key"]]) {
+		expect(() => applyOps(panel, [{ path: bad, now: 2 }])).toThrow(JSON.stringify(bad));
 	}
 });
 
 // Why: Replacing the interface can reset people's values or lose the agent's attribution and pointer.
 test("live_canvas changes a value, replaces the source and reads the shared state", async () => {
-	const { watch, panel: id } = await open();
+	const { watch, panel: id, change: undo } = await open();
 	const first = (await watch.until("panel")).panel;
 	const by = `agent@${first.chat}`;
 	expect(first).toMatchObject({ ...canvas, id, call: "create", made: { by }, changes: [] });
 	const change = { text: "Raised the floor", ops: [{ path: ["floor"], now: 24 }], part: "floor" };
 	const current = { id, title: canvas.title, state: { jobs: {}, floor: 24 } };
-	expect(await call(watch, "raise", { id, change })).toEqual(current);
-	expect(watch.of("panel-pointer")).toEqual([{ kind: "panel-pointer", panel: id, chat: first.chat, author: by, window: by, part: "floor" }]);
 	const source = "export default () => ({ state }) => state.floor";
-	expect(await call(watch, "replace", { id, source })).toEqual(current);
+	const refused = await toolResult(watch, "refused", { id, source });
+	expect(refused).toMatchObject({ error: true, text: "Say what you changed in change.text when you replace the interface." });
+	expect(await call(watch, "unchanged", { id })).toEqual({ id, ...canvas });
+	expect(await call(watch, "replace", { id, source, change })).toEqual(current);
+	expect(watch.of("panel-pointer")).toEqual([{ kind: "panel-pointer", panel: id, chat: first.chat, author: by, window: by, part: "floor" }]);
 	expect(await call(watch, "read", { id })).toEqual({ ...current, source });
-	expect((await watch.until("panel", event => event.panel.source === source)).panel.changes).toMatchObject([
-		{ by, text: change.text, ops: [{ path: ["floor"], was: 12, now: 24 }] },
+	const { panel } = await watch.until("panel", event => event.panel.source === source);
+	expect(panel.changes).toMatchObject([
+		{ by, text: change.text, ops: [
+			{ path: ["state", "floor"], was: 12, now: 24 },
+			{ path: ["source"], was: canvas.source, now: source },
+		] },
 	]);
+	const [replacement] = panel.changes;
+	const inverse = replacement.ops.toReversed().map(({ path, was, now }) => ({ path, now: was, if: { value: now } }));
+	expect(await undo(OWNER, "undo", inverse, replacement.id)).toEqual({ recorded: true });
+	expect(await call(watch, "restored", { id })).toEqual({ id, ...canvas });
+	expect(await call(watch, "raise", { id, change })).toEqual(current);
+	await call(watch, "interface", { id, source, change: { text: "Showed the floor" } });
+	expect(await call(watch, "updated", { id })).toEqual({ ...current, source });
 	await watch.stop();
 });
 
