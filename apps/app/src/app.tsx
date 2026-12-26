@@ -943,12 +943,12 @@ export function App() {
 					await host.channel(value.id, { op: "ask", author: hello.user, text, attended: true });
 				} catch (error) {
 					setDraft({ channel: value.id, text });
+					const { message } = error as Error;
 					toast.error("Could not invoke agent", {
 						...refusal(value.id, 1),
-						description: agentError((error as Error).message),
-						...(hosted
-							? {}
-							: { action: { label: "Providers", onClick: () => setSettings("providers") } }),
+						description: agentError(message),
+						// Only a missing key is fixed in Providers.
+						...(!hosted && /provider key/i.test(message) ? { action: { label: "Providers", onClick: () => setSettings("providers") } } : {}),
 					});
 				}
 			}

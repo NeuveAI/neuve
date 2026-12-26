@@ -173,6 +173,7 @@ describeAce("Ace's layers", (use) => {
 		await page.type("go");
 		await page.press("button", "Send");
 		await page.text("Could not invoke agent");
+		expect(await page.all("button", "Providers")).toHaveLength(0);
 		// Longer than a toast stays by default.
 		await Bun.sleep(5_000);
 		await page.press("button", "Close toast");
