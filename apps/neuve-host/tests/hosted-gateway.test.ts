@@ -263,7 +263,7 @@ test("only the local operator can browse and manage hosted storage, and pausing 
 	await owner.value(channel({ op: "share", shared: false }));
 	expect(await owner.value(channel({ op: "info" }))).toMatchObject({ shared: false });
 	for (const request of [create, channel({ op: "ask", text: "do not run" }), channel({ op: "say", agents: [1], text: "no" })]) {
-		expect((await owner.send(request)).ok).toBe(false);
+		expect(await owner.send(request)).toMatchObject({ ok: false, error: expect.stringContaining("paused") });
 	}
 	expect(catalog.read(id).isolated).toBe(true);
 	await operator.value({ op: "vm-configure", enabled: true, budgetBytes: null });

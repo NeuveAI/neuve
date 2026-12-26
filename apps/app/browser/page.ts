@@ -19,6 +19,7 @@ interface AxNode {
 const KEYS: Record<string, { code: string; key: string; windowsVirtualKeyCode: number }> = {
 	Escape: { code: "Escape", key: "Escape", windowsVirtualKeyCode: 27 },
 	End: { code: "End", key: "End", windowsVirtualKeyCode: 35 },
+	Tab: { code: "Tab", key: "Tab", windowsVirtualKeyCode: 9 },
 	k: { code: "KeyK", key: "k", windowsVirtualKeyCode: 75 },
 };
 const CTRL = 2;
@@ -121,9 +122,9 @@ export class Page {
 		await this.tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value }] });
 	}
 
-	/** Makes the window this high, 1280 wide. */
-	async size(height: number): Promise<void> {
-		await this.tab.send("Emulation.setDeviceMetricsOverride", { width: 1280, height, deviceScaleFactor: 1, mobile: false });
+	/** Makes the window this high and wide. */
+	async size(height: number, width = 1280): Promise<void> {
+		await this.tab.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
 	}
 
 	/** Runs a function in the page with `found` as its `this`, and waits for its answer. */

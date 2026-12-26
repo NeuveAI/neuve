@@ -175,7 +175,7 @@ class Isolation(unittest.TestCase):
                     for action in (["inspect", self.name], ["start", self.name, "1"],
                                    ["exec", self.name, "true"], ["stop", self.name], ["wait", self.name], ["remove", self.name],
                                    ["create", self.name, json.dumps(spec)]):
-                        with self.assertRaisesRegex(ValueError, "guest disk"):
+                        with self.assertRaisesRegex(ValueError, "sandbox disk"):
                             guest.run([*command, *action])
                     for operation in (live, launch, create, execute, send):
                         operation.assert_not_called()
@@ -273,7 +273,7 @@ class Isolation(unittest.TestCase):
                         guest.run(["boot", os.fsencode(self.root).hex()])
                         marker, (fd,), _, _ = socket.recv_fds(master, 1, 1)
                     else:
-                        with self.assertRaisesRegex(ValueError, "Guest did not open its command port"):
+                        with self.assertRaisesRegex(ValueError, "Sandbox did not open its command port"):
                             guest.run(["boot", os.fsencode(self.root).hex()])
                 if case == "ready":
                     with socket.socket(fileno=fd) as stream:

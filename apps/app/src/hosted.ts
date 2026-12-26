@@ -48,7 +48,7 @@ export function unnamed(user: string): string {
 	return hosted && !user.startsWith("agent@") ? UNNAMED : user;
 }
 
-export const NO_TEAM_MODEL = "The team's model account isn't available.";
+export const NO_TEAM_MODEL = "The team's agents aren't available right now.";
 
 /** An agent's error as this person can act on it: a hosted service's missing model or key isn't theirs to fix. */
 export function agentError(message: string): string {

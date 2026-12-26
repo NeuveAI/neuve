@@ -102,5 +102,5 @@ export function isolateState(
 export function linuxIsolation(state: ReturnType<typeof kataState>) {
   return state === "ready"
     ? "Local Docker lists a runtime named kata. The first image build needs Docker Buildx. Ace checks for a separate kernel on every boot."
-    : `Chats use host worktrees with your permissions because ${reasons[state]}. For micro-VMs see ${guide}`;
+    : `Chats use host worktrees with your permissions because ${reasons[state]}. For sandboxes see ${guide}`;
 }

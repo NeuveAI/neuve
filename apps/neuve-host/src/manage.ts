@@ -252,9 +252,10 @@ async function roomForDraft(cwd: string, sent: string, draft: string) {
  * folder is the person's and is never touched; a lane holding work of its own, one on another
  * branch, and one those commits don't follow from keep what they have. Each folder kept is logged
  * with the ref its commits wait at. The clones stay in their stopped VMs until the channel is
- * archived or deleted with the container back.
+ * archived or deleted with the container back. `unsandboxed` marks a channel that goes on working
+ * there though its person had switched sandboxes on.
  */
-export async function leaveIsolates(id: string): Promise<catalog.Listing> {
+export async function leaveIsolates(id: string, unsandboxed = false): Promise<catalog.Listing> {
 	if (host.hosted) throw new Error("Hosted chats cannot move to host folders");
 	const record = catalog.read(id);
 	const lanes = catalog.paths(record).lanes;
@@ -308,7 +309,7 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 		// A working tree not sent since the last commits stays in the VM.
 		log("info", "isolate.left", { channel: id, chat, path: cwd, ...(current ? {} : { stale: work }) });
 	}
-	const left = { ...catalog.read(id), isolated: false };
+	const left = { ...catalog.read(id), isolated: false, ...(unsandboxed ? { unsandboxed: true as const } : {}) };
 	catalog.write(left);
 	return left;
 }
@@ -422,8 +423,8 @@ export function cleanupVms(request: Extract<CleanupRequest, { op: "vm-cleanup" }
 	return cleanupSelected(request, async () => (await inventory()).disks,
 		({ guest: { key, channel, chat } }) => ({ key, label: { channel, chat } }),
 		async ({ guest: { state, chat, key }, record, unmanaged }) => {
-			if (state === "kept") throw new Error("The runtime no longer has this guest. Its files have been kept for recovery.");
-			if (state !== "stopped") throw new Error(`This guest is ${state}.`);
+			if (state === "kept") throw new Error("The runtime no longer has this sandbox. Its files have been kept for recovery.");
+			if (state !== "stopped") throw new Error(`This sandbox is ${state}.`);
 			if (unmanaged) throw new Error("The disk was moved outside Neuve. Its files have been left in place.");
 			return releaseVm(record.id, chat, key, request.action);
 		});

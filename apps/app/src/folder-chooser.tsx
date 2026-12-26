@@ -53,7 +53,7 @@ function items({ parent, folders }: FolderListing, loading: boolean): CommandPal
 }
 
 /** Whether a system dialog is open. A second one's answer could reach the wrong setting. */
-let picking = false;
+const picking = atom(false);
 
 type FolderChoice = {
 	title: string;
@@ -96,6 +96,7 @@ export function useFolderPicker({ title, start, onChoose, onError }: FolderChoic
 	const state = useMemo(pickerState, []);
 	const [phase, setPhase] = useAtom(state.phase);
 	const answer = useSetAtom(state.answer);
+	const [busy, setPicking] = useAtom(picking);
 	/** Closes the list and drops an answer still to come. */
 	const close = () => setPhase(REST);
 	useEffect(() => close, []);
@@ -121,8 +122,8 @@ export function useFolderPicker({ title, start, onChoose, onError }: FolderChoic
 
 	/** `from` is the control that asked. If its section is hidden by the time the host answers, no list opens. */
 	async function pick(from?: Element) {
-		if (picking) return;
-		picking = true;
+		if (busy) return;
+		setPicking(true);
 		const asked: Phase = { at: "asking" };
 		setPhase(asked);
 		try {
@@ -136,7 +137,7 @@ export function useFolderPicker({ title, start, onChoose, onError }: FolderChoic
 		} catch (error) {
 			if (answer(asked, REST)) onError((error as Error).message);
 		} finally {
-			picking = false;
+			setPicking(false);
 		}
 	}
 
@@ -157,7 +158,7 @@ export function useFolderPicker({ title, start, onChoose, onError }: FolderChoic
 			}}
 		/>
 	);
-	return { pick, palette, close, asking: phase.at === "asking" };
+	return { pick, palette, close, busy, asking: phase.at === "asking" };
 }
 
 /**
@@ -169,7 +170,7 @@ export function ChooseFolder({ title, start, onChoose, onError, onReset, disable
 	& FolderChoice
 	& { onReset?: (() => void) | undefined })
 {
-	const { pick, palette, close, asking } = useFolderPicker({ title, start, onChoose, onError });
+	const { pick, palette, close, busy, asking } = useFolderPicker({ title, start, onChoose, onError });
 	useEffect(() => {
 		if (disabled) close();
 	}, [disabled]);
@@ -178,9 +179,9 @@ export function ChooseFolder({ title, start, onChoose, onError, onReset, disable
 			<Button
 				type="button"
 				variant="outline"
-				disabled={disabled || asking}
+				disabled={disabled || busy || asking}
 				// The focus stays while the host is asked, for the answer to come back to.
-				focusableWhenDisabled={asking}
+				focusableWhenDisabled={busy || asking}
 				aria-busy={asking || undefined}
 				className="data-disabled:opacity-50"
 				onClick={(event) => void pick(event.currentTarget)}

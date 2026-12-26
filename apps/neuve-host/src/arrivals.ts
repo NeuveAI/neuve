@@ -90,7 +90,7 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 				} catch (error) {
 					if (resuming && recoveryNotice && error instanceof UnrecoveredPush) throw new UnrecoveredPush(`${recoveryNotice} ${error.message}`);
 					if (resuming) throw error;
-					message = `${recoveryNotice ?? "Push refused."} The guest could not save ${tip} on ${saved}. Keep the outbox and ask the operator to check that branch before retrying.`;
+					message = `${recoveryNotice ?? "Push refused."} The sandbox could not save ${tip} on ${saved}. Keep the outbox and ask the operator to check that branch before retrying.`;
 					rejected = undefined;
 				}
 			}
@@ -116,7 +116,7 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 		if (interrupted) {
 			const retry = "Only the chat holding the lane can push again.";
 			if (lockedAt) {
-				await refuse(ref, `Push refused. The last push to ${branch} was interrupted. Wait for Git to finish. If the lock remains, have the operator confirm it is stale before removing .git/neuve-outbox/${ref}.lock in the guest. Integrate remote changes first. ${retry}`);
+				await refuse(ref, `Push refused. The last push to ${branch} was interrupted. Wait for Git to finish. If the lock remains, have the operator confirm it is stale before removing .git/neuve-outbox/${ref}.lock in the sandbox. Integrate remote changes first. ${retry}`);
 				if (!closing?.()) await mark(ref, tip, lockedAt);
 			} else {
 				await refuse(ref, `Push refused. The last push to ${branch} has an incomplete record. Check the remote branch first. ${retry}`, tip);

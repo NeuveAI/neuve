@@ -23,7 +23,7 @@ import { config, configure, bindConfiguredCatalog, CONFIG_VARIABLE, ensureDefaul
 import { archive, cleanupVms, kill, leaveIsolates, remove } from "../src/manage";
 import { open as openLog } from "../src/log";
 import { move, targets } from "../src/move";
-import { lanePreferences, saveCompute, saveLanePreferences } from "../src/preferences";
+import { lanePreferences, saveCompute, saveLanePreferences, saveVmPreferences } from "../src/preferences";
 import { configureVm, vmStorage } from "../src/vm-storage";
 import { GatewayClient } from "../src/private-gateway-client";
 import type { Settings, WorktreeStorage, WorktreeCleanup } from "../src/protocol";
@@ -1150,6 +1150,10 @@ test("a hosted workspace requires isolates and refuses to convert a channel to h
 	expect(created.isolated).toBe(true);
 	await expect(leaveIsolates(created.id)).rejects.toThrow("host folders");
 	expect(catalog.read(created.id)).toEqual(created);
+	saveVmPreferences({ enabled: true });
+	Reflect.deleteProperty(config, "isolates");
+	expect(() => catalog.create(project)).toThrow("requires a VM runtime");
+	config.isolates = isolates;
 
 	// A restored channel that ran in host folders must stay untouched.
 	await expect(Connection.open(record.id)).rejects.toThrow("isolated");
@@ -2452,7 +2456,7 @@ test("only the local owner's attended main chat can manage storage and each chan
 		expect((await usage()).budgetBytes).toBeNull();
 		await decide(budget, "4 GiB", "allow");
 		expect((await usage()).budgetBytes).toBe(4 * 1024 ** 3);
-		await decide({ action: "microvms", enabled: false }, "Turn off microVMs", "allow");
+		await decide({ action: "sandboxes", enabled: false }, "with your permissions", "allow");
 		expect((await usage()).enabled).toBe(false);
 		await decide({ action: "folder", kind: "projects", folder: chosen }, chosen, "deny");
 		expect(await client.request({ op: "folder" })).toBe("~/code");

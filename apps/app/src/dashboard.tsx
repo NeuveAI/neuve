@@ -603,7 +603,7 @@ export function Dashboard(
 								)}
 						>
 							{hosted
-								? `${NO_TEAM_MODEL} New channels can't start until it is. What you write here is kept, and you can still chat in existing channels.`
+								? `${NO_TEAM_MODEL} New channels can't start until they are. What you write here is kept, and you can still chat in existing channels.`
 								: `Add a provider key or connect a model server so Neuve can work on ${project.label}.`}
 						</Notice>
 					)}

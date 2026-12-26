@@ -30,6 +30,7 @@ import {
 	isInactive,
 	type Listing,
 	type MoveTarget,
+	type NewChannel,
 	type People,
 	type Project,
 	projectId,
@@ -54,6 +55,7 @@ import { host, refused } from "./host";
 import { agentError, githubNames, hosted, NO_TEAM_MODEL, signOut, unnamed } from "./hosted";
 import { initialProject } from "./initial-selection";
 import { type Invite, parse } from "./invite";
+import { LASTING, refusal } from "./lasting";
 import { Rename } from "./layout/rename";
 import { MoveChannel } from "./move-channel";
 import { Navigation, type Page, type PageNavigationOrigin, WindowControls } from "./navigation";
@@ -65,6 +67,7 @@ import { present } from "./presence";
 import { usePulls } from "./pull";
 import { type AppProject, label, projects, title } from "./projects";
 import { RemoveProject } from "./remove-project";
+import { unsandboxed } from "./sandbox-settings";
 import { type Section, Settings } from "./settings";
 import { SetupProject } from "./setup-project";
 import { ShareProject, useCanShare } from "./share-project";
@@ -343,6 +346,13 @@ function projectGroups(
 	];
 }
 
+/** Clear of the composer, where the person types next. Once it leaves, only the permissions' Full access text says where the channel's agents run. */
+const UNSANDBOXED = { duration: 10_000, position: "top-center" } as const;
+
+/** Says why a channel wasn't archived or deleted, in place of any earlier reason. */
+const explain = (channel: string, error: unknown) =>
+	toast.error("Could not update channel", { ...refusal(channel), description: (error as Error).message });
+
 export function App() {
 	const channels = useSyncExternalStore(host.subscribe, () => host.channels);
 	const opened = useSyncExternalStore(host.subscribe, () => host.projects);
@@ -472,6 +482,14 @@ export function App() {
 		if (status !== "open") return;
 		host.request<Hello>({ op: "hello" }).then(setHello, () => {});
 	}, [status]);
+
+	useEffect(() => {
+		host.onUnsandboxed = (moved) => {
+			if (moved.host !== hello.host) return;
+			toast.warning(unsandboxed("this channel's agents"), { id: `unsandboxed-${moved.id}`, description: moved.name, ...UNSANDBOXED });
+		};
+		return () => void (host.onUnsandboxed = undefined);
+	}, [hello.host]);
 
 	// Until this host names itself and lists its projects, its own channels read as a teammate's.
 	const loaded = !!opened && !!hello.host;
@@ -902,7 +920,7 @@ export function App() {
 		if (target.host !== hello.host) return startSetup(target, { text, onCreated, items });
 		creating.current = true;
 		try {
-			const value = await host.request<Pick<Listing, "id" | "name" | "project">>({
+			const value = await host.request<NewChannel>({
 				op: "create",
 				project: target.path,
 				...(items?.length ? { items } : {}),
@@ -914,6 +932,7 @@ export function App() {
 						: text || items?.length ? lastModel() : await openingModel(),
 				}),
 			});
+			if (value.unsandboxed) toast.warning(unsandboxed("this channel's agents"), { id: "unsandboxed", ...UNSANDBOXED });
 			if (cloud) {
 				onCreated?.();
 				select({ ...value, host: hello.host, root: target.path, repo: target.repo });
@@ -924,11 +943,12 @@ export function App() {
 					await host.channel(value.id, { op: "ask", author: hello.user, text, attended: true });
 				} catch (error) {
 					setDraft({ channel: value.id, text });
+					const { message } = error as Error;
 					toast.error("Could not invoke agent", {
-						description: agentError((error as Error).message),
-						...(hosted
-							? {}
-							: { action: { label: "Providers", onClick: () => setSettings("providers") } }),
+						...refusal(value.id, 1),
+						description: agentError(message),
+						// Only a missing key is fixed in Providers.
+						...(!hosted && /provider key/i.test(message) ? { action: { label: "Providers", onClick: () => setSettings("providers") } } : {}),
 					});
 				}
 			}
@@ -994,14 +1014,16 @@ export function App() {
 	async function fork(source: Listing) {
 		const id = toast.loading(`Forking ${source.name}…`);
 		try {
-			const value = await host.request<Pick<Listing, "id" | "name" | "project">>({
+			const value = await host.request<NewChannel>({
 				op: "fork",
 				channel: source.id,
 			});
-			toast.success(`Forked ${source.name} into ${value.name}`, { id });
+			const forked = `Forked ${source.name} into ${value.name}`;
+			if (value.unsandboxed) toast.warning(unsandboxed("this channel's agents"), { id, description: forked, ...UNSANDBOXED });
+			else toast.success(forked, { id });
 			select({ ...value, host: source.host, root: source.root, repo: source.repo });
 		} catch (error) {
-			toast.error(`Could not fork ${source.name}`, { id, description: (error as Error).message });
+			toast.error(`Could not fork ${source.name}`, { id, description: (error as Error).message, ...LASTING });
 		}
 	}
 
@@ -1013,20 +1035,31 @@ export function App() {
 		}
 	}
 
-	async function archived(id: string, name: string) {
-		const kept = await change({ op: "archive", channel: id, archived: true });
-		if (typeof kept === "string") toast(`Archived ${name}`, { description: kept });
+	/** Archives, unarchives or deletes a channel. What the host kept, or why it refused, stays until it is dismissed or a retry answers. */
+	async function retire(request: Extract<HostRequest, { op: "archive" | "delete" }>, name: string) {
+		try {
+			const kept = await host.request<unknown>(request);
+			if (typeof kept !== "string" || !kept) return void toast.dismiss(refusal(request.channel).id);
+			toast.info(`${request.op === "delete" ? "Deleted" : "Archived"} ${name}`, { ...refusal(request.channel), description: kept });
+		} catch (error) {
+			explain(request.channel, error);
+		}
 	}
+
+	const archived = (id: string, name: string) => retire({ op: "archive", channel: id, archived: true }, name);
 
 	async function archive(id: string, name: string) {
 		let shells: TerminalShell[];
 		try {
 			shells = await host.request<TerminalShell[]>({ op: "terminals", channel: id });
 		} catch (error) {
-			return toast.error("Could not update channel", { description: (error as Error).message });
+			return explain(id, error);
 		}
 		const commands = shells.flatMap((shell) => shell.command ? [shell.command] : []);
-		if (commands.length) return setArchiving({ id, name, commands });
+		if (commands.length) {
+			toast.dismiss(refusal(id).id);
+			return setArchiving({ id, name, commands });
+		}
 		await archived(id, name);
 	}
 
@@ -1175,7 +1208,7 @@ export function App() {
 										onArchive={(allProjects || local) && connected && !hosted
 											? (item) =>
 												void (item.lifecycle === "archived"
-													? change({ op: "archive", channel: item.uid, archived: false })
+													? retire({ op: "archive", channel: item.uid, archived: false }, item.name)
 													: archive(item.uid, item.name))
 											: undefined}
 										onArchiveInactive={!allProjects && local && connected && !hosted
@@ -1192,14 +1225,18 @@ export function App() {
 												})
 											: undefined}
 										onDelete={!allProjects && local && connected && !hosted
-											? (item) => setDeleting({ id: item.uid, name: item.name })
+											? (item) => {
+												// On a phone the last refusal would cover the question.
+												toast.dismiss(refusal(item.uid).id);
+												setDeleting({ id: item.uid, name: item.name });
+											}
 											: undefined}
 										empty={
 											<p className="px-4 py-6 text-xs text-muted-foreground">
 												{allProjects
 													? "No recent channels across your projects."
 													: "No channels in this project yet."}
-												{modelless && ` ${NO_TEAM_MODEL} New channels can't start until it is.`}
+												{modelless && ` ${NO_TEAM_MODEL} New channels can't start until they are.`}
 											</p>
 										}
 									/>
@@ -1347,7 +1384,7 @@ export function App() {
 									)}
 									{modelless && (
 										<p role="status" className="max-w-[34rem] text-sm text-muted-foreground">
-											{NO_TEAM_MODEL} New channels can't start until it is, and you can still chat in
+											{NO_TEAM_MODEL} New channels can't start until they are, and you can still chat in
 											existing ones.
 										</p>
 									)}
@@ -1479,7 +1516,7 @@ export function App() {
 					<DeleteChannel
 						name={deleting.name}
 						onDelete={async () => {
-							await change({ op: "delete", channel: deleting.id });
+							await retire({ op: "delete", channel: deleting.id }, deleting.name);
 							setDeleting(undefined);
 						}}
 						onCancel={() => setDeleting(undefined)}

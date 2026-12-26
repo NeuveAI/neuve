@@ -28,6 +28,7 @@ import { EditMessage } from "./edit-message";
 import { publish, useDetails } from "./details";
 import { host } from "./host";
 import { githubNames, githubPicture, hosted, unnamed } from "./hosted";
+import { refusal } from "./lasting";
 import { MessageQueue } from "./message-queue";
 import { OfflineHost, useRoster } from "./onboarding";
 import { present } from "./presence";
@@ -290,9 +291,9 @@ export function Conversation(
 				mayAsk && !locked,
 				(text) =>
 					host.channel(channel.id, { op: "ask", chat: id, author: user, text }).then(
-						() => {},
+						() => void toast.dismiss(refusal(channel.id, id).id),
 						(error: Error) => {
-							toast.error("Could not ask for a new review", { description: error.message });
+							toast.error("Could not ask for a new review", { ...refusal(channel.id, id), description: error.message });
 						},
 					),
 				reviewTab(channel.id),

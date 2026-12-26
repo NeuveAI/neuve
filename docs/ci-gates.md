@@ -10,7 +10,7 @@ Every test that needs the Graph engine runs on every PR, forks included, against
 
 ## Browser tests
 
-A package's `test:browser` script is its own part of the [CI plan](../scripts/ci-plan.ts), run in the `browser-1` and `browser-2` groups, each on a runner of its own, which keeps the `packages` group inside its time limit. The two groups split the browser test files between them.
+A package's `test:browser` script is its own part of the [CI plan](../scripts/ci-plan.ts), run in the `browser-1` and `browser-2` groups, each on a runner of its own, which keeps the `packages` group inside its time limit. The two groups split the browser test files between them. The Ace host's tests are split the same way between `host-1` and `host-2`.
 
 The web app's [browser tests](../apps/neuve-web/apps/web/browser/open-pages.test.ts) build the desk, serve it as Ace does over a scratch repository and drive the runner's preinstalled Chrome over the DevTools protocol. Its [story tests](../apps/neuve-web/apps/web/browser/stories.ts) build Storybook with React's `act` kept, then play every story that has a play function in Chrome at the story's own viewport, half of them in each group. A story whose play fails, throws, never finishes within a minute or names a viewport it does not define fails the run.
 

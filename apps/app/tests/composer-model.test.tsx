@@ -55,8 +55,12 @@ const held: { resolve: () => void; reject: (error: Error) => void }[] = [];
 let listing: () => ModelOption[] = () => MODELS;
 /** The `model` each new channel was created with. */
 const created: (ModelRef | undefined)[] = [];
+/** Whether the host has no runtime for the sandboxes its person switched on. */
+let unsandboxed = false;
 /** The model each channel was last given, by its creation or an accepted select, as `info` reports it. */
 const kept = new Map<string, ModelRef | undefined>();
+/** What the app asked to be told of the host's changes. */
+const listeners = new Set<() => void>();
 const NONE: never[] = [];
 const NOBODY = {};
 const PROJECTS = [{ path: "/work", name: "work" }];
@@ -71,18 +75,22 @@ const host = {
 	presence: NOBODY,
 	asks: NONE,
 	settingsVersion: 0,
-	subscribe: () => () => {},
+	onUnsandboxed: undefined as ((channel: Listing) => void) | undefined,
+	subscribe: (listener: () => void) => {
+		listeners.add(listener);
+		return () => listeners.delete(listener);
+	},
 	watchPull: () => () => {},
 	request: async (request: Request) => {
 		if (request.op === "hello") return { user: "me", host: "box" };
 		if (request.op === "models") return listing();
 		if (request.op === "project-repo") return null;
 		if (request.op === "settings") return {};
-		if (request.op === "create") {
+		if (request.op === "create" || request.op === "fork") {
 			const id = `new-${created.push(request.model)}`;
 			kept.set(id, request.model);
-			host.channels = [...host.channels, { ...channel, id, name: id }];
-			return { id, name: id, project: "/work" };
+			host.channels = [...host.channels, { ...channel, id, name: id, created: Date.now() }];
+			return { id, name: id, project: "/work", ...(unsandboxed ? { unsandboxed } : {}) };
 		}
 		// Anything else the shell asks for stays unanswered, as while the host is busy.
 		return new Promise(() => {});
@@ -127,6 +135,7 @@ afterEach(async () => {
 	kept.clear();
 	host.channels = NONE;
 	holding = false;
+	unsandboxed = false;
 	listing = () => MODELS;
 });
 
@@ -296,6 +305,46 @@ test("New channel leaves out a model no longer listed, and a server picked in it
 	expect(localStorage.getItem(LAST_MODEL)).toBe(JSON.stringify("codex/gone"));
 });
 
+// Why: a person who switched sandboxes on would otherwise not know that these agents have none.
+test("a new channel and a fork made without the sandbox the person switched on each warn, and others say nothing", async () => {
+	const warning = () => document.querySelector("[data-sonner-toast][data-type=warning][data-removed=false]");
+	await app("channels", "work/opus");
+	await clickNew();
+	expect(created).toHaveLength(1);
+	expect(warning()).toBeNull();
+
+	unsandboxed = true;
+	await clickNew();
+	expect(created).toHaveLength(2);
+	expect(warning()?.textContent).toBe("Sandboxes aren't available, so this channel's agents run directly on this host, with your permissions.");
+	await act(async () => warning()!.querySelector<HTMLElement>("[data-close-button]")!.click());
+	await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+	expect(warning()).toBeNull();
+
+	await act(async () => listeners.forEach((listener) => listener()));
+	const row = [...document.querySelectorAll<HTMLElement>(".group\\/menu")].find((element) => element.textContent?.includes("new-1"))!;
+	await act(async () => row.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+	await settle();
+	const fork = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((element) => element.textContent?.startsWith("Fork"))!;
+	await act(async () => fork.click());
+	await settle();
+	expect(created).toHaveLength(3);
+	expect(document.querySelectorAll("[data-sonner-toast][data-removed=false]")).toHaveLength(1);
+	expect(warning()?.textContent).toBe("Sandboxes aren't available, so this channel's agents run directly on this host, with your permissions.Forked new-1 into new-3");
+	expect(warning()?.getAttribute("data-y-position")).toBe("top");
+});
+
+test("a channel on this host that lost its sandbox warns, and one on another host does not", async () => {
+	await app("channels", "work/opus");
+	const warnings = () => [...document.querySelectorAll("[data-sonner-toast][data-type=warning]")].map((element) => element.textContent);
+	await act(async () => host.onUnsandboxed!({ ...channel, host: "elsewhere" }));
+	await settle();
+	expect(warnings()).toEqual([]);
+	await act(async () => host.onUnsandboxed!(channel));
+	await settle();
+	expect(warnings()).toEqual(["Sandboxes aren't available, so this channel's agents run directly on this host, with your permissions.Work"]);
+});
+
 test("New channel starts on a remembered model the host lists", async () => {
 	expect(await newChannel("work/opus")).toEqual(NATIVE);
 });
@@ -311,6 +360,7 @@ test("New channel keeps the remembered model when the host's list is empty or fa
 	await act(async () => root!.unmount());
 	document.body.replaceChildren();
 	created.length = 0;
+	host.channels = NONE;
 	listing = () => {
 		throw new Error("Not connected to the host");
 	};

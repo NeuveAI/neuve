@@ -166,7 +166,7 @@ async function recoverGuest(runtime: ReturnType<typeof isolateRuntime>, root: st
 	if (state !== "unplaced" && state !== "residue") return state;
 	const phase = runtime.store && !runtime.kvm && pendingGuest(runtime.store, name);
 	if (!phase || (state === "unplaced" && phase !== "starting") || (phase === "starting" && existsSync(clonesOf(root, name)))) {
-		throw new Error("Cannot verify that the interrupted guest is safe to remove.");
+		throw new Error("Cannot verify that the interrupted sandbox is safe to remove.");
 	}
 	if (state === "unplaced") await must([...runtime.cli, ...runtime.remove(name)], undefined, signal);
 	await runtime.discard(name);
@@ -338,11 +338,11 @@ async function guestCall(runtime: ReturnType<typeof isolateRuntime>, args: strin
 	const command = [...runtime.cli, ...args];
 	if (!runtime.kvm || args[0] !== "start") return must(command, undefined, signal);
 	signal?.throwIfAborted();
-	if (place?.descriptor === undefined) throw new Error("A hosted guest requires an agent grant.");
+	if (place?.descriptor === undefined) throw new Error("A hosted sandbox requires an agent grant.");
 	const child = Bun.spawn([...command, String(process.pid)], { stdio: ["ignore", "ignore", "pipe", place.descriptor] });
 	const [stderr, code] = await Promise.all([tail(child.stderr), child.exited]);
 	if (code !== 0) {
-		const message = `Guest launch failed: ${stderr.trim() || `exit ${code}`}`;
+		const message = `Sandbox launch failed: ${stderr.trim() || `exit ${code}`}`;
 		throw code === 4 ? new ForcedStop(message) : new Error(message);
 	}
 	return "";
@@ -1156,11 +1156,11 @@ set -- "$1" "$2"
 	const retained = !worker && runtime.kvm && !absent ? controllerPlaces.get(key) : undefined;
 	if (state === "stopped" || state === "missing") await releaseControllerPlace(key, retained);
 	if (state === "unplaced" || state === "residue") {
-		if (cleanup && !await cleanup.unchanged()) return { kept: "The guest changed. Refresh storage and try again." };
+		if (cleanup && !await cleanup.unchanged()) return { kept: "The sandbox changed. Refresh storage and try again." };
 		state = await recoverGuest(runtime, root, name, state, signal);
 		cleanup = undefined;
 	}
-	if (cleanup && state !== "stopped" && state !== "exited") return { kept: "The guest is no longer stopped." };
+	if (cleanup && state !== "stopped" && state !== "exited") return { kept: "The sandbox is no longer stopped." };
 	const place = state && state !== "missing" && state !== "running"
 		? await admit?.({ chat, folder: project, command: `${runtime.name} start ${name}`, signal: signal ?? new AbortController().signal })
 		: undefined;
@@ -1193,7 +1193,7 @@ set -- "$1" "$2"
 	// A stopped guest can disappear or be replaced while its snapshot waits for capacity.
 	if (place) state = await inspect();
 	if (cleanup && ((state !== "stopped" && state !== "exited") || !await cleanup.unchanged())) {
-		return { kept: "The guest changed. Refresh storage and try again." };
+		return { kept: "The sandbox changed. Refresh storage and try again." };
 	}
 	if (state !== "missing") {
 		needsExitCheck = runtime.kvm && !absent;
@@ -1347,7 +1347,7 @@ set -- "$1" "$2"
 				// A submodule's ref is written before the lane's that points at it.
 				saves.push(...inner, { cwd, branch, ref, snapshot, restored, repository: project });
 			}
-			if (cleanup?.action === "prune" && saves.length) return await kept("This guest has work that needs a snapshot.");
+			if (cleanup?.action === "prune" && saves.length) return await kept("This sandbox has work that needs a snapshot.");
 			// Publish only once every folder has been saved.
 			for (const save of saves) {
 				const now = await current(save.repository, save.ref);
@@ -2894,7 +2894,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				if (error instanceof FileReadError) throw error;
 				log("error", "isolate.unavailable", { chat: target.chat, isolate: target.name, method, message: error instanceof Error ? error.message : String(error) });
 				return refused(error instanceof InvalidGuest
-					? "This chat’s guest could not be verified, so nothing ran. Its disk was kept. Ask the workspace operator to recover it."
+					? "This chat’s sandbox could not be verified, so nothing ran. Its disk was kept. Ask the workspace operator to recover it."
 					: unavailable(error));
 			}
 			return await work();
@@ -2987,7 +2987,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				const pending = saving ? until(saving, saveBy) : until(each.settled(), stopBy);
 				await pending.catch(() => {
 					if (!saving) return each.cutOff("its final push stalled during shutdown");
-					const message = `Timed out saving the draft for chat ${each.chat}. Keep the guest disk and reopen the chat to retry the save.`;
+					const message = `Timed out saving the draft for chat ${each.chat}. Keep the sandbox disk and reopen the chat to retry the save.`;
 					failures.push(message);
 					each.cutOff(message);
 				});
@@ -2998,10 +2998,10 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				} catch (error) {
 					if (closeBy?.aborted) each.cutOff("its guest did not stop in time");
 					log("warn", "isolate.stop.failed", { chat: each.chat, isolate: each.name, message: String(error) });
-					if (runtime.kvm) failures.push(`Could not confirm a clean stop for chat ${each.chat}. Keep the guest disk and verify its drafts.`);
+					if (runtime.kvm) failures.push(`Could not confirm a clean stop for chat ${each.chat}. Keep the sandbox disk and verify its drafts.`);
 				}
 			}));
-			for (const chat of forced) failures.push(`Forced stop for chat ${chat}. Keep the guest disk and verify its drafts.`);
+			for (const chat of forced) failures.push(`Forced stop for chat ${chat}. Keep the sandbox disk and verify its drafts.`);
 			if (failures.length) throw new Error(failures.join(" "));
 		},
 		repository: project,

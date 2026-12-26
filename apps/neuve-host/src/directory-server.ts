@@ -98,7 +98,7 @@ function check(path: string) {
 	const origin = path !== entry() && file.birthtimeNs > 0n ? `born:${file.birthtimeNs}` : `device:${file.dev}`;
 	const identity = `${origin}:${file.ino}`;
 	if (db && (db.path !== path || db.identity !== identity)) {
-		throw new Error("The team directory file changed. Reconnect the original drive before continuing.");
+		throw new Error("The team directory file changed. Reconnect the original drive, or restart the workspace to accept a restored file.");
 	}
 	return identity;
 }

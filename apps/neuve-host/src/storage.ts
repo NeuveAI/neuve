@@ -44,9 +44,9 @@ export const manageStorage: NonNullable<Options["manageStorage"]> = async (comma
 				if (!await confirm(gib === null ? "Remove the sandbox storage budget?" : `Set the sandbox storage budget to ${gib} GiB? This limits new starts and keeps existing data.`)) return cancelled;
 				return await change({ op: "vm-configure", budgetBytes });
 			}
-			case "microvms": {
+			case "sandboxes": {
 				const { enabled } = command;
-				const question = enabled ? "Turn on microVMs for new channels?" : "Turn off microVMs? New local channels will run directly on this computer. Shared servers will pause new sandbox starts.";
+				const question = enabled ? "Turn on sandboxes for new channels?" : "Turn off sandboxes? New channels' agents will run directly on this computer, with your permissions.";
 				if (!await confirm(question)) return cancelled;
 				return await change({ op: "vm-configure", enabled });
 			}
@@ -81,7 +81,7 @@ export const manageStorage: NonNullable<Options["manageStorage"]> = async (comma
 				});
 				const purge = action === "purge";
 				const effect = purge ? "Save drafts and commits in the project first. Anything that cannot be saved stays in place." : "Keep items with unsaved work.";
-				if (!await confirm(`${purge ? "Purge" : "Prune"} these ${kind}? ${effect} Ignored files and caches in removed items will be lost.\n${list.join("\n")}`)) return cancelled;
+				if (!await confirm(`${purge ? "Purge" : "Prune"} these ${kind}? ${effect} Removed items lose ignored files, caches and everything a sandbox keeps outside the project.\n${list.join("\n")}`)) return cancelled;
 				return await host.request({ op: trees ? "worktree-cleanup" : "vm-cleanup", action, targets, ...(purge && { confirm: true as const }) });
 			}
 		}

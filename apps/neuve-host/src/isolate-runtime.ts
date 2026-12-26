@@ -185,7 +185,7 @@ export function isolateRuntime(container: Container = localContainer) {
 			const host = (await readFile(path, "utf8")).trim();
 			const guest = (await call(["exec", name, "cat", path])).trim();
 			if (!z.uuid().safeParse(guest).success || guest === host) {
-				throw new Error(`${this.name} did not start a separate guest kernel.`);
+				throw new Error(`${this.name} did not start a sandbox with its own kernel.`);
 			}
 		},
 	};

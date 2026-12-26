@@ -16,6 +16,7 @@ import {
 import { type Ask, publish, useDetails } from "./details";
 import { host } from "./host";
 import { hosted } from "./hosted";
+import { refusal } from "./lasting";
 
 function create(draft: boolean) {
 	return `Open a ${
@@ -80,9 +81,10 @@ export function useGit(channel: Listing, chat: number, user: string) {
 	const own = !github || !pull || pull.author === github;
 
 	function ask(text: string) {
-		return host.channel(channel.id, { op: "ask", chat, author: user, text }).catch(
+		return host.channel(channel.id, { op: "ask", chat, author: user, text }).then(
+			() => void toast.dismiss(refusal(channel.id, chat).id),
 			(error: Error) => {
-				toast.error("Could not invoke agent", { description: error.message });
+				toast.error("Could not invoke agent", { ...refusal(channel.id, chat), description: error.message });
 				throw error;
 			},
 		);

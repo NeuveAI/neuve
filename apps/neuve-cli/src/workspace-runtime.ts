@@ -173,7 +173,7 @@ function hostedIsolates(home: string) {
       { stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 10000 },
     ).success
   )
-    throw new Error("The hosted guest image or KVM device is unavailable.");
+    throw new Error("The hosted sandbox image or KVM device is unavailable.");
   return root;
 }
 

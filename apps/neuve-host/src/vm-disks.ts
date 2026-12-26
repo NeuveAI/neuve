@@ -30,7 +30,7 @@ export async function makeStore(folder: string, previous?: string): Promise<stri
 			try {
 				await probe.truncate(1024 * 1024);
 				if ((await probe.stat()).blocks * 512 >= 1024 * 1024) {
-					throw new Error("Choose an APFS volume or a mounted APFS disk image for microVMs.");
+					throw new Error("Choose an APFS volume or a mounted APFS disk image for sandboxes.");
 				}
 			} finally {
 				await probe.close();
@@ -49,7 +49,7 @@ export async function checkStore(store: string): Promise<string> {
 	if (privateFolder(store, prefix)) return store;
 	throw new StorageRefusal(
 		"This chat's sandbox folder is unavailable. The owner can reconnect the drive or check its permissions.",
-		`The microVM folder at ${dirname(store)} is unavailable. Reconnect the drive and check its permissions.`,
+		`The sandbox folder at ${dirname(store)} is unavailable. Reconnect the drive and check its permissions.`,
 	);
 }
 
@@ -97,7 +97,7 @@ function placementFailure(error: unknown): never {
 
 async function beginGuest(store: string, name: string) {
 	const base = join(await checkStore(store), name);
-	if (!guestName.test(name)) throw new Error("Unexpected microVM name.");
+	if (!guestName.test(name)) throw new Error("Unexpected sandbox name.");
 	if (privateFolder(base, name)) {
 		if (pendingGuest(store, name)) throw new StorageRefusal("The earlier sandbox still needs cleanup.");
 		if (await hasGuestData(base)) await rename(base, `${base}.kept-${randomUUID()}`);
@@ -150,7 +150,7 @@ export async function stageAppleDisk(store: string, name: string) {
 		if (code !== 0 || (await lstat(partial)).size !== original.size) {
 			throw new StorageRefusal(
 				"Could not copy the sandbox disk. The owner can check the drive’s free space and folder permissions.",
-				`Could not place the microVM disk. ${message.trim()}`,
+				`Could not place the sandbox disk. ${message.trim()}`,
 			);
 		}
 		await rename(partial, target);
@@ -176,10 +176,10 @@ export async function appleDisk(containers: string, name: string, store?: string
 	});
 	if (!path) return { info: await lstat(staging(store!, name)), folder: dirname(store!), external: false, starting: true };
 	if (store && path !== externalRoot(await checkStore(store), name) && !(starting && path === block)) {
-		throw new StorageRefusal("The microVM disk does not match the channel’s storage folder.");
+		throw new StorageRefusal("The sandbox disk does not match the channel’s storage folder.");
 	}
 	const info = await stat(path);
-	if (!info.isFile()) throw new StorageRefusal("The microVM disk is unavailable.");
+	if (!info.isFile()) throw new StorageRefusal("The sandbox disk is unavailable.");
 	return { info, folder: dirname(dirname(path)), external: path !== block, starting };
 }
 
@@ -207,7 +207,7 @@ export async function kataVolumes(store: string, name: string, lanes?: string) {
 export async function guestFolder(store: string, name: string, kata: boolean, partial = false) {
 	const base = join(await checkStore(store), name);
 	if (!guestName.test(name) || !privateFolder(base, name)) {
-		throw new StorageRefusal("Cannot verify the microVM folder. Check its ownership and permissions.");
+		throw new StorageRefusal("Cannot verify the sandbox folder. Check its ownership and permissions.");
 	}
 	if (kata) {
 		for (const part of ["lanes", "cache"]) {

@@ -73,7 +73,7 @@ const worktrees: Words = {
 	title: "Worktrees",
 	one: "worktree",
 	many: "worktrees",
-	purge: "Uncommitted changes in worktrees are saved in the project first. Each chat restores them when it next runs, unless its branch has moved on. A worktree whose changes can't be saved is kept. Branches stay. Ignored files and caches are lost.",
+	purge: "Uncommitted changes in worktrees are saved in the project first. They return when a chat next uses that worktree, unless its branch has moved on. A worktree is kept if its changes can't be saved, and may be kept if it holds another Git repository, such as a downloaded dependency. Branches stay. Ignored files and caches are lost.",
 };
 
 const count = (value: number, { one, many }: Words) => `${value} ${value === 1 ? one : many}`;
@@ -86,15 +86,18 @@ function budgetOf(text: string) {
 	throw new Error("Enter a size in GiB above 0, or leave it empty for no limit.");
 }
 
+/** Where `agents` run when the host has no runtime for sandboxes. */
+export const unsandboxed = (agents: "agents" | "this channel's agents") =>
+	`Sandboxes aren't available, so ${agents} run directly on ${here}, with your permissions.`;
+
 /** Where agents run, and what turning sandboxes off does. */
 function effect({ available, enabled, hosted }: VmStorage) {
 	if (hosted) {
 		return `${enabled ? "Off pauses new agent starts" : "New agent starts are paused"}. Running agents and chat continue.`;
 	}
 	if (available) return `For new channels. Off runs their agents directly on ${here}, with your permissions.`;
-	return enabled
-		? "No VM runtime is available. New channels can't start until it returns or you turn this off."
-		: `No VM runtime is available, so new channels' agents run directly on ${here}, with your permissions.`;
+	const fallback = unsandboxed("agents");
+	return enabled ? <span className="text-warning-strong">{fallback}</span> : fallback;
 }
 
 const locations: Record<VmStorage["runtime"], string> = {
@@ -339,7 +342,7 @@ export function StorageSettings({ settings, active, offline }: {
 					/>
 					<TextRow
 						label="Sandbox budget (GiB)"
-						description="Worktrees don't count. Once it is full, no new sandbox starts. Running ones continue."
+						description="Worktrees don't count. Once it is full, no new or stopped sandbox starts. Running ones continue."
 						placeholder="No limit"
 						inputMode="decimal"
 						className="h-7 w-24 text-xs tabular-nums"
@@ -364,7 +367,7 @@ export function StorageSettings({ settings, active, offline }: {
 									<p className="text-xs/relaxed text-warning-strong">The budget is full.</p>
 								)}
 								{!storage && reading && !offline && <Status>Loading…</Status>}
-								{storage?.problem && <Problem>{storage.problem}</Problem>}
+								{storage?.available && storage.problem && <Problem>{storage.problem}</Problem>}
 								{error && !offline && <Problem>{error}</Problem>}
 							</>
 						}
@@ -440,6 +443,7 @@ function Manage({ stores, state, offline }: {
 
 	function show() {
 		setView({ at: "list", picked: new Set<string>() });
+		stores.forEach(({ refresh }) => refresh());
 	}
 
 	function close() {
@@ -493,9 +497,10 @@ function Manage({ stores, state, offline }: {
 				<DialogContent className="flex flex-col gap-3 sm:max-w-lg">
 					<DialogHeader>
 						<DialogTitle>Manage storage</DialogTitle>
-						<DialogDescription>
-							Prune removes only items with nothing unsaved. Purge saves unsaved work in the project first,
-							then removes those items too. Branches stay. Both delete ignored files and caches.
+						<DialogDescription className="text-foreground">
+							Prune removes only items with no unsaved changes or commits. Purge saves those in the project
+							first, then removes the items too. Branches stay. Both delete ignored files and caches, and
+							a sandbox's files outside the project. A worktree that holds another Git repository may be kept.
 						</DialogDescription>
 					</DialogHeader>
 					<div className="flex max-h-96 min-h-32 flex-col gap-3 overflow-y-auto rounded-md border border-border p-1">
@@ -554,19 +559,19 @@ function Manage({ stores, state, offline }: {
 						))}
 					</div>
 					{cleanup.at === "done" && (
-						<div className="flex max-h-32 shrink-0 flex-col gap-1 overflow-y-auto">
+						<div className="flex shrink-0 flex-col gap-1">
 							{cleanup.results.map(({ words, removed, kept, error }) => (
-								<div key={words.title} className="shrink-0">
+								<div key={words.title} className="flex flex-col gap-1">
 									{error
 										? <Problem>{words.title}: {error}</Problem>
 										: (
-											<Status>
+											<p role="status" className="text-xs/relaxed">
 												Removed {count(removed, words)}
 												{kept.length > 0 && `, kept ${kept.length}`}.
-											</Status>
+											</p>
 										)}
 									{kept.length > 0 && (
-										<ul className="text-xs/relaxed wrap-anywhere">
+										<ul className="flex flex-col gap-1 text-xs/relaxed wrap-anywhere">
 											{kept.map(({ name, reason }) => <li key={name}>{breakable(name)}: {reason}</li>)}
 										</ul>
 									)}
@@ -605,7 +610,7 @@ function Manage({ stores, state, offline }: {
 						<DialogContent className="gap-3 sm:max-w-80" showCloseButton={false}>
 							<DialogHeader>
 								<DialogTitle>Purge {summary}?</DialogTitle>
-								<DialogDescription className="flex flex-col gap-2">
+								<DialogDescription className="flex flex-col gap-2 text-foreground">
 									{cleaning.map(({ words }) => <span key={words.title}>{words.purge}</span>)}
 								</DialogDescription>
 							</DialogHeader>

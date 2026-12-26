@@ -37,6 +37,7 @@ import { agentMode, askMode, useChatMode } from "./composer-mode";
 import { host } from "./host";
 import { agentError, hosted, NO_TEAM_MODEL, ownScope } from "./hosted";
 import { attachments } from "./attachments";
+import { refusal } from "./lasting";
 import { key } from "./listed-models";
 import { requireTeamModel, unoffered, useModelChoice, useModels } from "./model-choice";
 import { serverName } from "./route-label";
@@ -347,6 +348,7 @@ export function Composer(
 					// A person is certainly here, where approval cards show, so the chat is attended.
 					attended: true,
 				});
+				toast.dismiss(refusal(channel.id, id).id);
 			} else {
 				await host.channel(channel.id, {
 					op: "say",
@@ -365,6 +367,7 @@ export function Composer(
 			// Only a missing key is fixed in Providers; busy, access and size errors are not.
 			const keys = invoke && onProviders && /provider key/i.test(message);
 			toast.error(invoke ? "Could not invoke agent" : "Could not send message", {
+				...(invoke ? refusal(channel.id, id) : {}),
 				description: agentError(message),
 				...(keys ? { action: { label: "Providers", onClick: onProviders } } : {}),
 			});
@@ -393,13 +396,14 @@ export function Composer(
 				...(change ? { mode: change } : {}),
 				attended: true,
 			});
+			toast.dismiss(refusal(channel.id, id).id);
 			if (reset) {
 				toast("Switched this chat to Automatic", {
 					description: `${model} failed, so Retry let Neuve choose the model.`,
 				});
 			}
 		} catch (error) {
-			toast.error("Could not retry", { description: agentError((error as Error).message) });
+			toast.error("Could not retry", { ...refusal(channel.id, id), description: agentError((error as Error).message) });
 		} finally {
 			sending.current = false;
 			setPending(false);

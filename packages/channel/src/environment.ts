@@ -60,7 +60,7 @@ export function environment(
 				: host ? "not found on the host's PATH" : "unknown (host metadata unavailable)";
 			return [
 				host?.isolated
-					? "Execution host: a Linux micro-VM with its own clone of your folder. Your commits reach the host after each shell call."
+					? "Execution host: a Linux sandbox with its own clone of your folder. Your commits reach the host after each shell call."
 					: `Execution host: ${host?.host ?? "unknown (host metadata unavailable)"}.`,
 				`Running Ace build: version ${host?.version ?? "unknown"}${buildKind}, commit ${host?.commit ?? "unknown"}.`,
 				...(host?.isolated ? [

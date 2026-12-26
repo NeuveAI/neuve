@@ -12,6 +12,17 @@ const HEIGHT = 800;
 /** The element is wholly inside a window this high. */
 const inside = ({ top, bottom }: Found, height = HEIGHT) => top >= 0 && bottom <= height;
 
+/** Answers these requests in the page, in place of the host. An `Error` refuses one. */
+const answer = (page: Page, answers: Record<string, unknown>) =>
+	page.tab.evaluate(`(() => {
+		const answers = ${JSON.stringify(Object.fromEntries(Object.entries(answers).map(([op, value]) => [op, value instanceof Error ? { ok: false, error: value.message } : { ok: true, value }])))}, send = WebSocket.prototype.send;
+		WebSocket.prototype.send = function (data) {
+			const { id, op: outer, request } = JSON.parse(data), op = request?.op ?? outer;
+			if (!(op in answers)) return send.call(this, data);
+			setTimeout(() => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ id, ...answers[op] }) })));
+		};
+	})()`);
+
 const openPermissions = async (page: Page) => {
 	await page.press("button", "Permissions: Default");
 	await page.find("dialog", "Permissions");
@@ -88,6 +99,85 @@ describeAce("Ace's layers", (use) => {
 		await page.wait("the last item out of view again", () => last(false));
 		await page.key("End");
 		await page.wait("the last item in view by the keyboard", () => last(true));
+	}));
+
+	// The last sentence of a refusal is the one that says what to do.
+	test("a long reason in Manage storage shows its last line, and the keyboard reaches it in a short window", use(async (page) => {
+		const path = `/Volumes/Work/${"long-folder-name/".repeat(5)}notes`;
+		const reason = `The worktree holds a nested repository at ${path}/.build/checkouts/local package. Move that folder outside the worktree and retry. If it is only a download you can recreate, you can delete it instead.`;
+		const worktree = { key: "1".repeat(64), project: "/Volumes/Work/shop", channel: "short", chat: 1, folder: "/Volumes/Work", path, branch: "notes", state: "ready", bytes: 4096 };
+		await answer(page, { "worktree-storage": { folder: null, worktrees: [worktree] }, "worktree-cleanup": { removed: 0, kept: [{ path, reason }] } });
+		/** Whether the reason's last line is inside the window and everything that scrolls it. */
+		const lastLine = () => page.tab.evaluate<boolean>(`(() => {
+			const item = [...document.querySelectorAll("li")].find((each) => each.textContent.endsWith("delete it instead."));
+			const range = document.createRange();
+			range.selectNodeContents(item);
+			const { top, bottom } = [...range.getClientRects()].at(-1);
+			if (top < 0 || bottom > innerHeight) return false;
+			for (let box = item; box; box = box.parentElement) {
+				const { top: from, bottom: to } = box.getBoundingClientRect();
+				if (getComputedStyle(box).overflowY !== "visible" && (top < from || bottom > to)) return false;
+			}
+			return true;
+		})()`);
+		await page.size(873, 1440);
+		await page.press("button", "Open account menu");
+		await page.press("menuitem", "Settings");
+		await page.press("button", "Manage storage…");
+		await page.press("checkbox", "#short, chat 1 shop · notes 4 KiB");
+		await page.press("button", "Prune");
+		await page.wait("the last line in view", lastLine);
+		await page.size(360, 1440);
+		await page.rest();
+		await page.tab.evaluate(`document.querySelector("section[aria-label=Worktrees] summary").focus({ preventScroll: true })`);
+		await page.key("Tab");
+		await page.focuses("button", "Refresh");
+		await page.wait("the last line in view by the keyboard", lastLine);
+		expect(inside(await page.find("button", "Prune"), 360)).toBe(true);
+	}));
+
+	test("a refused delete stays until it is closed or the channel is about to be deleted again", use(async (page) => {
+		await page.press("button", "Channel other", "right");
+		await page.press("menuitem", "Archive channel");
+		await page.text("Archived");
+		await page.rest();
+		await page.press("button", "Show archived channels");
+		await page.find("button", "Archived channel other");
+		await page.rest();
+		await answer(page, { delete: new Error("The worktree has work that isn't saved.") });
+		const ask = async () => {
+			await page.press("button", "Archived channel other", "right");
+			await page.press("menuitem", "Delete channel");
+			await page.find("dialog", "Delete #other?");
+		};
+		await ask();
+		await page.press("button", "Delete channel");
+		await page.text("Could not update channel");
+		// Longer than a toast stays by default.
+		await Bun.sleep(5_000);
+		await page.find("button", "Close toast");
+		await ask();
+		await page.gone("button", "Close toast");
+		await page.press("button", "Delete channel");
+		await page.press("button", "Close toast");
+		await page.gone("button", "Close toast");
+		await page.press("button", "Archived channel other", "right");
+		await page.press("menuitem", "Unarchive channel");
+		await page.find("button", "Channel other");
+	}));
+
+	test("a refused first message stays until it is closed", use(async (page) => {
+		await answer(page, { ask: new Error("Reconnect the lanes folder at /Volumes/Work and retry.") });
+		await page.press("link", "Dashboard");
+		await page.press("generic", "Message");
+		await page.type("go");
+		await page.press("button", "Send");
+		await page.text("Could not invoke agent");
+		expect(await page.all("button", "Providers")).toHaveLength(0);
+		// Longer than a toast stays by default.
+		await Bun.sleep(5_000);
+		await page.press("button", "Close toast");
+		await page.gone("button", "Close toast");
 	}));
 
 	test("a menu at the window's bottom edge opens upward and stays inside it", use(async (page) => {

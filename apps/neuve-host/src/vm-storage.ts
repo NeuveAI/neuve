@@ -41,7 +41,7 @@ async function selectFolder(value: string) {
 			try {
 				return { kind: "succeeded", value: await makeStore(path, store) };
 			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code) throw new Error("Choose a writable folder for microVMs.");
+				if ((error as NodeJS.ErrnoException).code) throw new Error("Choose a writable folder for sandboxes.");
 				throw error;
 			}
 		},
@@ -51,7 +51,7 @@ async function selectFolder(value: string) {
 }
 
 export async function configureVm(request: Configure) {
-	if (request.enabled && !config.isolates) throw new Error("No microVM runtime is available. Install or start it and restart the workspace.");
+	if (request.enabled && !config.isolates) throw new Error("No sandbox runtime is available. Install or start it and restart the workspace.");
 	const store = request.folder ? await selectFolder(request.folder) : undefined;
 	saveVmPreferences({
 		...(request.enabled !== undefined ? { enabled: request.enabled } : {}),
@@ -74,7 +74,7 @@ async function command(argv: string[]) {
 	// GNU du still emits the total for a changing tree. Only ENOENT on a child is benign.
 	const changed = sizing && code === 1 && /^\d+\s/.test(stdout)
 		&& stderr.trim().split("\n").every(line => line.startsWith("du: ") && line.endsWith(": No such file or directory"));
-	if (code !== 0 && !changed) throw new Error(stderr.trim() || "Could not read microVM usage.");
+	if (code !== 0 && !changed) throw new Error(stderr.trim() || "Could not read sandbox usage.");
 	return stdout.trim();
 }
 
@@ -101,7 +101,7 @@ async function measure(record: catalog.Listing, name: string, containers?: strin
 	const { info, folder, external, starting } = runtime.kvm
 		? { info: await lstat(join(store ?? config.isolates!, "guests", name, "disk.qcow2")), folder: config.isolates!, external: false, starting: false }
 		: await appleDisk(containers!, name, store, true);
-	if (!starting && !info.isFile()) throw new Error("The microVM disk is unavailable.");
+	if (!starting && !info.isFile()) throw new Error("The sandbox disk is unavailable.");
 	return {
 		bytes: info.blocks * 512, folder: store ? dirname(store) : folder,
 		generation: [info.dev, info.ino, info.birthtimeMs, info.mtimeMs],
@@ -133,7 +133,7 @@ async function leftovers(records: catalog.Listing[], listed: Set<string>, exclus
 			const path = join(store, entry);
 			const phase = entry === name ? pendingGuest(store, name) : undefined;
 			try {
-				if (!privateFolder(path, entry)) throw new Error("Cannot verify the microVM folder. Check its ownership and permissions.");
+				if (!privateFolder(path, entry)) throw new Error("Cannot verify the sandbox folder. Check its ownership and permissions.");
 				if (!phase && !await hasGuestData(path)) continue;
 				const info = await lstat(phase ? join(path, "." + phase) : path);
 				const bytes = await allocated(path);
@@ -172,7 +172,7 @@ async function scan(records: catalog.Listing[], exclusive = false): Promise<Inve
 				if (runtime.kvm && status.state === "unavailable") {
 					const chat = Number(id.split("-").pop());
 					if (records.some(r => byId.has(r.id) && r.vmStore === store && isolateName(r.id, chat) === id)) {
-						failed.set(id, "A hosted sandbox could not be verified. Keep its disk and check its guest files.");
+						failed.set(id, "A hosted sandbox could not be verified. Keep its disk and check its files.");
 					}
 					continue;
 				}
@@ -223,7 +223,7 @@ export async function prepareVmRemoval(record: catalog.Listing) {
 
 /** Scope a machine-wide listing to this operator's catalog, including channels on earlier volumes. */
 export async function inventory(): Promise<Inventory> {
-	if (!config.isolates) return { disks: [], problem: "The microVM runtime is unavailable." };
+	if (!config.isolates) return { disks: [], problem: "The sandbox runtime is unavailable." };
 	const { outcome } = await reading.run({
 		scope: "vm-storage", key: config.home,
 		run: async () => ({ kind: "succeeded", value: await scan(catalog.list()) }),

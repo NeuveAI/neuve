@@ -7,7 +7,7 @@ import { acquireAgent } from "../../../packages/harness/src/budget/pool";
 
 import { bringIn } from "../src/arrivals";
 import * as catalog from "../src/catalog";
-import { configure } from "../src/host-config";
+import { CONFIG_VARIABLE, configure } from "../src/host-config";
 import { agentName, chatRefs, isolateName, isolates, teardownChannel } from "../src/isolate";
 import { isolateRuntime } from "../src/isolate-runtime";
 import * as runtimes from "../src/isolate-runtime";
@@ -67,6 +67,9 @@ test("a failed Git check keeps worktree and sandbox storage out of a checkout", 
 
 test("only new channels and forks follow the operator's saved mode and storage", async () => {
 	const { home, project, start, lanes, root } = await setup();
+	start(false);
+	expect(catalog.create(project)).not.toHaveProperty("unsandboxed");
+	start();
 	const before = catalog.create(project);
 	expect(before.isolated).toBe(true);
 	await configureVm({ op: "vm-configure", enabled: false, budgetBytes: 512 });
@@ -91,9 +94,17 @@ test("only new channels and forks follow the operator's saved mode and storage",
 	start(false);
 	expect(await vmStorage()).toMatchObject({ enabled: true, available: false, bytes: null, budgetBytes: null });
 	expect(await remove(next.id)).toBeUndefined();
-	expect(() => catalog.create(project)).toThrow("runtime is unavailable");
+	const fallen = catalog.create(project);
+	expect(fallen).toMatchObject({ unsandboxed: true });
+	expect(fallen).not.toHaveProperty("isolated");
+	expect(catalog.fork(before, undefined)).toMatchObject({ unsandboxed: true });
+	start();
+	expect(catalog.create(project)).toMatchObject({ isolated: true });
+	expect(catalog.create(project)).not.toHaveProperty("unsandboxed");
+	start(false);
 	await configureVm({ op: "vm-configure", enabled: false });
-	await expect(configureVm({ op: "vm-configure", enabled: true })).rejects.toThrow("No microVM runtime");
+	expect(catalog.create(project)).not.toHaveProperty("unsandboxed");
+	await expect(configureVm({ op: "vm-configure", enabled: true })).rejects.toThrow("No sandbox runtime");
 	expect(catalog.create(project).isolated).toBeUndefined();
 	await rename(store, join(root, "other"));
 	await expect(checkStore(store)).rejects.toThrow("unavailable");
@@ -101,6 +112,28 @@ test("only new channels and forks follow the operator's saved mode and storage",
 	expect(await vmStorage()).toMatchObject({ problem: expect.stringContaining("unavailable"), bytes: null });
 	await symlink(join(root, "other"), store);
 	await expect(checkStore(store)).rejects.toThrow("unavailable");
+});
+
+test.each([true, false])("a channel whose worker starts without the runtime is marked only if sandboxes were switched on (%s), and an archived one never is", async (enabled) => {
+	const { home, project, start } = await setup();
+	saveVmPreferences({ enabled: true });
+	const [moved, archived] = [catalog.create(project), catalog.create(project)];
+	saveVmPreferences({ enabled });
+	start(false);
+	await archive(archived.id, true);
+	expect(catalog.read(archived.id).isolated).toBe(false);
+	expect(catalog.read(archived.id)).not.toHaveProperty("unsandboxed");
+	const worker = Bun.spawn([process.execPath, "--no-env-file", join(import.meta.dir, "worker.ts"), moved.id], {
+		env: { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, ACE_HOME: home, [CONFIG_VARIABLE]: process.env[CONFIG_VARIABLE] },
+		stdout: "ignore", stderr: "ignore",
+	});
+	try {
+		while (catalog.read(moved.id).isolated !== false) await Bun.sleep(20);
+		expect(catalog.read(moved.id).unsandboxed).toBe(enabled || undefined);
+	} finally {
+		worker.kill();
+		await worker.exited;
+	}
 });
 
 test("replaced Kata bind sources cannot be mounted or deleted, even inside a private store", async () => {
@@ -151,7 +184,7 @@ esac`, { mode: 0o700 });
 				expect(view).toMatchObject({ bytes: (await stat(disk)).blocks * 512, guests: [{ state: "starting" }] });
 				const targets = view.guests.map(guest => guest.key);
 				expect(await cleanupVms({ op: "vm-cleanup", action: "purge", targets, confirm: true })).toMatchObject({
-					removed: 0, kept: [{ reason: "This guest is starting." }],
+					removed: 0, kept: [{ reason: "This sandbox is starting." }],
 				});
 				await transfer(async () => system);
 				await publishGuest(store, name);
@@ -233,7 +266,7 @@ esac`, { mode: 0o700 });
 	expect(view.guests).toMatchObject([{ channel: record.name, chat: 1, state: "stopped" }]);
 	const clean = () => cleanupVms({ op: "vm-cleanup", action: "prune", targets: [view.guests[0]!.key] });
 	await writeFile(clones, project);
-	expect((await clean()).kept[0]?.reason).toContain("interrupted guest");
+	expect((await clean()).kept[0]?.reason).toContain("interrupted sandbox");
 	expect(await readFile(initial, "utf8")).toContain("sleep");
 	await rm(clones);
 	expect(await clean()).toMatchObject({ removed: 1, kept: [] });
@@ -374,6 +407,58 @@ test("a former drive can be disconnected after its last guest and clone list hav
 	expect((await teardownChannel({
 		root: state, project, channel: record.id, container: channelContainer(record), log: console.info,
 	})).size).toBe(0);
+});
+
+test("cleanup leaves a sandbox replaced after it was picked, and one whose channel is in use", async () => {
+	const { root, project, bin } = await setup();
+	const record = catalog.create(project), name = isolateName(record.id, 1);
+	const labels = { "neuve.channel": record.id, "neuve.chat": "1" };
+	const disk = join(root, "containers", name, "rootfs.ext4"), swap = join(root, "swap"), calls = join(root, "calls");
+	await mkdir(dirname(disk), { recursive: true });
+	await writeFile(disk, "picked");
+	// The engine replaces the guest once the cleanup has matched it and asks for its state.
+	const vm = JSON.stringify([{ configuration: { id: name, labels }, status: { state: "stopped" } }]);
+	await writeFile(join(bin, "container"), `#!/bin/sh
+echo "$1" >> '${calls}'
+case "$1" in
+list) echo '${vm}';;
+inspect) echo '${vm}'; if test -f '${swap}'; then mv '${swap}' '${disk}'; fi;;
+system) echo '${JSON.stringify({ paths: { appRoot: root } })}';;
+*) exit 1;;
+esac`, { mode: 0o700 });
+	await writeFile(join(bin, "docker"), `#!/bin/sh
+echo "$2" >> '${calls}'
+case "$2/$4" in
+ps/*) echo '${name}';;
+container/--format) echo '${JSON.stringify({ name, labels, runtime: "kata", state: "exited" })}';;
+container/--size) if test -f '${swap}.done'; then id=replacement; else id=picked; fi
+	echo "{\\"id\\":\\"$id\\",\\"bytes\\":1,\\"stopped\\":\\"\\"}"
+	if test -f '${swap}'; then mv '${swap}' '${swap}.done'; fi;;
+*) exit 1;;
+esac`, { mode: 0o700 });
+	const purge = async (targets: string[]) =>
+		cleanupVms({ op: "vm-cleanup", action: "purge", targets, confirm: true });
+	const targets = async () => (await vmStorage()).guests.map(({ key }) => key);
+
+	const holder = Bun.spawn([process.execPath, "-e", `
+		const { Database } = require("bun:sqlite");
+		const db = new Database(${JSON.stringify(catalog.paths(record.id).lock)});
+		db.run("BEGIN EXCLUSIVE");
+		console.log("held");
+		setInterval(() => {}, 1000);
+	`], { stdout: "pipe" });
+	try {
+		await holder.stdout.getReader().read();
+		expect(await purge(await targets())).toMatchObject({ removed: 0, kept: [{ reason: "The channel is busy." }] });
+	} finally {
+		holder.kill();
+		await holder.exited;
+	}
+
+	const picked = await targets();
+	await writeFile(swap, "replacement");
+	expect(await purge(picked)).toMatchObject({ removed: 0, kept: [{ reason: "The sandbox changed. Refresh storage and try again." }] });
+	expect((await readFile(calls, "utf8")).split("\n").filter(call => /start|delete|rm/.test(call))).toEqual([]);
 });
 
 test("resumed work survives engine loss and an interrupted replacement can be retried", async () => {
@@ -553,7 +638,7 @@ esac`, { mode: 0o700 });
 	expect(storage.guests).toHaveLength(1);
 	const targets = storage.guests.map(({ key }) => key);
 	expect(await cleanupVms({ op: "vm-cleanup", action: "prune", targets })).toMatchObject({
-		removed: 0, kept: [{ reason: "This guest is running." }],
+		removed: 0, kept: [{ reason: "This sandbox is running." }],
 	});
 	await expect(cleanupVms({ op: "vm-cleanup", action: "purge", targets })).rejects.toThrow("Confirm");
 	await expect(cleanupVms({ op: "vm-cleanup", action: "purge", targets: ["a".repeat(64)], confirm: true })).rejects.toThrow("changed");
