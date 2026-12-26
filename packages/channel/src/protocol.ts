@@ -662,7 +662,7 @@ export type ReplayFlags = {
 export type HistoryPage = { events: Event[]; before?: number };
 
 export type Request =
-	| { op: "info" }
+	| { op: "info"; includeAutomatic?: false }
 	| { op: "models" }
 	/** Post to the chat without invoking its agent. */
 	| {

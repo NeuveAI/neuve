@@ -272,7 +272,7 @@ export function InviteTeammate({ channel, opener, onClose }: {
 	return (
 		// A change under way keeps this open, so its outcome is always seen.
 		<Dialog open onOpenChange={(next) => next || busy === "add" || busy === "remove" || onClose()}>
-			<DialogContent className="gap-4 sm:max-w-[30rem]" finalFocus={opener}>
+			<DialogContent className="gap-4 sm:max-w-[30rem]" finalFocus={() => opener.current}>
 				<Header
 					title="Invite a teammate"
 					description="People you add can open this project and all its channels. Each channel's agent access is set separately."

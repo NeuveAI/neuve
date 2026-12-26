@@ -84,7 +84,7 @@ export const ApprovalAnswerSchema = z.strictObject({
 
 /** A client's channel request, as Ace's `Request` defines each operation; unknown fields are refused. */
 export const RequestSchema = z.discriminatedUnion("op", [
-	z.strictObject({ op: z.literal("info") }),
+	z.strictObject({ op: z.literal("info"), includeAutomatic: z.literal(false).optional() }),
 	z.strictObject({ op: z.literal("models") }),
 	z.strictObject({ op: z.literal("say"), chat, author, text: z.string(), images, files, agents, requestId }),
 	z.strictObject({

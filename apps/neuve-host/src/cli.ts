@@ -264,7 +264,7 @@ type Session = { request<T = unknown>(request: Request, watch?: Watch): Promise<
 
 /** Once watching; `ended` resolves when its channel or relaying host ends the watch. */
 async function watch(session: Session, replay = true, after?: number) {
-	const info = await session.request<ChannelInfo>({ op: "info" });
+	const info = await session.request<ChannelInfo>({ op: "info", includeAutomatic: false });
 	let live = false;
 	const closed = Promise.withResolvers<void>();
 	let runOpen = false;
@@ -303,7 +303,7 @@ async function watchOnce(session: Session, { after, duration, milliseconds }: Wa
 		}]));
 	}, milliseconds);
 	try {
-		void session.request<ChannelInfo>({ op: "info" }).then(info => {
+		void session.request<ChannelInfo>({ op: "info", includeAutomatic: false }).then(info => {
 			const id = chat() ?? ROOT_CONVERSATION_ID;
 			let busy = info.chats.some(chat => chat.id === id && chat.busy);
 			let live = false;

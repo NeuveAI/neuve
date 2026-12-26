@@ -14,8 +14,10 @@ import {
   accountLabel,
   accountsCopy,
   accountTime,
+  currentLimits,
   limitDescription,
-} from "./accounts-copy"
+  showsCheckTime,
+} from "@neuve/runtime/account-wording"
 
 const subscribeHydration = () => () => {}
 const clientSnapshot = () => true
@@ -68,7 +70,7 @@ export function AccountsSection({
                   {accountDescription(account.kind, account.signIn)}
                 </p>
               </div>
-              {account.limits.map((window, index) => (
+              {currentLimits(account.limits).map((window, index) => (
                 <p
                   key={index}
                   className={cn(
@@ -90,8 +92,7 @@ export function AccountsSection({
                   )}
                 </p>
               ))}
-              {(account.signIn.state === "unknown" ||
-                account.signIn.state === "credential-rejected") && (
+              {showsCheckTime(account.signIn) && (
                 <p className="m-0 text-[13px] text-ink-muted">
                   {accountsCopy.checked}{" "}
                   <AccountTime value={account.checkedAt} />
@@ -99,7 +100,7 @@ export function AccountsSection({
               )}
               {hint?.kind === "settings" && (
                 <p className="m-0 text-[13px] text-ink-muted">
-                  {accountsCopy.settings}
+                  Add a key in Settings → Providers in the coding app
                 </p>
               )}
               {command && (

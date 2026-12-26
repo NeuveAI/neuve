@@ -353,6 +353,14 @@ test("an added file whose content looks like a diff shows every line as added", 
 	expect(drawn(view(value).changes[0]!.patch)).toEqual(content.replace(/\n$/, "").split("\n").map((line) => `+${line}`));
 });
 
+// Why: an answered card stays above the message box with no day around it, so its clock alone would
+// read as today's.
+test("an answered request names the day of its answer", () => {
+	const at = new Date(2026, 5, 2, 10, 41).getTime();
+	const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(at);
+	expect(view(request({ kind: "answered", by: "alice", at, decision: "allow" })).meta).toContain(day);
+});
+
 // Why: a right-to-left override can make a command read as another one, escape or backspace
 // characters can hide part of it, and a newline in a path can forge a second diff header; each must
 // show as itself, and the card must say they are there.

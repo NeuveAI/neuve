@@ -807,7 +807,7 @@ export class Channel {
 	async #handle(request: ChannelRequest, send: Send): Promise<unknown> {
 		switch (request.op) {
 			case "info":
-				return this.info();
+				return this.info(request.includeAutomatic);
 			case "models":
 				return this.#modelSettings.listed();
 			case "say":
@@ -986,7 +986,7 @@ export class Channel {
 		}
 	}
 
-	async info(): Promise<ChannelInfo> {
+	async info(includeAutomatic = true): Promise<ChannelInfo> {
 		const { id, project, owner } = this.#options;
 		const { name, summary, revision } = (await this.#harness.snapshot(MetadataDoc, context))!;
 		const records: ConversationRecord[] = [];
@@ -1037,7 +1037,7 @@ export class Channel {
 			return chat;
 		}));
 		// Without a usable key there is nothing to name; asking says so.
-		const automatic = await this.#modelSettings.automatic().catch(() => undefined);
+		const automatic = includeAutomatic ? await this.#modelSettings.automatic().catch(() => undefined) : undefined;
 		return {
 			id,
 			name,
