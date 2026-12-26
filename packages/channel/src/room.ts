@@ -16,6 +16,7 @@ import {
 	ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
 
+import { utf8 } from "./bytes";
 import { MetadataDoc } from "./metadata";
 import { type AgentRole, type Image, MAX_IMAGES, PERSON_LABEL, type TextFile } from "./protocol";
 
@@ -205,10 +206,9 @@ export function checkAttachments({ images = [], files = [] }: Attached) {
 		if (!/^[A-Za-z0-9+/]*={0,2}$/.test(image.data)) throw new Error("Images must be base64");
 		size += image.data.length;
 	}
-	const encoder = new TextEncoder();
 	for (const file of files) {
 		if (!file.name || /[\n\r]/.test(file.name)) throw new Error("Files need a one-line name");
-		size += encoder.encode(file.text).length;
+		size += utf8.encode(file.text).length;
 	}
 	if (size > MAX_BYTES) throw new Error("Attachments are too large; send smaller or fewer files");
 }
@@ -225,9 +225,8 @@ const BYTES_PER_TOKEN = 3;
  */
 export function checkContext(model: Model<Api>, { files = [] }: Attached) {
 	if (!files.length) return;
-	const encoder = new TextEncoder();
 	const tokens = files.reduce(
-		(sum, file) => sum + Math.ceil(encoder.encode(file.text).length / BYTES_PER_TOKEN),
+		(sum, file) => sum + Math.ceil(utf8.encode(file.text).length / BYTES_PER_TOKEN),
 		0,
 	);
 	const limit = Math.floor(model.contextWindow * 0.75);

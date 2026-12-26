@@ -23,6 +23,42 @@ async function seed(chat: SeedChat) {
 	return channel;
 }
 
+test("reconnecting and exporting keep messages in order across a full page of stored entries", async () => {
+	const texts = Array.from({ length: 258 }, (_, i) => `Message ${i}`);
+	const channel = await seed({ items: texts.map(message) });
+	const full = await channel.watch();
+	await full.stop();
+	const resumed = await channel.watch({ op: "watch", after: full.of("message")[0]!.entry });
+	await resumed.stop();
+	expect(resumed.of("message").map(event => event.text)).toEqual(texts.slice(1));
+	expect((await channel.channel.export()).chats[0]!.items.map(item => "text" in item && item.text)).toEqual(texts);
+});
+
+test("a failed typing listener drops out without affecting other chats or subscriptions", async () => {
+	const channel = await seed({ items: [message("Hello")] });
+	const { chat } = await channel.request<{ chat: number }>({ op: "chat", author: OWNER });
+	let attempts = 0;
+	const failed = await channel.channel.handle({ op: "watch", typing: true }, event => {
+		if (event.kind !== "typing") return;
+		attempts++;
+		throw new Error("Disconnected");
+	}) as { stop(): Promise<unknown> };
+	const subscribed = await channel.watch({ op: "watch", typing: true });
+	const other = await channel.watch({ op: "watch", chat, typing: true });
+	const quiet = await channel.watch({ op: "watch", actions: false });
+	for (const author of [OWNER, "teammate"]) await channel.request({ op: "typing", author });
+	const { entry } = subscribed.of("message")[0]!;
+	await channel.request({ op: "react", author: OWNER, entry, emoji: "👍" });
+	await Promise.all([failed.stop(), subscribed.stop(), other.stop(), quiet.stop()]);
+	expect(attempts).toBe(1);
+	expect(subscribed.of("typing").map(event => event.author)).toEqual([OWNER, "teammate"]);
+	expect(subscribed.of("reactions")).toHaveLength(1);
+	for (const watch of [other, quiet]) {
+		expect(watch.of("typing")).toEqual([]);
+		expect(watch.of("reactions")).toEqual([]);
+	}
+});
+
 test("watch replays the requested suffix and keeps full history available to existing clients", async () => {
 	const texts = Array.from({ length: 12 }, (_, i) => `Message ${i + 1}`);
 	const calls = texts.map((_, i) => `read-${i + 1}`);

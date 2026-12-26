@@ -4,7 +4,6 @@ import {
 	AgentDoc,
 	AssistantEntry,
 	type ConversationId,
-	type Cursor,
 	type EntryDraft,
 	type EntryId,
 	type EntryRecord,
@@ -18,6 +17,7 @@ import {
 import { CaptionsDoc } from "./captions";
 import { EditEntry, MessagesDoc } from "./messages";
 import { MetadataDoc } from "./metadata";
+import { conversationPages, pages } from "./pages";
 import type { Effort, Image, ModelRef, Reaction, TextFile } from "./protocol";
 import * as room from "./room";
 
@@ -63,16 +63,9 @@ const AGENT = new Set([AssistantEntry.kind, ToolResultEntry.kind]);
 
 async function history(harness: Harness, chat: ConversationId): Promise<EntryRecord[]> {
 	const entries: EntryRecord[] = [];
-	let cursor: Cursor | undefined;
-	do {
-		const page = await harness.commit(
-			(tx) => tx.scanEntries({ conversationId: chat }, 256, cursor),
-			context,
-		);
-		entries.push(...page.items);
-		cursor = page.next;
-	} while (cursor);
-	return entries.toReversed();
+	const query = { conversationId: chat };
+	for await (const page of pages(cursor => harness.commit(tx => tx.scanEntries(query, 256, cursor), context))) entries.push(...page);
+	return entries.reverse();
 }
 
 /**
@@ -82,12 +75,7 @@ async function history(harness: Harness, chat: ConversationId): Promise<EntryRec
 export async function exportSeed(harness: Harness): Promise<Seed> {
 	const { name, summary } = (await harness.snapshot(MetadataDoc, context))!;
 	const records = [];
-	let cursor: Cursor | undefined;
-	do {
-		const page = await harness.commit((tx) => tx.scanConversations({}, 256, cursor), context);
-		records.push(...page.items);
-		cursor = page.next;
-	} while (cursor);
+	for await (const page of conversationPages(harness)) records.push(...page);
 	const chats = await Promise.all(
 		records.filter((record) => !record.owner).map(async ({ id }): Promise<SeedChat> => {
 			const [agent, actions, captions, entries] = await Promise.all([

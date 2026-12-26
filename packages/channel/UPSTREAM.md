@@ -17,12 +17,17 @@ Chat requests, Ace's and Neuve's plan, build and approval requests alike, are de
 - `packages/channel/src/desktop.ts`
 - `packages/channel/src/git.ts`
 - `packages/channel/src/handoffs.ts`
+- `packages/channel/src/images.ts`
 - `packages/channel/src/index.ts`
 - `packages/channel/src/lanes.ts`
 - `packages/channel/src/log.ts`
+- `packages/channel/src/messages.ts`
 - `packages/channel/src/metadata.ts`
 - `packages/channel/src/models.ts`
 - `packages/channel/src/protocol.ts`
 - `packages/channel/src/questions.ts`
 - `packages/channel/src/room.ts`
+- `packages/channel/src/seed.ts`
+- `packages/channel/src/transfer.ts`
+- `packages/channel/src/workspace.ts`
 - `packages/channel/tsconfig.json`

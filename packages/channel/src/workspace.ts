@@ -16,12 +16,10 @@ import {
 } from "@earendil-works/pi-durable/env";
 
 import { type Browser, type BrowserRequest, type BrowserResult, isBrowserAction } from "./browser";
+import { decodeBase64 } from "./bytes";
 import { type Desktop, type DesktopRequest, type DesktopResult, isDesktopAction } from "./desktop";
 import type { ImageFile, Images } from "./images";
 import type { Metadata, RunEnd, Said } from "./protocol";
-
-declare function btoa(data: string): string;
-declare function atob(data: string): string;
 
 // Numeric IDs remain accepted from hosts running an older version.
 type CallId = string | number;
@@ -109,17 +107,12 @@ type Tool = "desktop" | "browser";
 
 /** JSON cannot carry bytes; file contents cross as tagged base64. */
 function encode(value: unknown): unknown {
-	if (!(value instanceof Uint8Array)) return value;
-	let binary = "";
-	for (let i = 0; i < value.length; i += 0x8000) {
-		binary += String.fromCharCode(...value.subarray(i, i + 0x8000));
-	}
-	return { $bytes: btoa(binary) };
+	return value instanceof Uint8Array ? { $bytes: value.toBase64() } : value;
 }
 
 function decode(value: unknown): unknown {
 	if (typeof value !== "object" || value === null || !("$bytes" in value)) return value;
-	return Uint8Array.from(atob((value as { $bytes: string }).$bytes), (c) => c.charCodeAt(0));
+	return decodeBase64((value as { $bytes: string }).$bytes);
 }
 
 function failure(error: unknown): Failure {
