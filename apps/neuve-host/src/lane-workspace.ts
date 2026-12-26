@@ -173,8 +173,7 @@ async function stopWorkspaceWorkers(scratch: string, run: typeof runCommand): Pr
 		if ((await lstat(capture).catch(ignoreMissing))?.isDirectory() && await realpath(capture) === capture)
 			stores.push({ flag: "--store", path: capture });
 
-		const env: NodeJS.ProcessEnv = { ...process.env, ...environment };
-		for (const key of Starter.GIT_LOCAL) delete env[key];
+		const env = Starter.clearGitLocal({ ...process.env, ...environment });
 		const options = { cwd: git ? project : scratch, env };
 		for (const { flag, path } of stores) {
 			const stopped = await run([binary, "worker", "stop", flag, path], { ...options, timeout: 15_000 });

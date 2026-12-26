@@ -16,7 +16,7 @@ import { closeSync, openSync, writeSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { stopRunningCommands } from "@neuve/graph-client";
 
-import { dirname, join, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import {
   parseCliArgs,
   unknownCommandRefusal,
@@ -46,6 +46,7 @@ import {
   Registry,
   Retention,
   Starter,
+  STORE_FILE_MODE,
   Store,
   StoreMissing,
   Sweep,
@@ -75,7 +76,6 @@ import {
   argumentRefusal,
   computationServices,
   execute,
-  inspectJob,
   jobFinished,
   jobServices,
   repositoryRoot,
@@ -128,9 +128,17 @@ export const JOBS_HELP = `Usage:
 
 States: ${JobState.options.join(", ")}.`;
 
-const JobId = z.coerce.number().int().min(1);
+const workerOptions = {
+  repo: { type: "string" },
+  store: { type: "string" },
+  capture: { type: "string" },
+  work: { type: "string" },
+  json: { type: "boolean" },
+} as const;
+
+const positiveInteger = z.coerce.number().int().min(1);
 const jobId = (value: string | undefined) => {
-  const parsed = JobId.safeParse(value);
+  const parsed = positiveInteger.safeParse(value);
   if (!parsed.success)
     throw usageFailure(argumentRefusal("Job ID", "a positive integer"));
   return parsed.data;
@@ -248,6 +256,11 @@ const formatJobs = (
     .join("\n");
 };
 
+const jobDetails = (job: JobQueue.Job) => {
+  const { slot, priority } = JOB_POLICIES[job.kind];
+  return { ...job, slot, priority };
+};
+
 const formatJob = (job: JobQueue.Job) => {
   const policy = JOB_POLICIES[job.kind];
   const lines = [
@@ -293,9 +306,6 @@ const executeQueue = async <A>(
   return execute(Effect.fail(result.failure));
 };
 
-const isRefused = (value: unknown): value is { readonly refused: string } =>
-  typeof value === "object" && value !== null && "refused" in value;
-
 /**
  * What `neuve jobs` says about review jobs: the range each one reviews, and why a waiting one waits
  * when the running worker lacks its route's credential.
@@ -321,14 +331,15 @@ const reviewNotes = (repository: string, jobs: ReadonlyArray<JobQueue.Job>) =>
         event?.kind === "review.requested@1"
           ? `review ${event.attribution.range.baseRef} ${event.attribution.range.baseOid.slice(0, 10)}..${event.attribution.range.headOid.slice(0, 10)}, run ${event.id}`
           : "";
+      const held = job.state === "waiting" ? heldBy.get(job.seq) : undefined;
       notes.set(
         job.seq,
         [
           range,
-          job.state === "waiting" && heldBy.has(job.seq)
-            ? heldForAccount(heldBy.get(job.seq)!)
-              ? `held: worker pid ${holder} holds it for ${heldBy.get(job.seq)!.route}. ${heldBy.get(job.seq)!.credential}`
-              : `held: worker pid ${holder} lacks ${heldBy.get(job.seq)!.credential} for ${heldBy.get(job.seq)!.route}; a worker that has it picks the job up`
+          held !== undefined
+            ? heldForAccount(held)
+              ? `held: worker pid ${holder} holds it for ${held.route}. ${held.credential}`
+              : `held: worker pid ${holder} lacks ${held.credential} for ${held.route}; a worker that has it picks the job up`
             : undefined,
         ]
           .filter((part) => part !== undefined && part !== "")
@@ -348,15 +359,11 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
     first === undefined || first.startsWith("--") ? "list" : first;
   const rest = subcommand === "list" && first !== "list" ? args : others;
   const { values, positionals } = parseCliArgs("neuve jobs", {
-    args: [...rest],
+    args: rest,
     allowPositionals: subcommand !== "list",
     strict: true,
     options: {
-      repo: { type: "string" },
-      store: { type: "string" },
-      capture: { type: "string" },
-      work: { type: "string" },
-      json: { type: "boolean" },
+      ...workerOptions,
       all: { type: "boolean" },
       state: { type: "string", multiple: true },
       limit: { type: "string" },
@@ -367,8 +374,10 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
   const repository = resolve(values.repo ?? process.cwd());
   const json = values.json === true;
   await warnIfPaused(repository);
-  const refuse = async (refused: { readonly refused: string }) => {
-    await Bun.write(Bun.stderr, `neuve: ${refused.refused}\n`);
+  const inspect = (seq: number) =>
+    withQueue(repository, "read", JobQueue.inspectAny(seq));
+  const refuse = async (reason: string) => {
+    await Bun.write(Bun.stderr, `neuve: ${reason}\n`);
     return 1;
   };
 
@@ -380,12 +389,7 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
           : values.state !== undefined
             ? z.array(JobState).parse(values.state)
             : (["waiting", "delayed", "active"] as const);
-      const limit = z.coerce
-        .number()
-        .int()
-        .min(1)
-        .max(10_000)
-        .parse(values.limit ?? 100);
+      const limit = positiveInteger.max(10_000).parse(values.limit ?? 100);
       const queue = await execute(
         withQueue(
           repository,
@@ -428,9 +432,7 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
       if (json) {
         const records = [
           ...jobs.map((job) => ({
-            ...job,
-            slot: JOB_POLICIES[job.kind].slot,
-            priority: JOB_POLICIES[job.kind].priority,
+            ...jobDetails(job),
             ...(notes.has(job.seq) ? { note: notes.get(job.seq) } : {}),
           })),
           ...retired.map((job) => ({ ...job, note: retiredNote(job) })),
@@ -449,42 +451,17 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
       return 0;
     }
     case "inspect": {
-      const seq = jobId(positionals[0]);
-      const job = await execute(inspectJob(repository, seq));
-      if (Option.isNone(job)) {
-        const newer = await execute(
-          withQueue(repository, "read", JobQueue.newerJob({ seq })),
+      const job = await execute(inspect(jobId(positionals[0])));
+      if (job === undefined)
+        return refuse("That job ID has no job in this store.");
+      if ("retired" in job)
+        return refuse(
+          job.retired
+            ? `The job is ${job.kind} (${job.state}). ${retiredNote(job)}`
+            : `The job is ${job.kind} (${job.state}), a kind this build does not know. Use the build that queued it.`,
         );
-        const retired = (
-          await execute(
-            withQueue(
-              repository,
-              "read",
-              JobQueue.retiredJobs(JobState.options),
-            ),
-          )
-        ).find((row) => row.seq === seq);
-        return refuse({
-          refused:
-            retired !== undefined
-              ? `The job is ${retired.kind} (${retired.state}). ${retiredNote(retired)}`
-              : Option.isSome(newer)
-                ? `The job is ${newer.value.kind} (${newer.value.state}), a kind this build does not know. Use the build that queued it.`
-                : "That job ID has no job in this store.",
-        });
-      }
       await write(
-        json
-          ? JSON.stringify(
-              {
-                ...job.value,
-                slot: JOB_POLICIES[job.value.kind].slot,
-                priority: JOB_POLICIES[job.value.kind].priority,
-              },
-              null,
-              2,
-            )
-          : formatJob(job.value),
+        json ? JSON.stringify(jobDetails(job), null, 2) : formatJob(job),
       );
       return 0;
     }
@@ -497,32 +474,26 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
           JobQueue.JobQueue.use((queue) => queue.drop(seq)),
         ),
       );
-      if (isRefused(dropped)) {
-        const retired = (
-          await execute(
-            withQueue(repository, "read", JobQueue.retiredJobs(["active"])),
-          )
-        ).find((row) => row.seq === seq);
-        if (retired !== undefined)
-          return refuse({
-            refused: `The job is ${retired.kind} (active). ${retiredNote(retired)}`,
-          });
-        // An active job: the worker aborts its attempt, which ends dropped (never retried).
-        const active = await executeQueue(inspectJob(repository, seq));
+      if ("refused" in dropped) {
+        const active = await executeQueue(inspect(seq));
         if (
-          isRefused(active) ||
-          Option.isNone(active) ||
-          active.value.state !== "active"
+          active === undefined ||
+          "refused" in active ||
+          active.state !== "active"
         )
-          return refuse(dropped);
+          return refuse(dropped.refused);
+        if ("retired" in active)
+          return refuse(
+            active.retired
+              ? `The job is ${active.kind} (active). ${retiredNote(active)}`
+              : dropped.refused,
+          );
+        // Only the owning worker can abort a running attempt.
         const result = await execute(
-          withQueue(
-            repository,
-            "write",
-            Effect.gen(function* () {
-              const location = yield* resolveStoreLocation(repository);
-              return yield* HarnessHandler.dropActiveJob(location, seq);
-            }).pipe(Effect.provide(BunFileSystem.layer)),
+          withStore(repository, "write", (location) =>
+            HarnessHandler.dropActiveJob(location, seq).pipe(
+              Effect.provide(JobQueue.layer),
+            ),
           ),
         );
         if (!result.dropped) {
@@ -533,9 +504,9 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
             );
             return 0;
           }
-          return refuse({
-            refused: `The job is active and could not be dropped: ${result.reason}`,
-          });
+          return refuse(
+            `The job is active and could not be dropped: ${result.reason}`,
+          );
         }
         await write(
           json
@@ -587,7 +558,7 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
         }
       }
       if (!parsedKind.success || problems.length > 0)
-        return refuse({ refused: problems.join("\n") });
+        return refuse(problems.join("\n"));
       const kind = parsedKind.data;
       const dedupeKey = values.key ?? `${kind}:manual:${mintUlid()}`;
       const result = await executeQueue(
@@ -599,7 +570,7 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
           ),
         ),
       );
-      if (isRefused(result)) return refuse(result);
+      if ("refused" in result) return refuse(result.refused);
       const { job } = result;
       const ended = jobFinished(job.state);
       // The job is committed now; failing to reach or spawn a worker (for example a sandbox that may
@@ -694,45 +665,6 @@ const workerLogger = Logger.make((options) => {
   );
 });
 
-/**
- * `neuve worker prepare-commit` (not in the help: the worker runs it): one commit's preparation in
- * a child process of the worker, at nice 10, over the same store.
- */
-const prepareCommitChild = (
-  repository: string,
-  commit: {
-    readonly oid: string;
-    readonly tree: string;
-    readonly parents: ReadonlyArray<string>;
-  },
-): Promise<number> => {
-  HarnessCommitPrepare.requirePreparationPriority();
-  return runWorkerMain(
-    Effect.gen(function* () {
-      const location = yield* resolveStoreLocation(repository);
-      return yield* Effect.andThen(
-        Store.prepareForWrite,
-        withCodeWork(
-          location,
-          true,
-          HarnessCommitPrepare.prepareCommit(
-            { repository, storeDirectory: location.directory },
-            commit,
-          ).pipe(Effect.provideService(InsideSharedWorkGrant, true)),
-        ),
-      ).pipe(
-        Effect.provide(computationServices(location)),
-        Effect.provide(Store.layer(location, { create: true })),
-      );
-    }).pipe(
-      Effect.provide(
-        Layer.merge(BunFileSystem.layer, Logger.layer([workerLogger])),
-      ),
-    ),
-    143,
-  );
-};
-
 /** Coding stores have no Git repository. Wake their current worker before starting another. */
 export const startCaptureWorker = (
   location: StoreLocation,
@@ -749,9 +681,9 @@ export const startCaptureWorker = (
     yield* Effect.try({
       try: () => {
         const log = openSync(
-          join(location.directory, "worker.log"),
+          Starter.workerLogPath(location),
           "a",
-          0o600,
+          STORE_FILE_MODE,
         );
         try {
           const child = Bun.spawn(
@@ -762,13 +694,7 @@ export const startCaptureWorker = (
               stdout: log,
               stderr: log,
               detached: true,
-              env: {
-                PATH: process.env["PATH"] ?? "/usr/bin:/bin",
-                HOME: location.directory,
-                TMPDIR: location.directory,
-                ACE_CONFIG_HOME: process.env.ACE_CONFIG_HOME,
-                ACE_KEYCHAIN_SERVICE: process.env.ACE_KEYCHAIN_SERVICE,
-              },
+              env: Starter.captureWorkerEnvironment(location),
             },
           );
           child.unref();
@@ -807,6 +733,11 @@ const workerFailureLine = (message: string, failure: unknown): string => {
   return `neuve: ${line}\n`;
 };
 
+/**
+ * Runs the worker as this process's main fiber: SIGINT and SIGTERM interrupt it, so it releases its
+ * job and socket before exiting. The process then exits explicitly, because a worker that found its
+ * socket path taken by another process leaves its own server open (see `Worker.run`).
+ */
 const runWorkerMain = <A, E>(
   program: Effect.Effect<A, E>,
   interruptedExitCode = 0,
@@ -839,11 +770,6 @@ const runWorkerMain = <A, E>(
   });
 };
 
-/**
- * Runs the worker as this process's main fiber: SIGINT and SIGTERM interrupt it, so it releases its
- * job and socket before exiting. The process then exits explicitly, because a worker that found its
- * socket path taken by another process leaves its own server open (see `Worker.run`).
- */
 const joinMachineBudget = Effect.tryPromise(() => workerBudget()).pipe(
   Effect.catch(() =>
     Effect.logWarning(
@@ -852,15 +778,98 @@ const joinMachineBudget = Effect.tryPromise(() => workerBudget()).pipe(
   ),
 );
 
+const configureWorker = () =>
+  HarnessRuntimes.configureProcessRuntimes(
+    HarnessRuntimes.workerRuntimeOptions(undefined, thisBuild()),
+  );
+
+/** Capture-only stores use the same startup, retention and shutdown as repository workers. */
+const workerProgram = (
+  location: StoreLocation,
+  idleSeconds: number,
+  repository?: string,
+) => {
+  const handlers = Worker.handlersFor(location);
+  const command = Starter.currentCliCommand();
+  const capture = captureCheckpointSweep(location);
+  const common = {
+    location,
+    build: Starter.currentWorkerBuild(),
+    version: CLI_VERSION,
+    idleTimeout: `${idleSeconds} seconds`,
+    beforeIdleExit: Effect.promise(() => closeWorkerBudget()),
+    beforeComputationRecovery: joinMachineBudget,
+    afterRecovery: capture.sweep,
+    handlers: {
+      ...handlers,
+      "retention.prune": capturePruneHandler(
+        location,
+        handlers["retention.prune"],
+      ),
+      "capture.scan": captureScanHandler({ location, command }),
+    },
+  } satisfies Worker.WorkerOptions;
+  const start = (
+    options: Worker.WorkerOptions,
+    ...sweeps: Retention.RetentionSweep[]
+  ) =>
+    Worker.withStartup(
+      location,
+      Effect.andThen(prepareWorkerStore(location), Worker.run(options)).pipe(
+        Effect.provideService(Retention.RetentionSweeps, [...sweeps, capture]),
+        Effect.provide(jobServices(location)),
+        Effect.provide(Store.layer(location, { create: true })),
+      ),
+    );
+
+  if (repository === undefined) return start(common);
+  return start(
+    {
+      ...common,
+      handlers: {
+        ...common.handlers,
+        ...HarnessHandler.workerHandlers({ location, repository }),
+        "commit.prepare": HarnessCommitPrepare.commitPrepareHandler({
+          repository,
+          command,
+        }),
+        "commit.prepare@2": HarnessCommitPrepare.commitPrepareHandler({
+          repository,
+          location,
+          command,
+        }),
+        "commit.hybrid": HarnessCommitHybrid.commitHybridHandler({
+          repository,
+          storeDirectory: location.directory,
+          workers: HarnessHybridModels.hybridWorkers,
+        }),
+        "scope.fetch": HarnessScope.scopeFetchHandler({ repository, location }),
+      },
+      afterRecovery: captureStartupRecovery(
+        capture.sweep,
+        HarnessHandler.onClaim(location),
+      ),
+      // A caller can stop waiting while Graph still owes other callers an answer.
+      detachedWork: Effect.zipWith(
+        HarnessGraphSearch.graphSearchesInFlight,
+        HarnessRelations.relationsReadsInFlight,
+        (searches, relations) => searches + relations,
+      ),
+      eachTurn: HarnessGraphDeclare.graphBasesTurn(location, repository),
+      admit: HarnessHandler.admitReview(location),
+    },
+    HarnessHandler.runFolderSweep(location),
+    HarnessScope.scopeCopySweep(location),
+  );
+};
+
 const runForeground = (
   repository: string,
   location: StoreLocation,
   idleSeconds: number,
 ): Promise<number> => {
   const program = Effect.gen(function* () {
-    HarnessRuntimes.configureProcessRuntimes(
-      HarnessRuntimes.workerRuntimeOptions(undefined, thisBuild()),
-    );
+    configureWorker();
     yield* Effect.logInfo(
       `worker starting for ${repository} (idle exit after ${idleSeconds}s)`,
     );
@@ -871,92 +880,14 @@ const runForeground = (
         ),
       ),
     );
-    // Each review job runs only where its route's credential is available: the key variable for
-    // the Anthropic route, the Neuve sign-in for the OpenAI route; otherwise it is held.
-    const review = HarnessHandler.workerHandlers({ location, repository });
     yield* Effect.logInfo(
       "review.run jobs are admitted per job: each runs only when this worker has its route's credential (values not read)",
     );
-    // Precompute's background work: commit preparation and the cycle's scope fetch.
-    // Neither needs a model key, so every worker runs them.
-    const precompute = {
-      "commit.prepare": HarnessCommitPrepare.commitPrepareHandler({
-        repository,
-        command: Starter.currentCliCommand(),
-      }),
-      "commit.prepare@2": HarnessCommitPrepare.commitPrepareHandler({
-        repository,
-        location,
-        command: Starter.currentCliCommand(),
-      }),
-      // Hybrid leads: only while search.hybrid.prepare is on; behind the gate.
-      "commit.hybrid": HarnessCommitHybrid.commitHybridHandler({
-        repository,
-        storeDirectory: location.directory,
-        workers: HarnessHybridModels.hybridWorkers,
-      }),
-      "scope.fetch": HarnessScope.scopeFetchHandler({ repository, location }),
-    };
-    return yield* Effect.andThen(
-      prepareWorkerStore(location),
-      // Once this worker holds the socket and has recovered stalled jobs, it records whether it can
-      // run review jobs and sweeps the run folders of review jobs that ended without it. The daily
-      // prune also sweeps run folders.
-      Worker.run({
-        location,
-        build: Starter.currentWorkerBuild(),
-        version: CLI_VERSION,
-        idleTimeout: `${idleSeconds} seconds`,
-        beforeIdleExit: Effect.promise(() => closeWorkerBudget()),
-        handlers: {
-          ...Worker.handlersFor(location),
-          "retention.prune": capturePruneHandler(
-            location,
-            Worker.handlersFor(location)["retention.prune"],
-          ),
-          ...review,
-          ...precompute,
-          "capture.scan": captureScanHandler({
-            location,
-            command: Starter.currentCliCommand(),
-          }),
-        },
-        beforeComputationRecovery: joinMachineBudget,
-        afterRecovery: Effect.andThen(
-          Effect.void,
-          captureStartupRecovery(
-            captureCheckpointSweep(location).sweep,
-            HarnessHandler.onClaim(location),
-          ),
-        ),
-        // Graph searches and relations reads a review stopped waiting for finish and keep their
-        // answers (0013).
-        detachedWork: Effect.zipWith(
-          HarnessGraphSearch.graphSearchesInFlight,
-          HarnessRelations.relationsReadsInFlight,
-          (searches, relations) => searches + relations,
-        ),
-        // While hybrid preparation is on, the Graph cache keeps the queue's and the active
-        // branches' bases.
-        eachTurn: HarnessGraphDeclare.graphBasesTurn(location, repository),
-        admit: HarnessHandler.admitReview(location),
-      }).pipe(
-        Effect.provideService(Retention.RetentionSweeps, [
-          HarnessHandler.runFolderSweep(location),
-          HarnessScope.scopeCopySweep(location),
-          captureCheckpointSweep(location),
-        ]),
-      ),
-    ).pipe(
-      Effect.provide(jobServices(location)),
-      Effect.provide(Store.layer(location, { create: true })),
-      (program) => Worker.withStartup(location, program),
-    );
+    return yield* workerProgram(location, idleSeconds, repository);
   }).pipe(
     Effect.provide(
       Layer.merge(BunFileSystem.layer, Logger.layer([workerLogger])),
     ),
-    // NEUVE_WORKER_DEBUG=1 also logs each loop turn: the slots, the queue and the next wake.
     Effect.provideService(
       References.MinimumLogLevel,
       process.env["NEUVE_WORKER_DEBUG"] === "1" ? "Debug" : "Info",
@@ -1005,14 +936,10 @@ export const runWorkerCli = async (
     return 0;
   }
   const { values } = parseCliArgs("neuve worker", {
-    args: [...rest],
+    args: rest,
     strict: true,
     options: {
-      repo: { type: "string" },
-      store: { type: "string" },
-      capture: { type: "string" },
-      work: { type: "string" },
-      json: { type: "boolean" },
+      ...workerOptions,
       "idle-seconds": { type: "string" },
       "scan-parent": { type: "string" },
       "parent-pid": { type: "string" },
@@ -1039,13 +966,7 @@ export const runWorkerCli = async (
     const named = values["parent-pid"];
     if (named === undefined && process.ppid === 1) process.exit(143);
     process.once("SIGTERM", stopRunningCommands);
-    HeavyChild.guardWorkerChild(
-      z.coerce
-        .number()
-        .int()
-        .min(1)
-        .parse(named ?? process.ppid),
-    );
+    HeavyChild.guardWorkerChild(positiveInteger.parse(named ?? process.ppid));
   };
 
   switch (subcommand) {
@@ -1062,97 +983,62 @@ export const runWorkerCli = async (
         observe: values.observe === true,
         parentPid: z.coerce.number().int().min(2).parse(values["scan-parent"]),
       });
-    case "prepare-code": {
+    case "prepare-code":
+    case "prepare-commit": {
       guardChild();
+      const oid = z.string().regex(/^[0-9a-f]{40,64}$/);
+      const commit =
+        subcommand === "prepare-commit"
+          ? {
+              oid: oid.parse(values.oid),
+              tree: oid.parse(values.tree),
+              parents: z.array(oid).parse(values.parent ?? []),
+            }
+          : undefined;
       HarnessCommitPrepare.requirePreparationPriority();
       return runWorkerMain(
         Effect.gen(function* () {
-          const location = yield* selectedLocation();
-          const input = values.input;
-          if (typeof input !== "string")
-            return yield* Effect.fail(new Error("--input takes valid JSON."));
-          let payload: unknown;
-          try {
-            payload = JSON.parse(input);
-          } catch {
-            return yield* Effect.fail(new Error("--input takes valid JSON."));
-          }
-          return yield* Effect.andThen(
-            Store.prepareForWrite,
-            HarnessCommitPrepare.prepareCode(repository, location, payload),
-          ).pipe(
-            Effect.provide(computationServices(location)),
-            Effect.provide(Store.layer(location, { create: true })),
+          const location = yield* commit === undefined
+            ? selectedLocation()
+            : resolveStoreLocation(repository);
+          const prepare =
+            commit === undefined
+              ? HarnessCommitPrepare.prepareCode(
+                  repository,
+                  location,
+                  yield* Effect.try({
+                    try: (): unknown => JSON.parse(values.input ?? ""),
+                    catch: () => new Error("--input takes valid JSON."),
+                  }),
+                ).pipe(Effect.asVoid)
+              : withCodeWork(
+                  location,
+                  true,
+                  HarnessCommitPrepare.prepareCommit(
+                    { repository, storeDirectory: location.directory },
+                    commit,
+                  ).pipe(Effect.provideService(InsideSharedWorkGrant, true)),
+                ).pipe(Effect.asVoid);
+          return yield* withStore(
+            repository,
+            "create",
+            Effect.provide(prepare, computationServices(location)),
+            location,
           );
-        }).pipe(
-          Effect.provide(
-            Layer.merge(BunFileSystem.layer, Logger.layer([workerLogger])),
-          ),
-        ),
+        }).pipe(Effect.provide(Logger.layer([workerLogger]))),
         143,
       );
     }
-    case "prepare-commit":
-      guardChild();
-      return prepareCommitChild(repository, {
-        oid: z
-          .string()
-          .regex(/^[0-9a-f]{40,64}$/)
-          .parse(values.oid),
-        tree: z
-          .string()
-          .regex(/^[0-9a-f]{40,64}$/)
-          .parse(values.tree),
-        parents: z
-          .array(z.string().regex(/^[0-9a-f]{40,64}$/))
-          .parse(values.parent ?? []),
-      });
     case "run": {
-      const idleSeconds = z.coerce
-        .number()
-        .int()
-        .min(1)
-        .parse(values["idle-seconds"] ?? 60);
+      const idleSeconds = positiveInteger.parse(values["idle-seconds"] ?? 60);
       if (values.store !== undefined) {
-        HarnessRuntimes.configureProcessRuntimes(
-          HarnessRuntimes.workerRuntimeOptions(undefined, thisBuild()),
-        );
+        configureWorker();
         const location = storeLocationIn(dirname(resolve(values.store)));
-        const program = Effect.andThen(
-          prepareWorkerStore(location),
-          Worker.run({
-            location,
-            build: Starter.currentWorkerBuild(),
-            version: CLI_VERSION,
-            idleTimeout: `${idleSeconds} seconds`,
-            beforeIdleExit: Effect.promise(() => closeWorkerBudget()),
-            beforeComputationRecovery: joinMachineBudget,
-            afterRecovery: Effect.andThen(
-              Effect.void,
-              captureCheckpointSweep(location).sweep,
-            ),
-            handlers: {
-              ...Worker.handlersFor(location),
-              "retention.prune": capturePruneHandler(
-                location,
-                Worker.handlersFor(location)["retention.prune"],
-              ),
-              "capture.scan": captureScanHandler({
-                location,
-                command: Starter.currentCliCommand(),
-              }),
-            },
-          }),
-        ).pipe(
-          Effect.provideService(Retention.RetentionSweeps, [
-            captureCheckpointSweep(location),
-          ]),
-          Effect.provide(jobServices(location)),
-          Effect.provide(Store.layer(location, { create: true })),
-          (program) => Worker.withStartup(location, program),
-          Effect.provide(BunFileSystem.layer),
+        return runWorkerMain(
+          workerProgram(location, idleSeconds).pipe(
+            Effect.provide(BunFileSystem.layer),
+          ),
         );
-        return runWorkerMain(program);
       }
       const location = await execute(selectedLocation());
       const root = await execute(resolveWorkerRoot(repository));

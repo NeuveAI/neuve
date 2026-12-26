@@ -186,14 +186,14 @@ test("the shared worker prepares a range after its starting worktree is removed"
       ],
       {
         cwd: first,
-        env: {
+        env: Starter.clearGitLocal({
           ...process.env,
           HOME: root,
           TMPDIR: root,
           NEUVE_TEST_PROCESS: "1",
           NEUVE_BUDGET_DIRECTORY: join(root, "budget"),
           NEUVE_WORKER_READY_FD: "3",
-        },
+        }),
         stdio: ["ignore", "pipe", "pipe", "pipe"],
       },
     );

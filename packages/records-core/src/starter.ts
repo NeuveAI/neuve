@@ -42,11 +42,25 @@ export const GIT_LOCAL: ReadonlySet<string> = new Set([
   "GIT_COMMON_DIR",
 ]);
 
+/** Remove repository-local overrides in place before switching projects or spawning a child. */
+export const clearGitLocal = (env: NodeJS.ProcessEnv) => {
+  for (const name of GIT_LOCAL) delete env[name];
+  return env;
+};
+
+/** A worker without a repository gets only its store and the host's settings locations. */
+export const captureWorkerEnvironment = (location: StoreLocation) => ({
+  PATH: process.env.PATH ?? "/usr/bin:/bin",
+  HOME: location.directory,
+  TMPDIR: location.directory,
+  ACE_CONFIG_HOME: process.env.ACE_CONFIG_HOME,
+  ACE_KEYCHAIN_SERVICE: process.env.ACE_KEYCHAIN_SERVICE,
+});
+
 /** Re-execs the CLI without Git's repository-local variables, closing inherited descriptors beyond stdio, so callers passing a readiness pipe must clear those variables before spawning. */
 export const reexecWithoutGitLocal = (args: readonly string[]): void => {
   if (![...GIT_LOCAL].some((name) => process.env[name] !== undefined)) return;
-  const env = { ...process.env };
-  for (const name of GIT_LOCAL) delete env[name];
+  const env = clearGitLocal({ ...process.env });
   process.execve!(process.execPath, [...currentCliCommand(), ...args], env);
 };
 
@@ -153,18 +167,8 @@ export const ensureWorkerAt = (
     const cwd = repository ?? location.directory;
     const environment =
       repository === undefined
-        ? {
-            PATH: process.env.PATH ?? "/usr/bin:/bin",
-            HOME: cwd,
-            TMPDIR: cwd,
-            ACE_CONFIG_HOME: process.env.ACE_CONFIG_HOME,
-            ACE_KEYCHAIN_SERVICE: process.env.ACE_KEYCHAIN_SERVICE,
-          }
-        : Object.fromEntries(
-            Object.entries(process.env).filter(
-              ([name]) => !GIT_LOCAL.has(name),
-            ),
-          );
+        ? captureWorkerEnvironment(location)
+        : clearGitLocal({ ...process.env });
     const command = [
       ...(options.command ?? ["neuve"]),
       "worker",

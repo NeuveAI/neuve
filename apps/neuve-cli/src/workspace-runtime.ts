@@ -46,7 +46,7 @@ export function useWorkspaceProject(): void {
   if (!project) return;
   // Consumed here, so channels and workers this command starts keep their own folders.
   delete process.env.NEUVE_WORKSPACE_PROJECT;
-  for (const key of Starter.GIT_LOCAL) delete process.env[key];
+  Starter.clearGitLocal(process.env);
   process.chdir(project);
 }
 
