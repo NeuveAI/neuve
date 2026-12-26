@@ -265,7 +265,7 @@ Each item also gets its kind from the left column as a class, and a tag when it 
 
 ### What a change must hold to
 
-These four conditions were the bar for the last measured change. They follow the owner's ruling that [a review would rather miss something than make something up](../../decisions/0005-harness-pipeline.md).
+A review should leave an unsupported finding out. Compare the candidate with main on all four conditions.
 
 1. False items stay inside main's spread.
 2. Lane review's own false defects stay at main's rate.

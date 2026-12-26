@@ -2,6 +2,12 @@
 
 The files here are exported from the Figma page **Brand and launch** in the [Design System file](https://www.figma.com/design/Ye2zTyk0LbcwufrAKv3HAS/Design-System?node-id=413-2). That page is the source: change the design there, then export again. The mark is the one in [`logo.tsx`](../../apps/neuve-web/packages/ui/src/neuve/shared/logo.tsx), and the horizontal lockup keeps the proportions of the app header in [`brand-mark.tsx`](../../apps/neuve-web/packages/ui/src/neuve/shared/brand-mark.tsx). Colours come from [`globals.css`](../../apps/neuve-web/packages/ui/src/styles/globals.css).
 
+## Public copy
+
+Keep both approved headline and subline pairs verbatim. The [landing copy](copy/landing.md) gives the page hero. The [launch copy](copy/social.md) gives the README hero and launch images. Publish only approved copy, with feature claims verified on main and platform claims backed by published builds.
+
+Use “parts” in public copy. Agents and people review together. Only a person approves human-required work. Avoid promises of correctness or complete coverage. Leave internal budgets, benchmark scores and performance estimates out of public copy.
+
 ## Name and marks
 
 Neuve's code is under the MIT license in the root [`LICENSE`](../../LICENSE). The Neuve name, the mark, the logotype and the files in `assets/` ([their notice](assets/NOTICE.md)) are Neuve's own; the MIT license does not grant trademark rights to the Neuve name or marks. The same holds for their copies in the apps: the favicons and icons in `apps/app/public/` and `apps/neuve-web/apps/web/public/`, and `apps/app/src/assets/neuve-avatar*.svg`. The logo code has the same note in the [web app UI notice](../../apps/neuve-web/packages/ui/NOTICE.md).

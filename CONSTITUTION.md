@@ -16,7 +16,7 @@ Keep the description local and short. Link to the authoritative explanation inst
 
 Apply this to product architecture, provider contracts, evidence, retrieval and review.
 
-A provider declares support for languages. Treat the observed language as data. A fixture proves only its own behaviour. Keep [structural and static analysis](architecture/decisions/0006-hybrid-retrieval-and-context-references.md) explicit behind language-neutral interfaces.
+Neuve must never select, favour or exclude a repository language. Providers declare language support. Treat the observed language as data. A fixture proves only its own behaviour. [The graph serves semantic retrieval](architecture/decisions/0006-hybrid-retrieval-and-context-references.md). Keep structural and static analysis separate and explicit behind language-neutral interfaces.
 
 Neuve-owned production code must not infer evidence eligibility or trust from a programming-language name or file-extension allowlist. Tests must prove that equivalent evidence receives equivalent treatment regardless of filename suffix, and that declared languages cross the provider boundary as data.
 
