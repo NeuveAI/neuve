@@ -532,7 +532,7 @@ export async function fixture(
     },
     context,
   );
-  let stopApprovals: ((chat: ConversationId) => Promise<void>) | undefined;
+  let stopApprovals: ChatRuntimeBridge["stopApprovals"] | undefined;
   await extension.attach(harness, {
     onStop: (listener) => {
       stopApprovals = listener;
@@ -569,7 +569,7 @@ export async function fixture(
     executed,
     submit,
     messages,
-    stopApprovals: () => stopApprovals?.(conversation.id),
+    stopApprovals: () => stopApprovals?.(conversation.id, { by: "person" }),
     close: async () => {
       await extension.close();
       await layer.close();

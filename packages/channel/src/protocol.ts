@@ -129,19 +129,13 @@ export type ApprovalRequest = Record<string, JSONType> & {
 	 * be denied but never allowed. A closed one's reason is a placeholder.
 	 */
 	unreadable?: true;
-	/** An answer names the verified participant and its time in milliseconds since the Unix epoch. */
+	/** Times are milliseconds since the Unix epoch. Older closures have no time or Stop author. */
 	state: Record<string, JSONType> & (
-		| { kind: "open"; by?: never; at?: never; decision?: never; reason?: never }
-		| { kind: "answered"; by: string; at: number; decision: ApprovalDecision; reason?: never }
-		| {
-			kind: "closed";
-			reason: "turn-ended" | "runtime-resolved" | "stopped" | "restarted";
-			by?: never;
-			at?: never;
-			decision?: never;
-		}
-		/** `by` is the person who sent a message instead of answering. */
-		| { kind: "closed"; reason: "message"; by: string; at?: never; decision?: never }
+		| { kind: "open"; by?: never; label?: never; at?: never; decision?: never; reason?: never }
+		| { kind: "answered"; by: string; label?: string; at: number; decision: ApprovalDecision; reason?: never }
+		| { kind: "closed"; reason: "turn-ended" | "runtime-resolved" | "restarted"; by?: never; label?: never; at?: number; decision?: never }
+		| { kind: "closed"; reason: "stopped"; by?: string; label?: string; at?: number; decision?: never }
+		| { kind: "closed"; reason: "message"; by: string; label?: string; at?: number; decision?: never }
 	);
 } & (
 	| { toolName: string; work?: never }

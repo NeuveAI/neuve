@@ -4,12 +4,14 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxToolCall, type Message } from "@earendil-works/pi-ai";
 import { type ConversationId, type Harness, LiveDoc, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { ApprovalRequestsDoc, ATTENDED_SECTION } from "../src/approvals";
+import type { Options } from "../src/channel";
 import { QuestionsDoc } from "../src/questions";
 import type { ApprovalRequest, ChannelInfo, Request, RunEnd } from "../src/protocol";
 import { Fixture, isolateClaudeConfig, OWNER, until } from "./helpers";
 
 isolateClaudeConfig();
 const root = ROOT_CONVERSATION_ID;
+const people = () => ({ [OWNER]: "Ines" });
 const question = () => fauxAssistantMessage(fauxToolCall("question", { questions: [{
 	header: "Choice", question: "Which option?", options: [{ label: "First", description: "Use the first option" }], multiple: false,
 }] }, { id: "question" }), { stopReason: "toolUse" });
@@ -17,9 +19,9 @@ const record = (requestId: string, state: ApprovalRequest["state"] = { kind: "op
 	requestId, callId: "same-work", work: "command", input: { command: "pwd" }, asked: { kind: "unrecognised" }, openedAt, state,
 });
 
-async function channel(onRun?: (run: RunEnd) => void, stop?: (harness: Harness, chat: ConversationId) => Promise<void>) {
+async function channel(options: Pick<Options, "onRun" | "people"> = {}, stop?: (harness: Harness, chat: ConversationId) => Promise<void>) {
 	let harness!: Harness;
-	const fixture = await Fixture.create({ onRun, extension: {
+	const fixture = await Fixture.create({ ...options, extension: {
 		extensions: [],
 		attach(bound, admission) {
 			harness = bound;
@@ -43,12 +45,12 @@ async function channel(onRun?: (run: RunEnd) => void, stop?: (harness: Harness, 
 }
 
 test("approval refusals check the author first and preserve the recorded response", async () => {
-	const { fixture, open, answer, harness } = await channel();
+	const { fixture, open, answer, harness } = await channel({ people });
 	try {
 		await fixture.request({ op: "share", author: OWNER, shared: false });
 		await open(record("closed", { kind: "closed", reason: "runtime-resolved" }), record("open"));
 		await expect(answer("missing", "agent@other")).rejects.toThrow("Only a person can answer this request.");
-		await expect(answer("missing", "teammate")).rejects.toThrow(`Agent access is off in this channel, so only its owner, ${OWNER}, can ask its agents.`);
+		await expect(answer("missing", "teammate")).rejects.toThrow("Agent access is off in this channel, so only its owner, Ines, can ask its agents.");
 		await expect(answer("missing")).rejects.toThrow("This request could not be found in this chat.");
 		await expect(answer("closed")).rejects.toThrow("This request was withdrawn before an answer.");
 		expect((await harness.snapshot(ApprovalRequestsDoc, root, context))?.requests[1]?.state).toEqual({ kind: "open" });
@@ -57,7 +59,7 @@ test("approval refusals check the author first and preserve the recorded respons
 		const requests = (await harness.snapshot(ApprovalRequestsDoc, root, context))?.requests;
 		expect(requests?.map(({ state }) => state)).toEqual([
 			{ kind: "closed", reason: "runtime-resolved" },
-			{ kind: "answered", by: OWNER, at: expect.any(Number), decision: "deny" },
+			{ kind: "answered", by: OWNER, label: "Ines", at: expect.any(Number), decision: "deny" },
 		]);
 		await fixture.request({ op: "share", author: OWNER, shared: true });
 		await open(record("shared"));
@@ -110,7 +112,7 @@ test("only opted-in watches get complete approval snapshots at attach and on cha
 
 test("a person's invocation dismisses both waits and reaches the same chat", async () => {
 	const runs: RunEnd[] = [];
-	const { fixture, open, ask, wait, answer, harness } = await channel(run => runs.push(run));
+	const { fixture, open, ask, wait, answer, harness } = await channel({ people, onRun: run => runs.push(run) });
 	try {
 		const watch = await fixture.watch({ op: "watch", approvals: true });
 		try {
@@ -123,10 +125,10 @@ test("a person's invocation dismisses both waits and reaches the same chat", asy
 			expect(runs.map(run => run.outcome)).toEqual(["question"]);
 			await ask("Continue without the approval");
 			const event = await watch.until("approval-requests", event => event.requests[0]?.state.kind === "closed");
-			expect(event.requests[0]?.state).toEqual({ kind: "closed", reason: "message", by: OWNER });
+			expect(event.requests[0]?.state).toEqual({ kind: "closed", reason: "message", by: OWNER, label: "Ines", at: expect.any(Number) });
 			expect(await wait(work)).toBe("done");
 			expect(await watch.until("message", message => message.text === "Continue without the approval")).toMatchObject({ author: OWNER });
-			expect(await watch.until("result", result => result.call === "question")).toMatchObject({ text: expect.stringContaining(`${OWNER} sent a message`) });
+			expect(await watch.until("result", result => result.call === "question")).toMatchObject({ text: expect.stringContaining("Ines sent a message") });
 			await expect(answer("waiting")).rejects.toThrow(/^This request closed because a message was sent instead\.$/);
 		} finally { await watch.stop(); }
 	} finally { await fixture.dispose(); }

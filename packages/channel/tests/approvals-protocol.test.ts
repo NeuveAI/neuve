@@ -55,12 +55,12 @@ test("the approval requests event preserves the complete list and its order acro
 			{
 				requestId: "1", callId: "c1", work: "command", input: { command: "ls" }, openedAt: 100,
 				asked: { kind: "command", command: "ls", folder: "/work" },
-				state: { kind: "closed", reason: "turn-ended" },
+				state: { kind: "closed", reason: "turn-ended", at: 150 },
 			},
 			{
 				requestId: "2", callId: "c2", work: "file-change", input: { files: ["note.md"] }, openedAt: 200,
 				asked: { kind: "file-change", changes: null },
-				state: { kind: "closed", reason: "runtime-resolved" },
+				state: { kind: "closed", reason: "runtime-resolved", at: 250 },
 			},
 			{
 				requestId: "3", callId: "c3", work: "web-search", input: "weather", openedAt: 300,
@@ -70,17 +70,17 @@ test("the approval requests event preserves the complete list and its order acro
 			{
 				requestId: "4", callId: "c4", work: "tool", input: null, openedAt: 400,
 				asked: { kind: "server-prompt", server: "docs", message: "Sign in", url: "https://example.test" },
-				state: { kind: "closed", reason: "restarted" },
+				state: { kind: "closed", reason: "restarted", at: 450 },
 			},
 			{
 				requestId: "5", callId: "c5", work: "command", input: { command: "ls" }, openedAt: 500,
 				asked: { kind: "wider-access", paths: [{ target: { kind: "root" }, access: "write" }], network: true },
-				state: { kind: "closed", reason: "message", by: "owner" },
+				state: { kind: "closed", reason: "message", by: "owner", label: "Ines", at: 550 },
 			},
 			{
 				requestId: "6", callId: "c6", toolName: "message", input: { text: "Draft ready" }, openedAt: 600,
 				asked: { kind: "unrecognised" },
-				state: { kind: "answered", by: "owner", at: 650, decision: "deny" },
+				state: { kind: "answered", by: "owner", label: "Ines", at: 650, decision: "deny" },
 			},
 			{
 				requestId: "7", callId: "c6", work: "command", input: { command: "pwd" }, openedAt: 700,
