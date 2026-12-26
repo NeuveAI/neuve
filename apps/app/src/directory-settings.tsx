@@ -2,6 +2,7 @@ import { atom, useAtom } from "jotai";
 import { type ReactNode, useMemo, useState } from "react";
 
 import { Button, Input } from "@ace/ui";
+import { recordTime } from "@ace/ui/time";
 import { type Diagnostics, type Share, TEAM } from "@ace/host/protocol";
 
 import { desktop } from "./desktop";
@@ -10,7 +11,7 @@ import { host } from "./host";
 import { useDiagnostics } from "./host-settings";
 import { parse } from "./invite";
 import { CREATE_DIRECTORY, People, useRoster } from "./onboarding";
-import { Confirm, Group, Page, Problem, Row, Status, Value, when } from "./settings-layout";
+import { Confirm, Group, Page, Problem, Row, Status, Value } from "./settings-layout";
 import { DirectoryHosts, OpenTeamLink, TEAM_SETUP } from "./team-setup";
 
 const SETUP = "https://github.com/githubnext/ace/blob/main/docs/setup.md#team-directory";
@@ -449,7 +450,7 @@ function TeamDirectory(
 						)}
 						{directory.error && (
 							<Problem>
-								{directory.failed ? `Sync failed at ${when(directory.failed)}: ` : ""}
+								{directory.failed ? `Sync failed on ${recordTime(directory.failed)}: ` : ""}
 								{directory.error}
 							</Problem>
 						)}
@@ -461,7 +462,7 @@ function TeamDirectory(
 				{directory.url && (
 					<Value>
 						{directory.synced
-							? `Synced ${when(directory.synced)}`
+							? `Synced ${recordTime(directory.synced)}`
 							: directory.error
 							? "Not synced"
 							: "Syncing…"}

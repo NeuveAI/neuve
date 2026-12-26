@@ -3,7 +3,7 @@ import { errorFrame } from "@ace/channel/frame";
 import { parseRequest } from "@ace/channel/parse";
 import type { MessagePosted } from "@ace/channel/protocol";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createServer, Socket } from "node:net";
 import { join, resolve } from "node:path";
@@ -92,6 +92,7 @@ test("ace say --json returns the entry that ace watch --after excludes", () =>
 		const receipt = JSON.parse(posted.stdout);
 		expect(receipt).toEqual({ chat: 1, submission: expect.any(Number), entry: expect.any(Number) });
 		await fixture.request({ op: "say", author: OWNER, text: "Later message" });
+		const providers = spyOn(fixture.scripted.models, "getAvailable");
 		const result = ace("watch", "cursor", "--after", String(receipt.entry));
 		const attached = await Promise.race([watching, result]);
 		if (attached instanceof Socket) attached.end();
@@ -99,6 +100,12 @@ test("ace say --json returns the entry that ace watch --after excludes", () =>
 		expect({ ...watched, stdout: Bun.stripANSI(watched.stdout) }).toEqual({
 			code: 0, stdout: "owner: Later message\n", stderr: "",
 		});
+		const once = await ace("watch", "cursor", "--after", String(receipt.entry), "--once", "--json");
+		expect({ code: once.code, stderr: once.stderr }).toEqual({ code: 0, stderr: "" });
+		expect(JSON.parse(once.stdout)).toMatchObject({ kind: "message", text: "Later message" });
+		expect(providers).not.toHaveBeenCalled();
+		await fixture.request({ op: "info" });
+		expect(providers).toHaveBeenCalled();
 	}), 25_000);
 
 test("ace watch --once returns a live or replayed answer and reports silence", () =>

@@ -1,7 +1,8 @@
 import { useId, useMemo, useState } from "react";
 
-import { Button, Popover, PopoverPopup, PopoverPortal, PopoverPositioner, PopoverTrigger, Spinner } from "@ace/ui";
+import { Button, Popover, PopoverContent, PopoverTrigger, Spinner } from "@ace/ui";
 import { IconChevronRight, IconListFilter, IconRotate, IconX } from "@ace/ui/icons";
+import { recordTime } from "@ace/ui/time";
 import type { RouteDecision, RoutingModel, RoutingUsage, RoutingUsageRow } from "@ace/host/protocol";
 
 import {
@@ -33,8 +34,6 @@ import {
 } from "./routing-data";
 import { Chart, type Series } from "./routing-usage-chart";
 import { Problem, Segmented, Select, Status } from "./settings-layout";
-
-const stamp = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
 const PERIODS: Period[] = [7, 30, 90];
 const MEASURES: { value: Measure; label: string }[] = [
@@ -162,31 +161,33 @@ export function UsageView({ usage, error, busy, offline, reload, models, onConne
 						<IconListFilter aria-hidden />
 						Filter{applied.length > 0 && ` · ${applied.length}`}
 					</PopoverTrigger>
-					<PopoverPortal>
-						<PopoverPositioner className="isolate z-50" align="end" sideOffset={6} collisionPadding={12}>
-							<PopoverPopup className="flex max-h-(--available-height) w-64 max-w-[calc(100vw-24px)] flex-col gap-3 overflow-y-auto overscroll-contain p-3" aria-label="Usage filters">
-								{filters.map(({ key, label, all, values }) => {
-									const value = filter[key];
-									if (!value && (key === "workspace" ? values.length < 2 : !values.length)) return null;
-									return (
-										<label key={key} className="flex flex-col gap-1 text-xs text-muted-foreground">
-											{label}
-											<Select
-												aria-label={label}
-												value={value}
-												onChange={(e) => setFilter({ ...filter, [key]: e.target.value })}
-											>
-												<option value="">{all}</option>
-												{value && !values.some(([id]) => id === value) && <option value={value}>{value}</option>}
-												{values.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-											</Select>
-										</label>
-									);
-								})}
-								<Button variant="ghost" size="sm" disabled={!applied.length} onClick={reset}>Clear filters</Button>
-							</PopoverPopup>
-						</PopoverPositioner>
-					</PopoverPortal>
+					<PopoverContent
+						align="end"
+						sideOffset={6}
+						collisionPadding={12}
+						className="flex max-h-(--available-height) w-64 max-w-[calc(100vw-24px)] flex-col gap-3 overflow-y-auto overscroll-contain p-3"
+						aria-label="Usage filters"
+					>
+						{filters.map(({ key, label, all, values }) => {
+							const value = filter[key];
+							if (!value && (key === "workspace" ? values.length < 2 : !values.length)) return null;
+							return (
+								<label key={key} className="flex flex-col gap-1 text-xs text-muted-foreground">
+									{label}
+									<Select
+										aria-label={label}
+										value={value}
+										onChange={(e) => setFilter({ ...filter, [key]: e.target.value })}
+									>
+										<option value="">{all}</option>
+										{value && !values.some(([id]) => id === value) && <option value={value}>{value}</option>}
+										{values.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+									</Select>
+								</label>
+							);
+						})}
+						<Button variant="ghost" size="sm" disabled={!applied.length} onClick={reset}>Clear filters</Button>
+					</PopoverContent>
 				</Popover>
 				<Button variant="ghost" size="icon" className="@max-md:size-8" aria-label={refresh} title={refresh} disabled={busy || offline} onClick={reload}>
 					{busy ? <Spinner /> : <IconRotate aria-hidden />}
@@ -445,7 +446,7 @@ function Calls({ rows }: { rows: RoutingUsageRow[] }) {
 			{rows.slice(0, count).map((row, index) => (
 				<li key={`${row.at}-${index}`} className="flex flex-col gap-1 py-2">
 					<div className="flex flex-wrap items-baseline gap-x-2">
-						<time dateTime={row.at} className="tabular-nums text-muted-foreground">{stamp.format(new Date(row.at))}</time>
+						<time dateTime={row.at} className="tabular-nums text-muted-foreground">{recordTime(Date.parse(row.at))}</time>
 						<span className="min-w-0 text-foreground">{row.label}</span>
 						<span className="text-muted-foreground">{WORK[row.work]} · {row.workspace}</span>
 						<span className="ml-auto tabular-nums">

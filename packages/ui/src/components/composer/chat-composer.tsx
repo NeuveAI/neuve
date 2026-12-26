@@ -35,7 +35,7 @@ import {
 	DropdownMenuTrigger,
 } from "../../ui/dropdown-menu";
 import { type Emoji, EmojiPicker } from "../../ui/emoji-picker";
-import { Popover, PopoverPopup, PopoverPortal, PopoverPositioner } from "../../ui/popover";
+import { Popover, PopoverContent } from "../../ui/popover";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../ui/tooltip";
 import { Waveform } from "../../ui/waveform";
 
@@ -1641,80 +1641,78 @@ function ComposerLink({ state }: { state: ComposerState }) {
 	let { link, closeLink, setLinkState, saveLink, removeLink } = state;
 	return (
 		<Popover open={link.open} onOpenChange={(open) => !open && closeLink()}>
-			<PopoverPortal>
-				<PopoverPositioner
-					anchor={link.anchor || undefined}
-					side="bottom"
-					align="start"
-					sideOffset={6}
-				>
-					<PopoverPopup className="w-80 p-3" finalFocus={false}>
-						<div className="flex flex-col gap-3">
-							<label className="flex flex-col gap-1">
-								<span className="text-xs font-medium text-muted-foreground">Link</span>
-								<input
-									value={link.href}
-									onChange={(e) => setLinkState((prev) => ({ ...prev, href: e.target.value }))}
-									onKeyDown={(e) => {
-										if (e.key === "Enter") {
-											e.preventDefault();
-											saveLink();
-										}
-										if (e.key === "Escape") {
-											e.preventDefault();
-											closeLink();
-										}
-									}}
-									placeholder="https://example.com"
-									className="h-8 rounded-md border border-input bg-background px-3 text-sm touch:h-touch"
-								/>
-							</label>
-							<label className="flex flex-col gap-1">
-								<span className="text-xs font-medium text-muted-foreground">Name</span>
-								<input
-									value={link.name}
-									onChange={(e) => setLinkState((prev) => ({ ...prev, name: e.target.value }))}
-									onKeyDown={(e) => {
-										if (e.key === "Enter") {
-											e.preventDefault();
-											saveLink();
-										}
-										if (e.key === "Escape") {
-											e.preventDefault();
-											closeLink();
-										}
-									}}
-									placeholder="Link label"
-									className="h-8 rounded-md border border-input bg-background px-3 text-sm touch:h-touch"
-								/>
-							</label>
-							<div className="flex justify-end gap-2">
-								<button
-									type="button"
-									onClick={() => closeLink()}
-									className="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted"
-								>
-									Cancel
-								</button>
-								<button
-									type="button"
-									onClick={() => removeLink()}
-									className="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted"
-								>
-									Remove
-								</button>
-								<button
-									type="button"
-									onClick={() => saveLink()}
-									className="rounded-md bg-foreground px-2 py-1 text-xs font-medium text-background"
-								>
-									Apply
-								</button>
-							</div>
-						</div>
-					</PopoverPopup>
-				</PopoverPositioner>
-			</PopoverPortal>
+			<PopoverContent
+				anchor={link.anchor || undefined}
+				side="bottom"
+				align="start"
+				sideOffset={6}
+				className="w-80 p-3"
+				finalFocus={false}
+			>
+				<div className="flex flex-col gap-3">
+					<label className="flex flex-col gap-1">
+						<span className="text-xs font-medium text-muted-foreground">Link</span>
+						<input
+							value={link.href}
+							onChange={(e) => setLinkState((prev) => ({ ...prev, href: e.target.value }))}
+							onKeyDown={(e) => {
+								if (e.key === "Enter") {
+									e.preventDefault();
+									saveLink();
+								}
+								if (e.key === "Escape") {
+									e.preventDefault();
+									closeLink();
+								}
+							}}
+							placeholder="https://example.com"
+							className="h-8 rounded-md border border-input bg-background px-3 text-sm touch:h-touch"
+						/>
+					</label>
+					<label className="flex flex-col gap-1">
+						<span className="text-xs font-medium text-muted-foreground">Name</span>
+						<input
+							value={link.name}
+							onChange={(e) => setLinkState((prev) => ({ ...prev, name: e.target.value }))}
+							onKeyDown={(e) => {
+								if (e.key === "Enter") {
+									e.preventDefault();
+									saveLink();
+								}
+								if (e.key === "Escape") {
+									e.preventDefault();
+									closeLink();
+								}
+							}}
+							placeholder="Link label"
+							className="h-8 rounded-md border border-input bg-background px-3 text-sm touch:h-touch"
+						/>
+					</label>
+					<div className="flex justify-end gap-2">
+						<button
+							type="button"
+							onClick={() => closeLink()}
+							className="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted"
+						>
+							Cancel
+						</button>
+						<button
+							type="button"
+							onClick={() => removeLink()}
+							className="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted"
+						>
+							Remove
+						</button>
+						<button
+							type="button"
+							onClick={() => saveLink()}
+							className="rounded-md bg-foreground px-2 py-1 text-xs font-medium text-background"
+						>
+							Apply
+						</button>
+					</div>
+				</div>
+			</PopoverContent>
 		</Popover>
 	);
 }
@@ -1723,18 +1721,17 @@ function ComposerEmoji({ state }: { state: ComposerState }) {
 	let { emoji, closeEmoji, insertEmoji } = state;
 	return (
 		<Popover open={emoji.open} onOpenChange={(open) => !open && closeEmoji()}>
-			<PopoverPortal>
-				<PopoverPositioner
-					anchor={emoji.anchor || undefined}
-					side="bottom"
-					align="start"
-					sideOffset={6}
-				>
-					<PopoverPopup className="overflow-hidden p-0" initialFocus={false} finalFocus={false}>
-						<EmojiPicker onSelect={insertEmoji} />
-					</PopoverPopup>
-				</PopoverPositioner>
-			</PopoverPortal>
+			<PopoverContent
+				anchor={emoji.anchor || undefined}
+				side="bottom"
+				align="start"
+				sideOffset={6}
+				className="overflow-hidden p-0"
+				initialFocus={false}
+				finalFocus={false}
+			>
+				<EmojiPicker onSelect={insertEmoji} />
+			</PopoverContent>
 		</Popover>
 	);
 }
