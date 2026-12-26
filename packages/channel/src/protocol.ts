@@ -866,6 +866,8 @@ export type Event =
 		kind: "message";
 		chat: ChatId;
 		entry: EntryId;
+		/** The input entry that started this turn, shared by its replies and tools. Only present when invoked. */
+		turn?: EntryId;
 		at: number;
 		author: string;
 		/** The hosted display name saved when the author sent this message. */
@@ -891,6 +893,7 @@ export type Event =
 		kind: "reply";
 		chat: ChatId;
 		entry: EntryId;
+		turn?: EntryId;
 		at: number;
 		model: string;
 		text: string;
@@ -904,6 +907,7 @@ export type Event =
 	| {
 		kind: "tool";
 		chat: ChatId;
+		turn?: EntryId;
 		at: number;
 		model: string;
 		call: string;

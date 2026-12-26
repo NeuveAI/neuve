@@ -98,9 +98,6 @@ type Group = {
 	ts: number;
 };
 
-/** Legacy sessions use a boolean; native runs identify the exact active author and turn. */
-type TimelineWorking = boolean | { run: string; sender: Event.Sender.Agent };
-
 /**
  * Working items within an agent turn — intermediate text and tool calls
  * shown in a collapsible section under the intent header.
@@ -150,7 +147,7 @@ type TimelineItem =
 
 // -- Constants --
 
-/** Messages within 5 minutes of each other from the same sender are grouped. */
+/** Messages within 5 minutes of each other from the same sender are grouped, as is a whole run. */
 const GROUP_WINDOW = 5 * 60;
 const VM_PROJECT_PREFIX = "/workspace/project/";
 
@@ -351,7 +348,8 @@ function eventToRow(event: Event): Row | null {
 
 /**
  * Check if two rows belong in the same visual group.
- * Both must be chat messages (not system), same role, same sender, within 5 minutes.
+ * Both must be chat messages (not system), same role, same sender, and in one run or, where they
+ * name none, within 5 minutes.
  */
 function isSameGroup(a: Row, b: Row, ta: number, tb: number): boolean {
 	if (a.role === "system" || b.role === "system") return false;
@@ -360,7 +358,7 @@ function isSameGroup(a: Row, b: Row, ta: number, tb: number): boolean {
 	if (a.run !== b.run) return false;
 	// The byline names one credit, such as one recipient, for the whole group.
 	if (a.role === "user" && a.credit !== b.credit) return false;
-	return Math.abs(ta - tb) < GROUP_WINDOW;
+	return a.run !== undefined || Math.abs(ta - tb) < GROUP_WINDOW;
 }
 
 // -- Agent turn analysis --
@@ -852,7 +850,7 @@ function buildTurn(group: Group, working: boolean): AgentTurn {
  * Compile a stream of events into a structured timeline.
  *
  * Produces a flat list of timeline items:
- * - Message groups: consecutive same-sender rows within a 5-minute window.
+ * - Message groups: consecutive same-sender rows of one run, or within a 5-minute window.
  *   Avatar and byline shown once per group. Later rows set `grouped: true`.
  * - System events: standalone items that break message groups.
  *   Never grouped with anything else.
@@ -864,7 +862,7 @@ function buildTurn(group: Group, working: boolean): AgentTurn {
  */
 function compile(
 	events: Event[],
-	working: TimelineWorking = false,
+	working = false,
 	unread?: string,
 ): TimelineItem[] {
 	let items: TimelineItem[] = [];
@@ -876,8 +874,7 @@ function compile(
 		if (!current) return;
 		let { group } = current;
 		// Agent groups get the full turn analysis (intent, working/final split, file pills).
-		let ongoing = typeof working === "object" ? group.run === working.run : active;
-		let turn = group.role === "assistant" ? buildTurn(group, ongoing) : undefined;
+		let turn = group.role === "assistant" ? buildTurn(group, active) : undefined;
 		items.push({ kind: "group", group, turn });
 		current = null;
 	};
@@ -934,25 +931,15 @@ function compile(
 		}
 	}
 
-	flush(working === true);
+	flush(working);
 
 	// If the agent is still working and the last item isn't an agent group,
 	// append an empty assistant group so the UI can show a thinking indicator.
 	if (working) {
 		let last = items[items.length - 1];
-		let lastIsAgent = last?.kind === "group" && last.group.role === "assistant"
-			&& (typeof working === "boolean" || last.group.run === working.run);
+		let lastIsAgent = last?.kind === "group" && last.group.role === "assistant";
 		if (!lastIsAgent) {
-			let active = typeof working === "object" ? working : undefined;
-			let group: Group = {
-				id: active ? `__thinking:${active.run}` : "__thinking",
-				role: "assistant",
-				sender: active?.sender.value,
-				display: active?.sender.display,
-				run: active?.run,
-				rows: [],
-				ts,
-			};
+			let group: Group = { id: "__thinking", role: "assistant", rows: [], ts };
 			items.push({
 				kind: "group",
 				group,
@@ -1003,7 +990,7 @@ function missed(items: TimelineItem[], mentioned?: ReadonlySet<string>): Missed 
 		let text = turn.recap || excerpt(turn.final);
 		let pulls = turn.artifacts.filter(artifact => artifact.kind === "pull-request");
 		let last = result.runs.at(-1);
-		// A run longer than a group window spans several groups, and each carries the run's recap.
+		// A run can span several groups, and each carries the run's recap.
 		if (last && turn.recap && last.text === turn.recap) {
 			last.index = index;
 			let paths = new Set(last.files.map(file => file.path));
@@ -1028,7 +1015,6 @@ export type {
 	Missed,
 	Row,
 	TimelineItem,
-	TimelineWorking,
 	WorkingItem,
 };
 export type { Status, ToolGroup, ToolKind, ToolNode } from "./tool-summary";

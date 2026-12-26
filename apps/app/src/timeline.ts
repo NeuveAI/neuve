@@ -222,7 +222,7 @@ export function toEvents(
 	items: Item[],
 	topic: string,
 	busy: boolean,
-	draft: { text: string; model?: string },
+	draft: { text: string; model?: string; turn?: number },
 	people: People,
 	channels: Map<string, Listing>,
 	captions: Record<string, string>,
@@ -376,6 +376,7 @@ export function toEvents(
 		return {
 			...base,
 			sender: sender(item.model),
+			run: item.turn?.toString(),
 			content,
 			// Each reply carries the mode its own run ran in, so earlier replies keep their label. A turn
 			// that only wrote the plan sends no reply, but the plan tool succeeds only in plan mode.
@@ -393,6 +394,7 @@ export function toEvents(
 		topic,
 		created_at: Math.floor(Date.now() / 1000),
 		sender: sender(draft.model),
+		run: draft.turn?.toString(),
 		content: [text(draft.text)],
 		streaming: true,
 	} as Event);
