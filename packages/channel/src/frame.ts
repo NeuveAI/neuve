@@ -8,7 +8,7 @@ import type { ReviewCard } from "./review-cards";
 
 import { EffortSchema } from "./effort";
 import { ApprovalAnswerSchema, ChannelPermissionsSchema, ChatModeSchema, ModelRefSchema } from "./parse";
-import { CHANNEL_REFUSAL_REASONS, ChannelRefusal, PERSON_LABEL, type AgentFailure, type ApprovalRequest, type Build, type ErrorFrame, type Event, type Frame, type Plan, type PlanComment, type WorkMessage } from "./protocol";
+import { CHANNEL_REFUSAL_REASONS, ChannelRefusal, PERSON_LABEL, type AgentFailure, type ApprovalRequest, type Build, type ErrorFrame, type Event, type Frame, type Panel, type Plan, type PlanComment, type WorkMessage } from "./protocol";
 
 export { ApprovalAsked as ApprovalAskedSchema };
 
@@ -117,6 +117,15 @@ const ReviewCardSchema = z.discriminatedUnion("kind", [
 	}),
 ]) satisfies z.ZodType<ReviewCard>;
 
+const PanelSchema = z.object({
+	id: text, title: text, chat: id, call: text, made: z.object({ by: text, at: z.number() }),
+	source: text, state: z.record(text, z.json()),
+	changes: z.array(z.object({
+		id: text, by: text, at: z.number(), text, undoes: text.optional(),
+		ops: z.array(z.object({ path: z.array(text), was: z.json().optional(), now: z.json().optional() })),
+	})),
+}) satisfies z.ZodType<Panel>;
+
 const PlanSchema = z.object({
 	id: text,
 	hash: text,
@@ -208,6 +217,8 @@ export const EventSchema = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("review-cards"), ...base, cards: z.record(text, ReviewCardSchema), main: z.record(text, ReviewCardSchema).optional() }),
 	z.object({ kind: z.literal("plans"), ...base, plans: z.array(PlanSchema) }),
 	z.object({ kind: z.literal("plan-comments"), ...base, comments: z.array(PlanCommentSchema) }),
+	z.object({ kind: z.literal("panel"), ...base, panel: PanelSchema }),
+	z.object({ kind: z.literal("panel-pointer"), ...base, author: text, window: text, panel: text, part: text.optional() }),
 	z.object({ kind: z.literal("builds"), ...base, builds: z.array(BuildSchema), messages: z.array(WorkMessageSchema) }),
 	z.object({ kind: z.literal("neuve:review:new-commits"), ...base, entry: id, at: z.number(), review: text, branch: text, reviewedHead: text, head: text, label: text }),
 	z.object({ kind: z.literal("neuve:review:requested"), ...base, entry: id, at: z.number(), review: text }),

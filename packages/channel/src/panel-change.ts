@@ -1,0 +1,59 @@
+export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+export type PanelOp = { path: string[]; was?: Json; now?: Json };
+export type RequestedOp = { path: string[]; now?: Json; if?: { value?: Json } };
+
+export type PanelChange = {
+	id: string;
+	by: string;
+	at: number;
+	text: string;
+	ops: PanelOp[];
+	undoes?: string;
+};
+
+export type Panel = {
+	id: string;
+	title: string;
+	chat: number;
+	call: string;
+	made: { by: string; at: number };
+	source: string;
+	state: Record<string, Json>;
+	changes: PanelChange[];
+};
+
+function equal(a: Json | undefined, b: Json | undefined): boolean {
+	if (a === b) return true;
+	if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+	if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((value, i) => equal(value, b[i]));
+	if (Array.isArray(b)) return false;
+	const keys = Object.keys(a);
+	return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && equal(a[key], b[key]));
+}
+
+/** Apply changes in order, sharing untouched branches and keeping the value each operation replaced. */
+export function applyOps(state: Panel["state"], requested: RequestedOp[]) {
+	const ops: PanelOp[] = [];
+	for (const { path, now, if: expected } of requested) {
+		function apply(parent: Json | undefined, depth: number): Panel["state"] | undefined {
+			const key = path[depth];
+			if (key === undefined || !parent || typeof parent !== "object" || Array.isArray(parent)) {
+				if (key !== undefined && expected) return;
+				throw new Error(`Invalid canvas path: ${JSON.stringify(path)}`);
+			}
+			const was = Object.hasOwn(parent, key) ? parent[key] : undefined;
+			if (depth + 1 < path.length) {
+				const child = apply(was, depth + 1);
+				return child && { ...parent, [key]: child };
+			}
+			if (expected && !equal(was, expected.value)) return;
+			ops.push({ path, ...(was === undefined ? {} : { was }), ...(now === undefined ? {} : { now }) });
+			if (now !== undefined) return { ...parent, [key]: now };
+			const copy = { ...parent };
+			delete copy[key];
+			return copy;
+		}
+		state = apply(state, 0) ?? state;
+	}
+	return { state, ops };
+}

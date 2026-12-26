@@ -46,7 +46,7 @@ import { hostedAgentsPaused, vmPreferences } from "./preferences";
 
 const RETIRE_AFTER = 10 * 60_000;
 /** An archived channel keeps its history as it was archived. */
-const ARCHIVED = new Set(["say", "ask", "select", "chat", "react", "delete", "edit", "plan-approve", "build-merge", "approval-answer", "permissions"]);
+const ARCHIVED = new Set(["say", "ask", "select", "chat", "react", "delete", "edit", "panel-change", "plan-approve", "build-merge", "approval-answer", "permissions"]);
 for (const op of ["plan-comment", "plan-comment-reply", "plan-comment-edit", "plan-comment-remove", "plan-comments-send"]) {
 	ARCHIVED.add(op);
 }

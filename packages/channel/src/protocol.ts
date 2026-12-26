@@ -1,6 +1,8 @@
 import type { TurnRetryStatus } from "@neuve/records-schema/turn-recovery";
 import type { ApprovalAsked as RuntimeApprovalAsked, WorkKind } from "@neuve/runtime/approval";
 import type { JSONType } from "zod";
+import type { Panel, RequestedOp } from "./panel-change";
+export type { Json, Panel, PanelChange, PanelOp, RequestedOp } from "./panel-change";
 import type { ReviewCard } from "./review-cards";
 export type { ReviewCard } from "./review-cards";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
@@ -221,6 +223,8 @@ export type Plan = {
 	approved?: { by: string; at: number };
 };
 
+/** The tool agents use to create, read and change a channel's live canvases. */
+export const CANVAS_TOOL = "live_canvas";
 /** The tool by which a planning chat's agent writes its plan; the only writer of plan files. */
 export const PLAN_TOOL = "plan_write";
 export const PLAN_ENTER_TOOL = "plan_enter";
@@ -774,6 +778,10 @@ export type Request =
 	 * plan. A retried `requestId` answers as the first send.
 	 */
 	| { op: "plan-comments-send"; chat?: ChatId; author: string; plan: string; requestId?: string }
+	/** Resolves with `{ recorded: boolean }`. A repeat of the same change id counts as recorded. */
+	| { op: "panel-change"; author: string; panel: string; change: string; text: string; ops: RequestedOp[]; undoes?: string }
+	/** Share this window's pointer without storing it. A missing `part` means the pointer left. */
+	| { op: "panel-pointer"; author: string; window: string; panel: string; part?: string }
 	/** Add, or `remove`, the author's reaction to a human message or agent reply. */
 	| { op: "react"; chat?: ChatId; author: string; entry: EntryId; emoji: string; remove?: boolean }
 	/** Replace the author's own human message with a tombstone, for people and later model context. */
@@ -833,6 +841,8 @@ export type Request =
 		planComments?: boolean;
 		/** Include builds events; older clients do not understand them. */
 		builds?: boolean;
+		/** Include canvases and pointers; older clients do not understand them. */
+		panels?: boolean;
 	} & ReplayFlags);
 
 export type ReviewNewCommits = { review: string; branch: string; reviewedHead: string; head: string; label: string };
@@ -849,6 +859,10 @@ export type Event =
 	 * the order sent. Channel-wide whichever chat is watched; sent on attachment and on every change.
 	 */
 	| { kind: "builds"; chat: ChatId; builds: Build[]; messages: WorkMessage[] }
+	/** Each canvas in the channel once when the watch opens, then each changed canvas in full. */
+	| { kind: "panel"; chat: ChatId; panel: Panel }
+	/** A window's pointer, never stored. A missing `part` means the pointer left. */
+	| { kind: "panel-pointer"; chat: ChatId; author: string; window: string; panel: string; part?: string }
 	| ({ kind: "neuve:review:new-commits"; chat: ChatId; entry: EntryId; at: number } & ReviewNewCommits)
 	| { kind: "neuve:review:requested"; chat: ChatId; entry: EntryId; at: number; review: string }
 	/**
