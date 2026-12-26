@@ -501,7 +501,7 @@ export function Conversation(
 							<PlanActionsProvider value={planActions}>
 								<BuildActionsProvider value={buildActions}>
 									<Timeline
-										className="h-full min-h-0 contain-paint scroll-fade [--fade:3rem]"
+										className="h-full min-h-0 contain-paint scroll-fade scroll-pt-12 [--fade:3rem]"
 										events={events}
 										working={transcript.busy || undefined}
 										currentUser={{ login: user, own: [user] }}

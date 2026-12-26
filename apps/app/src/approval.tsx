@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { Button, Code, Diff, patchFile, RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead } from "@ace/ui";
+import { Button, Code, Diff, patchFile, RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, RequestDetails } from "@ace/ui";
 
 import type { ApprovalCardView } from "./approval-card";
 import { host } from "./host";
@@ -89,10 +89,9 @@ export function ApprovalCard({ view, mayAnswer, owner, sending, error, answer, r
 					<p className="text-xs leading-relaxed whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{view.reason}</p>
 				)}
 				{view.note && <p className="text-xs text-muted-foreground">{view.note}</p>}
-				<details className="text-xs" open={view.partial || undefined}>
-					<summary className="cursor-pointer text-muted-foreground select-none">Details</summary>
-					<Code className={`${CODE} mt-1`} source={view.details} language="json" />
-				</details>
+				<RequestDetails open={view.partial}>
+					<Code className={CODE} source={view.details} language="json" />
+				</RequestDetails>
 			</RequestCardBody>
 			{!mayAnswer && (
 				<RequestCardFooter>

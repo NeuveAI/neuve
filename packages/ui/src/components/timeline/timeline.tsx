@@ -1349,6 +1349,7 @@ function useTimeline(
 	let seenFinalWorking = useRef<Set<string> | null>(null);
 	let point = useRef<{ x: number; y: number } | null>(null);
 	let suppress = useRef(false);
+	let pressed = useRef<Element | null>(null);
 	let timeline = useMemo(() => compile(events, working, unread), [events, working, unread]);
 	let [caughtUp, setCaughtUp] = useState(false);
 	let away = useMemo(
@@ -1511,6 +1512,7 @@ function useTimeline(
 
 		let target = e.target;
 		if (!(target instanceof Element)) return;
+		pressed.current = target.closest("button, summary");
 		let plan = target.closest<HTMLElement>("[data-plan-reference]");
 		if (plan && e.currentTarget.contains(plan) && onPlanOpen) {
 			e.preventDefault();
@@ -1561,6 +1563,11 @@ function useTimeline(
 		? Object.entries(avatars).map(([name, avatar]) => ({ name, avatar }))
 		: undefined);
 	let blocks = useBlockMap(timeline, labels, expanded, expandedResults, undefined, !!onPlanOpen);
+	// What opens under a pressed row must not carry that row out of view.
+	useLayoutEffect(() => {
+		if (pressed.current) scroll.current?.keep(pressed.current);
+		pressed.current = null;
+	}, [expanded, expandedResults]);
 	let requested = useRef<string | null>(null);
 	let resolved = useRef<string | null>(null);
 

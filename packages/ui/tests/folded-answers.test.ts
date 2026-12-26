@@ -1,18 +1,13 @@
+import "./canvas";
+
 import { expect, test } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
 
 import { itemHeight } from "../src/components/timeline/layout";
+import { tool as toolBlock } from "../src/components/blocks/tool";
 import { titleFor, type ToolData } from "../src/components/blocks/tool-layout";
 import { compile, type TimelineItem } from "../src/lib/timeline";
 import type { Event } from "../src/types";
-
-// Text is measured to lay it out; one width for every character is enough to say what fits.
-Object.assign(globalThis, {
-	OffscreenCanvas: class {
-		getContext() {
-			return { font: "", measureText: (text: string) => ({ width: text.length * 6 }) };
-		}
-	},
-});
 
 type TimelineGroup = Extract<TimelineItem, { kind: "group" }>;
 
@@ -61,4 +56,21 @@ test("a row holds every line of a command, with a mark where each one ends", () 
 	const row = { id: "t", name: "bash", args, status: "success" } as ToolData;
 	expect(titleFor(row)).toBe("bash cd /repo ↵ rm -rf dist ↵ bun run build");
 	expect(titleFor(row, ", ")).toBe("bash cd /repo, rm -rf dist, bun run build");
+});
+
+// Why: a runtime's raw input can be a screen long. Shown in an opened step, it pushes the command, the
+// answer and the result out of sight, so it takes one closed line until someone opens it.
+test("an opened step keeps each request's raw input closed, and as tall as it is once opened", () => {
+	const step = (lines: number, open: boolean) =>
+		toolBlock({
+			...{ id: "t", name: "bash", args: "ls", status: "success", result: "(no output)" },
+			requests: [1, 2].map(() => ({ answer: "Allowed by you", text: "ls", details: Array(lines).fill("raw").join("\n"), partial: false, open })),
+		}, true);
+	const height = (lines: number, open: boolean) => step(lines, open).measure(600).height;
+	expect(height(60, false)).toBe(height(1, false));
+	expect(height(60, true) - height(1, true)).toBe(2 * 59 * 20);
+	const closed = renderToStaticMarkup(step(60, false).render(600));
+	expect(closed.match(/<summary/g)).toHaveLength(2);
+	expect(closed).not.toContain("raw");
+	expect(renderToStaticMarkup(step(60, true).render(600))).toContain("raw");
 });

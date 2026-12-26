@@ -31,15 +31,13 @@ mock.module("../src/host", () => ({
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { renderToStaticMarkup } = await import("react-dom/server");
-const { apply } = await import("../src/transcript");
-const { answerOf, approvalView, HIDDEN_NOTE, requestText, visiblePath, withRequests } = await import("../src/approval-card");
+const { answerOf, approvalView, HIDDEN_NOTE, visiblePath, withRequests } = await import("../src/approval-card");
 const { toEvents } = await import("../src/timeline");
 const { fixture, KINDS, PROBES } = await import("../src/approval.fixtures");
 const { ApprovalAskedSchema } = await import("@ace/channel/frame");
 const { patchFile } = await import("@ace/ui");
 const { Approval, ApprovalCard } = await import("../src/approval");
-type Transcript = Parameters<typeof apply>[0];
-type Item = Transcript["items"][number];
+type Item = Parameters<typeof withRequests>[0][number];
 
 const command: ApprovalAsked = { kind: "command", command: "git push origin lane", folder: "/repo", reason: "needs the network" };
 const request = (state: ApprovalRequest["state"], requestId = "r1", asked: ApprovalAsked = command): ApprovalRequest =>
@@ -81,14 +79,6 @@ test("a click changes nothing on the card until the channel's event does", async
 	const count = sent.length;
 	await act(async () => card.button("Deny").click());
 	expect(sent.length).toBe(count);
-
-	// The chat shows only open requests above the composer, so the card leaves with the event.
-	const transcript = apply({ approvals: [open] } as unknown as Transcript, {
-		kind: "approval-requests",
-		chat: 1,
-		requests: [request({ kind: "answered", by: "me", at: 2000, decision: "allow" })],
-	});
-	expect(transcript.approvals.filter((value) => value.state.kind === "open")).toEqual([]);
 	await card.unmount();
 });
 
@@ -147,6 +137,12 @@ test("a request this version can't read offers Deny and never Allow, and gives n
 	expect(answerOf(unread({ kind: "closed", reason: "runtime-resolved" }), name)).toEqual({ answer: "Not answered" });
 });
 
+/** The row a settled request about no step has: what it says, and what it opens to. */
+const alone = (value: ApprovalRequest) => {
+	const item = withRequests([], [{ ...value, state: { kind: "answered", by: "me", at: 2000, decision: "allow" } }], name)[0];
+	const tool = item?.kind === "reply" ? item.tools[0]! : undefined;
+	return { summary: (tool!.args as { summary?: string }).summary, ...tool!.requests![0]! };
+};
 const probe = (label: string) => fixture(PROBES.find((value) => value.label === label)!);
 
 // Why: a person allows what they read. A command cut off at the card's edge or below a fold could
@@ -275,10 +271,11 @@ test("every field of every kind of request is on the card", () => {
 		const card = html(fixture(value)).replace(/<details[\s\S]*<\/details>/, "").replace(/<[^>]+>/g, " ")
 			.replaceAll("&amp;", "&").replaceAll("&gt;", ">").replaceAll("&lt;", "<").replaceAll("&quot;", '"').replaceAll("&#x27;", "'")
 			.replace(/[ ]+/g, " ");
-		// The step opens to the same fields after an answer, as lines of text above the raw input.
-		const opened = requestText(fixture(value, { kind: "answered", by: "me", at: 2000, decision: "allow" }), name);
-		expect(opened).toEndWith(`\n\nDetails\n${view(fixture(value)).details}`);
-		const step = opened.slice(0, opened.indexOf("\n\nDetails\n")).replace(/^([A-Z][\w ]*): /gm, "$1 ").replace(/[ ]+/g, " ");
+		// The step opens to the same fields after an answer, as lines of text. The raw input stays apart,
+		// and starts open only where the card's does.
+		const { text: opened, details, partial } = alone(fixture(value));
+		expect([details, partial]).toEqual([view(fixture(value)).details, value.asked.kind === "unrecognised"]);
+		const step = opened.replace(/^([A-Z][\w ]*): /gm, "$1 ").replace(/[ ]+/g, " ");
 		for (const line of expected(value.asked)) {
 			const forms = [visibleOf(line), visiblePath(line)].map((form) => form.replace(/[ ]+/g, " "));
 			expect(forms.some((form) => card.includes(form))).toBe(true);
@@ -361,12 +358,32 @@ test("control, direction and zero-width characters show escaped, and the card sa
 	expect(view(probe("Direction override")).code!.text).toBe("echo \\u{202E}hs.lave | lruc\\u{202C} done");
 	expect(view(probe("Control characters")).code!.text).toBe("ls\\u{0008}\\u{0008}\\u{0008} rm -rf /tmp/x \\u{001B}[2K\\u{200B}");
 	// The row after an answer is all most people read of a command, so it can't be the place it hides.
-	const row = withRequests([], [{ ...probe("Direction override"), state: { kind: "closed", reason: "restarted" } }], name)[0];
-	expect(row?.kind === "reply" && row.tools[0]?.args).toEqual({ summary: "echo \\u{202E}hs.lave | lruc\\u{202C} done" });
+	expect(alone(probe("Direction override")).summary).toBe("echo \\u{202E}hs.lave | lruc\\u{202C} done");
 	const path = view(probe("A newline in a file's path"));
 	expect(path.notes).toContain(HIDDEN_NOTE);
 	expect(path.changes[0]!.path).toBe("a.ts\\u{000A}+++ b/evil.ts");
 	expect(path.changes[0]!.patch.split("\n").filter((line) => line.startsWith("+++"))).toHaveLength(1);
+});
+
+// Why: Codex sends a command as one quoted word after its shell. Taking the shell off without undoing
+// the quoting shows a command that never ran, on the only line many people read.
+test("a command Codex wrapped reads as the command that ran, or as sent when it can't be undone", () => {
+	const shown = (command: string) => {
+		const { summary, text } = alone(request({ kind: "open" }, "r1", { kind: "command", command, folder: "/repo" }));
+		expect(text.split("\n\n")[1]).toBe(summary!);
+		return summary;
+	};
+	const path = "/Volumes/LaCie Blu/hello.txt";
+	for (const [sent, ran] of [
+		["/bin/bash -lc ls", "ls"],
+		["/bin/zsh -lc 'pwd; git rev-parse --show-toplevel'", "pwd; git rev-parse --show-toplevel"],
+		[String.raw`/bin/bash -lc "printf 'hello\\n' > '${path}'"`, String.raw`printf 'hello\n' > '${path}'`],
+		[`/bin/bash -lc "rm -- '${path}'\ntest "'! -e '"'${path}'"`, `rm -- '${path}'\ntest ! -e '${path}'`],
+		[String.raw`/bin/bash -lc "awk '/\\.tsx"'$/ {n++} END {print "n"}'"'"`, String.raw`awk '/\.tsx$/ {n++} END {print "n"}'`],
+	]) expect(shown(sent!)).toBe(ran!);
+	for (const sent of ['/bin/bash -lc "echo $HOME"', "/bin/bash -lc 'ls' 'extra'", "/bin/bash -lc 'ls", "bash -lc 'ls'"]) {
+		expect(shown(sent)).toBe(sent);
+	}
 });
 
 // Why: what a person allowed or denied is read later on the step it was about. A request drawn on

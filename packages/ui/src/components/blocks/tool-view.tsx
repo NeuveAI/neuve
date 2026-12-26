@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import type { Block } from "../../lib/block";
 import { cached, highlight } from "../../lib/highlighter";
 import { iconFor } from "../../lib/tool-icon";
 import { cn } from "../../lib/utils";
 import { Button } from "../../ui/button";
+import { RequestDetails } from "../requests/card";
 import { SMALL_CODE_FONT, SMALL_FONT, SMALL_LINE_HEIGHT } from "./constants";
 import { useToolContext } from "./tool-context";
 import {
@@ -392,4 +393,10 @@ function ToolDiffResult(
 	);
 }
 
-export { ToolView };
+/** A request's raw input under the same "Details" its card has; the timeline keeps whether it is open. */
+function ToolRequestDetails({ id, open, children }: { id: string; open: boolean; children: ReactNode }) {
+	let context = useToolContext();
+	return <RequestDetails open={open} onToggle={() => context?.toggleResult?.(id)}>{children}</RequestDetails>;
+}
+
+export { ToolRequestDetails, ToolView };

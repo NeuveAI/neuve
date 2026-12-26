@@ -32,7 +32,7 @@ export {
 	useLayoutRight,
 	type LayoutEdge,
 } from "./components/layout/layout";
-export { RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, StatePill } from "./components/requests/card";
+export { RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, RequestDetails, StatePill } from "./components/requests/card";
 export {
 	type QuestionDraft,
 	type QuestionItem,

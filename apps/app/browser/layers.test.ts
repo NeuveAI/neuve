@@ -267,4 +267,18 @@ describeAce("Ace's layers", (use) => {
 		await change(true);
 		await change(false);
 	}));
+
+	// The chat follows its end, so what opens under a row would carry it, and the focus, out of sight.
+	test("a step opened in the newest turn stays in view", use(async (page) => {
+		await page.press("button", "Channel other");
+		await page.text("Counted");
+		await page.size(HEIGHT);
+		for (const row of ["Worked for less than a second, ran 1 tool call", "Ran 1 command"]) await page.press("button", row);
+		await page.press("button", "bash seq 90");
+		await page.text("89");
+		await page.rest();
+		const { top, bottom } = await page.find("button", "bash seq 90");
+		expect(top).toBeGreaterThan(48);
+		expect(bottom).toBeLessThan(HEIGHT);
+	}));
 });

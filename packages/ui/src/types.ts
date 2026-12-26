@@ -45,7 +45,7 @@ export type Tool = {
 };
 
 export namespace Tool {
-	/** What became of a permission request, and everything it asked, as text ready to show. */
+	/** What became of a permission request and what it asked, as text ready to show. */
 	export type Request = {
 		/** Such as `Denied by you`, or `Not answered`. */
 		answer: string;
@@ -54,6 +54,10 @@ export namespace Tool {
 		/** When it was settled; absent when no time was stored. */
 		at?: string;
 		text: string;
+		/** The runtime's raw input. */
+		details: string;
+		/** The text can't say all that was asked, so the raw input starts open. */
+		partial: boolean;
 	};
 
 	export type Agent = {

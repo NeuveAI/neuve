@@ -17,7 +17,7 @@ import {
 	tool as toolBlock,
 } from "../blocks";
 import { fonts, parseSegments, VERSION } from "../blocks/parse";
-import { heightBelow, ROW_HEIGHT as TOOL_ROW_HEIGHT } from "../blocks/tool-layout";
+import { detailsId, heightBelow, ROW_HEIGHT as TOOL_ROW_HEIGHT } from "../blocks/tool-layout";
 import { SMALL_FONT } from "../blocks/constants";
 import { measureReactions } from "../reactions/measure";
 import { TURN_SUMMARY_CARD_GAP, turnSummaryHeight } from "../turn-summary/layout";
@@ -198,7 +198,10 @@ function tools(
 				args: t.args,
 				result: t.result,
 				images: t.images,
-				requests: t.requests,
+				requests: t.requests?.map((request, index) => ({
+					...request,
+					open: expandedResults.has(detailsId(t.id, index)) !== request.partial,
+				})),
 			},
 			expanded.has(t.id),
 			expandedResults.has(t.id),

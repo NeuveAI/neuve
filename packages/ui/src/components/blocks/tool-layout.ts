@@ -32,8 +32,12 @@ type ToolData = {
 	args?: string;
 	result?: string;
 	images?: string[];
-	requests?: Tool["requests"];
+	/** `open` is whether the request's raw input shows. */
+	requests?: (Tool.Request & { open: boolean })[];
 };
+
+/** The id a request's raw input opens and closes by. */
+const detailsId = (tool: string, index: number) => `${tool}:details:${index}`;
 
 /** The row's words for what became of its permission requests, each different answer once. */
 function answers(data: ToolData): string {
@@ -160,6 +164,7 @@ export {
 	agentPreview,
 	answers,
 	answersHeight,
+	detailsId,
 	failed,
 	heightBelow,
 	isSubagent,

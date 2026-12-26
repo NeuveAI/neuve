@@ -31,12 +31,14 @@ const run = async (command: string[], cwd: string) => {
  */
 const AT = Date.UTC(2026, 0, 1);
 const ask = (text: string): SeedItem => ({ author: "owner", text, at: new Date(AT).toISOString(), invoke: true });
-const answer = (text: string): SeedItem => ({
+type Said = Extract<SeedItem, { agent: unknown }>["agent"]["model"][number];
+type Content = Extract<Said, { role: "assistant" }>["content"];
+const said = (content: Content, stopReason: "stop" | "toolUse"): SeedItem => ({
 	agent: {
 		kind: "pi.assistant",
 		model: [{
 			role: "assistant",
-			content: [{ type: "text", text }],
+			content,
 			api: "faux",
 			provider: "faux",
 			model: "coder",
@@ -44,11 +46,23 @@ const answer = (text: string): SeedItem => ({
 				input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
 				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 			},
-			stopReason: "stop",
+			stopReason,
 			timestamp: AT,
 		}],
 	},
 });
+const answer = (text: string) => said([{ type: "text", text }], "stop");
+/** One command and what it printed. */
+const step = (command: string, text: string): SeedItem[] => [
+	said([{ type: "toolCall", id: "step", name: "bash", arguments: { command } }], "toolUse"),
+	{
+		agent: {
+			kind: "pi.tool-result",
+			model: [{ role: "toolResult", toolCallId: "step", toolName: "bash", content: [{ type: "text", text }], isError: false, timestamp: AT }],
+			data: { diagnostics: [] },
+		},
+	},
+];
 
 /** Turns in a long channel: more than one page of history, and far more than a screen shows. */
 export const LONG = 200;
@@ -60,11 +74,14 @@ const talk = (turns: number): SeedItem[] =>
 		answer(`Answer ${turn + 1}\n\n- one\n- two\n\n\`\`\`ts\nconst n = ${turn + 1}\n\`\`\``),
 	]).flat();
 
-const seed = (name: string, turns: number): Seed => ({
+/** A newest turn whose one step printed more than a window holds. */
+const PRINTED = [ask("Count"), ...step("seq 90", Array.from({ length: 90 }, (_, line) => `${line + 1}`).join("\n")), answer("Counted")];
+
+const seed = (name: string, turns: number, last: SeedItem[]): Seed => ({
 	format: "ace-seed",
 	version: 1,
 	name,
-	chats: [{ model: { provider: "faux", modelId: "coder" }, items: talk(turns) }],
+	chats: [{ model: { provider: "faux", modelId: "coder" }, items: [...talk(turns), ...last] }],
 });
 
 /** Models enough that their menu is taller than the window. */
@@ -100,7 +117,7 @@ export async function startAce(): Promise<Ace> {
 	writeFileSync(`${script}.cursor`, "0");
 	const seeds = [["long", LONG], ["short", 2], ["other", 2]].map(([name, turns]) => {
 		const file = join(root, `${name}.json`);
-		writeFileSync(file, JSON.stringify(seed(String(name), Number(turns))));
+		writeFileSync(file, JSON.stringify(seed(String(name), Number(turns), name === "other" ? PRINTED : [])));
 		return { name, file };
 	});
 	const environment = {

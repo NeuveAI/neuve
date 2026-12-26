@@ -63,9 +63,16 @@ function holdsHidden(value: unknown): boolean {
 	return false;
 }
 
-/** A command without the shell and quotes a runtime wraps it in. */
+/** Codex's way to write a command: its shell's path, then all of the command as one word in quoted pieces. */
+const WRAPPED = /^\/(?:\S*\/)?(?:ba|z)?sh -l?c ((?:[\w+./:@\]-]|'[^']*'|"(?:[^"\\$`]|\\["\\$`])*")+)$/;
+
+/** The command itself, without the shell Codex names before it; as sent when it can't be unwrapped exactly. */
 export function commandLine(command: string) {
-	return visible(command.replace(/^(?:\S*\/)?(?:ba|z)?sh -l?c (["']?)([^]*)\1$/, "$2"));
+	const word = WRAPPED.exec(command)?.[1];
+	return visible(
+		word?.replace(/'([^']*)'|"((?:[^"\\]|\\.)*)"/g, (_, single?: string, double?: string) => single ?? double!.replace(/\\(.)/g, "$1"))
+			?? command,
+	);
 }
 
 /** Files on one line, each name before its folder so a line cut to fit keeps the name. */
@@ -95,7 +102,7 @@ function closed(state: Extract<ApprovalRequest["state"], { kind: "closed" }>, na
  * What became of a request, or undefined while it is open. The time names its day unless that is
  * the day of `shown`. An unreadable request's stored reason is a placeholder, so it gives none.
  */
-export function answerOf(request: ApprovalRequest, name: Name, shown?: number): Omit<Step.Request, "text"> | undefined {
+export function answerOf(request: ApprovalRequest, name: Name, shown?: number): Pick<Step.Request, "answer" | "why" | "at"> | undefined {
 	const { state } = request;
 	if (state.kind === "open") return undefined;
 	const at = state.at === undefined ? {} : { at: recordTime(state.at, shown) };
@@ -266,19 +273,17 @@ function subject({ asked, unreadable }: ApprovalRequest): string | undefined {
 	}
 }
 
-/** A request in full, as the plain lines its step opens to. */
-export function requestText(request: ApprovalRequest, name: Name): string {
-	const view = approvalView(request);
+/** Every field of a request but its raw input, as the plain lines its step opens to. */
+function requestText(request: ApprovalRequest, view: ApprovalCardView, name: Name): string {
 	const settled = answerOf(request, name);
 	return [
 		[view.title, `Asked: ${recordTime(request.openedAt)}`, ...view.notes],
-		[view.code?.text],
+		[request.asked.kind === "command" && commandLine(request.asked.command)],
 		[...view.rows.map(({ key, value }) => `${key}: ${value}`), view.note],
 		...view.changes.map(({ kind, path, to, patch }) => [`${kind}: ${path}`, to && `Moved to: ${to}`, patch]),
 		[view.text],
 		[view.reason && `Reason: ${view.reason}`],
 		[settled && [settled.why ? `${settled.answer}: ${settled.why}` : settled.answer, settled.at].filter(Boolean).join(", ")],
-		["Details", view.details],
 	].map((lines) => lines.filter(Boolean).join("\n")).filter(Boolean).join("\n\n");
 }
 
@@ -291,7 +296,9 @@ export function withRequests(items: Item[], requests: ApprovalRequest[], name: N
 	const start = older ? items[0]?.at ?? Infinity : 0;
 	const shown = (request: ApprovalRequest, at: number): Step.Request[] => {
 		const answer = answerOf(request, name, at);
-		return answer ? [{ ...answer, text: requestText(request, name) }] : [];
+		if (!answer) return [];
+		const view = approvalView(request);
+		return [{ ...answer, text: requestText(request, view, name), details: view.details, partial: view.partial }];
 	};
 	const alone = new Set(requests.filter((request) => request.state.kind !== "open" && request.openedAt >= start));
 	const out = items.map((item): Item => {

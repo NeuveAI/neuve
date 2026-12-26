@@ -20,6 +20,8 @@ const QUIET = 200;
 type ScrollViewHandle = {
 	/** Scroll to the item at the given index. */
 	scrollTo: (index: number) => void;
+	/** Brings an element inside the view back into sight; if that scrolls, the view stops following its end. */
+	keep: (element: Element) => void;
 	/** The viewport element — useful for translating screen coordinates into canvas-relative ones. */
 	viewport(): HTMLDivElement | null;
 };
@@ -143,6 +145,13 @@ function ScrollView(
 		scrollTo(index: number) {
 			if (jump(index, true)) return;
 			if (!ready || !viewport.current) pending.current = index;
+		},
+		keep(element: Element) {
+			let from = viewport.current?.scrollTop;
+			element.scrollIntoView({ block: "nearest" });
+			if (viewport.current?.scrollTop === from) return;
+			pin.current = false;
+			project.current(false);
 		},
 		viewport() {
 			return viewport.current;
