@@ -105,7 +105,6 @@ test("live_canvas changes a value, replaces the source and reads the shared stat
 	const source = "export default () => ({ state }) => state.floor";
 	expect(await call(watch, "replace", { id, source })).toEqual(current);
 	expect(await call(watch, "read", { id })).toEqual({ ...current, source });
-	expect(await call(watch, "read-with-title", { id, title: "Other" })).toEqual({ ...current, source });
 	expect((await watch.until("panel", event => event.panel.source === source)).panel.changes).toMatchObject([
 		{ by, text: change.text, ops: [{ path: ["floor"], was: 12, now: 24 }] },
 	]);

@@ -64,7 +64,6 @@ export function canvasTool(point: (author: string, panel: string, part: string) 
 			async execute({ id, title, source, state, change }, api, context) {
 				const chat = api.conversationId;
 				const by = `agent@${chat}`;
-				if (id !== undefined && state !== undefined) return refuse("Use change to change a canvas's state.");
 				const text = await api.commit(async tx => {
 					if (id === undefined) {
 						if (!title || !source) return;
