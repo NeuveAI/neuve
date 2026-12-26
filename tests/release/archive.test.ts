@@ -350,7 +350,7 @@ describe.skipIf(!available)("the native release archive", () => {
     expect(license).toBe(await readFile(join(root, "LICENSE"), "utf8"));
     expect(license).toContain("Copyright (c) 2026 Neuve AI");
     expect(fullLicences(license)).toEqual(["MIT"]);
-    const diffs = join(notices, "apps/neuve-web/packages/diffs");
+    const diffs = join(notices, "packages/diffs");
     expect(
       fullLicences(await readFile(join(diffs, "LICENSE.md"), "utf8")),
     ).toContain("Apache-2.0");
@@ -418,6 +418,8 @@ describe.skipIf(!available)("the native release archive", () => {
     expect(notices.code).toBe(0);
     expect(notices.stdout).toContain("under the [MIT license](LICENSE)");
     expect(notices.stdout).toContain("| react |");
+    // The diff engine is compiled from this repository, and its license travels with every copy.
+    expect(notices.stdout).toContain("(packages/diffs/LICENSE.md)");
     expect(notices.stdout).toContain("| tailwindcss |");
     expect(
       members.some((member) => member.startsWith(`${NAME}/lib/neuve/ace/`)),

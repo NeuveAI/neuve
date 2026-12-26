@@ -1,3 +1,5 @@
+// Modified by Neuve AI in 2026: measure and render the fake instance separately. See NOTICE.md.
+
 import { expect, test } from 'bun:test';
 
 import { Virtualizer } from '../src/components/Virtualizer';
@@ -20,6 +22,7 @@ test('requestHeightReconcile reconciles instances the pass did not repaint', asy
     const instance = {
       // Never repaints inside a virtualizer pass, mirroring an instance whose
       // content landed via a direct render() call.
+      measureTop: () => {},
       onRender: () => false,
       reconcileHeights: () => {
         reconciles += 1;

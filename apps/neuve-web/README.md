@@ -2,11 +2,11 @@
 
 The web app holds the batch overview and the review desk for people. Install dependencies from the monorepo root with `bun install` and use Bun for JavaScript commands.
 
-| Path             | Holds                                               |
-| ---------------- | --------------------------------------------------- |
-| `apps/web`       | The TanStack Start app and its BFF (`src/server`)   |
-| `packages/ui`    | Screens, components, Storybook stories and fixtures |
-| `packages/diffs` | Diff rendering                                      |
+| Path                                           | Holds                                               |
+| ---------------------------------------------- | --------------------------------------------------- |
+| `apps/web`                                     | The TanStack Start app and its BFF (`src/server`)   |
+| `packages/ui`                                  | Screens, components, Storybook stories and fixtures |
+| [`../../packages/diffs`](../../packages/diffs) | Diff rendering                                      |
 
 Start it from the monorepo root:
 

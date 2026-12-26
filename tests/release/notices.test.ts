@@ -39,7 +39,7 @@ test("a licence counts only with its whole body: grant, conditions and disclaime
     fullLicences(mit.replace(/THE SOFTWARE IS PROVIDED[\s\S]*$/, "")),
   ).toEqual([]);
   const apache = await readFile(
-    join(root, "apps/neuve-web/packages/diffs/LICENSE.md"),
+    join(root, "packages/diffs/LICENSE.md"),
     "utf8",
   );
   expect(fullLicences(apache)).toContain("Apache-2.0");
@@ -70,7 +70,7 @@ const TRUNCATED: Record<string, string> = {
 test("a truncated licence matches no template: cut at the end, in the middle, or headings only", async () => {
   const mit = await readFile(join(root, "LICENSE"), "utf8");
   const apache = await readFile(
-    join(root, "apps/neuve-web/packages/diffs/LICENSE.md"),
+    join(root, "packages/diffs/LICENSE.md"),
     "utf8",
   );
   const lgpl = await readFile(
@@ -240,7 +240,7 @@ test("the index names Neuve's code as MIT, then each exception, and no row calls
     "Neuve's own code is under the MIT license in [LICENSE](LICENSE): the repository's root `LICENSE`, which a release archive carries beside this file in `share/neuve/notices/`.",
   );
   for (const exception of [
-    "`apps/neuve-web/packages/diffs/`, which stays under Apache-2.0, Neuve's changes included",
+    "`packages/diffs/`, which stays under Apache-2.0, Neuve's changes included",
     "JavaScriptCore and WebKit under LGPL-2",
   ])
     expect(index).toContain(exception);
@@ -262,7 +262,7 @@ test("the index names Neuve's code as MIT, then each exception, and no row calls
   const planted = {
     noticeOnly: asMit.replace(
       /\]\(([^)]*)LICENSE\)/,
-      "](apps/neuve-web/packages/diffs/NOTICE.md)",
+      "](packages/diffs/NOTICE.md)",
     ),
     missing: asMit.replace(/\]\(([^)]*)LICENSE\)/, "](nope/LICENSE)"),
     beside: asMit.replace(/ \|$/, " [also](LICENSE) |"),

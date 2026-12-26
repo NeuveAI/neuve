@@ -1,28 +1,19 @@
-import {
-	useCallback,
-	useEffect,
-	useEffectEvent,
-	useLayoutEffect,
-	useMemo,
-	useRef,
-	useState,
-} from "react";
-import { CodeView } from "@pierre/diffs/react";
-import type { CodeViewItem, CodeViewOptions } from "@pierre/diffs";
-import type { CodeViewHandle } from "@pierre/diffs/react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef } from "react";
+import { type FileDiffOptions, Virtualizer } from "@workspace/diffs";
+import { atom, type PrimitiveAtom, useAtom } from "jotai";
 
 import { cn } from "../../lib/utils";
 import { diffOptions, parseDiff } from "../../lib/highlighter";
 import { Button } from "../../ui/button";
 import { TooltipProvider } from "../../ui/tooltip";
 
+import { NumberedSource } from "../code/numbered-source";
 import { FileTree } from "../file-tree/file-tree";
 import { GitActionButton } from "../git-action";
 import { PrAction, ToolButton } from "./diff-actions";
+import { DiffCode } from "./diff-code";
 import { FileTreeShell } from "./diff-file-tree";
-import { same, selection } from "./selection";
 import type { DiffViewFile, DiffViewMode, DiffViewPr, DiffViewProps } from "./types";
-import type { Selection } from "./selection";
 import {
 	IconChevronRight,
 	IconCollapseVertical,
@@ -43,22 +34,17 @@ type Totals = {
 	fixed: boolean;
 };
 
-type Cache = {
-	item: CodeViewItem;
-	key: string;
-};
-
 type HeaderProps = {
 	active: boolean;
 	file: DiffViewFile;
 	open: boolean;
 	subtitle?: string;
-	/** Shown when the file is listed in more than one group, so its headers differ. */
-	group?: string;
+	/** Its group, shown when the file is listed in more than one, so its headers differ. */
+	label?: string;
 	onToggle: (file: DiffViewFile, open: boolean) => void;
 };
 
-const HEADER = 32;
+/** Lines drawn above and below the view, in pixels, so that a fast scroll meets no blank ones. */
 const BUFFER = 1600;
 
 /** One total per group, in the order groups first appear, so groups' counts never merge. */
@@ -100,17 +86,6 @@ function filesKey(files: DiffViewFile[]) {
 	return files.map(file => `${file.from ?? ""}->${id(file)}`).join("\0");
 }
 
-function stamp(file: DiffViewFile) {
-	return [
-		file.signature ?? (file.patch === undefined ? "missing" : `inline:${file.patch.length}`),
-		file.adds,
-		file.dels,
-		file.binary ? "binary" : "text",
-		file.pending ? "pending" : "ready",
-		file.error ?? "",
-	].join("\0");
-}
-
 function plural(count: number, one: string, many: string) {
 	return `${count.toLocaleString()} ${count === 1 ? one : many}`;
 }
@@ -140,15 +115,6 @@ function context(file: DiffViewFile, duplicates: Set<string>) {
 	if (duplicates.has(basename(file.file))) return dirname(file.file);
 }
 
-function hash(value: string) {
-	let hash = 0x811c9dc5;
-	for (let index = 0; index < value.length; index++) {
-		hash ^= value.charCodeAt(index);
-		hash = Math.imul(hash, 0x01000193);
-	}
-	return hash >>> 0;
-}
-
 function text(file: DiffViewFile) {
 	if (file.pending) return `Loading diff for ${file.file}...`;
 	if (file.error) return file.error;
@@ -156,30 +122,11 @@ function text(file: DiffViewFile) {
 	return "Invalid or empty patch.";
 }
 
-function option(view: DiffViewMode): CodeViewOptions<undefined> {
+function option(view: DiffViewMode): FileDiffOptions<undefined, undefined> {
 	let base = diffOptions(view);
 	return {
-		diffIndicators: base.diffIndicators,
-		diffStyle: view,
-		disableFileHeader: false,
-		expansionLineCount: base.expansionLineCount,
-		hunkSeparators: "line-info",
-		itemMetrics: {
-			diffHeaderHeight: HEADER,
-			hunkLineCount: 8,
-			lineHeight: 20,
-			paddingBottom: 0,
-			paddingTop: 0,
-			spacing: 0,
-		},
-		layout: {
-			gap: 0,
-			paddingBottom: 0,
-			paddingTop: 0,
-		},
+		...base,
 		overflow: "scroll",
-		stickyHeaders: true,
-		theme: base.theme,
 		unsafeCSS: `
 			${base.unsafeCSS ?? ""}
 
@@ -205,69 +152,8 @@ function option(view: DiffViewMode): CodeViewOptions<undefined> {
 				padding-block-start: 0;
 				padding-block-end: 0;
 			}
-
-			[data-diffs-header] {
-				block-size: ${HEADER}px;
-				min-block-size: ${HEADER}px;
-				max-block-size: ${HEADER}px;
-				padding-inline: 0;
-				overflow: hidden;
-				border-block-end: 0;
-				box-shadow: inset 0 -1px var(--border);
-			}
-
-			slot[name='header-custom']::slotted(*) {
-				block-size: 100%;
-				inline-size: 100%;
-			}
-
-			[data-diffs-header][data-sticky] {
-				background-color: color-mix(in oklch, var(--popover), transparent 4%);
-			}
 		`,
 	};
-}
-
-function item(file: DiffViewFile, open: boolean, cache: Map<string, Cache>): CodeViewItem {
-	let state = `${stamp(file)}\0${open ? "open" : "closed"}`;
-	let version = hash(state);
-	let key = `${id(file)}\0${version}`;
-	let cached = cache.get(id(file));
-	if (cached?.key === key) return cached.item;
-
-	let { patch } = file;
-	let parsed = fixed(file) || patch === undefined ? null : parseDiff(
-		patch,
-		file.oldFile && file.newFile ? { oldFile: file.oldFile, newFile: file.newFile } : undefined,
-	);
-	// Stamp a content-stable cacheKey so pierre's worker cache survives a
-	// scroll-release/re-create instead of re-highlighting (a visible flash).
-	if (parsed && !parsed.cacheKey) {
-		parsed.cacheKey = file.signature || `${id(file)}\0${patch?.length}`;
-	}
-	let next: CodeViewItem = parsed
-		? {
-			id: id(file),
-			type: "diff",
-			fileDiff: parsed,
-			version,
-			collapsed: !open,
-		}
-		: {
-			id: id(file),
-			type: "file",
-			file: {
-				name: file.file,
-				contents: text(file),
-				lang: "text",
-				cacheKey: key,
-			},
-			version,
-			collapsed: !open,
-		};
-
-	cache.set(id(file), { key, item: next });
-	return next;
 }
 
 function Header({
@@ -275,7 +161,7 @@ function Header({
 	file,
 	open,
 	subtitle,
-	group,
+	label,
 	onToggle,
 }: HeaderProps) {
 	let name = basename(file.file);
@@ -292,7 +178,7 @@ function Header({
 				type="button"
 				className="min-w-0 rounded-md text-left transition-[color] duration-150 ease-out motion-reduce:transition-none"
 				aria-expanded={fixed(file) ? undefined : open}
-				title={group ? `${subtitle ?? file.file} (${group})` : subtitle ?? file.file}
+				title={label ? `${subtitle ?? file.file} (${label})` : subtitle ?? file.file}
 				onClick={() => onToggle(file, open)}
 			>
 				<span className="flex min-w-0 items-baseline gap-3 text-xs font-medium">
@@ -315,7 +201,7 @@ function Header({
 							)
 							: null}
 					</span>
-					{group ? <span className="shrink-0 text-muted-foreground">{group}</span> : null}
+					{label ? <span className="shrink-0 text-muted-foreground">{label}</span> : null}
 					{fixed(file)
 						? <span className="shrink-0 text-muted-foreground">{file.note || "Binary"}</span>
 						: (
@@ -356,81 +242,83 @@ function Header({
 	);
 }
 
+type FileSectionProps = Omit<HeaderProps, "file"> & DiffViewFile & {
+	options: FileDiffOptions<undefined, undefined>;
+	virtualizer: Virtualizer;
+};
+
+/** One file: its header, which stays at the top while its lines scroll by, then its lines. The
+ *  file's fields are props of their own, so a file listed again unchanged isn't drawn again. */
+const FileSection = memo(function FileSection({
+	active,
+	open,
+	subtitle,
+	label,
+	onToggle,
+	options,
+	virtualizer,
+	...file
+}: FileSectionProps) {
+	let { patch } = file;
+	let diff = useMemo(() => patch === undefined ? null : parseDiff(patch), [patch]);
+	return (
+		<section className="isolate">
+			<div className="sticky top-0 z-1 h-8 overflow-hidden bg-[color-mix(in_oklch,var(--popover),transparent_4%)] shadow-[inset_0_-1px_var(--border)]">
+				<Header
+					active={active}
+					file={file}
+					open={open}
+					subtitle={subtitle}
+					label={label}
+					onToggle={onToggle}
+				/>
+			</div>
+			{!open
+				? null
+				: !diff
+				? <NumberedSource source={text(file)} className="bg-code font-mono text-xs/5" />
+				: diff.hunks.length
+				? <DiffCode file={diff} options={options} virtualizer={virtualizer} />
+				: null}
+		</section>
+	);
+});
+
 type Kept = {
-	tree: [boolean, (update: (open: boolean) => boolean) => void];
-	mode: [DiffViewMode, (mode: DiffViewMode) => void];
+	tree: PrimitiveAtom<boolean>;
+	mode: PrimitiveAtom<DiffViewMode>;
 };
 
 /** The content remounts when the file list changes, so view choices live out here. */
 function DiffView(props: DiffViewProps) {
 	let key = useMemo(() => filesKey(props.files), [props.files]);
-	let tree = useState(props.defaultFileTreeOpen ?? false);
-	let mode = useState<DiffViewMode>(props.defaultMode ?? "unified");
-	return <DiffViewContent key={key} {...props} kept={{ tree, mode }} />;
+	let kept = useMemo<Kept>(() => ({ tree: atom(false), mode: atom<DiffViewMode>("unified") }), []);
+	return <DiffViewContent key={key} {...props} kept={kept} />;
 }
 
 function useDiffView({
 	kept,
 	files,
-	base = "origin/main",
-	head = "Changes",
-	pr,
-	creatingPr,
-	preparingPr,
-	mode,
 	selected,
 	selectedKey,
 	onSelectedChange,
-	onModeChange,
-	onOpenPr,
-	onCreatePr,
-	onCreateDraftPr,
-	actions,
 	onFileOpen,
-	className,
 }: DiffViewProps & { kept: Kept }) {
-	let [navigation, setNavigation] = useState<
-		{ current: string; applied?: Selection; pending?: string; request?: Selection }
-	>(() => ({ current: files[0]?.file ?? "" }));
-	let { current } = navigation;
-	let [internalMode, setInternalMode] = kept.mode;
-	let [treeOpen, setTreeOpen] = kept.tree;
-	let [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
-	let code = useRef<CodeViewHandle<undefined>>(null);
-	let cache = useRef(new Map<string, Cache>());
+	let [current, setCurrent] = useAtom(useMemo(() => atom(files[0]?.file ?? ""), []));
+	let [collapsed, setCollapsed] = useAtom(useMemo(() => atom<ReadonlySet<string>>(new Set<string>()), []));
+	let [view, setView] = useAtom(kept.mode);
+	let [treeOpen, setTreeOpen] = useAtom(kept.tree);
+	let scroller = useRef<HTMLElement>(null);
+	// The file chosen here, until the parent passes it back as its selection.
+	let chosen = useRef<string>(undefined);
 
-	let names = useMemo(() => new Set(files.map(file => id(file))), [files]);
-	let external = useMemo(() => selection(names, selected, selectedKey), [
-		names,
-		selected,
-		selectedKey,
-	]);
-	// A selectedKey is a navigation intent, including re-opening an already selected file.
-	// Preserve user collapse actions when the parent acknowledges their selection.
-	if (!same(navigation.applied, external)) {
-		let request = external && !(navigation.pending === external.file && external.key === undefined)
-			? external
-			: undefined;
-		setNavigation({ current: external?.file ?? current, applied: external, request });
-		if (request) {
-			setCollapsed(previous => {
-				if (!previous.has(request.file)) return previous;
-				let next = new Set(previous);
-				next.delete(request.file);
-				return next;
-			});
-		}
-	}
-	let active = external
-		? external.file
-		: names.has(current)
-		? current
-		: files[0]?.file ?? "";
+	let paths = useMemo(() => files.map(id), [files]);
+	let index = useMemo(() => new Map(files.map(file => [id(file), file])), [files]);
+	let external = selected && index.has(selected) ? selected : undefined;
+	let active = external ?? (index.has(current) ? current : files[0]?.file ?? "");
 	let summary = useMemo(() => total(files), [files]);
 	let duplicates = useMemo(() => duplicateNames(files), [files]);
 	let repeated = useMemo(() => regrouped(files), [files]);
-	let index = useMemo(() => new Map(files.map(file => [id(file), file])), [files]);
-	let paths = useMemo(() => files.map(file => id(file)), [files]);
 	let decorations = useMemo(
 		() =>
 			new Map(
@@ -445,61 +333,61 @@ function useDiffView({
 			),
 		[files],
 	);
-	let view = mode ?? internalMode;
 	let options = useMemo(() => option(view), [view]);
 	let expandable = useMemo(() => files.filter(file => !fixed(file)), [files]);
 	let allExpanded = expandable.length > 0 && expandable.every(file => !collapsed.has(id(file)));
-	let snapshot = useMemo(() => {
-		let previous = new Map(cache.current);
-		let next = new Map<string, Cache>();
-		let items: CodeViewItem[] = [];
-		for (let file of files) {
-			let open = !fixed(file) && !collapsed.has(id(file));
-			let value = item(file, open, previous);
-			let hit = previous.get(id(file));
-			if (hit) next.set(id(file), hit);
-			items.push(value);
-		}
-		return { cache: next, items };
-	}, [collapsed, files]);
-	let { items } = snapshot;
-	useLayoutEffect(() => {
-		cache.current = snapshot.cache;
-	}, [snapshot]);
 
-	let scrollTo = useCallback((file: string) => {
+	let virtualizer = useMemo(() => new Virtualizer({ overscrollSize: BUFFER }), []);
+	let attach = useCallback((element: HTMLElement | null) => {
+		if (!element) return;
+		scroller.current = element;
+		virtualizer.setup(element);
+		return () => {
+			scroller.current = null;
+			virtualizer.cleanUp();
+		};
+	}, [virtualizer]);
+
+	/** Brings a file's header to the top: smoothly when it is near, at once when it is far. */
+	function scrollTo(file: string) {
 		requestAnimationFrame(() => {
-			code.current?.scrollTo({
-				type: "item",
-				id: file,
-				align: "start",
-				behavior: "smooth-auto",
-			});
+			let view = scroller.current;
+			let section = view?.firstElementChild?.children[paths.indexOf(file)];
+			if (!view || !section) return;
+			let distance = section.getBoundingClientRect().top - view.getBoundingClientRect().top;
+			let smooth = Math.abs(distance) <= view.clientHeight * 10
+				&& !matchMedia("(prefers-reduced-motion: reduce)").matches;
+			view.scrollBy({ top: distance, behavior: smooth ? "smooth" : "instant" });
 		});
-	}, []);
-
-	let select = useCallback((file: string) => {
-		setNavigation(previous => ({ ...previous, current: file, pending: file }));
-		onSelectedChange?.(file);
-	}, [onSelectedChange]);
-
-	let activate = useCallback((file: string, scroll = false) => {
-		select(file);
-		if (scroll) scrollTo(file);
-	}, [scrollTo, select]);
-
-	let load = useEffectEvent((file: string) => onFileOpen?.(index.get(file)!));
-	useEffect(() => {
-		if (!navigation.request) return;
-		// This requests lazy patch I/O for a navigation intent. Selection and expansion
-		// are already synchronized above; the callback does not return derived view data.
-		load(navigation.request.file);
-		scrollTo(navigation.request.file);
-	}, [navigation.request, scrollTo]);
-
-	function fileOpen(file: DiffViewFile) {
-		return !fixed(file) && !collapsed.has(id(file));
 	}
+
+	function select(file: string) {
+		setCurrent(file);
+		chosen.current = file;
+		onSelectedChange?.(file);
+	}
+
+	function choose(file: string) {
+		select(file);
+		scrollTo(file);
+	}
+
+	// A selectedKey is a navigation intent, including re-opening an already selected file.
+	// Preserve user collapse actions when the parent acknowledges their selection.
+	useLayoutEffect(() => {
+		let acknowledged = external !== undefined && external === chosen.current
+			&& selectedKey === undefined;
+		chosen.current = undefined;
+		if (external === undefined) return;
+		setCurrent(external);
+		if (acknowledged) return;
+		setCollapsed(previous => {
+			let next = new Set(previous);
+			return next.delete(external) ? next : previous;
+		});
+		onFileOpen?.(index.get(external)!);
+		scrollTo(external);
+	}, [external, selectedKey]);
 
 	function toggleFile(file: DiffViewFile, open: boolean) {
 		select(id(file));
@@ -513,56 +401,22 @@ function useDiffView({
 		});
 	}
 
-	function toggleMode() {
-		let next: DiffViewMode = view === "unified" ? "split" : "unified";
-		setInternalMode(next);
-		onModeChange?.(next);
-	}
+	// Sections keep one handler, so a parent drawn again doesn't draw them all.
+	let toggle = useRef(toggleFile);
+	useLayoutEffect(() => {
+		toggle.current = toggleFile;
+	});
+	let onToggle = useCallback<HeaderProps["onToggle"]>((file, open) => toggle.current(file, open), []);
 
 	function toggleAll() {
 		if (!allExpanded) { for (let file of expandable) onFileOpen?.(file); }
 		setCollapsed(allExpanded ? new Set(expandable.map(id)) : new Set());
 	}
 
-	let header = (item: CodeViewItem) => {
-		let file = index.get(item.id);
-		if (!file) return null;
-		let open = fileOpen(file);
-		return (
-			<Header
-				active={item.id === active}
-				file={file}
-				open={open}
-				subtitle={context(file, duplicates)}
-				group={repeated.has(file.file) ? file.group : undefined}
-				onToggle={toggleFile}
-			/>
-		);
-	};
-
-	useLayoutEffect(() => {
-		let view = code.current?.getInstance();
-		if (!view || view.config.overscrollSize === BUFFER) return;
-		// Keep fast momentum scrolls inside CodeView's rendered window.
-		view.config.overscrollSize = BUFFER;
-		view.render(true);
-	}, []);
-
 	return {
-		files,
-		base,
-		head,
-		pr,
-		creatingPr,
-		preparingPr,
-		onOpenPr,
-		onCreatePr,
-		onCreateDraftPr,
-		actions,
-		className,
 		summary,
 		view,
-		toggleMode,
+		toggleMode: () => setView(view === "unified" ? "split" : "unified"),
 		allExpanded,
 		toggleAll,
 		expandable,
@@ -570,28 +424,38 @@ function useDiffView({
 		setTreeOpen,
 		paths,
 		active,
-		activate,
+		choose,
 		decorations,
-		code,
-		items,
-		options,
-		header,
+		attach,
+		sections: files.map(file => (
+			<FileSection
+				key={id(file)}
+				{...file}
+				active={id(file) === active}
+				open={!fixed(file) && !collapsed.has(id(file))}
+				subtitle={context(file, duplicates)}
+				label={repeated.has(file.file) ? file.group : undefined}
+				onToggle={onToggle}
+				options={options}
+				virtualizer={virtualizer}
+			/>
+		)),
 	};
 }
 
 function DiffViewContent(props: DiffViewProps & { kept: Kept }) {
 	let {
 		files,
-		base,
-		head,
+		base = "origin/main",
+		head = "Changes",
 		pr,
 		creatingPr,
-		preparingPr,
-		onOpenPr,
 		onCreatePr,
 		onCreateDraftPr,
 		actions,
 		className,
+	} = props;
+	let {
 		summary,
 		view,
 		toggleMode,
@@ -602,12 +466,10 @@ function DiffViewContent(props: DiffViewProps & { kept: Kept }) {
 		setTreeOpen,
 		paths,
 		active,
-		activate,
+		choose,
 		decorations,
-		code,
-		items,
-		options,
-		header,
+		attach,
+		sections,
 	} = useDiffView(props);
 	if (files.length === 0) {
 		return (
@@ -670,8 +532,6 @@ function DiffViewContent(props: DiffViewProps & { kept: Kept }) {
 						<PrAction
 							pr={pr}
 							creatingPr={creatingPr}
-							preparingPr={preparingPr}
-							onOpenPr={onOpenPr}
 							onCreatePr={onCreatePr}
 							onCreateDraftPr={onCreateDraftPr}
 						/>
@@ -716,13 +576,12 @@ function DiffViewContent(props: DiffViewProps & { kept: Kept }) {
 				)}
 			>
 				<main className="min-h-0 min-w-0 overflow-hidden scheme-light dark:scheme-dark">
-					<CodeView
-						ref={code}
-						items={items}
-						options={options}
-						renderCustomHeader={header}
-						className="h-full w-full overflow-x-hidden overflow-y-auto overscroll-contain outline-none"
-					/>
+					<div
+						ref={attach}
+						className="h-full w-full overflow-x-hidden overflow-y-auto overscroll-contain"
+					>
+						<div>{sections}</div>
+					</div>
 				</main>
 
 				<FileTreeShell open={treeOpen}>
@@ -733,7 +592,7 @@ function DiffViewContent(props: DiffViewProps & { kept: Kept }) {
 								selected={active}
 								expand="all"
 								decorations={decorations}
-								onSelect={file => activate(file, true)}
+								onSelect={choose}
 							/>
 						)
 						: null}

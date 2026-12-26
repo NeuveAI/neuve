@@ -1,17 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
-import type { FileDiffMetadata } from "@pierre/diffs";
-import { FileDiff } from "@pierre/diffs/react";
+import { useMemo } from "react";
+import type { FileDiffMetadata } from "@workspace/diffs";
 
-import {
-	cachedDiff,
-	type DiffContents,
-	diffOptions,
-	type DiffOptionsOverride,
-	type DiffStyle,
-	highlightDiff,
-	parseDiff,
-} from "../../lib/highlighter";
+import { diffOptions, type DiffOptionsOverride, parseDiff } from "../../lib/highlighter";
 import { cn } from "../../lib/utils";
+import { DiffCode } from "./diff-code";
 
 type DiffProps = {
 	/** Unified-diff patch text for a single file. */
@@ -20,16 +12,10 @@ type DiffProps = {
 	streaming?: boolean;
 	height?: number;
 	file?: FileDiffMetadata | null;
-	oldFile?: DiffContents["oldFile"];
-	newFile?: DiffContents["newFile"];
-	view?: DiffStyle;
-	virtualized?: boolean;
 	hunkSeparators?: DiffOptionsOverride["hunkSeparators"];
 	/** `wrap` breaks long lines instead of scrolling them. */
 	overflow?: DiffOptionsOverride["overflow"];
 };
-
-const PRERENDER_LINE_LIMIT = 1200;
 
 function metadataText(file: FileDiffMetadata) {
 	if (file.type === "rename-pure") {
@@ -40,85 +26,25 @@ function metadataText(file: FileDiffMetadata) {
 	return "Only file metadata changed";
 }
 
-function useDiff(
-	{
-		patch,
-		file,
-		oldFile,
-		newFile,
-		view = "unified",
-		virtualized = false,
-		hunkSeparators,
-		overflow,
-		streaming,
-	}: DiffProps,
-) {
-	let parsed = useMemo(
-		() => file === undefined ? parseDiff(patch, { oldFile, newFile }) : file,
-		[file, newFile, oldFile, patch],
-	);
-	let lines = parsed ? (view === "split" ? parsed.splitLineCount : parsed.unifiedLineCount) : 0;
-	let metadata = parsed && parsed.hunks.length === 0 ? metadataText(parsed) : undefined;
-	let prerender = !virtualized || lines <= PRERENDER_LINE_LIMIT;
-	let overrides = useMemo(
-		() => hunkSeparators || overflow ? { hunkSeparators, overflow } : undefined,
-		[hunkSeparators, overflow],
-	);
-	let key = parsed?.cacheKey ?? patch;
-	let cacheKey = `${key}\0${view}\0${hunkSeparators ?? ""}\0${overflow ?? ""}`;
-	let [state, setState] = useState<{ key: string; html: string } | null>(() => {
-		if (streaming || !prerender || metadata) return null;
-		let html = cachedDiff(patch, view, parsed, overrides);
-		return html ? { key: cacheKey, html } : null;
-	});
-
-	useEffect(() => {
-		if (!parsed || metadata || streaming || !prerender) return;
-		let cancelled = false;
-		highlightDiff(patch, parsed, view, overrides).then(html => {
-			if (!cancelled) setState({ key: cacheKey, html });
-		});
-		return () => {
-			cancelled = true;
-		};
-	}, [cacheKey, patch, streaming, parsed, metadata, view, prerender, overrides]);
-	let cached = !streaming && !metadata && prerender && state?.key !== cacheKey
-		? cachedDiff(patch, view, parsed, overrides)
-		: undefined;
-
-	return {
-		parsed,
-		metadata,
-		overrides,
-		html: prerender && state?.key === cacheKey ? state.html : cached,
-	};
-}
-
-/** Standalone diff viewer backed by @pierre/diffs. */
+/** Standalone viewer for one file's patch. */
 function Diff({
 	patch,
 	className,
 	streaming = false,
 	height,
 	file,
-	oldFile,
-	newFile,
-	view = "unified",
-	virtualized = false,
 	hunkSeparators,
 	overflow,
 }: DiffProps) {
-	let { parsed, metadata, overrides, html } = useDiff({
-		patch,
-		file,
-		oldFile,
-		newFile,
-		view,
-		virtualized,
-		hunkSeparators,
-		overflow,
-		streaming,
-	});
+	let parsed = useMemo(() => file === undefined ? parseDiff(patch) : file, [file, patch]);
+	let options = useMemo(
+		() =>
+			diffOptions("unified", {
+				...(hunkSeparators && { hunkSeparators }),
+				...(overflow && { overflow }),
+			}),
+		[hunkSeparators, overflow],
+	);
 
 	if (streaming) {
 		return (
@@ -155,7 +81,7 @@ function Diff({
 		);
 	}
 
-	if (metadata) {
+	if (parsed.hunks.length === 0) {
 		return (
 			<div
 				className={cn(
@@ -170,25 +96,20 @@ function Diff({
 					boxSizing: "border-box",
 				}}
 			>
-				{metadata}
+				{metadataText(parsed)}
 			</div>
 		);
 	}
 
 	return (
-		<FileDiff
-			fileDiff={parsed}
-			className={cn(
-				"rounded-lg border border-border overflow-hidden scheme-light dark:scheme-dark",
-				className,
-			)}
+		<DiffCode
+			file={parsed}
+			options={options}
+			className={cn("rounded-lg border border-border overflow-hidden", className)}
 			style={{
 				blockSize: height,
 				boxSizing: "border-box",
-				overflow: "hidden",
 			}}
-			options={diffOptions(view, overrides)}
-			prerenderedHTML={html}
 		/>
 	);
 }

@@ -269,7 +269,7 @@ These principles come from the user's directions across six rounds. Each row giv
 | **Quiet until wanted** | Controls the reader rarely needs stay discreet and are toggled into view. For example, the delivery dial is a four-tick glyph in the unit title rather than a permanent row. | "the delivery dial being always shown is a bit of a waste and noise. maybe we need something that is more discrete at first and then toggled into view" (10-15) |
 | **Read-only reads as read-only** | Read-only units use a more muted palette, and still come with their surrounding context. | "the read-only design needs to be clearer visually that is read-only with a more muted color palette" (10-03) |
 | **Flat and calm** | No gradients, and no coloured edge rails to signal state. Use a tone shift, a full focus ring for keyboard, or a label. | Standing rules since round 2 ([round-2.md](changes/round-2.md#rules-that-still-apply)) |
-| **Best-in-class diff** | The diff is the heart of the desk. It builds on Pierre's diff work (our fork lives in `apps/neuve-web/packages/diffs`), with GitHub-grade affordances such as sticky file headers and drag-to-select line ranges. | "At heart I want us to use best in class code diff visualization" (10-03) · "there's no way to do line ranges...clicking and dragging similar to github" (10-03) |
+| **Best-in-class diff** | The diff is the heart of the desk. It builds on Pierre's diff work (our fork lives in `packages/diffs`), with GitHub-grade affordances such as sticky file headers and drag-to-select line ranges. | "At heart I want us to use best in class code diff visualization" (10-03) · "there's no way to do line ranges...clicking and dragging similar to github" (10-03) |
 
 ### The user's editing directions
 

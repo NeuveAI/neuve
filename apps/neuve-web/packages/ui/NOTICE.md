@@ -34,8 +34,8 @@ These are installed from npm, not copied. Distributed bundles must carry their n
 | `lucide-react`                                                               | ISC; portions © Cole Bemis (Feather, MIT) |
 | `@fontsource-variable/geist`, `@fontsource-variable/geist-mono` (font files) | OFL-1.1                                   |
 
-The workspace dependency `@workspace/diffs` keeps its own Apache-2.0 [license](../diffs/LICENSE.md)
-and [notice](../diffs/NOTICE.md). That notice records the copied source and the modifications.
+The workspace dependency `@workspace/diffs` keeps its own Apache-2.0 [license](../../../../packages/diffs/LICENSE.md)
+and [notice](../../../../packages/diffs/NOTICE.md). That notice records the copied source and the modifications.
 
 All other runtime dependencies in [package.json](package.json) are MIT. Tailwind CSS is also MIT. It is
 a development dependency, but `src/styles/globals.css` imports its CSS. The remaining development

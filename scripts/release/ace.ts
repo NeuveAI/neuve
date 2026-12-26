@@ -31,10 +31,6 @@ export const writeAceMetadata = async (input: {
         input.root,
         "apps/desktop/licenses/electrobun.txt",
       ),
-      "@pierre/theming@0.0.1": join(
-        input.root,
-        "apps/desktop/licenses/apache-2.0.txt",
-      ),
     },
   });
   await copyFile(

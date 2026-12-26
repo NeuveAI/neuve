@@ -20,7 +20,7 @@ commit above, plus four files from upstream `apps/demo/src/mocks/` mapped to
 upstream, so they carry no added notice. `LICENSE.md` is also byte-identical.
 Generated files and installed dependencies are outside this inventory.
 
-The comparison found 138 identical files, 46 modified files, 8 files added
+The comparison found 134 identical files, 50 modified files, 8 files added
 by Neuve and 227 upstream files omitted from this copy. Two of the omitted
 test files continue, cut down to the cases the review desk runs, under new
 names: `test/editorWorkerPool.test.ts` as `test/workerDiffRendering.test.ts`
@@ -41,7 +41,8 @@ Existing upstream attribution and license text remain unchanged.
 | `README.md`                                         | Document the fork and workspace commands.                                                                                                                  |
 | `package.json`                                      | Adapt workspace exports, dependencies and scripts.                                                                                                         |
 | `src/components/FileDiff.ts`                        | Add overlay annotations, presentation controls and skeleton rows; remove the code editor integration and the merge conflict check.                         |
-| `src/components/VirtualizedFileDiff.ts`             | Position overlay annotations in virtualized diffs; remove the code editor and CodeView integration and the members only CodeView read.                     |
+| `src/components/VirtualizedFileDiff.ts`             | Position overlay annotations; read positions together; remove the code editor and CodeView integration and the members only CodeView read.                 |
+| `src/components/Virtualizer.ts`                     | Read every position before any render; draw changed instances in the current window.                                                                       |
 | `src/components/VirtulizerDevelopment.d.ts`         | Remove the CodeView instance type.                                                                                                                         |
 | `src/components/web-components.ts`                  | Add a placeholder slot before rendering.                                                                                                                   |
 | `src/constants.ts`                                  | Remove the CodeView layout, scroll and file metrics defaults.                                                                                              |
@@ -50,6 +51,7 @@ Existing upstream attribution and license text remain unchanged.
 | `src/highlighter/shared_highlighter.ts`             | Handle disposal during highlighter loading.                                                                                                                |
 | `src/index.ts`                                      | Export the annotation overlay manager; remove the code editor integration.                                                                                 |
 | `src/managers/InteractionManager.ts`                | Add accessible expansion, commentable lines and controlled keyboard selection; remove the code editor integration.                                         |
+| `src/managers/ResizeManager.ts`                     | Expose the observed line number width.                                                                                                                     |
 | `src/renderers/DiffHunksRenderer.ts`                | Add ranged review gutters, folds and gap controls; remove the code editor integration.                                                                     |
 | `src/style.css`                                     | Style overlays, skeletons and ranged review rows; remove the code editor active-line and merge conflict rules.                                             |
 | `src/types.ts`                                      | Add overlay annotation and ranged review options; remove the code editor and CodeView types.                                                               |
@@ -70,7 +72,9 @@ Existing upstream attribution and license text remain unchanged.
 | `test/InteractionManager.gutterUtility.test.ts`     | Remove the code editor active-line tests.                                                                                                                  |
 | `test/README.md`                                    | Remove the sections about the code editor, CodeView, merge conflicts, SSR and shiki-stream.                                                                |
 | `test/VirtualizedFileDiff.partialHydration.test.ts` | Remove the code editor and CodeView tests; lay out through render() now that the CodeView layout pass is removed, except one case that uses prepareLayout. |
+| `test/VirtualizedFileDiff.setVisibility.test.ts`    | Measure the position before the replacement.                                                                                                               |
 | `test/Virtualizer.offscreenPlaceholder.test.ts`     | Remove the VirtualizedFile and code editor prediction cases.                                                                                               |
+| `test/Virtualizer.reconcileQueue.test.ts`           | Measure and render the fake instance separately.                                                                                                           |
 | `test/WorkerPoolManager.test.ts`                    | Register custom languages through RegisteredCustomLanguages now that registerCustomLanguage is removed.                                                    |
 | `test/domHarness.ts`                                | Remove the CodeView helpers and platform detection reset.                                                                                                  |
 | `test/hydration.test.ts`                            | Remove the File, VirtualizedFile and UnresolvedFile cases.                                                                                                 |
@@ -104,11 +108,11 @@ headers to them.
 
 ## What was removed
 
-The following 227 upstream files are omitted. Neuve's React binding lives in
-`packages/ui` and keeps its state in jotai; this copy keeps the vanilla DOM
+The following 227 upstream files are omitted. Neuve's React bindings live in
+`apps/neuve-web/packages/ui` and `packages/ui` and keep their state in jotai; this copy keeps the vanilla DOM
 and web component implementation. The build uses Bun rather than the
 upstream pnpm, moon and tsdown setup. The copy also keeps only what the
-review desk runs: `FileDiff`, `VirtualizedFileDiff`, `Virtualizer`, the
+review desk and Ace run: `FileDiff`, `VirtualizedFileDiff`, `Virtualizer`, the
 patch and file parsers, the highlighter and its worker pool. Upstream's code
 editor, multi-file `CodeView`, single-file `File` and `VirtualizedFile`
 viewers, merge-conflict tooling, streaming tokenizer and their tests are

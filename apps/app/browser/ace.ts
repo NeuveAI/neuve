@@ -73,6 +73,8 @@ const MODELS = ["coder", ...Array.from({ length: 40 }, (_, index) => `model-${in
 export interface Ace {
 	/** The address that signs a browser in at the project. */
 	readonly url: string;
+	/** The folder its channels work in: a Git repository with one empty commit. */
+	readonly project: string;
 	/** Adds one piece to the reply that is streaming; `null` ends it. */
 	readonly reply: (piece: string | null) => void;
 	readonly stop: () => Promise<void>;
@@ -145,6 +147,7 @@ export async function startAce(): Promise<Ace> {
 	const release = owned.move();
 	return {
 		url: `${url}#token=${token}`,
+		project,
 		reply: (piece) => appendFileSync(replies, `${JSON.stringify(piece)}\n`),
 		stop: () => release.disposeAsync(),
 	};

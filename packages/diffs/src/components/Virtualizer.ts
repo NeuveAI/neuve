@@ -1,3 +1,4 @@
+// Modified by Neuve AI in 2026: read every position before any render; draw changed instances in the current window. See NOTICE.md.
 import {
   dequeueRender,
   queueRender,
@@ -7,7 +8,9 @@ import { areVirtualWindowSpecsEqual } from '../utils/areVirtualWindowSpecsEqual'
 import { createWindowFromScrollPosition } from '../utils/createWindowFromScrollPosition';
 
 interface SubscribedInstance {
-  onRender(dirty: boolean): boolean;
+  /** Reads where the instance is. Called for every instance before any is rendered. */
+  measureTop(): void;
+  onRender(): boolean;
   reconcileHeights(): boolean;
   setVisibility(visible: boolean): void;
 }
@@ -352,43 +355,47 @@ export class Virtualizer {
     const wrapperDirty = this.heightDirty || this.scrollHeightDirty;
     let instancesHaveChanged = this.instancesChanged.size > 0;
 
-    // If we got an emitted update from a bunch of instances, we should skip
-    // the window check first and attempt to render with existing logic first
-    // and then queue up a corrected render after
-    if (this.instancesChanged.size === 0) {
-      const windowSpecs = createWindowFromScrollPosition({
-        scrollTop: this.getScrollTop(),
-        height: this.getHeight(),
-        scrollHeight: this.getScrollHeight(),
-        overscrollSize: this.config.overscrollSize,
-      });
-      if (
-        !wrapperDirty &&
-        areVirtualWindowSpecsEqual(this.windowSpecs, windowSpecs) &&
-        this.renderedObservers === this.observers.size &&
-        !this.visibleInstancesDirty &&
-        this.reconcileQueue.size === 0
-      ) {
-        return;
-      }
-      this.windowSpecs = windowSpecs;
+    // NEUVE FORK: a changed instance can move every other one, so the window is
+    // worked out afresh, or this pass would draw the lines of the old one.
+    const windowSpecs = createWindowFromScrollPosition({
+      scrollTop: this.getScrollTop(),
+      height: this.getHeight(),
+      scrollHeight: this.getScrollHeight(),
+      overscrollSize: this.config.overscrollSize,
+    });
+    if (
+      !instancesHaveChanged &&
+      !wrapperDirty &&
+      areVirtualWindowSpecsEqual(this.windowSpecs, windowSpecs) &&
+      this.renderedObservers === this.observers.size &&
+      !this.visibleInstancesDirty &&
+      this.reconcileQueue.size === 0
+    ) {
+      return;
     }
+    this.windowSpecs = windowSpecs;
     this.visibleInstancesDirty = false;
     this.renderedObservers = this.observers.size;
     const anchor = this.getScrollAnchor(this.height);
     const updatedInstances = new Set<SubscribedInstance>();
     // NOTE(amadeus): If the wrapper is dirty, we need to force every component
     // to re-render
-    for (const instance of wrapperDirty
-      ? this.observers.values()
-      : this.visibleInstances.values()) {
-      if (instance.onRender(wrapperDirty)) {
+    const instances = wrapperDirty ? this.observers : this.visibleInstances;
+    // NEUVE FORK: a render changes the DOM, so a position read after one makes
+    // the browser lay the page out again. Every position is read first.
+    if (wrapperDirty) {
+      for (const instance of instances.values()) {
+        instance.measureTop();
+      }
+    }
+    for (const instance of instances.values()) {
+      if (instance.onRender()) {
         updatedInstances.add(instance);
       }
     }
     for (const instance of this.instancesChanged) {
       if (updatedInstances.has(instance)) continue;
-      if (instance.onRender(wrapperDirty)) {
+      if (instance.onRender()) {
         updatedInstances.add(instance);
       }
     }
