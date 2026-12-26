@@ -27,7 +27,7 @@ function Toaster({
 					toast: "group toast bg-popover text-popover-foreground shadow-popover",
 					title: "text-sm font-medium",
 					// Errors from services can be whole pages; the host log keeps the full text.
-					description: "line-clamp-12 text-xs wrap-anywhere whitespace-pre-line select-text text-popover-foreground!",
+					description: "line-clamp-6 text-xs wrap-anywhere whitespace-pre-line select-text text-popover-foreground!",
 					actionButton: "bg-primary text-primary-foreground text-xs font-medium",
 					cancelButton: "bg-secondary text-secondary-foreground text-xs font-medium",
 					closeButton: "bg-popover text-popover-foreground shadow-surface",

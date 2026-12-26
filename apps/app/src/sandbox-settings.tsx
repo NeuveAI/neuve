@@ -73,7 +73,7 @@ const worktrees: Words = {
 	title: "Worktrees",
 	one: "worktree",
 	many: "worktrees",
-	purge: "Uncommitted changes in worktrees are saved in the project first. They return when a chat next uses that worktree, unless its branch has moved on. A worktree is kept if its changes can't be saved or it holds another Git repository, such as a downloaded dependency. Branches stay. Ignored files and caches are lost.",
+	purge: "Uncommitted changes in worktrees are saved in the project first. They return when a chat next uses that worktree, unless its branch has moved on. A worktree is kept if its changes can't be saved, and may be kept if it holds another Git repository, such as a downloaded dependency. Branches stay. Ignored files and caches are lost.",
 };
 
 const count = (value: number, { one, many }: Words) => `${value} ${value === 1 ? one : many}`;
@@ -500,7 +500,7 @@ function Manage({ stores, state, offline }: {
 						<DialogDescription className="text-foreground">
 							Prune removes only items with no unsaved changes or commits. Purge saves those in the project
 							first, then removes the items too. Branches stay. Both delete ignored files and caches, and
-							a sandbox's files outside the project. A worktree that holds another Git repository is kept.
+							a sandbox's files outside the project. A worktree that holds another Git repository may be kept.
 						</DialogDescription>
 					</DialogHeader>
 					<div className="flex max-h-96 min-h-32 flex-col gap-3 overflow-y-auto rounded-md border border-border p-1">
