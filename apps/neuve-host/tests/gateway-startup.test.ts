@@ -89,6 +89,7 @@ for (const mode of ["tls-dynamic", "tls-high", "tls-collision"]) {
 			const tlsPort = Number(address.port);
 			if (hostPort === 0) expect(ready.ownerPort).toBeGreaterThan(0);
 			else expect(ready.ownerPort).toBe(hostPort);
+			expect(ready.webPort).toBe(tlsPort);
 			expect(tlsPort).toBeGreaterThan(0);
 			expect(tlsPort).toBeLessThanOrEqual(65_535);
 			const url = `https://[::1]:${tlsPort}`;

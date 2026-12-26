@@ -271,9 +271,9 @@ describeAce("Ace's layers", (use, ace) => {
 	// The chat follows its end, so what opens under a row would carry it, and the focus, out of sight.
 	test("a step opened in the newest turn stays in view", use(async (page) => {
 		await page.press("button", "Channel other");
-		await page.text("Counted");
+		await page.text("Edited them");
 		await page.size(HEIGHT);
-		for (const row of ["Worked for less than a second, ran 1 tool call", "Ran 1 command"]) await page.press("button", row);
+		for (const row of ["Worked for less than a second, ran 31 tool calls", "Ran 1 command"]) await page.press("button", row);
 		await page.press("button", "bash seq 90");
 		await page.text("89");
 		await page.rest();
@@ -305,8 +305,8 @@ describeAce("Ace's layers", (use, ace) => {
 		};
 		const lines = (word: string) => Array.from({ length: 60 }, (_, line) => `${word}${line + 1}\n\n`).join("");
 		await page.press("button", "Channel other");
-		await page.text("Counted");
-		for (const row of ["Worked for less than a second, ran 1 tool call", "Ran 1 command", "bash seq 90"]) await page.press("button", row);
+		await page.text("Edited them");
+		for (const row of ["Worked for less than a second, ran 31 tool calls", "Ran 1 command", "bash seq 90"]) await page.press("button", row);
 		await page.rest();
 
 		await write("mine");

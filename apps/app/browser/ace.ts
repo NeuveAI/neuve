@@ -31,9 +31,8 @@ const run = async (command: string[], cwd: string) => {
  */
 const AT = Date.UTC(2026, 0, 1);
 const ask = (text: string): SeedItem => ({ author: "owner", text, at: new Date(AT).toISOString(), invoke: true });
-type Said = Extract<SeedItem, { agent: unknown }>["agent"]["model"][number];
-type Content = Extract<Said, { role: "assistant" }>["content"];
-const said = (content: Content, stopReason: "stop" | "toolUse"): SeedItem => ({
+type Reply = Extract<Extract<SeedItem, { agent: unknown }>["agent"]["model"][number], { role: "assistant" }>;
+const say = (content: Reply["content"]): SeedItem => ({
 	agent: {
 		kind: "pi.assistant",
 		model: [{
@@ -46,22 +45,52 @@ const said = (content: Content, stopReason: "stop" | "toolUse"): SeedItem => ({
 				input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
 				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 			},
-			stopReason,
+			stopReason: "stop",
 			timestamp: AT,
 		}],
 	},
 });
-const answer = (text: string) => said([{ type: "text", text }], "stop");
-/** One command and what it printed. */
-const step = (command: string, text: string): SeedItem[] => [
-	said([{ type: "toolCall", id: "step", name: "bash", arguments: { command } }], "toolUse"),
+const answer = (text: string): SeedItem => say([{ type: "text", text }]);
+
+/** The files the last turn in the channel "other" says it edited. */
+export const EDITED = Array.from({ length: 30 }, (_, index) => `src/small-${index + 1}.ts`);
+
+/** The text file attached in the channel "other": lines enough to scroll. */
+export const ATTACHED = { name: "links.ts", lines: 200 };
+
+const work: SeedItem[] = [
+	{
+		author: "owner",
+		text: "Edit these",
+		at: new Date(AT).toISOString(),
+		invoke: true,
+		files: [{ name: ATTACHED.name, text: Array.from({ length: ATTACHED.lines }, (_, line) => `export const link${line + 1} = "${line + 1}";\n`).join("") }],
+	},
+	say(EDITED.map((path) => ({ type: "toolCall", id: path, name: "edit", arguments: { path } }))),
+	...EDITED.map((path): SeedItem => ({
+		agent: {
+			kind: "pi.tool-result",
+			data: { diagnostics: [] },
+			model: [{ role: "toolResult", toolCallId: path, toolName: "edit", content: [], isError: false, timestamp: AT }],
+		},
+	})),
+	// A step that printed more than a window holds, in a row of its own: text parts it from the edits.
+	say([{ type: "text", text: "Now count" }, { type: "toolCall", id: "seq", name: "bash", arguments: { command: "seq 90" } }]),
 	{
 		agent: {
 			kind: "pi.tool-result",
-			model: [{ role: "toolResult", toolCallId: "step", toolName: "bash", content: [{ type: "text", text }], isError: false, timestamp: AT }],
 			data: { diagnostics: [] },
+			model: [{
+				role: "toolResult",
+				toolCallId: "seq",
+				toolName: "bash",
+				content: [{ type: "text", text: Array.from({ length: 90 }, (_, line) => `${line + 1}`).join("\n") }],
+				isError: false,
+				timestamp: AT,
+			}],
 		},
 	},
+	answer("Edited them"),
 ];
 
 /** Turns in a long channel: more than one page of history, and far more than a screen shows. */
@@ -74,14 +103,11 @@ const talk = (turns: number): SeedItem[] =>
 		answer(`Answer ${turn + 1}\n\n- one\n- two\n\n\`\`\`ts\nconst n = ${turn + 1}\n\`\`\``),
 	]).flat();
 
-/** A newest turn whose one step printed more than a window holds. */
-const PRINTED = [ask("Count"), ...step("seq 90", Array.from({ length: 90 }, (_, line) => `${line + 1}`).join("\n")), answer("Counted")];
-
-const seed = (name: string, turns: number, last: SeedItem[]): Seed => ({
+const seed = (name: string, items: SeedItem[]): Seed => ({
 	format: "ace-seed",
 	version: 1,
 	name,
-	chats: [{ model: { provider: "faux", modelId: "coder" }, items: [...talk(turns), ...last] }],
+	chats: [{ model: { provider: "faux", modelId: "coder" }, items }],
 });
 
 /** Models enough that their menu is taller than the window. */
@@ -90,6 +116,8 @@ const MODELS = ["coder", ...Array.from({ length: 40 }, (_, index) => `model-${in
 export interface Ace {
 	/** The address that signs a browser in at the project. */
 	readonly url: string;
+	/** The folder its channels work in: a Git repository with one empty commit. */
+	readonly project: string;
 	/** Adds one piece to the reply that is streaming; `null` ends it. */
 	readonly reply: (piece: string | null) => void;
 	readonly stop: () => Promise<void>;
@@ -115,9 +143,9 @@ export async function startAce(): Promise<Ace> {
 	writeFileSync(replies, "");
 	writeFileSync(script, JSON.stringify([{ follow: replies }]));
 	writeFileSync(`${script}.cursor`, "0");
-	const seeds = [["long", LONG], ["short", 2], ["other", 2]].map(([name, turns]) => {
+	const seeds = Object.entries({ long: talk(LONG), short: talk(2), other: [...talk(2), ...work] }).map(([name, items]) => {
 		const file = join(root, `${name}.json`);
-		writeFileSync(file, JSON.stringify(seed(String(name), Number(turns), name === "other" ? PRINTED : [])));
+		writeFileSync(file, JSON.stringify(seed(name, items)));
 		return { name, file };
 	});
 	const environment = {
@@ -162,6 +190,7 @@ export async function startAce(): Promise<Ace> {
 	const release = owned.move();
 	return {
 		url: `${url}#token=${token}`,
+		project,
 		reply: (piece) => appendFileSync(replies, `${JSON.stringify(piece)}\n`),
 		stop: () => release.disposeAsync(),
 	};

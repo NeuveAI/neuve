@@ -173,7 +173,7 @@ jobs:
         if: matrix.group == 'packages'
         run: |
           bun --no-env-file scripts/build-ace-types.ts
-          cd apps/neuve-web/packages/diffs
+          cd packages/diffs
           bun --no-env-file node_modules/typescript/bin/tsc -p tsconfig.build.json
       - name: Run the CI plan
         # Bun splits host and browser tests by file. The CLI and harness also supply file timings.
