@@ -20,6 +20,12 @@ import {
 import { z } from "zod";
 
 export const TOOL_TIMEOUT_MS = 2147483647;
+export const neuveToolPrefix = "mcp__neuve__";
+export const toolOnWire = (
+  tools: ReadonlyArray<ToolDefinition>,
+  name: string,
+) => tools.find((tool) => `${neuveToolPrefix}${tool.name}` === name);
+const stampInput = z.record(z.string(), z.unknown());
 export { declaresToolUseId, TOOL_USE_ID_INPUT } from "@neuve/runtime";
 export class ClaudeToolDefinitionError extends TurnFailed {
   constructor(
@@ -53,16 +59,12 @@ export function toolServer(
   readonly clearStamps: () => void;
 } {
   const stamps = new Map<string, string>();
-  /** sdk.d.ts:2827-2840; live-experiments.md (a), Claude Code 2.1.312. */
+  /** Bind each PreToolUse id to its tool in case MCP omits the id from metadata. */
   const stampToolUseId: HookCallback = async (input) => {
     if (input.hook_event_name !== "PreToolUse") return {};
-    const definition = definitions.find(
-      (tool) => `mcp__neuve__${tool.name}` === input.tool_name,
-    );
+    const definition = toolOnWire(definitions, input.tool_name);
     if (definition === undefined) return {};
-    const parsed = z
-      .record(z.string(), z.unknown())
-      .safeParse(input.tool_input);
+    const parsed = stampInput.safeParse(input.tool_input);
     if (!parsed.success || Object.hasOwn(parsed.data, TOOL_USE_ID_INPUT))
       return {};
     stamps.set(input.tool_use_id, definition.name);
@@ -99,17 +101,16 @@ export function toolServer(
         await onUnknownTool?.();
         return unknownTool(request.params.name, tools);
       }
-      // Live evidence: research/live-experiments.md (a), Claude Code 2.1.312, both parallel calls.
       const input = request.params.arguments ?? {};
       const direct = request.params._meta?.[TOOL_USE_ID_META];
       const stamped = input[TOOL_USE_ID_INPUT];
-      const callId = z
-        .string()
-        .min(1)
-        .safeParse(direct ?? stamped);
+      const callId = direct ?? stamped;
+      const adapterStamped =
+        typeof callId === "string" && stamps.get(callId) === definition.name;
       if (
-        !callId.success ||
-        (direct == null && stamps.get(callId.data) !== definition.name)
+        typeof callId !== "string" ||
+        callId.length === 0 ||
+        (direct == null && !adapterStamped)
       ) {
         await onProtocolFault();
         return {
@@ -117,13 +118,12 @@ export function toolServer(
           isError: true,
         };
       }
-      const adapterStamped = stamps.get(callId.data) === definition.name;
-      stamps.delete(callId.data);
-      if (adapterStamped && stamped === callId.data) {
+      stamps.delete(callId);
+      if (adapterStamped && stamped === callId) {
         const { [TOOL_USE_ID_INPUT]: _, ...unstamped } = input;
-        return run(definition, unstamped, callId.data, extra.signal);
+        return run(definition, unstamped, callId, extra.signal);
       }
-      return run(definition, input, callId.data, extra.signal);
+      return run(definition, input, callId, extra.signal);
     },
   );
   return {

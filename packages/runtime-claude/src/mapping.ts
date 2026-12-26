@@ -427,6 +427,20 @@ export function addUsage(a: CallUsage, b: CallUsage): CallUsage {
       : { thinking: (a.thinking ?? 0) + (b.thinking ?? 0) }),
   };
 }
+export function usageDelta(before: CallUsage, after: CallUsage): CallUsage {
+  return {
+    input: after.input - before.input,
+    output: after.output - before.output,
+    cacheRead: after.cacheRead - before.cacheRead,
+    cacheWrite5m: after.cacheWrite5m - before.cacheWrite5m,
+    cacheWrite1h: after.cacheWrite1h - before.cacheWrite1h,
+    ...(after.thinking === undefined
+      ? {}
+      : {
+          thinking: after.thinking - (before.thinking ?? 0),
+        }),
+  };
+}
 export function advanceLedger(
   previous: ReadonlyMap<string, CallUsage>,
   current: ReadonlyMap<string, CallUsage>,
@@ -445,18 +459,7 @@ export function advanceLedger(
     )
       continue;
     baseline.set(model, after);
-    deltas.set(model, {
-      input: after.input - before.input,
-      output: after.output - before.output,
-      cacheRead: after.cacheRead - before.cacheRead,
-      cacheWrite5m: after.cacheWrite5m - before.cacheWrite5m,
-      cacheWrite1h: after.cacheWrite1h - before.cacheWrite1h,
-      ...(after.thinking === undefined
-        ? {}
-        : {
-            thinking: Math.max(0, after.thinking - (before.thinking ?? 0)),
-          }),
-    });
+    deltas.set(model, usageDelta(before, after));
   }
   return { baseline, deltas };
 }

@@ -9,13 +9,13 @@ const bytes = (stream: ReadableStream<Uint8Array>) =>
   }).pipe(Stream.catchCause(() => Stream.empty));
 
 /** The program as a child process over its standard input, output and error. */
-export const processService: CodexProcess["Service"] = {
+export const processLayer = Layer.succeed(CodexProcess, {
   start: (command, options) =>
     Effect.acquireRelease(
       Effect.try({
         try: () =>
           Bun.spawn([...command], {
-            env: { ...options.env },
+            env: options.env,
             cwd: options.cwd,
             stdin: "pipe",
             stdout: "pipe",
@@ -72,5 +72,4 @@ export const processService: CodexProcess["Service"] = {
         };
       }),
     ),
-};
-export const processLayer = Layer.succeed(CodexProcess, processService);
+});

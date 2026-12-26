@@ -63,6 +63,8 @@ import {
 import {
   ClaudeToolDefinitionError,
   declaresToolUseId,
+  neuveToolPrefix,
+  toolOnWire,
   toolServer,
 } from "./tools.ts";
 
@@ -193,7 +195,6 @@ const deny = (): PermissionResult => ({
   message: "The turn or tool is unavailable.",
   interrupt: true,
 });
-const neuveToolPrefix = "mcp__neuve__";
 const neuveTool = (name: string) =>
   name.startsWith(neuveToolPrefix) && name.length > neuveToolPrefix.length;
 
@@ -768,15 +769,17 @@ export const openClaudeSession = (
           : yield* offerHeldLocked(child, turn).pipe(Effect.orDie);
       });
     const canUseTool: CanUseTool = (wireName, input, options) => {
+      const allowed = {
+        behavior: "allow",
+        updatedInput: input,
+      } satisfies PermissionResult;
       let permissionTurn: Turn | undefined;
       const response = runPromise(
         Effect.gen(function* () {
           const prepared = yield* state(
             Effect.gen(function* () {
               const turn = active;
-              const definition = policy.tools.find(
-                (tool) => `${neuveToolPrefix}${tool.name}` === wireName,
-              );
+              const definition = toolOnWire(policy.tools, wireName);
               if (definition === undefined && neuveTool(wireName))
                 return {
                   behavior: "deny",
@@ -789,43 +792,16 @@ export const openClaudeSession = (
                 turn.ending === undefined
               ) {
                 turn.admittedCalls.add(options.toolUseID);
-                return {
-                  behavior: "allow",
-                  updatedInput: input,
-                } satisfies PermissionResult;
+                return allowed;
               }
-              if (searchTool(wireName)) {
-                if (
-                  turn === undefined ||
-                  turn.ending !== undefined ||
-                  stopped ||
-                  options.signal.aborted
-                )
-                  return deny();
-                turn.admittedCalls.add(options.toolUseID);
-                return {
-                  behavior: "allow",
-                  updatedInput: input,
-                } satisfies PermissionResult;
-              }
-              if (skillTool(wireName)) {
-                const target = skillInput.safeParse(input);
-                if (
-                  turn === undefined ||
-                  turn.ending !== undefined ||
-                  stopped ||
-                  options.signal.aborted ||
-                  !target.success ||
-                  !skillNames.includes(target.data.skill)
-                )
-                  return deny();
-                turn.admittedCalls.add(options.toolUseID);
-                return {
-                  behavior: "allow",
-                  updatedInput: input,
-                } satisfies PermissionResult;
-              }
-              if (definition === undefined && !nativeTool(wireName)) {
+              const search = searchTool(wireName);
+              const skill = skillTool(wireName);
+              if (
+                !search &&
+                !skill &&
+                definition === undefined &&
+                !nativeTool(wireName)
+              ) {
                 yield* dieProtocolLocked("permission-unknown-tool");
                 return deny();
               }
@@ -836,11 +812,16 @@ export const openClaudeSession = (
                 options.signal.aborted
               )
                 return deny();
-              if (policy.approvalPolicy === "allow")
-                return {
-                  behavior: "allow",
-                  updatedInput: input,
-                } satisfies PermissionResult;
+              if (skill) {
+                const target = skillInput.safeParse(input);
+                if (!target.success || !skillNames.includes(target.data.skill))
+                  return deny();
+              }
+              if (search || skill) {
+                turn.admittedCalls.add(options.toolUseID);
+                return allowed;
+              }
+              if (policy.approvalPolicy === "allow") return allowed;
               const parsed = z.json().safeParse(input);
               if (!parsed.success) {
                 yield* dieProtocolLocked("permission-input-json");
@@ -870,9 +851,7 @@ export const openClaudeSession = (
             ).pipe(Effect.as(deny())),
           ).pipe(
             Effect.map((response): PermissionResult =>
-              response.behavior === "allow"
-                ? { behavior: "allow", updatedInput: input }
-                : response,
+              response.behavior === "allow" ? allowed : response,
             ),
             Effect.ensuring(
               state(
@@ -1243,7 +1222,10 @@ export const openClaudeSession = (
           settings: { disableAllHooks: true },
           hooks: {
             PreToolUse: [
-              { matcher: "mcp__neuve__.*", hooks: [server.stampToolUseId] },
+              {
+                matcher: `${neuveToolPrefix}.*`,
+                hooks: [server.stampToolUseId],
+              },
             ],
           },
           strictMcpConfig: true,
@@ -1258,7 +1240,9 @@ export const openClaudeSession = (
             ...skillNames.map((name) => `Skill(${name})`),
             ...(policy.approvalPolicy === "allow"
               ? [
-                  ...policy.tools.map((tool) => `mcp__neuve__${tool.name}`),
+                  ...policy.tools.map(
+                    (tool) => `${neuveToolPrefix}${tool.name}`,
+                  ),
                   ...nativeToolPrefixes.map((prefix) => `${prefix}*`),
                 ]
               : []),

@@ -1,7 +1,8 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { CallUsage, RuntimeEvent, ToolDefinition } from "@neuve/runtime";
 import { z } from "zod";
-import { zeroUsage } from "./mapping.ts";
+import { usageDelta, zeroUsage } from "./mapping.ts";
+import { toolOnWire } from "./tools.ts";
 
 /** Claude Code resumes inside a turn, so every message it reports names its resume point. */
 type Finished = Extract<RuntimeEvent, { type: "message.finished" }> & {
@@ -23,6 +24,10 @@ export const requestUsage = z.object({
     .object({ thinking_tokens: z.number().int().nonnegative() })
     .nullish(),
 });
+export const replyBindingFields = {
+  user_message_uuid: z.string().optional(),
+  user_message_uuids: z.array(z.string()).optional(),
+};
 const closingBlock = z.strictObject({
   type: z.literal("content_block_stop"),
   index: z.number().int().nonnegative(),
@@ -35,8 +40,7 @@ const closingBlockFrame = z.strictObject({
   uuid: z.string().optional(),
   session_id: z.string().min(1),
   ttft_ms: z.number().nonnegative().optional(),
-  user_message_uuid: z.string().optional(),
-  user_message_uuids: z.array(z.string()).optional(),
+  ...replyBindingFields,
   resume_reason: z.string().optional(),
 });
 const closingMessage = z.strictObject({ type: z.literal("message_stop") });
@@ -121,7 +125,7 @@ export function messageCollector(tools: ReadonlyArray<ToolDefinition>) {
     blocks.clear();
   };
   const call = (id: string, name: string, input: unknown): Call | undefined => {
-    const tool = tools.find((tool) => `mcp__neuve__${tool.name}` === name);
+    const tool = toolOnWire(tools, name);
     if (tool === undefined || current === undefined) return;
     const value = {
       callId: id,
@@ -251,23 +255,8 @@ export function messageCollector(tools: ReadonlyArray<ToolDefinition>) {
           message.streamUsage = true;
           message.reason = frame.event.delta.stop_reason ?? message.reason;
           updateUsage(frame.event.usage, message);
-          const after = message.usage;
           return collected([], 0, [
-            {
-              model: message.model,
-              delta: {
-                input: after.input - before.input,
-                output: after.output - before.output,
-                cacheRead: after.cacheRead - before.cacheRead,
-                cacheWrite5m: after.cacheWrite5m - before.cacheWrite5m,
-                cacheWrite1h: after.cacheWrite1h - before.cacheWrite1h,
-                ...(after.thinking === undefined
-                  ? {}
-                  : {
-                      thinking: after.thinking - (before.thinking ?? 0),
-                    }),
-              },
-            },
+            { model: message.model, delta: usageDelta(before, message.usage) },
           ]);
         }
         if (frame.event.type === "content_block_stop") {

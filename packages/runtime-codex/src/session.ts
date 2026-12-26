@@ -189,6 +189,9 @@ const EMPTY: OwnSettings = {
   skills: [],
   exclude: [],
 };
+const knownItemTypes = new Set<string>(
+  Decode.KnownItem.options.map((item) => item.shape.type.value),
+);
 const ERROR_TO_UNAVAILABLE = new Set([
   "serverOverloaded",
   "internalServerError",
@@ -477,11 +480,8 @@ export const openCodexSession = Effect.fnUntraced(function* (
     if (name === "unauthorized")
       return failure({ _tag: "SignInRequired", account, hint });
     if (name === "usageLimitExceeded") {
-      const window =
-        rateLimits === undefined
-          ? undefined
-          : (windows(rateLimits).find((w) => w.status === "rejected") ??
-            windows(rateLimits)[0]);
+      const limits = rateLimits === undefined ? [] : windows(rateLimits);
+      const window = limits.find((w) => w.status === "rejected") ?? limits[0];
       return failure({
         _tag: "UsageLimitReached",
         account,
@@ -523,7 +523,9 @@ export const openCodexSession = Effect.fnUntraced(function* (
     active.codexId !== undefined &&
     active.codexId === codexTurnId;
 
-  const workOf = (item: Decode.KnownItem): OwnWork | undefined => {
+  const workOf = (
+    item: Exclude<Decode.KnownItem, { type: "agentMessage" }>,
+  ): OwnWork | undefined => {
     switch (item.type) {
       case "commandExecution":
         return {
@@ -570,8 +572,6 @@ export const openCodexSession = Effect.fnUntraced(function* (
           errored: item.status !== "completed",
           ...(item.durationMs == null ? {} : { durationMs: item.durationMs }),
         };
-      case "agentMessage":
-        return undefined;
     }
   };
 
@@ -625,64 +625,47 @@ export const openCodexSession = Effect.fnUntraced(function* (
           }
           return;
         }
-        case "item/started": {
-          const started = Decode.ItemCompleted.safeParse(params);
-          if (!active || !started.success) return;
-          if (!matches(active, started.data.turnId)) return;
-          const item = Decode.KnownItem.safeParse(started.data.item);
-          const work = item.success ? workOf(item.data) : undefined;
-          if (item.success && work !== undefined)
-            reportWorkStart(active, item.data, work);
-          return;
-        }
+        case "item/started":
         case "item/completed": {
-          const completed = Decode.ItemCompleted.safeParse(params);
-          if (!active || !completed.success) return;
-          if (!matches(active, completed.data.turnId)) return;
-          const item = Decode.KnownItem.safeParse(completed.data.item);
-          if (!item.success) {
-            if (
-              [
-                "agentMessage",
-                "commandExecution",
-                "fileChange",
-                "webSearch",
-                "mcpToolCall",
-              ].includes(completed.data.item.type)
-            )
+          const notice = Decode.ItemNotice.safeParse(params).data;
+          if (!active || !notice || !matches(active, notice.turnId)) return;
+          const item = Decode.KnownItem.safeParse(notice.item).data;
+          const completed = notification.method === "item/completed";
+          if (!item) {
+            if (completed && knownItemTypes.has(notice.item.type))
               yield* Effect.logWarning("codex item did not decode", {
-                type: completed.data.item.type,
+                type: notice.item.type,
               });
             return;
           }
-          if (item.data.type === "agentMessage") {
-            active.lastText = item.data.text;
+          if (item.type === "agentMessage") {
+            if (!completed) return;
+            active.lastText = item.text;
+            const messageModel = model?.id ?? threadModel;
             emit({
               type: "message.finished",
               turnId: active.id,
               at: now(),
-              messageId: item.data.id,
+              messageId: item.id,
               // Commentary is followed by Codex's own work; anything else may end the turn.
-              stopReason:
-                item.data.phase === "commentary" ? "tool-use" : "end-turn",
+              stopReason: item.phase === "commentary" ? "tool-use" : "end-turn",
               toolCalls: [],
-              ...((model?.id ?? threadModel) === undefined
-                ? {}
-                : { model: (model?.id ?? threadModel)! }),
+              ...(messageModel === undefined ? {} : { model: messageModel }),
             });
             return;
           }
-          const work = workOf(item.data);
+          const work = workOf(item);
           if (work !== undefined) {
-            if (!active.work.has(item.data.id))
-              reportWorkStart(active, item.data, work);
-            active.work.delete(item.data.id);
-            active.checked.delete(item.data.id);
+            if (!completed || !active.work.has(item.id))
+              reportWorkStart(active, item, work);
+            if (!completed) return;
+            active.work.delete(item.id);
+            active.checked.delete(item.id);
             emit({
               type: "work.finished",
               turnId: active.id,
               at: now(),
-              workId: item.data.id,
+              workId: item.id,
               ...work,
             });
           }

@@ -71,24 +71,6 @@ export interface OwnSettings {
 }
 export type Configuration = "own" | "clean";
 
-/** Features that run the person's additions, or reach outside the sandbox, off in a clean session. */
-const PERSONAL_FEATURES = [
-  "hooks",
-  "apps",
-  "plugins",
-  "remote_plugin",
-  "plugin_sharing",
-  "memories",
-  "browser_use",
-  "browser_use_external",
-  "browser_use_full_cdp_access",
-  "computer_use",
-  "in_app_browser",
-  "in_app_local_automation",
-  "skill_mcp_dependency_install",
-  "tool_suggest",
-];
-
 /** Features whose tools drive this machine's own apps, off when the agent works in an isolate. */
 const MACHINE_FEATURES = [
   "browser_use",
@@ -97,6 +79,19 @@ const MACHINE_FEATURES = [
   "computer_use",
   "in_app_browser",
   "in_app_local_automation",
+];
+
+/** Features that run the person's additions, or reach outside the sandbox, off in a clean session. */
+const PERSONAL_FEATURES = [
+  "hooks",
+  "apps",
+  "plugins",
+  "remote_plugin",
+  "plugin_sharing",
+  "memories",
+  ...MACHINE_FEATURES,
+  "skill_mcp_dependency_install",
+  "tool_suggest",
 ];
 
 /**
@@ -171,6 +166,12 @@ export const launchArguments = (
       if (deferred && codexApp !== undefined) codexApps.add(codexApp);
     }
   }
+  const clean = configuration !== "own";
+  const disabledFeatures = clean
+    ? PERSONAL_FEATURES
+    : isolated
+      ? MACHINE_FEATURES
+      : [];
   return flags([
     ...(tokenCommand === undefined ? [] : chatgptPlan(tokenCommand)),
     ...variables.map(
@@ -210,32 +211,24 @@ export const launchArguments = (
             )
             .join(",")}]`,
         ]),
-    ...(configuration === "own"
+    ...[...codexApps].map((id) => `apps.${id}.enabled=false`),
+    ...disabledFeatures.map((feature) => `features.${feature}=false`),
+    ...(clean ? ['web_search="disabled"'] : []),
+    ...(clean || isolated
       ? [
-          ...[...codexApps].map((id) => `apps.${id}.enabled=false`),
-          ...(isolated
-            ? [
-                ...MACHINE_FEATURES.map(
-                  (feature) => `features.${feature}=false`,
-                ),
-                ...own.mcpServers.map(
-                  (name) => `mcp_servers.${name}.enabled=false`,
-                ),
-                ...own.plugins.map((name) => `plugins.${name}.enabled=false`),
-              ]
-            : []),
-        ]
-      : [
-          ...PERSONAL_FEATURES.map((feature) => `features.${feature}=false`),
-          'web_search="disabled"',
           ...own.mcpServers.map((name) => `mcp_servers.${name}.enabled=false`),
           ...own.plugins.map((name) => `plugins.${name}.enabled=false`),
+        ]
+      : []),
+    ...(clean
+      ? [
           ...own.apps.map((name) => `apps.${name}.enabled=false`),
           "apps._default.enabled=false",
           "memories.use_memories=false",
           "memories.generate_memories=false",
           "notify=[]",
-        ]),
+        ]
+      : []),
   ]);
 };
 
