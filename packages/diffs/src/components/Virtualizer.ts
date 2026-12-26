@@ -1,15 +1,23 @@
+// Modified by Neuve AI in 2026: read every position before any render; draw changed instances in the current window; keep the reader's line when options change the layout, hold an element scrolled to, and keep the keyboard in the scroll container. See NOTICE.md.
 import {
   dequeueRender,
   queueRender,
 } from '../managers/UniversalRenderingManager';
-import type { VirtualWindowSpecs } from '../types';
+import type { SelectionSide, VirtualWindowSpecs } from '../types';
 import { areVirtualWindowSpecsEqual } from '../utils/areVirtualWindowSpecsEqual';
 import { createWindowFromScrollPosition } from '../utils/createWindowFromScrollPosition';
 
 interface SubscribedInstance {
-  onRender(dirty: boolean): boolean;
+  /** Reads where the instance is. Called for every instance before any is rendered. */
+  measureTop(): void;
+  onRender(): boolean;
   reconcileHeights(): boolean;
   setVisibility(visible: boolean): void;
+  /** Where a line is within the instance, drawn or not. */
+  getLinePosition(
+    lineNumber: number,
+    side: SelectionSide
+  ): { top: number } | undefined;
 }
 
 interface ScrollAnchor {
@@ -18,6 +26,8 @@ interface ScrollAnchor {
   fileOffset: number;
   lineIndex: string | undefined;
   lineOffset: number | undefined;
+  /** Where the line is within the file, for when it is no longer drawn. */
+  getLineTop: (() => number | undefined) | undefined;
 }
 
 // 800 seems like the healthy overscan required to
@@ -25,6 +35,8 @@ interface ScrollAnchor {
 const DEFAULT_OVERSCROLL_SIZE = 1000;
 const INTERSECTION_OBSERVER_MARGIN = DEFAULT_OVERSCROLL_SIZE * 4;
 const INTERSECTION_OBSERVER_THRESHOLD = [0, 0.000001, 0.99999, 1];
+// What a reader does to move the page, after which no element is held.
+const READER_INPUT = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
 
 export interface VirtualizerConfig {
   /** Extra pixels rendered above and below the viewport to reduce blanking during fast scrolls. */
@@ -81,6 +93,11 @@ export class Virtualizer {
   private scrollHeightDirty = true;
   private renderedObservers = 0;
   private connectQueue: Map<HTMLElement, SubscribedInstance> = new Map();
+  // NEUVE FORK: the reader's place, taken before new options change the layout.
+  private pendingAnchor: ScrollAnchor | undefined;
+  // NEUVE FORK: the element kept at the top, and the scroll position that puts
+  // it there.
+  private held: { element: HTMLElement; top: number } | undefined;
 
   constructor(config?: Partial<VirtualizerConfig>) {
     this.config = { ...DEFAULT_VIRTUALIZER_CONFIG, ...config };
@@ -127,6 +144,14 @@ export class Virtualizer {
     this.connectQueue.clear();
     this.markDOMDirty();
     queueRender(this.computeRenderRangeAndEmit);
+  }
+
+  /**
+   * Notes the reader's line, to be put back once new options are drawn. Call it
+   * before they change the layout.
+   */
+  keepPlace(): void {
+    this.pendingAnchor ??= this.getScrollAnchor(this.getHeight());
   }
 
   instanceChanged(instance: SubscribedInstance, domDirty: boolean): void {
@@ -236,6 +261,9 @@ export class Virtualizer {
     this.root.addEventListener('scroll', this.handleElementScroll, {
       passive: true,
     });
+    for (const type of READER_INPUT) {
+      this.root.addEventListener(type, this.release, { passive: true });
+    }
     this.resizeObserver?.observe(this.root);
     contentContainer ??= this.root.firstElementChild ?? undefined;
     if (contentContainer instanceof HTMLElement) {
@@ -251,6 +279,9 @@ export class Virtualizer {
     this.intersectionObserver?.disconnect();
     this.intersectionObserver = undefined;
     this.root?.removeEventListener('scroll', this.handleElementScroll);
+    for (const type of READER_INPUT) {
+      this.root?.removeEventListener(type, this.release);
+    }
     window.removeEventListener('scroll', this.handleWindowScroll);
     window.removeEventListener('resize', this.handleWindowResize);
     this.root = undefined;
@@ -260,6 +291,8 @@ export class Virtualizer {
     this.instancesChanged.clear();
     this.reconcileQueue.clear();
     this.connectQueue.clear();
+    this.pendingAnchor = undefined;
+    this.held = undefined;
     this.visibleInstancesDirty = false;
     this.windowSpecs = { top: 0, bottom: 0 };
     this.scrollTop = 0;
@@ -350,50 +383,61 @@ export class Virtualizer {
       return;
     }
     const wrapperDirty = this.heightDirty || this.scrollHeightDirty;
+    if (wrapperDirty) {
+      this.followHeld();
+    }
     let instancesHaveChanged = this.instancesChanged.size > 0;
 
-    // If we got an emitted update from a bunch of instances, we should skip
-    // the window check first and attempt to render with existing logic first
-    // and then queue up a corrected render after
-    if (this.instancesChanged.size === 0) {
-      const windowSpecs = createWindowFromScrollPosition({
-        scrollTop: this.getScrollTop(),
-        height: this.getHeight(),
-        scrollHeight: this.getScrollHeight(),
-        overscrollSize: this.config.overscrollSize,
-      });
-      if (
-        !wrapperDirty &&
-        areVirtualWindowSpecsEqual(this.windowSpecs, windowSpecs) &&
-        this.renderedObservers === this.observers.size &&
-        !this.visibleInstancesDirty &&
-        this.reconcileQueue.size === 0
-      ) {
-        return;
-      }
-      this.windowSpecs = windowSpecs;
+    // NEUVE FORK: a changed instance can move every other one, so the window is
+    // worked out afresh, or this pass would draw the lines of the old one.
+    const windowSpecs = createWindowFromScrollPosition({
+      scrollTop: this.getScrollTop(),
+      height: this.getHeight(),
+      scrollHeight: this.getScrollHeight(),
+      overscrollSize: this.config.overscrollSize,
+    });
+    if (
+      !instancesHaveChanged &&
+      !wrapperDirty &&
+      areVirtualWindowSpecsEqual(this.windowSpecs, windowSpecs) &&
+      this.renderedObservers === this.observers.size &&
+      !this.visibleInstancesDirty &&
+      this.reconcileQueue.size === 0
+    ) {
+      return;
     }
+    this.windowSpecs = windowSpecs;
     this.visibleInstancesDirty = false;
     this.renderedObservers = this.observers.size;
-    const anchor = this.getScrollAnchor(this.height);
+    const anchor = this.pendingAnchor ?? this.getScrollAnchor(this.height);
+    this.pendingAnchor = undefined;
+    const releaseFocus = this.holdFocus(anchor?.fileElement);
     const updatedInstances = new Set<SubscribedInstance>();
     // NOTE(amadeus): If the wrapper is dirty, we need to force every component
     // to re-render
-    for (const instance of wrapperDirty
-      ? this.observers.values()
-      : this.visibleInstances.values()) {
-      if (instance.onRender(wrapperDirty)) {
+    const instances = wrapperDirty ? this.observers : this.visibleInstances;
+    // NEUVE FORK: a render changes the DOM, so a position read after one makes
+    // the browser lay the page out again. Every position is read first.
+    if (wrapperDirty) {
+      for (const instance of instances.values()) {
+        instance.measureTop();
+      }
+    }
+    for (const instance of instances.values()) {
+      if (instance.onRender()) {
         updatedInstances.add(instance);
       }
     }
     for (const instance of this.instancesChanged) {
       if (updatedInstances.has(instance)) continue;
-      if (instance.onRender(wrapperDirty)) {
+      if (instance.onRender()) {
         updatedInstances.add(instance);
       }
     }
 
-    this.scrollFix(anchor);
+    const anchorDrawn = this.scrollFix(anchor);
+
+    releaseFocus();
 
     for (const instance of updatedInstances) {
       this.reconcileQueue.delete(instance);
@@ -419,11 +463,50 @@ export class Virtualizer {
     }
     updatedInstances.clear();
     this.instancesChanged.clear();
+    // NEUVE FORK: draw the reader's line in this frame, not in the next one.
+    if (!anchorDrawn) {
+      this.computeRenderRangeAndEmit();
+    }
   };
 
-  private scrollFix(anchor: ScrollAnchor | undefined) {
+  /**
+   * Keeps the keyboard in the scroll container while lines come and go. Call
+   * what it answers once they are drawn: code that is gone leaves the keyboard
+   * to its file, and anything scrolled far out of view to the file being read.
+   */
+  private holdFocus(reading: HTMLElement | undefined): () => void {
+    const root = this.getScrollContainerElement();
+    const { activeElement } = document;
+    if (
+      !(activeElement instanceof HTMLElement) ||
+      activeElement === root ||
+      root?.contains(activeElement) !== true
+    ) {
+      return () => {};
+    }
+    const code = activeElement.shadowRoot?.activeElement;
+    // Without a tabindex, a browser takes the keyboard from code that no longer
+    // needs to scroll sideways.
+    if (code instanceof HTMLElement && code.dataset.code != null) {
+      code.tabIndex = 0;
+    }
+    const near = this.isInstanceVisible(
+      this.getOffsetInScrollContainer(activeElement),
+      activeElement.offsetHeight
+    );
+    return () => {
+      if (!near) {
+        reading?.focus({ preventScroll: true });
+      } else if (code?.isConnected === false) {
+        activeElement.focus({ preventScroll: true });
+      }
+    };
+  }
+
+  /** Puts the anchor back where it was. False when its line isn't drawn there. */
+  private scrollFix(anchor: ScrollAnchor | undefined): boolean {
     if (anchor == null) {
-      return;
+      return true;
     }
     const scrollContainer = this.getScrollContainerElement();
     const { lineIndex, lineOffset, fileElement, fileOffset, fileTypeOffset } =
@@ -438,10 +521,15 @@ export class Virtualizer {
           const scrollOffset = top - lineOffset;
           this.applyScrollFix(scrollOffset);
         }
-        return;
+        return true;
       }
     }
     const top = getRelativeBoundingTop(fileElement, scrollContainer);
+    const lineTop = anchor.getLineTop?.();
+    if (lineTop != null && lineOffset != null) {
+      this.applyScrollFix(top + lineTop - lineOffset);
+      return false;
+    }
     if (fileTypeOffset === 'top') {
       if (top !== fileOffset) {
         this.applyScrollFix(top - fileOffset);
@@ -452,6 +540,7 @@ export class Virtualizer {
         this.applyScrollFix(bottom - fileOffset);
       }
     }
+    return true;
   }
 
   private applyScrollFix(scrollOffset: number) {
@@ -480,7 +569,7 @@ export class Virtualizer {
     const scrollContainer = this.getScrollContainerElement();
     let bestAnchor: ScrollAnchor | undefined;
 
-    for (const [fileElement] of this.visibleInstances.entries()) {
+    for (const [fileElement, instance] of this.visibleInstances.entries()) {
       const fileTop = getRelativeBoundingTop(fileElement, scrollContainer);
       const fileBottom = fileTop + fileElement.offsetHeight;
 
@@ -501,6 +590,7 @@ export class Virtualizer {
       // Find the best line (first fully visible) within this file
       let bestLineIndex: string | undefined;
       let bestLineOffset: number | undefined;
+      let getLineTop: ScrollAnchor['getLineTop'];
 
       // Only search for lines if file potentially intersects viewport
       if (fileBottom > 0 && fileTop < viewportHeight) {
@@ -521,6 +611,13 @@ export class Virtualizer {
           // DOM
           bestLineIndex = lineIndex;
           bestLineOffset = lineOffset;
+          const lineNumber = Number(line.dataset.line);
+          const side =
+            line.dataset.lineType === 'change-deletion' ||
+            line.closest('[data-deletions]') != null
+              ? 'deletions'
+              : 'additions';
+          getLineTop = () => instance.getLinePosition(lineNumber, side)?.top;
           break;
         }
       }
@@ -570,6 +667,7 @@ export class Virtualizer {
           fileOffset,
           lineIndex: bestLineIndex,
           lineOffset: bestLineOffset,
+          getLineTop,
         };
       }
     }
@@ -655,6 +753,41 @@ export class Virtualizer {
     this.scrollDirty = true;
     queueRender(this.computeRenderRangeAndEmit);
   }
+
+  /**
+   * Brings an element of the scroll container to its top, and keeps it there
+   * while the content changes, until the reader moves the page.
+   */
+  public scrollToElement(
+    element: HTMLElement,
+    behavior?: ScrollBehavior
+  ): void {
+    this.pendingAnchor = undefined;
+    this.markDOMDirty();
+    const top = this.clampScrollTop(this.getOffsetInScrollContainer(element));
+    this.held = { element, top };
+    this.scrollTo({ top, behavior });
+  }
+
+  /** Scrolls to the held element once the content has moved it. */
+  private followHeld(): void {
+    if (this.held == null) {
+      return;
+    }
+    this.markDOMDirty();
+    const top = this.clampScrollTop(
+      this.getOffsetInScrollContainer(this.held.element)
+    );
+    if (Math.abs(top - this.held.top) >= 1) {
+      this.held.top = top;
+      this.scrollTo({ top, behavior: 'instant' });
+    }
+  }
+
+  private release = () => {
+    this.pendingAnchor = undefined;
+    this.held = undefined;
+  };
 
   private clampScrollTop(scrollTop: number): number {
     return Math.max(

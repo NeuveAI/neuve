@@ -362,6 +362,8 @@ describe('VirtualizedFileDiff partial hydration', () => {
         preventEmit: true,
       });
 
+      instance.measureTop();
+      instance.onRender();
       expect(loadCalls).toBe(1);
       await waitForHydrated(instance);
 

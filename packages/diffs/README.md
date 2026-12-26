@@ -4,9 +4,12 @@
 
 Neuve's fork of `@pierre/diffs`, the [Diffs](https://diffs.com) library by
 [The Pierre Computer Company](https://pierre.computer). It renders diffs with
-vanilla DOM and web components. The React binding lives in [`../ui`](../ui).
+vanilla DOM and web components. The React bindings are separate and both use
+Jotai. The review desk uses
+[`apps/neuve-web/packages/ui`](../../apps/neuve-web/packages/ui) and Ace uses
+[`packages/ui`](../ui).
 
-This copy keeps only what the review desk runs, which is `FileDiff`,
+This copy keeps only what the review desk and Ace run, which is `FileDiff`,
 `VirtualizedFileDiff`, `Virtualizer`, the patch and file parsers, the
 highlighter and its worker pool. Upstream syncs preserve this boundary.
 
@@ -17,7 +20,7 @@ annotations stack. See
 
 ## Commands
 
-Run these from `apps/neuve-web`. The typecheck also emits declarations.
+Run these from the repository root. The typecheck also emits declarations.
 
 ```sh
 bun run --filter @workspace/diffs test

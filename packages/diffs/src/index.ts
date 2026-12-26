@@ -1,4 +1,4 @@
-// Modified by Neuve AI in 2026: export the annotation overlay manager; remove the code editor integration. See NOTICE.md.
+// Modified by Neuve AI in 2026: export the annotation overlay manager and the scrollbar measure; remove the code editor integration. See NOTICE.md.
 
 import {
   codeToHtml,
@@ -88,6 +88,7 @@ export * from './utils/prerenderHTMLIfNecessary';
 export * from './utils/processLine';
 export * from './utils/renderDiffWithHighlighter';
 export * from './utils/renderFileWithHighlighter';
+export { getMeasuredScrollbarGutter } from './utils/scrollbarGutter';
 export * from './utils/setWrapperNodeProps';
 export type * from './types';
 

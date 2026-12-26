@@ -260,7 +260,7 @@ Placement changes size alone. Avatars are 24px in Agents, 20px on cards, threads
 
 ### Code
 
-UI work covers only the frontend and the BFF under `apps/web/src` unless the owner expands the scope. The [shared UI](../../apps/neuve-web/packages/ui) uses the installed library’s official guidance. The [diff package](../../apps/neuve-web/packages/diffs) extends Pierre’s renderer for the diff and margin. The [web server layer](../../apps/neuve-web/apps/web/src/server) connects the review interface to the records.
+UI work covers only the frontend and the BFF under `apps/web/src` unless the owner expands the scope. The [shared UI](../../apps/neuve-web/packages/ui) uses the installed library’s official guidance. The [diff package](../../packages/diffs), shared with Ace, extends Pierre’s renderer for the diff and margin. This design system remains specific to the review desk. The [web server layer](../../apps/neuve-web/apps/web/src/server) connects the review interface to the records.
 
 - [State](#state) lives in Jotai. A `useEffect` requires an external effect and a `// Effect:` justification.
 - Bun supplies the runtime and package manager. The [release age floor](../../bunfig.toml) is ten days and the [trusted dependency list](../../package.json) limits install scripts. Exceptions require owner approval.

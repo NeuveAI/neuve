@@ -3035,12 +3035,9 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
     buffer.dataset.skeletonKey = key;
     buffer.dataset.skeletonEdge = edge;
     // Line up the skeleton with the real gutter once it has rendered.
-    const gutter = this.pre?.querySelector<HTMLElement>('[data-gutter]');
-    if (gutter != null && gutter.offsetWidth > 0) {
-      buffer.style.setProperty(
-        '--diffs-skeleton-gutter',
-        `${gutter.offsetWidth}px`
-      );
+    const { numberWidth } = this.resizeManager;
+    if (numberWidth > 0) {
+      buffer.style.setProperty('--diffs-skeleton-gutter', `${numberWidth}px`);
     }
     const rows: Array<[number | undefined, number | undefined]> = [];
     if (count > 0) {
