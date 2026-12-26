@@ -6,14 +6,17 @@ import {
 	type PointerEvent,
 	type ReactNode,
 	type Ref,
+	useCallback,
 	useEffect,
 	useEffectEvent,
 	useLayoutEffect,
+	useMemo,
 	useRef,
-	useState,
 	useSyncExternalStore,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
+import { atom, type PrimitiveAtom, useSetAtom } from "jotai";
+import { useAtomValueRawSync } from "jotai/react";
 
 import type { TabRename, WindowState } from "@ace/host/protocol";
 import * as Split from "@ace/split-tabs";
@@ -164,6 +167,25 @@ const TITLES: Record<Kind, string> = {
 	review: "Review",
 	work: "Work log",
 };
+
+/** An atom's value and its setter. A write made while the layout mounts is not missed. */
+function useNow<Value>(source: PrimitiveAtom<Value>) {
+	return [useAtomValueRawSync(source), useSetAtom(source)] as const;
+}
+
+/** One mounted layout's tabs and what it has already opened by itself, from what was saved. */
+function layoutState(id: string) {
+	const saved = read(id);
+	return {
+		api: Split.create(saved.state, { min: minimum }),
+		meta: atom(saved.meta),
+		diff: atom(saved.diff),
+		planned: atom(saved.plans),
+		reviewed: atom(saved.reviews),
+		raised: atom(saved.raised),
+		seen: atom(saved.work),
+	};
+}
 
 function minimum(tab?: Split.Tab) {
 	return tab === CHAT ? CHAT_MIN : MIN;
@@ -484,7 +506,7 @@ function Tab({
 }: TabProps) {
 	const id = item.uid;
 	const Icon = item.icon;
-	const [open, setOpen] = useState(false);
+	const [open, setOpen] = useNow(useMemo(() => atom(false), []));
 
 	function rename(event: MouseEvent<HTMLElement>) {
 		event.stopPropagation();
@@ -650,7 +672,7 @@ function Bar({
 }: BarProps) {
 	const before = drop?.kind === "tab" ? drop.before : undefined;
 	const strip = useRef<HTMLDivElement>(null);
-	const [more, setMore] = useState(false);
+	const [more, setMore] = useNow(useMemo(() => atom(false), []));
 
 	// Keep the active tab in view, and offer every tab in a menu once the strip overflows.
 	useLayoutEffect(() => {
@@ -842,14 +864,13 @@ function useLayout(
 		work,
 	}: Props,
 ) {
-	const [data] = useState(() => read(id));
-	const [api] = useState(() => Split.create(data.state, { min: minimum }));
-	const [meta, setMeta] = useState<Meta>(data.meta);
-	const [diff, setDiff] = useState(data.diff);
-	const [planned, setPlanned] = useState(data.plans);
-	const [reviewed, setReviewed] = useState(data.reviews);
-	const [raised, setRaised] = useState(data.raised);
-	const [seen, setSeen] = useState(data.work);
+	const { api, ...saved } = useMemo(() => layoutState(id), []);
+	const [meta, setMeta] = useNow(saved.meta);
+	const [diff, setDiff] = useNow(saved.diff);
+	const [planned, setPlanned] = useNow(saved.planned);
+	const [reviewed, setReviewed] = useNow(saved.reviewed);
+	const [raised, setRaised] = useNow(saved.raised);
+	const [seen, setSeen] = useNow(saved.seen);
 	const state = useSyncExternalStore(api.subscribe, api.get, api.get);
 	const status = useSyncExternalStore(host.subscribe, () => host.status);
 	const focused = useSyncExternalStore(onFocus, isFocused);
@@ -1115,7 +1136,7 @@ function useLayout(
 		else if (waits) setRaised((raised) => [...raised, waits.review.review]);
 		else if (started && last !== undefined && newest) review(newest.path, true);
 	}, [chat, reviews, reviewed, raised, open, busy]);
-	const [link] = useState(() => (path: string) => review(path));
+	const link = useCallback((path: string) => review(path), []);
 
 	function nav(event: KeyboardEvent<HTMLElement>, pane: Split.Pane) {
 		// Escape on a Review tab goes back to the chat, as it does inside the review.
