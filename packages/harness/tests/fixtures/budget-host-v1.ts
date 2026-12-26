@@ -1,8 +1,7 @@
-// Budget hosts of each generation, from the v1 admit, capacity and release schemas frozen at
-// a96fc634. A "strict" host reads them with `.parse`, as hosts before 10 November did; a
-// "compatible" host with `readData`, which drops a newer build's additive keys. Both answer
-// capacity without `readings`. A "refusing" host knows readings (its capacity says `readings: 1`)
-// and refuses every admit, as a full queue does.
+// The strict and compatible hosts share the v1 schemas. Only the compatible host ignores
+// additive fields through readData. Neither reports readings in its capacity.
+// The refusing host advertises one reading slot and rejects admission like a full queue.
+
 import { readData } from "@neuve/records-core";
 import { createServer, type Socket } from "node:net";
 import { join } from "node:path";

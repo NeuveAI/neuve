@@ -16,6 +16,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { Effect, Exit } from "effect";
 import { connect } from "../src/client.ts";
+import { codexEnvironment } from "../src/launch.ts";
 import { processLayer } from "../src/production.ts";
 import { saveRecording, type Recorded } from "../src/recorder.ts";
 import { steps, type Step } from "./steps.ts";
@@ -55,19 +56,6 @@ export const outputPath = (out: string) => {
   return path;
 };
 
-/** OpenAI's key and address variables: Codex must use its own login, not a key that is set. */
-export const REMOVED_ENVIRONMENT = [
-  "OPENAI_API_KEY",
-  "OPENAI_BASE_URL",
-  "OPENAI_API_BASE",
-  "OPENAI_ORG_ID",
-  "OPENAI_ORGANIZATION",
-  "OPENAI_PROJECT",
-  "OPENAI_PROJECT_ID",
-  "CODEX_API_KEY",
-  "CODEX_HOME",
-];
-
 const record = async () => {
   const { values } = parseArgs({
     options: {
@@ -89,10 +77,8 @@ const record = async () => {
   const out = outputPath(values.out);
   const codexHome = join(homedir(), ".codex");
   const workdir = mkdtempSync(join(tmpdir(), "codex-proof-"));
-  const env: Record<string, string | undefined> = { ...process.env };
-  for (const name of [...REMOVED_ENVIRONMENT, "NEUVE_CODEX_OWN_SETTINGS"])
-    delete env[name];
-  env.CODEX_HOME = codexHome;
+  const env = codexEnvironment(process.env, codexHome, undefined);
+  delete env.NEUVE_CODEX_OWN_SETTINGS;
 
   const entries: Array<Recorded> = [];
   const known: Array<readonly [string, string]> = [

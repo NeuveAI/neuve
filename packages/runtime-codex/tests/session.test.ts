@@ -450,9 +450,6 @@ test("the session's actual Codex login distinguishes plan tokens from unpriced c
   }
 });
 
-// Why: the contract's central promise is one terminal event per started turn. Each row is one way
-// a Codex turn ends, from the turn-endings table in PROTOCOL.md, with the outcome it must give and
-// whether the session goes on.
 describe("each way a turn ends gives exactly one terminal event", () => {
   test("completion, with Codex's own work and usage on the way", async () => {
     const fake = codex();
@@ -2114,9 +2111,7 @@ describe("what else is declared", () => {
   });
 });
 
-// Why: rows of the turn-endings table that a request Codex never answers, a caller that gives up,
-// or a race can reach. The invariant: one terminal event per turn, and no Codex turn left running
-// that Neuve does not track.
+// Cancellation must leave no Codex turn running after Neuve stops tracking it.
 describe("cancelling a turn", () => {
   test("turn/start never answered: the interrupt's deadline ends the turn and stops Codex", async () => {
     const fake = codex((message) =>
@@ -2768,9 +2763,7 @@ describe("a clean session's settings, skills, approvals, long commands and the p
   });
 });
 
-// Why: the hand-over from one process to the next (the session's states in PROTOCOL.md). A process
-// becomes current only once checked and with the thread loaded; after every wait the session and
-// the turn are re-checked; every process is closed at the end.
+// A process can become current only after its checks pass and its thread loads.
 describe("handing the session from one process to the next", () => {
   test("a read-only start abandoned in its clean check leaves no unchecked process current", async () => {
     // Processes: 0 reads the settings, 1 is clean, 2 the person's own, 3 reads them again, 4 is

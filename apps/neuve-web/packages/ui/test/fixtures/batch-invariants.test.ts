@@ -279,9 +279,9 @@ describe("overview numbers", () => {
 })
 
 /**
- * A review publishes its batches one at a time (12 November 2026): what the
- * overview and the Reviews page say is still being reviewed, and what waits
- * on you, must add up across the batches.
+ * A review publishes its batches one at a time. What the overview and the
+ * Reviews page show as still being reviewed, and as waiting on you, must add up
+ * across the batches.
  */
 describe("batches still being reviewed", () => {
   for (const [name, data] of Object.entries(OVERVIEWS)) {
@@ -1041,9 +1041,8 @@ describe("neutral marker kinds never ask for a decision by colour", () => {
   })
 })
 
-// Why (12 November 2026, the owner's ruling): a person's decision carried from an earlier review
-// closes its unit. A surface that still counted it as waiting, beside one that shows it decided,
-// would ask the reader for a decision they never owe.
+// A person's decision carried from an earlier review closes its unit, so no
+// surface may count that unit as waiting or ask for the decision again.
 describe("a carried decision", () => {
   for (const [name, data] of Object.entries(OVERVIEWS)) {
     const carried = [...(data.decided ?? []), ...(data.units ?? [])]
@@ -1062,10 +1061,10 @@ describe("a carried decision", () => {
   for (const [name, data] of Object.entries(LANE_DESKS)) {
     const carried = data.carriedUnits ?? []
     if (carried.length === 0) continue
-    // The rule (12 November 2026): the meter's total is the human-required
-    // units that did not arrive closed by a person's carried decision (those
-    // are the rail's "Decided" group for the whole review), and what it
-    // counts decided is what the batch menu no longer counts as needing you.
+    // The meter's total is the human-required units not already closed by a
+    // person's carried decision (those sit in the rail's "Decided" group for the
+    // whole review). What it counts decided, the batch menu no longer counts as
+    // needing you.
     test(`${name}: the meter counts the human-required units no carried decision arrived on`, () => {
       for (const unit of carried) expect(unit.carriedReview).toBeDefined()
       for (const unit of data.railUnits)

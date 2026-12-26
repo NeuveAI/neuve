@@ -1,4 +1,4 @@
-/** Every turn ends through `finish`, which emits one terminal event and ignores later endings. See `PROTOCOL.md`. */
+/** Every turn ends through `finish`, which emits one terminal event and ignores later endings. */
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { realpath } from "node:fs/promises";
@@ -1283,7 +1283,10 @@ export const openCodexSession = Effect.fnUntraced(function* (
       return settings;
     });
 
-  /** A server that failed to start also lists no tools, so check its effective configuration. */
+  /**
+   * A failed server also lists no tools, so check its effective configuration.
+   * These checks cover personal extensions. Codex's own tools still need the turn sandbox.
+   */
   const verifyClean = (connection: CodexConnection) =>
     Effect.gen(function* () {
       const config = Decode.ConfigAnswer.parse(

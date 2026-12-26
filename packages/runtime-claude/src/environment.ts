@@ -76,6 +76,7 @@ export function childEnvironment(
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
     CLAUDE_CODE_AUTO_CONNECT_IDE: "0",
     CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL: "1",
+    // Permission and tool waits must stay in the foreground until answered or cancelled.
     CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: "0",
     CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
     CLAUDE_AGENT_SDK_CLIENT_APP: CLIENT_APP,

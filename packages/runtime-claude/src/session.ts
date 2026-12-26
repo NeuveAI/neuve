@@ -68,6 +68,7 @@ import {
   toolServer,
 } from "./tools.ts";
 
+/** Claude Code's draft-07 validator rejects Zod's draft 2020-12 declaration. */
 function claudeOutputSchema(
   schema: NonNullable<SessionPolicy["outputSchema"]>,
 ) {
@@ -1849,6 +1850,7 @@ export const openClaudeSession = (
                 "start-effort-refused",
               );
             }
+            // Claude Code does not deliver replayed tool_result blocks to the model on resume.
             const held = ("resume" in identity ? heldResults : [])
               .map(
                 (result) =>

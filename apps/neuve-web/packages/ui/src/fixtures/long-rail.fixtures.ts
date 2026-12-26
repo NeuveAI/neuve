@@ -10,14 +10,12 @@ import type {
 } from "@workspace/ui/neuve/types"
 
 /*
- * Real volume for the unit rail (the owner's 23 October review): a batch
- * whose 43 suggested units the review could not assess, so each has no
- * written title: its title is the harness's path line, cut at its fixed
- * length, and the projection sets `untitled` (its file and owned lines). The
- * titles and paths are the live desk's, in its order; the line spans are
- * illustrative. The agentic and static lanes keep the 22-unit batch's
- * written titles, so one rail shows both kinds of row. The desk is open on a
- * unit far down the list (the 28th), past any first screen.
+ * Real volume for the unit rail: 43 suggested units the review could not
+ * assess. Each is untitled, so it shows its file and owned lines, and its
+ * title is a path line cut at a fixed length. Titles and paths are real, line
+ * spans are illustrative. Agentic and static units keep written titles, so one
+ * rail shows both kinds of row. The desk opens on the 28th unit, past any
+ * first screen.
  */
 
 const BATCH = `for "Overview reflects decisions, standing reviews and verification by unit".`

@@ -1,14 +1,10 @@
 /*
- * The one source of truth for the real-lanes scenario (NEU-148, 12 November
- * 2026), which the batch overview, the Reviews page and the review desk
- * fixtures all build from: one review of acme/docs-app on branch
- * shr-240-link-expiry (SHR-240) in three batches. The first, "Share links
- * expire on a schedule", is published with nine units in three of the four
- * lanes; the other two are still being reviewed and arrive one at a time.
- * Three units come from src/sharing/expiry.ts, one per lane, each with its
- * own concern. One unit no agent decided: it has no written title and is
- * named by its file and the lines it owns. A variant moves one agentic unit
- * out and puts one unit in static automation.
+ * The shared source for the overview, Reviews page and review desk lanes
+ * fixtures: one review in three batches. The first is published with nine
+ * units in three of the four lanes, the other two arrive one at a time. Three
+ * units share one file, one per lane, each with its own concern. One unit no
+ * agent decided has no written title and is named by its file and owned lines.
+ * A variant moves one agentic unit out and puts one in static automation.
  */
 import type {
   ReviewBatch,

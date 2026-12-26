@@ -2,12 +2,10 @@ import type { HomeData, HomeList } from "@workspace/ui/neuve/home/home-data"
 import type { ReviewsFilter } from "@workspace/ui/neuve/types"
 
 /*
- * The Neuve repository's own reviews as Records held them on 16 November
- * 2026, read through the home page's BFF load
- * (apps/web/src/server/home.server.ts): the first page of every review, and
- * the first page of the "Waiting on you" filter. Each batch carries its batch
- * digest from the review's packet of record. Stories pin "now" and the time
- * zone so the day groups read the same everywhere.
+ * Real review records as the home page's BFF load returns them: the first page
+ * of every review and of the "Waiting on you" filter. Each batch carries the
+ * digest from its packet of record. Stories pin "now" and the time zone so day
+ * groups stay stable.
  */
 
 /** The moment the fixtures were read, for the day groups. */

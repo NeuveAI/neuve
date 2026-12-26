@@ -60,7 +60,7 @@ bun run build:graph
 
 Bun stays pinned to 1.4.4, the version the checks run on; older versions can hang Vite's port probe. No read depends on a closed database keeping its WAL sidecars, which Bun's `node:sqlite` removes at close on 1.4.4 and once the database's statements are garbage collected before that. [One module](../packages/records-core/src/read-only.ts) holds the read-only opens of a database that may be in WAL mode, and the [Mac-only tests](ci-gates.md#cases-kept-off-linux) run each read path against such a file, because only Apple's SQLite refuses it; Linux's reads it and writes the sidecars beside it. Review covers new code that opens one.
 
-Desktop and Electrobun keep their original Bun 1.3.14 declarations; root, host and Neuve retain Bun 1.4.4 declarations. Desktop's compiler resolves the `bun` platform import through its actual installed declarations, keeping its authored FFI types consistent under Bun's isolated dependency layout. TypeScript's [module resolution paths](https://www.typescriptlang.org/tsconfig/paths.html) document this compiler setting and its unchanged emitted imports. The [desktop source record](../apps/desktop/UPSTREAM.md) identifies the exact seam.
+Desktop and Electrobun keep their original Bun 1.3.14 declarations; root, host and Neuve retain Bun 1.4.4 declarations. Desktop's compiler resolves the `bun` platform import through its actual installed declarations, keeping its authored FFI types consistent under Bun's isolated dependency layout. TypeScript's [module resolution paths](https://www.typescriptlang.org/tsconfig/paths.html) document this compiler setting and its unchanged emitted imports. See the [desktop compiler settings](../apps/desktop/tsconfig.json) for the declaration path.
 
 Run graph-native checks from `apps/neuve-graph` with its Go or mise tasks. The installed CLI uses the Graph engine copied beside it. A workspace build at `apps/neuve-cli/dist/neuve` and a run from source both use the sibling `apps/neuve-graph/entire-graph`. Set `NEUVE_GRAPH_BINARY` only to test another executable deliberately.
 
@@ -218,7 +218,7 @@ This is disposal of a disposable validation workspace, not ordinary chat shutdow
 
 ## Linear planning integration
 
-The planning scope in the maintainers' Linear (NEU-59) holds acceptance and current status. The [optional integration boundary](../architecture/decisions/0014-ace-style-pi-harness.md#optional-linear-scope) defines trusted local configuration, credential ownership and cycle attribution. The former reduced workspace's Linear dialog is not the Ace interface.
+The [optional Linear integration](../architecture/decisions/0014-ace-style-pi-harness.md#optional-linear-scope) defines trusted local configuration, credential ownership and cycle attribution.
 
 Coding agents read Linear through the planning tools and the Linear plugin; a review takes its scope from scope discovery when its cycle starts. Records keeps the cycle's dated excerpt and existing freshness behavior. Reading a changed issue cannot silently replace a running cycle's scope. Issue completion never supplies a review disposition.
 

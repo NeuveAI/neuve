@@ -1,10 +1,8 @@
 /*
- * The batch overview through the batch's states (23 October 2026): nothing
- * decided, some decided, all approved, changes requested, and the branch
- * moved past the reviewed head. A decided unit leaves "Needs your decision"
- * and the counts and shows under "Decided" with the review that stands.
- * Built from the acme batch at a real review's volume of unmet checkpoints,
- * so every number still comes from its units.
+ * The batch overview in each state: nothing decided, some decided, all
+ * approved, changes requested, and the branch past the reviewed head.
+ * A decided unit leaves "Needs your decision" and its counts, and shows under
+ * "Decided" with the review that stands. Every number comes from its units.
  */
 import {
   RATE_LIMIT_UNIT_ID,

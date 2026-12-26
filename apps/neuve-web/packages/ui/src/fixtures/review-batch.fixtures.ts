@@ -2820,9 +2820,9 @@ export const realVolumeOverviewFixture: BatchOverviewData = {
 }
 
 /**
- * Every laned unit of the acme batch as the overview lists it (23 October
- * 2026): the human-required ones with no review until a person decides, the
- * others with the agent's review the rail shows.
+ * Every laned unit of the acme batch as the overview lists it: human-required
+ * units have no review until a person decides, the others carry the agent's
+ * review shown in the rail.
  */
 export const overviewUnitsFixture: Array<OverviewUnit> = [
   ...HUMAN_REQUIRED_UNITS.map(({ id, title }) => ({

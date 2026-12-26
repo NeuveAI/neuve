@@ -1,13 +1,8 @@
 /**
- * The review desk with real lanes (NEU-148): each unit is one file's changes
- * in one review lane, with its lane's judgement. One review of three
- * batches on `acme/docs-app` (SHR-240), the scenario the overview, the
- * Reviews page and the server tests share. The desk opens on the first
- * batch, "Share links expire on a schedule": three human-required units,
- * two human-suggested, four agentic, none in static automation (a variant
- * has one). Three units come from `src/sharing/expiry.ts`, one per lane,
- * their changed lines interleaved. Controlled UI data; no retained batch or
- * review authority.
+ * The review desk with real lanes, open on the first of three batches: three
+ * human-required units, two human-suggested, four agentic, none in static
+ * automation (a variant has one). Three units share one file, one per lane,
+ * their changed lines interleaved. Controlled UI data with no review authority.
  */
 import { agentRegistryFixture, REVIEWER } from "./review-batch.fixtures"
 import {

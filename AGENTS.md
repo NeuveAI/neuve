@@ -49,16 +49,16 @@ Use the [second-workspace commands](docs/development.md#validate-ace-in-a-second
 
 ## Workspace
 
-The root is the Bun workspace and orchestration boundary. The adopted `@ace/*` packages below link to their upstream records or notices.
+The root is the Bun workspace and orchestration boundary. The [third-party notices](THIRD_PARTY_NOTICES.md) identify the source and licence of each Ace package.
 
 | Path | Holds |
 | --- | --- |
-| [`apps/app`](apps/app/UPSTREAM.md) | Ace's coding app in the browser |
-| [`apps/neuve-host`](apps/neuve-host/UPSTREAM.md) | Ace's host and channel workers |
-| [`packages/channel`](packages/channel/UPSTREAM.md) | Ace's channel context, tools, threads, plans and work lanes, made and found by the [work lanes record](architecture/decisions/0018-work-lanes.md) |
+| [`apps/app`](apps/app/) | Ace's coding app in the browser |
+| [`apps/neuve-host`](apps/neuve-host/) | Ace's host and channel workers |
+| [`packages/channel`](packages/channel/) | Ace's channel context, tools, threads, plans and work lanes, made and found by the [work lanes record](architecture/decisions/0018-work-lanes.md) |
 | [`packages/ui`](packages/ui/NOTICE.md) | Ace's shared UI components |
 | [`packages/split-tabs`](packages/split-tabs/NOTICE) | Ace's split-tab layout |
-| [`apps/desktop`](apps/desktop/UPSTREAM.md) | Ace's desktop app source, kept unbuilt on this host |
+| [`apps/desktop`](apps/desktop/) | Ace's desktop app source and native helpers |
 | `packages/harness` | Neuve's review pipeline, including the connections that forward Ace context to Claude Code and Codex |
 | `packages/runtime*` | Neuve's runtime contract, also used by Ace's host, channel and app |
 
