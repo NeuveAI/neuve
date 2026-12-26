@@ -18,17 +18,17 @@ A [compatible server](0008-model-routes-and-budgets.md#choose-a-deployment) uses
 
 | Account kind           | Runtime               | Credential reference                                                |
 | ---------------------- | --------------------- | ------------------------------------------------------------------- |
-| `claude-subscription`  | `claude-code`         | Claude Code's own configuration folder, written only by Claude Code |
+| `claude-subscription` | `claude-code` | Claude Code's own login. Only the default account can also use `CLAUDE_CODE_OAUTH_TOKEN` from the environment |
 | `anthropic-api-key`    | `pi` or `claude-code` | Environment variable or vault entry                                 |
 | `chatgpt-subscription` | `pi`                  | Neuve's sign-in for that account, with one refresher                |
-| `chatgpt-subscription` | `codex` | The person's Codex home, written only by Codex |
+| `chatgpt-subscription` | `codex` | The person's Codex home, written only by Codex, or a Neuve-managed sign-in via `neuve auth lease` |
 | `openai-api-key`       | `pi`                  | Environment variable or vault entry                                 |
 
 The schema permits an Anthropic API key on Claude Code, but the [registered Claude runtime](../../packages/runtime-claude/src/runtime.ts) currently accepts only `claude-subscription`.
 
 The [built-in accounts](../../packages/runtime/src/defaults.ts) are available through the in-memory directory. Setup looks for a configured program, then PATH and supported desktop bundles. Check compatibility. Offer to install a missing npm program only with consent, defaulting to no.
 
-Show one row per sign-in across integrations. Distinguish known users, API keys, default and named Claude credentials, refused accounts and accounts awaiting sign-in. Put the affected account and remedial command in Accounts. Once refused, stop silent renewal until sign-in.
+Show one row per sign-in across integrations. Distinguish known users, API keys, default and named Claude credentials, refused accounts and accounts awaiting sign-in. Put the affected account and remedial command in Accounts. Once refused, stop silent renewal until sign-in. Check accounts at startup. For a Neuve-managed sign-in, Codex requests a token from Neuve. Renew a refused token once. If refused again, end the turn, keep the sign-in and report the provider's reason and the command to sign in again.
 
 The channel owner chooses a model and effort in the picker or explicitly in a message. Validate relayed choices against the owner's latest input. An agent inherits the starting chat's account and selection within routing policy. A busy agent keeps changes pending until channel admission. A plan may name a model without forcing it.
 
@@ -47,7 +47,7 @@ The [registry implementation](../../packages/runtime/src/registry.ts) looks up t
 | Stage policy, output schema, turn limits and approvals   | Agent loop, compaction, durable resume and native capture |
 | Masking, Records writes and session exports              | Credential access and refresh ownership                   |
 
-pi's generation path retains request-level accounting and exact capture. Its status-only registration does not advertise those generation capabilities. Claude Code retains its own retries, sessions and transcript; shared code cannot assume request-level or byte-exact evidence without the corresponding capability. The Claude runtime no longer resends a prompt by matching refresh-lock error text; only the harness's typed, durable recovery policy may schedule another logical attempt. Claude credentials stay only in Claude Code's own configuration and login flow. Sessions on the default `claude` account appear in the owner's own Claude Code history, under Neuve's work folder.
+pi's generation path retains request-level accounting and exact capture. Its status-only registration does not advertise those generation capabilities. Claude Code retains its own retries, sessions and transcript; shared code cannot assume request-level or byte-exact evidence without the corresponding capability. The Claude runtime no longer resends a prompt by matching refresh-lock error text; only the harness's typed, durable recovery policy may schedule another logical attempt. Named Claude accounts always use their own configuration folder and login. An expired login prompts the person to run `claude auth login` and resend the message. Sessions on the default `claude` account appear in the owner's own Claude Code history, under Neuve's work folder.
 
 ### Ownership
 
@@ -84,7 +84,7 @@ Review stages use their own prompts. Personal implementer and reviewer briefs lo
 
 Personal Codex outside isolation keeps its native skills, plugins and connectors for writes. In isolation the app server, login and connectors stay on the host. Commands and edits run in the guest and use the connections available there. Ace supplies plugins there. Avoid duplicate service integrations. Keep core tools available, defer plugin tools through runtime search and apply the current mode and access. The plugin host owns browser sign-in and renewal. API keys are a fallback.
 
-For runtimes with their own tools, withhold unclassified tools. Constrain unattended calls to host-selected paths, recipients, accounts and models. A refused agent tool call identifies the path, every issue, allowed values and the received call. A CLI argument refusal masks supplied values. Ignore inactive hook paths with notice. Default only where mistakes are cheap and visible.
+For runtimes with their own tools, withhold unclassified tools. In person-driven chats on these runtimes, require approval for each cross-channel send. Limit unattended calls to host-selected paths, recipients, accounts and models. Agents in an isolate can message their coordinator and peers in the same channel. A refused agent tool call identifies the path, every issue, allowed values and the received call. A CLI argument refusal masks supplied values. Ignore inactive hook paths with notice. Default only where mistakes are cheap and visible.
 
 The [stage admission branch](../../packages/harness/src/pi/stages/agent-step.ts) reads `capabilities(name)`: `ownsLoop`, and on a loop-owning account the three stage capabilities. A provider mismatch, or a missing stage capability, fails with `RouteRuntimeMismatch`; an agreeing route on a loop-owning account runs the contract engine. A sign-in, rejected-account or usage-limit failure while resolving a Claude subscription account holds the stage under the hold policy below. The [route schema](../../packages/harness/src/route.ts) declares `ClaudeRouteConfig`, and run configurations accept it beside the direct routes. The named routes are still only `anthropic` and `openai`, so no named route selects Claude yet.
 
