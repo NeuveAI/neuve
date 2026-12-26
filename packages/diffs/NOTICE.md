@@ -42,7 +42,7 @@ Existing upstream attribution and license text remain unchanged.
 | `package.json`                                      | Adapt workspace exports, dependencies and scripts.                                                                                                         |
 | `src/components/FileDiff.ts`                        | Add overlay annotations, presentation controls and skeleton rows; remove the code editor integration and the merge conflict check.                         |
 | `src/components/VirtualizedFileDiff.ts`             | Position overlay annotations; read positions together; remove the code editor and CodeView integration and the members only CodeView read.                 |
-| `src/components/Virtualizer.ts`                     | Read every position before any render.                                                                                                                     |
+| `src/components/Virtualizer.ts`                     | Read every position before any render; draw changed instances in the current window.                                                                       |
 | `src/components/VirtulizerDevelopment.d.ts`         | Remove the CodeView instance type.                                                                                                                         |
 | `src/components/web-components.ts`                  | Add a placeholder slot before rendering.                                                                                                                   |
 | `src/constants.ts`                                  | Remove the CodeView layout, scroll and file metrics defaults.                                                                                              |

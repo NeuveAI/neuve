@@ -78,15 +78,28 @@ describeAce("Ace's Diff tab", (use, ace) => {
 		expect(layouts).toBeLessThan(SMALL.length);
 	}));
 
-	test("a change to a file above leaves the reader where they were", use(async (page) => {
+	test("a tall change to a file above keeps the reader's lines in place in every painted frame", use(async (page) => {
+		const tall = (value: number, lines: number) => Array.from({ length: lines }, (_, line) => `export const line${line} = ${value};\n`).join("");
+		write(SMALL[0]!, tall(1, 120));
 		await openDiff(page);
 		await page.tab.evaluate(inDiff("void (scroller.scrollTop = scroller.scrollHeight / 2)"));
 		await page.rest();
 		const first = inDiff("[shown[0].textContent, shown[0].getBoundingClientRect().top]");
 		const before = await page.tab.evaluate(first);
-		write(SMALL[0]!, "export const one = 2;\nexport const two = 2;\n");
-		await page.wait("the new total", () => page.tab.evaluate<boolean>(`document.body.textContent.includes("+13-12")`));
+		// A message posted while a frame is made arrives once that frame is painted.
+		await page.tab.evaluate(`(() => {
+			const { port1, port2 } = new MessageChannel();
+			window.__shown = [];
+			port1.onmessage = () => __shown.push(${inDiff("shown.length")});
+			requestAnimationFrame(function each() {
+				port2.postMessage(0);
+				requestAnimationFrame(each);
+			});
+		})()`);
+		write(SMALL[0]!, tall(2, 121));
+		await page.wait("the new total", () => page.tab.evaluate<boolean>(`document.body.textContent.includes("+${SMALL.length - 1 + 121}-12")`));
 		await page.rest();
 		expect(await page.tab.evaluate(first)).toEqual(before);
+		expect(await page.tab.evaluate<number>("Math.min(...__shown)")).toBeGreaterThan(10);
 	}));
 });

@@ -1,4 +1,4 @@
-// Modified by Neuve AI in 2026: read every position before any render. See NOTICE.md.
+// Modified by Neuve AI in 2026: read every position before any render; draw changed instances in the current window. See NOTICE.md.
 import {
   dequeueRender,
   queueRender,
@@ -355,27 +355,25 @@ export class Virtualizer {
     const wrapperDirty = this.heightDirty || this.scrollHeightDirty;
     let instancesHaveChanged = this.instancesChanged.size > 0;
 
-    // If we got an emitted update from a bunch of instances, we should skip
-    // the window check first and attempt to render with existing logic first
-    // and then queue up a corrected render after
-    if (this.instancesChanged.size === 0) {
-      const windowSpecs = createWindowFromScrollPosition({
-        scrollTop: this.getScrollTop(),
-        height: this.getHeight(),
-        scrollHeight: this.getScrollHeight(),
-        overscrollSize: this.config.overscrollSize,
-      });
-      if (
-        !wrapperDirty &&
-        areVirtualWindowSpecsEqual(this.windowSpecs, windowSpecs) &&
-        this.renderedObservers === this.observers.size &&
-        !this.visibleInstancesDirty &&
-        this.reconcileQueue.size === 0
-      ) {
-        return;
-      }
-      this.windowSpecs = windowSpecs;
+    // NEUVE FORK: a changed instance can move every other one, so the window is
+    // worked out afresh, or this pass would draw the lines of the old one.
+    const windowSpecs = createWindowFromScrollPosition({
+      scrollTop: this.getScrollTop(),
+      height: this.getHeight(),
+      scrollHeight: this.getScrollHeight(),
+      overscrollSize: this.config.overscrollSize,
+    });
+    if (
+      !instancesHaveChanged &&
+      !wrapperDirty &&
+      areVirtualWindowSpecsEqual(this.windowSpecs, windowSpecs) &&
+      this.renderedObservers === this.observers.size &&
+      !this.visibleInstancesDirty &&
+      this.reconcileQueue.size === 0
+    ) {
+      return;
     }
+    this.windowSpecs = windowSpecs;
     this.visibleInstancesDirty = false;
     this.renderedObservers = this.observers.size;
     const anchor = this.getScrollAnchor(this.height);
