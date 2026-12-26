@@ -41,6 +41,7 @@ import {
 } from "../../../scripts/pi-storage.ts";
 
 const RECEIPT = "workspace-runtime.json";
+const bundledWorker = [process.execPath, "workspace", "worker"];
 
 export function useWorkspaceProject(): void {
   const project = process.env.NEUVE_WORKSPACE_PROJECT;
@@ -205,7 +206,7 @@ export function workspaceConfiguration(
   if (!bundled && source === undefined)
     throw new Error("A source workspace requires its checkout.");
   const command = bundled
-    ? [process.execPath, "workspace", "worker"]
+    ? bundledWorker
     : [
         process.execPath,
         ...Starter.sourceRunFlags(),
@@ -432,9 +433,13 @@ export async function configureWorkspaceCli(
   delete environment.NEUVE_WORKSPACE_SOURCE;
   const configuration = HostConfigSchema.parse({
     ...receipt.configuration,
-    ...(app === undefined
-      ? {}
-      : { app, build: { version: CLI_VERSION, release: true } }),
+    ...(app === undefined ? {} : { app }),
+    // Only the new server takes ownership. A client keeps using the host's recorded worker.
+    ...(serve &&
+      app && {
+        worker: bundledWorker,
+        build: { version: CLI_VERSION, release: true },
+      }),
     environment: {
       ...environment,
       ACE_CONFIG_HOME: receipt.settings,
