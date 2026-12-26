@@ -298,6 +298,16 @@ test("each kind of tab opens in its own place with room beside the chat", async 
 	await watched.draw();
 	await watched.watch(7, "Safari");
 	expect(where("room-live", "live")).toEqual({ type: "live", pane: "beside", front: true, keyboard: false });
+	// Its app opened again: the tab follows the app's new window.
+	await watched.watch(8, "Safari");
+	expect(where("room-live", "live")).toEqual({ type: "live", pane: "beside", front: true, keyboard: true });
+	expect(Object.values(read("room-live").meta)).toContainEqual({ type: "live", window: 8, name: "Safari" });
+	act(() => root!.unmount());
+
+	const started = channel("room-started");
+	await started.draw({ reviews: { finished: [] } });
+	await started.draw({ reviews: { newest: reviews.newest, finished: [] } });
+	expect(where("room-started", "review")).toEqual({ type: "review", pane: "beside", front: true, keyboard: false });
 	act(() => root!.unmount());
 
 	const itself = channel("room-itself");
@@ -320,9 +330,9 @@ test("each kind of tab opens in its own place in a window with no room for two p
 			act(() => root!.unmount());
 		}
 		const itself = channel("one-itself");
-		await itself.draw();
-		await itself.draw({ plan: "p1", changed: true, work: 1 });
-		for (const type of ["plan", "diff", "work"])
+		await itself.draw({ reviews: { finished: [] } });
+		await itself.draw({ plan: "p1", changed: true, work: 1, reviews: { newest: reviews.newest, finished: [] } });
+		for (const type of ["plan", "diff", "work", "review"])
 			expect(where("one-itself", type)).toEqual({ type, pane: "chat's", front: false, keyboard: false });
 	} finally {
 		box = { width: 1600, height: 900 };
