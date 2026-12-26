@@ -1,10 +1,9 @@
 import { cliRequester } from "./isolate-lane.ts";
 import { readInstallation } from "./installation.ts";
 import { viewFolder } from "./graph-views.ts";
-import { Cause, Data, Effect, Layer, Logger, Option } from "effect";
+import { Cause, Data, Effect, Logger, Option } from "effect";
 import { isSqlError } from "effect/sql/SqlError";
 import {
-  Blobs,
   Computations,
   Conditions,
   Log,
@@ -35,7 +34,7 @@ import {
   type RunLogRecord,
 } from "@neuve/harness/run-log";
 import { discoverSearchGraphBinary } from "@neuve/harness/search-config";
-import { describeFailure } from "./records-cli.ts";
+import { computationServices, describeFailure } from "./records-cli.ts";
 import { withProjectStore } from "./setup-status.ts";
 import type { QueryInvocation } from "./boundary.ts";
 import {
@@ -700,11 +699,7 @@ const recordQuery = async (
               ...recorded,
               scopeGap: localScopeGap,
             };
-      }).pipe(
-        Effect.provide(
-          Computations.layer.pipe(Layer.provideMerge(Blobs.layer(location))),
-        ),
-      );
+      }).pipe(Effect.provide(computationServices(location)));
     }).pipe(Effect.provideService(Logger.LogToStderr, true)),
   );
   for (const failure of scopeWriteFailures)

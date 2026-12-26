@@ -3,16 +3,15 @@ import { join, resolve } from "node:path";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
 import { Effect, Option } from "effect";
 import { SharedWork } from "@neuve/records-core/shared-work";
-import { Worker } from "@neuve/records-core";
 import { canonicalStoreIdentity } from "@neuve/records-core/shared-work-socket";
 import {
-  JobQueue,
+  Worker,
   Registry,
   Starter,
   resolveStoreLocation,
 } from "@neuve/records-core";
 import { readAsItStands, readWithoutLog } from "@neuve/records-core/read-only";
-import { execute, withStore } from "./records-cli";
+import { execute, inspectJob, jobFinished } from "./records-cli";
 import { within } from "./volume-within";
 import { thisBuild } from "./cli-command.ts";
 
@@ -39,19 +38,6 @@ const ensure = (project: string, command: ReadonlyArray<string>) =>
     ),
   ).catch(() => undefined);
 
-/** The job's state, or undefined when it cannot be read (then the watch stops). */
-const jobState = (project: string, seq: number) =>
-  execute(
-    withStore(project, "read", () =>
-      JobQueue.JobQueue.use((queue) => queue.inspect(seq)).pipe(
-        Effect.provide(JobQueue.layer),
-      ),
-    ),
-  ).then(
-    (job) => (Option.isSome(job) ? job.value.state : undefined),
-    () => undefined,
-  );
-
 export interface KeptWorker {
   /** Settles when the job left waiting (or the watch ended): the state it was last seen in. */
   readonly settled: Promise<string | undefined>;
@@ -77,27 +63,27 @@ export const keepWorkerFor = async (
       keepRunning: true,
       run: async () => {
         const deadline = AbortSignal.timeout(input.watchMs ?? WORKER_WATCH_MS);
-        const start = () => ensure(input.project, command);
-        const initial = await jobState(input.project, input.job);
-        if (
-          initial === undefined ||
-          initial === "completed" ||
-          initial === "failed"
-        ) {
-          if (initial === undefined) await ensure(input.project, command);
-          return { kind: "succeeded", value: initial };
+        // A missing job or an unreadable store ends this watch.
+        const read = () =>
+          execute(inspectJob(input.project, input.job, location)).then(
+            (job) => Option.getOrUndefined(job)?.state,
+            () => undefined,
+          );
+        const done = (value: string | undefined) => ({
+          kind: "succeeded" as const,
+          value,
+        });
+        let state = await read();
+        if (state === undefined) {
+          await ensure(input.project, command);
+          return done(undefined);
         }
-        if ((await start())?.status === "older-worker")
-          return { kind: "succeeded", value: "held" };
-        // Reconnection is driven by socket loss. A pending subscription never runs a job.
-        while (!deadline.aborted) {
-          const prior = await jobState(input.project, input.job);
-          if (
-            prior === undefined ||
-            prior === "completed" ||
-            prior === "failed"
-          )
-            return { kind: "succeeded", value: prior };
+        while (!jobFinished(state)) {
+          if ((await ensure(input.project, command))?.status === "older-worker")
+            return done("held");
+          state = await read();
+          if (state === undefined || jobFinished(state) || deadline.aborted)
+            return done(state);
           let subscription:
             Awaited<ReturnType<typeof Worker.subscribeJob>> | undefined;
           try {
@@ -106,45 +92,23 @@ export const keepWorkerFor = async (
               input.job,
               deadline,
             );
-            const state = await jobState(input.project, input.job);
-            if (
-              state === undefined ||
-              state === "completed" ||
-              state === "failed"
-            )
-              return { kind: "succeeded", value: state };
+            // Subscribe before reading so a change between startup and registration cannot be missed.
             for (;;) {
-              if ((await subscription.next()) === "held")
-                return { kind: "succeeded", value: "held" };
-              const next = await jobState(input.project, input.job);
-              if (
-                next === undefined ||
-                next === "completed" ||
-                next === "failed"
-              )
-                return { kind: "succeeded", value: next };
+              state = await read();
+              if (state === undefined || jobFinished(state)) return done(state);
+              if ((await subscription.next()) === "held") return done("held");
             }
           } catch (error) {
-            if (deadline.aborted) break;
+            if (deadline.aborted) return done(await read());
             if (!(error instanceof Worker.WorkerSubscriptionLost)) throw error;
-            // Read the committed state before ensuring the replacement worker.
-            const state = await jobState(input.project, input.job);
-            if (
-              state === undefined ||
-              state === "completed" ||
-              state === "failed"
-            )
-              return { kind: "succeeded", value: state };
-            if ((await start())?.status === "older-worker")
-              return { kind: "succeeded", value: "held" };
           } finally {
             subscription?.close();
           }
+          // Check for a committed result before starting a replacement worker.
+          state = await read();
+          if (state === undefined) return done(undefined);
         }
-        return {
-          kind: "succeeded",
-          value: await jobState(input.project, input.job),
-        };
+        return done(state);
       },
     })
     .then((result) =>

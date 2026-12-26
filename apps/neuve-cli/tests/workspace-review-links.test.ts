@@ -17,7 +17,6 @@ import {
   storeLocationIn,
 } from "@neuve/records-core";
 import {
-  exactReviewUrl,
   aceReviewDestination,
   codingReturnUrl,
   reviewAt,
@@ -28,7 +27,11 @@ test("Ace destinations use its exact cycle path and retain the coding return lin
   const reference = "01K90000000000000000000000";
   const path = `/review/816fc349d3faebf805d1bed70fce7e14754cad5251c77dda31c414ee961a0bdd/cycles/${reference}`;
   expect(
-    aceReviewDestination("http://127.0.0.1:4141/", "/repo", reference),
+    aceReviewDestination(
+      "http://127.0.0.1:4141/workspace?old=draft#channels",
+      "/repo",
+      reference,
+    ),
   ).toBe("http://127.0.0.1:4141" + path);
   const back =
     "http://127.0.0.1:4141/?project=%2Frepo&channel=fix&chat=1#channels";
@@ -78,18 +81,6 @@ test("coding return links keep the runtime origin and the review's actual channe
     }),
   ).toBe(
     "http://127.0.0.1:49123/?project=%2Frepo&repo=githubnext%2Face&pull=711#prs",
-  );
-  const reference = mintUlid();
-  const url = new URL(
-    exactReviewUrl(
-      "http://127.0.0.1:49001/",
-      reference,
-      "http://127.0.0.1:49123/?channel=fix&chat=1#channels",
-    ),
-  );
-  expect(url.searchParams.get("cycle")).toBe(reference);
-  expect(url.searchParams.get("returnTo")).toBe(
-    "http://127.0.0.1:49123/?channel=fix&chat=1#channels",
   );
 });
 
@@ -178,12 +169,6 @@ test("a recovered channel resolves its exact Records cycle rather than another r
     base: range.baseOid,
     head: range.headOid,
   });
-  expect(
-    exactReviewUrl("http://127.0.0.1:4189/workspace?old=draft", reference),
-  ).toBe(`http://127.0.0.1:4189/?cycle=${reference}`);
-  expect(() =>
-    exactReviewUrl("http://127.0.0.1:4189/", "other/root"),
-  ).toThrow();
   expect(
     await reviewHistory({ project: root, channel: "missing-channel" }),
   ).toEqual([]);

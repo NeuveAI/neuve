@@ -39,8 +39,6 @@ import * as BunRuntime from "@effect/platform-bun/BunRuntime";
 import { z } from "zod";
 import { JobKind, JobState } from "@neuve/records-schema";
 import {
-  Blobs,
-  Computations,
   JOB_POLICIES,
   JobQueue,
   Launchd,
@@ -75,7 +73,11 @@ import * as HarnessRuntimes from "@neuve/harness/runtimes";
 import { heldForAccount, readHeldReviews } from "@neuve/harness/held-reviews";
 import {
   argumentRefusal,
+  computationServices,
   execute,
+  inspectJob,
+  jobFinished,
+  jobServices,
   repositoryRoot,
   withStore,
   write,
@@ -448,13 +450,7 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
     }
     case "inspect": {
       const seq = jobId(positionals[0]);
-      const job = await execute(
-        withQueue(
-          repository,
-          "read",
-          JobQueue.JobQueue.use((queue) => queue.inspect(seq)),
-        ),
-      );
+      const job = await execute(inspectJob(repository, seq));
       if (Option.isNone(job)) {
         const newer = await execute(
           withQueue(repository, "read", JobQueue.newerJob({ seq })),
@@ -512,13 +508,7 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
             refused: `The job is ${retired.kind} (active). ${retiredNote(retired)}`,
           });
         // An active job: the worker aborts its attempt, which ends dropped (never retried).
-        const active = await executeQueue(
-          withQueue(
-            repository,
-            "read",
-            JobQueue.JobQueue.use((queue) => queue.inspect(seq)),
-          ),
-        );
+        const active = await executeQueue(inspectJob(repository, seq));
         if (
           isRefused(active) ||
           Option.isNone(active) ||
@@ -611,7 +601,7 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
       );
       if (isRefused(result)) return refuse(result);
       const { job } = result;
-      const ended = job.state === "completed" || job.state === "failed";
+      const ended = jobFinished(job.state);
       // The job is committed now; failing to reach or spawn a worker (for example a sandbox that may
       // not create the socket directory) leaves it queued for the next start or sweep.
       const started =
@@ -731,9 +721,7 @@ const prepareCommitChild = (
           ).pipe(Effect.provideService(InsideSharedWorkGrant, true)),
         ),
       ).pipe(
-        Effect.provide(
-          Computations.layer.pipe(Layer.provideMerge(Blobs.layer(location))),
-        ),
+        Effect.provide(computationServices(location)),
         Effect.provide(Store.layer(location, { create: true })),
       );
     }).pipe(
@@ -960,12 +948,7 @@ const runForeground = (
         ]),
       ),
     ).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          JobQueue.layer,
-          Computations.layer.pipe(Layer.provideMerge(Blobs.layer(location))),
-        ),
-      ),
+      Effect.provide(jobServices(location)),
       Effect.provide(Store.layer(location, { create: true })),
       (program) => Worker.withStartup(location, program),
     );
@@ -1098,11 +1081,7 @@ export const runWorkerCli = async (
             Store.prepareForWrite,
             HarnessCommitPrepare.prepareCode(repository, location, payload),
           ).pipe(
-            Effect.provide(
-              Computations.layer.pipe(
-                Layer.provideMerge(Blobs.layer(location)),
-              ),
-            ),
+            Effect.provide(computationServices(location)),
             Effect.provide(Store.layer(location, { create: true })),
           );
         }).pipe(
@@ -1168,14 +1147,7 @@ export const runWorkerCli = async (
           Effect.provideService(Retention.RetentionSweeps, [
             captureCheckpointSweep(location),
           ]),
-          Effect.provide(
-            Layer.mergeAll(
-              JobQueue.layer,
-              Computations.layer.pipe(
-                Layer.provideMerge(Blobs.layer(location)),
-              ),
-            ),
-          ),
+          Effect.provide(jobServices(location)),
           Effect.provide(Store.layer(location, { create: true })),
           (program) => Worker.withStartup(location, program),
           Effect.provide(BunFileSystem.layer),

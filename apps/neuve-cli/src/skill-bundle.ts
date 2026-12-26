@@ -31,8 +31,6 @@ export const VERSION_PLACEHOLDER = "{{NEUVE_VERSION}}";
 
 export const SHARE_MANIFEST = "manifest.json";
 
-const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
-
 /**
  * A file's place inside a skill folder: relative, with forward slashes, and every part starting
  * with a letter, digit or underscore, so it can name nothing hidden, nothing above the folder and
@@ -42,6 +40,11 @@ export const skillPathSchema = z
   .string()
   .max(200)
   .regex(/^(?:[A-Za-z0-9_][A-Za-z0-9._-]*\/)*[A-Za-z0-9_][A-Za-z0-9._-]*$/);
+
+export const skillEntrySchema = z.strictObject({
+  path: skillPathSchema,
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+});
 
 /** A version as a manifest or receipt may hold it: plain ASCII, so it can never drive a terminal. */
 export const versionSchema = z
@@ -191,11 +194,7 @@ export const shareManifestSchema = z.strictObject({
       z.strictObject({
         name: z.literal(SKILL_NAME),
         version: versionSchema,
-        files: z
-          .array(
-            z.strictObject({ path: skillPathSchema, sha256: sha256Schema }),
-          )
-          .min(1),
+        files: z.array(skillEntrySchema).min(1),
       }),
     )
     .length(1),
