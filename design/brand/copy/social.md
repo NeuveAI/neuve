@@ -47,7 +47,7 @@ About 210 words.
 
 ## Banner and OG image text
 
-For `oss-brand`'s `Launch / Title` component. Character counts include spaces and punctuation.
+Character counts for the launch images include spaces and punctuation.
 
 | Use | String | Characters |
 | --- | --- | --- |
@@ -57,6 +57,6 @@ For `oss-brand`'s `Launch / Title` component. Character counts include spaces an
 | X and LinkedIn banner, headline and lead | The same headline and lead | — |
 | X header, lead (short form) | Focus only on parts that require human attention or approval. | 61 |
 | GitHub social preview | The image layout: the Neuve logo, the headline and the lead | — |
-| Repository description (for `oss-frontdoor`) | Large code changes never felt so small. Focus only on parts that require human attention or approval, with the certainty your codebase deserves. | 144 |
+| Repository description | Large code changes never felt so small. Focus only on parts that require human attention or approval, with the certainty your codebase deserves. | 144 |
 
-The lead is longer than round 5's (74 characters), so `oss-brand` has to recheck the line breaks in every image. The X header used a short lead in round 5 because the profile picture covers the corner where the full lead ends (`oss-brand`, 11 November). The short form here is the owner's lead cut at its first clause, not a new line. `oss-brand` found the full lead runs into that corner, which needs about 60 characters or fewer (11 November). Use the short form if it fits, and the owner sees it before it ships. If it doesn't fit, the X header carries the headline only: a shorter cut would drop "or approval" and change the owner's line. The small line waits on the `LICENSE` file landing on `main`.
+Keep the X profile picture clear of the lead. Use the approved short form after checking the layout with the owner. If it overlaps the picture, show only the headline.

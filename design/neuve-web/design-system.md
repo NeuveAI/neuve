@@ -4,6 +4,8 @@ The [Design System file in Figma](https://www.figma.com/design/Ye2zTyk0LbcwufrAK
 
 ## Working in the file
 
+Tell the owner when rules for sizing, overrides, component descriptions or commit wording change.
+
 Only owner-approved design changes reach Figma. Edits use the Figma integration after reading the file, with the `figma:figma-use` skill loaded before `use_figma`. The library stays private and unpublished. Other Figma files are outside this scope. The implementation is authoritative for shape and motion.
 
 The [brand guide](../brand/README.md) defines the Neuve mark, logotype, colour and spacing. The [header lockup](../../apps/neuve-web/packages/ui/src/neuve/shared/brand-mark.tsx) pairs the 22px mark with Neuve in 17px Geist 600. Gold marks focus, selection and landing in the product.
