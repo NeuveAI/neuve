@@ -37,8 +37,9 @@ function Change({ patch }: { patch: string }) {
 }
 
 /**
- * One open request's card. Someone who may not answer reads that it waits for `owner`. `sending` and `error` belong to this request's own answer; `requester` names
- * a plan's agent whose request shows in the chat that planned it.
+ * One open request's card. Someone who may not answer reads that it waits for `owner`. `sending`
+ * and `error` belong to this request's own answer; `requester` names a plan's agent whose request
+ * shows in the chat that planned it.
  */
 export function ApprovalCard({ view, mayAnswer, owner, sending, error, answer, requester }: {
 	view: ApprovalCardView;

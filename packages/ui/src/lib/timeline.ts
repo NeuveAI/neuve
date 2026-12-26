@@ -121,7 +121,7 @@ type WorkingItem =
  * Separates working items (tools, intermediate text) from the final response.
  */
 type AgentTurn = {
-	/** Collapsed label for the working context once a final answer exists; empty when only `answers` says it. */
+	/** Collapsed label for the working context once a final answer exists. */
 	summary: string;
 	/** What became of the permission requests in the working context. */
 	answers?: string;

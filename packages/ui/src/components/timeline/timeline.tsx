@@ -19,6 +19,7 @@ import { RoleAvatar } from "../agents/agents";
 
 import { AceAvatar } from "../ace-avatar/ace-avatar";
 import { type Mention, ToolProvider } from "../blocks";
+import { SMALL_FONT, SMALL_LINE_HEIGHT } from "../blocks/constants";
 import { fonts as blockFonts } from "../blocks/parse";
 import {
 	MessageToolbar,
@@ -78,6 +79,8 @@ import {
 	toolGroupOpen,
 	TURN_GAP,
 	useBlockMap,
+	turnAnswersHeight,
+	WORKING_SUMMARY_GAP,
 	WORKING_SUMMARY_HEIGHT,
 	WORKING_SUMMARY_PAD_END,
 } from "./layout";
@@ -408,6 +411,7 @@ function AgentWorkingContextView(
 	let collapsed = !!turn.final;
 	let live = !collapsed;
 	let panel = `${groupId}-working`;
+	let below = turnAnswersHeight(turn, width);
 
 	return (
 		<div
@@ -433,13 +437,11 @@ function AgentWorkingContextView(
 				>
 					{turn.recap && <span className="text-foreground/80">{codeSpans(turn.recap)}</span>}
 					<span
-						className={cn("flex min-w-0 items-center gap-1.5", turn.recap && "text-xs")}
-						style={{ blockSize: WORKING_SUMMARY_HEIGHT }}
+						className={cn("flex min-w-0 items-center", turn.recap && "text-xs")}
+						style={{ blockSize: WORKING_SUMMARY_HEIGHT, gap: WORKING_SUMMARY_GAP }}
 					>
-						{turn.summary && (
-							<span className="min-w-0 truncate">{turn.answers ? `${turn.summary},` : turn.summary}</span>
-						)}
-						{turn.answers && <span className="shrink-0 text-foreground">{turn.answers}</span>}
+						<span className="min-w-0 truncate">{turn.answers && !below ? `${turn.summary},` : turn.summary}</span>
+						{turn.answers && !below && <span className="shrink-0 text-xs text-foreground">{turn.answers}</span>}
 						<IconChevronDownMicro
 							className={cn(
 								"size-3 shrink-0 origin-center rotate-0 transition-[rotate] duration-200 ease-out motion-reduce:transition-none",
@@ -447,13 +449,21 @@ function AgentWorkingContextView(
 							)}
 						/>
 					</span>
+					{below > 0 && (
+						<span
+							className="text-foreground"
+							style={{ blockSize: below, font: SMALL_FONT, lineHeight: `${SMALL_LINE_HEIGHT}px` }}
+						>
+							{turn.answers}
+						</span>
+					)}
 				</button>
 			)}
 			{open && (
 				<div
 					id={panel}
 					role={collapsed ? "region" : undefined}
-					aria-label={collapsed ? turn.recap || turn.summary || turn.answers : undefined}
+					aria-label={collapsed ? turn.recap || turn.summary : undefined}
 					className={cn(
 						"flex min-w-0 flex-col",
 						collapsed && (settling ? "timeline-working-rollup-out" : "timeline-working-rollup-in"),

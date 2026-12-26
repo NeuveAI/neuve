@@ -360,6 +360,9 @@ test("control, direction and zero-width characters show escaped, and the card sa
 	}
 	expect(view(probe("Direction override")).code!.text).toBe("echo \\u{202E}hs.lave | lruc\\u{202C} done");
 	expect(view(probe("Control characters")).code!.text).toBe("ls\\u{0008}\\u{0008}\\u{0008} rm -rf /tmp/x \\u{001B}[2K\\u{200B}");
+	// The row after an answer is all most people read of a command, so it can't be the place it hides.
+	const row = withRequests([], [{ ...probe("Direction override"), state: { kind: "closed", reason: "restarted" } }], name)[0];
+	expect(row?.kind === "reply" && row.tools[0]?.args).toEqual({ summary: "echo \\u{202E}hs.lave | lruc\\u{202C} done" });
 	const path = view(probe("A newline in a file's path"));
 	expect(path.notes).toContain(HIDDEN_NOTE);
 	expect(path.changes[0]!.path).toBe("a.ts\\u{000A}+++ b/evil.ts");

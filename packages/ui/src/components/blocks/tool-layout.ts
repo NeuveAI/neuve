@@ -52,9 +52,13 @@ function answersHeight(data: ToolData, width: number): number {
 	let room = width - NAME_INDENT - NAME_END - (failed(data) ? ERROR_MARK : 0);
 	// A name this long fills its half of any row, so the rest of it needs no measuring.
 	let name = textWidth(titleFor(data).slice(0, 200), toolTextFonts.font);
-	if (textWidth(text, SMALL_FONT) <= room - Math.min(name, room / 2)) return 0;
-	return layout(prepare(text, SMALL_FONT), width - NAME_INDENT - RESULT_PAD_X, SMALL_LINE_HEIGHT).height
-		+ ANSWER_PAD_END;
+	return heightBelow(text, room - Math.min(name, room / 2), width - NAME_INDENT - RESULT_PAD_X);
+}
+
+/** The height small text adds on lines of its own, `below` wide, or 0 when it fits the space `beside` a label. */
+function heightBelow(text: string, beside: number, below: number): number {
+	if (textWidth(text, SMALL_FONT) <= beside) return 0;
+	return layout(prepare(text, SMALL_FONT), below, SMALL_LINE_HEIGHT).height + ANSWER_PAD_END;
 }
 
 function failed(data: ToolData): boolean {
@@ -119,7 +123,13 @@ function titleFor(data: ToolData): string {
 	if (!data.args) return data.name;
 	let name = normalize(data.name);
 	if (READ.has(name)) return `${data.name} ${basename(data.args)}`;
-	return `${data.name} ${data.args}`;
+	return `${data.name} ${firstLine(data.args)}`;
+}
+
+/** The first line that says anything, with a mark when more follow. */
+function firstLine(text: string): string {
+	let [first = "", ...more] = text.trim().split("\n");
+	return more.length ? `${first} …` : first;
 }
 
 function basename(path: string): string {
@@ -156,6 +166,7 @@ export {
 	answers,
 	answersHeight,
 	failed,
+	heightBelow,
 	isSubagent,
 	language,
 	loadingStatus,
