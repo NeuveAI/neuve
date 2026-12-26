@@ -14,7 +14,7 @@ Neuve is built by coding agents under independent review, so we are glad to see 
 ## Before you start
 
 - **Bugs:** open an issue with the [bug template](https://github.com/NeuveAI/neuve/issues/new?template=bug_report.yml). Include the exact command, its output and `neuve --version`. A small repository and range that reproduces it is the best report there is.
-- **Features and larger changes:** open an issue first and wait for a maintainer's answer. Neuve's product decisions are written down in the [design decisions](process/decisions.md), which override older text; a change that conflicts with one needs a decision before it needs code.
+- **Features and larger changes.** Open an issue first and wait for a maintainer’s answer. Check the [feature map](architecture/feature-map/README.md) and [technical decisions](architecture/README.md) for conflicts.
 - **Small fixes** such as typos or a broken link can go straight to a pull request. Batch several into one pull request.
 
 ## Build Neuve from a checkout
@@ -65,17 +65,17 @@ Tests that need the Neuve Graph engine skip when it isn't built. To run them too
 
 ## How review works
 
-Every change to Neuve, a maintainer's or yours, gets an independent reviewer who did not write it. The reviewer works from the change's goal and definition of done, not from the author's account, and follows the [adversarial review standard](process/adversarial-review-standard.md). Maintainers also run a Neuve review on each pull request's range, and the reviewer sends back the findings that hold up.
+Every change gets independent review. Start with the goal, scope and definition of done. Check the code and tests before reading the author’s account. The [reviewer guidance](apps/neuve-cli/skills/neuve/references/inner-loop-reviewer.md) describes the evaluation and report. After approval, the reviewer requests one Neuve review of the full range and sends back findings that hold up.
 
 | Finding | Effect |
 | --- | --- |
 | A correctness or security defect | Blocks the change until it is fixed |
 | Tests or proof that don't show what they claim | Blocks |
-| Code in the wrong layer, or a second authority for something that already has one | Blocks |
-| Missing proof | Left to the reviewer: it passes if the proof present is enough to trust the change |
-| Style, preference or a possible improvement | Noted; doesn't block |
+| Wrong layer, circular dependency, second authority, duplicate execution or copying an operation the chosen stack provides | Blocks |
+| Missing or honestly stale proof | Disclose it. The reviewer judges whether the remaining evidence supports the claim. |
+| Style, a contrived case without evidence, redundant tests or a possible improvement | Follow up where useful |
 
-A green CI run or a passing `bun run check` is not approval; only review is.
+A clear error before harm is sufficient for a missing dependency. Speculative repair code or a new fallback without a requirement blocks. Reproduce a failure on the relevant build and verify that the check can catch it. Read [how to verify proof](apps/neuve-cli/skills/neuve/references/review-verification.md) for currency and attribution. Approval comes only from review.
 
 ## What a pull request needs
 

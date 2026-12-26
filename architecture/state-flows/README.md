@@ -1,6 +1,6 @@
 # State flows
 
-This folder tells how Neuve works underneath its features: each process as a flow, each stage with what it receives and passes on, and each rule with the check that covers it. A regression names the feature and the stage where it broke. It builds what the [verification principle](../../foundations/07-verification-and-evidence.md#what-the-reference-contributes) already asked for.
+Each flow follows a [feature](../feature-map/README.md) through its inputs, transitions, outputs and checks. A regression names the feature and the stage at which it broke.
 
 The [feature map](../feature-map/README.md) says what a person or an agent can do and see, one file per feature. The [architecture records](../README.md) say how the system is built and why. This folder sits between them: it follows a feature down to the stage and the check. It points at code, records and decisions and repeats none of them.
 
@@ -79,7 +79,7 @@ Each row is a behaviour whose "Shows it broken" field reads "None today". These 
 
 | Behaviour | Part |
 | --- | --- |
-| Frame sees each commit's subject, not its body. Under test in the [pull request that makes Frame read commit bodies](https://github.com/NeuveAI/neuve/pull/203) | [Review pipeline](neuve/review-pipeline.md#what-frame-hands-to-lane-review) |
+| A requirement appears only in the commit body | [What Frame hands to Lane review](neuve/review-pipeline.md#what-frame-hands-to-lane-review) |
 | A requirement Frame was shown reaches its done-when rows | [Review pipeline](neuve/review-pipeline.md#what-frame-hands-to-lane-review) |
 | A whole scope fetch that fails becomes a gap and the review goes on | [Review pipeline](neuve/review-pipeline.md#precompute-map-and-plan) |
 | Lane review never sees a complexity or validation level | [Review pipeline](neuve/review-pipeline.md#assess-and-lane-review) |
@@ -137,7 +137,6 @@ Each part lists its own, with both sides. Together:
 | Whether reused outputs are ever removed | [Records](neuve/records.md#open-for-the-owner) |
 | How long raw captures last | [Records](neuve/records.md#open-for-the-owner) |
 | When a review cycle ends | [Records](neuve/records.md#open-for-the-owner) |
-| Which callers share work the recorded way | [Records](neuve/records.md#open-for-the-owner) |
 | Whether a file lock may judge a holder dead by its process id | [Records](neuve/records.md#open-for-the-owner) |
 | Where the worker's backstop runs | [Records](neuve/records.md#open-for-the-owner) |
 | Whether a person can approve agentic or static-automation work | [Review desk](neuve/review-desk.md#open-for-the-owner) |
@@ -158,18 +157,7 @@ Each part lists its own, with both sides. Together:
 | The words of the waiting mark | [Ace](ace/ace.md#open-for-the-owner) |
 | What "stopped" means for an agent | [Ace](ace/ace.md#open-for-the-owner) |
 
-## Where this shape comes from
 
-| Taken | From |
-| --- | --- |
-| An index plus one file per part; each behaviour answers what it is, how to reach it and what end state proves it; a list of traps | The feature-map example in the `create-verification-skill` skill of pstack, the reference the [verification research memo](../../research/04-pstack-verification-and-supervision.md#verification-is-a-maintained-capability) reads |
-| Upkeep by feature: read each entry against source, fix drift in the map, report a product regression instead of editing the map to match it | The `maintain-verification-skill` skill of pstack |
-| A state chart made by a model checker from a model whose steps are the code's own writes, held to rules a record states | The `statechart` and `create-formal-verification-skill` skills of pstack |
-| A state diagram beside the scenarios that walk it | Entire's checkpoint scenarios document and the Model Context Protocol's task status diagram |
-| Each invariant named beside the one command that checks it, and a warning about a check that passes on the wrong path | T3 Code's performance regression checks document |
-| A few representative runtime scenarios, drawn as flowcharts or state machines | [arc42's runtime view](https://docs.arc42.org/section-6/) |
-| A table that relates each requirement to the check that covers it | The [requirements traceability matrix](https://en.wikipedia.org/wiki/Traceability_matrix) |
-| Mermaid in fenced blocks, which GitHub renders in Markdown files | [GitHub's diagram documentation](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/creating-diagrams) |
 
 ## Keeping it true
 

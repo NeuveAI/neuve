@@ -21,11 +21,16 @@ A [compatible server](0008-model-routes-and-budgets.md#choose-a-deployment) uses
 | `claude-subscription`  | `claude-code`         | Claude Code's own configuration folder, written only by Claude Code |
 | `anthropic-api-key`    | `pi` or `claude-code` | Environment variable or vault entry                                 |
 | `chatgpt-subscription` | `pi`                  | Neuve's sign-in for that account, with one refresher                |
+| `chatgpt-subscription` | `codex` | The person's Codex home, written only by Codex |
 | `openai-api-key`       | `pi`                  | Environment variable or vault entry                                 |
 
 The schema permits an Anthropic API key on Claude Code, but the [registered Claude runtime](../../packages/runtime-claude/src/runtime.ts) currently accepts only `claude-subscription`.
 
-The [default account declarations](../../packages/runtime/src/defaults.ts) define the built-in accounts. The `codex` account uses the person's Codex home. The harness uses them through an in-memory directory by default. `anthropic` is an Anthropic API key on pi using the environment reference `ANTHROPIC_API_KEY`. `chatgpt` is a ChatGPT subscription on pi using the current Neuve sign-in. `claude` is a Claude subscription on Claude Code using Claude Code's default configuration. The [account store](../../packages/runtime/src/store/index.ts) supplies these defaults when no account file exists and owns additional accounts.
+The [built-in accounts](../../packages/runtime/src/defaults.ts) are available through the in-memory directory. Setup looks for a configured program, then PATH and supported desktop bundles. Check compatibility. Offer to install a missing npm program only with consent, defaulting to no.
+
+Show one row per sign-in across integrations. Distinguish known users, API keys, default and named Claude credentials, refused accounts and accounts awaiting sign-in. Put the affected account and remedial command in Accounts. Once refused, stop silent renewal until sign-in.
+
+The channel owner chooses a model and effort in the picker or explicitly in a message. Validate relayed choices against the owner's latest input. An agent inherits the starting chat's account and selection within routing policy. A busy agent keeps changes pending until channel admission. A plan may name a model without forcing it.
 
 The [runtime contract declarations](../../packages/runtime/src/contract.ts) define capabilities, a scoped provider session and one normalized event stream. Opening takes an account and a policy containing its tools, system prompt, turn limit, approvals, optional model and final-output schema. A session starts, steers and interrupts turns and answers approval requests. Closing the caller's scope closes the provider session and all processes it owns.
 
@@ -44,7 +49,7 @@ The [registry implementation](../../packages/runtime/src/registry.ts) looks up t
 
 pi's generation path retains request-level accounting and exact capture. Its status-only registration does not advertise those generation capabilities. Claude Code retains its own retries, sessions and transcript; shared code cannot assume request-level or byte-exact evidence without the corresponding capability. The Claude runtime no longer resends a prompt by matching refresh-lock error text; only the harness's typed, durable recovery policy may schedule another logical attempt. Claude credentials stay only in Claude Code's own configuration and login flow. Sessions on the default `claude` account appear in the owner's own Claude Code history, under Neuve's work folder.
 
-## Consequences
+### Ownership
 
 - `@neuve/runtime` owns account schemas, defaults, tool types, session contracts, typed errors and the registry. The harness re-exports the tool types and keeps its builders and schema helpers.
 - New routes name an account and its kind while legacy credential reference fields remain during migration. Parsing an older frozen route does not add metadata. Default-account run keys remain unchanged; other account names key apart.
@@ -75,6 +80,12 @@ A subscription account is unpriced: cost is `null`, never priced at API rates.
 
 ## How review stages and coding chats use it
 
+Review stages use their own prompts. Personal implementer and reviewer briefs load Neuve. Ace exposes user and project `.agents` skills, then the bundled Neuve skill, with user entries first on duplicates. Guests see read-only skills. A clean Plan session uses approved roots only. There is no Ace skill toggle.
+
+Personal Codex outside isolation keeps its native skills, plugins and connectors for writes. In isolation the app server, login and connectors stay on the host. Commands and edits run in the guest and use the connections available there. Ace supplies plugins there. Avoid duplicate service integrations. Keep core tools available, defer plugin tools through runtime search and apply the current mode and access. The plugin host owns browser sign-in and renewal. API keys are a fallback.
+
+For runtimes with their own tools, withhold unclassified tools. Constrain unattended calls to host-selected paths, recipients, accounts and models. A refused agent tool call identifies the path, every issue, allowed values and the received call. A CLI argument refusal masks supplied values. Ignore inactive hook paths with notice. Default only where mistakes are cheap and visible.
+
 The [stage admission branch](../../packages/harness/src/pi/stages/agent-step.ts) reads `capabilities(name)`: `ownsLoop`, and on a loop-owning account the three stage capabilities. A provider mismatch, or a missing stage capability, fails with `RouteRuntimeMismatch`; an agreeing route on a loop-owning account runs the contract engine. A sign-in, rejected-account or usage-limit failure while resolving a Claude subscription account holds the stage under the hold policy below. The [route schema](../../packages/harness/src/route.ts) declares `ClaudeRouteConfig`, and run configurations accept it beside the direct routes. The named routes are still only `anthropic` and `openai`, so no named route selects Claude yet.
 
 **Review stages don't use a bridge.** `agent-step` keeps its durable phases. On an account whose runtime owns its loop, it drives a contract session with one turn per round. Neuve's stage tools and the submit tool are contract tools. After a tool call, `roundEnds` decides whether its result returns `endTurn` for an accepted submission, exhausted chances, the turn limit, the context ceiling or the deadline. Text-only round endings go through the same stage limits before a continuation or final generation. The stage reuses `scanSubmissions`, `roundEnds`, `submitted` and `transcriptFacts`; `repairedContract` applies the stage's existing repair and validation functions. `ContractContextDoc` commits rounds, messages, call outcomes and native resume points. Tool handlers wait for the message commit before running. Recovery retains completed call results and marks a started call without a recorded outcome unknown instead of running it again. The [stage engine](../../packages/harness/src/pi/stages/contract-step.ts) implements it.
@@ -94,7 +105,7 @@ pi accounts keep today's generation path unchanged. A route names the account. T
 - matching pi's turn count against requests pi never sees;
 - holding tool calls open across stage phases.
 
-Running the stage policy above a runtime that owns whole turns avoids all of that. It is also what 12.59's "each runtime keeps its own loop" asks.
+Keep stage policy above the runtime. Each runtime retains its native turn loop.
 
 **Coding chats use the bridge,** which the chat-runtime track builds, under these conditions:
 
@@ -137,3 +148,7 @@ The [account store](../../packages/runtime/src/store/index.ts) removes an accoun
 When the budget host gains per-account claims (the cross-process row of the [shared-work record](0016-shared-work.md)), removal can wait on them instead.
 
 **Known gaps.** macOS file watches can lose events while other watchers in the process start or stop. Each process keeps one long-lived watcher per folder, and the turn-start check covers a missed event at the next turn. A turn already running when an event is missed carries on until its next request fails sign-in. A status shown in the desk can be stale until the next change.
+
+## Consequences
+
+Account removal and sign-in affect sessions through the registry. A runtime’s missing program or refused credential must remain distinguishable from unsupported capabilities. A stored review keeps its route and cannot silently move to another account.

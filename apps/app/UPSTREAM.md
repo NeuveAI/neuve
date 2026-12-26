@@ -2,7 +2,7 @@
 
 This app, `packages/ui` and `packages/split-tabs` come from [Ace fe662779](https://github.com/githubnext/ace/tree/fe66277931d2c46f12dcc250b63e1b4428a4e9ee). They keep Ace's package names (`@ace/app`, `@ace/ui`, `@ace/split-tabs`) and original source paths. [UPSTREAM-LICENSE](UPSTREAM-LICENSE), [the UI notice](../../packages/ui/NOTICE.md) and [the split-tabs notice](../../packages/split-tabs/NOTICE) keep Ace's MIT license.
 
-The app is called Neuve, with Ace credited (decision 12.18 of the [design decisions](../../process/decisions.md)). Settings › General credits Ace. The naming rules:
+The app is called Neuve, with Ace credited. Settings › General credits Ace. The naming rules:
 
 - Shown strings that named Ace say Neuve, in this app, `packages/ui` and `apps/desktop/src`. Ace stays where it names upstream code, commands, Ace's download and install steps, or what macOS shows for the desktop bundle.
 - The window title, manifest, favicon and home-screen icons use Neuve's mark. Ace's logo, avatar, emoji and their assets in `packages/ui` are unchanged; [its notice](../../packages/ui/NOTICE.md) says the MIT license grants no rights to Ace's name or marks.

@@ -2,8 +2,6 @@
 
 The design system lives in the Figma file [Design System](https://www.figma.com/design/Ye2zTyk0LbcwufrAKv3HAS/Design-System). It is edited through the Figma integration, and a design change reaches Figma only after the owner approves it.
 
-Some details here are working rules rather than decisions: the sizes, the override limits, the code-twin descriptions and what commit messages name. They can change without a new call, and the owner is told when they do.
-
 Paths below are relative to `apps/neuve-web/packages/ui/src/`.
 
 ## Working in the file
@@ -12,7 +10,6 @@ Paths below are relative to `apps/neuve-web/packages/ui/src/`.
 - **Through the Figma integration.** Load the `figma:figma-use` skill before any `use_figma` call, and read the file before changing it.
 - **The code wins** where Figma and the code differ, for shape and for motion.
 - **Never publish or share** the Figma library, and never touch other Figma files. This is a working rule of the Figma track; ask the owner before changing it.
-- **The local copy.** design.fig (kept in the private archive) is a dated snapshot, re-saved after each reviewed change as [the port notes](figma/README.md#the-figma-file) describe. The live file is the authority.
 
 ## Pages and layers
 
@@ -227,14 +224,14 @@ Exceptions inside a family:
 
 1. **A visual change starts at the lowest layer it touches.** Fix the atom or component, and the screens follow through their instances.
 2. **The same unit updates every surface.** When a commit changes a component's visuals in code, the same round updates its Figma component, once the owner has approved the change, and every canvas board that shows it, and refreshes the export. The reviewer's gate includes parity on each of those for every component the commit touches, and the commit message names them.
-3. **The owner approves new design before it reaches Figma; Storybook is the truth for behaviour.** After approval, Figma, the code, the canvas boards and the export are updated together, as the [workflow](README.md#workflow) describes. A code-only fix is carried back to Figma, once approved, and to the canvas and the export in the same round. The real batch in the desk has no design round: it is built from the Figma components and the Storybook stories.
+3. **Approval and behaviour.** Bring approved designs to Figma. Storybook documents interactive states. Keep the affected app, boards and export in sync.
 4. **No detached copies.** Detaching an instance is a defect, unless a written note gives the reason.
 5. **Five surfaces, every time.** A visual, token or motion change is done only when it has landed in Figma, Storybook, the web app, every board of the live design canvas it appears on (older rounds included) and the design export, or each is marked not applicable with a reason. Motion values come from `lib/motion.ts` everywhere. The owner set this on 2026-10-14, when the Pen held the design system: "the full extend of our updates is applied at the design system level in .pen, in storybook, in the web app and in our canvas here and the exported version for all pages … I also want our motion primitives properly consolidated in all those places." Since 2026-10-23 Figma takes the Pen's place.
 6. **Motion follows the code.** Where the canvas and the code animate the same thing differently, the code's `lib/motion.ts` values win, and the canvas, Figma's motion sheet and the export are brought to them. The owner confirmed this on 2026-10-14 for the two cases that felt different, in the Motion calls, kept privately: Done when marks pop on the snappy spring, and leaving layers fade together over 200ms (emphasized accelerate).
 
 ## What Figma can't match
 
-Some things are written down rather than worked around. The port notes give the detail, under [what won't map one to one](figma/README.md#what-wont-map-one-to-one), [Pen versus code](figma/README.md#pen-versus-code) and the deliberate choices in [the Figma file](figma/README.md#the-figma-file):
+Account for these limitations when comparing the approved design with its implementation.
 - an icon can't be rotated inside an instance, hence the Figma-only lane-row variant;
 - an instance can't override nested sizes or layout direction, so four component bases stay detached, each saying so in its description;
 - a frame that doesn't clip its content drops the ring of a ringed shadow, so about a hundred cards, dial thumbs and docks draw no ring (an open item);
@@ -251,7 +248,7 @@ Some things are written down rather than worked around. The port notes give the 
 ### The design ethos
 
 | Principle | In practice |
-|---|---|---|
+| --- | --- |
 | **Less is more** | Every element must carry information the reader acts on. Cut repeated terms, captions and meta. Consolidate rather than add. |
 | **No self-describing copy** | No provenance lines or captions that narrate the mechanism, such as "Prepared by the harness", "Built from the graph…" or "From the context margin". Use the source's own words, such as a ticket's "Done when", and the [vocabulary](../../vocabulary.md) nouns. Conclusions like "2 of 3 not done" are computed from the data. |
 | **Show, don't tell** | Prefer a visual to an explanation, in the UI and in how work is presented for a decision. |
@@ -271,7 +268,7 @@ Some things are written down rather than worked around. The port notes give the 
 
 #### Visual and interaction
 
-- **Tokens.** Colour, type, spacing, radius, shadow and motion come from the tokens: [`globals.css`](../../apps/neuve-web/packages/ui/src/styles/globals.css), [`lib/motion.ts`](../../apps/neuve-web/packages/ui/src/lib/motion.ts) and the generated `tokens.css`. Figma binds to the same names. Literals are exceptions, each written down: the two deliberate literals and the four Pen-only tokens in [Pen versus code](figma/README.md#pen-versus-code), and the off-scale values and avatar id sizes in the [Figma file notes](figma/README.md#the-figma-file). The unbound 2px avatar padding is an open item.
+- **Tokens.** Colour, type, spacing, radius, shadow and motion come from the tokens: [`globals.css`](../../apps/neuve-web/packages/ui/src/styles/globals.css), [`lib/motion.ts`](../../apps/neuve-web/packages/ui/src/lib/motion.ts) and the generated `tokens.css`. Figma binds to the same names. Document literal exceptions. The unbound 2px avatar padding remains open.
 - **Flat.** No gradients, and no coloured edge rails for state.
 - **Light and dark, light by default.** Dark is the same screen with the dark theme on, never a separate drawing.
 - **Contrast.** Text meets WCAG 1.4.3 and non-text marks (focus rings, hollow ticks, the "Follows default" outline) meet 1.4.11 at 3:1. Colour is never the only signal.
@@ -300,7 +297,7 @@ Some things are written down rather than worked around. The port notes give the 
 #### Code
 
 Paths here are relative to `apps/neuve-web`.
-- **Skills.** For UI and motion work, load `/interface-craft`, `/interface-design-guardrails` and `/neuve-motion`. Use `/shadcn-ui` primitives for layers, popovers and tooltips. Load `modern-web-guidance` for any web task. Put the same instructions in every brief to an agent doing UI work.
+- **Components.** Use the shared library and the official guidance for the installed version. Keep implementation and validation within the established design.
 - **State** lives in jotai atoms, as [State](#state) describes. `useEffect` only where React's "You Might Not Need an Effect" justifies it, with a `// Effect:` comment.
 - **Bun** as package manager and runtime, with the ten-day minimum release age and the short list of packages that may run install scripts, both set at the repository root ([`bunfig.toml`](../../bunfig.toml) and `trustedDependencies` in [`package.json`](../../package.json)). Exceptions need the user's approval.
 - **Storybook** validates every state. Fixtures live in `packages/ui/src/fixtures`. Stories reuse the shared compositions in `packages/ui/src/neuve/story-kit` instead of rebuilding layouts. Plays exercise keyboard and pointer paths, including focus rings.
@@ -320,5 +317,5 @@ These hold for the desk and for Ace. [The lint rule](../../apps/neuve-web/packag
 
 - **The lowest layer first.** Fix the atom or component, and the screens follow through their instances. Screens hold instances only. A detached copy is a defect unless a note gives the reason ([design-system.md](design-system.md#keeping-every-surface-in-step)).
 - **The code wins** where Figma and the code differ, for both shape and motion. The limits Figma can't match are listed in [design-system.md](design-system.md#what-figma-cant-match).
-- **One Figma-only variant**: `Desk / Rail lane row` with `Lane=Human-suggested, State=Expanded`. It exists because Figma won't rotate an icon inside an instance. Figma's other deliberate choices are listed in [figma/README.md](figma/README.md).
+- **One Figma-only variant**: `Desk / Rail lane row` with `Lane=Human-suggested, State=Expanded`. It exists because Figma won't rotate an icon inside an instance.
 - **Never publish or share** the Figma library, and never touch other Figma files. This is a working rule of the Figma track; ask the user before changing it.

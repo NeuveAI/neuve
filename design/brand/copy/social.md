@@ -1,7 +1,5 @@
 # Launch posts and image text
 
-Status: round 6, in the owner's voice, on the owner's rejection of round 5. The posts and images use the owner's own pair, word for word: "Large code changes never felt so small" and "Focus only on parts that require human attention or approval, with the certainty your codebase deserves." The posts add only plain facts about what Neuve does, each true of `main`. They don't say "agents never approve", because agents and people review together, and they don't say "review units", a term readers don't know. They take no lines from the owner's article, present Neuve's review only (decision 13.9) and quote no internal numbers (13.12, 13.24). Nothing gets posted without the owner's explicit yes. Links point at https://neuve.ai. **Open:** the launch post's own URL, the public repository URL and the handles. The MIT strings wait on the `LICENSE` file landing on `main`, and the platform line waits on `oss-dist`'s release builds (13.13).
-
 ## X
 
 The launch post, attached to the hero image. It's 233 characters, counting the link as 23.

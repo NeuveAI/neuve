@@ -6,8 +6,8 @@ A person opens the batch overview and sees what one batch holds and what waits o
 
 ## Sub-features
 
-- **The Reviews list.** The reviews of the repository, with those that wait on the person first to hand. *(Web app)*
-- **Find a review unit.** A title or file path finds units in the current batch, even in a collapsed lane. Matching pages such as Settings follow the units. *(Web app)*
+- **The Reviews list.** Switch between All and Waiting on you without fetching the page again. Both lists use the same response. *(Web app)*
+- **Find.** Search the open page first, then offer destinations across the app. A unit title or owned file finds a unit even in a collapsed lane. Opening a file shows its diff. Opening a unit shows the desk. Neither action decides it. *(Web app)*
 - **The batch digest.** What the batch changes and why it is one batch. *(Web app)*
 - **The lane bar.** The batch's units counted by review lane, and how many wait on the person. *(Web app)*
 - **What waits.** A human-required unit waits on the person while no person has a current decision on it and its work is neither merged nor rewritten. *(Web app)*

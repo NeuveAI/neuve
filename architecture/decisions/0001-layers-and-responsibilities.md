@@ -6,14 +6,14 @@ Accepted.
 
 ## Context
 
-Today the Records process also makes model calls, relays ACP messages and runs finalization. The web backend keeps the whole review state in memory and derives records from it. The EVE agent server calls back into Records, so a restart of either one kills in-flight reviews. Responsibilities have collapsed into two god objects: `history.ts` at 19.8k lines and `store.ts` at 5.6k lines.
+Coupling provider calls and live review state to the web server or Records makes independent restarts unsafe. The command, workers and desk need to share durable facts without sharing a process.
 
 ## Decision
 
 There are six base layers: harness, system of records, graph, CLI, MCP and web app. Each owns its internal abstractions and talks to the others only through declared boundaries. The [architecture overview](../README.md#layers) lists what each layer owns.
 
 - Records stores and coordinates. It never calls a model, runs retrieval or orchestrates agents.
-- Records is a library, not a server (8.3). Every process that needs it (CLI, MCP, worker, BFF) links it and works on one SQLite file. Its schema and projectors run in each of those processes, and stored schema and minimum-writer versions stop an older binary from writing.
+- Records is a library, not a server. Every process that needs it (CLI, MCP, worker, BFF) links it and works on one SQLite file. Its schema and projectors run in each of those processes, and stored schema and minimum-writer versions stop an older binary from writing.
 - The harness owns the final-review pipeline completely and is a client of Records.
 - The web app is an event-driven interface. The BFF projects Records state, watching a sequence number for changes, and relays commands. It holds no business logic.
 - ACP is a connection to external coding harnesses, used only when one is available.

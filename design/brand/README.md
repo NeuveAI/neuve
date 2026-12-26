@@ -9,7 +9,7 @@ Neuve's code is under the MIT license in the root [`LICENSE`](../../LICENSE). Th
 ## Usage rules
 
 - **Colour.** Use ink `#1C1A16` on light backgrounds and `#EDEAE3` on dark ones. Where neither works, such as print, photos or another company's page, use the black or white file. Never recolour the mark, add effects to it, or put it in a gradient.
-- **Gold is not a brand colour.** Gold marks focus, selection and the tint on lines a link lands on, inside the product ([decision 12.17](../../process/decisions.md)). It appears in launch images only where the product itself shows it.
+- **Gold is not a brand colour.** Gold marks focus, selection and the tint on lines a link lands on, inside the product. It appears in launch images only where the product itself shows it.
 - **Clear space.** Leave at least half the mark's height clear on every side of the mark or the lockup. The files don't include that space: the mark's 306 × 306 box leaves only about a tenth of the mark's height on each side, so add the rest around the file.
 - **Minimum size.** The smallest lockup is the one in the app header: mark 22px, word 17px. The smallest mark is 16px, and it uses the favicon crop.
 - **The word.** "Neuve" is set in Geist SemiBold with normal tracking. The logo files have it outlined; anywhere else, set it as live Geist text. Never set it in another typeface.

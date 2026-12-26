@@ -1,7 +1,5 @@
 # Landing page copy
 
-Status: round 6, on the owner's rejection of round 5. The hero is the owner's own pair, word for word: "Understand and validate change with a clear mind" and "Validate changes without breaking your flow or overwhelming humans with context they don't need to see." The final call to action uses the owner's other headline, "Large code changes never felt so small". The rest of the page says plainly what Neuve does, and each product claim there is true of `main`. The page doesn't say "agents never approve", because agents and people review together, and it doesn't say "review units", a term readers don't know: it says "parts". It takes no lines from the owner's article. The first release is Neuve's review on its own (decision 13.9), so the page shows `neuve setup`, `neuve review`, the batch overview and the review desk, and nothing of the coding workspace. `oss-site` builds from the approved hand-off, not from this draft. Labels are in sentence case. **Open** marks copy that waits on a decision or on work that hasn't landed.
-
 ## Hero
 
 - **Headline:** Understand and validate change with a clear mind

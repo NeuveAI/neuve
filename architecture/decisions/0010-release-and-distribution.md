@@ -16,6 +16,12 @@ Accepted.
 - One local-development command starts the stack from one config. It checks ports and orphaned processes first and never rebuilds on start. Old launch scripts are deleted rather than patched.
 - End-to-end tests exercise the release build, because the final distribution is what users get.
 
+### Distribution boundary
+
+Keep the browser app optional and support the desktop source separately. Contributors can install a build from source. Maintainers use the official release channel and `neuve upgrade`. Setup and upgrade retarget managed hooks, preserving unrelated hooks. Report startup success only when the elected worker is running.
+
+Preserve licensing, notices and upstream credits. Changes to visibility and external launch actions require explicit agreement. Keep private evaluation corpora, source captures, raw model runs and evidence out of the public tree and benchmark scores out of public copy.
+
 ## Consequences
 
 Tests can run alongside an installed release. A change to source reaches users only through an explicit install or upgrade.

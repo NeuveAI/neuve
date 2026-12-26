@@ -1,11 +1,6 @@
 # Contextual marker identity
 
-**Status: accepted on 2026-10-06.** The user directed implementation after reviewing the identity board. Round-3 implementation follows [round 3, item 8](changes/round-3.md#margin-and-markers).
 
-Sources:
-- the Claude design canvas, kept privately, "Identity · contextual markers" row (`Markers.dc.html`);
-- `Margin.dc.html`, which shows the identity in use;
-- `design-export/` for the repo copies.
 
 This document gives one visual identity to everything the context margin shows: its pins, previews, cards, source sheets and briefing citation chips. Terms are defined in [vocabulary.md](../../vocabulary.md#review-interface): contextual marker, marker pin, marker kind, the disclosure layers, review comment and draft.
 

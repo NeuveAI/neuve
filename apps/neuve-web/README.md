@@ -14,7 +14,7 @@ Start it from the monorepo root:
 bun run dev
 ```
 
-`bun run dev` ([`scripts/dev.ts`](../../scripts/dev.ts), its one configuration) starts the web BFF under Vite on `127.0.0.1:3000`; set `NEUVE_BFF_PORT` to use another port. There is no Records server: Records is a library ([decision 8.3](../../process/decisions.md)), and reviews run in the repository's background worker, which `bun run dev` doesn't start. Before starting, the command:
+`bun run dev` ([`scripts/dev.ts`](../../scripts/dev.ts), its one configuration) starts the web BFF under Vite on `127.0.0.1:3000`; set `NEUVE_BFF_PORT` to use another port. There is no Records server: Records is a library, and reviews run in the repository's background worker, which `bun run dev` doesn't start. Before starting, the command:
 
 1. reads `neuve/dev/run.json`, where each run records the boot, its launcher and the web process group with their start times. A file from an earlier boot is discarded. It refuses to start while the recorded launcher is alive. When that launcher is gone, it stops only the recorded groups whose leader is alive with the recorded start time, naming each one. A recorded group that has lost its leader but still has members cannot be proven to be Neuve's, so it is reported, left running, and the command refuses until you have checked it and removed the file;
 2. refuses to start when the port is busy, naming the process (PID and command) that holds it. It never stops a process it did not record.

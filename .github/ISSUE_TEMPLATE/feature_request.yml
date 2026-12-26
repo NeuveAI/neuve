@@ -29,6 +29,6 @@ body:
     attributes:
       label: Before submitting
       options:
-        - label: I searched the existing issues and the [design decisions](https://github.com/NeuveAI/neuve/blob/main/process/decisions.md) and found nothing that settles this.
+        - label: I searched the existing issues and the [feature map](https://github.com/NeuveAI/neuve/blob/main/architecture/feature-map) and found nothing that settles this.
           required: true
         - label: I'm willing to send a pull request once we agree on it.

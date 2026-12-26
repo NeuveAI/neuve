@@ -101,7 +101,7 @@ A new run starts in an agent's chat when a person mentions it or another agent m
 | A path scope whose turn ends without landing is stopped, and the coordinator is told once | "Its work has not landed on the plan's branch." | [`build.test.ts`]: "an unlanded path scope tells the planning chat once per turn" | `endRun` in [`build.ts`] |
 | An agent that waits for a place from the engine shows as queued and starts when a place frees | Worker log `build.agent.queued`, then `build.agent.admitted` | [`workspace-chat-runtime-production.test.ts`]: "a queued plan agent starts after the first session closes"; "a stopped plan agent leaves the queue without opening a process" | `agentAdmission` in [`build.ts`]; [`bridge.ts`] |
 | Only a person stops a plan's agents, and stopping ends the work they started | The card reads "Stopped", with who and when | [`build.test.ts`]: "stop-all ends the build and its child work, and a later approval starts a new agent" | `stop` in [`build.ts`] |
-| The work log shows the agents' messages to each other, and tells a failed run from a person's stop | The Work log tab | [`build.test.ts`]: "the work log distinguishes a failed run from a person's stop" | `workLog` in [`build.ts`] |
+| The read-only work log currently shows the agents' messages to each other, and tells a failed run from a person's stop | The Work log tab | [`build.test.ts`]: "the work log distinguishes a failed run from a person's stop" | `workLog` in [`build.ts`] |
 
 ## Chats, questions and permission requests
 

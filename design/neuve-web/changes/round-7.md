@@ -43,7 +43,7 @@ The rules now:
 | Hidden | Translated right by its own width minus 14px, so it rests fully under the body. Its corners match the body's, so nothing peeks out. The glyph inside is not focusable, is `aria-hidden`, and is hidden after its exit. |
 | Centring | The cell's right edge reads as the middle of the notch, half the corner radius (7px) past the body's edge. The glyph is centred between the cell's left edge and that point: 10px of space, the 32px glyph, then 3px to the body's edge plus the 7px to the notch. The cell's visible width is 2 × 10 + 32 − 7 = 45px. |
 | Re-centring | While the glyph is in, the whole dock is translated right by half the cell's visible width, so the combined shape is centred in the column. When the glyph is gone, it translates back. The body itself never moves before the re-centre. |
-| Shadow | The dock's shadow follows the combined shape. In the code, every dock state draws it as one drop-shadow filter (`--nv-dock-ring`, `--nv-dock-drop`), and the dock dial takes the bar's shadow. The Pen and Figma draw a ring plus a shadow, which is recorded in [figma/README.md](../figma/README.md). |
+| Shadow | The dock's shadow follows the combined shape. In the code, every dock state draws it as one drop-shadow filter (`--nv-dock-ring`, `--nv-dock-drop`), and the dock dial takes the bar's shadow. Figma shows a ring and shadow. |
 
 ## Arrival and exit
 

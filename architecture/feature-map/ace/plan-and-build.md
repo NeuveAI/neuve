@@ -7,11 +7,14 @@ A person asks for a plan in Plan mode. With **Agent access** off, the channel ow
 ## Sub-features
 
 - **Plan mode.** The chat drafts a plan and cannot write files while it plans.
-- **Approval.** Only a person approves, and only the text they read.
+- **Approval.** Only a person approves the exact text they read. The chat stores that text and its hash. Agents read through the channel. The first scope read keeps the approved plan and links the originating issue.
+- **Destinations.** The product target lets a person save the plan to the repository, Linear or both. Each chosen copy provides scope. Authorisation covers saving that plan only. Reusing the originating issue versus creating a new one and who performs the write remain open. The read-only review bridge and signed-in plugins are separate from planned GitHub, Linear and Slack sync.
 - **The first implementer.** The host starts one implementer. In an isolate it lands its work on the plan's branch. In a host worktree it pushes that branch itself.
 - **Path scopes.** The coordinator, or one of the plan's agents, may ask the host to start an implementer for a path scope, with its own work lane. A start that needs other path scopes is held until they have landed.
-- **Landing.** A path scope's implementer asks the host to land its work. Landing moves the plan's branch forward to the lane's head, and the host pushes the branch.
+- **Landing.** Independent paths can start together. Keep dependent work waiting on a failed or stopped prerequisite and tell the coordinator. Git serializes fast-forwards. If the branch moved, merge it into the agent's own lane inside its sandbox and retry. A refused push leaves the landing intact.
+- **Personal pull requests.** Restore a missing or behind remote plan branch. After a pull request closes or merges, use a fresh branch and draft for a later landing. A changed head goes back to draft until reviewed. Who else may advance the plan branch remains open.
 - **The plan's reviewer.** After pushing or landing work, an implementer asks the host to start a reviewer in a separate lane.
+- **Continuing the plan.** Approval permits the plan's normal continuations, including notifying the reviewer and requesting final review after independent approval in each correction cycle. Approval of a plan approves no work. Keep start restrictions, hosted operator duties and human decisions in force. There is no automatic cap on correction cycles or reviews. Without an approved plan, ask first, notify only by agreement and offer a fresh review after new commits.
 - **Stop.** Only a person stops a plan's agents.
 - **Merge.** On a personal host with pull requests enabled, the person can merge only at a head the reviewer's finished review covers.
 - **The work log.** The agents' messages to each other, and how each run ended.
