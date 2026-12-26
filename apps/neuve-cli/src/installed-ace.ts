@@ -7,13 +7,17 @@ import { ACE_RELEASE_PATH, releaseSchema } from "./release-metadata.ts";
 import { quote } from "./shell-quote.ts";
 
 /** Inspect the optional part only when the release record says it was installed. */
-export const inspectInstalledAce = async (prefix: string, version: string) => {
+export const inspectInstalledAce = async (
+  prefix: string,
+  expected?: string,
+) => {
   const metadata = await Bun.file(join(prefix, "lib/neuve/release.json"))
     .json()
     .catch(() => undefined);
   const release = releaseSchema.safeParse(metadata);
   if (!release.success || !release.data.files.includes(ACE_RELEASE_PATH))
     return { kind: "absent" } as const;
+  const version = expected ?? release.data.version;
   const directory = join(prefix, ACE_RELEASE_PATH);
   const app = join(directory, "app");
   const ready = await (async () => {
@@ -30,7 +34,7 @@ export const inspectInstalledAce = async (prefix: string, version: string) => {
     );
   })().catch(() => false);
   return ready
-    ? ({ kind: "ready", app } as const)
+    ? ({ kind: "ready", app, version } as const)
     : ({ kind: "incomplete", directory } as const);
 };
 

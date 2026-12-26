@@ -12,6 +12,12 @@ Keep a from-source copy out of `~/.neuve`, where the one-line installer puts rel
 
 Graph's `mise.toml` selects its Go toolchain. `mise run build` is the equivalent configured build when mise is installed. The [root command table](../../docs/development.md#commands) says where `install:cli` puts the copies and what it refuses to replace; rebuilding or testing the workspace does not change them. If its manifest `<prefix>/lib/neuve/install.json` is corrupt or incomplete, remove it, `<prefix>/bin/neuve` and `<prefix>/lib/neuve/entire-graph`, then install again.
 
+## Upgrading a running workspace
+
+Finish work in Ace terminals before running `neuve upgrade`. With Ace installed, a version change restarts the running workspace at the same address. Open terminals close. The workspace resumes its channels, and a channel running without a workspace restarts on its own. Stopped workspaces stay stopped.
+
+The installer reports when the files are in place. Wait for the workspace to report ready again. If it was started with a release that predates automatic restarts, stop it and start it once with the same command. If startup reports an error, resolve it before starting the workspace again.
+
 ## Linux release checks
 
 The candidate builds target x64 and arm64. The installer checks for glibc 2.34 or later. Native release verification is pending. Use Git and a full clone. For a partial clone use Git with `--no-lazy-fetch` and make sure the required objects are already local. Check the result with `neuve doctor`. The binaries run without Bun or Go. Semantic inference separately needs Python, the workers' libraries and matching model snapshots. A successful setup alone does not verify inference.
@@ -244,7 +250,7 @@ Queries use the Graph engine setup recorded while it runs, else the one beside t
 
 | Command | What it does |
 | --- | --- |
-| `neuve upgrade [--version vX.Y.Z]` | Installs the latest release, or the given tag, through its checksum-checked install script |
+| `neuve upgrade [--version vX.Y.Z]` | Installs the latest release, or the given tag, through its checksum-checked install script. [Prepare for the Ace restart](#upgrading-a-running-workspace) if you use workspace terminals |
 | `neuve skills list\|install\|uninstall` | Installs the Neuve skill, which teaches Claude Code and Codex to use Neuve, for your user or in the repository (`--scope user\|repo`) |
 | `neuve proof record\|list <base>..<head>` | Records observed proof for a range (test runs, type checks, logs, telemetry, screenshots, video) and lists it |
 | `neuve worker start\|status\|stop` | Starts, inspects or stops the repository's background worker |

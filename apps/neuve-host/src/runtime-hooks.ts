@@ -15,7 +15,9 @@ export type RuntimeHooks = {
 	 */
 	isolates?(): string | undefined;
 	checkAccounts?(): Promise<void>;
-	listening?(port: number): void;
+	listening?(port: number): void | Promise<void>;
+	/** A released process can take over its own terminal after a clean close. */
+	onUpgrade?(restart: (replace: (environment?: NodeJS.ProcessEnv) => never) => void): void;
 	command?(args: readonly string[]): Promise<number | undefined>;
 	onFork?(source: string, fork: string): Promise<void>;
 };
