@@ -264,7 +264,7 @@ Account for these limitations when comparing the approved design with its implem
 | **Quiet until wanted** | Controls the reader rarely needs stay discreet and are toggled into view. For example, the delivery dial is a four-tick glyph in the unit title rather than a permanent row. |
 | **Read-only reads as read-only** | Read-only units use a more muted palette, and still come with their surrounding context. |
 | **Flat and calm** | No gradients, and no coloured edge rails to signal state. Use a tone shift, a full focus ring for keyboard, or a label. |
-| **Best-in-class diff** | The diff is the heart of the desk. It builds on Pierre's diff work (our fork lives in `apps/neuve-web/packages/diffs`), with GitHub-grade affordances such as sticky file headers and drag-to-select line ranges. |
+| **Best-in-class diff** | The diff is the heart of the desk. It builds on Pierre's diff work (our fork lives in [`packages/diffs`](../../packages/diffs)), with GitHub-grade affordances such as sticky file headers and drag-to-select line ranges. |
 
 ### Guidelines
 
