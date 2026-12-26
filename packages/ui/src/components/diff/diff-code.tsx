@@ -3,6 +3,7 @@ import {
 	FileDiff,
 	type FileDiffMetadata,
 	type FileDiffOptions,
+	getMeasuredScrollbarGutter,
 	VirtualizedFileDiff,
 	type Virtualizer,
 } from "@workspace/diffs";
@@ -24,7 +25,6 @@ const METRICS = {
 	hunkLineCount: 8,
 	hunkSeparatorHeight: 32,
 	lineHeight: 20,
-	paddingBottom: 0,
 	paddingTop: 0,
 	spacing: 0,
 };
@@ -57,8 +57,10 @@ function DiffCode({ file, options, virtualizer, className, style }: DiffCodeProp
 	}, [virtualizer]);
 
 	useLayoutEffect(() => {
+		// The sideways scrollbar takes height below the lines, unless it lies over them.
+		let bar = getMeasuredScrollbarGutter(host.current!.shadowRoot!) ?? 0;
 		let diff = drawn.current ??= virtualizer
-			? new VirtualizedFileDiff(options, virtualizer, METRICS, undefined, true)
+			? new VirtualizedFileDiff(options, virtualizer, { ...METRICS, paddingBottom: bar }, undefined, true)
 			: new FileDiff(options, undefined, true);
 		// Changed in place, so that the virtualizer can keep the reader's line.
 		if (diff.options !== options) virtualizer?.keepPlace();

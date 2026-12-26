@@ -49,7 +49,7 @@ Existing upstream attribution and license text remain unchanged.
 | `src/highlighter/languages/constants.ts`            | Remove the replaced language promise map.                                                                                                                  |
 | `src/highlighter/languages/resolveLanguage.ts`      | Share language loading through SharedWork.                                                                                                                 |
 | `src/highlighter/shared_highlighter.ts`             | Handle disposal during highlighter loading.                                                                                                                |
-| `src/index.ts`                                      | Export the annotation overlay manager; remove the code editor integration.                                                                                 |
+| `src/index.ts`                                      | Export the annotation overlay manager and the scrollbar measure; remove the code editor integration.                                                       |
 | `src/managers/InteractionManager.ts`                | Add accessible expansion, commentable lines and controlled keyboard selection; remove the code editor integration.                                         |
 | `src/managers/ResizeManager.ts`                     | Expose the observed line number width.                                                                                                                     |
 | `src/renderers/DiffHunksRenderer.ts`                | Add ranged review gutters, folds and gap controls; remove the code editor integration.                                                                     |
