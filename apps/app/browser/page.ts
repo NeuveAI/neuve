@@ -21,6 +21,7 @@ const KEYS: Record<string, { code: string; key: string; windowsVirtualKeyCode: n
 	End: { code: "End", key: "End", windowsVirtualKeyCode: 35 },
 	PageDown: { code: "PageDown", key: "PageDown", windowsVirtualKeyCode: 34 },
 	Tab: { code: "Tab", key: "Tab", windowsVirtualKeyCode: 9 },
+	Space: { code: "Space", key: " ", windowsVirtualKeyCode: 32 },
 	k: { code: "KeyK", key: "k", windowsVirtualKeyCode: 75 },
 };
 const CTRL = 2;

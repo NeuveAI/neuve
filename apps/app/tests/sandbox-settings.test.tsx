@@ -34,7 +34,7 @@ Object.assign(globalThis, {
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
 Object.assign(window, { matchMedia: globalThis.matchMedia, ResizeObserver: globalThis.ResizeObserver });
-for (const name of ["customElements", "HTMLElement", "HTMLInputElement", "Element", "Node", "NodeFilter", "Text", "Event", "KeyboardEvent", "MouseEvent", "MutationObserver"]) {
+for (const name of ["customElements", "HTMLElement", "HTMLInputElement", "HTMLButtonElement", "HTMLFieldSetElement", "Element", "Node", "NodeFilter", "Text", "Event", "KeyboardEvent", "MouseEvent", "MutationObserver"]) {
 	Object.assign(globalThis, { [name]: window[name as keyof typeof window] });
 }
 Object.assign(globalThis, { PointerEvent: window.MouseEvent });

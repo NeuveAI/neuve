@@ -230,4 +230,41 @@ describeAce("Ace's layers", (use) => {
 		await page.text(" draft ");
 		await page.text("@");
 	}));
+
+	test("a settings switch keeps the keyboard while its change saves, and refuses a press until then", use(async (page) => {
+		const linear = `document.querySelector('[role=switch][aria-label="Linear"]')`;
+		const isOn = () => page.tab.evaluate<boolean>(`${linear}.ariaChecked === "true"`);
+		/** Presses Space once, and again while the first change is on its way to the host. */
+		const change = async (to: boolean) => {
+			await page.tab.evaluate(`(() => {
+				const send = WebSocket.prototype.send, kept = [];
+				WebSocket.prototype.send = function (data) {
+					if (data.includes('"plugins":{')) kept.push(() => send.call(this, data));
+					else send.call(this, data);
+				};
+				globalThis.release = () => {
+					WebSocket.prototype.send = send;
+					for (const each of kept) each();
+					return kept.length;
+				};
+			})()`);
+			await page.key("Space");
+			await page.rest();
+			await page.key("Space");
+			await page.rest();
+			expect(await isOn()).toBe(!to);
+			await page.focuses("switch", "Linear");
+			expect(await page.tab.evaluate<number>("release()")).toBe(1);
+			await page.wait(`the switch ${to ? "on" : "off"}`, async () => (await isOn()) === to);
+			await page.rest();
+			await page.focuses("switch", "Linear");
+		};
+		await page.press("button", "Open account menu");
+		await page.press("menuitem", "Settings");
+		await page.press("button", "Plugins");
+		await page.find("switch", "Linear");
+		await page.tab.evaluate(`${linear}.focus()`);
+		await change(true);
+		await change(false);
+	}));
 });

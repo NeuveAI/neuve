@@ -152,7 +152,8 @@ type ApprovalRequestEvent = Extract<
   { type: "approval.requested" }
 >;
 type ApprovalReply = Parameters<RuntimeSession["respondToApproval"]>[0];
-type ApprovalEnd = "turn-ended" | "runtime-resolved" | "stopped";
+type ApprovalStop = { reason: "stopped"; by?: string; label?: string };
+type ApprovalEnd = { reason: "turn-ended" | "runtime-resolved" } | ApprovalStop;
 type LiveApproval = {
   turn: string;
   reply?: Promise<boolean>;
@@ -164,7 +165,7 @@ export interface ApprovalStore {
   close(
     chat: ConversationId,
     requests: ReadonlySet<string>,
-    reason: ApprovalEnd,
+    end: ApprovalEnd,
   ): Promise<void>;
   watch(
     chat: ConversationId,
@@ -183,7 +184,7 @@ type Live = {
   chat?: ConversationId;
   approvals: Map<string, LiveApproval>;
   approvalWatch?: () => Promise<void>;
-  approvalEnd?: "stopped";
+  approvalEnd?: ApprovalStop;
   scope: Scope.Closeable;
   state:
     | { kind: "acquiring"; start: SessionStart }
@@ -1169,18 +1170,20 @@ export class ChatRuntimeBridge {
     const chat = live.chat;
     if (!store || chat === undefined) return;
     if (event.type === "approval.requested") {
-      if (live.closing || live.approvalEnd === "stopped") return;
+      if (live.closing || live.approvalEnd) return;
       live.approvals.set(event.requestId, { turn: event.turnId });
       await store.open(chat, event);
       live.approvalWatch ??= await store.watch(chat, async (answer) => {
         await this.replyToApproval(chat, answer);
       });
     } else if (event.type === "approval.resolved") {
-      await this.closeApprovals(live, "runtime-resolved", [event.requestId]);
+      await this.closeApprovals(live, { reason: "runtime-resolved" }, [
+        event.requestId,
+      ]);
     } else {
       await this.closeApprovals(
         live,
-        live.approvalEnd ?? "turn-ended",
+        live.approvalEnd ?? { reason: "turn-ended" },
         [...live.approvals]
           .filter(([, approval]) => approval.turn === event.turnId)
           .map(([id]) => id),
@@ -1214,11 +1217,11 @@ export class ChatRuntimeBridge {
         return true;
       }
       if (delivered.reason !== undefined) {
-        const reason =
-          delivered.reason === "turn-ended"
-            ? (live.approvalEnd ?? delivered.reason)
-            : delivered.reason;
-        await this.approvals?.close(chat, new Set([requestId]), reason);
+        const end =
+          delivered.reason === "turn-ended" && live.approvalEnd
+            ? live.approvalEnd
+            : { reason: delivered.reason };
+        await this.approvals?.close(chat, new Set([requestId]), end);
         live.approvals.delete(requestId);
       }
       return false;
@@ -1240,7 +1243,7 @@ export class ChatRuntimeBridge {
 
   private async closeApprovals(
     live: Live,
-    reason: ApprovalEnd,
+    end: ApprovalEnd,
     ids: Iterable<string>,
   ) {
     const { approvals: store } = this;
@@ -1260,7 +1263,7 @@ export class ChatRuntimeBridge {
         [...closing.keys()].filter((id) => live.approvals.has(id)),
       );
       if (!requests.size) return;
-      await store.close(chat, requests, reason);
+      await store.close(chat, requests, end);
       for (const id of requests) live.approvals.delete(id);
     });
     for (const approval of closing.values()) approval.closing = closed;
@@ -1275,14 +1278,14 @@ export class ChatRuntimeBridge {
     status: NonNullable<Live["streamEnded"]>,
   ) {
     this.settleWork(live, "The runtime ended before reporting a result.");
-    const reason = live.approvalEnd ?? "turn-ended";
+    const end: ApprovalEnd = live.approvalEnd ?? { reason: "turn-ended" };
     try {
-      await this.closeApprovals(live, reason, live.approvals.keys());
+      await this.closeApprovals(live, end, live.approvals.keys());
     } catch (error) {
       status = "failed";
       this.log("chat-runtime.approval.close.failed", {
         owner: live.owner,
-        reason,
+        reason: end.reason,
         cause: error instanceof Error ? error.message : String(error),
       });
     } finally {
@@ -2320,16 +2323,20 @@ export class ChatRuntimeBridge {
     );
   }
   /** Stop closes the records before pi aborts the turn and writes its Stop entry. */
-  async stopApprovals(chat: ConversationId) {
+  async stopApprovals(
+    chat: ConversationId,
+    person: { by: string; label?: string },
+  ) {
     await this.cancelRecovery(String(chat));
     const sessions = [...this.sessions].filter(
       (live) =>
         live.chat === chat && (live.turn || live.generation || live.reserved),
     );
-    for (const live of sessions) live.approvalEnd = "stopped";
+    const end: ApprovalStop = { reason: "stopped", ...person };
+    for (const live of sessions) live.approvalEnd = end;
     await Promise.all(
       sessions.map((live) =>
-        this.closeApprovals(live, "stopped", live.approvals.keys()),
+        this.closeApprovals(live, end, live.approvals.keys()),
       ),
     );
   }
@@ -2352,7 +2359,7 @@ export class ChatRuntimeBridge {
       [...this.sessions]
         .filter((live) => live.owner === owner)
         .map((live) => {
-          if (stopped) live.approvalEnd = "stopped";
+          if (stopped) live.approvalEnd ??= { reason: "stopped" };
           return this.closeLive(live);
         }),
     );

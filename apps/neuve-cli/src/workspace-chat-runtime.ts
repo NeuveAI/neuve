@@ -333,13 +333,13 @@ export function approvalRecords(harness: Harness): ApprovalStore {
   const close = (
     chat: Parameters<ApprovalStore["close"]>[0],
     requests: ReadonlySet<string>,
-    reason: Parameters<ApprovalStore["close"]>[2] | "restarted",
+    end: Parameters<ApprovalStore["close"]>[2] | { reason: "restarted" },
   ) =>
     harness.commit(async (tx) => {
       const doc = await tx.doc(ApprovalRequestsDoc, chat);
       for (const request of doc.requests) {
         if (request.state.kind === "open" && requests.has(request.requestId))
-          request.state = { kind: "closed", reason };
+          request.state = { kind: "closed", ...end, at: Date.now() };
       }
     }, context);
   return {
@@ -357,7 +357,7 @@ export function approvalRecords(harness: Harness): ApprovalStore {
               .filter((request) => request.state.kind === "open")
               .map((request) => request.requestId),
           );
-          if (open.size) await close(id, open, "restarted");
+          if (open.size) await close(id, open, { reason: "restarted" });
         }
         cursor = page.next;
       } while (cursor);

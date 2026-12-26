@@ -331,7 +331,11 @@ test.each(["turn-ended", "runtime-resolved", "write refused"] as const)(
       );
       const reason = resolved ? "runtime-resolved" : "turn-ended";
       await until(() => run.snapshot()?.[0]?.state.kind === "closed");
-      expect(run.snapshot()?.[0]?.state).toEqual({ kind: "closed", reason });
+      expect(run.snapshot()?.[0]?.state).toEqual({
+        kind: "closed",
+        reason,
+        at: expect.any(Number),
+      });
       expect(
         run.events
           .flatMap((event) => event.requests)

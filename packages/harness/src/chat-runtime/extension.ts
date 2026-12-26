@@ -253,7 +253,7 @@ export function chatRuntimeExtension(
   async function attach(
     harness: Harness,
     access?: {
-      onStop?: (listener: (chat: ConversationId) => Promise<void>) => void;
+      onStop?: (listener: ChatRuntimeBridge["stopApprovals"]) => void;
       onApprovalAnswer?: (send: ChatRuntimeBridge["replyToApproval"]) => void;
       commandPermissions?: Parameters<
         ChatRuntimeBridge["attachCommandPermissions"]
@@ -277,7 +277,7 @@ export function chatRuntimeExtension(
     );
     if (stopRecovery) subscriptions.add(stopRecovery);
     if (approvals) await bridge.attachApprovals(approvals(harness));
-    access?.onStop?.((chat) => bridge.stopApprovals(chat));
+    access?.onStop?.((...args) => bridge.stopApprovals(...args));
     access?.onApprovalAnswer?.((...args) => bridge.replyToApproval(...args));
     if (access?.commandPermissions)
       bridge.attachCommandPermissions(access.commandPermissions);

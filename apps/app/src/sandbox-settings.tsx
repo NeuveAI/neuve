@@ -321,7 +321,8 @@ export function StorageSettings({ settings, active, offline }: {
 							aria-labelledby="sandboxes-label"
 							checked={!!storage?.enabled}
 							// Without a runtime the host refuses on, but always accepts off.
-							disabled={!storage || offline || toggled.at === "saving" || (!storage.available && !storage.enabled)}
+							disabled={!storage || offline || (!storage.available && !storage.enabled)}
+							readOnly={toggled.at === "saving"}
 							onCheckedChange={(enabled) => void toggle(enabled)}
 						/>
 					</Row>

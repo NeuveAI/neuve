@@ -239,7 +239,8 @@ function CloudCompute({ disabled }: { disabled: boolean }) {
 				<Switch
 					aria-labelledby="cloud-compute-label"
 					checked={!!compute?.enabled}
-					disabled={!compute || disabled || action.busy}
+					disabled={!compute || disabled}
+					readOnly={action.busy}
 					onCheckedChange={(enabled) => void toggle(enabled)}
 				/>
 			</Row>
