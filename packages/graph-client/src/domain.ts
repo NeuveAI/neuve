@@ -337,7 +337,12 @@ export type GraphQueryResult =
       qualifiedName: string;
     }>;
 
-/** Identifies a complete callable already visible in its owning result's primary snippet. */
+/**
+ * [Contained callable identity](../../../vocabulary.md#retrieval-and-investigation)
+ * identifies a complete callable already visible in its owning result's primary
+ * snippet. Its provider and declaration range distinguish identity coverage
+ * from the presence of the source itself.
+ */
 export type GraphContainedCallable = Readonly<{
   providerId: GraphProviderSymbolId;
   kind: "symbol";

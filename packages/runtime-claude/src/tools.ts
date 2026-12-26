@@ -101,6 +101,7 @@ export function toolServer(
         await onUnknownTool?.();
         return unknownTool(request.params.name, tools);
       }
+      // Claude can supply the call ID in MCP metadata or the stamped input.
       const input = request.params.arguments ?? {};
       const direct = request.params._meta?.[TOOL_USE_ID_META];
       const stamped = input[TOOL_USE_ID_INPUT];
