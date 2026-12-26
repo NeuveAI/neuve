@@ -17,7 +17,7 @@ const HIDDEN = new DOMRect();
  * the whole window, and under a menu, list or popover that reaches the pane.
  */
 function isCovered(rect: DOMRect): boolean {
-	if (document.querySelector('[data-slot="dialog-overlay"]')) return true;
+	if (document.querySelector('[data-slot="dialog-backdrop"]')) return true;
 	const overlays = document.querySelectorAll('[role="menu"], [role="listbox"], [role="dialog"]');
 	return [...overlays].some((overlay) => {
 		const other = overlay.getBoundingClientRect();

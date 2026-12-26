@@ -13,45 +13,46 @@ function PopoverTrigger({ ...props }: PopoverPrimitive.Trigger.Props) {
 	return <PopoverPrimitive.Trigger data-slot="popover-trigger" {...props} />;
 }
 
-/** Renders children into a portal. */
-function PopoverPortal({ ...props }: PopoverPrimitive.Portal.Props) {
-	return <PopoverPrimitive.Portal data-slot="popover-portal" {...props} />;
-}
-
-/** Positions the popup relative to the anchor or trigger. */
-function PopoverPositioner({ ...props }: PopoverPrimitive.Positioner.Props) {
+/** Popover panel placed beside its trigger, or beside `anchor` when given, above the rest of the page. */
+function PopoverContent({
+	align = "center",
+	alignOffset = 0,
+	anchor,
+	collisionPadding,
+	side = "bottom",
+	sideOffset = 4,
+	className,
+	...props
+}:
+	& PopoverPrimitive.Popup.Props
+	& Pick<
+		PopoverPrimitive.Positioner.Props,
+		"align" | "alignOffset" | "anchor" | "collisionPadding" | "side" | "sideOffset"
+	>)
+{
 	return (
-		<PopoverPrimitive.Positioner
-			data-slot="popover-positioner"
-			{...props}
-		/>
+		<PopoverPrimitive.Portal>
+			<PopoverPrimitive.Positioner
+				className="isolate z-50"
+				align={align}
+				alignOffset={alignOffset}
+				anchor={anchor}
+				collisionPadding={collisionPadding}
+				side={side}
+				sideOffset={sideOffset}
+			>
+				<PopoverPrimitive.Popup
+					data-slot="popover-content"
+					className={cn(
+						"z-50 min-inline-40 origin-(--transform-origin) rounded-lg bg-popover p-1 text-popover-foreground shadow-popover outline-none",
+						motion,
+						className,
+					)}
+					{...props}
+				/>
+			</PopoverPrimitive.Positioner>
+		</PopoverPrimitive.Portal>
 	);
 }
 
-/** The popup surface with default styling. */
-function PopoverPopup({ className, ...props }: PopoverPrimitive.Popup.Props) {
-	return (
-		<PopoverPrimitive.Popup
-			data-slot="popover-content"
-			className={cn(
-				"z-50 min-inline-40 origin-(--transform-origin) rounded-lg bg-popover p-1 text-popover-foreground shadow-popover outline-none",
-				motion,
-				className,
-			)}
-			{...props}
-		/>
-	);
-}
-
-/** Convenience: Portal + Positioner + Popup in one. */
-function PopoverContent({ className, ...props }: PopoverPrimitive.Popup.Props) {
-	return (
-		<PopoverPortal>
-			<PopoverPositioner>
-				<PopoverPopup className={className} {...props} />
-			</PopoverPositioner>
-		</PopoverPortal>
-	);
-}
-
-export { Popover, PopoverContent, PopoverPopup, PopoverPortal, PopoverPositioner, PopoverTrigger };
+export { Popover, PopoverContent, PopoverTrigger };

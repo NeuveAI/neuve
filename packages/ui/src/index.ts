@@ -108,9 +108,7 @@ export { Field, FieldGroup, FieldLabel } from "./ui/field";
 export { Input } from "./ui/input";
 export {
 	Popover,
-	PopoverPopup,
-	PopoverPortal,
-	PopoverPositioner,
+	PopoverContent,
 	PopoverTrigger,
 } from "./ui/popover";
 export { Spinner } from "./ui/spinner";
