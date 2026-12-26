@@ -47,3 +47,20 @@ export function acquireHome(home: string): () => void {
 		held.delete(identity);
 	};
 }
+
+/** A workspace holds its exclusive transaction through worker shutdown. Only a detached worker must restart itself. */
+export function hasHost(home: string): boolean {
+	const path = join(home, "host.lock");
+	if (!lstatSync(path, { throwIfNoEntry: false })) return false;
+	const db = new Database(path, constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_NOFOLLOW);
+	try {
+		db.run("PRAGMA busy_timeout=0");
+		db.query("PRAGMA schema_version").get();
+		return false;
+	} catch (error) {
+		if (error instanceof Error && "code" in error && error.code === "SQLITE_BUSY") return true;
+		throw error;
+	} finally {
+		db.close();
+	}
+}

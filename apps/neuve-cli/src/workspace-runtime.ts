@@ -1,6 +1,7 @@
 import { CLI_VERSION, RELEASE_BUILD } from "./cli-version";
 import { isolateState, linuxIsolation } from "./isolate-runtime.ts";
 import { requireInstalledAce } from "./installed-ace.ts";
+import { restartOnAceUpgrade } from "./workspace-upgrade.ts";
 import { CliFailure } from "@neuve/runtime/failure";
 import {
   readFile,
@@ -40,6 +41,7 @@ import {
 } from "../../../scripts/pi-storage.ts";
 
 const RECEIPT = "workspace-runtime.json";
+const bundledWorker = [process.execPath, "workspace", "worker"];
 
 export function useWorkspaceProject(): void {
   const project = process.env.NEUVE_WORKSPACE_PROJECT;
@@ -204,7 +206,7 @@ export function workspaceConfiguration(
   if (!bundled && source === undefined)
     throw new Error("A source workspace requires its checkout.");
   const command = bundled
-    ? [process.execPath, "workspace", "worker"]
+    ? bundledWorker
     : [
         process.execPath,
         ...Starter.sourceRunFlags(),
@@ -287,14 +289,27 @@ async function activateWorkspaceCli(
   profile: StorageProfile,
   source: string | undefined,
   configuration: HostConfig,
-  args: readonly string[],
+  serve: readonly string[] | undefined,
   fresh: boolean,
   storage: ValidatedStorage,
 ) {
-  const local = args[0] === "serve" && args.includes("--loopback");
+  const local = serve?.includes("--loopback");
+  if (serve && RELEASE_BUILD && source === undefined) {
+    const env = { ...process.env };
+    configureRuntime({
+      onUpgrade(restart) {
+        const flags = serve.map((arg, index) => {
+          if (serve[index - 1] === "--port") return String(native.port);
+          if (arg.startsWith("--port=")) return `--port=${native.port}`;
+          return arg;
+        });
+        restartOnAceUpgrade(["ace", ...flags], restart, env);
+      },
+    });
+  }
   const managed = configure({
     ...configuration,
-    ...(args[0] === "serve" ? await writeCarriedSkill(configuration.home) : {}),
+    ...(serve ? await writeCarriedSkill(configuration.home) : {}),
     ...(local ? { channelScope: "local" } : {}),
   });
   await bindConfiguredCatalog(
@@ -304,9 +319,7 @@ async function activateWorkspaceCli(
     nativeSources: workspaceNativeSources(storage),
     listening(port) {
       const final = configure({ ...managed, port });
-      void writeWorkspaceRuntime(profile, source, final).catch(
-        (error: unknown) => console.error(error),
-      );
+      return writeWorkspaceRuntime(profile, source, final);
     },
   });
 }
@@ -320,6 +333,7 @@ export async function configureWorkspaceCli(
   const checkout = RELEASE_BUILD
     ? undefined
     : await realpath(resolve(import.meta.dirname, "../../.."));
+  const serve = command === "serve" ? args : undefined;
   const configuredHome = process.env.ACE_HOME;
   const initial =
     configuredHome !== undefined
@@ -355,7 +369,7 @@ export async function configureWorkspaceCli(
     const environment = spawnEnvironment(storage, process.env);
     // Only `serve` starts a workspace; any other command waits for a stopped container only if it
     // makes a channel, starts an isolated channel's worker or tears its isolates down.
-    const look = command !== "serve";
+    const look = !serve;
     const configuration = workspaceConfiguration({
       storage,
       profile,
@@ -371,7 +385,7 @@ export async function configureWorkspaceCli(
       profile,
       checkout,
       configuration,
-      args,
+      serve,
       true,
       storage,
     );
@@ -420,6 +434,13 @@ export async function configureWorkspaceCli(
   const configuration = HostConfigSchema.parse({
     ...receipt.configuration,
     ...(app === undefined ? {} : { app }),
+    // Only the new server takes ownership. A client keeps using the host's recorded worker.
+    ...(serve &&
+      app && {
+        worker: bundledWorker,
+        ...(native.webPort !== undefined && { webPort: native.webPort }),
+        build: { version: CLI_VERSION, release: true },
+      }),
     environment: {
       ...environment,
       ACE_CONFIG_HOME: receipt.settings,
@@ -451,13 +472,12 @@ export async function configureWorkspaceCli(
       "workspace_home_mismatch",
       "The workspace runtime receipt belongs to another home.",
     );
-  if (args[0] !== "serve" && receipt.appUrl !== undefined)
-    native.appUrl = receipt.appUrl;
+  if (!serve && receipt.appUrl !== undefined) native.appUrl = receipt.appUrl;
   await activateWorkspaceCli(
     receipt.profile,
     source,
     configuration,
-    args,
+    serve,
     false,
     storage,
   );

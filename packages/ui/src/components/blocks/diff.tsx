@@ -1,4 +1,4 @@
-import type { FileDiffMetadata } from "@pierre/diffs";
+import type { FileDiffMetadata } from "@workspace/diffs";
 
 import type { Block } from "../../lib/block";
 import { Diff } from "../diff/diff";
@@ -11,7 +11,7 @@ const PADDING_TOP = 8;
 const PADDING_BOTTOM = 2;
 const BORDER_Y = 2;
 
-/** Unified-diff block rendering a single-file patch via @pierre/diffs. Any
+/** Unified-diff block rendering a single-file patch via @workspace/diffs. Any
  *  other text is shown as diff-highlighted code so nothing is dropped. */
 function diff(
 	patch: string,

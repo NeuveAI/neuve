@@ -1,4 +1,4 @@
-// Modified by Neuve AI in 2026: position overlay annotations in virtualized diffs; remove the code editor and CodeView integration and the members only CodeView read. See NOTICE.md.
+// Modified by Neuve AI in 2026: position overlay annotations; read positions together; remove the code editor and CodeView integration and the members only CodeView read. See NOTICE.md.
 
 import { DEFAULT_COLLAPSED_CONTEXT_THRESHOLD } from '../constants';
 import type {
@@ -431,14 +431,19 @@ export class VirtualizedFileDiff<
     return hasHeightChange;
   }
 
-  public onRender = (dirty: boolean): boolean => {
-    if (this.fileContainer == null) {
-      return false;
+  public measureTop(): void {
+    const isFirst = this.top == null;
+    this.top = this.getVirtualizedTop();
+    if (isFirst) {
+      this.isVisible = this.virtualizer.isInstanceVisible(
+        this.top,
+        this.height
+      );
     }
-    if (dirty) {
-      this.top = this.getVirtualizedTop();
-    }
-    return this.render();
+  }
+
+  public onRender = (): boolean => {
+    return this.fileContainer != null && this.render();
   };
 
   public getLinePosition(
@@ -864,23 +869,17 @@ export class VirtualizedFileDiff<
 
     if (!isSetup) {
       this.computeApproximateSize(false, pendingRenderDiff);
-      const { virtualizer } = this;
-      this.top ??= this.getVirtualizedTop();
-      virtualizer.connect(fileContainer, this);
-      this.isVisible = virtualizer.isInstanceVisible(
-        this.top ?? 0,
-        this.height
-      );
+      this.top = undefined;
+      this.virtualizer.connect(fileContainer, this);
       this.isSetup = true;
-    } else {
-      this.top ??= this.getVirtualizedTop();
-      if (this.layoutDirty) {
-        this.virtualizer.markDOMDirty();
-        this.computeApproximateSize(false, pendingRenderDiff);
-      }
+    } else if (this.layoutDirty) {
+      this.virtualizer.markDOMDirty();
+      this.computeApproximateSize(false, pendingRenderDiff);
     }
 
-    if (!this.isVisible && (!dataChanged || !isSetup)) {
+    // NEUVE FORK: a new instance holds its place until the virtualizer's next
+    // pass, in the same frame, which reads every position before any render.
+    if (this.top == null || (!this.isVisible && !dataChanged)) {
       if (fileInput != null) {
         this.deletionFile = oldFile;
         this.additionFile = newFile;

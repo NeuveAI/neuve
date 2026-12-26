@@ -541,8 +541,10 @@ describe('VirtualizedFileDiff worker rendering', () => {
       expect(instance.render({ fileDiff: currentDiff, fileContainer })).toBe(
         true
       );
-      expect(fileContainer.shadowRoot?.innerHTML ?? '').toContain('current');
       dom.triggerIntersectionObserver(fileContainer, true);
+      await waitFor(() =>
+        expect(fileContainer.shadowRoot?.innerHTML ?? '').toContain('current')
+      );
       await waitFor(() => expect(onRender).toHaveReturnedWith(false));
 
       // The replacement keeps the highlighted current diff visible, and the

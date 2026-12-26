@@ -5,8 +5,6 @@ type DiffViewFile = {
 	from?: string;
 	binary?: boolean;
 	patch?: string;
-	oldFile?: { name: string; contents: string };
-	newFile?: { name: string; contents: string };
 	signature?: string;
 	adds: number;
 	dels: number;
@@ -35,15 +33,9 @@ type DiffViewProps = {
 	head?: string;
 	pr?: DiffViewPr;
 	creatingPr?: boolean;
-	preparingPr?: boolean;
-	mode?: DiffViewMode;
-	defaultMode?: DiffViewMode;
-	defaultFileTreeOpen?: boolean;
 	selected?: string;
 	selectedKey?: string | number;
 	onSelectedChange?: (file: string) => void;
-	onModeChange?: (mode: DiffViewMode) => void;
-	onOpenPr?: () => void;
 	onCreatePr?: () => void;
 	onCreateDraftPr?: () => void;
 	/** Git and pull request actions for the branch, each offered only while it can be taken. */

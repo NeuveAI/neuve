@@ -35,7 +35,7 @@ const SCAN: ReadonlyArray<{ dir: string; ext: RegExp }> = [
   { dir: "packages/ui/.storybook", ext: /\.(tsx?|css)$/ },
   { dir: "apps/web/src", ext: /\.(tsx?|css)$/ },
   // The diffs fork's stylesheets (Pierre upstream + NEUVE FORK rules).
-  { dir: "packages/diffs/src", ext: /\.css$/ },
+  { dir: "../../packages/diffs/src", ext: /\.css$/ },
 ]
 
 /** Fixture data is copy, not styling. */

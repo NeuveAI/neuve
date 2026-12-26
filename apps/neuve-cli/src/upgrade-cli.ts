@@ -23,7 +23,8 @@ declare global {
 }
 
 export const UPGRADE_HELP = `Usage: neuve upgrade [--version vX.Y.Z]
-Upgrade to the latest release, or the --version tag, through its checksum-checked install script.`;
+Upgrade to the latest release, or the --version tag, through its checksum-checked install script.
+If you use Ace, finish any terminal work first. Running workspaces and channel workers restart on the new release.`;
 
 const validTag = (tag: string) =>
   tag.startsWith("v") && releaseVersionSchema.safeParse(tag.slice(1)).success;

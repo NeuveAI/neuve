@@ -1,7 +1,7 @@
 // Exercise the installed host and its worker across process boundaries. Only the release runner
 // supplies a disposable Secret Service. No model account or user credentials enter this fixture.
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { copyInstaller } from "../../website/src/build/installer";
@@ -125,6 +125,10 @@ test.skipIf(process.platform !== "linux" || !archive || !bus)("Linux release run
 		return result.stdout.trim();
 	};
 	const git = (...args: string[]) => command(["git", ...args]);
+	const installArchive = (file: string, ...args: string[]) => command([
+		"sh", join(home, "install.sh"), "--no-agent", "--no-modify-path", "--no-skills", ...args,
+		"--archive", file, "--ace-archive", join(dirname(file), ACE_ASSET), "--checksums", join(dirname(file), "SHA256SUMS"),
+	]);
 	const downloads: string[] = [];
 	const metadata = JSON.parse(await command(["tar", "-xOzf", archive, `neuve-${TARGET}/lib/neuve/release.json`], home));
 	const version = metadata.version;
@@ -141,9 +145,11 @@ test.skipIf(process.platform !== "linux" || !archive || !bus)("Linux release run
 			return file ? new Response(Bun.file(join(assets, file))) : new Response(null, { status: 404 });
 		},
 	});
-	const session = async (address: string, exercise: (client: GatewayClient, web: URL) => Promise<void>, storage = false) => {
+	let channel = "";
+	const session = async (address: string, exercise: (client: GatewayClient, web: URL) => Promise<void>, { storage, upgrade }: { storage?: boolean; upgrade?: boolean } = {}) => {
+		const hostEnv = { ...env, DBUS_SESSION_BUS_ADDRESS: address, ...!storage && { ACE_OPENAI_API_KEY: "fixture-only" } };
 		const child = Bun.spawn([cli, "workspace", "--loopback", "--repo", project, "--web-port", "0"], {
-			env: { ...env, DBUS_SESSION_BUS_ADDRESS: address, ...!storage && { ACE_OPENAI_API_KEY: "fixture-only" } },
+			env: hostEnv,
 			cwd: project, stdin: "pipe", stdout: "pipe", stderr: "inherit", timeout: kata ? 900_000 : 150_000,
 		});
 		try {
@@ -169,10 +175,40 @@ test.skipIf(process.platform !== "linux" || !archive || !bus)("Linux release run
 			const manual = await inTerminal([...open, "link"], env, home);
 			expect(manual.code).toBe(0);
 			const secret = await withSignedInBrowser(web, manual.output, client => exercise(client, web));
+			const state = dirname(ready.tokenFile);
+			const next = upgrade && process.env.NEUVE_UPGRADE_ARCHIVE;
+			if (next) {
+				// Use the same verified installer as neuve upgrade with the second native release.
+				const worker = join(state, "channels", channel, "worker.pid");
+				const previous = await readFile(worker, "utf8");
+				await installArchive(next);
+				expect(await announcement(child.stdout, workspaceAnnouncement)).toEqual(ready);
+				const { build: { version: running }, webPort } = JSON.parse(await readFile(join(state, "workspace-runtime.json"), "utf8")).configuration;
+				expect(webPort).toBe(0);
+				expect(running).not.toBe(version);
+				expect(await command([cli, "--version"])).toBe(`neuve ${running}`);
+				expect(await readFile(worker, "utf8")).not.toBe(previous);
+				expect(JSON.parse(await command([cli, "ace", "say", channel, "--json", "After upgrade"])).submission).toBeNumber();
+			}
 			await child.stdin.end();
 			expect(await child.exited).toBe(0);
 			await expect(fetch(web)).rejects.toThrow();
-			const state = dirname(ready.tokenFile);
+			if (next) {
+				// A second installation can serve this home without inheriting the first installation's worker.
+				const prefix = join(home, "second");
+				await installArchive(archive, "--prefix", prefix, "--with", "ace");
+				const second = await realpath(join(prefix, "bin/neuve"));
+				const server = Bun.spawn([second, "ace", "serve", "--loopback", "--port=0"], {
+					cwd: project, env: hostEnv,
+					stdout: "pipe", stderr: "inherit", timeout: 60_000,
+				});
+				try {
+					await announcement(server.stdout, line => line.startsWith("Neuve on http://") ? line : undefined);
+					const current = JSON.parse(await readFile(join(state, "workspace-runtime.json"), "utf8")).configuration;
+					expect(current.worker).toEqual([second, "workspace", "worker"]);
+					expect(current.build.version).toBe(version);
+				} finally { await closeChild(server); }
+			}
 			const log = await readFile(join(state, "logs/host.jsonl"), "utf8");
 			const cliLog = await readFile(join(state, "logs/cli.jsonl"), "utf8");
 			const receipt = await readFile(join(state, "workspace-runtime.json"), "utf8");
@@ -206,7 +242,7 @@ test.skipIf(process.platform !== "linux" || !archive || !bus)("Linux release run
 		await git("worktree", "add", "-q", "-b", "work", lane, "HEAD");
 		const key = { plugin: "linear", name: "LINEAR_API_KEY" };
 		const save = { op: "plugin-key-set", ...key, value: "fixture-only" } as const;
-		let channel = "", head = "", review = "";
+		let head = "", review = "";
 		await session(`unix:path=${home}/absent`, async (client, web) => {
 			await expect(client.request(save)).rejects.toThrow("Secret Service");
 			if (kata) await client.request({ op: "vm-configure", enabled: false });
@@ -235,7 +271,7 @@ test.skipIf(process.platform !== "linux" || !archive || !bus)("Linux release run
 			const desk = await fetch(receipt.url);
 			expect(desk.status).toBe(200);
 			expect(desk.headers.get("content-type")).toContain("text/html");
-		});
+		}, { upgrade: true });
 		await session(bus, async client => {
 			await client.request(save);
 			// Settings never waits on a slow keychain read; like the app, poll while the key is waiting.
@@ -261,7 +297,7 @@ test.skipIf(process.platform !== "linux" || !archive || !bus)("Linux release run
 		// An assigned worktree is the person's. Deleting its channel must leave the commit there.
 		expect(await readFile(join(lane, "file.txt"), "utf8")).toBe("base\nchanged\n");
 		await git("worktree", "remove", lane);
-		const storageSession = (run: (client: GatewayClient) => Promise<void>) => session(bus, run, true);
+		const storageSession = (run: (client: GatewayClient) => Promise<void>) => session(bus, run, { storage: true });
 		const folder = await mkdtemp(join(home, "VM storage "));
 		if (kata) await checkDraft(storageSession, project, folder, staged.url.origin + "/v1", model, true);
 		await checkDraft(storageSession, project, folder, staged.url.origin + "/v1", model, false);

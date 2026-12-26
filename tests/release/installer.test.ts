@@ -5,6 +5,8 @@
 // downgrade refusal, the same-version no-op, the dry run writing nothing, the quarantine notice,
 // which neuve a terminal runs, and the skills offer. Each runs under sh and, where present, dash.
 import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { watchAceUpgrade } from "../../apps/neuve-cli/src/workspace-upgrade.ts";
 import {
   chmod,
   mkdir,
@@ -160,7 +162,27 @@ describe.each(shells)("installer under %s", (shell) => {
     );
     expect(await snapshot(context.home)).toEqual(before);
 
-    ok(await install(context, next, part(next), shell));
+    // The running workspace must see a complete pair only after the installer releases the prefix.
+    const stop = new AbortController();
+    const update = Promise.withResolvers<string>();
+    watchAceUpgrade(
+      context.prefix,
+      release.version,
+      (version) => {
+        if (existsSync(join(context.prefix, ".install.lock")))
+          update.reject(new Error("Ace restarted during installation"));
+        else update.resolve(version);
+      },
+      stop.signal,
+    );
+    try {
+      const upgraded = await install(context, next, part(next), shell);
+      ok(upgraded);
+      expect(upgraded.output).toContain("closing their terminals");
+      expect(await update.promise).toBe(next.version);
+    } finally {
+      stop.abort();
+    }
     expect(await read(join(ace, "app/index.html"))).toBe(
       "<title>Ace 0.1.1</title>",
     );

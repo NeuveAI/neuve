@@ -1,5 +1,6 @@
 /dist/
 /apps/neuve-cli/dist/
+/packages/diffs/dist/
 node_modules
 /.audit/
 # Transient working notes and handovers.
