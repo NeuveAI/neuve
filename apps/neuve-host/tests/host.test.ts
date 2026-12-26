@@ -243,18 +243,26 @@ test("a restored build lane gives the agent its draft without a stale recovery n
 	expect(await git(at.project, "for-each-ref", ref)).toBe("");
 });
 
-// The worker socket can receive plan writes directly, so a gateway test alone would miss this gate.
-test("the archived worker refuses plan approval and changes to plan comments", async () => {
+// Why: A direct worker request can bypass the gateway and change an archived plan or canvas.
+test("the archived worker refuses plan approval and changes to plan comments and canvases", async () => {
 	const text = "# Archive this draft\n";
-	const at = await setup([{ tool: "plan_write", args: { text }, id: "archive-draft" }]);
+	const at = await setup([
+		{ tool: "live_canvas", args: { title: "Queue", source: "export default () => () => null" }, id: "queue" },
+		{ text: "Ready" },
+		{ tool: "plan_write", args: { text }, id: "archive-draft" },
+	]);
 	const client = await connect(await host(at));
 	const record = await client.request<ChannelRecord>({ op: "create", project: at.project });
 	const active = await Connection.open(record.id);
 	let draft: Plan;
 	let comment: string;
+	let panel: string;
 	try {
 		const events: Event[] = [];
-		await active.request({ op: "watch", plans: true }, { event: event => events.push(event) });
+		await active.request({ op: "watch", plans: true, panels: true }, { event: event => events.push(event) });
+		const queue = await active.request<{ submission: number }>({ op: "ask", author: OWNER, text: "Show the queue." });
+		expect(await active.request({ op: "wait", submission: queue.submission })).toBe("done");
+		panel = await until(() => events.find(event => event.kind === "panel")?.panel.id, "the canvas");
 		const { submission } = await active.request<{ submission: number }>({ op: "ask", author: OWNER, mode: "plan", text: "Draft a plan." });
 		expect(await active.request({ op: "wait", submission })).toBe("done");
 		draft = await until(() => events.findLast(event => event.kind === "plans")?.plans[0], "the draft plan");
@@ -268,6 +276,10 @@ test("the archived worker refuses plan approval and changes to plan comments", a
 	await client.request({ op: "archive", channel: record.id, archived: true });
 	const archived = await Connection.open(record.id);
 	try {
+		const change = {
+			op: "panel-change" as const, author: OWNER, panel, change: "raise", text: "Raised the floor", ops: [{ path: ["floor"], now: 24 }],
+		};
+		await expect(archived.request(change)).rejects.toThrow("The channel is archived");
 		const approval = { op: "plan-approve", author: OWNER, plan: draft.id, hash: draft.hash } as const;
 		await expect(archived.request(approval)).rejects.toThrow("The channel is archived");
 		for (const request of [
@@ -281,6 +293,7 @@ test("the archived worker refuses plan approval and changes to plan comments", a
 		}
 		expect(await archived.request({ op: "plan", plan: draft.id })).toEqual({ hash: draft.hash, text });
 		await client.request({ op: "archive", channel: record.id, archived: false });
+		expect(await archived.request(change)).toEqual({ recorded: true });
 		expect(await archived.request(approval)).toMatchObject({ ...draft, state: "approved", approved: { by: OWNER, at: expect.any(Number) } });
 	} finally { archived.close(); }
 }, 30_000);
@@ -313,14 +326,17 @@ test("an archived build can be stopped by the verified person", async () => {
 	} finally { archived.close(); }
 });
 
-// The CLI can exit successfully while the host still lists the last accepted layout.
-test("ace tabs lists a published Work log tab", async () => {
+// Why: An unknown tab kind can leave the host listing the previous layout even when the CLI succeeds.
+test("ace tabs lists published Work log and canvas tabs", async () => {
 	const at = await setup();
 	const running = await host(at);
 	const client = await connect(running);
 	await client.request({ op: "window", value: {
 		channel: { id: "work-log", name: "Exports" },
-		tabs: [{ id: "work", name: "Work log", type: "work", active: true }],
+		tabs: [
+			{ id: "work", name: "Work log", type: "work", active: true },
+			{ id: "queue", name: "Queue", type: "canvas", active: false },
+		],
 	} });
 	const output = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli.ts"), "tabs", "--port", String(running.port)], {
 		env: { ...process.env, ACE_HOME: at.home }, stdout: "pipe", stderr: "pipe",
@@ -328,6 +344,7 @@ test("ace tabs lists a published Work log tab", async () => {
 	const [exit, stdout, stderr] = await Promise.all([output.exited, output.stdout.text(), output.stderr.text()]);
 	expect({ exit, stderr }).toEqual({ exit: 0, stderr: "" });
 	expect(stdout).toContain('\twork\twork\tyes\t"Work log"');
+	expect(stdout).toContain('\tqueue\tcanvas\tno\t"Queue"');
 });
 
 describe("channels through the gateway", () => {

@@ -596,10 +596,11 @@ test.each([OWNER, "teammate"])("%s can keep, but cannot switch, a busy chat's mo
 	}
 });
 
-// The faux model deliberately asks for omitted tools. Its calls still reach pi's registered tools.
+// Why: A model can still call a registered tool omitted from the planning prompt.
 test("the plan tool guard refuses writes in the planning chat and its child", async () => {
 	const fixture = await Fixture.create();
 	const attempts = (prefix: string) => fauxAssistantMessage([
+		fauxToolCall("live_canvas", { title: "Queue", source: "export default () => () => null" }, { id: `${prefix}-live_canvas` }),
 		fauxToolCall("bash", { command: "exit 0" }, { id: `${prefix}-bash` }),
 		fauxToolCall("write", { path: "unexpected.txt", content: "unexpected" }, { id: `${prefix}-write` }),
 		fauxToolCall("edit", { path: "README.md", edits: [{ oldText: "hello", newText: "unexpected" }] }, { id: `${prefix}-edit` }),
@@ -622,6 +623,7 @@ test("the plan tool guard refuses writes in the planning chat and its child", as
 			] as const) {
 				fixture.script(received => {
 					const offered = getCurrentTools(received.messages).map(tool => tool.name);
+					expect(offered).not.toContain("live_canvas");
 					expect(offered).not.toContain("bash");
 					expect(offered).toContain("read");
 					return attempts(prefix);
@@ -631,7 +633,7 @@ test("the plan tool guard refuses writes in the planning chat and its child", as
 					...(chat === ROOT_CONVERSATION_ID ? { mode: "plan" } : {}),
 				});
 				expect(await fixture.request({ op: "wait", submission })).toBe("done");
-				for (const tool of ["bash", "write", "edit"]) {
+				for (const tool of ["bash", "write", "edit", "live_canvas"]) {
 					expect(await watch.until("result", e => e.call === `${prefix}-${tool}`)).toMatchObject({
 						error: true, text: `Plan mode is read-only. The ${tool} tool is unavailable in plan mode.`,
 					});

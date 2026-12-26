@@ -38,14 +38,15 @@ export const ATTENDED_SECTION = "neuve.chat.request-attended";
 const planningRequest = Symbol.for("neuve.chat.plan-request");
 /**
  * Neuve runs these tools outside the runtime sandbox. Questions and comment answers stay in the
- * chat, and plans use a host-chosen file. The host chooses build agent worktrees in owner-only
- * channels and limits agent messages to one build's agents, sent by those agents or by the chat
- * that drafted the build's plan.
+ * chat, live_canvas writes only the channel's own document, and plans use a host-chosen file.
+ * The host chooses build agent worktrees in owner-only channels and limits agent messages to
+ * one build's agents, sent by those agents or by the chat that drafted the build's plan.
  */
 const SANDBOX_TOOLS: ReadonlySet<string> = new Set([
   ...QUESTION_TOOLS,
   PLAN_TOOL,
   PLAN_COMMENT_TOOL,
+  "live_canvas",
   "agent_start",
   "agent_land",
   "agent_message",

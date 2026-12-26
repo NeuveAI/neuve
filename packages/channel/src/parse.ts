@@ -151,6 +151,17 @@ export const RequestSchema = z.discriminatedUnion("op", [
 	}),
 	z.strictObject({ op: z.literal("plan-comments-send"), chat, author, plan: z.string().min(1), requestId }),
 	z.strictObject({
+		op: z.literal("panel-change"), author, panel: z.string().min(1), change: z.string().min(1), text: z.string(),
+		ops: z.array(z.strictObject({
+			path: z.array(z.string()), now: z.json().optional(),
+			if: z.strictObject({ value: z.json().optional() }).optional(),
+		})),
+		undoes: z.string().optional(),
+	}),
+	z.strictObject({
+		op: z.literal("panel-pointer"), author, window: z.string(), panel: z.string().min(1), part: z.string().optional(),
+	}),
+	z.strictObject({
 		op: z.literal("react"),
 		chat,
 		author,
@@ -196,6 +207,7 @@ export const RequestSchema = z.discriminatedUnion("op", [
 		plans: z.boolean().optional(),
 		planComments: z.boolean().optional(),
 		builds: z.boolean().optional(),
+		panels: z.boolean().optional(),
 	}).refine(({ after, turns }) => after === undefined || turns === undefined, {
 		message: "Choose either after or turns.",
 		path: ["after"],

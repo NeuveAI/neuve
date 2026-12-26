@@ -202,6 +202,9 @@ export function apply(state: Transcript, event: Event): Transcript {
 		}
 		case "builds":
 			return { ...state, builds: event.builds, messages: event.messages };
+		case "panel":
+		case "panel-pointer":
+			return state;
 		case "neuve:review:new-commits":
 			return { ...state, items: [...state.items, reviewCommits(event)] };
 		case "neuve:review:requested":

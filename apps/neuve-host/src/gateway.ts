@@ -618,7 +618,7 @@ async function channelRequest(
 			if (request.request.op === "changes") {
 				return { ...await target.request<Changes>(request.request, watch, trace), cwd: path };
 			}
-			if ("author" in request.request && request.request.op !== "typing") {
+			if ("author" in request.request && request.request.op !== "typing" && request.request.op !== "panel-pointer") {
 				const people = runtimeHooks().host?.hosted?.people?.() ?? {};
 				return target.request(request.request, watch, trace, { people });
 			}
@@ -1184,7 +1184,7 @@ function websocket(): Bun.WebSocketHandler<Client> {
 				|| request.op === "release" || request.op === "terminal-input"
 				|| request.op === "terminal-resize"
 				|| (request.op === "channel"
-					&& ["watch", "history", "info", "models", "typing"].includes(request.request.op));
+					&& ["watch", "history", "info", "models", "typing", "panel-pointer"].includes(request.request.op));
 			try {
 				if (closing || (updating && request.op !== "update-cancel")) throw new Error("Neuve is pausing or shutting down");
 				if (socket.data.hosted) requireHostedAccess(socket.data.hosted, request, name);

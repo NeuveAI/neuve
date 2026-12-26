@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentTools } from "@earendil-works/pi-ai";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteDatabase, openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import type { Event, Plan, PlanComment, Request } from "@ace/channel/protocol";
+import type { Event, Panel, Plan, PlanComment, Request } from "@ace/channel/protocol";
 import { EventSchema } from "@ace/channel/frame";
 import { RequestSchema } from "@ace/channel/parse";
 import { exportSnapshot, importSnapshot } from "@ace/channel/transfer";
@@ -44,9 +44,9 @@ async function open(project: string, state: string, id = "plans", name = "plans"
 	}, state); }
 	finally { if (lanes !== undefined) config.lanes = lanes; }
 	const request = async <T = unknown>(input: Request) => channel.handle(input, () => {}) as Promise<T>;
-	const watch = async (plans?: boolean, chat?: number, planComments?: boolean) => {
+	const watch = async (plans?: boolean, chat?: number, planComments?: boolean, panels?: boolean) => {
 		const events: Event[] = [];
-		const watchRequest = RequestSchema.parse({ op: "watch", plans, chat, planComments });
+		const watchRequest = RequestSchema.parse({ op: "watch", plans, chat, planComments, panels });
 		const handle = await channel.handle(watchRequest, event => events.push(EventSchema.parse(event)));
 		if (!handle || typeof handle !== "object" || !("stop" in handle) || typeof handle.stop !== "function") {
 			throw new Error("The channel did not open a watch.");
@@ -265,7 +265,7 @@ test("a mixed tool round must retry the plan as a standalone call", async () => 
 	} finally { await rm(root, { recursive: true, force: true }); }
 });
 
-// A snapshot can preserve the current Markdown while dropping the anchor version and the thread.
+// Why: A snapshot can preserve the current Markdown while losing anchored comments or a canvas and its history.
 test("approved Markdown and anchored comments survive a native backup, restore and move", async () => {
 	const { root, project, state } = await folders();
 	const previous = runtimeHooks();
@@ -285,8 +285,24 @@ test("approved Markdown and anchored comments survive a native backup, restore a
 		const earlier = "# Durable plan\n\nKeep the draft and the bytes.\n";
 		let approved: Plan;
 		let kept: PlanComment;
+		let canvas: Panel;
 		try {
-			const watch = await run.watch(true, undefined, true);
+			const watch = await run.watch(true, undefined, true, true);
+			run.fake.appendResponses([
+				fauxAssistantMessage(fauxToolCall("live_canvas", {
+					title: "Queue", source: "export default () => () => null",
+				}, { id: "queue" }), { stopReason: "toolUse" }),
+				fauxAssistantMessage("Ready"),
+			]);
+			await run.ask("ace");
+			const { panel } = await watch.until("panel");
+			for (const now of [12, 24]) {
+				await run.request({
+					op: "panel-change", author: owner, panel: panel.id, change: String(now),
+					text: `Set the floor to ${now}`, ops: [{ path: ["floor"], now }],
+				});
+			}
+			canvas = (await watch.until("panel", event => event.panel.changes.length === 2)).panel;
 			await run.write(earlier, "earlier");
 			const { plans: [original] } = await watch.until("plans", event => event.plans[0]?.call === "earlier");
 			const comment = await run.request<PlanComment>({
@@ -325,7 +341,8 @@ test("approved Markdown and anchored comments survive a native backup, restore a
 		for (const target of [catalog.paths(restored.id).base, state]) {
 			const copy = await open(project, target);
 			try {
-				const watch = await copy.watch(true, undefined, true);
+				const watch = await copy.watch(true, undefined, true, true);
+				expect(watch.of("panel").map(event => event.panel)).toEqual([canvas]);
 				expect(watch.of("plans").map(event => event.plans)).toEqual([[approved]]);
 				expect(watch.of("plan-comments").map(event => event.comments)).toEqual([[kept]]);
 				expect(await copy.request({ op: "plan", plan: approved.id })).toEqual({ hash: hash(text), text });

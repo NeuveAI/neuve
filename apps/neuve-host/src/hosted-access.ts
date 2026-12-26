@@ -72,7 +72,7 @@ function requireModel(selected?: ModelRef): void {
 }
 
 const channelOps = new Set<string>([
-	"info", "models", "watch", "history", "wait", "typing", "say", "react", "edit", "delete",
+	"info", "models", "watch", "history", "wait", "typing", "panel-pointer", "panel-change", "say", "react", "edit", "delete",
 	"chat", "ask", "select", "answer", "skip", "stop", "approval-answer", "share", "permissions", "rename",
 	"plan", "plan-approve", "plan-comment", "plan-comment-reply", "plan-comment-edit", "plan-comment-remove",
 	"plan-comments-send", "build-stop", "changes", "patch",
