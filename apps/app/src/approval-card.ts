@@ -63,9 +63,14 @@ function holdsHidden(value: unknown): boolean {
 	return false;
 }
 
+/** Text for a step's row, where a Windows line end is an ordinary line break. */
+function rowText(text: string) {
+	return visible(text.replaceAll("\r\n", "\n"));
+}
+
 /** A command without the shell and quotes a runtime wraps it in. */
 export function commandLine(command: string) {
-	return visible(command.replace(/^(?:\S*\/)?(?:ba|z)?sh -l?c (["']?)([^]*)\1$/, "$2"));
+	return rowText(command.replace(/^(?:\S*\/)?(?:ba|z)?sh -l?c (["']?)([^]*)\1$/, "$2"));
 }
 
 /** Files on one line, each name before its folder so a line cut to fit keeps the name. */
@@ -260,7 +265,7 @@ function subject({ asked, unreadable }: ApprovalRequest): string | undefined {
 				...(asked.network ? ["Network"] : []),
 			].join(", ");
 		case "server-prompt":
-			return visible(asked.message);
+			return rowText(asked.message);
 		case "unrecognised":
 			return undefined;
 	}

@@ -168,7 +168,7 @@ function ToolHeader(
 	let interactive = Boolean(
 		(data.result || preview || data.images?.length || data.requests?.length) && toggle,
 	);
-	let title = [titleFor(data), answers(data)].filter(Boolean).join(", ");
+	let title = [titleFor(data, ", "), answers(data)].filter(Boolean).join(", ");
 	let error = failed(data);
 	let cls = headerClass(interactive, open, error);
 
