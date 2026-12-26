@@ -29,6 +29,11 @@ export type Panel = {
 	changes: PanelChange[];
 };
 
+/** The last recorded interface change, or the canvas itself before the first edit. */
+export function interfaceVersion({ id, changes }: Panel) {
+	return changes.findLast(change => change.ops.some(({ path }) => path[0] === "source"))?.id ?? id;
+}
+
 function equal(a: Json | undefined, b: Json | undefined): boolean {
 	if (a === b) return true;
 	if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;

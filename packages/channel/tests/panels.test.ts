@@ -29,7 +29,8 @@ async function call(watch: Watch, name: string, args: JsonObject) {
 async function open() {
 	fixture = await Fixture.create();
 	const watch = await fixture.watch({ op: "watch", panels: true });
-	const { id: panel } = await call(watch, "create", canvas);
+	const { id: panel, version } = await call(watch, "create", canvas);
+	expect(version).toBe(panel);
 	const change = (author: string, id: string, action: RequestedOp[] | string) =>
 		fixture.request({ op: "panel-change", panel, author, change: id, text: id, ...(typeof action === "string" ? { undoes: action } : { ops: action }) });
 	return { watch, panel, change };
@@ -148,12 +149,12 @@ test("live_canvas changes a value, replaces the source and reads the shared stat
 	const change = { text: "Raised the floor", ops: [{ path: ["floor"], now: 24 }], part: "floor" };
 	const current = { id, title: canvas.title, state: { jobs: {}, floor: 24 } };
 	const source = "export default () => ({ state }) => state.floor";
-	const refused = await toolResult(watch, "refused", { id, source });
+	const refused = await toolResult(watch, "refused", { id, version: id, source });
 	expect(refused).toMatchObject({ error: true, text: "Say what you changed in change.text when you replace the interface." });
-	expect(await call(watch, "unchanged", { id })).toEqual({ id, ...canvas });
-	expect(await call(watch, "replace", { id, source, change })).toEqual(current);
+	expect(await call(watch, "unchanged", { id })).toEqual({ id, version: id, ...canvas });
+	const replaced = await call(watch, "replace", { id, version: id, source, change });
 	expect(watch.of("panel-pointer")).toEqual([{ kind: "panel-pointer", panel: id, chat: first.chat, author: by, window: by, part: "floor" }]);
-	expect(await call(watch, "read", { id })).toEqual({ ...current, source });
+	expect(await call(watch, "read", { id })).toEqual({ ...replaced, source });
 	const { panel } = await watch.until("panel", event => event.panel.source === source);
 	expect(panel.changes).toMatchObject([
 		{ by, text: change.text, ops: [
@@ -162,11 +163,52 @@ test("live_canvas changes a value, replaces the source and reads the shared stat
 		] },
 	]);
 	const [replacement] = panel.changes;
+	expect(replaced).toEqual({ ...current, version: replacement.id });
 	expect(await undo(OWNER, "undo", replacement.id)).toEqual({ recorded: true });
-	expect(await call(watch, "restored", { id })).toEqual({ id, ...canvas });
+	expect(await call(watch, "restored", { id })).toEqual({ id, version: "undo", ...canvas });
 	expect(await call(watch, "raise", { id, change })).toEqual(current);
-	await call(watch, "interface", { id, source, change: { text: "Showed the floor" } });
-	expect(await call(watch, "updated", { id })).toEqual({ ...current, source });
+	const updated = await call(watch, "interface", { id, version: "undo", source, change: { text: "Showed the floor" } });
+	expect(await call(watch, "updated", { id })).toEqual({ ...current, version: updated.version, source });
+	await watch.stop();
+});
+
+const stale = "The interface has changed since the version you started from, so nothing was recorded; make your change to the current one below and send it with its version.";
+
+// Why: Rewriting from memory after an undo can silently bring back an interface someone removed.
+test("live_canvas refuses the whole stale change and accepts an edit of the returned version", async () => {
+	const { watch, panel: id, change: undo } = await open();
+	const added = await call(watch, "add", { id, version: id, source: "export default () => () => 'Add'", change: { text: "Added a label" } });
+	await undo(OWNER, "undo", added.version);
+	const state = { ...canvas.state, floor: 18 };
+	const raised = await call(watch, "raise", { id, change: { text: "Raised the floor", ops: [{ path: ["floor"], now: 18 }] } });
+	expect(raised).toEqual({ id, title: canvas.title, state });
+	const edit = {
+		id, source: "export default () => () => 'Queue'",
+		change: { text: "Named the queue and raised the floor", ops: [{ path: ["floor"], now: 24 }], part: "floor" },
+	};
+	const refused = await toolResult(watch, "stale", { ...edit, version: added.version });
+	expect(refused.error).toBe(true);
+	const [message, json] = refused.text.split("\n");
+	expect(message).toBe(stale);
+	const current = JSON.parse(json!);
+	expect(current).toEqual({ id, version: "undo", ...canvas, state });
+	expect(await call(watch, "read", { id })).toEqual(current);
+	expect(watch.of("panel-pointer")).toHaveLength(0);
+	const retried = await call(watch, "retry", { ...edit, version: current.version });
+	const { panel } = await watch.until("panel", event => event.panel.source === edit.source);
+	expect(panel.changes.map(change => change.id)).toEqual([added.version, "undo", expect.any(String), retried.version]);
+	expect(panel.state.floor).toBe(24);
+	await watch.stop();
+});
+
+// Why: Without a version the tool cannot tell which interface the agent edited.
+test("live_canvas returns the current interface when a rewrite omits its version", async () => {
+	const { watch, panel: id } = await open();
+	const result = await toolResult(watch, "missing", { id, source: "replacement", change: { text: "Replaced the interface" } });
+	expect(result.error).toBe(true);
+	const [message, json] = result.text.split("\n");
+	expect(message).toBe(stale);
+	expect(JSON.parse(json!)).toEqual({ id, version: id, ...canvas });
 	await watch.stop();
 });
 

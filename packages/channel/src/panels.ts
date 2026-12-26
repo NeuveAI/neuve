@@ -1,6 +1,6 @@
 import { Type } from "@earendil-works/pi-ai";
 import { defineDoc, defineExtension, defineTool, type ToolExecutionResult, type Tx } from "@earendil-works/pi-durable";
-import { applyChange, stateOps, type Json, type Panel, type RequestedChange } from "./panel-change";
+import { applyChange, interfaceVersion, stateOps, type Json, type Panel, type RequestedChange } from "./panel-change";
 import { CANVAS_TOOL } from "./protocol";
 
 declare const crypto: { randomUUID(): string };
@@ -41,11 +41,12 @@ export function changePanel(panel: Panel | undefined, by: string, id: string, re
 
 const parameters = Type.Object({
 	id: Type.Optional(Type.String({ description: "The canvas to change or read, from the call that made it." })),
-	title: Type.Optional(Type.String({ description: "What the canvas is, such as \"Build queue bench\". People see it on its tab." })),
+	version: Type.Optional(Type.String({ description: "The version of the interface you edited." })),
+	title: Type.Optional(Type.String({ description: "What the tab shows, such as \"Build queue bench\"." })),
 	source: Type.Optional(Type.String({ description: "One plain JavaScript module, with no JSX and no imports: `export default ({ React }) => function Canvas({ state, change, preview }) { const h = React.createElement; return h(\"div\", null, state.floor) }`. `state` is the shared JSON everyone sees. `change(text, ops)` changes it for everyone; text names the thing and its new value in a short past-tense sentence, such as \"Moved the floor to 24 GB\". `preview(ops)` shows ops in this window only, while a drag or slider is still moving. Call `change` once when the gesture ends, never for each step. An op is `{ path: [\"floor\"], now: 24 }`; leave out `now` to remove the value. A list is replaced whole, so keep items that people add or edit as records by id: `{ jobs: { a: { start: 0 } } }`, changed with `path: [\"jobs\", \"a\", \"start\"]`. Keep everything a person can vary in `state` and compute results from it while drawing. Use `React.useState` only for what one person sees, such as an open menu. Let people act on the drawing itself, by mouse and keyboard. Put `data-part=\"floor\"`, a short name in plain words, on each element people may point at. Its title shows above it, so it has no heading of its own, no label above a heading and no sentences. Its text is names, values and units, in plain words and sentence case. Explanations go in your reply. Use full-contrast text, at full opacity: `var(--foreground)`, or `var(--background)` on a filled colour. The interface fills its tab, 350 to 1200 pixels wide, inherits the font, and works in light and dark if its inline styles use these colours: `var(--background)`, `var(--card)`, `var(--muted)` for fills, `var(--border)`, `var(--accent)` green, `var(--warning)`, `var(--destructive)`, and `var(--agent-1)` to `var(--agent-6)` to tell series apart." })),
-	state: Type.Optional(Type.Unsafe<Panel["state"]>({ type: "object", description: "The first values. Only when making a canvas." })),
+	state: Type.Optional(Type.Unsafe<Panel["state"]>({ type: "object", description: "Initial values for a new canvas." })),
 	change: Type.Optional(Type.Object({
-		text: Type.String({ description: "What you changed and any new value, in a short past-tense sentence." }),
+		text: Type.String({ description: "What changed and any new value, briefly in past tense." }),
 		ops: Type.Optional(Type.Array(Type.Object({
 			path: Type.Array(Type.String(), { description: "The keys that lead to the value." }),
 			now: Type.Optional(Type.Unsafe<Json>({ description: "The new value." })),
@@ -53,6 +54,15 @@ const parameters = Type.Object({
 		part: Type.Optional(Type.String({ description: "The data-part this change is about. Your pointer shows there." })),
 	}, { additionalProperties: false, description: "One change, listed under your name." })),
 }, { additionalProperties: false });
+
+/** What an agent is told of a canvas. `seen` names the version, and gives the source, of an interface the agent knows; a value change leaves it out. */
+function told({ id, title, state }: Panel, seen: { version?: string; source?: string } = {}) {
+	return JSON.stringify({ id, title, ...seen, state });
+}
+
+function success(text: string): ToolExecutionResult {
+	return { content: [{ type: "text", text }] };
+}
 
 function refuse(text: string): ToolExecutionResult {
 	return { isError: true, content: [{ type: "text", text }] };
@@ -64,36 +74,39 @@ export function canvasTool(point: (author: string, panel: string, part: string) 
 		name: "neuve-panels",
 		tools: [defineTool({
 			name: CANVAS_TOOL,
-			description: "Build a live canvas: a small interactive interface that opens beside this chat, where people and you change the same values together. Use it when someone asks to see, try or play with how something behaves, or to explore an idea as an interface or prototype. Build the canvas instead of describing the behaviour in text or writing an HTML file. Leave it out when they ask about the code itself, such as what it does or how two parts of it differ, or for a change to their project. Without an id it makes a canvas from title and source. With an id it changes that canvas: change sets values. To replace the interface, send source and, in change.text, what you changed; the values stay. A call with only the id reads it and what people have set. In replies, use its title.",
+			description: "Build a live canvas: a small interactive interface beside this chat where people and you change the same values. Use it when someone asks to see, try or play with how something behaves, or to explore an idea as an interface or prototype. Build the canvas instead of describing the behaviour in text or writing an HTML file. Leave it out when they ask about the code itself, such as what it does or how two parts of it differ, or for a change to their project. Send title and source without id to create, id alone to read the interface and values, or id and change to set values. To replace the interface, edit the current one: send id, source, the version this tool last gave you and, in change.text, what you changed; the values stay. In replies, use its title.",
 			parameters,
-			async execute({ id, title, source, state, change }, api, context) {
-				if (id !== undefined && source !== undefined && !change) {
-					return refuse("Say what you changed in change.text when you replace the interface.");
-				}
+			async execute({ id, version, title, source, state, change }, api, context) {
 				const chat = api.conversationId;
 				const by = `agent@${chat}`;
-				const text = await api.commit(async tx => {
+				const result = await api.commit(async tx => {
 					if (id === undefined) {
-						if (!title || !source) return;
+						if (!title || !source) return refuse("A new canvas needs a title and source.");
 						const panel: Panel = {
 							id: crypto.randomUUID(), title, chat, call: api.callId, made: { by, at: Date.now() },
 							source, state: state ?? {}, changes: [],
 						};
 						(await tx.doc(PanelsDoc)).panels[panel.id] = panel;
-						return JSON.stringify({ id: panel.id, title, state: panel.state });
+						return success(told(panel, { version: interfaceVersion(panel) }));
 					}
 					const panel = await findPanel(tx, id);
-					if (!panel) return;
-					if (change) changePanel(panel, by, crypto.randomUUID(), {
+					if (!panel) return refuse(unknownCanvas);
+					const current = { version: interfaceVersion(panel), source: panel.source };
+					if (source !== undefined) {
+						if (version !== current.version) {
+							return refuse(`The interface has changed since the version you started from, so nothing was recorded; make your change to the current one below and send it with its version.\n${told(panel, current)}`);
+						}
+						if (!change) return refuse("Say what you changed in change.text when you replace the interface.");
+					}
+					if (!change) return success(told(panel, current));
+					changePanel(panel, by, crypto.randomUUID(), {
 						text: change.text,
 						ops: [...stateOps(change.ops ?? []), ...(source === undefined ? [] : [{ path: ["source"], now: source }])],
 					});
-					return JSON.stringify({ id, title: panel.title, state: panel.state,
-						...(source === undefined && !change ? { source: panel.source } : {}) });
+					return success(source === undefined ? told(panel) : told(panel, { version: interfaceVersion(panel) }));
 				}, context);
-				if (!text) return refuse(id === undefined ? "A new canvas needs a title and source." : unknownCanvas);
-				if (id !== undefined && change?.part !== undefined) point(by, id, change.part);
-				return { content: [{ type: "text", text }] };
+				if (!result.isError && id !== undefined && change?.part !== undefined) point(by, id, change.part);
+				return result;
 			},
 		})],
 	});
