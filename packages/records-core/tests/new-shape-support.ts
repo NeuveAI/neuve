@@ -1,4 +1,7 @@
 import { Effect, Layer } from "effect";
+import type { FileSystem } from "effect/FileSystem";
+import type { SqlClient } from "effect/sql/SqlClient";
+import { runOn } from "./support.ts";
 import { Blobs, Computations, type StoreLocation } from "../src/index.ts";
 import type { StoredComputation, StoredContent } from "./review-fixtures.ts";
 
@@ -39,3 +42,13 @@ export const storeContent = (
 /** The blob and computation stores over the store at `location`. */
 export const contentLayer = (location: StoreLocation) =>
   Computations.layer.pipe(Layer.provideMerge(Blobs.layer(location)));
+
+/** Runs a Records program with the same blob and computation stores as the review desk. */
+export const runWithContent = <A, E>(
+  location: StoreLocation,
+  program: Effect.Effect<
+    A,
+    E,
+    SqlClient | FileSystem | Blobs.BlobStore | Computations.ComputationStore
+  >,
+) => runOn(location, program.pipe(Effect.provide(contentLayer(location))));

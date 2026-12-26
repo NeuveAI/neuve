@@ -822,7 +822,8 @@ export const SiblingShown: Story = {
     const root = await fileRoot(canvasElement, ownedRangesFile.path)
     const gap = canvas.getByRole("button", { name: /^Show 20 of 179 / })
     // 119 unchanged lines in 6 presses, then the other unit's run.
-    for (let press = 0; press < 6; press++) await userEvent.click(gap)
+    for (let clickCount = 0; clickCount < 6; clickCount++)
+      await userEvent.click(gap)
     await waitFor(() =>
       expect(gap.getAttribute("aria-label")).toBe(
         "Show 2 changed lines owned by Typed preparation failures and recovery messages, L142"

@@ -379,6 +379,7 @@ export const neuveReactRules = [
     },
     rules: {
       "neuve/effect-justification": "error",
+      "no-shadow": "error",
     },
   },
   ...neuveImportGuards,

@@ -1,6 +1,12 @@
 import * as React from "react"
 import type { Meta, StoryObj } from "@storybook/react-vite"
-import { expect, fn, userEvent, waitFor, within } from "storybook/test"
+import {
+  expect,
+  fn,
+  userEvent as directUserEvent,
+  waitFor,
+  within,
+} from "storybook/test"
 
 import {
   agentReviewCommentFixtures,
@@ -907,7 +913,7 @@ async function scrollPageTo(pin: HTMLElement) {
 /** Opens the source sheet from the open card; it opens where the reader is. */
 async function openSourceFrom(card: HTMLElement, page: Element, at: number) {
   const doc = card.ownerDocument
-  await userEvent.click(
+  await directUserEvent.click(
     card.querySelector<HTMLElement>("[data-source-trigger]")!
   )
   const sheet = await waitFor(() => {
@@ -1030,7 +1036,7 @@ export const SiblingRowNamesOwner: PinStory = {
   play: async ({ canvas }) => {
     const owner = ownedRangesFile.responsibility?.siblingSource?.[0]
     await expect(owner?.unitId).toBe(SIBLING_UNIT_ID)
-    await userEvent.click(
+    await directUserEvent.click(
       await canvas.findByRole("radio", { name: "Whole file" })
     )
     const link = await canvas.findByRole("link", {
