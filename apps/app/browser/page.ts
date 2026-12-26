@@ -22,6 +22,7 @@ const KEYS: Record<string, { code: string; key: string; windowsVirtualKeyCode: n
 	PageDown: { code: "PageDown", key: "PageDown", windowsVirtualKeyCode: 34 },
 	Tab: { code: "Tab", key: "Tab", windowsVirtualKeyCode: 9 },
 	Space: { code: "Space", key: " ", windowsVirtualKeyCode: 32 },
+	a: { code: "KeyA", key: "a", windowsVirtualKeyCode: 65 },
 	k: { code: "KeyK", key: "k", windowsVirtualKeyCode: 75 },
 };
 const CTRL = 2;
@@ -201,6 +202,13 @@ export class Page {
 		await this.mouse("mouseMoved", (from.x + to.x) / 2, (from.y + to.y) / 2);
 		await this.mouse("mouseMoved", to.x, to.y);
 		await this.mouse("mouseReleased", to.x, to.y);
+		return this.tab.evaluate("String(getSelection())");
+	}
+
+	/** Presses the shortcut that selects everything, and answers what is selected. */
+	async selectAll(): Promise<string> {
+		await this.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", modifiers: CTRL, commands: ["selectAll"], ...KEYS.a });
+		await this.tab.send("Input.dispatchKeyEvent", { type: "keyUp", modifiers: CTRL, ...KEYS.a });
 		return this.tab.evaluate("String(getSelection())");
 	}
 

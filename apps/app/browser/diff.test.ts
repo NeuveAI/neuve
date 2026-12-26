@@ -189,6 +189,13 @@ describeAce("Ace's Diff tab", (use, ace) => {
 		expect(await page.select({ x: x - 300, y }, { x: x - 300, y: y + 60 })).toMatch(/link\d+[^]*link\d+/);
 	}));
 
+	test("select all takes an attachment's text and nothing else", use(async (page) => {
+		const { x, y } = await openAttachment(page);
+		await page.pressAt(x, y);
+		const lines = (await page.selectAll()).trim().split("\n");
+		expect([lines.length, lines[0]]).toEqual([ATTACHED.lines, 'export const link1 = "1";']);
+	}));
+
 	test("Page Down and End scroll an attachment, once open and after a press in it", use(async (page) => {
 		const { x, y } = await openAttachment(page);
 		await page.key("PageDown");

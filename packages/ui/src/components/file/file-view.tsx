@@ -1,4 +1,4 @@
-import { type ComponentPropsWithRef, useMemo } from "react";
+import { type ComponentPropsWithRef, type KeyboardEvent, useMemo } from "react";
 import { cleanLastNewline, getFiletypeFromFileName } from "@workspace/diffs";
 import { atom, useAtomValue } from "jotai";
 
@@ -12,6 +12,13 @@ type FileViewProps = Omit<ComponentPropsWithRef<"section">, "children"> & {
 	path: string;
 	source: string;
 };
+
+/** Selects the file's text alone, not the page behind it as well. */
+function selectAll(event: KeyboardEvent<HTMLElement>) {
+	if (!(event.metaKey || event.ctrlKey) || event.key !== "a") return;
+	event.preventDefault();
+	getSelection()?.selectAllChildren(event.currentTarget);
+}
 
 /** A whole text file, highlighted for the language its name says. */
 function FileView({ path, source, className, ...props }: FileViewProps) {
@@ -37,7 +44,7 @@ function FileView({ path, source, className, ...props }: FileViewProps) {
 				</div>
 			</header>
 			{/* The dialog puts the keyboard here when it opens, so that it scrolls the text. */}
-			<div tabIndex={0} className="min-h-0 flex-1 overflow-auto bg-code outline-none">
+			<div tabIndex={0} onKeyDown={selectAll} className="min-h-0 flex-1 overflow-auto bg-code outline-none">
 				<NumberedSource
 					source={text}
 					html={html}
