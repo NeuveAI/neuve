@@ -3,13 +3,16 @@ import { Switch as SwitchPrimitive, SwitchThumb } from "@ui-sdk/react/switch";
 
 import { cn } from "../lib/utils";
 
-/** Turns a setting on or off at once, by a press or Space. */
+/**
+ * Turns a setting on or off at once, by a press or Space. While a change saves, pass `readOnly`:
+ * the switch refuses presses and keeps the keyboard, which `disabled` would drop.
+ */
 function Switch({ className, ...props }: ComponentProps<typeof SwitchPrimitive>) {
 	return (
 		<SwitchPrimitive
 			data-slot="switch"
 			className={cn(
-				"inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-input bg-(--nv-raised-2) px-0.5 transition-colors duration-150 data-checked:border-primary data-checked:bg-primary data-disabled:cursor-not-allowed data-disabled:border-border data-disabled:bg-transparent motion-reduce:transition-none",
+				"inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-input bg-(--nv-raised-2) px-0.5 transition-colors duration-150 data-checked:border-primary data-checked:bg-primary data-disabled:cursor-not-allowed data-disabled:border-border data-disabled:bg-transparent data-readonly:cursor-not-allowed data-readonly:opacity-50 motion-reduce:transition-none",
 				className,
 			)}
 			{...props}

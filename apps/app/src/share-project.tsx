@@ -169,7 +169,8 @@ export function ShareProject({ project, name, user, channels, onClose }: Props) 
 								<span>Everyone on the team</span>
 								<Switch
 									checked={shared.has(TEAM)}
-									disabled={!access.direct || busy}
+									disabled={!access.direct}
+									readOnly={busy}
 									onCheckedChange={(next) =>
 										next
 											? setPending({ person: TEAM, name: "the team" })
