@@ -36,6 +36,7 @@ import {
 	IconSidebar,
 	IconX,
 } from "@ace/ui/icons";
+import { age, recordTime } from "@ace/ui/time";
 
 import { AGENT_ALIAS } from "./agent-mention";
 import { type Query, useGithub } from "./github-cache";
@@ -46,11 +47,6 @@ import { openReviewWhenShown, reviewChannel } from "./review-destination";
 import { byBranch, onBranch } from "./work";
 
 const NAMES = { issues: "Issues", prs: "Pull requests" };
-const DATE = new Intl.DateTimeFormat(undefined, {
-	month: "short",
-	day: "numeric",
-	year: "numeric",
-});
 
 type Filter = { state: GithubFilter; search: string; limit: number };
 const DEFAULT_FILTER: Filter = { state: "open", search: "", limit: 50 };
@@ -194,14 +190,13 @@ function Labels({ labels }: Pick<GithubItem, "labels">) {
 }
 
 const ULID = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-const WHEN = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 /** Records' references are ULIDs, so each one carries the moment Records accepted the review. */
 function accepted(reference: string): string | undefined {
 	if (!/^[0-9A-HJKMNP-TV-Z]{26}$/.test(reference)) return;
 	let time = 0;
 	for (const char of reference.slice(0, 10)) time = time * 32 + ULID.indexOf(char);
-	return WHEN.format(time);
+	return recordTime(time);
 }
 
 /** A few rows read at once, so a long list neither floods the host nor waits on one slow read. */
@@ -381,7 +376,7 @@ function Item({ item, busy, onChannel, onPast, project, id }: {
 					<span>#{item.number}</span>
 					<span className="capitalize">{item.state}</span>
 					<span>by {item.author}</span>
-					<span>· Updated {DATE.format(new Date(item.updated))}</span>
+					<span title={recordTime(Date.parse(item.updated))}>· Updated {age(item.updated)}</span>
 					<ReviewMeta receipts={reviews.receipts} />
 				</span>
 				{item.labels.length > 0 && (

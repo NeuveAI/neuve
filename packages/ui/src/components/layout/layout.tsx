@@ -69,12 +69,10 @@ const MIN_LEFT_WIDTH = 200;
 const MAX_LEFT_WIDTH = 480;
 const SLOT = [
 	"[data-slot='dialog-content']",
-	"[data-slot='dialog-overlay']",
+	"[data-slot='dialog-backdrop']",
 	"[data-slot='dropdown-menu-content']",
 	"[data-slot='context-menu-content']",
 	"[data-slot='popover-content']",
-	"[data-slot='sheet-content']",
-	"[data-slot='sheet-overlay']",
 	"[data-slot='tooltip-content']",
 ].join(",");
 

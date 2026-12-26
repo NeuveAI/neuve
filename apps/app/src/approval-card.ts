@@ -1,8 +1,7 @@
 import type { ApprovalAsked, ApprovalPath, ApprovalRequest } from "@ace/channel/protocol";
+import { recordTime } from "@ace/ui/time";
 
 import type { Item } from "./transcript";
-
-const TIME = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
 
 export type ApprovalState = "open" | "allowed" | "denied" | "closed";
 
@@ -80,7 +79,7 @@ function status(request: ApprovalRequest, name: (author: string) => string): [Ap
 	const { state } = request;
 	if (state.kind === "open") return ["open"];
 	if (state.kind === "answered") {
-		return [state.decision === "allow" ? "allowed" : "denied", `${name(state.by)} · ${TIME.format(state.at)}`];
+		return [state.decision === "allow" ? "allowed" : "denied", `${name(state.by)} · ${recordTime(state.at)}`];
 	}
 	if (state.reason === "message") return ["closed", `${capital(name(state.by))} sent a message instead`];
 	return ["closed", CLOSED[state.reason]];

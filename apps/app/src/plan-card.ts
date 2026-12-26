@@ -1,10 +1,9 @@
 import { PLAN_COMMENT_TOOL, PLAN_TOOL, unavailableBuildReason, type Build, type Plan } from "@ace/channel/protocol";
 import type { Listing } from "@ace/host/protocol";
 import type { PlanCardView } from "@ace/ui";
+import { recordTime } from "@ace/ui/time";
 
 import type { Tool } from "./transcript";
-
-const TIME = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
 
 /** The builds of the chat whose plans are shown, who reads them, and whether Agent access is on, once known. */
 export type PlanStarts = {
@@ -28,9 +27,10 @@ function heldStart(plan: Plan, { channel, user, shared }: PlanStarts): { startab
 
 /**
  * A plan as its card and the Plan tab show it. Its build is the one of the same version, as the
- * host finds it; a draft has none of its own, even where an earlier plan had the same text.
+ * host finds it; a draft has none of its own, even where an earlier plan had the same text. `shown`
+ * is a time whose day is already on screen.
  */
-export function planView(plan: Plan, name: (author: string) => string, starts?: PlanStarts): PlanCardView {
+export function planView(plan: Plan, name: (author: string) => string, starts?: PlanStarts, shown?: number): PlanCardView {
 	const state = plan.state === "draft" ? undefined : starts?.builds.find((build) => build.plan.hash === plan.hash)?.state;
 	const blocked = state?.kind === "unavailable" ? state : undefined;
 	const held = starts && blocked?.reason === "shared" ? heldStart(plan, starts) : undefined;
@@ -39,15 +39,15 @@ export function planView(plan: Plan, name: (author: string) => string, starts?: 
 		hash: plan.hash,
 		title: plan.title,
 		state: plan.state,
-		...(plan.approved ? { meta: `${name(plan.approved.by)} · ${TIME.format(plan.approved.at)}` } : {}),
+		...(plan.approved ? { meta: `${name(plan.approved.by)} · ${recordTime(plan.approved.at, shown)}` } : {}),
 		...(blocked ? { notStarted: [unavailableBuildReason(blocked), held?.hint].filter(Boolean).join(" ") } : {}),
 		...(held?.startable ? { startable: true } : {}),
 	};
 }
 
-/** Each plan's card, by the call that last wrote it. */
+/** Each plan's card, by the call that last wrote it, under the day it was written. */
 export function planCards(plans: Plan[], name: (author: string) => string, starts?: PlanStarts) {
-	return new Map(plans.map((plan) => [plan.call, planView(plan, name, starts)]));
+	return new Map(plans.map((plan) => [plan.call, planView(plan, name, starts, plan.written)]));
 }
 
 /**

@@ -1,18 +1,9 @@
+import { age } from "@ace/ui/time";
+import { accountDescription, accountsCopy, accountTime, currentLimits } from "@neuve/runtime/account-wording";
 import { freshReport, remainingPercent } from "@neuve/runtime/allowance";
 import type { AccountStatus, LimitWindow } from "@neuve/runtime/status";
 
-import { accountDescription, accountsCopy, accountTime, currentLimits } from "./accounts-copy";
 import { Status } from "./settings-layout";
-
-const ago = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
-
-/** How old a report is in its largest whole unit, such as `2 minutes ago` or `yesterday`. */
-export function age(at: string, now = Date.now()) {
-	const minutes = Math.round((Date.parse(at) - now) / 60_000);
-	if (Math.abs(minutes) < 60) return ago.format(minutes, "minute");
-	const hours = Math.round(minutes / 60);
-	return Math.abs(hours) < 24 ? ago.format(hours, "hour") : ago.format(Math.round(hours / 24), "day");
-}
 
 /**
  * A share left as text that never shows more than was reported: at most three decimals, cut toward

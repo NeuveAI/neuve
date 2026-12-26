@@ -2,7 +2,7 @@ import { Provider, useAtomValue } from "jotai"
 import type { AccountStatus } from "@neuve/runtime/status"
 import { accountsAtom } from "./accounts-atoms"
 import { AccountsSection } from "./accounts-section"
-import { accountsCopy } from "./accounts-copy"
+import { accountsCopy } from "@neuve/runtime/account-wording"
 import { useHydrateAtoms } from "jotai/utils"
 import { MotionConfig } from "motion/react"
 

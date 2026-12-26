@@ -37,6 +37,7 @@ import type { Block } from "../../lib/block";
 import { iconFor } from "../../lib/tool-icon";
 import { agentColor, agentLabel } from "../../lib/agent";
 import { reviewPath, useReviewOpen } from "../../lib/review-link";
+import { recordTime } from "../../lib/time";
 import { cn } from "../../lib/utils";
 import {
 	type AgentTurn,
@@ -45,7 +46,6 @@ import {
 	type Missed,
 	missed,
 	type TimelineItem,
-	type TimelineWorking,
 	turnKey,
 	type WorkingItem,
 } from "../../lib/timeline";
@@ -91,8 +91,6 @@ import { Button } from "../../ui/button";
 
 import "./timeline.css";
 
-const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
-const exactFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 const workingTextFonts = blockFonts();
 const workingTextFont = {
@@ -741,10 +739,10 @@ function frame(
 			undefined,
 		);
 	let stamp = meta?.ts ?? group.ts;
-	let date = timeFmt.format(stamp * 1000);
-	let title = exactFmt.format(stamp * 1000);
-	let edit = edited && (active ? `edited ${exactFmt.format(edited * 1000)}` : "edited");
-	let editTitle = edited ? exactFmt.format(edited * 1000) : undefined;
+	let date = recordTime(stamp * 1000, group.ts * 1000);
+	let title = recordTime(stamp * 1000);
+	let edit = edited && (active ? `edited ${recordTime(edited * 1000)}` : "edited");
+	let editTitle = edited ? recordTime(edited * 1000) : undefined;
 	let selection = meta?.agent;
 	let agent = agentLabel(selection);
 	let tone = agentColor(selection);
@@ -1073,7 +1071,7 @@ function GroupRows({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 	let isUser = group.role === "user";
 	let isBubble = isUser || group.role === "assistant";
 	let inner = isBubble ? content - STAMP - BUBBLE_PAD_X * 2 : content;
-	let minutes = group.rows.map(row => timeFmt.format(row.ts * 1000));
+	let minutes = group.rows.map(row => recordTime(row.ts * 1000, group.ts * 1000));
 	let entries = group.rows.map((row, i) => {
 		let b = blocks.get(row.uid) || [];
 		let time = minutes[i]!;
@@ -1081,7 +1079,7 @@ function GroupRows({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 			b,
 			// The byline shows the last message's time, so earlier ones show theirs where it changes.
 			stamp: isBubble && time !== minutes[i - 1] && time !== minutes.at(-1)
-				? { time, title: exactFmt.format(row.ts * 1000) }
+				? { time, title: recordTime(row.ts * 1000) }
 				: undefined,
 			agent: row.agent,
 			// An unbreakable token wider than the lane must not widen the bubble past it.
@@ -1214,7 +1212,7 @@ type TimelineProps =
 		/** Optional channel metadata shown on the first day divider. */
 		intro?: TimelineIntro;
 		/** Whether the agent is actively working — controls intent row visibility. */
-		working?: TimelineWorking;
+		working?: boolean;
 		/** Avatar URLs keyed by sender value (e.g. `"terkelg"`, `"ace:bot"`); an agent's replaces Ace's own. */
 		avatars?: Record<string, string>;
 		/** Roles keyed by sender value; an agent with one is drawn under its role's avatar. */

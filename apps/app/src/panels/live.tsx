@@ -5,6 +5,7 @@ import { Button } from "@ace/ui";
 
 import { desktop } from "../desktop";
 import type { Content } from "../layout/storage";
+import { Note } from "./note";
 
 /** How often a still pane asks whether its window is still there. */
 const CHECK = 500;
@@ -17,7 +18,7 @@ const HIDDEN = new DOMRect();
  * the whole window, and under a menu, list or popover that reaches the pane.
  */
 function isCovered(rect: DOMRect): boolean {
-	if (document.querySelector('[data-slot="dialog-overlay"]')) return true;
+	if (document.querySelector('[data-slot="dialog-backdrop"]')) return true;
 	const overlays = document.querySelectorAll('[role="menu"], [role="listbox"], [role="dialog"]');
 	return [...overlays].some((overlay) => {
 		const other = overlay.getBoundingClientRect();
@@ -91,10 +92,7 @@ export function Live(
 	}, [id, window, active]);
 
 	return (
-		<section
-			ref={ref}
-			className="grid h-full min-h-0 place-items-center bg-background px-4 text-center text-sm text-muted-foreground"
-		>
+		<Note ref={ref}>
 			{!desktop
 				? "Live windows show only in Neuve on the Mac running the app."
 				: lost
@@ -107,6 +105,6 @@ export function Live(
 					</div>
 				)
 				: ""}
-		</section>
+		</Note>
 	);
 }

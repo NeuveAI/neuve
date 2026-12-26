@@ -101,7 +101,7 @@ const type = (editor: HTMLElement, text: string) =>
 		await new Promise((resolve) => setTimeout(resolve, 50));
 	});
 const rows = () =>
-	[...document.querySelectorAll("[data-slot=popover-positioner] button")].map((row) => row.textContent);
+	[...document.querySelectorAll("[data-slot=popover-content] button")].map((row) => row.textContent);
 
 afterEach(() => {
 	act(() => root?.unmount());

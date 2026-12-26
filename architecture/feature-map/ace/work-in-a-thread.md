@@ -23,6 +23,7 @@ A person writes in a thread and an agent works in the chat's work lane, on the m
 
 ## What shows it worked
 
+- When you load earlier messages, keep your place in the conversation. Expanded turns and file summaries stay open, and an answer that is streaming stays visible. A long pause inside a step does not split a turn.
 - When your browser receives confirmation, the composer clears the sent message even if you left the channel and came back. Newer words stay in place. Press **Up** in the empty composer to recall the message. Check the mode before sending again. Recall can switch between Chat and Neuve. It never switches into or out of Plan.
 - The channel's Diff shows the agent's changes. On a host using worktrees, `git worktree list` shows the lane.
 - While a chat waits, its channel's row in the sidebar carries a mark labelled "Needs you: the agent is waiting for your answer". It lifts when the person answers.

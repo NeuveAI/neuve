@@ -15,7 +15,8 @@ export const workStepId = (workId: string) => `work-${workId}`;
 /**
  * Whether a permission request is about the step with id `call`. A request carries the runtime's own
  * id, which for the runtime's own work differs from its step's. Several requests can match one step,
- * and a request can match none.
+ * and a request can match none. It relies on step ids being unique in a chat, so pass a request and
+ * a step of the same chat.
  */
 export const isRequestFor = (
   request: { readonly callId: string },

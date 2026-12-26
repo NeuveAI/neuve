@@ -104,11 +104,6 @@
       "count": 7
     }
   },
-  "src/layout/layout.tsx": {
-    "neuve-state/no-react-state": {
-      "count": 11
-    }
-  },
   "src/layout/rename.tsx": {
     "neuve-state/no-react-state": {
       "count": 2

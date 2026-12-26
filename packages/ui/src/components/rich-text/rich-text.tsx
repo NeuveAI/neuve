@@ -22,7 +22,7 @@ import { initEmoji } from "../../lib/emoji";
 import { getHighlighter } from "../../lib/highlighter";
 import { cn, isUrl } from "../../lib/utils";
 import type { AgentLineView } from "../../types";
-import { Popover, PopoverPopup, PopoverPortal, PopoverPositioner } from "../../ui/popover";
+import { Popover, PopoverContent } from "../../ui/popover";
 import { AgentLine } from "../agents/agents";
 
 import { readSaved, schema } from "./schema";
@@ -579,47 +579,45 @@ function RichText({ className, ...props }: Props) {
 			{...attributes}
 		>
 			<Popover open={!!popup}>
-				<PopoverPortal>
-					<PopoverPositioner anchor={shown?.anchor} side="bottom" align="start" sideOffset={4}>
-						<PopoverPopup
-							className={shown?.items.some(item => item.agent)
-								? "w-80 max-w-(--available-width)"
-								: undefined}
-							initialFocus={false}
-							finalFocus={false}
+				<PopoverContent
+					anchor={shown?.anchor}
+					side="bottom"
+					align="start"
+					sideOffset={4}
+					className={shown?.items.some(item => item.agent) ? "w-80 max-w-(--available-width)" : undefined}
+					initialFocus={false}
+					finalFocus={false}
+				>
+					{shown?.items.map((item, i) => (
+						<button
+							key={item.key}
+							className={cn(
+								"flex min-h-7 touch:min-h-touch w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs/relaxed outline-hidden select-none",
+								i === shown.index
+									? "bg-accent text-accent-foreground"
+									: "text-popover-foreground",
+							)}
+							onMouseDown={(e) => {
+								e.preventDefault();
+								setPopup(null);
+								view.current && item.action(view.current);
+							}}
 						>
-							{shown?.items.map((item, i) => (
-								<button
-									key={item.key}
-									className={cn(
-										"flex min-h-7 touch:min-h-touch w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs/relaxed outline-hidden select-none",
-										i === shown.index
-											? "bg-accent text-accent-foreground"
-											: "text-popover-foreground",
+							{item.agent ? <AgentLine agent={item.agent} plain /> : (
+								<>
+									{item.avatar && (
+										<img
+											className="size-5 shrink-0 rounded-full object-cover"
+											src={item.avatar}
+											alt=""
+										/>
 									)}
-									onMouseDown={(e) => {
-										e.preventDefault();
-										setPopup(null);
-										view.current && item.action(view.current);
-									}}
-								>
-									{item.agent ? <AgentLine agent={item.agent} plain /> : (
-										<>
-											{item.avatar && (
-												<img
-													className="size-5 shrink-0 rounded-full object-cover"
-													src={item.avatar}
-													alt=""
-												/>
-											)}
-											<span className="min-w-0 flex-1 truncate font-medium">{item.label}</span>
-										</>
-									)}
-								</button>
-							))}
-						</PopoverPopup>
-					</PopoverPositioner>
-				</PopoverPortal>
+									<span className="min-w-0 flex-1 truncate font-medium">{item.label}</span>
+								</>
+							)}
+						</button>
+					))}
+				</PopoverContent>
 			</Popover>
 		</div>
 	);

@@ -24,12 +24,13 @@ type Story = StoryObj<typeof meta>
 const claudeCommand =
   "CLAUDE_CONFIG_DIR='/tmp/Neuve'\\''s work account' claude auth login"
 
-/** Every state proves its copy and the absence of any credential input. */
+/** Every state proves its copy, what it leaves out and the absence of any credential input. */
 function state(
   fixture: keyof typeof accountFixtures,
   descriptions: string[],
   commands: string[] = [],
-  limits: RegExp[] = []
+  limits: RegExp[] = [],
+  absent?: RegExp
 ): Story {
   return {
     args: { accounts: accountFixtures[fixture] },
@@ -49,6 +50,8 @@ function state(
       await expect(rendered).toEqual(commands)
       for (const limit of limits)
         await expect(canvas.getByText(limit)).toBeInTheDocument()
+      if (absent)
+        await expect(canvas.queryByText(absent)).not.toBeInTheDocument()
       for (const time of section.querySelectorAll("time"))
         await expect(time.getAttribute("datetime")).toBeTruthy()
     },
@@ -86,7 +89,14 @@ export const LimitReached = state(
   [],
   [/5-hour limit reached · resets/]
 )
-export const Unknown = state("unknown", ["Not checked yet"])
+export const ResetPassed = state(
+  "resetPassed",
+  ["Signed in as alex@example.com · Max"],
+  [],
+  [/5-hour limit: 20% used · resets/],
+  /Weekly limit/
+)
+export const Unknown = state("unknown", ["Not checked yet"], [], [], /^Checked/)
 export const CheckFailed = state(
   "checkFailed",
   ["Couldn't check this account"],

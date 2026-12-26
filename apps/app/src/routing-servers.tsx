@@ -1,13 +1,13 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 import { Button, Input } from "@ace/ui";
+import { age } from "@ace/ui/time";
 import type { DiscoveredModel, Endpoint, Rates, RoutingPolicy, RoutingView } from "@ace/host/protocol";
 import { destinationRefusal, EndpointName, endpointRef, EndpointUrl, loopback } from "@neuve/runtime/routing";
 
 import { host } from "./host";
 import { routeLabel } from "./route-label";
 import { compact, decimalNumber, exact, wholeNumber } from "./routing-data";
-import { age } from "./routing-limits";
 import { Confirm, Group, Problem, Row, Segmented, Status } from "./settings-layout";
 
 const NAME_LENGTH = 48;

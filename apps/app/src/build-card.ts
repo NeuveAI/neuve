@@ -12,11 +12,11 @@ import {
 	type WorkMessage,
 } from "@ace/channel/protocol";
 import type { AgentLineView, BuildCardView, DetailsPlan, Event, Mention, PlanCardView } from "@ace/ui";
+import { recordTime } from "@ace/ui/time";
 
 import { AGENT_ALIAS } from "./agent-mention";
 import { reviewEntry } from "./review-card";
 
-const TIME = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
 const ROLES = { implementer: "Implementer", reviewer: "Reviewer" } as const;
 
 /**
@@ -186,7 +186,7 @@ function buildView(
 			&& build.review?.phase === "finished" && build.review.head === pull.sha,
 	});
 	const waiting = agents.some((agent) => agent.state === "waiting");
-	if (merged) return card("Merged", `#${merged.number} · ${TIME.format(merged.at)}`);
+	if (merged) return card("Merged", `#${merged.number} · ${recordTime(merged.at, build.approved.at)}`);
 	switch (state.kind) {
 		case "starting":
 		case "delivered":
@@ -201,7 +201,7 @@ function buildView(
 				"Can resume with Agent access off",
 			);
 		case "stopped":
-			return card("Stopped", `${name(state.by)} · ${TIME.format(state.at)}`);
+			return card("Stopped", `${name(state.by)} · ${recordTime(state.at, build.approved.at)}`);
 		case "failed":
 			return card("Could not start", state.detail, "error");
 	}

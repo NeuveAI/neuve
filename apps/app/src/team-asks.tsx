@@ -10,12 +10,11 @@ import {
 	DialogTitle,
 	toast,
 } from "@ace/ui";
+import { recordTime } from "@ace/ui/time";
 
 import { desktop } from "./desktop";
 import { isFocused } from "./focus";
 import { host } from "./host";
-
-const CLOCK = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
 
 /**
  * Someone on the tailnet asked to join this host's team. Approving sends them the directory URL
@@ -69,7 +68,7 @@ export function TeamAsks() {
 						{ask.login} on {ask.host}{" "}
 						asked from Neuve. Approving sends this host's directory URL and team secret to {ask.host}
 						{" "}
-						over your tailnet. The request lapses at {CLOCK.format(ask.expires)}.
+						over your tailnet. The request lapses on {recordTime(ask.expires)}.
 					</DialogDescription>
 				</DialogHeader>
 				{error && <p role="alert" className="text-xs text-destructive">{error}</p>}

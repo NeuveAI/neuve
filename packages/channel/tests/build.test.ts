@@ -3649,6 +3649,7 @@ test("a say mention steers each distinct plan agent as the person without announ
 		const messages = transcript.of("message").filter(message => message.text === text);
 		expect(messages).toEqual([{
 			kind: "message", chat: recipient, entry: delivered?.entry, author: OWNER, text, invoked: true, at: expect.any(Number),
+			turn: recipient === reviewer ? target.of("message").find(message => message.text === "Check the exports.")!.entry : delivered?.entry,
 		}]);
 	}
 	const original = await (await run.harness.submission(working, context))?.status(context);

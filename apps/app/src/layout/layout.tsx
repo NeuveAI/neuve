@@ -6,14 +6,17 @@ import {
 	type PointerEvent,
 	type ReactNode,
 	type Ref,
+	useCallback,
 	useEffect,
 	useEffectEvent,
 	useLayoutEffect,
+	useMemo,
 	useRef,
-	useState,
 	useSyncExternalStore,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
+import { atom, type PrimitiveAtom, useSetAtom } from "jotai";
+import { useAtomValueRawSync } from "jotai/react";
 
 import type { TabRename, WindowState } from "@ace/host/protocol";
 import * as Split from "@ace/split-tabs";
@@ -94,6 +97,9 @@ type Item = {
 	fresh?: boolean;
 };
 
+/** A tab to show: the chat's Diff, its Plan at a plan, or the Work log at an agent's chat. */
+export type Asked = { type: "diff" } | { type: "plan"; plan?: string } | { type: "work"; chat?: number };
+
 /** Renders a tab's content; `update` merges into the tab's persisted content. */
 export type Render = (
 	data: Content,
@@ -117,12 +123,10 @@ type Props = {
 	actions?: ReactNode;
 	/** Notified when a tab is closed, so owners can release its resources. */
 	onTabClose?: (uid: string, data: Content) => void;
-	/** Receives the function that shows the chat's Diff tab, opening one beside the chat if needed. */
-	opener?: { current?: () => void };
+	/** Receives the function that shows the tab asked for, opening one if needed. */
+	opener?: { current?: (tab: Asked) => void };
 	/** The chat's newest plan, once known; a plan the layout hasn't opened a tab for opens one. */
 	plan?: string;
-	/** Receives the function that shows the chat's Plan tab at a plan, opening one if needed. */
-	planOpener?: { current?: (plan?: string) => void };
 	/**
 	 * The chat's reviews, once known. Its newest own review opens the Review tab when it starts, and
 	 * each review waiting on a person brings the tab into view when it finishes.
@@ -133,8 +137,6 @@ type Props = {
 	 * build, when Work log is not offered. The first agent opens a Work log tab behind the chat, once.
 	 */
 	work?: number;
-	/** Receives the function that shows the Work log tab at an agent's chat, opening one if needed. */
-	workOpener?: { current?: (chat?: number) => void };
 	/** Running shells no client shows; each without a tab here opens as a background Terminal tab. */
 	shells?: { terminal: string; chat?: number }[];
 	/** Whether this host opens the channel's shells; only then is Terminal offered. */
@@ -165,6 +167,25 @@ const TITLES: Record<Kind, string> = {
 	review: "Review",
 	work: "Work log",
 };
+
+/** An atom's value and its setter. A write made while the layout mounts is not missed. */
+function useNow<Value>(source: PrimitiveAtom<Value>) {
+	return [useAtomValueRawSync(source), useSetAtom(source)] as const;
+}
+
+/** One mounted layout's tabs and what it has already opened by itself, from what was saved. */
+function layoutState(id: string) {
+	const saved = read(id);
+	return {
+		api: Split.create(saved.state, { min: minimum }),
+		meta: atom(saved.meta),
+		diff: atom(saved.diff),
+		planned: atom(saved.plans),
+		reviewed: atom(saved.reviews),
+		raised: atom(saved.raised),
+		seen: atom(saved.work),
+	};
+}
 
 function minimum(tab?: Split.Tab) {
 	return tab === CHAT ? CHAT_MIN : MIN;
@@ -251,46 +272,27 @@ function enter(uid: string) {
 	else focus(uid);
 }
 
-function Blank(
-	{ item, choices, onChoose }: {
-		item: Item;
-		choices: Choice[];
-		onChoose: (choice: Choice) => void;
-	},
-) {
-	const Icon = item.icon;
-
-	if (item.kind === "blank") {
-		return (
-			<div className="flex h-full min-h-0 items-center justify-center px-4 contain-content">
-				<div className="flex max-h-full min-w-0 flex-col overflow-y-auto py-2 contain-style">
-					{choices.map((choice) => {
-						const Icon = ICONS[choice];
-						return (
-							<Button
-								key={choice}
-								type="button"
-								variant="ghost"
-								size="lg"
-								className="w-56 justify-start text-muted-foreground hover:text-foreground"
-								onClick={() => onChoose(choice)}
-							>
-								<Icon data-icon="inline-start" aria-hidden />
-								<span className="min-w-0 flex-1 truncate text-left">{TITLES[choice]}</span>
-							</Button>
-						);
-					})}
-				</div>
-			</div>
-		);
-	}
-
+function Blank({ choices, onChoose }: { choices: Choice[]; onChoose: (choice: Choice) => void }) {
 	return (
-		<div className="flex h-full min-h-0 flex-col items-center justify-center gap-2 px-4 text-sm font-medium text-muted-foreground contain-content">
-			<span className="flex size-8 items-center justify-center rounded-md bg-muted text-muted-foreground contain-strict">
-				<Icon aria-hidden className="size-4" />
-			</span>
-			<span className="max-w-full truncate">{item.name}</span>
+		<div className="flex h-full min-h-0 items-center justify-center px-4 contain-content">
+			<div className="flex max-h-full min-w-0 flex-col overflow-y-auto py-2 contain-style">
+				{choices.map((choice) => {
+					const Icon = ICONS[choice];
+					return (
+						<Button
+							key={choice}
+							type="button"
+							variant="ghost"
+							size="lg"
+							className="w-56 justify-start text-muted-foreground hover:text-foreground"
+							onClick={() => onChoose(choice)}
+						>
+							<Icon data-icon="inline-start" aria-hidden />
+							<span className="min-w-0 flex-1 truncate text-left">{TITLES[choice]}</span>
+						</Button>
+					);
+				})}
+			</div>
 		</div>
 	);
 }
@@ -504,7 +506,7 @@ function Tab({
 }: TabProps) {
 	const id = item.uid;
 	const Icon = item.icon;
-	const [open, setOpen] = useState(false);
+	const [open, setOpen] = useNow(useMemo(() => atom(false), []));
 
 	function rename(event: MouseEvent<HTMLElement>) {
 		event.stopPropagation();
@@ -670,7 +672,7 @@ function Bar({
 }: BarProps) {
 	const before = drop?.kind === "tab" ? drop.before : undefined;
 	const strip = useRef<HTMLDivElement>(null);
-	const [more, setMore] = useState(false);
+	const [more, setMore] = useNow(useMemo(() => atom(false), []));
 
 	// Keep the active tab in view, and offer every tab in a menu once the strip overflows.
 	useLayoutEffect(() => {
@@ -823,7 +825,6 @@ function Pane(props: PaneProps) {
 						>
 							{node || (
 								<Blank
-									item={item}
 									choices={choices}
 									onChoose={(choice) => onChoose(id, choice)}
 								/>
@@ -858,21 +859,18 @@ function useLayout(
 		onTabClose,
 		opener,
 		plan,
-		planOpener,
 		reviews,
 		shells,
 		work,
-		workOpener,
 	}: Props,
 ) {
-	const [data] = useState(() => read(id));
-	const [api] = useState(() => Split.create(data.state, { min: minimum }));
-	const [meta, setMeta] = useState<Meta>(data.meta);
-	const [diff, setDiff] = useState(data.diff);
-	const [planned, setPlanned] = useState(data.plans);
-	const [reviewed, setReviewed] = useState(data.reviews);
-	const [raised, setRaised] = useState(data.raised);
-	const [seen, setSeen] = useState(data.work);
+	const { api, ...saved } = useMemo(() => layoutState(id), []);
+	const [meta, setMeta] = useNow(saved.meta);
+	const [diff, setDiff] = useNow(saved.diff);
+	const [planned, setPlanned] = useNow(saved.planned);
+	const [reviewed, setReviewed] = useNow(saved.reviewed);
+	const [raised, setRaised] = useNow(saved.raised);
+	const [seen, setSeen] = useNow(saved.seen);
 	const state = useSyncExternalStore(api.subscribe, api.get, api.get);
 	const status = useSyncExternalStore(host.subscribe, () => host.status);
 	const focused = useSyncExternalStore(onFocus, isFocused);
@@ -945,6 +943,40 @@ function useLayout(
 		host.request({ op: "window", value: snapshot() }).catch(() => {});
 	}, [id, name, state, meta, flat, status, focused]);
 
+	/**
+	 * Where a new tab goes: in front of the chat, behind it, or beside it. Without room beside the
+	 * chat it goes in front, or behind when it is to open quietly.
+	 */
+	function place(where: "front" | "behind" | "beside" | "quietly beside"): Split.Open {
+		const current = api.get();
+		const to: Split.Target = { pane: Split.host(current, CHAT)?.uid };
+		if (where === "behind") return { to, background: true };
+		const side: Split.Target = { ...to, side: "right" };
+		if (where !== "front" && !flat && Split.can(current, { ...fit, open: { to: side } })) {
+			return { to: side, fit };
+		}
+		return { to: flat ? undefined : to, background: where === "quietly beside" };
+	}
+
+	/**
+	 * Shows `data` in the tab named by `at`, or in a new one opened there. Returns the tab, or
+	 * nothing when a new one has no room.
+	 */
+	function put(data: Content, at: string | Split.Open) {
+		const uid = typeof at === "string" ? at : `tab-${api.get().seq + 1}`;
+		if (typeof at !== "string" && !api.open({ ...at, tab: uid })) return;
+		setMeta((meta) => ({ ...meta, [uid]: data }));
+		return uid;
+	}
+
+	/** The open tab of a kind that has one: Plan and Diff for each chat, Work log for the channel. */
+	function find(type: Asked["type"]) {
+		return api.get().tabs.find((uid) => {
+			const value = meta[uid];
+			return value?.type === type && (value.type === "work" || value.chat === chat);
+		});
+	}
+
 	// New changes open a Diff tab behind the Chat tab once; closing it keeps it closed until the
 	// changes clear and new ones appear.
 	useEffect(() => {
@@ -952,60 +984,24 @@ function useLayout(
 		if (!changed) return setDiff(false);
 		if (diff) return;
 		setDiff(true);
-		if (Object.values(meta).some((value) => value.type === "diff" && value.chat === chat)) return;
-		const uid = `tab-${api.get().seq + 1}`;
-		const pane = Split.host(api.get(), CHAT)?.uid;
-		if (!api.open({ tab: uid, to: { pane }, background: true })) return;
-		setMeta((meta) => ({ ...meta, [uid]: content("diff", chat) }));
+		if (!find("diff")) put(content("diff", chat), place("behind"));
 	}, [api, chat, changed, diff, meta]);
-
-	// A new tab goes beside the chat when there is room, else into the chat's pane, where `quiet`
-	// keeps it behind the chat.
-	function place(uid: string, quiet: boolean) {
-		const current = api.get();
-		const pane = Split.host(current, CHAT)?.uid;
-		const side = !flat && Split.can(current, { ...fit, open: { to: { pane, side: "right" } } });
-		const to: Split.Target | undefined = side ? { pane, side: "right" } : flat ? undefined : { pane };
-		return api.open({ tab: uid, to, ...(side ? { fit } : quiet ? { background: true } : {}) });
-	}
 
 	// A Plan tab opens beside the chat once for each new plan, or behind it when there is no room;
 	// a closed one stays closed until the agent writes another plan.
-	const beside = useEffectEvent((target?: string) => {
-		const at = (name?: string): Content => ({
-			type: "plan",
-			chat,
-			...(target ? { plan: target } : undefined),
-			...(name ? { name } : undefined),
-		});
-		const open = api.get().tabs.find((uid) => {
-			const value = meta[uid];
-			return value?.type === "plan" && value.chat === chat;
-		});
-		if (open) {
-			setMeta((meta) => ({ ...meta, [open]: at(meta[open]?.name) }));
-			return open;
-		}
-		const uid = `tab-${api.get().seq + 1}`;
-		if (!place(uid, true)) return;
-		setMeta((meta) => ({ ...meta, [uid]: at() }));
-		return uid;
+	const showPlan = useEffectEvent((plan?: string) => {
+		const open = find("plan");
+		return put(
+			{ type: "plan", chat, plan, name: open && meta[open]?.name },
+			open ?? place("quietly beside"),
+		);
 	});
 
 	useEffect(() => {
 		if (!plan || plan === planned[chat]) return;
 		setPlanned((planned) => ({ ...planned, [chat]: plan }));
-		beside();
+		showPlan();
 	}, [chat, plan, planned]);
-
-	useLayoutEffect(() => {
-		if (!planOpener) return;
-		planOpener.current = (target) => {
-			const uid = beside(target);
-			if (uid) activate(uid);
-		};
-		return () => void (planOpener.current = undefined);
-	}, [planOpener]);
 
 	// The work log's tab opens behind the chat once, when the channel's first agent starts; a
 	// closed one stays closed. Showing it marks everything in it seen.
@@ -1017,69 +1013,38 @@ function useLayout(
 		}
 		if (seen !== undefined) return;
 		setSeen(0);
-		if (Object.values(meta).some((value) => value.type === "work")) return;
-		const uid = `tab-${api.get().seq + 1}`;
-		const pane = Split.host(api.get(), CHAT)?.uid;
-		if (!api.open({ tab: uid, to: { pane }, background: true })) return;
-		setMeta((meta) => ({ ...meta, [uid]: { type: "work" } }));
+		if (!find("work")) put({ type: "work" }, place("behind"));
 	}, [api, work, seen, shown, meta]);
-
-	const toWork = useEffectEvent((target?: number) => {
-		const at: Content = { type: "work", ...(target ? { chat: target } : undefined) };
-		const open = api.get().tabs.find((uid) => meta[uid]?.type === "work");
-		if (open) {
-			setMeta((meta) => {
-				const name = meta[open]?.name;
-				return { ...meta, [open]: { ...at, ...(name ? { name } : undefined) } };
-			});
-			return activate(open);
-		}
-		const uid = `tab-${api.get().seq + 1}`;
-		if (!place(uid, false)) return;
-		setMeta((meta) => ({ ...meta, [uid]: at }));
-		requestAnimationFrame(() => focus(uid));
-	});
-
-	useLayoutEffect(() => {
-		if (!workOpener) return;
-		workOpener.current = toWork;
-		return () => void (workOpener.current = undefined);
-	}, [workOpener]);
 
 	// Tabs are kept per browser window, so a shell whose tab was lost would otherwise run unseen.
 	const adopt = useEffectEvent((shells: { terminal: string; chat?: number }[]) => {
 		const shown = new Set(
 			Object.values(meta).map((value) => value.type === "terminal" && value.terminal),
 		);
-		const pane = Split.host(api.get(), CHAT)?.uid;
-		const added: Meta = {};
 		for (const shell of shells) {
 			if (shown.has(shell.terminal)) continue;
-			const uid = `tab-${api.get().seq + 1}`;
-			if (!api.open({ tab: uid, to: { pane }, background: true })) break;
-			added[uid] = { type: "terminal", chat: shell.chat ?? chat, terminal: shell.terminal };
+			const data: Content = { type: "terminal", chat: shell.chat ?? chat, terminal: shell.terminal };
+			if (!put(data, place("behind"))) break;
 		}
-		setMeta((meta) => ({ ...meta, ...added }));
 	});
 
 	useEffect(() => {
 		if (shells?.length) adopt(shells);
 	}, [shells]);
 
-	const reveal = useEffectEvent(() => {
-		const tabs = api.get().tabs;
-		const uid = tabs.find((uid) => {
-			const value = meta[uid];
-			return value?.type === "diff" && value.chat === chat;
-		});
-		if (uid) return activate(uid);
-		const pane = Split.host(api.get(), CHAT);
-		if (pane) add(pane, "diff");
+	const ask = useEffectEvent((asked: Asked) => {
+		const open = find(asked.type);
+		const uid = asked.type === "diff"
+			? open ?? put(content("diff", chat), place("front"))
+			: asked.type === "plan"
+			? showPlan(asked.plan)
+			: put({ ...asked, name: open && meta[open]?.name }, open ?? place("beside"));
+		if (uid) activate(uid);
 	});
 
 	useLayoutEffect(() => {
 		if (!opener) return;
-		opener.current = reveal;
+		opener.current = ask;
 		return () => void (opener.current = undefined);
 	}, [opener]);
 
@@ -1097,12 +1062,10 @@ function useLayout(
 		const open = reviews.find((uid) => shown.has(uid)) || reviews[0];
 		if (open) {
 			// A new route loads the review app again, which names the tab anew; a person's own name stays.
-			setMeta((meta) => {
-				const value = meta[open];
-				if (value?.type !== "review" || value.path === path) return meta;
-				const name = value.name;
-				return { ...meta, [open]: { type: "review", path, ...(name ? { name } : undefined) } };
-			});
+			const value = meta[open];
+			if (value?.type === "review" && value.path !== path) {
+				put({ type: "review", path, name: value.name }, open);
+			}
 			if (quiet) {
 				const home = Split.host(current, open)?.uid;
 				const chat = Split.host(current, CHAT)?.uid;
@@ -1126,15 +1089,11 @@ function useLayout(
 			requestAnimationFrame(() => enter(open));
 			return;
 		}
-		const uid = `tab-${current.seq + 1}`;
-		const pane = Split.host(current, CHAT)?.uid;
-		const opened = !quiet
-			? api.open({ tab: uid, to: flat ? undefined : { pane } })
-			: flat
-			? api.open({ tab: uid })
-			: place(uid, !waits);
-		if (!opened) return;
-		setMeta((meta) => ({ ...meta, [uid]: { type: "review", path } }));
+		const uid = put(
+			{ type: "review", path },
+			place(!quiet ? "front" : waits || flat ? "beside" : "quietly beside"),
+		);
+		if (!uid) return;
 		if (quiet) api.focus({ pane: current.focus });
 		else requestAnimationFrame(() => enter(uid));
 	});
@@ -1177,7 +1136,7 @@ function useLayout(
 		else if (waits) setRaised((raised) => [...raised, waits.review.review]);
 		else if (started && last !== undefined && newest) review(newest.path, true);
 	}, [chat, reviews, reviewed, raised, open, busy]);
-	const [link] = useState(() => (path: string) => review(path));
+	const link = useCallback((path: string) => review(path), []);
 
 	function nav(event: KeyboardEvent<HTMLElement>, pane: Split.Pane) {
 		// Escape on a Review tab goes back to the chat, as it does inside the review.
@@ -1233,15 +1192,12 @@ function useLayout(
 	function add(pane: Split.Pane, choice: Choice | "blank", side?: "right" | "bottom") {
 		// There is one Chat tab per chat and one Work log per channel, so choosing either shows it.
 		if (choice === "chat") return activate(CHAT);
-		if (choice === "work") return toWork();
-		const uid = `tab-${api.get().seq + 1}`;
-		const to: Split.Target | undefined = side
-			? { pane: pane.uid, side }
-			: flat
-			? undefined
-			: { pane: pane.uid };
-		if (!api.open({ tab: uid, to, ...(side ? { fit } : {}) })) return;
-		setMeta((meta) => ({ ...meta, [uid]: content(choice, chat) }));
+		if (choice === "work") return ask({ type: "work" });
+		const uid = put(
+			content(choice, chat),
+			side ? { to: { pane: pane.uid, side }, fit } : { to: flat ? undefined : { pane: pane.uid } },
+		);
+		if (!uid) return;
 		requestAnimationFrame(() => focus(uid));
 	}
 
@@ -1252,28 +1208,12 @@ function useLayout(
 			const value = meta[uid];
 			return value?.type === "live" && (value.window === target || !!name && value.name === name);
 		});
-		if (open) {
-			setMeta((meta) => ({
-				...meta,
-				[open]: { type: "live", window: target, ...(name ? { name } : undefined) },
-			}));
-			return activate(open);
-		}
-		const uid = `tab-${api.get().seq + 1}`;
-		const pane = Split.host(api.get(), CHAT)?.uid;
-		const side = !flat && Split.can(api.get(), { ...fit, open: { to: { pane, side: "right" } } });
-		const to: Split.Target | undefined = side
-			? { pane, side: "right" }
-			: flat
-			? undefined
-			: { pane };
-		if (!api.open({ tab: uid, to, ...(side ? { fit } : {}) })) {
-			throw new Error("This Neuve window has no room for another tab");
-		}
-		setMeta((meta) => ({
-			...meta,
-			[uid]: { type: "live", window: target, ...(name ? { name } : undefined) },
-		}));
+		const uid = put(
+			{ type: "live", window: target, name: name || undefined },
+			open ?? place("beside"),
+		);
+		if (!uid) throw new Error("This Neuve window has no room for another tab");
+		if (open) activate(open);
 	}
 
 	function swap(uid: string, choice: Choice) {
@@ -1281,11 +1221,11 @@ function useLayout(
 			close(uid);
 			return activate(CHAT);
 		}
-		if (choice === "work" && api.get().tabs.some((tab) => meta[tab]?.type === "work")) {
+		if (choice === "work" && find("work")) {
 			close(uid);
-			return toWork();
+			return ask({ type: "work" });
 		}
-		setMeta((meta) => ({ ...meta, [uid]: content(choice, chat) }));
+		put(content(choice, chat), uid);
 		requestAnimationFrame(() => focus(uid));
 	}
 

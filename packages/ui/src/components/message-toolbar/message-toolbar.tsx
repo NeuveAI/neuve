@@ -14,9 +14,7 @@ import {
 import { EmojiPicker } from "../../ui/emoji-picker";
 import {
 	Popover,
-	PopoverPopup,
-	PopoverPortal,
-	PopoverPositioner,
+	PopoverContent,
 	PopoverTrigger,
 } from "../../ui/popover";
 import { IconCopy, IconDots, IconLinkMicro, IconPencil, IconReact, IconTrash } from "../../icons";
@@ -104,27 +102,22 @@ function MessageToolbar(
 						/>
 					}
 				/>
-				<PopoverPortal>
-					<PopoverPositioner
-						anchor={popup ? button.current ?? undefined : undefined}
-						side="top"
-						align={align === "right" ? "end" : "start"}
-						sideOffset={8}
-					>
-						<PopoverPopup
-							className="overflow-hidden p-0"
-							initialFocus={false}
-							finalFocus={false}
-						>
-							<EmojiPicker
-								onSelect={(e) => {
-									onAction({ type: "react", emoji: pick(e) });
-									handleOpenChange(false);
-								}}
-							/>
-						</PopoverPopup>
-					</PopoverPositioner>
-				</PopoverPortal>
+				<PopoverContent
+					anchor={popup ? button.current ?? undefined : undefined}
+					side="top"
+					align={align === "right" ? "end" : "start"}
+					sideOffset={8}
+					className="overflow-hidden p-0"
+					initialFocus={false}
+					finalFocus={false}
+				>
+					<EmojiPicker
+						onSelect={(e) => {
+							onAction({ type: "react", emoji: pick(e) });
+							handleOpenChange(false);
+						}}
+					/>
+				</PopoverContent>
 			</Popover>
 			<MessageToolbarButton
 				onClick={() => {

@@ -5,9 +5,7 @@ import { lookupCustomEmoji } from "../../lib/emoji";
 import { cn } from "../../lib/utils";
 import {
 	Popover,
-	PopoverPopup,
-	PopoverPortal,
-	PopoverPositioner,
+	PopoverContent,
 	PopoverTrigger,
 } from "../../ui/popover";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../ui/tooltip";
@@ -197,33 +195,32 @@ function Reactions(
 						>
 							+{total}
 						</PopoverTrigger>
-						<PopoverPortal>
-							<PopoverPositioner side="top" align={right ? "end" : "start"} sideOffset={8}>
-								<PopoverPopup
-									className="inline-48 max-block-56 overflow-y-auto p-1"
-									initialFocus={false}
-									finalFocus={false}
-								>
-									<div className="flex flex-col">
-										{extra.map(reaction => (
-											<button
-												key={`${reaction.emoji}-${reaction.from}`}
-												type="button"
-												onClick={() => onReact?.(reaction.emoji)}
-												className="flex items-center gap-1.5 rounded-sm px-1.5 py-1 text-left text-xs -outline-offset-2 hover:bg-secondary"
-											>
-												<span className="flex size-5 items-center justify-center rounded-full bg-muted">
-													<EmojiGlyph emoji={reaction.emoji} />
-												</span>
-												<span className="min-w-0 truncate text-muted-foreground leading-none">
-													{name(reaction, currentUser)}
-												</span>
-											</button>
-										))}
-									</div>
-								</PopoverPopup>
-							</PopoverPositioner>
-						</PopoverPortal>
+						<PopoverContent
+							side="top"
+							align={right ? "end" : "start"}
+							sideOffset={8}
+							className="inline-48 max-block-56 overflow-y-auto p-1"
+							initialFocus={false}
+							finalFocus={false}
+						>
+							<div className="flex flex-col">
+								{extra.map(reaction => (
+									<button
+										key={`${reaction.emoji}-${reaction.from}`}
+										type="button"
+										onClick={() => onReact?.(reaction.emoji)}
+										className="flex items-center gap-1.5 rounded-sm px-1.5 py-1 text-left text-xs -outline-offset-2 hover:bg-secondary"
+									>
+										<span className="flex size-5 items-center justify-center rounded-full bg-muted">
+											<EmojiGlyph emoji={reaction.emoji} />
+										</span>
+										<span className="min-w-0 truncate text-muted-foreground leading-none">
+											{name(reaction, currentUser)}
+										</span>
+									</button>
+								))}
+							</div>
+						</PopoverContent>
 					</Popover>
 				)}
 			</div>

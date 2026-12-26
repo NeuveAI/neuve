@@ -24,6 +24,7 @@ import {
 	useLayoutRight,
 } from "@ace/ui";
 import { IconCloud, IconGlobe, IconHash } from "@ace/ui/icons";
+import { recordTime } from "@ace/ui/time";
 
 import { AgentModel } from "./agent-model";
 import { agentName, buildBranches, planDetails } from "./build-card";
@@ -33,10 +34,11 @@ import { forget, publish, useDetails, useNewestPlan, useShownReviews } from "./d
 import { useAsked, useGit } from "./git";
 import { host, onOpen as onHostOpen } from "./host";
 import { unnamed } from "./hosted";
-import { CHAT, Layout } from "./layout/layout";
+import { type Asked, CHAT, Layout } from "./layout/layout";
 import { EFFORTS, useModels } from "./model-choice";
 import { Diff, GROUPS } from "./panels/diff";
 import { Live } from "./panels/live";
+import { Note } from "./panels/note";
 import { Plan } from "./panels/plan";
 import { Review } from "./panels/review";
 import { Terminal } from "./panels/terminal";
@@ -67,7 +69,6 @@ type Props = {
 const LINK = /https?:\/\/[^\s<>()[\]{}"'`]+/g;
 const GITHUB = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/(issues|pull)\/(\d+)\/?$/;
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
-const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 /** Links people and agents wrote in the chat, newest mention first; tool output is left out. */
 function links(items: Item[], repo?: string): DetailsLink[] {
@@ -190,7 +191,7 @@ function facts(channel: Listing, info: ChannelInfo | undefined, chat: number, pe
 				{ label: "Cost", value: chatCost(usage.cost) },
 			]
 			: []),
-		{ label: "Created", value: date.format(channel.created) },
+		{ label: "Created", value: recordTime(channel.created) },
 	];
 }
 
@@ -365,17 +366,15 @@ export function Channel(
 		};
 	}, [channel.id, elsewhere]);
 
-	const opener = useRef<() => void>(undefined);
-	const planOpener = useRef<(plan?: string) => void>(undefined);
-	const workOpener = useRef<(chat?: number) => void>(undefined);
+	const opener = useRef<(tab: Asked) => void>(undefined);
 	useEffect(() => {
 		publish(channel.id, {
 			diff: (file) => {
 				if (file) publish(channel.id, { reveal: { chat, file, key: Date.now() } });
-				opener.current?.();
+				opener.current?.({ type: "diff" });
 			},
-			plan: (plan) => planOpener.current?.(plan),
-			work: (chat) => workOpener.current?.(chat),
+			plan: (plan) => opener.current?.({ type: "plan", plan }),
+			work: (chat) => opener.current?.({ type: "work", chat }),
 		});
 		return () => forget(channel.id);
 	}, [channel.id, chat]);
@@ -413,10 +412,8 @@ export function Channel(
 			changed={changed}
 			opener={opener}
 			plan={plan}
-			planOpener={planOpener}
 			reviews={reviews}
 			work={work}
-			workOpener={workOpener}
 			shells={shells}
 			terminals={!elsewhere}
 			actions={<ChannelAccess channel={channel} user={user} />}
@@ -483,7 +480,7 @@ export function Channel(
 				// Tabs saved before Terminal was withheld here still open, so they say why they're empty.
 				if (elsewhere) {
 					return (
-						<section className="grid h-full min-h-0 place-items-center bg-background px-4 text-center text-sm text-muted-foreground">
+						<Note>
 							{place.kind === "cloud"
 								? "This cloud channel's shell is in its container, so terminals don't open here."
 								: place.kind === "hosted"
@@ -491,7 +488,7 @@ export function Channel(
 								: place.kind === "workspace"
 								? `This channel runs on ${place.host}, which doesn't open terminals.`
 								: `Terminals open on the channel's host, ${channel.host}, and only for its owner.`}
-						</section>
+						</Note>
 					);
 				}
 				return (

@@ -2,6 +2,7 @@ import { expect, fireEvent, screen, userEvent, waitFor } from "storybook/test"
 import type { Meta, StoryObj } from "@storybook/react-vite"
 
 import { Rename } from "../../../../../app/src/layout/rename"
+import { Note } from "../../../../../app/src/panels/note"
 import aceCss from "../../../../../app/src/styles.css?inline"
 import {
   parseSegments,
@@ -385,6 +386,17 @@ export const Working: Story = {
 }
 
 export const WorkingDark: Story = { ...Working, globals: { theme: "dark" } }
+
+/** A tab beside the chat with nothing to draw but a line. */
+export const EmptyTab: Story = {
+  render: () => (
+    <div className="h-80">
+      <Note>This plan is no longer in the chat.</Note>
+    </div>
+  ),
+}
+
+export const EmptyTabDark: Story = { ...EmptyTab, globals: { theme: "dark" } }
 
 /** Under reduced motion the spinner stands still. */
 export const WorkingStill: Story = {

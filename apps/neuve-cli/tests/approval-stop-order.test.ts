@@ -87,7 +87,15 @@ test("Stop keeps the delivered answer and closes the other approval", async () =
         requestId: "chosen",
         state: { kind: "answered", by: "person", at: 1, decision: "allow" },
       },
-      { requestId: "unanswered", state: { kind: "closed", reason: "stopped" } },
+      {
+        requestId: "unanswered",
+        state: {
+          kind: "closed",
+          reason: "stopped",
+          by: "person",
+          at: expect.any(Number),
+        },
+      },
     ]);
     expect(settled).toEqual([
       { status: "fulfilled", value: true },

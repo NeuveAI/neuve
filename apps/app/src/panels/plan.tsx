@@ -14,6 +14,7 @@ import { unnamed } from "../hosted";
 import { planView } from "../plan-card";
 import { planCommentViews } from "../plan-comments";
 import { chatNames } from "../timeline";
+import { Note } from "./note";
 
 type Props = { channel: Listing; chat: number; user: string; plan?: string };
 
@@ -178,14 +179,6 @@ const NamedPlan = memo(function NamedPlan({ channel, chat, user, plan, names }: 
 /** The comments a send carried, as the channel last showed them. */
 function carried(comments: PlanComment[], ids: string[]) {
 	return JSON.stringify(comments.filter((comment) => ids.includes(comment.id)));
-}
-
-function Note({ children }: { children?: string }) {
-	return (
-		<section className="grid h-full min-h-0 place-items-center bg-background px-4 text-center text-sm text-muted-foreground">
-			{children}
-		</section>
-	);
 }
 
 /**

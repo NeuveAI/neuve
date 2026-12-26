@@ -13,10 +13,10 @@ function DialogPortal({ ...props }: DialogPrimitive.Portal.Props) {
 	return <DialogPrimitive.Portal data-slot="dialog-portal" {...props} />;
 }
 
-function DialogOverlay({ className, ...props }: DialogPrimitive.Backdrop.Props) {
+function DialogBackdrop({ className, ...props }: DialogPrimitive.Backdrop.Props) {
 	return (
 		<DialogPrimitive.Backdrop
-			data-slot="dialog-overlay"
+			data-slot="dialog-backdrop"
 			className={cn(
 				"fixed inset-0 isolate z-50 contain-strict bg-black/10 dark:bg-black/30 duration-100 supports-backdrop-filter:backdrop-blur-[2px] motion-safe:data-open:animate-in motion-safe:data-open:fade-in-0 motion-safe:data-closed:animate-out motion-safe:data-closed:fade-out-0",
 				className,
@@ -34,7 +34,7 @@ function DialogContent({
 }: DialogPrimitive.Popup.Props & { showCloseButton?: boolean }) {
 	return (
 		<DialogPortal>
-			<DialogOverlay />
+			<DialogBackdrop />
 			<DialogPrimitive.Popup
 				data-slot="dialog-content"
 				className={cn(
