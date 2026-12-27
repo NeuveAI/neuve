@@ -257,6 +257,16 @@ test("literal bangs preserve quoted rules and nested command checks", () => {
 		expect(commandDecision(source, none, false), source).toHaveProperty("deny");
 });
 
+// A leading negation determines how Bash reads a following conditional or timed command.
+test("pipeline negation preserves test operators and literal arguments", () => {
+	const policy: ChannelPermissions = { ...none, mode: "ask", allow: ["echo ok"] };
+	for (const source of ["if ! [[ ! -e marker ]]; then echo ok; fi", "echo ok; ! [[ ! -e marker ]]"])
+		expect(commandDecision(source, policy, false), source).toBe("allow");
+	const timed = "if ! time ! test ! -e marker; then echo ok; fi";
+	expect(commandDecision(timed, { ...none, ask: ["test ! -e marker"] }, false)).toBe("ask");
+	expect(commandDecision("cat <<'!'\n!\necho !", { ...none, ask: ["echo !"] }, false)).toBe("ask");
+});
+
 test("a pasted command keeps its quotes, and a grant still covers only that command", () => {
 	const quoted = { ...rules, allow: ['echo "a b"'], ask: ['echo "check first"'], deny: ['echo "never"'] };
 	expect(commandDecision('echo "a b"', quoted, false)).toBe("allow");

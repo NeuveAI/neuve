@@ -334,15 +334,16 @@ function* shellNodes(ast: Program) {
 
 /**
  * @aliou/sh treats a standalone ! as negation even after the command name.
- * The parser reports offsets inside $() relative to the substitution, so label
- * candidates with their original offsets. Only the strict parse feeds the rules.
- * One NUL per argument preserves the original text offsets for exact matches.
+ * Label possible arguments by original offset, even inside substitutions.
+ * Restoring a negation can change how the parser reads later words, so retain
+ * only labels that remain arguments. One NUL per argument keeps exact offsets
+ * in the strict parse used by the permission rules.
  */
 function parseShell(text: string) {
 	if (text.includes("\0")) throw new Error("Shell commands cannot contain NUL.");
-	const bang = /(?<=[ \t\n])!(?=[ \t\n]|$)/g;
-	const probe = text.replace(bang, (_, at: number) => "\0" + at);
-	if (probe !== text) {
+	const label = /\0\d+/g;
+	let probe = text.replace(/(?<=[ \t]|\\\n)!(?=[ \t\n]|$)/g, (_, at: number) => "\0" + at);
+	while (probe.includes("\0")) {
 		const args = new Set<string>();
 		for (const node of shellNodes(parse(probe, { dialect: "bash", recoverErrors: true }).ast)) {
 			if (node.type !== "SimpleCommand") continue;
@@ -351,9 +352,11 @@ function parseShell(text: string) {
 				if (part?.type === "Literal" && part.value.startsWith("\0")) args.add(part.value);
 			}
 		}
-		text = text.replace(bang, (token, at: number) => args.has("\0" + at) ? "\0" : token);
+		const next = probe.replace(label, tag => args.has(tag) ? tag : "!");
+		if (next === probe) break;
+		probe = next;
 	}
-	return parse(text, { dialect: "bash" }).ast;
+	return parse(probe.replace(label, "\0"), { dialect: "bash" }).ast;
 }
 
 /** Inspect without shell expansion or execution. Call onUnreadableAsk only when unreadable text is the sole reason to ask. */
