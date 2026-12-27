@@ -1,6 +1,6 @@
 # Hosted workspace
 
-[Work together in a hosted workspace](../../feature-map/ace/hosted-workspace.md) follows one project through one team's HTTPS address. The [hosted workspace decision](../../../process/decisions.md#hosted-workspaces) puts the shared sandbox on the server even when just one person is present. The browser watches the work. The channel worker owns the session, agent loop and model calls. Each chat gets its own guest for shell and file tools.
+[Work together in a hosted workspace](../../feature-map/ace/hosted-workspace.md) follows one project through one team's HTTPS address. The [hosted workspace decision](../../../docs/hosted-workspace.md) puts the shared sandbox on the server even when just one person is present. The browser watches the work. The channel worker owns the session, agent loop and model calls. Each chat gets its own guest for shell and file tools.
 
 ## Sign-in and membership
 

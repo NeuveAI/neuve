@@ -8,10 +8,6 @@ import { spawn } from "node:child_process";
 import { readFile, writeFile, lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { systemdFixture } from "./systemd-fixture.ts";
-const modulePath = join(
-  import.meta.dir,
-  "../../packages/records-core/src/systemd.ts",
-);
 const run = async (args: string[], env: NodeJS.ProcessEnv) => {
   const child = spawn(args[0]!, args.slice(1), {
     env,

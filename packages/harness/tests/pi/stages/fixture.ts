@@ -20,7 +20,7 @@ import {
 //   model call counted twice;
 // - a model call the provider refused holds the step with the route's typed failure, and a resume
 //   nonce sends the same request again with nothing new in it.
-import { afterAll, expect, test } from "bun:test";
+import { afterAll } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,10 +28,7 @@ import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import {
   createModels,
-  fauxAssistantMessage,
   fauxProvider,
-  fauxText,
-  fauxToolCall,
   type AssistantMessage,
   type Message,
 } from "@earendil-works/pi-ai";
@@ -39,7 +36,6 @@ import {
   Harness,
   createRegistry,
   defineExtension,
-  type ConversationId,
   type TaskId,
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
@@ -56,11 +52,7 @@ import { defaultConfig } from "../../../src/config.ts";
 import type { DirectRouteConfig, RouteEffort } from "../../../src/route.ts";
 import { HandleRegistry } from "../../../src/lookups.ts";
 import { McpClients, mcpClientsLayer } from "../../../src/mcp-client.ts";
-import {
-  storedOutput,
-  ventTool,
-  type StageRecord,
-} from "../../../src/pipeline.ts";
+import { ventTool, type StageRecord } from "../../../src/pipeline.ts";
 import { openRunLog, runLogTracer } from "../../../src/run-log.ts";
 import { RECORDS, defineTool, type ToolSpec } from "../../../src/toolkit.ts";
 import {
@@ -68,11 +60,6 @@ import {
   clearInheritedAgentRoute,
 } from "../../../src/pi/bindings.ts";
 import type { CaptureEvent } from "../../../src/pi/capture/types.ts";
-import {
-  RunControlDoc,
-  admitResume,
-  credentialLost,
-} from "../../../src/pi/control.ts";
 import type { AgentRouteBinding } from "../../../src/pi/contracts.ts";
 import {
   createAgentRouteProvider,
@@ -81,10 +68,9 @@ import {
 import { SourceOwnership } from "../../../src/pi/source-ownership.ts";
 import { createPrivateInspection } from "../../../src/pi/capture/private-inspection.ts";
 import { openCaptureJournal } from "../../../src/pi/capture/journal.ts";
-import { routeFailureDiagnostic } from "../../../src/pi/providers/failure.ts";
 import { erased, type AgentStep } from "../../../src/pi/stages/agent.ts";
 import type { AgentStepInput } from "../../../src/pi/stages/agent-step.ts";
-import { AgentContextDoc, RunToolsDoc } from "../../../src/pi/stages/docs.ts";
+import { AgentContextDoc } from "../../../src/pi/stages/docs.ts";
 import { agentKinds } from "../../../src/pi/stages/kinds.ts";
 import {
   stageRunner,

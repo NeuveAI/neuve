@@ -11,7 +11,7 @@ import {
   type TokenUsage,
 } from "@neuve/records-schema";
 import { blobFolderEntries, blobPath } from "./blobs.ts";
-import { sha256Bytes, sha256Hex } from "./canonical.ts";
+import { sha256Hex } from "./canonical.ts";
 import type { StoreLocation } from "./location.ts";
 import { cutoffAt } from "./retention.ts";
 
@@ -160,7 +160,7 @@ export const computationChecks = (
         if (
           row.content === null ||
           row.content.byteLength !== row.size ||
-          sha256Bytes(row.content) !== row.hash
+          sha256Hex(row.content) !== row.hash
         )
           blobProblems.push(
             `blob ${row.hash.slice(0, 12)}: inline bytes do not hash to its name`,
@@ -239,7 +239,7 @@ export const blobFileCheck = (
         continue;
       }
       const bytes = read.success;
-      if (bytes.byteLength !== blob.size || sha256Bytes(bytes) !== blob.hash)
+      if (bytes.byteLength !== blob.size || sha256Hex(bytes) !== blob.hash)
         problems.push(
           `blob ${blob.hash.slice(0, 12)}: file bytes do not hash to its name`,
         );

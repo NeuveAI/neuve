@@ -3383,6 +3383,8 @@ const statesRepository = async (script: string) => {
   roots.push(root);
   const files: Record<string, string> = {
     ...HEAD_FILES,
+    "bunfig.toml": '[test]\npreload = ["./test-budget.ts"]\n',
+    "test-budget.ts": "export {};\n",
     "package.json": `${JSON.stringify({ name: "states", private: true, scripts: { test: script } })}\n`,
   };
   for (const [path, text] of Object.entries(files)) {
@@ -3392,7 +3394,7 @@ const statesRepository = async (script: string) => {
   git(root, "init", "-q");
   git(root, "add", "-A");
   git(root, "commit", "-qm", "head");
-  return (await headTestFilesOf(root, git(root, "rev-parse", "HEAD"))).files;
+  return headTestFilesOf(root, git(root, "rev-parse", "HEAD"));
 };
 
 // A caller's file is a test, not a test or undecided, by the head's declarations read as a decision
@@ -3401,7 +3403,7 @@ const statesRepository = async (script: string) => {
 // script the reader cannot follow (`--path-ignore-patterns`) is undecided: its trusted call is a
 // caller row, marked, and lifts nothing.
 test("the three test states end to end on a real Git repository: a declared test file's call is a test row, a declared not-test file's call lifts, an undecided file's call is marked and keeps the gap", async () => {
-  const followed = await statesRepository("bun test ./tests");
+  const followed = await statesRepository("bun ./test-budget.ts ./tests");
   const unfollowed = await statesRepository(
     "bun test --path-ignore-patterns 'tests/skip/**' ./tests",
   );

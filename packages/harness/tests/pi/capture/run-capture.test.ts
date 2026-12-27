@@ -7,7 +7,6 @@ import { encodeManifest } from "../../../src/pi/capture/archive.ts";
 import { Database } from "bun:sqlite";
 import { afterAll, expect, test } from "bun:test";
 import {
-  appendFileSync,
   existsSync,
   realpathSync,
   mkdirSync,

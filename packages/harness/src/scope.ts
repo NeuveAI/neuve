@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import {
   constants,
   mkdirSync,
@@ -14,6 +13,7 @@ import { isAbsolute, join, posix, relative, resolve } from "node:path";
 import { Clock, Data, Duration, Effect, Option, Tracer } from "effect";
 import { z } from "zod";
 import {
+  sha256Hex,
   Blobs,
   Computations,
   Cycles,
@@ -246,11 +246,8 @@ export const SCOPE_FETCH_BOUND_MS = 60_000;
 const MAX_TICKETS = 20;
 const MAX_DOCUMENT_BYTES = 262_144;
 
-const sha256 = (text: string | Uint8Array) =>
-  createHash("sha256").update(text).digest("hex");
-
 /** The SHA-256 of fetched text, as a source's pin holds it. */
-export const textHash = sha256;
+export const textHash = sha256Hex;
 
 /**
  * Fields a provider's answer may name its item's last update or version by, in order: an update
@@ -324,7 +321,7 @@ export const sectionsOf = (sourceId: string, text: string) => {
         startLine: start.line,
         endLine: end,
         bytes: Buffer.byteLength(body),
-        sha256: sha256(body),
+        sha256: sha256Hex(body),
       },
     ];
   });
@@ -451,7 +448,7 @@ const rangeCommits = (
   gap: NoteGap,
 ) =>
   commitTexts(repository, merge, head).pipe(
-    Effect.catch((error) =>
+    Effect.catchTag("GitFailed", (error) =>
       Effect.sync(() => {
         gap(
           "The commit messages couldn't be read, so they weren't used as scope.",
@@ -701,7 +698,7 @@ const namedScope = (
     path,
     bytes: read.bytes,
     fetchedAt: read.fetchedAt,
-    sha256: sha256(read.bytes),
+    sha256: sha256Hex(read.bytes),
   };
 };
 
@@ -877,7 +874,7 @@ export const heldLocalText = (
   const { bytes, cause } = readScopeBytes(copy.location, copy.cycleId, id);
   if (bytes === undefined)
     return { gap: "The held copy could not be read.", cause };
-  if (sha256(bytes) !== hash)
+  if (sha256Hex(bytes) !== hash)
     return { gap: "The held copy's SHA-256 differs from its citation." };
   return decodeScopeText(bytes, "The held copy is not readable as text.");
 };
@@ -1345,7 +1342,7 @@ const documentSources = (options: {
         });
       }
     }).pipe(
-      Effect.catch((error) =>
+      Effect.catchTag("GitFailed", (error) =>
         Effect.sync(() =>
           options.gap(
             "The repository's documents couldn't be read, so they weren't used as scope.",
@@ -1710,7 +1707,7 @@ const fetchSources = (ctx: Omit<SnapshotContext, "range">, input: ScopeInput) =>
           status: "fetched",
           title: titleOf(response, key),
           sections: sectionsOf(id, outcome.success.text),
-          sha256: sha256(outcome.success.text),
+          sha256: sha256Hex(outcome.success.text),
           version: versionOf(response),
           capture,
           gap: null,

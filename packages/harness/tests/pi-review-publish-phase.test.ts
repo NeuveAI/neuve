@@ -103,8 +103,8 @@ const tasksOf = (gates: {
     version: 1,
     initial: () => ({ phase: "run" }),
     phases: {
-      run: (task, runtime, context) =>
-        runtime.commit(async (tx) => {
+      run: (_task, runtime, context) =>
+        runtime.commit(async () => {
           if (gates.frontFallback)
             return {
               status: "terminal",
@@ -123,7 +123,6 @@ const tasksOf = (gates: {
                 },
               },
             };
-          const owner = (await tx.task(runtime.taskId))?.owner;
           return {
             status: "terminal",
             outcome: {
@@ -1612,10 +1611,6 @@ test("a follow-on run whose Front has no Frame or Map ends cut short instead of 
   expect(await packetsOf(store)).toEqual([]);
 });
 
-const notSettled = {
-  status: "completed",
-  result: { status: "not-settled", kind: "not-reached" },
-} as const;
 /**
  * Each published section of a packet, by section key: its unit, assessment and disposition as
  * Records holds them, so two packets compare by section key, whatever their unit IDs.

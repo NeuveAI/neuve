@@ -54,6 +54,8 @@ stateDiagram-v2
 
 | Behaviour | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- |
+| A comment stays with the passage selected in the rendered plan | A revision marks the passage changed, removed or ambiguous. A duplicated passage never takes over the comment. The open comment control stays visible while scrolling | [Anchor tests](../../../packages/review-rules/tests/file-lines-anchor.test.ts) exercise edits and repeated lines | [Plan comments](../../../packages/ui/src/components/plan/plan-comments.tsx) |
+| Send delivers comments only to the drafting chat | A reply follows its queued parent. If the parent is unsent, hold the reply until the author sends the comment. Show a delivery message only on failure | [Delivery tests](../../../packages/channel/tests/plan-comments.test.ts) cover retries, held replies and their order | [Plan comment delivery](../../../packages/channel/src/plan-comments.ts) |
 | Only a person approves a plan, and only the text they read | The plan reads "approved" in `ace watch` | [`plans.test.ts`]: "plan approvals are versioned, human-only, idempotent and confined to the chat" | `approve` in [`plan.ts`]; [`channel.ts`] |
 | Plan mode starts only with the person's agreement, after the current turn | "Plan mode will start after this turn." | [`plan-mode.test.ts`]: "Plan mode follows the person's response of %s" | `reconcilePlanEntry` in [`plan-mode.ts`] |
 | A planning chat and the chats it started cannot write files | The write is refused | [`plan-mode.test.ts`]: "the plan tool guard refuses writes in the planning chat and its child" | `planTools` in [`plan-mode.ts`] |
@@ -101,12 +103,14 @@ A new run starts in an agent's chat when a person mentions it or another agent m
 | A path scope whose turn ends without landing is stopped, and the coordinator is told once | "Its work has not landed on the plan's branch." | [`build.test.ts`]: "an unlanded path scope tells the planning chat once per turn" | `endRun` in [`build.ts`] |
 | An agent that waits for a place from the engine shows as queued and starts when a place frees | Worker log `build.agent.queued`, then `build.agent.admitted` | [`workspace-chat-runtime-production.test.ts`]: "a queued plan agent starts after the first session closes"; "a stopped plan agent leaves the queue without opening a process" | `agentAdmission` in [`build.ts`]; [`bridge.ts`] |
 | Only a person stops a plan's agents, and stopping ends the work they started | The card reads "Stopped", with who and when | [`build.test.ts`]: "stop-all ends the build and its child work, and a later approval starts a new agent" | `stop` in [`build.ts`] |
-| The work log shows the agents' messages to each other, and tells a failed run from a person's stop | The Work log tab | [`build.test.ts`]: "the work log distinguishes a failed run from a person's stop" | `workLog` in [`build.ts`] |
+| The read-only work log currently shows the agents' messages to each other, and tells a failed run from a person's stop | The Work log tab | [`build.test.ts`]: "the work log distinguishes a failed run from a person's stop" | `workLog` in [`build.ts`] |
 
 ## Chats, questions and permission requests
 
 | Behaviour | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- |
+| Earlier pages and live events identify the same turn even across a long step. A steer joins that turn. A message queued after the answer starts a new one. | One continuous turn with the same expanded file summary | [Channel history tests](../../../packages/channel/tests/watch-history.test.ts) exercise replay and compaction. [Turn grouping tests](../../../packages/ui/tests/turn-key.test.ts) check the key as steps arrive. | The channel's turn identifier |
+| Loading earlier steps preserves the reader's place and the streaming answer. Keeping the same key alone cannot guarantee scroll position when both ends of a tall turn grow. | The row being read stays put | [Scroll position tests](../../../apps/app/tests/scroll-view-place.test.tsx) cover a page above and a row below. They do not prove every draw order inside a single turn. | The scroll view |
 | The host's reply clears only the matching draft | Send a draft open in two tabs. Both clear. Repeat after changing a word in the second tab. The edit stays. Leave the channel or Dashboard before confirmation and return after it. Press **Up** in the empty composer. Recall can switch between Chat and Neuve. If you sent the message in Plan or are in Plan now, the mode stays as it is. Check it before resending. A newer draft keeps its model | [Keep two tabs open or change drafts while waiting for confirmation](../../../apps/app/tests/hosted.test.tsx) and [switch the editor to another channel](../../../apps/app/tests/composer-typing.test.tsx). [Only a menu choice persists](../../../apps/app/tests/composer-mode.test.ts). [Recall never enters or leaves Plan](../../../packages/ui/tests/mode-marker.test.ts) | [The sending composer](../../../packages/ui/src/components/composer/chat-composer.tsx) records [recall history](../../../packages/ui/src/hooks/use-history.ts) on send. When confirmation arrives, [the draft hook](../../../packages/ui/src/hooks/use-draft.ts) clears only matching documents. It signals other tabs listening for the same draft through `BroadcastChannel`. Typing or clearing by hand sends no signal |
 | A chat whose run waits for the person's answer is marked, and the mark lifts when they answer | "Needs you: the agent is waiting for your answer" | [`approvals.test.ts`]: "a person's invocation dismisses both waits and reaches the same chat" covers the mark appearing. **None today** for the mark lifting | [`channel.ts`] |
 | A waiting agent of any of the channel's unmerged plans marks the channel's row in the sidebar, as a question does | The channel row's mark | **None today** by name | `summary` in [`build.ts`]; `row` in [`app.tsx`] |
@@ -186,13 +190,10 @@ These account choices belong to a personal host. A [hosted turn](hosted-workspac
 
 | Point | A record or decision says | The code does |
 | --- | --- | --- |
-| What of the agent control record is built | Its "Not built" list names the queued state and Ace's grants for agents | Both exist: `AgentState` in [`protocol.ts`] has "queued", and a plan's agent takes a place in the agent pool |
-| Held starts | The [ruling on starts that wait for other work](../../../process/decisions.md#a-plans-work) is marked not built | `startAgent` in [`build.ts`] holds a start until what it needs has landed |
-| How many built-in accounts there are | The runtime contract record: three | Four: `DEFAULT_ACCOUNTS` in [`defaults.ts`] |
 | The words of the waiting mark | The [vocabulary](../../../vocabulary.md): "Waiting on you" | The app says "Needs you: the agent is waiting for your answer" and "Waiting for an answer" |
 | What "stopped" means for an agent | The agent control record: its starter or owner ended | Also a path scope whose turn ended without landing, and a run that ended not done: `endRun` in [`build.ts`] |
 
-**Not built**, as the agent control record says: a pool for browsers, and channel workers started under their channel's owner instead of detached. The record's list of what is not built is longer; these are the two this part's behaviours touch.
+The browser pool and starting channel workers under the channel owner remain unimplemented.
 
 [`channel.ts`]: ../../../packages/channel/src/channel.ts
 [`protocol.ts`]: ../../../packages/channel/src/protocol.ts

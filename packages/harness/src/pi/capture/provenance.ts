@@ -51,7 +51,6 @@ export const validateProvenance = (
   run: RunDump,
   sessions: ReadonlyArray<SessionDump>,
   unjoined: ReadonlyArray<CallRecord>,
-  journal: ReadonlyArray<JournalLine> = [],
 ) => {
   const reject = (reason: string): never => {
     throw new DumpRejected({ source, reason });

@@ -643,7 +643,7 @@ test("cf0fe480 reads AccountStoreRefused as an opaque hold and keeps the persist
     const original = pathToFileURL(join(repository, file));
     const source = kept.replace(
       /(from\s+|import\s*)["']([^"']+)["']/g,
-      (whole, prefix: string, specifier: string) => {
+      (_whole, prefix: string, specifier: string) => {
         const replacement =
           replacements[specifier] ??
           (specifier.startsWith(".")

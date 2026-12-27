@@ -1,5 +1,6 @@
-// Why: an answer committed after attach must reach the resumed runtime, rather than an abort
-// result.
+import { LiveDoc } from "@earendil-works/pi-durable";
+// Why: a question stays answerable after scheduling resumes and delivers that answer to the
+// runtime.
 import { expect, test } from "bun:test";
 import { MemoryStorage, type StorageWrite } from "@earendil-works/pi-durable";
 import {
@@ -24,84 +25,103 @@ class CapturedStorage extends MemoryStorage {
 }
 
 // A question-card answer is an explicit person action, committed via QuestionsDoc rather than a submission.
-test("an explicit answer after reopen releases the conversation restart gate", async () => {
-  const storage = new CapturedStorage();
-  const source = await fixture({ storage });
-  source.pi.install(new Questions(() => {}).extension);
-  source.fake.frames.push({
-    calls: [
-      {
-        callId: "question-call",
-        toolName: "question",
-        input: {
-          questions: [
-            {
-              header: "Choice",
-              question: "Which option?",
-              options: [{ label: "A", description: "Use A" }],
-              multiple: false,
-            },
-          ],
+test.each([false, true])(
+  "a reopened conversation delivers an explicit answer (resumed before answering: %s)",
+  async (resume) => {
+    const storage = new CapturedStorage();
+    const source = await fixture({ storage });
+    source.pi.install(new Questions(() => {}).extension);
+    source.fake.frames.push({
+      calls: [
+        {
+          callId: "question-call",
+          toolName: "question",
+          input: {
+            questions: [
+              {
+                header: "Choice",
+                question: "Which option?",
+                options: [{ label: "A", description: "Use A" }],
+                multiple: false,
+              },
+            ],
+          },
         },
-      },
-    ],
-  });
-  let reopened: Awaited<ReturnType<typeof fixture>> | undefined;
-  const work = source.submit("ask a question").catch(() => undefined);
-  try {
-    await until(
-      async () =>
-        !!(
-          await source.harness.snapshot(
-            QuestionsDoc,
-            source.conversation.id,
-            context,
-          )
-        )?.questions["question-call"],
-    );
-    const copy = await storage.snapshot();
-    await source.close();
-    await work;
-    reopened = await fixture({
-      storage: copy,
-      conversationId: source.conversation.id,
+      ],
     });
-    reopened.pi.install(new Questions(() => {}).extension);
-    const replies: Promise<unknown>[] = [];
-    const stream = reopened.bridge.stream.bind(reopened.bridge);
-    reopened.bridge.stream = (...args) => {
-      const result = stream(...args);
-      replies.push(result.result());
-      return result;
-    };
-    reopened.fake.frames.push({ text: "answer acknowledged" });
-    await answer(
-      reopened.harness,
-      reopened.conversation.id,
-      "question-call",
-      "person",
-      [{ choices: [0] }],
-      context,
-    );
-    await reopened.harness.waitForIdle(context);
-    const messages = await reopened.messages();
+    let reopened: Awaited<ReturnType<typeof fixture>> | undefined;
+    const work = source.submit("ask a question").catch(() => undefined);
+    try {
+      await until(
+        async () =>
+          !!(
+            await source.harness.snapshot(
+              QuestionsDoc,
+              source.conversation.id,
+              context,
+            )
+          )?.questions["question-call"],
+      );
+      const copy = await storage.snapshot();
+      await source.close();
+      await work;
+      reopened = await fixture({
+        storage: copy,
+        conversationId: source.conversation.id,
+      });
+      reopened.pi.install(new Questions(() => {}).extension);
+      const replies: Promise<unknown>[] = [];
+      const stream = reopened.bridge.stream.bind(reopened.bridge);
+      reopened.bridge.stream = (...args) => {
+        const result = stream(...args);
+        replies.push(result.result());
+        return result;
+      };
+      reopened.fake.frames.push({ text: "answer acknowledged" });
+      if (resume) {
+        await reopened.harness.resume();
+        await until(
+          async () =>
+            (
+              await reopened!.harness.snapshot(
+                LiveDoc,
+                reopened!.conversation.id,
+                context,
+              )
+            )?.tools?.some(
+              (slot) => slot.name === "question" && slot.status === "running",
+            ) === true,
+        );
+      }
+      await answer(
+        reopened.harness,
+        reopened.conversation.id,
+        "question-call",
+        "person",
+        [{ choices: [0] }],
+        context,
+      );
+      await reopened.harness.waitForIdle(context);
+      const messages = await reopened.messages();
 
-    expect(reopened.fake.requests).toHaveLength(1);
-    expect(
-      messages.findLast((message) => message.role === "assistant")?.stopReason,
-    ).toBe("stop");
-    expect(JSON.stringify(reopened.fake.requests[0]?.input)).toContain(
-      "answeredBy",
-    );
-    expect(JSON.stringify(reopened.fake.requests[0]?.input)).toContain(
-      "choices",
-    );
-  } finally {
-    await reopened?.close();
-    await source.close();
-    await work;
-  }
-});
+      expect(reopened.fake.requests).toHaveLength(1);
+      expect(
+        messages.findLast((message) => message.role === "assistant")
+          ?.stopReason,
+      ).toBe("stop");
+      expect(JSON.stringify(reopened.fake.requests[0]?.input)).toContain(
+        "answeredBy",
+      );
+      expect(JSON.stringify(reopened.fake.requests[0]?.input)).toContain(
+        "choices",
+      );
+    } finally {
+      await reopened?.close();
+      await source.close();
+      await work;
+    }
+  },
+);
 
 test("control: the same question answer continues a chat without a reopen", async () => {
   const run = await fixture();

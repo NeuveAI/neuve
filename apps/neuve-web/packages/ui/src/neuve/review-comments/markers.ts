@@ -13,18 +13,6 @@ import type {
   MarkerAnchor,
 } from "@workspace/ui/neuve/types"
 
-/**
- * Review comment → contextual marker (PROPOSAL relative to vocabulary.md).
- *
- * vocabulary.md defines a contextual marker as *retrieved* semantic context
- * attributed to a hunk. A human inline comment is not retrieved, but it is
- * exactly the kind of attributed, traceable fragment a later cycle needs
- * ("explicit links to earlier hunks, comments, evidence, and decisions",
- * foundations/04). The proposal: carry each saved comment into the unit's
- * markers with source kind `review comment`, keep it visibly distinct from
- * retrieved markers, and keep it traceable to its record and revision.
- */
-
 export const COMMENT_MARKER_PREFIX = "comment:"
 
 export function commentMarkerKey(commentId: string): string {

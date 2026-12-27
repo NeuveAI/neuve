@@ -15,8 +15,6 @@ import {
   reconcileProviderOutput,
 } from "../../../src/pi/capture/provider-output.ts";
 
-import { Json } from "../../../src/pi/capture/types.ts";
-
 const empty = { conversations: [], session: [] };
 const fixtures = [
   [

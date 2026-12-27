@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { Effect } from "effect";
-import { account, context, fixture, until } from "./fixture.ts";
+import { context, fixture, until } from "./fixture.ts";
 
 // In runtime-claude, startTurn success is Queue.offer into an in-memory
 // queue, the same acceptance the table already distrusts for steers. Scope close

@@ -320,7 +320,7 @@ test("parallel symbol batches equal sequential observations and stop every activ
   const runtime = {
     provider,
     init: async () => {},
-    run: async (repo: string, _outlines: boolean, signal: AbortSignal) => {
+    run: async (repo: string) => {
       active++;
       peak = Math.max(peak, active);
       try {

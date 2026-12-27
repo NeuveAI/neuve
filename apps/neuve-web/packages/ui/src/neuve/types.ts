@@ -462,10 +462,9 @@ export interface ReadOnlyNeighbor {
 }
 
 /**
- * The part of the change a briefing phrase describes (foundations/04,
- * "Descriptive text links to what it describes"): cited lines
- * of a file, a whole file, a contextual marker, or the unit's recorded
- * review. The generator emits each describing phrase with its target.
+ * The target of linked text in a generated briefing: lines in a file, an entire
+ * file, a marker, or the recorded review. Unit targets are allowed only in the
+ * batch overview.
  */
 export type BriefingPhraseTarget =
   | { kind: "lines"; filePath: string; range: LineRange }

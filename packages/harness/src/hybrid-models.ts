@@ -1,10 +1,9 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setPriority } from "node:os";
 import { createInterface } from "node:readline";
 import { Effect } from "effect";
-import { Worker } from "@neuve/records-core";
+import { Worker, sha256Hex } from "@neuve/records-core";
 import {
   SemanticClient,
   type SemanticSpawn,
@@ -48,9 +47,6 @@ const KILL_GRACE_MS = 2_000;
  * failed under memory pressure; 4 encode as many tokens a second in about 4.5 GB.
  */
 export const MPS_BATCH_ITEMS = 4;
-
-const sha256 = (bytes: Uint8Array | string) =>
-  createHash("sha256").update(bytes).digest("hex");
 
 /** A process's resident memory, in bytes, or undefined once it is gone. */
 export const residentBytes = (pid: number | null | undefined) => {
@@ -403,9 +399,9 @@ export class RerankerProcess {
       revision: BENCH_R_IDENTITY.revision,
       weightsSha256: BENCH_R_IDENTITY.weights["model.safetensors"],
       workerSha256: this.config.workerSha256,
-      instructionSha256: sha256(BENCH_R_IDENTITY.rerank.instruction),
-      prefixSha256: sha256(BENCH_R_IDENTITY.rerank.prefix),
-      suffixSha256: sha256(BENCH_R_IDENTITY.rerank.suffix),
+      instructionSha256: sha256Hex(BENCH_R_IDENTITY.rerank.instruction),
+      prefixSha256: sha256Hex(BENCH_R_IDENTITY.rerank.prefix),
+      suffixSha256: sha256Hex(BENCH_R_IDENTITY.rerank.suffix),
       device: this.config.device,
       dtype: "float32",
       maxTokens: BENCH_R_IDENTITY.maxTokens,
@@ -804,7 +800,7 @@ export const hybridWorkers = (setup: {
     const existing = held.get(key);
     if (existing !== undefined) return bindQuery(existing.workers);
     const workerSha256 = yield* Effect.try({
-      try: () => sha256(readFileSync(runtime.reranker.worker)),
+      try: () => sha256Hex(readFileSync(runtime.reranker.worker)),
       catch: (cause) =>
         new HybridUnavailable({
           message: `the reranker worker is unreadable: ${String(cause)}`,

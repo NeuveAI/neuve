@@ -2,6 +2,14 @@
 
 The files here are exported from the Figma page **Brand and launch** in the [Design System file](https://www.figma.com/design/Ye2zTyk0LbcwufrAKv3HAS/Design-System?node-id=413-2). That page is the source: change the design there, then export again. The mark is the one in [`logo.tsx`](../../apps/neuve-web/packages/ui/src/neuve/shared/logo.tsx), and the horizontal lockup keeps the proportions of the app header in [`brand-mark.tsx`](../../apps/neuve-web/packages/ui/src/neuve/shared/brand-mark.tsx). Colours come from [`globals.css`](../../apps/neuve-web/packages/ui/src/styles/globals.css).
 
+## Public copy
+
+Keep both approved headline and subline pairs verbatim. The [website copy](../../apps/website/src/content.ts) defines the page hero and calls to action. The [launch copy](copy/social.md) gives the README hero and launch images. Publish only approved copy, with feature claims verified on main and platform claims backed by published builds.
+
+Use British spelling and sentence case for headings, buttons and labels. Keep the original spelling in quotations. Keep the hero free of an eyebrow. Use real desk captures and link each callout to its number. Change “View on GitHub” to “Get started” only when the installer works, then link it to the install block.
+
+Use “parts” in public copy. Agents and people review together. Only a person approves human-required work. Avoid promises of correctness or complete coverage. Leave internal budgets, benchmark scores and performance estimates out of public copy.
+
 ## Name and marks
 
 Neuve's code is under the MIT license in the root [`LICENSE`](../../LICENSE). The Neuve name, the mark, the logotype and the files in `assets/` ([their notice](assets/NOTICE.md)) are Neuve's own; the MIT license does not grant trademark rights to the Neuve name or marks. The same holds for their copies in the apps: the favicons and icons in `apps/app/public/` and `apps/neuve-web/apps/web/public/`, and `apps/app/src/assets/neuve-avatar*.svg`. The logo code has the same note in the [web app UI notice](../../apps/neuve-web/packages/ui/NOTICE.md).
@@ -9,7 +17,7 @@ Neuve's code is under the MIT license in the root [`LICENSE`](../../LICENSE). Th
 ## Usage rules
 
 - **Colour.** Use ink `#1C1A16` on light backgrounds and `#EDEAE3` on dark ones. Where neither works, such as print, photos or another company's page, use the black or white file. Never recolour the mark, add effects to it, or put it in a gradient.
-- **Gold is not a brand colour.** Gold marks focus, selection and the tint on lines a link lands on, inside the product ([decision 12.17](../../process/decisions.md)). It appears in launch images only where the product itself shows it.
+- **Gold is not a brand colour.** Gold marks focus, selection and the tint on lines a link lands on, inside the product. It appears in launch images only where the product itself shows it.
 - **Clear space.** Leave at least half the mark's height clear on every side of the mark or the lockup. The files don't include that space: the mark's 306 × 306 box leaves only about a tenth of the mark's height on each side, so add the rest around the file.
 - **Minimum size.** The smallest lockup is the one in the app header: mark 22px, word 17px. The smallest mark is 16px, and it uses the favicon crop.
 - **The word.** "Neuve" is set in Geist SemiBold with normal tracking. The logo files have it outlined; anywhere else, set it as live Geist text. Never set it in another typeface.

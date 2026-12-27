@@ -155,8 +155,8 @@ The [product vocabulary](vocabulary.md) defines Neuve's terms, including the rev
 - [CLI guide](apps/neuve-cli/SETUP.md): setting Neuve up in a repository, review settings, the desk and the other `neuve` commands
 - [Architecture](architecture/README.md) and its records: how the system is built, and why
 - [Packages](CONTRIBUTING.md#packages): the repository's packages and what each one is
-- [Product vocabulary](vocabulary.md) and [foundations](foundations): what Neuve's terms and ideas mean
-- [Design decisions](process/decisions.md): Neuve's product decisions, which override older text
+- [Product vocabulary](vocabulary.md) defines the terms used in the [feature map](architecture/feature-map/README.md).
+- [Technical decisions](architecture/README.md) explain the architecture and its constraints.
 
 ## Contributing
 

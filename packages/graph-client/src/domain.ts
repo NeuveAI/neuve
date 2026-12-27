@@ -338,10 +338,10 @@ export type GraphQueryResult =
     }>;
 
 /**
- * Provider-qualified identity for a complete callable already rendered inside
- * its owning primary source snippet. It adds attribution, not duplicate source.
- * The [retrieval context foundation](../../../foundations/11-retrieval-context-and-investigation.md)
- * separates source presence, identity coverage, and proposed allocation changes.
+ * [Contained callable identity](../../../vocabulary.md#retrieval-and-investigation)
+ * identifies a complete callable already visible in its owning result's primary
+ * snippet. Its provider and declaration range distinguish identity coverage
+ * from the presence of the source itself.
  */
 export type GraphContainedCallable = Readonly<{
   providerId: GraphProviderSymbolId;

@@ -150,7 +150,7 @@ export const readingsPlanTask = (
     initial: () => ({ phase: "run" }),
     phases: {
       run: async (task, runtime, context) => {
-        using phaseSpan = scopedLogSpan(
+        using _phaseSpan = scopedLogSpan(
           log,
           "harness.pi.phase",
           attributes(runtime),

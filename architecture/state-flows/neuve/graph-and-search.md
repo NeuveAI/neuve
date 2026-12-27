@@ -33,6 +33,8 @@ flowchart TD
 
 ## The boundary to Graph
 
+For each engine change, pin a regression case to its source revision and name the failing stage and expected relationship or retrieval result. Measure semantic changes against the benchmark. Report any regression in another measure when tuning ranking. Keep inferred relationships distinct from exact ones.
+
 | Behaviour | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- |
 | Every answer from the engine is checked and put in one shape. Callers never read the engine's own output | `neuve query` reports coverage, candidates, warnings, partial failures and limitations | [`graph-client-inspection.test.ts`]: "preserves budget loss, optional language, and capability limitations"; [`cli.test.ts`]: "does not expose Graph command streams in public JSON" | `graphCommand` in [`graph-client`]; `queryOutcome` in [`graph-query.ts`] |
@@ -78,6 +80,8 @@ flowchart TD
 
 ## Lookups a reviewing agent may call
 
+The provider declares its structural coverage. Use line windows or textual matches when symbols are unavailable.
+
 | Behaviour | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- |
 | Every lookup returns a bounded page and says how to read on | A result ends with where the next page starts | [`result-cap.test.ts`]: "every pager's whole result stays within 3,000 estimated tokens, and uses loses no match" | [`lookups.ts`] |
@@ -99,13 +103,12 @@ flowchart TD
 
 | Point | A record says | The code does |
 | --- | --- | --- |
-| Which Graph cache a query uses | The Graph search service record: one cache per repository store, which `neuve query` shares with the worker | `graphCacheDirectory` in [`graph-query.ts`] points queries at a machine-wide folder. The harness's searches and base declarations use the store's; its relations reads use the machine-wide default |
-| Whether any wait on Graph is unbounded | The same record's rule: a bounded wait, then a stated fallback. A later ruling excepts commit-time hybrid preparation | `neuve relations prepare` without a timeout has no overall bound, though each engine read is capped, and `neuve query` waits without a bound |
-| How harness searches are shared | The [shared-work record](../../decisions/0016-shared-work.md) lists the search queue as moved onto the shared helper | Searches in [`graph-search.ts`] share through a map of their own. Only the clone uses the helper |
-| Which structural lookups exist | The hybrid retrieval record names seven, among them a symbol at a position, the tree, and the same batch | [`lookups.ts`] has read, read many, uses, definitions and outline |
-| Parallel reads | The Graph search service record lists parallel reads as next | The harness already admits two searches at once while the service answers: `GRAPH_POLITE` in [`graph-search.ts`] |
+| Cache location | The [Graph service](../../decisions/0013-graph-search-service.md#preparation-and-retention) budgets storage per repository | `graphCacheDirectory` in [`graph-query.ts`] uses the machine cache. [Harness searches](../../../packages/harness/src/search-config.ts) use the repository store’s Graph directory. |
+| Overall command deadline | The [service](../../decisions/0013-graph-search-service.md) gives individual tasks deadlines | [`relations-cli.ts`] bounds the whole preparation only with `--timeout`. [`graph-query.ts`] passes a cancellation signal but sets no overall deadline for inspection. |
+| Search coordination | The [shared-work contract](../../decisions/0016-shared-work.md) calls for one claim per key on a machine | [`graph-search.ts`] uses the shared helper for the clone. The `running` map joins search callers only within one harness process. |
+| Structural lookup coverage | The [retrieval design](../../decisions/0006-hybrid-retrieval-and-context-references.md#decision) also calls for `symbol_at`, `tree` and `same_batch` | [`lookups.ts`] provides `read`, `read_many`, `uses`, `defs` and `outline`. |
 
-**Not built**, as the Graph search service record says: snapshots kept only for declared bases. The record's aim of searches kept by the service whatever process asked is partly met: the service already carries a search on past its callers' deadline and keeps the answer for the next identical ask.
+**Not built.** The [snapshot policy](../../decisions/0013-graph-search-service.md#preparation-and-retention) limits whole snapshots to declared bases. The worker declares bases, but the service can still keep other snapshots.
 
 [`graph-client`]: ../../../packages/graph-client/src/index.ts
 [`graph-query.ts`]: ../../../apps/neuve-cli/src/graph-query.ts

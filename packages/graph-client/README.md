@@ -23,11 +23,7 @@ requires a successful index receipt for the exact serving root, commit, tree,
 provider, version and full profile. A refresh failure ends the inspection before
 its first retrieval event, after removing the owned temporary view.
 
-The committed cache plan (removed; in git history at `c8b73b41` as
-`process/graph-cache-plan.md`) assigns snapshot
-identity, serialization, serving-root rebinding and generation replacement to
-Graph. Graph-client continues to own one unique pinned inspection view and its
-cleanup. This cache does not implement the historical committed graph.
+[Graph](../../architecture/decisions/0013-graph-search-service.md) owns snapshot identity, serialization, serving-root rebinding and generation replacement. Graph-client owns one pinned inspection view and its cleanup.
 
 Production index, query and neighbors commands pass an explicit cache directory,
 by default the store's Graph folder, `<git common directory>/neuve/graph/cache`:

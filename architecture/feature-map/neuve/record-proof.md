@@ -8,19 +8,19 @@ An implementer records what it observed at a commit: a test run, an analyser's o
 
 - **Record an observation.** One record holds the kind, the claim, the requirement it answers, the artefact, the commit it observed and the agent session that made it. *(Command)*
 - **Name the condition it serves.** With `--scope-item <id>`, a record names by id a done-when condition in force on the branch its range is on (a line of the plan or request digest, while it keeps its words, or the latest review's inference where none was read; a branch name keeps its lines until a read names another plan, ticket or request digest), and a review counts it for that condition alone, current only while no file the condition is attached to has changed since. *(Command)*
-- **List what is recorded.** The records of a range, and whether each is still current for given files. *(Command)*
+- **List what is recorded.** A guest chat can list its own proof. A plan reviewer can also list proof from that plan’s implementers. Sharing a commit grants no access to another chat, plan or channel. Final review reads all relevant range proof from Records. A failed listing leaves a gap. Only a successful empty listing means no records were found.
 - **Proof state on the review.** Each validation requirement shows as a checkpoint that reads Missing, Out of date, Conflicting, Thin or Proven.
 
 ## How a person reaches it
 
 - Run `neuve proof list <base>..<head>` to read what was recorded, with `--path` to see whether each record is current for those files.
 - On the review desk, read the unit's checkpoints and their proof state.
-- A person does not record proof by hand: a record belongs to a captured agent session.
+- A person using an external session can ask its agent to record an observation. A proof record belongs to that session.
 
 ## How an agent reaches it
 
 - Commit the work, then run `neuve proof record <base>..<head> --kind <kind> --claim <text> --requirement <text>` with the artefact as a file, text or standard input, as the [shipped skill's proof reference](../../../apps/neuve-cli/skills/neuve/references/proof.md) tells it.
-- Where the command cannot tie the call to the session, as inside a sandbox, the proof tool that `neuve mcp` serves. Ace offers it to the chats whose runtime runs its own tools.
+- In a guest, use the host's proof tool. The host fixes the project, lane, branch, revision, channel and chat for the request.
 - Run `neuve proof list` before handing the work over.
 
 ## What shows it worked
@@ -31,9 +31,9 @@ An implementer records what it observed at a commit: a test run, an analyser's o
 
 ## Gotchas
 
-- A call outside a captured agent session records nothing and exits 1. It needs the agent hooks that setup installs.
+- A direct command that cannot identify the session exits 1 without writing. Set up agent hooks or use the host's tool.
 - A record is current only while it observed a commit in the head's history and none of the unit's files changed after that commit. Recording before committing leaves it stale.
-- One kind alone reads Thin. Proven needs two or more kinds that agree, every kind that applies, and a current test run among them where the behaviour can be tested.
+- A passing command covers only the behaviour it observed. Check the build, inputs and result. One kind of evidence reads Thin. Proven requires at least two agreeing kinds, all applicable kinds and a current test run wherever the behaviour can be tested. For browser work include screenshots and video alongside logs and telemetry. A proof state never grants approval.
 - Proof recorded from a working tree with uncommitted changes is stored and marked, not refused.
 - Credential shapes and email addresses in the text are masked. The artefact is kept 30 days unless a published review cites it.
 

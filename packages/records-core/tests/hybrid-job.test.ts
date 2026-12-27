@@ -5,32 +5,11 @@
 import { afterAll, expect, test } from "bun:test";
 import { Cause, Data, Effect, Option } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
-import {
-  JOB_POLICIES,
-  JobQueue,
-  Log,
-  Store,
-  Worker,
-  MIN_WRITER_VERSION,
-} from "../src/index.ts";
-import {
-  commitEvent,
-  freshLocation,
-  removeTemporaryDirectories,
-  runExisting,
-  runOn,
-} from "./support.ts";
+import { JOB_POLICIES, JobQueue, Worker } from "../src/index.ts";
+import { freshLocation, removeTemporaryDirectories, runOn } from "./support.ts";
 
 afterAll(removeTemporaryDirectories);
 
-const exec = (statement: string) =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient;
-    return yield* sql.unsafe<Record<string, unknown>>(statement);
-  });
-const failureTag = <A, E extends { _tag: string }>(
-  effect: Effect.Effect<A, E, SqlClient>,
-) => Effect.map(Effect.flip(effect), (error) => error._tag);
 const withQueue = <A, E, R>(
   program: (queue: JobQueue.JobQueue["Service"]) => Effect.Effect<A, E, R>,
 ) => Effect.provide(JobQueue.JobQueue.use(program), JobQueue.layer);

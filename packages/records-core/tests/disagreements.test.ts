@@ -128,12 +128,6 @@ const decisionRequest = (repo: string) =>
     over: { kind: "decision", path: "decisions.md", line: 3 },
   });
 
-const refusal = async (program: Effect.Effect<unknown, unknown, never>) => {
-  const outcome = await Effect.runPromise(Effect.result(program));
-  if (outcome._tag === "Success") throw new Error("expected a refusal");
-  return String((outcome.failure as { message?: unknown }).message);
-};
-
 test("a disputed finding, its turns and a person's decision are recorded with sessions and turns, and read back", async () => {
   const repo = repository();
   const location = freshLocation();

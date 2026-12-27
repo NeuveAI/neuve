@@ -7,7 +7,9 @@ A person reads one review unit on the review desk, with as much explanation as t
 ## Sub-features
 
 - **Read the unit.** Its digest, the diff of the lines it owns, and the context margin beside it. Other units' lines fold away and are read-only. *(Web app)*
-- **Choose how much is explained.** The review delivery dial offers the stops the unit has content for. At the last stop, human-required work offers a suggested review. *(Web app)*
+- **See what is missing.** At every stop, list disclosed unit gaps immediately under the title, before the briefing. Give each the amber Gap label and icon without another heading. Show batch-only gaps in Limitations, incomplete readings in the briefing and delivery messages only on failure.
+- **Check the scope.** Guided shows Missing, Out of date and Conflicting under their items, with the reason and location. Collapse the rest, including Thin, into a count. Keep proof separate from the verdict.
+- **Choose how much is explained.** The delivery dial remembers the reader's stop across batches. Guided can show a suggested review for human-required work. A person who sends a suggestion appears as the author. Preserve the suggestion's origin separately. *(Web app)*
 - **Decide in the dock.** Each lane has its own actions, in the table below. *(Web app)*
 - **Comment on lines.** A review comment is recorded on lines the unit owns. One set aside is kept as a draft until the page is left. *(Web app)*
 - **Undo.** A person withdraws their own decision. A human-required unit waits again; on the other lanes the agent's disposition stands again. *(Web app)*

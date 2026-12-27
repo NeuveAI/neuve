@@ -406,6 +406,15 @@ const removalMessages: Record<AccountStore.RemovalStep, string> = {
 const unknownAccount = (accounts: readonly { name: string }[]) =>
   `No account has that name. Use one of ${accounts.map(({ name }) => JSON.stringify(name)).join(", ")}.`;
 
+const loginBrowser = (skip: boolean) => async (url: string) => {
+  const opened = skip ? false : await openBrowser(url);
+  await write(
+    opened
+      ? `Opened the browser to sign in with ChatGPT. If it did not open, visit:\n${url}\nWaiting for the browser (5 minutes)...`
+      : `Visit this link to sign in with ChatGPT:\n${url}\nWaiting for the browser (5 minutes)...`,
+  );
+};
+
 const runAccountCommand = async (
   command: string,
   positionals: string[],
@@ -661,15 +670,7 @@ const runAccountCommand = async (
         try: () =>
           RouteProvider.OpenAiAuth.signIn({
             ...authOptions,
-            openBrowser: async (url) => {
-              const opened =
-                values["no-browser"] === true ? false : await openBrowser(url);
-              await write(
-                opened
-                  ? `Opened the browser to sign in with ChatGPT. If it did not open, visit:\n${url}\nWaiting for the browser (5 minutes)...`
-                  : `Visit this link to sign in with ChatGPT:\n${url}\nWaiting for the browser (5 minutes)...`,
-              );
-            },
+            openBrowser: loginBrowser(values["no-browser"] === true),
           }),
         catch: () =>
           new AccountStore.StoreError({
@@ -753,15 +754,7 @@ export const runAuthCli = async (
   if (command === "login") {
     expectOpenAi(provider, true);
     const status = await RouteProvider.OpenAiAuth.signIn({
-      openBrowser: async (url) => {
-        const opened =
-          values["no-browser"] === true ? false : await openBrowser(url);
-        await write(
-          opened
-            ? `Opened the browser to sign in with ChatGPT. If it did not open, visit:\n${url}\nWaiting for the browser (5 minutes)...`
-            : `Visit this link to sign in with ChatGPT:\n${url}\nWaiting for the browser (5 minutes)...`,
-        );
-      },
+      openBrowser: loginBrowser(values["no-browser"] === true),
     });
     await write(describe(status));
     return status.planUsage ? 0 : 1;

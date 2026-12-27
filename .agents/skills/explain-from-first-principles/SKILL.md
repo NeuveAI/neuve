@@ -9,7 +9,7 @@ Use this skill whenever explaining findings or deeper changes that the user need
 
 ## Ground the explanation
 
-Read the [repository constitution](../../../CONSTITUTION.md) for ownership and communication rules. Read the [product vocabulary](../../../vocabulary.md) for the established meanings. Select the relevant foundation documents rather than loading every foundation.
+Read the [repository constitution](../../../CONSTITUTION.md) for ownership and communication rules. Read the [product vocabulary](../../../vocabulary.md) for the established meanings. Use the [feature map](../../../architecture/feature-map/README.md) to find the relevant outcome.
 
 Start with the concrete problem the user is judging. Define unfamiliar technical concepts in ordinary language before using them to argue for a solution. Separate the user-established requirement from current behavior, measured evidence, proposals, and unknowns. Cite the evidence that supports causal or historical claims. If a reason is not recorded, say so rather than inventing a rationale.
 
@@ -19,7 +19,7 @@ Choose a small concrete example that exposes the distinction. Mark illustrative 
 
 Identify the relevant stages, owners, inputs, and outputs before comparing solutions. Distinguish ingestion and enrichment, retained information, retrieval, response allocation, and review judgment when those stages matter. Missing knowledge, missing returned metadata, and an unsupported conclusion require different remedies.
 
-Follow [show, don't tell](../../../foundations/10-show-dont-tell.md). Place a rendered, accessible, inspected visual beside the explanation it supports. Build complicated pictures in small steps instead of presenting one dense diagram. Show current and proposed behavior distinctly. Label uncertainty and the exact decision branch. Do not deliver raw diagram source as the visual.
+Follow [show, don't tell](../../../CONSTITUTION.md#show-dont-tell). Place a rendered, accessible, inspected visual beside the explanation it supports. Build complicated pictures in small steps instead of presenting one dense diagram. Show current and proposed behavior distinctly. Label uncertainty and the exact decision branch. Do not deliver raw diagram source as the visual.
 
 For each relevant fact, explain:
 
@@ -32,7 +32,7 @@ Avoid implying that source presence proves identity coverage, that a name proves
 
 ## Connect engineering choices to product principles
 
-Name the established principle affected and show the concrete consequence for a review unit, contextual marker, investigation, or human decision. Use the [product purpose](../../../foundations/01-product-purpose.md) and [reviewer's-tax principle](../../../foundations/05-reviewers-tax.md) when judging information quality and cost.
+Name the established principle affected and show the concrete consequence for a review unit, contextual marker, investigation, or human decision. Use the [product purpose](../../../architecture/feature-map/README.md) and [reviewer's-tax principle](../../../architecture/feature-map/README.md#review-quality) when judging information quality and cost.
 
 Track wrong attribution separately from missing attribution. Compare total investigation cost, including repeated lookups, against the quality of the information retained. Fewer bytes, fewer tool calls, or more metadata are not sufficient benefits by themselves.
 

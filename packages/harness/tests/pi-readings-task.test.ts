@@ -39,7 +39,7 @@ import {
 } from "@neuve/records-core";
 import { defaultConfig } from "../src/config.ts";
 import { McpClients, mcpClientsLayer } from "../src/mcp-client.ts";
-import { storedOutput, type StageRecord } from "../src/pipeline.ts";
+import { storedOutput } from "../src/pipeline.ts";
 import type { RunLog, RunLogRecord } from "../src/run-log.ts";
 import { agentRoutes, clearInheritedAgentRoute } from "../src/pi/bindings.ts";
 import type { AgentRouteBinding } from "../src/pi/contracts.ts";

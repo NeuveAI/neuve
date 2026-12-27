@@ -1,8 +1,8 @@
 # Feature map
 
-A feature here is an outcome for a person or an agent: something they come to Neuve to get done. Each feature has one file, written from the user's side: what the feature is, its sub-features, how a person reaches it, how an agent reaches it, what shows it worked, and its gotchas. The owner asked for the map on 5 December 2026, in the [ruling that Neuve keeps a feature map and state flows](../../process/decisions.md#reviews-and-isolates-4-december-2026), so that a regression names the feature it broke.
+Neuve helps people and agents turn intent into verifiable work. A reviewer should see what changed, why, who decided it and what remains unresolved without reconstructing the work. The [vocabulary](../../vocabulary.md) defines the terms used here.
 
-The map says what a user can do and see. How each feature works underneath, stage by stage, with the check that covers each rule, is in the [state flows](../state-flows/README.md). Every feature file ends with the flows behind it. When something got worse and nobody knows where, start from the [symptom table](../state-flows/README.md#from-a-symptom-to-a-feature-and-a-flow).
+Start with a user outcome below. The [state flows](../state-flows/README.md) identify its stages and checks. The [symptom table](../state-flows/README.md#from-a-symptom-to-a-feature-and-a-flow) connects a regression to the relevant flow.
 
 ## Features
 
@@ -61,7 +61,7 @@ The feature files use the [product vocabulary](../../vocabulary.md)'s terms. The
 | Reviews list | The desk's first page | Nothing |
 | Follow-on run | The run that takes up what a cut-off left | Nothing |
 | Path scope, channel | A plan's part with its own implementer; where Ace's chats live | Used in the text of other entries, with no entries of their own |
-| Hosted workspace | The [owner's decision on where a team works](../../process/decisions.md#hosted-workspaces) | The Sandbox entry covers where tools run |
+| Hosted workspace | The [hosted workspace guide](../../docs/hosted-workspace.md) | The Sandbox entry covers where tools run |
 | Agent session | What proof, vents and commits are tied to | Nothing |
 | Chat, review card | What a person and an agent write in, inside a thread; the card a review shows as in a chat | "Chat" is used in many entries, with no entry of its own |
 | Sign-in, skill | What a route needs before a review runs; the instructions Neuve ships for agents | Nothing |
@@ -74,4 +74,12 @@ Three entries name something that is not what exists today: `neuve capacity`, a 
 
 A change that alters what a user can do, how they reach it, or what they see updates the feature's file in the same change. A feature file names commands, pages and words on the screen, and never code or tests: those are the state flows' to name. When a file and the product disagree, either the product regressed or the file drifted. Fix drift here. Report a regression to the owner, and never edit the file to match it.
 
-The shape is the feature map of pstack's `create-verification-skill` skill, one file per user-facing feature from the user's point of view, with the entry points split for the two kinds of user Neuve has.
+## Review quality
+
+Judge automation by correctness, especially later regressions and reopened decisions. Preserve any mandatory human review required by the team's policy or applicable regulation. Count movement toward automation and back toward human review, including whether people take up human-suggested work and what they decide. Silence alone says nothing about quality.
+
+For both people and agents, measure the reviewer's tax in repeated work and in wrong or missing attribution. Cite useful findings on the right lines for the reader who needs them. Surface supported uncertainty with its evidence. Shared context may inform several units without asking anyone to decide it twice. Compare against human reviews, judge additional findings on their evidence, and use attribution errors to improve retrieval and evaluation.
+
+Count one correction per defect, keeping every report, author and link to the affected units and their context across branches and patches. A patch fixing two defects counts twice. Aggregate by review cycle and track inner-loop corrections separately. Use Git and linked issues to trace outcomes. Matching reports across regrouped units remains open.
+
+Compare quality with total input and output tokens, reported separately, including retrieval, briefings, checks and retries. Timing by repository and checkout helps diagnose delays. Estimated time saved is unreliable as a quality measure.

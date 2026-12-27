@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256Hex } from "@neuve/records-core";
 import { Effect } from "effect";
 import { turnLimitFor } from "../../config.ts";
 import {
@@ -49,8 +49,6 @@ import {
   type ReviewConditions,
 } from "../../conditions.ts";
 
-const sha256 = (text: string) =>
-  createHash("sha256").update(text).digest("hex");
 /**
  * The Frame step. Stated conditions in force (recorded at this cycle's opening or a later read of
  * it, or by an earlier cycle of the branch) are given to Frame as its rows, word for word, and the
@@ -131,7 +129,7 @@ export const frameStep = (
       inputs: {
         // Precompute's key holds no leads retriever, so it is Frame's basis as it stands.
         precompute: `computation:${precompute}`,
-        task: sha256(task.text),
+        task: sha256Hex(task.text),
         ...(view.scopeRefresh === undefined
           ? {}
           : { scope: `computation:${view.scopeRefresh}` }),
@@ -288,7 +286,10 @@ export const mapStep = (
     },
     op: "harness.map",
     opVersion: MAP_PROMPT_VERSION,
-    inputs: { frame: `computation:${frame.key}`, manifest: sha256(rendered) },
+    inputs: {
+      frame: `computation:${frame.key}`,
+      manifest: sha256Hex(rendered),
+    },
     schema: ReviewMap,
     compose: (result) => {
       const map =

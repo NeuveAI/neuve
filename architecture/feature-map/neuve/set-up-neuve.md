@@ -6,6 +6,8 @@ A person, or an agent the person asked, sets Neuve up in a repository, signs in 
 
 ## Sub-features
 
+- **Initial ingestion target.** Choose foreground or background processing of existing history and committed state. Keep working during background processing. Mark incomplete coverage explicitly. Subsequent Git events extend that base. A partial index cannot establish absence.
+
 - **Set up.** `neuve setup` records this copy of Neuve for the repository, checks its Graph engine can work there, and chooses the route a review runs on. *(Command, Graph)*
 - **Sign in the account a review runs on.** The person signs in the model account of the chosen route. Status names a signed-in account and its expiry; the Anthropic route has only its key. *(Command)*
 - **Capture agent sessions.** `neuve setup hooks` installs Git hooks and agent hooks, which tie proof, vents and commits to the session that made them. *(Command)*

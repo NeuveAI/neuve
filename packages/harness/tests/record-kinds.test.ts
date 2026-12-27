@@ -18,12 +18,7 @@ import {
   storeLocationIn,
 } from "@neuve/records-core";
 import { kindsOf, readDeclarations } from "../src/declarations.ts";
-import {
-  HandleRegistry,
-  revisionViews,
-  sharedTreeIndex,
-  type LookupContext,
-} from "../src/lookups.ts";
+import { revisionViews, sharedTreeIndex } from "../src/lookups.ts";
 import { defaultManifestSettings, frontManifest } from "../src/manifest.ts";
 import { treeIndex } from "../src/search-index.ts";
 
@@ -88,23 +83,6 @@ test("a record's kinds match the tree index's declarations, and concurrent index
           captureOutlineSource(),
         )).value;
         const views = yield* revisionViews(repository, manifest);
-        const records = yield* Effect.context<
-          Blobs.BlobStore | Computations.ComputationStore
-        >();
-        const ctx: LookupContext = {
-          source: captureOutlineSource(),
-          repository,
-          location,
-          cycleId: "cycle",
-          manifest,
-          head: views.head,
-          base: views.base,
-          hunks: new Map(manifest.hunks.map((hunk) => [hunk.hunkId, hunk])),
-          commits: [],
-          snapshot: undefined,
-          records,
-          handles: new HandleRegistry(),
-        };
         const paths = ["tests/widget.test.ts", "src/widget.ts"];
         const declared = yield* readDeclarations({
           repository,

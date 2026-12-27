@@ -47,7 +47,7 @@ import {
 
 import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 import {
   GitReadRefusal,

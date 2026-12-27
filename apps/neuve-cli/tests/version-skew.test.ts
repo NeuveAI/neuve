@@ -21,7 +21,6 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Effect } from "effect";
 import {
-  PROJECTOR_VERSION,
   SCHEMA_VERSION,
   WRITER_VERSION,
   resolveStoreLocation,

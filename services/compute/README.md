@@ -8,7 +8,7 @@ deploys both in its own account; Ace operates no hosting service.
 The pilot reuses [hosted channels](../channel/src/object.ts) and the existing
 [workspace protocol](../../packages/channel/src/workspace.ts). It adds a compute controller,
 a Linux runner, and explicit filesystem checkpoints. Read the
-[architecture](../../docs/architecture.md#hosted-channels) and [terms](../../docs/terms.md)
+[hosted workspace boundaries](../../docs/hosted-workspace.md) and [shared terms](../../vocabulary.md)
 before extending those boundaries.
 
 ## Deploy

@@ -28,10 +28,7 @@ import {
   SourceOwnership,
 } from "../../../src/pi/source-ownership.ts";
 import { openCaptureJournal } from "../../../src/pi/capture/journal.ts";
-import {
-  PrivateInspection,
-  PrivateInspectionError,
-} from "../../../src/pi/capture/private-inspection.ts";
+import { PrivateInspection } from "../../../src/pi/capture/private-inspection.ts";
 import {
   openManagedCredentialInspection,
   privateInspectionDirectory,

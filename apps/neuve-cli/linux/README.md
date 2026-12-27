@@ -2,7 +2,7 @@
 
 This is maintainers' tooling, not part of a release. Release users install Neuve on Linux with the [README's one-line install](../../../README.md#quick-start).
 
-The pull-request replays ran on Modal, one machine per pull request ([decision 10.129](../../../process/decisions.md)), until Modal was retired on 12 November 2026 ([decision 14.10](../../../process/decisions.md#area-14-lane-assignment-and-agent-dispositions-redesigned-12-november-2026)). The image and the shared sign-in below are still in the code. This folder builds the Linux image those machines started from. It also sets how they share one ChatGPT sign-in without signing each other out.
+This folder builds the Linux image for independent review machines and describes how to share a single ChatGPT sign-in across them.
 
 ## The image
 
@@ -35,7 +35,7 @@ Where this can still fail:
 
 ## Making the cloud's sign-in
 
-The owner chose OpenAI's documented way for remote machines ([decision 10.131](../../../process/decisions.md), which amends 10.129's sign-in by code). Neuve's route has no sign-in by code. Codex's device endpoint refuses Neuve's registration client (`invalid_client`). It also carries no resource, scope or host ID.
+Use the remote sign-in below. Neuve’s registration client has no device-code flow.
 
 A person runs these steps; agents never handle the credential files:
 
