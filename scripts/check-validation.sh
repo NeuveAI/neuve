@@ -27,12 +27,12 @@ check_change() {
   fi
 }
 
-reject_directive() {
-  local pattern=$1 tree=$2
+tree=${2:-}
+reject_match() {
+  local pattern=$1 message=$2
   shift 2
-  if git grep -nE "^[[:space:]]*(//|/[*]|[*])[[:space:]]*($pattern)" ${tree:+"$tree"} -- \
-    '*.ts' '*.tsx' '*.js' '*.jsx' ':!apps/neuve-web/apps/web/src/routeTree.gen.ts' "$@"; then
-    echo "Fix the diagnostic instead of disabling validation." >&2
+  if git grep -m 1 -nE "$pattern" ${tree:+"$tree"} -- "$@"; then
+    echo "$message" >&2
     exit 1
   else
     local status=$?
@@ -40,9 +40,22 @@ reject_directive() {
   fi
 }
 
-reject_directive '@ts-(ignore|nocheck)|eslint-disable' "${2:-}"
+patch_message="Never patch dependencies. Use their public API or a small adapter in Neuve."
+reject_match '"patchedDependencies"|patch-package|bun[[:space:]]+patch([[:space:]]|")' "$patch_message" \
+  package.json '*/package.json' bun.lock '*/bun.lock'
+reject_match '^' "$patch_message" 'patches/*.patch' '*/patches/*.patch'
+
+reject_directive() {
+  local pattern=$1
+  shift
+  reject_match "^[[:space:]]*(//|/[*]|[*])[[:space:]]*($pattern)" \
+    "Fix the diagnostic instead of disabling validation." \
+    '*.ts' '*.tsx' '*.js' '*.jsx' ':!apps/neuve-web/apps/web/src/routeTree.gen.ts' "$@"
+}
+
+reject_directive '@ts-(ignore|nocheck)|eslint-disable'
 # Negative type tests must fail if the expected diagnostic disappears.
-reject_directive '@ts-expect-error' "${2:-}" ':!*/tests/*' ':!tests/*' ':!*.test.ts' ':!*.test.tsx'
+reject_directive '@ts-expect-error' ':!*/tests/*' ':!tests/*' ':!*.test.ts' ':!*.test.tsx'
 
 if (( $# == 0 )); then
   check_change "${OWNER_INSTRUCTION:-}" HEAD

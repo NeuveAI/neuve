@@ -13,7 +13,7 @@ Update the owning document when a requirement changes. Raise unresolved conflict
 - **An error can be the final state.** When something Neuve depends on is missing or doesn't match, such as an unplugged drive, say what is wrong and what the person can do, then stop or offer a simple fallback. Add no code that repairs or guesses its way around it unless a decision asks for it.
 - **A thin layer, built well.** What you add sits thinly over those primitives and follows good design practice. Every change says what it replaces or consolidates: a good change adds few lines, a great one removes more than it adds.
 - **Comments are API docs.** A comment says what a function or another important abstraction is for and what it promises, or states a constraint the code cannot show. No comment tells the story of work done: no ticket ids, decision numbers, review rounds or dates. Git keeps the story.
-- **Dependencies.** Reuse the stack first. Justify a new dependency, check the publisher, official source, install scripts and transitive additions, and pin an exact release at least ten days old. Use only official library guidance.
+- **Dependencies.** Reuse the stack first. Never patch a library or edit its installed files. Use its public API. If side effects need adapting, keep the adapter small and in Neuve. Justify a new dependency, check the publisher, official source, install scripts and transitive additions, and pin an exact release at least ten days old. Use only official library guidance.
 
 Record durable platform, infrastructure and code choices as technical ADRs with status, context, decision and consequences. Keep session notes, review rounds and handovers out of the repository.
 

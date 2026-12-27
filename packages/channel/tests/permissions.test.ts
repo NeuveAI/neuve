@@ -245,6 +245,18 @@ test("a literal ! stays with the command for grants and refusals", () => {
 	expect(commandDecision("rm -r ! .git", none, false)).toHaveProperty("deny");
 });
 
+// The parser sees the entire script. Quoted text, nested arguments and errors must keep their own rules.
+test("literal bangs preserve quoted rules and nested command checks", () => {
+	const quoted = 'echo "λ😀 ! b"';
+	const policy: ChannelPermissions = { ...none, mode: "ask", allow: ["echo !", "echo ! !", quoted], deny: ["test ! -e marker"] };
+	for (const source of ["echo ! ! | " + quoted, quoted + " && echo !; (echo !)"])
+		expect(commandDecision(source, policy, false), source).toBe("allow");
+	for (const source of ["if ! test ! -e marker; then echo done; fi", "echo $(test ! -e marker)", "bash -c 'test ! -e marker'"])
+		expect(commandDecision(source, policy, false), source).toHaveProperty("deny");
+	for (const source of ["echo ! &&", "echo \0"])
+		expect(commandDecision(source, none, false), source).toHaveProperty("deny");
+});
+
 test("a pasted command keeps its quotes, and a grant still covers only that command", () => {
 	const quoted = { ...rules, allow: ['echo "a b"'], ask: ['echo "check first"'], deny: ['echo "never"'] };
 	expect(commandDecision('echo "a b"', quoted, false)).toBe("allow");
