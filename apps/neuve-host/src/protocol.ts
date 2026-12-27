@@ -131,6 +131,8 @@ export type Listing = {
 	created: number;
 	/** When the transcript last grew; hosts on older builds omit it. */
 	active?: number;
+	/** The peer accepts canvas watches. Older hosts reject the field even when false. */
+	panels?: true;
 	/** Live channel-wide run projection; absent on older hosts, never authoritative. */
 	busy?: boolean;
 	plans?: Partial<PlanSummary> & { ready?: boolean };

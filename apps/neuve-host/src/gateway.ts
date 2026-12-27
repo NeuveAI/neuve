@@ -144,6 +144,7 @@ async function local(records = catalog.list()): Promise<Listing[]> {
 			id,
 			host: name,
 			name: channel,
+			panels: true,
 			prefix,
 			summary,
 			revision,
@@ -636,12 +637,12 @@ async function channelRequest(
 		return target.request(request.request, watch, trace);
 	}
 	const machine = !client.peer && peers.find(request.channel);
-	if (!machine) throw new Error("No reachable host runs that channel");
-	const listing = peers.listings().find((value) => value.id === request.channel)!;
-	if (!(await visible([listing])).length) {
+	if (!machine || !known) throw new Error("No reachable host runs that channel");
+	if (!(await visible([known])).length) {
 		throw new Error("You don't have access to this channel's project");
 	}
 	const target = await remote(client, machine.name);
+	if (request.request.op === "watch" && !known.panels) delete request.request.panels;
 	return target.channel(request.channel, request.request, watch, trace);
 }
 

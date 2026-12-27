@@ -212,6 +212,47 @@ async function setup(steps: Step[] = []) {
 	return at;
 }
 
+test("a peer receives canvas watches only when its listing advertises them", async () => {
+	const at = await setup();
+	const client = await connect(await host(at));
+	const { id } = catalog.create(at.project);
+	const own = await until(() => client.channels.find(row => row.id === id), "the local listing");
+	const peers = await import("../src/peers");
+	const { GatewayClient: Peer } = await import("../src/gateway-client");
+	const machine = { name: "box", address: "127.0.0.1", dns: "box", login: OWNER };
+	const current = { ...own, id: "current", host: machine.name };
+	const legacy = { ...current, id: "legacy" };
+	delete legacy.panels;
+	const server = Bun.serve({
+		hostname: "127.0.0.1", port: 0,
+		fetch(request, server) {
+			if (!server.upgrade(request)) return new Response(null, { status: 400 });
+		},
+		websocket: {
+			message(socket, raw) {
+				const command = JSON.parse(String(raw)) as import("../src/extension-protocol").HostEnvelope;
+				const value = command.op === "channel" ? command.request : [];
+				socket.send(JSON.stringify({ id: command.id, ok: true, value }));
+			},
+		},
+	});
+	const mocks = [
+		spyOn(peers, "find").mockReturnValue(machine),
+		spyOn(peers, "machine").mockReturnValue(machine),
+		spyOn(peers, "listings").mockReturnValue([current, legacy]),
+		spyOn(peers, "relay").mockImplementation(() => new Peer(`ws://127.0.0.1:${server.port}/ws`)),
+	];
+	try {
+		const watch = { op: "watch", chat: 1, typing: true, builds: true } as const;
+		expect(await client.channel("legacy", { ...watch, panels: true })).toEqual(watch);
+		expect(await client.channel("legacy", { ...watch, panels: false })).toEqual(watch);
+		expect(await client.channel("current", { ...watch, panels: true })).toEqual({ ...watch, panels: true });
+	} finally {
+		for (const mock of mocks) mock.mockRestore();
+		await server.stop(true);
+	}
+});
+
 test("a restored build lane gives the agent its draft without a stale recovery notice", async () => {
 	const at = await setup([
 		{ tool: "lane", args: { action: "start", name: "build-login" }, id: "start" },
