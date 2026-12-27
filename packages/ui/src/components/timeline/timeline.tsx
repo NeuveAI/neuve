@@ -13,6 +13,7 @@ import {
 	useMemo,
 	useRef,
 } from "react";
+import { atom, useAtom } from "jotai";
 import { useLocalAtom } from "../../hooks/use-local-atom";
 import type { AgentRole, Event } from "../../types";
 import { RoleAvatar } from "../agents/agents";
@@ -1340,7 +1341,8 @@ function useTimeline(
 	let [openGroups, setOpenGroups] = useLocalAtom(() => new Set<string>());
 	let [openWorking, setOpenWorking] = useLocalAtom(() => new Set<string>());
 	let [settlingWorking, setSettlingWorking] = useLocalAtom(() => new Set<string>());
-	let [hover, setHover] = useLocalAtom<string | null>(() => null);
+	// Not useLocalAtom: its synchronous render on scroll start would return a pinned view to its end.
+	let [hover, setHover] = useAtom(useMemo(() => atom<string | null>(null), []));
 	let held = useRef(false);
 	let [range, setRange] = useLocalAtom<ScrollViewRange | null>(() => null);
 	let scroll = useRef<ScrollViewHandle | null>(null);
