@@ -32,6 +32,7 @@ import { checkout, git, workLanes, worktreeClaims } from "./projects";
 import { isInactive, type HostRequest, type VmCleanup, type WorktreeCleanup } from "./extension-protocol";
 import { failure, log } from "./log";
 import { stopLaneWorkspaces } from "./lane-workspace";
+import { within } from "./within";
 import { assignedLanes, checkLocalWork, removeWorktree, prepareLaneFolder, selectedLane, worktreeInventory } from "./worktree-storage";
 
 export function parseModel(value: string): ModelRef {
@@ -188,23 +189,11 @@ export async function kill(id: string, author?: string): Promise<void> {
 	}
 	const connection = await Connection.running(id);
 	if (!connection) return;
-	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
-		await Promise.race([
-			(async () => {
-				await connection.request(body);
-				// The reply only confirms the abort; the worker closes sockets after storage and tools.
-				await connection.closed;
-			})(),
-			new Promise<never>((_, reject) => {
-				timer = setTimeout(
-					() => reject(new Error(`Channel ${id} did not close within 10 seconds`)),
-					10_000,
-				);
-			}),
-		]);
+		// The reply only confirms the abort. The socket closes after storage and tools.
+		const closed = connection.request(body).then(() => connection.closed);
+		await within(closed, 10, `Channel ${id} did not close`);
 	} finally {
-		clearTimeout(timer);
 		connection.close();
 	}
 }

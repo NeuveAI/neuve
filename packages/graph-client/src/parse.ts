@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { Data, Schema } from "effect";
+import { Data } from "effect";
+import { z } from "zod";
 
 import type {
   FullRevision,
@@ -8,6 +9,7 @@ import type {
   GraphCacheObservation,
   GraphCacheDeclaration,
   GraphStoreUsage,
+  GraphSnapshotPreparation,
   GraphSearchStats,
   GraphServiceStats,
   GraphDiagnostic,
@@ -30,26 +32,34 @@ import type {
 
 type JsonRecord = Readonly<Record<string, unknown>>;
 
-const digest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
-const preparedFields = {
+export const fullRevisionPattern = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+const nonEmptyPath = z.string().regex(/^[^\0]+$/);
+const prepared = z.object({
   policy_id: digest,
   producer_build_id: digest,
-  source: Schema.Struct({ common_dir: Schema.String, scope: Schema.String }),
-  external_policy_origin: Schema.Literal("serving-directory-captured"),
-  gitignore_origin: Schema.Literal("target-commit"),
+  source: z.object({ common_dir: z.string(), scope: z.string() }),
+  external_policy_origin: z.literal("serving-directory-captured"),
+  gitignore_origin: z.literal("target-commit"),
+});
+export const preparationSchemas = {
+  request: z.strictObject({
+    executable: nonEmptyPath,
+    repository: nonEmptyPath,
+    revision: z.string().regex(fullRevisionPattern),
+    expectedGeneration: digest.exactOptional(),
+  }),
+  receipt: z.discriminatedUnion("artifact_family", [
+    prepared.extend({
+      artifact_family: z.literal("syntax-generation"),
+      generation_id: digest,
+    }),
+    prepared.extend({
+      artifact_family: z.literal("search-snapshot"),
+      generation_id: z.never().exactOptional(),
+    }),
+  ]),
 };
-const PreparedRead = Schema.Union([
-  Schema.Struct({
-    ...preparedFields,
-    artifact_family: Schema.Literal("syntax-generation"),
-    generation_id: digest,
-  }),
-  Schema.Struct({
-    ...preparedFields,
-    artifact_family: Schema.Literal("search-snapshot"),
-    generation_id: Schema.optionalKey(Schema.Never),
-  }),
-]);
 
 export class PreparedReceiptError extends Data.TaggedError(
   "PreparedReceiptError",
@@ -64,20 +74,18 @@ export type PreparedQualification = Readonly<{
   producerBuildId: string;
 }>;
 
-export const parsePreparedRead = (
+const parsePreparedRead = (
   root: JsonRecord,
   profile: GraphProfile,
   expected: PreparedQualification,
 ): GraphPreparedRead => {
-  let value: typeof PreparedRead.Type;
-  try {
-    value = Schema.decodeUnknownSync(PreparedRead)(root.prepared_read);
-  } catch (cause) {
+  const parsed = preparationSchemas.receipt.safeParse(root.prepared_read);
+  if (!parsed.success)
     throw new PreparedReceiptError({
       message: "Invalid prepared receipt.",
-      cause,
+      cause: parsed.error,
     });
-  }
+  const value = parsed.data;
   if (
     value.producer_build_id !== expected.producerBuildId ||
     value.source.common_dir !== expected.commonDirectory ||
@@ -115,7 +123,7 @@ const graphProviderSymbolId = (value: string): GraphProviderSymbolId =>
 const isRecord = (value: unknown): value is JsonRecord =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-export const record = (value: unknown, label: string): JsonRecord => {
+const record = (value: unknown, label: string): JsonRecord => {
   if (!isRecord(value)) throw new Error(`${label} must be an object.`);
   return value;
 };
@@ -125,7 +133,7 @@ const required = (owner: JsonRecord, key: string, label: string): unknown => {
   return owner[key];
 };
 
-export const text = (owner: JsonRecord, key: string, label: string): string => {
+const text = (owner: JsonRecord, key: string, label: string): string => {
   const value = required(owner, key, label);
   if (typeof value !== "string" || value.length === 0) {
     throw new Error(`${label}.${key} must be a non-empty string.`);
@@ -247,78 +255,35 @@ const stringList = (
     return value;
   });
 
-const stringListRecord = (
+const valuesByName = <T>(
   owner: JsonRecord,
   key: string,
   label: string,
-): Readonly<Record<string, readonly string[]>> => {
-  const value = record(required(owner, key, label), `${label}.${key}`);
+  read: (owner: JsonRecord, key: string, label: string) => T,
+): Readonly<Record<string, T>> => {
+  const path = `${label}.${key}`;
+  const values = record(required(owner, key, label), path);
   return Object.fromEntries(
-    Object.entries(value).map(([name, item]) => {
-      if (!Array.isArray(item)) {
-        throw new Error(`${label}.${key}.${name} must be an array.`);
-      }
-      const values = item.map((entry, index) => {
-        if (typeof entry !== "string" || entry.length === 0) {
-          throw new Error(
-            `${label}.${key}.${name}[${index}] must be a non-empty string.`,
-          );
-        }
-        return entry;
-      });
-      return [name, values];
-    }),
+    Object.keys(values).map((name) => [name, read(values, name, path)]),
   );
 };
 
-const booleanRecord = (
-  owner: JsonRecord,
-  key: string,
-  label: string,
-): Readonly<Record<string, boolean>> => {
-  const value = record(required(owner, key, label), `${label}.${key}`);
-  return Object.fromEntries(
-    Object.entries(value).map(([name, item]) => {
-      if (typeof item !== "boolean") {
-        throw new Error(`${label}.${key}.${name} must be boolean.`);
-      }
-      return [name, item];
-    }),
-  );
-};
-
-const stringRecord = (
-  owner: JsonRecord,
-  key: string,
-  label: string,
-): Readonly<Record<string, string>> => {
-  const value = record(required(owner, key, label), `${label}.${key}`);
-  return Object.fromEntries(
-    Object.entries(value).map(([name, item]) => {
-      if (typeof item !== "string" || item.length === 0) {
-        throw new Error(`${label}.${key}.${name} must be a non-empty string.`);
-      }
-      return [name, item];
-    }),
-  );
-};
+export const isRelativeSourcePath = (value: string): boolean =>
+  !value.includes("\0") &&
+  !value.includes("\\") &&
+  value
+    .split("/")
+    .every((part) => part !== "" && part !== "." && part !== "..");
 
 const sourcePath = (value: string, label: string): SourcePath => {
-  if (
-    value.startsWith("/") ||
-    value.includes("\\") ||
-    value.includes("\0") ||
-    value
-      .split("/")
-      .some((part) => part.length === 0 || part === "." || part === "..")
-  ) {
+  if (!isRelativeSourcePath(value)) {
     throw new Error(`${label} must be a repository-relative source path.`);
   }
   return value as SourcePath;
 };
 
 export const fullRevision = (value: string, label: string): FullRevision => {
-  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value)) {
+  if (!fullRevisionPattern.test(value)) {
     throw new Error(`${label} must be a full lowercase Git object name.`);
   }
   return value as FullRevision;
@@ -418,7 +383,7 @@ export const parseVersion = (
     "build_identity",
     "Neuve Graph version",
   );
-  if (buildIdentity !== undefined && !/^[0-9a-f]{64}$/.test(buildIdentity)) {
+  if (buildIdentity !== undefined && !digest.safeParse(buildIdentity).success) {
     throw new Error(
       "Neuve Graph version.build_identity must be a lowercase SHA256 digest.",
     );
@@ -492,8 +457,8 @@ const parseSearchStats = (
 const parseServiceStats = (
   owner: JsonRecord,
   label: string,
-): GraphServiceStats | undefined => {
-  if (!("service" in owner)) return undefined;
+): Readonly<{ service?: GraphServiceStats }> => {
+  if (!("service" in owner)) return {};
   const at = `${label}.service`;
   const service = record(owner["service"], at);
   const parsed: {
@@ -527,7 +492,7 @@ const parseServiceStats = (
   if ("moved_up" in service) parsed.movedUp = boolean(service, "moved_up", at);
   if ("cpu_shared" in service)
     parsed.cpuShared = boolean(service, "cpu_shared", at);
-  return parsed;
+  return { service: parsed };
 };
 
 const nonNegativeNumber = (
@@ -536,49 +501,75 @@ const nonNegativeNumber = (
   label: string,
 ): number => {
   const value = number(owner, key, label);
-  if (!Number.isFinite(value) || value < 0)
+  if (value < 0)
     throw new Error(`${label}.${key} must be a non-negative number.`);
   return value;
 };
 
-export const parseRefresh = (
-  value: unknown,
-  expectedRepository: string,
-  expectedRevision: FullRevision,
-  expectedTree: FullRevision,
-  expectedVersion: string,
-): void => {
-  const label = "Neuve Graph cache refresh";
+const parseReceipt = (value: unknown, label: string) => {
   const root = record(value, label);
-  if (number(root, "format_version", label) !== 1) {
+  if (number(root, "format_version", label) !== 1)
     throw new Error(`${label}.format_version must be 1.`);
-  }
-  verifyProvenance(
-    root,
+  return root;
+};
+
+const parseSourceReceipt = (
+  value: unknown,
+  label: string,
+  repository: string,
+  revision: FullRevision,
+  tree: FullRevision,
+) => {
+  const root = parseReceipt(value, label);
+  verifyProvenance(root, label, repository, revision, tree);
+  return root;
+};
+
+type SnapshotTarget = Readonly<{
+  repository: string;
+  revision: FullRevision;
+  tree: FullRevision;
+  version: string;
+}>;
+
+const parseFullIndex = (
+  value: unknown,
+  label: string,
+  expected: SnapshotTarget,
+  target: "inspection" | "request",
+) => {
+  const root = parseSourceReceipt(
+    value,
     label,
-    expectedRepository,
-    expectedRevision,
-    expectedTree,
+    expected.repository,
+    expected.revision,
+    expected.tree,
   );
   if (
     text(root, "provider", label) !== "entire-graph" ||
-    text(root, "provider_version", label) !== expectedVersion ||
+    text(root, "provider_version", label) !== expected.version ||
     text(root, "profile", label) !== "full"
   ) {
     throw new Error(
-      `${label} provider, version and profile must match the inspection.`,
+      `${label} provider, version and profile must match the ${target}.`,
     );
   }
-  if (parseCache(root, label).status !== "miss") {
+  return { root, cache: parseCache(root, label) };
+};
+
+export const parseRefresh = (
+  value: unknown,
+  expected: SnapshotTarget,
+): void => {
+  const label = "Neuve Graph cache refresh";
+  const { cache } = parseFullIndex(value, label, expected, "inspection");
+  if (cache.status !== "miss") {
     throw new Error(`${label} must report a rebuilt snapshot.`);
   }
 };
 
 /** A bounded Graph store's `cache` block; a present malformed field is refused. */
-export const parseStoreUsage = (
-  value: unknown,
-  label: string,
-): GraphStoreUsage => {
+const parseStoreUsage = (value: unknown, label: string): GraphStoreUsage => {
   const usage = record(value, label);
   const families = record(usage["families"] ?? {}, `${label}.families`);
   const free = number(usage, "free_bytes", label);
@@ -612,9 +603,7 @@ export const parseCacheDeclaration = (
   expectedCommits: readonly string[],
 ): GraphCacheDeclaration => {
   const label = "Neuve Graph cache declaration";
-  const root = record(value, label);
-  if (number(root, "format_version", label) !== 1)
-    throw new Error(`${label}.format_version must be 1.`);
+  const root = parseReceipt(value, label);
   if (text(root, "action", label) !== "declare")
     throw new Error(`${label}.action must be declare.`);
   const declared = record(root["declared"], `${label}.declared`);
@@ -643,44 +632,10 @@ export const parseCacheDeclaration = (
  */
 export const parseSnapshotPreparation = (
   value: unknown,
-  expectedRepository: string,
-  expectedRevision: FullRevision,
-  expectedTree: FullRevision,
-  expectedVersion: string,
-): Readonly<{
-  cache: GraphCacheObservation;
-  store?: GraphStoreUsage;
-  service?: GraphServiceStats;
-  counts: Readonly<{
-    files: number | null;
-    symbols: number | null;
-    relations: number | null;
-    partialFailures: number | null;
-    completeness: string | null;
-  }>;
-}> => {
+  expected: SnapshotTarget,
+): Pick<GraphSnapshotPreparation, "cache" | "store" | "service" | "counts"> => {
   const label = "Neuve Graph snapshot preparation";
-  const root = record(value, label);
-  if (number(root, "format_version", label) !== 1) {
-    throw new Error(`${label}.format_version must be 1.`);
-  }
-  verifyProvenance(
-    root,
-    label,
-    expectedRepository,
-    expectedRevision,
-    expectedTree,
-  );
-  if (
-    text(root, "provider", label) !== "entire-graph" ||
-    text(root, "provider_version", label) !== expectedVersion ||
-    text(root, "profile", label) !== "full"
-  ) {
-    throw new Error(
-      `${label} provider, version and profile must match the request.`,
-    );
-  }
-  const cache = parseCache(root, label);
+  const { root, cache } = parseFullIndex(value, label, expected, "request");
   if (cache.status === "unreported") {
     throw new Error(
       `${label} must report whether the snapshot was reused or built.`,
@@ -689,13 +644,12 @@ export const parseSnapshotPreparation = (
   const counts = isRecord(root.counts) ? root.counts : {};
   const count = (key: string) =>
     key in counts ? nonNegativeInteger(counts, key, `${label}.counts`) : null;
-  const service = parseServiceStats(root, label);
   return {
     cache,
     ...("cache" in root
       ? { store: parseStoreUsage(root["cache"], `${label}.cache`) }
       : {}),
-    ...(service === undefined ? {} : { service }),
+    ...parseServiceStats(root, label),
     counts: {
       files: count("files"),
       symbols: count("symbols"),
@@ -709,14 +663,11 @@ export const parseSnapshotPreparation = (
 
 export const parsePreparation = (
   value: unknown,
-  expected: Readonly<{
-    repository: string;
-    revision: FullRevision;
-    tree: FullRevision;
-    version: string;
-    qualification: PreparedQualification;
-    generation?: string;
-  }>,
+  expected: SnapshotTarget &
+    Readonly<{
+      qualification: PreparedQualification;
+      generation?: string;
+    }>,
 ): Readonly<{
   root: JsonRecord;
   selection: GraphSyntaxGenerationSelection;
@@ -753,8 +704,7 @@ export const parsePreparation = (
     throw new PreparedReceiptError({
       message: "Preparation selection mismatch.",
     });
-  const service = parseServiceStats(root, label);
-  return { root, selection, ...(service === undefined ? {} : { service }) };
+  return { root, selection, ...parseServiceStats(root, label) };
 };
 
 export const parsePreparationAvailability = (
@@ -829,23 +779,20 @@ export const parsePreparationWork = (
 };
 
 export const parseCapabilities = (value: unknown): GraphCapabilities => {
-  const root = record(value, "Neuve Graph capabilities");
-  const schemaVersion = text(
-    root,
-    "schema_version",
-    "Neuve Graph capabilities",
-  );
+  const label = "Neuve Graph capabilities";
+  const root = record(value, label);
+  const schemaVersion = text(root, "schema_version", label);
   if (!/^1\.\d+$/.test(schemaVersion)) {
     throw new Error(
       "Neuve Graph capabilities.schema_version must be compatible with 1.x.",
     );
   }
-  if (text(root, "provider", "Neuve Graph capabilities") !== "entire-graph") {
+  if (text(root, "provider", label) !== "entire-graph") {
     throw new Error("Neuve Graph capabilities.provider must be entire-graph.");
   }
   const modes =
     "relation_selection_modes" in root
-      ? stringList(root, "relation_selection_modes", "Neuve Graph capabilities")
+      ? stringList(root, "relation_selection_modes", label)
       : [];
   const relationSelectionModes: ("exact" | "family")[] = [];
   for (const mode of modes) {
@@ -861,12 +808,12 @@ export const parseCapabilities = (value: unknown): GraphCapabilities => {
   }
   const relationFamilies =
     "relation_families" in root
-      ? stringListRecord(root, "relation_families", "Neuve Graph capabilities")
+      ? valuesByName(root, "relation_families", label, stringList)
       : {};
   const supportedRelations = stringList(
     root,
     "supported_relation_types",
-    "Neuve Graph capabilities",
+    label,
   );
   for (const [relation, members] of Object.entries(relationFamilies)) {
     if (
@@ -896,62 +843,42 @@ export const parseCapabilities = (value: unknown): GraphCapabilities => {
     supportedFileExtensions: stringList(
       root,
       "supported_file_extensions",
-      "Neuve Graph capabilities",
+      label,
     ),
-    supportedLanguages: stringList(
-      root,
-      "supported_languages",
-      "Neuve Graph capabilities",
-    ),
-    semanticLanguages: stringList(
-      root,
-      "semantic_languages",
-      "Neuve Graph capabilities",
-    ),
-    inventoryOnlyLanguages: stringList(
-      root,
-      "inventory_only_languages",
-      "Neuve Graph capabilities",
-    ),
-    supportedRelationTypes: stringList(
-      root,
-      "supported_relation_types",
-      "Neuve Graph capabilities",
-    ),
-    relationSupportByLanguage: stringListRecord(
+    supportedLanguages: stringList(root, "supported_languages", label),
+    semanticLanguages: stringList(root, "semantic_languages", label),
+    inventoryOnlyLanguages: stringList(root, "inventory_only_languages", label),
+    supportedRelationTypes: supportedRelations,
+    relationSupportByLanguage: valuesByName(
       root,
       "relation_support_by_language",
-      "Neuve Graph capabilities",
+      label,
+      stringList,
     ),
-    relationSupportByProfile: stringListRecord(
+    relationSupportByProfile: valuesByName(
       root,
       "relation_support_by_profile",
-      "Neuve Graph capabilities",
+      label,
+      stringList,
     ),
-    heuristicRelationTypes: stringList(
-      root,
-      "heuristic_relation_types",
-      "Neuve Graph capabilities",
-    ),
-    parserVersions: stringRecord(
-      root,
-      "parser_versions",
-      "Neuve Graph capabilities",
-    ),
+    heuristicRelationTypes: stringList(root, "heuristic_relation_types", label),
+    parserVersions: valuesByName(root, "parser_versions", label, text),
     unsupportedButDetectedLanguageHints: stringList(
       root,
       "unsupported_but_detected_language_hints",
-      "Neuve Graph capabilities",
+      label,
     ),
-    optionalLocalOnlyFeatures: booleanRecord(
+    optionalLocalOnlyFeatures: valuesByName(
       root,
       "optional_local_only_features",
-      "Neuve Graph capabilities",
+      label,
+      boolean,
     ),
-    featuresRequiringNetworkAccess: booleanRecord(
+    featuresRequiringNetworkAccess: valuesByName(
       root,
       "features_requiring_network_access",
-      "Neuve Graph capabilities",
+      label,
+      boolean,
     ),
   };
 };
@@ -964,13 +891,14 @@ export const parseCapabilities = (value: unknown): GraphCapabilities => {
 export const parseFeatureLanguages = (
   value: unknown,
 ): Readonly<Record<string, readonly string[]>> => {
-  const root = record(value, "Neuve Graph capabilities");
+  const label = "Neuve Graph capabilities";
+  const root = record(value, label);
   return "feature_languages" in root && root.feature_languages !== null
-    ? stringListRecord(root, "feature_languages", "Neuve Graph capabilities")
+    ? valuesByName(root, "feature_languages", label, stringList)
     : {};
 };
 
-export const verifyProvenance = (
+const verifyProvenance = (
   root: JsonRecord,
   label: string,
   expectedRepository: string,
@@ -1000,6 +928,44 @@ export const verifyProvenance = (
   }
 };
 
+const verifyProfile = (
+  root: JsonRecord,
+  label: string,
+  profile: GraphProfile,
+  qualification: PreparedQualification | undefined,
+) => {
+  if (text(root, "profile", label) === profile) return;
+  const message = `${label}.profile must match the requested profile.`;
+  if (qualification !== undefined) throw new PreparedReceiptError({ message });
+  throw new Error(message);
+};
+
+const readHealth = (root: JsonRecord, label: string) => {
+  const at = `${label}.completeness`;
+  const completeness = record(required(root, "completeness", label), at);
+  return record(required(completeness, "health", at), `${at}.health`);
+};
+
+const readDiagnostics = (root: JsonRecord, label: string) => ({
+  warnings: diagnostics(
+    optionalList(root, "warnings", label),
+    `${label}.warnings`,
+  ),
+  partialFailures: diagnostics(
+    list(root, "partial_failures", label),
+    `${label}.partial_failures`,
+  ),
+});
+
+const readQualification = (
+  root: JsonRecord,
+  profile: GraphProfile,
+  expected: PreparedQualification | undefined,
+): GraphReadQualification =>
+  expected === undefined
+    ? {}
+    : { profile, preparedRead: parsePreparedRead(root, profile, expected) };
+
 export const parseQuery = (
   value: unknown,
   expectedRepository: string,
@@ -1011,12 +977,8 @@ export const parseQuery = (
   preparedQualification?: PreparedQualification,
 ): GraphQueryObservation => {
   const label = "Neuve Graph query";
-  const root = record(value, label);
-  if (number(root, "format_version", label) !== 1) {
-    throw new Error(`${label}.format_version must be 1.`);
-  }
-  verifyProvenance(
-    root,
+  const root = parseSourceReceipt(
+    value,
     label,
     expectedRepository,
     expectedRevision,
@@ -1027,22 +989,8 @@ export const parseQuery = (
       `${label}.query does not match the unchanged requested question.`,
     );
   }
-  if (text(root, "profile", label) !== expectedProfile) {
-    if (preparedQualification !== undefined) {
-      throw new PreparedReceiptError({
-        message: `${label}.profile must match the requested profile.`,
-      });
-    }
-    throw new Error(`${label}.profile must match the requested profile.`);
-  }
-  const completeness = record(
-    required(root, "completeness", label),
-    `${label}.completeness`,
-  );
-  const health = record(
-    required(completeness, "health", `${label}.completeness`),
-    `${label}.completeness.health`,
-  );
+  verifyProfile(root, label, expectedProfile, preparedQualification);
+  const health = readHealth(root, label);
   const stats = record(required(root, "stats", label), `${label}.stats`);
   const containedStatus = optionalText(
     stats,
@@ -1270,27 +1218,17 @@ export const parseQuery = (
       `${label} contained callable status contradicts its counts.`,
     );
   }
-  const observation: Omit<GraphQueryObservation, "profile" | "preparedRead"> = {
+  return {
     coverage: text(health, "status", `${label}.completeness.health`),
     cache: parseCache(stats, `${label}.stats`),
     stats: parseSearchStats(stats, `${label}.stats`),
-    ...(() => {
-      const service = parseServiceStats(stats, `${label}.stats`);
-      return service === undefined ? {} : { service };
-    })(),
+    ...parseServiceStats(stats, `${label}.stats`),
     indexedFileCount:
       "files_indexed" in stats
         ? nonNegativeInteger(stats, "files_indexed", `${label}.stats`)
         : null,
     containedCallableCoverage: containedStatus ?? "unavailable",
-    warnings: diagnostics(
-      optionalList(root, "warnings", label),
-      `${label}.warnings`,
-    ),
-    partialFailures: diagnostics(
-      list(root, "partial_failures", label),
-      `${label}.partial_failures`,
-    ),
+    ...readDiagnostics(root, label),
     results,
     budget: {
       requestedTopK: requestedLimits.topK,
@@ -1323,23 +1261,13 @@ export const parseQuery = (
       ),
     },
     limitations: [],
-  };
-  if (preparedQualification === undefined) return observation;
-  return {
-    ...observation,
-    profile: expectedProfile,
-    preparedRead: parsePreparedRead(
-      root,
-      expectedProfile,
-      preparedQualification,
-    ),
+    ...readQualification(root, expectedProfile, preparedQualification),
   };
 };
 
 const endpoint = (value: unknown, label: string): GraphEndpoint => {
   const item = record(value, label);
-  const externalValue =
-    "external" in item ? boolean(item, "external", label) : false;
+  const externalValue = optionalBoolean(item, "external", label);
   const qualifiedName = optionalText(item, "qualified_name", label);
   const symbolKind = optionalText(item, "kind", label);
   const language = optionalText(item, "language", label);
@@ -1366,7 +1294,7 @@ const evidence = (value: unknown, label: string): GraphEvidence => {
   };
 };
 
-export type ParsedNeighborEnvelope = Readonly<{
+type ParsedNeighborEnvelope = Readonly<{
   cache: GraphCacheObservation;
   service?: GraphServiceStats;
   matches: readonly Readonly<{
@@ -1622,25 +1550,14 @@ export const parseNeighbors = (
   preparedQualification?: PreparedQualification,
 ): ParsedNeighborEnvelope => {
   const label = "Neuve Graph neighbors";
-  const root = record(value, label);
-  if (number(root, "format_version", label) !== 1) {
-    throw new Error(`${label}.format_version must be 1.`);
-  }
-  verifyProvenance(
-    root,
+  const root = parseSourceReceipt(
+    value,
     label,
     expectedRepository,
     expectedRevision,
     expectedTree,
   );
-  if (text(root, "profile", label) !== expectedProfile) {
-    if (preparedQualification !== undefined) {
-      throw new PreparedReceiptError({
-        message: `${label}.profile must match the requested profile.`,
-      });
-    }
-    throw new Error(`${label}.profile must match the requested profile.`);
-  }
+  verifyProfile(root, label, expectedProfile, preparedQualification);
   if (text(root, "query", label) !== expected.query) {
     throw new Error(`${label}.query does not match ${expected.query}.`);
   }
@@ -1726,10 +1643,11 @@ export const parseNeighbors = (
           "warning_codes" in edge
             ? stringList(edge, "warning_codes", edgeLabel)
             : [];
-        const evidenceDropped =
-          "evidence_dropped" in edge
-            ? nonNegativeInteger(edge, "evidence_dropped", edgeLabel)
-            : 0;
+        const evidenceDropped = optionalNonNegativeInteger(
+          edge,
+          "evidence_dropped",
+          edgeLabel,
+        );
         observations.push({
           direction,
           relation,
@@ -1751,14 +1669,7 @@ export const parseNeighbors = (
   const truncated = boolean(root, "truncated", label);
   let summary: ParsedProviderFrontierSummary | undefined;
   if (expected.summary === "frontier") {
-    const completeness = record(
-      required(root, "completeness", label),
-      `${label}.completeness`,
-    );
-    const health = record(
-      required(completeness, "health", `${label}.completeness`),
-      `${label}.completeness.health`,
-    );
+    const health = readHealth(root, label);
     summary = parseFrontierSummary(required(root, "summary", label), {
       ...expected,
       indexedCoverage: text(health, "status", `${label}.completeness.health`),
@@ -1767,45 +1678,24 @@ export const parseNeighbors = (
   } else if ("summary" in root) {
     throw new Error(`${label}.summary was not requested.`);
   }
-  const observation: Omit<ParsedNeighborEnvelope, "profile" | "preparedRead"> =
-    {
-      matches,
-      cache: parseCache(root, label),
-      ...(() => {
-        // The shared service's block, in the neighbor read's `stats` when the engine reports it.
-        const service =
-          "stats" in root
-            ? parseServiceStats(
-                record(root["stats"], `${label}.stats`),
-                `${label}.stats`,
-              )
-            : undefined;
-        return service === undefined ? {} : { service };
-      })(),
-      truncated,
-      focusMatchesTruncated: boolean(root, "focus_matches_truncated", label),
-      disambiguationRequired:
-        "disambiguation_required" in root
-          ? boolean(root, "disambiguation_required", label)
-          : false,
-      warnings: diagnostics(
-        optionalList(root, "warnings", label),
-        `${label}.warnings`,
-      ),
-      partialFailures: diagnostics(
-        list(root, "partial_failures", label),
-        `${label}.partial_failures`,
-      ),
-      ...(summary === undefined ? {} : { summary }),
-    };
-  if (preparedQualification === undefined) return observation;
   return {
-    ...observation,
-    profile: expectedProfile,
-    preparedRead: parsePreparedRead(
+    matches,
+    cache: parseCache(root, label),
+    ...("stats" in root
+      ? parseServiceStats(
+          record(root.stats, `${label}.stats`),
+          `${label}.stats`,
+        )
+      : {}),
+    truncated,
+    focusMatchesTruncated: boolean(root, "focus_matches_truncated", label),
+    disambiguationRequired: optionalBoolean(
       root,
-      expectedProfile,
-      preparedQualification,
+      "disambiguation_required",
+      label,
     ),
+    ...readDiagnostics(root, label),
+    ...(summary === undefined ? {} : { summary }),
+    ...readQualification(root, expectedProfile, preparedQualification),
   };
 };

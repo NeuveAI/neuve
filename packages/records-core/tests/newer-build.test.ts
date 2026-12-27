@@ -183,9 +183,12 @@ test("main reads, checks, rebuilds and migrates a store a newer build also wrote
         const newer = yield* JobQueue.newerJob({
           dedupeKey: `review.run:${store.waiting.payload.runKey}:0`,
         });
-        const inspected = Option.isSome(newer)
-          ? yield* q.inspect(newer.value.seq)
-          : Option.none();
+        const row = Option.getOrThrow(newer);
+        const inspected = yield* q.inspect(row.seq);
+        expect(yield* JobQueue.inspectAny(row.seq)).toEqual({
+          ...row,
+          retired: false,
+        });
         const recovered = yield* q.recoverStalled;
         return { listed, newer, inspected, recovered };
       }),

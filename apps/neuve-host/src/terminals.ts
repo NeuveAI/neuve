@@ -2,6 +2,7 @@ import { request } from "./client";
 import { config } from "./host-config";
 import { log } from "./log";
 import type { ChannelInfo, TerminalFrame, TerminalOpened, TerminalShell } from "./protocol";
+import { within } from "./within";
 
 /** Replayed on reattach so a reopened tab shows where the shell left off. */
 const SCROLLBACK = 256 * 1024;
@@ -196,18 +197,5 @@ export function closeChannel(channel: string): number {
 export async function closeAll(): Promise<void> {
 	const running = [...terminals.values()];
 	for (const terminal of running) close(terminal.id);
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	try {
-		await Promise.race([
-			Promise.all(running.map((terminal) => terminal.process.exited)),
-			new Promise<never>((_, reject) => {
-				timer = setTimeout(
-					() => reject(new Error("Some terminal shells did not exit within 10 seconds")),
-					10_000,
-				);
-			}),
-		]);
-	} finally {
-		clearTimeout(timer);
-	}
+	await within(Promise.all(running.map((terminal) => terminal.process.exited)), 10, "Some terminal shells did not exit");
 }

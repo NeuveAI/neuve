@@ -25,7 +25,7 @@ import { setPriority, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { kill as signalProcess } from "node:process";
 import { setImmediate } from "node:timers/promises";
-import { Data, Effect, Schema } from "effect";
+import { Data, Effect } from "effect";
 import {
   GraphSymbolsError,
   readSymbolBatches,
@@ -143,7 +143,6 @@ import type {
   GraphCommandStage,
   GraphCommandUsage,
   GraphEndpoint,
-  GraphEvidence,
   GraphFrontierSummary,
   GraphInspection,
   GraphInspectionEvidence,
@@ -169,7 +168,10 @@ import type {
 import {
   PreparedReceiptError,
   type PreparedQualification,
+  preparationSchemas,
   fullRevision,
+  fullRevisionPattern,
+  isRelativeSourcePath,
   parseCapabilities,
   parseFeatureLanguages,
   parseJson,
@@ -695,7 +697,7 @@ const command = async (
       }
       parts.push(part);
     }
-    return new Uint8Array(Buffer.concat(parts)).buffer;
+    return Bun.concatArrayBuffers(parts);
   };
   try {
     [stdoutBuffer, stderr, exitCode] = await Promise.all([
@@ -749,11 +751,6 @@ const command = async (
 const STREAM_STDERR_TAIL_BYTES = 64 * 1024;
 /** Lines a streamed command hands over between two yields to the event loop. */
 const STREAM_YIELD_LINES = 128;
-
-const concatenated = (parts: readonly Uint8Array[]): Uint8Array =>
-  parts.length === 1 && parts[0] !== undefined
-    ? parts[0]
-    : new Uint8Array(Buffer.concat(parts));
 
 /**
  * Runs one command and hands its stdout to `onLine` line by line as it arrives, never holding the
@@ -813,7 +810,7 @@ const streamCommand = async (
       ) {
         const piece = chunk.subarray(start, end);
         bound(pendingBytes + piece.byteLength, pending[0] ?? piece);
-        emit(pendingBytes === 0 ? piece : concatenated([...pending, piece]));
+        emit(pendingBytes === 0 ? piece : Buffer.concat([...pending, piece]));
         pending = [];
         pendingBytes = 0;
         start = end + 1;
@@ -832,7 +829,7 @@ const streamCommand = async (
     }
     signal?.throwIfAborted();
     // A last line with no line ending is still a line.
-    if (pendingBytes > 0) emit(concatenated(pending));
+    if (pendingBytes > 0) emit(Buffer.concat(pending));
   };
   const readTail = async (stream: ReadableStream<Uint8Array>) => {
     const parts: Uint8Array[] = [];
@@ -844,7 +841,7 @@ const streamCommand = async (
         size -= parts.shift()?.byteLength ?? 0;
       }
     }
-    return new TextDecoder().decode(concatenated(parts));
+    return new TextDecoder().decode(Buffer.concat(parts));
   };
   let stderr = "";
   let exitCode = -1;
@@ -909,6 +906,9 @@ const successfulOutput = (
 const successfulText = (receipt: GraphCommandReceipt, label: string): string =>
   successfulOutput(receipt, label).trim();
 
+const configuredExecutable = (path: string, cwd: string) =>
+  path.includes("/") ? resolve(cwd, path) : Bun.which(path);
+
 const executableDigest = async (path: string): Promise<string> => {
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(path)) hash.update(chunk);
@@ -955,6 +955,21 @@ type ProviderFacts = {
   readonly capabilities: ReturnType<typeof parseCapabilities>;
   readonly featureLanguages: ReturnType<typeof parseFeatureLanguages>;
 };
+const providerObservation = (
+  sha256: string,
+  version: ProviderFacts["version"],
+  capabilities: GraphCapabilities,
+): GraphProviderObservation => ({
+  name: version.provider,
+  version: version.version,
+  identityRevision: version.identityRevision,
+  executable: {
+    sha256,
+    buildIdentity: version.buildIdentity === null ? "unreported" : "verified",
+  },
+  capabilities,
+});
+
 const providerFacts = new Map<string, ProviderFacts>();
 const providerFactsWork = new SharedWork<ProviderFacts>();
 
@@ -1021,6 +1036,8 @@ const touchCopy = async (path: string): Promise<boolean> => {
   }
 };
 
+type ExecutableCopy = Readonly<{ executable: string; sha256: string }>;
+
 /**
  * The engine's private copy for inspections: `<cacheDirectory>/executables/<sha256>/<name>`,
  * owner-only and read-only, made once per engine build by copying to a temporary name and renaming
@@ -1036,7 +1053,7 @@ const stableExecutableCopy = async (
   configured: string,
   cacheDirectory: string,
   remember: boolean,
-): Promise<Readonly<{ executable: string; sha256: string }>> => {
+): Promise<ExecutableCopy> => {
   const digestOf = remember ? rememberedDigest : executableDigest;
   const sha256 = await digestOf(configured);
   const directory = join(cacheDirectory, "executables", sha256);
@@ -1132,16 +1149,14 @@ export type GraphPreparationRun = Omit<
     ) => void;
   }>;
 
-const PreparationInput = Schema.Struct({
-  executable: Schema.NonEmptyString.check(Schema.isPattern(/^[^\0]+$/)),
-  repository: Schema.NonEmptyString.check(Schema.isPattern(/^[^\0]+$/)),
-  revision: Schema.String.check(
-    Schema.isPattern(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
-  ),
-  expectedGeneration: Schema.optionalKey(
-    Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
-  ),
-});
+const checkPreparationEvidence = (recorder: Recorder, message: string) => {
+  if (recorder.failures.length !== 0)
+    throw new GraphPreparationError({
+      reason: "observer",
+      message,
+      cause: new AggregateError(recorder.failures),
+    });
+};
 
 const preparationBoundary = async (
   input: GraphPreparationRequest & Readonly<{ expectedGeneration?: string }>,
@@ -1149,11 +1164,9 @@ const preparationBoundary = async (
   signal: AbortSignal,
   operation: "plan" | "prepare",
 ): Promise<GraphPreparationPlan | GraphGenerationPreparation> => {
-  let request: typeof PreparationInput.Type;
+  let request: typeof input;
   try {
-    request = Schema.decodeUnknownSync(PreparationInput, {
-      onExcessProperty: "error",
-    })(input);
+    request = preparationSchemas.request.parse(input);
     if (operation === "prepare" && request.expectedGeneration === undefined)
       throw new Error("Expected generation required.");
   } catch (cause) {
@@ -1244,9 +1257,7 @@ const preparationBoundary = async (
     /\/$/,
     "",
   );
-  const configured = request.executable.includes("/")
-    ? resolve(repository, request.executable)
-    : Bun.which(request.executable);
+  const configured = configuredExecutable(request.executable, repository);
   if (configured === null)
     throw new GraphPreparationError({
       reason: "command",
@@ -1254,35 +1265,17 @@ const preparationBoundary = async (
     });
   // The build's one copy, not a temporary one: the shared service runs the index in its
   // preparation lane, and is one per executable path.
-  const { executable, sha256 } = await stableExecutableCopy(
+  const copy = await stableExecutableCopy(
     configured,
     recorder.cacheDirectory,
     run.reuseIdentity === true,
   );
-  const version = parseVersion(
-    await graphCommand(
-      executable,
-      ["version", "--json"],
-      repository,
-      "version",
-      recorder,
-      "Graph preparation version",
-    ),
-  );
-  if (version.buildIdentity !== null && version.buildIdentity !== sha256)
-    throw new GraphPreparationError({
-      reason: "invalid-receipt",
-      message: "Graph preparation executable identity mismatch.",
-    });
-  const capabilities = parseCapabilities(
-    await graphCommand(
-      executable,
-      ["capabilities", "--json"],
-      repository,
-      "capabilities",
-      recorder,
-      "Graph preparation capabilities",
-    ),
+  const { executable, sha256 } = copy;
+  const { version, capabilities } = await readProvider(
+    copy,
+    repository,
+    recorder,
+    "prepare",
   );
   if (
     capabilities.optionalLocalOnlyFeatures.incremental_preparation_plan !== true
@@ -1291,12 +1284,10 @@ const preparationBoundary = async (
       reason: "unsupported-provider",
       message: "Graph provider does not declare incremental preparation plans.",
     });
-  if (recorder.failures.length !== 0)
-    throw new GraphPreparationError({
-      reason: "observer",
-      message: "Graph preparation evidence recording failed before dispatch.",
-      cause: new AggregateError(recorder.failures),
-    });
+  checkPreparationEvidence(
+    recorder,
+    "Graph preparation evidence recording failed before dispatch.",
+  );
   await recheckLocalGitRead(qualifiedGit, gitEvidence);
   const receipt = await command(
     [
@@ -1351,19 +1342,7 @@ const preparationBoundary = async (
       },
     );
     const common = {
-      provider: {
-        name: version.provider,
-        version: version.version,
-        identityRevision: version.identityRevision,
-        executable: {
-          sha256,
-          buildIdentity:
-            version.buildIdentity === null
-              ? ("unreported" as const)
-              : ("verified" as const),
-        },
-        capabilities,
-      },
+      provider: providerObservation(sha256, version, capabilities),
       source: { repository, revision, tree },
       profile: "syntax-only" as const,
       selection: parsed.selection,
@@ -1391,12 +1370,10 @@ const preparationBoundary = async (
       reason: "invalid-receipt",
       message: "Frozen Graph preparation executable changed during invocation.",
     });
-  if (recorder.failures.length !== 0)
-    throw new GraphPreparationError({
-      reason: "observer",
-      message: "Graph preparation evidence recording failed.",
-      cause: new AggregateError(recorder.failures),
-    });
+  checkPreparationEvidence(
+    recorder,
+    "Graph preparation evidence recording failed.",
+  );
   return result;
 };
 
@@ -1491,9 +1468,7 @@ const freezeExecutable = async (
   recorder: Recorder,
   reuseIdentity = false,
 ): Promise<FrozenExecutable> => {
-  const configured = configuredPath.includes("/")
-    ? resolve(cwd, configuredPath)
-    : Bun.which(configuredPath);
+  const configured = configuredExecutable(configuredPath, cwd);
   if (configured === null)
     throw new GraphPreparationError({
       reason: "command",
@@ -1521,62 +1496,101 @@ const freezeExecutable = async (
   );
 };
 
+const readProvider = async (
+  { executable, sha256 }: ExecutableCopy,
+  cwd: string,
+  recorder: Recorder,
+  operation: "prepare" | "qualify" | "inspect",
+) => {
+  const label = {
+    prepare: "Graph preparation",
+    qualify: "Graph",
+    inspect: "Neuve Graph",
+  }[operation];
+  const output = await graphCommand(
+    executable,
+    ["version", "--json"],
+    cwd,
+    "version",
+    recorder,
+    `${label} version`,
+  ).catch((cause: unknown) => {
+    if (
+      operation !== "inspect" ||
+      recorder.signal?.aborted ||
+      !(cause instanceof Error) ||
+      cause.name === "AbortError"
+    )
+      throw cause;
+    const spawnFailed =
+      recorder.evidence.spawnProcess === undefined &&
+      "code" in cause &&
+      ["ENOENT", "EACCES", "ENOEXEC", "EPERM"].includes(String(cause.code));
+    if (!(cause instanceof CommandExited) && !spawnFailed) throw cause;
+    throw new GraphEngineUnavailable({
+      message: `The Graph engine could not run: ${cause.message.replace(/\.$/, "")}. Run neuve doctor to see how to fix it.`,
+      cause,
+    });
+  });
+  const version = parseVersion(output);
+  if (version.buildIdentity !== null && version.buildIdentity !== sha256) {
+    if (operation === "inspect")
+      throw new Error(
+        "Neuve Graph build identity does not match the frozen executable.",
+      );
+    throw new GraphPreparationError({
+      reason: "invalid-receipt",
+      message: `${label} executable identity mismatch.`,
+    });
+  }
+  const declared = await graphCommand(
+    executable,
+    ["capabilities", "--json"],
+    cwd,
+    "capabilities",
+    recorder,
+    `${label} capabilities`,
+  );
+  return { version, capabilities: parseCapabilities(declared), declared };
+};
+
+const readProviderFacts = async (
+  copy: ExecutableCopy,
+  cwd: string,
+  recorder: Recorder,
+  operation: "qualify" | "inspect",
+): Promise<ProviderFacts> => {
+  const { version, capabilities, declared } = await readProvider(
+    copy,
+    cwd,
+    recorder,
+    operation,
+  );
+  return {
+    version,
+    capabilities,
+    featureLanguages: parseFeatureLanguages(declared),
+  };
+};
+
 /** Qualifies an already verified copy without repeating executable I/O. */
 const qualifyExecutable = async (
-  { executable, sha256 }: Readonly<{ executable: string; sha256: string }>,
+  copy: ExecutableCopy,
   cwd: string,
   recorder: Recorder,
   reuseIdentity: boolean,
 ): Promise<FrozenExecutable> => {
-  const knownProvider = reuseIdentity ? providerFacts.get(sha256) : undefined;
-  const version =
-    knownProvider?.version ??
-    parseVersion(
-      await graphCommand(
-        executable,
-        ["version", "--json"],
-        cwd,
-        "version",
-        recorder,
-        "Graph version",
-      ),
-    );
-  if (version.buildIdentity !== null && version.buildIdentity !== sha256)
-    throw new GraphPreparationError({
-      reason: "invalid-receipt",
-      message: "Graph executable identity mismatch.",
-    });
-  const declared =
-    knownProvider === undefined
-      ? await graphCommand(
-          executable,
-          ["capabilities", "--json"],
-          cwd,
-          "capabilities",
-          recorder,
-          "Graph capabilities",
-        )
-      : undefined;
-  const capabilities =
-    knownProvider?.capabilities ?? parseCapabilities(declared);
-  const featureLanguages =
-    knownProvider?.featureLanguages ?? parseFeatureLanguages(declared);
-  if (reuseIdentity)
-    providerFacts.set(sha256, { version, capabilities, featureLanguages });
+  const { executable, sha256 } = copy;
+  let facts = reuseIdentity ? providerFacts.get(sha256) : undefined;
+  if (facts === undefined) {
+    facts = await readProviderFacts(copy, cwd, recorder, "qualify");
+    if (reuseIdentity) providerFacts.set(sha256, facts);
+  }
+  const { version, capabilities, featureLanguages } = facts;
   return {
     executable,
     featureLanguages,
-    provider: {
-      name: version.provider,
-      version: version.version,
-      identityRevision: version.identityRevision,
-      executable: {
-        sha256,
-        buildIdentity:
-          version.buildIdentity === null ? "unreported" : "verified",
-      },
-      capabilities,
-    },
+    provider: providerObservation(sha256, version, capabilities),
     digest: () => executableDigest(executable),
   };
 };
@@ -1613,9 +1627,7 @@ export const readGraphSymbols = async (
   let temporaryRoot: string | undefined;
   try {
     signal.throwIfAborted();
-    const configured = input.executable.includes("/")
-      ? resolve(input.executable)
-      : Bun.which(input.executable);
+    const configured = configuredExecutable(input.executable, process.cwd());
     if (configured === null || !(await Bun.file(configured).exists()))
       throw new GraphSymbolsError({
         reason: "executable-unavailable",
@@ -1786,7 +1798,7 @@ export const readGraphSnapshot = async (
 ): Promise<GraphSnapshotCoverage> => {
   const deadlineMs = request.deadlineMs ?? GRAPH_SNAPSHOT_DEADLINE_MS;
   if (
-    !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(request.revision) ||
+    !fullRevisionPattern.test(request.revision) ||
     request.profile !== "full" ||
     !Number.isFinite(deadlineMs) ||
     deadlineMs <= 0 ||
@@ -1807,9 +1819,7 @@ export const readGraphSnapshot = async (
   ]);
   try {
     signal.throwIfAborted();
-    const configured = request.executable.includes("/")
-      ? resolve(request.executable)
-      : Bun.which(request.executable);
+    const configured = configuredExecutable(request.executable, process.cwd());
     if (configured === null || !(await Bun.file(configured).exists()))
       throw new GraphSnapshotError({
         reason: "executable-unavailable",
@@ -1973,12 +1983,10 @@ export const observeGraphProvider = (
           recorder,
           run.reuseIdentity === true,
         );
-        if (recorder.failures.length !== 0)
-          throw new GraphPreparationError({
-            reason: "observer",
-            message: "Graph provider evidence recording failed.",
-            cause: new AggregateError(recorder.failures),
-          });
+        checkPreparationEvidence(
+          recorder,
+          "Graph provider evidence recording failed.",
+        );
         return frozen.provider;
       } finally {
         await rm(temporaryRoot, { recursive: true, force: true });
@@ -2001,7 +2009,7 @@ export const prepareGraphSnapshot = (
 ) =>
   Effect.tryPromise({
     try: async (signal): Promise<GraphSnapshotPreparation> => {
-      if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(request.revision))
+      if (!fullRevisionPattern.test(request.revision))
         throw new GraphPreparationError({
           reason: "input",
           message:
@@ -2105,13 +2113,12 @@ export const prepareGraphSnapshot = (
       );
       let parsed: ReturnType<typeof parseSnapshotPreparation>;
       try {
-        parsed = parseSnapshotPreparation(
-          receipt,
+        parsed = parseSnapshotPreparation(receipt, {
           repository,
           revision,
           tree,
-          frozen.provider.version,
-        );
+          version: frozen.provider.version,
+        });
       } catch (cause) {
         throw new GraphPreparationError({
           reason: "invalid-receipt",
@@ -2137,20 +2144,15 @@ export const prepareGraphSnapshot = (
           reason: "invalid-receipt",
           message: "Frozen Graph executable changed during preparation.",
         });
-      if (recorder.failures.length !== 0)
-        throw new GraphPreparationError({
-          reason: "observer",
-          message: "Graph snapshot evidence recording failed.",
-          cause: new AggregateError(recorder.failures),
-        });
+      checkPreparationEvidence(
+        recorder,
+        "Graph snapshot evidence recording failed.",
+      );
       return {
         provider: frozen.provider,
         source: { repository, revision, tree },
         profile: "full",
-        cache: parsed.cache,
-        ...(parsed.store === undefined ? {} : { store: parsed.store }),
-        ...(parsed.service === undefined ? {} : { service: parsed.service }),
-        counts: parsed.counts,
+        ...parsed,
       };
     },
     catch: (cause) =>
@@ -2173,11 +2175,7 @@ export const declareGraphCache = (
 ) =>
   Effect.tryPromise({
     try: async (signal): Promise<GraphCacheDeclaration> => {
-      if (
-        !request.commits.every((commit) =>
-          /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit),
-        )
-      )
+      if (!request.commits.every((commit) => fullRevisionPattern.test(commit)))
         throw new GraphPreparationError({
           reason: "input",
           message: "Cache declaration requires exact lowercase commit OIDs.",
@@ -2195,9 +2193,7 @@ export const declareGraphCache = (
         profile: "full",
         preparedState: {},
       };
-      const configured = request.executable.includes("/")
-        ? resolve(repository, request.executable)
-        : Bun.which(request.executable);
+      const configured = configuredExecutable(request.executable, repository);
       if (configured === null)
         throw new Error("Neuve Graph executable could not be resolved.");
       const { executable } = await stableExecutableCopy(
@@ -2223,12 +2219,10 @@ export const declareGraphCache = (
         "cache_declare",
         recorder,
       );
-      if (recorder.failures.length !== 0)
-        throw new GraphPreparationError({
-          reason: "observer",
-          message: "Graph cache declaration evidence recording failed.",
-          cause: new AggregateError(recorder.failures),
-        });
+      checkPreparationEvidence(
+        recorder,
+        "Graph cache declaration evidence recording failed.",
+      );
       const label = "Neuve Graph cache declaration";
       try {
         return parseCacheDeclaration(
@@ -2302,12 +2296,7 @@ const validateRequest = (request: GraphInspectionRequest): void => {
     }
     if (
       relationship.focus.path !== undefined &&
-      (relationship.focus.path.startsWith("/") ||
-        relationship.focus.path.includes("\\") ||
-        relationship.focus.path.includes("\0") ||
-        relationship.focus.path
-          .split("/")
-          .some((part) => part.length === 0 || part === "." || part === ".."))
+      !isRelativeSourcePath(relationship.focus.path)
     ) {
       throw new Error(
         `relationship ${relationship.id} focus.path must be repository-relative.`,
@@ -2474,48 +2463,6 @@ const graphCommand = async (
   }
   return parseJson(successfulText(receipt, label), label);
 };
-
-const neighborArgs = (
-  view: string,
-  request: GraphRelationshipRequest,
-  symbol: string,
-  includeSelector: boolean,
-  includeSummary: boolean,
-  profile: GraphProfile,
-  revision: FullRevision,
-  prepared: boolean,
-): readonly string[] => [
-  "neighbors",
-  "--repo",
-  view,
-  ...(prepared ? ["--commit", revision] : ["--head"]),
-  "--profile",
-  profile,
-  "--format",
-  "json",
-  "--symbol",
-  symbol,
-  ...(includeSelector && request.focus.path !== undefined
-    ? ["--file", request.focus.path]
-    : []),
-  ...(includeSelector && request.focus.line !== undefined
-    ? ["--line", String(request.focus.line)]
-    : []),
-  ...(includeSelector && request.focus.symbolKind !== undefined
-    ? ["--kind", request.focus.symbolKind]
-    : []),
-  "--relation",
-  request.relation,
-  "--selection",
-  request.selection,
-  "--direction",
-  request.direction,
-  "--depth",
-  "1",
-  "--limit",
-  String(request.limit),
-  ...(includeSummary ? ["--summary", "frontier"] : []),
-];
 
 const locationPath = (location: GraphLocation): SourcePath | undefined =>
   location.kind === "absent" ? undefined : location.path;
@@ -2702,38 +2649,6 @@ const createQualifier = (
   };
 };
 
-const qualifyEndpoint = async (
-  qualifier: Qualifier,
-  endpoint: GraphEndpoint,
-  label: string,
-  owner: `relationship:${string}`,
-): Promise<void> => qualifier.location(endpoint.location, label, owner);
-
-const qualifyEvidence = async (
-  qualifier: Qualifier,
-  evidence: GraphEvidence,
-  label: string,
-  owner: `relationship:${string}`,
-): Promise<void> => qualifier.location(evidence.location, label, owner);
-
-const qualifyRelation = async (
-  qualifier: Qualifier,
-  relation: GraphRelationObservation,
-  label: string,
-  owner: `relationship:${string}`,
-): Promise<void> => {
-  await qualifyEndpoint(qualifier, relation.from, `${label}.from`, owner);
-  await qualifyEndpoint(qualifier, relation.to, `${label}.to`, owner);
-  for (const [index, evidence] of relation.evidence.entries()) {
-    await qualifyEvidence(
-      qualifier,
-      evidence,
-      `${label}.evidence[${index}]`,
-      owner,
-    );
-  }
-};
-
 const queryLimitations = (
   query: GraphQueryObservation,
   capabilities: GraphCapabilities,
@@ -2751,40 +2666,33 @@ const queryLimitations = (
   );
 
 const relationshipLimitations = (
-  relationship: GraphRelationshipObservation,
+  focus: GraphEndpoint,
+  observations: readonly GraphRelationObservation[],
   capabilities: GraphCapabilities,
   requestedRelation: string,
-): readonly GraphCapabilityLimitation[] => {
-  const endpoints = relationship.observations.flatMap(
-    ({ from, to, relation }) => [
-      { endpoint: from, subject: "relationship_focus" as const, relation },
-      { endpoint: to, subject: "relationship_endpoint" as const, relation },
-    ],
-  );
-  if (relationship.focus.kind === "resolved") {
-    endpoints.push({
-      endpoint: relationship.focus.symbol,
-      subject: "relationship_focus",
-      relation: requestedRelation,
-    });
-  }
-  return unique(
-    endpoints.flatMap(({ endpoint, subject, relation }) =>
-      languageLimitations(capabilities, endpoint.language, subject, relation),
+): readonly GraphCapabilityLimitation[] =>
+  unique([
+    ...observations.flatMap(({ from, to, relation }) => [
+      ...languageLimitations(
+        capabilities,
+        from.language,
+        "relationship_focus",
+        relation,
+      ),
+      ...languageLimitations(
+        capabilities,
+        to.language,
+        "relationship_endpoint",
+        relation,
+      ),
+    ]),
+    ...languageLimitations(
+      capabilities,
+      focus.language,
+      "relationship_focus",
+      requestedRelation,
     ),
-  );
-};
-
-const unresolvedFrontier = (
-  request: GraphRelationshipRequest,
-):
-  | Readonly<{ summary?: never }>
-  | Readonly<{
-      summary: Readonly<{ kind: "unresolved_focus" }>;
-    }> =>
-  request.summary === "frontier"
-    ? { summary: { kind: "unresolved_focus" } }
-    : {};
+  ]);
 
 const validateObservedFrontier = (
   summary: GraphFrontierSummary,
@@ -2846,6 +2754,9 @@ const validateObservedFrontier = (
   return summary;
 };
 
+const frontierSummary = (summary: GraphFrontierSummary | undefined) =>
+  summary === undefined ? {} : { summary };
+
 const inspectRelationship = async (
   request: GraphRelationshipRequest,
   input: Readonly<{
@@ -2859,239 +2770,206 @@ const inspectRelationship = async (
     capabilities: GraphCapabilities;
   }>,
 ): Promise<GraphRelationshipObservation> => {
-  requirePreparedSupport(input.recorder, input.capabilities);
-  const qualificationOwner: `relationship:${string}` = `relationship:${request.id}`;
+  const {
+    executable,
+    view,
+    revision,
+    tree,
+    cwd,
+    recorder,
+    qualifier,
+    capabilities,
+  } = input;
+  requirePreparedSupport(recorder, capabilities);
+  const supported =
+    capabilities.relationSupportByProfile[recorder.profile] ?? [];
   if (
-    !input.capabilities.supportedRelationTypes.includes(request.relation) ||
-    !(
-      input.capabilities.relationSupportByProfile[input.recorder.profile] ?? []
-    ).includes(request.relation)
-  ) {
+    !capabilities.supportedRelationTypes.includes(request.relation) ||
+    !supported.includes(request.relation)
+  )
     throw new Error(
       `Neuve Graph does not declare ${request.relation} support in the requested profile.`,
     );
-  }
-  const expectedRelation = {
-    relation: request.relation,
-    selection: request.selection,
-    selectedRelations:
-      request.selection === "exact"
-        ? [request.relation]
-        : (input.capabilities.relationFamilies[request.relation] ?? []),
-    direction: request.direction,
-  };
+  const { relation, selection, direction } = request;
+  const selectedRelations =
+    selection === "exact"
+      ? [relation]
+      : (capabilities.relationFamilies[relation] ?? []);
   if (
-    expectedRelation.selectedRelations.length === 0 ||
-    expectedRelation.selectedRelations.some(
-      (relation) =>
-        !(
-          input.capabilities.relationSupportByProfile[input.recorder.profile] ??
-          []
-        ).includes(relation),
-    )
+    !selectedRelations.length ||
+    selectedRelations.some((name) => !supported.includes(name))
   )
     throw new Error(
       "Neuve Graph does not declare every selected relation in the requested profile.",
     );
-  const resolution = parseNeighbors(
-    await graphCommand(
-      input.executable,
-      neighborArgs(
-        input.view,
-        request,
-        request.focus.name,
-        true,
-        false,
-        input.recorder.profile,
-        input.revision,
-        input.recorder.preparedOnly,
-      ),
-      input.cwd,
-      `relationship:${request.id}:resolution`,
-      input.recorder,
-      `Neuve Graph relationship ${request.id} resolution`,
-    ),
-    input.view,
-    input.revision,
-    input.tree,
-    {
-      ...expectedRelation,
-      query: request.focus.name,
-      ...(request.focus.path === undefined ? {} : { file: request.focus.path }),
-      ...(request.focus.line === undefined ? {} : { line: request.focus.line }),
-    },
-    input.recorder.profile,
-    input.recorder.preparedQualification,
-  );
-  confirmPreparedRead(
-    input.recorder,
-    resolution.cache,
-    resolution.preparedRead,
-  );
+  const frontierSupported =
+    capabilities.optionalLocalOnlyFeatures.neighbor_frontier_summary === true;
+  const owner = `relationship:${request.id}` as const;
+  const label = `Neuve Graph relationship ${request.id}`;
+  // Only resolution takes a selector. A frontier belongs to the stable symbol's observations.
+  const neighbors = async (
+    stage: "resolution" | "observation",
+    query: string,
+  ) => {
+    const selector = stage === "resolution" ? request.focus : undefined;
+    const summary =
+      stage === "observation" && frontierSupported
+        ? request.summary
+        : undefined;
+    const raw = await graphCommand(
+      executable,
+      [
+        "neighbors",
+        "--repo",
+        view,
+        ...(recorder.preparedOnly ? ["--commit", revision] : ["--head"]),
+        "--profile",
+        recorder.profile,
+        "--format",
+        "json",
+        "--symbol",
+        query,
+        ...(selector?.path === undefined ? [] : ["--file", selector.path]),
+        ...(selector?.line === undefined
+          ? []
+          : ["--line", String(selector.line)]),
+        ...(selector?.symbolKind === undefined
+          ? []
+          : ["--kind", selector.symbolKind]),
+        "--relation",
+        relation,
+        "--selection",
+        selection,
+        "--direction",
+        direction,
+        "--depth",
+        "1",
+        "--limit",
+        String(request.limit),
+        ...(summary === undefined ? [] : ["--summary", summary]),
+      ],
+      cwd,
+      `${owner}:${stage}`,
+      recorder,
+      `${label} ${stage === "resolution" ? "resolution" : "observations"}`,
+    );
+    const parsed = parseNeighbors(
+      raw,
+      view,
+      revision,
+      tree,
+      {
+        query,
+        relation,
+        selection,
+        selectedRelations,
+        direction,
+        ...(selector?.path === undefined ? {} : { file: selector.path }),
+        ...(selector?.line === undefined ? {} : { line: selector.line }),
+        ...(summary === undefined ? {} : { summary }),
+      },
+      recorder.profile,
+      recorder.preparedQualification,
+    );
+    confirmPreparedRead(recorder, parsed.cache, parsed.preparedRead);
+    return parsed;
+  };
+  const resolution = await neighbors("resolution", request.focus.name);
   for (const [index, match] of resolution.matches.entries()) {
-    await qualifyEndpoint(
-      input.qualifier,
-      match.symbol,
+    await qualifier.location(
+      match.symbol.location,
       `relationship ${request.id} resolution match ${index}`,
-      qualificationOwner,
+      owner,
     );
   }
   const candidates = resolution.matches.filter((match) =>
     matchesSelector(request, match),
   );
-  if (candidates.length === 0) {
-    const result: GraphRelationshipObservation = {
-      cache: resolution.cache,
-      ...(resolution.service === undefined
-        ? {}
-        : { service: resolution.service }),
-      ...readQualification(resolution),
-      selection: request.selection,
-      selectedRelations: expectedRelation.selectedRelations,
-      focus: { kind: "not_found" },
-      observations: [],
-      truncated: resolution.truncated,
-      focusMatchesTruncated: resolution.focusMatchesTruncated,
-      warnings: resolution.warnings,
-      partialFailures: resolution.partialFailures,
-      limitations: [],
-      ...unresolvedFrontier(request),
-    };
-    return {
-      ...result,
-      limitations: relationshipLimitations(
-        result,
-        input.capabilities,
-        request.relation,
-      ),
-    };
-  }
+  const [candidate] = candidates;
   if (
+    candidate === undefined ||
     candidates.length !== 1 ||
     resolution.focusMatchesTruncated ||
     resolution.disambiguationRequired
-  ) {
-    const result: GraphRelationshipObservation = {
+  )
+    return {
       cache: resolution.cache,
       ...(resolution.service === undefined
         ? {}
         : { service: resolution.service }),
       ...readQualification(resolution),
-      selection: request.selection,
-      selectedRelations: expectedRelation.selectedRelations,
-      focus: {
-        kind: "ambiguous",
-        matches: candidates.map(({ symbol }) => symbol),
-        matchesTruncated: resolution.focusMatchesTruncated,
-      },
+      selection,
+      selectedRelations,
+      focus:
+        candidate === undefined
+          ? { kind: "not_found" }
+          : {
+              kind: "ambiguous",
+              matches: candidates.map(({ symbol }) => symbol),
+              matchesTruncated: resolution.focusMatchesTruncated,
+            },
       observations: [],
       truncated: resolution.truncated,
       focusMatchesTruncated: resolution.focusMatchesTruncated,
       warnings: resolution.warnings,
       partialFailures: resolution.partialFailures,
       limitations: [],
-      ...unresolvedFrontier(request),
-    };
-    return {
-      ...result,
-      limitations: relationshipLimitations(
-        result,
-        input.capabilities,
-        request.relation,
+      ...frontierSummary(
+        request.summary === "frontier"
+          ? { kind: "unresolved_focus" }
+          : undefined,
       ),
     };
-  }
-  const candidate = candidates[0];
-  if (candidate === undefined)
-    throw new Error("Unique focus candidate disappeared.");
-  const frontierSupported =
-    input.capabilities.optionalLocalOnlyFeatures.neighbor_frontier_summary ===
-    true;
-  const requestFrontier = request.summary === "frontier";
-  const observed = parseNeighbors(
-    await graphCommand(
-      input.executable,
-      neighborArgs(
-        input.view,
-        request,
-        candidate.symbol.id,
-        false,
-        requestFrontier && frontierSupported,
-        input.recorder.profile,
-        input.revision,
-        input.recorder.preparedOnly,
-      ),
-      input.cwd,
-      `relationship:${request.id}:observation`,
-      input.recorder,
-      `Neuve Graph relationship ${request.id} observations`,
-    ),
-    input.view,
-    input.revision,
-    input.tree,
-    {
-      ...expectedRelation,
-      query: candidate.symbol.id,
-      ...(requestFrontier && frontierSupported
-        ? { summary: "frontier" as const }
-        : {}),
-    },
-    input.recorder.profile,
-    input.recorder.preparedQualification,
-  );
-  confirmPreparedRead(input.recorder, observed.cache, observed.preparedRead);
+  const observed = await neighbors("observation", candidate.symbol.id);
   const selected = observed.matches.filter(
     ({ symbol }) => symbol.id === candidate.symbol.id,
   );
-  if (selected.length !== 1) {
+  const [match] = selected;
+  if (match === undefined || selected.length !== 1)
     throw new Error(
-      `Neuve Graph relationship ${request.id} stable symbol id resolved ${selected.length} times.`,
+      `${label} stable symbol id resolved ${selected.length} times.`,
     );
-  }
-  const selectedMatch = selected[0];
-  if (selectedMatch === undefined)
-    throw new Error("Resolved focus disappeared.");
-  await qualifyEndpoint(
-    input.qualifier,
-    selectedMatch.symbol,
+  const { symbol, observations } = match;
+  await qualifier.location(
+    symbol.location,
     `relationship ${request.id} focus`,
-    qualificationOwner,
+    owner,
   );
-  for (const [index, observation] of selectedMatch.observations.entries()) {
-    await qualifyRelation(
-      input.qualifier,
-      observation,
-      `relationship ${request.id} observation ${index}`,
-      qualificationOwner,
-    );
+  for (const [index, observation] of observations.entries()) {
+    const at = `relationship ${request.id} observation ${index}`;
+    await qualifier.location(observation.from.location, `${at}.from`, owner);
+    await qualifier.location(observation.to.location, `${at}.to`, owner);
+    for (const [index, evidence] of observation.evidence.entries()) {
+      await qualifier.location(
+        evidence.location,
+        `${at}.evidence[${index}]`,
+        owner,
+      );
+    }
   }
-  const summaryExtension:
-    | Readonly<{ summary?: never }>
-    | Readonly<{ summary: GraphFrontierSummary }> = !requestFrontier
-    ? {}
-    : !frontierSupported
-      ? { summary: { kind: "unavailable", reason: "unsupported_provider" } }
-      : observed.summary === undefined
-        ? (() => {
-            throw new Error(
-              "Neuve Graph relationship summary disappeared after parsing.",
-            );
-          })()
-        : {
-            summary: validateObservedFrontier(
-              observed.summary,
-              selectedMatch.symbol,
-              selectedMatch.observations,
-            ),
-          };
-  const result: GraphRelationshipObservation = {
+  let summary: GraphFrontierSummary | undefined;
+  if (request.summary === "frontier") {
+    if (!frontierSupported)
+      summary = { kind: "unavailable", reason: "unsupported_provider" };
+    else if (observed.summary === undefined)
+      throw new Error(
+        "Neuve Graph relationship summary disappeared after parsing.",
+      );
+    else
+      summary = validateObservedFrontier(
+        observed.summary,
+        symbol,
+        observations,
+      );
+  }
+  return {
     cache: observed.cache,
     ...(observed.service === undefined ? {} : { service: observed.service }),
     ...readQualification(observed),
-    selection: request.selection,
-    selectedRelations: expectedRelation.selectedRelations,
-    focus: { kind: "resolved", symbol: selectedMatch.symbol },
-    observations: selectedMatch.observations,
+    selection,
+    selectedRelations,
+    focus: { kind: "resolved", symbol },
+    observations,
     truncated: resolution.truncated || observed.truncated,
     focusMatchesTruncated:
       resolution.focusMatchesTruncated || observed.focusMatchesTruncated,
@@ -3100,16 +2978,13 @@ const inspectRelationship = async (
       ...resolution.partialFailures,
       ...observed.partialFailures,
     ]),
-    limitations: [],
-    ...summaryExtension,
-  };
-  return {
-    ...result,
     limitations: relationshipLimitations(
-      result,
-      input.capabilities,
-      request.relation,
+      symbol,
+      observations,
+      capabilities,
+      relation,
     ),
+    ...frontierSummary(summary),
   };
 };
 
@@ -3341,28 +3216,23 @@ const runInspection = async (
   let completion:
     Extract<GraphInspectionEvent, { kind: "complete" }> | undefined;
   try {
-    const configuredExecutable = request.executable.includes("/")
-      ? resolve(cwd, request.executable)
-      : Bun.which(request.executable);
-    if (configuredExecutable === null) {
+    const configured = configuredExecutable(request.executable, cwd);
+    if (configured === null) {
       throw new GraphEngineUnavailable({
         message:
           "The Graph engine could not be found. Run neuve doctor to see how to fix it.",
       });
     }
-    // The engine runs from a private, read-only copy whose bytes are hashed before it runs, so the
-    // identity reported is the one that ran. The copy lives at one place per engine build, under
-    // the cache directory, so every inspection runs the same executable path: the shared Graph
-    // service is one per executable path (architecture record 0013), and a fresh copy per
-    // inspection would start a service per search.
+    // The shared service is one per executable path. Every inspection of the same
+    // build must run its verified private copy from the same location.
     const digestOf =
       run.reuseIdentity === true ? rememberedDigest : executableDigest;
-    const { executable, sha256: executableSha256 } = await stableExecutableCopy(
-      configuredExecutable,
+    const copy = await stableExecutableCopy(
+      configured,
       recorder.cacheDirectory,
       run.reuseIdentity === true,
     );
-    const digest = async (): Promise<string> => digestOf(executable);
+    const { executable, sha256: executableSha256 } = copy;
     if (!recorder.preparedOnly) {
       worktreeAddAttempted = true;
       successfulText(
@@ -3423,59 +3293,8 @@ const runInspection = async (
         },
       };
     }
-    const checkBuildIdentity = (version: ProviderFacts["version"]) => {
-      if (
-        version.buildIdentity !== null &&
-        version.buildIdentity !== executableSha256
-      ) {
-        throw new Error(
-          "Neuve Graph build identity does not match the frozen executable.",
-        );
-      }
-    };
-    const readFacts = async (
-      factsRecorder: Recorder,
-    ): Promise<ProviderFacts> => {
-      const versionOutput = await graphCommand(
-        executable,
-        ["version", "--json"],
-        cwd,
-        "version",
-        factsRecorder,
-        "Neuve Graph version",
-      ).catch((cause: unknown) => {
-        if (
-          factsRecorder.signal?.aborted ||
-          !(cause instanceof Error) ||
-          cause.name === "AbortError"
-        )
-          throw cause;
-        const spawnFailed =
-          factsRecorder.evidence.spawnProcess === undefined &&
-          "code" in cause &&
-          ["ENOENT", "EACCES", "ENOEXEC", "EPERM"].includes(String(cause.code));
-        if (!(cause instanceof CommandExited) && !spawnFailed) throw cause;
-        throw new GraphEngineUnavailable({
-          message: `The Graph engine could not run: ${cause.message.replace(/\.$/, "")}. Run neuve doctor to see how to fix it.`,
-          cause,
-        });
-      });
-      const version = parseVersion(versionOutput);
-      checkBuildIdentity(version);
-      const declared = await graphCommand(
-        executable,
-        ["capabilities", "--json"],
-        cwd,
-        "capabilities",
-        factsRecorder,
-        "Neuve Graph capabilities",
-      );
-      return {
-        version,
-        capabilities: parseCapabilities(declared),
-        featureLanguages: parseFeatureLanguages(declared),
-      };
-    };
+    const readFacts = (factsRecorder: Recorder) =>
+      readProviderFacts(copy, cwd, factsRecorder, "inspect");
     const facts = await (async () => {
       if (run.reuseIdentity !== true) return readFacts(recorder);
       const known = providerFacts.get(executableSha256);
@@ -3496,7 +3315,6 @@ const runInspection = async (
       // Only the holder records executed commands; joiners match completed-cache hits.
       return result.outcome.value;
     })();
-    checkBuildIdentity(facts.version);
     const { version, capabilities } = facts;
     if (request.cache === "refresh") {
       parseRefresh(
@@ -3506,9 +3324,7 @@ const runInspection = async (
             "index",
             "--repo",
             view,
-            ...(recorder.preparedOnly
-              ? ["--commit", resolvedRevision]
-              : ["--head"]),
+            "--head",
             "--profile",
             recorder.profile,
             "--format",
@@ -3520,10 +3336,12 @@ const runInspection = async (
           recorder,
           "Neuve Graph cache refresh",
         ),
-        view,
-        resolvedRevision,
-        resolvedTree,
-        version.version,
+        {
+          repository: view,
+          revision: resolvedRevision,
+          tree: resolvedTree,
+          version: version.version,
+        },
       );
     }
     const qualifier = createQualifier(
@@ -3533,17 +3351,7 @@ const runInspection = async (
       recorder,
     );
     const identity: GraphInspectionEvent["identity"] = {
-      provider: {
-        name: version.provider,
-        version: version.version,
-        identityRevision: version.identityRevision,
-        executable: {
-          sha256: executableSha256,
-          buildIdentity:
-            version.buildIdentity === null ? "unreported" : "verified",
-        },
-        capabilities,
-      },
+      provider: providerObservation(executableSha256, version, capabilities),
       source: { repository, revision: resolvedRevision },
     };
     const relationshipOutcome = async (
@@ -3690,7 +3498,7 @@ const runInspection = async (
       });
     }
     sequence += 1;
-    if ((await digest()) !== executableSha256) {
+    if ((await digestOf(executable)) !== executableSha256) {
       throw new Error(
         "Neuve Graph frozen executable changed during the inspection.",
       );

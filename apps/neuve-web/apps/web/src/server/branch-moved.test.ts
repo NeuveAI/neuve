@@ -176,7 +176,7 @@ test("one history answers ancestry, merges, squashes, deleted branches and rebas
   try {
     const { ancestryOf, rangeEnds, rangePatchesOf } = rangeReads()
     const descends = await ancestryOf(at, [
-      ...ranges.map((range) => range.headOid),
+      ...ranges.map(({ headOid }) => headOid),
       base,
       fork,
       tip,

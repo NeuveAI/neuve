@@ -243,7 +243,9 @@ export const start = async (
   const dir = mkdtempSync(join(tmpdir(), "neuve-storybook-"))
   owned.defer(() => rmSync(dir, { recursive: true, force: true }))
   await build(dir)
-  const server = owned.adopt(serve(dir), (server) => server.stop(true))
+  const server = owned.adopt(serve(dir), (ownedServer) =>
+    ownedServer.stop(true)
+  )
   const origin = `http://127.0.0.1:${server.port}`
   const workers = Math.max(1, Math.floor(availableParallelism() / 2))
   // Every launch settles before a failure is thrown, so each Chrome opened is owned.

@@ -5,6 +5,7 @@ import { type ApprovalAdmission, ApprovalRequestsDoc, Approvals, requirePerson, 
 import { copyJson, type Context } from "@earendil-works/chord";
 import { type ChannelExtension, install, observe, chatUsage, usageReceipt, type UsageReceipt } from "./extensions";
 import { admitted, claim, digest } from "./requests";
+import { conversationPages, pages } from "./pages";
 import {
 	type AssistantMessage,
 	type Message,
@@ -25,7 +26,6 @@ import {
 	type DocumentWatch,
 	createRegistry,
 	type Registry,
-	type Cursor,
 	defineDoc,
 	defineEntry,
 	defineExtension,
@@ -81,6 +81,7 @@ import {
 	DeletionEntry,
 	edit,
 	EditEntry,
+	messageEntry,
 	type Messages,
 	MessagesDoc,
 	react,
@@ -619,7 +620,7 @@ export class Channel {
 					const value = change.value as Messages | null;
 					if (scope.kind === "conversation" && value) {
 						const chat = scope.conversationId;
-						channel.#sendActions(chat, { kind: "reactions", chat, reactions: value.reactions });
+						channel.#sendChat("actions", { kind: "reactions", chat, reactions: value.reactions });
 					}
 					continue;
 				}
@@ -688,14 +689,9 @@ export class Channel {
 		channel.#publishPlans();
 		if (options.relocate) {
 			await harness.commit(async (tx) => {
-				let cursor: Cursor | undefined;
-				do {
-					const page = await tx.scanConversations({}, 256, cursor);
-					for (const record of page.items) {
-						await configure(tx, record.id, { cwd: options.project });
-					}
-					cursor = page.next;
-				} while (cursor);
+				for await (const records of pages(cursor => tx.scanConversations({}, 256, cursor))) {
+					for (const record of records) await configure(tx, record.id, { cwd: options.project });
+				}
 				(await tx.doc(LanesDoc)).lanes = {};
 			}, context);
 		}
@@ -906,11 +902,10 @@ export class Channel {
 			case "edit": {
 				this.#author(request.author);
 				const { id } = await this.#writableChat(request.chat);
-				const entry = request.entry as EntryId;
-				await this.#mayChangeMessage(id, entry);
+				const record = await this.#editableMessage(id, request.entry as EntryId);
 				return request.op === "edit"
-					? edit(this.#harness, id, entry, request.author, request.text, context)
-					: remove(this.#harness, id, entry, request.author, context);
+					? edit(this.#harness, record, request.author, request.text, context)
+					: remove(this.#harness, record, request.author, context);
 			}
 			case "stop": {
 				this.#author(request.author);
@@ -952,15 +947,7 @@ export class Channel {
 			case "typing": {
 				this.#author(request.author);
 				const { id } = await this.#conversation(request.chat);
-				const event: Event = { kind: "typing", chat: id, author: request.author };
-				for (const listener of this.#listeners) {
-					if (listener.chat !== id || !listener.typing) continue;
-					try {
-						listener.send(event);
-					} catch {
-						this.#listeners.delete(listener);
-					}
-				}
+				this.#sendChat("typing", { kind: "typing", chat: id, author: request.author });
 				return;
 			}
 			case "changes": {
@@ -992,15 +979,7 @@ export class Channel {
 		const { id, project, owner } = this.#options;
 		const { name, summary, revision } = (await this.#harness.snapshot(MetadataDoc, context))!;
 		const records: ConversationRecord[] = [];
-		let cursor: Cursor | undefined;
-		do {
-			const page = await this.#harness.commit(
-				(tx) => tx.scanConversations({}, 256, cursor),
-				context,
-			);
-			records.push(...page.items);
-			cursor = page.next;
-		} while (cursor);
+		for await (const page of conversationPages(this.#harness)) records.push(...page);
 		const lanes = (await this.#harness.snapshot(LanesDoc, context))?.lanes || {};
 		const modes = (await this.#harness.snapshot(ChatModesDoc, context))?.chats || {};
 		const byPath = new Map(Object.entries(lanes).map(([lane, { path }]) => [path, lane]));
@@ -1060,15 +1039,12 @@ export class Channel {
 		const prefix = cached && cached.before < before ? cached : undefined;
 		const query = { conversationId: chat, maxEntryId: (before - 1) as EntryId, ...(prefix && { minEntryId: prefix.before }) };
 		const added: UsageReceipt[] = [];
-		let cursor: Cursor | undefined;
-		do {
-			const page = await this.#harness.commit(tx => tx.scanEntries(query, 256, cursor), context);
-			for (const entry of page.items) {
+		for await (const entries of pages(cursor => this.#harness.commit(tx => tx.scanEntries(query, 256, cursor), context))) {
+			for (const entry of entries) {
 				const receipt = usageReceipt(entry, chat);
 				if (receipt) added.push(receipt);
 			}
-			cursor = page.next;
-		} while (cursor);
+		}
 		const receipts = (prefix?.receipts ?? []).concat(added.reverse());
 		this.#earlierUsage.set(chat, { before, receipts });
 		return receipts;
@@ -1095,13 +1071,8 @@ export class Channel {
 	}
 
 	async #restoreRunsAndHandoffs(handoffs: Handoffs): Promise<void> {
-		let cursor: Cursor | undefined;
-		do {
-			const page = await this.#harness.commit(
-				(tx) => tx.scanConversations({}, 256, cursor),
-				context,
-			);
-			for (const { id } of page.items) {
+		for await (const records of conversationPages(this.#harness)) {
+			for (const { id } of records) {
 				const live = await this.#harness.snapshot(LiveDoc, id, context);
 				if (live?.run) this.#runs.set(id, live.run.inputs);
 				if (!this.#builds.agent(id)) continue;
@@ -1112,8 +1083,7 @@ export class Channel {
 					if (submission && isWorkMessageSubmission(submission)) handoffs.buildSteer(submission);
 				}
 			}
-			cursor = page.next;
-		} while (cursor);
+		}
 		this.#publishBusy();
 	}
 
@@ -1253,10 +1223,9 @@ export class Channel {
 				if (planEntry === undefined) return;
 				// The Plan mode input resumes the person's prior request in a separate run.
 				const mentionsByChat = new Map<ConversationId, Set<EntryId>>();
-				let cursor: Cursor | undefined;
-				do {
-					const page = await tx.scanEntries({ conversationId: chat, maxEntryId: (planEntry - 1) as EntryId }, 32, cursor);
-					for (const entry of page.items) {
+				const query = { conversationId: chat, maxEntryId: (planEntry - 1) as EntryId };
+				for await (const entries of pages(cursor => tx.scanEntries(query, 32, cursor))) {
+					for (const entry of entries) {
 						const human = room.human(entry);
 						if (!human?.invoked || room.isAgent(human.author)) continue;
 						const source = entry.conversationId;
@@ -1267,8 +1236,7 @@ export class Channel {
 						}
 						return { author: human.author };
 					}
-					cursor = page.next;
-				} while (cursor !== undefined);
+				}
 			}, context);
 			if (!input) return;
 			const feed = input.submission === undefined ? undefined : await this.#harness.snapshot(ReviewFeedDoc, chat, context);
@@ -1284,14 +1252,11 @@ export class Channel {
 
 	async #mentionInputEntries(chat: ConversationId) {
 		const entries = new Set<EntryId>();
-		let cursor: Cursor | undefined;
-		do {
-			const page = await this.#options.storage.scanSubmissions({ conversationId: chat }, 256, cursor, context);
-			for (const submission of page.items) {
+		for await (const submissions of pages(cursor => this.#options.storage.scanSubmissions({ conversationId: chat }, 256, cursor, context))) {
+			for (const submission of submissions) {
 				if (isMentionSubmission(submission) && submission.entry !== undefined) entries.add(submission.entry);
 			}
-			cursor = page.next;
-		} while (cursor !== undefined);
+		}
 		return entries;
 	}
 
@@ -1441,9 +1406,8 @@ export class Channel {
 		if (!room.isAuthor(author)) throw new Error(`Invalid author ${author}`);
 	}
 
-	async #mayChangeMessage(chat: ConversationId, entry: EntryId) {
-		const target = await this.#harness.commit(tx => tx.entry(entry), context);
-		if (target?.conversationId !== chat) throw new Error(`No message ${entry} in chat ${chat}`);
+	async #editableMessage(chat: ConversationId, entry: EntryId) {
+		const target = await messageEntry(this.#harness, chat, entry, context);
 		const feed = await this.#harness.snapshot(ReviewFeedDoc, chat, context);
 		for (const notice of Object.values(feed?.notices ?? {})) {
 			if (notice.chat !== chat) continue;
@@ -1456,6 +1420,7 @@ export class Channel {
 			if (record?.type === "input" && record.conversationId === chat && record.entry === entry)
 				throw new Error("Neuve review system messages cannot be edited or deleted");
 		}
+		return target;
 	}
 
 	async #messagePosted(submission: SubmissionId): Promise<MessagePosted> {
@@ -1841,12 +1806,10 @@ export class Channel {
 		if (!this.#options.build) return;
 		const chats = new Set<ConversationId>();
 		for (const status of ["pending", "running", "waiting"] as const) {
-			let cursor: Cursor | undefined;
-			do {
-				const page = await this.#harness.commit(tx => tx.scanTasks({ status, abortRequested: false }, 256, cursor), context);
-				for (const task of page.items) chats.add(task.conversationId);
-				cursor = page.next;
-			} while (cursor);
+			const query = { status, abortRequested: false };
+			for await (const tasks of pages(cursor => this.#harness.commit(tx => tx.scanTasks(query, 256, cursor), context))) {
+				for (const task of tasks) chats.add(task.conversationId);
+			}
 		}
 		for (const chat of chats) await this.#placeChatLane(chat, context);
 	}
@@ -1995,14 +1958,7 @@ export class Channel {
 			...(mode === undefined ? {} : { mode }),
 		};
 		if (mode !== undefined) this.#log("info", "plan.mode.changed", { chat, mode });
-		for (const listener of this.#listeners) {
-			if (!listener.agent || (mode !== undefined && listener.chat !== chat)) continue;
-			try {
-				listener.send(event);
-			} catch {
-				this.#listeners.delete(listener);
-			}
-		}
+		this.#notify(listener => listener.agent && (mode === undefined || listener.chat === chat) ? event : undefined);
 	}
 
 	#maySelect(author: string) {
@@ -2106,10 +2062,22 @@ export class Channel {
 
 	/** Every metadata event carries the whole current state, so the newest one a client saw wins. */
 	#broadcast(hint?: { usageChanged: true }): void {
+		this.#notify(listener => hint?.usageChanged && !listener.captions
+			? undefined : { ...this.#event(listener.chat), ...hint });
+	}
+
+	#sendChat(option: "captions" | "typing" | "actions", event: Event): void {
+		const { chat } = event;
+		this.#notify(listener => listener.chat === chat && listener[option] ? event : undefined);
+	}
+
+	#notify(eventFor: (listener: Listener) => Event | undefined): void {
 		for (const listener of this.#listeners) {
-			if (hint?.usageChanged && !listener.captions) continue;
 			try {
-				listener.send({ ...this.#event(listener.chat), ...hint });
+				const event = eventFor(listener);
+				if (!event) continue;
+				if (event.kind === "reactions") listener.reacted = true;
+				listener.send(event);
 			} catch {
 				this.#listeners.delete(listener);
 			}
@@ -2204,7 +2172,7 @@ export class Channel {
 					if (text) await this.#builds.updateAgent(tx, id, { caption: text });
 				}, context);
 				captions[key] = value;
-				if (text) this.#sendCaption(id, { kind: "caption", chat: id, calls, text });
+				if (text) this.#sendChat("captions", { kind: "caption", chat: id, calls, text });
 			}
 			if (!segment.closed || !segment.groups.length) continue;
 			const calls = segment.groups.flatMap((group) => group.calls.map((call) => call.id));
@@ -2221,47 +2189,21 @@ export class Channel {
 				(await tx.doc(CaptionsDoc, id)).recaps[key] = value;
 			}, context);
 			recaps[key] = value;
-			if (text) this.#sendCaption(id, { kind: "recap", chat: id, calls, text });
-		}
-	}
-
-	#sendCaption(chat: ConversationId, event: Event): void {
-		for (const listener of this.#listeners) {
-			if (listener.chat !== chat || !listener.captions) continue;
-			try {
-				listener.send(event);
-			} catch {
-				this.#listeners.delete(listener);
-			}
-		}
-	}
-
-	#sendActions(chat: ConversationId, event: Event): void {
-		for (const listener of this.#listeners) {
-			if (listener.chat !== chat || !listener.actions) continue;
-			try {
-				listener.reacted = true;
-				listener.send(event);
-			} catch {
-				this.#listeners.delete(listener);
-			}
+			if (text) this.#sendChat("captions", { kind: "recap", chat: id, calls, text });
 		}
 	}
 
 	/** One stored tool-result image, read when a person opens its tool group. */
 	async #toolImage({ chat, call, index }: Extract<Request, { op: "tool-image" }>) {
 		const conversation = await this.#conversation(chat);
-		let cursor: Cursor | undefined;
-		do {
-			const page = await conversation.entries({}, 16, cursor, context);
-			for (const entry of page.items) {
+		for await (const entries of pages(cursor => conversation.entries({}, 16, cursor, context))) {
+			for (const entry of entries) {
 				const message = entry.model?.[0];
 				if (entry.conversationId !== chat || message?.role !== "toolResult" || message.toolCallId !== call) continue;
 				const image = room.images(message)?.[index];
 				if (image) return image;
 			}
-			cursor = page.next;
-		} while (cursor !== undefined);
+		}
 		throw new Error("No such tool image");
 	}
 
@@ -2630,12 +2572,7 @@ async function replayAfter(conversation: Conversation, after: EntryId, snapshot:
 	if (maxEntryId === after) return [];
 	const query = { minEntryId: (after + 1) as EntryId, maxEntryId };
 	const entries: EntryRecord[] = [];
-	let cursor: Cursor | undefined;
-	do {
-		const page = await conversation.entries(query, 256, cursor, context);
-		entries.push(...page.items);
-		cursor = page.next;
-	} while (cursor !== undefined);
+	for await (const page of pages(cursor => conversation.entries(query, 256, cursor, context))) entries.push(...page);
 	return entries.reverse();
 }
 
@@ -2658,15 +2595,12 @@ async function entryEvents(conversation: Conversation, page: readonly EntryRecor
 	const maxEntryId = (after ?? (page.find(entry => entry.head === undefined)?.id ?? 0) - 1) as EntryId;
 	if (maxEntryId > 0) {
 		const prior: EntryRecord[] = [];
-		let cursor: Cursor | undefined;
-		scan: do {
-			const batch = await conversation.entries({ maxEntryId }, 256, cursor, context);
-			for (const entry of batch.items) {
+		scan: for await (const entries of pages(cursor => conversation.entries({ maxEntryId }, 256, cursor, context))) {
+			for (const entry of entries) {
 				prior.push(entry);
 				if (entry.kind === "pi.user" && entry.byTaskId === undefined) break scan;
 			}
-			cursor = batch.next;
-		} while (cursor !== undefined);
+		}
 		for (const entry of prior.reverse()) advance(entry);
 	}
 	return entry => events(entry, advance(entry));

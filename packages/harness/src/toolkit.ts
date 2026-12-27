@@ -387,7 +387,13 @@ export const convertMcpInputSchema = (
 ): McpSchemaConversion => {
   let converted: z.ZodType;
   try {
-    converted = z.fromJSONSchema(jsonSchema as never);
+    if (!isObject(jsonSchema) && typeof jsonSchema !== "boolean")
+      return {
+        status: "refused",
+        reason: "Expected a JSON Schema object or boolean",
+        lost: [],
+      };
+    converted = z.fromJSONSchema(jsonSchema);
   } catch (error) {
     return {
       status: "refused",

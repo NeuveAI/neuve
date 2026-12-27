@@ -1,5 +1,4 @@
-import { createHash } from "node:crypto";
-
+import { sha256Hex } from "@neuve/records-core/canonical";
 /** Preserve path-string identity without sending an unbounded path over the budget socket. */
 export const repositoryOwner = (repository: string): string =>
-  `repository:${createHash("sha256").update(repository).digest("hex")}`;
+  `repository:${sha256Hex(repository)}`;

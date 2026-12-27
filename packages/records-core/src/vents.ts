@@ -7,17 +7,13 @@ import {
 } from "@neuve/records-schema";
 import { BlobStore } from "./blobs.ts";
 import { resolveCaller, type CallerResolution } from "./caller.ts";
+import { callerTurn, type LinkedCaller } from "./caller-turn.ts";
 import { decodeEnvelope } from "./codec.ts";
 import { CorruptRecord, InvalidEvent } from "./errors.ts";
-import {
-  ACE_CHANNEL_HARNESS,
-  agentRegistration,
-  baseAlias,
-} from "./identity.ts";
+import { type agentRegistration, baseAlias } from "./identity.ts";
 import { mintUlid } from "./ids.ts";
 import type { StoreLocation } from "./location.ts";
 import { append, earlierVent, ventKeyOf } from "./log.ts";
-import { readSession, readSubagent } from "./sessions.ts";
 import { assertCompatible } from "./store.ts";
 
 /**
@@ -91,7 +87,7 @@ export const record = (request: VentRequest) =>
 const storeVent = (
   request: VentRequest,
   input: VentInput,
-  registration?: ReturnType<typeof agentRegistration>,
+  registration: ReadonlyArray<ReturnType<typeof agentRegistration>> = [],
 ) =>
   Effect.gen(function* () {
     const text = input.text.trim();
@@ -114,7 +110,7 @@ const storeVent = (
           retention: "raw-capture",
         });
         const result = (yield* append([
-          ...(registration === undefined ? [] : [registration]),
+          ...registration,
           {
             id: mintUlid(),
             kind: "vent.recorded@2",
@@ -155,12 +151,12 @@ const storeVent = (
  */
 export type CallerVentResult =
   | (VentResult & {
-      readonly caller: Extract<CallerResolution, { _tag: "Linked" }>;
+      readonly caller: LinkedCaller;
       readonly reconciliationId?: string | undefined;
     })
   | {
       readonly status: "unlinked";
-      readonly caller: Exclude<CallerResolution, { _tag: "Linked" }>;
+      readonly caller: Exclude<CallerResolution, LinkedCaller>;
       readonly problems?: string;
     };
 
@@ -193,27 +189,17 @@ export const ventAsCaller = (
           : {}),
       } satisfies CallerVentResult;
     const ready = yield* Effect.fromResult(input);
-    const open =
-      caller.subagentId === undefined
-        ? yield* readSession(location, caller.harness, caller.sessionId)
-        : yield* readSubagent(
-            location,
-            caller.harness,
-            caller.sessionId,
-            caller.subagentId,
-          );
+    const { turnKey, registration } = yield* callerTurn(location, caller);
     const result = yield* storeVent(
       {
         actorId: caller.actorId,
         sessionId: caller.sessionId,
         text: options.text,
         reconciliationId: options.reconciliationId,
-        turnKey: open?.turnKey,
+        turnKey,
       },
       ready,
-      caller.harness === ACE_CHANNEL_HARNESS
-        ? agentRegistration(caller)
-        : undefined,
+      registration,
     );
     return {
       ...result,
@@ -320,10 +306,7 @@ export const list = (filter: {
         subagent: row.subagentId !== null,
         agentType: row.agentType,
         sessionId: event.attribution.sessionId,
-        reconciliationId:
-          event.kind === "vent.recorded@2"
-            ? (event.payload.reconciliationId ?? null)
-            : null,
+        reconciliationId: event.payload.reconciliationId ?? null,
         turnKey: event.attribution.turnKey ?? null,
         runId: event.attribution.runId ?? null,
         stage: event.attribution.stage ?? null,

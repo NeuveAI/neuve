@@ -13,8 +13,8 @@
     "ci": "bun scripts/ci.ts",
     "release": "bun scripts/release.ts",
     "publish": "bun scripts/publish.ts",
-    "types": "tsgo --noEmit",
-    "typecheck": "tsgo --noEmit"
+    "types": "bun run typecheck",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@ace/host": "workspace:*",

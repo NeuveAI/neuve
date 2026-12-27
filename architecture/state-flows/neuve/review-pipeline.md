@@ -243,7 +243,7 @@ These are points where the code and a record say different things. The map state
 
 ## Judging a measurement
 
-A measurement runs the same ranges on two builds and compares what each review published. Reviews vary from run to run on the same build, so a difference means something only when it falls outside that spread. The review-alignment work of 4 and 5 December 2026 read three differences as regressions before it had a written rule. One was a real loss, one was a judging error and one was a wording change.
+Run the same ranges on both builds with matching search and Graph settings. Compare what each published against the variation between runs on the same build.
 
 ### The rule a judge follows
 
@@ -274,25 +274,9 @@ A review should leave an unsupported finding out. Compare the candidate with mai
 
 ### Main's spread
 
-Measured on main as it stood on 5 December 2026, with search off and Graph linked. A set is seven runs over five ranges: one run each of three ranges and two each of the accounts range and one other. Eight sets were measured, so the accounts range ran 16 times.
+Measure false items, true comments and referrals to a person across repeated runs on main. Track how often each known defect is found, including incorrect grouping of sign-ins in the accounts range. Reused readings with identical inputs count as the same judgement.
 
-| Set | False items | True comments | "A person decides" notes |
-| --- | --- | --- | --- |
-| 1 | 12 | 7 | 0 |
-| 2 | 3 | 13 | 0 |
-| 3 | 2 | 12 | 0 |
-| 4 | 8 | 12 | 1 |
-| 5 | 8 | 9 | 0 |
-| 6 | 6 | 9 | 0 |
-| 7 | 9 | 7 | 0 |
-| 8 | 6 | 7 | 1 |
-| **Spread** | **2 to 12** | **7 to 13** | **0 or 1** |
-
-Main found the tracked defect of the accounts range, the sign-in grouping defect, in 14 of 16 runs. That is the rate the third condition compares against, and no threshold is written for how far below it counts as a loss.
-
-Readings are stored by their inputs and reused. Two builds whose reading inputs did not change compare the same stored judgement, not two fresh ones.
-
-A set on a changed build that lands inside every column's spread shows no regression and no gain. One set outside the spread is a reason to read the transcripts, not a verdict.
+A result inside the observed range establishes neither a gain nor a regression. If a result falls outside it, inspect the transcripts before drawing a conclusion. No fixed drop in detection rate defines a regression.
 
 ### From the class that moved to a stage
 

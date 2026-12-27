@@ -1,11 +1,9 @@
 import type { ReviewsData } from "@workspace/ui/neuve/types"
 
 /*
- * The Neuve repository's own reviews as Records held them on 25 October 2026,
- * read through the Reviews page's BFF load (apps/web/src/server/reviews.server.ts):
- * the first page of every review, the second page, and the "Waiting on you"
- * filter. Stories pin "now" and the time zone so the day groups read the same
- * everywhere.
+ * Real review records as the Reviews page's BFF load returns them: the first
+ * and second pages of every review, and the "Waiting on you" filter. Stories
+ * pin "now" and the time zone so day groups stay stable.
  */
 
 /** The moment the fixtures were read, for the day groups. */

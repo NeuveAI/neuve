@@ -1,9 +1,9 @@
 /**
- * Review delivery sample (round 4): one Go unit with every layer the dial
+ * Review delivery sample: one Go unit with every layer the dial
  * can show, transcribed from the Delivery board (design-export/Delivery.dc.html)
  * for "Index writes retry when the database is busy" (SHR-318), and one
  * TypeScript unit whose ticket (SHR-212) has a scope but no "Done when"
- * (the Scope card on Verdicts.dc.html, round 4.2).
+ * (the Scope card on Verdicts.dc.html).
  *
  * The units join the sample batch in review-batch.fixtures.ts, which assembles
  * its desk (this module imports nothing from there, so the two never form an
@@ -442,7 +442,7 @@ export const goDeliveryUnit: ReviewDeskData["unit"] = {
   title: GO_UNIT_TITLE,
   lane: "human-required",
   position: { index: 3, of: 4 },
-  // Round 5 (option B): each phrase that describes part of the change
+  // Each phrase that describes part of the change
   // links to it, and the citation chips stay, icon only in the briefing.
   briefing: [
     {
@@ -500,7 +500,7 @@ export const goDeliveryUnit: ReviewDeskData["unit"] = {
   agentId: "i2",
 }
 
-/* ── Scope fallback (round 4.2, S2) ───────────────────────
+/* ── Scope fallback ───────────────────────
  * A TypeScript unit whose ticket has a scope but no "Done when": SHR-212
  * as the Verdicts board's Scope card reads it. Guided checks the change
  * against that scope, with ring marks and Covered / Not covered / No
@@ -829,10 +829,10 @@ export const scopeDeliveryUnit: ReviewDeskData["unit"] = {
   agentId: "i1",
 }
 
-/* ── Gathered scope (round 4.3) ───────────────────────────
+/* ── Gathered scope ───────────────────────────
  * The Go unit when no usable ticket is linked: the harness gathers the
  * scope from the change itself, its history, the blast radius and earlier
- * reviews (round-4.md, "Scope is always gathered"). The intent line is the
+ * reviews. The intent line is the
  * card's title and there is no ticket id; the evidence is mostly Source and
  * History, as on the Verdicts board's Gathered scope card.
  */

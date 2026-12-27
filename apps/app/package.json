@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint",
-    "typecheck": "tsgo --noEmit && tsgo --noEmit -p browser",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p browser",
     "test": "bun ../../scripts/test-budget.ts --isolate ./tests",
     "test:browser": "bun ../../scripts/test-budget.ts ./browser --timeout 120000"
   },
@@ -37,7 +37,6 @@
     "eslint": "10.11.0",
     "jsdom": "26.1.0",
     "tailwindcss": "4.3.0",
-    "vite": "7.3.8",
-    "@typescript/native-preview": "7.0.0-dev.20260304.1"
+    "vite": "7.3.8"
   }
 }

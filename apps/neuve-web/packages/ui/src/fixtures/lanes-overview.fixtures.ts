@@ -1,8 +1,6 @@
 /*
- * Real review lanes on the batch overview and the Reviews page (NEU-148,
- * 12 November 2026), built from the scenario every lanes fixture shares
- * (lanes-scenario.fixtures.ts). Every count is derived from its units, as
- * the BFF derives it.
+ * Real review lanes on the batch overview and the Reviews page, built from the
+ * shared lanes scenario. Every count is derived from its units, as in the BFF.
  */
 import {
   LANE_ORDER,

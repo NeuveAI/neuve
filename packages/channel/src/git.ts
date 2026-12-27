@@ -45,6 +45,13 @@ export function isBranchPrefix(value: string): boolean {
 		&& value !== "HEAD" && !value.includes("..") && !value.endsWith(".") && !value.endsWith(".lock");
 }
 
+/** Remote names can contain slashes. Match the longest configured name before the branch. */
+export function remoteBranch(remotes: string, ref: string) {
+	const remote = remotes.split("\n").filter(name => name && ref.startsWith(`${name}/`))
+		.sort((a, b) => b.length - a.length)[0];
+	if (remote) return { remote, branch: ref.slice(remote.length + 1) };
+}
+
 // .gitmodules can override config defaults, so use flags for commands that can recurse.
 const submoduleFlags = new Map<string, readonly string[]>([
 	["diff", ["--ignore-submodules=dirty", "--submodule=short"]],

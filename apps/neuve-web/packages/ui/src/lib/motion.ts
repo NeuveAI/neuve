@@ -129,7 +129,7 @@ export const SCALE = {
   enter: 0.98, // cards, popovers, the dock and the notice
   pop: 0.96, // chips, new pins and the parked notice pill (SPRING.snappy)
   collapse: 0.9, // the inline composer collapses toward its pin
-  mark: 0.6, // canvas only: delivery marks popped (round-4 storyboard)
+  mark: 0.6, // canvas only: delivery marks popped
 } as const
 
 /**
@@ -140,8 +140,8 @@ export const SHARE = {
   contentStart: 0.75, // arriving blocks start at this share of the morph's travel
   chainThreshold: 0.85, // a bar starts when the previous one has made this share
   morphStartOpacity: 0.3, // the last leaving block's opacity when the morph starts
-  fillStart: 0.9, // the dock glyph: a bar's fill starts when the bar has made this share of its height (round 7)
-  dockBarPace: 0.85, // the dock glyph's bars and fills take this share of their tokens' durations and beats: about 15% quicker (round 7)
+  fillStart: 0.9, // the dock glyph: a bar's fill starts when the bar has made this share of its height
+  dockBarPace: 0.85, // the dock glyph's bars and fills take this share of their tokens' durations and beats: about 15% quicker
 } as const
 
 /** Opacity levels for dimmed and pulsing states. */

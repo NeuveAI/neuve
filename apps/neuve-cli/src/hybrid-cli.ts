@@ -1,15 +1,20 @@
 import { parseCliArgs, usageFailure } from "@neuve/runtime/failure";
 import { getPriority, setPriority } from "node:os";
 import { resolve } from "node:path";
-import { Effect, Layer } from "effect";
-import { Blobs, Computations, type StoreLocation } from "@neuve/records-core";
+import { Effect } from "effect";
+import type { StoreLocation } from "@neuve/records-core";
 import {
   CommitHybrid as HarnessCommitHybrid,
   Git as HarnessGit,
   HybridModels as HarnessHybridModels,
   Request as HarnessRequest,
 } from "@neuve/harness";
-import { execute, withStore, write } from "./records-cli.ts";
+import {
+  computationServices,
+  execute,
+  withStore,
+  write,
+} from "./records-cli.ts";
 import { requireRepositorySetup, withProjectStore } from "./setup-status.ts";
 
 const HELP = `Usage:
@@ -125,9 +130,7 @@ export const runHybridCli = async (
       return { result, searched, log: log.path, nice: getPriority() };
     }).pipe(
       Effect.ensuring(HarnessHybridModels.closeHybridWorkers),
-      Effect.provide(
-        Computations.layer.pipe(Layer.provideMerge(Blobs.layer(location))),
-      ),
+      Effect.provide(computationServices(location)),
     );
   const report = await execute(
     values.range === undefined

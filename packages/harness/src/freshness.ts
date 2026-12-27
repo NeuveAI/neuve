@@ -49,7 +49,7 @@ import { externalScopeText, readGitHubSource } from "./github-scope.ts";
  */
 
 /** What one check of a pinned source found. */
-export interface SourceCheck {
+interface SourceCheck {
   /** The source's ID in the snapshot the run started from. */
   readonly source: string;
   readonly status: "current" | "changed" | "unchecked";
@@ -88,14 +88,14 @@ export interface SourceCheck {
 }
 
 /** Whether a change to a ticket bears on what the change must do or how that is checked. */
-export interface Judgement {
+interface Judgement {
   readonly matters: boolean;
   /** One plain sentence: what changed and why it does or doesn't bear on the change. */
   readonly reason: string;
 }
 
 /** Whether a snapshot source is an external one a checkpoint can be pinned to. */
-export const isPinnable = (source: ScopeSource) =>
+const isPinnable = (source: ScopeSource) =>
   (source.kind === "ticket" || source.kind === "pull-request") &&
   source.status === "fetched" &&
   source.ref.server !== undefined &&
@@ -107,7 +107,7 @@ const message = (error: unknown) =>
     : String(error).slice(0, 300);
 
 /** How many pinned sources are asked at once: a bounded fan-out, sharing the one deadline. */
-export const CHECK_CONCURRENCY = 4;
+const CHECK_CONCURRENCY = 4;
 
 /** The latest text a refresh took in for each source of a cycle, kept beside its unmasked copies. */
 const Refreshes = z.record(
@@ -144,6 +144,16 @@ const readRefreshes = (
   return { values: {}, compatible: false };
 };
 
+interface FreshnessInput {
+  readonly snapshot: ScopeSnapshot;
+  readonly snapshotKey: string;
+  readonly integrations: Integrations;
+  readonly location: StoreLocation;
+  readonly cycleId: string;
+  readonly readSince: number;
+  readonly log: Pick<RunLog, "write">;
+}
+
 /**
  * Checks every pinned source of the snapshot against its provider, at most
  * `CHECK_CONCURRENCY` at once, within the scope fetch's time bound. A source read at or
@@ -152,22 +162,14 @@ const readRefreshes = (
  * keeps that refresh. Any other text moved, and carries the text the review stands on, for
  * `judgeChecks` to judge.
  */
-export const checkSources = (options: {
-  readonly snapshot: ScopeSnapshot;
-  readonly integrations: Integrations;
-  readonly location: StoreLocation;
-  readonly cycleId: string;
-  readonly readSince: number;
-  readonly snapshotKey?: string;
-}) =>
+const checkSources = (options: FreshnessInput) =>
   Effect.gen(function* () {
     const clients = yield* McpClients;
     const started = yield* Clock.currentTimeMillis;
     const deadline = started + SCOPE_FETCH_BOUND_MS;
     const fetching = new Map(fetchingServers(options.integrations));
     const refreshes = readRefreshes(options.location, options.cycleId).values;
-    const fixed =
-      options.snapshotKey !== undefined && hasFixedScope(options.snapshotKey);
+    const fixed = hasFixedScope(options.snapshotKey);
     const check = (source: ScopeSource) =>
       Effect.gen(function* () {
         const { text: copy } = readScopeText(
@@ -327,7 +329,7 @@ export const checkSources = (options: {
 // Judging a change in context.
 
 /** The changed part of a ticket, both sides, with a few lines of context around it. */
-export interface ChangedRegion {
+interface ChangedRegion {
   /** The first changed line, from 1, on the side the review stands on. */
   readonly line: number;
   readonly before: string;
@@ -337,7 +339,7 @@ export interface ChangedRegion {
 /** Lines of unchanged text kept on each side of the change, so it reads in place. */
 const CONTEXT_LINES = 3;
 /** The most of each side an agent is shown (about 6,000 tokens each); a larger change is not judged. */
-export const REGION_MAX_BYTES = 24_000;
+const REGION_MAX_BYTES = 24_000;
 
 /**
  * What differs between two texts, by lines: the common lines at the start and end are dropped,
@@ -400,7 +402,7 @@ export type JudgeChange<R> = (
  * that does not matter keeps the text the review stands on: the cycle's read (current, nothing
  * reruns) or its latest refresh (kept, so its key and every stage after it are unchanged).
  */
-export const judgeChecks = <R>(
+const judgeChecks = <R>(
   checks: ReadonlyArray<SourceCheck>,
   snapshot: ScopeSnapshot,
   judge: JudgeChange<R> | undefined,
@@ -505,16 +507,12 @@ export const refreshedId = (source: string, sha256: string) =>
  * Keyed by the snapshot it refreshes and the new hashes, so runs that find the same change share it
  * and a source that changes again is a new refresh.
  */
-export const refreshSnapshot = (options: {
-  readonly snapshot: ScopeSnapshot;
-  readonly snapshotKey: string;
-  readonly checks: ReadonlyArray<SourceCheck>;
-  readonly integrations: Integrations;
-  readonly location: StoreLocation;
-  readonly cycleId: string;
-}) =>
+const refreshSnapshot = (
+  options: FreshnessInput,
+  checks: ReadonlyArray<SourceCheck>,
+) =>
   Effect.gen(function* () {
-    const changed = options.checks.filter((check) => check.changed);
+    const changed = checks.filter((check) => check.changed);
     const servers =
       options.integrations.status === "configured"
         ? options.integrations.file.servers
@@ -591,12 +589,12 @@ export const refreshSnapshot = (options: {
  * The pins of the run's snapshot, each with what this run found. A source the run
  * read itself, by fetching the snapshot or refreshing it, is current and was not asked again.
  */
-export const pinsOf = (
-  snapshot: ScopeSnapshot | undefined,
+const pinsOf = (
+  snapshot: ScopeSnapshot,
   checks: ReadonlyArray<SourceCheck>,
   refreshed: ReadonlyMap<string, string>,
 ): ReadonlyArray<SourcePin> =>
-  (snapshot?.sources ?? []).filter(isPinnable).flatMap((source) => {
+  snapshot.sources.filter(isPinnable).flatMap((source) => {
     const from = [...refreshed].find(([, id]) => id === source.id)?.[0];
     const check = checks.find((c) => c.source === (from ?? source.id));
     const sha256 = from !== undefined ? source.sha256 : check?.pinned;
@@ -622,13 +620,13 @@ export const pinsOf = (
  * changed and was read again, one that changed but could not be taken in, one that could not be
  * checked. Nothing when nothing moved.
  */
-export const sourceDisclosures = (
-  snapshot: ScopeSnapshot | undefined,
+const sourceDisclosures = (
+  snapshot: ScopeSnapshot,
   checks: ReadonlyArray<SourceCheck>,
   refreshed: ReadonlyMap<string, string>,
 ) =>
   checks.flatMap((check) => {
-    const source = snapshot?.sources.find(
+    const source = snapshot.sources.find(
       (s) => s.id === (refreshed.get(check.source) ?? check.source),
     );
     const name =
@@ -710,32 +708,17 @@ export interface Freshness {
  * snapshot when a change is kept, and pins the result. A refresh that fails leaves the cycle's
  * snapshot and pins the changed source as `changed`, so its checkpoints read Out of date.
  */
-export const settleFreshness = (options: {
-  readonly snapshot: ScopeSnapshot;
-  readonly snapshotKey: string;
-  readonly checks: ReadonlyArray<SourceCheck>;
-  readonly integrations: Integrations;
-  readonly location: StoreLocation;
-  readonly cycleId: string;
-  readonly log: Pick<RunLog, "write">;
-}) =>
+const settleFreshness = (
+  options: FreshnessInput,
+  checks: ReadonlyArray<SourceCheck>,
+) =>
   Effect.gen(function* () {
-    const { checks } = options;
     let snapshot = options.snapshot;
     let scopeKey = options.snapshotKey;
     let refreshKey: string | undefined;
     const refreshed = new Map<string, string>();
     if (checks.some((check) => check.changed !== undefined)) {
-      const refresh = yield* Effect.result(
-        refreshSnapshot({
-          snapshot: options.snapshot,
-          snapshotKey: options.snapshotKey,
-          checks,
-          integrations: options.integrations,
-          location: options.location,
-          cycleId: options.cycleId,
-        }),
-      );
+      const refresh = yield* Effect.result(refreshSnapshot(options, checks));
       if (refresh._tag === "Success") {
         snapshot = refresh.success.value;
         scopeKey = refresh.success.key;
@@ -860,39 +843,11 @@ export const noFreshness = (
   disclosures: [],
 });
 
-/**
- * The run's freshness check of its external sources, whole: checks every pinned source,
- * judges each change in context with `judge` (without one, every change is kept), then refreshes and
- * pins. The pipeline runs the three steps apart, since a judgement is an agent stage of the workflow.
- */
-export const sourceFreshness = <R>(options: {
-  readonly snapshot: ScopeSnapshot | undefined;
-  readonly snapshotKey: string | null;
-  readonly integrations: Integrations;
-  readonly location: StoreLocation;
-  readonly cycleId: string;
-  readonly readSince: number;
-  readonly log: Pick<RunLog, "write">;
-  readonly judge?: JudgeChange<R> | undefined;
-}) =>
-  Effect.gen(function* () {
-    if (options.snapshot === undefined || options.snapshotKey === null)
-      return noFreshness(options.snapshot, options.snapshotKey);
-    const checks = yield* checkSources({
-      snapshot: options.snapshot,
-      integrations: options.integrations,
-      location: options.location,
-      cycleId: options.cycleId,
-      readSince: options.readSince,
-      snapshotKey: options.snapshotKey,
-    });
-    return yield* settleFreshness({
-      snapshot: options.snapshot,
-      snapshotKey: options.snapshotKey,
-      checks: yield* judgeChecks(checks, options.snapshot, options.judge),
-      integrations: options.integrations,
-      location: options.location,
-      cycleId: options.cycleId,
-      log: options.log,
-    });
-  }).pipe(Effect.withSpan("harness.freshness"));
+/** Checks pinned sources, keeps unjudged changes and pins the resulting snapshot. */
+export const sourceFreshness = Effect.fnUntraced(function* <R = never>(
+  options: FreshnessInput & { readonly judge?: JudgeChange<R> | undefined },
+) {
+  const checks = yield* checkSources(options);
+  const judged = yield* judgeChecks(checks, options.snapshot, options.judge);
+  return yield* settleFreshness(options, judged);
+});

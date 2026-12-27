@@ -1,7 +1,7 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { rateInfo } from "./mapping.ts";
-import { requestUsage } from "./messages.ts";
+import { replyBindingFields, requestUsage } from "./messages.ts";
 
 const count = z.number().int().nonnegative();
 const modelLedger = z.record(
@@ -40,14 +40,17 @@ const contentBlock = z
           typeof block.id === "string" &&
           z.json().safeParse(block.input).success)),
   );
+const messageFields = {
+  id: z.string().min(1),
+  model: z.string().min(1),
+  stop_reason: z.string().nullable(),
+};
 const assistantFrame = z.object({
   uuid: z.string().min(1),
   parent_tool_use_id: z.string().nullable(),
   error: z.string().optional(),
   message: z.object({
-    id: z.string().min(1),
-    model: z.string().min(1),
-    stop_reason: z.string().nullable(),
+    ...messageFields,
     content: z.array(contentBlock),
   }),
 });
@@ -57,9 +60,7 @@ const streamFrame = z.object({
     z.object({
       type: z.literal("message_start"),
       message: z.object({
-        id: z.string().min(1),
-        model: z.string().min(1),
-        stop_reason: z.string().nullable(),
+        ...messageFields,
         usage: requestUsage,
       }),
     }),
@@ -89,21 +90,33 @@ const streamFrame = z.object({
     }),
   ]),
 });
-const replyBinding = z.object({
-  user_message_uuid: z.string().optional(),
-  user_message_uuids: z.array(z.string()).optional(),
+const replyBinding = z.object(replyBindingFields);
+const resultErrors = z.array(z.string());
+const retryFrame = z.object({
+  attempt: z.number().int().positive(),
+  max_retries: z.number().int().positive(),
+  retry_delay_ms: z.number().nonnegative(),
+  error_status: z.number().int().min(100).max(599).nullable(),
 });
-const consumedTypes = new Set<string>([
-  "assistant",
-  "user",
-  "result",
-  "stream_event",
-  "system",
-  "rate_limit_event",
-  "conversation_reset",
+const frames = new Map<string, z.ZodType>([
+  ["assistant", assistantFrame],
+  ["result", resultFrame],
+  ["stream_event", streamFrame],
+  ["conversation_reset", z.object({ new_conversation_id: z.string().min(1) })],
+  ["rate_limit_event", z.object({ rate_limit_info: rateInfo })],
+  [
+    "user",
+    z.object({
+      parent_tool_use_id: z.string().nullable(),
+      uuid: z.string().min(1).optional(),
+      message: z.object({
+        content: z.union([z.string(), z.array(z.object({ type: z.string() }))]),
+      }),
+    }),
+  ],
 ]);
 export const consumesFrame = (frame: SDKMessage): boolean =>
-  consumedTypes.has(frame.type);
+  frame.type === "system" || frames.has(frame.type);
 
 /** Validate consumed fields at IPC ingress; other string tags are ignored, including undeclared SDK frames. */
 export function validFrame(frame: SDKMessage): boolean {
@@ -120,54 +133,21 @@ export function validFrame(frame: SDKMessage): boolean {
     !replyBinding.safeParse(frame).success
   )
     return false;
-  if (frame.type === "conversation_reset")
-    return z.object({ new_conversation_id: z.string().min(1) }).safeParse(frame)
-      .success;
-  if (frame.type === "result")
-    return (
-      resultFrame.safeParse(frame).success &&
-      (frame.subtype === "success"
-        ? typeof frame.result === "string"
-        : z.array(z.string()).safeParse(frame.errors).success)
-    );
-  if (frame.type === "user")
-    return z
-      .object({
-        parent_tool_use_id: z.string().nullable(),
-        uuid: z.string().min(1).optional(),
-        // sdk.d.ts:6574,6579: user carriers contain a MessageParam with string or block-array content.
-        message: z.object({
-          content: z.union([
-            z.string(),
-            z.array(z.object({ type: z.string() })),
-          ]),
-        }),
-      })
-      .safeParse(frame).success;
-  if (frame.type === "assistant")
-    return assistantFrame.safeParse(frame).success;
-  if (frame.type === "stream_event")
-    return streamFrame.safeParse(frame).success;
-  if (frame.type === "rate_limit_event")
-    return z
-      .object({
-        rate_limit_info: rateInfo,
-      })
-      .safeParse(frame).success;
   if (frame.type === "system") {
     if (frame.subtype === "api_retry")
-      return z
-        .object({
-          attempt: z.number().int().positive(),
-          max_retries: z.number().int().positive(),
-          retry_delay_ms: z.number().nonnegative(),
-          error_status: z.number().int().min(100).max(599).nullable(),
-        })
-        .safeParse(frame).success;
+      return retryFrame.safeParse(frame).success;
     if (frame.subtype === "init") return typeof frame.session_id === "string";
     return true;
   }
-  return true;
+  const schema = frames.get(frame.type);
+  if (schema === undefined) return true;
+  if (!schema.safeParse(frame).success) return false;
+  return (
+    frame.type !== "result" ||
+    (frame.subtype === "success"
+      ? typeof frame.result === "string"
+      : resultErrors.safeParse(frame.errors).success)
+  );
 }
 
 /** Fixed adapter call sites named in protocol-error log lines; never provider values. */
@@ -195,13 +175,8 @@ export type ProtocolErrorSite =
   | "model-effort-refused";
 // SDK 0.3.316 sdk.d.ts SDKMessage and BetaRawMessageStreamEvent discriminants.
 const frameTypes = new Set<string>([
-  "assistant",
-  "user",
-  "result",
-  "stream_event",
+  ...frames.keys(),
   "system",
-  "rate_limit_event",
-  "conversation_reset",
   "auth_status",
   "tool_progress",
   "tool_use_summary",
@@ -237,26 +212,15 @@ const systemSubtypes = new Set<string>([
   "mirror_error",
   "informational",
 ]);
-const resultSubtypes = new Set<string>([
-  "success",
-  "error_during_execution",
-  "error_max_turns",
-  "error_max_budget_usd",
-  "error_max_structured_output_retries",
-]);
-const eventTypes = new Set<string>([
-  "message_start",
-  "message_delta",
-  "message_stop",
-  "content_block_start",
-  "content_block_delta",
-  "content_block_stop",
-]);
+const resultSubtypes = new Set<string>(resultFrame.shape.subtype.options);
+const eventTypes = new Set<string>(
+  streamFrame.shape.event.options.map((event) => event.shape.type.value),
+);
 const allowedTag = (value: unknown, allowed: ReadonlySet<string>) =>
   typeof value === "string" && allowed.has(value) ? value : "other";
 
 /** Reads only allowlisted enum tags, including on rejected or throwing IPC frames. */
-export function protocolFrameShape(frame: unknown): {
+function protocolFrameShape(frame: unknown): {
   type: string;
   subtype?: string;
 } {

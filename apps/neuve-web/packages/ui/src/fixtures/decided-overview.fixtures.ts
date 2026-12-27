@@ -1,10 +1,8 @@
 /*
- * The batch overview through the batch's states (23 October 2026): nothing
- * decided, some decided, all approved, changes requested, and the branch
- * moved past the reviewed head. A decided unit leaves "Needs your decision"
- * and the counts and shows under "Decided" with the review that stands.
- * Built from the acme batch at a real review's volume of unmet checkpoints,
- * so every number still comes from its units.
+ * The batch overview in each state: nothing decided, some decided, all
+ * approved, changes requested, and the branch past the reviewed head.
+ * A decided unit leaves "Needs your decision" and its counts, and shows under
+ * "Decided" with the review that stands. Every number comes from its units.
  */
 import {
   RATE_LIMIT_UNIT_ID,
@@ -174,17 +172,14 @@ export const oneRequestedOverviewFixture = withDecisions(
 )
 
 /** The branch now points past the head the batch reviewed (a3f9c2e). */
-export const branchMovedStartFixture: ReviewStart =
-  startPreviewFixture.status === "ready"
-    ? {
-        status: "ready",
-        preview: {
-          ...startPreviewFixture.preview,
-          branch: realVolumeOverviewFixture.branch,
-          headOid: "9c41d07e5b2a4f6c8d1e3a7b9c0d2e4f6a8b0c1d",
-        },
-      }
-    : startPreviewFixture
+export const branchMovedStartFixture = {
+  status: "ready",
+  preview: {
+    ...startPreviewFixture.preview,
+    branch: realVolumeOverviewFixture.branch,
+    headOid: "9c41d07e5b2a4f6c8d1e3a7b9c0d2e4f6a8b0c1d",
+  },
+} satisfies ReviewStart
 
 /** A review of the moved branch, requested from the overview, running. */
 export const branchMovedRunningFixture: ReviewStart = {

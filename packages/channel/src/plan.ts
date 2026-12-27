@@ -1,23 +1,13 @@
 import type { Context } from "@earendil-works/chord";
 import { Type } from "@earendil-works/pi-ai";
 import { defineDoc, defineExtension, defineTool, LiveDoc, type ConversationId, type EntryId, type Harness, type SubmissionId, type Tx } from "@earendil-works/pi-durable";
+import { sha256, utf8 } from "./bytes";
 import type { Admission } from "./extensions";
 import type { Log } from "./log";
 import { ChatModesDoc, type IsPlanning } from "./plan-mode";
 import { PLAN_ENTER_QUESTIONS, PLAN_ENTER_TOOL, PLAN_TOOL, type Plan, type PlanComment } from "./protocol";
 import type { Questions } from "./questions";
 
-declare const crypto: {
-	randomUUID(): string;
-	subtle: { digest(algorithm: string, data: Uint8Array): Promise<ArrayBuffer> };
-};
-declare class TextEncoder {
-	encode(text: string): Uint8Array;
-}
-declare const TextDecoder: new (encoding: string, options: { ignoreBOM: boolean }) => {
-	decode(bytes: Uint8Array): string;
-};
-const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 
 export type StoredPlan = { plan: Plan; file: string; text: string; versions?: Record<string, string> };
@@ -50,12 +40,6 @@ export type PlanFiles = {
 	read(file: string, hash: string, bytes: Uint8Array): Promise<Uint8Array>;
 };
 
-/** The lowercase hex SHA-256 of `bytes`. */
-export async function sha256(bytes: Uint8Array): Promise<string> {
-	const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-	return Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
-}
-
 export function findPlan(plans: readonly StoredPlan[] | undefined, id: string): StoredPlan {
 	const found = plans?.find(({ plan }) => plan.id === id);
 	if (!found) throw new Error("Unknown plan in this chat.");
@@ -69,7 +53,7 @@ export function unreplacedPlan(plans: readonly StoredPlan[] | undefined, id: str
 }
 
 export async function checkedPlanText(hash: string, text: string | undefined): Promise<string> {
-	if (text === undefined || await sha256(encoder.encode(text)) !== hash) {
+	if (text === undefined || await sha256(utf8.encode(text)) !== hash) {
 		throw new Error("The saved plan does not match its committed hash.");
 	}
 	return text;
@@ -79,7 +63,7 @@ export class Plans {
 	constructor(private readonly files?: PlanFiles) {}
 
 	private async bytes({ plan, file, text }: StoredPlan): Promise<Uint8Array> {
-		const saved = encoder.encode(text);
+		const saved = utf8.encode(text);
 		const bytes = this.files ? await this.files.read(file, plan.hash, saved) : saved;
 		if (await sha256(bytes) !== plan.hash) throw new Error("The saved plan does not match its committed hash.");
 		return bytes;
@@ -140,7 +124,7 @@ export class Plans {
 						return { isError: true, content: [{ type: "text", text: "Call plan_write on its own to end the turn." }] };
 					}
 					return serialize(chat, async () => {
-						const bytes = encoder.encode(text);
+						const bytes = utf8.encode(text);
 						const markdown = decoder.decode(bytes);
 						const hash = await sha256(bytes);
 						const doc = await api.snapshot(PlansDoc, context);

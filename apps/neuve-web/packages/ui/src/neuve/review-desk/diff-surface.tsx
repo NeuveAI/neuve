@@ -184,7 +184,7 @@ const RANGED_CSS = `
 [data-indicators='classic'] [data-column-number][data-read-only]::after { color: var(--nv-ro-ink); }
 [data-ranged] [data-line][data-line-type='context-expanded'] span { opacity: .78; }
 [data-separator='custom'], [data-fold-row] { background-color: transparent; text-align: left; }
-/* One gap style everywhere (round 3): Pierre's separators look like the
+/* One gap style everywhere: Pierre's separators look like the
    owned-range gap row — 32px, --nv-expand, the expand control in the gutter
    column, "N unchanged lines" and the hidden range. Pierre keeps its own
    up/down/both controls (behaviour unchanged). */

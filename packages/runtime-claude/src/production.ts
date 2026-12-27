@@ -42,6 +42,12 @@ const sdkError = (method: string, rejection?: unknown) => {
       : {}),
   });
 };
+const sdkCall = <A>(
+  method: keyof QuerySession | "logout",
+  call: () => PromiseLike<A>,
+) =>
+  Effect.tryPromise({ try: call, catch: (error) => sdkError(method, error) });
+
 export const executableLayer = Layer.succeed(ClaudeExecutable, {
   resolve: (explicit) => Effect.sync(() => findProgram("claude", explicit)),
 });
@@ -66,12 +72,11 @@ export const processLayer = Layer.succeed(ClaudeProcess, {
               await child.exited;
             }),
         );
-        const code = yield* Effect.tryPromise({
-          try: () => child.exited,
-          catch: (error) => sdkError("logout", error),
-        }).pipe(
+        const code = yield* sdkCall("logout", () => child.exited).pipe(
           Effect.timeout("25 seconds"),
-          Effect.mapError((error) => sdkError("logout", error)),
+          Effect.catchTag("TimeoutError", () =>
+            Effect.fail(sdkError("logout")),
+          ),
         );
         if (code !== 0) return yield* sdkError("logout");
       }),
@@ -94,16 +99,13 @@ export const sdkLayer = Layer.succeed(ClaudeSdk, {
       let disposal: Promise<void> | undefined;
       const close = Queue.shutdown(queue).pipe(
         Effect.andThen(
-          Effect.tryPromise({
-            try: () => {
-              if (disposal === undefined) {
-                abortController.abort();
-                q.close();
-                disposal = Promise.resolve(q[Symbol.asyncDispose]());
-              }
-              return disposal;
-            },
-            catch: (error) => sdkError("close", error),
+          sdkCall("close", () => {
+            if (disposal === undefined) {
+              abortController.abort();
+              q.close();
+              disposal = Promise.resolve(q[Symbol.asyncDispose]());
+            }
+            return disposal;
           }),
         ),
         Effect.asVoid,
@@ -123,26 +125,17 @@ export const sdkLayer = Layer.succeed(ClaudeSdk, {
               ),
             ),
           ),
-        interrupt: Effect.tryPromise({
-          try: () => q.interrupt(),
-          catch: (error) => sdkError("interrupt", error),
-        }).pipe(Effect.asVoid),
+        interrupt: sdkCall("interrupt", () => q.interrupt()).pipe(
+          Effect.asVoid,
+        ),
         setModel: (model?: string) =>
-          Effect.tryPromise({
-            try: () => q.setModel(model),
-            catch: (error) => sdkError("setModel", error),
-          }),
+          sdkCall("setModel", () => q.setModel(model)),
         applyFlagSettings: (
           settings: Parameters<QuerySession["applyFlagSettings"]>[0],
-        ) =>
-          Effect.tryPromise({
-            try: () => q.applyFlagSettings(settings),
-            catch: (error) => sdkError("applyFlagSettings", error),
-          }),
-        initializationResult: Effect.tryPromise({
-          try: () => q.initializationResult(),
-          catch: (error) => sdkError("initializationResult", error),
-        }),
+        ) => sdkCall("applyFlagSettings", () => q.applyFlagSettings(settings)),
+        initializationResult: sdkCall("initializationResult", () =>
+          q.initializationResult(),
+        ),
         close,
       };
     }).pipe(Effect.uninterruptible),

@@ -334,11 +334,11 @@ test("a gone review a later whole review carries commit for commit counts once; 
   }
   // 01A's every commit is in 01C; 01B's only commit is in 01D, which isn't whole.
   expect([
-    ...rebasedOf(reviews, ends, (review) => patches[review.cycleId]),
+    ...rebasedOf(reviews, ends, ({ cycleId }) => patches[cycleId]),
   ]).toEqual(["01A"])
   // One commit 01C lacks keeps 01A listed.
   patches["01A"] = ["p1", "p5"]
-  expect(
-    rebasedOf(reviews, ends, (review) => patches[review.cycleId]).size
-  ).toBe(0)
+  expect(rebasedOf(reviews, ends, ({ cycleId }) => patches[cycleId]).size).toBe(
+    0
+  )
 })

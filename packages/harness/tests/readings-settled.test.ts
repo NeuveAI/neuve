@@ -711,6 +711,10 @@ test("evidence in Citation form: an entry only where the records' bounds take it
   expect(
     readingCitation(proof, { ...context, proofs: new Set([proof]) }),
   ).toEqual([{ ref: `event:${proof}` }]);
+  const lower = proof.toLowerCase();
+  expect(
+    readingCitation(lower, { ...context, proofs: new Set([lower]) }),
+  ).toEqual([{ ref, entry: lower }]);
   for (const cite of [
     citation(ref, long),
     citation(ref, "src/parse.ts:new:1-2"),

@@ -1,7 +1,6 @@
 import type { Context } from "@earendil-works/chord";
-import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
-import { AssistantEntry, type ConversationId, type Cursor, type EntryRecord, type Extension,
+import { AssistantEntry, type ConversationId, type EntryRecord, type Extension,
 	type Harness, type Registry, type ToolRegistration, type UsageState } from "@earendil-works/pi-durable";
 import { recordedCost, sumUsd } from "@neuve/runtime/routing";
 import { AuxiliaryUsageEntry } from "./captions";
@@ -9,6 +8,7 @@ import { amounts, fields, incomplete, NativeDiagnostic, NativeTurns, responseKey
 import type { Effort, ModelRef, Usage } from "./protocol";
 import type { Log } from "./log";
 import { type IsPlanning, planTools } from "./plan-mode";
+import { conversationPages } from "./pages";
 
 /** Runs `work` alone among the chat's admissions. */
 export type Admission = {
@@ -70,12 +70,9 @@ export async function observe(harness: Harness, extension?: Omit<ChannelExtensio
 		for (const change of changes) if (change.type === "conversation") extension?.onConversation?.(change.value.id);
 	});
 	try {
-		let cursor: Cursor | undefined;
-		do {
-			const page = await harness.commit((tx) => tx.scanConversations({}, 256, cursor), context);
-			for (const record of page.items) extension?.onConversation?.(record.id);
-			cursor = page.next;
-		} while (cursor);
+		for await (const records of conversationPages(harness)) {
+			for (const record of records) extension?.onConversation?.(record.id);
+		}
 		return stop;
 	} catch (error) {
 		stop();

@@ -9,9 +9,11 @@ import {
   type StoredEvent,
 } from "@neuve/records-schema";
 import { BlobStore } from "./blobs.ts";
+import { decodeStoredEvent } from "./codec.ts";
 import { liveDisposition } from "./dispositions.ts";
 import * as Log from "./log.ts";
 import { REVIEW_RUN_KINDS } from "./jobs.ts";
+import { JudgementsEnvelope, unwrapOutput } from "./packet-codec.ts";
 import * as Proofs from "./proofs.ts";
 import { standingManifest, standingPacketId } from "./published-packets.ts";
 import { assertCompatible } from "./store.ts";
@@ -184,12 +186,6 @@ export interface ReviewStats {
   };
 }
 
-/** A version 4 assessment's judgements, read loosely around their entries as the read model does. */
-const JudgementsEnvelope = z.looseObject({
-  rule: z.number(),
-  sections: z.array(z.unknown()),
-});
-
 /**
  * A computation's output JSON through the computations table and the blob store, when one is at
  * hand: stats need no computation store of their own. Undefined when it cannot be read.
@@ -209,14 +205,7 @@ const outputJson = (key: string) =>
       .pipe(Effect.orElseSucceed(() => undefined));
     if (read === undefined || read._tag !== "Present") return undefined;
     try {
-      const value = JSON.parse(new TextDecoder().decode(read.bytes)) as unknown;
-      // As the read model unwraps a stored stage output.
-      return value !== null &&
-        typeof value === "object" &&
-        "output" in value &&
-        !("citations" in value)
-        ? (value as { output: unknown }).output
-        : value;
+      return unwrapOutput(JSON.parse(new TextDecoder().decode(read.bytes)));
     } catch {
       return undefined;
     }
@@ -336,9 +325,11 @@ const judgedCounts = (cycle: string | null, units: string | null) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
     const rows = yield* sql<{
+      seq: number;
+      kind: string;
       envelope: string;
       recordedEventId: string | null;
-    }>`SELECT e.envelope, u.recorded_event_id
+    }>`SELECT e.seq, e.kind, e.envelope, u.recorded_event_id
       FROM projection_units u JOIN events e ON e.id = u.assessment_event_id
         AND e.kind = 'assessment.recorded@4'
       WHERE (${cycle} IS NULL OR u.cycle_id = ${cycle})
@@ -360,8 +351,10 @@ const judgedCounts = (cycle: string | null, units: string | null) =>
     const tally = (counts: Map<string, number>, name: string) =>
       counts.set(name, (counts.get(name) ?? 0) + 1);
     for (const row of rows) {
-      const ref = (JSON.parse(row.envelope) as { refs: [{ ref: string }] })
-        .refs[0].ref;
+      const event = yield* decodeStoredEvent(row, `event seq ${row.seq}`);
+      if (Option.isNone(event) || event.value.kind !== "assessment.recorded@4")
+        continue;
+      const ref = event.value.refs[0].ref;
       const body = safeRead(
         JudgementsEnvelope,
         yield* outputJson(ref.slice("computation:".length)),

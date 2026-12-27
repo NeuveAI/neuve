@@ -14,6 +14,7 @@ import { forkPoint, type GitCommand } from "./git";
 import { LanesDoc, laneSnapshots } from "./lanes";
 import { failure, type Log } from "./log";
 import { PendingModelDoc } from "./model-settings";
+import { pages } from "./pages";
 import { checkedPlanText, findPlan, PlansDoc, type StoredPlan } from "./plan";
 import { AGENT_LAND_TOOL, AGENT_MESSAGE_TOOL, AGENT_START_TOOL, buildId, ChannelRefusal, failureCaption, unavailableBuildReason, type AgentFailure, type AgentMessage, type AgentMessageArgs, type AgentRole, type AgentStartArgs, type Build, type BuildAgent, type BuildReview, type Effort, type ModelRef, type PlanSummary, type Request, type WorkMessage } from "./protocol";
 import { ReviewCardsDoc } from "./review-cards";
@@ -1137,12 +1138,11 @@ export class Builds {
 	async #failedResponse(chat: ConversationId, input: EndedInput): Promise<AssistantMessage | undefined> {
 		if (input.status !== "unanswered" || input.reason !== "model_error" || input.entry === undefined) return;
 		return this.harness.commit(async tx => {
-			let cursor;
 			const seen = new Set<TaskId>();
 			let response: AssistantMessage | undefined;
-			do {
-				const page = await tx.scanEntries({ conversationId: chat, minEntryId: input.entry }, 64, cursor);
-				for (const entry of page.items) {
+			const query = { conversationId: chat, minEntryId: input.entry };
+			for await (const entries of pages(cursor => tx.scanEntries(query, 64, cursor))) {
+				for (const entry of entries) {
 					if (entry.byTaskId === undefined || seen.has(entry.byTaskId)) continue;
 					seen.add(entry.byTaskId);
 					const message = entry.model?.[0];
@@ -1150,8 +1150,7 @@ export class Builds {
 					const task = await tx.task(entry.byTaskId);
 					if (task?.state.outcome?.status === "failed") response = message;
 				}
-				cursor = page.next;
-			} while (cursor);
+			}
 			return response;
 		}, context);
 	}

@@ -315,6 +315,11 @@ test("a retired kind's job drops while waiting or delayed, and while active only
         }
         const [waiting, delayed, active] = seqs;
         const open = yield* JobQueue.retiredJobs(states);
+        for (const job of open)
+          expect(yield* JobQueue.inspectAny(job.seq)).toEqual({
+            ...job,
+            retired: true,
+          });
         const whileHeld = yield* Effect.scoped(
           Effect.gen(function* () {
             const paths = yield* workerPathsFor(location);

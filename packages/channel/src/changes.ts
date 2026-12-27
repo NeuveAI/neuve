@@ -1,7 +1,7 @@
 import type { Context } from "@earendil-works/chord";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 
-import { forkPoint, git, type GitCommand } from "./git";
+import { forkPoint, git, type GitCommand, remoteBranch } from "./git";
 import type { Change, Changes } from "./protocol";
 
 const FILES = 500;
@@ -25,9 +25,7 @@ async function legacy(env: ExecutionEnv, cwd: string, project: string, context: 
 	}
 	const ref = (await read(env, cwd, ["symbolic-ref", "-q", "refs/remotes/origin/HEAD"], context, [0, 1]))
 		.trim();
-	const commit = ref
-		&& await read(env, cwd, ["rev-parse", "-q", "--verify", `${ref}^{commit}`], context, [0, 1]);
-	if (commit) return ref;
+	if (ref && await commitOf(env, cwd, ref, context)) return ref;
 	throw new Error(
 		"origin's default branch is unknown locally. Run `git fetch origin` and `git remote set-head origin --auto` in the project, or switch to the lane with a base.",
 	);
@@ -95,6 +93,12 @@ async function isolatedRange(
 	return { base: fork, head, against, work: parent === head ? work : undefined, arrived: true };
 }
 
+function lineCounts(record: string) {
+	const [adds, dels] = record.split("\t", 2);
+	const binary = adds === "-";
+	return { binary, adds: binary ? 0 : Number(adds), dels: binary ? 0 : Number(dels) };
+}
+
 /** `adds\tdels\tpath\0`, or `adds\tdels\t\0from\0to\0` for a rename; binary files count `-`. */
 function numstat(text: string): Stat[] {
 	const fields = text.split("\0");
@@ -103,11 +107,8 @@ function numstat(text: string): Stat[] {
 		const record = fields[i]!;
 		const first = record.indexOf("\t");
 		const second = record.indexOf("\t", first + 1);
-		const adds = record.slice(0, first);
-		const dels = record.slice(first + 1, second);
 		const path = record.slice(second + 1);
-		const binary = adds === "-";
-		const counts = { binary, adds: binary ? 0 : Number(adds), dels: binary ? 0 : Number(dels) };
+		const counts = lineCounts(record);
 		if (path) out.push({ file: path, ...counts });
 		else {
 			out.push({ file: fields[i + 2]!, from: fields[i + 1]!, ...counts });
@@ -151,15 +152,7 @@ async function untracked(env: ExecutionEnv, cwd: string, context: Context) {
 				context,
 				[0, 1],
 			);
-			const [adds, dels] = stat.split("\t");
-			const binary = adds === "-";
-			return {
-				file,
-				binary,
-				adds: binary ? 0 : Number(adds),
-				dels: binary ? 0 : Number(dels),
-				state: "untracked" as const,
-			};
+			return { file, ...lineCounts(stat), state: "untracked" as const };
 		}),
 	);
 	return { files, dirs };
@@ -278,11 +271,9 @@ export async function fetchBase(
 ) {
 	const ref = base?.startsWith("refs/remotes/") && base.slice("refs/remotes/".length);
 	if (!ref) return;
-	const remote = (await read(env, cwd, ["remote"], context)).split("\n")
-		.filter((name) => name && ref.startsWith(`${name}/`))
-		.sort((a, b) => b.length - a.length)[0];
-	if (!remote) return;
-	const branch = ref.slice(remote.length + 1);
+	const target = remoteBranch(await read(env, cwd, ["remote"], context), ref);
+	if (!target) return;
+	const { remote, branch } = target;
 	await git(env, ["fetch", "-q", remote, `+refs/heads/${branch}:${base}`], context, { cwd });
 }
 
@@ -317,6 +308,7 @@ export async function patch(
 		}
 		return read(env, dir, ["diff", "-M", ...revisions, "--", ...paths], context);
 	};
+	const from = async () => (await base(env, cwd, project, target, context)).base;
 	let text: string;
 	if (tip) {
 		const { base, head, work } = await isolatedRange(env, cwd, project, target, tip, context);
@@ -324,10 +316,7 @@ export async function patch(
 		else if (state === "uncommitted") text = work ? await tracked(head, work) : "";
 		else if (state === "untracked") text = "";
 		else text = await tracked(base, work ?? head);
-		return text.length > PATCH ? `${text.slice(0, PATCH)}\n… (diff truncated)` : text;
-	}
-	const from = async () => (await base(env, cwd, project, target, context)).base;
-	if (state === "untracked") text = await untracked();
+	} else if (state === "untracked") text = await untracked();
 	else if (state === "uncommitted") text = await tracked("HEAD");
 	else if (state === "committed") text = await tracked(await from(), "HEAD");
 	else {

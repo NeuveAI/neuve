@@ -186,8 +186,7 @@ describe("recorded conversations with Codex", () => {
     expect(seen).toEqual([]);
   });
 
-  // The read-only requests under the launch configuration: the evidence PROTOCOL.md cites for
-  // what the check at open can and cannot read back, replayed so the client decodes all of it.
+  // The configured flags and effective features can disagree on the wire.
   test("the read-only requests read back the launch configuration", async () => {
     const recording = await fixture("read-only.json");
     const played = replay(recording);

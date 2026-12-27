@@ -1,4 +1,4 @@
-This tree adapts source code from Ace (https://github.com/githubnext/ace): packages/split-tabs at commit fe66277931d2c46f12dcc250b63e1b4428a4e9ee, used under the MIT License below. The frontend integration and naming changes are described in ../../apps/app/UPSTREAM.md.
+This tree adapts source code from Ace (https://github.com/githubnext/ace): packages/split-tabs at commit fe66277931d2c46f12dcc250b63e1b4428a4e9ee, used under the MIT License below.
 
 MIT License
 

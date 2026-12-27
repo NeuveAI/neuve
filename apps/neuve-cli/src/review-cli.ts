@@ -82,7 +82,16 @@ import {
 } from "@neuve/harness/session-dump";
 import { AccountDirectory, RuntimeRegistry } from "@neuve/runtime";
 import { harnessRuntimes, workerRuntimeOptions } from "@neuve/harness/runtimes";
-import { argumentRefusal, execute, withStore, write } from "./records-cli.ts";
+import {
+  argumentRefusal,
+  computationServices,
+  execute,
+  inspectJob,
+  jobFinished,
+  jobServices,
+  withStore,
+  write,
+} from "./records-cli.ts";
 import { thisBuild } from "./cli-command.ts";
 import { startCaptureWorker } from "./worker-cli.ts";
 import { deskLinkLine } from "./review-desk-claim.ts";
@@ -259,9 +268,15 @@ const describeRecord = (record: RunLog.RunLogRecord) => {
 };
 
 /** The run's receipt from Records, the source of truth, with lists read from their blob. */
-const recordedReceipt = (repository: string, runId: string) =>
+const recordedReceipt = (
+  repository: string,
+  runId: string,
+  location: StoreLocation,
+) =>
   execute(
-    withStore(repository, "read", (location) =>
+    withStore(
+      repository,
+      "read",
       Effect.gen(function* () {
         const stored = yield* ReviewStats.runReceipt(runId);
         if (Option.isNone(stored)) return undefined;
@@ -282,6 +297,7 @@ const recordedReceipt = (repository: string, runId: string) =>
         );
         return yield* Receipt.withAttemptCounts(receipt);
       }).pipe(Effect.provide(Blobs.layer(location))),
+      location,
     ),
   );
 
@@ -824,9 +840,12 @@ export const followLine = (record: RunLog.RunLogRecord) =>
 /** Why a review job waits: the running worker lacks its route's credential. */
 const heldReason = (repository: string, location: StoreLocation, seq: number) =>
   Effect.gen(function* () {
-    const claim = yield* withStore(repository, "read", Worker.readClaim).pipe(
-      Effect.orElseSucceed(() => Option.none<Worker.WorkerClaim>()),
-    );
+    const claim = yield* withStore(
+      repository,
+      "read",
+      Worker.readClaim,
+      location,
+    ).pipe(Effect.orElseSucceed(() => Option.none<Worker.WorkerClaim>()));
     const holder = Option.getOrUndefined(claim)?.pid;
     const entry = readHeldReviews(location).find(
       (held) => held.seq === seq && held.pid === holder,
@@ -859,17 +878,7 @@ export const follow = async (
   const watcher = watch(dirname(path), () => {
     void drain();
   });
-  const inspect = () =>
-    execute(
-      withStore(
-        repository,
-        "read",
-        Effect.provide(
-          JobQueue.JobQueue.use((queue) => queue.inspect(seq)),
-          JobQueue.layer,
-        ),
-      ),
-    );
+  const inspect = () => execute(inspectJob(repository, seq, location));
   try {
     await drain();
     for (;;) {
@@ -877,7 +886,7 @@ export const follow = async (
       if (Option.isNone(prior)) throw new Error(`Job ${seq} is gone.`);
       if (prior.value.state === "completed") {
         await drain();
-        const receipt = await recordedReceipt(repository, runId);
+        const receipt = await recordedReceipt(repository, runId, location);
         await write(
           receipt === undefined
             ? "Completed; Records holds no receipt for this run."
@@ -914,11 +923,7 @@ export const follow = async (
         subscription = await Worker.subscribeJob(location, seq);
         // Registration preceded this read, so a commit cannot be missed.
         const current = await inspect();
-        if (
-          Option.isNone(current) ||
-          current.value.state === "completed" ||
-          current.value.state === "failed"
-        )
+        if (Option.isNone(current) || jobFinished(current.value.state))
           continue;
         for (;;) {
           const event = await subscription.next();
@@ -1008,11 +1013,13 @@ export const requestRangeReview = async (
         : undefined;
     const location = await execute(resolveStoreLocation(repository));
     const admitted = await execute(
-      withStore(repository, "create", (store) =>
+      withStore(
+        repository,
+        "create",
         Effect.gen(function* () {
           const request = yield* Request.requestReview({
             runtimes: registry,
-            location: store,
+            location,
             repository,
             range: rangeText,
             branch: values.branch,
@@ -1027,7 +1034,7 @@ export const requestRangeReview = async (
               ? { externalSources: values.externalSources }
               : {}),
             requester:
-              values.requester ?? (yield* cliRequester(store, repository)),
+              values.requester ?? (yield* cliRequester(location, repository)),
             stub,
             route: pin,
             ...(values["hybrid-search"] ? { hybridSearch: true } : {}),
@@ -1060,14 +1067,8 @@ export const requestRangeReview = async (
                   HarnessCommitHybrid.pendingHybrid(repository, request.range),
                 );
           return { request, job: job.value, pending, newer: false as const };
-        }).pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              JobQueue.layer,
-              Computations.layer.pipe(Layer.provideMerge(Blobs.layer(store))),
-            ),
-          ),
-        ),
+        }).pipe(Effect.provide(jobServices(location))),
+        location,
       ),
     );
     const route = admitted.request.config.route;
@@ -1075,22 +1076,21 @@ export const requestRangeReview = async (
     const { request } = admitted;
     const { job, pending } = admitted;
     const runId = job.eventId ?? "?";
-    const started =
-      job.state === "completed" || job.state === "failed"
-        ? undefined
-        : route.provider === "claude" ||
-            route.provider === "compatible" ||
-            RouteProvider.credentialPresent(route)
-          ? await Effect.runPromise(
-              Effect.result(
-                Starter.ensureWorker({
-                  repository,
-                  command: Starter.currentCliCommand(),
-                  deferReady: true,
-                }),
-              ),
-            )
-          : undefined;
+    const started = jobFinished(job.state)
+      ? undefined
+      : route.provider === "claude" ||
+          route.provider === "compatible" ||
+          RouteProvider.credentialPresent(route)
+        ? await Effect.runPromise(
+            Effect.result(
+              Starter.ensureWorker({
+                repository,
+                command: Starter.currentCliCommand(),
+                deferReady: true,
+              }),
+            ),
+          )
+        : undefined;
     return {
       request,
       job,
@@ -1174,7 +1174,7 @@ const runRequest = async (
       `Hybrid search: preparation is still queued or running for ${pending.success.pending} of the range's ${pending.success.commits} commit(s); this run does not read what it adds.`,
     );
   if (request.complete !== undefined && job.state === "completed") {
-    const receipt = await recordedReceipt(repository, runId);
+    const receipt = await recordedReceipt(repository, runId, location);
     await write(
       `This range and configuration were already reviewed; nothing is recomputed.${receipt === undefined ? "" : `\n\n${Receipt.formatReceipt(receipt)}`}`,
     );
@@ -1217,110 +1217,123 @@ const runRequest = async (
 const thousands = (value: number) => value.toLocaleString("en-US");
 
 /** The range manifest and the cycle's scope snapshot of a run, from the computation store. */
-const precomputed = (repository: string, runId: string, at?: StoreLocation) => {
-  // The manifest's key names the parser; look it up with the same parser the worker used.
-  return execute(
+const precomputed = (
+  repository: string,
+  runId: string,
+  location: StoreLocation,
+) =>
+  Effect.gen(function* () {
+    // Look up the manifest with the same parser the worker used.
+    const stored = yield* Log.get(runId);
+    const event = Option.getOrUndefined(stored)?.event;
+    if (event?.kind !== "review.requested@1") return undefined;
+    const config = safeRead(
+      Config.PipelineConfig,
+      event.payload.pipeline.config,
+    );
+    if (!config.success) return undefined;
+    const source = captureOutlineSource();
+    const settings = Config.precomputeSettings(config.data);
+    const { range, cycleId } = event.attribution;
+    const merge = yield* Effect.orElseSucceed(
+      Git.git(repository, ["merge-base", range.baseOid, range.headOid]),
+      () => "",
+    );
+    const spec = Manifest.manifestSpec(range, merge.trim(), settings, source);
+    const log = RunLog.readRunLog(RunLog.runLogPath(location, runId));
+    const recordedKey = log.findLast(
+      (record) => record.type === "precompute.manifest",
+    )?.["key"];
+    let key = Computations.computationKey(spec).key;
+    const keys = new Set([
+      ...(typeof recordedKey === "string" ? [recordedKey] : []),
+      key,
+      Computations.computationKey({ ...spec, opVersion: 2 }).key,
+    ]);
+    const store = yield* Computations.ComputationStore;
+    const blobs = yield* Blobs.BlobStore;
+    const readStored = (key: string) =>
+      Effect.gen(function* () {
+        const held = yield* store.lookup(key);
+        if (Option.isNone(held)) return undefined;
+        const read = yield* blobs.get(held.value.outputHash);
+        return read._tag === "Pruned" ? undefined : read.bytes;
+      });
+    let manifest: Manifest.RangeManifest | undefined;
+    for (const candidate of keys) {
+      const stored = yield* readStored(candidate);
+      if (stored === undefined) continue;
+      manifest = SearchIndex.decodeJson(stored, Manifest.RangeManifest);
+      key = candidate;
+      break;
+    }
+    const scopeKey = log.findLast(
+      (record) => record.type === "precompute.scope",
+    )?.["key"];
+    const scope = yield* Scope.storedSnapshot(
+      cycleId,
+      range,
+      typeof scopeKey === "string" && Scope.hasFixedScope(scopeKey)
+        ? scopeKey
+        : undefined,
+    );
+    // The masked raw captures of fetched items: what a capture keeps, never the
+    // unmasked text agents read.
+    const captures = new Map<string, string>();
+    for (const source of Option.isSome(scope) ? scope.value.sources : [])
+      if (source.capture !== null) {
+        const read = yield* blobs.get(source.capture.blob);
+        captures.set(
+          source.id,
+          read._tag === "Present"
+            ? new TextDecoder().decode(read.bytes)
+            : "(pruned after 30 days)",
+        );
+      }
+    return {
+      manifest,
+      hybridSearch: config.data.hybridSearch,
+      // Each group's last row: both of its readings write one.
+      groups: [
+        ...new Map(
+          log
+            .filter((record) => record.type === "search.rows")
+            .map((record) => [record["group"], record]),
+        ).values(),
+      ],
+      scope: Option.getOrUndefined(scope),
+      captures,
+      key,
+    };
+  });
+
+/** Read the requested run and its cycle's standing packet from the same store, including a scratch recompose. */
+const runDetails = (repository: string, runId: string, at?: StoreLocation) =>
+  execute(
     withStore(
       repository,
       "read",
       (location) =>
         Effect.gen(function* () {
-          const stored = yield* Log.get(runId);
-          const event = Option.getOrUndefined(stored)?.event;
-          if (event?.kind !== "review.requested@1") return undefined;
-          const config = safeRead(
-            Config.PipelineConfig,
-            event.payload.pipeline.config,
-          );
-          if (!config.success) return undefined;
-          const source = captureOutlineSource();
-          const settings = Config.precomputeSettings(config.data);
-          const { range, cycleId } = event.attribution;
-          const merge = yield* Effect.orElseSucceed(
-            Git.git(repository, ["merge-base", range.baseOid, range.headOid]),
-            () => "",
-          );
-          const spec = Manifest.manifestSpec(
-            range,
-            merge.trim(),
-            settings,
-            source,
-          );
-          const log = RunLog.readRunLog(RunLog.runLogPath(location, runId));
-          const recordedKey = log
-            .filter((record) => record.type === "precompute.manifest")
-            .at(-1)?.["key"];
-          const keys = [
-            ...(typeof recordedKey === "string" ? [recordedKey] : []),
-            ...[spec, { ...spec, opVersion: 2 }].map(
-              (spec) => Computations.computationKey(spec).key,
-            ),
-          ];
-          const store = yield* Computations.ComputationStore;
-          const blobs = yield* Blobs.BlobStore;
-          const readStored = (key: string) =>
-            Effect.gen(function* () {
-              const held = yield* store.lookup(key);
-              if (Option.isNone(held)) return undefined;
-              const read = yield* blobs.get(held.value.outputHash);
-              return read._tag === "Pruned" ? undefined : read.bytes;
-            });
-          let key = Computations.computationKey(spec).key;
-          let manifest: Manifest.RangeManifest | undefined;
-          for (const candidate of new Set(keys)) {
-            const stored = yield* readStored(candidate);
-            if (stored === undefined) continue;
-            manifest = SearchIndex.decodeJson(stored, Manifest.RangeManifest);
-            key = candidate;
-            break;
-          }
-          const scopeKey = log.findLast(
-            (record) => record.type === "precompute.scope",
-          )?.["key"];
-          const scope = yield* Scope.storedSnapshot(
-            cycleId,
-            range,
-            typeof scopeKey === "string" && Scope.hasFixedScope(scopeKey)
-              ? scopeKey
-              : undefined,
-          );
-          // The masked raw captures of fetched items: what a capture keeps, never the
-          // unmasked text agents read.
-          const captures = new Map<string, string>();
-          for (const source of Option.isSome(scope) ? scope.value.sources : [])
-            if (source.capture !== null) {
-              const read = yield* blobs.get(source.capture.blob);
-              captures.set(
-                source.id,
-                read._tag === "Present"
-                  ? new TextDecoder().decode(read.bytes)
-                  : "(pruned after 30 days)",
-              );
-            }
+          const stored = yield* precomputed(repository, runId, location);
+          const outputs = yield* StageView.runStageOutputs(runId);
+          const packet = yield* PublishedPackets.readRun(runId, { repository });
           return {
-            manifest,
-            hybridSearch: config.data.hybridSearch,
-            // Each group's last row: both of its readings write one.
-            groups: [
-              ...new Map(
-                log
-                  .filter((record) => record.type === "search.rows")
-                  .map((record) => [record["group"], record]),
-              ).values(),
-            ],
-            scope: Option.getOrUndefined(scope),
-            captures,
-            key,
+            stored,
+            outputs,
+            packet,
+            fields: {
+              packet: packet ?? null,
+              manifest: stored?.manifest ?? null,
+              hybridSearch: stored?.hybridSearch ?? null,
+              scope: stored?.scope ?? null,
+              stageOutputs: outputs.lines,
+            },
           };
-        }).pipe(
-          Effect.provide(
-            Computations.layer.pipe(Layer.provideMerge(Blobs.layer(location))),
-          ),
-        ),
+        }).pipe(Effect.provide(computationServices(location))),
       at,
     ),
   );
-};
 
 /** The manifest as `neuve review show` prints it. */
 const manifestLines = (
@@ -1513,30 +1526,24 @@ export const showOutput = async (
 > => {
   const location =
     resolved ?? (await execute(resolveStoreLocation(repository)));
-  const receipt = await recordedReceipt(repository, runId);
-  const stored = await precomputed(repository, runId);
-  // The run's stage outputs, from Records.
-  const outputs = await execute(
-    withStore(repository, "read", (store) =>
-      StageView.runStageOutputs(runId).pipe(
-        Effect.provide(
-          Computations.layer.pipe(Layer.provideMerge(Blobs.layer(store))),
-        ),
-      ),
-    ),
+  const receipt = await recordedReceipt(repository, runId, location);
+  const { stored, outputs, packet, fields } = await runDetails(
+    repository,
+    runId,
+    location,
   );
-  // The published packet, as Records' read model reads it: batches, units, lanes,
-  // Guided rows, reviews, comments, dispositions, closure, resolved citations and the run's gaps.
-  // Either shape: the cycle's packet of record, the run's own being its newest publication.
-  const packet = await execute(
-    withStore(repository, "read", (store) =>
-      PublishedPackets.readRun(runId, { repository }).pipe(
-        Effect.provide(
-          Computations.layer.pipe(Layer.provideMerge(Blobs.layer(store))),
-        ),
+  if (json)
+    return {
+      json: JSON.stringify(
+        {
+          ...(receipt ?? { runId, receipt: null }),
+          ...fields,
+          captures: Object.fromEntries(stored?.captures ?? []),
+        },
+        null,
+        2,
       ),
-    ),
-  );
+    };
   const packetLines = [
     "",
     ...(packet === undefined
@@ -1566,22 +1573,6 @@ export const showOutput = async (
       ],
     ),
   ];
-  if (json)
-    return {
-      json: JSON.stringify(
-        {
-          ...(receipt ?? { runId, receipt: null }),
-          packet: packet ?? null,
-          manifest: stored?.manifest ?? null,
-          hybridSearch: stored?.hybridSearch ?? null,
-          scope: stored?.scope ?? null,
-          stageOutputs: outputs.lines,
-          captures: Object.fromEntries(stored?.captures ?? []),
-        },
-        null,
-        2,
-      ),
-    };
   if (receipt === undefined) {
     const records = RunLog.readRunLog(RunLog.runLogPath(location, runId));
     return {
@@ -1774,14 +1765,7 @@ const recomposeRun = async (
           runId: options.run!,
           allowModel: steps as ReadonlyArray<Recompose.RecomposeStep>,
         }).pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              JobQueue.layer,
-              Computations.layer.pipe(
-                Layer.provideMerge(Blobs.layer(location)),
-              ),
-            ),
-          ),
+          Effect.provide(jobServices(location)),
           // The run's own log lines go to stderr: stdout carries only the report (or its JSON).
           Effect.provide(Logger.layer([stderrLogger])),
         ),
@@ -1806,45 +1790,10 @@ const recomposeRun = async (
     );
     return 0;
   }
-  const runId = result.runId;
-  const stored = await precomputed(repository, runId, at);
-  const outputs = await execute(
-    withStore(
-      repository,
-      "read",
-      (store) =>
-        StageView.runStageOutputs(runId).pipe(
-          Effect.provide(
-            Computations.layer.pipe(Layer.provideMerge(Blobs.layer(store))),
-          ),
-        ),
-      at,
-    ),
-  );
-  const packet = await execute(
-    withStore(
-      repository,
-      "read",
-      (store) =>
-        PublishedPackets.readRun(runId, { repository }).pipe(
-          Effect.provide(
-            Computations.layer.pipe(Layer.provideMerge(Blobs.layer(store))),
-          ),
-        ),
-      at,
-    ),
-  );
+  const { fields } = await runDetails(repository, result.runId, at);
   await write(
     JSON.stringify(
-      {
-        recompose: report,
-        ...result.receipt,
-        packet: packet ?? null,
-        manifest: stored?.manifest ?? null,
-        hybridSearch: stored?.hybridSearch ?? null,
-        scope: stored?.scope ?? null,
-        stageOutputs: outputs.lines,
-      },
+      { recompose: report, ...result.receipt, ...fields },
       null,
       2,
     ),

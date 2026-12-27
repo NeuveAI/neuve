@@ -685,6 +685,43 @@ test("non-JSON permission input produces a typed failure and denial", () =>
     { ...policy, tools: [readTool], approvalPolicy: "ask" },
   ));
 
+// Unlike tool search, a Skill call must name a skill admitted by this session.
+test("Claude can invoke only skills from its session plugin", () =>
+  run(
+    (f, session) =>
+      Effect.gen(function* () {
+        yield* session.startTurn({ turnId: "one", message: "Use the skill" });
+        const check = (
+          input: Record<string, unknown>,
+          signal = new AbortController().signal,
+        ) =>
+          Effect.promise(() =>
+            f.children[0]!.options.canUseTool!("Skill", input, {
+              signal,
+              toolUseID: crypto.randomUUID(),
+              requestId: "fixture",
+            }),
+          );
+        const input = { skill: "review" };
+        expect(yield* check({})).toMatchObject({ behavior: "deny" });
+        expect(yield* check({ skill: "other" })).toMatchObject({
+          behavior: "deny",
+        });
+        expect(yield* check(input, AbortSignal.abort())).toMatchObject({
+          behavior: "deny",
+        });
+        expect(yield* check(input)).toEqual({
+          behavior: "allow",
+          updatedInput: input,
+        });
+      }),
+    {
+      ...policy,
+      approvalPolicy: "ask",
+      claudeSkillPlugin: { path: "/test/plugin", names: ["review"] },
+    },
+  ));
+
 test.each(["a deferred Neuve tool", "a native MCP tool"] as const)(
   "Claude Code can search for %s",
   (target) =>

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256Hex } from "@neuve/records-core/canonical";
 import type {
   AssistantMessage,
   Message,
@@ -156,7 +156,7 @@ export function digest(messages: readonly Message[]): string {
         return { role: message.role, content: message.content };
     }
   });
-  return createHash("sha256").update(JSON.stringify(visible)).digest("hex");
+  return sha256Hex(JSON.stringify(visible));
 }
 // pi omits failed partials from later requests. They cannot be part of an acknowledged head.
 export function headDigest(messages: readonly Message[]): string {

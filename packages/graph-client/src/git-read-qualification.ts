@@ -1,6 +1,13 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { access, lstat, open, opendir, realpath } from "node:fs/promises";
+import {
+  access,
+  lstat,
+  open,
+  opendir,
+  realpath,
+  type FileHandle,
+} from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 
 export class GitReadRefusal extends Error {
@@ -70,6 +77,13 @@ export type GitReadReceipt = Readonly<{
   stderr: string;
   exitCode: number;
 }>;
+type GitStreamObservation = Readonly<{
+  complete: boolean;
+  byteLength: number;
+  sha256: string;
+  retainedByteLength: number;
+  retainedSha256: string;
+}>;
 export type GitReadObservation = Readonly<{
   argv: readonly string[];
   cwd: string;
@@ -79,20 +93,8 @@ export type GitReadObservation = Readonly<{
     | Readonly<{ kind: "exit"; code: number }>
     | Readonly<{ kind: "signal"; signal: string }>
     | Readonly<{ kind: "unavailable" }>;
-  stdout: Readonly<{
-    complete: boolean;
-    byteLength: number;
-    sha256: string;
-    retainedByteLength: number;
-    retainedSha256: string;
-  }> | null;
-  stderr: Readonly<{
-    complete: boolean;
-    byteLength: number;
-    sha256: string;
-    retainedByteLength: number;
-    retainedSha256: string;
-  }> | null;
+  stdout: GitStreamObservation | null;
+  stderr: GitStreamObservation | null;
   refusal: string | null;
 }>;
 export type GitReadRun = Readonly<{
@@ -140,6 +142,43 @@ const optionalStat = async (path: string) => {
     throw error;
   }
 };
+/** A failed close retains the original refusal and records the cleanup failure separately. */
+const withReadHandle = async <T>(
+  path: string,
+  read: (handle: FileHandle) => Promise<T>,
+): Promise<T> => {
+  const handle = await open(
+    path,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  let failure: { cause: unknown } | undefined;
+  try {
+    return await read(handle);
+  } catch (cause) {
+    failure = { cause };
+    throw cause;
+  } finally {
+    try {
+      await handle.close();
+    } catch (cause) {
+      if (failure?.cause instanceof GitReadRefusal)
+        throw new GitReadRefusal(
+          failure.cause.reason,
+          failure.cause.detail,
+          failure.cause.observerFailures,
+          [...failure.cause.cleanupFailures, cause],
+          failure.cause.cause,
+        );
+      throw new GitReadRefusal(
+        "command",
+        failure === undefined ? "cleanup" : "filesystem-preflight",
+        [],
+        [cause],
+        failure === undefined ? cause : failure.cause,
+      );
+    }
+  }
+};
 const regularBytes = async (
   path: string,
   maximum: number,
@@ -148,12 +187,7 @@ const regularBytes = async (
   if (!stat) return null;
   if (!stat.isFile() || stat.size > maximum)
     throw new GitReadRefusal("unsupported-store", "metadata-shape");
-  const handle = await open(
-    path,
-    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-  );
-  let failure: { cause: unknown } | undefined;
-  try {
+  return withReadHandle(path, async (handle) => {
     const opened = await handle.stat();
     if (
       !opened.isFile() ||
@@ -186,41 +220,13 @@ const regularBytes = async (
     )
       throw new GitReadRefusal("source-moved", "metadata-read");
     return bytes;
-  } catch (cause) {
-    failure = { cause };
-    throw cause;
-  } finally {
-    try {
-      await handle.close();
-    } catch (cause) {
-      if (failure?.cause instanceof GitReadRefusal)
-        throw new GitReadRefusal(
-          failure.cause.reason,
-          failure.cause.detail,
-          failure.cause.observerFailures,
-          [...failure.cause.cleanupFailures, cause],
-          failure.cause.cause,
-        );
-      throw new GitReadRefusal(
-        "command",
-        failure === undefined ? "cleanup" : "filesystem-preflight",
-        [],
-        [cause],
-        failure === undefined ? cause : failure.cause,
-      );
-    }
-  }
+  });
 };
 const regularDigest = async (path: string): Promise<string> => {
   const before = await lstat(path);
   if (!before.isFile() || !Number.isSafeInteger(before.size))
     throw new GitReadRefusal("executable-unavailable", "executable-shape");
-  const handle = await open(
-    path,
-    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-  );
-  let failure: { cause: unknown } | undefined;
-  try {
+  return withReadHandle(path, async (handle) => {
     const opened = await handle.stat();
     if (
       !opened.isFile() ||
@@ -252,30 +258,7 @@ const regularDigest = async (path: string): Promise<string> => {
     )
       throw new GitReadRefusal("source-moved", "executable-read");
     return hash.digest("hex");
-  } catch (cause) {
-    failure = { cause };
-    throw cause;
-  } finally {
-    try {
-      await handle.close();
-    } catch (cause) {
-      if (failure?.cause instanceof GitReadRefusal)
-        throw new GitReadRefusal(
-          failure.cause.reason,
-          failure.cause.detail,
-          failure.cause.observerFailures,
-          [...failure.cause.cleanupFailures, cause],
-          failure.cause.cause,
-        );
-      throw new GitReadRefusal(
-        "command",
-        failure === undefined ? "cleanup" : "filesystem-preflight",
-        [],
-        [cause],
-        failure === undefined ? cause : failure.cause,
-      );
-    }
-  }
+  });
 };
 const text = (bytes: Uint8Array): string => {
   try {
@@ -511,7 +494,7 @@ const retainQualification = <T extends GitReadPreflight | QualifiedGitRead>(
   admittedQualifications.add(git);
   return Object.freeze(git);
 };
-export const isolatedGitReadEnvironment = (
+const isolatedGitReadEnvironment = (
   executablePath: string,
   workdir: string,
   supplied?: NodeJS.ProcessEnv,
@@ -789,6 +772,17 @@ const argsFor = (command: GitReadCommand): readonly string[] => {
       return ["rev-parse", "--verify", `${command.oid}^{tree}`];
   }
 };
+export const oidPattern = (format: "sha1" | "sha256") =>
+  format === "sha1" ? /^[a-f0-9]{40}$/ : /^[a-f0-9]{64}$/;
+
+/** Git paths are literal. A backslash can be part of a filename here. */
+export const pathIsRelative = (path: string) =>
+  path.length > 0 &&
+  !path.includes("\0") &&
+  path
+    .split("/")
+    .every((part) => part.length > 0 && part !== "." && part !== "..");
+
 export const runQualifiedGit = async (
   git: GitReadPreflight | QualifiedGitRead,
   command: GitReadCommand,
@@ -805,21 +799,11 @@ export const runQualifiedGit = async (
     throw new GitReadRefusal("command", "output-bound-input");
   if (git.kind !== "qualified" && command.kind !== "version")
     throw new GitReadRefusal("unsupported-suppression", "unqualified-command");
-  if (
-    "oid" in command &&
-    !(git.objectFormat === "sha1" ? /^[a-f0-9]{40}$/ : /^[a-f0-9]{64}$/).test(
-      command.oid,
-    )
-  )
+  if ("oid" in command && !oidPattern(git.objectFormat).test(command.oid))
     throw new GitReadRefusal("command", "exact-oid");
   if (
     command.kind === "source-entry" &&
-    (!command.path ||
-      isAbsolute(command.path) ||
-      command.path.includes("\0") ||
-      command.path
-        .split("/")
-        .some((part) => !part || part === "." || part === ".."))
+    (!command.path || isAbsolute(command.path) || !pathIsRelative(command.path))
   )
     throw new GitReadRefusal("command", "root-relative-path");
   await recheckLocalGitRead(git, run);
@@ -997,14 +981,8 @@ export const runQualifiedGit = async (
       }
     }
     if (reader === undefined) return null;
-    const bytes = new Uint8Array(length);
-    let offset = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
     return {
-      bytes,
+      bytes: new Uint8Array(Bun.concatArrayBuffers(chunks)),
       complete,
       observedLength,
       observedSha256: observedHash.digest("hex"),
@@ -1031,20 +1009,17 @@ export const runQualifiedGit = async (
         ),
       unavailable,
     ]);
-    let stdoutStream: ReadableStream<Uint8Array> | null = null,
-      stderrStream: ReadableStream<Uint8Array> | null = null;
-    try {
-      const stdout = child.stdout;
-      if (stdout instanceof ReadableStream) stdoutStream = stdout;
-    } catch (cause) {
-      retire(new GitReadRefusal("command", "stream", [], [], cause));
-    }
-    try {
-      const stderr = child.stderr;
-      if (stderr instanceof ReadableStream) stderrStream = stderr;
-    } catch (cause) {
-      retire(new GitReadRefusal("command", "stream", [], [], cause));
-    }
+    const streamFor = (name: "stdout" | "stderr") => {
+      try {
+        const stream = child[name];
+        return stream instanceof ReadableStream ? stream : null;
+      } catch (cause) {
+        retire(new GitReadRefusal("command", "stream", [], [], cause));
+        return null;
+      }
+    };
+    const stdoutStream = streamFor("stdout");
+    const stderrStream = streamFor("stderr");
     if (stdoutStream === null || stderrStream === null)
       retire(new GitReadRefusal("command", "stream-unavailable"));
     const collect = (
@@ -1101,6 +1076,16 @@ export const runQualifiedGit = async (
       );
     }
     const { stdout, stderr, exited } = settled;
+    const observation = (stream: typeof stdout): GitStreamObservation | null =>
+      stream === null
+        ? null
+        : {
+            complete: stream.complete,
+            byteLength: stream.observedLength,
+            sha256: stream.observedSha256,
+            retainedByteLength: stream.bytes.byteLength,
+            retainedSha256: digest(stream.bytes),
+          };
     const termination: GitReadObservation["termination"] = child.signalCode
       ? { kind: "signal", signal: String(child.signalCode) }
       : exited.kind === "observed" &&
@@ -1129,26 +1114,8 @@ export const runQualifiedGit = async (
         pid:
           Number.isSafeInteger(child.pid) && child.pid > 0 ? child.pid : null,
         termination,
-        stdout:
-          stdout === null
-            ? null
-            : {
-                complete: stdout.complete,
-                byteLength: stdout.observedLength,
-                sha256: stdout.observedSha256,
-                retainedByteLength: stdout.bytes.byteLength,
-                retainedSha256: digest(stdout.bytes),
-              },
-        stderr:
-          stderr === null
-            ? null
-            : {
-                complete: stderr.complete,
-                byteLength: stderr.observedLength,
-                sha256: stderr.observedSha256,
-                retainedByteLength: stderr.bytes.byteLength,
-                retainedSha256: digest(stderr.bytes),
-              },
+        stdout: observation(stdout),
+        stderr: observation(stderr),
         refusal: refusal?.detail ?? commandRefusal?.detail ?? null,
       }),
     );

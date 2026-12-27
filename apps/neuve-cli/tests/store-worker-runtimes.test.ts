@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Starter } from "@neuve/records-core/capture";
 
 test("the --store worker registers Claude before running work without creating its folder", async () => {
   const root = mkdtempSync(join(tmpdir(), "worker-runtime-"));
@@ -28,7 +29,13 @@ test("the --store worker registers Claude before running work without creating i
       join(root, "neuve"),
     ],
     {
-      env: { ...process.env, HOME: root, TMPDIR: root, PATH: bin },
+      cwd: bin,
+      env: Starter.clearGitLocal({
+        ...process.env,
+        HOME: root,
+        TMPDIR: root,
+        PATH: bin,
+      }),
       stdout: "pipe",
       stderr: "pipe",
     },
@@ -40,6 +47,7 @@ test("the --store worker registers Claude before running work without creating i
     const code = await child.exited;
     const output = await stdout;
     expect({ code, stderr: await stderr }).toEqual({ code: 0, stderr: "" });
+    expect(existsSync(join(root, "neuve", "records.sqlite"))).toBe(true);
     expect(JSON.parse(output.trim().split("\n").at(-1)!)).toEqual({
       ownsLoop: true,
       internalRetries: true,

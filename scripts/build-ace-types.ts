@@ -22,10 +22,6 @@ const storage = await prepareStorage(
   await validateStorageProfile(profile, { checkout: source }),
 );
 const build = await mkdtemp(join(storage.paths.builds, "ace-types-"));
-const compiler = join(
-  source,
-  "apps/app/node_modules/@typescript/native-preview/bin/tsgo.js",
-);
 try {
   for (const path of [
     "packages/records-schema",
@@ -39,7 +35,8 @@ try {
       [
         process.execPath,
         "--no-env-file",
-        compiler,
+        "run",
+        "tsc",
         "--project",
         join(source, path, "tsconfig.json"),
         "--noEmit",

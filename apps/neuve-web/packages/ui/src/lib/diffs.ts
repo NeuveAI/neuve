@@ -78,18 +78,15 @@ pre { border-radius: 0 0 10px 10px; overflow: hidden; }
 :is([data-line], [data-column-number])[data-selected-line] {
   box-shadow: inset 0 0 0 100vmax var(--diffs-overlay-range-strong);
 }
-/* A selected line's number in a colour that reads on the selection tint
-   (≥4.5:1; round 5c). */
+/* A selected line's number stays readable on the selection tint (≥4.5:1). */
 :is([data-gutter-buffer], [data-column-number])[data-selected-line] {
   color: var(--nv-ln-select);
 }
-/* Round 5c: an engaged marker (its card or its line's list open) shows its
-   lines as hover does (the --nv-lit tint) with an outline around the range,
-   so the state is not colour alone; the number cells keep the stronger open
-   tint. The whole range fades in and out as one box: the outline by the code
-   root's engaged amount, the tint by that or, on lines already tinted, the
-   highlight's (the diffs fork's "one fade per overlay layer"); at once under
-   reduced motion. */
+/* An engaged marker (its card or its line's list open) shows its lines with
+   the --nv-lit hover tint plus an outline, so the state is not colour alone.
+   Number cells keep the stronger open tint. The range fades as one box: the
+   outline by the code root's engaged amount, the tint by that or, on lines
+   already tinted, by the highlight's. Instant under reduced motion. */
 :is([data-line], [data-column-number])[data-overlay-engaged] {
   --lit: var(--diffs-overlay-engaged-in, 1);
 }
@@ -106,9 +103,9 @@ pre { border-radius: 0 0 10px 10px; overflow: hidden; }
   --tint: inset 0 0 0 100vmax color-mix(in srgb, var(--shade) calc(var(--lit) * 100%), transparent);
   box-shadow: var(--edges), var(--tint);
 }
-/* The composer's selected range: the same outline at 1px, quieter than an
-   engaged marker's, over the selection tint (round 5c). Keyed on the host,
-   so mid-drag a row the selection has just left never turns 2px. */
+/* The composer's selected range: a 1px outline over the selection tint,
+   quieter than an engaged marker's. Keyed on the host so a row the selection
+   has just left mid-drag never turns 2px. */
 :host([data-engaged-tone='composer']) [data-line][data-overlay-engaged],
 [data-line][data-selected-line][data-overlay-engaged],
 [data-line][data-overlay-engaged-leaving~='composer'] {

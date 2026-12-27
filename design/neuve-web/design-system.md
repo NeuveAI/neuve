@@ -1,36 +1,33 @@
-# neuve-web design system
+# Review design system
 
-The design system lives in the Figma file [Design System](https://www.figma.com/design/Ye2zTyk0LbcwufrAKv3HAS/Design-System). It is edited through the Figma integration, and a design change reaches Figma only after the owner approves it.
-
-Paths below are relative to `apps/neuve-web/packages/ui/src/`.
+The [Design System file in Figma](https://www.figma.com/design/Ye2zTyk0LbcwufrAKv3HAS/Design-System) holds the approved design. Paths in the component tables start at the [review UI package](../../apps/neuve-web/packages/ui/src/).
 
 ## Working in the file
 
 Tell the owner when rules for sizing, overrides, component descriptions or commit wording change.
 
-- **Approval first.** A change reaches Figma only after the owner approves it.
-- **Through the Figma integration.** Load the `figma:figma-use` skill before any `use_figma` call, and read the file before changing it.
-- **The code wins** where Figma and the code differ, for shape and for motion.
-- **Never publish or share** the Figma library, and never touch other Figma files. This is a working rule of the Figma track; ask the owner before changing it.
+Only owner-approved design changes reach Figma. Edits use the Figma integration after reading the file, with the `figma:figma-use` skill loaded before `use_figma`. The library stays private and unpublished. Other Figma files are outside this scope. Changing these privacy or file scope rules requires separate owner approval. The implementation is authoritative for shape and motion.
+
+The [brand guide](../brand/README.md) defines the Neuve mark, logotype, colour and spacing. The [header lockup](../../apps/neuve-web/packages/ui/src/neuve/shared/brand-mark.tsx) pairs the 22px mark with Neuve in 17px Geist 600. Gold marks focus, selection and landing in the product.
 
 ## Pages and layers
 
-Foundations, Atoms, Components, Patterns, Screens and Rules are the layers. In Figma they sit on six pages: Foundations; Components, which holds the atoms first, then the icons and the components, one section per area; Patterns; Screens; Motion and rules; and Changelog, with one entry per round.
+Review designs use the Foundations, Components, Patterns, Screens, Motion and rules, and Changelog pages. The Components page holds atoms first, then icons and components by area. The [Brand and launch page](https://www.figma.com/design/Ye2zTyk0LbcwufrAKv3HAS/Design-System?node-id=413-2) supplies the brand exports.
 
 | Layer | What lives there | Examples | Rule |
 |---|---|---|---|
-| **Foundations** | Variables in four collections (Colour with Light and Dark modes, Spacing and radius, Type, Motion), text styles and effect styles, with specimen sheets on the Foundations page. The motion sheet, generated from the Motion collection, mirrors `lib/motion.ts` | `ink`, `raised-2`, `req`, `agt-tint`, `line-strong`, `focus`, `shadow-thumb` | Names and values as in `styles/globals.css` and `lib/motion.ts`; each variable carries its CSS variable as its code syntax. The code is the source, and Figma follows it. No raw colours, sizes or fonts anywhere else, apart from the literals a component's description notes. |
-| **Atoms** | The smallest pieces with their own identity, in the "Atoms · area" sections of the Components page | Person avatar, agent avatar, marker-kind icon, verdict icon, delivery ticks, status mark (fill or ring), focus ring, divider | One component each, with variants for size and state. Placement never changes identity. |
-| **Components** | Atoms composed into reusable parts | Review mark, delivery dial (compact, large, mini, each with a touch size), marker pin, comment pin, citation chip, evidence pin row, criterion row, segmented control, dock button | Built only from atoms. Variants for state and size, not copies. |
-| **Patterns** | Larger, recognisable blocks | Review card, basis card (Done when, Scope, Gathered scope), flow card, terms card, decision dock (per lane), rail row, margin column, settings language row, settings preview | Built only from components. A block that varies by lane or basis is a variant or property, not a new drawing. Content that comes from data, such as diff code, sits in a slot. |
-| **Screens** | One screen per delivery stop and surface, in one section per area: Desk, Overview, Revision, Settings, States, Reviews | Desk at Facts, Briefed, Explained and Guided; settings at 1440 and on a phone; batch overview; lineage; error and empty states; the Reviews page at 1440 and on a phone | **Instances only.** Overrides may change text and data, never shape or colour. Dark is the same screen with the Colour collection set to Dark. Other states are component variants on their sheets; Storybook covers how screens behave. |
-| **Rules** | Guidance and flows, on the Motion and rules page | Identity, placement and state; dial anatomy and motion; delivery stops; comment steps; desk flows; copy rules | Short and built from instances. Each rule board names the layer sections it governs. |
+| **Foundations** | Four variable collections (Colour with Light and Dark modes, Spacing and radius, Type, Motion), text and effect styles, and specimen sheets | `ink`, `raised-2`, `req`, `agt-tint`, `line-strong`, `focus`, `shadow-thumb` | Code syntax uses the CSS names except for [individual shadow parts](#what-figma-cant-match). Bind to the [tokens](#tokens-and-accessibility) and document any literal in the component description. |
+| **Atoms** | Smallest parts with an identity, in “Atoms · area” | Avatars, marker-kind and verdict icons, delivery ticks, status marks, focus ring, divider | One component per part with size and state variants. |
+| **Components** | Combinations of atoms | Review mark, delivery dial (compact, large, mini with touch sizes), marker and comment pins, citation chip, evidence and criterion rows, segmented control, dock button | Compose only atoms. Use variants for state and size. |
+| **Patterns** | Reusable blocks | Review, basis, flow and terms cards, decision dock, rail row, margin column, settings language row and preview | Compose only components. Lane and basis are variants or properties. Data such as diff code goes in slots. |
+| **Screens** | One screen per delivery stop and surface, grouped by Desk, Overview, Revision, Settings, States and Reviews | Four desk stops, settings and Reviews at 1440px and phone width, batch overview, lineage, error and empty states | Instances only. Overrides change text and data alone. Dark switches the Colour mode. Other states use component variants and Storybook. |
+| **Rules** | Guidance and flows on Motion and rules | Identity, placement and state, dial motion and stops, comments, desk flows, copy | Use instances and name the layer sections each rule governs. |
 
 ## Naming
 
-Names follow `<Area> / <Component> / <Variant> / <State>`, with size as a trailing segment where a component has sizes. Theme is never a segment: dark is the theme switch. In Figma the last segments are variant properties, such as `State=Rest, Other units=true`.
+Names follow `<Area> / <Component> / <Variant> / <State>`, with size last where it varies. A slash separates segments and `·` joins words within a segment. Figma represents the last segments as variant properties, such as `State=Rest, Other units=true`. Theme is a mode. Behaviour belongs in the description, content in properties and history in Changelog.
 
-The area names where the code lives. A Figma component should lead to its code twin through its area, and a part keeps its name when it moves up a layer. Where one family has a set on two layers, Figma adds the layer to the name, as in `States / Skeleton · Atom` and `States / Skeleton · Component`. The table covers every component folder; `review-comments/` holds data and stories only, so it has no area.
+Area identifies the part’s code. A part keeps its name across layers. If the same family has two component sets, the layer distinguishes them, as in `States / Skeleton · Atom` and `States / Skeleton · Component`. The data and stories in `review-comments/` have no area.
 
 | Area | Code | Examples |
 |---|---|---|
@@ -44,13 +41,11 @@ The area names where the code lives. A Figma component should lead to its code t
 | Settings | `neuve/settings/*` | `Settings / Language row / Refined / Selected` |
 | States | `neuve/states/*` | `States / Skeleton / Desk`, `States / Empty / No units` |
 | Reviews | `neuve/reviews/*` | `Reviews / Row / Phone`, `Reviews / Gate square / Waiting · Human-suggested` |
-| Shared | the rest of `neuve/shared/*`: app header, brand mark, logo, nav link, theme toggle, disclosure, segmented, lane glyph; and `components/pagination.tsx` | `Shared / Top bar / Review desk`, `Shared / Disclosure / Open`, `Shared / Lane glyph / Human-required` |
-
-Only `/` separates segments; `·` joins words inside one segment. A name never records history, behaviour notes or sample content. History goes in the Changelog page, behaviour in the component description, and content in properties.
+| Shared | Other `neuve/shared/*` files and `components/pagination.tsx` | `Shared / Top bar / Review desk`, `Shared / Disclosure / Open`, `Shared / Lane glyph / Human-required` |
 
 ## Code twins
 
-Every Atom, Component and Pattern names its code twin and Storybook story in its component description: the file under `apps/neuve-web/packages/ui/src` and the story id. A component with no code twin says so and gives the reason. The table has one row per component family, read from the Figma file on 2026-10-24, with the Reviews families added on 2026-10-25; paths are relative to `apps/neuve-web/packages/ui/src`, and a family with more stories lists the first three. The variant counts include one variant that exists only in Figma: `Desk / Rail lane row` with `Lane=Human-suggested, State=Expanded`, because Figma can't rotate an icon inside an instance.
+Each atom, component and pattern description names its code file and Storybook story or explains why it has no code twin. The table lists up to three stories per family. The count for `Desk / Rail lane row` includes the Figma-only `Lane=Human-suggested, State=Expanded` variant because Figma cannot rotate an icon inside an instance.
 
 | Layer | Component | Variants | Code twin | Story | Status |
 |---|---|---|---|---|---|
@@ -218,106 +213,65 @@ Every Atom, Component and Pattern names its code twin and Storybook story in its
 | Screens | Reviews · batches open | 1 | `neuve/reviews/reviews-screen.tsx` | `screens-reviews--batches-open` | twin |
 | Screens | Reviews · phone | 1 | `neuve/reviews/reviews-screen.tsx` | `screens-reviews--phone` | twin |
 
-Exceptions inside a family:
-- `Delivery / Dial / Compact / Briefed / Set by workspace` has no story: it is reserved for a workspace-locked stop the code doesn't render yet.
-- `Desk / Dock / Agentic review / Awaiting review` has no story: the code's awaiting-review dock (`decision-dock.tsx`) has none yet.
+Two variants lack stories. `Delivery / Dial / Compact / Briefed / Set by workspace` reserves an outline for a workspace lock the app does not expose. `Desk / Dock / Agentic review / Awaiting review` represents the dock awaiting a review.
 
 ## Keeping every surface in step
 
-1. **A visual change starts at the lowest layer it touches.** Fix the atom or component, and the screens follow through their instances.
-2. **The same unit updates every surface.** When a commit changes a component's visuals in code, the same round updates its Figma component, once the owner has approved the change, and every canvas board that shows it, and refreshes the export. The reviewer's gate includes parity on each of those for every component the commit touches, and the commit message names them.
-3. **Approval and behaviour.** Bring approved designs to Figma. Storybook documents interactive states. Keep the affected app, boards and export in sync.
-4. **No detached copies.** Detaching an instance is a defect, unless a written note gives the reason.
-5. **Five surfaces, every time.** A visual, token or motion change is done only when it has landed in Figma, Storybook, the web app, every board of the live design canvas it appears on (older rounds included) and the design export, or each is marked not applicable with a reason. Motion values come from `lib/motion.ts` everywhere. The owner set this on 2026-10-14, when the Pen held the design system: "the full extend of our updates is applied at the design system level in .pen, in storybook, in the web app and in our canvas here and the exported version for all pages … I also want our motion primitives properly consolidated in all those places." Since 2026-10-23 Figma takes the Pen's place.
-6. **Motion follows the code.** Where the canvas and the code animate the same thing differently, the code's `lib/motion.ts` values win, and the canvas, Figma's motion sheet and the export are brought to them. The owner confirmed this on 2026-10-14 for the two cases that felt different, in the Motion calls, kept privately: Done when marks pop on the snappy spring, and leaving layers fade together over 200ms (emphasized accelerate).
+1. A visual change starts at the lowest affected atom or component. Screens inherit it through instances. A detached instance requires a documented reason.
+2. The same change covers the approved Figma component, Storybook, the running web app, every live canvas board showing the part, including older boards, and the [published canvas export](design-export/). This includes fixes that start in code, motion and tokens. Review checks each affected component across all five surfaces. The commit names them and gives a reason for any surface that does not apply.
+3. Storybook covers every interactive state. The live boards read the generated tokens after they load. Figma’s motion sheet, the canvas and its export follow [the app’s motion values](../../apps/neuve-web/packages/ui/src/lib/motion.ts). [Delivery transitions](review-interactions.md#delivery-transitions) describe the timing of the desk and settings preview.
 
 ## What Figma can't match
 
-Account for these limitations when comparing the approved design with its implementation.
-- an icon can't be rotated inside an instance, hence the Figma-only lane-row variant;
-- an instance can't override nested sizes or layout direction, so four component bases stay detached, each saying so in its description;
-- a frame that doesn't clip its content drops the ring of a ringed shadow, so about a hundred cards, dial thumbs and docks draw no ring (an open item);
-- a CSS filter can't be drawn, so the dock's one silhouette shadow is approximated;
-- text can't wrap around an instance, so a briefing's claims and Facts are drawn line by line, as the browser breaks them: words, `Desk / Phrase link` and `Margin / Citation chip` instances in each Line. A joined unit's rows on the screens follow `Desk / Briefing row`'s anatomy with each change's own lines, since an instance can't take another change's lines;
-- a 2fr to 3fr grid can't be drawn, so `Delivery / Before and After` uses fixed 328 and 492 columns at the desk's body width;
-- line-height variables are in pixels, so ratio line heights are stored as literals, and easing curves are stored as `cubic-bezier()` strings;
-- text can't be truncated at its start, so a folder that the code cuts from the left (an untitled unit's row in the rail) is written already cut;
-- nothing scrolls, so a bounded list (a long lane group in the rail) is drawn as a clipped list;
-- nothing in the file animates, so motion lives in the motion sheet and the Rules.
+- Individual shadow parts have Figma-only WEB names such as `--nv-shadow-card-y`. The app and effect styles use composite shadows such as `--nv-shadow-card`.
+- Dev Mode can copy code tokens and trailing spaces with non-breaking spaces (U+00A0) to keep runs together.
+- Four component bases stay detached because instances cannot override nested sizes or layout direction. They are the Compact and Mini touch dials, the Static empty lane bar and the Phone variant of Refine by language. Each description records the exception.
+- Split-row code cells, delivery glyphs in briefing headers and one peek card use plain frames where screens replace slot contents. In engaged and selected diff rows, draw the background first, then the ring and finally the code.
+- Unclipped frames can lose the ring of a ringed shadow on cards, dial thumbs and docks. The dock uses an approximation of the app’s single filtered shadow.
+- A briefing’s claims and Facts use browser line breaks, with words, `Desk / Phrase link` and `Margin / Citation chip` instances per line. Joined units follow `Desk / Briefing row` with each change’s own lines because instances cannot accept another change’s lines.
+- `Delivery / Before and After` uses 328px and 492px columns for the desk’s 2fr to 3fr grid. Line-height ratios remain literals because variables take pixels. Easing curves are `cubic-bezier()` strings.
+- Figma shows shortened folders already cut from the left and long scrollable lists clipped. Motion lives in the motion sheet and rules.
 
 ## Design principles
 
-### The design ethos
+Every element gives the reader information they can act on. Prefer a visual to repeated captions, provenance lines and explanations of the mechanism. Use the [review vocabulary](../../vocabulary.md#review-interface) and the source’s own words such as “Done when”. UI copy calls a disposition a *review* and a prepared one a *suggested review*. The [delivery stops](review-interactions.md#review-delivery) have working labels Facts, Briefed, Explained and Guided.
 
-| Principle | In practice |
-| --- | --- |
-| **Less is more** | Every element must carry information the reader acts on. Cut repeated terms, captions and meta. Consolidate rather than add. |
-| **No self-describing copy** | No provenance lines or captions that narrate the mechanism, such as "Prepared by the harness", "Built from the graph…" or "From the context margin". Use the source's own words, such as a ticket's "Done when", and the [vocabulary](../../vocabulary.md) nouns. Conclusions like "2 of 3 not done" are computed from the data. |
-| **Show, don't tell** | Prefer a visual to an explanation, in the UI and in how work is presented for a decision. |
-| **Context stays out of the code until asked** | Context sits in the [context margin](../../vocabulary.md#surfaces) and opens in [disclosure layers](../../vocabulary.md#context-elements), L0 pin to L3 source sheet. The code never moves. |
-| **Distinct identities, not more options** | Clarity comes from one consistent identity per kind. Human and agent differ by a single, consistent avatar identity, not by a growing set of visual treatments. |
-| **Never assume the reader** | No inference of anyone's proficiency or preferences. The [review delivery](../../vocabulary.md#surfaces) stop comes only from the workspace setting or from the reader moving the dial. |
-| **Layers behave like layers** | An open layer isolates what is beneath it, so hovers and other controls don't bleed through. Every separate visual layer dismisses the same way: a press outside, Escape (topmost layer first) or the trigger again. Use shadcn primitives for it. |
-| **Hover is real hover** | A hint shows only on real pointer hover or on keyboard focus-visible, and goes away when the pointer leaves. |
-| **One connection, one treatment** | Anything that links to code (a citation chip, a marker pin, a briefing link) hovers and lands the same way, so the eye connects context to its lines. |
-| **Motion explains change** | Motion is purposeful, spring-first and phased: one movement for height, then contents, slightly staggered, with exits in reverse. It must never read as a "shutter" or show two states at once. Reduced motion is mandatory. |
-| **Quiet until wanted** | Controls the reader rarely needs stay discreet and are toggled into view. For example, the delivery dial is a four-tick glyph in the unit title rather than a permanent row. |
-| **Read-only reads as read-only** | Read-only units use a more muted palette, and still come with their surrounding context. |
-| **Flat and calm** | No gradients, and no coloured edge rails to signal state. Use a tone shift, a full focus ring for keyboard, or a label. |
-| **Best-in-class diff** | The diff is the heart of the desk. It builds on Pierre's diff work (our fork lives in [`packages/diffs`](../../packages/diffs)), with GitHub-grade affordances such as sticky file headers and drag-to-select line ranges. |
+Keep the diff readable. Context opens on demand in [layers beside the code](context-markers.md#disclosure-layers). Each shadcn layer isolates the controls beneath it and closes on an outside press, Escape from the top layer down, or its trigger. Hints appear only on real pointer hover or keyboard focus-visible and disappear on leave. Keyboard tooltips appear immediately. Use the shared [disclosure row](../../apps/neuve-web/packages/ui/src/neuve/shared/disclosure.tsx) for expandable content, with a 40px row, label, optional count chip and 90° chevron turn over 200ms. On reduced motion the chevron snaps and content fades.
 
-### Guidelines
+### Tokens and accessibility
 
-#### Visual and interaction
+- [Global styles](../../apps/neuve-web/packages/ui/src/styles/globals.css), the [shared palette](../../apps/neuve-web/packages/ui/src/styles/colour.css), [motion tokens](../../apps/neuve-web/packages/ui/src/lib/motion.ts) and [generated canvas tokens](design-export/tokens.css) supply colour, type, spacing, radius, shadow and motion. Figma binds the same names apart from individual shadow parts. The 2px avatar padding remains unbound.
+- Light is the default. The same screen switches to dark. Keep surfaces flat, without gradients or coloured edge rails for state. Use words, shape and tone so colour never carries meaning alone.
+- Meet WCAG 1.4.3 for text and 1.4.11 for non-text marks. The [contrast checks](../../apps/neuve-web/packages/ui/test/foundations/contrast.test.ts) allow for rounding with floors of 4.55:1 for code, comments, literals, signs, line numbers and read-only ink, and 3.05:1 for non-text marks. Check both themes across plain, hovered, engaged, landed and selected rows. The read-only surface steps at least 1.1:1 from its surroundings. Hollow ticks, the “Follows default” outline, the Viewed box, shared dots and range outlines must remain visible.
+- Keyboard focus uses a solid 2px outline with 2px offset on buttons. The rule covers toggles, badges, fields and native inputs, selects and summaries. `--nv-focus` is `#866400` in light and `#e2ca5e` in dark. The dock, new-commit notice and capture player use `data-surface="inverse"` with `--nv-focus-inverse` (`#e2ca5e`) in both themes. Theme-aware peeks contain no focusable control.
+- Use `--nv-muted` for secondary text including paths, graph branches, read-only status, “vs”, history quotes and sibling locks. Find’s shortcut uses `--nv-ink-2` and dock shortcut labels stay at full opacity.
+- Motion uses `motion/react`, the shared springs and specified easing curves. Animate transform and opacity only, without blur. Reverse interrupted movement in place. Reduced motion uses a 150ms opacity transition or an instant change.
 
-- **Tokens.** Colour, type, spacing, radius, shadow and motion come from the tokens: [`globals.css`](../../apps/neuve-web/packages/ui/src/styles/globals.css), [`lib/motion.ts`](../../apps/neuve-web/packages/ui/src/lib/motion.ts) and the generated `tokens.css`. Figma binds to the same names. Document literal exceptions. The unbound 2px avatar padding remains open.
-- **Flat.** No gradients, and no coloured edge rails for state.
-- **Light and dark, light by default.** Dark is the same screen with the dark theme on, never a separate drawing.
-- **Contrast.** Text meets WCAG 1.4.3 and non-text marks (focus rings, hollow ticks, the "Follows default" outline) meet 1.4.11 at 3:1. Colour is never the only signal.
-- **Marker identity.** Pins, previews, cards, source sheets and citation chips follow [context-markers.md](context-markers.md). Colour is reserved for kinds that ask something of the reader: magenta when a decision is needed, amber when evidence is missing or failed. A dashed edge marks transient context or unsaved work.
-- **Review identity.** Identity is who, so each actor has one avatar, never altered by placement or state.
-  - **People** are a chat bubble.
-  - **Agents** are a rounded square in their role tint, with an antenna and a dashed outer edge. When a ring appears around an agent's comment pin, the antenna rises to clear it. A resolved agent comment drops the ring and keeps only the dashed edge.
-  - **State** sits beside the avatar, never on it.
+The design’s reference contrasts are 3.17:1 for focus on light surfaces, 5.09:1 on dark and 7.55:1 on inverse. Button outlines reach 4.3:1 in light and 8.7:1 in dark, and toggles, badges and fields 4.77:1. Secondary desk text targets 4.75:1, carried rows 4.97:1 and the Split fallback 5.38:1.
 
-  The full identity is in [round 4.2](changes/round-4.md#review-identity-round-42).
-- **Motion.** Motion uses `motion/react` with the neuve-motion springs, and transform and opacity only, never blur. On a stop change:
-  - the height moves once;
-  - contents follow 27.5ms apart;
-  - exits play in reverse;
-  - a quick return reverses from where things are;
-  - the glyph's bars chain at 85% of the previous bar's travel.
+### Review identity
 
-  Values and storyboard: [round 6](changes/round-6.md#phased-choreography).
-- **Copy.** Use vocabulary nouns. In UI copy a disposition is a *review*, and the harness's prepared one is a *suggested review*. The delivery stop names (Facts, Briefed, Explained, Guided) are still proposed: use them in copy and code, but don't add them to the vocabulary without approval.
-- **Product rules from the rounds.**
-  - Agree reads as your approval ([round 3](changes/round-3.md#shell-and-smaller-refinements)).
-  - The lane decides the dock.
-  - Guided never shows code.
-  - A unit's language is provider data, never a shipped list ([round 4](changes/round-4.md)).
+Placement changes size alone. Avatars are 24px in Agents, 20px on cards, threads and margin pins, and 16px in the rail, unit rows and lineage. A lone avatar carries its name. An avatar next to the name is decorative.
 
-#### Code
+- The [person avatar](../../apps/neuve-web/packages/ui/src/neuve/shared/person-avatar.tsx) is a speech bubble with `50% 50% 50% 14%` corners, initials in Geist 600 and `--nv-ink-2` on `--nv-raised-2`.
+- The [agent avatar](../../apps/neuve-web/packages/ui/src/neuve/agents/agent-avatar.tsx) defines the exact edge and ring paths. Its SVG uses `viewBox="0 -1.2 24 29.2"` and a 10% upward shift to align the body. The 20×20 body at (2, 6) has 5.5 radius. The antenna runs at x=12 from y=1.4 to 6.4 with 0.85 round stroke and a 1.7 radius ball at (12, 1.2). The outer edge leaves a 3.6 gap for the antenna, with `stroke-dasharray="2.619 1.964"` on the path, stroke 1 and opacity 0.5. Centre the Geist Mono 8.6/600 identifier at y=16.3. Implementers use `--nv-agt-tint` and `--nv-agt-fg`, reviewers `--nv-sug-tint` and `--nv-sug-ink`.
+- A [review mark](../../apps/neuve-web/packages/ui/src/neuve/shared/review-mark.tsx) puts the verdict beside the avatar. Only the icon takes colour, a `--nv-agt` check or `--nv-req` cross. Words such as “You approved” or “R1 requested changes” stay in ink with no fill or chip. Hover or keyboard focus on the avatar reveals actor, role, lane and revision. Comments pair the avatar with text alone.
+- An unsent suggestion has a dashed edge around the mark only, no avatar and words such as “Suggested · request changes”. The card stays plain. Sending replaces the mark with the person’s avatar and verdict. Undo restores the suggestion. [Comment pin states](context-markers.md#comments-and-threads) draw around the avatar.
 
-Paths here are relative to `apps/neuve-web`.
-- **Components.** Use the shared library and the official guidance for the installed version. Keep implementation and validation within the established design.
-- **State** lives in jotai atoms, as [State](#state) describes. `useEffect` only where React's "You Might Not Need an Effect" justifies it, with a `// Effect:` comment.
-- **Bun** as package manager and runtime, with the ten-day minimum release age and the short list of packages that may run install scripts, both set at the repository root ([`bunfig.toml`](../../bunfig.toml) and `trustedDependencies` in [`package.json`](../../package.json)). Exceptions need the user's approval.
-- **Storybook** validates every state. Fixtures live in `packages/ui/src/fixtures`. Stories reuse the shared compositions in `packages/ui/src/neuve/story-kit` instead of rebuilding layouts. Plays exercise keyboard and pointer paths, including focus rings.
-- **Scope.** UI work stays in the frontend and the BFF (`apps/web/src`) unless the user widens it.
+### Code
 
-#### State
+UI work covers only the frontend and the BFF under `apps/web/src` unless the owner expands the scope. The [shared UI](../../apps/neuve-web/packages/ui) uses the installed library’s official guidance. The [diff package](../../packages/diffs), shared with Ace, extends Pierre’s renderer for the diff and margin. This design system remains specific to the review desk. The [web server layer](../../apps/neuve-web/apps/web/src/server) connects the review interface to the records.
 
-These hold for the desk and for Ace. [The lint rule](../../apps/neuve-web/packages/ui/eslint/neuve-react-rules.js) bans `useState` and `useReducer`. A ref with a forced redraw, or a new hand-written store, is the same defect, and only review catches it. Copy from [Ace's Plan tab](../../apps/app/src/panels/plan.tsx).
+- [State](#state) lives in Jotai. A `useEffect` requires an external effect and a `// Effect:` justification.
+- Bun supplies the runtime and package manager. The [release age floor](../../bunfig.toml) is ten days and the [trusted dependency list](../../package.json) limits install scripts. Exceptions require owner approval.
+- The [story kit](../../apps/neuve-web/packages/ui/src/neuve/story-kit) supplies the app’s compositions, providers, frames, play helpers and a fresh in-memory store per story. [Fixtures](../../apps/neuve-web/packages/ui/src/fixtures) stay isolated from the reader’s preferences and comments. `DeskMainBoard` mirrors the Main artboard. Plays cover pointer and keyboard paths and require document focus for focus-ring checks. The story kit and DialKit are for stories only.
 
-- **A part's own state belongs to that copy of the part.** Make its atoms inside it, with `useMemo(() => atom(…), [])`. An atom made at the top of a file is one value for the whole page: two split tabs would share it, and it would still hold its last value when the part opens again. Atoms made in the part go when it does.
-- **One state is one atom.** Values that only make sense together, such as sending, failed and why, are one atom that holds one named state at a time.
-- **What the host tells Ace** is read with `useHostFact`, one atom per fact, all in [`host-facts.ts`](../../apps/app/src/host-facts.ts). Read only the facts the part shows: it draws again when one of those changes and not for the others. A parent that draws takes its children with it, so a panel inside the channel is also wrapped in `memo`.
-- **A shared part** in [`packages/ui`](../../packages/ui) takes its values and actions from outside. It imports nothing from the app or its host.
-- **A write before the part has mounted** can be missed: `useAtomValue` subscribes after the first draw and does not look again. Where something outside React can write that early, read with `useAtomValueRawSync` from `jotai/react`, as `useHostFact` does.
+### State
 
-#### Figma
+The [React state rule](../../apps/neuve-web/packages/ui/eslint/neuve-react-rules.js) covers the desk and Ace. It bans `useState` and `useReducer`. A ref that forces a redraw or a hand-written store would duplicate the same state.
 
-- **The lowest layer first.** Fix the atom or component, and the screens follow through their instances. Screens hold instances only. A detached copy is a defect unless a note gives the reason ([design-system.md](design-system.md#keeping-every-surface-in-step)).
-- **The code wins** where Figma and the code differ, for both shape and motion. The limits Figma can't match are listed in [design-system.md](design-system.md#what-figma-cant-match).
-- **One Figma-only variant**: `Desk / Rail lane row` with `Lane=Human-suggested, State=Expanded`. It exists because Figma won't rotate an icon inside an instance.
-- **Never publish or share** the Figma library, and never touch other Figma files. This is a working rule of the Figma track; ask the user before changing it.
+- [Ace’s Plan tab](../../apps/app/src/panels/plan.tsx) creates instance state with `useMemo(() => atom(…), [])`. Each split tab owns its atom for its lifetime. A module-level atom would share the value across tabs and retain it across openings.
+- One atom holds one state. Values that make sense together, including sending, failure and its reason, belong to one named state at a time.
+- Ace reads one atom per host fact through [useHostFact](../../apps/app/src/host-facts.ts). A component subscribes only to what it displays. Panels inside the channel use `memo` to avoid parent redraws.
+- A shared [Ace UI component](../../packages/ui) receives values and actions from its caller and imports nothing from the app or host.
+- A write before `useAtomValue` subscribes can be missed. For an external writer that can run that early, `useAtomValueRawSync` from `jotai/react` reads on subscription, as `useHostFact` does.

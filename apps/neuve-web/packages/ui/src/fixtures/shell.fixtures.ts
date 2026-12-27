@@ -1,5 +1,5 @@
 /*
- * Round 3 shell fixtures (unit switch, dock, batch overview, lineage). They
+ * Shell fixtures (unit switch, dock, batch overview, lineage). They
  * reproduce what the running app showed on 2026-10-06: live lane names, a
  * zero lane, the live judgment cells that collided, recorded limitations,
  * and a registered lineage with human and agent dispositions.
@@ -96,7 +96,7 @@ export const liveLaneOverviewFixture: BatchOverviewData = {
 }
 
 /**
- * A contextual briefing with a describing phrase (round 5): the overview has
+ * A contextual briefing with a describing phrase: the overview has
  * no diff to land in, so the phrase reads as its words, beside the chips.
  */
 export const contextualBriefingWithPhraseFixture: BatchOverviewData = {

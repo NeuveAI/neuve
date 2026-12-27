@@ -182,19 +182,18 @@ for (const proto of [Document.prototype, ShadowRoot.prototype]) {
     })
   }
 }
-for (const method of ["replace", "replaceSync", "insertRule"] as const) {
-  const native = CSSStyleSheet.prototype[method] as (
-    ...args: Array<unknown>
-  ) => unknown
-  CSSStyleSheet.prototype[method] = function (
-    this: CSSStyleSheet,
-    ...args: Array<unknown>
-  ) {
-    const result = native.apply(this, args)
-    schedule()
-    return result
-  } as never
-}
+const withSchedule = <T extends CallableFunction>(native: T): T =>
+  new Proxy(native, {
+    apply(target, receiver, args) {
+      const result: unknown = Reflect.apply(target, receiver, args)
+      schedule()
+      return result
+    },
+  })
+const sheet = CSSStyleSheet.prototype
+sheet.replace = withSchedule(sheet.replace)
+sheet.replaceSync = withSchedule(sheet.replaceSync)
+sheet.insertRule = withSchedule(sheet.insertRule)
 
 /** Sets the toolbar mode; idempotent, so the decorator can call it each render. */
 export function setReducedMotion(next: ReducedMotionMode) {

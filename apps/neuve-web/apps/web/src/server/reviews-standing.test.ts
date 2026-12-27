@@ -23,7 +23,7 @@ import {
   storeLocationIn,
 } from "@neuve/records-core"
 import {
-  contentLayer,
+  runWithContent,
   storeContent,
 } from "../../../../../../packages/records-core/tests/new-shape-support"
 import { newShapeReview } from "../../../../../../packages/records-core/tests/review-fixtures"
@@ -33,7 +33,6 @@ import {
   freshLocation,
   human,
   removeTemporaryDirectories,
-  runOn,
 } from "../../../../../../packages/records-core/tests/support"
 
 import { deskRead, successorOf } from "./desk.server"
@@ -54,19 +53,6 @@ type Location = ReturnType<typeof freshLocation>
 type Lane =
   "human-required" | "human-suggested" | "agentic" | "static-automation"
 type Verdict = "approve" | "request-changes"
-
-const read = <TResult, TError, TNeeds>(
-  location: Location,
-  program: Effect.Effect<TResult, TError, TNeeds>
-) =>
-  runOn(
-    location,
-    program.pipe(Effect.provide(contentLayer(location))) as Effect.Effect<
-      TResult,
-      unknown,
-      never
-    >
-  )
 
 /** Git in `repo`, with a test identity and no config of the owner's. */
 const gitIn =
@@ -334,7 +320,7 @@ const seed = async (
   reviews: ReadonlyArray<Review>,
   location: Location = freshLocation()
 ) => {
-  await read(
+  await runWithContent(
     location,
     Effect.gen(function* () {
       const blobs = yield* Blobs.BlobStore
@@ -358,7 +344,7 @@ const seed = async (
 
 /** The loader's Records reads: the listed reviews and Records' word on their units. */
 const load = (location: Location) =>
-  read(
+  runWithContent(
     location,
     Effect.gen(function* () {
       const listed = (yield* ReviewList.reviews({ limit: 200 })).reviews
@@ -408,7 +394,7 @@ const seedNewShape = async (
   location = freshLocation()
 ) => {
   const fixture = newShapeReview(options)
-  await read(
+  await runWithContent(
     location,
     Effect.gen(function* () {
       yield* storeContent(fixture)
@@ -619,7 +605,7 @@ test("the Reviews page stops counting a unit exactly where its desk page links t
     moved.unitIds[1],
   ]
   // The unit page's own load: its header's "Newer review" link is `newer`.
-  const linked = await read(
+  const linked = await runWithContent(
     location,
     Effect.forEach(units, (unitId) =>
       Effect.map(
@@ -682,7 +668,7 @@ test("the batched lineage gives the desk's successor walk the same answers as it
     { unitId, laterThan: second.cycleId },
     { unitId, laterThan: undefined },
   ])
-  const answers = await read(
+  const answers = await runWithContent(
     location,
     Effect.gen(function* () {
       const everything = yield* Lineage.successorsMany(
@@ -802,7 +788,7 @@ test("reviews share one list read only while it runs at the same log position", 
     const loadReviews = () => reviewsRead({ page: 1, filter: "all" })
     const first = loadReviews()
     await listed.promise
-    await read(
+    await runWithContent(
       location,
       HumanCommands.clearReviewList({
         person: { email: "owner@example.com", displayName: "Owner" },
@@ -839,7 +825,7 @@ test("a clear empties both lists and offers Undo only while the list shown is em
     const location = storeLocationIn(join(repo, ".git"))
     const hidden = oldReview(hiddenHead, [{ lane: "human-required" }])
     await seed([hidden], location)
-    const clear = await read(
+    const clear = await runWithContent(
       location,
       HumanCommands.clearReviewList({
         person: { email: "owner@example.com", displayName: "Owner" },
@@ -864,7 +850,7 @@ test("a clear empties both lists and offers Undo only while the list shown is em
     const later = new Date(Date.parse(clear.occurredAt) + 1000).toISOString()
     const fresh = oldReview(freshHead, [{ lane: "human-required" }])
     const newer = { ...fresh, request: { ...fresh.request, occurredAt: later } }
-    await read(
+    await runWithContent(
       location,
       Effect.gen(function* () {
         const held = yield* (yield* Blobs.BlobStore).put({
@@ -911,7 +897,7 @@ test("past the newest 200 reviews, All, Waiting on you and what waits read every
     const location = storeLocationIn(join(repo, ".git"))
     const hidden = oldReview(heads[201] ?? "", [{ lane: "human-required" }])
     await seed([hidden], location)
-    const clear = await read(
+    const clear = await runWithContent(
       location,
       HumanCommands.clearReviewList({
         person: { email: "owner@example.com", displayName: "Owner" },
@@ -928,7 +914,7 @@ test("past the newest 200 reviews, All, Waiting on you and what waits read every
       ])
       return { ...review, request: { ...review.request, occurredAt: later } }
     })
-    await read(
+    await runWithContent(
       location,
       Effect.gen(function* () {
         const blobs = yield* Blobs.BlobStore
@@ -1169,7 +1155,7 @@ test("home reads both packet shapes together, holds both lists as each filter re
         },
       ],
     }
-    await read(
+    await runWithContent(
       location,
       storeContent({
         blobs: [],
@@ -1244,7 +1230,10 @@ test("home reads both packet shapes together, holds both lists as each filter re
     }
     // Clear and its undo reach both lists the page holds.
     const owner = { email: "owner@example.com", displayName: "Owner" }
-    await read(location, HumanCommands.clearReviewList({ person: owner }))
+    await runWithContent(
+      location,
+      HumanCommands.clearReviewList({ person: owner })
+    )
     const cleared = { reviews: [], page: 1, total: 0, cleared: true }
     expect(await loadHome()).toMatchObject({
       status: "ready",
@@ -1253,7 +1242,7 @@ test("home reads both packet shapes together, holds both lists as each filter re
         counts: { all: 0, waiting: 0 },
       },
     })
-    await read(
+    await runWithContent(
       location,
       HumanCommands.clearReviewList({ person: owner, restore: true })
     )

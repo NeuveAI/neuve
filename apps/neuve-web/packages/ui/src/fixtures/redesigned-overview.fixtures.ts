@@ -1,10 +1,8 @@
 /**
- * The batch overview on a redesigned review, built like the owner's batch
- * of 14 November (`desk-evidence/owner-batch/show.json`): the digest the
- * readers lane's briefing step writes, with links to units, code's
- * verification and each ticket item across units; code's digest for the
- * generated batch; and code's digest when the briefing's digest failed.
- * Shaped as the BFF's projection gives them; controlled UI data.
+ * The batch overview on a redesigned review: the briefing's digest with unit
+ * links, code's verification and each ticket item across units, code's digest
+ * for the generated batch, and code's digest as the fallback when the
+ * briefing's fails. Shaped as the BFF projects them. Controlled UI data.
  */
 import {
   agentRegistryFixture,

@@ -479,9 +479,7 @@ export const BranchUnmoved: Story = {
     start: {
       status: "ready",
       preview: {
-        ...(branchMovedStartFixture.status === "ready"
-          ? branchMovedStartFixture.preview
-          : ({} as never)),
+        ...branchMovedStartFixture.preview,
         headOid: allDecidedOverviewFixture.revision,
       },
     },

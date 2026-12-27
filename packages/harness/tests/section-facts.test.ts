@@ -31,7 +31,11 @@ import {
   outlineExecutable,
 } from "../src/graph-outline.ts";
 import type { ManifestHunk } from "../src/manifest.ts";
-import { computeSectionFacts, type SectionFact } from "../src/section-facts.ts";
+import {
+  identifiedSections,
+  sectionFactsOf,
+  type SectionFact,
+} from "../src/section-facts.ts";
 import {
   computeBlobStructure,
   sectionPlace,
@@ -98,6 +102,18 @@ const outlines = await readOutlines(
 const stored = (path: string, side: "base" | "head", text: string) =>
   computeBlobStructure(path, text, outlines.context(`${side}/${path}`))
     .structure;
+
+const computeSectionFacts = (
+  hunks: ReadonlyArray<ManifestHunk>,
+  structures: ReadonlyMap<string, BlobStructure>,
+) => {
+  const identified = identifiedSections(hunks, structures);
+  return {
+    sections: identified.sections,
+    identities: identified.identities,
+    facts: sectionFactsOf(identified),
+  };
+};
 
 /** One file's change: its hunks, both blobs' stored structures, and its sections' facts. */
 const change = (

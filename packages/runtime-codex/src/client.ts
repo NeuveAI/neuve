@@ -124,7 +124,6 @@ const printable = (method: string) =>
   method.replace(/[^\x21-\x7e]/g, "?").slice(0, 100);
 const isId = (value: unknown): value is RequestId =>
   typeof value === "string" || typeof value === "number";
-const key = (id: RequestId) => `${typeof id}:${id}`;
 
 export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
   const codex = yield* CodexProcess;
@@ -140,12 +139,12 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
       options.onLine?.({ direction, message });
     } catch {}
   };
-  const notifications = yield* Queue.unbounded<
+  const notifications = yield* Queue.dropping<
     Notification,
     CodexTermination | Cause.Done
-  >();
+  >(queueLimit);
   const pending = new Map<
-    string,
+    RequestId,
     {
       readonly method: string;
       readonly deferred: Deferred.Deferred<unknown, CodexFailure>;
@@ -201,15 +200,22 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
       exited._tag === "None" ? child.kill("SIGKILL") : Effect.void,
     ),
   );
+  const requestFailure = (method: string) =>
+    state.kind === "ended"
+      ? state.failure(method)
+      : new CodexClosed({ method });
+  const failPending = Effect.gen(function* () {
+    for (const { deferred, method } of pending.values())
+      yield* Deferred.fail(deferred, requestFailure(method));
+    pending.clear();
+  });
   const end = (failure: (method?: string) => CodexTermination) =>
     Effect.gen(function* () {
       if (state.kind !== "open") return;
       state = { kind: "ended", failure };
       yield* askToStop;
       yield* Effect.forkIn(killIfStill, scope);
-      for (const entry of pending.values())
-        yield* Deferred.fail(entry.deferred, failure(entry.method));
-      pending.clear();
+      yield* failPending;
       yield* Queue.fail(notifications, failure());
     });
   const send = (message: Record<string, unknown>): Effect.Effect<boolean> =>
@@ -235,7 +241,7 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
       ),
     );
 
-  const serverReplies = new Map<string, { resolved: boolean }>();
+  const serverReplies = new Map<RequestId, { resolved: boolean }>();
   const onMessage = (message: Record<string, unknown>) =>
     Effect.gen(function* () {
       const { id, method } = message;
@@ -249,7 +255,7 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
           return;
         }
         const response = { resolved: false };
-        serverReplies.set(key(id), response);
+        serverReplies.set(id, response);
         const reply: Reply = (answer) =>
           Effect.suspend(() => {
             if (response.resolved) return Effect.succeed("resolved");
@@ -271,8 +277,7 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
           ),
           Effect.ensuring(
             Effect.sync(() => {
-              if (serverReplies.get(key(id)) === response)
-                serverReplies.delete(key(id));
+              if (serverReplies.get(id) === response) serverReplies.delete(id);
             }),
           ),
           Effect.forkIn(scope),
@@ -291,18 +296,21 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
           "requestId" in params &&
           isId(params.requestId)
         ) {
-          const response = serverReplies.get(key(params.requestId));
+          const response = serverReplies.get(params.requestId);
           if (response) response.resolved = true;
         }
         if (!SERVER_NOTIFICATIONS.has(method))
           yield* logOnce("notification", method);
         else if (READ_NOTIFICATIONS.has(method)) {
-          if ((yield* Queue.size(notifications)) >= queueLimit)
+          // A zero limit refuses every notification, even with a waiting reader.
+          if (
+            queueLimit <= 0 ||
+            !(yield* Queue.offer(notifications, {
+              method,
+              params: message.params,
+            } as Notification))
+          )
             return yield* end(() => new CodexBacklog({ limit: queueLimit }));
-          yield* Queue.offer(notifications, {
-            method,
-            params: message.params,
-          } as Notification);
         }
         return;
       }
@@ -311,10 +319,10 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
         isId(id) &&
         ("result" in message || "error" in message)
       ) {
-        const entry = pending.get(key(id));
+        const entry = pending.get(id);
         if (entry === undefined)
           return yield* logOnce("response", "no-pending-request");
-        pending.delete(key(id));
+        pending.delete(id);
         const error = message.error as
           | { code?: unknown; message?: unknown; data?: { type?: unknown } }
           | undefined;
@@ -373,7 +381,7 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
 
   // Frames lines from chunks, refusing a line past the limit before buffering more of it. Lines
   // are split on the newline byte, which never occurs inside a UTF-8 character, and decoded whole.
-  let parts: Array<Uint8Array> = [];
+  const parts: Array<Uint8Array> = [];
   let size = 0;
   const onChunk = (chunk: Uint8Array) =>
     Effect.gen(function* () {
@@ -384,30 +392,27 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
         if (size + taken.length > limit)
           return yield* end(() => new CodexOversizedLine({ limit }));
         if (newline === -1) {
-          parts.push(taken);
+          if (taken.length) parts.push(taken);
           size += taken.length;
           return;
         }
-        const line = new Uint8Array(size + taken.length);
-        let at = 0;
-        for (const part of [...parts, taken]) {
-          line.set(part, at);
-          at += part.length;
-        }
-        parts = [];
+        const line =
+          size === 0
+            ? taken
+            : Buffer.concat([...parts, taken], size + taken.length);
+        parts.length = 0;
         size = 0;
         rest = rest.subarray(newline + 1);
         yield* onLine(line);
       }
     });
 
-  const stderrDecoder = new TextDecoder();
-  const stderr = yield* Stream.runForEach(child.stderr, (chunk) =>
-    Effect.sync(() => {
-      stderrTail = (
-        stderrTail + stderrDecoder.decode(chunk, { stream: true })
-      ).slice(-tailCapacity);
-    }),
+  const stderr = yield* Stream.runForEach(
+    Stream.decodeText(child.stderr),
+    (chunk) =>
+      Effect.sync(() => {
+        stderrTail = (stderrTail + chunk).slice(-tailCapacity);
+      }),
   ).pipe(Effect.forkIn(scope));
   // The reader ending for any reason ends the connection, so no caller waits on output that will
   // never come. Output that ended cleanly gives the exit a moment, since a program that exits
@@ -461,43 +466,28 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
       : [ClientMethods[M]["params"]]
   ) =>
     Effect.gen(function* () {
-      if (state.kind === "closed") return yield* new CodexClosed({ method });
-      if (state.kind === "ended") return yield* state.failure(method);
+      if (state.kind !== "open") return yield* requestFailure(method);
       const id = nextId++;
       const deferred = yield* Deferred.make<unknown, CodexFailure>();
-      pending.set(key(id), { method, deferred });
-      const written = yield* send({
+      pending.set(id, { method, deferred });
+      return (yield* send({
         id,
         method,
         ...(params.length === 0 ? {} : { params: params[0] }),
-      });
-      if (!written) {
-        pending.delete(key(id));
-        // The refusal has just ended the connection, which TypeScript cannot see from here.
-        const after = state as
-          | typeof state
-          | {
-              readonly kind: "ended";
-              readonly failure: (method: string) => CodexTermination;
-            };
-        return yield* after.kind === "ended"
-          ? after.failure(method)
-          : new CodexClosed({ method });
-      }
-      return (yield* Deferred.await(deferred).pipe(
-        Effect.ensuring(Effect.sync(() => pending.delete(key(id)))),
+      }).pipe(
+        Effect.flatMap((written) =>
+          written
+            ? Deferred.await(deferred)
+            : Effect.fail(requestFailure(method)),
+        ),
+        Effect.ensuring(Effect.sync(() => pending.delete(id))),
       )) as ClientMethods[M]["response"];
     });
 
   const close = Effect.gen(function* () {
     if (state.kind !== "open") return;
     state = { kind: "closed" };
-    for (const entry of pending.values())
-      yield* Deferred.fail(
-        entry.deferred,
-        new CodexClosed({ method: entry.method }),
-      );
-    pending.clear();
+    yield* failPending;
     yield* Queue.end(notifications);
     yield* askToStop;
     yield* killIfStill;

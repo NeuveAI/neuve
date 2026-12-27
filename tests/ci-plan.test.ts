@@ -71,6 +71,7 @@ test("the plan runs each checked package's tests, browser tests, typecheck and l
       ),
     },
     { id: "typecheck-root", cwd: ".", command: run("typecheck:root") },
+    { id: "lint-root", cwd: ".", command: run("lint:root") },
     {
       id: "test-neuve-cli",
       cwd: "apps/neuve-cli",

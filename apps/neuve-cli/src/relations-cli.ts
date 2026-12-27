@@ -6,13 +6,19 @@ import {
   unknownCommandRefusal,
   usageFailure,
 } from "@neuve/runtime/failure";
-import { Cause, Effect, Exit, Layer, Option } from "effect";
-import { Blobs, Computations, resolveStoreLocation } from "@neuve/records-core";
+import { Cause, Effect, Exit, Option } from "effect";
+import { resolveStoreLocation } from "@neuve/records-core";
 import {
   Relations as HarnessRelations,
   Request as HarnessRequest,
 } from "@neuve/harness";
-import { describeFailure, execute, withStore, write } from "./records-cli.ts";
+import {
+  computationServices,
+  describeFailure,
+  execute,
+  withStore,
+  write,
+} from "./records-cli.ts";
 import { hasRangeSyntax } from "./boundary.ts";
 
 export const RELATIONS_HELP = `Usage:
@@ -89,7 +95,7 @@ export const runRelationsCli = async (
     throw usageFailure("--timeout takes a positive number of seconds.");
   const repository = resolve(values.repo ?? process.cwd());
   // A folder outside Git is refused with the store's own sentence, before anything else.
-  await execute(resolveStoreLocation(repository));
+  const location = await execute(resolveStoreLocation(repository));
   const { base, head } = HarnessRequest.parseRange(rangeText);
   const range = await execute(
     HarnessRelations.resolveRelationsRange({ repository, base, head }),
@@ -118,7 +124,9 @@ export const runRelationsCli = async (
   let exit: Exit.Exit<HarnessRelations.PreparedRange, unknown>;
   try {
     exit = await Effect.runPromiseExit(
-      withStore(repository, "create", (location) =>
+      withStore(
+        repository,
+        "create",
         HarnessRelations.prepareRangeRelations({
           repository,
           graphDirectory: HarnessRelations.relationsGraphDirectory(location),
@@ -132,11 +140,8 @@ export const runRelationsCli = async (
                 onSide: (side: Side) =>
                   Effect.promise(() => write(sideLine(side))),
               }),
-        }).pipe(
-          Effect.provide(
-            Computations.layer.pipe(Layer.provideMerge(Blobs.layer(location))),
-          ),
-        ),
+        }).pipe(Effect.provide(computationServices(location))),
+        location,
       ),
       { signal: controller.signal },
     );

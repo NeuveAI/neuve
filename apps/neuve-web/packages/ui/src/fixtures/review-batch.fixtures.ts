@@ -84,7 +84,7 @@ export const LINK_CACHE_UNIT_ID = "link-cache-eviction"
 export const LOCKFILE_UNIT_ID = "lockfile-update"
 
 /**
- * The reviewer agents as an attribution carries them (round 4.2): the
+ * The reviewer agents as an attribution carries them: the
  * review card names the agent that recorded the review without the
  * registry.
  */
@@ -126,8 +126,8 @@ export const UNIT_IMPLEMENTERS: Readonly<Record<string, string>> = {
 
 /**
  * Human-required units in rail order, with their scope and implementer. The
- * story desks share this rail: the Go unit (round 4)
- * is third and the Scope unit (round 4.2) fourth, as their positions say.
+ * story desks share this rail: the Go unit
+ * is third and the Scope unit fourth, as their positions say.
  */
 const HUMAN_REQUIRED_UNITS: Array<RailUnit> = [
   {
@@ -883,7 +883,7 @@ const MARKERS: Record<string, ContextualMarker> = {
   },
 }
 
-/* ── Marker identity (round 3) ─────────────────────────────
+/* ── Marker identity ─────────────────────────────
  * One marker per kind that the SHR-212 desk does not already carry, for the
  * context-markers.md stories: gap, unavailable, failed, decision, signal,
  * usable test, and captured source (with a target in another file and in
@@ -1248,7 +1248,7 @@ export const reviewDeskFixture: ReviewDeskData = {
     lane: "human-required",
     decisionSignal: "conflict",
     position: { index: 1, of: HUMAN_REQUIRED_UNITS.length },
-    // Round 5 (option B): each describing phrase links to what it
+    // Each describing phrase links to what it
     // describes, and the chips stay beside their claims, icon only.
     briefing: [
       { kind: "text", text: "Revoking a link now " },
@@ -1526,7 +1526,7 @@ export const reviewCommentFixtures: Array<ReviewCommentRecord> = [
 ]
 
 /**
- * Review comments written by agents (round 4.2 identity): I1, the
+ * Review comments written by agents: I1, the
  * implementer, on a context line, and R1, the reviewer, on the changed
  * 404. Their margin pins draw the agent's antenna square, never a bubble.
  */
@@ -2311,7 +2311,7 @@ export const deskBatchContextFixture = {
   agents: agentRegistryFixture,
 }
 
-/* ── Review delivery (round 4) ───────────────────────────
+/* ── Review delivery ───────────────────────────
  * The Go unit from the Delivery board, in this batch's rail. Its payload
  * gives the desk the dial; the other desks carry none, so they are unchanged.
  */
@@ -2379,7 +2379,7 @@ export function goDeliveryInLane(
 }
 
 /**
- * The Scope unit (round 4.2): its ticket has a scope but no "Done when", so
+ * The Scope unit: its ticket has a scope but no "Done when", so
  * Guided checks the change against the scope (Covered / Not covered / No
  * evidence, ring marks) and still ends in the suggested review.
  */
@@ -2501,7 +2501,7 @@ export const scopeAgentReviewDeskFixture: ReviewDeskData = {
 }
 
 /**
- * The Go unit with no usable ticket (stories, round 4.3): the harness
+ * The Go unit with no usable ticket (stories): the harness
  * gathered the scope from the change, its history, the blast radius and an
  * earlier review. "Gathered scope" over the intent line, no ticket id, ring
  * marks, and the suggested review still follows.
@@ -2792,9 +2792,9 @@ export const realVolumeOverviewFixture: BatchOverviewData = {
 }
 
 /**
- * Every laned unit of the acme batch as the overview lists it (23 October
- * 2026): the human-required ones with no review until a person decides, the
- * others with the agent's review the rail shows.
+ * Every laned unit of the acme batch as the overview lists it: human-required
+ * units have no review until a person decides, the others carry the agent's
+ * review shown in the rail.
  */
 export const overviewUnitsFixture: Array<OverviewUnit> = [
   ...HUMAN_REQUIRED_UNITS.map(({ id, title }) => ({

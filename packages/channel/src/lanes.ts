@@ -3,7 +3,7 @@ import { type ConversationId, defineDoc } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { z } from "zod";
 
-import { git, type GitCommand } from "./git";
+import { git, type GitCommand, remoteBranch } from "./git";
 import { toolArguments, toolRefusal } from "./tool-arguments";
 
 /**
@@ -101,18 +101,15 @@ export async function select(
 	context: Context,
 ): Promise<Selection> {
 	const run = (args: GitCommand, quiet = false) => git(env, args, context, { cwd: project, quiet });
-	const remotes = (await run(["remote"])).split("\n");
 	requested ||= "HEAD";
-	const ref = requested.replace(/^refs\/remotes\//, "");
-	const remote = remotes
-		.filter((name) => name && ref.startsWith(`${name}/`))
-		.sort((a, b) => b.length - a.length)[0];
-	const branch = remote && ref.slice(remote.length + 1);
-	if (branch === "HEAD") return advertised(run, remote!);
-	// An expression such as origin/main~2 is resolved locally like any other commit.
-	const isBranch = branch
-		&& await run(["check-ref-format", `refs/heads/${branch}`]).then(() => true, () => false);
-	if (isBranch) return fetched(run, remote!, branch);
+	const target = remoteBranch(await run(["remote"]), requested.replace(/^refs\/remotes\//, ""));
+	if (target) {
+		const { remote, branch } = target;
+		if (branch === "HEAD") return advertised(run, remote);
+		// An expression such as origin/main~2 is resolved locally like any other commit.
+		if (branch && await run(["check-ref-format", `refs/heads/${branch}`]).then(() => true, () => false))
+			return fetched(run, remote, branch);
+	}
 	// Output is parsed, so warnings such as an ambiguous name stay out of it.
 	const resolve = (option: string, revision: string) =>
 		run(["rev-parse", "--verify", option, "--end-of-options", revision], true).then(

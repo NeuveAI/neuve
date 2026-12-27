@@ -24,6 +24,7 @@ import { dir as logDir, failure, log, open as openLog } from "./log";
 import { health, HostConflict } from "./health";
 import { type Filter, follow, print } from "./logs";
 import * as loopback from "./loopback";
+import { within } from "./within";
 import { preference } from "./preferences";
 import * as projects from "./projects";
 import {
@@ -516,7 +517,7 @@ async function join(ref: string): Promise<{ id: string; name: string; host?: str
 	const client = await gateway();
 	try {
 		const listing = listed(
-			await loopback.within(client.request<Listing[]>({ op: "channels" })),
+			await within(client.request<Listing[]>({ op: "channels" })),
 			ref,
 		);
 		if (!listing) throw new Error(`No channel ${ref} here or on a reachable teammate's host`);

@@ -23,7 +23,7 @@ import {
   sha256Hex,
 } from "@neuve/records-core"
 import {
-  contentLayer,
+  runWithContent,
   storeContent,
 } from "../../../../../../packages/records-core/tests/new-shape-support"
 import {
@@ -56,8 +56,6 @@ import type { Sources } from "./projection"
 import { NO_STANDING, summaryOf } from "./reviews.server"
 
 afterAll(removeTemporaryDirectories)
-
-type Location = ReturnType<typeof freshLocation>
 
 const range = {
   baseRef: "refs/heads/main",
@@ -99,24 +97,6 @@ const oldShape = () => {
 }
 
 /**
- * Runs a load's Records read on the store, with its blobs and computations:
- * the services `readRecords` provides a load (the store and file system come
- * from `runOn`).
- */
-const read = <TResult, TError, TNeeds>(
-  location: Location,
-  program: Effect.Effect<TResult, TError, TNeeds>
-) =>
-  runOn(
-    location,
-    program.pipe(Effect.provide(contentLayer(location))) as Effect.Effect<
-      TResult,
-      unknown,
-      never
-    >
-  )
-
-/**
  * A store holding both reviews. `published` leaves the new-shape review at
  * its first publication (one batch out, one pending); `skip` leaves stored
  * content out by the fixture's label.
@@ -141,7 +121,7 @@ const seed = async (
   })
   options.mutate?.(fixture)
   const second = [fixture.events.second.id, fixture.events.gaps.second.id]
-  const oldPacket = await read(
+  const oldPacket = await runWithContent(
     location,
     Effect.gen(function* () {
       const blobs = yield* Blobs.BlobStore
@@ -234,7 +214,7 @@ const NO_SOURCES: Sources = {
 test("a new-shape review reads whole on the overview, the unit page and the Reviews page", async () => {
   const { location, fixture } = await seed()
   const [batchA, batchB] = fixture.batches
-  const loads = await read(
+  const loads = await runWithContent(
     location,
     Effect.gen(function* () {
       return {
@@ -358,7 +338,7 @@ test("a new-shape review reads whole on the overview, the unit page and the Revi
 test("a batch still to publish is counted as pending, never as waiting on a person, until it arrives", async () => {
   const { location, fixture } = await seed({ published: 1 })
   const [batchA, batchB] = fixture.batches
-  const first = await read(
+  const first = await runWithContent(
     location,
     Effect.gen(function* () {
       return {
@@ -393,7 +373,7 @@ test("a batch still to publish is counted as pending, never as waiting on a pers
     location,
     Log.append([fixture.events.gaps.second, fixture.events.second])
   )
-  const after = await read(location, overviewRead(batchB, NOBODY))
+  const after = await runWithContent(location, overviewRead(batchB, NOBODY))
   if (!after) throw new Error("expected the second batch")
   const arrived = overviewOf(after, "acme/docs-app")
   expect(arrived.batches).not.toHaveProperty("pending")
@@ -402,7 +382,7 @@ test("a batch still to publish is counted as pending, never as waiting on a pers
 
 test("an old-shape review projects exactly as the version 1 reader gave it, and reads nothing of the new shape through it", async () => {
   const { location, old, fixture, oldPacket } = await seed()
-  const reads = await read(
+  const reads = await runWithContent(
     location,
     Effect.gen(function* () {
       return {
@@ -527,7 +507,7 @@ test("an old unit link opens the unit that holds its work now; anything that doe
       lineageEvent(fixture.cycleId, nowhere, deadEnd, "unchanged"),
     ])
   )
-  const reads = await read(
+  const reads = await runWithContent(
     location,
     Effect.gen(function* () {
       return {
@@ -568,7 +548,7 @@ test("an old unit link opens the unit that holds its work now; anything that doe
 
 test("a new-shape unit's page has a row per section the read model holds, marking each section no agent decided", async () => {
   const { location, fixture } = await seed()
-  const opened = await read(
+  const opened = await runWithContent(
     location,
     deskRead(fixture.units.large, { viewer: undefined })
   )
@@ -706,7 +686,7 @@ test("a missing sections blob or judgements body is a limitation on the page in 
     skip: ["sections:Large file", "judgements:small"],
   })
   const [batchA, batchB] = fixture.batches
-  const loads = await read(
+  const loads = await runWithContent(
     location,
     Effect.gen(function* () {
       return {
@@ -809,7 +789,7 @@ test("a sections blob that reads but disagrees with its unit's counts keeps ever
       ).ranges.count += 1
     },
   })
-  const loads = await read(
+  const loads = await runWithContent(
     location,
     Effect.gen(function* () {
       return {
@@ -848,7 +828,7 @@ test("an old link never leads to a unit the desk does not open", async () => {
   // units are in that packet, and laned, yet the unit page cannot open them.
   const rangeless = oldShape()
   const orphan = mintUlid()
-  await read(
+  await runWithContent(
     location,
     Effect.gen(function* () {
       const blobs = yield* Blobs.BlobStore
@@ -875,7 +855,7 @@ test("an old link never leads to a unit the desk does not open", async () => {
       ])
     })
   )
-  const reads = await read(
+  const reads = await runWithContent(
     location,
     Effect.gen(function* () {
       return {
@@ -908,7 +888,7 @@ test("a reload keeps a replaced unit or batch in place and says a newer review h
   const { location, old, fixture, oldPacket } = await seed()
   // The newer review of the old range: a packet that replaces the old one
   // whole, holding nothing of its batch.
-  await read(
+  await runWithContent(
     location,
     Effect.gen(function* () {
       const blobs = yield* Blobs.BlobStore
@@ -937,7 +917,7 @@ test("a reload keeps a replaced unit or batch in place and says a newer review h
       ])
     })
   )
-  const reads = await read(
+  const reads = await runWithContent(
     location,
     Effect.gen(function* () {
       const on = (unitId: string, stay: boolean) =>
@@ -1045,7 +1025,7 @@ test("a carried decision is the person's on the unit page, and its Undo reopens 
   const small = fixture.units.small
   const batchB = fixture.batches[1]
   const loads = () =>
-    read(
+    runWithContent(
       location,
       Effect.gen(function* () {
         return {
@@ -1074,7 +1054,7 @@ test("a carried decision is the person's on the unit page, and its Undo reopens 
   expect(before.overview.decided?.map((row) => row.id)).toEqual([small])
 
   // The dock's Undo: a retraction of the decision it shows.
-  await read(
+  await runWithContent(
     location,
     HumanCommands.retractDisposition({
       person: { email: UNDO_EMAIL },
@@ -1097,7 +1077,7 @@ test("a lockfile no agent read shows as not read, counted once, and never waits 
   const { location, fixture } = await seed({ review: { excluded: true } })
   const lock = fixture.lock
   if (!lock) throw new Error("expected the lockfile batch")
-  const loads = await read(
+  const loads = await runWithContent(
     location,
     Effect.gen(function* () {
       return {
@@ -1136,7 +1116,10 @@ test("a lockfile no agent read shows as not read, counted once, and never waits 
     }),
   ])
   // The batches without it count none.
-  const a = await read(location, overviewRead(fixture.batches[0], NOBODY))
+  const a = await runWithContent(
+    location,
+    overviewRead(fixture.batches[0], NOBODY)
+  )
   if (!a) throw new Error("expected the first batch")
   expect(overviewOf(a, "acme/docs-app")).not.toHaveProperty("notRead")
 })
@@ -1158,7 +1141,7 @@ test("a changed unit shows a person's decision on its earlier version, and it cl
     location,
     Log.append([decision(human, "approve"), decision(agent, "request-changes")])
   )
-  const opened = await read(
+  const opened = await runWithContent(
     location,
     deskRead(fixture.units.large, { viewer: owner })
   )
@@ -1196,7 +1179,7 @@ test("an older review points to the newer one that holds its work, and a replace
       ]),
     ])
   )
-  const reads = await read(
+  const reads = await runWithContent(
     location,
     Effect.gen(function* () {
       return {
@@ -1228,7 +1211,7 @@ test("an older review points to the newer one that holds its work, and a replace
   )
 
   // A newer review of the old range replaces the old packet whole.
-  await read(
+  await runWithContent(
     location,
     Effect.gen(function* () {
       const blobs = yield* Blobs.BlobStore
@@ -1249,7 +1232,7 @@ test("an older review points to the newer one that holds its work, and a replace
       ])
     })
   )
-  const replaced = await read(
+  const replaced = await runWithContent(
     location,
     Effect.gen(function* () {
       return {
@@ -1288,7 +1271,10 @@ test("a review published again in its cycle keeps the rise from the earlier revi
       })
     },
   })
-  const loaded = await read(location, overviewRead(fixture.batches[0], NOBODY))
+  const loaded = await runWithContent(
+    location,
+    overviewRead(fixture.batches[0], NOBODY)
+  )
   if (!loaded) throw new Error("expected the batch")
   expect(overviewOf(loaded, "acme/docs-app").units?.[0]?.raisedFrom).toBe(
     "agentic-review"
@@ -1321,7 +1307,7 @@ test("a packet.published@1 review shows on its unit page only what Records could
       ),
     ])
   )
-  const opened = await read(
+  const opened = await runWithContent(
     location,
     deskRead(old.units[1], { viewer: undefined })
   )
@@ -1349,7 +1335,7 @@ test("a whole-unit comment the person's fresh request for changes rests on shows
       }),
     ],
   })
-  await read(
+  await runWithContent(
     location,
     HumanCommands.recordDisposition({
       person: { email: UNDO_EMAIL },
@@ -1360,7 +1346,10 @@ test("a whole-unit comment the person's fresh request for changes rests on shows
       ],
     })
   )
-  const opened = await read(location, deskRead(fixture.units.small, { viewer }))
+  const opened = await runWithContent(
+    location,
+    deskRead(fixture.units.small, { viewer })
+  )
   if ("missing" in opened) throw new Error("expected the unit to open")
   const page = deskReady(opened, "acme/docs-app", NO_SOURCES)
   if (page.load.status !== "ready") throw new Error("expected a desk")
@@ -1385,7 +1374,7 @@ test("the cheap opens decision agrees with the desk's full read on every redirec
   })
   const rangeless = oldShape()
   const orphan = mintUlid()
-  await read(
+  await runWithContent(
     location,
     Effect.gen(function* () {
       const blobs = yield* Blobs.BlobStore
@@ -1430,7 +1419,7 @@ test("the cheap opens decision agrees with the desk's full read on every redirec
     orphan,
     mintUlid(),
   ]
-  const answers = await read(
+  const answers = await runWithContent(
     location,
     Effect.gen(function* () {
       const cache = new Map()

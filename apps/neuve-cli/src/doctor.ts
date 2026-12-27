@@ -6,8 +6,8 @@ import {
   GitReadRefusal,
   OFFLINE_GIT_FIX,
 } from "@neuve/graph-client";
-import { constants, existsSync } from "node:fs";
-import { access, realpath, stat } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -17,7 +17,7 @@ import { settingsRoute } from "@neuve/harness/request";
 import { findProgram } from "@neuve/runtime";
 import { resolveStoreLocation, Worker } from "@neuve/records-core";
 import { isCompiled } from "../../../packages/harness/src/compiled.ts";
-import { discoverGraphBinary } from "./graph-query.ts";
+import { discoverGraphBinary, isExecutableFile } from "./graph-query.ts";
 import { aceInstallCommand, inspectInstalledAce } from "./installed-ace.ts";
 import { readInstalledManifest } from "./installed-copy.ts";
 import {
@@ -85,16 +85,6 @@ const run = async (argv: readonly string[]) => {
   return { stdout: stdout.trim(), exitCode };
 };
 
-const executable = async (path: string) => {
-  try {
-    if (!(await stat(path)).isFile()) return false;
-    await access(path, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
 const real = (path: string) => realpath(path).catch(() => resolve(path));
 
 /** Each `neuve` on PATH in order, then the two install places, by where they land on disk. */
@@ -104,7 +94,7 @@ export const neuveCopies = async (
 ) => {
   const copies: Array<{ path: string; real: string; onPath: boolean }> = [];
   const add = async (candidate: string, onPath: boolean) => {
-    if (!(await executable(candidate))) return;
+    if (!(await isExecutableFile(candidate))) return;
     const at = await real(candidate);
     if (!copies.some((copy) => copy.real === at))
       copies.push({ path: candidate, real: at, onPath });
@@ -560,7 +550,7 @@ export const inspectDoctor = async (input: {
       const linked = await realpath(installation.cliBinary).catch(
         () => undefined,
       );
-      const engine = await executable(installation.graphBinary);
+      const engine = await isExecutableFile(installation.graphBinary);
       checks.push(
         linked === undefined || !engine
           ? {

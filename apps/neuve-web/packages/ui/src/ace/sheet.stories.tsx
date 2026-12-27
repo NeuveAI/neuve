@@ -1,4 +1,10 @@
-import { expect, fireEvent, screen, userEvent, waitFor } from "storybook/test"
+import {
+  expect,
+  fireEvent,
+  screen,
+  userEvent as directUserEvent,
+  waitFor,
+} from "storybook/test"
 import type { Meta, StoryObj } from "@storybook/react-vite"
 
 import { Rename } from "../../../../../app/src/layout/rename"
@@ -338,8 +344,8 @@ export const TouchSuggestions: Story = {
   render: () => <RichText aria-label="Message" mentions={[{ name: "port" }]} />,
   play: async ({ canvasElement }) => {
     const box = canvasElement.querySelector<HTMLElement>("[contenteditable]")!
-    await userEvent.click(box)
-    await userEvent.type(box, "@")
+    await directUserEvent.click(box)
+    await directUserEvent.type(box, "@")
     await reaches(() => screen.getAllByRole("button", { name: /port/ }))
   },
 }

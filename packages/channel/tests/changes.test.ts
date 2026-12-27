@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 
 import { changes, fetchBase, patch } from "../src/changes";
+import { remoteBranch } from "../src/git";
+import { select } from "../src/lanes";
 import type { Changes } from "../src/protocol";
 import { Fixture, git, plantNested, project, scratchEnv } from "./helpers";
 
@@ -70,6 +72,30 @@ test("fetching a lane's base moves its ref and runs no hook or nested repository
 	}
 });
 
+test("overlapping remote names resolve to the longest configured name", () => {
+	expect(remoteBranch("team\nteam/fork\n", "team/fork/main")).toEqual({ remote: "team/fork", branch: "main" });
+});
+
+test("choosing and refreshing a lane base keep slashes in a remote name", async () => {
+	const fixture = await Fixture.create();
+	const { project, root } = fixture;
+	const env = scratchEnv(project, root);
+	try {
+		const upstream = join(root, "upstream");
+		git(project, "clone", "-q", project, upstream);
+		git(project, "remote", "add", "team/fork", upstream);
+		const { base, commit } = await select(env, project, "team/fork/main", BACKGROUND_CONTEXT);
+		expect(base).toBe("refs/remotes/team/fork/main");
+		git(upstream, "commit", "--allow-empty", "-qm", "advance upstream");
+		await fetchBase(env, project, base, BACKGROUND_CONTEXT);
+		expect(git(project, "rev-parse", base).trim()).not.toBe(commit);
+		expect(git(project, "rev-parse", base)).toBe(git(upstream, "rev-parse", "HEAD"));
+	} finally {
+		await env.cleanup(BACKGROUND_CONTEXT);
+		await fixture.dispose();
+	}
+});
+
 test("real Git filenames survive committed, uncommitted, renamed, binary and untracked changes", async () => {
 	const fixture = await Fixture.create();
 	try {
@@ -121,7 +147,10 @@ test("real Git filenames survive committed, uncommitted, renamed, binary and unt
 		).toContain("rename from README.md");
 		await writeFile(join(cwd, files[0]!), "after\n");
 		await writeFile(join(cwd, "loose\t\n'日本語.txt"), "loose\n");
+		await writeFile(join(cwd, "loose binary"), new Uint8Array([0, 1, 2]));
 		const changed = await fixture.request<Changes>({ op: "changes" });
+		expect(changed.files.find(entry => entry.file === "loose binary"))
+			.toMatchObject({ state: "untracked", binary: true, adds: 0, dels: 0 });
 		expect(
 			changed.files.find(
 				(entry) => entry.file === files[0] && entry.state === "uncommitted",

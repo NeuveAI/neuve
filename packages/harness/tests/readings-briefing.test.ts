@@ -329,7 +329,7 @@ test("the key holds only the briefing's content: run, cycle, head, group, lane, 
   expect(BRIEFING_RECIPE.startsWith("neuve-briefing-v3+")).toBe(true);
   expect(base.step.opVersion).toBe(3);
   expect(base.step.inputs).toEqual({
-    sections: base.material.keys,
+    sections: [...base.material.keys],
     asked: [...base.material.keys].sort(),
     recipe: BRIEFING_RECIPE,
     answer: 3,
