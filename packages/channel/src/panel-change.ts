@@ -54,8 +54,9 @@ export function applyOps({ source, state }: Pick<Panel, "source" | "state">, req
 	let root = { source, state };
 	const ops: PanelOp[] = [];
 	for (const { path, now, if: expected } of requested) {
-		if (path.length < 2 && path[0] !== "source") {
-			throw new Error(`Invalid canvas path: ${JSON.stringify(path)}`);
+		if (path.length < 2) {
+			if (path[0] !== "source") throw new Error(`Invalid canvas path: ${JSON.stringify(path)}`);
+			if (typeof now !== "string") throw new Error("Canvas source must be text.");
 		}
 		function apply(parent: JSONType | undefined, depth: number): Panel["state"] | undefined {
 			const key = path[depth]!;

@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import type { JsonObject } from "@earendil-works/pi-durable";
+import { parseFrame } from "@ace/channel/frame";
 import { applyOps, type RequestedOp } from "@ace/channel/panel-change";
 import { Fixture, isolateClaudeConfig, OWNER, type Watch } from "./helpers";
 
@@ -189,6 +190,28 @@ test("undoing a field edit and then the addition restores the first state", asyn
 	expect(panel.changes.slice(2).map(item => item.undoes)).toEqual(["move", "add"]);
 	expect(panel.changes[0].ops).toStrictEqual([{ path, now: { start: 0, name: "Build" } }]);
 	await watch.stop();
+});
+
+test("rejecting invalid canvas source leaves live updates and replay readable", async () => {
+	const { watch, change } = await open();
+	const path = ["source"];
+	for (const op of [{ path }, { path, now: null }, { path, now: {} }]) {
+		await expect(change(OWNER, "invalid", [...limits(48), op])).rejects.toThrow("Canvas source must be text");
+	}
+	const source = "export default () => () => 'ready'";
+	await change(OWNER, "edit", [
+		{ path, now: source },
+		{ path: ["state", "jobs"] },
+		{ path: ["state", "label"], now: null },
+	]);
+	const replay = await fixture.watch({ op: "watch", panels: true });
+	for (const stream of [watch, replay]) {
+		const event = await stream.until("panel", item => item.panel.changes.length > 0);
+		expect(event.panel.source).toBe(source);
+		expect(event.panel.state).toEqual({ floor: 12, label: null });
+		expect(parseFrame(JSON.stringify({ id: 1, event }))).toEqual({ id: 1, event });
+		await stream.stop();
+	}
 });
 
 // Why: Local previews must keep untouched branches and see earlier operations without editing the shared state.
