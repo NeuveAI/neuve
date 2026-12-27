@@ -1,4 +1,4 @@
-import { parse, type Assignment, type CmdSubst, type DeclClause, type Program, type Redirect, type SimpleCommand, type TimeClause, type Word, type WordPart } from "@aliou/sh";
+import { parse, type Assignment, type DeclClause, type Program, type Redirect, type SimpleCommand, type TimeClause, type Word, type WordPart } from "@aliou/sh";
 import { homedir } from "node:os";
 import { basename, isAbsolute, normalize, relative, resolve, sep } from "node:path";
 import type { ChannelPermissions } from "./protocol";
@@ -322,47 +322,46 @@ function shellScript(args: string[], first: number, computed: Map<number, number
 	return i < args.length && !computed.has(i) ? i : "unreadable";
 }
 
-/** Substitutions have local offsets except in fragments the parser already anchors to the source. */
-function* shellNodes(ast: Program, text: string) {
-	const pending: { node: unknown; base: number; anchored: boolean }[] = [{ node: ast, base: 0, anchored: false }];
+function* shellNodes(ast: Program) {
+	const pending: unknown[] = [ast];
 	while (pending.length) {
-		let { node, base, anchored } = pending.pop()!;
+		const node = pending.pop();
 		if (!node || typeof node !== "object") continue;
-		if ("type" in node) {
-			yield { node, base };
-			anchored ||= node.type === "ParamExp" || node.type === "ExtGlob";
-			if (!anchored && (node.type === "CmdSubst" || node.type === "ProcSubst")) {
-				base += (node as CmdSubst).pos!.offset;
-				base += text[base] === "`" ? 1 : 2;
-			}
-		}
-		for (const value of Object.values(node)) if (value && typeof value === "object")
-			pending.push({ node: value, base, anchored: anchored || ("heredoc" in node && value === node.heredoc) });
+		for (const value of Object.values(node)) if (value && typeof value === "object") pending.push(value);
+		if ("type" in node) yield node;
 	}
 }
 
 /**
  * @aliou/sh treats a standalone ! as negation even after the command name.
- * Probe with -n because it is both a word and a unary test operator. Restore
- * non-arguments until the parser agrees on the remaining words. Only the strict
- * parse sees one same-width marker per confirmed argument for exact rule matches.
+ * Probe with -n (a word and a unary test operator) and a parameter label that
+ * survives whitespace normalization. Only the strict parse supplies the rules.
  */
 function parseShell(text: string) {
 	if (text.includes("\0")) throw new Error("Shell commands cannot contain NUL.");
 	let probe = text.replace(/!(?=[ \t\n)`]|$)(?<=(?:[^ \t\n][ \t]|\\\n)[ \t]*!)/g, "\0");
+	let prefix = "__NEUVE_ARG_";
+	while (text.includes(prefix)) prefix += "_";
 	while (probe.includes("\0")) {
-		const args = new Set<number>();
-		const sample = probe.replaceAll("\0", "-n");
-		for (const { node, base } of shellNodes(parse(sample, { dialect: "bash", recoverErrors: true }).ast, sample)) {
-			if (node.type !== "SimpleCommand") continue;
-			for (const arg of (node as SimpleCommand).words?.slice(1) ?? []) {
-				const part = arg.parts[0];
-				if (arg.parts.length === 1 && part?.type === "Literal" && part.value === "-n" && part.pos)
-					args.add(base + part.pos.offset);
+		const args = new Set<string>();
+		const collect = (only?: number) => {
+			const sample = probe.replaceAll("\0", (_, at: number) =>
+				only === undefined || only === at ? "-n$" + prefix + at : "-n");
+			const { ast, errors } = parse(sample, { dialect: "bash", recoverErrors: true });
+			if (errors?.length) return false;
+			for (const node of shellNodes(ast)) {
+				if (node.type !== "SimpleCommand") continue;
+				for (const arg of (node as SimpleCommand).words?.slice(1) ?? []) {
+					const [word, label] = arg.parts;
+					if (arg.parts.length === 2 && word?.type === "Literal" && word.value === "-n" && label?.type === "ParamExp")
+						args.add(label.param.value);
+				}
 			}
-		}
-		let shift = 0;
-		const next = probe.replaceAll("\0", (marker, at: number) => args.has(at + shift++) ? marker : "!");
+			return true;
+		};
+		// Different labels can break matching delimiters. Check one at a time in that case.
+		if (!collect()) for (const { index } of probe.matchAll(/\0/g)) collect(index);
+		const next = probe.replaceAll("\0", (marker, at: number) => args.has(prefix + at) ? marker : "!");
 		if (next === probe) break;
 		probe = next;
 	}
@@ -395,7 +394,7 @@ export function commandDecision(
 			return;
 		}
 		const timed = new Map<number, number>();
-		for (const { node } of shellNodes(ast, text)) {
+		for (const node of shellNodes(ast)) {
 			if (node.type === "Redirect" || node.type === "Assignment") allowed = false;
 			if (node.type === "Redirect" && rules.mode === "default") {
 				const { op, target } = node as Redirect;

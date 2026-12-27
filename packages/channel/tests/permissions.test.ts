@@ -256,6 +256,7 @@ test("literal bangs preserve quoted rules and nested command checks", () => {
 		expect(commandDecision(source, policy, false), source).toHaveProperty("deny");
 	for (const source of ["echo $(echo !)", "cat <(echo !)", "cat >(echo !)", "echo `echo !`"])
 		expect(commandDecision(source, { ...previous.permissions, ask: ["echo !"] }, false), source).toBe("ask");
+	expect(commandDecision("echo foo\\ !", { ...none, ask: ["echo foo !"] }, false)).toBe("ask");
 	for (const source of ["echo ! &&", "echo \0"])
 		expect(commandDecision(source, none, false), source).toHaveProperty("deny");
 });
@@ -273,6 +274,16 @@ test("pipeline negation preserves test operators and literal arguments", () => {
 	for (const heredoc of ["cat <<'!'\n!\n", "cat <<-'!'\n\t!\n", "cat <<'A ! B'\nA ! B\n"]) {
 		expect(commandDecision(heredoc + "echo !", { ...none, ask: ["echo !"] }, false)).toBe("ask");
 		expect(commandDecision(heredoc + "test ! -e marker", { ...none, ask: ["test ! -e marker"] }, false)).toBe("ask");
+	}
+});
+
+// Expanding heredocs normalize tabs and continuations before parsing command substitutions.
+test("heredoc substitutions still ask for their command after whitespace normalization", () => {
+	for (const command of ["echo !", "test ! -e marker"]) {
+		const policy = { ...previous.permissions, ask: [command] };
+		for (const prefix of ["cat <<-EOF\n\t", "cat <<EOF\nbefore\\\n"])
+			expect(commandDecision(prefix + "$(" + command + ")\nEOF", policy, false)).toBe("ask");
+		expect(commandDecision("cat <<'EOF'\n$(" + command + ")\nEOF", policy, false)).toBe("default");
 	}
 });
 
