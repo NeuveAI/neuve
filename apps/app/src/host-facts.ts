@@ -15,13 +15,7 @@ function fact<Value>(read: () => Value): Atom<Value> {
 }
 
 export const statusFact = fact(() => host.status);
-export const stalledFact = fact(() => host.stalled);
-export const channelsFact = fact(() => host.channels);
-export const projectsFact = fact(() => host.projects);
-export const accountsFact = fact(() => host.accounts);
 export const peopleFact = fact(() => host.people);
-export const asksFact = fact(() => host.asks);
-export const presenceFact = fact(() => host.presence);
 export const settingsVersionFact = fact(() => host.settingsVersion);
 
 /** Takes every fact from the host in one write, so a reader of several never sees half a change. */

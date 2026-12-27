@@ -5,7 +5,6 @@ type DiffViewFile = {
 	from?: string;
 	binary?: boolean;
 	patch?: string;
-	signature?: string;
 	adds: number;
 	dels: number;
 	pending?: boolean;

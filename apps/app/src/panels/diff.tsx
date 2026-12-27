@@ -14,7 +14,7 @@ import { Note } from "./note";
 type Props = { channel: Listing; chat: number; user: string; active: boolean };
 
 /** A loaded patch or its failure, for the version of the file described by `stamp`. */
-type Loaded = { stamp: string; patch?: string; signature?: string; error?: string };
+type Loaded = { stamp: string; patch?: string; error?: string };
 
 const POLL = 2000;
 // Fetching the lane's base is a network round trip, so it runs far less often than the poll.
@@ -53,15 +53,6 @@ function same(a: Changes | undefined, b: Changes) {
 		&& change.state === b.files[i]!.state
 		&& stamp(change, a) === stamp(b.files[i]!, b)
 	);
-}
-
-function signature(source: string) {
-	let hash = 0x811c9dc5;
-	for (let i = 0; i < source.length; i++) {
-		hash ^= source.charCodeAt(i);
-		hash = Math.imul(hash, 0x01000193);
-	}
-	return `${source.length}:${(hash >>> 0).toString(36)}`;
 }
 
 function short(ref: string) {
@@ -157,7 +148,7 @@ export function Diff({ channel: listing, chat, user, active }: Props) {
 			inflight.current.add(request);
 			const { file, state } = change;
 			host.channel<string>(channel, { op: "patch", chat, file, ...(state ? { state } : {}) }).then(
-				(patch) => ({ stamp: version, patch, signature: signature(patch) }),
+				(patch) => ({ stamp: version, patch }),
 				(error: Error) =>
 					// A dropped connection isn't the file's failure; it reloads once reconnected.
 					host.status === "open" ? { stamp: version, error: error.message } : undefined,
@@ -186,7 +177,6 @@ export function Diff({ channel: listing, chat, user, active }: Props) {
 					adds: change.adds,
 					dels: change.dels,
 					patch: current?.patch,
-					signature: current?.signature,
 					error: current?.error,
 					pending: !change.binary && !current,
 				};

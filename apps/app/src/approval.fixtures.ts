@@ -2,7 +2,7 @@
 // independent reviewer used to make a card show less than Allow grants.
 import type { ApprovalAsked, ApprovalRequest } from "@ace/channel/protocol";
 
-export const T = Date.UTC(2026, 10, 23, 14, 2, 0);
+const T = Date.UTC(2026, 10, 23, 14, 2, 0);
 
 const DIFF = `@@ -12,4 +12,6 @@ export async function retry(job: Job) {
    const attempts = job.attempts ?? 0;
