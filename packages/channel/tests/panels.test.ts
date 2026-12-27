@@ -211,6 +211,25 @@ test("undo removes the remaining job after a partial undo of its floor", async (
 	await watch.stop();
 });
 
+// Removing the last job also removes its group. Jo’s new job keeps the group alive until Jo takes it back.
+test("Redo finishes removing the empty group after Jo takes back the last job", async () => {
+	const { watch, change } = await open();
+	const jobs = ["state", "jobs"];
+	const first = [...jobs, "a"];
+	await change(OWNER, "add", [{ path: first, now: 12 }]);
+	await change(OWNER, "remove", [{ path: first }, { path: jobs }]);
+	await change(OWNER, "keep", "remove");
+	await change("jo", "second", [{ path: [...jobs, "b"], now: 60 }]);
+	await change(OWNER, "partial", "keep");
+	const partial = await watch.until("panel", event => event.panel.changes.length === 5);
+	expect(partial.panel.state.jobs).toEqual({ b: 60 });
+	await change("jo", "back", "second");
+	expect(await change(OWNER, "finish", "keep")).toEqual({ recorded: true });
+	const finished = await watch.until("panel", event => event.panel.changes.length === 7);
+	expect(finished.panel.state).not.toHaveProperty("jobs");
+	await watch.stop();
+});
+
 // An edit to one field can block a record replacement without blocking another field in the same change.
 test.each(["undo", "redo"])("%s can finish a record edit after Jo releases one field", async direction => {
 	const { watch, change } = await open();

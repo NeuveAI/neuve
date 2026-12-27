@@ -177,7 +177,9 @@ export function applyChange(panel: Panel, { ops, undoes }: RequestedChange) {
 	// A later Redo can refer to an earlier Undo. Compare the same recorded writes at both points.
 	const then = standing(panel.changes.slice(0, index + 1)).active;
 	const changed = active.symmetricDifference(then);
-	for (const op of change.ops) changed.delete(op);
+	// A partial Redo reactivates the original writes. Only other writes can block it.
+	const original = change.undoes === undefined ? change : panel.changes.find(item => item.id === change.undoes);
+	for (const op of original?.ops ?? []) changed.delete(op);
 	const later = [...changed];
 	return applyOps(panel, restore.filter(({ path }) =>
 		!restored?.some(undo => equal(undo.path, path)) &&
