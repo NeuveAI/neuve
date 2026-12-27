@@ -301,7 +301,7 @@ const readCommand = async (
           ].join("\n");
         }
         let actorIds: string[] | undefined;
-        const caller = yield* Caller.resolveCaller(location);
+        const caller = yield* Caller.resolveProofCaller(location);
         if (isolated) {
           if (
             caller._tag !== "Linked" ||

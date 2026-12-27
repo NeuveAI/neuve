@@ -72,6 +72,7 @@ export type CallerResolution =
   | {
       readonly _tag: "None";
       readonly aceChannel?: string | undefined;
+      readonly conflictingSource?: string;
       readonly declarations?: ReadonlyArray<{ source: string; live: boolean }>;
     };
 
@@ -254,4 +255,23 @@ export const resolveCaller = (
         declarations: declared.map(({ source, live }) => ({ source, live })),
       }),
     };
+  });
+
+/** A standalone proof cannot take a sibling session from a common harness process. */
+export const resolveProofCaller = (
+  location: StoreLocation,
+  options: Parameters<typeof resolveCaller>[1] = {},
+) =>
+  Effect.map(resolveCaller(location, options), (caller): CallerResolution => {
+    if (
+      caller._tag === "Linked" &&
+      caller.method === "ancestry" &&
+      isAgentHarness(caller.harness)
+    ) {
+      const source = DECLARED_SESSION_VARIABLES[caller.harness];
+      const declared = (options.environment ?? process.env)[source];
+      if (declared && declared !== caller.sessionId)
+        return { _tag: "None", conflictingSource: source };
+    }
+    return caller;
   });

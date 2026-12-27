@@ -3068,6 +3068,65 @@ describe("neuve CLI boundary", () => {
     });
   }
 
+  // A shared ancestor cannot identify which of two different Codex threads made a call.
+  test("proof refuses a different Codex thread under the captured process without writing", async () => {
+    const { root } = await fixtureRepository();
+    await markSetUp(root);
+    await createRecords(root);
+    const ps = join(root, "ps");
+    await Bun.write(
+      ps,
+      '#!/bin/sh\nprintf "%s 123 Mon Nov 23 18:01:00 2026 neuve\\n123 1 Mon Nov 23 18:00:00 2026 codex\\n" "$PPID"\n',
+    );
+    await chmod(ps, 0o755);
+    const owner = Ancestry.parseProcessTable(
+      "123 1 Mon Nov 23 18:00:00 2026 codex",
+    ).get(123)!;
+    const session = { harness: "codex", sessionId: "sibling" };
+    await executeRecords(
+      withStore(root, "write", (location) =>
+        Sessions.writeSession(location, {
+          version: 1,
+          ...session,
+          actorId: Identity.agentFingerprint(session),
+          owner: Ancestry.identityOf(owner),
+        }),
+      ),
+    );
+    const env = {
+      PATH: `${root}:${process.env.PATH ?? ""}`,
+      NEUVE_SESSION: "",
+      CODEX_THREAD_ID: "calling-thread",
+    };
+    const query = ["HEAD..HEAD", "--repo", root, "--json"];
+    const refused = await run(
+      [
+        "proof",
+        "record",
+        ...query,
+        "--kind",
+        "log",
+        "--claim",
+        "result",
+        "--requirement",
+        "observed",
+        "--text",
+        "log",
+      ],
+      env,
+    );
+    const listed = await run(["proof", "list", ...query], env);
+    const report = JSON.parse(listed.stdout);
+    expect({
+      exit: refused.exitCode,
+      caller: report.delivery.caller._tag,
+      records: report.records.length,
+    }).toEqual({ exit: 1, caller: "None", records: 0 });
+    expect(JSON.parse(refused.stdout).message).toContain(
+      "CODEX_THREAD_ID conflicts",
+    );
+  });
+
   // A range can list the same bytes across branches, even with identical checklist text.
   test("proof delivery follows the selected branch condition and discloses stale or unmatched records", async () => {
     const { root, revision } = await fixtureRepository();
@@ -3185,18 +3244,31 @@ describe("neuve CLI boundary", () => {
     });
     const other = await scope("unrelated");
     expect(other).not.toBe(selected);
-    const refusal = await record(
+    for (const ref of [
+      "unrelated",
       "refs/heads/unrelated",
-      "--scope-item",
-      selected,
-    );
-    expect(refusal.exitCode).not.toBe(0);
-    expect(refusal.stderr).toContain(other);
-    expect(await list("unrelated")).toMatchObject({
-      conditionIds: [other],
-      noCandidate: [other],
-      rows: [{ id, selected, matches: [], status: "unmatched" }],
-    });
+      "heads/unrelated",
+    ]) {
+      const refusal = await record(ref, "--scope-item", selected);
+      const listed = await list(ref);
+      expect({ exit: refusal.exitCode, branch: listed.branch }).toEqual({
+        exit: 1,
+        branch: "unrelated",
+      });
+      expect(refusal.stderr).toContain(other);
+      expect(listed).toMatchObject({
+        conditionIds: [other],
+        noCandidate: [other],
+        rows: [{ id, selected, matches: [], status: "unmatched" }],
+      });
+    }
+    expect((await list("HEAD~0")).branch).toBe("feature");
+    git("tag", "unrelated");
+    expect((await list("unrelated")).branch).toBeNull();
+    git("checkout", "-q", "--detach", head);
+    expect((await list(head)).branch).toBeNull();
+    expect((await list("heads/unrelated")).branch).toBe("unrelated");
+    git("checkout", "-q", "feature");
     const legacy = await record("feature");
     expect(legacy.exitCode, legacy.stderr).toBe(0);
     expect((await list("feature")).rows).toContainEqual(

@@ -16,7 +16,7 @@ import {
   type Range,
 } from "@neuve/records-schema";
 import { BlobStore, type PromoteResult } from "./blobs.ts";
-import { resolveCaller, type CallerResolution } from "./caller.ts";
+import { resolveProofCaller, type CallerResolution } from "./caller.ts";
 import { callerTurn, type LinkedCaller } from "./caller-turn.ts";
 import { canonicalJson, sha256Hex } from "./canonical.ts";
 import { decodeEnvelope } from "./codec.ts";
@@ -842,30 +842,36 @@ export const branchOfRange = (
   headOid: string,
 ) =>
   Effect.gen(function* () {
-    const head = rangeText
-      .slice(rangeText.indexOf("..") + 2)
-      .replace(/^refs\/heads\//, "");
-    if (head !== "HEAD") {
-      // The exact ref, so a head such as `feature~1` names a commit, not a branch of that name.
-      const named = yield* git(repository, [
-        "show-ref",
+    const head = rangeText.slice(rangeText.indexOf("..") + 2);
+    const symbolic = (warn: boolean) =>
+      gitOk(repository, [
+        "-c",
+        `core.warnAmbiguousRefs=${warn}`,
+        "rev-parse",
         "--verify",
-        "--quiet",
-        `refs/heads/${head}`,
+        "--symbolic-full-name",
+        "--end-of-options",
+        head,
       ]);
-      if (named.exitCode === 0) return head;
-    }
+    // Git prints no name for both a commit expression and an ambiguous ref. Only
+    // the latter prints a name with ambiguity checking off. Never use that name.
+    const ref = (yield* symbolic(true)).trim();
+    if (ref === "" && (yield* symbolic(false)).trim() !== "")
+      return yield* new ProofRefused({
+        message:
+          "The range head does not resolve unambiguously. Name a local branch as refs/heads/<branch> or specify a commit.",
+      });
+    if (ref.startsWith("refs/heads/")) return ref.slice("refs/heads/".length);
     const checkedOut = yield* git(repository, [
       "symbolic-ref",
       "--quiet",
-      "--short",
       "HEAD",
     ]);
     if (checkedOut.exitCode !== 0)
       return yield* new ProofRefused({
         message: `HEAD is detached and the range's head names no local branch, and done-when conditions are recorded for a branch. Name the branch as the range's head (<base>..<branch>), check out the branch the work is on, or record the proof without --scope-item.`,
       });
-    const branch = checkedOut.stdout.trim();
+    const branch = checkedOut.stdout.trim().replace(/^refs\/heads\//, "");
     const onBranch = yield* git(repository, [
       "merge-base",
       "--is-ancestor",
@@ -942,7 +948,7 @@ export const recordAsCaller = (
   },
 ) =>
   Effect.gen(function* () {
-    const caller = yield* resolveCaller(location, {
+    const caller = yield* resolveProofCaller(location, {
       override: options.override,
       environment: options.environment,
     });
@@ -1006,6 +1012,8 @@ export const describeCaller = (caller: CallerResolution) => {
   if (caller._tag === "Unavailable")
     return "the process table is unavailable and no unique live session was identified";
   if (caller.aceChannel) return "Ace could not identify this chat";
+  if (caller.conflictingSource)
+    return `${caller.conflictingSource} conflicts with the session identified by process ancestry`;
   return [
     "this call ran outside a captured agent session",
     ...(caller.declarations ?? []).map(({ source, live }) =>
@@ -1026,6 +1034,8 @@ export const describeRecord = (result: CallerRecordResult) => {
       case "Unavailable":
         return `Not recorded: the process table cannot be read here, and no session ID set by a supported harness names a live session here, so this call is not linked to an agent session.${problems}`;
       case "None":
+        if (result.caller.conflictingSource)
+          return `Not recorded: ${describeCaller(result.caller)}. Use the session that observed the proof.${problems}`;
         if (result.caller.aceChannel)
           return `Not recorded: ${describeCaller(result.caller)}. Use Ace's host-bound proof command.${problems}`;
         return `Not recorded: ${describeCaller(result.caller)}. If the agent hooks are not set up for this agent, ask the person to run neuve setup hooks.${problems}`;
