@@ -28,6 +28,10 @@ describeAce("A live canvas", (use, ace) => {
 		await first.text("50 GB kept free");
 		await first.press("slider", "Kept free");
 		await use(async (second) => {
+			// A browser has no randomUUID on a page served over plain HTTP, where Ace must still start and take changes.
+			await second.tab.send("Page.addScriptToEvaluateOnNewDocument", { source: "delete Crypto.prototype.randomUUID" });
+			await second.tab.send("Page.reload");
+			await second.wait("a page without randomUUID", () => second.tab.evaluate<boolean>(`!("randomUUID" in crypto)`));
 			await second.press("button", "Channel other");
 			await second.text("50 GB kept free");
 			await second.drag("slider", "Kept free", 5, 4);

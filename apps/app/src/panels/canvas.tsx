@@ -1,6 +1,7 @@
 import { type Panel, type RequestedChange, type RequestedOp, requestedOpsSchema, stateOps, takenBack } from "@ace/channel/panel-change";
 import { CanvasBar, type CanvasChangeView, CanvasPointer, toast } from "@ace/ui";
 import { useLocalAtom } from "@ace/ui/local-atom";
+import { randomId } from "@ace/ui/random-id";
 import { recordTime } from "@ace/ui/time";
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef } from "react";
 
@@ -88,7 +89,7 @@ function readPoints(value: Value): Map<string, Point> {
 
 /** Shows the change here at once and asks the channel to keep it; a refusal takes it away again. */
 function ask({ channel, id: panel, user }: Props, asked: RequestedChange & { text: string }) {
-	const change = crypto.randomUUID();
+	const change = randomId();
 	const { drop } = askChange(panel, { id: change, by: user, at: Date.now(), ...asked });
 	const refused = (description: string) => {
 		drop();

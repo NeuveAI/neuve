@@ -10,6 +10,7 @@ import {
 	takenBack,
 } from "@ace/channel/panel-change";
 import type { Event } from "@ace/channel/protocol";
+import { randomId } from "@ace/ui/random-id";
 import { atom, createStore } from "jotai";
 import { useAtomValueRawSync } from "jotai/react";
 import { useMemo } from "react";
@@ -25,7 +26,7 @@ export type Pointer = { author: string; part: string; at: number };
 export type PanelFacts = Pick<Panel, "id" | "title" | "chat" | "call" | "made">;
 
 /** Names this window to the others, so each hides only its own pointer. */
-export const WINDOW = crypto.randomUUID();
+export const WINDOW = randomId();
 
 /** Holds the canvases for the whole page, so every React root in it reads the same ones. */
 const store = createStore();
