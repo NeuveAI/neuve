@@ -1495,6 +1495,8 @@ function useTimeline(
 		if (suppress.current) return;
 		suppress.current = true;
 		cancelHide();
+		// An open popup goes with its toolbar, without reporting that it closed.
+		held.current = false;
 		setHover(null);
 	};
 	let onScrollEnd = () => {

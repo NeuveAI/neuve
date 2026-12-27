@@ -80,6 +80,25 @@ describeAce("Ace's layers", (use, ace) => {
 		expect(await page.all("menu")).toHaveLength(1);
 	}));
 
+	// The picker goes with its message's buttons, which must not keep other messages from showing theirs.
+	test("scrolling away an open reaction picker leaves other messages their buttons", use(async (page) => {
+		await page.press("button", "Channel long");
+		const message = await page.find("StaticText", " Question 200");
+		// The picker opens upwards, so only the message below is sure to be outside it.
+		const below = await page.find("StaticText", "Answer 200");
+		await page.moveTo(message.x, message.y);
+		await page.press("button", "Add reaction");
+		await page.find("button", "Dark skin tone");
+		await page.rest();
+		await page.moveTo(below.x, below.y);
+		await page.wheel(below.x, below.y, -120);
+		await page.gone("button", "Dark skin tone");
+		await page.rest();
+		await page.hover("StaticText", " Question 199");
+		await page.press("button", "Add reaction");
+		await page.find("button", "Dark skin tone");
+	}));
+
 	test("a second right-click leaves the keyboard with the open menu", use(async (page) => {
 		const row = await page.find("button", "Channel other");
 		for (let press = 0; press < 2; press++) {
