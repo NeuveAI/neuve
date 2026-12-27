@@ -503,31 +503,25 @@ export class Virtualizer {
       activeElement.offsetHeight
     );
     return () => {
+      const lost =
+        code?.isConnected === false &&
+        activeElement.shadowRoot?.activeElement == null &&
+        document.activeElement?.contains(activeElement) === true;
       // A file takes the keyboard itself, or leaves it to an element around it.
-      if (near) {
-        if (
-          code?.isConnected === false &&
-          activeElement.shadowRoot?.activeElement == null &&
-          document.activeElement?.contains(activeElement) === true
-        ) {
-          activeElement
-            .closest<HTMLElement>('[tabindex]')
-            ?.focus({ preventScroll: true });
-        }
-        return;
-      }
-      if (reading == null) {
-        return;
-      }
-      const target = reading.closest<HTMLElement>('[tabindex]');
-      // An element around the file takes it only from another file, not from a
-      // control or a comment being written.
+      const target = (near ? activeElement : reading)?.closest<HTMLElement>(
+        '[tabindex]'
+      );
+      // Unless the keyboard is lost, an element around the file takes it only
+      // from another file, not from a control or a comment being written.
       if (
-        target === reading ||
-        inCode ||
-        activeElement
-          .querySelector(reading.localName)
-          ?.closest('[tabindex]') === activeElement
+        lost ||
+        (!near &&
+          reading != null &&
+          (target === reading ||
+            inCode ||
+            activeElement
+              .querySelector(reading.localName)
+              ?.closest('[tabindex]') === activeElement))
       ) {
         target?.focus({ preventScroll: true });
       }

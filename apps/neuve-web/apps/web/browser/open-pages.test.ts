@@ -721,14 +721,33 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
     for (const [round, pressed] of [
       ["first", drawnLine(paths[0], 1)],
       ["second", TITLE],
+      [
+        "selected",
+        `${fileCard(paths[0])}.querySelector("diffs-container").shadowRoot.querySelector('[data-column-number="1"]')`,
+      ],
     ]) {
-      await pressAt(tab, pressed, 40, 5)
+      if (round === "selected") {
+        // End takes the focused line offscreen, into another file, and Home must still go back.
+        await tab.evaluate(`${pressed}.focus()`)
+        await press(" ", 32)
+        await tab.until(
+          `${pressed}?.hasAttribute("data-selected-line")`,
+          "Space draws the first line selected"
+        )
+      } else await pressAt(tab, pressed, 40, 5)
       await press("End", 35)
       await tab.until(
         drawnLine(paths[1], 1200),
         `the ${round} End draws the last line`
       )
       expect(Math.abs(await settled(tab, LEFT)), `${round} End`).toBeLessThan(1)
+      if (round === "selected")
+        expect(
+          await tab.evaluate(
+            `${fileCard(paths[1])}.contains(document.activeElement)`
+          ),
+          "End moves focus from the selected line to the last file"
+        ).toBe(true)
       await press("Home", 36)
       await tab.until(
         drawnLine(paths[0], 1),
