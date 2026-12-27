@@ -1,0 +1,460 @@
+// Why: a review's conditions reach the overview only through this projection. If it lost one, called
+// an unchecked one Missing, or counted a resumed publication twice, a reader would misjudge what is
+// left to do; and attached proof is served by the packet that names it, so a looser rule would open
+// other reviews' artefacts, or keep one past its expiry. These run the harness's own publisher on a
+// scratch store, so the shapes are the ones it writes.
+import { expect, test } from "bun:test"
+import { dirname } from "node:path"
+import { Effect } from "effect"
+import {
+  Blobs,
+  Identity,
+  Log,
+  Proofs,
+  PublishedPackets,
+  Retention,
+  mintUlid,
+  sha256Hex,
+} from "@neuve/records-core"
+import { publishSettled } from "../../../../../../packages/harness/src/publish-sections"
+import {
+  atTime,
+  batchOf,
+  inputOf,
+  lines,
+  scratch,
+  section,
+  unit,
+} from "../../../../../../packages/harness/tests/publish-sections-fixtures"
+import { envelope } from "../../../../../../packages/records-core/tests/support"
+
+import {
+  conditionProofIds,
+  overviewData,
+  reviewConditionsOf,
+} from "./projection"
+import { batchlessConditions } from "./home.server"
+import { conditionArtefact } from "./proof-artefact.server"
+
+const DAY = 86_400_000
+const range = {
+  baseRef: "main",
+  baseOid: "1".repeat(40),
+  headOid: "2".repeat(40),
+}
+const recorder = Identity.agentRegistration({
+  harness: "codex",
+  sessionId: "private",
+})
+
+const [attached, rejected] = [mintUlid(), mintUlid()]
+/** Six conditions: two on both units, one on one, one on none, one left out, one past the limit. */
+const CONDITIONS = {
+  inferred: false,
+  omitted: 2,
+  rows: [
+    { conditionId: "c1", text: "One.", proofIds: [] },
+    { conditionId: "c2", text: "Two.", proofIds: [] },
+    { conditionId: "c3", text: "Three.", proofIds: [] },
+    { conditionId: "c4", text: "Four.", proofIds: [attached] },
+    {
+      conditionId: "c5",
+      text: "Five.",
+      proofIds: [],
+      skipped: "no-frame-row" as const,
+    },
+    {
+      conditionId: "c6",
+      text: "Six.",
+      proofIds: [attached],
+      skipped: "past-the-limit" as const,
+    },
+  ],
+}
+
+type Status = "met" | "not-met" | "no-evidence"
+const row = (
+  at: number,
+  status: Status,
+  extra: Readonly<Record<string, unknown>> = {}
+) => ({
+  row: `D${at}`,
+  conditionId: `c${at}`,
+  text: CONDITIONS.rows[at - 1].text,
+  basis: "done-when",
+  status,
+  does: "What this file does.",
+  evidence: [],
+  ...extra,
+})
+
+const batch = (
+  path: string,
+  rows: ReadonlyArray<ReturnType<typeof row>>,
+  gaps: ReadonlyArray<{ conditionId: string; reason: "missing" | "refuted" }>
+) => {
+  const held = section({
+    label: path,
+    path,
+    name: path,
+    where: { startLine: 1, endLine: 1 },
+    ranges: lines(path, 1, 1),
+    lane: "human-required",
+  })
+  return {
+    ...batchOf(
+      `Batch ${path}`,
+      [path],
+      [held],
+      [unit(path, "human-required", [held], { guided: { rows } })]
+    ),
+    digest: {
+      text: `${path} changes.`,
+      obligations: [
+        ...rows.map(({ row: id, text, basis, status }) => ({
+          row: id,
+          text,
+          basis,
+          overall: status,
+          units: [{ unit: 0, status, required: true }],
+        })),
+        {
+          row: "S1",
+          text: "Only this batch’s digest says this.",
+          basis: "scope",
+          overall: "met",
+          units: [{ unit: 0, status: "met", required: true }],
+        },
+      ],
+    },
+    gaps: gaps.map((condition) => ({
+      key: `review-gap:${path}:${condition.conditionId}`,
+      kind: "review-gap",
+      detail: `A gap on ${path}.`,
+      unit: 0,
+      condition,
+    })),
+  }
+}
+
+const A = batch(
+  "a.ts",
+  [
+    row(1, "met"),
+    row(2, "no-evidence", {
+      rejections: [
+        { claimId: "claim", reason: "refuted", proofIds: [rejected] },
+      ],
+    }),
+    row(3, "met"),
+  ],
+  [{ conditionId: "c2", reason: "refuted" }]
+)
+const B = batch(
+  "b.ts",
+  [
+    row(1, "not-met"),
+    row(2, "no-evidence", { proofState: "missing" }),
+    row(3, "no-evidence", { required: false }),
+  ],
+  [{ conditionId: "c2", reason: "missing" }]
+)
+
+const proof = (id: string, text: string) =>
+  Effect.gen(function* () {
+    const blobs = yield* Blobs.BlobStore
+    const bytes = new TextEncoder().encode(text)
+    const mediaType = "text/plain; charset=utf-8"
+    const { blob } = yield* blobs.put({
+      bytes,
+      mediaType,
+      retention: "raw-capture",
+    })
+    yield* Log.append([
+      {
+        ...envelope(
+          "proof.recorded@1",
+          `proof:${id}`,
+          recorder.actor,
+          { range, sessionId: "private" },
+          {
+            kind: "log",
+            revision: range.headOid,
+            claim: `${text} proof.`,
+            requirement: { text: "Four." },
+            worktree: {
+              head: range.headOid,
+              scope: "tracked-tree",
+              dirty: false,
+            },
+            artefact: { mediaType, bytes: bytes.length },
+          }
+        ),
+        id,
+        refs: [{ ref: `blob:${blob.hash}`, role: "artefact" }],
+      },
+    ])
+  })
+
+/** Publishes the first batch, then both, then the same again as a resumed run does. */
+const published = async () => {
+  const store = scratch()
+  const other = mintUlid()
+  const input = (batches: Array<typeof A>, ending: boolean) => ({
+    ...inputOf(batches, { totals: { batches: 2, sections: 2 }, ending }),
+    conditions: CONDITIONS,
+  })
+  const packetOf = (cycleId: string) =>
+    Effect.gen(function* () {
+      const packet = yield* PublishedPackets.readStanding(cycleId)
+      if (packet?.kind !== "packet.published@2")
+        throw new Error("Expected a published packet")
+      return packet
+    })
+  const packets = await store.run(
+    Effect.gen(function* () {
+      yield* Log.append([recorder])
+      yield* proof(attached, "attached")
+      yield* proof(rejected, "rejected")
+      const ctx = store.ctx()
+      yield* publishSettled(ctx, input([A], false))
+      const first = yield* packetOf(store.cycleId)
+      yield* publishSettled(ctx, input([A, B], true))
+      const whole = yield* packetOf(store.cycleId)
+      yield* publishSettled(ctx, input([A, B], true))
+      const resumed = yield* packetOf(store.cycleId)
+      // Another review of the same store, whose conditions name no proof.
+      yield* publishSettled(
+        store.ctx({ cycleId: other, runKey: "d".repeat(64) }),
+        {
+          ...input([batch("a.ts", [], [])], true),
+          conditions: { ...CONDITIONS, rows: CONDITIONS.rows.slice(4, 5) },
+        }
+      )
+      return { first, whole, resumed, other: yield* packetOf(other) }
+    })
+  )
+  const held = (packet: typeof packets.whole) =>
+    store.run(
+      Effect.map(Proofs.byIds(conditionProofIds(packet)), (byId) => ({
+        byId,
+        base: "/",
+      }))
+    )
+  return { store, packets, held }
+}
+
+test("each condition is said once for the review, with its reason or every unit's own answer", async () => {
+  const { packets, held } = await published()
+  const { whole, resumed } = packets
+  const [a, b] = whole.batches.map((entry) => entry.units[0].unitId)
+  const conditions = reviewConditionsOf({
+    packet: whole,
+    conditionProofs: await held(whole),
+  })
+  expect(conditions).toMatchObject({ inferred: false, omitted: 2, pending: 0 })
+  expect(
+    conditions?.rows.map((entry) => [
+      entry.id,
+      entry.overall?.kind,
+      entry.notChecked,
+      entry.batches.flatMap((of) =>
+        of.units.map((at) => [
+          at.unitId,
+          at.status,
+          at.proofState,
+          at.rejections,
+        ])
+      ),
+    ])
+  ).toEqual([
+    [
+      "c1",
+      "not-met",
+      undefined,
+      [
+        [a, "met", undefined, undefined],
+        [b, "not-met", undefined, undefined],
+      ],
+    ],
+    [
+      "c2",
+      "no-evidence",
+      undefined,
+      [
+        [a, "no-evidence", undefined, ["refuted"]],
+        [b, "no-evidence", "missing", undefined],
+      ],
+    ],
+    [
+      "c3",
+      "met",
+      undefined,
+      [
+        [a, "met", undefined, undefined],
+        [b, "not-required", undefined, undefined],
+      ],
+    ],
+    ["c4", undefined, "no-unit", []],
+    ["c5", undefined, "left-out", []],
+    ["c6", undefined, "past-the-limit", []],
+  ])
+  expect(
+    reviewConditionsOf({
+      packet: resumed,
+      conditionProofs: await held(resumed),
+    })?.rows.map(({ proof: _, ...entry }) => entry)
+  ).toEqual(conditions?.rows.map(({ proof: _, ...entry }) => entry))
+})
+
+test("a condition no published batch shows waits only while batches are coming", async () => {
+  const { packets } = await published()
+  const fourth = (runGoing?: boolean) =>
+    reviewConditionsOf({
+      packet: packets.first,
+      ...(runGoing === undefined ? {} : { runGoing }),
+    })
+  expect(fourth()?.pending).toBe(1)
+  expect(fourth()?.rows[3].notChecked).toBe("pending")
+  expect(fourth(false)?.rows[3].notChecked).toBe("incomplete")
+})
+
+test("a condition whose units can't be read is unknown, not unmatched", async () => {
+  const { store } = await published()
+  const packet = await store.run(
+    Effect.gen(function* () {
+      const cycleId = mintUlid()
+      const unread = {
+        ...A,
+        units: A.units.map((held) => ({ ...held, guided: { rows: [{}] } })),
+        gaps: [],
+      }
+      yield* publishSettled(store.ctx({ cycleId, runKey: "e".repeat(64) }), {
+        ...inputOf([unread], {
+          totals: { batches: 1, sections: 1 },
+          ending: true,
+        }),
+        conditions: CONDITIONS,
+      })
+      return yield* PublishedPackets.readStanding(cycleId)
+    })
+  )
+  if (!packet) throw new Error("Expected a published packet")
+  expect(
+    reviewConditionsOf({ packet })?.rows.map((entry) => entry.notChecked)
+  ).toEqual([
+    "unavailable",
+    "unavailable",
+    "unavailable",
+    "unavailable",
+    "left-out",
+    "past-the-limit",
+  ])
+})
+
+test("a review that ends with no batch gives its card the conditions, in either packet format", async () => {
+  const { store } = await published()
+  const { card, packet } = await store.run(
+    Effect.gen(function* () {
+      const cycleId = mintUlid()
+      yield* publishSettled(store.ctx({ cycleId, runKey: "f".repeat(64) }), {
+        ...inputOf([], { totals: { batches: 2, sections: 2 }, ending: true }),
+        conditions: CONDITIONS,
+      })
+      const publication = yield* PublishedPackets.standingManifest(cycleId)
+      return {
+        card: yield* batchlessConditions({
+          batches: [],
+          state: "completed",
+          ...(publication ? { publication } : {}),
+        }),
+        packet: yield* PublishedPackets.readStanding(cycleId),
+      }
+    })
+  )
+  const reasons = [
+    "incomplete",
+    "incomplete",
+    "incomplete",
+    "incomplete",
+    "left-out",
+    "past-the-limit",
+  ]
+  expect(card?.rows.map((entry) => entry.notChecked)).toEqual(reasons)
+  expect(card?.rows[5].proof?.records).toHaveLength(1)
+  if (packet?.kind !== "packet.published@2")
+    throw new Error("Expected a published packet")
+  // A `packet.published@1` read carries the same account, and no kind.
+  const { kind: _, ...first } = packet
+  expect(
+    reviewConditionsOf({
+      packet: first as unknown as PublishedPackets.StandingPacket,
+    })?.rows.map((entry) => entry.notChecked)
+  ).toEqual(reasons)
+})
+
+test("a batch's overview keeps the digest rows the review's conditions don't say", async () => {
+  const { packets } = await published()
+  const briefing = overviewData({
+    repo: "neuve",
+    range,
+    packet: packets.whole,
+    batch: packets.whole.batches[1],
+  }).contextualBriefing
+  expect(briefing?.conditions?.rows).toHaveLength(6)
+  expect(briefing?.obligations?.map((entry) => entry.text)).toEqual([
+    "Only this batch’s digest says this.",
+  ])
+})
+
+test("attached proof opens by the packet that names it, judges nothing, and still expires", async () => {
+  const { store, packets, held } = await published()
+  const { whole, other } = packets
+  const attachedTo = async () =>
+    reviewConditionsOf({
+      packet: whole,
+      conditionProofs: await held(whole),
+    })?.rows[3].proof?.records
+  expect(await attachedTo()).toEqual([
+    expect.objectContaining({
+      claim: "attached proof.",
+      artefact: expect.objectContaining({
+        href: `/api/proof/review/${whole.eventId}/${sha256Hex("attached")}`,
+      }),
+    }),
+  ])
+  expect((await attachedTo())?.[0]).not.toHaveProperty("current")
+
+  const root = dirname(store.location.directory)
+  expect(
+    Bun.spawnSync(["git", "init", "--bare", "--quiet", root]).exitCode
+  ).toBe(0)
+  const prior = process.env.NEUVE_REPOSITORY
+  process.env.NEUVE_REPOSITORY = root
+  const get = (packetId: string, text: string, site = "same-origin") =>
+    conditionArtefact(
+      new Request("http://localhost", { headers: { "Sec-Fetch-Site": site } }),
+      { packetId, hash: sha256Hex(text) }
+    )
+  try {
+    const served = await get(whole.eventId, "attached")
+    expect(served.status).toBe(200)
+    expect(await served.text()).toBe("attached")
+    expect(served.headers.get("cache-control")).toBe("private, no-store")
+    expect((await get(whole.eventId, "rejected")).status).toBe(200)
+    expect((await get(whole.eventId, "unknown")).status).toBe(404)
+    expect((await get(other.eventId, "attached")).status).toBe(404)
+    expect((await get(whole.eventId, "attached", "cross-site")).status).toBe(
+      403
+    )
+
+    await store.run(atTime(Date.now() + 31 * DAY)(Retention.prune))
+    // The proof a published claim rested on is kept; attached alone is not.
+    expect((await get(whole.eventId, "rejected")).status).toBe(200)
+    expect((await get(whole.eventId, "attached")).status).toBe(410)
+    expect((await attachedTo())?.[0].artefact).toBeNull()
+  } finally {
+    if (prior === undefined) delete process.env.NEUVE_REPOSITORY
+    else process.env.NEUVE_REPOSITORY = prior
+  }
+})

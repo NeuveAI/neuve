@@ -115,7 +115,9 @@ export function ProofRecordList({
           >
             <span className="flex items-center justify-between gap-2">
               <KindLabel kind={record.kind} />
-              <Currency current={record.current} />
+              {record.current !== undefined && (
+                <Currency current={record.current} />
+              )}
             </span>
             <span className="line-clamp-3 text-[12.5px] leading-[18px] wrap-anywhere text-ink">
               {record.claim}
@@ -185,7 +187,9 @@ export function ProofRecordsSheet({
         >
           <div className="flex items-center justify-between gap-2">
             <KindLabel kind={record.kind} />
-            <Currency current={record.current} />
+            {record.current !== undefined && (
+              <Currency current={record.current} />
+            )}
           </div>
           <p className="m-0 max-w-[62ch] text-[15px] leading-[22px] wrap-anywhere text-ink">
             {record.claim}

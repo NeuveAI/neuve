@@ -1,5 +1,6 @@
 import type {
   ReviewBatch,
+  ReviewConditions,
   ReviewLane,
   ReviewSummary,
   ReviewsData,
@@ -35,6 +36,8 @@ export interface HomeBatch extends ReviewBatch {
 /** A review with its batches as the home page shows them. */
 export interface HomeReview extends Omit<ReviewSummary, "batches"> {
   batches: Array<HomeBatch>
+  /** Its conditions, when it published no batch whose overview would say them. */
+  conditions?: ReviewConditions
 }
 
 /** One list's page: its reviews, which page it is and how many it lists. */

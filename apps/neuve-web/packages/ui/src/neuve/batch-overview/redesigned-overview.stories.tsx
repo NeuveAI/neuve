@@ -8,11 +8,13 @@ import {
   CODE_DIGEST_LIMITATION,
   DIGEST_GAP_NOTE,
   MODEL_DIGEST_OBLIGATIONS,
+  REVIEW_CONDITIONS,
   WRAPPING_DIGEST_LINKS,
   digestGapOverviewFixture,
   generatedDigestOverviewFixture,
   missingProofOverviewFixture,
   modelDigestOverviewFixture,
+  reviewConditionsOverviewFixture,
   wrappingLinksOverviewFixture,
 } from "@workspace/ui/fixtures/redesigned-overview.fixtures"
 import { REDESIGNED_UNITS } from "@workspace/ui/fixtures/redesigned-desk.fixtures"
@@ -116,6 +118,67 @@ export const ObligationMissingProof: Story = {
       false,
     ])
     for (const label of missing) await visible(label)
+  },
+}
+
+/**
+ * The whole review's conditions, each once: failed, unverified and not
+ * checked read apart, and only a unit's own answer is ever Missing. This
+ * batch's units show; the other batch's and the attached proof unfold, and
+ * the proof opens in the sheet with no word on whether it counts.
+ */
+export const ConditionsAcrossReview: Story = {
+  args: { data: reviewConditionsOverviewFixture },
+  play: async ({ canvas, canvasElement }) => {
+    const region = canvas.getByRole("region", {
+      name: "Done when, across this review",
+    })
+    await visible(region)
+    for (const { text } of REVIEW_CONDITIONS.rows)
+      await expect(
+        within(region).getAllByText(text, { exact: false })
+      ).toHaveLength(1)
+    await expect(region).toHaveTextContent("1 batch not included")
+    await expect(region).toHaveTextContent("2 more conditions not checked")
+    await expect(region).toHaveTextContent("run one Git probe · Not done")
+    await expect(region).toHaveTextContent("This batch: Not done")
+    await expect(region).toHaveTextContent("caller retries · No evidence")
+    await expect(region).toHaveTextContent(
+      "its proof didn’t show this; its proof wasn’t checked"
+    )
+    await expect(region).toHaveTextContent("Not checked: no unit matched it")
+    await expect(region).toHaveTextContent(
+      "Not checked: this review left it out"
+    )
+    await expect(region).toHaveTextContent(
+      "Not checked yet: more batches are coming"
+    )
+    await expect(region).toHaveTextContent(
+      "Not checked: past this review’s limit"
+    )
+    await expect(region).toHaveTextContent(
+      "Unknown: part of this review can’t be read"
+    )
+    await expect(within(region).getAllByText("Missing")).toHaveLength(1)
+
+    const { RECORDS_TEST } = REDESIGNED_UNITS
+    await userEvent.click(within(region).getByText("Other batches"))
+    await visible(
+      within(region).getByRole("link", { name: RECORDS_TEST.title })
+    )
+    await expect(region).toHaveTextContent("Reader tests: Done")
+
+    await userEvent.click(within(region).getByText("Attached proof"))
+    await userEvent.click(
+      within(region).getByRole("button", { name: /the log holds one probe/ })
+    )
+    const sheet = await within(canvasElement.ownerDocument.body).findByRole(
+      "dialog"
+    )
+    await expect(sheet).toHaveTextContent("The artefact is no longer kept.")
+    await expect(
+      within(sheet).queryByText(/Current|Out of date|be checked/)
+    ).toBeNull()
   },
 }
 

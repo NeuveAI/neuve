@@ -21,9 +21,11 @@ import type {
   BatchOverviewData,
   BatchUnit,
   BriefingSegment,
+  CheckpointRecord,
   DigestObligation,
   JudgmentUnit,
   OverviewUnit,
+  ReviewConditions,
   ReviewLane,
 } from "@workspace/ui/neuve/types"
 
@@ -219,6 +221,151 @@ export const missingProofOverviewFixture = lowRiskReads(
   },
   "Cold reads now share one run per key."
 )
+
+/** The batch on screen, among the review's two published ones. */
+const SHOWN_BATCH = "01M7C5G7NR000D79S1ZJCY4XA0"
+
+const ATTACHED_PROOF: Array<CheckpointRecord> = [
+  {
+    kind: "log",
+    claim: "Two callers asked for one folder and the log holds one probe.",
+    recordedBy: "Codex",
+    recordedAt: "2026-10-19T10:00:00.000Z",
+    revision: LANES_REVISION,
+    dirty: false,
+    // Its bytes are pruned: the sheet says so, with no address to load.
+    artefact: null,
+  },
+]
+
+/**
+ * A review's conditions over two batches: one failed here and met
+ * elsewhere, one whose proof a claim check rejected, and one for each
+ * reason a condition is not checked, the first with proof attached.
+ */
+export const REVIEW_CONDITIONS: ReviewConditions = {
+  inferred: false,
+  omitted: 2,
+  pending: 1,
+  rows: [
+    {
+      id: "failed",
+      text: "Concurrent cold checkouts of one folder run one Git probe",
+      overall: { kind: "not-met" },
+      batches: [
+        {
+          id: SHOWN_BATCH,
+          title: REDESIGNED_BATCH_TITLE,
+          overall: { kind: "not-met" },
+          units: [
+            { unitId: CHECKOUT.id, title: CHECKOUT.title, status: "met" },
+            { unitId: PROBE.id, title: PROBE.title, status: "not-met" },
+          ],
+        },
+        {
+          id: "01M7C5G7NR000D79S1ZJCY4XA1",
+          title: "Reader tests",
+          overall: { kind: "met" },
+          units: [
+            {
+              unitId: RECORDS_TEST.id,
+              title: RECORDS_TEST.title,
+              status: "met",
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: "unverified",
+      text: "A failed discovery is not cached; the next caller retries",
+      overall: { kind: "no-evidence" },
+      batches: [
+        {
+          id: SHOWN_BATCH,
+          title: REDESIGNED_BATCH_TITLE,
+          overall: { kind: "no-evidence" },
+          units: [
+            {
+              unitId: LOCATE.id,
+              title: LOCATE.title,
+              status: "no-evidence",
+              rejections: ["refuted", "not-reached"],
+            },
+            {
+              unitId: PROBE.id,
+              title: PROBE.title,
+              status: "no-evidence",
+              proofState: "missing",
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: "no-unit",
+      text: "Callers of one folder share its pending work",
+      notChecked: "no-unit",
+      batches: [],
+      proof: { markerKey: "condition:no-unit", records: ATTACHED_PROOF },
+    },
+    {
+      id: "left-out",
+      text: "The cache holds at most one entry a folder",
+      notChecked: "left-out",
+      batches: [],
+    },
+    {
+      id: "pending",
+      text: "The guide names the retry rule",
+      notChecked: "pending",
+      batches: [],
+    },
+    {
+      id: "past-the-limit",
+      text: "Cold reads finish within the page’s budget",
+      notChecked: "past-the-limit",
+      batches: [],
+    },
+    {
+      id: "unavailable",
+      text: "A caller that gives up leaves the shared work running",
+      notChecked: "unavailable",
+      batches: [],
+    },
+  ],
+}
+
+export const reviewConditionsOverviewFixture: BatchOverviewData = {
+  ...lowRiskReads(
+    {
+      segments: MODEL_DIGEST,
+      toCheck: [{ kind: "text", text: CODE_VERIFICATION }],
+      conditions: REVIEW_CONDITIONS,
+      markers: {},
+      limitations: [],
+    },
+    "Cold reads now share one run per key."
+  ),
+  batches: {
+    current: SHOWN_BATCH,
+    pending: 1,
+    all: [
+      {
+        id: SHOWN_BATCH,
+        title: REDESIGNED_BATCH_TITLE,
+        unitCount: 7,
+        needYou: 3,
+      },
+      {
+        id: "01M7C5G7NR000D79S1ZJCY4XA1",
+        title: "Reader tests",
+        unitCount: 1,
+        needYou: 0,
+      },
+    ],
+  },
+}
 
 /** Unit phrases long enough to wrap in a narrow digest. */
 export const WRAPPING_DIGEST_LINKS = [

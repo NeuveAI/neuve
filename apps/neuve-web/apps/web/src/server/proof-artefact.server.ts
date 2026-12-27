@@ -3,7 +3,7 @@ import type { Proofs, StoreLocation } from "@neuve/records-core"
 import { mediaTypeFits } from "@neuve/records-schema"
 import { Effect, Option } from "effect"
 
-import { citedProof } from "./desk.server"
+import { citedProof, conditionProof } from "./desk.server"
 import { NoStore, readRecords } from "./records.server"
 
 const missing = () => new Response("Not found", { status: 404 })
@@ -12,7 +12,8 @@ const gone = () =>
 
 export const artefactResponse = (
   location: StoreLocation,
-  proof: Proofs.ProofRecordView | undefined
+  proof: Proofs.ProofRecordView | undefined,
+  cacheControl = "private, max-age=31536000, immutable"
 ) =>
   Effect.gen(function* () {
     if (!proof || !mediaTypeFits(proof.kind, proof.artefact.mediaType))
@@ -47,23 +48,25 @@ export const artefactResponse = (
           ? "default-src 'none'; media-src 'self'"
           : "sandbox; default-src 'none'",
         "Content-Disposition": "inline",
-        "Cache-Control": "private, max-age=31536000, immutable",
+        "Cache-Control": cacheControl,
         Vary: "Sec-Fetch-Site",
       },
     })
   })
 
-export async function proofArtefact(
+/** One artefact, for a reader on this origin alone. */
+async function serveArtefact(
   request: Request,
-  { unitId, hash }: { unitId: string; hash: string }
+  read: ReturnType<typeof citedProof> | ReturnType<typeof conditionProof>,
+  cacheControl?: string
 ) {
   const site = request.headers.get("Sec-Fetch-Site")
   if (site !== null && site !== "same-origin" && site !== "none")
     return new Response("Forbidden", { status: 403 })
   try {
     return await readRecords("web.proof.artefact", (location) =>
-      Effect.flatMap(citedProof(unitId, hash), (proof) =>
-        artefactResponse(location, proof)
+      Effect.flatMap(read, (proof) =>
+        artefactResponse(location, proof, cacheControl)
       )
     )
   } catch (error) {
@@ -71,3 +74,17 @@ export async function proofArtefact(
     throw error
   }
 }
+
+export const proofArtefact = (
+  request: Request,
+  { unitId, hash }: { unitId: string; hash: string }
+) => serveArtefact(request, citedProof(unitId, hash))
+
+/**
+ * An artefact a publication's conditions name. Attached proof no unit cites
+ * still expires, so the browser keeps no copy that could outlive it.
+ */
+export const conditionArtefact = (
+  request: Request,
+  { packetId, hash }: { packetId: string; hash: string }
+) => serveArtefact(request, conditionProof(packetId, hash), "private, no-store")

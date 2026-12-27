@@ -7,13 +7,18 @@ import type {
   HomeLoad,
   HomeReview,
 } from "@workspace/ui/neuve/home/home-data"
-import type { ReviewLane, ReviewSummary } from "@workspace/ui/neuve/types"
+import type {
+  ReviewConditions,
+  ReviewLane,
+  ReviewSummary,
+} from "@workspace/ui/neuve/types"
 
 import { LANE_FACTS } from "./lane-facts"
 import type { LaneFacts } from "./lane-facts"
-import { withoutLocalIds } from "./projection"
+import { reviewConditionsOf, withoutLocalIds } from "./projection"
+import { conditionProofsOf } from "./desk.server"
 import { gitPerson } from "./feedback.server"
-import { sharedRecordsRead, writeRecords } from "./records.server"
+import { readRecords, sharedRecordsRead, writeRecords } from "./records.server"
 import { ClientClosed } from "./client-closed"
 import {
   LANE_ORDER,
@@ -129,6 +134,27 @@ const packetsOf = (reviews: ReadonlyArray<Listed>) =>
   })
 
 /**
+ * The conditions of a review whose publication holds no batch: no overview
+ * opens to say them. Undefined when it holds a batch or names none.
+ */
+export const batchlessConditions = ({
+  batches,
+  publication,
+  state,
+}: Pick<Listed, "batches" | "publication" | "state">) =>
+  Effect.gen(function* () {
+    if (batches.length > 0 || !publication?.manifest?.conditions)
+      return undefined
+    const packet = yield* PublishedPackets.readExact(publication.packetId)
+    if (!packet) return undefined
+    return reviewConditionsOf({
+      packet,
+      runGoing: state === "running",
+      conditionProofs: yield* conditionProofsOf(packet),
+    })
+  })
+
+/**
  * A review's batches as the home page shows them, in packet order; at a
  * cycle's own address (`requiredFirst`), the batches with a human-required
  * unit that waits come first, each group keeping that order.
@@ -192,20 +218,38 @@ export async function homeLoad(options: {
   const packetOf = new Map(
     onEither.map((review, index) => [review.cycleId, packets.at(index)])
   )
+  const batchless = onEither.filter(({ batches }) => batches.length === 0)
+  const conditions = new Map<string, ReviewConditions | undefined>(
+    batchless.length === 0
+      ? []
+      : await readRecords("web.load.home.conditions", () =>
+          Effect.forEach(batchless, (review) =>
+            batchlessConditions(review).pipe(
+              // As with digests: one unreadable packet leaves the list whole.
+              Effect.orElseSucceed(() => undefined),
+              Effect.map((held) => [review.cycleId, held] as const)
+            )
+          )
+        )
+  )
   const listOf = ({ data, onPage }: typeof all): HomeList => ({
     page: data.page,
     total: data.total,
     ...(data.cleared ? { cleared: data.cleared } : {}),
-    reviews: data.reviews.map((summary, index): HomeReview => ({
-      ...summary,
-      batches: homeBatchesOf(
-        summary,
-        onPage.at(index),
-        packetOf.get(summary.id),
-        read.standing,
-        options.cycle !== undefined
-      ),
-    })),
+    reviews: data.reviews.map((summary, index): HomeReview => {
+      const held = conditions.get(summary.id)
+      return {
+        ...summary,
+        batches: homeBatchesOf(
+          summary,
+          onPage.at(index),
+          packetOf.get(summary.id),
+          read.standing,
+          options.cycle !== undefined
+        ),
+        ...(held ? { conditions: held } : {}),
+      }
+    }),
   })
   // What both lists share: the repository, the counts and what waits.
   const { cycle, repo, pageSize, counts, newestHead } = all.data

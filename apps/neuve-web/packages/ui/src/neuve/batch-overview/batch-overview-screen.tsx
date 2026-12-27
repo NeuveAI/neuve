@@ -4,6 +4,7 @@ import { useHydrateAtoms } from "jotai/utils"
 import { MotionConfig } from "motion/react"
 
 import { BatchHero } from "@workspace/ui/neuve/batch-overview/batch-hero"
+import { conditionMarkers } from "@workspace/ui/neuve/batch-overview/condition-markers"
 import { SourceSheet } from "@workspace/ui/neuve/review-desk/source-sheet"
 import {
   humanRequired,
@@ -94,7 +95,14 @@ function BatchOverview({
         {data.contextualBriefing && (
           <div className="pointer-events-none fixed inset-0 z-40 [&>aside]:pointer-events-auto [&>div]:pointer-events-auto">
             <SourceSheet
-              markers={data.contextualBriefing.markers}
+              markers={{
+                ...data.contextualBriefing.markers,
+                ...conditionMarkers(
+                  data.contextualBriefing.conditions
+                    ? [data.contextualBriefing.conditions]
+                    : []
+                ),
+              }}
               backLabel="Back to briefing"
             />
           </div>
