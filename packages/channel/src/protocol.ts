@@ -2,7 +2,7 @@ import type { TurnRetryStatus } from "@neuve/records-schema/turn-recovery";
 import type { ApprovalAsked as RuntimeApprovalAsked, WorkKind } from "@neuve/runtime/approval";
 import type { JSONType } from "zod";
 import type { Panel, RequestedChange } from "./panel-change";
-export type { Panel, PanelChange, PanelOp, RequestedChange, RequestedOp } from "./panel-change";
+export { type Panel, type PanelChange, type PanelOp, type RequestedChange, type RequestedOp, requestedOpsSchema } from "./panel-change";
 import type { ReviewCard } from "./review-cards";
 export type { ReviewCard } from "./review-cards";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";

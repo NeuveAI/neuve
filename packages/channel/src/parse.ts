@@ -1,8 +1,7 @@
 import { z } from "zod";
 import { EffortSchema } from "./effort";
-import { requestedOpsSchema } from "./panel-change";
 import type { Request } from "./protocol";
-import { reservedBuildRequestId, reservedPlanRequestId, reservedReviewRequestId } from "./protocol";
+import { requestedOpsSchema, reservedBuildRequestId, reservedPlanRequestId, reservedReviewRequestId } from "./protocol";
 
 export { EffortSchema };
 
