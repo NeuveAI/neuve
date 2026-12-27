@@ -459,9 +459,9 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
 
     /** The line whose number has focus, inside the diff's shadow root. */
     const LINE = `document.activeElement.shadowRoot?.activeElement?.getAttribute("data-column-number")`
-    const toThirdLine = async () => {
+    const toThirdLine = async (path = list) => {
       await tab.evaluate(
-        `${fileCard(list)}.querySelector("diffs-container").shadowRoot.querySelector('[data-column-number="1"]').focus()`
+        `${fileCard(path)}.querySelector("diffs-container").shadowRoot.querySelector('[data-column-number="1"]').focus()`
       )
       await press("ArrowDown", 40)
       await press("ArrowDown", 40)
@@ -495,6 +495,17 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
       await tab.evaluate(`[${LINE} ?? null, ${hasKeys(expiry)}]`),
       "The line left behind takes no key; the file shown does"
     ).toEqual([null, true])
+
+    // Files this short stay preloaded after End, though the focused line is gone.
+    await toThirdLine(expiry)
+    await press("End", 35)
+    await tab.until(drawnLine(list, 120), "End draws the last line")
+    await settled(tab, top(list))
+    await press("Tab", 9)
+    expect(
+      await tab.evaluate(`${fileCard(list)}.contains(document.activeElement)`),
+      "Tab after End stays in the last file"
+    ).toBe(true)
 
     await toThirdLine()
     await press("Enter", 13)
