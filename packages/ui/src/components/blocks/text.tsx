@@ -910,4 +910,4 @@ function text(
 	return block;
 }
 
-export { text };
+export { text, Wrap };

@@ -15,6 +15,8 @@ export const CARD = {
 	metaLine: 16,
 	bodyPadY: 12,
 	footPadY: 10,
+	detailsLine: 16,
+	detailsGap: 4,
 } as const;
 
 /** A card's head with its border, the height of a card that has nothing under its head. */
@@ -94,6 +96,30 @@ export function RequestCardBody(
 			className={cn("border-t border-border", className)}
 			style={bare ? style : { paddingInline: CARD.padX, paddingBlock: CARD.bodyPadY, ...style }}
 		/>
+	);
+}
+
+/**
+ * A request's raw input under a line that says "Details". `open` is how it starts and the page keeps
+ * the rest, unless `onToggle` is given: then a press only calls it, and `open` is how it stands.
+ */
+export function RequestDetails(
+	{ open, onToggle, children }: { open: boolean; onToggle?: () => void; children: ReactNode },
+) {
+	return (
+		<details className="text-xs" open={open || undefined}>
+			<summary
+				className="cursor-pointer text-muted-foreground select-none"
+				style={{ lineHeight: `${CARD.detailsLine}px` }}
+				onClick={onToggle && ((event) => {
+					event.preventDefault();
+					onToggle();
+				})}
+			>
+				Details
+			</summary>
+			<div style={{ marginBlockStart: CARD.detailsGap }}>{children}</div>
+		</details>
 	);
 }
 

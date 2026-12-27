@@ -28,7 +28,7 @@ const openPermissions = async (page: Page) => {
 	await page.find("dialog", "Permissions");
 };
 
-describeAce("Ace's layers", (use) => {
+describeAce("Ace's layers", (use, ace) => {
 	// The confirmation is a dialog inside a dialog: one Escape reaching both would drop the edit.
 	test("Escape closes the top dialog only, and focus goes back a step each time", use(async (page) => {
 		await openPermissions(page);
@@ -266,5 +266,71 @@ describeAce("Ace's layers", (use) => {
 		await page.tab.evaluate(`${linear}.focus()`);
 		await change(true);
 		await change(false);
+	}));
+
+	// The chat follows its end, so what opens under a row would carry it, and the focus, out of sight.
+	test("a step opened in the newest turn stays in view", use(async (page) => {
+		await page.press("button", "Channel other");
+		await page.text("Edited them");
+		await page.size(HEIGHT);
+		for (const row of ["Worked for less than a second, ran 31 tool calls", "Ran 1 command"]) await page.press("button", row);
+		await page.press("button", "bash seq 90");
+		await page.text("89");
+		await page.rest();
+		const { top, bottom } = await page.find("button", "bash seq 90");
+		expect(top).toBeGreaterThan(48);
+		expect(bottom).toBeLessThan(HEIGHT);
+	}));
+
+	// Last: the reply it starts takes the scripted model's one step. A message that lands out of sight
+	// looks unsent, and a reply that moves someone reading further up loses their place.
+	test("a message a person sends comes into view after a long step held the chat, and a reply moves no one", use(async (page) => {
+		const view = `document.querySelector("[data-slot=scroll-view]")`;
+		/** Whether the chat shows this text, whole, in its window. */
+		const shows = (text: string) => page.wait(`"${text}" in view`, () => page.tab.evaluate<boolean>(`(() => {
+			const view = ${view}, box = view.getBoundingClientRect(), range = document.createRange();
+			const texts = document.createTreeWalker(view, NodeFilter.SHOW_TEXT);
+			while (texts.nextNode()) {
+				if (texts.currentNode.data.trim() !== ${JSON.stringify(text)}) continue;
+				range.selectNodeContents(texts.currentNode);
+				const { top, bottom } = range.getBoundingClientRect();
+				if (top >= box.top && bottom <= box.bottom) return true;
+			}
+			return false;
+		})()`));
+		const at = () => page.tab.evaluate<number>(`${view}.scrollTop`);
+		const write = async (text: string) => {
+			await page.press("generic", "Message");
+			await page.type(text);
+		};
+		const lines = (word: string) => Array.from({ length: 60 }, (_, line) => `${word}${line + 1}\n\n`).join("");
+		await page.press("button", "Channel other");
+		await page.text("Edited them");
+		for (const row of ["Worked for less than a second, ran 31 tool calls", "Ran 1 command", "bash seq 90"]) await page.press("button", row);
+		await page.rest();
+
+		await write("mine");
+		await page.key("Enter");
+		await shows("mine");
+		// Ace shows a reply's text live only from its second commit on.
+		ace().reply(lines("a"));
+		await page.rest();
+		ace().reply(lines("b"));
+		await shows("b60");
+
+		const { x, y } = await page.find("generic", "Message");
+		await page.wheel(x, y - 300, -1_500);
+		await page.rest();
+		const reading = await at();
+		ace().reply(lines("c"));
+		await page.rest();
+		expect(await at()).toBe(reading);
+
+		// Sent while the agent works, it waits in the queue and joins the chat when the reply ends.
+		await write("later");
+		await page.press("button", "Send");
+		await shows("c60");
+		ace().reply(null);
+		await shows("later");
 	}));
 });

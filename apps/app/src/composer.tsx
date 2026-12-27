@@ -128,6 +128,8 @@ type Props = {
 	ready: boolean;
 	draft?: string;
 	onDraftLoaded: () => void;
+	/** The channel took a message this composer sent, at once or into its queue. */
+	onSent?: () => void;
 	/** Messages withdrawn from the chat's queue; the user's own come back into the draft. */
 	returned: QueuedMessage[];
 	/** The error of the chat's latest run, when it failed and nothing has run since. */
@@ -181,6 +183,7 @@ export function Composer(
 		ready,
 		draft,
 		onDraftLoaded,
+		onSent,
 		returned,
 		failure,
 		onProviders,
@@ -359,6 +362,7 @@ export function Composer(
 					...mentioned,
 				});
 			}
+			onSent?.();
 			if (doc) input?.accepted(doc);
 			const sent = new Set(attached);
 			setAttached((current) => current.filter((value) => !sent.has(value)));
@@ -396,6 +400,7 @@ export function Composer(
 				...(change ? { mode: change } : {}),
 				attended: true,
 			});
+			onSent?.();
 			toast.dismiss(refusal(channel.id, id).id);
 			if (reset) {
 				toast("Switched this chat to Automatic", {
