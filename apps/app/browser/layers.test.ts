@@ -455,6 +455,30 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.wait("the list back at its chosen model", () => page.tab.evaluate<boolean>(`${list}.scrollTop === 0`));
 	}));
 
+	// A pick held back until the menu next opens would change the model when a person only looks.
+	test("a letter typed on the closed model picker picks at once and keeps the keyboard there", use(async (page) => {
+		/** Waits until the keyboard is on the picker's button and it names this model. The search field has no text of its own. */
+		const shows = (model: string) => page.wait(`focus on the picker at ${model}`, () => page.tab.evaluate<boolean>(`document.activeElement.textContent === "${model}"`));
+		await page.press("link", "Dashboard");
+		await page.rest();
+		await page.tab.evaluate(`[...document.querySelectorAll("button[role=combobox]")].find((each) => each.checkVisibility({ visibilityProperty: true, contentVisibilityAuto: true })).focus()`);
+		await shows("Automatic");
+		for (const type of ["rawKeyDown", "keyUp"]) await page.tab.send("Input.dispatchKeyEvent", { type, key: "m", code: "KeyM", windowsVirtualKeyCode: 77 });
+		await shows("model-1");
+		const { x, y } = await page.find("combobox");
+		await page.pressAt(x, y);
+		await page.focuses("combobox", "Search models");
+		await page.rest();
+		await page.key("Escape");
+		await page.gone("listbox");
+		await page.rest();
+		await shows("model-1");
+		// The tests after this one start from the default model.
+		await page.key("a");
+		await shows("Automatic");
+		await page.rest();
+	}));
+
 	// The list is a layer that never takes focus, so Escape is the message box's to share out.
 	test("Escape in the message box closes the mention list and keeps the draft", use(async (page) => {
 		await page.press("generic", "Message");
@@ -738,5 +762,43 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.tap(await page.find("button", "\u{1F600}"));
 		await page.gone("button", "Dark skin tone");
 		await reacted("\u{1F600}");
+		// Ace remembers for the tabs after it that so narrow a window closed the sidebar.
+		await page.size(800);
+		await page.press("button", "Toggle channels sidebar");
+		await page.find("button", "Channel short");
+	}));
+
+	// The popup goes with its message's buttons, which must not keep other messages from showing theirs.
+	// Last, since it deletes messages the tests before it use.
+	test("a message deleted in another tab under its open menu or picker leaves other messages their buttons", use(async (page) => {
+		await use(async (reader) => {
+			for (const [message, action, role, name] of [
+				[" Question 2", "More", "menu", undefined],
+				[" Question 1", "Add reaction", "button", "Dark skin tone"],
+			] as const) {
+				await page.tab.front();
+				await page.rest();
+				await page.hover("StaticText", message);
+				await page.rest();
+				await page.press("button", "More");
+				await page.press("menuitem", "Delete");
+				await page.find("button", "Delete message");
+				await page.rest();
+
+				await reader.tab.front();
+				await reader.rest();
+				await reader.hover("StaticText", message);
+				await reader.rest();
+				await reader.press("button", action);
+				await reader.find(role, name);
+				await reader.rest();
+				// Confirmed by script, so that the reader's tab stays in front.
+				await page.tab.evaluate(`void [...document.querySelectorAll("button")].find((each) => each.textContent === "Delete message").click()`);
+				await reader.gone(role, name);
+				await reader.rest();
+				await reader.hover("StaticText", "Answer 2");
+				await reader.find("button", "Add reaction");
+			}
+		})();
 	}));
 });

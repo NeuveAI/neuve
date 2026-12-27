@@ -160,7 +160,12 @@ function ModelMenu(
 				if (next) commit();
 			}}
 			onOpenChangeComplete={next => next || commit()}
-			onValueChange={next => void (picked.current = next ?? undefined)}
+			onValueChange={(next, { reason }) => {
+				// A letter typed on the closed trigger has no menu to wait for, and leaves focus there for the next letter.
+				let closed = reason === "list-navigation";
+				picked.current = closed ? undefined : next ?? undefined;
+				if (closed && next) onChange(next);
+			}}
 		>
 			<SelectTrigger
 				ref={leaveScreen}

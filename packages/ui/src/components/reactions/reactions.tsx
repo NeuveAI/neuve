@@ -133,11 +133,6 @@ function Reactions(
 	{ reactions, align = "left", currentUser, onReact, onOpenChange, className }: ReactionsProps,
 ) {
 	let [more, setMore] = useLocalAtom(() => false);
-	function handleMoreChange(o: boolean) {
-		setMore(o);
-		onOpenChange?.(o);
-	}
-
 	let chips = group(reactions, currentUser);
 	let shown = chips.slice(0, LIMIT);
 	let hidden = chips.slice(LIMIT);
@@ -147,12 +142,14 @@ function Reactions(
 	let right = align === "right";
 	let open = more && hidden.length > 0;
 	// A popover removed while open does not report that it closed.
-	let release = useEffectEvent(() => {
-		if (more) handleMoreChange(false);
+	let report = useEffectEvent((o: boolean) => {
+		setMore(o);
+		onOpenChange?.(o);
 	});
 	useEffect(() => {
 		if (!open) return;
-		return () => release();
+		report(true);
+		return () => report(false);
 	}, [open]);
 	if (!chips.length) return null;
 	return (
@@ -190,7 +187,7 @@ function Reactions(
 				</Tooltip>
 			))}
 			{hidden.length > 0 && (
-				<Popover open={more} onOpenChange={handleMoreChange}>
+				<Popover open={more} onOpenChange={(next) => setMore(next)}>
 					<PopoverTrigger
 						render={
 							<button

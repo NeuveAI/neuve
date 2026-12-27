@@ -1,6 +1,6 @@
 import { useLocalAtom } from "../../hooks/use-local-atom";
 import { pick } from "../../lib/emoji";
-import { type ComponentPropsWithRef, useRef } from "react";
+import { type ComponentPropsWithRef, useEffect, useEffectEvent, useRef } from "react";
 
 import { MessageToolbarButton } from "./message-toolbar-button";
 import { cn } from "../../lib/utils";
@@ -65,21 +65,19 @@ function MessageToolbar(
 	// A deleted message, or one in an archived channel, can't be deleted, so More drops Delete.
 	let remove = mine && actions?.delete !== false;
 
-	function handleOpenChange(o: boolean) {
-		setOpen(o);
-		onOpenChange?.(o || menu);
-	}
+	let shown = open || menu;
+	// A popup removed while open does not report that it closed.
+	let report = useEffectEvent((o: boolean) => onOpenChange?.(o));
+	useEffect(() => {
+		if (!shown) return;
+		report(true);
+		return () => report(false);
+	}, [shown]);
 
-	function handleMenuChange(o: boolean) {
-		setMenu(o);
-		onOpenChange?.(open || o);
-	}
-
-	/** Opens the picker by the More button. Called once the menu has closed, whose own change says nothing is open. */
+	/** Opens the picker by the More button, once the menu has closed. */
 	function showPicker() {
 		setPopup(true);
 		setOpen(true);
-		onOpenChange?.(true);
 	}
 
 	return (
@@ -96,7 +94,7 @@ function MessageToolbar(
 				onOpenChange={(next, details) => {
 					// The menu that opens the picker gives focus back to its own button as it closes.
 					if (details.reason === "focus-out" && details.event?.target === button.current) details.cancel();
-					else handleOpenChange(next);
+					else setOpen(next);
 				}}
 			>
 				<PopoverTrigger
@@ -121,7 +119,7 @@ function MessageToolbar(
 					<EmojiPicker
 						onSelect={(e) => {
 							onAction({ type: "react", emoji: pick(e) });
-							handleOpenChange(false);
+							setOpen(false);
 						}}
 					/>
 				</PopoverContent>
@@ -144,7 +142,7 @@ function MessageToolbar(
 				className="hidden notouch:flex"
 				icon={<IconLinkMicro className="size-3.5" />}
 			/>
-			<DropdownMenu open={menu} onOpenChange={handleMenuChange}>
+			<DropdownMenu open={menu} onOpenChange={(next) => setMenu(next)}>
 				<DropdownMenuTrigger
 					render={
 						<MessageToolbarButton
