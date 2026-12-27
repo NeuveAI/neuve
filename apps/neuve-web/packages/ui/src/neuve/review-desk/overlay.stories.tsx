@@ -486,6 +486,9 @@ export const LongFileVirtualized: Story = {
       scroller.scrollHeight <= scroller.clientHeight
     )
       scroller = scroller.parentElement!
+    const cell = await gutterCell(canvasElement, { side: "additions", line: 1 })
+    cell.focus()
+    expect(diffRoot(canvasElement)!.activeElement).toBe(cell)
     await waitFor(
       () => {
         scroller.scrollTop = scroller.scrollHeight
@@ -499,6 +502,9 @@ export const LongFileVirtualized: Story = {
       },
       { timeout: 8000 }
     )
+    // Losing the focused row must not drop focus to body: Home/Tab need it here.
+    expect(cell.isConnected).toBe(false)
+    expect(scroller.contains(document.activeElement)).toBe(true)
   },
 }
 
