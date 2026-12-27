@@ -949,7 +949,7 @@ test("a person's request for changes carries with its comments, anchors moved by
         now: units[required]!,
         read: yield* review.laterUnits,
       };
-    }),
+    }).pipe(atTime(T)),
   );
   const carried = result.now.comments.filter(
     (c): c is Of<"comment.carried@1"> => c.kind === "comment.carried@1",
