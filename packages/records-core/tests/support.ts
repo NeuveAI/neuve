@@ -45,6 +45,8 @@ export const backToSchema20 = (location: StoreLocation) =>
     location,
     Effect.gen(function* () {
       const sql = yield* SqlClient;
+      yield* sql`DROP TRIGGER blobs_restored`;
+      yield* sql`ALTER TABLE blobs DROP COLUMN restored_after_seq`;
       yield* sql`DROP TRIGGER proof_retention_guard`;
       yield* sql`DROP INDEX projection_proofs_artefact`;
       yield* sql`DROP TRIGGER raw_capture_parts_guard`;

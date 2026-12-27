@@ -1953,7 +1953,7 @@ type TemporaryProof = {
   eventId: string;
   artefactHash: string;
   capturedAt: string;
-  restoredSeq: number | null;
+  restoredAfterSeq: number | null;
 };
 
 /** Match the reader's plain IDs against actual proof records, including decisions carried from an earlier review. */
@@ -1992,9 +1992,9 @@ const citedProofs = (
             const proof = temporary.get(id);
             if (!proof) continue;
             const available =
-              proof.restoredSeq === null
+              proof.restoredAfterSeq === null
                 ? proof.capturedAt <= packet.recordedAt
-                : proof.restoredSeq < packet.seq;
+                : proof.restoredAfterSeq < packet.seq;
             if (available) cited.set(id, proof.artefactHash);
           }
         };
@@ -2060,14 +2060,9 @@ const publishedProof = ({
       cited: new Map<string, string>(),
     };
     if (!manifests.length) return checked;
-    // When a proof predates its current bytes, the first new recording of that hash orders the
-    // restoration against the packet. Both writes can have the same millisecond timestamp.
     const temporary =
-      yield* sql<TemporaryProof>`SELECT p.event_id, p.artefact_hash, b.captured_at,
-      CASE WHEN e.recorded_at < b.captured_at THEN
-        min(e.seq) FILTER (WHERE e.recorded_at >= b.captured_at) OVER (PARTITION BY p.artefact_hash)
-      END AS restored_seq
-    FROM projection_proofs p JOIN events e ON e.id = p.event_id
+      yield* sql<TemporaryProof>`SELECT p.event_id, p.artefact_hash, b.captured_at, b.restored_after_seq
+    FROM projection_proofs p
     JOIN blobs b ON b.hash = p.artefact_hash WHERE b.retention = 'raw-capture' AND b.pruned_at IS NULL
       ${previewBefore ? sql`AND b.captured_at < ${previewBefore}` : sql``}`;
     if (!temporary.length) return checked;

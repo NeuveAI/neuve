@@ -209,9 +209,10 @@ for (const upgrade of [true, false])
     await expire(true);
   });
 
-// A publication and a new capture can share a millisecond. Only bytes already present are cited.
-test.each(["before", "after"] as const)(
-  "identical proof recorded %s publication in the same millisecond",
+// A compatible retry can restore the bytes without appending a proof. A later recording must
+// not change which bytes were present when the review cited them, even within one millisecond.
+test.each(["before", "after", "on retry before"] as const)(
+  "identical bytes restored %s publication in the same millisecond",
   async (order) => {
     const location = freshLocation();
     const fixture = newShapeReview();
@@ -227,11 +228,13 @@ test.each(["before", "after"] as const)(
         yield* storeContent(fixture);
         if (order === "before")
           yield* Log.append([yield* testProof(mintUlid())]);
+        if (order === "on retry before")
+          yield* Log.append([yield* testProof(fixture.namedProof)]);
         yield* Log.append(fixture.all);
-        if (order === "after")
+        if (order !== "before")
           yield* Log.append([yield* testProof(mintUlid())]);
         yield* TestClock.setTime(start + 63 * day);
-        const due = order === "before" ? 0 : 1;
+        const due = order === "after" ? 1 : 0;
         expect((yield* Admin.stats(location)).store.retention.due.blobs).toBe(
           due,
         );
@@ -240,7 +243,7 @@ test.each(["before", "after"] as const)(
         const original = (yield* Proofs.byIds([fixture.namedProof])).get(
           fixture.namedProof,
         )!;
-        expect(original.artefact.prunedAt === null).toBe(order === "before");
+        expect(original.artefact.prunedAt === null).toBe(due === 0);
       }).pipe(Effect.provide(TestClock.layer())),
     );
   },
