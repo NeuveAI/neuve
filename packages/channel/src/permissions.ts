@@ -349,7 +349,7 @@ function* shellNodes(ast: Program, text: string) {
  */
 function parseShell(text: string) {
 	if (text.includes("\0")) throw new Error("Shell commands cannot contain NUL.");
-	let probe = text.replace(/(?<=[^ \t\n](?:[ \t]|\\\n)+)!(?=[ \t\n]|$)/g, "\0");
+	let probe = text.replace(/!(?=[ \t\n)`]|$)(?<=(?:[^ \t\n][ \t]|\\\n)[ \t]*!)/g, "\0");
 	while (probe.includes("\0")) {
 		const args = new Set<number>();
 		const sample = probe.replaceAll("\0", "-n");

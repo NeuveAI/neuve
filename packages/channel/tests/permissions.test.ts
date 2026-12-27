@@ -254,6 +254,8 @@ test("literal bangs preserve quoted rules and nested command checks", () => {
 	for (const source of ["if ! test ! -e marker; then echo done; fi", "echo $(test ! -e marker)",
 		"echo $(test ! -e marker && echo ! )", 'echo "${foo:-$(test ! -e marker)}"', "bash -c 'test ! -e marker'"])
 		expect(commandDecision(source, policy, false), source).toHaveProperty("deny");
+	for (const source of ["echo $(echo !)", "cat <(echo !)", "cat >(echo !)", "echo `echo !`"])
+		expect(commandDecision(source, { ...previous.permissions, ask: ["echo !"] }, false), source).toBe("ask");
 	for (const source of ["echo ! &&", "echo \0"])
 		expect(commandDecision(source, none, false), source).toHaveProperty("deny");
 });
