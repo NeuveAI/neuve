@@ -344,6 +344,7 @@ export const runProofCli = async (args: readonly string[]): Promise<number> => {
       try {
         return await readCommand(command, rest);
       } catch (error) {
+        if (error instanceof CliFailure) throw error;
         const failure = asCliFailure(error);
         throw new CliFailure(
           failure.kind,
