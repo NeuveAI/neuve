@@ -95,10 +95,15 @@ export class Virtualizer {
   private connectQueue: Map<HTMLElement, SubscribedInstance> = new Map();
   // NEUVE FORK: the reader's place, taken before new options change the layout.
   private pendingAnchor: ScrollAnchor | undefined;
-  // NEUVE FORK: the element kept at the top, and the scroll position that puts
-  // it there.
+  // NEUVE FORK: the element kept at the top, the scroll position that puts it
+  // there, and whether the page glides to it.
   private held:
-    | { element: HTMLElement; offset: () => number; top: number }
+    | {
+        element: HTMLElement;
+        offset: () => number;
+        top: number;
+        glides: boolean;
+      }
     | undefined;
 
   constructor(config?: Partial<VirtualizerConfig>) {
@@ -385,9 +390,7 @@ export class Virtualizer {
       return;
     }
     const wrapperDirty = this.heightDirty || this.scrollHeightDirty;
-    if (wrapperDirty) {
-      this.followHeld();
-    }
+    this.followHeld();
     let instancesHaveChanged = this.instancesChanged.size > 0;
 
     // NEUVE FORK: a changed instance can move every other one, so the window is
@@ -771,11 +774,11 @@ export class Virtualizer {
     const top = this.clampScrollTop(
       this.getOffsetInScrollContainer(element) + offset()
     );
-    this.held = { element, offset, top };
+    this.held = { element, offset, top, glides: behavior === 'smooth' };
     this.scrollTo({ top, behavior });
   }
 
-  /** Scrolls to the held element once the content has moved it. */
+  /** Scrolls back to the held element once the content or the page has moved. */
   private followHeld(): void {
     if (this.held == null) {
       return;
@@ -784,7 +787,8 @@ export class Virtualizer {
     const top = this.clampScrollTop(
       this.getOffsetInScrollContainer(this.held.element) + this.held.offset()
     );
-    if (Math.abs(top - this.held.top) >= 1) {
+    const from = this.held.glides ? this.held.top : this.getScrollTop();
+    if (Math.abs(top - from) >= 1) {
       this.held.top = top;
       this.scrollTo({ top, behavior: 'instant' });
     }

@@ -801,15 +801,15 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
     const paths = Array.from({ length: 8 }, (_, n) => `src/wrap/${n + 1}.ts`)
     const comment = ` // ${"a line longer than the desk is wide ".repeat(8)}`
     // The second file is an edited one, whose unchanged lines are folded.
-    await repository!.commit([paths[1]], 80, comment)
-    await repository!.commit(paths, 120, comment)
+    await repository!.commit([paths[1]], 200, comment)
+    await repository!.commit(paths, 400, comment)
     await repository!.land([
       {
         title: "A far line",
         lane: "human-required",
         paths,
         lines: 9000,
-        phrase: { text: "The far value changes", path: paths[4], line: 60 },
+        phrase: { text: "The far value changes", path: paths[4], line: 390 },
       },
     ])
     landed += 1
@@ -819,7 +819,7 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
     await tab.until(deskOf("A far line"), "the unit's desk opens")
     const line = (path: string, number: number) =>
       `document.querySelector('[data-file-card="${path}"] diffs-container')?.shadowRoot?.querySelector('[data-line="${number}"]')`
-    const FAR = line(paths[4], 60)
+    const FAR = line(paths[4], 390)
     const DESK = `document.querySelector("[data-desk-scroll]")`
     await tab.until(line(paths[0], 1), "the file is drawn")
     const press = async (element: string, clickCount = 1) => {
@@ -856,6 +856,9 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
     const top = await settled()
     expect(top, "The far line is drawn").not.toBeNull()
     expect(top, "The far line is under the file's header").toBeWithin(0, 100)
+    // The browser's scroll anchoring moves the desk like this, with no input, after lines are drawn.
+    await tab.evaluate(`${DESK}.scrollBy(0, -200)`)
+    expect(await settled(), "The far line is put back").toBe(top)
 
     const SELECTED = `document.querySelector("diffs-container").shadowRoot.getSelection().toString().length`
     await press(FAR, 1)
