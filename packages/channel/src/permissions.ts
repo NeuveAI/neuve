@@ -339,14 +339,14 @@ function* shellNodes(ast: Program) {
  */
 function parseShell(text: string) {
 	if (text.includes("\0")) throw new Error("Shell commands cannot contain NUL.");
-	let probe = text.replace(/!(?=[ \t\n)`]|$)(?<=(?:[^ \t\n][ \t]|\\\n)[ \t]*!)/g, "\0");
+	let probe = text.replace(/!(?=[ \t\n)`'"]|$)(?<=(?:[^ \t\n][ \t]|\\\n)[ \t]*!)/g, "\0");
 	let prefix = "__NEUVE_ARG_";
 	while (text.includes(prefix)) prefix += "_";
 	while (probe.includes("\0")) {
 		const args = new Set<string>();
-		const collect = (only?: number) => {
+		const collect = (include: (at: number) => boolean) => {
 			const sample = probe.replaceAll("\0", (_, at: number) =>
-				only === undefined || only === at ? "-n$" + prefix + at : "-n");
+				include(at) ? "-n$" + prefix + at : "-n");
 			const { ast, errors } = parse(sample, { dialect: "bash", recoverErrors: true });
 			if (errors?.length) return false;
 			for (const node of shellNodes(ast)) {
@@ -359,8 +359,9 @@ function parseShell(text: string) {
 			}
 			return true;
 		};
-		// Different labels can break matching delimiters. Check one at a time in that case.
-		if (!collect()) for (const { index } of probe.matchAll(/\0/g)) collect(index);
+		// Check labels individually only if a uniform probe restores matching delimiters.
+		if (!collect(() => true) && collect(() => false))
+			for (const { index } of probe.matchAll(/\0/g)) collect(at => at === index);
 		const next = probe.replaceAll("\0", (marker, at: number) => args.has(prefix + at) ? marker : "!");
 		if (next === probe) break;
 		probe = next;
