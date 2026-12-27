@@ -747,26 +747,31 @@ const storeProof = (
       return yield* new ProofRefused({
         message: `Not recorded: ${payload.error.issues.map((issue) => issue.message).join("; ")}.`,
       });
+    const key = (artefact: string) =>
+      `proof:${request.actorId}:${sha256Hex(canonicalJson({ payload: payload.data, range, artefact }))}`;
     const blobs = yield* BlobStore;
-    const stored = yield* blobs.put({
-      bytes,
-      mediaType,
-      retention: "raw-capture",
-    });
-    const occurredAt = new Date(yield* Clock.currentTimeMillis).toISOString();
-    const identity = sha256Hex(
-      canonicalJson({
-        payload: payload.data,
-        range,
-        artefact: stored.blob.hash,
-      }),
+    const capture = { bytes, mediaType, retention: "raw-capture" as const };
+    const stored = yield* blobs.put({ ...capture, restore: "never" }).pipe(
+      Effect.map(({ blob }) => blob),
+      Effect.catchTag("BlobPruned", ({ hash }) =>
+        Effect.gen(function* () {
+          // Only a new observation can restore expired bytes. The log still checks the replay.
+          const sql = yield* SqlClient;
+          const [held] =
+            yield* sql`SELECT 1 FROM events WHERE idempotency_key = ${key(hash)}`;
+          return held
+            ? { hash, retention: capture.retention }
+            : (yield* blobs.put(capture)).blob;
+        }),
+      ),
     );
+    const occurredAt = new Date(yield* Clock.currentTimeMillis).toISOString();
     const appended = (yield* Log.append([
       ...registration,
       {
         id: mintUlid(),
         kind: "proof.recorded@1",
-        idempotencyKey: `proof:${request.actorId}:${identity}`,
+        idempotencyKey: key(stored.hash),
         actor: request.actorId,
         occurredAt,
         attribution: {
@@ -779,7 +784,7 @@ const storeProof = (
             ? {}
             : { cycleId: request.cycleId }),
         },
-        refs: [{ ref: `blob:${stored.blob.hash}`, role: "artefact" }],
+        refs: [{ ref: `blob:${stored.hash}`, role: "artefact" }],
         payload: payload.data,
       },
     ])).at(-1);
@@ -796,10 +801,10 @@ const storeProof = (
       kind: input.kind,
       worktree,
       artefact: {
-        hash: stored.blob.hash,
+        hash: stored.hash,
         mediaType,
         bytes: bytes.byteLength,
-        retention: stored.blob.retention,
+        retention: stored.retention,
       },
     } satisfies RecordResult;
   });

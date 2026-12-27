@@ -8,9 +8,18 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, test } from "bun:test";
-import { Effect } from "effect";
+import { Duration, Effect, Layer, Option } from "effect";
+import * as TestClock from "effect/testing/TestClock";
 import { RecordEvent } from "@neuve/records-schema";
-import { Admin, Blobs, Identity, Log, Proofs, mintUlid } from "../src/index.ts";
+import {
+  Admin,
+  Blobs,
+  Identity,
+  Log,
+  Proofs,
+  Retention,
+  mintUlid,
+} from "../src/index.ts";
 import {
   actor,
   freshLocation,
@@ -216,6 +225,64 @@ const history = () => {
   git("checkout", "-q", "main");
   return { repository, a, b, c, s };
 };
+
+// A later observation may produce identical bytes. Each distinct proof gets its full window.
+test("shared proof expires once, 30 days after its last recording, regardless of retries", async () => {
+  const { repository, a, b, c, s } = history();
+  const location = freshLocation();
+  const first = Date.UTC(2026, 9, 1);
+  const day = Duration.toMillis(Duration.days(1));
+  const record = (head: string) =>
+    Proofs.record({
+      repository,
+      actorId: actor,
+      sessionId: "retention",
+      mask: (text) => text,
+      input: {
+        kind: "test-run",
+        range: `${a}..${head}`,
+        claim: "Build passed",
+        requirement: "Build",
+        text: "ok",
+      },
+    });
+  await runOn(
+    location,
+    Effect.gen(function* () {
+      const blobs = yield* Blobs.BlobStore;
+      yield* TestClock.setTime(first);
+      const original = yield* record(b);
+      yield* TestClock.setTime(first + day);
+      const newer = yield* record(c);
+      const { hash, bytes } = newer.artefact;
+      expect(hash).toBe(original.artefact.hash);
+      expect(newer.id).not.toBe(original.id);
+      yield* TestClock.setTime(first + 31 * day);
+      expect((yield* record(c)).status).toBe("existing");
+      const preview = yield* Retention.plan;
+      expect(preview.retained).toEqual({ blobs: 1, bytes });
+      expect(preview.due.blobs).toBe(0);
+      expect(preview.byAge.every((band) => band.blobs === 0)).toBe(true);
+      expect((yield* Admin.stats(location)).store.retention.due.blobs).toBe(0);
+      expect(Option.isNone(yield* Retention.wantedPrune)).toBe(true);
+      expect((yield* Retention.prune).pruned.blobs).toBe(0);
+      expect((yield* blobs.get(hash))._tag).toBe("Present");
+      yield* TestClock.setTime(first + 31 * day + 1);
+      expect((yield* Retention.plan).due).toMatchObject({ blobs: 1, bytes });
+      expect((yield* Retention.prune).pruned).toMatchObject({
+        blobs: 1,
+        bytes,
+      });
+      expect((yield* blobs.get(hash))._tag).toBe("Pruned");
+      expect((yield* record(c)).status).toBe("existing");
+      expect((yield* blobs.get(hash))._tag).toBe("Pruned");
+      expect((yield* record(s)).status).toBe("recorded");
+      expect((yield* blobs.get(hash))._tag).toBe("Present");
+    }).pipe(
+      Effect.provide(Layer.merge(Blobs.layer(location), TestClock.layer())),
+    ),
+  );
+});
 
 test("only the requested actors' same-base and in-range proof is listed across channels", async () => {
   const { repository, a, b, c, s } = history();

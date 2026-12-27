@@ -1509,6 +1509,11 @@ const writePublication = (
           );
         }
         if (unit.guided !== undefined) {
+          for (const id of PublishedPackets.deliveryCitationIds(
+            "guided",
+            unit.guided,
+          ))
+            if (canCiteEvent(id)) proofs.add(id);
           const guidedKey = yield* deliveryContent(
             { unit: key, stop: "guided" },
             unit.guided,

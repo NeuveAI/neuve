@@ -168,6 +168,7 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
   const cycleId = mintUlid();
   let records: Records | undefined;
   const proofs: Record<string, string> = {};
+  const hashes: Record<string, string> = {};
   let ids: ReadonlyArray<string> = [];
   const result = await runReview({
     directory: join(directory, "stated"),
@@ -224,6 +225,7 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
           }),
         );
         proofs[name] = recorded.id;
+        hashes[name] = recorded.artefact.hash;
       };
       // A pruned record keeps its claim. The two other kinds still have readable observations.
       await prove("name-log", "log", ids[0]);
@@ -238,6 +240,7 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
       await prove("name-test", "test-run", ids[0]);
       await prove("name-types", "static-analysis", ids[0]);
       await prove("exit-test", "test-run", ids[1]);
+      await prove("listed", "test-run", ids[1]);
       await prove("unnamed", "static-analysis", undefined);
       return input.config;
     },
@@ -342,7 +345,7 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
     status: "no-evidence",
     proofState: "thin",
     conditionId: ids[1],
-    proofIds: [proofs["exit-test"]],
+    proofIds: [proofs["exit-test"], proofs["listed"]].sort(),
   });
   // Proof is recorded for the file, none for this condition: the row shows the Lane review's
   // finding and says nothing about proof, since no record stands behind such a statement.
@@ -353,6 +356,28 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
   });
   expect(row("D3")?.["proofState"]).toBeUndefined();
   expect(row("D3")?.["proofIds"]).toBeUndefined();
+
+  // A reader must still be able to inspect a citation after ordinary captures expire.
+  const retained = await runIn(records!)(
+    Effect.gen(function* () {
+      const blobs = yield* Blobs.BlobStore;
+      yield* blobs.prune({
+        cutoff: new Date(Date.now() + 1000).toISOString(),
+        limit: 100,
+      });
+      return yield* Effect.forEach(Object.entries(hashes), ([name, hash]) =>
+        Effect.map(blobs.get(hash), (read) => [name, read._tag] as const),
+      );
+    }),
+  );
+  expect(Object.fromEntries(retained)).toEqual({
+    "name-test": "Present",
+    "name-types": "Present",
+    "name-log": "Pruned",
+    "exit-test": "Present",
+    listed: "Pruned",
+    unnamed: "Pruned",
+  });
 
   const judged = judgedRow(result);
   expect(judged).toHaveLength(1);

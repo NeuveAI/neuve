@@ -13,6 +13,7 @@ import {
 import { blobFolderEntries, blobPath } from "./blobs.ts";
 import { sha256Hex } from "./canonical.ts";
 import type { StoreLocation } from "./location.ts";
+import { rawCaptureFilter } from "./raw-capture-parts.ts";
 import { cutoffAt } from "./retention.ts";
 
 export interface StoreCheck {
@@ -504,11 +505,12 @@ export const computationStats = (location: StoreLocation) =>
       WHERE a.actor_kind = 'agent' AND (t.turns > 0 OR t.summaries > 0)
       ORDER BY t.tokens_input + t.tokens_cache_creation + t.tokens_cache_read + t.tokens_output DESC, a.alias`;
     const cutoff = cutoffAt(yield* Clock.currentTimeMillis);
+    const filter = yield* rawCaptureFilter(cutoff);
     const [due] = yield* sql<{
       blobs: number;
       bytes: number;
     }>`SELECT count(*) AS blobs, coalesce(sum(size), 0) AS bytes FROM blobs
-      WHERE retention = 'raw-capture' AND pruned_at IS NULL AND captured_at < ${cutoff}`;
+      WHERE ${filter.due}`;
     const [tombstones] = yield* sql<{
       blobs: number;
       bytes: number;

@@ -658,7 +658,10 @@ const withDisposeCitations = (
   });
 
 /** The local IDs a stop's content cites, in order of first citation. */
-const idsOf = (stop: string, value: unknown): ReadonlyArray<string> => {
+export const deliveryCitationIds = (
+  stop: string,
+  value: unknown,
+): ReadonlyArray<string> => {
   const links = (text: unknown) =>
     typeof text === "string" ? phraseLinks(text).map((link) => link.id) : [];
   const list = (ids: unknown) =>
@@ -1061,7 +1064,7 @@ const citationsOf = (
   Effect.gen(function* () {
     const where = new Map<string, Array<string>>();
     for (const [stop, value] of stops)
-      for (const id of idsOf(stop, value)) {
+      for (const id of deliveryCitationIds(stop, value)) {
         const seen = where.get(id) ?? [];
         if (!seen.includes(stop)) seen.push(stop);
         where.set(id, seen);
