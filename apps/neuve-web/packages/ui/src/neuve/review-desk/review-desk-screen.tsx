@@ -62,7 +62,6 @@ import {
   viewedKey,
 } from "@workspace/ui/neuve/review-desk/landing"
 import { openLineAtom } from "@workspace/ui/neuve/review-desk/marker-atoms"
-import { scrollParent } from "@workspace/ui/neuve/review-desk/scroll-arrival"
 import { AppHeader } from "@workspace/ui/neuve/shared/app-header"
 import { batchOverview } from "@workspace/ui/neuve/shared/batch-menu"
 import {
@@ -554,6 +553,43 @@ function ResolvedToggle({ count }: { count: number }) {
 }
 
 /**
+ * Keeps the desk at its end or top once End or Home has scrolled it there,
+ * while wrapped lines are drawn and lengthen the page. The browser decides
+ * whether the key scrolls the desk; any other input drops it. Returns a stop.
+ */
+function holdEdges(root: HTMLElement, virtualizer: Virtualizer) {
+  let edge: Element | null | undefined
+  const note = (event: Event) => {
+    const key = event instanceof KeyboardEvent ? event.key : undefined
+    edge = undefined
+    // Only a key pressed in the desk or on the page itself can scroll the desk.
+    const target = event.target as Node
+    if (
+      isTyping(target) ||
+      !(target === document.body || root.contains(target))
+    )
+      return
+    if (key === "End") edge = root.querySelector(":scope > [data-desk-end]")
+    if (key === "Home") edge = root.firstElementChild
+  }
+  const hold = () => {
+    if (edge instanceof HTMLElement)
+      virtualizer.scrollToElement(edge, "instant")
+    edge = undefined
+  }
+  const listening = new AbortController()
+  const { signal } = listening
+  for (const type of ["wheel", "touchstart", "pointerdown", "keydown"])
+    window.addEventListener(type, note, {
+      capture: true,
+      passive: true,
+      signal,
+    })
+  root.addEventListener("scroll", hold, { signal })
+  return () => listening.abort()
+}
+
+/**
  * The unit column's scroll container hosts the diff Virtualizer: only rows
  * near the viewport render, and the overlay layer stays aligned because it
  * lives inside each diff host and scrolls with it.
@@ -568,44 +604,14 @@ export function useVirtualizerRoot() {
     const virtualizer = new Virtualizer()
     virtualizer.setup(root)
     setVirtualizer(virtualizer)
+    const letGo = holdEdges(root, virtualizer)
     return () => {
+      letGo()
       setVirtualizer("pending")
       virtualizer.cleanUp()
     }
   }, [setVirtualizer])
   return rootRef
-}
-
-/**
- * End and Home reach the exact end and top, and stay there while wrapped lines
- * are drawn and lengthen the page. Answers only a plain key that would have
- * scrolled the desk, never one pressed in a text field or a dialog.
- */
-function holdEdge(
-  event: React.KeyboardEvent<HTMLElement>,
-  virtualizer: Virtualizer | "pending" | null
-) {
-  const { target, currentTarget: root } = event
-  const edge = {
-    End: root.querySelector(":scope > [data-desk-end]"),
-    Home: root.firstElementChild,
-  }[event.key]
-  if (
-    !(edge instanceof HTMLElement && target instanceof HTMLElement) ||
-    !(virtualizer instanceof Virtualizer) ||
-    event.defaultPrevented ||
-    event.altKey ||
-    event.ctrlKey ||
-    event.metaKey ||
-    event.shiftKey ||
-    isTyping(target) ||
-    target.closest("[role=dialog]") ||
-    scrollParent(target === root ? edge : target) !== root
-  )
-    return
-  event.preventDefault()
-  // The virtualizer lets go of what it holds on every key, this one included.
-  requestAnimationFrame(() => virtualizer.scrollToElement(edge, "instant"))
 }
 
 /**
@@ -1060,14 +1066,9 @@ function ReviewDesk({
               <div
                 ref={scrollRoot}
                 data-desk-scroll=""
-                // Takes the keyboard from a press, so that the keys scroll the desk.
-                tabIndex={-1}
-                onKeyDown={(event) =>
-                  holdEdge(event, store.get(diffVirtualizerAtom))
-                }
                 data-switching={switching ? "" : undefined}
                 aria-busy={switching || undefined}
-                className="flex flex-auto scroll-pb-[calc(var(--nv-dock-h,64px)+44px)] flex-col transition-opacity duration-switch-dim ease-standard outline-none has-[[data-decision-dock]:focus-within]:scroll-pb-0 data-switching:opacity-(--nv-opacity-switching) data-switching:delay-switch-wait motion-reduce:duration-0 shell:absolute shell:inset-0 shell:overflow-y-auto"
+                className="flex flex-auto scroll-pb-[calc(var(--nv-dock-h,64px)+44px)] flex-col transition-opacity duration-switch-dim ease-standard has-[[data-decision-dock]:focus-within]:scroll-pb-0 data-switching:opacity-(--nv-opacity-switching) data-switching:delay-switch-wait motion-reduce:duration-0 shell:absolute shell:inset-0 shell:overflow-y-auto"
               >
                 <OutsidePressDismiss />
                 {/* The phased choreography morphs this stack

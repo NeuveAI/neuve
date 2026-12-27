@@ -30,6 +30,19 @@ export function prefersReducedMotion() {
   )
 }
 
+/** How far past the view the diff's lines are drawn. */
+const DRAWN_PX = 1000
+
+/**
+ * How a landing travels to `target`, `below` pixels under its top: a glide
+ * over drawn lines, else a jump, since lines first drawn under a glide change
+ * height and stop it short.
+ */
+export function landingBehavior(target: Element, below = 0): ScrollBehavior {
+  const distance = Math.abs(target.getBoundingClientRect().top + below)
+  return prefersReducedMotion() || distance > DRAWN_PX ? "instant" : "smooth"
+}
+
 /**
  * Calls `run` on the next frame, after the scroll and scrollend events of
  * scrolls already made: those are reported a frame late (the press on a

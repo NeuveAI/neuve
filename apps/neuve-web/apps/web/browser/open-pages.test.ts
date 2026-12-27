@@ -676,9 +676,6 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
     ])
     landed += 1
     const { tab, press, find } = await openToFind()
-    await tab.send("Emulation.setEmulatedMedia", {
-      features: [{ name: "prefers-reduced-motion", value: "reduce" }],
-    })
     await find("Lines wrap", "Lines wrap")
     await press("Enter", 13)
     await tab.until(deskOf("Lines wrap"), "the unit's desk opens")
@@ -687,9 +684,13 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
     const line = (path: string, number: number) =>
       `${card(path)}?.querySelector("diffs-container").shadowRoot?.querySelector('[data-line="${number}"]')`
     await tab.until(line(paths[0], 1), "the first file is drawn")
-    const pressOn = async (element: string) => {
+    await tab.until(
+      `document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest("[data-desk-scroll]")`,
+      "the page's transition no longer covers the desk"
+    )
+    const pressAt = async (element: string, dx: number, dy: number) => {
       const at = await tab.evaluate<object>(
-        `(({ x, y }) => ({ x: x + 40, y: y + 5 }))(${element}.getBoundingClientRect())`
+        `(({ x, y }) => ({ x: x + ${dx}, y: y + ${dy} }))(${element}.getBoundingClientRect())`
       )
       for (const type of ["mousePressed", "mouseReleased"])
         await tab.send("Input.dispatchMouseEvent", {
@@ -719,7 +720,7 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
       ["first", line(paths[0], 1)],
       ["second", `${DESK}.querySelector("h1")`],
     ]) {
-      await pressOn(pressed)
+      await pressAt(pressed, 40, 5)
       await press("End", 35)
       await tab.until(
         line(paths[1], 1200),
@@ -739,15 +740,32 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
     await tab.evaluate(
       `[...document.querySelectorAll("[role=radio]")].find((r) => r.textContent.startsWith("Files")).click()`
     )
-    const LISTED = `[...document.querySelectorAll("button")].find((b) => b.textContent.includes("last.ts") && !${DESK}.contains(b))`
-    await tab.until(LISTED, "the sidebar lists the files")
-    await tab.evaluate(`${LISTED}.click()`)
+    const listed = (name: string) =>
+      `[...document.querySelectorAll("button")].find((b) => b.textContent.includes("${name}") && !${DESK}.contains(b))`
+    /** Pixels from the top of the desk to a file. */
+    const below = (path: string) =>
+      tab.evaluate<number>(
+        `${card(path)}.getBoundingClientRect().top - ${DESK}.getBoundingClientRect().top`
+      )
+    await tab.until(listed("first.ts"), "the sidebar lists the files")
+    await pressAt(listed("first.ts"), 40, 5)
+    await press("End", 35)
     await settled()
     expect(
-      await tab.evaluate(
-        `Math.abs(${card(paths[1])}.getBoundingClientRect().top - ${DESK}.getBoundingClientRect().top) < 20`
-      ),
-      "A file chosen after End is shown, not the end"
+      Math.abs(await below(paths[0])),
+      "A far file chosen after End is shown, and End in the sidebar leaves it"
+    ).toBeLessThan(20)
+
+    await pressAt(listed("last.ts"), 40, 5)
+    await settled()
+    expect(Math.abs(await below(paths[1])), "The last file").toBeLessThan(20)
+    await tab.evaluate(`${DESK}.scrollBy(0, -200)`)
+    await settled()
+    await pressAt(card(paths[1]), 40, -4)
+    await press("Tab", 9)
+    expect(
+      await tab.evaluate(`${card(paths[0])}.contains(document.activeElement)`),
+      "Tab after a press between files goes to the files, not the top of the desk"
     ).toBe(true)
   }, 120_000)
 })

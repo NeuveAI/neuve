@@ -1,11 +1,7 @@
 import * as React from "react"
 import { flushSync } from "react-dom"
 import { useAtomValue } from "jotai"
-import {
-  FileDiff,
-  getMeasuredScrollbarGutter,
-  VirtualizedFileDiff,
-} from "@workspace/diffs"
+import { FileDiff, VirtualizedFileDiff } from "@workspace/diffs"
 import type {
   AnnotationOverlayHighlight,
   AnnotationOverlayLanding,
@@ -34,7 +30,7 @@ import {
 } from "@workspace/ui/neuve/review-desk/atoms"
 import type { DiffSide, LineRange } from "@workspace/ui/neuve/types"
 import {
-  prefersReducedMotion,
+  landingBehavior,
   scrollParent,
   whenScrollSettles,
 } from "@workspace/ui/neuve/review-desk/scroll-arrival"
@@ -316,19 +312,19 @@ function scrollToLine(
   mode?: "if-needed" | "none"
 ) {
   if (mode === "none") return true
-  const behavior: ScrollBehavior = prefersReducedMotion() ? "auto" : "smooth"
   const row = lineRow(instance, host, range.start, range.side)
   if (row && mode === "if-needed") {
     const last = lineRow(instance, host, range.end, range.endSide ?? range.side)
     if (last && rowsInView(host, row, last)) return true
   }
   if (row) {
-    row.scrollIntoView({ block: "start", behavior })
+    row.scrollIntoView({ block: "start", behavior: landingBehavior(row) })
     return true
   }
   if (!(instance instanceof VirtualizedFileDiff)) return false
   const top = instance.getLinePosition(range.start, range.side)?.top
   if (top === undefined) return false
+  const behavior = landingBehavior(host, top)
   const scroller = scrollParent(host)
   const hostTop = host.getBoundingClientRect().top
   if (scroller) {
@@ -475,16 +471,8 @@ export function DiffSurface({
           : {}),
       }
       const pool = getDiffWorkerPool()
-      // The sideways scrollbar takes height below the lines, unless it lies over them.
-      const bar = getMeasuredScrollbarGutter(host.shadowRoot!) ?? 0
       const instance: Instance = virtualizer
-        ? new VirtualizedFileDiff(
-            options,
-            virtualizer,
-            { ...METRICS, paddingBottom: bar },
-            pool,
-            true
-          )
+        ? new VirtualizedFileDiff(options, virtualizer, METRICS, pool, true)
         : new FileDiff(options, pool, true)
       // Exposed for stories and tests (which renderer is mounted).
       host.dataset.virtualized = virtualizer ? "true" : "false"

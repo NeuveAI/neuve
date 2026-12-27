@@ -150,6 +150,7 @@ import {
   litLinesAtom,
   useViewedFiles,
 } from "@workspace/ui/neuve/review-desk/landing"
+import { landingBehavior } from "@workspace/ui/neuve/review-desk/scroll-arrival"
 import { LANE_NAME } from "@workspace/ui/neuve/shared/lane-facts"
 import { LaneGlyph } from "@workspace/ui/neuve/shared/lane-glyph"
 import { NeuveLink } from "@workspace/ui/neuve/shared/nav-link"
@@ -1124,7 +1125,7 @@ function useLanding({
           })
         el?.scrollIntoView({
           block: "start",
-          behavior: reducedMotion() ? "auto" : "smooth",
+          behavior: landingBehavior(el),
         })
       })
       return
