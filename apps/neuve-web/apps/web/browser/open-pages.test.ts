@@ -5,7 +5,8 @@
 // the stream's mark with the one its own data was read at. The waiting card's heading sits centred
 // against Open next at desktop and phone widths: only a laid-out page shows where it sits. Find
 // is worked by real key presses through the app's own router, Records and diff: a link that goes
-// nowhere or a file that never scrolls into view shows only here.
+// nowhere or a file that never scrolls into view shows only here. End and Home need real wrapped
+// lines, whose heights are known only once drawn.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 
 import { findChrome, launchChrome } from "./chrome"
@@ -663,5 +664,84 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
     // The same keys in the request itself send it.
     await press("Enter", 13, MOD)
     await tab.until("window.__sent.length > 0", "the request is sent")
+  }, 120_000)
+
+  test("End and Home reach the exact end and top of a change with long wrapped files", async () => {
+    await fresh()
+    const paths = ["src/wrap/first.ts", "src/wrap/last.ts"]
+    const comment = ` // ${"a line longer than the desk is wide ".repeat(8)}`
+    await repository!.commit(paths, 1200, comment)
+    await repository!.land([
+      { title: "Lines wrap", lane: "human-required", paths, lines: 9000 },
+    ])
+    landed += 1
+    const { tab, press, find } = await openToFind()
+    await tab.send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+    })
+    await find("Lines wrap", "Lines wrap")
+    await press("Enter", 13)
+    await tab.until(deskOf("Lines wrap"), "the unit's desk opens")
+    const card = (path: string) =>
+      `document.querySelector('[data-file-card="${path}"]')`
+    const line = (path: string, number: number) =>
+      `${card(path)}?.querySelector("diffs-container").shadowRoot?.querySelector('[data-line="${number}"]')`
+    await tab.until(line(paths[0], 1), "the first file is drawn")
+    const at = await tab.evaluate(
+      `(({ x, y }) => ({ x: x + 40, y: y + 5 }))(${line(paths[0], 1)}.getBoundingClientRect())`
+    )
+    for (const type of ["mousePressed", "mouseReleased"])
+      await tab.send("Input.dispatchMouseEvent", {
+        type,
+        ...(at as object),
+        button: "left",
+        clickCount: 1,
+      })
+
+    const DESK = `document.querySelector("[data-desk-scroll]")`
+    /** Pixels left to the end and to the top once the page has kept still for 20 frames. */
+    const settled = () =>
+      tab.evaluate<{ end: number; top: number }>(`new Promise((resolve) => {
+        const read = () => ({ end: ${DESK}.scrollHeight - ${DESK}.clientHeight - ${DESK}.scrollTop, top: ${DESK}.scrollTop })
+        let last = "", still = 0
+        const look = () => {
+          const now = JSON.stringify(read())
+          still = now === last ? still + 1 : 0
+          last = now
+          if (still === 20) resolve(read())
+          else requestAnimationFrame(look)
+        }
+        look()
+      })`)
+    for (const round of ["first", "second"]) {
+      await press("End", 35)
+      await tab.until(
+        line(paths[1], 1200),
+        `the ${round} End draws the last line`
+      )
+      expect(Math.abs((await settled()).end), `${round} End`).toBeLessThan(1)
+      await press("Home", 36)
+      await tab.until(
+        line(paths[0], 1),
+        `the ${round} Home draws the first line`
+      )
+      expect((await settled()).top, `${round} Home`).toBe(0)
+    }
+
+    await press("End", 35)
+    await settled()
+    await tab.evaluate(
+      `[...document.querySelectorAll("[role=radio]")].find((r) => r.textContent.startsWith("Files")).click()`
+    )
+    const LISTED = `[...document.querySelectorAll("button")].find((b) => b.textContent.includes("last.ts") && !${DESK}.contains(b))`
+    await tab.until(LISTED, "the sidebar lists the files")
+    await tab.evaluate(`${LISTED}.click()`)
+    await settled()
+    expect(
+      await tab.evaluate(
+        `Math.abs(${card(paths[1])}.getBoundingClientRect().top - ${DESK}.getBoundingClientRect().top) < 20`
+      ),
+      "A file chosen after End is shown, not the end"
+    ).toBe(true)
   }, 120_000)
 })

@@ -1,6 +1,7 @@
 import { atom, useAtomValueRawSync } from "jotai"
 import { atomWithStorage } from "jotai/utils"
 
+import { diffVirtualizerAtom } from "@workspace/ui/neuve/review-desk/atoms"
 import type { LineRange } from "@workspace/ui/neuve/types"
 
 /**
@@ -53,7 +54,9 @@ let landingSequence = 0
 /** Request a landing; the diff consumes and clears it. */
 export const landOnAtom = atom(
   null,
-  (_get, set, target: Omit<LandingTarget, "nonce">) => {
+  (get, set, target: Omit<LandingTarget, "nonce">) => {
+    const virtualizer = get(diffVirtualizerAtom)
+    if (virtualizer !== "pending") virtualizer?.release()
     landingSequence += 1
     set(landingAtom, { ...target, nonce: landingSequence })
   }

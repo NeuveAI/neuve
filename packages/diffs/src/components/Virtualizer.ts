@@ -784,7 +784,8 @@ export class Virtualizer {
     }
   }
 
-  private release = () => {
+  /** Lets go of the held element, for a scroll that starts outside the container. */
+  release = (): void => {
     this.pendingAnchor = undefined;
     this.held = undefined;
   };

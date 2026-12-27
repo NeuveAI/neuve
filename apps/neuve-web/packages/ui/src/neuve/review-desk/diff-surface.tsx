@@ -1,7 +1,11 @@
 import * as React from "react"
 import { flushSync } from "react-dom"
 import { useAtomValue } from "jotai"
-import { FileDiff, VirtualizedFileDiff } from "@workspace/diffs"
+import {
+  FileDiff,
+  getMeasuredScrollbarGutter,
+  VirtualizedFileDiff,
+} from "@workspace/diffs"
 import type {
   AnnotationOverlayHighlight,
   AnnotationOverlayLanding,
@@ -471,8 +475,16 @@ export function DiffSurface({
           : {}),
       }
       const pool = getDiffWorkerPool()
+      // The sideways scrollbar takes height below the lines, unless it lies over them.
+      const bar = getMeasuredScrollbarGutter(host.shadowRoot!) ?? 0
       const instance: Instance = virtualizer
-        ? new VirtualizedFileDiff(options, virtualizer, METRICS, pool, true)
+        ? new VirtualizedFileDiff(
+            options,
+            virtualizer,
+            { ...METRICS, paddingBottom: bar },
+            pool,
+            true
+          )
         : new FileDiff(options, pool, true)
       // Exposed for stories and tests (which renderer is mounted).
       host.dataset.virtualized = virtualizer ? "true" : "false"

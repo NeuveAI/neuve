@@ -62,6 +62,7 @@ import {
   viewedKey,
 } from "@workspace/ui/neuve/review-desk/landing"
 import { openLineAtom } from "@workspace/ui/neuve/review-desk/marker-atoms"
+import { scrollParent } from "@workspace/ui/neuve/review-desk/scroll-arrival"
 import { AppHeader } from "@workspace/ui/neuve/shared/app-header"
 import { batchOverview } from "@workspace/ui/neuve/shared/batch-menu"
 import {
@@ -576,6 +577,38 @@ export function useVirtualizerRoot() {
 }
 
 /**
+ * End and Home reach the exact end and top, and stay there while wrapped lines
+ * are drawn and lengthen the page. Answers only a plain key that would have
+ * scrolled the desk, never one pressed in a text field or a dialog.
+ */
+function holdEdge(
+  event: React.KeyboardEvent<HTMLElement>,
+  virtualizer: Virtualizer | "pending" | null
+) {
+  const { target, currentTarget: root } = event
+  const edge = {
+    End: root.querySelector(":scope > [data-desk-end]"),
+    Home: root.firstElementChild,
+  }[event.key]
+  if (
+    !(edge instanceof HTMLElement && target instanceof HTMLElement) ||
+    !(virtualizer instanceof Virtualizer) ||
+    event.defaultPrevented ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    isTyping(target) ||
+    target.closest("[role=dialog]") ||
+    scrollParent(target) !== root
+  )
+    return
+  event.preventDefault()
+  // The virtualizer lets go of what it holds on every key, this one included.
+  requestAnimationFrame(() => virtualizer.scrollToElement(edge, "instant"))
+}
+
+/**
  * Measures the unit column (not the viewport): below SPLIT_MIN_WIDTH, Split
  * falls back to Stacked. A ref callback owns the ResizeObserver, so no
  * effect is needed.
@@ -1027,6 +1060,9 @@ function ReviewDesk({
               <div
                 ref={scrollRoot}
                 data-desk-scroll=""
+                onKeyDown={(event) =>
+                  holdEdge(event, store.get(diffVirtualizerAtom))
+                }
                 data-switching={switching ? "" : undefined}
                 aria-busy={switching || undefined}
                 className="flex flex-auto scroll-pb-[calc(var(--nv-dock-h,64px)+44px)] flex-col transition-opacity duration-switch-dim ease-standard has-[[data-decision-dock]:focus-within]:scroll-pb-0 data-switching:opacity-(--nv-opacity-switching) data-switching:delay-switch-wait motion-reduce:duration-0 shell:absolute shell:inset-0 shell:overflow-y-auto"
@@ -1113,6 +1149,7 @@ function ReviewDesk({
                     )}
                   </div>
                 </DeliveryStack>
+                <div data-desk-end="" />
                 <DecisionDock
                   unit={data.unit}
                   markers={markers}
