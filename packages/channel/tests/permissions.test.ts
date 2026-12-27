@@ -248,6 +248,7 @@ test("a literal ! stays with the command for grants and refusals", () => {
 // The removal check needs every target, even inside another command.
 test("a bang cannot hide a removal target", () => {
 	for (const source of ["rm -r build ! ! .git", "bash -c 'rm -r ! .git'",
+		"bash -c 'rm -r ! .git; echo ! ! | (( ! 1 ))'",
 		"echo $(rm -r ! .git)", "echo `rm -r ! .git`", "if true; then rm -r ! .git; fi"])
 		expect(commandDecision(source, none, false), source).toMatchObject({ deny: expect.stringContaining("Recursive removal") });
 });
@@ -255,6 +256,7 @@ test("a bang cannot hide a removal target", () => {
 // Negation changes the exit status but still runs the command.
 test("a negated removal still needs checking", () => {
 	for (const source of ["echo ok; ! rm -r .git", "echo ok\n! rm -r .git", "echo ok # hi !\n! rm -r .git",
+		"[[ ! -e x ]] || echo ! ! [[; ! rm -r .git",
 		"cat <<E\nhi ! x\nE\n! rm -r .git", "(! rm -r .git)", "if ! rm -r .git; then echo x; fi",
 		"if [[ ! -e x ]]; then ! rm -r .git; fi", "time ! rm -r .git", "echo hi !; ! rm -r .git"])
 		expect(commandDecision(source, none, false), source).toMatchObject({ deny: expect.stringContaining("Recursive removal") });
@@ -268,6 +270,16 @@ test("rules match a bang as written", () => {
 		expect(commandDecision(source, { ...none, deny: [source] }, false), source).toMatchObject({ deny: expect.stringContaining("channel permission") });
 	expect(commandDecision('echo ! "red blue"', { ...none, deny: ["echo ! red blue"] }, false))
 		.toMatchObject({ deny: expect.stringContaining("channel permission") });
+	expect(commandDecision("echo x ! ! | (( ! 1 ))", { ...none, deny: ["echo x ! !"] }, false))
+		.toMatchObject({ deny: expect.stringContaining("channel permission") });
+	expect(commandDecision("export ! a !", { ...none, deny: ["a !"] }, false))
+		.toMatchObject({ deny: expect.stringContaining("channel permission") });
+});
+
+// Checking a single command must not stall the channel.
+test("a command with too many bangs is refused", () => {
+	expect(commandDecision("! a; ".repeat(1000), none, false)).toHaveProperty("deny");
+	expect(commandDecision("test ! -e a; ".repeat(100), none, false)).toBe("allow");
 });
 
 // Only a plain argument can stand in for a bang.

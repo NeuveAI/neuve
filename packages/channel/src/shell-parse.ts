@@ -2,7 +2,10 @@ import { parse, type Literal, type Program, type SimpleCommand } from "@aliou/sh
 
 /** One code unit, like !, so source offsets stay unchanged. */
 const MARK = "\uFFFF";
-const bang = /!(?=[\s)`]|$)/g;
+const bang = /(?<=\s)!(?=[\s)`]|$)/g;
+
+/** Bounds trial parsing per command because it runs on the channel's own thread. */
+const MAX_TOTAL_TRIAL_LENGTH = 1_000_000;
 
 /** Finds markers that are plain words after a command name. */
 function markedArguments(ast: Program): Literal[] {
@@ -21,33 +24,28 @@ function markedArguments(ast: Program): Literal[] {
 	return marked;
 }
 
-function reads(text: string, count: number): boolean {
-	try {
-		return markedArguments(parse(text, { dialect: "bash" }).ast).length === count;
-	} catch {
-		return false;
-	}
-}
-
 /**
- * A standalone ! that the parser accepts as a plain word after a command name is an argument.
- * Negation, quotes, comments and heredocs stay as the parser reads them.
- * Offsets refer to the source. Throws if the command or a ! in it can't be read.
+ * Parses Bash with standalone ! arguments and preserves source offsets.
+ * Throws if the command is unreadable or there are too many bangs to settle.
  */
 export function parseShell(source: string): Program {
 	if (source.includes(MARK)) throw new Error("Shell source contains the reserved character U+FFFF.");
+	const candidates = [...source.matchAll(bang)];
+	if (candidates.length * source.length > MAX_TOTAL_TRIAL_LENGTH) throw new Error("Too many bangs to settle in shell command.");
+
+	const blanked = source.replace(bang, " ");
 	let text = source;
 	let accepted = 0;
-	let before = -1;
-	while (accepted !== before) {
-		before = accepted;
-		for (const { index } of [...text.matchAll(bang)].reverse()) {
-			const head = text.slice(0, index) + MARK;
-			const tail = text.slice(index + 1);
-			if (!reads(head + tail, accepted + 1) && !reads(head + tail.replace(bang, "\uFFFE"), accepted + 1)) continue;
-			text = head + tail;
-			accepted++;
+	for (const { index } of candidates) {
+		const head = text.slice(0, index) + MARK;
+		try {
+			const { ast } = parse(head + blanked.slice(index + 1), { dialect: "bash" });
+			if (markedArguments(ast).length <= accepted) continue;
+		} catch {
+			continue;
 		}
+		text = head + source.slice(index + 1);
+		accepted++;
 	}
 	const { ast } = parse(text, { dialect: "bash" });
 	const marked = markedArguments(ast);
