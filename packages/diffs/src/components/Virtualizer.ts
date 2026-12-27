@@ -293,6 +293,7 @@ export class Virtualizer {
     }
     window.removeEventListener('scroll', this.handleWindowScroll);
     window.removeEventListener('resize', this.handleWindowResize);
+    this.release();
     this.root = undefined;
     this.contentContainer = undefined;
     this.observers.clear();
@@ -300,8 +301,6 @@ export class Virtualizer {
     this.instancesChanged.clear();
     this.reconcileQueue.clear();
     this.connectQueue.clear();
-    this.pendingAnchor = undefined;
-    this.held = undefined;
     this.visibleInstancesDirty = false;
     this.windowSpecs = { top: 0, bottom: 0 };
     this.scrollTop = 0;
@@ -535,6 +534,11 @@ export class Virtualizer {
 
   /** Puts the anchor back where it was. False when its line isn't drawn there. */
   private scrollFix(anchor: ScrollAnchor | undefined): boolean {
+    // A held edge of the content outranks the reader's line.
+    if (this.held != null && this.held.element === this.contentContainer) {
+      this.followHeld();
+      return true;
+    }
     if (anchor == null) {
       return true;
     }
@@ -794,13 +798,20 @@ export class Virtualizer {
     behavior?: ScrollBehavior,
     offset = () => 0
   ): void {
-    this.pendingAnchor = undefined;
+    this.release();
     this.markDOMDirty();
     const top = this.clampScrollTop(
       this.getOffsetInScrollContainer(element) + offset()
     );
     const height = this.getScrollHeight();
     this.held = { element, offset, top, glides: behavior === 'smooth', height };
+    // The browser would keep a line in place and move the page off a held edge.
+    if (element === this.contentContainer) {
+      this.getScrollContainerElement()?.style.setProperty(
+        'overflow-anchor',
+        'none'
+      );
+    }
     this.scrollTo({ top, behavior });
   }
 
@@ -837,6 +848,9 @@ export class Virtualizer {
 
   /** Lets go of the held element, for a scroll that starts outside the container. */
   release = (): void => {
+    if (this.held != null && this.held.element === this.contentContainer) {
+      this.getScrollContainerElement()?.style.removeProperty('overflow-anchor');
+    }
     this.pendingAnchor = undefined;
     this.held = undefined;
   };

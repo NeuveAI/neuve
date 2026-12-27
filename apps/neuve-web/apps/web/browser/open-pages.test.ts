@@ -780,19 +780,6 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
       ...Array.from({ length: 3 }, () => ["selected", GUTTER]),
     ]) {
       if (round === "selected") {
-        // TEMPORARY: a repeat starts with the line selected, and Space would only clear it.
-        if (
-          await tab.evaluate<boolean>(
-            `${pressed}.hasAttribute("data-selected-line")`
-          )
-        ) {
-          await tab.evaluate(`${pressed}.focus()`)
-          await press(" ", 32)
-          await tab.until(
-            `${pressed}?.hasAttribute("data-selected-line") === false`,
-            "Space clears the first line's selection"
-          )
-        }
         // End takes the focused line offscreen, into another file, and Home must still go back.
         await tab.evaluate(`${pressed}.focus()`)
         await press(" ", 32)
