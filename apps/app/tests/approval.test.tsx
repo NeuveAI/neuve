@@ -31,34 +31,32 @@ mock.module("../src/host", () => ({
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { renderToStaticMarkup } = await import("react-dom/server");
-const { apply } = await import("../src/transcript");
-const { approvalView, HIDDEN_NOTE, shownApprovals, visiblePath } = await import("../src/approval-card");
+const { answerOf, approvalView, HIDDEN_NOTE, visiblePath, withRequests } = await import("../src/approval-card");
+const { toEvents } = await import("../src/timeline");
 const { fixture, KINDS, PROBES } = await import("../src/approval.fixtures");
 const { ApprovalAskedSchema } = await import("@ace/channel/frame");
 const { patchFile } = await import("@ace/ui");
 const { Approval, ApprovalCard } = await import("../src/approval");
-type Transcript = Parameters<typeof apply>[0];
-type Item = Transcript["items"][number];
+type Item = Parameters<typeof withRequests>[0][number];
 
 const command: ApprovalAsked = { kind: "command", command: "git push origin lane", folder: "/repo", reason: "needs the network" };
 const request = (state: ApprovalRequest["state"], requestId = "r1", asked: ApprovalAsked = command): ApprovalRequest =>
 	({ ...fixture({ label: requestId, asked }, state, requestId), openedAt: 1000 });
 
 const name = (author: string) => author;
-const view = (value: ApprovalRequest) => approvalView(value, name);
+const view = (value: ApprovalRequest) => approvalView(value);
 const visibleOf = (text: string) => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (char) => char === "\n" || char === "\t" ? char : `\\u{${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}}`);
 const html = (value: ApprovalRequest, props: { mayAnswer?: boolean; error?: string } = {}) =>
 	renderToStaticMarkup(
-		<ApprovalCard view={view(value)} mayAnswer={props.mayAnswer ?? true} error={props.error} answer={() => {}} />,
+		<ApprovalCard view={view(value)} mayAnswer={props.mayAnswer ?? true} owner="ines" error={props.error} answer={() => {}} />,
 	);
-const message = (at: number): Item => ({ kind: "message", key: `m${at}`, entry: at, at, author: "me", text: "", invoked: true });
 
 /** Mounts the answering card for one request; `show` re-renders it as a new event would. */
 function mount(value: ApprovalRequest) {
 	const container = document.body.appendChild(document.createElement("div"));
 	const root = createRoot(container);
 	const show = (next: ApprovalRequest) =>
-		act(() => root.render(<Approval channel="ch" chat={1} user="me" view={view(next)} mayAnswer />));
+		act(() => root.render(<Approval channel="ch" chat={1} user="me" view={view(next)} mayAnswer owner="ines" />));
 	const card = () => container.querySelector("section")!;
 	const button = (label: string) =>
 		[...card().querySelectorAll("button")].find((item) => item.textContent?.startsWith(label))!;
@@ -74,22 +72,13 @@ test("a click changes nothing on the card until the channel's event does", async
 	await card.show(open);
 	await act(async () => card.button("Allow").click());
 	expect(sent.at(-1)).toEqual({ op: "approval-answer", chat: 1, author: "me", requestId: "r1", decision: "allow" });
-	expect(card.card().getAttribute("aria-label")).toBe("Command");
+	expect(card.card().getAttribute("aria-label")).toBe("Asked to run a command");
 	expect(card.button("Allowing").getAttribute("aria-disabled")).toBe("true");
 
 	// A second click while the answer is out sends nothing more.
 	const count = sent.length;
 	await act(async () => card.button("Deny").click());
 	expect(sent.length).toBe(count);
-
-	const transcript = apply({ approvals: [] } as unknown as Transcript, {
-		kind: "approval-requests",
-		chat: 1,
-		requests: [request({ kind: "answered", by: "me", at: 2000, decision: "allow" })],
-	});
-	await card.show(transcript.approvals[0]!);
-	expect(card.card().getAttribute("aria-label")).toBe("Command, Allowed");
-	expect(card.card().querySelector("button")).toBeNull();
 	await card.unmount();
 });
 
@@ -102,7 +91,7 @@ test("an answer the channel refuses shows the refusal on the card and can be sen
 	await card.show(open);
 	await act(async () => card.button("Allow").click());
 	expect(card.card().querySelector('[role="alert"]')?.textContent).toBe("This request already has an answer. It was Allow.");
-	expect(card.card().getAttribute("aria-label")).toBe("Command");
+	expect(card.card().getAttribute("aria-label")).toBe("Asked to run a command");
 	expect(card.button("Allow").getAttribute("aria-disabled")).toBeNull();
 	await card.unmount();
 });
@@ -114,11 +103,10 @@ test("two requests for one call are two cards, each answered by its own id", asy
 	const command = request({ kind: "open" });
 	const access = request({ kind: "open" }, "r2", { kind: "wider-access", paths: [], network: true });
 	expect(command.callId).toBe(access.callId);
-	const shown = shownApprovals([command, access], []);
-	expect(shown.map((value) => value.requestId)).toEqual(["r1", "r2"]);
+	const shown = [command, access];
 	const cards = shown.map((value) => mount(value));
 	await Promise.all(cards.map((card, index) => card.show(shown[index]!)));
-	expect(cards.map((card) => card.card().getAttribute("aria-label"))).toEqual(["Command", "More access"]);
+	expect(cards.map((card) => card.card().getAttribute("aria-label"))).toEqual(["Asked to run a command", "Asked for more access"]);
 
 	const count = sent.length;
 	await act(async () => cards[1]!.button("Deny").click());
@@ -128,47 +116,33 @@ test("two requests for one call are two cards, each answered by its own id", asy
 	for (const card of cards) await card.unmount();
 });
 
-// Why: a closed request can no longer be answered; buttons there would invite an answer the channel
-// refuses, and a card without its reason leaves the person guessing why the work did not run.
-test("a closed request shows its reason and nothing under its head", () => {
-	const reasons = {
-		"turn-ended": "The turn ended",
-		"runtime-resolved": "Withdrawn before an answer",
-		stopped: "The chat was stopped",
-		restarted: "Neuve restarted",
-	} as const;
-	for (const [reason, text] of Object.entries(reasons)) {
-		const card = html(request({ kind: "closed", reason: reason as keyof typeof reasons }));
-		expect(card).toContain(text);
-		expect(card).not.toContain("<footer");
-		expect(card).not.toContain("Details");
-	}
-	expect(html(request({ kind: "closed", reason: "message", by: "alice" }))).toContain("Alice sent a message instead");
-});
-
 // Why: only someone the channel lets ask its agents may answer; buttons anyone else can never press
 // would only collect refusals.
-test("a teammate who may not answer sees the card without its buttons", () => {
+test("a teammate who may not answer sees whom the request waits for, and no buttons", () => {
 	const card = html(request({ kind: "open" }), { mayAnswer: false });
 	expect(card).not.toContain(">Deny<");
 	expect(card).not.toContain(">Allow<");
-	expect(card).not.toContain("<footer");
+	expect(card).toContain("Waiting for ines to answer");
 });
 
 // Why: Allow grants all of a request, so it can't be offered for one this version read only part of.
 // Deny stays, or the run could only be freed by Stop or another message.
 test("a request this version can't read offers Deny and never Allow, and gives no reason it closed", () => {
-	const unread = (state: ApprovalRequest["state"]) => html({ ...request(state, "r1", { kind: "unrecognised" }), unreadable: true });
-	const open = unread({ kind: "open" });
+	const unread = (state: ApprovalRequest["state"]): ApprovalRequest =>
+		({ ...request(state, "r1", { kind: "unrecognised" }), unreadable: true });
+	const open = html(unread({ kind: "open" }));
 	expect(open).toContain("This version can’t read this request");
 	expect(open).toContain(">Deny<");
 	expect(open).not.toContain(">Allow<");
-	const closed = unread({ kind: "closed", reason: "runtime-resolved" });
-	expect(closed).toContain("This version can’t read this request");
-	expect(closed).not.toContain("Withdrawn before an answer");
-	expect(unread({ kind: "answered", by: "alice", at: 2000, decision: "deny" })).toContain("alice");
+	expect(answerOf(unread({ kind: "closed", reason: "runtime-resolved" }), name)).toEqual({ answer: "Not answered" });
 });
 
+/** The row a settled request about no step has: what it says, and what it opens to. */
+const alone = (value: ApprovalRequest) => {
+	const item = withRequests([], [{ ...value, state: { kind: "answered", by: "me", at: 2000, decision: "allow" } }], name)[0];
+	const tool = item?.kind === "reply" ? item.tools[0]! : undefined;
+	return { summary: (tool!.args as { summary?: string }).summary, ...tool!.requests![0]! };
+};
 const probe = (label: string) => fixture(PROBES.find((value) => value.label === label)!);
 
 // Why: a person allows what they read. A command cut off at the card's edge or below a fold could
@@ -222,7 +196,7 @@ function expected(asked: ApprovalAsked): string[] {
 				...reason,
 			];
 		case "server-prompt":
-			return [`Prompt from ${asked.server}`, asked.message, ...(asked.url === undefined ? [] : [`Link ${asked.url}`]), ...reason];
+			return [`Asked by ${asked.server}`, asked.message, ...(asked.url === undefined ? [] : [`Link ${asked.url}`]), ...reason];
 		case "unrecognised":
 			return reason;
 	}
@@ -297,15 +271,22 @@ test("every field of every kind of request is on the card", () => {
 		const card = html(fixture(value)).replace(/<details[\s\S]*<\/details>/, "").replace(/<[^>]+>/g, " ")
 			.replaceAll("&amp;", "&").replaceAll("&gt;", ">").replaceAll("&lt;", "<").replaceAll("&quot;", '"').replaceAll("&#x27;", "'")
 			.replace(/[ ]+/g, " ");
+		// The step opens to the same fields after an answer, as lines of text. The raw input stays apart,
+		// and starts open only where the card's does.
+		const { text: opened, details, partial } = alone(fixture(value));
+		expect([details, partial]).toEqual([view(fixture(value)).details, value.asked.kind === "unrecognised"]);
+		const step = opened.replace(/^([A-Z][\w ]*): /gm, "$1 ").replace(/[ ]+/g, " ");
 		for (const line of expected(value.asked)) {
 			const forms = [visibleOf(line), visiblePath(line)].map((form) => form.replace(/[ ]+/g, " "));
 			expect(forms.some((form) => card.includes(form))).toBe(true);
+			expect(forms.some((form) => step.includes(form))).toBe(true);
 		}
 		// The diff view draws a change in a custom element only after highlighting, which this test
 		// environment cannot run, so what it would draw is read with the view's own parser instead.
 		const changes = view(fixture(value)).changes;
 		for (const [index, change] of (value.asked.kind === "file-change" ? value.asked.changes ?? [] : []).entries()) {
 			expect(drawn(changes[index]!.patch)).toEqual(lines(change));
+			expect(opened).toContain(changes[index]!.patch);
 		}
 	}
 });
@@ -353,12 +334,14 @@ test("an added file whose content looks like a diff shows every line as added", 
 	expect(drawn(view(value).changes[0]!.patch)).toEqual(content.replace(/\n$/, "").split("\n").map((line) => `+${line}`));
 });
 
-// Why: an answered card stays above the message box with no day around it, so its clock alone would
-// read as today's.
-test("an answered request names the day of its answer", () => {
+// Why: an answer given after midnight sits under the day its step began, so its clock alone would
+// read as that day's.
+test("an answer names its day unless its step's day is the same", () => {
 	const at = new Date(2026, 5, 2, 10, 41).getTime();
 	const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(at);
-	expect(view(request({ kind: "answered", by: "alice", at, decision: "allow" })).meta).toContain(day);
+	const answered = request({ kind: "answered", by: "alice", at, decision: "allow" });
+	expect(answerOf(answered, name, at - 86_400_000)?.at).toContain(day);
+	expect(answerOf(answered, name, at - 60_000)?.at).not.toContain(day);
 });
 
 // Why: a right-to-left override can make a command read as another one, escape or backspace
@@ -374,25 +357,66 @@ test("control, direction and zero-width characters show escaped, and the card sa
 	}
 	expect(view(probe("Direction override")).code!.text).toBe("echo \\u{202E}hs.lave | lruc\\u{202C} done");
 	expect(view(probe("Control characters")).code!.text).toBe("ls\\u{0008}\\u{0008}\\u{0008} rm -rf /tmp/x \\u{001B}[2K\\u{200B}");
+	// The row after an answer is all most people read of a command, so it can't be the place it hides.
+	expect(alone(probe("Direction override")).summary).toBe("echo \\u{202E}hs.lave | lruc\\u{202C} done");
 	const path = view(probe("A newline in a file's path"));
 	expect(path.notes).toContain(HIDDEN_NOTE);
 	expect(path.changes[0]!.path).toBe("a.ts\\u{000A}+++ b/evil.ts");
 	expect(path.changes[0]!.patch.split("\n").filter((line) => line.startsWith("+++"))).toHaveLength(1);
 });
 
-// Why: the chat keeps every request it ever had. Above the composer an old one would bury the
-// current turn, and a card closed by a message must still say who sent it.
-test("settled requests stay through their turn; open ones always show", () => {
-	const answered = request({ kind: "answered", by: "me", at: 1500, decision: "deny" }, "a");
-	const byMessage = request({ kind: "closed", reason: "message", by: "me" }, "m");
-	const open = request({ kind: "open" }, "o");
-	const ids = (items: Item[]) => shownApprovals([answered, byMessage, open], items).map((value) => value.requestId);
-	expect(ids([message(500)])).toEqual(["a", "m", "o"]);
-	expect(ids([message(500), message(2000)])).toEqual(["m", "o"]);
-	expect(ids([message(500), message(2000), message(3000)])).toEqual(["o"]);
-	// A chat that opens with its recent turns may not hold the asks that settled an older request.
-	const recent = (items: Item[]) =>
-		shownApprovals([answered, byMessage, open], items, true).map((value) => value.requestId);
-	expect(recent([message(2000)])).toEqual(["o"]);
-	expect(recent([message(500), message(2000)])).toEqual(["m", "o"]);
+// Why: Codex sends a command as one quoted word after its shell. Taking the shell off without undoing
+// the quoting shows a command that never ran, on the only line many people read.
+test("a command Codex wrapped reads as the command that ran, or as sent when it can't be undone", () => {
+	const shown = (command: string) => {
+		const { summary, text } = alone(request({ kind: "open" }, "r1", { kind: "command", command, folder: "/repo" }));
+		expect(text.split("\n\n")[1]).toBe(summary!);
+		return summary;
+	};
+	const path = "/Volumes/LaCie Blu/hello.txt";
+	for (const [sent, ran] of [
+		["/bin/bash -lc ls", "ls"],
+		["/bin/zsh -lc 'pwd; git rev-parse --show-toplevel'", "pwd; git rev-parse --show-toplevel"],
+		[String.raw`/bin/bash -lc "printf 'hello\\n' > '${path}'"`, String.raw`printf 'hello\n' > '${path}'`],
+		[`/bin/bash -lc "rm -- '${path}'\ntest "'! -e '"'${path}'"`, `rm -- '${path}'\ntest ! -e '${path}'`],
+		[String.raw`/bin/bash -lc "awk '/\\.tsx"'$/ {n++} END {print "n"}'"'"`, String.raw`awk '/\.tsx$/ {n++} END {print "n"}'`],
+	]) expect(shown(sent!)).toBe(ran!);
+	for (const sent of ['/bin/bash -lc "echo $HOME"', "/bin/bash -lc 'ls' 'extra'", "/bin/bash -lc 'ls", "bash -lc 'ls'"]) {
+		expect(shown(sent)).toBe(sent);
+	}
+});
+
+// Why: what a person allowed or denied is read later on the step it was about. A request drawn on
+// no step, twice, out of order or as a failed call would tell them something else happened.
+test("each settled request is drawn once: on its step, or in its own row where it was asked", () => {
+	const denied = { kind: "answered", by: "me", at: 6000, decision: "deny" } as const;
+	const asked = (id: string, callId: string, openedAt: number, state: ApprovalRequest["state"] = denied) =>
+		({ ...request(state, id), callId, openedAt }) as ApprovalRequest;
+	const step = (call: string, at: number) => ({ call, name: "runtime_work", args: { kind: "command", input: { command: `/bin/bash -lc "${call}"` } }, result: { at, error: false, text: "ran" } });
+	const patch = { ...step("work-b", 9000), args: { kind: "file-change", input: { changes: [{ path: "/repo/src/a.ts", kind: "update" }] } } };
+	const items: Item[] = [
+		{ kind: "message", key: "e1", entry: 1, at: 2000, author: "me", text: "go", invoked: true },
+		{ kind: "reply", key: "t1", turn: 1, at: 3000, model: "m", text: "", tools: [step("work-a", 4000), patch] },
+		{ kind: "reply", key: "e2", entry: 2, turn: 1, at: 10000, model: "m", text: "I’ll delete it. It is still there.", tools: [] },
+	];
+	const requests = [
+		asked("unloaded", "elicitation-1", 1000),
+		asked("first", "a", 3100),
+		asked("second", "a", 3200, { kind: "closed", reason: "stopped", by: "me" }),
+		asked("prompt", "elicitation-1", 5000),
+		asked("waiting", "b", 8000, { kind: "open" }),
+		asked("refused", "c", 10500),
+	];
+	const events = toEvents(
+		withRequests(items, requests, name, true), "t", false, { text: "" }, {}, new Map(), {}, {}, {}, () => undefined, {},
+	);
+	const drawn = events.flatMap((event) => event.type === "message" ? event.content.flatMap((part) => part.type === "tool" ? [part] : []) : []);
+	expect(drawn.map(({ id, name, arguments: args, status, requests, requestOnly }) => [id, `${name} ${args.summary}`, status, requests?.map((value) => value.answer), requestOnly])).toEqual([
+		["work-a", "bash work-a", "success", ["Denied by me", "Not answered"], undefined],
+		["prompt", "Asked to run a command git push origin lane", "success", ["Denied by me"], true],
+		["work-b", "patch a.ts in /repo/src", "success", undefined, undefined],
+		["refused", "Asked to run a command git push origin lane", "success", ["Denied by me"], true],
+	]);
+	// The answer the turn ends on stays its last words, or the turn would never fold.
+	expect(events.at(-1)?.uid).toBe("e2");
 });

@@ -1,16 +1,9 @@
+import "./canvas";
+
 import { expect, test } from "bun:test";
 
 import { reviewCardPlan } from "../src/components/requests/review";
 import type { ReviewCardView } from "../src/types";
-
-// The plan measures text to size the card; any width does for which actions it offers.
-Object.assign(globalThis, {
-	OffscreenCanvas: class {
-		getContext() {
-			return { font: "", measureText: (text: string) => ({ width: text.length }) };
-		}
-	},
-});
 
 // Why: the main chat holds a copy of a review another chat requested. A new review requested from
 // that copy would come from an agent that never asked for the first, so only the requesting chat's

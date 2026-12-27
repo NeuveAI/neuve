@@ -32,7 +32,7 @@ export {
 	useLayoutRight,
 	type LayoutEdge,
 } from "./components/layout/layout";
-export { RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, StatePill } from "./components/requests/card";
+export { RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, RequestDetails, StatePill } from "./components/requests/card";
 export {
 	type QuestionDraft,
 	type QuestionItem,
@@ -53,7 +53,7 @@ export {
 export { ReviewActionsProvider, type ReviewActions } from "./components/requests/review";
 export { isAnswered } from "./components/requests/question-state";
 export { type Mention } from "./components/rich-text/rich-text";
-export { ScrollView } from "./components/scroll-view/scroll-view";
+export { ScrollView, type ScrollViewHandle } from "./components/scroll-view/scroll-view";
 export {
 	type DetailsChanges,
 	type DetailsFact,
