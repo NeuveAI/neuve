@@ -747,31 +747,25 @@ const storeProof = (
       return yield* new ProofRefused({
         message: `Not recorded: ${payload.error.issues.map((issue) => issue.message).join("; ")}.`,
       });
-    const key = (artefact: string) =>
-      `proof:${request.actorId}:${sha256Hex(canonicalJson({ payload: payload.data, range, artefact }))}`;
     const blobs = yield* BlobStore;
     const capture = { bytes, mediaType, retention: "raw-capture" as const };
     const stored = yield* blobs.put({ ...capture, restore: "never" }).pipe(
       Effect.map(({ blob }) => blob),
-      Effect.catchTag("BlobPruned", ({ hash }) =>
-        Effect.gen(function* () {
-          // Only a new observation can restore expired bytes. The log still checks the replay.
-          const sql = yield* SqlClient;
-          const [held] =
-            yield* sql`SELECT 1 FROM events WHERE idempotency_key = ${key(hash)}`;
-          return held
-            ? { hash, retention: capture.retention }
-            : (yield* blobs.put(capture)).blob;
-        }),
+      Effect.catchTag("BlobPruned", ({ hash, prunedAt }) =>
+        Effect.succeed({ hash, prunedAt, retention: capture.retention }),
       ),
     );
     const occurredAt = new Date(yield* Clock.currentTimeMillis).toISOString();
-    const appended = (yield* Log.append([
+    const identity = sha256Hex(
+      canonicalJson({ payload: payload.data, range, artefact: stored.hash }),
+    );
+    const idempotencyKey = `proof:${request.actorId}:${identity}`;
+    const append = Log.append([
       ...registration,
       {
         id: mintUlid(),
         kind: "proof.recorded@1",
-        idempotencyKey: key(stored.hash),
+        idempotencyKey,
         actor: request.actorId,
         occurredAt,
         attribution: {
@@ -787,7 +781,23 @@ const storeProof = (
         refs: [{ ref: `blob:${stored.hash}`, role: "artefact" }],
         payload: payload.data,
       },
-    ])).at(-1);
+    ]);
+    // A replay must leave the tombstone alone. Restore only if the new observation commits.
+    const sql = yield* SqlClient;
+    const results = yield* stored.prunedAt === null
+      ? append
+      : sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const [held] =
+                yield* sql`SELECT 1 FROM events WHERE idempotency_key = ${idempotencyKey}`;
+              if (!held) yield* blobs.put(capture);
+              return yield* append;
+            }),
+          )
+          // SQLite rolls back the tombstone. A file beside it needs the store's guarded removal.
+          .pipe(Effect.tapError(() => blobs.removeLeftovers([stored.hash])));
+    const appended = results.at(-1);
     if (appended === undefined)
       return yield* new CorruptRecord({
         message: "the proof's append returned nothing",

@@ -9,7 +9,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
-import { Effect, type Context } from "effect";
+import { Duration, Effect, type Context } from "effect";
+import * as TestClock from "effect/testing/TestClock";
 import type { FileSystem } from "effect/FileSystem";
 import type { SqlClient } from "effect/sql/SqlClient";
 import {
@@ -17,6 +18,7 @@ import {
   Identity,
   Log,
   Proofs,
+  Retention,
   mintUlid,
   Blobs,
 } from "@neuve/records-core";
@@ -73,6 +75,7 @@ const answerer = (script: {
   readonly frame: Args;
   readonly linked: ReadonlyArray<string>;
   readonly rows: () => Array<Args>;
+  readonly assessment?: () => Args;
 }): Answer => {
   const turns = new Map<string, number>();
   return (agent, _messages, hunks) => {
@@ -94,12 +97,15 @@ const answerer = (script: {
         ],
       });
     if (agent.startsWith("assess."))
-      return submit("submit_assess", {
-        classes: [],
-        factors: [],
-        requirements: [],
-        impact: [],
-      });
+      return submit(
+        "submit_assess",
+        script.assessment?.() ?? {
+          classes: [],
+          factors: [],
+          requirements: [],
+          impact: [],
+        },
+      );
     if (agent.startsWith("lane-review."))
       return submit("submit_review", {
         files: [
@@ -169,6 +175,10 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
   let records: Records | undefined;
   const proofs: Record<string, string> = {};
   const hashes: Record<string, string> = {};
+  const expire = Effect.gen(function* () {
+    yield* TestClock.setTime(Date.now() + Duration.toMillis(Duration.days(31)));
+    yield* Retention.prune;
+  }).pipe(Effect.provide(TestClock.layer()));
   let ids: ReadonlyArray<string> = [];
   const result = await runReview({
     directory: join(directory, "stated"),
@@ -229,19 +239,13 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
       };
       // A pruned record keeps its claim. The two other kinds still have readable observations.
       await prove("name-log", "log", ids[0]);
-      await run(
-        Effect.flatMap(Blobs.BlobStore, (blobs) =>
-          blobs.prune({
-            cutoff: new Date(Date.now() + 1000).toISOString(),
-            limit: 100,
-          }),
-        ),
-      );
+      await run(expire);
       await prove("name-test", "test-run", ids[0]);
       await prove("name-types", "static-analysis", ids[0]);
       await prove("exit-test", "test-run", ids[1]);
       await prove("listed", "test-run", ids[1]);
-      await prove("unnamed", "static-analysis", undefined);
+      for (const name of ["factor", "requirement", "impact", "unnamed"])
+        await prove(name, "static-analysis", undefined);
       return input.config;
     },
     answer: answerer({
@@ -252,6 +256,39 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
         sourceIds: [],
       },
       linked: ["D1", "D2", "D3"],
+      // Assess can cite an observation without putting it in the requirement's proof list.
+      assessment: () => ({
+        classes: [
+          { S: [1], c: "l", v: "e", F: [0], R: [0], person: null, gaps: null },
+        ],
+        factors: [
+          {
+            f: "impact",
+            t: "Greeting output changed.",
+            cites: [proofs["factor"]!],
+          },
+        ],
+        requirements: [
+          {
+            t: "Greeting must include the name.",
+            kinds: ["test-run"],
+            cites: [proofs["requirement"]!],
+            testedBy: [],
+            testable: true,
+            untested: "",
+            proof: [],
+            agree: true,
+          },
+        ],
+        impact: [
+          {
+            s: 1,
+            effect: "changed",
+            t: "Empty names now exit.",
+            cites: [proofs["impact"]!],
+          },
+        ],
+      }),
       rows: () => [
         {
           row: "D1",
@@ -361,10 +398,7 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
   const retained = await runIn(records!)(
     Effect.gen(function* () {
       const blobs = yield* Blobs.BlobStore;
-      yield* blobs.prune({
-        cutoff: new Date(Date.now() + 1000).toISOString(),
-        limit: 100,
-      });
+      yield* expire;
       return yield* Effect.forEach(Object.entries(hashes), ([name, hash]) =>
         Effect.map(blobs.get(hash), (read) => [name, read._tag] as const),
       );
@@ -375,6 +409,9 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
     "name-types": "Present",
     "name-log": "Pruned",
     "exit-test": "Present",
+    factor: "Present",
+    requirement: "Present",
+    impact: "Present",
     listed: "Pruned",
     unnamed: "Pruned",
   });

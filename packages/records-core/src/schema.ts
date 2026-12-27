@@ -2,7 +2,10 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { baselineMigration } from "./baseline-schema.ts";
 import { evictableOutputsMigration } from "./computation-schema.ts";
-import { rawCapturePartsMigration } from "./raw-capture-parts.ts";
+import {
+  proofRetentionMigration,
+  rawCapturePartsMigration,
+} from "./raw-capture-parts.ts";
 
 /**
  * Versions this build declares. `SCHEMA_VERSION` is the newest migration below.
@@ -10,7 +13,7 @@ import { rawCapturePartsMigration } from "./raw-capture-parts.ts";
  * store's projections rebuilds them on open. Builds whose `WRITER_VERSION` is below a store's
  * minimum writer (`MIN_WRITER_VERSION`) refuse it; every other build uses it.
  */
-export const SCHEMA_VERSION = 21;
+export const SCHEMA_VERSION = 22;
 export const PROJECTOR_VERSION = 11;
 export const WRITER_VERSION = 23;
 
@@ -91,4 +94,5 @@ export const migrations = {
   }),
   "20_evictable_outputs": evictableOutputsMigration,
   "21_raw_capture_parts": rawCapturePartsMigration,
+  "22_proof_retention": proofRetentionMigration,
 };

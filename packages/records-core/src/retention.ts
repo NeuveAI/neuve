@@ -115,7 +115,7 @@ export const plan = Effect.gen(function* () {
   yield* assertCompatible;
   const nowMillis = yield* Clock.currentTimeMillis;
   const cutoff = cutoffAt(nowMillis);
-  const filter = yield* rawCaptureFilter(cutoff);
+  const filter = rawCaptureFilter(sql, cutoff);
   const [due] = yield* sql<{
     blobs: number;
     bytes: number;
@@ -349,7 +349,7 @@ export const wantedPrune = Effect.gen(function* () {
   const sql = yield* SqlClient;
   const nowMillis = yield* Clock.currentTimeMillis;
   const cutoff = cutoffAt(nowMillis);
-  const filter = yield* rawCaptureFilter(cutoff);
+  const filter = rawCaptureFilter(sql, cutoff);
   const [due] = yield* sql<{
     hash: string;
   }>`SELECT hash FROM blobs

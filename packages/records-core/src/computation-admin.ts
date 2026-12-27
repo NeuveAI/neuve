@@ -505,7 +505,7 @@ export const computationStats = (location: StoreLocation) =>
       WHERE a.actor_kind = 'agent' AND (t.turns > 0 OR t.summaries > 0)
       ORDER BY t.tokens_input + t.tokens_cache_creation + t.tokens_cache_read + t.tokens_output DESC, a.alias`;
     const cutoff = cutoffAt(yield* Clock.currentTimeMillis);
-    const filter = yield* rawCaptureFilter(cutoff);
+    const filter = rawCaptureFilter(sql, cutoff);
     const [due] = yield* sql<{
       blobs: number;
       bytes: number;

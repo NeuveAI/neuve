@@ -538,7 +538,7 @@ export const layerOnStorage = (location: StoreLocation) =>
             Effect.gen(function* () {
               yield* assertCompatible;
               yield* sql`PRAGMA secure_delete = ON`;
-              const { due, hasParts } = yield* rawCaptureFilter(options.cutoff);
+              const { due } = rawCaptureFilter(sql, options.cutoff);
               // The guards on `blobs` allow exactly this change: bytes cleared, pruned date set,
               // retention and capture date kept.
               const rows =
@@ -547,7 +547,7 @@ export const layerOnStorage = (location: StoreLocation) =>
                   WHERE ${due}
                   ORDER BY captured_at, hash LIMIT ${options.limit})
                 RETURNING hash, size, media_type, placement, captured_at`;
-              if (hasParts && rows.length > 0)
+              if (rows.length > 0)
                 yield* sql`DELETE FROM raw_capture_parts WHERE ${sql.in(
                   "capture_hash",
                   rows.map(({ hash }) => hash),

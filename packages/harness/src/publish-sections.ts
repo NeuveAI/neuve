@@ -31,7 +31,7 @@ import {
   EVENT_ORDER,
   appendBatch,
   clipText,
-  deliveryContent,
+  deliveryContent as storeContent,
   eventHash,
   keyedIds,
   publicationKeys,
@@ -1282,6 +1282,16 @@ const writePublication = (
     const fates: Array<Fate & { batch: string }> = [];
     const matched = new Set<string>();
     const proofs = new Set<string>();
+    const cite = (ids: ReadonlyArray<string>) => {
+      for (const id of ids) if (canCiteEvent(id)) proofs.add(id);
+    };
+    const deliveryContent = (
+      inputs: { stop: string } & Record<string, string>,
+      value: unknown,
+    ) => {
+      cite(PublishedPackets.deliveryCitationIds(inputs.stop, value));
+      return storeContent(inputs, value);
+    };
     let fellBack = false;
     const added: Added = { batches: 0, units: 0, sections: 0, undecided: {} };
 
@@ -1455,11 +1465,15 @@ const writePublication = (
             [{ ref: `computation:${judgements}`, role: "judgements" }],
           ),
         );
-        for (const entry of entriesOfUnit)
-          for (const requirement of entry.assess?.easeOfValidation
-            .requirements ?? [])
-            for (const id of requirement.proof)
-              if (canCiteEvent(id)) proofs.add(id);
+        for (const { assess, impact } of entriesOfUnit) {
+          for (const finding of impact ?? []) cite(finding.cites);
+          if (!assess) continue;
+          for (const factor of assess.complexity.factors) cite(factor.cites);
+          for (const requirement of assess.easeOfValidation.requirements) {
+            cite(requirement.cites);
+            cite(requirement.proof);
+          }
+        }
         const contents = blob.sections.flatMap((section) =>
           section.content === undefined ? [] : [section.content],
         );
@@ -1509,11 +1523,6 @@ const writePublication = (
           );
         }
         if (unit.guided !== undefined) {
-          for (const id of PublishedPackets.deliveryCitationIds(
-            "guided",
-            unit.guided,
-          ))
-            if (canCiteEvent(id)) proofs.add(id);
           const guidedKey = yield* deliveryContent(
             { unit: key, stop: "guided" },
             unit.guided,

@@ -45,6 +45,8 @@ export const backToSchema20 = (location: StoreLocation) =>
     location,
     Effect.gen(function* () {
       const sql = yield* SqlClient;
+      yield* sql`DROP TRIGGER proof_retention_guard`;
+      yield* sql`DROP INDEX projection_proofs_artefact`;
       yield* sql`DROP TRIGGER raw_capture_parts_guard`;
       yield* sql`DROP TABLE raw_capture_parts`;
       yield* sql`DELETE FROM records_migrations WHERE migration_id > 20`;
