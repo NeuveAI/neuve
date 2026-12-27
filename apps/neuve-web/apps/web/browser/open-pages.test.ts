@@ -793,4 +793,87 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
       "Tab after a press between files goes to the files, not the top of the desk"
     ).toBe(true)
   }, 120_000)
+
+  // Why: a far line's place is an estimate until the files above it are drawn, so a landing that
+  // isn't held misses it; and an End pressed with Shift selects, so holding the end loses the selection.
+  test("a briefing's phrase lands on its far line, and Shift+End there keeps the selection", async () => {
+    await fresh()
+    const paths = Array.from({ length: 8 }, (_, n) => `src/wrap/${n + 1}.ts`)
+    const comment = ` // ${"a line longer than the desk is wide ".repeat(8)}`
+    // The second file is an edited one, whose unchanged lines are folded.
+    await repository!.commit([paths[1]], 80, comment)
+    await repository!.commit(paths, 120, comment)
+    await repository!.land([
+      {
+        title: "A far line",
+        lane: "human-required",
+        paths,
+        lines: 9000,
+        phrase: { text: "The far value changes", path: paths[4], line: 60 },
+      },
+    ])
+    landed += 1
+    const { tab, press: key, find } = await openToFind()
+    await find("A far line", "A far line")
+    await key("Enter", 13)
+    await tab.until(deskOf("A far line"), "the unit's desk opens")
+    const line = (path: string, number: number) =>
+      `document.querySelector('[data-file-card="${path}"] diffs-container')?.shadowRoot?.querySelector('[data-line="${number}"]')`
+    const FAR = line(paths[4], 60)
+    const DESK = `document.querySelector("[data-desk-scroll]")`
+    await tab.until(line(paths[0], 1), "the file is drawn")
+    const press = async (element: string, clickCount = 1) => {
+      const POINT = `(({ x, y }) => ({ x: x + 30, y: y + 8 }))(${element}.getBoundingClientRect())`
+      await tab.until(
+        `(({ x, y }) => ${DESK}.contains(document.elementFromPoint(x, y)))(${POINT})`,
+        "the pointer reaches the desk"
+      )
+      const at = await tab.evaluate<object>(POINT)
+      for (const type of ["mousePressed", "mouseReleased"])
+        await tab.send("Input.dispatchMouseEvent", {
+          type,
+          ...at,
+          button: "left",
+          clickCount,
+        })
+    }
+    /** Pixels from the top of the desk to the far line, null when it isn't drawn, once the page has kept still for 20 frames. */
+    const settled = () =>
+      tab.evaluate<number | null>(`new Promise((resolve) => {
+        const read = () => ${FAR} ? ${FAR}.getBoundingClientRect().top - ${DESK}.getBoundingClientRect().top : null
+        let last = "", still = 0
+        const look = () => {
+          const now = JSON.stringify([${DESK}.scrollTop, ${DESK}.scrollHeight, read()])
+          still = now === last ? still + 1 : 0
+          last = now
+          if (still === 20) resolve(read())
+          else requestAnimationFrame(look)
+        }
+        look()
+      })`)
+    await press(`document.querySelector("[data-phrase-link]")`)
+    await tab.until(`${DESK}.scrollTop > 1500`, "the phrase moves the desk")
+    const top = await settled()
+    expect(top, "The far line is drawn").not.toBeNull()
+    expect(top, "The far line is under the file's header").toBeWithin(0, 100)
+
+    const SELECTED = `document.querySelector("diffs-container").shadowRoot.getSelection().toString().length`
+    await press(FAR, 1)
+    await press(FAR, 2)
+    const word = await tab.evaluate<number>(SELECTED)
+    expect(word, "A double press selects a word").toBeGreaterThan(0)
+    // The command is what a Mac's own key binding for Shift+End sends with the key.
+    await tab.send("Input.dispatchKeyEvent", {
+      type: "rawKeyDown",
+      key: "End",
+      windowsVirtualKeyCode: 35,
+      modifiers: 8,
+      commands: ["moveToEndOfDocumentAndModifySelection"],
+    })
+    await settled()
+    expect(
+      await tab.evaluate<number>(SELECTED),
+      "Shift+End extends the selection"
+    ).toBeGreaterThan(word)
+  }, 120_000)
 })

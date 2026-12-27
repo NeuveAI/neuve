@@ -560,12 +560,17 @@ function ResolvedToggle({ count }: { count: number }) {
 function holdEdges(root: HTMLElement, virtualizer: Virtualizer) {
   let edge: Element | null | undefined
   const note = (event: Event) => {
-    const key = event instanceof KeyboardEvent ? event.key : undefined
     edge = undefined
     virtualizer.release()
-    // Only a key pressed in the desk or on the page itself can scroll the desk.
+    if (!(event instanceof KeyboardEvent)) return
+    // Only a plain key pressed in the desk or on the page itself scrolls the desk.
+    const { key, altKey, ctrlKey, metaKey, shiftKey } = event
     const target = event.target as Node
     if (
+      altKey ||
+      ctrlKey ||
+      metaKey ||
+      shiftKey ||
       isTyping(target) ||
       !(target === document.body || root.contains(target))
     )

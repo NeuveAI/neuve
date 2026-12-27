@@ -34,12 +34,11 @@ export function prefersReducedMotion() {
 const DRAWN_PX = 1000
 
 /**
- * How a landing travels to `target`, `below` pixels under its top: a glide
- * over drawn lines, else a jump, since lines first drawn under a glide change
- * height and stop it short.
+ * How a landing travels to `target`: a glide over drawn lines, else a jump,
+ * since lines first drawn under a glide change height and stop it short.
  */
-export function landingBehavior(target: Element, below = 0): ScrollBehavior {
-  const distance = Math.abs(target.getBoundingClientRect().top + below)
+export function landingBehavior(target: Element): ScrollBehavior {
+  const distance = Math.abs(target.getBoundingClientRect().top)
   return prefersReducedMotion() || distance > DRAWN_PX ? "instant" : "smooth"
 }
 

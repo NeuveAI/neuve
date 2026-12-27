@@ -97,7 +97,9 @@ export class Virtualizer {
   private pendingAnchor: ScrollAnchor | undefined;
   // NEUVE FORK: the element kept at the top, and the scroll position that puts
   // it there.
-  private held: { element: HTMLElement; top: number } | undefined;
+  private held:
+    | { element: HTMLElement; offset: () => number; top: number }
+    | undefined;
 
   constructor(config?: Partial<VirtualizerConfig>) {
     this.config = { ...DEFAULT_VIRTUALIZER_CONFIG, ...config };
@@ -756,16 +758,20 @@ export class Virtualizer {
 
   /**
    * Brings an element of the scroll container to its top, and keeps it there
-   * while the content changes, until the reader moves the page.
+   * while the content changes, until the reader moves the page. With an
+   * `offset`, the place that far below the element's top is kept instead.
    */
   public scrollToElement(
     element: HTMLElement,
-    behavior?: ScrollBehavior
+    behavior?: ScrollBehavior,
+    offset = () => 0
   ): void {
     this.pendingAnchor = undefined;
     this.markDOMDirty();
-    const top = this.clampScrollTop(this.getOffsetInScrollContainer(element));
-    this.held = { element, top };
+    const top = this.clampScrollTop(
+      this.getOffsetInScrollContainer(element) + offset()
+    );
+    this.held = { element, offset, top };
     this.scrollTo({ top, behavior });
   }
 
@@ -776,7 +782,7 @@ export class Virtualizer {
     }
     this.markDOMDirty();
     const top = this.clampScrollTop(
-      this.getOffsetInScrollContainer(this.held.element)
+      this.getOffsetInScrollContainer(this.held.element) + this.held.offset()
     );
     if (Math.abs(top - this.held.top) >= 1) {
       this.held.top = top;
