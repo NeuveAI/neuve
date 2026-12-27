@@ -39,7 +39,7 @@ type Point = { x: number; y: number };
 const theme = () => Object.fromEntries(THEME.map((name) => [name, document.documentElement.getAttribute(name)]));
 const tell = (port: MessagePort | undefined, message: ToFrame) => port?.postMessage(message);
 
-/** The page a canvas's module runs in: the app's styles and the frame's script, with every other load refused. */
+/** The page a canvas's module runs in: the app's styles, the fonts they declare in a build, and the frame's script, with every other load refused. */
 function frameDocument(): string {
 	const page = document.implementation.createHTMLDocument();
 	for (const [name, value] of Object.entries(theme())) {
@@ -56,7 +56,9 @@ function frameDocument(): string {
 	script.src = new URL(frameScript, location.href).href;
 	const policy = page.createElement("meta");
 	policy.httpEquiv = "Content-Security-Policy";
-	policy.content = `default-src 'none'; script-src ${script.src} blob:; style-src ${site} 'unsafe-inline'`;
+	// Chrome reports every font the styles declare that the policy blocks, used or not; a build keeps them beside the script.
+	const fontSource = import.meta.env.PROD ? new URL(".", script.src).href : "'none'";
+	policy.content = `default-src 'none'; script-src ${script.src} blob:; style-src ${site} 'unsafe-inline'; font-src ${fontSource}`;
 
 	const styles = [...document.querySelectorAll<HTMLElement>('link[rel="stylesheet"], style')].map((element) => {
 		const copy = page.importNode(element, true);
