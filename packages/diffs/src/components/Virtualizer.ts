@@ -32,7 +32,8 @@ interface ScrollAnchor {
 
 // 800 seems like the healthy overscan required to
 // keep safari from blanking... if we catch it tho, maybe 900
-const DEFAULT_OVERSCROLL_SIZE = 1000;
+/** How far past the view lines are drawn, in pixels. */
+export const DEFAULT_OVERSCROLL_SIZE = 1000;
 const INTERSECTION_OBSERVER_MARGIN = DEFAULT_OVERSCROLL_SIZE * 4;
 const INTERSECTION_OBSERVER_THRESHOLD = [0, 0.000001, 0.99999, 1];
 // What a reader does to move the page, after which no element is held.
@@ -95,9 +96,17 @@ export class Virtualizer {
   private connectQueue: Map<HTMLElement, SubscribedInstance> = new Map();
   // NEUVE FORK: the reader's place, taken before new options change the layout.
   private pendingAnchor: ScrollAnchor | undefined;
-  // NEUVE FORK: the element kept at the top, and the scroll position that puts
-  // it there.
-  private held: { element: HTMLElement; top: number } | undefined;
+  // NEUVE FORK: the element kept at the top, the scroll position that puts it
+  // there, whether the page glides to it, and the content's height then.
+  private held:
+    | {
+        element: HTMLElement;
+        offset: () => number;
+        top: number;
+        glides: boolean;
+        height: number;
+      }
+    | undefined;
 
   constructor(config?: Partial<VirtualizerConfig>) {
     this.config = { ...DEFAULT_VIRTUALIZER_CONFIG, ...config };
@@ -383,9 +392,7 @@ export class Virtualizer {
       return;
     }
     const wrapperDirty = this.heightDirty || this.scrollHeightDirty;
-    if (wrapperDirty) {
-      this.followHeld();
-    }
+    this.followHeld();
     let instancesHaveChanged = this.instancesChanged.size > 0;
 
     // NEUVE FORK: a changed instance can move every other one, so the window is
@@ -487,7 +494,8 @@ export class Virtualizer {
     const code = activeElement.shadowRoot?.activeElement;
     // Without a tabindex, a browser takes the keyboard from code that no longer
     // needs to scroll sideways.
-    if (code instanceof HTMLElement && code.dataset.code != null) {
+    const inCode = code instanceof HTMLElement && code.dataset.code != null;
+    if (inCode) {
       code.tabIndex = 0;
     }
     const near = this.isInstanceVisible(
@@ -495,10 +503,29 @@ export class Virtualizer {
       activeElement.offsetHeight
     );
     return () => {
-      if (!near) {
-        reading?.focus({ preventScroll: true });
-      } else if (code?.isConnected === false) {
-        activeElement.focus({ preventScroll: true });
+      // A file takes the keyboard itself, or leaves it to an element around it.
+      if (near) {
+        if (code?.isConnected === false) {
+          activeElement
+            .closest<HTMLElement>('[tabindex]')
+            ?.focus({ preventScroll: true });
+        }
+        return;
+      }
+      if (reading == null) {
+        return;
+      }
+      const target = reading.closest<HTMLElement>('[tabindex]');
+      // An element around the file takes it only from another file, not from a
+      // control or a comment being written.
+      if (
+        target === reading ||
+        inCode ||
+        activeElement
+          .querySelector(reading.localName)
+          ?.closest('[tabindex]') === activeElement
+      ) {
+        target?.focus({ preventScroll: true });
       }
     };
   }
@@ -756,35 +783,57 @@ export class Virtualizer {
 
   /**
    * Brings an element of the scroll container to its top, and keeps it there
-   * while the content changes, until the reader moves the page.
+   * while the content changes, until the reader moves the page. With an
+   * `offset`, the place that far below the element's top is kept instead.
    */
   public scrollToElement(
     element: HTMLElement,
-    behavior?: ScrollBehavior
+    behavior?: ScrollBehavior,
+    offset = () => 0
   ): void {
     this.pendingAnchor = undefined;
     this.markDOMDirty();
-    const top = this.clampScrollTop(this.getOffsetInScrollContainer(element));
-    this.held = { element, top };
+    const top = this.clampScrollTop(
+      this.getOffsetInScrollContainer(element) + offset()
+    );
+    const height = this.getScrollHeight();
+    this.held = { element, offset, top, glides: behavior === 'smooth', height };
     this.scrollTo({ top, behavior });
   }
 
-  /** Scrolls to the held element once the content has moved it. */
+  /**
+   * Scrolls back to the held element once a change in the content has moved it
+   * or the page. A page that moves with no such change was scrolled by
+   * something else, such as the browser's find or focus, and is let go. After a
+   * glide such a scroll goes unnoticed: the element stays held until the
+   * reader's next input in the container.
+   */
   private followHeld(): void {
-    if (this.held == null) {
+    const { held } = this;
+    if (held == null) {
       return;
     }
     this.markDOMDirty();
     const top = this.clampScrollTop(
-      this.getOffsetInScrollContainer(this.held.element)
+      this.getOffsetInScrollContainer(held.element) + held.offset()
     );
-    if (Math.abs(top - this.held.top) >= 1) {
-      this.held.top = top;
+    const height = this.getScrollHeight();
+    const from = held.glides ? held.top : this.getScrollTop();
+    const changed = height !== held.height || Math.abs(top - held.top) >= 1;
+    held.top = top;
+    held.height = height;
+    if (Math.abs(top - from) < 1) {
+      return;
+    }
+    if (changed) {
       this.scrollTo({ top, behavior: 'instant' });
+    } else {
+      this.release();
     }
   }
 
-  private release = () => {
+  /** Lets go of the held element, for a scroll that starts outside the container. */
+  release = (): void => {
     this.pendingAnchor = undefined;
     this.held = undefined;
   };

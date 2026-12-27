@@ -4,6 +4,7 @@
  * the frame after scrolls already made are reported, and a signal once a
  * scroll has settled (the tint starts only then).
  */
+import { DEFAULT_OVERSCROLL_SIZE } from "@workspace/diffs"
 
 /** A scroll position unchanged for this many frames has arrived. */
 const SETTLED_FRAMES = 6
@@ -28,6 +29,17 @@ export function prefersReducedMotion() {
     typeof matchMedia !== "undefined" &&
     matchMedia("(prefers-reduced-motion: reduce)").matches
   )
+}
+
+/**
+ * How a landing travels to `target`: a glide over drawn lines, else a jump,
+ * since lines first drawn under a glide change height and stop it short.
+ */
+export function landingBehavior(target: Element): ScrollBehavior {
+  const distance = Math.abs(target.getBoundingClientRect().top)
+  return prefersReducedMotion() || distance > DEFAULT_OVERSCROLL_SIZE
+    ? "instant"
+    : "smooth"
 }
 
 /**

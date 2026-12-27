@@ -10,6 +10,7 @@ import * as BunFileSystem from "@effect/platform-bun/BunFileSystem"
 import { Effect, Layer } from "effect"
 import {
   Blobs,
+  Computations,
   Log,
   Store,
   canonicalJson,
@@ -35,12 +36,16 @@ const event = (
   payload,
 })
 
-/** A unit to land: it owns the first `lines` new lines of each file it names. */
+/**
+ * A unit to land: it owns the first `lines` new lines of each file it names.
+ * A `phrase` is its briefing, linked to one of those lines.
+ */
 export interface LandedUnit {
   title: string
   lane: string
   paths: Array<string>
   lines: number
+  phrase?: { text: string; path: string; line: number }
 }
 
 const repository = process.argv.at(-1) ?? "."
@@ -54,6 +59,13 @@ const commit = (name: string) =>
     .stdout.toString()
     .trim()
 const cycleId = mintUlid()
+const stored: Array<{ spec: Computations.ComputationSpec; text: string }> = []
+/** Has a value stored as a computation's output and returns its ref. */
+const computed = (label: string, value: unknown) => {
+  const spec = { op: "test.land", opVersion: 1, inputs: { label, cycleId } }
+  stored.push({ spec, text: canonicalJson(value) })
+  return `computation:${Computations.computationKey(spec).key}`
+}
 const batchId = mintUlid()
 const runId = mintUlid()
 const range = {
@@ -66,7 +78,7 @@ const units = (
   given ?? [
     { title: "Unit", lane: "human-required", paths: ["src/a.ts"], lines: 9 },
   ]
-).map(({ title, lane, paths, lines }) => {
+).map(({ title, lane, paths, lines, phrase }, index) => {
   const unitId = mintUlid()
   const events = [
     event(
@@ -99,14 +111,55 @@ const units = (
         rationale: "A person decides it.",
       }
     ),
+    ...(phrase
+      ? [
+          {
+            ...event(
+              "delivery.recorded@1",
+              `delivery:${unitId}:briefed`,
+              { cycleId, batchId, unitIds: [unitId] },
+              { content: "briefed" }
+            ),
+            refs: [
+              {
+                ref: computed(`briefed:${index}`, {
+                  text: `[${phrase.text}](h${index})`,
+                }),
+                role: "content",
+              },
+            ],
+          },
+        ]
+      : []),
   ]
-  return { unitId, events }
+  return { unitId, events, phrase }
 })
+const linked = units.flatMap(({ phrase }, index) =>
+  phrase ? [{ ...phrase, id: `b1.u${index + 1}`, hunkId: `h${index}` }] : []
+)
 const manifest = canonicalJson({
   batches: [
     {
       batch: "b1",
       batchId,
+      // The batch's index, which says the lines a phrase's hunk names.
+      ...(linked.length > 0 && {
+        assembled: computed("assembled", {
+          citations: Object.fromEntries(
+            linked.map(({ hunkId }) => [
+              hunkId,
+              { kind: "hunk", ref: null, entry: null },
+            ])
+          ),
+          references: [],
+          units: linked.map(({ id, hunkId, path, line }) => ({
+            id,
+            ownedRanges: [
+              { hunkId, path, side: "new", startLine: line, endLine: line },
+            ],
+          })),
+        }),
+      }),
       units: units.map(({ unitId, events }, index) => ({
         unit: `b1.u${index + 1}`,
         unitId,
@@ -127,6 +180,15 @@ await Effect.runPromise(
         mediaType: "application/json",
         retention: "durable",
       })
+      const computations = yield* Computations.ComputationStore
+      for (const { spec, text } of stored)
+        yield* computations.run(
+          spec,
+          Effect.succeed({
+            bytes: new TextEncoder().encode(text),
+            mediaType: "application/json",
+          })
+        )
       const run = { cycleId, range, runId }
       yield* Log.append([
         event("actor.registered@1", `actor:${agent}`, undefined, {
@@ -150,7 +212,7 @@ await Effect.runPromise(
               units: units.length,
               contextReferences: 0,
               assessments: units.length,
-              deliveries: 0,
+              deliveries: linked.length,
               dispositions: 0,
               comments: 0,
               gaps: 0,
@@ -171,7 +233,8 @@ await Effect.runPromise(
       ])
     }).pipe(
       Effect.provide(
-        Blobs.layer(location).pipe(
+        Computations.layer.pipe(
+          Layer.provideMerge(Blobs.layer(location)),
           Layer.provideMerge(Store.layer(location, { create: true }))
         )
       )

@@ -5,7 +5,8 @@
 // the stream's mark with the one its own data was read at. The waiting card's heading sits centred
 // against Open next at desktop and phone widths: only a laid-out page shows where it sits. Find
 // is worked by real key presses through the app's own router, Records and diff: a link that goes
-// nowhere or a file that never scrolls into view shows only here.
+// nowhere or a file that never scrolls into view shows only here. End and Home need real wrapped
+// lines, whose heights are known only once drawn.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 
 import { findChrome, launchChrome } from "./chrome"
@@ -48,6 +49,50 @@ const radio = (label: string) =>
 const allShows = (count: number) =>
   `${radio("All")}?.textContent === "All, ${count}"`
 const LIVE = `[...document.querySelectorAll("[role=status]")].some((s) => s.textContent.includes("Live"))`
+
+const DESK = `document.querySelector("[data-desk-scroll]")`
+/** The page's transition no longer covers the desk, so it takes a press. */
+const UNCOVERED = `${DESK}.contains(document.elementFromPoint(innerWidth / 2, innerHeight / 2))`
+const fileCard = (path: string) =>
+  `document.querySelector('[data-file-card="${path}"]')`
+/** Pixels from the top of the desk to an element. */
+const below = (element: string) =>
+  `(${element}.getBoundingClientRect().top - ${DESK}.getBoundingClientRect().top)`
+const drawnLine = (path: string, number: number) =>
+  `${fileCard(path)}?.querySelector("diffs-container")?.shadowRoot?.querySelector('[data-line="${number}"]')`
+/** Presses the pointer `dx` right of and `dy` below an element's top left corner. */
+const pressAt = async (
+  tab: Tab,
+  element: string,
+  dx: number,
+  dy: number,
+  options: { clickCount?: number; modifiers?: number } = {}
+) => {
+  const at = await tab.evaluate<object>(
+    `(({ x, y }) => ({ x: x + ${dx}, y: y + ${dy} }))(${element}.getBoundingClientRect())`
+  )
+  for (const type of ["mousePressed", "mouseReleased"])
+    await tab.send("Input.dispatchMouseEvent", {
+      type,
+      ...at,
+      button: "left",
+      clickCount: 1,
+      ...options,
+    })
+}
+/** What `read` gives once the desk has kept its place and height for 20 frames. */
+const settled = (tab: Tab, read: string) =>
+  tab.evaluate<number>(`new Promise((resolve) => {
+    let last = "", still = 0
+    const look = () => {
+      const now = JSON.stringify([${DESK}.scrollTop, ${DESK}.scrollHeight, ${read}])
+      still = now === last ? still + 1 : 0
+      last = now
+      if (still === 20) resolve(${read})
+      else requestAnimationFrame(look)
+    }
+    look()
+  })`)
 
 let desk: Desk | undefined
 let repository: Awaited<ReturnType<typeof scratchRepository>> | undefined
@@ -129,15 +174,7 @@ const openToFind = async () => {
       `(({ x, y }) => document.elementFromPoint(x, y)?.closest("[role=option]"))(${POINT})`,
       "the pointer reaches the result"
     )
-    const at = await tab.evaluate<{ x: number; y: number }>(POINT)
-    for (const step of ["mousePressed", "mouseReleased"])
-      await tab.send("Input.dispatchMouseEvent", {
-        type: step,
-        ...at,
-        button: "left",
-        clickCount: 1,
-        modifiers,
-      })
+    await pressAt(tab, ACTIVE, 20, 10, { modifiers })
   }
   return { tab, press, type, search, find, click }
 }
@@ -407,16 +444,13 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
     await tab.until(deskOf("Links expire"), "another unit opens from the desk")
 
     const address = await tab.evaluate<string>("location.href")
-    const card = (path: string) =>
-      `document.querySelector('[data-file-card="${path}"]')`
-    const top = (path: string) =>
-      `(${card(path)}.getBoundingClientRect().top - document.querySelector("[data-desk-scroll]").getBoundingClientRect().top)`
+    const top = (path: string) => below(fileCard(path))
     const shows = (path: string) =>
       `!${FIELD} && ${top(path)} > -2 && ${top(path)} < innerHeight / 2`
     const hasKeys = (path: string) =>
-      `document.activeElement === ${card(path)}.querySelector("[data-file-header] button")`
+      `document.activeElement === ${fileCard(path)}.querySelector("[data-file-header] button")`
     await tab.until(
-      `${card(list)} && ${top(list)} > innerHeight`,
+      `${fileCard(list)} && ${top(list)} > innerHeight`,
       "the second file starts below the view"
     )
     await find("list.ts", "list.ts")
@@ -427,7 +461,7 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
     const LINE = `document.activeElement.shadowRoot?.activeElement?.getAttribute("data-column-number")`
     const toThirdLine = async () => {
       await tab.evaluate(
-        `${card(list)}.querySelector("diffs-container").shadowRoot.querySelector('[data-column-number="1"]').focus()`
+        `${fileCard(list)}.querySelector("diffs-container").shadowRoot.querySelector('[data-column-number="1"]').focus()`
       )
       await press("ArrowDown", 40)
       await press("ArrowDown", 40)
@@ -663,5 +697,297 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
     // The same keys in the request itself send it.
     await press("Enter", 13, MOD)
     await tab.until("window.__sent.length > 0", "the request is sent")
+  }, 120_000)
+
+  test("End and Home reach the exact end and top of a change with long wrapped files", async () => {
+    await fresh()
+    const paths = ["src/wrap/first.ts", "src/wrap/last.ts"]
+    const comment = ` // ${"a line longer than the desk is wide ".repeat(8)}`
+    await repository!.commit(paths, 1200, comment)
+    await repository!.land([
+      { title: "Lines wrap", lane: "human-required", paths, lines: 9000 },
+    ])
+    landed += 1
+    const { tab, press, find } = await openToFind()
+    await find("Lines wrap", "Lines wrap")
+    await press("Enter", 13)
+    await tab.until(deskOf("Lines wrap"), "the unit's desk opens")
+    await tab.until(drawnLine(paths[0], 1), "the first file is drawn")
+    await tab.until(UNCOVERED, "the page's transition is over")
+    const TITLE = `${DESK}.querySelector("h1")`
+    const TOP = `${DESK}.scrollTop`
+    /** Pixels left to the end. */
+    const LEFT = `(${DESK}.scrollHeight - ${DESK}.clientHeight - ${TOP})`
+    for (const [round, pressed] of [
+      ["first", drawnLine(paths[0], 1)],
+      ["second", TITLE],
+    ]) {
+      await pressAt(tab, pressed, 40, 5)
+      await press("End", 35)
+      await tab.until(
+        drawnLine(paths[1], 1200),
+        `the ${round} End draws the last line`
+      )
+      expect(Math.abs(await settled(tab, LEFT)), `${round} End`).toBeLessThan(1)
+      await press("Home", 36)
+      await tab.until(
+        drawnLine(paths[0], 1),
+        `the ${round} Home draws the first line`
+      )
+      expect(await settled(tab, TOP), `${round} Home`).toBe(0)
+    }
+
+    await pressAt(tab, TITLE, 40, 5)
+    await press("End", 35)
+    await settled(tab, TOP)
+    // Lines drawn above lengthen the page, so the way back is told by what is left below.
+    await tab.evaluate(`(() => {
+      window.backwards = 0
+      let last = 0
+      ${DESK}.addEventListener("scroll", () => {
+        const left = ${LEFT}
+        window.backwards = Math.max(window.backwards, last - left)
+        last = left
+      })
+    })()`)
+    for (let page = 0; page < 30; page++) {
+      await press("PageUp", 33)
+      await Bun.sleep(50)
+    }
+    expect(await settled(tab, LEFT), "Page Up leaves the end").toBeGreaterThan(
+      5000
+    )
+    expect(
+      await tab.evaluate("window.backwards"),
+      "Page Up after End never goes back towards the end"
+    ).toBeLessThan(2)
+
+    // Once End has landed, a scroll the browser makes, such as for find or focus, isn't the key's.
+    await press("End", 35)
+    await settled(tab, TOP)
+    await tab.evaluate(`${TITLE}.scrollIntoView()`)
+    expect(
+      await settled(tab, LEFT),
+      "The title scrolled into view right after End stays in view"
+    ).toBeGreaterThan(5000)
+
+    // End pressed at the end scrolls nothing, so the next scroll isn't the key's either.
+    await press("End", 35)
+    await settled(tab, TOP)
+    await press("End", 35)
+    await tab.evaluate(`${DESK}.scrollBy(0, -200)`)
+    expect(
+      await settled(tab, LEFT),
+      "A later scroll isn't taken for End's own"
+    ).toBeGreaterThan(100)
+
+    await press("End", 35)
+    await settled(tab, TOP)
+    await tab.evaluate(
+      `[...document.querySelectorAll("[role=radio]")].find((r) => r.textContent.startsWith("Files")).click()`
+    )
+    const listed = (name: string) =>
+      `[...document.querySelectorAll("button")].find((b) => b.textContent.includes("${name}") && !${DESK}.contains(b))`
+    await tab.until(listed("first.ts"), "the sidebar lists the files")
+    await pressAt(tab, listed("first.ts"), 40, 5)
+    await press("End", 35)
+    expect(
+      Math.abs(await settled(tab, below(fileCard(paths[0])))),
+      "A far file chosen after End is shown, and End in the sidebar leaves it"
+    ).toBeLessThan(20)
+
+    await pressAt(tab, listed("last.ts"), 40, 5)
+    expect(
+      Math.abs(await settled(tab, below(fileCard(paths[1])))),
+      "The last file"
+    ).toBeLessThan(20)
+    await tab.evaluate(`${DESK}.scrollBy(0, -200)`)
+    await settled(tab, TOP)
+    await pressAt(tab, fileCard(paths[1]), 40, -4)
+    await press("Tab", 9)
+    expect(
+      await tab.evaluate(
+        `${fileCard(paths[0])}.contains(document.activeElement)`
+      ),
+      "Tab after a press between files goes to the files, not the top of the desk"
+    ).toBe(true)
+
+    // The pressed file is far away after End, so Tab from it would leave the end.
+    await press("Home", 36)
+    await tab.until(
+      `${TOP} === 0 && ${drawnLine(paths[0], 1)}`,
+      "Home draws the first line again"
+    )
+    await settled(tab, TOP)
+    await pressAt(tab, drawnLine(paths[0], 1), 40, 5)
+    await press("End", 35)
+    await tab.until(
+      drawnLine(paths[1], 1200),
+      "End after a press in the first file draws the last line"
+    )
+    await settled(tab, LEFT)
+    await press("Tab", 9)
+    expect(
+      await tab.evaluate(
+        `${fileCard(paths[1])}.contains(document.activeElement)`
+      ),
+      "Tab after End goes to the file being read, not the one pressed before"
+    ).toBe(true)
+  }, 120_000)
+
+  // Why: a far line's place is an estimate until the files above it are drawn, so a landing that
+  // isn't held misses it; and an End pressed with Shift selects, so holding the end loses the selection.
+  test("a briefing's phrase lands on its far line, and Shift+End there keeps the selection", async () => {
+    await fresh()
+    const paths = Array.from({ length: 8 }, (_, n) => `src/wrap/${n + 1}.ts`)
+    const comment = ` // ${"a line longer than the desk is wide ".repeat(8)}`
+    // The second file is an edited one, whose unchanged lines are folded.
+    await repository!.commit([paths[1]], 200, comment)
+    await repository!.commit(paths, 400, comment)
+    await repository!.land([
+      {
+        title: "A far line",
+        lane: "human-required",
+        paths,
+        lines: 9000,
+        phrase: { text: "The far value changes", path: paths[4], line: 390 },
+      },
+    ])
+    landed += 1
+    const { tab, press, find } = await openToFind()
+    await find("A far line", "A far line")
+    await press("Enter", 13)
+    await tab.until(deskOf("A far line"), "the unit's desk opens")
+    const FAR = drawnLine(paths[4], 390)
+    const PHRASE = `document.querySelector("[data-phrase-link]")`
+    await tab.until(drawnLine(paths[0], 1), "the file is drawn")
+    await tab.until(UNCOVERED, "the page's transition is over")
+    await pressAt(tab, PHRASE, 30, 8)
+    await tab.until(`${DESK}.scrollTop > 1500`, "the phrase moves the desk")
+    const top = await settled(tab, below(FAR))
+    expect(top, "The far line is under the file's header").toBeWithin(0, 100)
+    // Content that changes size can move the desk with it, as the browser's scroll anchoring does.
+    await tab.evaluate(
+      `(${DESK}.firstElementChild.style.paddingBottom = "72px", ${DESK}.scrollBy(0, -200))`
+    )
+    expect(
+      await settled(tab, below(FAR)),
+      "A move that comes with a change in the content is undone"
+    ).toBe(top)
+
+    // The browser's find and focus scroll like this, with no input and nothing changed.
+    const { result } = (await tab.send("Runtime.evaluate", {
+      expression: `${DESK}.querySelector("h1")`,
+    })) as { result: { objectId: string } }
+    await tab.send("DOM.scrollIntoViewIfNeeded", { objectId: result.objectId })
+    expect(
+      await settled(tab, `${DESK}.scrollTop`),
+      "A scroll of the browser's own stays where it went"
+    ).toBeLessThan(1500)
+
+    // Too narrow for Split, the desk redraws the file as Stacked under the held line.
+    const HOST = `${fileCard(paths[4])}?.querySelector("diffs-container")`
+    const TINT = `${HOST}?.shadowRoot?.querySelector("[data-overlay-land]")`
+    const resize = (width: number) =>
+      tab.send("Emulation.setDeviceMetricsOverride", {
+        width,
+        height: 900,
+        deviceScaleFactor: 0,
+        mobile: false,
+      })
+    const choose = (name: string) =>
+      tab.evaluate(
+        `[...document.querySelectorAll("[role=radio]")].find((radio) => (radio.ariaLabel ?? radio.textContent).trim() === "${name}").click()`
+      )
+    const drawnAs = (layout: string) =>
+      tab.until(
+        `${HOST}?.dataset.layout === "${layout}" && ${FAR}`,
+        `the far line is drawn in the ${layout} layout`
+      )
+    await resize(1440)
+    await settled(tab, `${DESK}.clientWidth`)
+    await choose("Split")
+    await tab.until(
+      `${HOST}?.dataset.layout === "split"`,
+      "the file takes the split layout"
+    )
+    await settled(tab, `${DESK}.scrollTop`)
+    // While the tint shows, the landing is over: a redraw must not undo a later Home.
+    await pressAt(tab, PHRASE, 30, 8)
+    await tab.until(TINT, "the landing tints the far line before Home")
+    await press("Home", 36)
+    await tab.until(`${DESK}.scrollTop === 0`, "Home leaves the far line")
+    await resize(1160)
+    await tab.until(
+      `document.querySelector("[data-split-fallback]")`,
+      "Split falls back to Stacked after Home"
+    )
+    expect(
+      await settled(tab, `${DESK}.scrollTop`),
+      "Home stays at the top when Split falls back during the tint"
+    ).toBe(0)
+    await resize(1440)
+    await tab.until(
+      `${HOST}?.dataset.layout === "split"`,
+      "the file returns to the split layout"
+    )
+    await settled(tab, `${DESK}.scrollTop`)
+    await pressAt(tab, PHRASE, 30, 8)
+    await tab.until(TINT, "the landing tints the far line")
+    await tab.until(`!${TINT}`, "the landing's tint clears")
+    await drawnAs("split")
+    const held = await settled(tab, below(FAR))
+    expect(held, "The phrase lands in Split").toBeWithin(0, 100)
+    await resize(1160)
+    await tab.until(
+      `document.querySelector("[data-split-fallback]")`,
+      "Split falls back to Stacked"
+    )
+    await drawnAs("stacked")
+    expect(
+      await settled(tab, below(FAR)),
+      "The far line stays put when Split falls back"
+    ).toBeCloseTo(held, 0)
+    await resize(1440)
+    await drawnAs("split")
+    expect(
+      await settled(tab, below(FAR)),
+      "The far line stays put when Split returns"
+    ).toBeCloseTo(held, 0)
+    // Choosing a layout is input, which lets go of the far line.
+    await choose("Stacked")
+    await tab.until(
+      `${HOST}?.dataset.layout === "stacked"`,
+      "the file takes the stacked layout"
+    )
+    await tab.send("Emulation.clearDeviceMetricsOverride")
+    await settled(tab, `${DESK}.scrollTop`)
+    await tab.send("DOM.scrollIntoViewIfNeeded", { objectId: result.objectId })
+    expect(
+      await settled(tab, `${DESK}.scrollTop`),
+      "The desk is back near its top"
+    ).toBeLessThan(1500)
+
+    await pressAt(tab, PHRASE, 30, 8)
+    await tab.until(`${DESK}.scrollTop > 1500`, "the phrase moves the desk")
+    expect(await settled(tab, below(FAR)), "The phrase lands again").toBe(top)
+
+    const SELECTED = `document.querySelector("diffs-container").shadowRoot.getSelection().toString().length`
+    await pressAt(tab, FAR, 30, 8)
+    await pressAt(tab, FAR, 30, 8, { clickCount: 2 })
+    const word = await tab.evaluate<number>(SELECTED)
+    expect(word, "A double press selects a word").toBeGreaterThan(0)
+    // The command is what a Mac's own key binding for Shift+End sends with the key.
+    await tab.send("Input.dispatchKeyEvent", {
+      type: "rawKeyDown",
+      key: "End",
+      windowsVirtualKeyCode: 35,
+      modifiers: 8,
+      commands: ["moveToEndOfDocumentAndModifySelection"],
+    })
+    expect(
+      await settled(tab, SELECTED),
+      "Shift+End extends the selection"
+    ).toBeGreaterThan(word)
   }, 120_000)
 })

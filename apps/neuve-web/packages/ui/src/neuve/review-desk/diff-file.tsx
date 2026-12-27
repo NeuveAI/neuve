@@ -150,6 +150,7 @@ import {
   litLinesAtom,
   useViewedFiles,
 } from "@workspace/ui/neuve/review-desk/landing"
+import { landingBehavior } from "@workspace/ui/neuve/review-desk/scroll-arrival"
 import { LANE_NAME } from "@workspace/ui/neuve/shared/lane-facts"
 import { LaneGlyph } from "@workspace/ui/neuve/shared/lane-glyph"
 import { NeuveLink } from "@workspace/ui/neuve/shared/nav-link"
@@ -936,7 +937,9 @@ export function DiffFileCard({
       data-file-card={file.path}
       // Presses here do not close the composer (review-desk-screen.tsx).
       data-composing={composing ? "" : undefined}
-      className="flex scroll-mt-2 items-start gap-4"
+      // Takes the keyboard from a press in its code, whose lines come and go.
+      tabIndex={-1}
+      className="flex scroll-mt-2 items-start gap-4 outline-none"
     >
       {ownHeader && (
         <style href="nv-diff-file-header" precedence="default">
@@ -1122,7 +1125,7 @@ function useLanding({
           })
         el?.scrollIntoView({
           block: "start",
-          behavior: reducedMotion() ? "auto" : "smooth",
+          behavior: landingBehavior(el),
         })
       })
       return

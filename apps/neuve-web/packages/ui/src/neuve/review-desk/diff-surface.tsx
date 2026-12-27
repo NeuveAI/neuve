@@ -1,7 +1,7 @@
 import * as React from "react"
 import { flushSync } from "react-dom"
 import { useAtomValue } from "jotai"
-import { FileDiff, VirtualizedFileDiff } from "@workspace/diffs"
+import { FileDiff, VirtualizedFileDiff, Virtualizer } from "@workspace/diffs"
 import type {
   AnnotationOverlayHighlight,
   AnnotationOverlayLanding,
@@ -30,7 +30,7 @@ import {
 } from "@workspace/ui/neuve/review-desk/atoms"
 import type { DiffSide, LineRange } from "@workspace/ui/neuve/types"
 import {
-  prefersReducedMotion,
+  landingBehavior,
   scrollParent,
   whenScrollSettles,
 } from "@workspace/ui/neuve/review-desk/scroll-arrival"
@@ -303,46 +303,42 @@ function rowsInView(host: HTMLElement, first: HTMLElement, last: HTMLElement) {
 /**
  * Scroll a landing's first line below the sticky header: the rendered row
  * scrolls itself (its scroll-margin-top); a virtualized row not in the DOM
- * yet is reached through the virtual layout, then corrected once rendered.
+ * yet is held there by the virtualizer while the lines around it are drawn.
  */
 function scrollToLine(
-  instance: Instance,
+  renderer: React.RefObject<Instance | null>,
+  virtualizer: Virtualizer | "pending" | null,
   host: HTMLElement,
   range: LineRange,
   mode?: "if-needed" | "none"
 ) {
+  const instance = renderer.current
+  if (!instance) return false
   if (mode === "none") return true
-  const behavior: ScrollBehavior = prefersReducedMotion() ? "auto" : "smooth"
   const row = lineRow(instance, host, range.start, range.side)
   if (row && mode === "if-needed") {
     const last = lineRow(instance, host, range.end, range.endSide ?? range.side)
     if (last && rowsInView(host, row, last)) return true
   }
   if (row) {
-    row.scrollIntoView({ block: "start", behavior })
+    row.scrollIntoView({ block: "start", behavior: landingBehavior(row) })
     return true
   }
-  if (!(instance instanceof VirtualizedFileDiff)) return false
-  const top = instance.getLinePosition(range.start, range.side)?.top
-  if (top === undefined) return false
-  const scroller = scrollParent(host)
-  const hostTop = host.getBoundingClientRect().top
-  if (scroller) {
-    scroller.scrollTo({
-      top:
-        scroller.scrollTop +
-        hostTop -
-        scroller.getBoundingClientRect().top +
-        top -
-        LAND_OFFSET,
-      behavior,
-    })
-  } else {
-    window.scrollTo({
-      top: window.scrollY + hostTop + top - LAND_OFFSET,
-      behavior,
-    })
+  if (!(virtualizer instanceof Virtualizer)) return false
+  // A resize can replace the renderer while the line is held.
+  const top = () => {
+    const current = renderer.current
+    return current instanceof VirtualizedFileDiff
+      ? current.getLinePosition(range.start, range.side)?.top
+      : undefined
   }
+  const initial = top()
+  if (initial === undefined) return false
+  virtualizer.scrollToElement(
+    host,
+    "instant",
+    () => (top() ?? initial) - LAND_OFFSET
+  )
   return true
 }
 
@@ -626,7 +622,8 @@ export function DiffSurface({
     onCodeWidth,
   ])
 
-  const landingNonce = landing?.nonce
+  // Only a pending landing scrolls: a renderer rebuilt after it arrived leaves the desk where the person moved it.
+  const landingNonce = landing?.arrived ? undefined : landing?.nonce
   const landingRange = landing ? JSON.stringify(landing.range) : ""
   const landingScroll = landing?.scroll
   // Effect: scrolls the scroll container (an external system) once per landing, after the renderer has painted the target rows, then reports when the scroll has arrived.
@@ -638,13 +635,11 @@ export function DiffSurface({
     let cancelArrival: (() => void) | undefined
     const arrived = () => callbacks.current.onLanded?.(landingNonce)
     const tryScroll = () => {
-      const instance = instanceRef.current
       const host = hostRef.current
       attempts += 1
       if (
-        instance &&
         host &&
-        scrollToLine(instance, host, range, landingScroll)
+        scrollToLine(instanceRef, virtualizer, host, range, landingScroll)
       ) {
         cancelArrival = whenScrollSettles(host, arrived)
         return
@@ -658,7 +653,7 @@ export function DiffSurface({
       cancelAnimationFrame(frame)
       cancelArrival?.()
     }
-  }, [landingNonce, landingRange, landingScroll, attach])
+  }, [landingNonce, landingRange, landingScroll, attach, virtualizer])
 
   // A stable box before the renderer paints its rows (they render a frame
   // or more later, after highlighting): the page transition's snapshot and
