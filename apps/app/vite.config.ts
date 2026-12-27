@@ -28,8 +28,10 @@ const canvasFrame: Plugin = {
 	name: "ace-canvas-frame",
 	apply: "serve",
 	configureServer(server) {
+		// One build at a time; every request meanwhile takes its result.
+		let building: ReturnType<typeof build> | undefined;
 		server.middlewares.use("/canvas-frame.js", (_, response, next) => {
-			build({
+			building ??= build({
 				configFile: false,
 				root: import.meta.dirname,
 				logLevel: "warn",
@@ -38,7 +40,10 @@ const canvasFrame: Plugin = {
 					lib: { entry: "src/panels/canvas-frame.ts", formats: ["iife"], name: "CanvasFrame" },
 					write: false,
 				},
-			}).then((result) => {
+			}).finally(() => {
+				building = undefined;
+			});
+			building.then((result) => {
 				const [built] = [result].flat();
 				if (!built || !("output" in built)) return next();
 				response.setHeader("Content-Type", "text/javascript");
