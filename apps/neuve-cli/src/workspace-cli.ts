@@ -291,7 +291,7 @@ async function workspace(args: readonly string[]): Promise<number> {
   const environment = spawnEnvironment(storage, process.env);
   Object.assign(environment, aceSettings);
   // Git hook variables must not point either Records or Vite at the caller's index.
-  for (const key of Starter.GIT_LOCAL) delete environment[key];
+  Starter.clearGitLocal(environment);
   const webs = new ReviewWebs<Web>();
   const children = new Set<OwnedChild>();
   const abort = new AbortController();

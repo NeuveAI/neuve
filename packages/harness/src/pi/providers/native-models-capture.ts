@@ -5,39 +5,42 @@ import type {
   AssistantMessage,
   Model,
   Models,
-  ModelsApiStreamOptions,
   Context,
-  ModelsSimpleStreamOptions,
+  StreamOptions,
   ModelsRequestTransforms,
   ProviderHeaders,
   ProviderRequestOptions,
 } from "@earendil-works/pi-ai";
 import { normalizeContext } from "@earendil-works/pi-ai";
 import { observeTransport } from "@neuve/runtime/routing-store";
+import { isObject } from "./wire.ts";
 import { sdkContextSnapshot } from "../capture/retained-context.ts";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import type {
   ConversationId,
   HarnessSettings,
 } from "@earendil-works/pi-durable";
-import { CallCapture } from "./capture-write.ts";
+import { CallCapture, jsonCopy, type ModelEvent } from "./capture-write.ts";
+import { tokensOf } from "../capture/usage.ts";
 import { rememberEphemeralCredentials } from "../capture/safety.ts";
 import {
   CaptureFailed,
-  CapturedEvent,
   CaptureScope,
   Json,
   type ModelCapture,
-  type ModelCaptureEvent,
   type RequestBody,
 } from "../capture/types.ts";
 import {
   eventEvidence,
   historicalEvidence,
+  markExposed,
+  authenticated,
+  providerHeaders,
   type CredentialCapture,
 } from "./credential-evidence.ts";
 import {
   captureRouteFailure,
+  failedMessage,
   routeFailureDiagnostic,
   schedulerText,
   streamEndedNearContextLimit,
@@ -62,40 +65,6 @@ const injectableApis = new Set([
   "mistral-conversations",
   "pi-messages",
 ]);
-const jsonCopy = (value: unknown): Json =>
-  Json.parse(JSON.parse(JSON.stringify(value)));
-const authenticated = (headers: Headers) =>
-  [...headers].some(
-    ([name, value]) =>
-      /authorization|api[-_]?key|cookie/i.test(name) && value !== "",
-  );
-const providerHeaders = (headers: ProviderHeaders) => {
-  const result = new Headers();
-  for (const [name, value] of Object.entries(headers))
-    if (value !== null) result.set(name, value);
-  return result;
-};
-const failedMessage = (
-  model: Model<Api>,
-  message = "Native model capture is unavailable",
-): AssistantMessage => ({
-  role: "assistant",
-  content: [],
-  api: model.api,
-  provider: model.provider,
-  model: model.id,
-  usage: {
-    input: 0,
-    output: 0,
-    cacheRead: 0,
-    cacheWrite: 0,
-    totalTokens: 0,
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-  },
-  stopReason: "error",
-  errorMessage: message,
-  timestamp: Date.now(),
-});
 
 /** Decorates native Models operations without replacing providers, auth, catalogs or model metadata. */
 export const captureNativeModels = (
@@ -146,47 +115,19 @@ export const captureNativeModels = (
       throw error;
     };
     const capture = options.capture;
+    const expose = markExposed(capture, scope.runId);
     // A first keyless HTTP request creates no credential epoch. Any earlier epochs still apply.
     const mayHaveNoEpoch = () =>
       current?.writes.lostRegistration === true ||
       (current?.actualHttp === true && !current.guarded);
-    const checkedWrite = async (event: ModelCaptureEvent) => {
-      const evidence = eventEvidence(
-        jsonCopy(event),
-        current?.headers ?? assembledHeaders,
-      );
-      let data = evidence.data;
-      if (options.credentialInspection !== "ephemeral") {
-        data = (
-          await historicalEvidence(
-            data,
-            options.credentialInspection,
-            (epochs) => {
-              for (const callId of epochs)
-                capture({
-                  type: "credential.guard",
-                  scope: { runId: scope.runId },
-                  callId,
-                  status: "exposed",
-                });
-            },
-            undefined,
-            mayHaveNoEpoch(),
-          )
-        ).data;
-      }
-      const parsed = CapturedEvent.parse(data);
-      if (
-        parsed.type === "model.request" ||
-        parsed.type === "model.response" ||
-        parsed.type === "model.event" ||
-        parsed.type === "model.end"
-      )
-        await current?.writes.write(parsed, request.signal);
-      else throw new Error("Native capture identity changed");
-    };
-    const write = (event: ModelCaptureEvent) =>
-      checkedWrite(event).catch(failCapture);
+    const write = (event: ModelEvent) =>
+      current?.writes
+        .writeModel(event, current.headers, {
+          inspection: options.credentialInspection,
+          keyless: current.actualHttp && !current.guarded,
+          writeSignal: request.signal,
+        })
+        .catch(failCapture);
     const event = async (name: string, data: Json) => {
       if (current === undefined) return;
       await write({
@@ -325,16 +266,7 @@ export const captureNativeModels = (
                 ? {}
                 : {
                     sdkUsage: message.usage,
-                    usage: {
-                      input: message.usage.input,
-                      output: message.usage.output,
-                      cacheRead: message.usage.cacheRead,
-                      cacheWrite: message.usage.cacheWrite,
-                      ...(message.usage.reasoning === undefined
-                        ? {}
-                        : { reasoning: message.usage.reasoning }),
-                      totalTokens: message.usage.totalTokens,
-                    },
+                    usage: tokensOf(message.usage),
                   }),
             }),
         ...(failure === undefined && message?.errorMessage === undefined
@@ -408,11 +340,7 @@ export const captureNativeModels = (
         if (!current.actualHttp) return;
         const data = jsonCopy(value);
         const name =
-          data !== null &&
-          typeof data === "object" &&
-          !Array.isArray(data) &&
-          "type" in data &&
-          typeof data["type"] === "string"
+          isObject(data) && typeof data["type"] === "string"
             ? data["type"]
             : "native_provider_event";
         await event(name, data);
@@ -420,33 +348,23 @@ export const captureNativeModels = (
       async inspect(value: unknown) {
         await ensure();
         if (current === undefined) return;
-        const evidence = eventEvidence(jsonCopy(value), current.headers);
-        let exposed = evidence.bodyRedactions.length > 0;
-        if (options.credentialInspection !== "ephemeral")
-          await historicalEvidence(
-            jsonCopy(value),
-            options.credentialInspection,
-            (epochs) => {
-              exposed ||= epochs.length > 0;
-              for (const callId of epochs)
-                capture({
-                  type: "credential.guard",
-                  scope: { runId: scope.runId },
-                  callId,
-                  status: "exposed",
-                });
-            },
-            undefined,
-            mayHaveNoEpoch(),
-          );
-        if (exposed) {
-          if (current.guarded)
-            capture({
-              type: "credential.guard",
-              scope: { runId: scope.runId },
-              callId: current.id,
-              status: "exposed",
-            });
+        const data = jsonCopy(value);
+        const evidence = eventEvidence(data, current.headers);
+        const history =
+          options.credentialInspection === "ephemeral"
+            ? undefined
+            : await historicalEvidence(
+                data,
+                options.credentialInspection,
+                expose,
+                undefined,
+                mayHaveNoEpoch(),
+              );
+        if (
+          evidence.bodyRedactions.length > 0 ||
+          history?.exposedEpochs.length
+        ) {
+          if (current.guarded) expose([current.id]);
           throw new Error("Native model returned credential material");
         }
       },
@@ -476,56 +394,35 @@ export const captureNativeModels = (
     };
   };
 
-  const stream = <TApi extends Api>(
-    model: Model<TApi>,
-    context: Context,
-    request?: ModelsApiStreamOptions<TApi>,
-  ): AssistantMessageEventStream => {
-    const observer = observe<Model<Api>>(model, request, (id) =>
-      model.api === "openai-responses" || model.api === "anthropic-messages"
-        ? sdkContextSnapshot(id, model, normalizeContext(context))
-        : undefined,
-    );
-    return relay(
-      model,
-      observer,
-      () =>
-        defaults.stream<Api>(model, context, {
-          ...request,
-          ...observer,
-          onProviderStreamEvent: async (data, selected) => {
-            await observer.providerEvent(data);
-            await request?.onProviderStreamEvent?.(data, selected);
-          },
-        }),
-      context.messages,
-    );
-  };
-  const streamSimple = (
-    model: Model<Api>,
-    context: Parameters<Models["streamSimple"]>[1],
-    request: ModelsSimpleStreamOptions = {},
-  ) => {
-    const observer = observe<Model<Api>>(model, request, (id) =>
-      model.api === "openai-responses" || model.api === "anthropic-messages"
-        ? sdkContextSnapshot(id, model, normalizeContext(context))
-        : undefined,
-    );
-    return relay(
-      model,
-      observer,
-      () =>
-        defaults.streamSimple(model, context, {
-          ...request,
-          ...observer,
-          onProviderStreamEvent: async (data, selected) => {
-            await observer.providerEvent(data);
-            await request?.onProviderStreamEvent?.(data, selected);
-          },
-        }),
-      context.messages,
-    );
-  };
+  const wrapStream =
+    (method: "stream" | "streamSimple") =>
+    (
+      model: Model<Api>,
+      context: Context,
+      request: StreamOptions & ModelsRequestTransforms = {},
+    ) => {
+      const observer = observe<Model<Api>>(model, request, (id) =>
+        model.api === "openai-responses" || model.api === "anthropic-messages"
+          ? sdkContextSnapshot(id, model, normalizeContext(context))
+          : undefined,
+      );
+      return relay(
+        model,
+        observer,
+        () =>
+          defaults[method](model, context, {
+            ...request,
+            ...observer,
+            onProviderStreamEvent: async (data, selected) => {
+              await observer.providerEvent(data);
+              await request.onProviderStreamEvent?.(data, selected);
+            },
+          }),
+        context.messages,
+      );
+    };
+  const stream = wrapStream("stream");
+  const streamSimple = wrapStream("streamSimple");
   const relay = (
     model: Model<Api>,
     observer: ReturnType<typeof observe<Model<Api>>>,

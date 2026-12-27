@@ -1,5 +1,6 @@
 import { isolated, isolateLane } from "./isolate-lane.ts";
 import { resolve } from "node:path";
+import type { ParseArgsOptionsConfig } from "node:util";
 import {
   parseCliArgs,
   terminalSafe,
@@ -49,49 +50,54 @@ export const PROOF_HELP = `Usage:
               Count the range's records by kind and currency, for a unit owning --path or, until
               units exist, for the whole range; and the store's proof counts from review stats.`;
 
-const readStdin = async () => {
-  const chunks: Array<Uint8Array> = [];
-  for await (const chunk of Bun.stdin.stream()) chunks.push(chunk);
-  return new TextDecoder().decode(Buffer.concat(chunks));
-};
+const readOptions = {
+  path: { type: "string", multiple: true },
+  json: { type: "boolean" },
+  repo: { type: "string" },
+} as const;
 
-const recordCommand = async (args: ReadonlyArray<string>) => {
-  const { values, positionals } = parseCliArgs("neuve proof", {
-    args: [...args],
+const parseProof = <const T extends ParseArgsOptionsConfig>(
+  args: readonly string[],
+  options: T,
+) =>
+  parseCliArgs("neuve proof", {
+    args,
     allowPositionals: true,
     strict: true,
-    options: {
-      kind: { type: "string" },
-      claim: { type: "string" },
-      requirement: { type: "string" },
-      file: { type: "string" },
-      text: { type: "string" },
-      stdin: { type: "boolean" },
-      revision: { type: "string" },
-      "scope-item": { type: "string" },
-      "media-type": { type: "string" },
-      path: { type: "string", multiple: true },
-      session: { type: "string" },
-      json: { type: "boolean" },
-      repo: { type: "string" },
-    },
+    options,
   });
-  const text = values.stdin === true ? await readStdin() : values.text;
+
+const recordCommand = async (args: readonly string[]) => {
+  const { values, positionals } = parseProof(args, {
+    kind: { type: "string" },
+    claim: { type: "string" },
+    requirement: { type: "string" },
+    file: { type: "string" },
+    text: { type: "string" },
+    stdin: { type: "boolean" },
+    revision: { type: "string" },
+    "scope-item": { type: "string" },
+    "media-type": { type: "string" },
+    path: readOptions.path,
+    session: { type: "string" },
+    json: readOptions.json,
+    repo: readOptions.repo,
+  });
+  const text =
+    values.stdin === true
+      ? new TextDecoder().decode(await Bun.stdin.bytes())
+      : values.text;
   const parsed = ProofInput.safeParse({
     kind: values.kind,
     range: positionals[0],
-    ...(values.revision === undefined ? {} : { revision: values.revision }),
+    revision: values.revision,
     claim: values.claim,
     requirement: values.requirement,
-    ...(values["scope-item"] === undefined
-      ? {}
-      : { scopeItem: values["scope-item"] }),
-    ...(values.file === undefined ? {} : { file: resolve(values.file) }),
-    ...(text === undefined ? {} : { text }),
-    ...(values["media-type"] === undefined
-      ? {}
-      : { mediaType: values["media-type"] }),
-    ...(values.path === undefined ? {} : { ownedPaths: values.path }),
+    scopeItem: values["scope-item"],
+    file: values.file === undefined ? undefined : resolve(values.file),
+    text,
+    mediaType: values["media-type"],
+    ownedPaths: values.path,
   });
   if (!parsed.success) {
     throw usageFailure(
@@ -138,27 +144,61 @@ const formatList = (proofs: Proofs.RangeProofs) => {
   return lines.join("\n");
 };
 
-const listOptions = {
-  path: { type: "string", multiple: true },
-  json: { type: "boolean" },
-  repo: { type: "string" },
-} as const;
-
-const listCommand = async (args: ReadonlyArray<string>) => {
-  const { values, positionals } = parseCliArgs("neuve proof", {
-    args: [...args],
-    allowPositionals: true,
-    strict: true,
-    options: listOptions,
-  });
+const readCommand = async (
+  command: "list" | "reader" | "stats",
+  args: readonly string[],
+) => {
+  const request =
+    command === "reader"
+      ? {
+          command,
+          ...parseProof(args, {
+            id: { type: "string" },
+            page: { type: "string" },
+            path: readOptions.path,
+            repo: readOptions.repo,
+          }),
+        }
+      : { command, ...parseProof(args, readOptions) };
+  const { values, positionals } = request;
   const directory = resolve(values.repo ?? process.cwd());
-  const proofs = await execute(
+  const output = await execute(
     withProjectStore(directory, "read", (location, repository) =>
       Effect.gen(function* () {
-        const range = yield* Proofs.resolveRange(
+        const query = {
           repository,
-          positionals[0] ?? "",
-        );
+          range: yield* Proofs.resolveRange(repository, positionals[0] ?? ""),
+          ownedPaths: values.path,
+        };
+        if (request.command === "reader") {
+          const { id, page } = request.values;
+          const options = {
+            ...query,
+            services: yield* Effect.context<SqlClient | Blobs.BlobStore>(),
+          };
+          const input = page === undefined ? {} : { page: Number(page) };
+          const outcome =
+            id === undefined
+              ? yield* ProofTools.proofsTool(options).handle(input)
+              : yield* ProofTools.proofTool(options).handle({ id, ...input });
+          return terminalSafe(outcome.text);
+        }
+        const { json } = request.values;
+        if (request.command === "stats") {
+          const range = yield* ReviewStats.rangeProofStats(query);
+          const { proofs: store } = yield* ReviewStats.reviewStats({
+            units: yield* PublishedPackets.recordUnits(),
+          });
+          if (json) return JSON.stringify({ range, store }, null, 2);
+          const { currency } = range;
+          return [
+            `${range.range.baseRef}..${range.range.headOid.slice(0, 12)}: ${range.records} record(s), ${range.byKind.map((row) => `${row.kind} ${row.records}`).join(", ") || "none"}`,
+            currency === null
+              ? "currency: not checked (the range changes no files)"
+              : `currency, ${range.unit === "whole-range" ? "for the whole range as one unit (no units yet)" : "for the given paths"}: ${currency.current} current, ${currency.stale} stale (${currency.changedAfter} changed after, ${currency.notInHistory} not in the head's history, ${currency.unknownRevision} unknown commit)`,
+            `store: ${store.byKind.map((row) => `${row.kind} ${row.records}`).join(", ") || "no records"}; ${store.recorders} recorder(s); requirement coverage in current assessments: ${store.coverage.map((row) => `${row.coverage} ${row.requirements}`).join(", ") || "none assessed"}`,
+          ].join("\n");
+        }
         let actorIds: string[] | undefined;
         if (isolated) {
           const caller = yield* Caller.resolveCaller(location);
@@ -177,109 +217,12 @@ const listCommand = async (args: ReadonlyArray<string>) => {
             ),
           ];
         }
-        return yield* Proofs.list({
-          repository,
-          range,
-          actorIds,
-          ownedPaths: values.path,
-        });
+        const proofs = yield* Proofs.list({ ...query, actorIds });
+        return json ? JSON.stringify(proofs, null, 2) : formatList(proofs);
       }).pipe(Effect.provide(Blobs.layer(location))),
     ),
   );
-  await write(
-    values.json === true ? JSON.stringify(proofs, null, 2) : formatList(proofs),
-  );
-  return 0;
-};
-
-const readerCommand = async (args: ReadonlyArray<string>) => {
-  const { values, positionals } = parseCliArgs("neuve proof", {
-    args: [...args],
-    allowPositionals: true,
-    strict: true,
-    options: {
-      id: { type: "string" },
-      page: { type: "string" },
-      path: { type: "string", multiple: true },
-      repo: { type: "string" },
-    },
-  });
-  const directory = resolve(values.repo ?? process.cwd());
-  const page = values.page === undefined ? undefined : Number(values.page);
-  const text = await execute(
-    withProjectStore(directory, "read", (location, repository) =>
-      Effect.gen(function* () {
-        const range = yield* Proofs.resolveRange(
-          repository,
-          positionals[0] ?? "",
-        );
-        const services = yield* Effect.context<SqlClient | Blobs.BlobStore>();
-        const options = {
-          repository,
-          range,
-          ownedPaths: values.path,
-          services,
-        };
-        const outcome =
-          values.id === undefined
-            ? yield* ProofTools.proofsTool(options).handle(
-                page === undefined ? {} : { page },
-              )
-            : yield* ProofTools.proofTool(options).handle({
-                id: values.id,
-                ...(page === undefined ? {} : { page }),
-              });
-        return outcome.text;
-      }).pipe(Effect.provide(Blobs.layer(location))),
-    ),
-  );
-  await write(terminalSafe(text));
-  return 0;
-};
-
-const statsCommand = async (args: ReadonlyArray<string>) => {
-  const { values, positionals } = parseCliArgs("neuve proof", {
-    args: [...args],
-    allowPositionals: true,
-    strict: true,
-    options: listOptions,
-  });
-  const directory = resolve(values.repo ?? process.cwd());
-  const stats = await execute(
-    withProjectStore(directory, "read", (location, repository) =>
-      Effect.gen(function* () {
-        const range = yield* Proofs.resolveRange(
-          repository,
-          positionals[0] ?? "",
-        );
-        const forRange = yield* ReviewStats.rangeProofStats({
-          repository,
-          range,
-          ownedPaths: values.path,
-        });
-        // Coverage over every cycle's packet of record only, as `neuve review stats` counts.
-        const store = yield* ReviewStats.reviewStats({
-          units: yield* PublishedPackets.recordUnits(),
-        });
-        return { range: forRange, store: store.proofs };
-      }).pipe(Effect.provide(Blobs.layer(location))),
-    ),
-  );
-  if (values.json === true) {
-    await write(JSON.stringify(stats, null, 2));
-    return 0;
-  }
-  const { range, store } = stats;
-  const currency = range.currency;
-  await write(
-    [
-      `${range.range.baseRef}..${range.range.headOid.slice(0, 12)}: ${range.records} record(s), ${range.byKind.map((row) => `${row.kind} ${row.records}`).join(", ") || "none"}`,
-      currency === null
-        ? "currency: not checked (the range changes no files)"
-        : `currency, ${range.unit === "whole-range" ? "for the whole range as one unit (no units yet)" : "for the given paths"}: ${currency.current} current, ${currency.stale} stale (${currency.changedAfter} changed after, ${currency.notInHistory} not in the head's history, ${currency.unknownRevision} unknown commit)`,
-      `store: ${store.byKind.map((row) => `${row.kind} ${row.records}`).join(", ") || "no records"}; ${store.recorders} recorder(s); requirement coverage in current assessments: ${store.coverage.map((row) => `${row.coverage} ${row.requirements}`).join(", ") || "none assessed"}`,
-    ].join("\n"),
-  );
+  await write(output);
   return 0;
 };
 
@@ -289,11 +232,9 @@ export const runProofCli = async (args: readonly string[]): Promise<number> => {
     case "record":
       return recordCommand(rest);
     case "list":
-      return listCommand(rest);
     case "reader":
-      return readerCommand(rest);
     case "stats":
-      return statsCommand(rest);
+      return readCommand(command, rest);
     case "--help":
     case "help":
     case undefined:

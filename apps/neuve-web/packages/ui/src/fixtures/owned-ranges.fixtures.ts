@@ -4,7 +4,7 @@ import { crowdedRangedFileFor } from "@workspace/ui/fixtures/crowded-ranges.fixt
 import type { DiffFile, ReviewDeskData } from "@workspace/ui/neuve/types"
 
 /**
- * Round 3 diff fixtures (Sticky.dc.html, Ranges.dc.html): a file reviewed
+ * Diff fixtures (Sticky.dc.html, Ranges.dc.html): a file reviewed
  * by owned ranges with unchanged gaps and a sibling unit's lines, plus two
  * whole files, enough to scroll past sticky headers. Controlled UI data; no
  * retained batch or review authority.

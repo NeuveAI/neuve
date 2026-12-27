@@ -1,6 +1,6 @@
 import { basename, isAbsolute, relative, sep } from "node:path";
 import { setPriority, tmpdir } from "node:os";
-import { Clock, Data, Effect, Option } from "effect";
+import { Array as Arr, Clock, Data, Effect, Option } from "effect";
 import { FileSystem } from "effect/FileSystem";
 import { SqlClient } from "effect/sql/SqlClient";
 import {
@@ -17,19 +17,15 @@ import {
 } from "@neuve/records-schema";
 import { BlobStore, type PromoteResult } from "./blobs.ts";
 import { resolveCaller, type CallerResolution } from "./caller.ts";
+import { callerTurn, type LinkedCaller } from "./caller-turn.ts";
 import { canonicalJson, sha256Hex } from "./canonical.ts";
 import { decodeEnvelope } from "./codec.ts";
 import * as Conditions from "./conditions.ts";
 import { CorruptRecord } from "./errors.ts";
-import {
-  ACE_CHANNEL_HARNESS,
-  agentRegistration,
-  baseAlias,
-} from "./identity.ts";
+import { type agentRegistration, baseAlias } from "./identity.ts";
 import { mintUlid } from "./ids.ts";
 import type { StoreLocation } from "./location.ts";
 import * as Log from "./log.ts";
-import { readSession, readSubagent } from "./sessions.ts";
 import { assertCompatible } from "./store.ts";
 
 /**
@@ -726,7 +722,7 @@ export const record = (request: RecordRequest) =>
 const storeProof = (
   request: RecordRequest,
   prepared: Effect.Success<ReturnType<typeof prepareProof>>,
-  registration?: ReturnType<typeof agentRegistration>,
+  registration: ReadonlyArray<ReturnType<typeof agentRegistration>> = [],
 ) =>
   Effect.gen(function* () {
     const { input } = request;
@@ -766,7 +762,7 @@ const storeProof = (
       }),
     );
     const appended = (yield* Log.append([
-      ...(registration === undefined ? [] : [registration]),
+      ...registration,
       {
         id: mintUlid(),
         kind: "proof.recorded@1",
@@ -901,11 +897,11 @@ const assertNamedCondition = (
  */
 export type CallerRecordResult =
   | (RecordResult & {
-      readonly caller: Extract<CallerResolution, { _tag: "Linked" }>;
+      readonly caller: LinkedCaller;
     })
   | {
       readonly status: "unlinked";
-      readonly caller: Exclude<CallerResolution, { _tag: "Linked" }>;
+      readonly caller: Exclude<CallerResolution, LinkedCaller>;
       readonly problems?: string;
     };
 
@@ -949,30 +945,20 @@ export const recordAsCaller = (
       headOid: ready.range.headOid,
       branch: options.lane?.branch,
     });
-    const open =
-      caller.subagentId === undefined
-        ? yield* readSession(location, caller.harness, caller.sessionId)
-        : yield* readSubagent(
-            location,
-            caller.harness,
-            caller.sessionId,
-            caller.subagentId,
-          );
+    const { turnKey, registration } = yield* callerTurn(location, caller);
     const result = yield* storeProof(
       {
         repository: options.repository,
         actorId: caller.actorId,
         sessionId: caller.sessionId,
-        turnKey: open?.turnKey,
+        turnKey,
         cycleId: options.cycleId,
         input: options.input,
         lane: options.lane,
         mask: options.mask,
       },
       ready,
-      caller.harness === ACE_CHANNEL_HARNESS
-        ? agentRegistration(caller)
-        : undefined,
+      registration,
     );
     return { ...result, caller } satisfies CallerRecordResult;
   });
@@ -1084,21 +1070,17 @@ const viewOf = (row: Row) =>
     } satisfies ProofRecordView;
   });
 
-const SELECT = `SELECT e.seq, e.recorded_at, e.envelope, a.alias, a.harness, a.subagent_id,
-    a.agent_type, b.retention, b.pruned_at
-  FROM projection_proofs p JOIN events e ON e.id = p.event_id
-  LEFT JOIN projection_actors a ON a.actor_id = p.actor_id
-  LEFT JOIN blobs b ON b.hash = p.artefact_hash`;
-
 const readViews = (sql: SqlClient, ids: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const records = new Map<string, ProofRecordView>();
-    for (let index = 0; index < ids.length; index += 500) {
-      const page = ids.slice(index, index + 500);
-      const rows = yield* sql.unsafe<Row>(
-        `${SELECT} WHERE p.event_id IN (${page.map(() => "?").join(", ")})`,
-        page,
-      );
+    for (const page of Arr.chunksOf(ids, 500)) {
+      const rows = yield* sql<Row>`
+        SELECT e.seq, e.recorded_at, e.envelope, a.alias, a.harness, a.subagent_id,
+          a.agent_type, b.retention, b.pruned_at
+        FROM projection_proofs p JOIN events e ON e.id = p.event_id
+        LEFT JOIN projection_actors a ON a.actor_id = p.actor_id
+        LEFT JOIN blobs b ON b.hash = p.artefact_hash
+        WHERE ${sql.in("p.event_id", page)}`;
       for (const row of rows) {
         const view = yield* viewOf(row);
         records.set(view.id, view);
@@ -1171,8 +1153,7 @@ export const list = (options: {
       eventId: string;
     }>`SELECT event_id FROM projection_proofs WHERE base_oid = ${range.baseOid} ${actors}`;
     for (const row of sameBase) ids.add(row.eventId);
-    for (let index = 0; index < commits.length; index += 500) {
-      const page = commits.slice(index, index + 500);
+    for (const page of Arr.chunksOf(commits, 500)) {
       const rows = yield* sql<{
         eventId: string;
       }>`SELECT event_id FROM projection_proofs WHERE ${sql.in("revision", page)} ${actors}`;

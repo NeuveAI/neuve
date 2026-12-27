@@ -427,7 +427,7 @@ const precomputeSpec = (
     head: `git-commit:${range.headOid}`,
     cycle: `cycle:${cycleId}`,
   },
-  config: frontSettings(settings) as never,
+  config: frontSettings(settings),
 });
 
 interface ScopeEnvironment {
@@ -841,15 +841,11 @@ export const agentStageSpec = (
     readonly agent: string;
     readonly retries?: number | undefined;
   },
-  options: {
-    readonly op: string;
-    readonly opVersion: number;
-    readonly inputs: Record<string, unknown>;
-  },
+  options: Pick<Computations.ComputationSpec, "op" | "opVersion" | "inputs">,
 ): Computations.ComputationSpec => ({
   op: options.op,
   opVersion: options.opVersion,
-  inputs: options.inputs as never,
+  inputs: options.inputs,
   config: {
     contextCeiling: config.budgets.contextCeiling,
     turnLimit: spec.turnLimit,

@@ -1,8 +1,8 @@
+import { sha256Hex } from "@neuve/records-core/canonical";
 import type { OutlineSource } from "./graph-outline.ts";
 import { repositoryOwner } from "./budget/owner.ts";
 import { cpuWork } from "./budget/cpu.ts";
 import { METRICS } from "./telemetry.ts";
-import { createHash } from "node:crypto";
 import { Effect, Metric } from "effect";
 import { z } from "zod";
 import { gitWithInput } from "./git.ts";
@@ -87,9 +87,6 @@ export const HunkRecord = z.strictObject({
 });
 export type HunkRecord = z.infer<typeof HunkRecord>;
 
-const sha256 = (text: string) =>
-  createHash("sha256").update(text).digest("hex");
-
 /** Git's three context lines, excluding only the coordinate header. */
 export const hunkContentKey = (hunk: {
   readonly path: string;
@@ -100,7 +97,7 @@ export const hunkContentKey = (hunk: {
   readonly oldMode?: string | null;
   readonly newMode?: string | null;
 }) =>
-  sha256(
+  sha256Hex(
     JSON.stringify([
       hunk.path,
       hunk.text.replace(/^@@[^\n]*(?:\n|$)/, ""),
@@ -116,7 +113,7 @@ export const hunkContentKey = (hunk: {
   );
 
 const hunkIdOf = (file: DiffFile, text: string) =>
-  `h${sha256(`${file.oldPath ?? ""}\0${file.newPath ?? ""}\0${text}`).slice(0, 15)}`;
+  `h${sha256Hex(`${file.oldPath ?? ""}\0${file.newPath ?? ""}\0${text}`).slice(0, 15)}`;
 
 /** The enclosing symbols or section of lines [start, end] of a blob's chunks. */
 const enclosingOf = (
@@ -191,7 +188,7 @@ const queryOf = (
     symbols,
     droppedLines: endLine - startLine + 1 - kept.length,
     text,
-    sha256: sha256(text),
+    sha256: sha256Hex(text),
   };
 };
 
@@ -229,7 +226,7 @@ export const rawHunks = (
         added: 0,
         deleted: 0,
         text,
-        textSha256: sha256(text),
+        textSha256: sha256Hex(text),
         enclosing: null,
         query: null,
       });
@@ -249,7 +246,7 @@ export const rawHunks = (
         added: hunk.added,
         deleted: hunk.deleted,
         text: hunk.text,
-        textSha256: sha256(hunk.text),
+        textSha256: sha256Hex(hunk.text),
         enclosing: null,
         query: null,
       });

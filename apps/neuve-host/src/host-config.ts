@@ -153,7 +153,7 @@ export function configure(value: unknown): HostConfig {
 	configureRuntime({workerCloseTimeoutMs: parsed.data.workerCloseTimeoutMs});
 	const { ACE_CONFIG_HOME: settings, ACE_KEYCHAIN_SERVICE: keychain } = workspaceSettingsEnvironment(parsed.data.home, parsed.data.environment);
 	Object.assign(ace, { app: parsed.data.app || originalApp, settings, keychain, home: parsed.data.home, user: parsed.data.user, port: parsed.data.port, webPort: parsed.data.webPort ?? originalWebPort, worker: parsed.data.worker });
-	for (const name of Starter.GIT_LOCAL) delete process.env[name];
+	Starter.clearGitLocal(process.env);
 	delete process.env[Identity.ACE_CHAT_VARIABLE];
 	process.env[CONFIG_VARIABLE] = JSON.stringify({...parsed.data, environment: publicEnvironment(parsed.data.environment)});
 	process.env.ACE_HOME = parsed.data.home;

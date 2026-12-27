@@ -4,24 +4,31 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
-// Private logs must keep operation names, Plan exits and plugin calls observable while dropping payloads.
-test("operational files exclude payload families and stay private on create, reopen and rotation", async () => {
+const source = (name: string) => JSON.stringify(join(import.meta.dir, "../src", `${name}.ts`));
+
+// A worker opens both logs. Only the private log must drop payloads, including after rotation.
+test("the host keeps its own fields while operational files stay private on create, reopen and rotation", async () => {
 	if (!process.env.TMPDIR)
 		throw new Error("Set TMPDIR to the external temporary directory");
 	const root = await mkdtemp(join(tmpdir(), "host-log-"));
 	try {
 		const approvedPlanId = "synthetic-approved-plan";
 		const script = `
+import { mock } from "bun:test";
 import { chmodSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { config } from ${JSON.stringify(fileURLToPath(new URL("../src/host-config.ts", import.meta.url)))};
-import { log, open } from ${JSON.stringify(fileURLToPath(new URL("../src/private-log.ts", import.meta.url)))};
+import { config } from ${source("host-config")};
+import { log, open } from ${source("private-log")};
 config.home = ${JSON.stringify(root)};
 config.environment = { NEUVE_HOST_DEBUG: "1" };
 const secret = "synthetic-operational-payload";
 const path = config.home + "/logs/probe.jsonl";
 open("probe");
+mock.module(${source("catalog")}, () => ({ home: config.home }));
+const host = await import(${source("log")});
+host.open("host", { channel: "local" });
+host.log("debug", "host.hidden");
+process.env.ACE_DEBUG = "1";
 log("info", "probe.payload", { args: { command: secret }, prompt: secret, content: secret, result: secret, error: secret, stack: secret, cause: { error: secret }, call: secret, tool: secret, model: { provider: secret, modelId: secret }, requestId: secret, author: secret, trace: secret, channel: secret, name: secret, project: secret, url: secret, reason: secret, op: secret, provider: secret, unknown: secret, constructor: secret, usage: { input: 7, output: 2, cost: { total: 1 } }, chat: 3, task: 4, ms: 5, failed: true });
 log("info", "plan.mode.exited", { chat: 3, previousChatMode: "plan", chatMode: "ace", approvedPlanId: ${JSON.stringify(approvedPlanId)}, text: secret });
 log("info", "plugin.connected", { plugin: "linear", server: "linear", tools: 2 });
@@ -38,6 +45,7 @@ for (const op of ["plan-comment", "plan-comment-reply", "plan-comment-edit", "pl
 	log("info", "request", { op, text: secret });
 }
 log("info", "tool.start", { tool: "plan_comment_answer", args: { text: secret } });
+host.log("debug", "host.visible", { detail: "recorded" });
 modes.push(statSync(path).mode & 0o777, statSync(path.replace(".jsonl", ".1.jsonl")).mode & 0o777);
 writeFileSync(config.home + "/receipt.json", JSON.stringify({ modes, dir: statSync(config.home + "/logs").mode & 0o777, contains: bytes.includes(secret), records: bytes.trim().split("\\n").map(JSON.parse), rotated: readFileSync(path, "utf8").trim().split("\\n").map(JSON.parse) }));
 `;
@@ -56,6 +64,11 @@ writeFileSync(config.home + "/receipt.json", JSON.stringify({ modes, dir: statSy
 		);
 		expect(child.stderr.toString()).toBe("");
 		expect(child.exitCode).toBe(0);
+		const host = await readFile(join(root, "logs", "host.jsonl"), "utf8");
+		expect(host.trim().split("\n").map(line => JSON.parse(line))).toMatchObject([
+			{ event: "host.visible", proc: "host", channel: "local", detail: "recorded" },
+			{ event: "process.exit", code: 0 },
+		]);
 		const receipt = JSON.parse(
 			await readFile(join(root, "receipt.json"), "utf8"),
 		);

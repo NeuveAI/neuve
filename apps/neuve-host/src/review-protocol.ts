@@ -1,34 +1,20 @@
-import { ReviewRangeSchema, ReviewRefusalError, ReviewRefusalSchema } from "@ace/channel/review-protocol";
+import {
+	PreparedReviewSchema as ChannelPreparedReview,
+	ReviewRangeSchema,
+	ReviewRefusalError,
+	ReviewRefusalSchema,
+	ReviewSnapshotSchema as ChannelSnapshot,
+	ReviewTargetSchema,
+} from "@ace/channel/review-protocol";
+import { ExternalReviewSourceSchema, GitOid, ReviewOriginSchema, Ulid } from "@neuve/records-schema";
 import { z } from "zod";
 import { githubRef } from "./external-ref";
-import { ExternalRefSchema } from "@ace/channel/external-ref";
-import { ExternalReviewSourceSchema, GitOid, ReviewOriginSchema, Ulid } from "@neuve/records-schema";
 
-export const ReviewTargetSchema = z.discriminatedUnion("kind", [
-	z.strictObject({
-		kind: z.literal("project-branch"),
-		against: z.string().min(1).max(1000).optional(),
-	}),
-	z.strictObject({ kind: z.literal("lane") }),
-	z.strictObject({
-		kind: z.literal("pull-request"),
-		repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
-		number: z.int().positive(),
-		expectedHead: GitOid.optional(),
-	}),
-]);
-export type ReviewTarget = z.infer<typeof ReviewTargetSchema>;
-export const ReviewSnapshotSchema = z.strictObject({
-	chat: z.int().nonnegative(),
-	sourceBranch: z.string().min(1).optional(),
-	lane: z
-		.strictObject({
-			name: z.string().min(1),
-			path: z.string().min(1),
-			base: z.string().min(1),
-		})
-		.nullable(),
-	items: z.array(ExternalRefSchema.transform((value) => githubRef(value))).max(16),
+export { ReviewTargetSchema, type ReviewTarget } from "@ace/channel/review-protocol";
+
+/** The channel preserves opaque provider references. Only the host decodes them. */
+export const ReviewSnapshotSchema = ChannelSnapshot.extend({
+	items: ChannelSnapshot.shape.items.transform(items => items.map(githubRef)),
 });
 export type ReviewSnapshot = z.infer<typeof ReviewSnapshotSchema>;
 
@@ -49,11 +35,9 @@ export const NativeHandoffSchema = z.strictObject({
 });
 export type NativeHandoff = z.infer<typeof NativeHandoffSchema>;
 
-export const PreparedReviewSchema = z.strictObject({
+export const PreparedReviewSchema = ChannelPreparedReview.extend({
 	requestId: Ulid,
-	target: ReviewTargetSchema,
 	handoff: NativeHandoffSchema,
-	config: z.json(),
 });
 export type PreparedReview = z.infer<typeof PreparedReviewSchema>;
 export const ReviewSubmissionSchema = PreparedReviewSchema.extend({ notify: z.boolean().optional() });
@@ -74,12 +58,8 @@ export type ReviewStatusQuery = z.infer<typeof ReviewStatusQuerySchema>;
 const ReviewPendingSchema = z.strictObject({ batches: z.int().nonnegative(), sections: z.int().nonnegative() });
 export const NativeReviewResultSchema = z.discriminatedUnion("kind", [
 	ReviewFailureSchema,
-	z.strictObject({
+	ReviewStatusQuerySchema.extend({
 		kind: z.literal("review"),
-		request: Ulid,
-		reference: Ulid,
-		job: z.int().positive(),
-		run: Ulid,
 		base: GitOid,
 		head: GitOid,
 		url: z.url().refine((value) => {

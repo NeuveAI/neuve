@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256Hex } from "@neuve/records-core/canonical";
 import { Heap } from "./queue.ts";
 import { z } from "zod";
 
@@ -16,7 +16,7 @@ const OWNER_LENGTH = 128;
 export const budgetOwner = (owner: string) => {
   if (owner.length <= OWNER_LENGTH) return owner;
   const tail = Array.from(owner).slice(-40).join(""),
-    hash = createHash("sha256").update(owner).digest("hex").slice(0, 32);
+    hash = sha256Hex(owner).slice(0, 32);
   return `…${tail}#${hash}`;
 };
 

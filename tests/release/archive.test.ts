@@ -354,8 +354,9 @@ describe.skipIf(!available)("the native release archive", () => {
     expect(
       fullLicences(await readFile(join(diffs, "LICENSE.md"), "utf8")),
     ).toContain("Apache-2.0");
-    expect(await readFile(join(diffs, "NOTICE.md"), "utf8")).toContain(
-      "are distributed under\nthe same Apache-2.0 license.",
+    const notice = await readFile(join(diffs, "NOTICE.md"), "utf8");
+    expect(notice.replace(/\s+/g, " ")).toContain(
+      "are distributed under the same Apache-2.0 license.",
     );
     const bun = join(notices, "bundled/bun");
     expect(

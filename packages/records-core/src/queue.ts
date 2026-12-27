@@ -31,7 +31,7 @@ import {
   TranscriptCapturePayload,
   WorkerProbePayload,
   type JobKind,
-  type JobState,
+  JobState,
 } from "@neuve/records-schema";
 import { canonicalJson } from "./canonical.ts";
 import {
@@ -459,6 +459,18 @@ export const newerJob = (
         AND NOT ${sql.in("kind", KNOWN_JOB_KINDS)}`;
     return Option.fromNullishOr(row);
   });
+
+/** Inspect one job by ID. Unknown kinds expose only their ID, kind and state. */
+export const inspectAny = Effect.fnUntraced(function* (seq: number) {
+  const job = yield* (yield* JobQueue).inspect(seq);
+  if (Option.isSome(job)) return job.value;
+  const other = Option.getOrUndefined(yield* newerJob({ seq }));
+  if (other === undefined) return undefined;
+  const state = JobState.safeParse(other.state);
+  return isRetiredJobKind(other.kind) && state.success
+    ? { ...other, retired: true as const, state: state.data }
+    : { ...other, retired: false as const };
+});
 
 /** The jobs of retired kinds in these states, by sequence; `drop` ends one. */
 export const retiredJobs = (states: ReadonlyArray<JobState>) =>

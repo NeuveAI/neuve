@@ -1,6 +1,6 @@
 import { safeRead } from "@neuve/records-schema";
 import { readData } from "@neuve/records-core";
-import { Clock, Data, Effect, Option } from "effect";
+import { Clock, Data, Effect, Option, Result } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import {
   Blobs,
@@ -15,8 +15,10 @@ import {
 import {
   Citation,
   GapKind,
+  canCiteEvent,
   OwnedRange,
   type Range,
+  type RecordEventKind,
 } from "@neuve/records-schema";
 import {
   AssembledBatch,
@@ -169,8 +171,6 @@ export const clipText = (text: string, max: number, fallback = "-") => {
   return trimmed === "" ? fallback : trimmed;
 };
 
-const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
-
 const readOutput = <O>(key: string, parse: (value: unknown) => O) =>
   Effect.gen(function* () {
     const store = yield* Computations.ComputationStore;
@@ -226,7 +226,7 @@ interface Gap {
 }
 
 /** What one Records event is, as a reader names it, for a disclosure about it. */
-const EVENT_WORDS: Readonly<Record<string, string>> = {
+const EVENT_WORDS: Partial<Record<PublicationKind, string>> = {
   "batch.recorded@1": "the batch's record",
   "unit.recorded@2": "a unit",
   "context.referenced@2": "a context reference",
@@ -234,6 +234,13 @@ const EVENT_WORDS: Readonly<Record<string, string>> = {
   "delivery.recorded@1": "a briefing or review stop",
   "comment.recorded@2": "a review comment",
   "disposition.recorded@2": "an agent review decision",
+  "unit.recorded@3": "a unit",
+  "lineage.recorded@1": "how a unit relates to earlier reviews",
+  "assessment.recorded@4": "a unit's assessment",
+  "comment.recorded@3": "a review comment",
+  "comment.carried@1": "a comment carried from an earlier review",
+  "disposition.carried@1": "a person's decision carried from an earlier review",
+  "gap.disclosed@1": "a note on what this review can't show",
 };
 
 /** How a reference no Records provenance fits is named for the reader: its source's title or path. */
@@ -435,17 +442,26 @@ export interface PublishSummary {
 }
 
 /** Event classes: the 16-bit sequence of a new event's ID, so a unit's assessment sorts before its disposition. */
-const CLASS: Readonly<Record<string, number>> = {
+export const EVENT_ORDER = {
   "batch.recorded@1": 1,
   "unit.recorded@2": 2,
+  "unit.recorded@3": 2,
   "context.referenced@2": 3,
   "assessment.recorded@3": 4,
+  "assessment.recorded@4": 4,
   "delivery.recorded@1": 5,
   "comment.recorded@2": 6,
+  "comment.recorded@3": 6,
+  "comment.carried@1": 6,
   "disposition.recorded@2": 7,
+  "disposition.carried@1": 7,
   "gap.disclosed@1": 8,
   "packet.published@1": 9,
-};
+  "packet.published@2": 9,
+  "lineage.recorded@1": 10,
+} satisfies Partial<Record<RecordEventKind, number>>;
+
+type PublicationKind = keyof typeof EVENT_ORDER;
 
 /** One event of the packet as the manifest lists it: its stable position, its key and its stored ID. */
 interface ManifestEvent {
@@ -473,39 +489,75 @@ const keyedIds = (prefix: string) =>
     return rows;
   });
 
+/** Generations of the same request share the first start time and actor session. */
+const sessionOf = (ctx: PublishContext) =>
+  `review:${ctx.cycleId}:${ctx.runKey}`;
+
+export const publicationStart = Effect.fnUntraced(function* (
+  ctx: PublishContext,
+) {
+  const started = yield* Clock.currentTimeMillis;
+  const occurredAt = new Date(started).toISOString();
+  if (ctx.startedAt > started + 60_000)
+    return yield* new PublishClockRefused({
+      message: `the run's start ${new Date(ctx.startedAt).toISOString()} is more than a minute ahead of this clock`,
+      retryable: false,
+    });
+  const store = yield* Computations.ComputationStore;
+  const epochRead = yield* store.run(
+    {
+      op: "harness.publish-epoch",
+      opVersion: 1,
+      inputs: { cycle: ctx.cycleId, runKey: ctx.runKey },
+    },
+    Effect.succeed({
+      bytes: new TextEncoder().encode(JSON.stringify({ at: ctx.startedAt })),
+      mediaType: "application/json",
+    }),
+  );
+  const epoch = (
+    JSON.parse(new TextDecoder().decode(epochRead.output)) as { at: number }
+  ).at;
+  const session = sessionOf(ctx);
+  const register = Effect.suspend(() =>
+    appendTelemetry(ctx.log, [
+      harnessRegistration(session, "link", occurredAt),
+      harnessRegistration(session, "publish", occurredAt),
+    ]),
+  );
+  return { store, epoch, occurredAt, register };
+});
+
+/** Keep each recorded event's ID on replay, and each entity's ID across generations. */
+export const publicationKeys = Effect.fnUntraced(function* (
+  ctx: PublishContext,
+  epoch: number,
+) {
+  const session = sessionOf(ctx);
+  const namespace = `${session}:`;
+  const entityId = (key: string) =>
+    stableUlid(epoch, 0, `${namespace}entity:${key}`);
+  const held = new Map<string, string>();
+  for (const row of yield* keyedIds(namespace)) held.set(row.key, row.id);
+  const link = harnessActor(session, "link");
+  const actors = {
+    assemble: link,
+    dispose: link,
+    publish: harnessActor(session, "publish"),
+  };
+  return { actors, namespace, held, entityId };
+});
+
 export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
   Effect.gen(function* () {
-    const started = yield* Clock.currentTimeMillis;
-    const occurredAt = new Date(started).toISOString();
-    if (ctx.startedAt > started + 60_000)
-      return yield* new PublishClockRefused({
-        message: `the run's start ${new Date(ctx.startedAt).toISOString()} is more than a minute ahead of this clock`,
-        retryable: false,
-      });
     const run = ctx.runId;
-    // Positions are the cycle and the run's computation key, never the run: a later
-    // generation of the same request (after a timeout) appends only what the earlier packet
-    // lacks, under the same batch and unit IDs, so a cycle never holds two sets of units.
-    const namespace = `review:${ctx.cycleId}:${ctx.runKey}:`;
-    const store = yield* Computations.ComputationStore;
-    const epochRead = yield* store.run(
-      {
-        op: "harness.publish-epoch",
-        opVersion: 1,
-        inputs: { cycle: ctx.cycleId, runKey: ctx.runKey },
-      },
-      Effect.succeed({
-        bytes: new TextEncoder().encode(JSON.stringify({ at: ctx.startedAt })),
-        mediaType: "application/json",
-      }),
+    const { store, epoch, occurredAt, register } = yield* publicationStart(ctx);
+    const { actors, namespace, held, entityId } = yield* publicationKeys(
+      ctx,
+      epoch,
     );
-    const epoch = (
-      JSON.parse(new TextDecoder().decode(epochRead.output)) as { at: number }
-    ).at;
-    const entityId = (key: string) =>
-      stableUlid(epoch, 0, `${namespace}entity:${key}`);
-    const held = new Map<string, string>();
-    for (const row of yield* keyedIds(namespace)) held.set(row.key, row.id);
+    yield* register;
+
     // What this run mints carries its start in the ID's time (`stableUlid`); what it reuses keeps
     // the ID an earlier generation minted.
     const thisRun = stableUlid(ctx.startedAt, 0, "").slice(0, 10);
@@ -544,44 +596,20 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
           ? spec.inputs.dispose
           : undefined;
       });
-    /** The newest event Records holds at a position, under any content. */
-    const latestAt = (base: string) => {
+    /** Latest version at a position, optionally before a specific event. */
+    const latestAt = (base: string, before?: { key: string; id: string }) => {
+      const prefix = namespace + base;
       let found: { key: string; id: string } | undefined;
       for (const [key, id] of held)
         if (
-          (key === `${namespace}${base}` ||
-            key.startsWith(`${namespace}${base}#`)) &&
-          (found === undefined || id > found.id)
+          (!before || (key !== before.key && id < before.id)) &&
+          (key === prefix || key.startsWith(`${prefix}#`)) &&
+          (!found || id > found.id)
         )
           found = { key, id };
       return found;
     };
-    /** The newest event at a position, other than `full` and older than `id`. */
-    const previousAt = (base: string, full: string, id: string) => {
-      let found: { key: string; id: string } | undefined;
-      for (const [key, heldId] of held)
-        if (
-          key !== full &&
-          heldId < id &&
-          (key === `${namespace}${base}` ||
-            key.startsWith(`${namespace}${base}#`)) &&
-          (found === undefined || heldId > found.id)
-        )
-          found = { key, id: heldId };
-      return found;
-    };
-    // The packet's actors belong to the request in its cycle, not to one generation of it, so a
-    // later generation's events match the earlier ones and its dispositions are the same reviewer's.
-    const session = `review:${ctx.cycleId}:${ctx.runKey}`;
-    const actors = {
-      assemble: harnessActor(session, "link"),
-      dispose: harnessActor(session, "link"),
-      publish: harnessActor(session, "publish"),
-    };
-    yield* appendTelemetry(ctx.log, [
-      harnessRegistration(session, "link", occurredAt),
-      harnessRegistration(session, "publish", occurredAt),
-    ]);
+
     /**
      * An event at a stable position. A content-keyed one carries its content's hash in its key, so
      * changed content (a unit assessed in this generation that the earlier one could not) is a new
@@ -589,7 +617,7 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
      * keyed by its run (`{ run }`) is that generation's own and supersedes nothing.
      */
     const event = (
-      kind: string,
+      kind: PublicationKind,
       base: string,
       actor: string,
       attribution: Record<string, unknown>,
@@ -606,10 +634,11 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
             : `${base}#run:${keyed.run}`;
       const full = `${namespace}${key}`;
       const id =
-        held.get(full) ?? stableUlid(ctx.startedAt, CLASS[kind] ?? 15, full);
+        held.get(full) ?? stableUlid(ctx.startedAt, EVENT_ORDER[kind], full);
       // What this event supersedes: the newest other event at its position that is older than it,
       // so a replay of a later generation names the same earlier event it named the first time.
-      const previous = keyed === true ? previousAt(base, full, id) : undefined;
+      const previous =
+        keyed === true ? latestAt(base, { key: full, id }) : undefined;
       return {
         id,
         kind,
@@ -1052,7 +1081,7 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
                         6,
                       ),
                       coverage: r.coverage,
-                      proof: r.proof.filter((id) => ULID.test(id)).slice(0, 8),
+                      proof: r.proof.filter(canCiteEvent).slice(0, 8),
                       kinds: [...new Set(r.kinds)].slice(0, 6),
                       agree: r.agree,
                       testable: r.untested === "",
@@ -1476,8 +1505,8 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
         const appended = yield* appendBatch(
           ctx,
           events.map(strip),
-          gaps,
           batch.id,
+          (key, gap) => gaps.push({ key: `event:${key}`, ...gap }),
         );
         if (appended.fellBack) complete = false;
         const stored = new Map(
@@ -1543,7 +1572,7 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
     const gapEvents = gaps.map((gap) => ({
       id: stableUlid(
         ctx.startedAt,
-        CLASS["gap.disclosed@1"]! * 256 + (gapSequence++ % 256),
+        EVENT_ORDER["gap.disclosed@1"] * 256 + (gapSequence++ % 256),
         `${run}:gap:${gap.key}`,
       ),
       kind: "gap.disclosed@1",
@@ -1581,7 +1610,7 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
 
     // Every proof artefact the packet cites becomes durable: re-reviews reuse it.
     const promotions = yield* Proofs.promoteCited(
-      [...citedProofs].filter((id) => ULID.test(id)),
+      [...citedProofs].filter(canCiteEvent),
     );
 
     // One packet of record per cycle: this one supersedes the cycle's newest earlier packet, of
@@ -1591,7 +1620,11 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
     const packetKey = `${namespace}packet:${run}`;
     const packetId =
       held.get(packetKey) ??
-      stableUlid(ctx.startedAt, CLASS["packet.published@1"]! * 256, packetKey);
+      stableUlid(
+        ctx.startedAt,
+        EVENT_ORDER["packet.published@1"] * 256,
+        packetKey,
+      );
     const superseded = yield* previousPacket(ctx.cycleId, packetId);
 
     // The manifest, last: a durable content-addressed blob named by packet.published@1.
@@ -1680,11 +1713,15 @@ const previousPacket = (cycleId: string, before: string) =>
  * held with other content keeps the stored one, whose ID the manifest names; a refused event has
  * no ID in the manifest and is disclosed; the packet is marked incomplete (`fellBack`).
  */
-const appendBatch = (
+export const appendBatch = (
   ctx: PublishContext,
-  events: ReadonlyArray<Record<string, unknown>>,
-  gaps: Array<Gap>,
+  events: ReadonlyArray<{
+    readonly kind: PublicationKind;
+    readonly idempotencyKey: string;
+    readonly attribution?: { readonly unitIds?: ReadonlyArray<string> };
+  }>,
   batch: string,
+  disclose: (key: string, gap: Pick<Gap, "kind" | "detail" | "cause">) => void,
 ) =>
   Effect.gen(function* () {
     const whole = yield* Effect.result(Log.append(events));
@@ -1699,12 +1736,12 @@ const appendBatch = (
         events: events.length,
       });
       return {
-        ids: whole.success.map((r) => r.id) as ReadonlyArray<string | null>,
+        ids: whole.success.map((r) => r.id),
         accepted: whole.success.map(() => true),
         fellBack: false,
       };
     }
-    const tag = (whole.failure as { _tag?: string })._tag ?? "error";
+    const tag = whole.failure._tag;
     if (
       ![
         "IdempotencyConflict",
@@ -1723,42 +1760,44 @@ const appendBatch = (
       cause: tag,
     });
     const ids: Array<string | null> = [];
-    const accepted: boolean[] = [];
+    const accepted: Array<boolean> = [];
+    // A carried comment or decision needs its own unit's saved lineage.
+    const linked = new Set<string>();
     for (const single of events) {
-      const one = yield* Effect.result(Log.append([single]));
+      const unit = single.attribution?.unitIds?.[0] ?? "";
+      const unlinked =
+        (single.kind === "disposition.carried@1" ||
+          single.kind === "comment.carried@1") &&
+        !linked.has(unit);
+      const one = unlinked
+        ? Result.fail({
+            _tag: "LineageNotSaved" as const,
+            message: "its unit's lineage was not saved",
+          })
+        : yield* Effect.result(Log.append([single]));
       if (one._tag === "Success") {
+        if (single.kind === "lineage.recorded@1") linked.add(unit);
         ids.push(one.success[0]?.id ?? null);
         accepted.push(true);
         continue;
       }
       accepted.push(false);
-      const reason = one.failure as {
-        _tag?: string;
-        message?: string;
-        existingEventId?: string;
-      };
-      const kept =
-        reason._tag === "IdempotencyConflict" &&
-        typeof reason.existingEventId === "string";
-      ids.push(kept ? reason.existingEventId! : null);
-      const what = EVENT_WORDS[String(single["kind"])] ?? "one record";
-      gaps.push({
-        key: `event:${String(single["idempotencyKey"])}`,
+      const reason = one.failure;
+      const kept = reason._tag === "IdempotencyConflict";
+      ids.push(kept ? reason.existingEventId : null);
+      const what = EVENT_WORDS[single.kind] ?? "one record";
+      disclose(single.idempotencyKey, {
         kind: kept ? "publish-kept-earlier" : "publish-refused",
         detail: kept
           ? `An earlier run's version of ${what} in this batch is shown, because this run wrote it differently.`
           : `${what.charAt(0).toUpperCase()}${what.slice(1)} in this batch couldn't be saved, so it's missing from this review.`,
         cause: clipText(
-          `${String(single["kind"])} of batch ${batch} (${String(single["idempotencyKey"])}): ${kept ? `Records holds it with other content as ${reason.existingEventId}, which stands` : `${reason._tag ?? "error"}${reason.message === undefined ? "" : `: ${reason.message}`}`}`,
+          `${single.kind} of batch ${batch} (${single.idempotencyKey}): ${kept ? `Records holds it with other content as ${reason.existingEventId}, which stands` : `${reason._tag}${reason.message === undefined ? "" : `: ${reason.message}`}`}`,
           2_000,
         ),
       });
     }
-    return {
-      ids: ids as ReadonlyArray<string | null>,
-      accepted,
-      fellBack: true,
-    };
+    return { ids, accepted, fellBack: true };
   });
 
 /** Why Publish can't record a context reference as `context.referenced@2`. */

@@ -22,6 +22,7 @@ import {
   CapabilityUnsupported,
   RuntimeUnavailable,
   TurnFailed,
+  type RuntimeCapability,
   type RuntimeError,
 } from "./errors.ts";
 import type { AccountStatus } from "./status.ts";
@@ -176,35 +177,22 @@ export const runtimeRegistryLayer = (
             Effect.gen(function* () {
               const { account, runtime } = yield* resolve(name, "use");
               const capabilities = yield* runtime.capabilities(account);
-              if (!capabilities.ownsLoop)
-                return yield* new CapabilityUnsupported({
-                  account: name,
-                  capability: "ownsLoop",
-                });
+              const unsupported = (capability: RuntimeCapability) =>
+                Effect.fail(
+                  new CapabilityUnsupported({ account: name, capability }),
+                );
+              if (!capabilities.ownsLoop) return yield* unsupported("ownsLoop");
               if (policy.approvalPolicy === "ask" && !capabilities.approvals)
-                return yield* new CapabilityUnsupported({
-                  account: name,
-                  capability: "approvals",
-                });
+                return yield* unsupported("approvals");
               if (
                 policy.outputSchema !== undefined &&
                 !capabilities.structuredOutput
               )
-                return yield* new CapabilityUnsupported({
-                  account: name,
-                  capability: "structuredOutput",
-                });
+                return yield* unsupported("structuredOutput");
               if (start.kind === "resume") {
-                if (!capabilities.resume)
-                  return yield* new CapabilityUnsupported({
-                    account: name,
-                    capability: "resume",
-                  });
+                if (!capabilities.resume) return yield* unsupported("resume");
                 if (start.fork && !capabilities.fork)
-                  return yield* new CapabilityUnsupported({
-                    account: name,
-                    capability: "fork",
-                  });
+                  return yield* unsupported("fork");
               }
               const session = yield* runtime.openSession(
                 account,
@@ -229,39 +217,19 @@ export const runtimeRegistryLayer = (
                 steerTurn: (input) =>
                   capabilities.steering
                     ? session.steerTurn(input)
-                    : Effect.fail(
-                        new CapabilityUnsupported({
-                          account: name,
-                          capability: "steering",
-                        }),
-                      ),
+                    : unsupported("steering"),
                 interruptTurn: (input) =>
                   capabilities.interrupt
                     ? session.interruptTurn(input)
-                    : Effect.fail(
-                        new CapabilityUnsupported({
-                          account: name,
-                          capability: "interrupt",
-                        }),
-                      ),
+                    : unsupported("interrupt"),
                 setModel: (input) =>
                   capabilities.modelSwitchInSession
                     ? session.setModel(input)
-                    : Effect.fail(
-                        new CapabilityUnsupported({
-                          account: name,
-                          capability: "modelSwitchInSession",
-                        }),
-                      ),
+                    : unsupported("modelSwitchInSession"),
                 respondToApproval: (input) =>
                   capabilities.approvals
                     ? session.respondToApproval(input)
-                    : Effect.fail(
-                        new CapabilityUnsupported({
-                          account: name,
-                          capability: "approvals",
-                        }),
-                      ),
+                    : unsupported("approvals"),
                 events: session.events.pipe(
                   Stream.tap((event) =>
                     event.type === "usage" || event.type === "rate-limit"

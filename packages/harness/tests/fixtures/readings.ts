@@ -9,8 +9,11 @@ import {
   type BlobStructure,
 } from "../../src/sections.ts";
 import type {
+  AssessAnswer,
   AssessJudgement,
+  LaneReviewAnswer,
   LaneReviewJudgement,
+  ReadingIndex,
 } from "../../src/readings/answers.ts";
 import type {
   Claim,
@@ -68,7 +71,7 @@ export const RECORDS: ReadonlyMap<string, NamedProof> = new Map([
   ["p2", { kind: "static-analysis", currency: "current" }],
 ]);
 
-/** An Assess judgement that rule 3 places in the given lane, for a section with no relations gap. */
+/** A judgement that selects this lane when the section has no relations gap. */
 export const judgementFor = (lane: Lane): AssessJudgement => {
   const [complexity, ease, proof] = (
     {
@@ -712,11 +715,10 @@ export const riskRange = () => {
 };
 
 // ---------------------------------------------------------------------------------------------
-// Answers in round 2e's row form, and what round 2e's code made of them
+// One reading with a shared class, section-specific anchors and one kind of proof
 // ---------------------------------------------------------------------------------------------
 
-/** A four-section reading of one file, with a change fact and a proof record. */
-export const FOUR_SECTIONS = {
+export const PARSER_READING: Omit<ReadingIndex, "resolve"> = {
   files: [
     {
       index: 0,
@@ -762,10 +764,9 @@ export const FOUR_SECTIONS = {
       currency: { "src/a.ts": "current" },
     },
   ],
-} as const;
+};
 
-/** The tables both forms share: two factors, two requirements, one impact entry. */
-export const SHARED_TABLES = {
+export const PARSER_ASSESS: AssessAnswer = {
   factors: [
     { f: "connections", t: "Two callers.", cites: ["0n12-14", "0n52"] },
     { f: "security", t: "Parses untrusted input.", cites: ["0n33"] },
@@ -793,15 +794,10 @@ export const SHARED_TABLES = {
   impact: [
     { s: 1, effect: "narrowed", t: "Accepts fewer inputs.", cites: ["0o31"] },
   ],
-} as const;
-
-/** Round 2e's Assess row form: one row per section; sections 0 and 2 share a judgement. */
-export const ROW_FORM_ASSESS = {
-  ...SHARED_TABLES,
-  sections: [
-    { s: 0, c: "l", v: "e", F: [0], R: [0], person: null, gaps: null },
+  classes: [
+    { S: [0, 2], c: "l", v: "e", F: [0], R: [0], person: null, gaps: null },
     {
-      s: 1,
+      S: [1],
       c: "h",
       v: "e",
       F: [0, 1],
@@ -809,9 +805,8 @@ export const ROW_FORM_ASSESS = {
       person: { need: "no", why: "Tests cover it." },
       gaps: null,
     },
-    { s: 2, c: "l", v: "e", F: [0], R: [0], person: null, gaps: null },
     {
-      s: 3,
+      S: [3],
       c: "l",
       v: "h",
       F: [],
@@ -826,23 +821,24 @@ export const ROW_FORM_ASSESS = {
       ],
     },
   ],
-} as const;
+};
 
-/** Round 2e's Lane review row form. */
-export const ROW_FORM_REVIEW = {
+export const PARSER_REVIEW: LaneReviewAnswer = {
   files: [
     {
       f: 0,
       checked: "Read the parser and its callers.",
-      rows: [{ row: "r1", status: "no-evidence", cites: [] }],
+      rows: [
+        {
+          row: "r1",
+          status: "no-evidence",
+          cites: [],
+          reading: "Only a test run covers empty lists.",
+        },
+      ],
     },
   ],
-  sections: [
-    { s: 0, v: "r" },
-    { s: 1, v: "a" },
-    { s: 2, v: "a" },
-    { s: 3, v: "u" },
-  ],
+  sections: { a: [1, 2], r: [0], u: [3] },
   comments: [
     {
       s: 0,
@@ -870,291 +866,7 @@ export const ROW_FORM_REVIEW = {
     },
   ],
   unsure: [{ s: 3, t: "Could not see the caller." }],
-} as const;
-
-/**
- * What round 2e's code (commit 89dc511b, `assessExpand` and `laneReviewExpand`) made of the two
- * row-form answers over `FOUR_SECTIONS`: computed once by that code, before this round changed it,
- * and kept as data so the class form can be held to it.
- */
-export const ROW_FORM_EXPANDED = {
-  assess: [
-    {
-      section: 0,
-      key: "k0",
-      judgement: {
-        complexity: {
-          level: "low",
-          factors: [
-            {
-              factor: "connections",
-              finding: "Two callers.",
-              cites: ["src/a.ts:new:12-14", "src/a.ts:new:52-52"],
-              uncited: false,
-            },
-          ],
-        },
-        easeOfValidation: {
-          level: "easy",
-          requirements: [
-            {
-              requirement: "Empty lists parse.",
-              cites: ["src/a.ts:new:12-12", "src/a.ts:new:55-58"],
-              proof: ["p1"],
-              kinds: ["test-run"],
-              agree: true,
-              testable: true,
-              untested: "",
-              anchors: [
-                {
-                  path: "src/a.ts",
-                  side: "new",
-                  startLine: 12,
-                  endLine: 12,
-                },
-              ],
-            },
-          ],
-        },
-        movement: [],
-        lean: null,
-        gaps: [],
-        impact: [],
-      },
-    },
-    {
-      section: 1,
-      key: "k1",
-      judgement: {
-        complexity: {
-          level: "high",
-          factors: [
-            {
-              factor: "connections",
-              finding: "Two callers.",
-              cites: ["src/a.ts:new:12-14", "src/a.ts:new:52-52"],
-              uncited: false,
-            },
-            {
-              factor: "security",
-              finding: "Parses untrusted input.",
-              cites: ["src/a.ts:new:33-33"],
-              uncited: false,
-            },
-          ],
-        },
-        easeOfValidation: {
-          level: "easy",
-          requirements: [
-            {
-              requirement: "Empty lists parse.",
-              cites: ["src/a.ts:new:12-12", "src/a.ts:new:55-58"],
-              proof: ["p1"],
-              kinds: ["test-run"],
-              agree: true,
-              testable: true,
-              untested: "",
-              anchors: [],
-            },
-          ],
-        },
-        movement: [],
-        lean: {
-          lane: "agentic",
-          reason: "Tests cover it.",
-        },
-        gaps: [],
-        impact: [
-          {
-            effect: "narrowed",
-            text: "Accepts fewer inputs.",
-            cites: ["src/a.ts:old:31-31"],
-          },
-        ],
-      },
-    },
-    {
-      section: 2,
-      key: "k2",
-      judgement: {
-        complexity: {
-          level: "low",
-          factors: [
-            {
-              factor: "connections",
-              finding: "Two callers.",
-              cites: ["src/a.ts:new:12-14", "src/a.ts:new:52-52"],
-              uncited: false,
-            },
-          ],
-        },
-        easeOfValidation: {
-          level: "easy",
-          requirements: [
-            {
-              requirement: "Empty lists parse.",
-              cites: ["src/a.ts:new:12-12", "src/a.ts:new:55-58"],
-              proof: ["p1"],
-              kinds: ["test-run"],
-              agree: true,
-              testable: true,
-              untested: "",
-              anchors: [
-                {
-                  path: "src/a.ts",
-                  side: "new",
-                  startLine: 55,
-                  endLine: 58,
-                },
-              ],
-            },
-          ],
-        },
-        movement: [],
-        lean: null,
-        gaps: [],
-        impact: [],
-      },
-    },
-    {
-      section: 3,
-      key: "k3",
-      judgement: {
-        complexity: {
-          level: "low",
-          factors: [],
-        },
-        easeOfValidation: {
-          level: "hard",
-          requirements: [
-            {
-              requirement: "Errors keep their message.",
-              cites: ["src/a.ts:new:72-72"],
-              proof: [],
-              kinds: ["log"],
-              agree: false,
-              testable: false,
-              untested: "No error path is reachable.",
-              anchors: [
-                {
-                  path: "src/a.ts",
-                  side: "new",
-                  startLine: 72,
-                  endLine: 72,
-                },
-              ],
-            },
-          ],
-        },
-        movement: [],
-        lean: null,
-        gaps: [
-          {
-            axis: "ease-of-validation",
-            kind: "callers",
-            detail: "The caller is not shown.",
-          },
-        ],
-        impact: [],
-      },
-    },
-  ],
-  review: [
-    {
-      section: 0,
-      key: "k0",
-      judgement: {
-        verdict: "request-changes",
-        comments: [
-          {
-            path: "src/a.ts",
-            side: "new",
-            startLine: 12,
-            endLine: 13,
-            kind: "defect",
-            text: "Returns null on an empty list.",
-            cites: ["src/a.ts:new:12-12"],
-            fails: "An empty list throws later.",
-            row: null,
-          },
-        ],
-        checked: "Read the parser and its callers.",
-        rows: [
-          {
-            row: "r1",
-            status: "no-evidence",
-            cites: [],
-          },
-        ],
-        unsure: [],
-      },
-    },
-    {
-      section: 1,
-      key: "k1",
-      judgement: {
-        verdict: "approve",
-        comments: [],
-        checked: "Read the parser and its callers.",
-        rows: [
-          {
-            row: "r1",
-            status: "no-evidence",
-            cites: [],
-          },
-        ],
-        unsure: [],
-      },
-    },
-    {
-      section: 2,
-      key: "k2",
-      judgement: {
-        verdict: "approve",
-        comments: [
-          {
-            path: "src/a.ts",
-            side: "new",
-            startLine: 51,
-            endLine: 51,
-            kind: "impact",
-            effect: "changed",
-            text: "Counts differently.",
-            cites: [],
-            fails: "",
-            row: null,
-          },
-        ],
-        checked: "Read the parser and its callers.",
-        rows: [
-          {
-            row: "r1",
-            status: "no-evidence",
-            cites: [],
-          },
-        ],
-        unsure: [],
-      },
-    },
-    {
-      section: 3,
-      key: "k3",
-      judgement: {
-        verdict: "unsure",
-        comments: [],
-        checked: "Read the parser and its callers.",
-        rows: [
-          {
-            row: "r1",
-            status: "no-evidence",
-            cites: [],
-          },
-        ],
-        unsure: ["Could not see the caller."],
-      },
-    },
-  ],
-} as const;
+};
 
 // ---------------------------------------------------------------------------------------------
 // Every outcome, as data

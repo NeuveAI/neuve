@@ -8,7 +8,7 @@ import { z } from "zod";
 
 const loose = z.looseObject;
 const text = z.string();
-const nullable = <T extends z.ZodType>(schema: T) => schema.nullish();
+const optionalRecord = z.record(text, z.unknown()).nullish();
 
 export function commandHookActive(
   value: unknown,
@@ -74,26 +74,24 @@ export const ThreadAnswer = loose({
 export const TurnAnswer = loose({ turn: loose({ id: text.min(1) }) });
 
 export const AccountAnswer = loose({
-  account: nullable(loose({ type: text, email: nullable(text) })),
+  account: loose({ type: text, email: text.nullish() }).nullish(),
   requiresOpenaiAuth: z.boolean(),
 });
 
 /** The names of the person's own settings, from their effective configuration. */
 export const ConfigAnswer = loose({
   config: loose({
-    mcp_servers: nullable(
-      z.record(text, loose({ enabled: z.boolean().optional() })),
-    ),
-    plugins: nullable(z.record(text, z.unknown())),
-    apps: nullable(z.record(text, z.unknown())),
-    features: nullable(z.record(text, z.unknown())),
+    mcp_servers: z
+      .record(text, loose({ enabled: z.boolean().optional() }))
+      .nullish(),
+    plugins: optionalRecord,
+    apps: optionalRecord,
+    features: optionalRecord,
     web_search: z.unknown().optional(),
-    shell_environment_policy: nullable(
-      loose({
-        exclude: nullable(z.array(text)),
-        include_only: nullable(z.array(text)),
-      }),
-    ),
+    shell_environment_policy: loose({
+      exclude: z.array(text).nullish(),
+      include_only: z.array(text).nullish(),
+    }).nullish(),
   }),
 });
 
@@ -105,11 +103,11 @@ export const ServerStatusAnswer = loose({
   data: z.array(
     loose({
       name: text,
-      tools: nullable(z.record(text, z.unknown())),
+      tools: optionalRecord,
       runtimeStatus: z.unknown().optional(),
     }),
   ),
-  nextCursor: nullable(text),
+  nextCursor: text.nullish(),
 });
 
 export const SkillsAnswer = loose({
@@ -127,7 +125,7 @@ export const PluginReconcileAnswer = loose({
 const TurnError = loose({
   message: text,
   /** A name such as `usageLimitExceeded`, or an object keyed by one. */
-  codexErrorInfo: nullable(z.union([text, z.record(text, z.unknown())])),
+  codexErrorInfo: z.union([text, z.record(text, z.unknown())]).nullish(),
 });
 
 export const TurnCompleted = loose({
@@ -135,7 +133,7 @@ export const TurnCompleted = loose({
   turn: loose({
     id: text.min(1),
     status: z.enum(["completed", "interrupted", "failed", "inProgress"]),
-    error: nullable(TurnError),
+    error: TurnError.nullish(),
   }),
 });
 
@@ -147,12 +145,12 @@ export const ErrorNotice = loose({
 
 export const Delta = loose({ turnId: text, itemId: text, delta: text });
 
-const Item = z.discriminatedUnion("type", [
+export const KnownItem = z.discriminatedUnion("type", [
   loose({
     type: z.literal("agentMessage"),
     id: text,
     text,
-    phase: nullable(text),
+    phase: text.nullish(),
   }),
   loose({
     type: z.literal("commandExecution"),
@@ -160,9 +158,9 @@ const Item = z.discriminatedUnion("type", [
     command: text,
     cwd: text,
     status: text,
-    aggregatedOutput: nullable(text),
-    exitCode: nullable(z.number()),
-    durationMs: nullable(z.number()),
+    aggregatedOutput: text.nullish(),
+    exitCode: z.number().nullish(),
+    durationMs: z.number().nullish(),
   }),
   loose({
     type: z.literal("fileChange"),
@@ -185,18 +183,17 @@ const Item = z.discriminatedUnion("type", [
     tool: text,
     status: text,
     arguments: z.json().nullish(),
-    result: nullable(loose({ content: z.array(z.unknown()) })),
-    error: nullable(loose({ message: text })),
-    durationMs: nullable(z.number()),
+    result: loose({ content: z.array(z.unknown()) }).nullish(),
+    error: loose({ message: text }).nullish(),
+    durationMs: z.number().nullish(),
   }),
 ]);
 /** Items the runtime reports; any other type is read as nothing at all. */
-export const ItemCompleted = loose({
+export const ItemNotice = loose({
   turnId: text,
   item: loose({ type: text }),
 });
-export const KnownItem = Item;
-export type KnownItem = z.infer<typeof Item>;
+export type KnownItem = z.infer<typeof KnownItem>;
 
 const Breakdown = loose({
   inputTokens: z.number(),
@@ -211,20 +208,20 @@ export const TokenUsage = loose({
   tokenUsage: loose({
     total: Breakdown,
     last: Breakdown,
-    modelContextWindow: nullable(z.number()),
+    modelContextWindow: z.number().nullish(),
   }),
 });
 
 const Window = loose({
   usedPercent: z.number(),
-  windowDurationMins: nullable(z.number()),
-  resetsAt: nullable(z.number()),
+  windowDurationMins: z.number().nullish(),
+  resetsAt: z.number().nullish(),
 });
 export const RateLimits = loose({
   rateLimits: loose({
-    primary: nullable(Window),
-    secondary: nullable(Window),
-    rateLimitReachedType: nullable(z.unknown()),
+    primary: Window.nullish(),
+    secondary: Window.nullish(),
+    rateLimitReachedType: z.unknown().nullish(),
   }),
 });
 export type RateLimits = z.infer<typeof RateLimits>["rateLimits"];
@@ -233,14 +230,14 @@ export const Resolved = loose({ requestId: z.union([text, z.number()]) });
 
 /** What an approval request names, for the contract's event. */
 export const ApprovalAsk = loose({
-  turnId: nullable(text),
+  turnId: text.nullish(),
   itemId: text,
-  command: nullable(text),
-  cwd: nullable(text),
-  reason: nullable(text),
+  command: text.nullish(),
+  cwd: text.nullish(),
+  reason: text.nullish(),
 });
 export const Elicitation = loose({
-  turnId: nullable(text),
+  turnId: text.nullish(),
   serverName: text,
   mode: text,
   message: text,

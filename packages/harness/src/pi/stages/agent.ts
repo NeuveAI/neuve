@@ -1,4 +1,4 @@
-import { readData } from "@neuve/records-core";
+import { readData, type Computations } from "@neuve/records-core";
 import { callUsageOf } from "../providers/usage.ts";
 export { callUsageOf } from "../providers/usage.ts";
 import type { AssistantMessage, ToolCall, Usage } from "@earendil-works/pi-ai";
@@ -100,7 +100,7 @@ export interface AgentStep<O, S> {
   readonly spec: AgentSpec<O>;
   readonly op: string;
   readonly opVersion: number;
-  readonly inputs: Record<string, unknown>;
+  readonly inputs: Record<string, Computations.ComputationSpec["inputs"]>;
   readonly compose: (result: AgentResult<O>) => S;
   readonly partial?:
     ((summary: Omit<AgentResult<O>, "output">) => S) | undefined;

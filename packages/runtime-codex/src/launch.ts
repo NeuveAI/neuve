@@ -31,8 +31,8 @@ const commandHook = [
 export type ToolServers = Readonly<
   Partial<Record<typeof NEUVE_SERVER | typeof NEUVE_PLUGINS_SERVER, string>>
 >;
-/** OpenAI's key and address variables, removed so Codex uses its own login, as T3 Code does. */
-export const REMOVED_ENVIRONMENT = [
+/** The child uses its account's login and only the tool token provided for this process. */
+const REMOVED_ENVIRONMENT = [
   "OPENAI_API_KEY",
   "OPENAI_BASE_URL",
   "OPENAI_API_BASE",
@@ -71,24 +71,6 @@ export interface OwnSettings {
 }
 export type Configuration = "own" | "clean";
 
-/** Features that run the person's additions, or reach outside the sandbox, off in a clean session. */
-const PERSONAL_FEATURES = [
-  "hooks",
-  "apps",
-  "plugins",
-  "remote_plugin",
-  "plugin_sharing",
-  "memories",
-  "browser_use",
-  "browser_use_external",
-  "browser_use_full_cdp_access",
-  "computer_use",
-  "in_app_browser",
-  "in_app_local_automation",
-  "skill_mcp_dependency_install",
-  "tool_suggest",
-];
-
 /** Features whose tools drive this machine's own apps, off when the agent works in an isolate. */
 const MACHINE_FEATURES = [
   "browser_use",
@@ -99,11 +81,20 @@ const MACHINE_FEATURES = [
   "in_app_local_automation",
 ];
 
-/**
- * `-c` splits a key on every dot and takes quotes literally, so a name with a dot or a quote cannot
- * be switched off from the command line (the protocol facts). Such a name is returned, and the
- * clean session is refused rather than started with that setting on.
- */
+/** Features that run the person's additions, or reach outside the sandbox, off in a clean session. */
+const PERSONAL_FEATURES = [
+  "hooks",
+  "apps",
+  "plugins",
+  "remote_plugin",
+  "plugin_sharing",
+  "memories",
+  ...MACHINE_FEATURES,
+  "skill_mcp_dependency_install",
+  "tool_suggest",
+];
+
+/** Codex splits `-c` keys on dots even inside quotes. Refuse a clean session if a setting cannot be disabled. */
 export const unaddressable = (own: OwnSettings): string | undefined =>
   [...own.mcpServers, ...own.plugins, ...own.apps].find((name) =>
     /[."=\s]/.test(name),
@@ -171,6 +162,12 @@ export const launchArguments = (
       if (deferred && codexApp !== undefined) codexApps.add(codexApp);
     }
   }
+  const clean = configuration !== "own";
+  const disabledFeatures = clean
+    ? PERSONAL_FEATURES
+    : isolated
+      ? MACHINE_FEATURES
+      : [];
   return flags([
     ...(tokenCommand === undefined ? [] : chatgptPlan(tokenCommand)),
     ...variables.map(
@@ -210,43 +207,28 @@ export const launchArguments = (
             )
             .join(",")}]`,
         ]),
-    ...(configuration === "own"
+    ...[...codexApps].map((id) => `apps.${id}.enabled=false`),
+    ...disabledFeatures.map((feature) => `features.${feature}=false`),
+    ...(clean ? ['web_search="disabled"'] : []),
+    ...(clean || isolated
       ? [
-          ...[...codexApps].map((id) => `apps.${id}.enabled=false`),
-          ...(isolated
-            ? [
-                ...MACHINE_FEATURES.map(
-                  (feature) => `features.${feature}=false`,
-                ),
-                ...own.mcpServers.map(
-                  (name) => `mcp_servers.${name}.enabled=false`,
-                ),
-                ...own.plugins.map((name) => `plugins.${name}.enabled=false`),
-              ]
-            : []),
-        ]
-      : [
-          ...PERSONAL_FEATURES.map((feature) => `features.${feature}=false`),
-          'web_search="disabled"',
           ...own.mcpServers.map((name) => `mcp_servers.${name}.enabled=false`),
           ...own.plugins.map((name) => `plugins.${name}.enabled=false`),
+        ]
+      : []),
+    ...(clean
+      ? [
           ...own.apps.map((name) => `apps.${name}.enabled=false`),
           "apps._default.enabled=false",
           "memories.use_memories=false",
           "memories.generate_memories=false",
           "notify=[]",
-        ]),
+        ]
+      : []),
   ]);
 };
 
-/**
- * Codex asks nothing. T3 Code sends a granular policy here that lets only an MCP server's prompt
- * through (`CodexAdapterV2.ts`, lines 778–787), but Codex accepts it only from a client on its
- * experimental surface ("askForApproval.granular requires experimentalApi capability", seen live),
- * and Neuve stays on the stable one. Under `never` Codex itself declines another server's prompt,
- * and the declined call reaches Neuve as a failed piece of work; Neuve's own tools need no prompt,
- * since their server is configured to approve them.
- */
+/** Codex declines other servers' prompts on unattended turns. Neuve's own tools need no prompt. */
 const UNATTENDED: AskForApproval = "never";
 
 export interface TurnSettings {
@@ -339,7 +321,7 @@ export const turnSettings = (
             },
       };
 
-/** The person's environment for Codex, as T3 Code gives it, with the account's Codex home. */
+/** Construct the child environment without changing the caller's environment. */
 export const codexEnvironment = (
   base: Readonly<Record<string, string | undefined>>,
   codexHome: string | undefined,

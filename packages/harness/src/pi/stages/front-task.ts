@@ -2,10 +2,8 @@ import { copyJson, type Context } from "@earendil-works/chord";
 import type { Task, TaskId, TaskRuntime } from "@earendil-works/pi-durable";
 import { Effect } from "effect";
 import {
-  checkSources,
-  judgeChecks,
   noFreshness,
-  settleFreshness,
+  sourceFreshness,
   type ChangeToJudge,
   type Freshness,
 } from "../../freshness.ts";
@@ -80,9 +78,8 @@ export const frontTask = (
     );
     const snapshot = view.snapshot;
     const snapshotKey = facts.scope;
-    const judged: Array<StepId> = [];
     if (snapshot === undefined || snapshotKey === null)
-      return { freshness: noFreshness(snapshot, snapshotKey), judged };
+      return noFreshness(snapshot, snapshotKey);
     const judge = async (change: ChangeToJudge) => {
       const id = await spawn(
         runtime,
@@ -91,7 +88,6 @@ export const frontTask = (
         stepInput("scope-change", { change }, task.input.cutoffAt),
         context,
       );
-      judged.push(id);
       const record = recordOf(await outcomeOf(runtime, id, context));
       if (!done(record) || record.key === undefined) return undefined;
       const stored = await services.run(
@@ -100,32 +96,20 @@ export const frontTask = (
       );
       return stored.judgement ?? undefined;
     };
-    const settled = await services.run(
-      Effect.gen(function* () {
-        const checks = yield* checkSources({
-          snapshot,
-          integrations: services.integrations,
-          location: ctx.location,
-          cycleId: ctx.cycleId,
-          readSince: ctx.startedAt,
-          snapshotKey,
-        });
-        const withJudgements = yield* judgeChecks(checks, snapshot, (change) =>
+    return services.run(
+      sourceFreshness({
+        snapshot,
+        snapshotKey,
+        integrations: services.integrations,
+        location: ctx.location,
+        cycleId: ctx.cycleId,
+        readSince: ctx.startedAt,
+        log: ctx.log,
+        judge: (change) =>
           Effect.promise(() => judge(change).catch(() => undefined)),
-        );
-        return yield* settleFreshness({
-          snapshot,
-          snapshotKey,
-          checks: withJudgements,
-          integrations: services.integrations,
-          location: ctx.location,
-          cycleId: ctx.cycleId,
-          log: ctx.log,
-        });
       }),
       runtime.signal,
     );
-    return { freshness: settled, judged };
   };
 
   const preflight = async (
@@ -512,7 +496,7 @@ export const frontTask = (
           recordStageStart(ctx, "frame", "frame"),
           runtime.signal,
         );
-        const { freshness: settled } = await freshness(task, runtime, context);
+        const settled = await freshness(task, runtime, context);
         const setup: RunSetup = {
           precompute: task.input.precompute,
           scopeKey: settled.scopeKey,

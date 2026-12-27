@@ -211,8 +211,7 @@ function lanePrefix(project: string, name: string, branchPrefix: string, channel
 	}
 	// Cloud channels may have no checkout on this host.
 	if (existsSync(join(project, ".git"))) {
-		const env = { ...process.env };
-		for (const key of Starter.GIT_LOCAL) delete env[key];
+		const env = Starter.clearGitLocal({ ...process.env });
 		// A deleted channel can still have a saved draft after its branch is gone.
 		const roots = ["refs/heads", "refs/neuve/snapshots", "refs/neuve/host-snapshots"];
 		const args = gitArgs(["for-each-ref", "--format=%(refname)", ...roots.map(root => `${root}/${branchPrefix}`)]);

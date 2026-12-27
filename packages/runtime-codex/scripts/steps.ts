@@ -1,13 +1,10 @@
 /**
- * The recorded proofs, in the order they may run, to be re-recorded after a Codex update:
+ * Record the handshake and read-only fixtures without starting a turn.
  *
  * 1. `handshake`: `initialize` and `initialized` only.
  * 2. `names`: reads the names of the person's own MCP servers, plugins, apps and skills, which the
  *    launch configuration switches off one by one. Nothing is recorded; the names go to `--out`.
- * 3. `read-only`: every read-only request, under the launch configuration, recorded.
- *
- * There is no turn step. These steps were written for the check at session open that the owner's
- * ruling replaced (PROTOCOL.md, at the top); they stay to re-record the read-only facts.
+ * 3. `read-only`: set NEUVE_CODEX_OWN_SETTINGS to the names file before recording.
  */
 import { readFileSync } from "node:fs";
 import { Effect } from "effect";
@@ -31,12 +28,8 @@ const refuse = (): Answer => ({
   error: { code: -32601, message: "not expected in this step" },
 });
 
-/**
- * Features 0.171.0-alpha.13 enables by default here that give the model a tool, load outside code,
- * or were not vetted as safe, each switched off. `unified_exec` is switched off here too; Codex
- * ignores that.
- */
-export const DISABLED_FEATURES = [
+/** Fixture flags include `unified_exec` to capture Codex ignoring its opt-out. */
+const DISABLED_FEATURES = [
   "tui_workspace",
   "shell_tool",
   "view_image",
@@ -78,7 +71,7 @@ export const DISABLED_FEATURES = [
 ];
 
 /** The person's own settings to switch off by name. */
-export interface OwnSettings {
+interface OwnSettings {
   readonly mcpServers: ReadonlyArray<string>;
   readonly plugins: ReadonlyArray<string>;
   readonly apps: ReadonlyArray<string>;
@@ -91,11 +84,8 @@ const key = (name: string) => {
   return name;
 };
 
-/**
- * Arguments after `app-server` that switch off every tool the read-back can name. Codex's own tools
- * that no read-back names remain (PROTOCOL.md, at the top).
- */
-export const launchConfiguration = (own: OwnSettings) =>
+/** The fixture probes configuration read-back. The runtime sets its sandbox per turn. */
+const launchConfiguration = (own: OwnSettings) =>
   [
     ...DISABLED_FEATURES.map((feature) => `features.${feature}=false`),
     'web_search="disabled"',

@@ -3,9 +3,10 @@ import { Type, type Message, type Tool } from "@earendil-works/pi-ai";
 import { toToolDeclaration } from "@earendil-works/pi-ai/utils/transcript";
 import {
 	defineExtension, defineTool, GenerationTask, hook, ResetEntry,
-	type Conversation, type ConversationId, type Cursor, type ToolRegistration,
+	type Conversation, type ConversationId, type ToolRegistration,
 } from "@earendil-works/pi-durable";
 import { z } from "zod";
+import { pages } from "./pages";
 import type { IsPlanning } from "./plan-mode";
 import type { ModelRef } from "./protocol";
 
@@ -47,10 +48,8 @@ async function loadedTools(conversation: Conversation, available: ReadonlySet<st
 	const loaded = new Set<string>();
 	if (available.size === 0) return loaded;
 	// Compaction moves the model's context head. Its original tool results stay in conversation history.
-	let cursor: Cursor | undefined;
-	do {
-		const page = await conversation.entries({}, 64, cursor, context);
-		for (const entry of page.items) {
+	for await (const entries of pages(cursor => conversation.entries({}, 64, cursor, context))) {
+		for (const entry of entries) {
 			if (ResetEntry.is(entry)) return loaded;
 			for (const message of entry.model ?? []) {
 				if (callId !== undefined) {
@@ -62,8 +61,7 @@ async function loadedTools(conversation: Conversation, available: ReadonlySet<st
 			}
 			if (loaded.size === available.size) return loaded;
 		}
-		cursor = page.next;
-	} while (cursor);
+	}
 	return loaded;
 }
 

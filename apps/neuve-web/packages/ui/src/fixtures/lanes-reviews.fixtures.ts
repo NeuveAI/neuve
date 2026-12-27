@@ -1,11 +1,9 @@
 /*
- * The link-expiry review on the Reviews page as Records' closure rule counts
- * it (NEU-148, 13 November 2026), built from the scenario every lanes
- * fixture shares (lanes-scenario.fixtures.ts). A unit waits on you while its
- * closure still needs a person: every human-required unit no person has
- * decided. A human-suggested unit arrives with the agent's review, which
- * stands until you add yours, so it is decided. The branch's earlier review
- * is listed, but a newer review holds all of its units: it asks for nothing.
+ * The link-expiry review on the Reviews page. A unit waits on you while its
+ * closure needs a person: every human-required unit no person has decided.
+ * A human-suggested unit counts as decided because the agent's review stands
+ * until you add yours. The earlier review is listed but asks for nothing,
+ * since a newer review holds all of its units.
  */
 import { LANE_ORDER } from "@workspace/ui/fixtures/review-batch.fixtures"
 import { REVIEWS_NOW } from "@workspace/ui/fixtures/real-reviews.fixtures"

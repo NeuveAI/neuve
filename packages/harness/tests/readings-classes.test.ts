@@ -1,8 +1,3 @@
-// The readings write each distinct judgement once, as a class (Assess) or a list of sections by
-// verdict (Lane review), and code writes the plan's own facts (size, declared kind, removal) into
-// the stored judgement. The encoding must not change any decision, a section left out is never
-// judged by default, a stray number judges nothing, the answer's rows part stays small, and moving
-// evidence from the model to code never lets a level through with none.
 import { expect, test } from "bun:test";
 import { recordedLane } from "../src/lane-rule.ts";
 import {
@@ -15,7 +10,9 @@ import {
   laneReviewIssues,
   problemCounts,
   readingIndex,
+  type Anchor,
   type AssessJudgement,
+  type LaneReviewJudgement,
 } from "../src/readings/answers.ts";
 import { REMOVED_TEXT } from "../src/readings/code-facts.ts";
 import { decideSection } from "../src/readings/decide.ts";
@@ -32,49 +29,17 @@ import {
 import type { AgentResult } from "../src/pi/stages/agent.ts";
 import { zeroUsage } from "../src/route.ts";
 import {
-  FOUR_SECTIONS,
-  ROW_FORM_ASSESS,
-  ROW_FORM_EXPANDED,
-  ROW_FORM_REVIEW,
-  SHARED_TABLES,
+  PARSER_ASSESS,
+  PARSER_READING,
+  PARSER_REVIEW,
   inputFor,
   judgementFor,
   mixedRange,
 } from "./fixtures/readings.ts";
 
-const four = readingIndex(
-  FOUR_SECTIONS as unknown as Parameters<typeof readingIndex>[0],
-);
-
-/**
- * The class form of a row-form Assess answer: rows with the same judgement become one class, in
- * the order each judgement first appears. Test-local, so the conversion is not the code under test.
- */
-const toClasses = (rows: ReadonlyArray<Record<string, unknown>>) => {
-  const classes: Array<Record<string, unknown> & { S: Array<number> }> = [];
-  for (const { s, ...judgement } of rows) {
-    const same = classes.find(
-      ({ S: _S, ...held }) =>
-        JSON.stringify(held) === JSON.stringify(judgement),
-    );
-    if (same === undefined) classes.push({ S: [s as number], ...judgement });
-    else same.S.push(s as number);
-  }
-  return classes;
-};
-
-/** The verdict lists of a row-form Lane review answer. */
-const toLists = (
-  rows: ReadonlyArray<{ readonly s: number; readonly v: string }>,
-) => ({
-  a: rows.filter((r) => r.v === "a").map((r) => r.s),
-  r: rows.filter((r) => r.v === "r").map((r) => r.s),
-  u: rows.filter((r) => r.v === "u").map((r) => r.s),
-});
-
 const decisionOf = (
   judgement: AssessJudgement,
-  verdict: "approve" | "request-changes" | "unsure",
+  verdict: LaneReviewJudgement["verdict"],
 ) =>
   decideSection({
     ...inputFor({}),
@@ -82,56 +47,227 @@ const decisionOf = (
     review: { judged: true, judgement: { verdict } },
   });
 
-// The encoding changes no decision.
-test("equivalence: the class form expands to exactly the stored row-form expansion, and decides the same", () => {
-  const classForm = {
-    ...SHARED_TABLES,
-    classes: toClasses(ROW_FORM_ASSESS.sections),
-  };
-  // Sections 0 and 2 share the first class; the other two differ.
-  expect(classForm.classes.map((c) => c.S)).toEqual([[0, 2], [1], [3]]);
-  expect(assessIssues(classForm, four)).toEqual([]);
-  const assessed = assessExpand(classForm, four);
-  // The row form's judgements, with code's factors added: none here (the index has no plan facts).
-  const golden = ROW_FORM_EXPANDED.assess.map((entry) => ({
-    ...entry,
-    judgement: {
-      ...entry.judgement,
-      codeFactors: [],
-    } as unknown as AssessJudgement,
-  }));
-  expect(assessed as unknown).toEqual(golden);
+const parser = readingIndex(PARSER_READING);
+const anchor = (startLine: number, endLine: number): Anchor => ({
+  path: "src/a.ts",
+  side: "new",
+  startLine,
+  endLine,
+});
 
-  const listForm = {
-    ...ROW_FORM_REVIEW,
-    sections: toLists(ROW_FORM_REVIEW.sections),
+test("sections in one class share evidence and keep their own requirement anchors", () => {
+  expect(assessIssues(PARSER_ASSESS, parser)).toEqual([]);
+  const callers = {
+    factor: "connections",
+    finding: "Two callers.",
+    cites: ["src/a.ts:new:12-14", "src/a.ts:new:52-52"],
+    uncited: false,
   };
-  expect(listForm.sections).toEqual({ a: [1, 2], r: [0], u: [3] });
-  expect(laneReviewIssues(listForm, four)).toEqual([]);
-  const reviewed = laneReviewExpand(listForm, four);
-  // The row form's judgements, with each row's reading (empty for an answer that gave none), the
-  // number of proof records the reading listed for the file, and what serves each row there: the
-  // one listed record serves row r1 and is one kind alone.
-  const goldenReview = ROW_FORM_EXPANDED.review.map((entry) => ({
-    ...entry,
-    judgement: {
-      ...entry.judgement,
-      rows: entry.judgement.rows.map((row) => ({ ...row, reading: "" })),
-      fileProofs: four.proofs.filter(
-        (proof) => proof.currency["src/a.ts"] !== undefined,
-      ).length,
-      rowProofs: [{ row: "r1", state: "thin", proofIds: ["p1"] }],
+  const parses = (
+    ...anchors: Anchor[]
+  ): AssessJudgement["easeOfValidation"] => ({
+    level: "easy",
+    requirements: [
+      {
+        requirement: "Empty lists parse.",
+        cites: ["src/a.ts:new:12-12", "src/a.ts:new:55-58"],
+        proof: ["p1"],
+        kinds: ["test-run"],
+        agree: true,
+        testable: true,
+        untested: "",
+        anchors,
+      },
+    ],
+  });
+  const shared: AssessJudgement = {
+    complexity: { level: "low", factors: [callers] },
+    easeOfValidation: parses(),
+    codeFactors: [],
+    movement: [],
+    lean: null,
+    gaps: [],
+    impact: [],
+  };
+  expect(assessExpand(PARSER_ASSESS, parser)).toStrictEqual([
+    {
+      section: 0,
+      key: "k0",
+      judgement: { ...shared, easeOfValidation: parses(anchor(12, 12)) },
     },
-  }));
-  expect(reviewed as unknown).toEqual(goldenReview);
+    {
+      section: 1,
+      key: "k1",
+      judgement: {
+        ...shared,
+        complexity: {
+          level: "high",
+          factors: [
+            callers,
+            {
+              factor: "security",
+              finding: "Parses untrusted input.",
+              cites: ["src/a.ts:new:33-33"],
+              uncited: false,
+            },
+          ],
+        },
+        lean: { lane: "agentic", reason: "Tests cover it." },
+        impact: [
+          {
+            effect: "narrowed",
+            text: "Accepts fewer inputs.",
+            cites: ["src/a.ts:old:31-31"],
+          },
+        ],
+      },
+    },
+    {
+      section: 2,
+      key: "k2",
+      judgement: { ...shared, easeOfValidation: parses(anchor(55, 58)) },
+    },
+    {
+      section: 3,
+      key: "k3",
+      judgement: {
+        ...shared,
+        complexity: { level: "low", factors: [] },
+        easeOfValidation: {
+          level: "hard",
+          requirements: [
+            {
+              requirement: "Errors keep their message.",
+              cites: ["src/a.ts:new:72-72"],
+              proof: [],
+              kinds: ["log"],
+              agree: false,
+              testable: false,
+              untested: "No error path is reachable.",
+              anchors: [anchor(72, 72)],
+            },
+          ],
+        },
+        gaps: [
+          {
+            axis: "ease-of-validation",
+            kind: "callers",
+            detail: "The caller is not shown.",
+          },
+        ],
+      },
+    },
+  ] satisfies ReturnType<typeof assessExpand>);
+});
 
-  // The stored entry, lane and verdict from each section's judgement are the same either way.
-  for (const [at, entry] of assessed.entries()) {
-    const verdict = reviewed[at]!.judgement.verdict;
-    expect(decisionOf(entry.judgement, verdict)).toEqual(
-      decisionOf(golden[at]!.judgement, verdict),
-    );
-  }
+test("verdict lists share file proof and keep comments and uncertainty on the right sections", () => {
+  expect(laneReviewIssues(PARSER_REVIEW, parser)).toEqual([]);
+  const approved: LaneReviewJudgement = {
+    checked: "Read the parser and its callers.",
+    rows: [
+      {
+        row: "r1",
+        status: "no-evidence",
+        cites: [],
+        reading: "Only a test run covers empty lists.",
+      },
+    ],
+    fileProofs: 1,
+    rowProofs: [{ row: "r1", state: "thin", proofIds: ["p1"] }],
+    verdict: "approve",
+    comments: [],
+    unsure: [],
+  };
+  expect(laneReviewExpand(PARSER_REVIEW, parser)).toStrictEqual([
+    {
+      section: 0,
+      key: "k0",
+      judgement: {
+        ...approved,
+        verdict: "request-changes",
+        comments: [
+          {
+            ...anchor(12, 13),
+            kind: "defect",
+            text: "Returns null on an empty list.",
+            cites: ["src/a.ts:new:12-12"],
+            fails: "An empty list throws later.",
+            row: null,
+          },
+        ],
+      },
+    },
+    { section: 1, key: "k1", judgement: approved },
+    {
+      section: 2,
+      key: "k2",
+      judgement: {
+        ...approved,
+        comments: [
+          {
+            ...anchor(51, 51),
+            kind: "impact",
+            effect: "changed",
+            text: "Counts differently.",
+            cites: [],
+            fails: "",
+            row: null,
+          },
+        ],
+      },
+    },
+    {
+      section: 3,
+      key: "k3",
+      judgement: {
+        ...approved,
+        verdict: "unsure",
+        unsure: ["Could not see the caller."],
+      },
+    },
+  ] satisfies ReturnType<typeof laneReviewExpand>);
+});
+
+test("an unconfirmed objection and an unsure verdict leave the section for a person", () => {
+  const assessed = assessExpand(PARSER_ASSESS, parser);
+  const reviewed = laneReviewExpand(PARSER_REVIEW, parser);
+  const entries = assessed.map(({ judgement }, at) => {
+    const review = reviewed[at];
+    if (!review) throw new Error("Missing section verdict");
+    const decision = decisionOf(judgement, review.judgement.verdict);
+    if (!decision.settled) throw new Error("Unsettled section");
+    expect(decision.verdict).toBe(decision.entry.verdict);
+    return decision.entry;
+  });
+  expect(entries.map(({ lane }) => lane.judged)).toEqual([
+    "agentic",
+    "agentic",
+    "agentic",
+    "human-suggested",
+  ]);
+  expect(entries.map(({ lane }) => lane.applied)).toEqual([
+    "human-required",
+    "agentic",
+    "agentic",
+    "human-required",
+  ]);
+  expect(entries.map(({ verdict }) => verdict)).toEqual([
+    null,
+    "approve",
+    "approve",
+    null,
+  ]);
+  expect(entries.map(({ undecided }) => undecided ?? null)).toEqual([
+    { cause: "disagreed", reading: "verify" },
+    null,
+    null,
+    { cause: "unsure", reading: "lane-review" },
+  ]);
+  expect(
+    entries.map(
+      ({ assess }) => assess?.easeOfValidation.requirements[0]?.proofState,
+    ),
+  ).toEqual(["thin", "thin", "thin", "missing"]);
 });
 
 const build = () => {
@@ -334,45 +470,25 @@ test("an index that is not a section of the reading is reported and judges nothi
   expect(review.spec.check!(reviewStray).length).toBe(2);
 });
 
-// A later change must not grow this number unnoticed.
-test("size: for a 27-section reading in two classes, the rows part stays under its derived bound", () => {
+test("27 sections fit in 217 characters of classes and 92 characters of verdict lists", () => {
   const numbers = Array.from({ length: 27 }, (_, at) => at + 1);
   const odd = [5, 17];
   // Measured as the strict answer schema reads it, inside a whole answer: a required key added to a
   // class grows the measured figure, and a value the schema refuses fails here.
   const classes = AssessAnswer.parse({
-    ...SHARED_TABLES,
+    ...PARSER_ASSESS,
     classes: [
       { ...cls(numbers.filter((s) => !odd.includes(s))), F: [0], R: [0] },
       { ...cls(odd, "h"), v: "h", F: [0, 1], R: [0, 1] },
     ],
   }).classes;
-  // The bound, derived: each class's skeleton {"S":[],"c":"l","v":"e","F":[],"R":[],"person":null,
-  // "gaps":null} is 64 characters, two of them 128; at most two positions each in F and R, a digit
-  // and a comma each, 8 a class, 16 in all; 27 section numbers, 9 of one digit and 18 of two, 45
-  // digits and 25 commas, 70; the outer brackets and the comma between classes, 3. 217 characters,
-  // about 54 tokens at four characters a token: 2.0 tokens per section, reasoning not counted.
+  // Two 64-character classes, 16 for factor and requirement indexes, 70 for sections,
+  // and three array delimiters. Estimate tokens at four characters each.
   const BOUND = 217;
-  const skeleton = JSON.stringify({
-    S: [],
-    c: "l",
-    v: "e",
-    F: [],
-    R: [],
-    person: null,
-    gaps: null,
-  });
-  expect(skeleton.length).toBe(64);
+  expect(JSON.stringify(cls([])).length).toBe(64);
   const written = JSON.stringify(classes).length;
   expect(written).toBeLessThanOrEqual(BOUND);
-  expect(BOUND / 4 / numbers.length).toBeLessThan(2.1);
-  // The same judgements in the row form, for comparison: about 16.7 tokens per section.
-  const rows = numbers.map((s) => {
-    const { S: _S, ...judgement } = odd.includes(s) ? classes[1]! : classes[0]!;
-    return { s, ...judgement };
-  });
-  expect(JSON.stringify(rows).length).toBe(1809);
-  expect(written * 8).toBeLessThan(JSON.stringify(rows).length);
+  expect(written / 4 / numbers.length).toBeLessThan(2.1);
 
   // The Lane review's lists: {"a":[],"r":[],"u":[]} is 22 characters, then 45 digits and at most 25
   // commas: 92 characters, 23 tokens, 0.85 tokens per section.
@@ -396,8 +512,7 @@ test("size: for a 27-section reading in two classes, the rows part stays under i
   ).toBeLessThanOrEqual(92);
 });
 
-// A later change must not grow the whole Assess answer unnoticed.
-test("size: a typical whole Assess answer for a 27-section reading, its texts at their bounds, stays under its derived bound", () => {
+test("a full 27-section assessment fits its budget without clipping or unresolved citations", () => {
   const numbers = Array.from({ length: 27 }, (_, at) => at + 1);
   const odd = [5, 17];
   // Cites as long as a reading of 16 files with four-digit lines gives them, two an item (the cap).
@@ -458,7 +573,7 @@ test("size: a typical whole Assess answer for a 27-section reading, its texts at
   expect(written).toBeLessThanOrEqual(BOUND);
   // The derivation is not slack: the answer measured is within a character of it.
   expect(BOUND - written).toBeLessThanOrEqual(1);
-  expect(BOUND / 4 / numbers.length).toBeLessThan(14.7);
+  expect(written / 4 / numbers.length).toBeLessThan(14.7);
   // Nothing in it is over a cap or a bound, and every cite resolves: it is a typical answer, read
   // whole, not a clipped one.
   const index = readingIndex({

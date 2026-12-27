@@ -1,7 +1,6 @@
 /**
  * One small repository read by the real Graph engine, with every expected relation written down as
- * data (NEU-148, graph lane round 11). Every lane that consumes the relations tests at least once on
- * the real engine; this is the shared repository for it, so no lane builds its own.
+ * data. Consumers share this fixture to exercise the relations against the engine.
  *
  * A consumer:
  *

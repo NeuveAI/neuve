@@ -79,8 +79,7 @@ function recordProcess(pid: number) {
 }
 
 function environmentOfCaller() {
-  const env = { ...process.env };
-  for (const key of Starter.GIT_LOCAL) delete env[key];
+  const env = Starter.clearGitLocal({ ...process.env });
   for (const key of [
     "ACE_HOME",
     "ACE_CONFIG_HOME",

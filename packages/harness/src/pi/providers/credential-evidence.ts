@@ -1,4 +1,30 @@
-import type { Json } from "../capture/types.ts";
+import type { ProviderHeaders } from "@earendil-works/pi-ai";
+import type { Json, ModelCapture } from "../capture/types.ts";
+
+export const providerHeaders = (headers: ProviderHeaders) => {
+  const result = new Headers();
+  for (const [name, value] of Object.entries(headers))
+    if (value !== null) result.set(name, value);
+  return result;
+};
+
+export const authenticated = (headers: Headers) =>
+  [...headers].some(
+    ([name, value]) =>
+      /authorization|api[-_]?key|cookie/i.test(name) && value !== "",
+  );
+
+/** Persist every observed exposure even when the remaining inspection fails. */
+export const markExposed =
+  (capture: ModelCapture, runId: string) => (epochs: ReadonlyArray<string>) => {
+    for (const callId of epochs)
+      capture({
+        type: "credential.guard",
+        scope: { runId },
+        callId,
+        status: "exposed",
+      });
+  };
 
 /** Redact only known active credential values, and name each changed source without storing it. */
 export const refusalEvidence = (
@@ -106,10 +132,8 @@ export const historicalEvidence = async (
       ? [...new Set(result.matches.map((match) => match.epoch))]
       : result.exposedEpochs;
   if (known.length > 0) observed(known);
-  if (result.status === "unavailable") {
-    const error = new Error("Historical credential observation is unavailable");
-    throw error;
-  }
+  if (result.status === "unavailable")
+    throw new Error("Historical credential observation is unavailable");
   if (result.matches.length === 0) return { data: value, exposedEpochs: [] };
   interface Node {
     ranges: Array<{ start: number; end: number }>;
@@ -182,8 +206,5 @@ export const historicalEvidence = async (
   };
   const data: unknown = JSON.parse(render(source.contents(), root));
   const { Json } = await import("../capture/types.ts");
-  return {
-    data: Json.parse(data),
-    exposedEpochs: [...new Set(result.matches.map((match) => match.epoch))],
-  };
+  return { data: Json.parse(data), exposedEpochs: known };
 };

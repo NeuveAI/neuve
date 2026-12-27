@@ -214,12 +214,20 @@ test("unsupported and invalid selectors dispatch no preparation", async () => {
   expect(unsupported).toMatchObject({ reason: "unsupported-provider" });
   expect(f.commands.some((c) => c.stage === "index")).toBe(false);
   f.commands.length = 0;
-  const invalid = await Effect.runPromise(
-    planGraphPreparation({ ...f.request, revision: "HEAD" }, f.run).pipe(
-      Effect.catch((error) => Effect.succeed(error)),
-    ),
-  );
-  expect(invalid).toMatchObject({ reason: "input" });
+  const invalidSelectors: ReadonlyArray<Record<string, unknown>> = [
+    { revision: "HEAD" },
+    { expectedGeneration: "invalid" },
+    { expectedGeneration: undefined },
+    { unsupported: true },
+  ];
+  for (const selector of invalidSelectors) {
+    const invalid = await Effect.runPromise(
+      planGraphPreparation({ ...f.request, ...selector }, f.run).pipe(
+        Effect.catch((error) => Effect.succeed(error)),
+      ),
+    );
+    expect(invalid).toMatchObject({ reason: "input" });
+  }
   expect(f.commands).toEqual([]);
 });
 

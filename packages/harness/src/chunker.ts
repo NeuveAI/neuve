@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256Hex } from "@neuve/records-core/canonical";
 import {
   graphReadsPath,
   isGraphCallable,
@@ -99,9 +99,6 @@ export interface ChunkedFile {
   }>[];
 }
 
-const sha256 = (text: string) =>
-  createHash("sha256").update(text).digest("hex");
-
 /** Lines with their terminators. */
 export const splitLines = (text: string) =>
   text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
@@ -119,7 +116,7 @@ const make = (
   headingPath,
   startLine: start,
   endLine: end,
-  textSha256: sha256(lines.slice(start - 1, end).join("")),
+  textSha256: sha256Hex(lines.slice(start - 1, end).join("")),
   identifiers: [],
   callables: [],
 });

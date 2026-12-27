@@ -460,8 +460,8 @@ const firstParentPatches = (
         if (after.has(fork)) continue
         const patches = new Set<string>()
         const excluded = graph.ancestors(fork)
-        for (const { commit, patch } of ids)
-          if (!excluded.has(commit)) patches.add(patch)
+        for (const { commit: oid, patch } of ids)
+          if (!excluded.has(oid)) patches.add(patch)
         after.set(fork, patches)
       }
       return after

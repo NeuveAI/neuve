@@ -9,19 +9,18 @@ import type {
   RecordEvent,
 } from "@neuve/records-schema";
 import { resolveCaller, type CallerResolution } from "./caller.ts";
+import { callerTurn, type LinkedCaller } from "./caller-turn.ts";
 import { canonicalJson, sha256Hex } from "./canonical.ts";
 import { decodeEnvelope } from "./codec.ts";
 import * as Conditions from "./conditions.ts";
 import { CorruptRecord } from "./errors.ts";
 import { registration, type Person } from "./human-commands.ts";
-import { ACE_CHANNEL_HARNESS, agentRegistration } from "./identity.ts";
 import { ingestSpool } from "./ingest.ts";
 import { mintUlid } from "./ids.ts";
 import type { StoreLocation } from "./location.ts";
 import { append } from "./log.ts";
 import { branchOfRange, git, resolveRange } from "./proofs.ts";
 import { currentSettlement } from "./rules.ts";
-import { readSession, readSubagent } from "./sessions.ts";
 
 /**
  * Disagreements between an implementer and the inner-loop reviewer, recorded by command: an
@@ -53,13 +52,16 @@ interface Place {
   }>;
 }
 
+const disagreementRange = (repository: string, rangeText: string) =>
+  resolveRange(repository, rangeText).pipe(
+    Effect.mapError(
+      (failure) => new DisagreementRefused({ message: failure.message }),
+    ),
+  );
+
 const placeOf = (repository: string, rangeText: string) =>
   Effect.gen(function* () {
-    const range = yield* resolveRange(repository, rangeText).pipe(
-      Effect.mapError(
-        (failure) => new DisagreementRefused({ message: failure.message }),
-      ),
-    );
+    const range = yield* disagreementRange(repository, rangeText);
     const branch = yield* Effect.result(
       branchOfRange(repository, rangeText, range.headOid),
     );
@@ -136,50 +138,28 @@ const resolveCites = (
     }),
   );
 
-/** The caller as `neuve proof record` ties it, with the open turn its hooks recorded. */
-const callerOf = (
-  location: StoreLocation,
-  options: {
-    readonly override?: string | undefined;
-    readonly environment?:
-      Readonly<Record<string, string | undefined>> | undefined;
-  },
-) =>
-  Effect.gen(function* () {
-    const caller = yield* resolveCaller(location, options);
-    if (caller._tag !== "Linked") return { caller } as const;
-    const open =
-      caller.subagentId === undefined
-        ? yield* readSession(location, caller.harness, caller.sessionId)
-        : yield* readSubagent(
-            location,
-            caller.harness,
-            caller.sessionId,
-            caller.subagentId,
-          );
-    return {
-      caller,
-      turnKey: open?.turnKey,
-      registration:
-        caller.harness === ACE_CHANNEL_HARNESS
-          ? [agentRegistration(caller)]
-          : [],
-    } as const;
-  });
-
-type Linked = Extract<CallerResolution, { _tag: "Linked" }>;
+interface AgentRequest {
+  readonly repository: string;
+  /** `<base>..<head>` on which the turn was recorded. */
+  readonly range: string;
+  readonly evidence: ReadonlyArray<CiteInput>;
+  readonly mask: (text: string) => string;
+  readonly override?: string | undefined;
+  readonly environment?:
+    Readonly<Record<string, string | undefined>> | undefined;
+}
 
 /** What an agent's command did: written, already written, or not tied to a session. */
 export type AgentResult =
   | {
       readonly status: "recorded" | "existing";
       readonly id: string;
-      readonly caller: Linked;
+      readonly caller: LinkedCaller;
       readonly turnKey: string | undefined;
     }
   | {
       readonly status: "unlinked";
-      readonly caller: Exclude<CallerResolution, { _tag: "Linked" }>;
+      readonly caller: Exclude<CallerResolution, LinkedCaller>;
     };
 
 /** `conflict` says what an earlier record under the same key means for this one. */
@@ -202,28 +182,51 @@ const appendOne = (
         ? Effect.fail(
             new CorruptRecord({ message: "the append returned nothing" }),
           )
-        : Effect.succeed(last);
+        : Effect.succeed({
+            status: last.status === "appended" ? "recorded" : "existing",
+            id: last.id,
+          } as const);
     }),
   );
-
-const attribution = (
-  place: Place,
-  linked: { readonly caller: Linked; readonly turnKey: string | undefined },
-) => ({
-  range: place.range,
-  sessionId: linked.caller.sessionId,
-  ...(linked.turnKey === undefined ? {} : { turnKey: linked.turnKey }),
-  ...(place.cycleId === undefined ? {} : { cycleId: place.cycleId }),
-});
 
 const now = Effect.map(Clock.currentTimeMillis, (ms) =>
   new Date(ms).toISOString(),
 );
 
-export interface JustifyRequest {
-  readonly repository: string;
-  /** `<base>..<head>`; the head is the commit the reviewer reviewed. */
-  readonly range: string;
+const appendTurn = (
+  turn: Effect.Success<ReturnType<typeof callerTurn>>,
+  place: Place,
+  event: Pick<
+    Opening | Reply | Settlement,
+    "kind" | "idempotencyKey" | "causation"
+  > & {
+    readonly payload: unknown;
+  },
+  conflict: (existingId: string) => string,
+) =>
+  Effect.gen(function* () {
+    const { caller, turnKey, registration } = turn;
+    return yield* appendOne(
+      [
+        ...registration,
+        {
+          ...event,
+          id: mintUlid(),
+          actor: caller.actorId,
+          occurredAt: yield* now,
+          attribution: {
+            range: place.range,
+            sessionId: caller.sessionId,
+            ...(turnKey === undefined ? {} : { turnKey }),
+            ...(place.cycleId === undefined ? {} : { cycleId: place.cycleId }),
+          },
+        },
+      ],
+      conflict,
+    );
+  });
+
+export interface JustifyRequest extends AgentRequest {
   readonly finding: {
     readonly text: string;
     readonly kind: FindingKindV3;
@@ -242,11 +245,6 @@ export interface JustifyRequest {
   /** The condition (scope) or decision line (decision) the disagreement is over. */
   readonly over?: CiteInput | undefined;
   readonly text: string;
-  readonly evidence: ReadonlyArray<CiteInput>;
-  readonly mask: (text: string) => string;
-  readonly override?: string | undefined;
-  readonly environment?:
-    Readonly<Record<string, string | undefined>> | undefined;
 }
 
 /** The implementer opens a disagreement on one finding and records its justification. */
@@ -255,13 +253,10 @@ export const justifyAsCaller = (
   request: JustifyRequest,
 ) =>
   Effect.gen(function* () {
-    const linked = yield* callerOf(location, request);
-    if (linked.caller._tag !== "Linked")
-      return {
-        status: "unlinked",
-        caller: linked.caller,
-      } satisfies AgentResult;
-    const caller = linked.caller;
+    const caller = yield* resolveCaller(location, request);
+    if (caller._tag !== "Linked")
+      return { status: "unlinked", caller } satisfies AgentResult;
+    const turn = yield* callerTurn(location, caller);
     const place = yield* placeOf(request.repository, request.range);
     const [over] =
       request.over === undefined
@@ -277,48 +272,43 @@ export const justifyAsCaller = (
       place,
       request.finding.evidence,
     );
-    const appended = yield* appendOne(
-      [
-        ...(linked.registration ?? []),
-        {
-          id: mintUlid(),
-          kind: "review.disagreement-recorded@1",
-          idempotencyKey: `disagreement:${place.range.headOid}:${request.findingId}`,
-          actor: caller.actorId,
-          occurredAt: yield* now,
-          attribution: attribution(place, { caller, turnKey: linked.turnKey }),
-          payload: {
-            source: "inner-loop",
-            subject: request.subject,
-            target: over ?? { kind: "finding" },
-            branchCycle: place.branchCycle,
-            positions: {
-              raised: {
-                by: "reviewer",
-                findingId: request.findingId,
-                kind: request.finding.kind,
-                about: request.finding.about,
-                anchor: request.finding.anchor,
-                text: request.mask(request.finding.text),
-                evidence: raisedEvidence,
-              },
-              answered: {
-                by: "implementer",
-                text: request.mask(request.text),
-                evidence,
-              },
+    const appended = yield* appendTurn(
+      turn,
+      place,
+      {
+        kind: "review.disagreement-recorded@1",
+        idempotencyKey: `disagreement:${place.range.headOid}:${request.findingId}`,
+        payload: {
+          source: "inner-loop",
+          subject: request.subject,
+          target: over ?? { kind: "finding" },
+          branchCycle: place.branchCycle,
+          positions: {
+            raised: {
+              by: "reviewer",
+              findingId: request.findingId,
+              kind: request.finding.kind,
+              about: request.finding.about,
+              anchor: request.finding.anchor,
+              text: request.mask(request.finding.text),
+              evidence: raisedEvidence,
+            },
+            answered: {
+              by: "implementer",
+              text: request.mask(request.text),
+              evidence,
             },
           },
         },
-      ],
+      },
       (held) =>
         `This finding is already disputed at this commit (${held}); answer there with a reply.`,
     );
     return {
-      status: appended.status === "appended" ? "recorded" : "existing",
+      status: appended.status,
       id: appended.id,
       caller,
-      turnKey: linked.turnKey,
+      turnKey: turn.turnKey,
     } satisfies AgentResult;
   });
 
@@ -326,9 +316,8 @@ const openingOf = (disagreementId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
     const [row] = yield* sql<{
-      actorId: string;
       occurredAt: string;
-    }>`SELECT actor_id, occurred_at FROM events
+    }>`SELECT occurred_at FROM events
       WHERE id = ${disagreementId} AND kind = 'review.disagreement-recorded@1'`;
     if (row === undefined)
       return yield* new DisagreementRefused({
@@ -361,29 +350,19 @@ const reviewerTurn = (
     return turn.id;
   });
 
-export interface ReplyRequest {
-  readonly repository: string;
-  readonly range: string;
+export interface ReplyRequest extends AgentRequest {
   readonly disagreementId: string;
   readonly as: "reviewer" | "implementer";
   readonly text: string;
-  readonly evidence: ReadonlyArray<CiteInput>;
-  readonly mask: (text: string) => string;
-  readonly override?: string | undefined;
-  readonly environment?:
-    Readonly<Record<string, string | undefined>> | undefined;
 }
 
 /** Either side records a later turn of the conversation. */
 export const replyAsCaller = (location: StoreLocation, request: ReplyRequest) =>
   Effect.gen(function* () {
-    const linked = yield* callerOf(location, request);
-    if (linked.caller._tag !== "Linked")
-      return {
-        status: "unlinked",
-        caller: linked.caller,
-      } satisfies AgentResult;
-    const caller = linked.caller;
+    const caller = yield* resolveCaller(location, request);
+    if (caller._tag !== "Linked")
+      return { status: "unlinked", caller } satisfies AgentResult;
+    const turn = yield* callerTurn(location, caller);
     const opening = yield* openingOf(request.disagreementId);
     const place = yield* placeOf(request.repository, request.range);
     const evidence = yield* resolveCites(
@@ -401,50 +380,47 @@ export const replyAsCaller = (location: StoreLocation, request: ReplyRequest) =>
       evidence,
       ...(statedIn === undefined ? {} : { statedIn }),
     };
-    const appended = yield* appendOne(
-      [
-        ...(linked.registration ?? []),
-        {
-          id: mintUlid(),
-          kind: "review.disagreement-replied@1",
-          idempotencyKey: `disagreement-reply:${caller.actorId}:${sha256Hex(canonicalJson([request.disagreementId, place.range.headOid, payload]))}`,
-          actor: caller.actorId,
-          occurredAt: yield* now,
-          attribution: attribution(place, { caller, turnKey: linked.turnKey }),
-          causation: { causedBy: request.disagreementId },
-          payload,
-        },
-      ],
+    const appended = yield* appendTurn(
+      turn,
+      place,
+      {
+        kind: "review.disagreement-replied@1",
+        idempotencyKey: `disagreement-reply:${caller.actorId}:${sha256Hex(canonicalJson([request.disagreementId, place.range.headOid, payload]))}`,
+        causation: { causedBy: request.disagreementId },
+        payload,
+      },
       (held) => `This reply is already recorded as ${held}.`,
     );
     return {
-      status: appended.status === "appended" ? "recorded" : "existing",
+      status: appended.status,
       id: appended.id,
       caller,
-      turnKey: linked.turnKey,
+      turnKey: turn.turnKey,
     } satisfies AgentResult;
   });
 
-export interface SettleRequest {
-  readonly repository: string;
-  readonly range: string;
+export interface SettleRequest extends AgentRequest {
   readonly disagreementId: string;
   readonly resolution: "held" | "withdrawn" | "sent-to-person";
   readonly reason: string;
-  readonly evidence: ReadonlyArray<CiteInput>;
-  readonly mask: (text: string) => string;
-  readonly override?: string | undefined;
-  readonly environment?:
-    Readonly<Record<string, string | undefined>> | undefined;
 }
 
 const settledFirst = (held: string) =>
   `Another settlement (${held}) was recorded first; read it with neuve loop show, and supersede it only if it should change.`;
 
-const settlementKey = (
-  disagreementId: string,
-  supersedes: string | undefined,
-) => `disagreement-settled:${disagreementId}:${supersedes ?? "first"}`;
+/** Each settlement replaces the one current at the read, or competes to be first. */
+const settlementOf = (disagreementId: string) =>
+  Effect.gen(function* () {
+    const supersedes = (yield* currentSettlement(disagreementId))?.id;
+    return {
+      kind: "review.disagreement-settled@1",
+      idempotencyKey: `disagreement-settled:${disagreementId}:${supersedes ?? "first"}`,
+      causation: {
+        causedBy: disagreementId,
+        ...(supersedes === undefined ? {} : { supersedes }),
+      },
+    } as const;
+  });
 
 /** The reviewer settles a disagreement: held, withdrawn, or sent to a person. */
 export const settleAsCaller = (
@@ -452,13 +428,10 @@ export const settleAsCaller = (
   request: SettleRequest,
 ) =>
   Effect.gen(function* () {
-    const linked = yield* callerOf(location, request);
-    if (linked.caller._tag !== "Linked")
-      return {
-        status: "unlinked",
-        caller: linked.caller,
-      } satisfies AgentResult;
-    const caller = linked.caller;
+    const caller = yield* resolveCaller(location, request);
+    if (caller._tag !== "Linked")
+      return { status: "unlinked", caller } satisfies AgentResult;
+    const turn = yield* callerTurn(location, caller);
     const opening = yield* openingOf(request.disagreementId);
     const place = yield* placeOf(request.repository, request.range);
     const evidence = yield* resolveCites(
@@ -467,37 +440,27 @@ export const settleAsCaller = (
       request.evidence,
     );
     const statedIn = yield* reviewerTurn(location, caller.actorId, opening);
-    const current = yield* currentSettlement(request.disagreementId);
-    const appended = yield* appendOne(
-      [
-        ...(linked.registration ?? []),
-        {
-          id: mintUlid(),
-          kind: "review.disagreement-settled@1",
-          idempotencyKey: settlementKey(request.disagreementId, current?.id),
-          actor: caller.actorId,
-          occurredAt: yield* now,
-          attribution: attribution(place, { caller, turnKey: linked.turnKey }),
-          causation: {
-            causedBy: request.disagreementId,
-            ...(current === undefined ? {} : { supersedes: current.id }),
-          },
-          payload: {
-            resolution: request.resolution,
-            settledBy: "reviewer",
-            reason: request.mask(request.reason),
-            evidence,
-            statedIn,
-          },
+    const settlement = yield* settlementOf(request.disagreementId);
+    const appended = yield* appendTurn(
+      turn,
+      place,
+      {
+        ...settlement,
+        payload: {
+          resolution: request.resolution,
+          settledBy: "reviewer",
+          reason: request.mask(request.reason),
+          evidence,
+          statedIn,
         },
-      ],
+      },
       settledFirst,
     );
     return {
-      status: appended.status === "appended" ? "recorded" : "existing",
+      status: appended.status,
       id: appended.id,
       caller,
-      turnKey: linked.turnKey,
+      turnKey: turn.turnKey,
     } satisfies AgentResult;
   });
 
@@ -535,23 +498,18 @@ export const decide = (
         (refused) => new DisagreementRefused({ message: refused.message }),
       ),
     );
-    const current = yield* currentSettlement(request.disagreementId);
-    const appended = yield* appendOne(
+    const settlement = yield* settlementOf(request.disagreementId);
+    return yield* appendOne(
       [
         person.event,
         {
           id: mintUlid(),
-          kind: "review.disagreement-settled@1",
-          idempotencyKey: settlementKey(request.disagreementId, current?.id),
+          ...settlement,
           actor: person.actor,
           occurredAt: yield* now,
           attribution: {
             range: place.range,
             ...(place.cycleId === undefined ? {} : { cycleId: place.cycleId }),
-          },
-          causation: {
-            causedBy: request.disagreementId,
-            ...(current === undefined ? {} : { supersedes: current.id }),
           },
           payload: {
             resolution: request.resolution,
@@ -563,10 +521,6 @@ export const decide = (
       ],
       settledFirst,
     );
-    return {
-      status: appended.status === "appended" ? "recorded" : "existing",
-      id: appended.id,
-    } as const;
   });
 
 type Opening = Extract<RecordEvent, { kind: "review.disagreement-recorded@1" }>;
@@ -647,11 +601,7 @@ const commitsOf = (repository: string, range: Range) =>
  */
 export const list = (repository: string, rangeText: string) =>
   Effect.gen(function* () {
-    const range = yield* resolveRange(repository, rangeText).pipe(
-      Effect.mapError(
-        (failure) => new DisagreementRefused({ message: failure.message }),
-      ),
-    );
+    const range = yield* disagreementRange(repository, rangeText);
     const commits = yield* commitsOf(repository, range);
     const sql = yield* SqlClient;
     const rows = yield* sql<{

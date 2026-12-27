@@ -1,6 +1,6 @@
-// The briefing's shared fixture (NEU-148 round 27): two read code files and a lockfile of the mixed
-// range in one Map group, decided by code from fixed readings, and the briefings a run would store
-// for them. Used by `readings-briefing.test.ts` and `readings-briefing-boundary.test.ts`.
+// One Map group covers two reviewed files and a lockfile. Fixed readings determine the
+// decisions and briefings a run would store.
+
 import type {
   AssessJudgement,
   LaneReviewJudgement,

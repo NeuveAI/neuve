@@ -33,9 +33,7 @@ import {
   writeSetting,
 } from "./settings-file.ts";
 import type { AccountStatus } from "@neuve/runtime";
-import { constants } from "node:fs";
 import {
-  access,
   lstat,
   readdir,
   readFile,
@@ -73,7 +71,11 @@ import {
 } from "./git-available.ts";
 import { argumentRefusal, repositoryRoot } from "./records-cli.ts";
 import { z } from "zod";
-import { checkGraphEngine, discoverGraphBinary } from "./graph-query.ts";
+import {
+  checkGraphEngine,
+  configuredGraphBinary,
+  isExecutableFile,
+} from "./graph-query.ts";
 
 import {
   legacySetupLayout,
@@ -143,16 +145,6 @@ export const SETUP_HELP = `Usage: neuve setup [--repo <path>] [--route openai|an
   standard output, the lines going to standard error.
   Run neuve setup hooks --help for those.
 `;
-
-const executableFile = async (path: string) => {
-  try {
-    if (!(await stat(path)).isFile()) return false;
-    await access(path, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-};
 
 /** Asks the install offer again for a program not found, whatever was answered before. */
 export const ASK_INSTALL_AGAIN = "--ask-install-again";
@@ -228,7 +220,7 @@ export const runSetup = async (given: readonly string[]): Promise<number> => {
     path: string,
     accepted: string,
   ): Promise<string | undefined> => {
-    const binary = (await executableFile(path))
+    const binary = (await isExecutableFile(path))
       ? await realpath(path).catch(() => undefined)
       : undefined;
     if (binary === undefined) problems.push(argumentRefusal(flag, accepted));
@@ -307,21 +299,9 @@ export const runSetup = async (given: readonly string[]): Promise<number> => {
       throw error;
     },
   );
-  // An engine named on the command line or in the environment must work. The one an earlier setup
-  // recorded is only reused while it still runs: after a reinstall elsewhere it may be gone, and
-  // the engine beside this CLI takes its place.
-  const earlier =
-    previous !== undefined && (await executableFile(previous.graphBinary))
-      ? previous.graphBinary
-      : undefined;
   const graph =
     namedGraph ??
-    (await realpath(
-      await discoverGraphBinary({
-        override: process.env.NEUVE_GRAPH_BINARY ?? earlier,
-        executable: process.execPath,
-      }),
-    ));
+    (await realpath(await configuredGraphBinary(previous?.graphBinary)));
   const versionProcess = Bun.spawn([cli, "--version"], {
     stdout: "pipe",
     stderr: "ignore",

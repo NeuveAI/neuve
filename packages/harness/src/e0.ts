@@ -1,6 +1,5 @@
-import { createHash } from "node:crypto";
 import { Effect } from "effect";
-import { Computations } from "@neuve/records-core";
+import { Computations, sha256Hex } from "@neuve/records-core";
 import {
   SemanticClient,
   type BatchResult,
@@ -42,14 +41,6 @@ export const benchChunkSpec = (textSha256: string, path: string) => ({
   op: "bench.encode-chunk",
   opVersion: 1,
   inputs: { chunk: `blob:${textSha256}`, path },
-  config: { model: BENCH_E0_IDENTITY },
-});
-
-/** The benchmark's query-vector computation for a Q1 query (its text's SHA-256). */
-export const benchQuerySpec = (querySha256: string) => ({
-  op: "bench.encode-query",
-  opVersion: 1,
-  inputs: { query: `blob:${querySha256}` },
   config: { model: BENCH_E0_IDENTITY },
 });
 
@@ -140,9 +131,6 @@ export const clipQuery = (text: string) => {
   return { text: text.slice(0, end), clipped: true };
 };
 
-const sha256 = (text: string) =>
-  createHash("sha256").update(text).digest("hex");
-
 /**
  * Encodes a query, cut to the model's 8,192 tokens when it is longer, as the benchmark's encoder
  * truncates (sentence-transformers' max_seq_length; dense.ts counts those as truncated). The
@@ -202,7 +190,7 @@ export const queryVector = (
       {
         op: "harness.e0-query",
         opVersion: 2,
-        inputs: { query: sha256(text) },
+        inputs: { query: sha256Hex(text) },
         config: { model: config.model, queries: config.queries },
       },
       Effect.tryPromise({

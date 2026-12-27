@@ -7,12 +7,7 @@ import {
   GuidedBasis,
 } from "@neuve/records-schema";
 import type { Lane } from "@neuve/records-schema";
-import type {
-  AssembledUnit,
-  BatchInputs,
-  ConfirmedBatch,
-  Reference,
-} from "./compose.ts";
+import type { AssembledUnit, BatchInputs, ConfirmedBatch } from "./compose.ts";
 
 const LEVELS = ["done-when", "scope", "gathered"] as const;
 
@@ -75,80 +70,10 @@ export const unitGuidedBasis = (
   };
 };
 
-/** Frame conditions and their group links supply the unit's Guided rows. */
-export const guidedBasis = (
-  inputs: {
-    readonly behaviour: Pick<BatchInputs["behaviour"], "obligations">;
-    readonly changeMap: Pick<BatchInputs["changeMap"], "unlinked">;
-  },
-  batch: Pick<ConfirmedBatch, "obligationIds">,
-  unit: AssembledUnit,
-): GuidedBasis =>
-  unitGuidedBasis(
-    {
-      obligations: inputs.behaviour.obligations,
-      unlinked: inputs.changeMap.unlinked,
-    },
-    batch,
-    unit,
-  );
-
-/** A reference region's diff side: its stated revision, or its blob's place in head or base. */
-const referenceSide = (
-  source: Exclude<Reference["source"], { origin: "scope" }>,
-  sideOf:
-    ((path: string, blob: string) => "old" | "new" | undefined) | undefined,
-) =>
-  source.rev === "head"
-    ? "new"
-    : source.rev === "base"
-      ? "old"
-      : sideOf?.(source.path, source.blob);
-
 export const overlaps = (
   a: { readonly startLine: number; readonly endLine: number },
   b: { readonly startLine: number; readonly endLine: number },
 ) => a.startLine <= b.endLine && b.startLine <= a.endLine;
-
-/** Whether a finding's lines are this unit's owned lines or a region its references cite. */
-export const anchorResolves = (
-  anchor: {
-    readonly path: string;
-    readonly side: "old" | "new";
-    readonly startLine: number;
-    readonly endLine: number;
-  },
-  checks: {
-    readonly unit: Pick<AssembledUnit, "ownedRanges">;
-    readonly references: ReadonlyArray<Reference>;
-    readonly sideOf?:
-      ((path: string, blob: string) => "old" | "new" | undefined) | undefined;
-  },
-) => {
-  if (anchor.endLine < anchor.startLine) return false;
-  const owned = checks.unit.ownedRanges.some((range) =>
-    range.kind === "lines"
-      ? range.path === anchor.path &&
-        range.side === anchor.side &&
-        overlaps(range, anchor)
-      : range.path === anchor.path && range.side === anchor.side,
-  );
-  if (owned) return true;
-  return checks.references.some((reference) => {
-    const source = reference.source;
-    if (source.origin === "scope") return false;
-    const side = referenceSide(source, checks.sideOf);
-    return (
-      side !== undefined &&
-      source.path === anchor.path &&
-      side === anchor.side &&
-      anchor.startLine >= source.startLine &&
-      anchor.endLine <= source.endLine
-    );
-  });
-};
-
-// The lane, applied after the verdict.
 
 interface LaneOutcome {
   /** The verdict recorded as the agent's disposition, or none. */

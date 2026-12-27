@@ -6,7 +6,7 @@ import {
   usageFailure,
 } from "@neuve/runtime/failure";
 import { CommitNotFound } from "../../../packages/harness/src/git.ts";
-import { Cause, Effect, Exit, Option } from "effect";
+import { Cause, Effect, Exit, Layer, Option } from "effect";
 import type { FileSystem } from "effect/FileSystem";
 import type { SqlClient } from "effect/sql/SqlClient";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
@@ -20,6 +20,7 @@ import {
 import {
   Admin,
   Blobs,
+  Computations,
   Feedback,
   Identity,
   Ingest,
@@ -100,6 +101,13 @@ const parse = <T extends z.ZodType>(
 /** `create` makes a missing store, as the first write of a repository does (ingestion). */
 export type Mode = "read" | "write" | "create" | "migrate";
 
+/** Use the opened store's blobs for both computation results and direct reads. */
+export const computationServices = (location: StoreLocation) =>
+  Computations.layer.pipe(Layer.provideMerge(Blobs.layer(location)));
+
+export const jobServices = (location: StoreLocation) =>
+  Layer.merge(JobQueue.layer, computationServices(location));
+
 const prepare = (mode: Mode): Effect.Effect<void, unknown, SqlClient> => {
   switch (mode) {
     case "read":
@@ -138,6 +146,23 @@ export const withStore = <A, E>(
       ),
     );
   }).pipe(Effect.provide(BunFileSystem.layer));
+
+export const inspectJob = (
+  repository: string,
+  seq: number,
+  at?: StoreLocation,
+) =>
+  withStore(
+    repository,
+    "read",
+    JobQueue.JobQueue.use((queue) => queue.inspect(seq)).pipe(
+      Effect.provide(JobQueue.layer),
+    ),
+    at,
+  );
+
+export const jobFinished = (state: JobQueue.Job["state"]) =>
+  state === "completed" || state === "failed";
 
 /** A store or gate failure as one sentence for the person or agent reading the output. */
 export const describeFailure = (error: unknown, fallback?: string): string => {

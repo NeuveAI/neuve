@@ -1,7 +1,7 @@
-import { afterAll, expect, spyOn, test } from "bun:test"
+import { afterAll, expect, test } from "bun:test"
 import { dirname } from "node:path"
 import { Effect, Option } from "effect"
-import { SqlClient } from "effect/sql/SqlClient"
+import { CurrentTransformer } from "effect/sql/Statement"
 import {
   Blobs,
   Identity,
@@ -118,24 +118,18 @@ const seed = async () => {
 // A record can support several checkpoints. Each desk view needs the same ordered evidence for one page read.
 test("markers and Guided share one read of the held proof, with currency and retention kept separate", async () => {
   const { location, unitId, current, stale } = await seed()
+  let proofReads = 0
   const read = await runOn(
     location,
-    Effect.gen(function* () {
-      const sql = yield* SqlClient
-      const queries = spyOn(sql, "unsafe")
-      try {
-        const page = yield* deskRead(unitId, { viewer: undefined })
-        expect(
-          queries.mock.calls.filter(([statement]) =>
-            statement.includes("FROM projection_proofs")
-          )
-        ).toHaveLength(1)
-        return page
-      } finally {
-        queries.mockRestore()
-      }
-    }).pipe(Effect.provide(contentLayer(location)))
+    deskRead(unitId, { viewer: undefined }).pipe(
+      Effect.provideService(CurrentTransformer, (statement) => {
+        if (/\bprojection_proofs\b/i.test(statement.compile()[0])) proofReads++
+        return Effect.succeed(statement)
+      }),
+      Effect.provide(contentLayer(location))
+    )
   )
+  expect(proofReads).toBe(1)
   if ("missing" in read || !("lineage" in read.unit))
     throw new Error("Expected the published unit")
   const unit = {
@@ -199,7 +193,7 @@ test("markers and Guided share one read of the held proof, with currency and ret
 // A hash alone cannot grant access to unmasked bytes, and an expired artefact must remain distinguishable.
 test("the route serves only this unit's cited artefacts to local readers", async () => {
   const { location, unitId, other, current } = await seed()
-  const { invalid, video } = await runOn(
+  const responses = await runOn(
     location,
     Effect.gen(function* () {
       const proof = Option.getOrThrow(yield* Proofs.get(current))
@@ -215,8 +209,8 @@ test("the route serves only this unit's cited artefacts to local readers", async
       return { invalid, video }
     }).pipe(Effect.provide(contentLayer(location)))
   )
-  expect(invalid.status).toBe(404)
-  expect(video.headers.get("content-security-policy")).toBe(
+  expect(responses.invalid.status).toBe(404)
+  expect(responses.video.headers.get("content-security-policy")).toBe(
     "default-src 'none'; media-src 'self'"
   )
   const root = dirname(location.directory)
@@ -225,12 +219,12 @@ test("the route serves only this unit's cited artefacts to local readers", async
   ).toBe(0)
   const prior = process.env.NEUVE_REPOSITORY
   process.env.NEUVE_REPOSITORY = root
-  const get = (unitId: string, text: string, site?: string) =>
+  const get = (target: string, text: string, site?: string) =>
     proofArtefact(
       new Request("http://localhost", {
         headers: site ? { "Sec-Fetch-Site": site } : {},
       }),
-      { unitId, hash: sha256Hex(text) }
+      { unitId: target, hash: sha256Hex(text) }
     )
   try {
     const served = await get(unitId, "passed", "same-origin")

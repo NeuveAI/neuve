@@ -10,7 +10,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
-import ts from "../../../node_modules/.bun/typescript@5.9.3/node_modules/typescript";
+import ts from "typescript";
 import { z } from "zod";
 import { schemaEdges, transformingInput } from "@neuve/records-schema";
 
@@ -1178,6 +1178,7 @@ test("real cross-build reader roots and registries contain zero refused shapes a
   // - symbols.ts (3): the symbols stream header; the record envelope; the symbol, file outline and
   //   summary record body.
   // - snapshot.ts (2): the compact snapshot's header; its summary record.
+  // - parse.ts (2): the preparation request and the receipt for either artifact family.
   const graphClientRoots: Record<string, number> = {};
   for (const { name } of roots)
     if (name.startsWith("packages/graph-client/src/")) {
@@ -1187,6 +1188,7 @@ test("real cross-build reader roots and registries contain zero refused shapes a
   expect(graphClientRoots).toEqual({
     "packages/graph-client/src/symbols.ts": 3,
     "packages/graph-client/src/snapshot.ts": 2,
+    "packages/graph-client/src/parse.ts": 2,
   });
   for (const { name, schema } of roots) audit(schema, name);
   if (coupled.length)

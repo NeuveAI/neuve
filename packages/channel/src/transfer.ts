@@ -10,15 +10,7 @@ import {
 	type SqliteExecutor,
 	type SqliteValue,
 } from "@earendil-works/pi-durable/storage/sqlite";
-
-declare function btoa(data: string): string;
-declare function atob(data: string): string;
-declare const crypto: {
-	subtle: { digest(algorithm: string, data: Uint8Array): Promise<ArrayBuffer> };
-};
-declare class TextEncoder {
-	encode(input: string): Uint8Array;
-}
+import { decodeBase64, sha256, utf8 } from "./bytes";
 
 /** JSON carries bytes as base64 and integers beyond 2^53 as decimal strings. */
 export type Cell = null | number | string | { b64: string } | { int: string };
@@ -106,13 +98,7 @@ function encode(value: unknown): Cell {
 	if (typeof value === "bigint") {
 		return Number.isSafeInteger(Number(value)) ? Number(value) : { int: value.toString() };
 	}
-	if (value instanceof Uint8Array) {
-		let binary = "";
-		for (let i = 0; i < value.length; i += 0x8000) {
-			binary += String.fromCharCode(...value.subarray(i, i + 0x8000));
-		}
-		return { b64: btoa(binary) };
-	}
+	if (value instanceof Uint8Array) return { b64: value.toBase64() };
 	throw new Error(`Unsupported SQLite value ${typeof value}`);
 }
 
@@ -122,7 +108,7 @@ function decode(cell: unknown): SqliteValue {
 	if (typeof cell === "object") {
 		const keys = Object.keys(cell);
 		if (keys.length === 1 && "b64" in cell && typeof cell.b64 === "string") {
-			return Uint8Array.from(atob(cell.b64), (c) => c.charCodeAt(0));
+			return decodeBase64(cell.b64);
 		}
 		if (
 			keys.length === 1 && "int" in cell && typeof cell.int === "string" && /^-?\d+$/.test(cell.int)
@@ -144,13 +130,8 @@ function canonical(snapshot: Omit<Snapshot, "digest">): string {
 	]);
 }
 
-async function sha256(bytes: Uint8Array): Promise<string> {
-	const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-	return Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
 async function seal(body: Omit<Snapshot, "digest">): Promise<Snapshot> {
-	const bytes = new TextEncoder().encode(canonical(body));
+	const bytes = utf8.encode(canonical(body));
 	if (bytes.byteLength > MAX_SNAPSHOT) {
 		throw new Error(
 			`The channel is larger than the ${

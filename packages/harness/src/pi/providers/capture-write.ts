@@ -12,12 +12,27 @@ import type { PrivateInspection } from "../capture/private-inspection.ts";
 import {
   CREDENTIAL_INSPECTION_POLICY,
   CaptureFailed,
+  CapturedEvent,
+  Json,
   type CaptureLoss,
   type CaptureScope,
   type ModelCapture,
   type ModelCaptureEvent,
 } from "../capture/types.ts";
+import {
+  eventEvidence,
+  historicalEvidence,
+  markExposed,
+  type CredentialCapture,
+} from "./credential-evidence.ts";
 
+export const jsonCopy = (value: unknown): Json =>
+  Json.parse(JSON.parse(JSON.stringify(value)));
+
+export type ModelEvent = Extract<
+  ModelCaptureEvent,
+  { type: `model.${string}` }
+>;
 type WritableEvent = Exclude<ModelCaptureEvent, { type: "credential.guard" }>;
 type LossIdentity = {
   readonly callId: string;
@@ -81,6 +96,37 @@ export class CallCapture {
       },
       signal,
     );
+  }
+
+  /** Only a validated model event can reach the journal after masking. */
+  async writeModel(
+    event: ModelEvent,
+    headers: Headers,
+    options: {
+      inspection: CredentialCapture;
+      keyless: boolean;
+      writeSignal: AbortSignal | undefined;
+      inspectionSignal?: AbortSignal | undefined;
+    },
+  ) {
+    const { data, bodyRedactions } = eventEvidence(jsonCopy(event), headers);
+    const masked =
+      options.inspection === "ephemeral"
+        ? data
+        : (
+            await historicalEvidence(
+              data,
+              options.inspection,
+              markExposed(this.#capture, event.scope.runId),
+              options.inspectionSignal,
+              this.#lostRegistration || options.keyless,
+            )
+          ).data;
+    const kept = CapturedEvent.parse(masked);
+    if (kept.type !== event.type)
+      throw new Error("credential exclusion changed a capture event identity");
+    await this.write(kept, options.writeSignal);
+    return bodyRedactions;
   }
 
   async write(event: WritableEvent, signal?: AbortSignal): Promise<void> {

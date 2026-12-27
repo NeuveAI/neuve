@@ -10,6 +10,7 @@ import type { Integrations } from "../../integrations.ts";
 import { McpClients } from "../../mcp-client.ts";
 import type { RunContext } from "../../pipeline.ts";
 import type { RuntimeRegistryShape } from "@neuve/runtime";
+import type { CountTokensRequest } from "../providers/count-tokens.ts";
 import type { ContractSessionSlots } from "../session-slots.ts";
 import type { Capture } from "../capture/types.ts";
 import type { AgentRouteRuntime } from "../contracts.ts";
@@ -38,16 +39,7 @@ export type StageRunner = <A, E>(
  * the run as the preflight did.
  */
 export type CountTokens = (
-  request: {
-    readonly label: string;
-    readonly system: string;
-    readonly user: string;
-    readonly tools: ReadonlyArray<{
-      readonly name: string;
-      readonly description: string;
-      readonly input_schema: Record<string, unknown>;
-    }>;
-  },
+  request: CountTokensRequest,
   signal?: AbortSignal,
 ) => Promise<number | null>;
 

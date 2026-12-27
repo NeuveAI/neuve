@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { Data, Effect } from "effect";
 import { z } from "zod";
-import { Blobs, Computations } from "@neuve/records-core";
+import { Blobs, Computations, sha256Hex } from "@neuve/records-core";
 import { splitLines } from "./chunker.ts";
 import { BENCH_E0_IDENTITY, E0_DIMENSIONS, type TreeVectors } from "./e0.ts";
 import { readBlobs } from "./git-objects.ts";
@@ -216,8 +216,7 @@ export const chunkTexts = (
         lines.set(chunk.blobOid, split);
       }
       const text = split.slice(chunk.startLine - 1, chunk.endLine).join("");
-      if (createHash("sha256").update(text).digest("hex") === chunk.textSha256)
-        out.set(chunk, text);
+      if (sha256Hex(text) === chunk.textSha256) out.set(chunk, text);
     }
     return out;
   });

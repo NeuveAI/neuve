@@ -20,12 +20,11 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "types": "tsgo --noEmit",
-    "typecheck": "tsgo --noEmit"
+    "types": "bun run typecheck",
+    "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20260925.2",
-    "wrangler": "4.140.0",
-    "@typescript/native-preview": "7.0.0-dev.20260304.1"
+    "wrangler": "4.140.0"
   }
 }

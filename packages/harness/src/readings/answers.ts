@@ -1540,7 +1540,7 @@ export const assessExpand = (
 
 type Comment = z.infer<typeof StoredLaneReviewAnswer>["comments"][number];
 
-/** Whether a comment's lines are owned lines of its section, as `anchorResolves` reads an anchor. */
+/** Whether the comment overlaps a changed line owned by this section. */
 const onOwnedLines = (comment: Comment, section: ReadingSection) =>
   wellFormed(comment.start, comment.end) &&
   section.owned.some(

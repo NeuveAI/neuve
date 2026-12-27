@@ -345,12 +345,7 @@ export const agentStepTask = (
     context: Context,
   ) => host.prepare(task.id, task.input, runtime, context);
 
-  const keyOf = (step: Step) =>
-    agentStageSpec(ctx.config, step.spec, {
-      op: step.op,
-      opVersion: step.opVersion,
-      inputs: step.inputs,
-    });
+  const keyOf = (step: Step) => agentStageSpec(ctx.config, step.spec, step);
 
   const scopeOf = (step: Step, taskId: TaskId, conversationId?: number) => ({
     runId: ctx.runId,

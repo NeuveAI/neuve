@@ -1,13 +1,11 @@
 /**
- * The review desk on a redesigned review, built like the owner's batch of
- * 14 November (`desk-evidence/owner-batch/show.json`, batch "Share low-risk
- * reads"): units named by code from their file and symbols, each section
- * titled "<symbol> in <file>", Facts written by code, and the depth content
- * the readers lane restores: Guided rows on every unit, an agent's review
- * message ("Checked: …") on units an agent decided, a suggested review only
- * on human-required units an agent decided, and, on units no agent decided,
- * the Lane review's notes on what it was unsure of. Shaped as the BFF's
- * projection gives them; controlled UI data, no retained review authority.
+ * The review desk on a redesigned review: units named from their file and
+ * symbols, sections titled "<symbol> in <file>", Facts written by code, and
+ * Guided rows on every unit. Units an agent decided carry its review message
+ * ("Checked: …"), with a suggested review only on the human-required ones.
+ * Units no agent decided carry the Lane review's notes on what it was unsure
+ * of. Shaped as the BFF projects them. Controlled UI data with no review
+ * authority.
  */
 import { REVIEWER } from "./review-batch.fixtures"
 import { rangedFile } from "./lanes-desk.fixtures"

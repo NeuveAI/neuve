@@ -1,14 +1,11 @@
-import { randomUUID } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import {
   mkdir,
   readdir,
   readFile,
   realpath,
-  rename,
   rm,
   rmdir,
-  writeFile,
 } from "node:fs/promises";
 import { homedir } from "node:os";
 import {
@@ -53,6 +50,7 @@ import {
   readSkillTemplate,
   requireRealFolders,
   sha256Of,
+  skillEntrySchema,
   skillPathSchema,
   versionSchema,
   writeFileAtomically,
@@ -87,7 +85,6 @@ export type Agent = AgentHarness;
 export type Scope = "user" | "repo";
 const agentName = (agent: Agent) => programNamed(agent).name;
 
-const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
 export const receiptSchema = z.strictObject({
   schemaVersion: z.literal(1),
   skill: z.literal(SKILL_NAME),
@@ -97,21 +94,19 @@ export const receiptSchema = z.strictObject({
   complete: z.boolean(),
   installedAt: z.string(),
   /** A path may appear twice while an update writes: either SHA-256 is Neuve's. */
-  files: z
-    .array(z.strictObject({ path: skillPathSchema, sha256: sha256Schema }))
-    .refine(
-      (files) => {
-        // Two paths that differ only in case are one file on a case-insensitive volume.
-        const seen = new Map<string, string>();
-        for (const { path } of files) {
-          const other = seen.get(path.toLowerCase());
-          if (other !== undefined && other !== path) return false;
-          seen.set(path.toLowerCase(), path);
-        }
-        return true;
-      },
-      { message: "two paths differ only in case" },
-    ),
+  files: z.array(skillEntrySchema).refine(
+    (files) => {
+      // Two paths that differ only in case are one file on a case-insensitive volume.
+      const seen = new Map<string, string>();
+      for (const { path } of files) {
+        const other = seen.get(path.toLowerCase());
+        if (other !== undefined && other !== path) return false;
+        seen.set(path.toLowerCase(), path);
+      }
+      return true;
+    },
+    { message: "two paths differ only in case" },
+  ),
 });
 export type Receipt = z.infer<typeof receiptSchema>;
 
@@ -331,7 +326,7 @@ const fileState = async (
   const stats = await lstatIfPresent(path);
   if (stats === null) return "absent";
   if (!stats.isFile()) return "not a file";
-  return sha256Of(new Uint8Array(await readFile(path)));
+  return sha256Of(await readFile(path));
 };
 
 const shasByPath = (receipt: Receipt | undefined) => {
@@ -373,9 +368,10 @@ const refused = (target: Target, refusal: string): TargetPlan => ({
 const NOT_A_FILE =
   "is a symbolic link or not a regular file; move it away and rerun.";
 
-const planInstall = async (
+/** An uninstall has no incoming files. Both operations remove only unchanged files in the receipt. */
+const planSkill = async (
   target: Target,
-  bundle: SkillBundle,
+  bundle: SkillBundle | undefined,
 ): Promise<TargetPlan> => {
   try {
     await requireFolderInside(target);
@@ -383,64 +379,67 @@ const planInstall = async (
     return refused(target, message(error));
   }
   const state = await inspectFolder(target.folder);
-  if (state.kind === "foreign")
-    return {
+  if (state.kind === "foreign") {
+    const reason = `${target.folder} is not a folder Neuve wrote (${state.reason}).`;
+    return refused(
       target,
-      refusals: [
-        `${target.folder} is not a folder Neuve wrote (${state.reason}). Nothing was changed there; move it away to install the skill.`,
-      ],
-      steps: [],
-      receipt: undefined,
-      current: false,
-    };
+      bundle === undefined
+        ? reason
+        : `${reason} Nothing was changed there; move it away to install the skill.`,
+    );
+  }
   const receipt = state.kind === "ours" ? state.receipt : undefined;
-  const known = shasByPath(receipt);
   const refusals: Array<string> = [];
   const steps: Array<Step> = [];
-  for (const file of bundle.files) {
-    const path = join(target.folder, file.path);
-    const relative = file.path;
+  if (bundle === undefined && receipt === undefined)
+    return { target, refusals, steps, receipt, current: true };
+  const known = shasByPath(receipt);
+  const files = bundle?.files ?? [];
+  const incoming = new Set(files.map((file) => file.path));
+  // On a case-insensitive volume a stale path can name a file about to be written.
+  const twins = new Map(
+    files.map((file) => [file.path.toLowerCase(), file.path]),
+  );
+  const inspect = async (relative: string) => {
     try {
       await requireOwnedPath(target, relative);
     } catch (error) {
       refusals.push(message(error));
-      continue;
+      return;
     }
+    const path = join(target.folder, relative);
     const current = await fileState(path);
+    if (current === "not a file") {
+      refusals.push(`${path} ${NOT_A_FILE}`);
+      return;
+    }
+    return { path, current };
+  };
+  for (const { path: relative, sha256 } of files) {
+    const file = await inspect(relative);
+    if (!file) continue;
+    const { path, current } = file;
     if (current === "absent") steps.push({ path, relative, action: "create" });
-    else if (current === "not a file") refusals.push(`${path} ${NOT_A_FILE}`);
-    else if (current === file.sha256)
+    else if (current === sha256)
       steps.push({ path, relative, action: "unchanged" });
-    else if (known.get(file.path)?.has(current) === true)
+    else if (known.get(relative)?.has(current) === true)
       steps.push({ path, relative, action: "replace" });
     else
       refusals.push(
-        known.has(file.path)
+        known.has(relative)
           ? `${path} changed since Neuve installed it; move it away and rerun.`
           : `${path} wasn't written by Neuve; move it away and rerun.`,
       );
   }
-  const incoming = new Set(bundle.files.map((file) => file.path));
-  // A path the receipt names that differs only in case from one being installed is that file on a
-  // case-insensitive volume: removing it would remove what was just written.
-  const twins = new Map(
-    bundle.files.map((file) => [file.path.toLowerCase(), file.path]),
-  );
   for (const [relative, shas] of known) {
     if (incoming.has(relative)) continue;
-    const path = join(target.folder, relative);
-    try {
-      await requireOwnedPath(target, relative);
-    } catch (error) {
-      refusals.push(message(error));
-      continue;
-    }
-    const current = await fileState(path);
-    if (current === "absent") continue;
-    if (current === "not a file") refusals.push(`${path} ${NOT_A_FILE}`);
-    else if (twins.has(relative.toLowerCase()))
+    const file = await inspect(relative);
+    if (!file || file.current === "absent") continue;
+    const { path, current } = file;
+    const twin = twins.get(relative.toLowerCase());
+    if (twin !== undefined)
       refusals.push(
-        `${path} differs only in case from ${join(target.folder, twins.get(relative.toLowerCase())!)}, so they are one file here; move it away and rerun.`,
+        `${path} differs only in case from ${join(target.folder, twin)}, so they are one file here; move it away and rerun.`,
       );
     else if (shas.has(current))
       steps.push({ path, relative, action: "remove", expected: [...shas] });
@@ -450,26 +449,26 @@ const planInstall = async (
       );
   }
   const current =
+    bundle !== undefined &&
     receipt !== undefined &&
     receipt.complete &&
     receipt.version === bundle.version &&
     receipt.files.length === bundle.files.length &&
     steps.every((step) => step.action === "unchanged");
-  return {
-    target,
-    refusals,
-    steps: [
-      ...steps,
-      {
-        path: join(target.folder, RECEIPT),
-        relative: RECEIPT,
-        action:
-          receipt === undefined ? "create" : current ? "unchanged" : "replace",
-      },
-    ],
-    receipt,
-    current,
-  };
+  // The receipt goes last so an interrupted uninstall still names what is left.
+  steps.push({
+    path: join(target.folder, RECEIPT),
+    relative: RECEIPT,
+    action:
+      bundle === undefined
+        ? "remove"
+        : receipt === undefined
+          ? "create"
+          : current
+            ? "unchanged"
+            : "replace",
+  });
+  return { target, refusals, steps, receipt, current };
 };
 
 const writeReceipt = async (
@@ -558,7 +557,7 @@ const removeOwnedFile = (target: Target, step: Step, real: string) => {
     if (!stats.isFile()) throw changed();
     if (
       step.expected !== undefined &&
-      !step.expected.includes(sha256Of(new Uint8Array(await readFile(name))))
+      !step.expected.includes(sha256Of(await readFile(name)))
     )
       throw changed();
     await rm(name, { force: true });
@@ -580,15 +579,7 @@ const writeOwnedFile = (
       new Error(
         `${join(target.folder, relativePath)} changed while installing; nothing more was written.`,
       ),
-    async (name) => {
-      const temporary = `.${SKILL_NAME}-${process.pid}-${randomUUID()}.tmp`;
-      try {
-        await writeFile(temporary, bytes, { mode: 0o644 });
-        await rename(temporary, name);
-      } finally {
-        await rm(temporary, { force: true });
-      }
-    },
+    (name) => writeFileAtomically(name, bytes),
   );
 
 /** `neuve/`'s real path, once it is checked to be a real folder (and inside the repository). */
@@ -664,86 +655,15 @@ const executeInstall = async (
   });
 };
 
-const planUninstall = async (target: Target): Promise<TargetPlan> => {
-  try {
-    await requireFolderInside(target);
-  } catch (error) {
-    return refused(target, message(error));
-  }
-  const state = await inspectFolder(target.folder);
-  if (state.kind === "foreign")
-    return {
-      target,
-      refusals: [
-        `${target.folder} is not a folder Neuve wrote (${state.reason}).`,
-      ],
-      steps: [],
-      receipt: undefined,
-      current: false,
-    };
-  if (state.kind !== "ours")
-    return {
-      target,
-      refusals: [],
-      steps: [],
-      receipt: undefined,
-      current: true,
-    };
-  const refusals: Array<string> = [];
-  const steps: Array<Step> = [];
-  for (const [relative, shas] of shasByPath(state.receipt)) {
-    const path = join(target.folder, relative);
-    try {
-      await requireOwnedPath(target, relative);
-    } catch (error) {
-      refusals.push(message(error));
-      continue;
-    }
-    const current = await fileState(path);
-    if (current === "absent") continue;
-    if (current === "not a file") refusals.push(`${path} ${NOT_A_FILE}`);
-    else if (shas.has(current))
-      steps.push({ path, relative, action: "remove", expected: [...shas] });
-    else
-      refusals.push(
-        `${path} changed since Neuve installed it; move it away and rerun.`,
-      );
-  }
-  return {
-    target,
-    refusals,
-    steps: [
-      ...steps,
-      {
-        path: join(target.folder, RECEIPT),
-        relative: RECEIPT,
-        action: "remove",
-      },
-    ],
-    receipt: state.receipt,
-    current: false,
-  };
-};
-
 const executeUninstall = async (plan: TargetPlan) => {
   // `neuve/` itself, again: one swapped for a link since the plan is refused before any removal.
   const real = await realFolder(plan.target);
   const removed: Array<string> = [];
-  for (const step of plan.steps)
-    if (step.action === "remove" && step.relative !== RECEIPT) {
-      await removeOwnedFile(plan.target, step, real);
-      removed.push(step.path);
-    }
-  // The receipt goes last: an interrupted uninstall still names what is left.
-  await removeOwnedFile(
-    plan.target,
-    {
-      path: join(plan.target.folder, RECEIPT),
-      relative: RECEIPT,
-      action: "remove",
-    },
-    real,
-  );
+  for (const step of plan.steps) {
+    if (step.action !== "remove") continue;
+    await removeOwnedFile(plan.target, step, real);
+    if (step.relative !== RECEIPT) removed.push(step.path);
+  }
   await removeEmptyFolders(plan.target, real, removed);
   await rmdir(plan.target.folder).catch(() => undefined);
 };
@@ -884,7 +804,7 @@ const install = async (
     return 0;
   }
   const plans = await Promise.all(
-    targets.map((target) => planInstall(target, bundle)),
+    targets.map((target) => planSkill(target, bundle)),
   );
   if (mode === "offer") return offer(context, plans, bundle);
   const refused = plans.some((plan) => plan.refusals.length > 0);
@@ -1014,7 +934,9 @@ const uninstall = async (
   targets: ReadonlyArray<Target>,
   dryRun: boolean,
 ) => {
-  const plans = await Promise.all(targets.map(planUninstall));
+  const plans = await Promise.all(
+    targets.map((target) => planSkill(target, undefined)),
+  );
   await context.out(
     `${["The Neuve skill:", ...plans.flatMap((plan) => describe(plan, "uninstall"))].join("\n")}\n`,
   );

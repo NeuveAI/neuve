@@ -1,16 +1,41 @@
 import {expect, test} from "bun:test";
-import {mkdir} from "node:fs/promises";
+import {mkdir, rm} from "node:fs/promises";
 import {join} from "node:path";
 import {fauxAssistantMessage, fauxToolCall} from "@earendil-works/pi-ai";
 import {openNodeSqliteDatabase, openNodeSqliteStorage} from "@earendil-works/pi-durable/storage/sqlite/node";
 import {BACKGROUND_CONTEXT} from "@earendil-works/chord/context";
 import type {MessagePosted} from "../src/protocol";
 import {backupSnapshot, exportSnapshot, importSnapshot} from "../src/transfer";
-import {Fixture, faux, OWNER, MODEL, isolateClaudeConfig, scratch} from "./helpers";
+import {Link, serve} from "../src/workspace";
+import {Fixture, faux, OWNER, MODEL, isolateClaudeConfig, scratch, scratchEnv} from "./helpers";
 
 isolateClaudeConfig();
 
 const item = {provider: "github", repo: "githubnext/ace", kind: "pull-request", number: 711, url: "https://github.com/githubnext/ace/pull/711"};
+
+test("workspace file calls preserve binary data and the tagged base64 format", async () => {
+	const root = await scratch();
+	const local = scratchEnv(root, root);
+	const link = new Link("transfer");
+	const host = serve(() => local, reply => link.receive(reply));
+	const remote = link.env("test", root);
+	let payload: unknown;
+	link.attach(call => {
+		if ("method" in call && call.method === "writeFile") payload = call.args[1];
+		void host(call);
+	});
+	try {
+		const bytes = Uint8Array.of(0, 128, 255, 13);
+		expect((await remote.writeFile("binary", bytes, BACKGROUND_CONTEXT)).ok).toBe(true);
+		expect(payload).toEqual({ $bytes: "AID/DQ==" });
+		expect(await remote.readBinaryFile("binary", BACKGROUND_CONTEXT)).toEqual({ ok: true, value: bytes });
+	} finally {
+		link.detach();
+		await host.close();
+		await local.cleanup(BACKGROUND_CONTEXT);
+		await rm(root, { recursive: true, force: true });
+	}
+});
 
 test("full native archive retains durable documents, child history and admissions; editable seed intentionally does not", async () => {
 	const source = await Fixture.create();

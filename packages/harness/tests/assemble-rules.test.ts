@@ -9,7 +9,6 @@ import { Checkpoints, Proofs } from "@neuve/records-core";
 import { expect, test } from "bun:test";
 import { laneOf, type ProofEntry } from "../src/compose.ts";
 import { codeFilledBatch } from "../src/link.ts";
-import { anchorResolves } from "../src/disposition.ts";
 import { inputsOf, hunk } from "./fixtures/link.ts";
 
 const cited = [{ cites: ["p1.e1"] }];
@@ -282,17 +281,16 @@ test("code fill preserves proximity, old-side and non-text ownership with no mod
     digests: 0,
     overrun: false,
   });
-  const gone = output.units.find((unit) => unit.path === "gone.ts")!;
   expect(
-    anchorResolves(
-      { path: "gone.ts", side: "old", startLine: 11, endLine: 11 },
-      { unit: gone, references: [] },
-    ),
-  ).toBe(true);
-  expect(
-    anchorResolves(
-      { path: "gone.ts", side: "new", startLine: 11, endLine: 11 },
-      { unit: gone, references: [] },
-    ),
-  ).toBe(false);
+    output.units.find((unit) => unit.path === "gone.ts")?.ownedRanges,
+  ).toEqual([
+    {
+      kind: "lines",
+      hunkId: "h3",
+      path: "gone.ts",
+      side: "old",
+      startLine: 11,
+      endLine: 11,
+    },
+  ]);
 });

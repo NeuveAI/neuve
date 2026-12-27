@@ -48,7 +48,7 @@ export const EditEntry = defineEntry<{ author: string; target: number; text: str
 
 const EMOJI = /^\S{1,64}$/u;
 
-async function target(
+export async function messageEntry(
 	harness: Harness,
 	chat: ConversationId,
 	entry: EntryId,
@@ -69,7 +69,7 @@ export async function react(
 	context: Context,
 ): Promise<void> {
 	if (typeof emoji !== "string" || !EMOJI.test(emoji)) throw new Error("Invalid reaction");
-	const record = await target(harness, chat, entry, context);
+	const record = await messageEntry(harness, chat, entry, context);
 	if (!room.human(record) && record.model?.[0]?.role !== "assistant") {
 		throw new Error("Only messages and replies take reactions");
 	}
@@ -91,12 +91,11 @@ export async function react(
 /** Only a message's own author deletes it; agents' replies and others' messages stay. */
 export async function remove(
 	harness: Harness,
-	chat: ConversationId,
-	entry: EntryId,
+	record: EntryRecord,
 	author: string,
 	context: Context,
 ): Promise<void> {
-	const record = await target(harness, chat, entry, context);
+	const { conversationId: chat, id: entry } = record;
 	const human = room.human(record);
 	if (!human) throw new Error("Only people's messages can be deleted");
 	if (human.author !== author) throw new Error("Only a message's author can delete it");
@@ -123,13 +122,12 @@ export async function remove(
 /** Only a message's own author edits it; images and files it carried stay with it. */
 export async function edit(
 	harness: Harness,
-	chat: ConversationId,
-	entry: EntryId,
+	record: EntryRecord,
 	author: string,
 	text: string,
 	context: Context,
 ): Promise<void> {
-	const record = await target(harness, chat, entry, context);
+	const { conversationId: chat, id: entry } = record;
 	const human = room.human(record);
 	if (!human) throw new Error("Only people's messages can be edited");
 	if (human.author !== author) throw new Error("Only a message's author can edit it");

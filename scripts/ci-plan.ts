@@ -35,7 +35,7 @@ const checked = (name: string) =>
   name !== "@neuve/graph";
 
 /**
- * The plan CI runs on Linux for the checkout at `root`: the root tests and typecheck, each workspace
+ * The plan CI runs on Linux for the checkout at `root`: root tests, typecheck and lint, each workspace
  * package's `test`, `typecheck` and `lint` scripts in path order, and the Ace and source lookup checks.
  */
 export const ciPlan = async (root: string): Promise<Part[]> => {
@@ -63,6 +63,11 @@ export const ciPlan = async (root: string): Promise<Part[]> => {
       id: "typecheck-root",
       cwd: ".",
       command: ["bun", "--no-env-file", "run", "typecheck:root"],
+    },
+    {
+      id: "lint-root",
+      cwd: ".",
+      command: ["bun", "--no-env-file", "run", "lint:root"],
     },
   ];
   for (const path of manifests.sort()) {

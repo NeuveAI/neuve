@@ -1,5 +1,8 @@
 import "./fixtures/memory-secrets";
-import { expect, test } from "bun:test";
+import type { ServerWebSocket } from "bun";
+import { expect, onTestFinished, test } from "bun:test";
+import { ChannelRefusal } from "@ace/channel/protocol";
+import type { HostEnvelope } from "../src/extension-protocol";
 
 import { GatewayClient as BrowserClient } from "../src/gateway-client";
 import { GatewayClient } from "../src/private-gateway-client";
@@ -12,86 +15,108 @@ async function until(read: () => boolean) {
 	}
 }
 
+function gateway(message: (socket: ServerWebSocket, request: HostEnvelope) => void, refuseFirst = false) {
+	let connections = 0;
+	let upgrades = 0;
+	const closes: number[] = [];
+	const server = Bun.serve({
+		port: 0,
+		hostname: "127.0.0.1",
+		fetch(request, server) {
+			if (++upgrades === 1 && refuseFirst) return new Response("Refused", { status: 503 });
+			if (server.upgrade(request)) return;
+			return new Response("Expected a WebSocket", { status: 400 });
+		},
+		websocket: {
+			open() { connections++; },
+			message(socket, raw) { message(socket, JSON.parse(String(raw))); },
+			close(_, code) { closes.push(code); },
+		},
+	});
+	const clients: (BrowserClient | GatewayClient)[] = [];
+	onTestFinished(() => {
+		for (const client of clients) client.close();
+		return server.stop(true);
+	});
+	return {
+		connect<T extends BrowserClient | GatewayClient>(Client: new (url: string, token: string) => T) {
+			const client = new Client(`ws://127.0.0.1:${server.port}/ws`, "test");
+			clients.push(client);
+			return client;
+		},
+		get connections() { return connections; },
+		get upgrades() { return upgrades; },
+		closes,
+	};
+}
+
 for (const malformed of ["{", "null", "[]", '{"unrecognized":true}']) {
 	test(`a malformed host frame ${malformed} rejects pending commands without replay`, async () => {
-		let connections = 0;
 		let commands = 0;
-		const closes: number[] = [];
-		const server = Bun.serve({
-			port: 0,
-			hostname: "127.0.0.1",
-			fetch(request, server) {
-				if (server.upgrade(request)) return;
-				return new Response("Expected a WebSocket", { status: 400 });
-			},
-			websocket: {
-				open() {
-					connections++;
-				},
-				message(socket, raw) {
-					const request = JSON.parse(String(raw));
-					if (request.op === "channels")
-						return void socket.send(JSON.stringify({ id: request.id, ok: true, value: [] }));
-					commands++;
-					if (commands === 1) return void socket.send(malformed);
-					socket.send(JSON.stringify({ id: request.id, ok: true, value: "after reconnect" }));
-				},
-				close(_, code) {
-					closes.push(code);
-				},
-			},
+		const server = gateway((socket, { id, op }) => {
+			if (op === "channels") return void socket.send(JSON.stringify({ id, ok: true, value: [] }));
+			if (++commands === 1) return void socket.send(malformed);
+			socket.send(JSON.stringify({ id, ok: true, value: "after reconnect" }));
 		});
-		const client = new GatewayClient(`ws://127.0.0.1:${server.port}/ws`, "test");
-		try {
-			await until(() => client.status === "open");
-			await expect(client.request({ op: "review", channel: "one" })).rejects.toThrow(
-				"Malformed frame from the host",
-			);
-			await until(() => connections === 2 && client.status === "open");
-			expect(commands).toBe(1);
-			expect(closes).toContain(1007);
-			expect(await client.request<string>({ op: "hello" })).toBe("after reconnect");
-			expect(commands).toBe(2);
-		} finally {
-			client.close();
-			await server.stop(true);
-		}
+		const client = server.connect(GatewayClient);
+		await until(() => client.status === "open");
+		await expect(client.request({ op: "review", channel: "one" })).rejects.toThrow(
+			"Malformed frame from the host",
+		);
+		await until(() => server.connections === 2 && client.status === "open");
+		expect(commands).toBe(1);
+		expect(server.closes).toContain(1007);
+		expect(await client.request<string>({ op: "hello" })).toBe("after reconnect");
+		expect(commands).toBe(2);
 	});
 }
 
 test("an empty event after a large reply leaves the next real reply intact", async () => {
 	const large = "x".repeat(1_000_000);
-	let connections = 0;
-	const server = Bun.serve({
-		port: 0,
-		hostname: "127.0.0.1",
-		fetch(request, server) {
-			if (server.upgrade(request)) return;
-			return new Response("Expected a WebSocket", { status: 400 });
-		},
-		websocket: {
-			open() {
-				connections++;
-			},
-			message(socket, raw) {
-				const request = JSON.parse(String(raw));
-				const value =
-					request.op === "channels" ? [] : request.op === "hello" ? large : "small reply";
-				socket.send(JSON.stringify({ id: request.id, ok: true, value }));
-				if (request.op === "hello") socket.send("");
-			},
-		},
+	const server = gateway((socket, { id, op }) => {
+		const value = op === "channels" ? [] : op === "hello" ? large : "small reply";
+		socket.send(JSON.stringify({ id, ok: true, value }));
+		if (op === "hello") socket.send("");
 	});
-	const client = new GatewayClient(`ws://127.0.0.1:${server.port}/ws`, "test");
-	try {
+	const client = server.connect(GatewayClient);
+	await until(() => client.status === "open");
+	expect(await client.request<string>({ op: "hello" })).toBe(large);
+	expect(await client.request<string>({ op: "review", channel: "one" })).toBe("small reply");
+	expect(server.connections).toBe(1);
+});
+
+test("both clients preserve a channel refusal's reason and message", async () => {
+	const server = gateway((socket, { id, op }) => {
+		socket.send(JSON.stringify(op === "channels"
+			? { id, ok: true, value: [] }
+			: { id, ok: false, error: "Only the owner can rename", reason: "owner_required" }));
+	});
+	for (const client of [server.connect(BrowserClient), server.connect(GatewayClient)]) {
 		await until(() => client.status === "open");
-		expect(await client.request<string>({ op: "hello" })).toBe(large);
-		expect(await client.request<string>({ op: "review", channel: "one" })).toBe("small reply");
-		expect(connections).toBe(1);
-	} finally {
-		client.close();
-		await server.stop(true);
+		const refused = client.channel("one", { op: "rename", author: "member", name: "new" });
+		await expect(refused).rejects.toBeInstanceOf(ChannelRefusal);
+		await expect(refused).rejects.toMatchObject({ reason: "owner_required", message: "Only the owner can rename" });
 	}
+});
+
+test("only the browser answers a tab rename broadcast to both clients", async () => {
+	const replies: Extract<HostEnvelope, { op: "tab-result" }>[] = [];
+	const server = gateway((socket, request) => {
+		if (request.op === "channels") socket.send(JSON.stringify({
+			rename: { call: "rename", channel: "one", tab: "chat", name: "work", expires: Date.now() + 5000 },
+		}));
+		if (request.op === "tab-result") replies.push(request);
+		socket.send(JSON.stringify({ id: request.id, ok: true, value: [] }));
+	});
+	const browser = server.connect(BrowserClient);
+	const headless = server.connect(GatewayClient);
+	const initial = headless.channels;
+	const window = { channel: { id: "one", name: "work" }, tabs: [] };
+	browser.onRename = () => window;
+	await until(() => replies.length > 0 && headless.channels !== initial);
+	await headless.request({ op: "hello" });
+	expect(replies).toHaveLength(1);
+	expect(replies[0]).toMatchObject({ call: "rename", result: { ok: true, value: window } });
 });
 
 test("the captured refusal stream preserves the next request on the same connection", async () => {
@@ -159,105 +184,48 @@ test("the captured refusal stream preserves the next request on the same connect
 });
 
 test("a refused upgrade reconnects without an unhandled transport error", async () => {
-	let upgrades = 0;
-	const server = Bun.serve({
-		hostname: "127.0.0.1",
-		port: 0,
-		fetch(request, server) {
-			if (++upgrades === 1) return new Response("Refused", { status: 503 });
-			if (server.upgrade(request)) return;
-			return new Response("Expected a WebSocket", { status: 400 });
-		},
-		websocket: {
-			message(socket, raw) {
-				const request = JSON.parse(String(raw));
-				socket.send(JSON.stringify({ id: request.id, ok: true, value: [] }));
-			},
-		},
-	});
-	const client = new GatewayClient(`ws://127.0.0.1:${server.port}/ws`, "test");
-	try {
-		await until(() => upgrades === 2 && client.status === "open");
-		expect(await client.request<unknown[]>({ op: "hello" })).toEqual([]);
-	} finally {
-		client.close();
-		await server.stop(true);
-	}
+	const server = gateway((socket, { id }) => {
+		socket.send(JSON.stringify({ id, ok: true, value: [] }));
+	}, true);
+	const client = server.connect(GatewayClient);
+	await until(() => server.upgrades === 2 && client.status === "open");
+	expect(await client.request<unknown[]>({ op: "hello" })).toEqual([]);
 });
 
 test("a malformed frame ends an accepted watch and reconnects without replay", async () => {
-	let connections = 0;
 	let watches = 0;
 	let reason = "";
-	const server = Bun.serve({
-		hostname: "127.0.0.1",
-		port: 0,
-		fetch(request, server) {
-			if (server.upgrade(request)) return;
-			return new Response("Expected a WebSocket", { status: 400 });
-		},
-		websocket: {
-			open() {
-				connections++;
-			},
-			message(socket, raw) {
-				const request = JSON.parse(String(raw));
-				socket.send(JSON.stringify({ id: request.id, ok: true, value: [] }));
-				if (request.op === "channel") {
-					watches++;
-					socket.send("{");
-				}
-			},
-		},
+	const server = gateway((socket, { id, op }) => {
+		socket.send(JSON.stringify({ id, ok: true, value: [] }));
+		if (op === "channel") {
+			watches++;
+			socket.send("{");
+		}
 	});
-	const client = new GatewayClient(`ws://127.0.0.1:${server.port}/ws`, "test");
-	try {
-		await until(() => client.status === "open");
-		await client.channel(
-			"synthetic",
-			{ op: "watch" },
-			{
-				event() {},
-				closed(error) {
-					reason = error;
-				},
-			},
-		);
-		await until(() => connections === 2 && client.status === "open");
-		expect(reason).toBe("Malformed frame from the host (1 bytes)");
-		expect(watches).toBe(1);
-	} finally {
-		client.close();
-		await server.stop(true);
-	}
+	const client = server.connect(GatewayClient);
+	await until(() => client.status === "open");
+	await client.channel("synthetic", { op: "watch" }, {
+		event() {},
+		closed(error) { reason = error; },
+	});
+	await until(() => server.connections === 2 && client.status === "open");
+	expect(reason).toBe("Malformed frame from the host (1 bytes)");
+	expect(watches).toBe(1);
 });
 
 test("a channel that loses its sandbox is told once, and one first seen without it is not", async () => {
 	const listed = (id: string, change = {}) => ({ id, host: "box", name: id, owner: "me", project: "/work", created: 0, state: "running", ...change });
-	const server = Bun.serve({
-		hostname: "127.0.0.1",
-		port: 0,
-		fetch: (request, server) => server.upgrade(request) ? undefined : new Response("Expected a WebSocket", { status: 400 }),
-		websocket: {
-			message(socket, raw) {
-				const { id, op } = JSON.parse(String(raw));
-				if (op !== "hello") return void socket.send(JSON.stringify({ id, ok: true, value: [listed("moved"), listed("same")] }));
-				const channels = [listed("moved", { unsandboxed: true }), listed("same"), listed("new", { unsandboxed: true })];
-				for (let sent = 0; sent < 2; sent++) socket.send(JSON.stringify({ channels }));
-				socket.send(JSON.stringify({ id, ok: true, value: null }));
-			},
-		},
+	const server = gateway((socket, { id, op }) => {
+		if (op !== "hello") return void socket.send(JSON.stringify({ id, ok: true, value: [listed("moved"), listed("same")] }));
+		const channels = [listed("moved", { unsandboxed: true }), listed("same"), listed("new", { unsandboxed: true })];
+		for (let sent = 0; sent < 2; sent++) socket.send(JSON.stringify({ channels }));
+		socket.send(JSON.stringify({ id, ok: true, value: null }));
 	});
-	const client = new BrowserClient(`ws://127.0.0.1:${server.port}/ws`, "test");
+	const client = server.connect(BrowserClient);
 	const told: string[] = [];
 	client.onUnsandboxed = ({ id }) => told.push(id);
-	try {
-		await until(() => client.channels.length === 2);
-		await client.request({ op: "hello" });
-		expect(client.channels).toHaveLength(3);
-		expect(told).toEqual(["moved"]);
-	} finally {
-		client.close();
-		await server.stop(true);
-	}
+	await until(() => client.channels.length === 2);
+	await client.request({ op: "hello" });
+	expect(client.channels).toHaveLength(3);
+	expect(told).toEqual(["moved"]);
 });

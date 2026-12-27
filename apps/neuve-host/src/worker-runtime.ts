@@ -165,7 +165,7 @@ export async function openWorkerStorage(
 export async function runWorker(setup: WorkerSetup): Promise<void> {
 	configure(JSON.parse(process.env[CONFIG_VARIABLE] || "null"));
 	applyWorkerEnvironment();
-	for (const name of Starter.GIT_LOCAL) delete process.env[name];
+	Starter.clearGitLocal(process.env);
 	const id = process.argv.at(-1)!;
 	process.argv[2] = id;
 	configureRuntime({worker: setup});
@@ -501,5 +501,5 @@ export function applyWorkerEnvironment(): void {
 	process.env.ACE_PORT = String(config.port);
 	process.env.ACE_USER = config.user;
 	process.env[CONFIG_VARIABLE] = JSON.stringify(config);
-	for (const name of Starter.GIT_LOCAL) delete process.env[name];
+	Starter.clearGitLocal(process.env);
 }

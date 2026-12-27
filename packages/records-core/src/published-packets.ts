@@ -20,6 +20,7 @@ import {
   lineCiteOf,
   phraseLinks,
   type ManifestBatch,
+  type ManifestUnit,
   type OwnedRange,
   type RecordEvent,
   type UnitSectionsRead,
@@ -39,7 +40,13 @@ import {
 import { ComputationStore } from "./computations.ts";
 import { judge, type UnitJudgement } from "./dispositions.ts";
 import { get, toStored } from "./log.ts";
-import { unitRanges } from "./unit-ranges.ts";
+import {
+  firstIssue,
+  JudgementsEnvelope,
+  ownedRangeOf,
+  unwrapOutput,
+} from "./packet-codec.ts";
+import { isUnitEvent, unitRanges } from "./unit-ranges.ts";
 
 /**
  * Published packets as Records holds them: the standing packet of a cycle, its
@@ -321,21 +328,6 @@ const computationValue = (key: string, values?: ReadonlyMap<string, Read>) =>
     return yield* blobJson(held.value.outputHash, "its output");
   });
 
-const unwrapOutput = (value: unknown) =>
-  value !== null &&
-  typeof value === "object" &&
-  "output" in value &&
-  !("citations" in value)
-    ? (value as { output: unknown }).output
-    : value;
-
-const firstIssue = (error: z.ZodError) => {
-  const issue = error.issues[0];
-  return issue === undefined
-    ? error.message
-    : `${issue.path.join(".") || "(root)"}: ${issue.message}${error.issues.length > 1 ? ` (and ${error.issues.length - 1} more)` : ""}`;
-};
-
 /**
  * Where a page starts, from the projections, one indexed read each: the cycle of the newest
  * published packet, and the cycle a batch or unit was recorded in. Which packet stands in that cycle
@@ -458,13 +450,9 @@ export const standingManifests = (cycleIds: ReadonlyArray<string>) =>
     const sql = yield* SqlClient;
     const packets = new Map<string, Publication>();
     for (const page of Arr.chunksOf(new Set(cycleIds), 500)) {
-      const rows = yield* sql<{
-        cycleId: string;
-        seq: number;
-        recordedAt: string;
-        kind: string;
-        envelope: string;
-      }>`SELECT p.cycle_id, e.seq, e.recorded_at, e.kind, e.envelope
+      const rows = yield* sql<
+        EventRow & { cycleId: string }
+      >`SELECT p.cycle_id, e.seq, e.recorded_at, e.kind, e.envelope
         FROM (${standingIds(sql, page)}) p JOIN events e ON e.id = p.id`;
       for (const row of rows) {
         const held = yield* toStored(row);
@@ -559,7 +547,10 @@ const NO_INDEX: AssembledIndex = { citations: {}, references: [], units: [] };
 const isSectionsIndex = (value: unknown) =>
   value !== null &&
   typeof value === "object" &&
-  (value as { index?: unknown }).index === "sections@1";
+  "index" in value &&
+  value.index === "sections@1";
+
+type PacketIssues = Pick<Array<Undecoded>, "push">;
 
 /**
  * The assembled batch's index, decoded loosely; a strict decode's failure is disclosed, except,
@@ -567,7 +558,7 @@ const isSectionsIndex = (value: unknown) =>
  */
 const assembledIndex = (
   ref: string | undefined,
-  undecoded: Array<Undecoded>,
+  undecoded: PacketIssues,
   what: string,
   batch: string,
   options: { readonly sectionsIndex?: boolean } = {},
@@ -629,7 +620,7 @@ const assembledIndex = (
 const withDisposeCitations = (
   index: AssembledIndex | undefined,
   entry: ManifestBatch,
-  undecoded: Array<Undecoded>,
+  undecoded: PacketIssues,
 ) =>
   Effect.gen(function* () {
     if (index === undefined) return undefined;
@@ -744,11 +735,6 @@ const resolverFor = (
   entry: ManifestBatch,
   events: ReadonlyArray<RecordEvent>,
   /**
-   * The new-shape reader's rule for a unit the manifest names two recordings of: the newest by
-   * ULID, as the projection and the read unit take it. Version 1 packets keep the last listed.
-   */
-  newestUnit = false,
-  /**
    * A new-shape batch's hunks from its units' sections (`HeldHunks`), filled before any ID is
    * resolved. Absent for a version 1 packet, whose IDs resolve through its assembled batch only.
    */
@@ -770,24 +756,27 @@ const resolverFor = (
   });
   // A published reference's event, by the base Publish keyed it on (`reference:<local>`).
   const referenceEvents = new Map<string, string>();
+  const referenceLocals = new Map<string, string>();
   for (const named of entry.events) {
     const base = named.base ?? named.key;
     if (
       named.kind === "context.referenced@2" &&
       base !== undefined &&
       typeof named.id === "string"
-    )
-      referenceEvents.set(
-        base.slice(base.lastIndexOf("reference:") + "reference:".length),
-        named.id,
+    ) {
+      const local = base.slice(
+        base.lastIndexOf("reference:") + "reference:".length,
       );
+      referenceEvents.set(local, named.id);
+      referenceLocals.set(named.id, local);
+    }
   }
-  // A unit's recording, version 2 or 3: a packet names one or the other for each of its units.
+  // Version 1 keeps the last listed recording. A sections packet takes the newest by ULID.
   const unitEvents = new Map<string, string>();
   for (const event of events)
-    if (event.kind === "unit.recorded@2" || event.kind === "unit.recorded@3")
+    if (isUnitEvent(event))
       if (
-        !newestUnit ||
+        held === undefined ||
         (unitEvents.get(event.attribution.unitIds[0]) ?? "") < event.id
       )
         unitEvents.set(event.attribution.unitIds[0], event.id);
@@ -1053,10 +1042,15 @@ const resolverFor = (
     });
   return {
     resolve: resolveCite,
-    referenceDetail: (local: string) => {
-      const reference = byLocal.get(local);
-      return reference === undefined ? undefined : detailOf(reference);
-    },
+    referenceDetails: (references: PacketUnit["references"]) =>
+      Object.fromEntries(
+        references.flatMap(({ id }) => {
+          const local = referenceLocals.get(id);
+          const reference =
+            local === undefined ? undefined : byLocal.get(local);
+          return reference === undefined ? [] : [[id, detailOf(reference)]];
+        }),
+      ),
   };
 };
 
@@ -1115,14 +1109,30 @@ const batchEventIds = (entry: ManifestBatch) => [
   ),
 ];
 
-const batchEventsOf = (entry: ManifestBatch) =>
+type EventRow = Parameters<typeof toStored>[0];
+
+/** Read each named event once, in manifest order even when SQLite returns a page out of order. */
+const eventsById = (ids: Iterable<string>, digestsOnly = false) =>
   Effect.gen(function* () {
-    const events: Array<RecordEvent> = [];
-    for (const id of batchEventIds(entry)) {
-      const held = yield* get(id);
-      if (Option.isSome(held)) events.push(held.value.event);
+    const held = new Map<string, RecordEvent>();
+    const sql = yield* SqlClient;
+    // Unary + keeps SQLite on the ID index. The kind index scans every review's deliveries.
+    const kinds = digestsOnly
+      ? sql`AND +kind IN ('delivery.recorded@1', 'comment.recorded@3')`
+      : sql``;
+    for (const page of Arr.chunksOf(ids, 500)) {
+      const rows = yield* sql<EventRow & { id: string }>`
+        SELECT id, seq, recorded_at, kind, envelope FROM events
+        WHERE ${sql.in("id", page)} ${kinds}`;
+      const byId = new Map(rows.map((row) => [row.id, row]));
+      for (const id of page) {
+        const row = byId.get(id);
+        if (!row) continue;
+        const stored = yield* toStored(row);
+        if (Option.isSome(stored)) held.set(id, stored.value.event);
+      }
     }
-    return events;
+    return held;
   });
 
 /** The batch's pinned sources, with a status this build does not know read as unknown. */
@@ -1140,27 +1150,9 @@ const pinsOf = (index: AssembledIndex | undefined): ReadonlyArray<PinView> =>
     checkedAt: pin.checkedAt ?? null,
   }));
 
-/** A published reference's local ID by its event ID, from the base Publish keyed it on. */
-const referenceLocalsOf = (entry: ManifestBatch) => {
-  const referenceLocals = new Map<string, string>();
-  for (const named of entry.events) {
-    const base = named.base ?? named.key;
-    if (
-      named.kind === "context.referenced@2" &&
-      base !== undefined &&
-      typeof named.id === "string"
-    )
-      referenceLocals.set(
-        named.id,
-        base.slice(base.lastIndexOf("reference:") + "reference:".length),
-      );
-  }
-  return referenceLocals;
-};
-
 /** A delivery stop's content, decoded; undefined and disclosed when it is not held or does not decode. */
 const contentReader =
-  (undecoded: Array<Undecoded>, values?: ReadonlyMap<string, Read>) =>
+  (undecoded: PacketIssues, values?: ReadonlyMap<string, Read>) =>
   <S extends z.ZodType>(
     event: Of<"delivery.recorded@1">,
     schema: S,
@@ -1222,24 +1214,7 @@ export const digests = (
       })),
     );
     const ids = new Set(entries.flatMap((batch) => batch.ids));
-    const held = new Map<string, RecordEvent>();
-    const sql = yield* SqlClient;
-    for (const page of Arr.chunksOf(ids, 500)) {
-      // Unary + keeps SQLite on the ID index. The kind index scans every review's deliveries.
-      const rows = yield* sql<{
-        id: string;
-        seq: number;
-        recordedAt: string;
-        kind: string;
-        envelope: string;
-      }>`
-        SELECT id, seq, recorded_at, kind, envelope FROM events
-        WHERE ${sql.in("id", page)} AND +kind IN ('delivery.recorded@1', 'comment.recorded@3')`;
-      for (const row of rows) {
-        const stored = yield* toStored(row);
-        if (Option.isSome(stored)) held.set(row.id, stored.value.event);
-      }
-    }
+    const held = yield* eventsById(ids, true);
     const batches = entries.map(({ entry, ids, withFindings }) => {
       const events = ids.flatMap((id) => held.get(id) ?? []);
       return {
@@ -1280,19 +1255,143 @@ export const digests = (
     );
   });
 
-/** Reads one published packet, resolving what it cites. */
-const readPacket = (
-  packetId: string,
-  requestedPacket: string,
-  options: ReadOptions = {},
+const appendById = <T>(index: Map<string, T[]>, id: string, value: T) => {
+  const held = index.get(id);
+  if (held) held.push(value);
+  else index.set(id, [value]);
+};
+
+/** Both packet versions read delivery stops and references from the batch's frozen events. */
+const readBatch = (
+  entry: ManifestBatch,
+  undecoded: PacketIssues,
+  hunks?: HeldHunks,
 ) =>
   Effect.gen(function* () {
-    const sql = yield* SqlClient;
-    const stored = yield* get(packetId);
-    if (Option.isNone(stored)) return undefined;
-    const packet = stored.value.event;
-    if (packet.kind !== "packet.published@1") return undefined;
-    const undecoded: Array<Undecoded> = [];
+    const events = [...(yield* eventsById(batchEventIds(entry))).values()];
+    const assembled =
+      entry.assembled ??
+      events.find((e) => e.kind === "context.referenced@2")?.refs?.[0]?.ref;
+    // A sections packet with no references may omit the assembled batch entirely.
+    const index =
+      hunks && assembled === undefined
+        ? NO_INDEX
+        : yield* withDisposeCitations(
+            yield* assembledIndex(
+              assembled,
+              undecoded,
+              `assembled batch of ${entry.batch}`,
+              entry.batch,
+              {
+                sectionsIndex: hunks !== undefined,
+              },
+            ),
+            entry,
+            undecoded,
+          );
+    const resolver = resolverFor(index, entry, events, hunks);
+    const contentOf = contentReader(undecoded);
+    const digest = yield* digestOf(entry, digestEventOf(events), contentOf);
+    const byUnit = new Map<string, RecordEvent[]>();
+    for (const event of events)
+      for (const id of event.attribution?.unitIds ?? [])
+        appendById(byUnit, id, event);
+    const readUnit = (unit: ManifestUnit) =>
+      Effect.gen(function* () {
+        const mine = byUnit.get(unit.unitId) ?? [];
+        const references = mine.filter(
+          (e) => e.kind === "context.referenced@2",
+        );
+        const content: Record<string, unknown> = {};
+        const stops: Array<readonly [string, unknown]> = [];
+        for (const event of mine) {
+          if (
+            event.kind !== "delivery.recorded@1" ||
+            event.payload.content === "batch-digest"
+          )
+            continue;
+          const stop = event.payload.content;
+          const read = yield* contentOf(
+            event,
+            CONTENT_SCHEMAS[stop],
+            `${stop} of ${unit.unit}`,
+            {
+              part: stop,
+              batch: entry.batch,
+              unit: unit.unit,
+            },
+          );
+          if (read.decoded !== undefined) content[stop] = read.decoded;
+          stops.push([stop, read.raw]);
+        }
+        const held = index?.units.find((held) => held.id === unit.unit);
+        return {
+          mine,
+          held,
+          stops,
+          references,
+          content: content as UnitContent,
+          referenceDetails: resolver.referenceDetails(references),
+          untested: held?.assessment?.validation.requirements.map(
+            (requirement) => requirement.untested || undefined,
+          ),
+        };
+      });
+    // Resolve the digest only once the caller has filled the batch's section hunks.
+    const summary = Effect.gen(function* () {
+      return {
+        local: entry.batch,
+        batchId: entry.batchId,
+        recorded: events.find((e) => e.kind === "batch.recorded@1"),
+        digest: digest.decoded,
+        digestCitations: yield* citationsOf(
+          resolver,
+          digest.raw === undefined ? [] : [["batch-digest", digest.raw]],
+        ),
+        assembled,
+      };
+    });
+    return { pins: pinsOf(index), resolver, readUnit, summary };
+  });
+
+const newest = <E extends RecordEvent>(events: ReadonlyArray<E>) =>
+  events.reduce<E | undefined>(
+    (latest, event) => (!latest || event.id > latest.id ? event : latest),
+    undefined,
+  );
+
+const packetMetrics = (
+  packet: Publication,
+  batches: ReadonlyArray<PacketBatch | ReadBatch>,
+  undecoded: ReadonlyArray<ReadUndecoded>,
+  check: ReturnType<typeof checkerFor>,
+) => {
+  const cited = batches.flatMap((batch) => [
+    batch.digestCitations,
+    ...batch.units.map((unit) => unit.citations),
+  ]);
+  return {
+    "neuve.packet.id": packet.id,
+    "neuve.packet.batches": batches.length,
+    "neuve.packet.units": batches.reduce(
+      (n, batch) => n + batch.units.length,
+      0,
+    ),
+    "neuve.packet.citations.resolved": cited.reduce(
+      (n, c) => n + c.resolved,
+      0,
+    ),
+    "neuve.packet.citations.unresolved": cited.reduce(
+      (n, c) => n + c.unresolved,
+      0,
+    ),
+    "neuve.packet.undecoded": undecoded.length,
+    "neuve.packet.currency_checked": check !== undefined,
+  };
+};
+
+const packetManifest = (packet: Publication, undecoded: PacketIssues) =>
+  Effect.gen(function* () {
     const { hash, manifest, issue } = yield* manifestOf(packet);
     if (issue !== undefined)
       undecoded.push({
@@ -1301,7 +1400,63 @@ const readPacket = (
         issue,
         part: "manifest",
       });
-    const contentOf = contentReader(undecoded);
+    return { hash, manifest };
+  });
+
+const publication = (packetId: string | undefined, requested?: string) =>
+  Effect.gen(function* () {
+    if (packetId === undefined) return undefined;
+    const stored = yield* get(packetId);
+    if (Option.isNone(stored)) return undefined;
+    const packet = stored.value.event;
+    if (
+      packet.kind === "packet.published@1" ||
+      packet.kind === "packet.published@2"
+    )
+      return { packet, requestedPacket: requested ?? packetId };
+    return undefined;
+  });
+
+const standingPublication = (cycleId: string) =>
+  Effect.flatMap(standingPacketId(cycleId), publication);
+
+/** The original reader opens the first v1 publication. A chain names its newest publication. */
+const runPublication = (runId: string, version: "v1" | "both") =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    const kinds =
+      version === "v1"
+        ? sql`kind = 'packet.published@1'`
+        : sql`kind IN ('packet.published@1', 'packet.published@2')`;
+    const [own] = yield* sql<EventRow & { id: string }>`
+      SELECT id, seq, recorded_at, kind, envelope FROM events
+      WHERE ${kinds} AND json_extract(envelope, '$.attribution.runId') = ${runId}
+      ORDER BY id ${version === "v1" ? sql`ASC` : sql`DESC`} LIMIT 1`;
+    if (!own) return undefined;
+    const stored = yield* toStored(own);
+    if (Option.isNone(stored)) return undefined;
+    const packet = stored.value.event;
+    if (
+      packet.kind !== "packet.published@1" &&
+      packet.kind !== "packet.published@2"
+    )
+      return undefined;
+    const standing = yield* standingPacketId(packet.attribution.cycleId);
+    return standing === undefined || standing === own.id
+      ? { packet, requestedPacket: own.id }
+      : yield* publication(standing, own.id);
+  });
+
+/** Reads one published packet, resolving what it cites. */
+const readPacketV1 = (
+  packet: Of<"packet.published@1">,
+  requestedPacket: string,
+  options: ReadOptions,
+) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    const undecoded: Array<Undecoded> = [];
+    const { hash, manifest } = yield* packetManifest(packet, undecoded);
     const batches: Array<PacketBatch> = [];
     // Currency is decided at this read, against the packet's head.
     const check = checkerFor(
@@ -1316,56 +1471,21 @@ const readPacket = (
       missing: 0,
     };
     for (const entry of manifest?.batches ?? []) {
-      const events = yield* batchEventsOf(entry);
-      // The assembled batch: the manifest names it, and so does every reference event.
-      const assembledRef =
-        entry.assembled ??
-        events.find((e) => e.kind === "context.referenced@2")?.refs?.[0]?.ref;
-      const index = yield* withDisposeCitations(
-        yield* assembledIndex(
-          assembledRef,
-          undecoded,
-          `assembled batch of ${entry.batch}`,
-          entry.batch,
-        ),
+      const { pins, resolver, readUnit, summary } = yield* readBatch(
         entry,
         undecoded,
       );
-      const resolver = resolverFor(index, entry, events);
-      const pins = pinsOf(index);
-      const referenceLocals = referenceLocalsOf(entry);
-      const on = (unitId: string) =>
-        events.filter((e) =>
-          (
-            e.attribution as { unitIds?: ReadonlyArray<string> } | undefined
-          )?.unitIds?.includes(unitId),
-        );
-      const digest = yield* digestOf(entry, digestEventOf(events), contentOf);
       const units: Array<PacketUnit> = [];
       for (const unit of entry.units) {
-        const mine = on(unit.unitId);
-        const references = events.filter(
-          (e): e is Of<"context.referenced@2"> =>
-            e.kind === "context.referenced@2" &&
-            e.attribution.unitIds.includes(unit.unitId),
-        );
-        const content: Record<string, unknown> = {};
-        const stops: Array<readonly [string, unknown]> = [];
-        for (const e of mine)
-          if (
-            e.kind === "delivery.recorded@1" &&
-            e.payload.content !== "batch-digest"
-          ) {
-            const stop = e.payload.content;
-            const read = yield* contentOf(
-              e,
-              CONTENT_SCHEMAS[stop],
-              `${stop} of ${unit.unit}`,
-              { part: stop, batch: entry.batch, unit: unit.unit },
-            );
-            if (read.decoded !== undefined) content[stop] = read.decoded;
-            stops.push([stop, read.raw]);
-          }
+        const {
+          mine,
+          held,
+          stops,
+          content,
+          references,
+          referenceDetails,
+          untested,
+        } = yield* readUnit(unit);
         const recorded = mine.find(
           (e): e is Of<"unit.recorded@2"> => e.kind === "unit.recorded@2",
         );
@@ -1373,15 +1493,12 @@ const readPacket = (
           (e): e is Of<"assessment.recorded@3"> =>
             e.kind === "assessment.recorded@3",
         );
-        const held = index?.units.find((held) => held.id === unit.unit);
         const sections = sectionsOf(held);
         const { checkpoints, proofCurrency } = yield* unitCheckpoints({
           assessment,
           recorded,
           pins,
-          untested: held?.assessment?.validation.requirements.map(
-            (requirement) => requirement.untested || undefined,
-          ),
+          untested,
           check,
         });
         for (const checkpoint of checkpoints) states[checkpoint.proof] += 1;
@@ -1392,19 +1509,10 @@ const readPacket = (
           assessment,
           checkpoints,
           proofCurrency,
-          content: content as UnitContent,
+          content,
           ...(sections === undefined ? {} : { sections }),
           references,
-          referenceDetails: Object.fromEntries(
-            references.flatMap((event) => {
-              const local = referenceLocals.get(event.id);
-              const detail =
-                local === undefined
-                  ? undefined
-                  : resolver.referenceDetail(local);
-              return detail === undefined ? [] : [[event.id, detail]];
-            }),
-          ),
+          referenceDetails,
           comments: mine.filter(
             (e): e is Of<"comment.recorded@2" | "comment.carried@1"> =>
               e.kind === "comment.recorded@2" || e.kind === "comment.carried@1",
@@ -1419,52 +1527,27 @@ const readPacket = (
         });
       }
       batches.push({
-        local: entry.batch,
-        batchId: entry.batchId,
-        recorded: events.find(
-          (e): e is Of<"batch.recorded@1"> => e.kind === "batch.recorded@1",
-        ),
-        digest: digest.decoded,
-        digestCitations: yield* citationsOf(
-          resolver,
-          digest.raw === undefined ? [] : [["batch-digest", digest.raw]],
-        ),
-        assembled: assembledRef,
+        ...(yield* summary),
         units,
       });
     }
-    const gapRows = yield* sql<{ id: string }>`SELECT id FROM events
+    const gapRows =
+      yield* sql<EventRow>`SELECT seq, recorded_at, kind, envelope FROM events
       WHERE kind = 'gap.disclosed@1' AND json_extract(envelope, '$.attribution.runId') = ${packet.attribution.runId}
       ORDER BY seq`;
     const gaps: Array<Of<"gap.disclosed@1">> = [];
     for (const gap of gapRows) {
-      const held = yield* get(gap.id);
+      const held = yield* toStored(gap);
       if (Option.isSome(held) && held.value.event.kind === "gap.disclosed@1")
         gaps.push(held.value.event);
     }
-    const cited = batches.flatMap((batch) => [
-      batch.digestCitations,
-      ...batch.units.map((unit) => unit.citations),
-    ]);
     yield* Effect.annotateCurrentSpan({
-      "neuve.packet.id": packet.id,
-      "neuve.packet.batches": batches.length,
-      "neuve.packet.units": batches.reduce((n, b) => n + b.units.length, 0),
-      "neuve.packet.citations.resolved": cited.reduce(
-        (n, c) => n + c.resolved,
-        0,
-      ),
-      "neuve.packet.citations.unresolved": cited.reduce(
-        (n, c) => n + c.unresolved,
-        0,
-      ),
-      "neuve.packet.undecoded": undecoded.length,
+      ...packetMetrics(packet, batches, undecoded, check),
       "neuve.packet.checkpoints.proven": states.proven,
       "neuve.packet.checkpoints.thin": states.thin,
       "neuve.packet.checkpoints.conflicting": states.conflicting,
       "neuve.packet.checkpoints.out_of_date": states["out-of-date"],
       "neuve.packet.checkpoints.missing": states.missing,
-      "neuve.packet.currency_checked": check !== undefined,
     });
     return {
       eventId: packet.id,
@@ -1479,13 +1562,27 @@ const readPacket = (
     } satisfies StandingPacket;
   });
 
+const readLegacy = (
+  selection: ReturnType<typeof publication>,
+  options: ReadOptions,
+) =>
+  Effect.gen(function* () {
+    const selected = yield* selection;
+    if (selected?.packet.kind !== "packet.published@1") return undefined;
+    return yield* readPacketV1(
+      selected.packet,
+      selected.requestedPacket,
+      options,
+    );
+  });
+
 /**
  * One immutable `packet.published@1`, including its own decoding gaps, even after a later packet
  * supersedes it. Undefined for a `packet.published@2`, which `readExact` reads: this shape cannot
  * hold one, and a half-read packet is never returned.
  */
 export const exactPacket = (packetId: string, options: ReadOptions = {}) =>
-  readPacket(packetId, packetId, options).pipe(
+  readLegacy(publication(packetId), options).pipe(
     Effect.withSpan("records.packets.exact", {
       attributes: { "neuve.packet.id": packetId },
     }),
@@ -1497,10 +1594,7 @@ export const exactPacket = (packetId: string, options: ReadOptions = {}) =>
  * shows no review here rather than a half-read one, or an older packet it superseded.
  */
 export const standingPacket = (cycleId: string, options: ReadOptions = {}) =>
-  Effect.gen(function* () {
-    const id = yield* standingPacketId(cycleId);
-    return id === undefined ? undefined : yield* readPacket(id, id, options);
-  }).pipe(
+  readLegacy(standingPublication(cycleId), options).pipe(
     Effect.withSpan("records.packets.standing", {
       attributes: { "neuve.cycle.id": cycleId },
     }),
@@ -1513,22 +1607,7 @@ export const standingPacket = (cycleId: string, options: ReadOptions = {}) =>
  * `packet.published@2`, which `readRun` reads.
  */
 export const runPacket = (runId: string, options: ReadOptions = {}) =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient;
-    const [own] = yield* sql<{
-      id: string;
-    }>`SELECT id FROM events
-      WHERE kind = 'packet.published@1' AND json_extract(envelope, '$.attribution.runId') = ${runId}
-      ORDER BY id LIMIT 1`;
-    if (own === undefined) return undefined;
-    const cycle = (yield* get(own.id)).pipe(
-      Option.map((e) => (e.event.attribution as { cycleId?: string }).cycleId),
-      Option.getOrUndefined,
-    );
-    const standing =
-      cycle === undefined ? undefined : yield* standingPacketId(cycle);
-    return yield* readPacket(standing ?? own.id, own.id, options);
-  }).pipe(
+  readLegacy(runPublication(runId, "v1"), options).pipe(
     Effect.withSpan("records.packets.run", {
       attributes: { "neuve.run.id": runId },
     }),
@@ -1679,12 +1758,6 @@ export interface ReadPacketV2 extends Omit<
 
 export type ReadPacket = ReadPacketV1 | ReadPacketV2;
 
-/** The judgements body read loosely around its entries, so each entry decodes on its own. */
-const JudgementsEnvelope = z.looseObject({
-  rule: z.number(),
-  sections: z.array(z.unknown()),
-});
-
 /**
  * An `assessment.recorded@4`'s judgement entries by section key, each decoded on its own, and the
  * keys of entries that did not decode, which are disclosed here and nowhere else.
@@ -1774,13 +1847,9 @@ export const latestJudgements = (unitIds: ReadonlyArray<string>) =>
     const byUnit = new Map<string, ReadonlyArray<AssessedSection>>();
     const assessments = new Map<string, Of<"assessment.recorded@4">>();
     for (const page of Arr.chunksOf(unitIds, 500)) {
-      const rows = yield* sql<{
-        unitId: string;
-        seq: number;
-        recordedAt: string;
-        kind: string;
-        envelope: string;
-      }>`SELECT u.unit_id, e.seq, e.recorded_at, e.kind, e.envelope
+      const rows = yield* sql<
+        EventRow & { unitId: string }
+      >`SELECT u.unit_id, e.seq, e.recorded_at, e.kind, e.envelope
         FROM projection_units u JOIN events e ON e.id = u.assessment_event_id
         WHERE ${sql.in("u.unit_id", page)} AND e.kind = 'assessment.recorded@4'`;
       for (const row of rows) {
@@ -1814,17 +1883,7 @@ const readPacketV2 = (
   Effect.gen(function* () {
     const sqlV2 = yield* SqlClient;
     const undecoded: Array<ReadUndecoded> = [];
-    // Version 1's stops and assembled batches disclose under its own parts, which this shape keeps.
-    const legacy = undecoded as Array<Undecoded>;
-    const { hash, manifest, issue } = yield* manifestOf(packet);
-    if (issue !== undefined)
-      undecoded.push({
-        what: "manifest",
-        ref: packet.refs[0].ref,
-        issue,
-        part: "manifest",
-      });
-    const contentOf = contentReader(legacy);
+    const { hash, manifest } = yield* packetManifest(packet, undecoded);
     const check = checkerFor(
       options.repository,
       packet.attribution.range.headOid,
@@ -1838,17 +1897,13 @@ const readPacketV2 = (
     ) =>
       Effect.gen(function* () {
         const found: Array<Of<"gap.disclosed@1">> = [];
+        const ids = new Set(
+          named.map(({ id }) => id).filter((id) => !gapEvents.has(id)),
+        );
+        const held = yield* eventsById(ids);
         for (const { id } of named) {
-          const known = gapEvents.get(id);
-          if (known !== undefined) {
-            found.push(known);
-            continue;
-          }
-          const held = yield* get(id);
-          if (
-            Option.isNone(held) ||
-            held.value.event.kind !== "gap.disclosed@1"
-          ) {
+          const gap = gapEvents.get(id) ?? held.get(id);
+          if (gap?.kind !== "gap.disclosed@1") {
             undecoded.push({
               what: `gap ${id} named by ${where}`,
               ref: `event:${id}`,
@@ -1858,93 +1913,39 @@ const readPacketV2 = (
             });
             continue;
           }
-          gapEvents.set(id, held.value.event);
-          found.push(held.value.event);
+          gapEvents.set(id, gap);
+          found.push(gap);
         }
         return found;
       });
     yield* gapsNamed(manifest?.gaps ?? [], "the manifest");
     const batches: Array<ReadBatch> = [];
     const placing: Array<{
-      readonly batch: number;
+      readonly units: Array<ReadUnit>;
       readonly at: number;
       readonly sections: ReadonlyArray<PlacedSection>;
       readonly ownedPaths: ReadonlyArray<string>;
       readonly pins: ReadonlyArray<PinView>;
     }> = [];
     for (const entry of manifest?.batches ?? []) {
-      const events = yield* batchEventsOf(entry);
-      const assembledRef =
-        entry.assembled ??
-        events.find((e) => e.kind === "context.referenced@2")?.refs?.[0]?.ref;
-      // A new-shape batch that names no assembled batch and holds no reference has nothing to
-      // resolve through: its references and citations read as none, and nothing is undecoded.
-      const index =
-        assembledRef === undefined
-          ? NO_INDEX
-          : yield* withDisposeCitations(
-              yield* assembledIndex(
-                assembledRef,
-                legacy,
-                `assembled batch of ${entry.batch}`,
-                entry.batch,
-                { sectionsIndex: true },
-              ),
-              entry,
-              legacy,
-            );
-      // Filled as each unit's sections are read; every ID resolves once all of them are in.
       const hunks: HeldHunks = new Map();
-      const resolver = resolverFor(index, entry, events, true, hunks);
+      const { pins, resolver, readUnit, summary } = yield* readBatch(
+        entry,
+        undecoded,
+        hunks,
+      );
       const unitStops: Array<ReadonlyArray<readonly [string, unknown]>> = [];
-      const pins = pinsOf(index);
-      const referenceLocals = referenceLocalsOf(entry);
-      const on = (unitId: string) =>
-        events.filter((e) =>
-          (
-            e.attribution as { unitIds?: ReadonlyArray<string> } | undefined
-          )?.unitIds?.includes(unitId),
-        );
-      const digest = yield* digestOf(entry, digestEventOf(events), contentOf);
       const units: Array<ReadUnit> = [];
       for (const unit of entry.units) {
         const of = { batch: entry.batch, unit: unit.unit };
-        const mine = on(unit.unitId);
-        const references = events.filter(
-          (e): e is Of<"context.referenced@2"> =>
-            e.kind === "context.referenced@2" &&
-            e.attribution.unitIds.includes(unit.unitId),
-        );
-        const content: Record<string, unknown> = {};
-        const stops: Array<readonly [string, unknown]> = [];
-        for (const e of mine)
-          if (
-            e.kind === "delivery.recorded@1" &&
-            e.payload.content !== "batch-digest"
-          ) {
-            const stop = e.payload.content;
-            const read = yield* contentOf(
-              e,
-              CONTENT_SCHEMAS[stop],
-              `${stop} of ${unit.unit}`,
-              { part: stop, ...of },
-            );
-            if (read.decoded !== undefined) content[stop] = read.decoded;
-            stops.push([stop, read.raw]);
-          }
+        const { mine, stops, content, references, referenceDetails, untested } =
+          yield* readUnit(unit);
         // The unit's recording: version 3, whose lines are in its sections blob, or version 2.
         // Newest by ULID when the manifest names more than one, as the projection takes it.
-        const recording = mine
-          .filter(
-            (e): e is Of<"unit.recorded@2"> | Of<"unit.recorded@3"> =>
-              (e.kind === "unit.recorded@3" || e.kind === "unit.recorded@2") &&
-              e.attribution.unitIds[0] === unit.unitId,
-          )
-          .reduce<Of<"unit.recorded@2"> | Of<"unit.recorded@3"> | undefined>(
-            (newest, e) =>
-              newest === undefined || e.id > newest.id ? e : newest,
-            undefined,
-          );
+        const primary = mine.filter(
+          (event) => event.attribution?.unitIds?.[0] === unit.unitId,
+        );
+        const recording = newest(primary.filter(isUnitEvent));
         let recorded: ReadUnit["recorded"];
         let ownedRanges: ReadonlyArray<OwnedRange> = [];
         let blobSections: ReadonlyArray<BlobSection> = [];
@@ -1953,7 +1954,7 @@ const readPacketV2 = (
           blobRef = recording.refs[0].ref;
           const ranges = yield* unitRanges(recording);
           if (ranges._tag === "Ranges") {
-            ownedRanges = ranges.ranges as ReadonlyArray<OwnedRange>;
+            ownedRanges = ranges.ranges;
             blobSections = ranges.sections ?? [];
             // The blob reads, but disagrees with the payload or with itself: every range is kept.
             for (const issue of ranges.issues ?? [])
@@ -1980,20 +1981,13 @@ const readPacketV2 = (
           recorded = recording;
           ownedRanges = recording.payload.ownedRanges;
         }
-        const assessment = mine
-          .filter(
-            (
-              e,
-            ): e is Of<"assessment.recorded@3"> | Of<"assessment.recorded@4"> =>
-              (e.kind === "assessment.recorded@4" ||
-                e.kind === "assessment.recorded@3") &&
-              e.attribution.unitIds[0] === unit.unitId,
-          )
-          .reduce<ReadUnit["assessment"]>(
-            (newest, e) =>
-              newest === undefined || e.id > newest.id ? e : newest,
-            undefined,
-          );
+        const assessment = newest(
+          primary.filter(
+            (e) =>
+              e.kind === "assessment.recorded@4" ||
+              e.kind === "assessment.recorded@3",
+          ),
+        );
         const v4 =
           assessment?.kind === "assessment.recorded@4" ? assessment : undefined;
         const judged =
@@ -2003,81 +1997,49 @@ const readPacketV2 = (
           const { key: _key, ...judged } = judgements?.get(section.key) ?? {
             key: section.key,
           };
-          // Each section's content decodes on its own: one that does not is left off that
-          // section and said, and the unit keeps its lines, its other sections and their content.
-          // So does its side: one this build does not know reads as absent, and is said.
-          const { side: rawSide, ...parts } = section.parts;
-          const side =
-            rawSide === undefined ? undefined : safeRead(SectionSide, rawSide);
-          if (side !== undefined && !side.success)
+          // A malformed optional part is disclosed without losing any lines or other parts.
+          const readPart = <T>(
+            name: string,
+            schema: z.ZodType<T>,
+            value: unknown,
+          ) => {
+            if (value === undefined) return undefined;
+            const parsed = safeRead(schema, value);
+            if (parsed.success) return parsed.data;
             undecoded.push({
-              what: `side of section ${section.key} of ${unit.unit}`,
+              what: `${name} of section ${section.key} of ${unit.unit}`,
               ref: blobRef,
-              issue: firstIssue(side.error),
+              issue: firstIssue(parsed.error),
               part: "unit-sections",
               ...of,
               section: section.key,
             });
-          // Its ranges' hunk IDs read only as one string per range; anything else is said, and
-          // the section's hunks resolve as a blob without them does.
+            return undefined;
+          };
+          const { side: rawSide, ...parts } = section.parts;
+          const side = readPart("side", SectionSide, rawSide);
           const rangeHunks =
             section.rangeHunks === undefined
               ? undefined
-              : safeRead(
+              : readPart(
+                  "range hunks",
                   z.array(z.string()).length(section.ownedRanges.length),
                   section.rangeHunks,
                 );
-          if (rangeHunks !== undefined && !rangeHunks.success)
-            undecoded.push({
-              what: `range hunks of section ${section.key} of ${unit.unit}`,
-              ref: blobRef,
-              issue: firstIssue(rangeHunks.error),
-              part: "unit-sections",
-              ...of,
-              section: section.key,
-            });
-          const content =
-            section.content === undefined
-              ? undefined
-              : safeRead(SectionContent, section.content);
-          if (content !== undefined && !content.success)
-            undecoded.push({
-              what: `content of section ${section.key} of ${unit.unit}`,
-              ref: blobRef,
-              issue: firstIssue(content.error),
-              part: "unit-sections",
-              ...of,
-              section: section.key,
-            });
+          const content = readPart("content", SectionContent, section.content);
           return {
             ...judged,
             key: section.key,
             title: section.title,
             parts: {
               ...parts,
-              ...(side?.success === true ? { side: side.data } : {}),
+              ...(side === undefined ? {} : { side }),
             },
             where: section.where,
             renamedFrom: section.renamedFrom,
-            ...(content?.success === true ? { content: content.data } : {}),
-            ...(rangeHunks?.success === true
-              ? { rangeHunks: rangeHunks.data }
-              : {}),
-            ownedRanges: section.ownedRanges.map((range): OwnedRange =>
-              range.kind === "lines"
-                ? {
-                    kind: "lines",
-                    path: range.path,
-                    side: range.side,
-                    startLine: range.startLine,
-                    endLine: range.endLine,
-                  }
-                : {
-                    kind: "whole-nontext",
-                    path: range.path,
-                    side: range.side,
-                  },
-            ),
+            ...(content === undefined ? {} : { content }),
+            ...(rangeHunks === undefined ? {} : { rangeHunks }),
+            ownedRanges: section.ownedRanges.map(ownedRangeOf),
           };
         });
         // The phrase links of each section's own Briefed and Explained cite under the unit's stop
@@ -2085,121 +2047,73 @@ const readPacketV2 = (
         // unit lead's does, and a line cite only a section's text holds is one of the unit's
         // citations. Its Facts cites are already the unit's (the unit's Facts stop joins them);
         // its Explained cites list stays the section's.
-        for (const { content: own } of sections)
-          if (own !== undefined)
-            stops.push(
-              ...(own.briefed === null
-                ? []
-                : [["briefed", { text: own.briefed }] as const]),
-              ...(own.explained === null
-                ? []
-                : [
-                    [
-                      "explained",
-                      {
-                        before: own.explained.before,
-                        after: own.explained.after,
-                      },
-                    ] as const,
-                  ]),
-            );
-        // The hunks its sections hold, for every ID of the batch that names one: each range's
-        // own where the blob names them, else those the section's Facts cite.
         for (const section of sections) {
-          if (section.rangeHunks !== undefined) {
-            const named = new Map<string, Array<OwnedRange>>();
-            section.rangeHunks.forEach((id, at) =>
-              named.set(id, [
-                ...(named.get(id) ?? []),
-                section.ownedRanges[at]!,
-              ]),
-            );
-            for (const [id, ranges] of named)
-              hunks.set(id, [
-                ...(hunks.get(id) ?? []),
-                {
-                  path: section.parts.path,
-                  ranges,
-                  own: true,
-                  hunks: named.size,
-                },
-              ]);
-            continue;
+          const { content, rangeHunks, ownedRanges } = section;
+          if (content?.briefed != null)
+            stops.push(["briefed", { text: content.briefed }]);
+          if (content?.explained != null) {
+            const { before, after } = content.explained;
+            stops.push(["explained", { before, after }]);
           }
-          const cites = new Set(section.content?.facts.cites ?? []);
-          for (const id of cites)
-            hunks.set(id, [
-              ...(hunks.get(id) ?? []),
-              {
-                path: section.parts.path,
-                ranges: section.ownedRanges,
-                own: false,
-                hunks: cites.size,
-              },
-            ]);
-        }
-        // A body and a blob that disagree on the unit's sections leave some unjudged: said, once.
-        if (
-          v4 !== undefined &&
-          judgements !== undefined &&
-          recording?.kind === "unit.recorded@3"
-        ) {
-          const held = new Set(blobSections.map((section) => section.key));
-          // An entry that did not decode is already disclosed on its own.
-          const unjudged = blobSections.filter(
-            (section) =>
-              !judgements.has(section.key) && !judged!.failed.has(section.key),
-          ).length;
-          const stray = [...judgements.keys()].filter(
-            (key) => !held.has(key),
-          ).length;
-          if (blobSections.length > 0 && (unjudged > 0 || stray > 0))
-            undecoded.push({
-              what: `judgements of ${unit.unit}`,
-              ref: v4.refs[0].ref,
-              issue: `${unjudged} of its ${blobSections.length} sections have no judgement, and ${stray} judgements name no section of the unit`,
-              part: "judgements",
-              ...of,
+          // Without a hunk ID per range, only the section's Facts identify its hunks.
+          let named: ReadonlyMap<string, ReadonlyArray<OwnedRange>>;
+          if (rangeHunks) {
+            const grouped = new Map<string, OwnedRange[]>();
+            for (const [index, range] of ownedRanges.entries())
+              appendById(grouped, rangeHunks[index]!, range);
+            named = grouped;
+          } else {
+            named = new Map(
+              (content?.facts.cites ?? []).map((id) => [id, ownedRanges]),
+            );
+          }
+          for (const [id, ranges] of named)
+            appendById(hunks, id, {
+              path: section.parts.path,
+              ranges,
+              own: rangeHunks !== undefined,
+              hunks: named.size,
             });
         }
-        // Checkpoints come only from judgements joined to a section of the unit's blob: a stray
-        // one is disclosed above and gives none. With no sections read (the blob could not be
-        // read, or the unit is not a version 3), nothing can be joined, so none gives a checkpoint
-        // and that is said.
-        const heldKeys = new Set(blobSections.map((section) => section.key));
-        const joined = [...(judgements?.values() ?? [])].filter((judgement) =>
-          heldKeys.has(judgement.key),
-        );
-        if (
-          v4 !== undefined &&
-          judgements !== undefined &&
-          judgements.size > 0 &&
-          blobSections.length === 0
-        )
-          undecoded.push({
-            what: `judgements of ${unit.unit}`,
-            ref: v4.refs[0].ref,
-            issue: `none of its ${judgements.size} judgements can be joined to a section, since the unit's sections could not be read, so they give no checkpoints`,
-            part: "judgements",
-            ...of,
-          });
-        const held = index?.units.find((held) => held.id === unit.unit);
-        // A version 4 unit's checkpoints are placed across the packet once all its batches are
-        // read (`sectionCheckpoints`): an Assess class can span batches, and a requirement no
-        // section ties to a line goes on one unit only.
-        if (v4 !== undefined)
+        // A duplicate key is disclosed by unitRanges. Only the first section
+        // with that key owns the judgement's anchors.
+        if (v4 !== undefined) {
+          const byKey = new Map<string, BlobSection>();
+          for (const section of blobSections)
+            if (!byKey.has(section.key)) byKey.set(section.key, section);
+          const joined: PlacedSection[] = [];
+          for (const entry of judgements?.values() ?? []) {
+            const section = byKey.get(entry.key);
+            if (section)
+              joined.push({ entry, ownedRanges: section.ownedRanges });
+          }
+          if (judged) {
+            // An entry that did not decode was already disclosed.
+            const unjudged = blobSections.filter(
+              ({ key }) => !judged.entries.has(key) && !judged.failed.has(key),
+            ).length;
+            const stray = judged.entries.size - joined.length;
+            if (unjudged || stray)
+              undecoded.push({
+                what: `judgements of ${unit.unit}`,
+                ref: v4.refs[0].ref,
+                issue:
+                  blobSections.length === 0
+                    ? `none of its ${judged.entries.size} judgements can be joined to a section, since the unit's sections could not be read, so they give no checkpoints`
+                    : `${unjudged} of its ${blobSections.length} sections have no judgement, and ${stray} judgements name no section of the unit`,
+                part: "judgements",
+                ...of,
+              });
+          }
+          // An assessment can span batches. Place requirements across the whole packet.
           placing.push({
-            batch: batches.length,
+            units,
             at: units.length,
             pins,
-            sections: joined.map((judgement) => ({
-              entry: judgement,
-              ownedRanges:
-                blobSections.find((section) => section.key === judgement.key)
-                  ?.ownedRanges ?? [],
-            })),
+            sections: joined,
             ownedPaths: ownedRanges.map((range) => range.path),
           });
+        }
         const { checkpoints, proofCurrency } =
           v4 !== undefined
             ? { checkpoints: [], proofCurrency: {} }
@@ -2211,26 +2125,26 @@ const readPacketV2 = (
                 recorded:
                   recorded?.kind === "unit.recorded@2" ? recorded : undefined,
                 pins,
-                untested: held?.assessment?.validation.requirements.map(
-                  (requirement) => requirement.untested || undefined,
-                ),
+                untested,
                 check,
               });
         // The review's own disposition, and apart from it the decisions registered people made on
         // an earlier unit this one is unchanged from, carried onto it: told apart by the actor's
         // kind in `projection_actors`, since Publish records the review's own as an agent.
-        const decisions = mine.filter(
-          (e): e is Of<"disposition.recorded@2" | "disposition.carried@1"> =>
-            (e.kind === "disposition.recorded@2" ||
-              e.kind === "disposition.carried@1") &&
-            e.attribution.unitIds[0] === unit.unitId,
+        const decisions = primary.filter(
+          (e) =>
+            e.kind === "disposition.recorded@2" ||
+            e.kind === "disposition.carried@1",
         );
         const people = new Set<string>();
-        for (const actor of new Set(decisions.map((e) => e.actor))) {
-          const [row] = yield* sqlV2<{
-            actorKind: string;
-          }>`SELECT actor_kind FROM projection_actors WHERE actor_id = ${actor}`;
-          if (row?.actorKind === "human") people.add(actor);
+        for (const page of Arr.chunksOf(
+          new Set(decisions.map((e) => e.actor)),
+          500,
+        )) {
+          const rows = yield* sqlV2<{ actorId: string }>`
+            SELECT actor_id FROM projection_actors
+            WHERE actor_kind = 'human' AND ${sqlV2.in("actor_id", page)}`;
+          for (const { actorId } of rows) people.add(actorId);
         }
         units.push({
           local: unit.unit,
@@ -2239,19 +2153,10 @@ const readPacketV2 = (
           assessment,
           checkpoints,
           proofCurrency,
-          content: content as UnitContent,
+          content,
           sections,
           references,
-          referenceDetails: Object.fromEntries(
-            references.flatMap((event) => {
-              const local = referenceLocals.get(event.id);
-              const detail =
-                local === undefined
-                  ? undefined
-                  : resolver.referenceDetail(local);
-              return detail === undefined ? [] : [[event.id, detail]];
-            }),
-          ),
+          referenceDetails,
           comments: mine.filter(
             (
               e,
@@ -2269,17 +2174,9 @@ const readPacketV2 = (
                 e.kind === "disposition.carried@1" && people.has(e.actor),
             )
             .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
-          lineage: mine
-            .filter(
-              (e): e is Of<"lineage.recorded@1"> =>
-                e.kind === "lineage.recorded@1" &&
-                e.attribution.unitIds[0] === unit.unitId,
-            )
-            .reduce<Of<"lineage.recorded@1"> | undefined>(
-              (newest, e) =>
-                newest === undefined || e.id > newest.id ? e : newest,
-              undefined,
-            ),
+          lineage: newest(
+            primary.filter((e) => e.kind === "lineage.recorded@1"),
+          ),
           judgement: yield* judge(unit.unitId),
           // Resolved below, once every unit's sections are read.
           citations: { cited: [], resolved: 0, unresolved: 0 },
@@ -2292,17 +2189,7 @@ const readPacketV2 = (
           citations: yield* citationsOf(resolver, stops),
         };
       batches.push({
-        local: entry.batch,
-        batchId: entry.batchId,
-        recorded: events.find(
-          (e): e is Of<"batch.recorded@1"> => e.kind === "batch.recorded@1",
-        ),
-        digest: digest.decoded,
-        digestCitations: yield* citationsOf(
-          resolver,
-          digest.raw === undefined ? [] : [["batch-digest", digest.raw]],
-        ),
-        assembled: assembledRef,
+        ...(yield* summary),
         units,
         key: entry.key,
         publishedBy:
@@ -2321,35 +2208,13 @@ const readPacketV2 = (
     }
     // Once over the whole packet, written back to each unit by its batch and place.
     const placed = yield* sectionCheckpoints({ units: placing, check });
-    placing.forEach(({ batch, at }, index) => {
-      const held = batches[batch]!;
-      batches[batch] = {
-        ...held,
-        units: held.units.map((unit, place) =>
-          place === at ? { ...unit, ...placed[index]! } : unit,
-        ),
-      };
+    placing.forEach(({ units, at }, index) => {
+      units[at] = { ...units[at]!, ...placed[index]! };
     });
-    const cited = batches.flatMap((batch) => [
-      batch.digestCitations,
-      ...batch.units.map((unit) => unit.citations),
-    ]);
     yield* Effect.annotateCurrentSpan({
-      "neuve.packet.id": packet.id,
+      ...packetMetrics(packet, batches, undecoded, check),
       "neuve.packet.kind": packet.kind,
       "neuve.packet.ordinal": packet.payload.ordinal,
-      "neuve.packet.batches": batches.length,
-      "neuve.packet.units": batches.reduce((n, b) => n + b.units.length, 0),
-      "neuve.packet.citations.resolved": cited.reduce(
-        (n, c) => n + c.resolved,
-        0,
-      ),
-      "neuve.packet.citations.unresolved": cited.reduce(
-        (n, c) => n + c.unresolved,
-        0,
-      ),
-      "neuve.packet.undecoded": undecoded.length,
-      "neuve.packet.currency_checked": check !== undefined,
     });
     return {
       kind: "packet.published@2",
@@ -2371,33 +2236,28 @@ const readPacketV2 = (
 
 /** Reads a packet of either shape; undefined when the ID names no packet. */
 const readAny = (
-  packetId: string,
-  requestedPacket: string,
+  selection: ReturnType<typeof publication>,
   options: ReadOptions,
 ) =>
   Effect.gen(function* () {
-    const stored = yield* get(packetId);
-    if (Option.isNone(stored)) return undefined;
-    const packet = stored.value.event;
+    const selected = yield* selection;
+    if (!selected) return undefined;
+    const { packet, requestedPacket } = selected;
     if (packet.kind === "packet.published@2")
       return (yield* readPacketV2(
         packet,
         requestedPacket,
         options,
       )) as ReadPacket;
-    if (packet.kind !== "packet.published@1") return undefined;
-    const read = yield* readPacket(packetId, requestedPacket, options);
-    return read === undefined
-      ? undefined
-      : ({
-          kind: "packet.published@1",
-          ...read,
-        } satisfies ReadPacketV1 as ReadPacket);
+    return {
+      kind: "packet.published@1",
+      ...(yield* readPacketV1(packet, requestedPacket, options)),
+    } satisfies ReadPacketV1 as ReadPacket;
   });
 
 /** One immutable packet of either shape, even after a later packet supersedes it. */
 export const readExact = (packetId: string, options: ReadOptions = {}) =>
-  readAny(packetId, packetId, options).pipe(
+  readAny(publication(packetId), options).pipe(
     Effect.withSpan("records.packets.read-exact", {
       attributes: { "neuve.packet.id": packetId },
     }),
@@ -2405,10 +2265,7 @@ export const readExact = (packetId: string, options: ReadOptions = {}) =>
 
 /** A cycle's packet of record, of either shape. Undefined when the cycle has none. */
 export const readStanding = (cycleId: string, options: ReadOptions = {}) =>
-  Effect.gen(function* () {
-    const id = yield* standingPacketId(cycleId);
-    return id === undefined ? undefined : yield* readAny(id, id, options);
-  }).pipe(
+  readAny(standingPublication(cycleId), options).pipe(
     Effect.withSpan("records.packets.read-standing", {
       attributes: { "neuve.cycle.id": cycleId },
     }),
@@ -2420,23 +2277,7 @@ export const readStanding = (cycleId: string, options: ReadOptions = {}) =>
  * publishes a chain of them). Undefined when the run published none.
  */
 export const readRun = (runId: string, options: ReadOptions = {}) =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient;
-    const [own] = yield* sql<{
-      id: string;
-    }>`SELECT id FROM events
-      WHERE kind IN ('packet.published@1', 'packet.published@2')
-        AND json_extract(envelope, '$.attribution.runId') = ${runId}
-      ORDER BY id DESC LIMIT 1`;
-    if (own === undefined) return undefined;
-    const cycle = (yield* get(own.id)).pipe(
-      Option.map((e) => (e.event.attribution as { cycleId?: string }).cycleId),
-      Option.getOrUndefined,
-    );
-    const standing =
-      cycle === undefined ? undefined : yield* standingPacketId(cycle);
-    return yield* readAny(standing ?? own.id, own.id, options);
-  }).pipe(
+  readAny(runPublication(runId, "both"), options).pipe(
     Effect.withSpan("records.packets.read-run", {
       attributes: { "neuve.run.id": runId },
     }),

@@ -8,12 +8,12 @@ import {
 	hook,
 	LiveDoc,
 	type ConversationId,
-	type Cursor,
 	type Harness,
 	type Tx,
 } from "@earendil-works/pi-durable";
 import { AGENT_MESSAGE_TOOL, AGENT_MODEL_TOOL, PLAN_COMMENT_TOOL, PLAN_ENTER_TOOL, PLAN_REQUEST_PREFIX, PLAN_TOOL, type ChatMode } from "./protocol";
 import { ATTENDED_SECTION } from "./approvals";
+import { pages } from "./pages";
 import type { ModelSettings } from "./model-settings";
 
 export type PlanExit = { plan: string; hash: string };
@@ -75,14 +75,11 @@ async function checkIdle(tx: Tx, chat: ConversationId, modes: Readonly<Record<st
 	if ((await tx.doc(LiveDoc, chat)).run) {
 		return false;
 	}
-	let cursor: Cursor | undefined;
-	do {
-		const page = await tx.scanConversations({ ownerConversationId: chat }, 256, cursor);
-		for (const child of page.items) {
+	for await (const children of pages(cursor => tx.scanConversations({ ownerConversationId: chat }, 256, cursor))) {
+		for (const child of children) {
 			if (modes[child.id] !== "plan" && !await checkIdle(tx, child.id, modes)) return false;
 		}
-		cursor = page.next;
-	} while (cursor);
+	}
 	return true;
 }
 

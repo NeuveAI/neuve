@@ -6,8 +6,8 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "types": "tsgo --noEmit",
-    "typecheck": "tsgo --noEmit"
+    "types": "bun run typecheck",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@ace/channel": "workspace:*",

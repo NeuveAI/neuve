@@ -16,7 +16,7 @@ export const newestReviewJob = Effect.gen(function* () {
   yield* assertCompatible;
   const sql = yield* SqlClient;
   const [row] = yield* sql<{ seq: number }>`SELECT job_seq AS seq FROM jobs
-    WHERE kind IN ('review.run', 'review.run@2') ORDER BY job_seq DESC LIMIT 1`;
+    WHERE ${sql.in("kind", REVIEW_RUN_KINDS)} ORDER BY job_seq DESC LIMIT 1`;
   return Option.fromNullishOr(row?.seq);
 }).pipe(Effect.withSpan("records.progress.newest-review-job"));
 
@@ -32,7 +32,7 @@ export const openReviewJobs = (limit: number) =>
     yield* assertCompatible;
     const sql = yield* SqlClient;
     return yield* sql<OpenReviewJob>`SELECT job_seq AS seq, state, attempts FROM jobs
-      WHERE kind IN ('review.run', 'review.run@2') AND state IN ('waiting', 'delayed', 'active')
+      WHERE ${sql.in("kind", REVIEW_RUN_KINDS)} AND state IN ('waiting', 'delayed', 'active')
       ORDER BY job_seq DESC LIMIT ${limit}`;
   }).pipe(Effect.withSpan("records.progress.open-review-jobs"));
 

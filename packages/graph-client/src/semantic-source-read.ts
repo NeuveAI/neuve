@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import {
   GitReadRefusal,
   gitReadText,
+  oidPattern,
+  pathIsRelative,
   recheckLocalGitRead,
   runQualifiedGit,
   type GitReadRun,
@@ -34,14 +36,6 @@ export type CommitSourceInventory = Readonly<{
   enumeratedEntries: number;
 }>;
 
-const oidPattern = (format: "sha1" | "sha256") =>
-  format === "sha1" ? /^[a-f0-9]{40}$/ : /^[a-f0-9]{64}$/;
-const pathIsRelative = (path: string) =>
-  path.length > 0 &&
-  !path.includes("\0") &&
-  path
-    .split("/")
-    .every((part) => part.length > 0 && part !== "." && part !== "..");
 const objectMatches = (
   format: "sha1" | "sha256",
   kind: "tree" | "blob",
@@ -53,10 +47,7 @@ const objectMatches = (
     .update(bytes)
     .digest("hex") === oid;
 
-export const decodeCommitTree = (
-  bytes: Uint8Array,
-  format: "sha1" | "sha256",
-) => {
+const decodeCommitTree = (bytes: Uint8Array, format: "sha1" | "sha256") => {
   const entries: {
     name: string;
     oid: string;
@@ -99,6 +90,51 @@ export const decodeCommitTree = (
     offset = nul + 1 + width;
   }
   return entries;
+};
+
+const verifyCommitTree = async (
+  git: QualifiedGitRead,
+  input: Readonly<{ commit: string; tree: string }>,
+  run: GitReadRun,
+  mismatch: "source-inventory-view" | "source-read-view",
+) => {
+  if (
+    gitReadText(
+      await runQualifiedGit(
+        git,
+        { kind: "exact-commit", oid: input.commit },
+        run,
+      ),
+    ) !== input.commit ||
+    gitReadText(
+      await runQualifiedGit(
+        git,
+        { kind: "exact-tree", oid: input.commit },
+        run,
+      ),
+    ) !== input.tree
+  )
+    throw new GitReadRefusal("command", mismatch);
+};
+
+const readCommitTree = async (
+  git: QualifiedGitRead,
+  oid: string,
+  size: number,
+  run: GitReadRun,
+) => {
+  const { bytes } = await runQualifiedGit(
+    git,
+    { kind: "tree-body", oid },
+    run,
+    size,
+  );
+  if (
+    bytes.byteLength !== size ||
+    !objectMatches(git.objectFormat, "tree", bytes, oid)
+  )
+    throw new GitReadRefusal("command", "tree-identity");
+  return decodeCommitTree(bytes, git.objectFormat);
 };
 
 export const resolveQualifiedCommitSourceView = async (
@@ -165,18 +201,7 @@ export const createQualifiedCommitSourceEntryResolver = (
       )
         throw new GitReadRefusal("command", "source-entry-tree-byte-limit");
       treeBytesRead += size;
-      const body = await runQualifiedGit(
-        git,
-        { kind: "tree-body", oid },
-        run,
-        size,
-      );
-      if (
-        body.bytes.byteLength !== size ||
-        !objectMatches(git.objectFormat, "tree", body.bytes, oid)
-      )
-        throw new GitReadRefusal("command", "tree-identity");
-      const decoded = decodeCommitTree(body.bytes, git.objectFormat);
+      const decoded = await readCommitTree(git, oid, size, run);
       if (entriesRead + decoded.length > 100000)
         throw new GitReadRefusal("command", "source-entry-limit");
       entriesRead += decoded.length;
@@ -241,23 +266,7 @@ export const enumerateQualifiedCommitTree = async (
     ].some((value) => !Number.isSafeInteger(value) || value < 1)
   )
     throw new GitReadRefusal("command", "source-inventory-input");
-  if (
-    gitReadText(
-      await runQualifiedGit(
-        git,
-        { kind: "exact-commit", oid: input.commit },
-        run,
-      ),
-    ) !== input.commit ||
-    gitReadText(
-      await runQualifiedGit(
-        git,
-        { kind: "exact-tree", oid: input.commit },
-        run,
-      ),
-    ) !== input.tree
-  )
-    throw new GitReadRefusal("command", "source-inventory-view");
+  await verifyCommitTree(git, input, run, "source-inventory-view");
   const pending = [{ path: "", oid: input.tree }];
   const entries: CommitSourceEntry[] = [];
   const directories: { path: string; oid: string; byteLength: number }[] = [];
@@ -289,21 +298,10 @@ export const enumerateQualifiedCommitTree = async (
       completeTreeTraversal = false;
       continue;
     }
-    const body = await runQualifiedGit(
-      git,
-      { kind: "tree-body", oid: next.oid },
-      run,
-      size,
-    );
-    if (
-      body.bytes.byteLength !== size ||
-      !objectMatches(git.objectFormat, "tree", body.bytes, next.oid)
-    )
-      throw new GitReadRefusal("command", "tree-identity");
+    const decoded = await readCommitTree(git, next.oid, size, run);
     treeObjectsRead++;
     treeBytesRead += size;
     directories.push({ path: next.path, oid: next.oid, byteLength: size });
-    const decoded = decodeCommitTree(body.bytes, git.objectFormat);
     for (const entry of decoded) {
       const path = next.path ? `${next.path}/${entry.name}` : entry.name;
       if (enumerated++ >= input.maximumEntries) {
@@ -368,23 +366,7 @@ export const describeQualifiedCommitSource = async (
     !oidPattern(git.objectFormat).test(input.entry.oid)
   )
     throw new GitReadRefusal("command", "source-read-input");
-  if (
-    gitReadText(
-      await runQualifiedGit(
-        git,
-        { kind: "exact-commit", oid: input.commit },
-        run,
-      ),
-    ) !== input.commit ||
-    gitReadText(
-      await runQualifiedGit(
-        git,
-        { kind: "exact-tree", oid: input.commit },
-        run,
-      ),
-    ) !== input.tree
-  )
-    throw new GitReadRefusal("command", "source-read-view");
+  await verifyCommitTree(git, input, run, "source-read-view");
   const metadata = await runQualifiedGit(
     git,
     { kind: "source-entry", oid: input.commit, path: input.entry.path },

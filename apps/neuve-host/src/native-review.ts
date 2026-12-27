@@ -1,13 +1,10 @@
 import { ReviewAdmissionSchema, ReviewStatusSchema, ReviewOutcomeSchema, ReviewRefusalSchema, ReviewRefusalError, reviewRefusal } from "@ace/channel/review-protocol";
-import { ReviewFeedReplySchema, ReviewRequestsReplySchema, ReviewSubmissionSchema, reviewFeedFailure } from "./review-protocol";
 import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
 import { defineDoc, ROOT_CONVERSATION_ID, type Harness, type Cursor, type ConversationId, type Tx } from "@earendil-works/pi-durable";
 import type { Channel, Log } from "@ace/channel";
-import { z } from "zod";
-import type { ReviewFeedSource } from "./review-protocol";
+import { GitOid } from "@neuve/records-schema";
 import { admittedReviewCard, ReviewCardsDoc, type ReviewCard } from "@ace/channel/review-cards";
 export { ReviewCardsDoc } from "@ace/channel/review-cards";
-import { ReviewFeedSnapshotSchema } from "./review-protocol";
 import { projectReviewCard } from "./review";
 import { git } from "./projects";
 import { readFileSync } from "node:fs";
@@ -19,12 +16,16 @@ import {
 	NativeReviewResultSchema,
 	PreparedReviewSchema,
 	ReviewSnapshotSchema,
+	ReviewFeedReplySchema,
+	ReviewFeedSnapshotSchema,
+	ReviewRequestsReplySchema,
+	ReviewSubmissionSchema,
+	reviewFeedFailure,
+	type ReviewFeedSource,
 } from "./review-protocol";
 import { token } from "./auth";
 import { config } from "./config";
 import { GatewayClient } from "./private-gateway-client";
-
-const GitHeadSchema = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 
 /** The private capability stays in this server closure, outside pi configuration and capture. */
 export function nativeReview(channel: string): {
@@ -507,7 +508,7 @@ export async function updateReviewBranch(harness: Harness, chat: ConversationId,
 	const head = value.stdout.trim();
 	if (value.status !== 0 || head === card.range.head) return;
 	if ((await git(project, ["merge-base", "--is-ancestor", card.range.head, head])).status !== 0) return;
-	const parsed = GitHeadSchema.parse(head);
+	const parsed = GitOid.parse(head);
 	const key = `${project}\0${ref}\0${card.range.base}`;
 	let prepared = preparedHeads.get(harness);
 	if (!prepared) { prepared = new Map(); preparedHeads.set(harness, prepared); }

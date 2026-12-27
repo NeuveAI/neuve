@@ -15,12 +15,11 @@ import {
   type ReviewSubmission,
 } from "@ace/host/review-protocol";
 import { z } from "zod";
-import { Cause, Effect, Layer, Logger, Option } from "effect";
+import { Cause, Effect, Logger, Option } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { isSqlError } from "effect/sql/SqlError";
 import {
   Blobs,
-  Computations,
   Identity,
   JobQueue,
   Log,
@@ -31,6 +30,7 @@ import {
   mintUlid,
   resolveStoreLocation,
   sha256Hex,
+  type StoreLocation,
 } from "@neuve/records-core";
 import {
   CommandLineReview,
@@ -47,7 +47,7 @@ import {
   type ReviewStatusQuery,
 } from "@ace/host/review-protocol";
 import type { NativeReviewCallbacks } from "@ace/host/extension-protocol";
-import { execute, withStore } from "./records-cli";
+import { execute, jobServices, withStore } from "./records-cli";
 import { requestRangeReview } from "./review-cli";
 import { keepWorkerFor } from "./review-worker";
 
@@ -146,14 +146,8 @@ export async function nativeReviewStatus(
                     : "Recorded packet summary only. Review completion and packet completeness do not grant approval. Open the review link for recorded unit dispositions and findings.",
           },
         };
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            JobQueue.layer,
-            Computations.layer.pipe(Layer.provideMerge(Blobs.layer(location))),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(jobServices(location))),
+      location,
     ),
   );
   return NativeReviewResultSchema.parse({
@@ -189,185 +183,163 @@ export function nativeReviewCallbacks(
       if (admissions.get(review) === pending) admissions.delete(review);
     }
   };
+  // Admission spans must be visible to the caller as soon as the operation returns.
+  const admission = async <A>(
+    step: "prepare" | "submit",
+    path: string,
+    requestId: string,
+    work: (context: {
+      project: string;
+      location: StoreLocation;
+      log: RunLog.RunLog;
+    }) => Promise<A>,
+  ) => {
+    const started = Date.now();
+    const project = await admitProject(path);
+    const location = await execute(resolveStoreLocation(project));
+    const log = RunLog.openAdmissionLog(
+      location,
+      requestId,
+      Settings.telemetryMode(Settings.readSettings()) !== "off",
+    );
+    const span = {
+      name: `harness.admission.review-${step}`,
+      spanId: step === "prepare" ? `prepare:${requestId}` : mintUlid(),
+      start: new Date(started).toISOString(),
+      attributes: {},
+    };
+    log.write({ type: "span.start", ...span });
+    let status = "error";
+    try {
+      const result = await work({ project, location, log });
+      status = "ok";
+      return result;
+    } finally {
+      log.write({
+        type: "span",
+        ...span,
+        durationMs: Date.now() - started,
+        status,
+      });
+    }
+  };
   return {
     async reviewPrepare(handoff) {
-      const started = Date.now();
       const requestId = mintUlid();
-      const project = await admitProject(handoff.project);
-      const location = await execute(resolveStoreLocation(project));
-      const log = RunLog.openAdmissionLog(
-        location,
+      return admission(
+        "prepare",
+        handoff.project,
         requestId,
-        Settings.telemetryMode(Settings.readSettings()) !== "off",
-      );
-      log.write({
-        type: "span.start",
-        name: "harness.admission.review-prepare",
-        spanId: `prepare:${requestId}`,
-        start: new Date(started).toISOString(),
-        attributes: {},
-      });
-      let status = "ok";
-      try {
-        const config = await Effect.runPromise(
-          prepareConfig().pipe(Effect.withTracer(RunLog.runLogTracer(log))),
-        );
-        const externalContext = handoff.externalSources.length
-          ? sha256Hex(
-              canonicalJson(
-                handoff.externalSources.map(
-                  ({ fetchedAt: _at, version: _version, ...source }) => source,
-                ),
-              ),
-            )
-          : undefined;
-        return {
-          requestId,
-          config: z.json().parse(
-            JSON.parse(
-              JSON.stringify({
-                ...config,
-                ...(externalContext ? { externalContext } : {}),
-              }),
-            ),
-          ),
-        };
-      } catch (error) {
-        status = "error";
-        throw error;
-      } finally {
-        log.write({
-          type: "span",
-          name: "harness.admission.review-prepare",
-          spanId: `prepare:${requestId}`,
-          start: new Date(started).toISOString(),
-          durationMs: Date.now() - started,
-          status,
-          attributes: {},
-        });
-      }
-    },
-    reviewSubmit: (prepared, validate) =>
-      serialize(prepared.requestId, async () => {
-        const started = Date.now();
-        const h = prepared.handoff;
-        const project = await admitProject(h.project);
-        const location = await execute(resolveStoreLocation(project));
-        const log = RunLog.openAdmissionLog(
-          location,
-          prepared.requestId,
-          Settings.telemetryMode(Settings.readSettings()) !== "off",
-        );
-        const submitSpanId = mintUlid();
-        log.write({
-          type: "span.start",
-          name: "harness.admission.review-submit",
-          spanId: submitSpanId,
-          start: new Date(started).toISOString(),
-          attributes: {},
-        });
-        let status = "ok";
-        try {
-          const exists = await execute(
-            withStore(project, "create", Log.get(prepared.requestId)).pipe(
-              Effect.withTracer(RunLog.runLogTracer(log)),
-            ),
+        async ({ log }) => {
+          const config = await Effect.runPromise(
+            prepareConfig().pipe(Effect.withTracer(RunLog.runLogTracer(log))),
           );
-          await validate(Option.isNone(exists));
-          const values = {
-            requestId: prepared.requestId,
-            branch: h.externalSources.length
-              ? undefined
-              : (h.sourceBranch ?? h.branch),
-            branchCheckout: h.cwd,
-            branchHeadRef: h.headRef,
-            frozenConfig: ReviewHandoff.parse(prepared.config),
-            origin: h.origin,
-            externalSources: h.externalSources,
-            requester: {
-              _tag: "Agent" as const,
-              ...Identity.aceChatIdentity(h.channel, h.chat),
-            },
-          };
-          if (Option.isSome(exists)) {
-            const recovered = await execute(
-              withStore(project, "read", (location) =>
-                Effect.gen(function* () {
-                  yield* requestReview({
-                    location,
-                    repository: project,
-                    range: `${h.base}..${h.head}`,
-                    ...values,
-                  });
-                  return (yield* resolveReview(h.channel, {
-                    review: prepared.requestId,
-                  })).query;
-                }).pipe(
-                  Effect.provide(
-                    Layer.mergeAll(
-                      JobQueue.layer,
-                      Computations.layer.pipe(
-                        Layer.provideMerge(Blobs.layer(location)),
-                      ),
-                    ),
+          const externalContext = handoff.externalSources.length
+            ? sha256Hex(
+                canonicalJson(
+                  handoff.externalSources.map(
+                    ({ fetchedAt: _at, version: _version, ...source }) =>
+                      source,
                   ),
                 ),
+              )
+            : undefined;
+          return {
+            requestId,
+            config: z.json().parse(
+              JSON.parse(
+                JSON.stringify({
+                  ...config,
+                  ...(externalContext ? { externalContext } : {}),
+                }),
               ),
+            ),
+          };
+        },
+      );
+    },
+    reviewSubmit: (prepared, validate) =>
+      serialize(prepared.requestId, () => {
+        const h = prepared.handoff;
+        return admission(
+          "submit",
+          h.project,
+          prepared.requestId,
+          async ({ project, location, log }) => {
+            const exists = await execute(
+              withStore(
+                project,
+                "create",
+                Log.get(prepared.requestId),
+                location,
+              ).pipe(Effect.withTracer(RunLog.runLogTracer(log))),
             );
-            // A recovered request may still be waiting: a worker of this build takes it.
-            await keepWorker({ project, job: recovered.job });
-            const status = await nativeReviewStatus(project, recovered, link);
-            const admission = await admissionDetails(prepared, true);
+            const recovered = Option.isSome(exists);
+            await validate(!recovered);
+            const values = {
+              requestId: prepared.requestId,
+              branch: h.externalSources.length
+                ? undefined
+                : (h.sourceBranch ?? h.branch),
+              branchCheckout: h.cwd,
+              branchHeadRef: h.headRef,
+              frozenConfig: ReviewHandoff.parse(prepared.config),
+              origin: h.origin,
+              externalSources: h.externalSources,
+              requester: {
+                _tag: "Agent" as const,
+                ...Identity.aceChatIdentity(h.channel, h.chat),
+              },
+            };
+            const range = `${h.base}..${h.head}`;
+            let query: ReviewStatusQuery;
+            if (recovered) {
+              query = await execute(
+                withStore(
+                  project,
+                  "read",
+                  Effect.gen(function* () {
+                    yield* requestReview({
+                      location,
+                      repository: project,
+                      range,
+                      ...values,
+                    });
+                    return (yield* resolveReview(h.channel, {
+                      review: prepared.requestId,
+                    })).query;
+                  }).pipe(Effect.provide(jobServices(location))),
+                  location,
+                ),
+              );
+            } else {
+              const result = await requestRangeReview(project, range, values);
+              if (result.newer)
+                throw new Error(
+                  `Job ${result.job.seq} is ${result.job.kind}, a newer build's job; use that build to read and run it.`,
+                );
+              if (!result.job.eventId)
+                throw new Error(
+                  "Records admitted a job without its run identity",
+                );
+              query = {
+                request: prepared.requestId,
+                reference: result.request.cycleId,
+                job: result.job.seq,
+                run: result.job.eventId,
+              };
+            }
+            // A recovered request can still be waiting for this build's worker.
+            await keepWorker({ project, job: query.job });
+            const status = await nativeReviewStatus(project, query, link);
             return NativeReviewResultSchema.parse({
               ...status,
-              admission,
+              admission: await admissionDetails(prepared, recovered),
               target: prepared.target,
               ...(h.branch ? { branch: h.branch } : {}),
             });
-          }
-          const result = await requestRangeReview(
-            project,
-            `${h.base}..${h.head}`,
-            values,
-          );
-          if (result.newer)
-            throw new Error(
-              `Job ${result.job.seq} is ${result.job.kind}, a newer build's job; use that build to read and run it.`,
-            );
-          if (!result.job.eventId)
-            throw new Error("Records admitted a job without its run identity");
-          // `review.run@2`, which only a worker of this build takes, so one is kept for it.
-          await keepWorker({ project, job: result.job.seq });
-          const status = await nativeReviewStatus(
-            project,
-            {
-              request: prepared.requestId,
-              reference: result.request.cycleId,
-              job: result.job.seq,
-              run: result.job.eventId,
-            },
-            link,
-          );
-          return NativeReviewResultSchema.parse({
-            ...status,
-            admission: await admissionDetails(prepared, false),
-            target: prepared.target,
-            ...(h.branch ? { branch: h.branch } : {}),
-          });
-        } catch (error) {
-          status = "error";
-          throw error;
-        } finally {
-          log.write({
-            type: "span",
-            name: "harness.admission.review-submit",
-            spanId: submitSpanId,
-            start: new Date(started).toISOString(),
-            durationMs: Date.now() - started,
-            status,
-            attributes: {},
-          });
-        }
+          },
+        );
       }),
     reviewStatus: (project, query) => nativeReviewStatus(project, query, link),
     async reviewLookup(project, channel, query) {
@@ -671,16 +643,8 @@ export async function readReviewFeedSnapshot(
             }),
             () => Effect.asVoid(sql`ROLLBACK`),
           );
-        }).pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              JobQueue.layer,
-              Computations.layer.pipe(
-                Layer.provideMerge(Blobs.layer(location)),
-              ),
-            ),
-          ),
-        ),
+        }).pipe(Effect.provide(jobServices(location))),
+        location,
       ),
     ),
   );

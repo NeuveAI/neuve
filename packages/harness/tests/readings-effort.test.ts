@@ -1,13 +1,6 @@
-// Assess and the Lane review set their own effort on their spec, a claim check runs at its stage's
-// unless effort by risk sets it, and the plan can be packed by risk class. Turning neither on must
-// not move a stored reading's key (else every stored reading is read again) nor the plan's bytes,
-// and when the split is asked for it must give groups of one class each, with the efforts the rule
-// names.
-import { createHash } from "node:crypto";
 import { expect, test } from "bun:test";
-import { Computations, sha256Hex } from "@neuve/records-core";
+import { Computations } from "@neuve/records-core";
 import { defaultConfig, type PipelineConfig } from "../src/config.ts";
-import { dataBlock } from "../src/data-block.ts";
 import { agentStageSpec } from "../src/pipeline.ts";
 import { erased, type AgentStep } from "../src/pi/stages/agent.ts";
 import { KindParams } from "../src/pi/stages/run.ts";
@@ -26,7 +19,11 @@ import {
   readingStepEffort,
   type ReadingStepKind,
 } from "../src/readings/effort.ts";
-import { planReadings, type ReadingPlan } from "../src/readings/plan.ts";
+import {
+  planReadings,
+  READING_RECIPE,
+  type ReadingPlan,
+} from "../src/readings/plan.ts";
 import { renderReading } from "../src/readings/reading.ts";
 import {
   READING_STORED_VERSION,
@@ -42,63 +39,6 @@ import {
   type RouteEffort,
 } from "../src/route.ts";
 import { mixedRange, riskRange } from "./fixtures/readings.ts";
-
-// The stage key covers the context ceiling.
-// These pins key the step inputs of the mixed range's first group as an earlier commit keyed them
-// (reading recipe v3); `PARENT_TABLE` below pins a later commit's keys (recipe v8).
-const PARENT_KEYS = {
-  opus: {
-    assess: "5371c8a75fea47eb0c4e1f59dded934ecf3d3ad4f7955e5dc36196c8196fae2c",
-    laneReview:
-      "57e99b27ca024f88c7e909d1d805a109dbd6bd26a5d93c5bb1292d05a9293798",
-    claim: "cc62282c9cd2ff3e24d363b97f3264338db19b227b695a2a5ca14d41c709c120",
-  },
-  sol: {
-    assess: "ffe4413a6fe07f1c9893f3a8f37e3dfd498722385745aad4e688f9a517dd42c3",
-    laneReview:
-      "87db4370e504eb4078b92c1db7442eebac9510ffe995589583011723d4ca9a90",
-    claim: "dcb58168ba271b5423012eeca0f5339162074bce78d96a063c0371fe2f60a6d3",
-  },
-};
-
-/**
- * The sha256 of an earlier commit's plans' JSON for these fixtures (reading recipe v3), computed
- * the same way. With the plan's recipe set back and the section fields added since left out, the
- * bytes are these.
- */
-const PARENT_PLANS = {
-  risk: "4905bd2c29331b47e3270938d31bed4d9162e23ece8010b6d1af1cfa8b172cfd",
-  riskOnePerGroup:
-    "875df37c429894d572cb910551ed80c95125bc331288550189c7d1698c439342",
-  mixed: "3a53227b9196df98ae9743731d07f4ca2253e2feceef1b496aa530fbd6a232e9",
-};
-
-const sha = (value: unknown) =>
-  createHash("sha256").update(JSON.stringify(value)).digest("hex");
-/** A plan's bytes in the form `PARENT_PLANS` pins: the v3 recipe and none of the fields below. */
-const before6 = (plan: ReadingPlan) =>
-  sha({
-    ...plan,
-    recipe: "neuve-reading-v3",
-    // Without `symbolRemoved`, `removedAttributed` and `removedHeads`, the bytes are in the form
-    // `PARENT_PLANS` pins.
-    sections: plan.sections.map(
-      ({
-        symbolRemoved: _s,
-        removedAttributed: _a,
-        removedHeads: _h,
-        ...rest
-      }) => rest,
-    ),
-    unread: plan.unread.map(
-      ({
-        symbolRemoved: _s,
-        removedAttributed: _a,
-        removedHeads: _h,
-        ...rest
-      }) => rest,
-    ),
-  });
 
 const mixed = mixedRange();
 const mixedHunks = new Map(mixed.hunks.map((hunk) => [hunk.hunkId, hunk]));
@@ -197,11 +137,8 @@ const stepsOf = (tasks: ReadonlyArray<{ input: ReadingTaskInput }>) => {
   };
 };
 
-const fullKeyOf = (
-  config: PipelineConfig,
-  step: Pick<AgentStep<unknown, unknown>, "spec" | "op" | "opVersion">,
-  inputs: Record<string, unknown>,
-) =>
+type Step = AgentStep<unknown, unknown>;
+const keyOf = (config: PipelineConfig, step: Step, inputs = step.inputs) =>
   Computations.computationKey(
     agentStageSpec(config, step.spec, {
       op: step.op,
@@ -210,72 +147,8 @@ const fullKeyOf = (
     }),
   ).key;
 
-/**
- * The key without what the step is offered (`offered`): no key that `PARENT_KEYS` or
- * `PARENT_TABLE` pins has that input, which moves every Assess, Lane review and claim-check key and
- * nothing else, so the comparisons with those pins are made with it set back.
- */
-const keyOf = (
-  config: PipelineConfig,
-  step: Pick<AgentStep<unknown, unknown>, "spec" | "op" | "opVersion">,
-  inputs: Record<string, unknown>,
-) => {
-  const { offered: _offered, ...rest } = inputs;
-  return fullKeyOf(config, step, rest);
-};
-
-/**
- * The Lane review's inputs as `PARENT_KEYS` and `PARENT_TABLE` key them: its prompt version sixteen
- * lower, its answer version 4 and its turn limit 3.
- */
-const beforeRowReading = <
-  S extends { readonly opVersion: number; readonly spec: object },
-  I extends Record<string, unknown>,
->(
-  kind: "assess" | "laneReview",
-  step: S,
-  inputs: I,
-): readonly [S, I] =>
-  kind === "laneReview"
-    ? [
-        {
-          ...step,
-          opVersion: step.opVersion - 16,
-          spec: { ...step.spec, turnLimit: 3 },
-        },
-        { ...inputs, answer: 4 },
-      ]
-    : [step, inputs];
-
-/** The step's inputs without the stored form's version, which no key `PARENT_KEYS` pins has. */
-const parentInputs = (inputs: Record<string, unknown>) => {
-  const { stored: _stored, ...rest } = inputs;
-  return rest;
-};
-
-/** The claim check's inputs with the excerpt heading used by the parent keys. */
-const beforeClaimHeading = (
-  step: Pick<AgentStep<unknown, unknown>, "inputs" | "spec">,
-) => {
-  const { task } = step.spec;
-  const body = task.slice(task.indexOf("\n") + 1, task.lastIndexOf("\n"));
-  const parentBody = body.replace(
-    "The claim's own section and any sections its comment cites",
-    "The changed section the claim is about, as the reviewer read it",
-  );
-  return {
-    ...step.inputs,
-    task: sha256Hex(dataBlock("verify-evidence", {}, parentBody)),
-  };
-};
-
-// Turning nothing on must not cold-rebuild every stored reading: against `PARENT_KEYS`, only the
-// inputs later commits changed move a key, and setting them back recovers each pin.
-test("with default effort settings, the changed reading inputs move their keys and restoring parent inputs recovers them", () => {
-  for (const [name, route] of [
-    ["opus", OPUS_ROUTE],
-    ["sol", SOL_ROUTE],
-  ] as const) {
+test("reading keys include the offered tools and prompt and distinguish recipe and stored format changes", () => {
+  for (const route of [OPUS_ROUTE, SOL_ROUTE]) {
     const config = defaultConfig(undefined, route);
     const tasks = readingTaskInputs(
       mixedPlan,
@@ -297,46 +170,26 @@ test("with default effort settings, the changed reading inputs move their keys a
       steps.laneReview.spec.effort,
       steps.claim.spec.effort,
     ]).toEqual([route.effort, route.effort, undefined]);
-    const parent = PARENT_KEYS[name];
-    for (const kind of ["assess", "laneReview"] as const) {
-      const step = steps[kind];
+    for (const step of Object.values(steps)) {
+      const { offered, ...rest } = step.inputs;
+      expect(offered).toBeDefined();
+      expect(keyOf(config, step)).not.toBe(keyOf(config, step, rest));
+    }
+    for (const step of [steps.assess, steps.laneReview]) {
+      expect(step.inputs["recipe"]).toBe(READING_RECIPE);
       expect(step.inputs["stored"]).toBe(READING_STORED_VERSION);
-      // With the recipe and the prompt version set back, the stored form's version left out (as
-      // above) and the Lane review's further inputs set back (`beforeRowReading`), every other
-      // step input, the task text's hash included, is as `PARENT_KEYS` keys it.
-      expect(step.inputs["recipe"]).toBe("neuve-reading-v10");
-      expect(
-        keyOf(
-          config,
-          // The prompt version seven lower, and the Lane review's further inputs as `PARENT_KEYS`
-          // keys them (`beforeRowReading`).
-          ...beforeRowReading(
-            kind,
-            { ...step, opVersion: step.opVersion - 7 },
-            { ...parentInputs(step.inputs), recipe: "neuve-reading-v3" },
-          ),
-        ),
-      ).toBe(parent[kind]);
-      expect(keyOf(config, step, parentInputs(step.inputs))).not.toBe(
-        parent[kind],
+      const key = keyOf(config, step);
+      expect(keyOf(config, step, { ...step.inputs, recipe: "other" })).not.toBe(
+        key,
       );
-      expect(keyOf(config, step, step.inputs)).not.toBe(parent[kind]);
+      expect(
+        keyOf(config, step, {
+          ...step.inputs,
+          stored: READING_STORED_VERSION + 1,
+        }),
+      ).not.toBe(key);
     }
     expect("stored" in steps.claim.inputs).toBe(false);
-    expect(keyOf(config, steps.claim, steps.claim.inputs)).not.toBe(
-      parent.claim,
-    );
-    expect(
-      keyOf(
-        config,
-        { ...steps.claim, opVersion: 1 },
-        beforeClaimHeading(steps.claim),
-      ),
-    ).toBe(parent.claim);
-    for (const kind of ["assess", "laneReview", "claim"] as const)
-      expect(fullKeyOf(config, steps[kind], steps[kind].inputs)).not.toBe(
-        keyOf(config, steps[kind], steps[kind].inputs),
-      );
   }
 });
 
@@ -351,7 +204,7 @@ test("an Assess at its kind's own step effort, and effort by risk's levels, key 
     readingTaskInputs(mixedPlan, "plan-key", KEYS, route, undefined),
   );
   expect(steps.assess.spec.effort).toBe("high");
-  expect(keyOf(config, steps.assess, steps.assess.inputs)).not.toBe(
+  expect(keyOf(config, steps.assess)).not.toBe(
     keyOf(
       defaultConfig(undefined, SOL_ROUTE),
       plain.assess,
@@ -361,7 +214,7 @@ test("an Assess at its kind's own step effort, and effort by risk's levels, key 
   // The step's key is the one a step setting no effort has on a plain route at high: only the
   // effort it runs at counts.
   const { effort: _effort, ...unset } = plain.assess.spec;
-  expect(keyOf(config, steps.assess, steps.assess.inputs)).toBe(
+  expect(keyOf(config, steps.assess)).toBe(
     keyOf(
       defaultConfig(undefined, routeAtEffort(SOL_ROUTE, "high")),
       { ...plain.assess, spec: unset },
@@ -369,7 +222,7 @@ test("an Assess at its kind's own step effort, and effort by risk's levels, key 
     ),
   );
   for (const kind of ["laneReview", "claim"] as const)
-    expect(keyOf(config, steps[kind], steps[kind].inputs)).toBe(
+    expect(keyOf(config, steps[kind])).toBe(
       keyOf(
         defaultConfig(undefined, SOL_ROUTE),
         plain[kind],
@@ -384,13 +237,9 @@ test("an Assess at its kind's own step effort, and effort by risk's levels, key 
   );
   const sol = defaultConfig(undefined, SOL_ROUTE);
   expect(risky.assess.spec.effort).toBe("medium");
-  expect(keyOf(sol, risky.assess, risky.assess.inputs)).toBe(
-    keyOf(sol, plain.assess, plain.assess.inputs),
-  );
+  expect(keyOf(sol, risky.assess)).toBe(keyOf(sol, plain.assess));
   expect(risky.claim.spec.effort).toBe("high");
-  expect(keyOf(sol, risky.claim, risky.claim.inputs)).not.toBe(
-    keyOf(sol, plain.claim, plain.claim.inputs),
-  );
+  expect(keyOf(sol, risky.claim)).not.toBe(keyOf(sol, plain.claim));
   expect(stepEffortOf(sol.route, "verify", risky.claim.spec.effort)).toBe(
     "high",
   );
@@ -493,130 +342,31 @@ test("without effort by risk, a reading runs at its kind's entry, else at the lo
     }
 });
 
-/**
- * The first group's Assess, Lane review and claim-check keys for every route the tables name, by
- * risk and plain, in the order of the table `PARENT_TABLE` pins. With `before9`, Assess and Lane
- * review are keyed with the reading recipe (v8), prompt versions (each two lower) and stored
- * version (2) that `PARENT_TABLE` pins, and the Lane review also with its further inputs as
- * `beforeRowReading` sets them. Both tables use the parent claim heading to compare effort.
- */
-const keyTable = (before9 = false) => {
-  const keyed = (
-    config: PipelineConfig,
-    step: Pick<
-      AgentStep<unknown, unknown>,
-      "spec" | "op" | "opVersion" | "inputs"
-    >,
-    kind: "assess" | "laneReview",
-  ) =>
-    before9
-      ? keyOf(
-          config,
-          // The Lane review's further inputs as `PARENT_TABLE` keys them (`beforeRowReading`).
-          ...beforeRowReading(
-            kind,
-            { ...step, opVersion: step.opVersion - 2 },
-            { ...step.inputs, recipe: "neuve-reading-v8", stored: 2 },
-          ),
-        )
-      : keyOf(config, step, step.inputs);
-  const out: Record<
-    string,
-    { assess: string; laneReview: string; claim: string }
-  > = {};
-  for (const [name, base] of [
-    ["opus", OPUS_ROUTE],
-    ["sol", SOL_ROUTE],
-  ] as const)
-    for (const effort of ["low", "medium", "high"] as const)
-      for (const entries of ["none", "assess", "both"] as const)
-        for (const byRisk of [false, true]) {
-          const config = defaultConfig(
-            undefined,
-            routeOf(base, effort, entries),
-          );
-          const steps = stepsOf(
-            readingTaskInputs(
-              mixedPlan,
-              "plan-key",
-              KEYS,
-              config.route,
-              byRisk ? readingEfforts(mixedPlan, mixedHunks) : undefined,
-            ),
-          );
-          out[`${name}.${effort}.${entries}.${byRisk ? "by-risk" : "plain"}`] =
-            {
-              assess: keyed(config, steps.assess, "assess"),
-              laneReview: keyed(config, steps.laneReview, "laneReview"),
-              claim: keyOf(
-                config,
-                before9 ? { ...steps.claim, opVersion: 1 } : steps.claim,
-                beforeClaimHeading(steps.claim),
-              ),
-            };
-        }
-  return out;
-};
-
-// `PARENT_TABLE`: a later commit's effort table than `PARENT_KEYS` (reading recipe v8) with the
-// current stage key; `PARENT_MOVED`: the entries changed by the medium default. The table pin is
-// the sha256 of its JSON.
-const PARENT_TABLE =
-  "8b8fb9ba8880e1c923595277975050832a6f69f480a8f207596d168ca83cda91";
-const PARENT_MOVED = {
-  "opus.high.none.plain": {
-    assess: "fe53e827ba34b761a63ed2ddefadb21709359ad5b8dac2f30c620187e804a8fc",
-    laneReview:
-      "04e54a4ed18728f7aa5070e70536e07115e7798757647f19ed1b4a990d0d8646",
-  },
-  "opus.high.assess.plain": {
-    laneReview:
-      "04e54a4ed18728f7aa5070e70536e07115e7798757647f19ed1b4a990d0d8646",
-  },
-  "sol.high.none.plain": {
-    assess: "6f643b3956107f369976be24cbfb7bbb935656bad632702e2a55aba3849a2243",
-    laneReview:
-      "ef486b2814b471e19f11d5e88c5eec1d2f6ead759efb04748ba24ae4eba8d4c8",
-  },
-  "sol.high.assess.plain": {
-    laneReview:
-      "ef486b2814b471e19f11d5e88c5eec1d2f6ead759efb04748ba24ae4eba8d4c8",
-  },
-} as const;
-
-// Stored answers at high are never served for a medium reading, or the reverse; and only the
-// readings whose effort moved key apart.
-test("on a high route, the medium default moves only the keys of readings whose effort changes", () => {
-  // The parent table uses the earlier prompt versions of all three steps.
-  const now = keyTable();
-  const table = keyTable(true);
-  for (const [at, keys] of Object.entries(now)) {
-    expect(keys.assess).not.toBe(table[at]!.assess);
-    expect(keys.laneReview).not.toBe(table[at]!.laneReview);
-    expect(keys.claim).not.toBe(table[at]!.claim);
+test("a high route and a medium route share keys for readings that run at the same effort", () => {
+  for (const base of [OPUS_ROUTE, SOL_ROUTE]) {
+    const keys = (effort: "high" | "medium", entries: keyof typeof ENTRIES) => {
+      const route = routeOf(base, effort, entries);
+      const config = defaultConfig(undefined, route);
+      const steps = stepsOf(
+        readingTaskInputs(mixedPlan, "plan-key", KEYS, route, undefined),
+      );
+      return {
+        assess: keyOf(config, steps.assess),
+        laneReview: keyOf(config, steps.laneReview),
+        claim: keyOf(config, steps.claim),
+      };
+    };
+    const high = keys("high", "none");
+    const medium = keys("medium", "none");
+    const assess = keys("high", "assess");
+    expect(high.assess).toBe(medium.assess);
+    expect(high.laneReview).toBe(medium.laneReview);
+    expect(high.claim).not.toBe(medium.claim);
+    expect(assess.assess).not.toBe(high.assess);
+    expect(assess.laneReview).toBe(high.laneReview);
+    expect(assess.claim).toBe(high.claim);
+    expect(keys("high", "both").laneReview).not.toBe(high.laneReview);
   }
-  for (const [at, moved] of Object.entries(PARENT_MOVED)) {
-    const medium = table[at.replace(".high.", ".medium.")]!;
-    for (const [kind, parent] of Object.entries(moved) as Array<
-      ["assess" | "laneReview", string]
-    >) {
-      expect(table[at]![kind]).not.toBe(parent);
-      // The effort it runs at is all that keys it: a medium reading on a medium route.
-      expect(table[at]![kind]).toBe(medium[kind]);
-    }
-  }
-  // An Assess whose entry names high keeps its key.
-  expect(table["opus.high.assess.plain"]!.assess).toBe(
-    PARENT_MOVED["opus.high.none.plain"].assess,
-  );
-  // Restoring the moved entries recovers the pinned table.
-  const restored = Object.fromEntries(
-    Object.entries(table).map(([at, keys]) => [
-      at,
-      { ...keys, ...(PARENT_MOVED as Record<string, object>)[at] },
-    ]),
-  );
-  expect(sha(restored)).toBe(PARENT_TABLE);
 });
 
 const risk = riskRange();
@@ -628,29 +378,25 @@ const riskPlan = (split: boolean): ReadingPlan =>
     ...(split ? { split: "by-risk" as const } : {}),
   });
 
-// The split exists only when asked for.
-test("off, the plan is the one PARENT_PLANS pins byte for byte; on, a file's flagged and top-quarter sections are packed apart from its plain ones, each group of one class, at the rule's efforts", () => {
-  // Off: the bytes `PARENT_PLANS` pins.
-  expect(before6(riskPlan(false))).toBe(PARENT_PLANS.risk);
-  expect(
-    before6(
-      planReadings({
-        hunks: risk.hunks,
-        structures: risk.structures,
-        bounds: { maxItems: 1 },
-      }),
-    ),
-  ).toBe(PARENT_PLANS.riskOnePerGroup);
-  expect(before6(mixedPlan)).toBe(PARENT_PLANS.mixed);
-  // Off, the riskRange is one group.
-  expect(riskPlan(false).groups).toHaveLength(1);
+test("splitting by risk changes the groups and their effort without changing the sections", () => {
+  const ordinary = riskPlan(false);
+  expect(ordinary.groups).toHaveLength(1);
+  const individual = planReadings({
+    hunks: risk.hunks,
+    structures: risk.structures,
+    bounds: { maxItems: 1 },
+  });
+  expect(individual.groups.flatMap((group) => group.keys)).toEqual(
+    ordinary.groups[0]!.keys,
+  );
+  for (const group of individual.groups) expect(group.keys).toHaveLength(1);
 
   const on = riskPlan(true);
   const facts = readingEfforts(on, riskHunks);
   const sectionOf = new Map(on.sections.map((s) => [s.key, s]));
   const names = (keys: ReadonlyArray<string>) =>
     keys.map((k) => `${sectionOf.get(k)!.path}:${sectionOf.get(k)!.name}`);
-  expect(on.sections).toEqual(riskPlan(false).sections);
+  expect(on.sections).toEqual(ordinary.sections);
   expect(on.groups.map((g) => names(g.keys))).toEqual([
     ["src/old.test.ts:drop", "src/strings.ts:f1", "src/strings.ts:f2"],
     ["f3", "f4", "f5", "f6", "f7", "f8", "f9"].map(

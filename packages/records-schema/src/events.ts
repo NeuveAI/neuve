@@ -15,6 +15,7 @@ import {
   GitOid,
   Instant,
   Range,
+  Reference,
   Ulid,
   UnitIds,
   envelopeFields,
@@ -70,6 +71,37 @@ const Harness = z.string().min(1).max(64);
 const SessionId = z.string().min(1).max(256);
 const TurnKey = z.string().min(1).max(512);
 
+const SessionAttribution = Attribution.extend({ sessionId: SessionId });
+const CycleAttribution = Attribution.extend({ cycleId: Ulid, range: Range });
+const RunAttribution = CycleAttribution.extend({
+  runId: z.string().min(1).max(512),
+});
+const StageAttribution = RunAttribution.extend({
+  stage: z.string().min(1).max(512),
+});
+const UnitAttribution = Attribution.extend({
+  cycleId: Ulid,
+  unitIds: singleUnit,
+});
+const BatchUnitAttribution = Attribution.extend({
+  cycleId: Ulid,
+  batchId: Ulid,
+  unitIds: singleUnit,
+});
+const CommentAttribution = Attribution.extend({
+  cycleId: Ulid,
+  unitIds: UnitIds,
+});
+
+const BlobRef = z
+  .string()
+  .regex(/^blob:[0-9a-f]{64}$/, "Expected blob:<sha256>");
+const ComputationRef = z
+  .string()
+  .regex(/^computation:[0-9a-f]{64}$/, "Expected computation:<sha256>");
+const singleRef = <const Role extends string>(ref: z.ZodString, role: Role) =>
+  z.tuple([z.strictObject({ ref, role: z.literal(role) })]);
+
 /**
  * An actor: an agent session, one of its subagents, or a human. The fingerprint is the event's
  * `actor`; the alias is projected from it, never copied. The model is not part of identity and is
@@ -108,7 +140,7 @@ export const SessionStarted = event(
     model: Model.optional(),
     transcriptPath: TranscriptPath.optional(),
   }),
-  Attribution.extend({ sessionId: SessionId }),
+  SessionAttribution,
 );
 
 /** An agent session ended. */
@@ -120,7 +152,7 @@ export const SessionEnded = event(
     transcriptPath: TranscriptPath.optional(),
     transcriptOffset: TranscriptOffset.optional(),
   }),
-  Attribution.extend({ sessionId: SessionId }),
+  SessionAttribution,
 );
 
 /**
@@ -135,7 +167,7 @@ export const TurnStarted = event(
     transcriptPath: TranscriptPath.optional(),
     transcriptOffset: TranscriptOffset.optional(),
   }),
-  Attribution.extend({ sessionId: SessionId, turnKey: TurnKey }),
+  SessionAttribution.extend({ turnKey: TurnKey }),
 );
 
 /**
@@ -144,13 +176,8 @@ export const TurnStarted = event(
  */
 export const TurnEnded = event(
   "turn.ended@1",
-  z.strictObject({
-    harness: Harness,
-    model: Model.optional(),
-    transcriptPath: TranscriptPath.optional(),
-    transcriptOffset: TranscriptOffset.optional(),
-  }),
-  Attribution.extend({ sessionId: SessionId, turnKey: TurnKey }),
+  TurnStarted.shape.payload,
+  TurnStarted.shape.attribution,
 );
 
 /**
@@ -174,7 +201,7 @@ export const TurnSummarized = event(
      */
     tail: z.strictObject({ bytes: z.int().min(0).max(256), sha256: Sha256 }),
   }),
-  Attribution.extend({ sessionId: SessionId }),
+  SessionAttribution,
 );
 
 /** Longest vent, in characters. */
@@ -213,15 +240,10 @@ export const TEXT_CAPTURE_MEDIA_TYPE = "text/plain; charset=utf-8";
 export const VentRecorded = event(
   "vent.recorded@2",
   z.strictObject({ reconciliationId: ReconciliationId.optional() }),
-  Attribution.extend({ sessionId: SessionId }),
+  SessionAttribution,
 ).extend({
   causation: z.never().optional(),
-  refs: z.tuple([
-    z.strictObject({
-      ref: z.string().regex(/^blob:[0-9a-f]{64}$/, "Expected blob:<sha256>"),
-      role: z.literal("vent"),
-    }),
-  ]),
+  refs: singleRef(BlobRef, "vent"),
 });
 
 /** A finished query run. Its question is a raw capture and expires with the other captures. */
@@ -250,12 +272,7 @@ export const QueryRecorded = event(
     ),
   Attribution.optional(),
 ).extend({
-  refs: z.tuple([
-    z.strictObject({
-      ref: z.string().regex(/^blob:[0-9a-f]{64}$/, "Expected blob:<sha256>"),
-      role: z.literal("question"),
-    }),
-  ]),
+  refs: singleRef(BlobRef, "question"),
 });
 export type QueryRecorded = z.infer<typeof QueryRecorded>;
 
@@ -282,14 +299,14 @@ export const CycleScopeSource = z.strictObject({
 export const CycleScopeSelected = event(
   "cycle.scope-selected@1",
   CycleScopeSource,
-  Attribution.extend({ cycleId: Ulid, range: Range }),
+  CycleAttribution,
 );
 
 /** One review cycle over a commit range. */
 export const CycleOpened = event(
   "cycle.opened@1",
   z.strictObject({}),
-  Attribution.extend({ cycleId: Ulid, range: Range }),
+  CycleAttribution,
 );
 
 /** The branch, base and branch tip of a review cycle. */
@@ -310,7 +327,7 @@ export const CycleExternalContextSelected = event(
     identity: Sha256,
     sources: z.array(ExternalReviewPinSchema).min(1).max(16),
   }),
-  Attribution.extend({ cycleId: Ulid, range: Range }),
+  CycleAttribution,
 );
 
 export const MAX_SCOPE_DOCUMENTS = 20;
@@ -460,14 +477,14 @@ export const UnitConditionsAttached = event(
         "conditions must not repeat",
       ),
   }),
-  Attribution.extend({ cycleId: Ulid, range: Range }),
+  CycleAttribution,
 );
 export type UnitConditionsAttached = z.infer<typeof UnitConditionsAttached>;
 
 export const ReviewOriginRecorded = event(
   "review.origin-recorded@1",
   z.strictObject({ identity: Sha256, origin: ReviewOriginSchema }),
-  Attribution.extend({ cycleId: Ulid, range: Range }),
+  CycleAttribution,
 );
 
 /**
@@ -490,7 +507,7 @@ export const ReviewRequested = event(
       config: z.json(),
     }),
   }),
-  Attribution.extend({ cycleId: Ulid, range: Range }),
+  CycleAttribution,
 );
 
 /** Counts are attributed to a run without changing older run.completed@1 payloads. */
@@ -520,7 +537,7 @@ export const BatchRecorded = event(
 export const DispositionRetracted = event(
   "disposition.retracted@1",
   z.strictObject({ reason: z.string().min(1).max(4_000).optional() }),
-  Attribution.extend({ cycleId: Ulid, unitIds: singleUnit }),
+  UnitAttribution,
 ).extend({ causation: Causation.extend({ supersedes: Ulid }) });
 
 // Each new event version sits beside the released one it extends, which stays in the union so
@@ -590,6 +607,10 @@ export const Citation = z.strictObject({
     .refine((entry) => !/["\\]/.test(entry), "Expected no quote or backslash")
     .optional(),
 });
+/** Proof citations use the event reference format, which requires uppercase identifiers. */
+export const canCiteEvent = (id: string) =>
+  Citation.shape.ref.safeParse(`event:${id}`).success;
+
 const citations = (max: number) => z.array(Citation).max(max);
 
 /**
@@ -668,7 +689,7 @@ export const UnitRecordedV2 = event(
     ownedRanges: z.array(OwnedRange).min(1).max(1_024),
     grouping: UnitGrouping,
   }),
-  Attribution.extend({ cycleId: Ulid, batchId: Ulid, unitIds: singleUnit }),
+  BatchUnitAttribution,
 );
 
 /**
@@ -695,14 +716,9 @@ export const UnitRecordedV3 = event(
      */
     ranges: z.strictObject({ count: z.int().min(1), lines: z.int().min(0) }),
   }),
-  Attribution.extend({ cycleId: Ulid, batchId: Ulid, unitIds: singleUnit }),
+  BatchUnitAttribution,
 ).extend({
-  refs: z.tuple([
-    z.strictObject({
-      ref: z.string().regex(/^blob:[0-9a-f]{64}$/, "Expected blob:<sha256>"),
-      role: z.literal("sections"),
-    }),
-  ]),
+  refs: singleRef(BlobRef, "sections"),
 });
 
 /** Where a context reference stands toward the change ([0006](../../../architecture/decisions/0006-hybrid-retrieval-and-context-references.md)). */
@@ -913,7 +929,7 @@ export const AssessmentRecordedV3 = event(
   z
     .strictObject(assessmentFields(ValidationRequirementV3))
     .refine(quadrantMatches, QUADRANT_MESSAGE),
-  Attribution.extend({ cycleId: Ulid, unitIds: singleUnit }),
+  UnitAttribution,
 );
 
 /**
@@ -947,16 +963,9 @@ export const AssessmentRecordedV4 = event(
       (p) => undecidedTotal(p.sections.undecided) <= p.sections.count,
       "no more sections are undecided than the unit holds",
     ),
-  Attribution.extend({ cycleId: Ulid, unitIds: singleUnit }),
+  UnitAttribution,
 ).extend({
-  refs: z.tuple([
-    z.strictObject({
-      ref: z
-        .string()
-        .regex(/^computation:[0-9a-f]{64}$/, "Expected computation:<sha256>"),
-      role: z.literal("judgements"),
-    }),
-  ]),
+  refs: singleRef(ComputationRef, "judgements"),
 });
 
 /** The delivery content a batch or unit carries (vocabulary: Digest, review delivery stops). */
@@ -986,14 +995,7 @@ export const DeliveryRecorded = event(
   }),
 )
   .extend({
-    refs: z.tuple([
-      z.strictObject({
-        ref: z
-          .string()
-          .regex(/^computation:[0-9a-f]{64}$/, "Expected computation:<sha256>"),
-        role: z.literal("content"),
-      }),
-    ]),
+    refs: singleRef(ComputationRef, "content"),
   })
   .refine(
     (e) =>
@@ -1057,7 +1059,7 @@ export const CommentRecordedV2 = event(
       .refine(signalMatches, SIGNAL_MESSAGE)
       .optional(),
   }),
-  Attribution.extend({ cycleId: Ulid, unitIds: UnitIds }),
+  CommentAttribution,
 );
 
 /**
@@ -1145,7 +1147,7 @@ export const CommentRecordedV3 = event(
       )
       .optional(),
   }),
-  Attribution.extend({ cycleId: Ulid, unitIds: UnitIds }),
+  CommentAttribution,
 ).extend({ causation: neverSupersedes });
 
 const distinctIds = (max: number) =>
@@ -1173,7 +1175,7 @@ export const DispositionRecordedV2 = event(
       (p) => p.verdict === "request-changes" || p.restsOn.length === 0,
       "only a request for changes rests on comments",
     ),
-  Attribution.extend({ cycleId: Ulid, unitIds: singleUnit }),
+  UnitAttribution,
 );
 
 /** Reuse is an attributed claim. Older readers skip these distinct kinds. */
@@ -1183,7 +1185,7 @@ export const DispositionCarried = event(
     lineage: z.literal("carried"),
     from: JudgementLineage,
   }),
-  Attribution.extend({ cycleId: Ulid, unitIds: singleUnit }),
+  UnitAttribution,
 );
 export const CommentCarried = event(
   "comment.carried@1",
@@ -1191,7 +1193,7 @@ export const CommentCarried = event(
     lineage: z.literal("carried"),
     from: JudgementLineage,
   }),
-  Attribution.extend({ cycleId: Ulid, unitIds: UnitIds }),
+  CommentAttribution,
 );
 
 /**
@@ -1259,6 +1261,18 @@ export const LineageRecorded = event(
     "attributed to the successor, then each earlier unit in the order `from` names them",
   );
 
+const tally = z.int().min(0);
+const unitCounts = { batches: tally, units: tally };
+const sectionCounts = { ...unitCounts, sections: tally };
+const publishedCounts = {
+  contextReferences: tally,
+  assessments: tally,
+  deliveries: tally,
+  dispositions: tally,
+  comments: tally,
+  gaps: tally,
+};
+
 /**
  * A published packet: its small content-addressed manifest of every batch, unit, reference,
  * assessment, delivery content and disposition hash, plus the run's configuration and route, is the
@@ -1269,36 +1283,14 @@ export const PacketPublished = event(
   z.strictObject({
     complete: z.boolean(),
     counts: z.strictObject({
-      batches: z.int().min(0),
-      units: z.int().min(0),
-      contextReferences: z.int().min(0),
-      assessments: z.int().min(0),
-      deliveries: z.int().min(0),
-      dispositions: z.int().min(0),
-      comments: z.int().min(0),
-      gaps: z.int().min(0),
+      ...unitCounts,
+      ...publishedCounts,
     }),
   }),
-  Attribution.extend({
-    cycleId: Ulid,
-    range: Range,
-    runId: z.string().min(1).max(512),
-  }),
+  RunAttribution,
 ).extend({
-  refs: z.tuple([
-    z.strictObject({
-      ref: z
-        .string()
-        .regex(
-          /^(?:computation|blob):[0-9a-f]{64}$/,
-          "Expected computation:<sha256> or blob:<sha256>",
-        ),
-      role: z.literal("manifest"),
-    }),
-  ]),
+  refs: singleRef(Reference.shape.ref, "manifest"),
 });
-
-const tally = z.int().min(0);
 
 /**
  * One publication in a review's chain of cumulative packets: each packet's manifest is the
@@ -1322,22 +1314,13 @@ export const PacketPublishedV2 = event(
       complete: z.boolean(),
       ordinal: z.int().min(1),
       counts: z.strictObject({
-        batches: tally,
-        units: tally,
-        sections: tally,
-        contextReferences: tally,
-        assessments: tally,
-        deliveries: tally,
-        dispositions: tally,
-        comments: tally,
-        gaps: tally,
+        ...sectionCounts,
+        ...publishedCounts,
         pending: z.strictObject({ batches: tally, sections: tally }),
         undecided: UndecidedCounts,
       }),
       added: z.strictObject({
-        batches: tally,
-        units: tally,
-        sections: tally,
+        ...sectionCounts,
         undecided: UndecidedCounts,
       }),
     })
@@ -1367,7 +1350,7 @@ export const PacketPublishedV2 = event(
         (p.counts.pending.batches === 0 && p.counts.pending.sections === 0),
       "a complete review has nothing still being judged",
     ),
-  PacketPublished.shape.attribution,
+  RunAttribution,
 ).extend({ refs: PacketPublished.shape.refs });
 
 /**
@@ -1378,23 +1361,14 @@ export const PacketPublishedV2 = event(
 export const GapDisclosed = event(
   "gap.disclosed@1",
   z.strictObject({ kind: GapKind, detail: z.string().min(1).max(2_000) }),
-  Attribution.extend({
-    cycleId: Ulid,
-    range: Range,
-    runId: z.string().min(1).max(512),
-  }),
+  RunAttribution,
 );
 
 /** Work has started, including work still in flight when a run stops. Additive for older readers. */
 export const StageStarted = event(
   "stage.started@1",
   z.strictObject({ agent: z.string().min(1).max(512) }),
-  Attribution.extend({
-    cycleId: Ulid,
-    range: Range,
-    runId: z.string().min(1).max(512),
-    stage: z.string().min(1).max(512),
-  }),
+  StageAttribution,
 );
 
 /** Additive counters leave the existing strict stage and receipt payloads readable by older builds. */
@@ -1403,23 +1377,14 @@ export const ModelCallsCountedV2 = event(
   ModelCallAttempts.safeExtend({
     agent: z.string().min(1).max(512).optional(),
   }),
-  Attribution.extend({
-    cycleId: Ulid,
-    range: Range,
-    runId: z.string().min(1).max(512),
-  }),
+  RunAttribution,
 );
 
 /** One stage's telemetry: attributed to the run, its stage and, when it has one, its batch. */
 export const StageCompleted = event(
   "stage.completed@1",
   StageTelemetry,
-  Attribution.extend({
-    cycleId: Ulid,
-    range: Range,
-    runId: z.string().min(1).max(512),
-    stage: z.string().min(1).max(512),
-  }),
+  StageAttribution,
 );
 
 /**
@@ -1427,26 +1392,9 @@ export const StageCompleted = event(
  * lists would pass the payload cap carries them by reference: one durable `lists` blob, named by
  * `listsByReference`, and only then.
  */
-export const RunCompleted = event(
-  "run.completed@1",
-  RunReceipt,
-  Attribution.extend({
-    cycleId: Ulid,
-    range: Range,
-    runId: z.string().min(1).max(512),
-  }),
-)
+export const RunCompleted = event("run.completed@1", RunReceipt, RunAttribution)
   .extend({
-    refs: z
-      .tuple([
-        z.strictObject({
-          ref: z
-            .string()
-            .regex(/^blob:[0-9a-f]{64}$/, "Expected blob:<sha256>"),
-          role: z.literal("lists"),
-        }),
-      ])
-      .optional(),
+    refs: singleRef(BlobRef, "lists").optional(),
   })
   .refine(
     (e) =>
@@ -1469,12 +1417,7 @@ export const ProofRecorded = event(
   Attribution.extend({ range: Range, sessionId: SessionId }),
 ).extend({
   causation: z.never().optional(),
-  refs: z.tuple([
-    z.strictObject({
-      ref: z.string().regex(/^blob:[0-9a-f]{64}$/, "Expected blob:<sha256>"),
-      role: z.literal("artefact"),
-    }),
-  ]),
+  refs: singleRef(BlobRef, "artefact"),
 });
 
 /**
@@ -1863,6 +1806,14 @@ const GitIdentity = z.strictObject({
   email: z.string().max(320),
 });
 
+const commitFields = {
+  oid: GitOid,
+  parents: z.array(GitOid).max(64),
+  tree: GitOid,
+  author: GitIdentity,
+  committer: GitIdentity,
+};
+
 /**
  * A commit seen by the `post-commit` hook; enqueues its preparation job. `link` says who the actor is
  * (see `CommitLink`). This is how commits link to sessions in a repository without a trailer.
@@ -1871,11 +1822,7 @@ export const CommitRecorded = event(
   "commit.recorded@1",
   z
     .strictObject({
-      oid: GitOid,
-      parents: z.array(GitOid).max(64),
-      tree: GitOid,
-      author: GitIdentity,
-      committer: GitIdentity,
+      ...commitFields,
       link: CommitLink,
       linkSource: LinkSource.optional(),
     })
@@ -1897,11 +1844,7 @@ export const CommitRecordedV2 = event(
   "commit.recorded@2",
   z
     .strictObject({
-      oid: GitOid,
-      parents: z.array(GitOid).max(64),
-      tree: GitOid,
-      author: GitIdentity,
-      committer: GitIdentity,
+      ...commitFields,
       link: CommitLinkV2,
       linkSource: LinkSource.optional(),
     })

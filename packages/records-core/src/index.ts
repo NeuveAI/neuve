@@ -40,6 +40,7 @@ export * as Vents from "./vents.ts";
 export * as Worker from "./worker.ts";
 export { canonicalJson, sha256Hex } from "./canonical.ts";
 export * from "./errors.ts";
+export { decodeTime as ulidTime } from "ulid";
 export { mintUlid } from "./ids.ts";
 export {
   JOB_POLICIES,

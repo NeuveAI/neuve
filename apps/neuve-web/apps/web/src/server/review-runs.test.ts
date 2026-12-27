@@ -9,7 +9,7 @@ import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { Log, sha256Hex } from "@neuve/records-core"
 import {
-  contentLayer,
+  runWithContent,
   storeContent,
 } from "../../../../../../packages/records-core/tests/new-shape-support"
 import { newShapeReview } from "../../../../../../packages/records-core/tests/review-fixtures"
@@ -18,7 +18,6 @@ import {
   envelope,
   freshLocation,
   removeTemporaryDirectories,
-  runOn,
 } from "../../../../../../packages/records-core/tests/support"
 
 import { overviewOf, overviewRead } from "./desk.server"
@@ -49,7 +48,7 @@ const overviewWith = async (run: Run) => {
       pipeline: { version: 1, config: {} },
     }
   )
-  const read = await runOn(
+  const read = await runWithContent(
     location,
     Effect.gen(function* () {
       yield* storeContent(fixture)
@@ -66,11 +65,7 @@ const overviewWith = async (run: Run) => {
         people: false,
         viewer: undefined,
       })
-    }).pipe(Effect.provide(contentLayer(location))) as Effect.Effect<
-      Effect.Success<ReturnType<typeof overviewRead>>,
-      unknown,
-      never
-    >
+    })
   )
   if (!read) throw new Error("expected the first batch")
   return overviewOf(read, "acme/docs-app")

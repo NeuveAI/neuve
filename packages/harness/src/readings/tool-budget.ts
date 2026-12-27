@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256Hex } from "@neuve/records-core/canonical";
 import { Effect } from "effect";
 import type { ToolOutcome, ToolSpec } from "../toolkit.ts";
 
@@ -34,11 +34,7 @@ const blocksBefore = (text: string, before: number) => {
       const tag = `</data-${hash}>`;
       const body = at + open[0].length;
       const close = text.indexOf(`\n${tag}`, body);
-      if (
-        close !== -1 &&
-        createHash("sha256").update(text.slice(body, close)).digest("hex") ===
-          hash
-      )
+      if (close !== -1 && sha256Hex(text.slice(body, close)) === hash)
         spans.push({
           start: at,
           body,

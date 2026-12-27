@@ -25,6 +25,9 @@ import {
   eventEvidence,
   refusalEvidence,
   historicalEvidence,
+  markExposed,
+  authenticated,
+  providerHeaders,
   type CredentialCapture,
 } from "./credential-evidence.ts";
 import { routeModel } from "./route-model.ts";
@@ -56,7 +59,7 @@ import type {
   ConversationId,
   HarnessSettings,
 } from "@earendil-works/pi-durable";
-import { CallCapture } from "./capture-write.ts";
+import { CallCapture, jsonCopy, type ModelEvent } from "./capture-write.ts";
 import {
   stream as anthropicMessages,
   type AnthropicOptions,
@@ -90,14 +93,12 @@ import type {
 } from "../../route.ts";
 import {
   CaptureFailed,
-  CapturedEvent,
   CaptureScope as CaptureScopeSchema,
   AuxiliaryPurpose,
   Json,
   type CaptureScope,
   type ModelCapture,
   type SdkInvocation,
-  type ModelCaptureEvent,
   RequestBody,
 } from "../capture/types.ts";
 import type { AgentRouteBinding, AgentRouteMode } from "../contracts.ts";
@@ -119,6 +120,7 @@ import {
 } from "./wire.ts";
 import {
   captureRouteFailure,
+  failedMessage,
   refusalKind,
   routeFailureDiagnostic,
   schedulerText,
@@ -498,48 +500,26 @@ interface Call {
 }
 
 /** Check credential safety before attempting to write an event. */
-const record = async (call: Call, event: ModelCaptureEvent) => {
+const record = async (call: Call, event: ModelEvent) => {
   try {
-    const evidence = eventEvidence(
-      Json.parse(JSON.parse(JSON.stringify(event))),
+    const bodyRedactions = await call.captureWrites.writeModel(
+      event,
       call.credentials ?? new Headers(),
+      {
+        inspection: call.credentialInspection,
+        keyless: call.credentialGuard === false,
+        inspectionSignal: call.signal,
+        writeSignal: call.captureSignal,
+      },
     );
-    let data = evidence.data;
-    if (call.credentialInspection !== "ephemeral") {
-      const historical = await historicalEvidence(
-        data,
-        call.credentialInspection,
-        (epochs) => {
-          for (const callId of epochs)
-            call.capture({
-              type: "credential.guard",
-              scope: { runId: call.scope.runId },
-              callId,
-              status: "exposed",
-            });
-        },
-        call.signal,
-        call.captureWrites.lostRegistration || call.credentialGuard === false,
-      );
-      data = historical.data;
-    }
-    const kept = CapturedEvent.parse(data);
-    if (
-      kept.type !== "model.request" &&
-      kept.type !== "model.response" &&
-      kept.type !== "model.event" &&
-      kept.type !== "model.end"
-    )
-      throw new Error("credential exclusion changed a capture event identity");
-    await call.captureWrites.write(kept, call.captureSignal);
-    if (evidence.bodyRedactions.length > 0)
+    if (bodyRedactions.length > 0)
       await call.captureWrites.write(
         {
           type: "model.event",
           scope: call.scope,
           callId: call.id,
           name: "credential_redactions",
-          data: { name: event.type, bodyRedactions: evidence.bodyRedactions },
+          data: { name: event.type, bodyRedactions },
         },
         call.captureSignal,
       );
@@ -598,27 +578,16 @@ const inspectNativeCredentials = async (
   call: Call,
   message: AssistantMessage,
 ) => {
-  if (call.credentialInspection !== "ephemeral") {
+  const data = jsonCopy(message);
+  if (call.credentialInspection !== "ephemeral")
     await historicalEvidence(
-      Json.parse(JSON.parse(JSON.stringify(message))),
+      data,
       call.credentialInspection,
-      (epochs) => {
-        for (const callId of epochs)
-          call.capture({
-            type: "credential.guard",
-            scope: { runId: call.scope.runId },
-            callId,
-            status: "exposed",
-          });
-      },
+      markExposed(call.capture, call.scope.runId),
       call.signal,
       call.captureWrites.lostRegistration || call.credentialGuard === false,
     );
-  }
-  const evidence = eventEvidence(
-    Json.parse(JSON.parse(JSON.stringify(message))),
-    call.credentials ?? new Headers(),
-  );
+  const evidence = eventEvidence(data, call.credentials ?? new Headers());
   if (evidence.bodyRedactions.length > 0)
     await record(call, {
       type: "model.event",
@@ -648,17 +617,23 @@ const respond = async (call: Call, responseId?: string) => {
     await recordEvent(call, "safety_buffering", call.answer.buffering);
 };
 
-/** The response ID an opening event names: OpenAI's `response.created`, Anthropic's `message_start`. */
-const openedResponseId = (event: JsonObject) => {
+/** Record response headers before the provider stream's first event. */
+const recordStreamEvent = async (call: Call, name: string, event: unknown) => {
+  const payload = isObject(event) ? event : undefined;
+  const type = payload?.["type"];
   const opened =
-    event["type"] === "response.created"
-      ? event["response"]
-      : event["type"] === "message_start"
-        ? event["message"]
+    type === "response.created"
+      ? payload?.["response"]
+      : type === "message_start"
+        ? payload?.["message"]
         : undefined;
-  return isObject(opened) && typeof opened["id"] === "string"
-    ? opened["id"]
-    : undefined;
+  await respond(
+    call,
+    isObject(opened) && typeof opened["id"] === "string"
+      ? opened["id"]
+      : undefined,
+  );
+  await recordEvent(call, typeof type === "string" ? type : name, event);
 };
 
 /** The body as sent, or why it cannot be read; it is never rebuilt from what pi was given. */
@@ -730,12 +705,8 @@ const observedFetch = (
     call.credentials = headers;
     call.signal = signal ?? undefined;
     call.captureSignal = call.signal;
-    const authenticated = [...headers].some(
-      ([name, value]) =>
-        /authorization|api[-_]?key|cookie/i.test(name) && value !== "",
-    );
-    call.credentialGuard = authenticated;
-    if (authenticated && call.credentialInspection !== "ephemeral") {
+    call.credentialGuard = authenticated(headers);
+    if (call.credentialGuard && call.credentialInspection !== "ephemeral") {
       try {
         await call.captureWrites.register(
           call.scope,
@@ -748,6 +719,10 @@ const observedFetch = (
         throw captureFailed(call, "credential registration", cause);
       }
     }
+    const requestEvidence = eventEvidence(
+      Json.parse(requestBody(init?.body)),
+      headers,
+    );
     await record(call, {
       type: "model.request",
       scope: call.scope,
@@ -764,11 +739,9 @@ const observedFetch = (
       ...(call.sdkContext === undefined ? {} : { sdkContext: call.sdkContext }),
       api: target.model.api,
       path: url.pathname,
-      headerNames: [...new Headers(init?.headers).keys()].sort(),
-      credentialCoverage: authenticated ? "required" : "none",
-      body: RequestBody.parse(
-        eventEvidence(Json.parse(requestBody(init?.body)), headers).data,
-      ),
+      headerNames: [...headers.keys()].sort(),
+      credentialCoverage: call.credentialGuard ? "required" : "none",
+      body: RequestBody.parse(requestEvidence.data),
     });
     call.requested = true;
     if (call.credentialGuard) {
@@ -785,10 +758,6 @@ const observedFetch = (
         }
       await recordEvent(call, "credential_guard", { status: "pending" });
     }
-    const requestEvidence = eventEvidence(
-      Json.parse(requestBody(init?.body)),
-      headers,
-    );
     if (requestEvidence.bodyRedactions.length > 0)
       await recordEvent(call, "credential_redactions", {
         name: "model.request",
@@ -900,25 +869,6 @@ const recordArguments = async (call: Call, message: AssistantMessage) => {
 
 const DONE = new Set(["stop", "length", "toolUse", "deferred"]);
 
-/** An assistant message for a call that failed before the provider's stream produced one. */
-const failedMessage = (model: Model<Api>): AssistantMessage => ({
-  role: "assistant",
-  content: [],
-  api: model.api,
-  provider: model.provider,
-  model: model.id,
-  usage: {
-    input: 0,
-    output: 0,
-    cacheRead: 0,
-    cacheWrite: 0,
-    totalTokens: 0,
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-  },
-  stopReason: "error",
-  timestamp: Date.now(),
-});
-
 const outcomeOf = (message: AssistantMessage) =>
   DONE.has(message.stopReason)
     ? "completed"
@@ -1006,16 +956,12 @@ type Open = (
  * capture failure apart.
  */
 const runCall = (input: {
-  readonly log?: RunLog | undefined;
-  readonly route: AnyRouteConfig;
+  readonly options: RouteTransportOptions;
   readonly model: Model<Api>;
   readonly messages: TranscriptContext["messages"];
   readonly label: string;
-  readonly capture: ModelCapture;
-  readonly retry: HarnessSettings["retry"];
   readonly signal: AbortSignal | undefined;
   readonly limits: StallLimits | undefined;
-  readonly credentialInspection: CredentialCapture;
   /** The call's model-call slot, given back without a measurement when the call ends unsent. */
   readonly slot?: CallSlot | undefined;
   readonly prepare: (telemetry: CallTelemetry) => Promise<{
@@ -1023,8 +969,9 @@ const runCall = (input: {
     readonly open: Open;
   }>;
 }) => {
-  const { model } = input;
-  const telemetry = new CallTelemetry(input.log, input.route);
+  const { model, options } = input;
+  const { route, log, capture, retry, credentialInspection } = options;
+  const telemetry = new CallTelemetry(log, route);
   const outer = new AssistantMessageEventStream();
   const parent = input.signal ?? new AbortController().signal;
   let call: Call | undefined;
@@ -1085,7 +1032,7 @@ const runCall = (input: {
       failed === undefined ? reported : failedWith(reported, failed);
     if (
       failed &&
-      input.route.provider === "compatible" &&
+      route.provider === "compatible" &&
       !telemetry.reconcileCompletion(message.usage)
     )
       message = { ...message, usage: failedMessage(model).usage };
@@ -1138,7 +1085,7 @@ const runCall = (input: {
         ],
       };
     telemetry.finish(message, failed?.failure.kind, parent.reason);
-    if (failed && input.route.provider === "compatible")
+    if (failed && route.provider === "compatible")
       message = {
         ...message,
         content: message.content.filter((part) => part.type !== "toolCall"),
@@ -1224,7 +1171,7 @@ const runCall = (input: {
     let prepared: Awaited<ReturnType<typeof input.prepare>>;
     try {
       try {
-        enforceRoute(reviewRouteRef(input.route));
+        enforceRoute(reviewRouteRef(route));
       } catch (error) {
         throw new RouteBindingError(messageOf(error));
       }
@@ -1266,9 +1213,9 @@ const runCall = (input: {
       telemetry,
       id: telemetry.id,
       scope: prepared.scope,
-      capture: input.capture,
-      captureWrites: new CallCapture(input.capture, input.retry),
-      credentialInspection: input.credentialInspection,
+      capture,
+      captureWrites: new CallCapture(capture, retry),
+      credentialInspection,
       rawCalls: [],
       requested: false,
       responded: false,
@@ -1512,14 +1459,10 @@ const openAiProvider = (
     requested: string | undefined = streamOptions?.reasoningEffort,
   ) =>
     runCall({
-      log: options.log,
-      route,
+      options,
       model: target,
       messages: context.messages,
       label: "OpenAI API error",
-      capture: options.capture,
-      retry: options.retry,
-      credentialInspection: options.credentialInspection,
       signal: streamOptions?.signal,
       limits,
       prepare: async (telemetry) => {
@@ -1615,17 +1558,7 @@ const openAiProvider = (
                     };
                 }
                 touch(reasoning.size > 0 ? "reasoning" : "event");
-                await respond(
-                  call,
-                  isObject(event) ? openedResponseId(event) : undefined,
-                );
-                await recordEvent(
-                  call,
-                  isObject(event) && typeof event["type"] === "string"
-                    ? event["type"]
-                    : name,
-                  event,
-                );
+                await recordStreamEvent(call, name, event);
               },
               options.admission,
               touch,
@@ -1709,14 +1642,10 @@ const compatibleProvider = (
       slot,
     );
     return runCall({
-      log: options.log,
-      route,
+      options,
       model: target,
       messages: context.messages,
       label: "Chat Completions",
-      capture: options.capture,
-      retry: options.retry,
-      credentialInspection: options.credentialInspection,
       slot,
       signal: streamOptions?.signal,
       limits: options.stallLimits ?? {
@@ -1963,12 +1892,10 @@ const anthropicProvider = (
     streamOptions?: AnthropicOptions,
     requested: string | undefined = streamOptions?.effort,
   ) => {
-    const headers = new Headers();
-    for (const [name, value] of Object.entries({
+    const headers = providerHeaders({
       ...target.headers,
       ...streamOptions?.headers,
-    }))
-      if (value !== null) headers.set(name, value);
+    });
     if (
       isClaudeSubscriptionToken(streamOptions?.apiKey) ||
       isClaudeSubscriptionToken(headers.get("x-api-key") ?? undefined) ||
@@ -1978,14 +1905,10 @@ const anthropicProvider = (
     )
       throw new ClaudeSubscriptionTokenRefused(variable);
     return runCall({
-      log: options.log,
-      route,
+      options,
       model: target,
       messages: context.messages,
       label: "Anthropic API error",
-      capture: options.capture,
-      retry: options.retry,
-      credentialInspection: options.credentialInspection,
       signal: streamOptions?.signal,
       limits: undefined,
       prepare: async (telemetry) => {
@@ -2044,17 +1967,7 @@ const anthropicProvider = (
                       status: call.answer?.status,
                       requestId: call.requestId,
                     };
-                  await respond(
-                    call,
-                    isObject(event) ? openedResponseId(event) : undefined,
-                  );
-                  await recordEvent(
-                    call,
-                    isObject(event) && typeof event["type"] === "string"
-                      ? event["type"]
-                      : name,
-                    event,
-                  );
+                  await recordStreamEvent(call, name, event);
                 },
                 options.admission,
               ),

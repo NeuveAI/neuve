@@ -20,7 +20,9 @@ import {
   Store,
   storeLocationIn,
 } from "@neuve/records-core";
-import { safeRead } from "@neuve/records-schema";
+import { safeRead, schemaEdges } from "@neuve/records-schema";
+import { defaultConfig, PipelineConfig } from "../src/config.ts";
+import { E0_RETRIEVER } from "../src/search-config.ts";
 import { IndexSnapshot } from "../src/index-snapshot.ts";
 import { treeIndex, indexRecipe } from "../src/search-index.ts";
 import { CodeWork } from "../src/code-work.ts";
@@ -210,6 +212,34 @@ test("V8 snapshots retain every known chunk field when declared arrays are share
   expect(serialize(stored)).toEqual(bytes);
 });
 
+test("stored requests accept new encoder fields while validating the known ones", () => {
+  const config = defaultConfig();
+  const read = (name: string) =>
+    safeRead(
+      PipelineConfig,
+      {
+        ...config,
+        precompute: {
+          ...config.precompute,
+          retriever: {
+            ...E0_RETRIEVER,
+            documents: {
+              ...E0_RETRIEVER.documents,
+              encoder: { name, workerSha256: "1".repeat(64), extra: true },
+            },
+          },
+        },
+      },
+      { notice: false },
+    );
+  const result = read("semantic-client-base");
+  if (!result.success) throw result.error;
+  expect(result.droppedKeys).toEqual([
+    "precompute.retriever.documents.encoder.extra",
+  ]);
+  expect(read("invalid").success).toBe(false);
+});
+
 // Traverse the live event/operational schema exports, projection registry and V8 reader root.
 // A new container must be accounted for here rather than silently becoming an opaque leaf.
 test("stored schema registries stay within the compatible reader's traversed nodes", async () => {
@@ -220,57 +250,7 @@ test("stored schema registries stay within the compatible reader's traversed nod
   const visit = (schema: import("zod").core.$ZodType) => {
     if (seen.has(schema)) return;
     seen.add(schema);
-    if (schema instanceof z.ZodObject) {
-      Object.values(schema.shape).forEach(visit);
-      if (schema.def.catchall) visit(schema.def.catchall);
-    } else if (schema instanceof z.ZodArray) visit(schema.element);
-    else if (schema instanceof z.ZodTuple) {
-      schema.def.items.forEach(visit);
-      if (schema.def.rest) visit(schema.def.rest);
-    } else if (schema instanceof z.ZodRecord || schema instanceof z.ZodMap) {
-      visit(schema.keyType);
-      visit(schema.valueType);
-    } else if (schema instanceof z.ZodSet) visit(schema.def.valueType);
-    else if (schema instanceof z.ZodUnion) schema.options.forEach(visit);
-    else if (schema instanceof z.ZodIntersection) {
-      visit(schema.def.left);
-      visit(schema.def.right);
-    } else if (schema instanceof z.ZodPipe) {
-      visit(schema.in);
-      visit(schema.out);
-    } else if (
-      schema instanceof z.ZodOptional ||
-      schema instanceof z.ZodNullable ||
-      schema instanceof z.ZodDefault ||
-      schema instanceof z.ZodPrefault ||
-      schema instanceof z.ZodCatch ||
-      schema instanceof z.ZodReadonly ||
-      schema instanceof z.ZodNonOptional ||
-      schema instanceof z.ZodLazy
-    )
-      visit(schema.unwrap());
-    else
-      expect([
-        "string",
-        "number",
-        "boolean",
-        "bigint",
-        "symbol",
-        "undefined",
-        "null",
-        "void",
-        "never",
-        "any",
-        "unknown",
-        "date",
-        "enum",
-        "literal",
-        "nan",
-        "custom",
-        "transform",
-        "template_literal",
-        "file",
-      ]).toContain(schema._zod.def.type);
+    schemaEdges(schema).forEach(visit);
   };
   for (const schema of Object.values(records))
     if (schema instanceof z.ZodType) visit(schema);

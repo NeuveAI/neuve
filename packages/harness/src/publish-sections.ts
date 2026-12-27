@@ -12,24 +12,30 @@ import {
   UnitRanges,
   canonicalJson,
   sha256Hex,
+  ulidTime,
 } from "@neuve/records-core";
 import {
   GapKind,
   PAYLOAD_MAX_BYTES,
   UNDECIDED_GAP_PREFIX,
+  canCiteEvent,
   type AssembledUnit,
   type OwnedRange,
   type RecordEvent,
   type StoredEvent,
 } from "@neuve/records-schema";
+import { LANE_ORDER } from "./lane-rule.ts";
 import { verdictWordsIn } from "./compose.ts";
 import { publishedConfig } from "./config.ts";
 import {
-  PublishClockRefused,
+  EVENT_ORDER,
+  appendBatch,
   clipText,
   deliveryContent,
   eventHash,
   keyedIds,
+  publicationKeys,
+  publicationStart,
   referenceEvent,
   stableUlid,
   unpublishedReason,
@@ -66,11 +72,7 @@ import {
   type LineageFrom,
   type NewUnit,
 } from "./publish-sections-lineage.ts";
-import {
-  harnessActor,
-  harnessRegistration,
-  appendTelemetry,
-} from "./receipt.ts";
+import { harnessActor } from "./receipt.ts";
 
 export {
   SettledBatch,
@@ -134,39 +136,6 @@ const WRITE_OP = "harness.publication-write";
 const PLAN_VERSION = 2;
 const MANIFEST_VERSION = 8;
 
-/** The 16-bit sequence of a new event's ID, by kind, so a unit's records sort in their order. */
-const CLASS: Readonly<Record<string, number>> = {
-  "batch.recorded@1": 1,
-  "unit.recorded@3": 2,
-  "context.referenced@2": 3,
-  "assessment.recorded@4": 4,
-  "delivery.recorded@1": 5,
-  "comment.recorded@3": 6,
-  "comment.carried@1": 6,
-  "disposition.recorded@2": 7,
-  "disposition.carried@1": 7,
-  "gap.disclosed@1": 8,
-  "packet.published@2": 9,
-  "lineage.recorded@1": 10,
-};
-
-/** What one Records event is, as a reader names it, for a disclosure about it. */
-const EVENT_WORDS: Readonly<Record<string, string>> = {
-  "batch.recorded@1": "the batch's record",
-  "unit.recorded@3": "a unit",
-  "lineage.recorded@1": "how a unit relates to earlier reviews",
-  "context.referenced@2": "a context reference",
-  "assessment.recorded@4": "a unit's assessment",
-  "delivery.recorded@1": "a briefing or review stop",
-  "comment.recorded@3": "a review comment",
-  "disposition.recorded@2": "an agent review decision",
-  "comment.carried@1": "a comment carried from an earlier review",
-  "disposition.carried@1": "a person's decision carried from an earlier review",
-  "gap.disclosed@1": "a note on what this review can't show",
-};
-
-const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
-
 /** A request for changes resting on more comments than a disposition can name, said on its unit. */
 const restsOnCut = (uh: string, unitId: string, title: string, n: number) => ({
   base: `${uh}:gap:rests-on-cut:${n}`,
@@ -178,25 +147,7 @@ const restsOnCut = (uh: string, unitId: string, title: string, n: number) => ({
 /** The most earlier units a `lineage.recorded@1` names, and the most comments a disposition rests on. */
 const LINEAGE_MAX = 64;
 const RESTS_ON_MAX = 64;
-const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-
-/** The time a ULID was minted at, in milliseconds. */
-const ulidTime = (id: string) => {
-  let time = 0;
-  for (const char of id.slice(0, 10))
-    time = time * 32 + CROCKFORD.indexOf(char);
-  return time;
-};
-
-const sortedKeys = (keys: Iterable<string>) =>
-  [...new Set(keys)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-
-const LANE_ORDER: Readonly<Record<string, number>> = {
-  "static-automation": 0,
-  agentic: 1,
-  "human-suggested": 2,
-  "human-required": 3,
-};
+const sortedKeys = (keys: Iterable<string>) => [...new Set(keys)].sort();
 
 // ---------------------------------------------------------------------------------------------
 // What is stored: the plan and the writing
@@ -987,7 +938,7 @@ const carryDecisions = (input: {
   /** Whether people's decisions on the unit's unchanged change could not all be read. */
   readonly notKnown: boolean;
   readonly event: (
-    kind: string,
+    kind: Built["kind"],
     base: string,
     actor: string,
     attribution: Record<string, unknown>,
@@ -1019,10 +970,8 @@ const carryDecisions = (input: {
     )) {
       if (item.verdict === "approve") {
         const higher =
-          LANE_ORDER[input.lane]! >
-          (item.earlierLane === null
-            ? -1
-            : (LANE_ORDER[item.earlierLane] ?? -1));
+          LANE_ORDER.indexOf(input.lane) >
+          LANE_ORDER.findIndex((lane) => lane === item.earlierLane);
         const why = input.disputedBy ?? (higher ? "higher" : undefined);
         if (why !== undefined) {
           notCarried.set(why, (notCarried.get(why) ?? 0) + 1);
@@ -1178,7 +1127,7 @@ interface Gap {
 
 type Built = Record<string, unknown> & {
   readonly id: string;
-  readonly kind: string;
+  readonly kind: keyof typeof EVENT_ORDER;
   readonly idempotencyKey: string;
   readonly base: string;
 };
@@ -1218,12 +1167,7 @@ const indexOf = (batch: SettledBatch, handles: ReadonlyArray<string>) => ({
   units: [],
 });
 
-/**
- * One batch's events in one append transaction. Should Records refuse it, they are appended one by
- * one: an event held with other content keeps the stored one, whose ID the manifest names; a
- * refused one has no ID and is disclosed; the publication is then incomplete (as
- * `publish.ts`'s `appendBatch` does, with the new kinds' words and keys that never hold a path).
- */
+/** Refused events disclose a short key without exposing a file path. */
 const appendSettled = (
   ctx: PublishContext,
   events: ReadonlyArray<Built>,
@@ -1231,112 +1175,31 @@ const appendSettled = (
   batch: string,
 ) =>
   Effect.gen(function* () {
-    const whole = yield* Effect.result(Log.append(events.map(strip)));
-    if (whole._tag === "Success") {
-      ctx.log.write({
-        type: "records",
-        kind: "publish.batch",
-        batch,
-        status: whole.success.every((r) => r.status === "existing")
-          ? "existing"
-          : "appended",
-        events: events.length,
-      });
-      return {
-        ids: whole.success.map((r) => r.id) as Array<string | null>,
-        accepted: whole.success.map(() => true),
-        fellBack: false,
-        disclosed: [] as Array<{ built: Built; id: string | null }>,
-      };
-    }
-    const tag = (whole.failure as { _tag?: string })._tag ?? "error";
-    if (
-      ![
-        "IdempotencyConflict",
-        "InvalidEvent",
-        "PayloadTooLarge",
-        "WorkflowRuleViolation",
-        "EventIdConflict",
-      ].includes(tag)
-    )
-      return yield* Effect.fail(whole.failure);
-    ctx.log.write({
-      type: "records",
-      kind: "publish.batch",
-      batch,
-      status: "one-by-one",
-      cause: tag,
-    });
-    const ids: Array<string | null> = [];
-    const accepted: Array<boolean> = [];
     const gaps: Array<Built> = [];
-    // A carried copy enters the store only after its unit's lineage, which names the unit it was
-    // carried from: a reader finds where a copy came from through that link. A unit's
-    // lineage comes before its carried events in the batch; when it was not saved as written,
-    // they are not saved either.
-    const linked = new Set<string>();
-    const unitOf = (built: Built) =>
-      (built["attribution"] as { unitIds?: ReadonlyArray<string> } | undefined)
-        ?.unitIds?.[0] ?? "";
-    for (const single of events) {
-      const unlinked =
-        (single.kind === "disposition.carried@1" ||
-          single.kind === "comment.carried@1") &&
-        !linked.has(unitOf(single));
-      const one = unlinked
-        ? ({
-            _tag: "Failure",
-            failure: {
-              _tag: "LineageNotSaved",
-              message: "its unit's lineage was not saved",
-            },
-          } as const)
-        : yield* Effect.result(Log.append([strip(single)]));
-      if (one._tag === "Success") {
-        if (single.kind === "lineage.recorded@1") linked.add(unitOf(single));
-        ids.push(one.success[0]?.id ?? null);
-        accepted.push(true);
-        continue;
-      }
-      accepted.push(false);
-      const reason = one.failure as {
-        _tag?: string;
-        message?: string;
-        existingEventId?: string;
-      };
-      const kept =
-        reason._tag === "IdempotencyConflict" &&
-        typeof reason.existingEventId === "string";
-      ids.push(kept ? reason.existingEventId! : null);
-      const what = EVENT_WORDS[single.kind] ?? "one record";
-      gaps.push(
-        disclose({
-          base: `${batch}:gap:event:${short(single.idempotencyKey)}`,
-          kind: kept ? "publish-kept-earlier" : "publish-refused",
-          detail: kept
-            ? `An earlier run's version of ${what} in this batch is shown, because this run wrote it differently.`
-            : `${what.charAt(0).toUpperCase()}${what.slice(1)} in this batch couldn't be saved, so it's missing from this review.`,
-          cause: clipText(
-            `${single.kind} of batch ${batch} (${single.idempotencyKey}): ${kept ? `Records holds it with other content as ${reason.existingEventId}, which stands` : `${reason._tag ?? "error"}${reason.message === undefined ? "" : `: ${reason.message}`}`}`,
-            2_000,
-          ),
-        }),
-      );
-    }
-    const disclosed: Array<{ built: Built; id: string | null }> = [];
-    for (const gap of gaps) {
-      const one = yield* Effect.result(Log.append([strip(gap)]));
-      disclosed.push({
-        built: gap,
-        id:
-          one._tag === "Success"
-            ? (one.success[0]?.id ?? null)
-            : ((one.failure as { existingEventId?: string }).existingEventId ??
-              null),
-      });
-    }
-    return { ids, accepted, fellBack: true, disclosed };
+    const appended = yield* appendBatch(
+      ctx,
+      events.map(strip),
+      batch,
+      (key, gap) => {
+        gaps.push(
+          disclose({ base: `${batch}:gap:event:${short(key)}`, ...gap }),
+        );
+      },
+    );
+    const disclosed = yield* Effect.forEach(gaps, (built) =>
+      Effect.map(appendGap(built), (id) => ({ built, id })),
+    );
+    return { ...appended, disclosed };
   });
+
+const appendGap = (gap: Built) =>
+  Log.append([strip(gap)]).pipe(
+    Effect.match({
+      onSuccess: (rows) => rows[0]?.id ?? null,
+      onFailure: (reason) =>
+        reason._tag === "IdempotencyConflict" ? reason.existingEventId : null,
+    }),
+  );
 
 /**
  * Writes one publication from its stored plan: each planned batch in one append transaction, then
@@ -1351,20 +1214,14 @@ const writePublication = (
   stop: PublicationStop | undefined,
 ) =>
   Effect.gen(function* () {
-    const namespace = `review:${ctx.cycleId}:${ctx.runKey}:`;
-    const session = `review:${ctx.cycleId}:${ctx.runKey}`;
-    const actors = {
-      assemble: harnessActor(session, "link"),
-      dispose: harnessActor(session, "link"),
-      publish: harnessActor(session, "publish"),
-    };
     const occurredAt = new Date(plan.clock).toISOString();
-    const held = new Map<string, string>();
-    for (const row of yield* keyedIds(namespace)) held.set(row.key, row.id);
-    const entityId = (key: string) =>
-      stableUlid(epoch, 0, `${namespace}entity:${key}`);
+    const { actors, namespace, held, entityId } = yield* publicationKeys(
+      ctx,
+      epoch,
+    );
+
     const event = (
-      kind: string,
+      kind: Built["kind"],
       base: string,
       actor: string,
       attribution: Record<string, unknown>,
@@ -1374,7 +1231,7 @@ const writePublication = (
       const content = { kind, attribution, payload, refs: refs ?? null };
       const full = `${namespace}${base}#${sha256Hex(canonicalJson(content)).slice(0, 16)}`;
       return {
-        id: held.get(full) ?? stableUlid(plan.clock, CLASS[kind] ?? 15, full),
+        id: held.get(full) ?? stableUlid(plan.clock, EVENT_ORDER[kind], full),
         kind,
         idempotencyKey: full,
         actor,
@@ -1444,7 +1301,7 @@ const writePublication = (
               : a.unit.path > b.unit.path
                 ? 1
                 : 0) ||
-            LANE_ORDER[a.unit.lane]! - LANE_ORDER[b.unit.lane]! ||
+            LANE_ORDER.indexOf(a.unit.lane) - LANE_ORDER.indexOf(b.unit.lane) ||
             (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
         );
       const unitIdOf = new Map(
@@ -1602,7 +1459,7 @@ const writePublication = (
           for (const requirement of entry.assess?.easeOfValidation
             .requirements ?? [])
             for (const id of requirement.proof)
-              if (ULID.test(id)) proofs.add(id);
+              if (canCiteEvent(id)) proofs.add(id);
         const contents = blob.sections.flatMap((section) =>
           section.content === undefined ? [] : [section.content],
         );
@@ -1727,9 +1584,10 @@ const writePublication = (
               unitIds: [unitId],
             });
           else {
-            const proof = [
-              ...new Set(unit.proof.filter((id) => ULID.test(id))),
-            ].slice(0, 64);
+            const proof = [...new Set(unit.proof.filter(canCiteEvent))].slice(
+              0,
+              64,
+            );
             for (const id of proof) proofs.add(id);
             const note =
               unit.message === undefined
@@ -2056,12 +1914,8 @@ const writePublication = (
       plan.kind === "packet" ? plan.heldGaps : []
     ).map(({ id }) => ({ id, kind: "batch-not-published" }));
     for (const built of ownBuilt) {
-      const one = yield* Effect.result(Log.append([strip(built)]));
-      const id =
-        one._tag === "Success"
-          ? (one.success[0]?.id ?? null)
-          : ((one.failure as { existingEventId?: string }).existingEventId ??
-            null);
+      const id = yield* appendGap(built);
+
       if (id !== null)
         ownIds.push({
           id,
@@ -2168,7 +2022,7 @@ const writePublication = (
     const packet = {
       id:
         held.get(packetKey) ??
-        stableUlid(plan.clock, CLASS["packet.published@2"]!, packetKey),
+        stableUlid(plan.clock, EVENT_ORDER["packet.published@2"], packetKey),
       kind: "packet.published@2",
       idempotencyKey: packetKey,
       actor: actors.publish,
@@ -2454,28 +2308,9 @@ const publishCall = (
         retryable: false,
       });
     const input = decoded.data;
-    const now = yield* Clock.currentTimeMillis;
-    if (ctx.startedAt > now + 60_000)
-      return yield* new PublishClockRefused({
-        message: `the run's start ${new Date(ctx.startedAt).toISOString()} is more than a minute ahead of this clock`,
-        retryable: false,
-      });
-    const store = yield* Computations.ComputationStore;
-    const epochRead = yield* store.run(
-      {
-        op: "harness.publish-epoch",
-        opVersion: 1,
-        inputs: { cycle: ctx.cycleId, runKey: ctx.runKey },
-      },
-      Effect.succeed(json({ at: ctx.startedAt })),
-    );
-    const epoch = parsed<{ at: number }>(epochRead.output).at;
-    const session = `review:${ctx.cycleId}:${ctx.runKey}`;
-    const occurredAt = new Date(now).toISOString();
-    yield* appendTelemetry(ctx.log, [
-      harnessRegistration(session, "link", occurredAt),
-      harnessRegistration(session, "publish", occurredAt),
-    ]);
+    const { store, epoch, register } = yield* publicationStart(ctx);
+    yield* register;
+
     const call = callSignature(input);
     const stagesOk = !input.stages.some(
       (stage) => stage.status === "interrupted" || stage.status === "skipped",
@@ -2710,7 +2545,7 @@ const holdRefusals = (
         const appended = yield* Effect.result(
           Log.append([
             {
-              id: stableUlid(clock, CLASS["gap.disclosed@1"]!, key),
+              id: stableUlid(clock, EVENT_ORDER["gap.disclosed@1"], key),
               kind: "gap.disclosed@1",
               idempotencyKey: key,
               actor,

@@ -75,7 +75,7 @@ function useReportMissingCheck(
   React.useEffect(() => {
     if (!askedGuided || hasCheck) return
     console.error(
-      `Review delivery contract error: unit ${unitId} has no Guided check (round-4.md, "Scope is always gathered"); showing ${DELIVERY_STOP_LABEL[shown]}.`
+      `Review delivery contract error: unit ${unitId} has no Guided check, showing ${DELIVERY_STOP_LABEL[shown]}.`
     )
   }, [unitId, askedGuided, hasCheck, shown])
 }

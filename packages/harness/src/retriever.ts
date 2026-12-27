@@ -58,7 +58,7 @@ export const E0Config = z.strictObject({
         name: z.literal("semantic-client-base"),
         workerSha256: z.string().regex(/^[0-9a-f]{64}$/),
       })
-      .optional(),
+      .exactOptional(),
   }),
   queries: z.strictObject({
     encoder: z.literal("semantic-client-base"),

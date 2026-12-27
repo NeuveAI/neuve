@@ -436,11 +436,11 @@ export const FindingJudgement: Story = {
         const scroller = document.querySelector("[data-desk-scroll]")
         const top = thread?.getBoundingClientRect().top ?? 0
         if (scroller && top > 480) scroller.scrollTop += top - 240
-        const form = page().getByRole("form", {
+        const visibleForm = page().getByRole("form", {
           name: "Feedback on this finding",
         })
-        expectOnScreen(form)
-        return form
+        expectOnScreen(visibleForm)
+        return visibleForm
       },
       { timeout: 5000 }
     )

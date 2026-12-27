@@ -2,9 +2,10 @@ import "./fixtures/memory-secrets";
 import { expect, test } from "bun:test";
 
 import { pullGithub, remote } from "../src/github";
+import { remote as reviewRemote } from "../src/review-github";
 import { parseHostEnvelope, parseHostFrame } from "../src/parse";
 import { PullReaders } from "../src/pull-reader";
-import type { PullUpdate } from "../src/protocol";
+import type { HostEnvelope, HostFrame, PullUpdate, Request } from "../src/protocol";
 
 const repo = "owner/project";
 const branch = "river/build-first";
@@ -64,7 +65,7 @@ function updates(readers: PullReaders, branch: string) {
 }
 
 test("pull updates survive host frame parsing", () => {
-	const frame = {
+	const frame: HostFrame = {
 		githubPull: { subscription: "1", repo, branch, pull: {
 			kind: "prs", number: 7, title: "Plan", url: `https://github.com/${repo}/pull/7`,
 			state: "open", author: "owner", created: now, updated: now, labels: [],
@@ -72,7 +73,7 @@ test("pull updates survive host frame parsing", () => {
 		} },
 	};
 	expect(parseHostFrame(JSON.stringify(frame))).toEqual(frame);
-	const channels = { channels: [{
+	const channels: HostFrame = { channels: [{
 		id: "river", host: "local", name: "river", owner: "owner", project: "/project",
 		created: 1, state: "dormant", plans: { branches: [branch], ready: true, humanRequired: 2, waiting: true },
 	}] };
@@ -80,8 +81,8 @@ test("pull updates survive host frame parsing", () => {
 });
 
 test("merge crosses the channel request boundary with the verified person's identity", () => {
-	const request = { op: "build-merge", author: "claimed", build: `1:${"a".repeat(64)}`, number: 7, head };
-	const envelope = { id: 1, op: "channel", channel: "river", request };
+	const request: Request = { op: "build-merge", author: "claimed", build: `1:${"a".repeat(64)}`, number: 7, head };
+	const envelope: HostEnvelope = { id: 1, op: "channel", channel: "river", request };
 	expect(parseHostEnvelope(JSON.stringify(envelope), "owner")).toEqual({
 		...envelope, request: { ...request, author: "owner" },
 	});
@@ -317,10 +318,12 @@ test("the reader stops refreshing when the last view leaves", async () => {
 	}
 });
 
-test("the channel repository is origin even when gh has chosen upstream", () => {
-	expect(remote([
+test("the channel follows origin and the review follows gh's selected base", () => {
+	const config = [
 		"remote.upstream.url git@github.com:other/project.git",
 		"remote.upstream.gh-resolved base",
 		"remote.origin.url git@github.com:Owner/Project.git",
-	].join("\n"))).toBe("owner/project");
+	].join("\n");
+	expect(remote(config)).toBe("owner/project");
+	expect(reviewRemote(config)).toBe("other/project");
 });

@@ -25,7 +25,10 @@ export const startOnMainFixture: ReviewStart = {
   preview: { ...preview, branch: "main", base: "origin/main", ahead: 2 },
 }
 
-export const startPreviewFixture: ReviewStart = { status: "ready", preview }
+export const startPreviewFixture = {
+  status: "ready",
+  preview,
+} satisfies ReviewStart
 
 export const startRefusedFixture: ReviewStart = {
   status: "refused",

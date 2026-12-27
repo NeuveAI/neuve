@@ -140,7 +140,7 @@ function command(kind: GithubKind): "issue" | "pr" {
 	throw new Error("Choose issues or pull requests");
 }
 
-function number(value: number): string {
+export function itemNumber(value: number): string {
 	if (!Number.isSafeInteger(value) || value < 1) throw new Error("Invalid GitHub item number");
 	return String(value);
 }
@@ -272,28 +272,30 @@ export function login(changed: () => void): string | undefined {
 
 export const REMOTES = ["config", "--local", "--get-regexp", "^remote\\..*\\.(url|gh-resolved)$"] as const;
 
-/** The GitHub repository in `git config` output for REMOTES, preferring origin. */
-export function remote(config: string): string | null {
-	const remotes = new Map<string, string>();
+/** Git's configured GitHub remotes, including gh's preferred base when it differs from origin. */
+export function configuredRemotes(config: string) {
+	const remotes = new Map<string, string | undefined>();
 	let preferred: string | undefined;
 	for (const line of config.trim().split("\n")) {
 		const match = /^remote\.(.+)\.(url|gh-resolved)\s+(.+)$/.exec(line);
 		if (!match) continue;
-		const name = match[1]!;
-		const field = match[2]!;
-		const value = match[3]!;
+		const [, name, field, value] = match;
 		if (field === "gh-resolved" && value === "base") preferred = name;
-		if (field === "url") remotes.set(name, value);
+		if (field === "url") {
+			const repo = /^(?:https?:\/\/(?:[^/@]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com(?::443)?\/)([^/]+\/[^/]+?)\/?$/i
+				.exec(value)?.[1]?.replace(/\.git$/i, "");
+			remotes.set(name, repo && REPO.test(repo) ? repo.toLowerCase() : undefined);
+		}
 	}
+	return { remotes, preferred };
+}
+
+/** A channel follows origin even if gh selected a different base repository. */
+export function remote(config: string): string | null {
+	const { remotes, preferred } = configuredRemotes(config);
 	for (const name of ["origin", preferred, "upstream", ...remotes.keys()]) {
-		const url = name ? remotes.get(name) : undefined;
-		if (!url) continue;
-		const match =
-			/^(?:https?:\/\/(?:[^/@]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com(?::443)?\/)([^/]+\/[^/]+?)\/?$/i
-				.exec(url);
-		if (!match) continue;
-		const repo = match[1]!.replace(/\.git$/i, "");
-		if (validRepository(repo)) return repo.toLowerCase();
+		const repo = name && remotes.get(name);
+		if (repo && validRepository(repo)) return repo;
 	}
 	return null;
 }
@@ -367,7 +369,7 @@ export async function detail(
 	const value = await gh<Detail>([
 		command(kind),
 		"view",
-		number(request.number),
+		itemNumber(request.number),
 		"--repo",
 		repository(repo),
 		"--json",
@@ -549,7 +551,7 @@ export function pullSnapshot(value: PullDetail, checks: GithubCheck[], review: G
 export async function files(repo: string, id: number): Promise<GithubFile[]> {
 	const pages = await gh<File[][]>([
 		"api",
-		`repos/${repository(repo)}/pulls/${number(id)}/files?per_page=100`,
+		`repos/${repository(repo)}/pulls/${itemNumber(id)}/files?per_page=100`,
 		"--paginate",
 		"--slurp",
 	]);

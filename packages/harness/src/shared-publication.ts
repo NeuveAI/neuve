@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256Hex } from "@neuve/records-core/canonical";
 import {
   mkdir,
   open,
@@ -31,8 +31,6 @@ export interface PublicationAuthority {
   readonly host: () => string | undefined;
   readonly status: (key: string) => ReturnType<typeof sharedWorkDelivery>;
 }
-const digest = (text: string) =>
-  createHash("sha256").update(text).digest("hex");
 const authorityFor = (scope: string): PublicationAuthority => {
   let host: string | undefined;
   return {
@@ -43,7 +41,7 @@ const authorityFor = (scope: string): PublicationAuthority => {
       },
     }),
     host: () => host,
-    status: (key) => sharedWorkDelivery({ store: digest(scope), key }),
+    status: (key) => sharedWorkDelivery({ store: sha256Hex(scope), key }),
   };
 };
 export const PublicationPolicy = Context.Reference<{
@@ -422,8 +420,8 @@ export const sharedPublication = <P extends { readonly publication: string }>(
 ) => {
   const policy = { ...PublicationPolicy.defaultValue(), ...input },
     authority = policy.authority(input.scope);
-  const store = digest(input.scope),
-    key = digest(input.key),
+  const store = sha256Hex(input.scope),
+    key = sha256Hex(input.key),
     folder = join(budgetDirectory(), input.namespace, store);
   const readPublication = (data: unknown, path: string) => {
     const envelope = safeRead(Envelope, data, { source: path });
@@ -496,7 +494,7 @@ export const sharedPublication = <P extends { readonly publication: string }>(
             parsed.data.key !==
               keyDirectory.slice(keyDirectory.lastIndexOf("/") + 5) ||
             parsed.data.publication !== id ||
-            digest(parsed.data.requestKey) !== parsed.data.key ||
+            sha256Hex(parsed.data.requestKey) !== parsed.data.key ||
             parsed.data.value.publication !== id
           )
             continue;
