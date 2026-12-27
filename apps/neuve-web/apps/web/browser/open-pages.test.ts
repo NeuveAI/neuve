@@ -855,6 +855,69 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
       "A scroll of the browser's own stays where it went"
     ).toBeLessThan(1500)
 
+    // Too narrow for Split, the desk redraws the file as Stacked under the held line.
+    const HOST = `${fileCard(paths[4])}?.querySelector("diffs-container")`
+    const TINT = `${HOST}?.shadowRoot?.querySelector("[data-overlay-land]")`
+    const resize = (width: number) =>
+      tab.send("Emulation.setDeviceMetricsOverride", {
+        width,
+        height: 900,
+        deviceScaleFactor: 0,
+        mobile: false,
+      })
+    const choose = (name: string) =>
+      tab.evaluate(
+        `[...document.querySelectorAll("[role=radio]")].find((radio) => (radio.ariaLabel ?? radio.textContent).trim() === "${name}").click()`
+      )
+    const drawnAs = (layout: string) =>
+      tab.until(
+        `${HOST}?.dataset.layout === "${layout}" && ${FAR}`,
+        `the far line is drawn in the ${layout} layout`
+      )
+    await resize(1440)
+    await settled(tab, `${DESK}.clientWidth`)
+    await choose("Split")
+    await tab.until(
+      `${HOST}?.dataset.layout === "split"`,
+      "the file takes the split layout"
+    )
+    await settled(tab, `${DESK}.scrollTop`)
+    await pressAt(tab, PHRASE, 30, 8)
+    await tab.until(TINT, "the landing tints the far line")
+    await tab.until(`!${TINT}`, "the landing's tint clears")
+    await drawnAs("split")
+    const held = await settled(tab, below(FAR))
+    expect(held, "The phrase lands in Split").toBeWithin(0, 100)
+    await resize(1160)
+    await tab.until(
+      `document.querySelector("[data-split-fallback]")`,
+      "Split falls back to Stacked"
+    )
+    await drawnAs("stacked")
+    expect(
+      await settled(tab, below(FAR)),
+      "The far line stays put when Split falls back"
+    ).toBeCloseTo(held, 0)
+    await resize(1440)
+    await drawnAs("split")
+    expect(
+      await settled(tab, below(FAR)),
+      "The far line stays put when Split returns"
+    ).toBeCloseTo(held, 0)
+    // Choosing a layout is input, which lets go of the far line.
+    await choose("Stacked")
+    await tab.until(
+      `${HOST}?.dataset.layout === "stacked"`,
+      "the file takes the stacked layout"
+    )
+    await tab.send("Emulation.clearDeviceMetricsOverride")
+    await settled(tab, `${DESK}.scrollTop`)
+    await tab.send("DOM.scrollIntoViewIfNeeded", { objectId: result.objectId })
+    expect(
+      await settled(tab, `${DESK}.scrollTop`),
+      "The desk is back near its top"
+    ).toBeLessThan(1500)
+
     await pressAt(tab, PHRASE, 30, 8)
     await tab.until(`${DESK}.scrollTop > 1500`, "the phrase moves the desk")
     expect(await settled(tab, below(FAR)), "The phrase lands again").toBe(top)

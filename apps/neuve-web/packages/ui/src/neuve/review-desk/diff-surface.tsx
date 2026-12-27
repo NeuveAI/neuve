@@ -306,12 +306,14 @@ function rowsInView(host: HTMLElement, first: HTMLElement, last: HTMLElement) {
  * yet is held there by the virtualizer while the lines around it are drawn.
  */
 function scrollToLine(
-  instance: Instance,
+  renderer: React.RefObject<Instance | null>,
   virtualizer: Virtualizer | "pending" | null,
   host: HTMLElement,
   range: LineRange,
   mode?: "if-needed" | "none"
 ) {
+  const instance = renderer.current
+  if (!instance) return false
   if (mode === "none") return true
   const row = lineRow(instance, host, range.start, range.side)
   if (row && mode === "if-needed") {
@@ -322,14 +324,21 @@ function scrollToLine(
     row.scrollIntoView({ block: "start", behavior: landingBehavior(row) })
     return true
   }
-  if (
-    !(instance instanceof VirtualizedFileDiff) ||
-    !(virtualizer instanceof Virtualizer)
+  if (!(virtualizer instanceof Virtualizer)) return false
+  // A resize can replace the renderer while the line is held.
+  const top = () => {
+    const current = renderer.current
+    return current instanceof VirtualizedFileDiff
+      ? current.getLinePosition(range.start, range.side)?.top
+      : undefined
+  }
+  const initial = top()
+  if (initial === undefined) return false
+  virtualizer.scrollToElement(
+    host,
+    "instant",
+    () => (top() ?? initial) - LAND_OFFSET
   )
-    return false
-  const top = () => instance.getLinePosition(range.start, range.side)?.top
-  if (top() === undefined) return false
-  virtualizer.scrollToElement(host, "instant", () => (top() ?? 0) - LAND_OFFSET)
   return true
 }
 
@@ -625,13 +634,11 @@ export function DiffSurface({
     let cancelArrival: (() => void) | undefined
     const arrived = () => callbacks.current.onLanded?.(landingNonce)
     const tryScroll = () => {
-      const instance = instanceRef.current
       const host = hostRef.current
       attempts += 1
       if (
-        instance &&
         host &&
-        scrollToLine(instance, virtualizer, host, range, landingScroll)
+        scrollToLine(instanceRef, virtualizer, host, range, landingScroll)
       ) {
         cancelArrival = whenScrollSettles(host, arrived)
         return
