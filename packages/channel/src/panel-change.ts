@@ -58,14 +58,21 @@ function field(record: Panel["state"], key: string) {
 	return Object.hasOwn(record, key) ? record[key] : undefined;
 }
 
-/** Turns `from` into `to` with one op for each value that differs, made only while it is still what `from` has. */
-export function difference(from: Value, to: Value, path: string[] = []): RequestedOp[] {
-	if (from === to) return [];
-	if (isRecord(from) && isRecord(to)) {
-		return Object.keys({ ...from, ...to }).flatMap((key) => difference(field(from, key), field(to, key), [...path, key]));
+function replacement(path: string[], was: Value, now: Value): PanelOp {
+	return { path, ...(was === undefined ? {} : { was }), ...(now === undefined ? {} : { now }) };
+}
+
+function changedFields(was: Value, now: Value, path: string[]): PanelOp[] {
+	if (was === now) return [];
+	if (isRecord(was) && isRecord(now)) {
+		return Object.keys({ ...was, ...now }).flatMap(key => changedFields(field(was, key), field(now, key), [...path, key]));
 	}
-	if (equal(from, to)) return [];
-	return [{ path, ...(to === undefined ? {} : { now: to }), if: from === undefined ? {} : { value: from } }];
+	return equal(was, now) ? [] : [replacement(path, was, now)];
+}
+
+/** Turn one set of canvas values into another only where each field still matches its old value. */
+export function difference(from: Value, to: Value): RequestedOp[] {
+	return changedFields(from, to, []).map(({ was, ...op }) => ({ ...op, if: was === undefined ? {} : { value: was } }));
 }
 
 /** Extend paths relative to the canvas values to start at the canvas. */
@@ -94,7 +101,7 @@ export function applyOps({ source, state }: Pick<Panel, "source" | "state">, req
 				return child && { ...parent, [key]: child };
 			}
 			if (expected && !equal(was, expected.value)) return;
-			ops.push({ path, ...(was === undefined ? {} : { was }), ...(now === undefined ? {} : { now }) });
+			ops.push(replacement(path, was, now));
 			if (now !== undefined) return { ...parent, [key]: now };
 			const copy = { ...parent };
 			delete copy[key];
@@ -155,10 +162,7 @@ export function applyChange(panel: Panel, { ops, undoes }: RequestedChange) {
 			const { path, was, now } = op;
 			if (!isRecord(was) || !isRecord(now)) return op;
 			const nested = next.ops.some(other => other.path.length > path.length && path.every((key, i) => other.path[i] === key));
-			if (!nested) return op;
-			return difference(was, now, path).map(({ if: before, ...edit }) =>
-				before?.value === undefined ? edit : { ...edit, was: before.value },
-			);
+			return nested ? changedFields(was, now, path) : op;
 		});
 		return next;
 	}
