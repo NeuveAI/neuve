@@ -67,6 +67,7 @@ import { collectPublicQueryResult, runQueryGraph } from "../src/graph-query.ts";
 import { execute as executeRecords, withStore } from "../src/records-cli.ts";
 import { codingWorkerSetup } from "../src/workspace-worker.ts";
 import { markSetUp } from "./fixtures/set-up.ts";
+import { captureAgentHook } from "../src/capture/agent-hooks.ts";
 
 // Built into a temporary directory, never dist/neuve, which an installed
 // command may still be running.
@@ -3066,6 +3067,147 @@ describe("neuve CLI boundary", () => {
       expect(result.stdout).toContain(empty);
     });
   }
+
+  // A range can list the same bytes across branches, even with identical checklist text.
+  test("proof delivery follows the selected branch condition and discloses stale or unmatched records", async () => {
+    const { root, revision } = await fixtureRepository();
+    await markSetUp(root);
+    await createRecords(root);
+    const graph = await fakeGraph();
+    const env = {
+      NEUVE_GRAPH_BINARY: graph.executable,
+      NEUVE_SESSION: "",
+      CODEX_THREAD_ID: "proof-thread",
+      CLAUDE_CODE_SESSION_ID: "",
+    };
+    const session = {
+      harness: "codex",
+      sessionId: env.CODEX_THREAD_ID,
+    } as const;
+    const captured = await executeRecords(
+      withStore(root, "write", (location) =>
+        captureAgentHook("session-start", {
+          location,
+          harness: session.harness,
+          payload: { session_id: session.sessionId, cwd: root },
+        }),
+      ),
+    );
+    expect(captured).toContainEqual(
+      expect.objectContaining({ kind: "session.started@1" }),
+    );
+    const git = (...args: string[]) => {
+      const result = execute(["git", ...args], root);
+      expect(result.exitCode, result.stderr).toBe(0);
+      return result.stdout.trim();
+    };
+    git("checkout", "-qb", "feature");
+    const path = "new.custom";
+    await Bun.write(join(root, path), "change\n");
+    git("add", path);
+    git("commit", "-qam", "change");
+    git("branch", "unrelated");
+    const head = git("rev-parse", "HEAD");
+    const requirement = "Observe the change.";
+    const plan = join(root, "condition.md");
+    await Bun.write(plan, `## Done when\n\n- ${requirement}\n`);
+    const scope = async (branch: string) => {
+      const result = await run(
+        [...queryArgs(root, head), "--scope", plan, "--branch", branch],
+        env,
+      );
+      expect(result.exitCode, result.stderr).toBe(0);
+      const response = JSON.parse(result.stdout);
+      expect(response.scope_gaps).toEqual([]);
+      return response.conditions[0].condition_id as string;
+    };
+    const list = async (branch: string) => {
+      const result = await run(
+        [
+          "proof",
+          "list",
+          `${revision}..${branch}`,
+          "--repo",
+          root,
+          "--path",
+          path,
+          "--json",
+        ],
+        env,
+      );
+      expect(result.exitCode, result.stderr).toBe(0);
+      return JSON.parse(result.stdout).delivery;
+    };
+    const record = (branch: string, ...extra: string[]) =>
+      run(
+        [
+          "proof",
+          "record",
+          `${revision}..${branch}`,
+          "--repo",
+          root,
+          "--kind",
+          "log",
+          "--claim",
+          "observed",
+          "--requirement",
+          requirement,
+          "--text",
+          "observed",
+          "--json",
+          ...extra,
+        ],
+        env,
+      );
+    const unavailable = await run(
+      ["proof", "list", "HEAD..missing", "--repo", root, "--json"],
+      env,
+    );
+    expect(unavailable.exitCode).not.toBe(0);
+    expect(unavailable.stderr).toContain("Proof listing unavailable");
+    expect(await list("feature")).toMatchObject({ conditionIds: [], rows: [] });
+    const selected = await scope("feature");
+    expect(await list("feature")).toMatchObject({
+      branch: "feature",
+      conditionIds: [selected],
+      rows: [],
+    });
+    const saved = await record("feature", "--scope-item", selected);
+    expect(saved.exitCode, saved.stderr).toBe(0);
+    const { id } = JSON.parse(saved.stdout);
+    expect(JSON.parse(saved.stdout)).toMatchObject({
+      status: "recorded",
+      scopeItem: selected,
+      caller: { _tag: "Linked", ...session },
+    });
+    expect(await list("feature")).toMatchObject({
+      rows: [{ id, selected, matches: [selected], status: "current" }],
+    });
+    const other = await scope("unrelated");
+    expect(other).not.toBe(selected);
+    const refusal = await record(
+      "refs/heads/unrelated",
+      "--scope-item",
+      selected,
+    );
+    expect(refusal.exitCode).not.toBe(0);
+    expect(refusal.stderr).toContain(other);
+    expect(await list("unrelated")).toMatchObject({
+      conditionIds: [other],
+      noCandidate: [other],
+      rows: [{ id, selected, matches: [], status: "unmatched" }],
+    });
+    const legacy = await record("feature");
+    expect(legacy.exitCode, legacy.stderr).toBe(0);
+    expect((await list("feature")).rows).toContainEqual(
+      expect.objectContaining({ selected: null, matches: [selected] }),
+    );
+    await Bun.write(join(root, path), "changed again\n");
+    git("commit", "-qam", "change again");
+    expect((await list("feature")).rows).toContainEqual(
+      expect.objectContaining({ id, status: "stale" }),
+    );
+  }, 30000);
 
   test("proof printers keep the line after an unterminated OSC", async () => {
     const { root } = await fixtureRepository();

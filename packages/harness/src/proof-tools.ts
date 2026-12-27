@@ -9,6 +9,7 @@ import { READ_ONLY, defineTool, type ToolSpec } from "./toolkit.ts";
 
 /** The one set of masking patterns, for the recording surfaces in the CLI and MCP server. */
 export { maskText } from "./masking.ts";
+export { servesRow } from "./proof-state.ts";
 
 /**
  * The proof readers behind `neuve proof reader`: a `proofs` pager over

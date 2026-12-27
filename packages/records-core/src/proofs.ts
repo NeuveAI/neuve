@@ -842,7 +842,9 @@ export const branchOfRange = (
   headOid: string,
 ) =>
   Effect.gen(function* () {
-    const head = rangeText.slice(rangeText.indexOf("..") + 2);
+    const head = rangeText
+      .slice(rangeText.indexOf("..") + 2)
+      .replace(/^refs\/heads\//, "");
     if (head !== "HEAD") {
       // The exact ref, so a head such as `feature~1` names a commit, not a branch of that name.
       const named = yield* git(repository, [
