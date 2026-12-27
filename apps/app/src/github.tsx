@@ -288,7 +288,7 @@ function ReviewActions({ item, reviews, described, disabled, onReview, onPast }:
 		} catch (cause) {
 			toast.error("Could not open the review", {
 				description: failed(cause, "Try again, or open it from the pull request's channel."),
-				action: { label: "Try again", onClick: () => open(receipt) },
+				action: { label: "Try again", onAction: () => open(receipt) },
 			});
 		}
 	}
@@ -642,7 +642,7 @@ export function Github(
 	}
 	return (
 		<section className="flex h-full min-h-0 flex-col bg-background">
-			<header className="flex h-8 shrink-0 items-center gap-3 border-b pr-2 electrobun-webkit-app-region-drag">
+			<header className="flex h-bar shrink-0 items-center gap-3 border-b pr-2 electrobun-webkit-app-region-drag">
 				<div className="flex h-full w-8 shrink-0 items-center justify-center border-r electrobun-webkit-app-region-no-drag">
 					<Button
 						variant="ghost"

@@ -284,7 +284,7 @@ export function CommentChip(
 			data-plan-comment=""
 			data-slot="popover-content"
 			data-open={closing ? undefined : ""}
-			data-closed={closing ? "" : undefined}
+			data-ending-style={closing ? "" : undefined}
 			data-side={side}
 			className={cn("absolute z-10 flex", motion)}
 			style={{ top, left }}
@@ -368,7 +368,7 @@ export function CommentComposer(
 			data-plan-comment=""
 			data-slot={popover ? "popover-content" : undefined}
 			data-open={popover && !closing ? "" : undefined}
-			data-closed={popover && closing ? "" : undefined}
+			data-ending-style={popover && closing ? "" : undefined}
 			data-side={popover ? "bottom" : undefined}
 			className={cn(
 				"flex scroll-my-3.5 flex-col rounded-md outline-offset-2 outline-ring has-[textarea:focus-visible]:outline-2",

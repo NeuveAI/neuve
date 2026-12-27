@@ -77,7 +77,7 @@ export { Timeline } from "./components/timeline/timeline";
 export { UserMenu } from "./components/user-menu/user-menu";
 
 // UI
-export { toast } from "sonner";
+export { toast } from "@ui-sdk/react/toast";
 export { buttonVariants } from "./lib/button-variants";
 export { Alert, AlertDescription } from "./ui/alert";
 export { Badge } from "./ui/badge";
@@ -112,9 +112,9 @@ export {
 	PopoverTrigger,
 } from "./ui/popover";
 export { Spinner } from "./ui/spinner";
-export { Toaster } from "./ui/sonner";
+export { Toaster } from "./ui/toast";
 export { Switch } from "./ui/switch";
-export { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
+export { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 // Hooks
 export { useDraft } from "./hooks/use-draft";

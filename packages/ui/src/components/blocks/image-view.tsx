@@ -170,7 +170,7 @@ function ImageOpen(
 				>
 					{children}
 				</ContextMenuTrigger>
-				<ContextMenuContent className="w-36">
+				<ContextMenuContent className="inline-36">
 					<ContextMenuItem onClick={show}>
 						<IconExpand />
 						Open Image
@@ -182,16 +182,17 @@ function ImageOpen(
 				<DialogContent className="top-4 w-fit max-w-[calc(100vw-2rem)] p-0 [--dialog-top:1rem] sm:max-w-[calc(100vw-2rem)]">
 					<DialogTitle className="sr-only">{alt || "Image"}</DialogTitle>
 					{/* Cross-origin images have no items, so the menu stays closed and only the native one is suppressed. */}
-					<ContextMenu disabled={!readable}>
+					<ContextMenu>
 						<ContextMenuTrigger
+							disabled={!readable}
 							render={<img src={src} alt={alt} crossOrigin={cors ? "anonymous" : undefined} />}
 							className={actual
 								? "max-w-none cursor-zoom-out"
 								: "max-h-[calc(100dvh-2rem)] max-w-[calc(100vw-2rem)] cursor-zoom-in"}
 							onClick={() => setActual(!actual)}
-							onContextMenu={(event) => event.preventDefault()}
+							onContextMenu={readable ? undefined : (event) => event.preventDefault()}
 						/>
-						<ContextMenuContent className="w-36">
+						<ContextMenuContent className="inline-36">
 							<CopyImage src={src} />
 						</ContextMenuContent>
 					</ContextMenu>

@@ -2,6 +2,7 @@
 // which only that agent's view on the work log holds; the agents' conversation holds none.
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { pageGlobals } from "./page-globals";
 
 const dom = new JSDOM("<!doctype html><body></body>");
 Object.assign(globalThis, {
@@ -13,6 +14,7 @@ Object.assign(globalThis, {
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
 
+pageGlobals(window);
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 // The card is reached only through the timeline, so it is imported from its own module.

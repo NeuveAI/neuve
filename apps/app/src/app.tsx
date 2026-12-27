@@ -15,7 +15,6 @@ import {
 	ThemeProvider,
 	toast,
 	Toaster,
-	TooltipProvider,
 	useLayoutLeft,
 	useLayoutRight,
 	useLocalStorage,
@@ -347,8 +346,8 @@ function projectGroups(
 	];
 }
 
-/** Clear of the composer, where the person types next. Once it leaves, only the permissions' Full access text says where the channel's agents run. */
-const UNSANDBOXED = { duration: 10_000, position: "top-center" } as const;
+/** How long the warning that a channel's agents run unsandboxed stays. Once it leaves, only the permissions' Full access text says so. */
+const UNSANDBOXED = { duration: 10_000 } as const;
 
 /** Says why a channel wasn't archived or deleted, in place of any earlier reason. */
 const explain = (channel: string, error: unknown) =>
@@ -949,7 +948,7 @@ export function App() {
 						...refusal(value.id, 1),
 						description: agentError(message),
 						// Only a missing key is fixed in Providers.
-						...(!hosted && /provider key/i.test(message) ? { action: { label: "Providers", onClick: () => setSettings("providers") } } : {}),
+						...(!hosted && /provider key/i.test(message) ? { action: { label: "Providers", onAction: () => setSettings("providers") } } : {}),
 					});
 				}
 			}
@@ -962,7 +961,7 @@ export function App() {
 				description: agentError((error as Error).message),
 				...(hosted
 					? {}
-					: { action: { label: "Settings", onClick: () => setSettings(cloud ? "beta" : true) } }),
+					: { action: { label: "Settings", onAction: () => setSettings(cloud ? "beta" : true) } }),
 			});
 		} finally {
 			creating.current = false;
@@ -985,7 +984,7 @@ export function App() {
 				id,
 				description: (error as Error).message,
 				duration: Infinity,
-				action: { label: "Try again", onClick: () => void startCompute(channel, text) },
+				action: { label: "Try again", onAction: () => void startCompute(channel, text) },
 			});
 		}
 		if (!text) return;
@@ -1106,7 +1105,7 @@ export function App() {
 				id,
 				description: (error as Error).message,
 				duration: Infinity,
-				action: { label: "Try again", onClick: () => void move(item, target) },
+				action: { label: "Try again", onAction: () => void move(item, target) },
 			});
 		}
 	}
@@ -1127,454 +1126,451 @@ export function App() {
 
 	return (
 		<ThemeProvider storageKey="ace-theme">
-			<TooltipProvider>
-				<Layout
-					appearance={desktop ? "native" : "web"}
-					defaultNavOpen={false}
-					leftOpen={left}
-					onLeftChange={setLeft}
-					leftWidth={width}
-					onLeftWidthChange={setWidth}
-					edge={status === "connecting" ? "connecting" : pulse}
-					onDoubleClick={titlebar}
-					nav={
-						<Navigation
-							page={page}
-							user={githubNames ? hello.user : name || hello.user && unnamed(hello.user)}
-							github={githubNames ? name : null}
-							repo={linked || page === "issues" || page === "prs"}
-							onPage={go}
-							onSettings={() => setSettings(true)}
-							channel={shown}
-							onSignOut={hosted ? () => void leave() : undefined}
-						/>
-					}
-				>
-					<Drawers page={page} channel={channel?.id} project={current?.id} />
-					<WindowControls
-						onOpen={() => void choose()}
-						onClone={cloneUrl}
-						onSettings={() => setSettings(true)}
+			<Layout
+				appearance={desktop ? "native" : "web"}
+				defaultNavOpen={false}
+				leftOpen={left}
+				onLeftChange={setLeft}
+				leftWidth={width}
+				onLeftWidthChange={setWidth}
+				edge={status === "connecting" ? "connecting" : pulse}
+				onDoubleClick={titlebar}
+				nav={
+					<Navigation
+						page={page}
+						user={githubNames ? hello.user : name || hello.user && unnamed(hello.user)}
+						github={githubNames ? name : null}
+						repo={linked || page === "issues" || page === "prs"}
 						onPage={go}
-						connected={connected}
+						onSettings={() => setSettings(true)}
+						channel={shown}
+						onSignOut={hosted ? () => void leave() : undefined}
 					/>
-					{page !== "dashboard" && current && (
-						<Sidebar
-							side="left"
-							id="sidebar"
-							className="-my-2 h-[calc(100%+1rem)]"
-							innerClassName="flex h-full min-h-0 flex-col"
-						>
-							{page === "channels"
-								? (
-									<ChannelsSidebar
-										className="min-h-0 w-full min-w-0 flex-1 bg-transparent"
-										projectName={allProjects ? "All Projects" : current.label}
-										here={allProjects
-											? undefined
-											: present(presence[current.id], people[hello.user])}
-										repos={repos}
-										selectedRepoId={allProjects ? ALL_PROJECTS : current.id}
-										groups={groups}
-										selectedUid={channel?.id}
-										loading={status === "connecting" && !channels.length}
-										onRepoChange={(repo) => chooseProject(repo.id)}
-										onRepoRemove={removeRepo}
-										onAddRepo={connected && !hosted ? () => void choose() : undefined}
-										onCloneRepo={connected && !hosted ? cloneUrl : undefined}
-										onSelect={(item) => {
-											const value = listings.get(item.uid);
-											if (value) select(value);
-										}}
-										onNewSession={!allProjects && creatable && startable
-											? () => void create()
-											: undefined}
-										onRename={connected && !hosted
-											? (item) => setRenaming({ id: item.uid, name: item.name })
-											: undefined}
-										onMoveTargets={connected && !deployed && !hosted ? moveTargets : undefined}
-										onMove={connected && !deployed && !hosted
-											? async (item, target) => setMoving({ item, target })
-											: undefined}
-										onFork={connected && !hosted
-											? (item) => {
-												const value = listings.get(item.uid);
-												if (value) void fork(value);
-											}
-											: undefined}
-										onPin={(item) => setPins((value) => [...value, item.uid])}
-										onUnpin={(item) => setPins((value) => value.filter((id) => id !== item.uid))}
-										onToggleGroup={(id) =>
-											setCollapsed((value) => ({ ...value, [id]: !folded(value, id) }))}
-										onArchive={(allProjects || local) && connected && !hosted
-											? (item) =>
-												void (item.lifecycle === "archived"
-													? retire({ op: "archive", channel: item.uid, archived: false }, item.name)
-													: archive(item.uid, item.name))
-											: undefined}
-										onArchiveInactive={!allProjects && local && connected && !hosted
-											? () => void archiveInactive(current.path)
-											: undefined}
-										onShareProject={!allProjects && canShare && connected && directory?.url
-											? () => setSharing(true)
-											: undefined}
-										onCompute={connected && !hosted
-											? (item, action) =>
-												void (action === "stop" ? stopCompute : startCompute)({
-													id: item.uid,
-													name: item.name,
-												})
-											: undefined}
-										onDelete={!allProjects && local && connected && !hosted
-											? (item) => {
-												// On a phone the last refusal would cover the question.
-												toast.dismiss(refusal(item.uid).id);
-												setDeleting({ id: item.uid, name: item.name });
-											}
-											: undefined}
-										empty={
-											<p className="px-4 py-6 text-xs text-muted-foreground">
-												{allProjects
-													? "No recent channels across your projects."
-													: "No channels in this project yet."}
-												{modelless && ` ${NO_TEAM_MODEL} New channels can't start until they are.`}
-											</p>
-										}
-									/>
-								)
-								: (
-									<GithubSidebar
-										kind={page}
-										onClearTarget={() => setGithubTarget(undefined)}
-										project={current}
-										repos={repos}
-										connected={connected}
-										onProject={chooseProject}
-										onRemove={removeRepo}
-										onOpen={() => void choose()}
-										onClone={cloneUrl}
-									/>
-								)}
-							{card && (
-								<DirectoryCard
-									serving={directory.serving}
-									offered={directory.offered}
-									onDismiss={() => setDismissed(true)}
-									onChange={() => setSettings("team")}
-								/>
-							)}
-							{!hosted && <TeamSetupItem />}
-						</Sidebar>
-					)}
-					<Main
-						className={(page === "channels" && channel) || page === "issues" || page === "prs"
-							? "overflow-hidden bg-background"
-							: "overflow-y-auto bg-background"}
+				}
+			>
+				<Drawers page={page} channel={channel?.id} project={current?.id} />
+				<WindowControls
+					onOpen={() => void choose()}
+					onClone={cloneUrl}
+					onSettings={() => setSettings(true)}
+					onPage={go}
+					connected={connected}
+				/>
+				{page !== "dashboard" && current && (
+					<Sidebar
+						side="left"
+						id="sidebar"
+						className="-my-2 h-[calc(100%+1rem)]"
+						innerClassName="flex h-full min-h-0 flex-col"
 					>
-						{deployed && status === "connecting" && !channels.length && (
-							<p role="status" className="border-b px-4 py-2 text-xs text-muted-foreground">
-								Connecting to{" "}
-								{chosen}… If your browser asks to reach devices on your local network, allow it.
-							</p>
-						)}
-						{status === "closed" && (
-							<p role="status" className="border-b px-4 py-2 text-xs text-muted-foreground">
-								<Disconnected />
-							</p>
-						)}
-						{!current && (!connected || !loaded)
-							? null
-							: !current && hosted
+						{page === "channels"
 							? (
-								<p className="grid min-h-full place-items-center px-5 py-10 text-center text-sm text-muted-foreground">
-									No projects are shared with your account yet.
-								</p>
-							)
-							: !current
-							? (
-								<EmptyProjects
-									onOpen={() => void choose()}
-									onClone={cloneUrl}
-									disabled={!connected}
-								/>
-							)
-							: link === "opening"
-							? (
-								<p role="status" className="grid min-h-full place-items-center px-5 py-10 text-center text-sm text-muted-foreground">
-									Opening the linked channel…
-								</p>
-							)
-							: page === "dashboard"
-							? (
-								<Dashboard
-									key={current.id}
-									project={current}
+								<ChannelsSidebar
+									className="min-h-0 w-full min-w-0 flex-1 bg-transparent"
+									projectName={allProjects ? "All Projects" : current.label}
+									here={allProjects
+										? undefined
+										: present(presence[current.id], people[hello.user])}
 									repos={repos}
-									channels={visible}
-									user={hello.user}
-									people={people}
-									presence={presence[current.id]}
-									attention={attention}
-									local={local}
-									connected={connected}
-									onSetup={!local && current.repo ? () => startSetup(current) : undefined}
-									onInit={() => init(current.path, current.empty)}
-									onProject={chooseProject}
-									onRemove={removeRepo}
-									onOpen={hosted ? undefined : () => void choose()}
-									onClone={hosted ? undefined : cloneUrl}
-									onChannel={select}
-									onCreate={(text, onCreated, cloud, items, pick) => create(text, onCreated, current, cloud, items, pick)}
-									onProviders={hosted ? undefined : () => setSettings("providers")}
-									team={teamModels}
-									cloud={local && !!current.repo && !!compute?.enabled}
-								/>
-							)
-							: page === "issues" || page === "prs"
-							? (
-								<Github
-									key={`${current.id}:${page}`}
-									kind={page}
-									target={githubTarget}
-									onClearTarget={() => setGithubTarget(undefined)}
-									project={current}
-									localHost={hello.host}
-									user={hello.user}
-									connected={connected}
-									onCreate={creatable
-										? (text, items, onCreated) => create(text, onCreated, current, false, items)
+									selectedRepoId={allProjects ? ALL_PROJECTS : current.id}
+									groups={groups}
+									selectedUid={channel?.id}
+									loading={status === "connecting" && !channels.length}
+									onRepoChange={(repo) => chooseProject(repo.id)}
+									onRepoRemove={removeRepo}
+									onAddRepo={connected && !hosted ? () => void choose() : undefined}
+									onCloneRepo={connected && !hosted ? cloneUrl : undefined}
+									onSelect={(item) => {
+										const value = listings.get(item.uid);
+										if (value) select(value);
+									}}
+									onNewSession={!allProjects && creatable && startable
+										? () => void create()
 										: undefined}
-									onOpenChannel={select}
-								/>
-							)
-							: channel
-							? (
-								<Channel
-									key={`${channel.id}:${selectedChat?.channel === channel.id ? selectedChat.chat : 1}`}
-									chat={selectedChat?.channel === channel.id ? selectedChat.chat : 1}
-									channel={channel}
-									channels={channels}
-									user={hello.user}
-									remote={channel.host !== hello.host}
-									seen={seen(channel)}
-									draft={draft}
-									onDraftLoaded={() => setDraft(undefined)}
-									onProviders={hosted ? undefined : () => setSettings("providers")}
-									onOpen={select}
+									onRename={connected && !hosted
+										? (item) => setRenaming({ id: item.uid, name: item.name })
+										: undefined}
+									onMoveTargets={connected && !deployed && !hosted ? moveTargets : undefined}
+									onMove={connected && !deployed && !hosted
+										? async (item, target) => setMoving({ item, target })
+										: undefined}
+									onFork={connected && !hosted
+										? (item) => {
+											const value = listings.get(item.uid);
+											if (value) void fork(value);
+										}
+										: undefined}
+									onPin={(item) => setPins((value) => [...value, item.uid])}
+									onUnpin={(item) => setPins((value) => value.filter((id) => id !== item.uid))}
+									onToggleGroup={(id) =>
+										setCollapsed((value) => ({ ...value, [id]: !folded(value, id) }))}
+									onArchive={(allProjects || local) && connected && !hosted
+										? (item) =>
+											void (item.lifecycle === "archived"
+												? retire({ op: "archive", channel: item.uid, archived: false }, item.name)
+												: archive(item.uid, item.name))
+										: undefined}
+									onArchiveInactive={!allProjects && local && connected && !hosted
+										? () => void archiveInactive(current.path)
+										: undefined}
+									onShareProject={!allProjects && canShare && connected && directory?.url
+										? () => setSharing(true)
+										: undefined}
+									onCompute={connected && !hosted
+										? (item, action) =>
+											void (action === "stop" ? stopCompute : startCompute)({
+												id: item.uid,
+												name: item.name,
+											})
+										: undefined}
+									onDelete={!allProjects && local && connected && !hosted
+										? (item) => {
+											// On a phone the last refusal would cover the question.
+											toast.dismiss(refusal(item.uid).id);
+											setDeleting({ id: item.uid, name: item.name });
+										}
+										: undefined}
+									empty={
+										<p className="px-4 py-6 text-xs text-muted-foreground">
+											{allProjects
+												? "No recent channels across your projects."
+												: "No channels in this project yet."}
+											{modelless && ` ${NO_TEAM_MODEL} New channels can't start until they are.`}
+										</p>
+									}
 								/>
 							)
 							: (
-								<div className="flex min-h-full flex-col items-center justify-center gap-4 px-5 py-10 text-center">
-									<IconHash className="size-6 text-muted-foreground" aria-hidden />
-									<h1 className="text-base font-medium" role={link && "alert"}>
-										{link === "invalid"
-											? "This channel link isn't valid"
-											: link
-											? "This channel isn't available"
-											: allProjects
-											? "Choose a channel from any project"
-											: `Choose a channel in ${current.label}`}
-									</h1>
-									{link && (
-										<p className="max-w-[34rem] text-sm text-muted-foreground">
-											{link === "invalid"
-												? "It's cut short or names more than one channel. Ask whoever sent it for the whole link, or choose a"
-												: "It was deleted, or it isn't shared with your account. Choose another"}{" "}
-											channel{startable && ", or start a new one"}.
-										</p>
-									)}
-									{modelless && (
-										<p role="status" className="max-w-[34rem] text-sm text-muted-foreground">
-											{NO_TEAM_MODEL} New channels can't start until they are, and you can still chat in
-											existing ones.
-										</p>
-									)}
-									{allProjects && (
-										<p className="text-sm text-muted-foreground">
-											Use + beside a project to start a new channel.
-										</p>
-									)}
-									{!allProjects && !local && (
-										<p className="max-w-[34rem] text-sm text-muted-foreground">
-											{current.label} isn't on {here} yet. {current.repo
-												? "Set it up to start channels here."
-												: `Open a checkout of it on ${here} to start channels here.`}
-										</p>
-									)}
-									{!allProjects && needsGit && (
-										<div className="w-full max-w-[34rem]">
-											<InitGit
-												name={current.label}
-												empty={current.empty}
-												ignored={current.ignored}
-												disabled={!connected}
-												path={current.path}
-												onInit={() => init(current.path, current.empty)}
-											/>
-										</div>
-									)}
-									{!allProjects && creatable && (
-										<div className="flex gap-2">
-											{local
-												? (
-													<Button
-														disabled={!startable}
-														onClick={() => void create()}
-													>
-														<IconPlus aria-hidden />New channel
-													</Button>
-												)
-												: (
-													<Button
-														disabled={!connected}
-														onClick={() => startSetup(current)}
-													>
-														Set up on {here}
-													</Button>
-												)}
-										</div>
-									)}
-								</div>
+								<GithubSidebar
+									kind={page}
+									onClearTarget={() => setGithubTarget(undefined)}
+									project={current}
+									repos={repos}
+									connected={connected}
+									onProject={chooseProject}
+									onRemove={removeRepo}
+									onOpen={() => void choose()}
+									onClone={cloneUrl}
+								/>
 							)}
-					</Main>
-					{page === "channels" && channel && <ChannelDetails channel={channel} user={hello.user} chat={selectedChat?.channel === channel.id ? selectedChat.chat : 1} />}
-				</Layout>
-				<Palette
-					channels={channels}
-					projects={available}
-					host={hello.host}
-					project={current?.id}
-					github={linked}
-					attention={attention}
-					onChannel={select}
-					onCreate={current && creatable && startable
-						? { name: current.label, run: () => void create() }
-						: undefined}
-					onTeam={hosted ? undefined : () => {
-						// Settings sections hold unsaved input, so an open dialog must not be remounted.
-						setSettings((open) => open || "team");
-						window.dispatchEvent(new Event("ace:team"));
+						{card && (
+							<DirectoryCard
+								serving={directory.serving}
+								offered={directory.offered}
+								onDismiss={() => setDismissed(true)}
+								onChange={() => setSettings("team")}
+							/>
+						)}
+						{!hosted && <TeamSetupItem />}
+					</Sidebar>
+				)}
+				<Main
+					className={(page === "channels" && channel) || page === "issues" || page === "prs"
+						? "overflow-hidden bg-background"
+						: "overflow-y-auto bg-background"}
+				>
+					{deployed && status === "connecting" && !channels.length && (
+						<p role="status" className="border-b px-4 py-2 text-xs text-muted-foreground">
+							Connecting to{" "}
+							{chosen}… If your browser asks to reach devices on your local network, allow it.
+						</p>
+					)}
+					{status === "closed" && (
+						<p role="status" className="border-b px-4 py-2 text-xs text-muted-foreground">
+							<Disconnected />
+						</p>
+					)}
+					{!current && (!connected || !loaded)
+						? null
+						: !current && hosted
+						? (
+							<p className="grid min-h-full place-items-center px-5 py-10 text-center text-sm text-muted-foreground">
+								No projects are shared with your account yet.
+							</p>
+						)
+						: !current
+						? (
+							<EmptyProjects
+								onOpen={() => void choose()}
+								onClone={cloneUrl}
+								disabled={!connected}
+							/>
+						)
+						: link === "opening"
+						? (
+							<p role="status" className="grid min-h-full place-items-center px-5 py-10 text-center text-sm text-muted-foreground">
+								Opening the linked channel…
+							</p>
+						)
+						: page === "dashboard"
+						? (
+							<Dashboard
+								key={current.id}
+								project={current}
+								repos={repos}
+								channels={visible}
+								user={hello.user}
+								people={people}
+								presence={presence[current.id]}
+								attention={attention}
+								local={local}
+								connected={connected}
+								onSetup={!local && current.repo ? () => startSetup(current) : undefined}
+								onInit={() => init(current.path, current.empty)}
+								onProject={chooseProject}
+								onRemove={removeRepo}
+								onOpen={hosted ? undefined : () => void choose()}
+								onClone={hosted ? undefined : cloneUrl}
+								onChannel={select}
+								onCreate={(text, onCreated, cloud, items, pick) => create(text, onCreated, current, cloud, items, pick)}
+								onProviders={hosted ? undefined : () => setSettings("providers")}
+								team={teamModels}
+								cloud={local && !!current.repo && !!compute?.enabled}
+							/>
+						)
+						: page === "issues" || page === "prs"
+						? (
+							<Github
+								key={`${current.id}:${page}`}
+								kind={page}
+								target={githubTarget}
+								onClearTarget={() => setGithubTarget(undefined)}
+								project={current}
+								localHost={hello.host}
+								user={hello.user}
+								connected={connected}
+								onCreate={creatable
+									? (text, items, onCreated) => create(text, onCreated, current, false, items)
+									: undefined}
+								onOpenChannel={select}
+							/>
+						)
+						: channel
+						? (
+							<Channel
+								key={`${channel.id}:${selectedChat?.channel === channel.id ? selectedChat.chat : 1}`}
+								chat={selectedChat?.channel === channel.id ? selectedChat.chat : 1}
+								channel={channel}
+								channels={channels}
+								user={hello.user}
+								remote={channel.host !== hello.host}
+								seen={seen(channel)}
+								draft={draft}
+								onDraftLoaded={() => setDraft(undefined)}
+								onProviders={hosted ? undefined : () => setSettings("providers")}
+								onOpen={select}
+							/>
+						)
+						: (
+							<div className="flex min-h-full flex-col items-center justify-center gap-4 px-5 py-10 text-center">
+								<IconHash className="size-6 text-muted-foreground" aria-hidden />
+								<h1 className="text-base font-medium" role={link && "alert"}>
+									{link === "invalid"
+										? "This channel link isn't valid"
+										: link
+										? "This channel isn't available"
+										: allProjects
+										? "Choose a channel from any project"
+										: `Choose a channel in ${current.label}`}
+								</h1>
+								{link && (
+									<p className="max-w-[34rem] text-sm text-muted-foreground">
+										{link === "invalid"
+											? "It's cut short or names more than one channel. Ask whoever sent it for the whole link, or choose a"
+											: "It was deleted, or it isn't shared with your account. Choose another"}{" "}
+										channel{startable && ", or start a new one"}.
+									</p>
+								)}
+								{modelless && (
+									<p role="status" className="max-w-[34rem] text-sm text-muted-foreground">
+										{NO_TEAM_MODEL} New channels can't start until they are, and you can still chat in
+										existing ones.
+									</p>
+								)}
+								{allProjects && (
+									<p className="text-sm text-muted-foreground">
+										Use + beside a project to start a new channel.
+									</p>
+								)}
+								{!allProjects && !local && (
+									<p className="max-w-[34rem] text-sm text-muted-foreground">
+										{current.label} isn't on {here} yet. {current.repo
+											? "Set it up to start channels here."
+											: `Open a checkout of it on ${here} to start channels here.`}
+									</p>
+								)}
+								{!allProjects && needsGit && (
+									<div className="w-full max-w-[34rem]">
+										<InitGit
+											name={current.label}
+											empty={current.empty}
+											ignored={current.ignored}
+											disabled={!connected}
+											path={current.path}
+											onInit={() => init(current.path, current.empty)}
+										/>
+									</div>
+								)}
+								{!allProjects && creatable && (
+									<div className="flex gap-2">
+										{local
+											? (
+												<Button
+													disabled={!startable}
+													onClick={() => void create()}
+												>
+													<IconPlus aria-hidden />New channel
+												</Button>
+											)
+											: (
+												<Button
+													disabled={!connected}
+													onClick={() => startSetup(current)}
+												>
+													Set up on {here}
+												</Button>
+											)}
+									</div>
+								)}
+							</div>
+						)}
+				</Main>
+				{page === "channels" && channel && <ChannelDetails channel={channel} user={hello.user} chat={selectedChat?.channel === channel.id ? selectedChat.chat : 1} />}
+			</Layout>
+			<Palette
+				channels={channels}
+				projects={available}
+				host={hello.host}
+				project={current?.id}
+				github={linked}
+				attention={attention}
+				onChannel={select}
+				onCreate={current && creatable && startable
+					? { name: current.label, run: () => void create() }
+					: undefined}
+				onTeam={hosted ? undefined : () => {
+					// Settings sections hold unsaved input, so an open dialog must not be remounted.
+					setSettings((open) => open || "team");
+					window.dispatchEvent(new Event("ace:team"));
+				}}
+			/>
+			{folders.palette}
+			{setup && (
+				<SetupProject
+					project={setup.project}
+					opened={opened || []}
+					starting={!!setup.start}
+					onSetup={finishSetup}
+					onClose={() => setSetup(undefined)}
+				/>
+			)}
+			{renaming && (
+				<Rename
+					name={renaming.name}
+					title="Rename channel"
+					label="Channel name"
+					description="Use lowercase letters, numbers, and hyphens, up to 63 characters."
+					maxLength={63}
+					pattern="[a-z0-9][a-z0-9\-]{0,62}"
+					required
+					onSave={rename}
+					onCancel={() => setRenaming(undefined)}
+				/>
+			)}
+			{sharing && current && (
+				<ShareProject
+					project={current.id}
+					name={label(current, hello.host)}
+					user={hello.user}
+					channels={visible}
+					onClose={() => setSharing(false)}
+				/>
+			)}
+			{removing && (
+				<RemoveProject
+					name={label(removing, hello.host)}
+					path={removing.path}
+					channels={held(removing)}
+					onRemove={async (ask) => {
+						setAskRemove(ask);
+						await forget(removing);
+						setRemoving(undefined);
+					}}
+					onCancel={() => setRemoving(undefined)}
+				/>
+			)}
+			{archiving && (
+				<ArchiveChannel
+					name={archiving.name}
+					commands={archiving.commands}
+					onArchive={() => {
+						setArchiving(undefined);
+						void archived(archiving.id, archiving.name);
+					}}
+					onCancel={() => setArchiving(undefined)}
+				/>
+			)}
+			{deleting && (
+				<DeleteChannel
+					name={deleting.name}
+					onDelete={async () => {
+						await retire({ op: "delete", channel: deleting.id }, deleting.name);
+						setDeleting(undefined);
+					}}
+					onCancel={() => setDeleting(undefined)}
+				/>
+			)}
+			{moving && (
+				<MoveChannel
+					name={moving.item.name}
+					place={moving.target.place}
+					label={moving.target.label}
+					onMove={() => {
+						setMoving(undefined);
+						void move(moving.item, moving.target);
+					}}
+					onCancel={() => setMoving(undefined)}
+				/>
+			)}
+			{settings && (
+				<Settings
+					key={String(settings)}
+					initialSection={settings === true ? undefined : settings}
+					onClose={() => setSettings(false)}
+				/>
+			)}
+			{welcome && (
+				<Welcome
+					github={hello.github}
+					onClose={() => setOffered(true)}
+				/>
+			)}
+			{!hosted && directoryDialog && (
+				<CreateDirectory
+					onAdd={() => {
+						setDirectoryDialog(false);
+						setTeammate(true);
+					}}
+					onClose={() => setDirectoryDialog(false)}
+				/>
+			)}
+			{!hosted && teammate && <AddTeammate onClose={() => setTeammate(false)} />}
+			{!hosted && teaming && (
+				<TeamSetup
+					key={typeof teaming === "object" ? teaming.url : String(teaming)}
+					github={hello.github}
+					invite={typeof teaming === "object" ? teaming : undefined}
+					inviting={teaming === "inviting"}
+					onClose={() => {
+						setOffered(true);
+						setTeaming(false);
+						if (returning) setSettings(returning);
 					}}
 				/>
-				{folders.palette}
-				{setup && (
-					<SetupProject
-						project={setup.project}
-						opened={opened || []}
-						starting={!!setup.start}
-						onSetup={finishSetup}
-						onClose={() => setSetup(undefined)}
-					/>
-				)}
-				{renaming && (
-					<Rename
-						open
-						name={renaming.name}
-						title="Rename channel"
-						label="Channel name"
-						description="Use lowercase letters, numbers, and hyphens, up to 63 characters."
-						maxLength={63}
-						pattern="[a-z0-9][a-z0-9\-]{0,62}"
-						required
-						onSave={rename}
-						onCancel={() => setRenaming(undefined)}
-					/>
-				)}
-				{sharing && current && (
-					<ShareProject
-						project={current.id}
-						name={label(current, hello.host)}
-						user={hello.user}
-						channels={visible}
-						onClose={() => setSharing(false)}
-					/>
-				)}
-				{removing && (
-					<RemoveProject
-						name={label(removing, hello.host)}
-						path={removing.path}
-						channels={held(removing)}
-						onRemove={async (ask) => {
-							setAskRemove(ask);
-							await forget(removing);
-							setRemoving(undefined);
-						}}
-						onCancel={() => setRemoving(undefined)}
-					/>
-				)}
-				{archiving && (
-					<ArchiveChannel
-						name={archiving.name}
-						commands={archiving.commands}
-						onArchive={() => {
-							setArchiving(undefined);
-							void archived(archiving.id, archiving.name);
-						}}
-						onCancel={() => setArchiving(undefined)}
-					/>
-				)}
-				{deleting && (
-					<DeleteChannel
-						name={deleting.name}
-						onDelete={async () => {
-							await retire({ op: "delete", channel: deleting.id }, deleting.name);
-							setDeleting(undefined);
-						}}
-						onCancel={() => setDeleting(undefined)}
-					/>
-				)}
-				{moving && (
-					<MoveChannel
-						name={moving.item.name}
-						place={moving.target.place}
-						label={moving.target.label}
-						onMove={() => {
-							setMoving(undefined);
-							void move(moving.item, moving.target);
-						}}
-						onCancel={() => setMoving(undefined)}
-					/>
-				)}
-				{settings && (
-					<Settings
-						key={String(settings)}
-						initialSection={settings === true ? undefined : settings}
-						onClose={() => setSettings(false)}
-					/>
-				)}
-				{welcome && (
-					<Welcome
-						github={hello.github}
-						onClose={() => setOffered(true)}
-					/>
-				)}
-				{!hosted && directoryDialog && (
-					<CreateDirectory
-						onAdd={() => {
-							setDirectoryDialog(false);
-							setTeammate(true);
-						}}
-						onClose={() => setDirectoryDialog(false)}
-					/>
-				)}
-				{!hosted && teammate && <AddTeammate onClose={() => setTeammate(false)} />}
-				{!hosted && teaming && (
-					<TeamSetup
-						key={typeof teaming === "object" ? teaming.url : String(teaming)}
-						github={hello.github}
-						invite={typeof teaming === "object" ? teaming : undefined}
-						inviting={teaming === "inviting"}
-						onClose={() => {
-							setOffered(true);
-							setTeaming(false);
-							if (returning) setSettings(returning);
-						}}
-					/>
-				)}
-				{!hosted && <TeamAsks />}
-				{desktop && <UpdateNotice onOpen={() => window.dispatchEvent(new Event("ace:updates"))} />}
-				<Toaster />
-			</TooltipProvider>
+			)}
+			{!hosted && <TeamAsks />}
+			{desktop && <UpdateNotice onOpen={() => window.dispatchEvent(new Event("ace:updates"))} />}
+			<Toaster />
 		</ThemeProvider>
 	);
 }

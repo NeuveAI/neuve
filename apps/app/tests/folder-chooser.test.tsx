@@ -3,6 +3,7 @@
 // changes nothing, and Escape in the list must not close the settings or clone form behind it.
 import { afterEach, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { pageGlobals } from "./page-globals";
 
 import type { FolderListing } from "@ace/host/protocol";
 
@@ -17,18 +18,12 @@ Object.assign(globalThis, {
 	requestAnimationFrame: (callback: () => void) => setTimeout(callback, 0),
 	cancelAnimationFrame: (id: number) => clearTimeout(id),
 	matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
-	ResizeObserver: class {
-		observe() {}
-		unobserve() {}
-		disconnect() {}
-	},
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
-Object.assign(window, { matchMedia: globalThis.matchMedia, ResizeObserver: globalThis.ResizeObserver });
+Object.assign(window, { matchMedia: globalThis.matchMedia });
 Object.assign(window.Element.prototype, { scrollTo() {}, scrollIntoView() {} });
-for (const name of ["customElements", "HTMLElement", "HTMLInputElement", "Element", "Node", "NodeFilter", "Text", "Event", "KeyboardEvent", "MutationObserver"]) {
-	Object.assign(globalThis, { [name]: window[name as keyof typeof window] });
-}
+pageGlobals(window);
+Object.assign(globalThis, { customElements: window.customElements });
 
 const HOME = "/Users/ana";
 const tree: Record<string, string[]> = {

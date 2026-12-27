@@ -370,7 +370,7 @@ export const TouchPalette: Story = {
 /** The rename field as a finger meets it. */
 export const TouchRename: Story = {
   render: () => (
-    <Rename open name="port" onSave={() => {}} onCancel={() => {}} />
+    <Rename name="port" onSave={() => {}} onCancel={() => {}} />
   ),
   play: async () => {
     await reaches(() => [screen.getByLabelText("Tab name")])

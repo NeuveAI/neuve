@@ -1,11 +1,4 @@
-import {
-	type ComponentPropsWithRef,
-	type FocusEvent,
-	type KeyboardEvent,
-	type PointerEvent,
-	type ReactNode,
-	useRef,
-} from "react";
+import type { ComponentPropsWithRef, ReactNode } from "react";
 import * as format from "../../lib/format";
 
 import { Avatar, AvatarFallback, AvatarImage } from "../../ui/avatar";
@@ -28,7 +21,7 @@ type Props = Omit<ComponentPropsWithRef<"button">, "children"> & {
 	/** Alignment for the dropdown content. */
 	align?: "start" | "center" | "end";
 	/** Side for the dropdown content. */
-	side?: "top" | "right" | "bottom" | "left" | "inline-start" | "inline-end";
+	side?: "top" | "right" | "bottom" | "left";
 	/** Fires when the GitHub profile item is selected. */
 	onProfile?: () => void;
 	/** Fires when the Settings item is selected. */
@@ -57,37 +50,12 @@ function UserMenu({
 	children,
 	className,
 	"aria-label": label = "Open account menu",
-	onFocusCapture,
-	onKeyDownCapture,
-	onPointerDownCapture,
 	ref,
 	...rest
 }: Props) {
-	let pointer = useRef(false);
 	let profile = onProfile || (handle
 		? () => window.open(`https://github.com/${handle}`, "_blank", "noopener,noreferrer")
 		: undefined);
-
-	function enter(event: FocusEvent<HTMLButtonElement>) {
-		if (event.currentTarget.matches(":focus-visible")) pointer.current = false;
-		onFocusCapture?.(event);
-	}
-
-	function press(event: PointerEvent<HTMLButtonElement>) {
-		pointer.current = true;
-		onPointerDownCapture?.(event);
-	}
-
-	function key(event: KeyboardEvent<HTMLButtonElement>) {
-		pointer.current = false;
-		onKeyDownCapture?.(event);
-	}
-
-	function focus() {
-		let restore = !pointer.current;
-		pointer.current = false;
-		return restore;
-	}
 
 	return (
 		<DropdownMenu>
@@ -96,13 +64,10 @@ function UserMenu({
 				aria-label={label}
 				className={cn(
 					"group flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full select-none",
-					"transition-[scale] duration-150 ease-out will-change-transform active:scale-[0.96] data-[popup-open]:scale-[0.98] motion-reduce:scale-100 motion-reduce:transition-none",
+					"transition-[scale] duration-150 ease-out will-change-transform active:scale-[0.96] data-open:scale-[0.98] motion-reduce:scale-100 motion-reduce:transition-none",
 					"-outline-offset-2",
 					className,
 				)}
-				onFocusCapture={enter}
-				onKeyDownCapture={key}
-				onPointerDownCapture={press}
 				{...rest}
 			>
 				<Avatar>
@@ -115,7 +80,6 @@ function UserMenu({
 				side={side}
 				sideOffset={8}
 				className="inline-[max-content] max-inline-[calc(100vw-1rem)]"
-				finalFocus={focus}
 			>
 				<DropdownMenuGroup>
 					{handle !== null && <DropdownMenuItem onClick={profile} disabled={!profile}>GitHub profile</DropdownMenuItem>}

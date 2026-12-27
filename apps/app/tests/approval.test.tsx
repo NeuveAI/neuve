@@ -1,5 +1,6 @@
 import { expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { pageGlobals } from "./page-globals";
 
 import type { ApprovalAsked, ApprovalFileChange, ApprovalPath, ApprovalRequest } from "@ace/channel/protocol";
 
@@ -28,6 +29,7 @@ mock.module("../src/host", () => ({
 	onOpen: () => () => {},
 }));
 
+pageGlobals(window);
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { renderToStaticMarkup } = await import("react-dom/server");

@@ -236,7 +236,7 @@ export function useModelChoice(
 			toast.error("Could not change the model", {
 				description: message,
 				...(onProviders && /provider key/i.test(message)
-					? { action: { label: "Providers", onClick: onProviders } }
+					? { action: { label: "Providers", onAction: onProviders } }
 					: {}),
 			});
 		} finally {

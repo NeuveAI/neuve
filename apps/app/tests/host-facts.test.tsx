@@ -1,6 +1,7 @@
 import { expect, mock, test } from "bun:test";
 import { createStore, Provider } from "jotai";
 import { JSDOM } from "jsdom";
+import { pageGlobals } from "./page-globals";
 
 const { window } = new JSDOM("<!doctype html><body></body>");
 Object.assign(globalThis, { window, document: window.document, navigator: window.navigator, IS_REACT_ACT_ENVIRONMENT: true });
@@ -19,6 +20,7 @@ const tell = (change: Partial<typeof host>) => {
 	for (const listener of listeners) listener();
 };
 mock.module("../src/host", () => ({ host }));
+pageGlobals(window);
 const { act, useLayoutEffect } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { peopleFact, statusFact, useHostFact } = await import("../src/host-facts");

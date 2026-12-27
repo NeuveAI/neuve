@@ -1,8 +1,8 @@
 import type { ComponentType } from "react";
-import { Toolbar } from "@base-ui/react/toolbar";
+import { Toolbar, ToolbarButton as ToolbarButtonPrimitive, ToolbarGroup, ToolbarSeparator } from "@ui-sdk/react/toolbar";
 import { Button } from "../../ui/button";
 import { cn } from "../../lib/utils";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
 import {
 	IconAttachMicro as AttachIcon,
 	IconBoldMicro as BoldIcon,
@@ -99,7 +99,7 @@ function ToolbarButton(
 		<Tooltip>
 			<TooltipTrigger
 				render={
-					<Toolbar.Button
+					<ToolbarButtonPrimitive
 						aria-label={label}
 						aria-keyshortcuts={keys && `${MAC ? "Meta" : "Control"}+${keys.replaceAll("-", "+")}`}
 						render={
@@ -135,37 +135,35 @@ function ToolbarButton(
 
 function ComposerToolbar({ className, disabled, value, onAction }: Props) {
 	return (
-		<TooltipProvider>
-			<div
-				data-axis="x"
-				className={cn(
-					"scroll-fade scrollbar-none w-full min-w-0 py-0.5 -my-0.5 [--focus-offset:-2px]",
-					className,
-				)}
+		<div
+			data-axis="x"
+			className={cn(
+				"scroll-fade scrollbar-none w-full min-w-0 py-0.5 -my-0.5 [--focus-offset:-2px]",
+				className,
+			)}
+		>
+			<Toolbar
+				aria-label="Composer tools"
+				className="flex w-max flex-none flex-nowrap items-center gap-0.5"
 			>
-				<Toolbar.Root
-					aria-label="Composer tools"
-					className="flex w-max flex-none flex-nowrap items-center gap-0.5"
-				>
-					{GROUPS.map((group, i) => (
-						<Toolbar.Group key={group[0]!.action} className="flex shrink-0 items-center gap-0.5">
-							{group.map((item) => (
-								<ToolbarButton
-									key={item.action}
-									{...item}
-									active={value?.[item.action]}
-									disabled={disabled?.[item.action]}
-									onAction={onAction}
-								/>
-							))}
-							{i < GROUPS.length - 1 && (
-								<Toolbar.Separator className="mx-1 h-4 w-px shrink-0 bg-border" />
-							)}
-						</Toolbar.Group>
-					))}
-				</Toolbar.Root>
-			</div>
-		</TooltipProvider>
+				{GROUPS.map((group, i) => (
+					<ToolbarGroup key={group[0]!.action} className="flex shrink-0 items-center gap-0.5">
+						{group.map((item) => (
+							<ToolbarButton
+								key={item.action}
+								{...item}
+								active={value?.[item.action]}
+								disabled={disabled?.[item.action]}
+								onAction={onAction}
+							/>
+						))}
+						{i < GROUPS.length - 1 && (
+							<ToolbarSeparator className="mx-1 h-4 w-px shrink-0 bg-border" />
+						)}
+					</ToolbarGroup>
+				))}
+			</Toolbar>
+		</div>
 	);
 }
 

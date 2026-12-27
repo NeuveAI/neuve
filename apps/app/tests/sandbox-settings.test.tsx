@@ -5,6 +5,7 @@
 // measures both kinds once. Worktrees and sandboxes share one list, so a problem with one must not hide or block the other.
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { pageGlobals } from "./page-globals";
 
 import type {
 	StoredWorktree,
@@ -26,17 +27,11 @@ Object.assign(globalThis, {
 	requestAnimationFrame: (callback: () => void) => setTimeout(callback, 0),
 	cancelAnimationFrame: (id: number) => clearTimeout(id),
 	matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
-	ResizeObserver: class {
-		observe() {}
-		unobserve() {}
-		disconnect() {}
-	},
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
-Object.assign(window, { matchMedia: globalThis.matchMedia, ResizeObserver: globalThis.ResizeObserver });
-for (const name of ["customElements", "HTMLElement", "HTMLInputElement", "HTMLButtonElement", "HTMLFieldSetElement", "Element", "Node", "NodeFilter", "Text", "Event", "KeyboardEvent", "MouseEvent", "MutationObserver"]) {
-	Object.assign(globalThis, { [name]: window[name as keyof typeof window] });
-}
+Object.assign(window, { matchMedia: globalThis.matchMedia });
+pageGlobals(window);
+Object.assign(globalThis, { customElements: window.customElements });
 Object.assign(globalThis, { PointerEvent: window.MouseEvent });
 Object.assign(window, { PointerEvent: window.MouseEvent });
 

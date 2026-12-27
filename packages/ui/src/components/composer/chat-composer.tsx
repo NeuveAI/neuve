@@ -11,11 +11,11 @@ import {
 	useLayoutEffect,
 	useRef,
 } from "react";
-import { Toolbar } from "@base-ui/react/toolbar";
+import { Toolbar, ToolbarButton, ToolbarGroup } from "@ui-sdk/react/toolbar";
 import type { MarkType, Node as ProseMirrorNode, NodeType } from "prosemirror-model";
 import { TextSelection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
-import { toast } from "sonner";
+import { toast } from "@ui-sdk/react/toast";
 
 import { canDictate, useDictation } from "../../hooks/use-dictation";
 import { useDraft, words } from "../../hooks/use-draft";
@@ -36,7 +36,7 @@ import {
 } from "../../ui/dropdown-menu";
 import { type Emoji, EmojiPicker } from "../../ui/emoji-picker";
 import { Popover, PopoverContent } from "../../ui/popover";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
 import { Waveform } from "../../ui/waveform";
 
 import { type Attachment, AttachmentList } from "./attachment-list";
@@ -1291,7 +1291,7 @@ function ComposerMode({ state }: { state: ComposerState }) {
 		<DropdownMenu>
 			<DropdownMenuTrigger
 				render={
-					<Toolbar.Button
+					<ToolbarButton
 						disabled={edit}
 						focusableWhenDisabled={false}
 						render={
@@ -1306,7 +1306,7 @@ function ComposerMode({ state }: { state: ComposerState }) {
 			>
 				<CurrentIcon className="size-3" style={{ color: current?.color }} />
 				{current?.name}
-				<IconChevronDownMicro className="size-3 transition-transform duration-150 motion-reduce:transition-none group-data-[popup-open]/button:scale-y-[-1]" />
+				<IconChevronDownMicro className="size-3 transition-transform duration-150 motion-reduce:transition-none group-data-open/button:scale-y-[-1]" />
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align="start" sideOffset={6}>
 				{modes.map(m => {
@@ -1339,7 +1339,7 @@ function ComposerAgent({ state }: { state: ComposerState }) {
 		<DropdownMenu>
 			<DropdownMenuTrigger
 				render={
-					<Toolbar.Button
+					<ToolbarButton
 						render={
 							<Button
 								variant="ghost"
@@ -1352,7 +1352,7 @@ function ComposerAgent({ state }: { state: ComposerState }) {
 			>
 				<AgentIcon className="size-3" style={{ color: selectedAgent.color }} />
 				<span className="max-w-32 truncate">{selectedAgent.name}</span>
-				<IconChevronDownMicro className="size-3 transition-transform duration-150 motion-reduce:transition-none group-data-[popup-open]/button:scale-y-[-1]" />
+				<IconChevronDownMicro className="size-3 transition-transform duration-150 motion-reduce:transition-none group-data-open/button:scale-y-[-1]" />
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align="start" sideOffset={6} className="inline-auto min-inline-56">
 				{agents?.map((entry, index) => {
@@ -1425,41 +1425,39 @@ function ComposerOptions({ state }: { state: ComposerState }) {
 	} = state;
 	return (
 		<Composer.Start className="min-w-0">
-			<Toolbar.Root
+			<Toolbar
 				aria-label="Composer options"
 				className="flex min-w-0 items-center gap-0.5"
 			>
 				{(showMode || showAgent || showModel) && (
-					<Toolbar.Group className="flex min-w-0 items-center gap-0.5">
+					<ToolbarGroup className="flex min-w-0 items-center gap-0.5">
 						{showMode && <ComposerMode state={state} />}
 						{showAgent && selectedAgent && <ComposerAgent state={state} />}
 						{showModel && <ComposerModel state={state} />}
-					</Toolbar.Group>
+					</ToolbarGroup>
 				)}
 				{terminal
 					? onTerminalExpand && (
-						<TooltipProvider>
-							<Tooltip>
-								<TooltipTrigger
-									render={
-										<Toolbar.Button
-											aria-label="Full terminal"
-											onClick={onTerminalExpand}
-											render={
-												<Button
-													variant="ghost"
-													size="icon-sm"
-													className="text-muted-foreground"
-												/>
-											}
-										/>
-									}
-								>
-									<IconConsoleMicro />
-								</TooltipTrigger>
-								<TooltipContent side="top">Full terminal</TooltipContent>
-							</Tooltip>
-						</TooltipProvider>
+						<Tooltip>
+							<TooltipTrigger
+								render={
+									<ToolbarButton
+										aria-label="Full terminal"
+										onClick={onTerminalExpand}
+										render={
+											<Button
+												variant="ghost"
+												size="icon-sm"
+												className="text-muted-foreground"
+											/>
+										}
+									/>
+								}
+							>
+								<IconConsoleMicro />
+							</TooltipTrigger>
+							<TooltipContent side="top">Full terminal</TooltipContent>
+						</Tooltip>
 					)
 					: recording
 					? (
@@ -1468,12 +1466,12 @@ function ComposerOptions({ state }: { state: ComposerState }) {
 						</div>
 					)
 					: (
-						<TooltipProvider>
+						<>
 							{mic && !voice && (
 								<Tooltip>
 									<TooltipTrigger
 										render={
-											<Toolbar.Button
+											<ToolbarButton
 												aria-label="Record"
 												onClick={record}
 												render={
@@ -1494,7 +1492,7 @@ function ComposerOptions({ state }: { state: ComposerState }) {
 							<Tooltip>
 								<TooltipTrigger
 									render={
-										<Toolbar.Button
+										<ToolbarButton
 											aria-label="Formatting tools"
 											aria-pressed={toolbar}
 											onClick={() => setToolbar(t => !t)}
@@ -1512,9 +1510,9 @@ function ComposerOptions({ state }: { state: ComposerState }) {
 								</TooltipTrigger>
 								<TooltipContent>{toolbar ? "Hide tools" : "Show tools"}</TooltipContent>
 							</Tooltip>
-						</TooltipProvider>
+						</>
 					)}
-			</Toolbar.Root>
+			</Toolbar>
 		</Composer.Start>
 	);
 }
@@ -1562,77 +1560,75 @@ function ComposerButtons({ state }: { state: ComposerState }) {
 		<Composer.End>
 			{/* Above the actions' hover halo, which reaches over it. */}
 			{accessory && <span className="relative z-10 flex">{accessory}</span>}
-			<TooltipProvider>
-				{terminal
-					? (
-						<Composer.Actions
-							primary={
-								<Tooltip>
-									<TooltipTrigger
-										render={
-											<button
-												type="button"
-												aria-label="Run"
-												disabled={!sendable}
-												onClick={send}
-												className={cn(
-													"relative z-10 flex size-7 items-center justify-center rounded-full! contain-content motion-safe:active:scale-[0.96]",
-													"transition-[background-color,color,box-shadow,scale] duration-150 motion-reduce:transition-colors",
-													"bg-foreground text-background",
-												)}
-											/>
-										}
-									>
-										<IconArrowUpMicro className="size-4" />
-									</TooltipTrigger>
-									<TooltipContent>{tip}</TooltipContent>
-								</Tooltip>
-							}
-							secondary={stop
-								? (
-									<Tooltip>
-										<TooltipTrigger render={<Stop onClick={onStop} />} />
-										<TooltipContent>Stop response</TooltipContent>
-									</Tooltip>
-								)
-								: (
-									<Tooltip>
-										<TooltipTrigger
-											render={<Cancel aria-label="Exit terminal" onClick={exit} />}
+			{terminal
+				? (
+					<Composer.Actions
+						primary={
+							<Tooltip>
+								<TooltipTrigger
+									render={
+										<button
+											type="button"
+											aria-label="Run"
+											disabled={!sendable}
+											onClick={send}
+											className={cn(
+												"relative z-10 flex size-7 items-center justify-center rounded-full! contain-content motion-safe:active:scale-[0.96]",
+												"transition-[background-color,color,box-shadow,scale] duration-150 motion-reduce:transition-colors",
+												"bg-foreground text-background",
+											)}
 										/>
-										<TooltipContent>Exit terminal</TooltipContent>
-									</Tooltip>
-								)}
-						/>
-					)
-					: (
-						<Composer.Actions
-							primary={
+									}
+								>
+									<IconArrowUpMicro className="size-4" />
+								</TooltipTrigger>
+								<TooltipContent>{tip}</TooltipContent>
+							</Tooltip>
+						}
+						secondary={stop
+							? (
+								<Tooltip>
+									<TooltipTrigger render={<Stop onClick={onStop} />} />
+									<TooltipContent>Stop response</TooltipContent>
+								</Tooltip>
+							)
+							: (
 								<Tooltip>
 									<TooltipTrigger
-										render={<ComposerSend state={state} />}
+										render={<Cancel aria-label="Exit terminal" onClick={exit} />}
 									/>
-									<TooltipContent>{tip}</TooltipContent>
+									<TooltipContent>Exit terminal</TooltipContent>
 								</Tooltip>
-							}
-							secondary={edit
-								? (
-									<Tooltip>
-										<TooltipTrigger render={<Cancel onClick={cancel} />} />
-										<TooltipContent>Cancel edit</TooltipContent>
-									</Tooltip>
-								)
-								: stop
-								? (
-									<Tooltip>
-										<TooltipTrigger render={<Stop onClick={onStop} />} />
-										<TooltipContent>Stop response</TooltipContent>
-									</Tooltip>
-								)
-								: undefined}
-						/>
-					)}
-			</TooltipProvider>
+							)}
+					/>
+				)
+				: (
+					<Composer.Actions
+						primary={
+							<Tooltip>
+								<TooltipTrigger
+									render={<ComposerSend state={state} />}
+								/>
+								<TooltipContent>{tip}</TooltipContent>
+							</Tooltip>
+						}
+						secondary={edit
+							? (
+								<Tooltip>
+									<TooltipTrigger render={<Cancel onClick={cancel} />} />
+									<TooltipContent>Cancel edit</TooltipContent>
+								</Tooltip>
+							)
+							: stop
+							? (
+								<Tooltip>
+									<TooltipTrigger render={<Stop onClick={onStop} />} />
+									<TooltipContent>Stop response</TooltipContent>
+								</Tooltip>
+							)
+							: undefined}
+					/>
+				)}
 		</Composer.End>
 	);
 }
@@ -1640,14 +1636,17 @@ function ComposerButtons({ state }: { state: ComposerState }) {
 function ComposerLink({ state }: { state: ComposerState }) {
 	let { link, closeLink, setLinkState, saveLink, removeLink } = state;
 	return (
-		<Popover open={link.open} onOpenChange={(open) => !open && closeLink()}>
+		<Popover
+			open={link.open}
+			// Focus can leave for the command palette and come back, and what is typed here must still be there.
+			onOpenChange={(open, { reason }) => open || reason === "focus-out" || closeLink()}
+		>
 			<PopoverContent
 				anchor={link.anchor || undefined}
 				side="bottom"
 				align="start"
 				sideOffset={6}
 				className="w-80 p-3"
-				finalFocus={false}
 			>
 				<div className="flex flex-col gap-3">
 					<label className="flex flex-col gap-1">
@@ -1726,9 +1725,8 @@ function ComposerEmoji({ state }: { state: ComposerState }) {
 				side="bottom"
 				align="start"
 				sideOffset={6}
-				className="overflow-hidden p-0"
-				initialFocus={false}
-				finalFocus={false}
+				className="flex max-h-(--available-height) flex-col overflow-hidden p-0"
+				initialFocus="none"
 			>
 				<EmojiPicker onSelect={insertEmoji} />
 			</PopoverContent>
