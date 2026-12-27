@@ -263,8 +263,9 @@ test("pipeline negation preserves test operators and literal arguments", () => {
 	const policy: ChannelPermissions = { ...none, mode: "ask", allow: ["echo ok"] };
 	for (const source of ["if ! [[ ! -e marker ]]; then echo ok; fi", "echo ok; ! [[ ! -e marker ]]"])
 		expect(commandDecision(source, policy, false), source).toBe("allow");
-	const nested = "echo $(if [[ ! -e file ]]; then test ! -e marker; fi)";
-	expect(commandDecision(nested, { ...none, ask: ["test ! -e marker"] }, false)).toBe("ask");
+	for (const nested of ["echo $(if [[ ! -e file ]]; then test ! -e marker; fi)",
+		'echo $(if [[ "$a" != "$b" ]]; then test ! -e marker; fi)'])
+		expect(commandDecision(nested, { ...none, ask: ["test ! -e marker"] }, false), nested).toBe("ask");
 	const timed = "if ! time ! test ! -e marker; then echo ok; fi";
 	expect(commandDecision(timed, { ...none, ask: ["test ! -e marker"] }, false)).toBe("ask");
 	for (const heredoc of ["cat <<'!'\n!\n", "cat <<-'!'\n\t!\n", "cat <<'A ! B'\nA ! B\n"]) {

@@ -349,7 +349,7 @@ function* shellNodes(ast: Program, text: string) {
  */
 function parseShell(text: string) {
 	if (text.includes("\0")) throw new Error("Shell commands cannot contain NUL.");
-	let probe = text.replaceAll("!", "\0");
+	let probe = text.replace(/(?<=[^ \t\n](?:[ \t]|\\\n)+)!(?=[ \t\n]|$)/g, "\0");
 	while (probe.includes("\0")) {
 		const args = new Set<number>();
 		const sample = probe.replaceAll("\0", "-n");
@@ -366,8 +366,7 @@ function parseShell(text: string) {
 		if (next === probe) break;
 		probe = next;
 	}
-	const source = text.replace(/(?<=[ \t]|\\\n)!(?=[ \t\n]|$)/g, (_, at: number) => probe[at]!);
-	return parse(source, { dialect: "bash" }).ast;
+	return parse(probe, { dialect: "bash" }).ast;
 }
 
 /** Inspect without shell expansion or execution. Call onUnreadableAsk only when unreadable text is the sole reason to ask. */
