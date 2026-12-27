@@ -7,11 +7,12 @@ import { CompactionTask, defineExtension, GenerationTask, hook, ROOT_CONVERSATIO
 import { emptyRouting, endpointRef, type Endpoint, type RoutingConfig } from "@neuve/runtime/routing";
 import { AccountStatus } from "@neuve/runtime/status";
 
-import { AuxiliaryUsageEntry, caption, CaptionsDoc, isStale, recordAuxiliary } from "../src/captions";
+import { AuxiliaryUsageEntry, caption, CaptionsDoc, isStale, recordAuxiliary, segments } from "../src/captions";
 import type { Channel } from "../src/channel";
 import { parseFrame } from "../src/frame";
 import { ModelSettings } from "../src/model-settings";
 import { choose } from "../src/models";
+import { CANVAS_MOVED_ON } from "../src/protocol";
 import { Fixture, MODEL, OWNER } from "./helpers";
 
 let fixture: Fixture | undefined;
@@ -908,6 +909,19 @@ test("storage decisions stay out of automatic captions and recaps without silenc
 	expect(prompts.join(" ")).toContain("README.md");
 	expect(prompts.join(" ")).not.toContain("manage_storage");
 	expect(prompts.join(" ")).not.toContain("/private/lanes");
+});
+
+test("captions describe a stale canvas write as a read and keep the recorded edit", () => {
+	const edit = { id: "queue", source: "replacement", change: { text: "Showed the floor" } };
+	const retry = { ...edit, version: "current" };
+	const [segment] = segments([
+		{ role: "user", content: "Show the floor", timestamp: 0 },
+		fauxAssistantMessage(fauxToolCall("live_canvas", edit, { id: "stale" })),
+		{ role: "toolResult", toolCallId: "stale", toolName: "live_canvas", content: [{ type: "text", text: `${CANVAS_MOVED_ON}\n{"version":"current"}` }], isError: false, timestamp: 1 },
+		fauxAssistantMessage(fauxToolCall("live_canvas", retry, { id: "retry" })),
+		{ role: "toolResult", toolCallId: "retry", toolName: "live_canvas", content: [{ type: "text", text: '{"version":"next"}' }], isError: false, timestamp: 2 },
+	], false);
+	expect(segment!.groups.flatMap(group => group.calls.map(call => call.args))).toEqual([{ read: "the current interface" }, retry]);
 });
 
 test("a failed running caption still counts toward the next doubling and the group gets one final attempt", () => {

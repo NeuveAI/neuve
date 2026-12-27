@@ -15,7 +15,7 @@ import { auxiliaryOutputTokens } from "@neuve/runtime/routing";
 import type { StoredDecision } from "./model-settings";
 import { unsent } from "./native-usage";
 
-import type { ModelRef } from "./protocol";
+import { CANVAS_MOVED_ON, CANVAS_TOOL, type ModelRef } from "./protocol";
 
 type Summary = { calls: string[]; text: string; attemptedCalls?: string[] };
 
@@ -102,6 +102,7 @@ export function segments(messages: readonly Message[], running: boolean): Segmen
 		if (message.role === "toolResult") {
 			const call = calls.get(message.toolCallId);
 			if (call) call.status = message.isError ? "failed" : "completed";
+			if (call?.name === CANVAS_TOOL && plain(message).startsWith(CANVAS_MOVED_ON)) call.args = { read: "the current interface" };
 			continue;
 		}
 		if (message.role !== "assistant" || !segment) continue;

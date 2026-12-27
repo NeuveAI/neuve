@@ -61,6 +61,7 @@ The feature files use the [product vocabulary](../../vocabulary.md)'s terms. The
 | Reviews list | The desk's first page | Nothing |
 | Follow-on run | The run that takes up what a cut-off left | Nothing |
 | Path scope, channel | A plan's part with its own implementer; where Ace's chats live | Used in the text of other entries, with no entries of their own |
+| Live canvas | The interface an agent builds beside a chat, named by its own title on screen | Nothing |
 | Hosted workspace | The [hosted workspace guide](../../docs/hosted-workspace.md) | The Sandbox entry covers where tools run |
 | Agent session | What proof, vents and commits are tied to | Nothing |
 | Chat, review card | What a person and an agent write in, inside a thread; the card a review shows as in a chat | "Chat" is used in many entries, with no entry of its own |

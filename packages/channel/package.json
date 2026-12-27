@@ -28,6 +28,10 @@
 			"types": "./.types/src/native-usage.d.ts",
 			"default": "./src/native-usage.ts"
 		},
+		"./panel-change": {
+			"types": "./.types/src/panel-change.d.ts",
+			"default": "./src/panel-change.ts"
+		},
 		"./protocol": {
 			"types": "./.types/src/protocol.d.ts",
 			"default": "./src/protocol.ts"

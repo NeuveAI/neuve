@@ -18,7 +18,8 @@ import {
 
 import { utf8 } from "./bytes";
 import { MetadataDoc } from "./metadata";
-import { type AgentRole, type Image, MAX_IMAGES, PERSON_LABEL, type TextFile } from "./protocol";
+import { type AgentRole, type Image, isAgent, MAX_IMAGES, PERSON_LABEL, type TextFile } from "./protocol";
+export { isAgent };
 
 /** A human message that did not invoke an agent. */
 export const MessageEntry = defineEntry<{ author: string; text: string }>("ace.message");
@@ -49,11 +50,6 @@ const AUTHOR = /^[A-Za-z0-9][A-Za-z0-9._@-]*$/;
 
 export function isAuthor(value: string): boolean {
 	return AUTHOR.test(value);
-}
-
-/** Subagent tasks and cross-channel messages carry `agent@<chat or channel>` authors. */
-export function isAgent(author: string): boolean {
-	return author.startsWith("agent@");
 }
 
 /** Labels are for display only. Pending input, permissions and replay use the original author. */

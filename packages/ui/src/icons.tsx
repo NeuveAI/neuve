@@ -47,6 +47,7 @@ import {
 	Globe,
 	Hand,
 	Hash,
+	History,
 	Hourglass,
 	House,
 	Image,
@@ -54,6 +55,7 @@ import {
 	Italic,
 	KeyRound,
 	Laptop,
+	LayoutPanelLeft,
 	Link,
 	List,
 	ListChecks,
@@ -81,6 +83,7 @@ import {
 	PinOff,
 	Play,
 	Plus,
+	Redo2,
 	RotateCw,
 	Rows2,
 	Search,
@@ -97,6 +100,7 @@ import {
 	Trash,
 	TriangleAlert,
 	Underline,
+	Undo2,
 	UnfoldVertical,
 	Users,
 	Wrench,
@@ -127,6 +131,7 @@ export const IconBot = outline(Bot);
 export const IconBranch = outline(GitBranch);
 export const IconBraces = outline(Braces);
 export const IconBrain = outline(Brain);
+export const IconCanvas = outline(LayoutPanelLeft);
 export const IconCheck = outline(Check);
 export const IconChecklist = outline(ListChecks);
 export const IconChevronDown = outline(ChevronDown);
@@ -161,6 +166,7 @@ export const IconFork = outline(GitFork);
 export const IconGlobe = outline(Globe);
 export const IconHand = outline(Hand);
 export const IconHash = outline(Hash);
+export const IconHistory = outline(History);
 export const IconHome = outline(House);
 export const IconHourglass = outline(Hourglass);
 export const IconImage = outline(Image);
@@ -187,6 +193,7 @@ export const IconPointer = outline(MousePointer2);
 export const IconPullRequest = outline(GitPullRequest);
 export const IconPullRequestClosed = outline(GitPullRequestClosed);
 export const IconPush = outline(ArrowUpFromLine);
+export const IconRedo = outline(Redo2);
 export const IconReact = outline(FaceSlightlySmilingPlus);
 export const IconReview = outline(MessageSquareDiff);
 export const IconRotate = outline(RotateCw);
@@ -201,6 +208,7 @@ export const IconTasks = outline(ListTodo);
 export const IconTerminal = outline(Terminal);
 export const IconTrash = outline(Trash);
 export const IconTriangleAlert = outline(TriangleAlert);
+export const IconUndo = outline(Undo2);
 export const IconWrench = outline(Wrench);
 export const IconX = outline(X);
 

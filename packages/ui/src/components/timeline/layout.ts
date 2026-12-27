@@ -10,6 +10,7 @@ import {
 	grid as gridBlock,
 	image as imageBlock,
 	type Mention,
+	canvasCard as canvasCardBlock,
 	planCard as planCardBlock,
 	reviewCard as reviewCardBlock,
 	reviewNewCommits as reviewNewCommitsBlock,
@@ -172,6 +173,8 @@ function key(
 			return joinKey("plan", mode, JSON.stringify(chunk.card));
 		case "build-card":
 			return joinKey("build", mode, JSON.stringify(chunk.card));
+		case "canvas-card":
+			return joinKey("canvas", mode, JSON.stringify(chunk.card));
 		case "review-new-commits":
 			return joinKey("reviewnc", mode, chunk.review, chunk.branch, chunk.head, chunk.label);
 		case "review-told":
@@ -238,6 +241,8 @@ function build(
 			return [planCardBlock(chunk.card)];
 		case "build-card":
 			return [buildCardBlock(chunk.card)];
+		case "canvas-card":
+			return [canvasCardBlock(chunk.card)];
 		case "review-new-commits":
 			return [reviewNewCommitsBlock(chunk.review, chunk.branch, chunk.head, chunk.label)];
 		case "review-told":

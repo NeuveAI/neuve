@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 
 import { useLocalAtom } from "../../hooks/use-local-atom";
+import { randomId } from "../../lib/random-id";
 import type { Attachment } from "./attachment-list";
 
 /** Own only the preview URLs created by this composer, for its attachment lifetime. */
@@ -48,11 +49,7 @@ export function useAttachments(
 				preview = url;
 			}
 			return {
-				// randomUUID needs a secure context; a host's own app can be served over plain HTTP.
-				id: Array.from(
-					crypto.getRandomValues(new Uint8Array(12)),
-					(byte) => byte.toString(16).padStart(2, "0"),
-				).join(""),
+				id: randomId(),
 				name: file.name,
 				type: file.type,
 				size: file.size,

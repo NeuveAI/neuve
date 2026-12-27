@@ -138,6 +138,7 @@ export async function serveCodingUi(options: CodingUiOptions): Promise<CodingUi>
 	if (!Number.isInteger(options.port) || options.port < 0 || options.port > 65535) throw new Error("Invalid coding UI port");
 	const directory = await realpath(options.directory);
 	const index = resolve(directory, "index.html");
+	const assets = resolve(directory, "assets");
 	if (!(await stat(index)).isFile()) throw new Error("The Neuve app is not built");
 	const sockets = new Set<ServerWebSocket<Browser>>();
 	let closing = false;
@@ -224,9 +225,13 @@ export async function serveCodingUi(options: CodingUiOptions): Promise<CodingUi>
 			} catch (error) {
 				if (!(error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR"))) throw error;
 			}
-			return new Response(request.method === "HEAD" ? null : Bun.file(file), {
-				headers: { ...HEADERS, "Cache-Control": file === index ? "no-store" : "no-cache", "Content-Type": Bun.file(file).type },
-			});
+			const body = Bun.file(file);
+			const headers = { ...HEADERS, "Cache-Control": file === index ? "no-store" : "no-cache", "Content-Type": body.type };
+			// A sandboxed canvas has an opaque origin and loads the built styles and its own classic script.
+			if (/^(?:[\w-]+\.css|canvas-frame-[\w-]+\.js)$/.test(relative(assets, file))) {
+				headers["Cross-Origin-Resource-Policy"] = "cross-origin";
+			}
+			return new Response(request.method === "HEAD" ? null : body, { headers });
 		},
 		websocket: {
 			maxPayloadLength: MAX_MESSAGE,

@@ -4,6 +4,7 @@ import { memo, useEffect, useMemo } from "react";
 import type { PlanComment, PlanCommentsSent, Request } from "@ace/channel/protocol";
 import type { Listing, People } from "@ace/host/protocol";
 import { NOT_ALLOWED_TO_APPROVE, type PlanCommentActions, type PlanSelection, PlanView } from "@ace/ui";
+import { randomId } from "@ace/ui/random-id";
 
 import { useAgentAvatar } from "../agent-avatar";
 import { usePlanReturn } from "../composer-mode";
@@ -205,6 +206,6 @@ function planCommentRequests(
 		edit: (comment, reply, text) => ask({ op: "plan-comment-edit", chat, author, comment, reply, text }),
 		remove: (comment, reply) => ask({ op: "plan-comment-remove", chat, author, comment, reply }),
 		send: () =>
-			host.channel<PlanCommentsSent>(channel, { op: "plan-comments-send", chat, author, plan, requestId: crypto.randomUUID() }),
+			host.channel<PlanCommentsSent>(channel, { op: "plan-comments-send", chat, author, plan, requestId: randomId() }),
 	};
 }

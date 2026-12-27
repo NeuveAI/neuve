@@ -23,6 +23,7 @@ import {
 } from "@ace/channel/protocol";
 import type { Listing } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
+import { randomId } from "@ace/ui/random-id";
 
 import {
 	AGENT_ALIAS,
@@ -259,14 +260,14 @@ export function Composer(
 			setAttached((current) => [
 				...current,
 				...images.map((image, index) => ({
-					id: crypto.randomUUID(),
+					id: randomId(),
 					name: `Image ${index + 1}`,
 					type: image.mimeType,
 					preview: `data:${image.mimeType};base64,${image.data}`,
 				})),
 				...files.map(({ name, text }) => {
 					const file = new File([text], name, { type: "text/plain" });
-					return { id: crypto.randomUUID(), name, type: file.type, size: file.size, file };
+					return { id: randomId(), name, type: file.type, size: file.size, file };
 				}),
 			]);
 		}

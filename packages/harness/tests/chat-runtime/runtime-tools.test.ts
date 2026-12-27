@@ -96,10 +96,11 @@ test("an unattended runtime with its own sandbox is served only the tools that c
   expect(other.systemPrompt).toBe("prompt");
 });
 
-// A runtime may silently lose a channel tool even though Pi registered the checked handler.
+// Why: A runtime may silently lose a channel tool even though Pi registered the checked handler.
 test("channel agent tools reach runtimes with or without their own tools", () => {
   const channelTools = [
     "plan_enter",
+    "live_canvas",
     "agent_start",
     "agent_message",
     "set_agent_model",

@@ -5,6 +5,7 @@
 import { expect, test } from "bun:test";
 
 import { LONG } from "./ace";
+import { makeCanvas } from "./canvas";
 import type { Counts } from "./counter";
 import { type Limit, LIMITS, START_BYTES } from "./limits";
 import type { Page } from "./page";
@@ -98,6 +99,15 @@ describeAce("What Ace's interactions cost", (use, ace) => {
 		await page.press("button", "Split right");
 		await page.find("tab", "Blank");
 		hold({ drag: await repeat(page, (turn) => page.drag("separator", "Resize columns", turn % 2 ? -4 : 4, MOVES)) });
+	}));
+
+	// In a channel of its own, so the pane it opens is not in the counts after it.
+	test("dragging a value in a live canvas", use(async (page) => {
+		await page.press("button", "Channel other");
+		await page.text("Answer 2");
+		await makeCanvas(page, ace());
+		await page.text("50 GB kept free");
+		hold({ canvas: await repeat(page, (turn) => page.drag("slider", "Kept free", turn % 2 ? -4 : 4, MOVES)) });
 	}));
 
 	// Last: the reply it starts streams until Ace stops.
