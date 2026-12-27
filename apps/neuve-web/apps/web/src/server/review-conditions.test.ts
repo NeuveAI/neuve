@@ -27,6 +27,7 @@ import {
   unit,
 } from "../../../../../../packages/harness/tests/publish-sections-fixtures"
 import { envelope } from "../../../../../../packages/records-core/tests/support"
+import type { NotCheckedReason } from "@workspace/ui/neuve/types"
 
 import {
   conditionProofIds,
@@ -372,7 +373,7 @@ test("a review that ends with no batch gives its card the conditions, in either 
       }
     })
   )
-  const reasons = [
+  const reasons: Array<NotCheckedReason> = [
     "incomplete",
     "incomplete",
     "incomplete",
