@@ -494,7 +494,8 @@ export class Virtualizer {
     const code = activeElement.shadowRoot?.activeElement;
     // Without a tabindex, a browser takes the keyboard from code that no longer
     // needs to scroll sideways.
-    if (code instanceof HTMLElement && code.dataset.code != null) {
+    const inCode = code instanceof HTMLElement && code.dataset.code != null;
+    if (inCode) {
       code.tabIndex = 0;
     }
     const near = this.isInstanceVisible(
@@ -502,10 +503,29 @@ export class Virtualizer {
       activeElement.offsetHeight
     );
     return () => {
-      if (!near) {
-        reading?.focus({ preventScroll: true });
-      } else if (code?.isConnected === false) {
-        activeElement.focus({ preventScroll: true });
+      // A file takes the keyboard itself, or leaves it to an element around it.
+      if (near) {
+        if (code?.isConnected === false) {
+          activeElement
+            .closest<HTMLElement>('[tabindex]')
+            ?.focus({ preventScroll: true });
+        }
+        return;
+      }
+      if (reading == null) {
+        return;
+      }
+      const target = reading.closest<HTMLElement>('[tabindex]');
+      // An element around the file takes it only from another file, not from a
+      // control or a comment being written.
+      if (
+        target === reading ||
+        inCode ||
+        activeElement
+          .querySelector(reading.localName)
+          ?.closest('[tabindex]') === activeElement
+      ) {
+        target?.focus({ preventScroll: true });
       }
     };
   }

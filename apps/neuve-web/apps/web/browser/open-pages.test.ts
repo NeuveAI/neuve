@@ -811,6 +811,28 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
       ),
       "Tab after a press between files goes to the files, not the top of the desk"
     ).toBe(true)
+
+    // The pressed file is far away after End, so Tab from it would leave the end.
+    await press("Home", 36)
+    await tab.until(
+      `${TOP} === 0 && ${drawnLine(paths[0], 1)}`,
+      "Home draws the first line again"
+    )
+    await settled(tab, TOP)
+    await pressAt(tab, drawnLine(paths[0], 1), 40, 5)
+    await press("End", 35)
+    await tab.until(
+      drawnLine(paths[1], 1200),
+      "End after a press in the first file draws the last line"
+    )
+    await settled(tab, LEFT)
+    await press("Tab", 9)
+    expect(
+      await tab.evaluate(
+        `${fileCard(paths[1])}.contains(document.activeElement)`
+      ),
+      "Tab after End goes to the file being read, not the one pressed before"
+    ).toBe(true)
   }, 120_000)
 
   // Why: a far line's place is an estimate until the files above it are drawn, so a landing that
@@ -888,6 +910,26 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
     await tab.until(
       `${HOST}?.dataset.layout === "split"`,
       "the file takes the split layout"
+    )
+    await settled(tab, `${DESK}.scrollTop`)
+    // While the tint shows, the landing is over: a redraw must not undo a later Home.
+    await pressAt(tab, PHRASE, 30, 8)
+    await tab.until(TINT, "the landing tints the far line before Home")
+    await press("Home", 36)
+    await tab.until(`${DESK}.scrollTop === 0`, "Home leaves the far line")
+    await resize(1160)
+    await tab.until(
+      `document.querySelector("[data-split-fallback]")`,
+      "Split falls back to Stacked after Home"
+    )
+    expect(
+      await settled(tab, `${DESK}.scrollTop`),
+      "Home stays at the top when Split falls back during the tint"
+    ).toBe(0)
+    await resize(1440)
+    await tab.until(
+      `${HOST}?.dataset.layout === "split"`,
+      "the file returns to the split layout"
     )
     await settled(tab, `${DESK}.scrollTop`)
     await pressAt(tab, PHRASE, 30, 8)

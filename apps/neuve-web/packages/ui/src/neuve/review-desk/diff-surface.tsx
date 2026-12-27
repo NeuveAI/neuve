@@ -622,7 +622,8 @@ export function DiffSurface({
     onCodeWidth,
   ])
 
-  const landingNonce = landing?.nonce
+  // Only a pending landing scrolls: a renderer rebuilt after it arrived leaves the desk where the person moved it.
+  const landingNonce = landing?.arrived ? undefined : landing?.nonce
   const landingRange = landing ? JSON.stringify(landing.range) : ""
   const landingScroll = landing?.scroll
   // Effect: scrolls the scroll container (an external system) once per landing, after the renderer has painted the target rows, then reports when the scroll has arrived.
