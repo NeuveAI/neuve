@@ -505,7 +505,11 @@ export class Virtualizer {
     return () => {
       // A file takes the keyboard itself, or leaves it to an element around it.
       if (near) {
-        if (code?.isConnected === false) {
+        if (
+          inCode &&
+          code?.isConnected === false &&
+          document.activeElement?.contains(activeElement) === true
+        ) {
           activeElement
             .closest<HTMLElement>('[tabindex]')
             ?.focus({ preventScroll: true });
