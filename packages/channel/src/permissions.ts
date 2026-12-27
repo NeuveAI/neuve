@@ -1,4 +1,4 @@
-import { parse, type Assignment, type DeclClause, type Redirect, type SimpleCommand, type TimeClause, type Word, type WordPart } from "@aliou/sh";
+import { parse, type Assignment, type DeclClause, type Program, type Redirect, type SimpleCommand, type TimeClause, type Word, type WordPart } from "@aliou/sh";
 import { homedir } from "node:os";
 import { basename, isAbsolute, normalize, relative, resolve, sep } from "node:path";
 import type { ChannelPermissions } from "./protocol";
@@ -229,7 +229,7 @@ function shellWords(words: Word[], offset: number) {
 			for (const part of parts) {
 				if (part.type === "DblQuoted") add(part.parts, true);
 				else if (part.type === "Literal" || part.type === "SglQuoted") {
-					text += part.value;
+					text += part.value === "\0" ? "!" : part.value;
 					// A bracket or brace can close in a later part of the same word.
 					if (!quoted && part.type === "Literal" && (shellPattern.test(part.value) ||
 						(w.parts.length > 1 && /[\[{]/.test(part.value)))) computed.set(at, Infinity);
@@ -322,6 +322,53 @@ function shellScript(args: string[], first: number, computed: Map<number, number
 	return i < args.length && !computed.has(i) ? i : "unreadable";
 }
 
+function* shellNodes(ast: Program) {
+	const pending: unknown[] = [ast];
+	while (pending.length) {
+		const node = pending.pop();
+		if (!node || typeof node !== "object") continue;
+		for (const value of Object.values(node)) if (value && typeof value === "object") pending.push(value);
+		if ("type" in node) yield node;
+	}
+}
+
+/**
+ * @aliou/sh treats a standalone ! as negation even after the command name.
+ * Probe with -n (a word and a unary test operator) and a parameter label that
+ * survives whitespace normalization. Only the strict parse supplies the rules.
+ */
+function parseShell(text: string) {
+	if (text.includes("\0")) throw new Error("Shell commands cannot contain NUL.");
+	let probe = text.replace(/!(?=[ \t\n)`'"]|$)(?<=(?:[^ \t\n][ \t]|\\\n)[ \t]*!)/g, "\0");
+	let prefix = "__NEUVE_ARG_";
+	while (text.includes(prefix)) prefix += "_";
+	while (probe.includes("\0")) {
+		const args = new Set<string>();
+		const collect = (include: (at: number) => boolean) => {
+			const sample = probe.replaceAll("\0", (_, at: number) =>
+				include(at) ? "-n$" + prefix + at : "-n");
+			const { ast, errors } = parse(sample, { dialect: "bash", recoverErrors: true });
+			if (errors?.length) return false;
+			for (const node of shellNodes(ast)) {
+				if (node.type !== "SimpleCommand") continue;
+				for (const arg of (node as SimpleCommand).words?.slice(1) ?? []) {
+					const [word, label] = arg.parts;
+					if (arg.parts.length === 2 && word?.type === "Literal" && word.value === "-n" && label?.type === "ParamExp")
+						args.add(label.param.value);
+				}
+			}
+			return true;
+		};
+		// Check labels individually only if a uniform probe restores matching delimiters.
+		if (!collect(() => true) && collect(() => false))
+			for (const { index } of probe.matchAll(/\0/g)) collect(at => at === index);
+		const next = probe.replaceAll("\0", (marker, at: number) => args.has(prefix + at) ? marker : "!");
+		if (next === probe) break;
+		probe = next;
+	}
+	return parse(probe, { dialect: "bash" }).ast;
+}
+
 /** Inspect without shell expansion or execution. Call onUnreadableAsk only when unreadable text is the sole reason to ask. */
 export function commandDecision(
 	source: string, rules: ChannelPermissions, coordinator: boolean, workspace?: Workspace, onUnreadableAsk?: () => void,
@@ -339,20 +386,16 @@ export function commandDecision(
 	const configVariable = (word: string) => /^GIT_CONFIG(?:_\w+)?(?:=|$)/.test(word);
 	function inspect(text: string, depth: number): string | undefined {
 		if (depth > 8) return "Too many nested shells. Run the inner commands directly.";
-		const pending: unknown[] = [];
+		let ast: Program;
 		try {
-			pending.push(parse(text, { dialect: "bash" }).ast);
+			ast = parseShell(text);
 		} catch (error) {
 			if (!depth) throw error;
 			unreadable = true;
 			return;
 		}
 		const timed = new Map<number, number>();
-		while (pending.length) {
-			const node = pending.pop();
-			if (!node || typeof node !== "object") continue;
-			for (const value of Object.values(node)) if (value && typeof value === "object") pending.push(value);
-			if (!("type" in node)) continue;
+		for (const node of shellNodes(ast)) {
 			if (node.type === "Redirect" || node.type === "Assignment") allowed = false;
 			if (node.type === "Redirect" && rules.mode === "default") {
 				const { op, target } = node as Redirect;

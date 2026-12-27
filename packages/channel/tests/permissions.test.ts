@@ -245,6 +245,51 @@ test("a literal ! stays with the command for grants and refusals", () => {
 	expect(commandDecision("rm -r ! .git", none, false)).toHaveProperty("deny");
 });
 
+// The parser sees the entire script. Quoted text, nested arguments and errors must keep their own rules.
+test("literal bangs preserve quoted rules and nested command checks", () => {
+	const quoted = 'echo "λ😀 ! b"';
+	const policy: ChannelPermissions = { ...none, mode: "ask", allow: ["echo !", "echo ! !", quoted], deny: ["test ! -e marker"] };
+	for (const source of ["echo ! ! | " + quoted, quoted + " && echo !; (echo !)", "(echo ! )"])
+		expect(commandDecision(source, policy, false), source).toBe("allow");
+	for (const source of ["if ! test ! -e marker; then echo done; fi", "echo $(test ! -e marker)",
+		"echo $(test ! -e marker && echo ! )", 'echo "${foo:-$(test ! -e marker)}"', "bash -c 'test ! -e marker'"])
+		expect(commandDecision(source, policy, false), source).toHaveProperty("deny");
+	for (const source of ["echo $(echo !)", "cat <(echo !)", "cat >(echo !)", "echo `echo !`"])
+		expect(commandDecision(source, { ...previous.permissions, ask: ["echo !"] }, false), source).toBe("ask");
+	expect(commandDecision("echo foo\\ !", { ...none, ask: ["echo foo !"] }, false)).toBe("ask");
+	for (const source of ["echo ! &&", "echo \0"])
+		expect(commandDecision(source, none, false), source).toHaveProperty("deny");
+});
+
+// A leading negation determines how Bash reads a following conditional or timed command.
+test("pipeline negation preserves test operators and literal arguments", () => {
+	const policy: ChannelPermissions = { ...none, mode: "ask", allow: ["echo ok"] };
+	for (const source of ["if ! [[ ! -e marker ]]; then echo ok; fi", "echo ok; ! [[ ! -e marker ]]"])
+		expect(commandDecision(source, policy, false), source).toBe("allow");
+	for (const nested of ["echo $(if [[ ! -e file ]]; then test ! -e marker; fi)",
+		'echo $(if [[ "$a" != "$b" ]]; then test ! -e marker; fi)'])
+		expect(commandDecision(nested, { ...none, ask: ["test ! -e marker"] }, false), nested).toBe("ask");
+	const timed = "if ! time ! test ! -e marker; then echo ok; fi";
+	expect(commandDecision(timed, { ...none, ask: ["test ! -e marker"] }, false)).toBe("ask");
+	for (const heredoc of ["cat <<'!'\n!\n", "cat <<-'!'\n\t!\n", "cat <<'A ! B'\nA ! B\n",
+		"cat <<'A !'\nA !\n", 'cat <<"! A"\n! A\n']) {
+		for (const command of ["echo !", "test ! -e marker"]) {
+			for (const source of [heredoc + command, "(" + command + "; " + heredoc + ")", "(" + heredoc + command + ")"])
+				expect(commandDecision(source, { ...none, ask: [command] }, false), source).toBe("ask");
+		}
+	}
+});
+
+// Expanding heredocs normalize tabs and continuations before parsing command substitutions.
+test("heredoc substitutions still ask for their command after whitespace normalization", () => {
+	for (const command of ["echo !", "test ! -e marker"]) {
+		const policy = { ...previous.permissions, ask: [command] };
+		for (const prefix of ["cat <<-EOF\n\t", "cat <<EOF\nbefore\\\n"])
+			expect(commandDecision(prefix + "$(" + command + ")\nEOF", policy, false)).toBe("ask");
+		expect(commandDecision("cat <<'EOF'\n$(" + command + ")\nEOF", policy, false)).toBe("default");
+	}
+});
+
 test("a pasted command keeps its quotes, and a grant still covers only that command", () => {
 	const quoted = { ...rules, allow: ['echo "a b"'], ask: ['echo "check first"'], deny: ['echo "never"'] };
 	expect(commandDecision('echo "a b"', quoted, false)).toBe("allow");
