@@ -10,10 +10,10 @@ import {
   type Reference,
   type TokenUsage,
 } from "@neuve/records-schema";
-import { blobFolderEntries, blobPath } from "./blobs.ts";
+import { blobFolderEntries, blobPath, layer as blobLayer } from "./blobs.ts";
 import { sha256Hex } from "./canonical.ts";
 import type { StoreLocation } from "./location.ts";
-import { cutoffAt } from "./retention.ts";
+import { cutoffAt, previewFilter } from "./retention.ts";
 
 export interface StoreCheck {
   readonly name: string;
@@ -504,11 +504,14 @@ export const computationStats = (location: StoreLocation) =>
       WHERE a.actor_kind = 'agent' AND (t.turns > 0 OR t.summaries > 0)
       ORDER BY t.tokens_input + t.tokens_cache_creation + t.tokens_cache_read + t.tokens_output DESC, a.alias`;
     const cutoff = cutoffAt(yield* Clock.currentTimeMillis);
+    const filter = yield* previewFilter(cutoff).pipe(
+      Effect.provide(blobLayer(location)),
+    );
     const [due] = yield* sql<{
       blobs: number;
       bytes: number;
     }>`SELECT count(*) AS blobs, coalesce(sum(size), 0) AS bytes FROM blobs
-      WHERE retention = 'raw-capture' AND pruned_at IS NULL AND captured_at < ${cutoff}`;
+      WHERE ${filter.due}`;
     const [tombstones] = yield* sql<{
       blobs: number;
       bytes: number;

@@ -8,9 +8,19 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, test } from "bun:test";
-import { Effect } from "effect";
+import { Duration, Effect, Layer, Option } from "effect";
+import { SqlClient } from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 import { RecordEvent } from "@neuve/records-schema";
-import { Admin, Blobs, Identity, Log, Proofs, mintUlid } from "../src/index.ts";
+import {
+  Admin,
+  Blobs,
+  Identity,
+  Log,
+  Proofs,
+  Retention,
+  mintUlid,
+} from "../src/index.ts";
 import {
   actor,
   freshLocation,
@@ -216,6 +226,86 @@ const history = () => {
   git("checkout", "-q", "main");
   return { repository, a, b, c, s };
 };
+
+// A later observation may produce identical bytes. Each distinct proof gets its full window.
+test("shared proof expires once, 30 days after its last recording, regardless of retries", async () => {
+  const { repository, a, b, c, s } = history();
+  const location = freshLocation();
+  const first = Date.UTC(2026, 9, 1);
+  const day = Duration.toMillis(Duration.days(1));
+  const record = (head: string, mediaType = "text/plain; charset=utf-8") =>
+    Proofs.record({
+      repository,
+      actorId: actor,
+      sessionId: "retention",
+      mask: (text) => text,
+      input: {
+        kind: "test-run",
+        range: `${a}..${head}`,
+        claim: "Build passed",
+        requirement: "Build",
+        mediaType,
+        text: JSON.stringify("x".repeat(Blobs.INLINE_MAX_BYTES)),
+      },
+    });
+  await runOn(
+    location,
+    Effect.gen(function* () {
+      const blobs = yield* Blobs.BlobStore;
+      yield* TestClock.setTime(first);
+      const original = yield* record(b);
+      const { blob: unrelated } = yield* blobs.put({
+        bytes: new TextEncoder().encode("unrelated"),
+        mediaType: "text/plain",
+        retention: "raw-capture",
+      });
+      yield* TestClock.setTime(first + day);
+      const newer = yield* record(c);
+      const { hash, bytes } = newer.artefact;
+      expect(hash).toBe(original.artefact.hash);
+      expect(newer.id).not.toBe(original.id);
+      const boundary = first + 31 * day;
+      yield* TestClock.setTime(boundary);
+      // Older workers select by capture time. Their write must spare only the reused bytes.
+      const sql = yield* SqlClient;
+      const removed =
+        yield* sql`UPDATE blobs SET pruned_at = ${new Date(boundary).toISOString()}, content = NULL
+        WHERE retention = 'raw-capture' AND pruned_at IS NULL AND captured_at < ${Retention.cutoffAt(boundary)}
+        RETURNING hash`;
+      expect(removed).toEqual([{ hash: unrelated.hash }]);
+      expect((yield* record(c)).status).toBe("existing");
+      const preview = yield* Retention.plan;
+      expect(preview.retained).toEqual({ blobs: 1, bytes });
+      expect(preview.due.blobs).toBe(0);
+      expect(preview.byAge.every((band) => band.blobs === 0)).toBe(true);
+      expect((yield* Admin.stats(location)).store.retention.due.blobs).toBe(0);
+      expect(Option.isNone(yield* Retention.wantedPrune)).toBe(true);
+      expect((yield* Retention.prune).pruned.blobs).toBe(0);
+      expect((yield* blobs.get(hash))._tag).toBe("Present");
+      yield* TestClock.setTime(boundary + 1);
+      expect((yield* Retention.plan).due).toMatchObject({ blobs: 1, bytes });
+      expect((yield* Retention.prune).pruned).toMatchObject({
+        blobs: 1,
+        bytes,
+      });
+      expect((yield* blobs.get(hash))._tag).toBe("Pruned");
+      expect((yield* record(c)).status).toBe("existing");
+      expect((yield* blobs.get(hash))._tag).toBe("Pruned");
+      // Reusing the bytes under a different media type is refused by the log.
+      const refused = yield* Effect.result(record(s, "application/json"));
+      expect(refused).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "InvalidEvent" },
+      });
+      expect((yield* blobs.get(hash))._tag).toBe("Pruned");
+      expect(yield* blobs.leftovers).toEqual([]);
+      expect((yield* record(s)).status).toBe("recorded");
+      expect((yield* blobs.get(hash))._tag).toBe("Present");
+    }).pipe(
+      Effect.provide(Layer.merge(Blobs.layer(location), TestClock.layer())),
+    ),
+  );
+});
 
 test("only the requested actors' same-base and in-range proof is listed across channels", async () => {
   const { repository, a, b, c, s } = history();

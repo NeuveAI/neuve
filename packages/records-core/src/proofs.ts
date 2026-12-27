@@ -748,25 +748,24 @@ const storeProof = (
         message: `Not recorded: ${payload.error.issues.map((issue) => issue.message).join("; ")}.`,
       });
     const blobs = yield* BlobStore;
-    const stored = yield* blobs.put({
-      bytes,
-      mediaType,
-      retention: "raw-capture",
-    });
+    const capture = { bytes, mediaType, retention: "raw-capture" as const };
+    const stored = yield* blobs.put({ ...capture, restore: "never" }).pipe(
+      Effect.map(({ blob }) => blob),
+      Effect.catchTag("BlobPruned", ({ hash, prunedAt }) =>
+        Effect.succeed({ hash, prunedAt, retention: capture.retention }),
+      ),
+    );
     const occurredAt = new Date(yield* Clock.currentTimeMillis).toISOString();
     const identity = sha256Hex(
-      canonicalJson({
-        payload: payload.data,
-        range,
-        artefact: stored.blob.hash,
-      }),
+      canonicalJson({ payload: payload.data, range, artefact: stored.hash }),
     );
-    const appended = (yield* Log.append([
+    const idempotencyKey = `proof:${request.actorId}:${identity}`;
+    const append = Log.append([
       ...registration,
       {
         id: mintUlid(),
         kind: "proof.recorded@1",
-        idempotencyKey: `proof:${request.actorId}:${identity}`,
+        idempotencyKey,
         actor: request.actorId,
         occurredAt,
         attribution: {
@@ -779,10 +778,26 @@ const storeProof = (
             ? {}
             : { cycleId: request.cycleId }),
         },
-        refs: [{ ref: `blob:${stored.blob.hash}`, role: "artefact" }],
+        refs: [{ ref: `blob:${stored.hash}`, role: "artefact" }],
         payload: payload.data,
       },
-    ])).at(-1);
+    ]);
+    // A replay must leave the tombstone alone. Restore only if the new observation commits.
+    const sql = yield* SqlClient;
+    const results = yield* stored.prunedAt === null
+      ? append
+      : sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const [held] =
+                yield* sql`SELECT 1 FROM events WHERE idempotency_key = ${idempotencyKey}`;
+              if (!held) yield* blobs.put(capture);
+              return yield* append;
+            }),
+          )
+          // SQLite rolls back the tombstone. A file beside it needs the store's guarded removal.
+          .pipe(Effect.tapError(() => blobs.removeLeftovers([stored.hash])));
+    const appended = results.at(-1);
     if (appended === undefined)
       return yield* new CorruptRecord({
         message: "the proof's append returned nothing",
@@ -796,10 +811,10 @@ const storeProof = (
       kind: input.kind,
       worktree,
       artefact: {
-        hash: stored.blob.hash,
+        hash: stored.hash,
         mediaType,
         bytes: bytes.byteLength,
-        retention: stored.blob.retention,
+        retention: stored.retention,
       },
     } satisfies RecordResult;
   });

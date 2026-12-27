@@ -1,5 +1,5 @@
 import { safeRead } from "@neuve/records-schema";
-import { Array as Arr, Effect, Option } from "effect";
+import { Array as Arr, Effect, Logger, Option } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { z } from "zod";
 import {
@@ -17,13 +17,13 @@ import {
   SectionContent,
   SectionSide,
   Ulid,
+  UnitSectionsRead,
   lineCiteOf,
   phraseLinks,
   type ManifestBatch,
   type ManifestUnit,
   type OwnedRange,
   type RecordEvent,
-  type UnitSectionsRead,
 } from "@neuve/records-schema";
 import { BlobStore, readEach } from "./blobs.ts";
 import {
@@ -37,9 +37,11 @@ import {
   type RecordCurrency,
   type SourceStatus,
 } from "./checkpoints.ts";
-import { ComputationStore } from "./computations.ts";
+import { promoteCited } from "./proofs.ts";
+import { ComputationStore, layer as computations } from "./computations.ts";
 import { judge, type UnitJudgement } from "./dispositions.ts";
 import { get, toStored } from "./log.ts";
+import { UNCHECKED_PACKETS } from "./raw-capture-parts.ts";
 import {
   firstIssue,
   JudgementsEnvelope,
@@ -657,8 +659,24 @@ const withDisposeCitations = (
     return { ...index, citations };
   });
 
+/** A section's phrase links also appear under the unit's stops. Its explicit Explained list stays local. */
+const sectionStops = (content?: SectionContent) => {
+  const stops: Array<readonly [string, unknown]> = [];
+  if (content?.briefed != null)
+    stops.push(["briefed", { text: content.briefed }]);
+  if (content?.explained != null) {
+    const { before, after } = content.explained;
+    stops.push(["explained", { before, after }]);
+  }
+  return stops;
+};
+
 /** The local IDs a stop's content cites, in order of first citation. */
-const idsOf = (stop: string, value: unknown): ReadonlyArray<string> => {
+const deliveryCitationIds = (
+  stop: string,
+  value: unknown,
+  includeProof = false,
+): ReadonlyArray<string> => {
   const links = (text: unknown) =>
     typeof text === "string" ? phraseLinks(text).map((link) => link.id) : [];
   const list = (ids: unknown) =>
@@ -676,9 +694,14 @@ const idsOf = (stop: string, value: unknown): ReadonlyArray<string> => {
     case "guided": {
       const rows = Array.isArray(v["rows"]) ? v["rows"] : [];
       const outside = Array.isArray(v["outside"]) ? v["outside"] : [];
+      // Guided can name more proof than fits on the assessment. proofIds lists candidates only.
+      const proof = (requirements: unknown) =>
+        includeProof && Array.isArray(requirements)
+          ? requirements.flatMap((r) => list(r?.proof))
+          : [];
       // A row's reading cites from every section, its evidence from the worst-status answers, so
       // either can hold an ID the other lacks. A reading of another shape adds nothing.
-      return [...rows, ...outside].flatMap((item) => {
+      const cited = [...rows, ...outside].flatMap((item) => {
         const row = (item ?? {}) as Record<string, unknown>;
         const reading = (
           typeof row["reading"] === "object" && row["reading"] !== null
@@ -689,15 +712,42 @@ const idsOf = (stop: string, value: unknown): ReadonlyArray<string> => {
           ...list(row["evidence"]),
           ...list(reading["cites"]),
           ...links(reading["text"]),
+          ...proof(row["requirements"]),
         ];
       });
+      return cited.concat(proof(v["implied"]));
     }
     case "batch-digest":
-      return [...links(v["digest"]), ...links(v["verification"])];
+      return [
+        ...links(v["digest"]),
+        ...links(v["verification"]),
+        ...list(v["uncertainty"]).flatMap(links),
+        ...list(v["limitations"]).flatMap(links),
+      ];
     default:
       return [];
   }
 };
+
+const sectionCitationIds = (content: SectionContent) => [
+  ...deliveryCitationIds("facts", content.facts),
+  ...sectionStops(content).flatMap(([stop, value]) =>
+    deliveryCitationIds(stop, value),
+  ),
+  ...(content.explained?.cites ?? []),
+];
+
+const assessmentCitationIds = ({
+  assess,
+  impact,
+}: Pick<AssessedSection, "assess" | "impact">) => [
+  ...(impact ?? []).flatMap((finding) => finding.cites),
+  ...(assess?.complexity.factors ?? []).flatMap((factor) => factor.cites),
+  ...(assess?.easeOfValidation.requirements ?? []).flatMap((r) => [
+    ...r.cites,
+    ...r.proof,
+  ]),
+];
 
 /**
  * A new-shape batch's hunks, by hunk ID: each section that holds one, with its file and the ranges
@@ -715,6 +765,9 @@ type HeldHunks = Map<
     readonly hunks: number;
   }>
 >;
+
+const proofTarget = (id: string, ref: string | null) =>
+  ref?.startsWith("event:") ? ref.slice("event:".length) : id;
 
 /**
  * Resolves the local IDs of one manifest batch through its assembled batch: a ledger entry
@@ -947,10 +1000,7 @@ const resolverFor = (
         case "unit":
           return asUnit(target.entry ?? id);
         case "proof": {
-          const eventId =
-            target.ref !== null && target.ref.startsWith("event:")
-              ? target.ref.slice("event:".length)
-              : id;
+          const eventId = proofTarget(id, target.ref);
           return yield* asProof(
             eventId,
             () => `proof record ${eventId} is not in this store`,
@@ -1061,7 +1111,7 @@ const citationsOf = (
   Effect.gen(function* () {
     const where = new Map<string, Array<string>>();
     for (const [stop, value] of stops)
-      for (const id of idsOf(stop, value)) {
+      for (const id of deliveryCitationIds(stop, value)) {
         const seen = where.get(id) ?? [];
         if (!seen.includes(stop)) seen.push(stop);
         where.set(id, seen);
@@ -1351,7 +1401,16 @@ const readBatch = (
         assembled,
       };
     });
-    return { pins: pinsOf(index), resolver, readUnit, summary };
+    return {
+      pins: pinsOf(index),
+      resolver,
+      readUnit,
+      summary,
+      events,
+      index,
+      assembled,
+      digest,
+    };
   });
 
 const newest = <E extends RecordEvent>(events: ReadonlyArray<E>) =>
@@ -1874,6 +1933,239 @@ export const latestJudgements = (unitIds: ReadonlyArray<string>) =>
     return byUnit;
   });
 
+/** These are references in saved events. A listing of available proof is never a citation. */
+const proofInEvent = (event: RecordEvent): ReadonlyArray<string> => {
+  const links = (items: ReadonlyArray<{ ref: string }>) =>
+    items.flatMap(({ ref }) =>
+      ref.startsWith("event:") ? [ref.slice(6)] : [],
+    );
+  switch (event.kind) {
+    case "comment.recorded@2":
+    case "comment.recorded@3":
+    case "comment.carried@1":
+      return links(event.payload.finding?.evidence ?? []);
+    case "disposition.recorded@2":
+    case "disposition.carried@1":
+      return event.payload.proof;
+    case "assessment.recorded@3": {
+      const { complexity, movement, easeOfValidation } = event.payload;
+      return [
+        ...[...complexity.factors, ...movement].flatMap((f) => links(f.cites)),
+        ...easeOfValidation.requirements.flatMap((r) => [
+          ...links(r.cites),
+          ...r.proof,
+        ]),
+      ];
+    }
+    default:
+      return [];
+  }
+};
+
+const unavailable = (ref: string) =>
+  Effect.as(
+    Effect.logWarning(
+      `Proof cleanup paused. Could not read published review content ${ref}. Restore access or use a compatible version and retry cleanup.`,
+    ).pipe(Effect.provideService(Logger.LogToStderr, true)),
+    { _tag: "Unavailable" as const },
+  );
+
+type TemporaryProof = {
+  eventId: string;
+  artefactHash: string;
+  restoredAfterSeq: number;
+};
+
+/** Match the reader's plain IDs against actual proof records, including decisions carried from an earlier review. */
+const citedProofs = (
+  published: ReadonlyMap<string, number>,
+  legacy: ReadonlyArray<{ entry: ManifestBatch; seq: number }>,
+  temporary: ReadonlyMap<string, TemporaryProof>,
+) =>
+  Effect.gen(function* () {
+    const cited = new Map<string, string>();
+    const cite = (
+      seq: number,
+      ids: ReadonlyArray<string>,
+      index?: AssembledIndex,
+    ) => {
+      for (const id of ids) {
+        const target = index?.citations[id];
+        const eventId =
+          target?.kind === "proof" ? proofTarget(id, target.ref) : id;
+        const proof = temporary.get(eventId);
+        if (proof && proof.restoredAfterSeq < seq)
+          cited.set(eventId, proof.artefactHash);
+      }
+    };
+    // Version 1 keeps section content and local proof IDs in the assembled batch.
+    for (const { entry, seq } of legacy) {
+      const issues: Undecoded[] = [];
+      const { events, assembled, index, digest, readUnit } = yield* readBatch(
+        entry,
+        issues,
+      );
+      if (
+        events.length !== batchEventIds(entry).length ||
+        (assembled !== undefined && !index) ||
+        issues.some((issue) => issue.part === "dispose") ||
+        (digestEventOf(events) && digest.raw === undefined)
+      )
+        return yield* unavailable(entry.batchId);
+      for (const event of events) cite(seq, proofInEvent(event));
+      cite(seq, deliveryCitationIds("batch-digest", digest.raw), index);
+      for (const unit of entry.units) {
+        const { stops, held } = yield* readUnit(unit);
+        for (const [stop, value] of stops) {
+          if (value === undefined) return yield* unavailable(unit.unitId);
+          cite(seq, deliveryCitationIds(stop, value, true), index);
+        }
+        for (const section of sectionsOf(held) ?? [])
+          if (section.content)
+            cite(seq, sectionCitationIds(section.content), index);
+      }
+    }
+    for (const page of Arr.chunksOf(published.keys(), 500)) {
+      const held = yield* eventsById(page);
+      if (held.size !== page.length)
+        return yield* unavailable(
+          `for event ${page.find((id) => !held.has(id))}`,
+        );
+      const events = [...held.values()];
+      const values = yield* computationValues(
+        events.flatMap((e) =>
+          e.kind === "delivery.recorded@1" || e.kind === "assessment.recorded@4"
+            ? [e.refs[0].ref.slice("computation:".length)]
+            : [],
+        ),
+      );
+      const units = yield* readEach(
+        events.flatMap((e) =>
+          e.kind === "unit.recorded@3"
+            ? [e.refs[0].ref.slice("blob:".length)]
+            : [],
+        ),
+        (hash) => blobJson(hash, "unit sections"),
+      );
+      for (const event of events) {
+        const seq = published.get(event.id)!;
+        if (event.kind === "delivery.recorded@1") {
+          const ref = event.refs[0].ref;
+          const read = values.get(ref.slice("computation:".length));
+          if (!read || "missing" in read) return yield* unavailable(ref);
+          cite(
+            seq,
+            deliveryCitationIds(event.payload.content, read.value, true),
+          );
+        } else if (event.kind === "assessment.recorded@4") {
+          const issues: ReadUndecoded[] = [];
+          const body = yield* judgementsOf(
+            event,
+            issues,
+            { unit: event.id },
+            values,
+          );
+          if (!body || issues.length)
+            return yield* unavailable(event.refs[0].ref);
+          for (const entry of body.entries.values())
+            cite(seq, assessmentCitationIds(entry));
+        } else if (event.kind === "unit.recorded@3") {
+          const ref = event.refs[0].ref;
+          const read = units.get(ref.slice("blob:".length));
+          if (!read || "missing" in read) return yield* unavailable(ref);
+          const body = safeRead(UnitSectionsRead, read.value);
+          if (!body.success) return yield* unavailable(ref);
+          for (const section of body.data.sections) {
+            if (section.content === undefined) continue;
+            const content = safeRead(SectionContent, section.content);
+            if (!content.success) return yield* unavailable(ref);
+            cite(seq, sectionCitationIds(content.data));
+          }
+        } else cite(seq, proofInEvent(event));
+      }
+    }
+    return { _tag: "Checked" as const, cited };
+  });
+
+/**
+ * Both publishers and cleanup read accepted packets. A preview only needs to check proof old
+ * enough to expire. Only cleanup may advance the position across all pending publications.
+ */
+const publishedProof = ({
+  packetId,
+  previewBefore,
+}: {
+  readonly packetId?: string;
+  readonly previewBefore?: string | undefined;
+}) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    const manifests = yield* sql<{
+      seq: number;
+      kind: Publication["kind"];
+      hash: string;
+      added: number | null;
+    }>`SELECT seq, kind, substr(json_extract(envelope, '$.refs[0].ref'), length('blob:') + 1) AS hash,
+       json_extract(envelope, '$.payload.added.batches') AS added
+    FROM events WHERE ${sql.unsafe(UNCHECKED_PACKETS)} ${packetId ? sql`AND id = ${packetId}` : sql``} ORDER BY seq`;
+    const checked = {
+      _tag: "Checked" as const,
+      through: manifests.at(-1)?.seq,
+      cited: new Map<string, string>(),
+    };
+    if (!manifests.length) return checked;
+    // CROSS JOIN starts with proof records so publication never scans every raw capture.
+    const temporary =
+      yield* sql<TemporaryProof>`SELECT p.event_id, p.artefact_hash, b.restored_after_seq
+    FROM projection_proofs p
+    CROSS JOIN blobs b ON b.hash = p.artefact_hash WHERE b.retention = 'raw-capture' AND b.pruned_at IS NULL
+      ${previewBefore ? sql`AND b.captured_at < ${previewBefore}` : sql``}`;
+    if (!temporary.length) return checked;
+    const published = new Map<string, number>();
+    const legacy: Array<{ entry: ManifestBatch; seq: number }> = [];
+    for (const page of Arr.chunksOf(manifests, 64)) {
+      const reads = yield* readEach(
+        page.map((p) => p.hash),
+        (hash) => blobJson(hash, "the manifest"),
+      );
+      for (const packet of page) {
+        const { hash, added } = packet;
+        const { manifest } = decodeManifest(hash, reads.get(hash)!);
+        if (!manifest) return yield* unavailable(hash);
+        // A cumulative packet appends the staged and new batches after those already published.
+        const batches = manifest.batches;
+        for (const entry of batches.slice(
+          added == null ? 0 : batches.length - added,
+        )) {
+          if (packet.kind === "packet.published@1")
+            legacy.push({ entry, seq: packet.seq });
+          else
+            for (const id of batchEventIds(entry))
+              published.set(id, packet.seq);
+        }
+      }
+    }
+    const result = yield* citedProofs(
+      published,
+      legacy,
+      new Map(temporary.map((row) => [row.eventId, row])),
+    ).pipe(Effect.provide(computations));
+    if (result._tag === "Unavailable") return result;
+    return { ...checked, cited: result.cited };
+  });
+
+export const pendingProof = (previewBefore?: string) =>
+  publishedProof({ previewBefore });
+
+/** Staging a batch or writing its manifest alone never promotes proof. */
+export const retainProof = (packetId: string) =>
+  Effect.gen(function* () {
+    const checked = yield* publishedProof({ packetId });
+    if (checked._tag === "Unavailable") return 0;
+    const saved = yield* promoteCited([...checked.cited.keys()]);
+    return saved.filter((p) => p.result === "promoted").length;
+  });
+
 /** Reads a `packet.published@2`: its manifest's batches, each unit whole, and the gaps it names. */
 const readPacketV2 = (
   packet: Of<"packet.published@2">,
@@ -2042,19 +2334,9 @@ const readPacketV2 = (
             ownedRanges: section.ownedRanges.map(ownedRangeOf),
           };
         });
-        // The phrase links of each section's own Briefed and Explained cite under the unit's stop
-        // of the same name, after the unit's stops: a phrase in a section's Briefed links as the
-        // unit lead's does, and a line cite only a section's text holds is one of the unit's
-        // citations. Its Facts cites are already the unit's (the unit's Facts stop joins them);
-        // its Explained cites list stays the section's.
         for (const section of sections) {
           const { content, rangeHunks, ownedRanges } = section;
-          if (content?.briefed != null)
-            stops.push(["briefed", { text: content.briefed }]);
-          if (content?.explained != null) {
-            const { before, after } = content.explained;
-            stops.push(["explained", { before, after }]);
-          }
+          stops.push(...sectionStops(content));
           // Without a hunk ID per range, only the section's Facts identify its hunks.
           let named: ReadonlyMap<string, ReadonlyArray<OwnedRange>>;
           if (rangeHunks) {

@@ -183,7 +183,13 @@ test("a shared journal object expires with the last raw capture that names it", 
       yield* sql`INSERT INTO raw_capture_parts (capture_hash, part_hash) VALUES (${older.hash}, ${object.hash}), (${newer.hash}, ${object.hash})`;
       yield* TestClock.setTime(NOW);
       yield* sql`UPDATE blobs SET pruned_at = ${new Date(NOW).toISOString()}, content = NULL WHERE hash = ${object.hash}`;
-      const due = (yield* Retention.plan).due.blobs;
+      const { due, byAge } = yield* Retention.plan;
+      // Protected parts must stay out of both the storage estimate and the age breakdown.
+      expect((yield* Admin.stats(location)).store.retention.due).toEqual({
+        blobs: 1,
+        bytes: older.size,
+      });
+      expect(byAge.reduce((sum, band) => sum + band.bytes, 0)).toBe(older.size);
       const first = yield* Retention.prune;
       const status = () =>
         Effect.forEach([older, newer, object], ({ hash }) =>
@@ -194,7 +200,7 @@ test("a shared journal object expires with the last raw capture that names it", 
       const second = yield* Retention.prune;
       const expired = yield* status();
       return {
-        due,
+        due: due.blobs,
         first: first.pruned.blobs,
         during,
         second: second.pruned.blobs,

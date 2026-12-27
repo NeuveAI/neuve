@@ -35,7 +35,11 @@ An implementer records what it observed at a commit: a test run, an analyser's o
 - A record is current only while it observed a commit in the head's history and none of the unit's files changed after that commit. Recording before committing leaves it stale.
 - A passing command covers only the behaviour it observed. Check the build, inputs and result. One kind of evidence reads Thin. Proven requires at least two agreeing kinds, all applicable kinds and a current test run wherever the behaviour can be tested. For browser work include screenshots and video alongside logs and telemetry. A proof state never grants approval.
 - Proof recorded from a working tree with uncommitted changes is stored and marked, not refused.
-- Credential shapes and email addresses in the text are masked. The artefact is kept 30 days unless a published review cites it.
+- Credential shapes and email addresses in the text are masked.
+- Records keeps uncited proof for 30 days. When records share an artefact, the latest distinct recording sets its expiry. A retry leaves that date unchanged. Update each CLI that records proof. An older CLI can put expired bytes back on a retry.
+- A published citation keeps the available artefact, even when the reviewer rejects the claim. A candidate or staged batch alone still expires. After expiry you can see the record and prune date.
+- Recording the same bytes again as new proof starts a new window. An earlier citation cannot keep that new capture. When upgrading an older store, Records preserves available citations because the old store did not track when bytes returned relative to a publication.
+- If cleanup cannot read a review to check its citations, it keeps proof and warns. Restore access to the review and retry cleanup.
 
 ## Flows behind it
 

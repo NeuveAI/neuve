@@ -7,7 +7,7 @@ import {
   Computations,
   Dispositions,
   Log,
-  Proofs,
+  PublishedPackets,
   canonicalJson,
   mintUlid,
   sha256Hex,
@@ -670,7 +670,6 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
     };
     const manifestBatches: Array<unknown> = [];
     const publishedUnits: Array<string> = [];
-    const citedProofs = new Set<string>();
     let complete = !inputs.stages.some(
       (stage) => stage.status === "interrupted" || stage.status === "skipped",
     );
@@ -826,7 +825,6 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
             ...(target.entry === null ? {} : { entry: target.entry }),
           };
         }
-        if (target.kind === "proof") citedProofs.add(id);
         const parsed = Citation.safeParse(raw);
         if (parsed.success) return [parsed.data];
         const bare = Citation.safeParse({ ref: raw.ref });
@@ -968,8 +966,6 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
           ) {
             continue;
           }
-          for (const r of a.validation.requirements)
-            for (const proof of r.proof) citedProofs.add(proof);
           const recorded = recordedRanges(unit);
           const pinCurrent = new Map(
             assembled.pins.map((pin) => [pin.source, pin.status === "current"]),
@@ -1324,8 +1320,6 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
             });
             acrossUnits.set(row.row, entry);
           }
-          for (const row of guided.rows)
-            for (const id of row.evidence) citationOf(id);
           const guidedKey = yield* content(
             {
               assembled: `computation:${assembledKey}`,
@@ -1608,11 +1602,6 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
           ...(gap.cause === undefined ? {} : { cause: gap.cause }),
         });
 
-    // Every proof artefact the packet cites becomes durable: re-reviews reuse it.
-    const promotions = yield* Proofs.promoteCited(
-      [...citedProofs].filter(canCiteEvent),
-    );
-
     // One packet of record per cycle: this one supersedes the cycle's newest earlier packet, of
     // this request or another run key (a route, configuration or pipeline change), so readers take
     // units, assessments, references, deliveries and dispositions through one manifest. Older than
@@ -1670,6 +1659,10 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
         : { causation: { supersedes: superseded } }),
     };
     const [packetStatus] = yield* appendTelemetry(ctx.log, [packet]);
+    const promoted =
+      packetStatus === "kept-earlier"
+        ? 0
+        : yield* PublishedPackets.retainProof(packet.id);
 
     // Which units already have their needed dispositions (Dispositions.judge).
     const closure: Record<string, number> = {};
@@ -1684,7 +1677,7 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
       complete,
       counts,
       closure,
-      promoted: promotions.filter((p) => p.result === "promoted").length,
+      promoted,
       findings: [...findings.values()],
     };
     const { findings: _findings, ...logged } = summary;

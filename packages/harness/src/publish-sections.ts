@@ -7,7 +7,6 @@ import {
   Dispositions,
   Lineage,
   Log,
-  Proofs,
   PublishedPackets,
   UnitRanges,
   canonicalJson,
@@ -1281,7 +1280,6 @@ const writePublication = (
     const entries: Array<Record<string, unknown>> = [];
     const fates: Array<Fate & { batch: string }> = [];
     const matched = new Set<string>();
-    const proofs = new Set<string>();
     let fellBack = false;
     const added: Added = { batches: 0, units: 0, sections: 0, undecided: {} };
 
@@ -1455,11 +1453,6 @@ const writePublication = (
             [{ ref: `computation:${judgements}`, role: "judgements" }],
           ),
         );
-        for (const entry of entriesOfUnit)
-          for (const requirement of entry.assess?.easeOfValidation
-            .requirements ?? [])
-            for (const id of requirement.proof)
-              if (canCiteEvent(id)) proofs.add(id);
         const contents = blob.sections.flatMap((section) =>
           section.content === undefined ? [] : [section.content],
         );
@@ -1552,8 +1545,6 @@ const writePublication = (
               );
             continue;
           }
-          for (const cited of comment.evidence)
-            if (cited.ref.startsWith("event:")) proofs.add(cited.ref.slice(6));
           comments.push({
             id: comment.id,
             restedOn: comment.restedOn,
@@ -1588,7 +1579,6 @@ const writePublication = (
               0,
               64,
             );
-            for (const id of proof) proofs.add(id);
             const note =
               unit.message === undefined
                 ? ""
@@ -1924,8 +1914,6 @@ const writePublication = (
     }
     for (const gap of ownGaps) logGap(gap);
     const gapSignature = runGapSignature(plan.gaps);
-    const promotions = yield* Proofs.promoteCited([...proofs]);
-    const promoted = promotions.filter((p) => p.result === "promoted").length;
 
     if (plan.kind === "stage")
       return {
@@ -1946,7 +1934,7 @@ const writePublication = (
         fates,
         fellBack,
         closure: {},
-        promoted,
+        promoted: 0,
         matched: [...matched],
         unmatched: [],
         carried: carriedCounts,
@@ -2054,6 +2042,7 @@ const writePublication = (
       return yield* Effect.die(
         new Error("stopped after the packet, before its writing (test)"),
       );
+    const promoted = yield* PublishedPackets.retainProof(packetId);
     const closure: Record<string, number> = {};
     for (const batch of batches)
       for (const unit of (batch["units"] as ReadonlyArray<{

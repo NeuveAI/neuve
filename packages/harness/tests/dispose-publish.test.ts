@@ -6,13 +6,14 @@ type Finding = FindStored["findings"][number];
 import { expect, test } from "bun:test";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
-import { ReviewStats } from "@neuve/records-core";
+import { Proofs, ReviewStats } from "@neuve/records-core";
 import type { RunContext } from "../src/pipeline.ts";
 import { Log, PublishedPackets, mintUlid } from "@neuve/records-core";
 import { FindStored } from "../src/historical-find.ts";
 import { codeFilledBatch } from "../src/link.ts";
 import { publishPacket, clipText, stableUlid } from "../src/publish.ts";
-import { AssembledBatch, citationIndex } from "../src/compose.ts";
+import { AssembledBatch, citationIndex, proofIndex } from "../src/compose.ts";
+import { testProof } from "../../records-core/tests/new-shape-support.ts";
 import { hunk, frame, put, storeFixture, inputsOf } from "./fixtures/link.ts";
 
 const store = storeFixture("link-publish-");
@@ -199,16 +200,38 @@ const linkedReview = (
   });
 };
 
-/** Append complete links only; the digest cap can never sever a finding's unit link. */
-const publishFixture = (ctx: RunContext["Service"], evidenceHunk = "h1") =>
+const publishFixture = (
+  ctx: RunContext["Service"],
+  evidence?: {
+    explained: string;
+    outside: string;
+    section: string;
+    note: string;
+    candidate: string;
+  },
+) =>
   Effect.gen(function* () {
     const inputs = inputsOf([hunk("h1", "a.ts"), hunk("h2", "b.ts")]);
-    const assembled = codeFilledBatch(inputs);
+    const records = evidence && (yield* Proofs.byIds(Object.values(evidence)));
+    const assembled = codeFilledBatch(
+      inputs,
+      records && [
+        ...proofIndex(
+          [...records.values()].map((record) => ({
+            ...record,
+            atHead: true,
+            inRange: true,
+            currency: null,
+          })),
+          new Map(),
+        ),
+      ],
+    );
     const unit = assembled.units[0]!;
     const finding = FindStored.shape.findings.element.parse({
       id: "f1",
       lens: "correctness",
-      hunkId: evidenceHunk,
+      hunkId: "h1",
       claim: "The check is inverted.",
       kind: "defect",
       about: "code",
@@ -219,10 +242,30 @@ const publishFixture = (ctx: RunContext["Service"], evidenceHunk = "h1") =>
       group: "g1",
       evidence: [],
     });
-    const reviewKey = yield* put(
-      "test.link-review",
-      linkedReview(inputs, assembled, unit, [finding]),
-    );
+    const review = linkedReview(inputs, assembled, unit, [finding]);
+    if (evidence) {
+      assembled.citations["p1"] = {
+        kind: "proof",
+        ref: `event:${evidence.explained}`,
+        entry: null,
+      };
+      unit.sections![0]!.content!.facts.cites.push(evidence.section);
+      assembled.batches[0]!.digest.limitations = [
+        `See the [failed run](${evidence.note}).`,
+      ];
+      unit.content.explained = {
+        before: "Prior run",
+        after: "Current run",
+        terms: [],
+        cites: ["p1"],
+      };
+      review.review.outside.push({
+        item: "Other behavior",
+        does: "Check passed",
+        evidence: [evidence.outside],
+      });
+    }
+    const reviewKey = yield* put("test.link-review", review);
     const assembledKey = yield* put("test.assembled", assembled);
     return yield* publishPacket(ctx, {
       candidates: [
@@ -237,6 +280,75 @@ const publishFixture = (ctx: RunContext["Service"], evidenceHunk = "h1") =>
       strongestStratum: frame.stratum,
     });
   });
+
+// The unit publisher can cite a proof without naming it in any Guided row or assessment.
+test("publishing keeps local, section, digest and outside citations but leaves a listed candidate temporary", async () => {
+  const own = storeFixture("link-citations-");
+  await own.run(
+    Effect.gen(function* () {
+      const ids = {
+        explained: mintUlid(),
+        outside: mintUlid(),
+        section: mintUlid(),
+        note: mintUlid(),
+        candidate: mintUlid(),
+      };
+      const ctx = yield* own.ctx();
+      const events = yield* Effect.forEach(Object.values(ids), (id) =>
+        testProof(id, id, ctx.range),
+      );
+      yield* Log.append(events);
+      yield* publishFixture(ctx, ids);
+      const packet = yield* PublishedPackets.standingPacket(ctx.cycleId);
+      const cited = packet?.batches.flatMap((batch) =>
+        batch.units.flatMap((unit) =>
+          unit.citations.cited.flatMap(({ resolution }) =>
+            resolution?.kind === "proof" ? [resolution.eventId] : [],
+          ),
+        ),
+      );
+      expect(new Set(cited)).toEqual(new Set([ids.explained, ids.outside]));
+      const batch = packet!.batches[0]!;
+      expect(batch.units[0]!.sections![0]!.content!.facts.cites).toContain(
+        ids.section,
+      );
+      expect(batch.digest?.limitations?.[0]).toContain(ids.note);
+      const proofs = yield* Proofs.byIds(Object.values(ids));
+      expect(
+        Object.values(ids).map((id) => proofs.get(id)?.artefact.retention),
+      ).toEqual(["durable", "durable", "durable", "durable", "raw-capture"]);
+    }),
+  );
+});
+
+// A replay that loses to a different packet must not keep its proposed evidence.
+test("refusing a replacement packet keeps its proof temporary", async () => {
+  const own = storeFixture("link-refused-");
+  await own.run(
+    Effect.gen(function* () {
+      const ctx = yield* own.ctx();
+      const proof = yield* testProof(mintUlid(), "superseded", ctx.range);
+      yield* Log.append([proof]);
+      yield* publishPacket(ctx, {
+        candidates: [],
+        stages: [],
+        sources: { manifest: null, changeMap: null, scope: null },
+        strongestStratum: frame.stratum,
+      });
+      const replay = yield* publishFixture(ctx, {
+        explained: proof.id,
+        outside: proof.id,
+        section: proof.id,
+        note: proof.id,
+        candidate: proof.id,
+      });
+      expect(replay).toMatchObject({ packetEventId: null, promoted: 0 });
+      expect(
+        (yield* Proofs.byIds([proof.id])).get(proof.id)?.artefact.retention,
+      ).toBe("raw-capture");
+    }),
+  );
+});
 
 // Why: Records can reject a batch transaction; publication must disclose the failure and retain only stored IDs.
 test("a conflicting comment falls back event by event and projects the retained comment", async () => {
