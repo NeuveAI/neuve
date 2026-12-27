@@ -7,6 +7,7 @@ import {
 	type PanelChange,
 	type RequestedChange,
 	type RequestedOp,
+	takenBack,
 } from "@ace/channel/panel-change";
 import type { Event } from "@ace/channel/protocol";
 import { atom, createStore } from "jotai";
@@ -118,15 +119,6 @@ export function difference(from: Value, to: Value, path: string[] = []): Request
 	}
 	if (equal(from, to)) return [];
 	return [{ path, ...(to === undefined ? {} : { now: to }), if: from === undefined ? {} : { value: from } }];
-}
-
-/** Each change that is taken back, with the change that took it back. */
-export function takenBack(changes: PanelChange[]): Map<string, PanelChange> {
-	const taken = new Map<string, PanelChange>();
-	for (const change of changes.toReversed()) {
-		if (change.undoes && !taken.has(change.id)) taken.set(change.undoes, change);
-	}
-	return taken;
 }
 
 /** A change to take back, the words that say so, and the words of the change a person sees undone or redone. */

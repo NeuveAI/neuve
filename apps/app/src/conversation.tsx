@@ -36,14 +36,14 @@ import { MessageQueue } from "./message-queue";
 import { OfflineHost, useRoster } from "./onboarding";
 import { present } from "./presence";
 import { useFresh } from "./fresh";
-import { panelAuthor, panelCards } from "./panel-card";
+import { panelCards } from "./panel-card";
 import { usePanelFacts } from "./panel-state";
 import { planCards } from "./plan-card";
 import { commentSends, commentWords } from "./plan-comments";
 import { mergePlan, readAgain, usePulls } from "./pull";
 import { pendingQuestion, Question } from "./question";
 import { newestReview, reviewActions, reviewTab, finishedReviews, withCards } from "./review-card";
-import { AGENT, chatNames, credit, linkedFile, sources, toEvents } from "./timeline";
+import { AGENT, chatNames, credit, linkedFile, panelAuthor, sources, toEvents } from "./timeline";
 import { type TurnRetry, useTranscript } from "./transcript";
 import { Usage } from "./usage";
 

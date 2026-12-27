@@ -42,6 +42,17 @@ test("undo leaves a value someone has changed since", () => {
 	expect(undo(undo(undo(same, JONAS), JONAS), INES).state).toEqual(START.state);
 });
 
+test("a change undone only in part can still have the rest undone", () => {
+	const both = record(START, INES, { ops: [...set("floor", 24).ops, ...set("builds", 6).ops] });
+	// Jonas's floor keeps Ines's undo to builds, until Jonas takes that floor back.
+	const back = undo(undo(record(both, JONAS, set("floor", 32)), INES), JONAS);
+	expect(back.state).toEqual({ floor: 24, builds: 2, jobs: {} });
+	expect(undoStep(back, INES)?.undoes).toBe(both.changes[0]!.id);
+	const rest = undo(back, INES);
+	expect(rest.state).toEqual(START.state);
+	expect(undoStep(rest, INES)).toBeUndefined();
+});
+
 test("undo twice, redo twice, and a new change ends redo", () => {
 	const panel = record(record(START, INES, set("floor", 24)), INES, set("builds", 6));
 	const back = undo(undo(panel, INES), INES);

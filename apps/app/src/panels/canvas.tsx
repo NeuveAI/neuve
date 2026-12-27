@@ -1,4 +1,4 @@
-import { type Panel, type RequestedChange, type RequestedOp, requestedOpsSchema, stateOps } from "@ace/channel/panel-change";
+import { type Panel, type RequestedChange, type RequestedOp, requestedOpsSchema, stateOps, takenBack } from "@ace/channel/panel-change";
 import { CanvasBar, type CanvasChangeView, CanvasPointer, toast } from "@ace/ui";
 import { useLocalAtom } from "@ace/ui/local-atom";
 import { recordTime } from "@ace/ui/time";
@@ -17,13 +17,12 @@ import {
 	isRecord,
 	redoStep,
 	type Step,
-	takenBack,
 	undoStep,
 	usePanel,
 	usePointers,
 	WINDOW,
 } from "../panel-state";
-import { panelAuthor } from "../panel-card";
+import { panelAuthor } from "../timeline";
 import type { ToFrame } from "./canvas-frame";
 import { Note } from "./note";
 

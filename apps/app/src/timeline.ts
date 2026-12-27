@@ -73,6 +73,13 @@ export function authorName(
 	return people[author] || unnamed(author).split("@")[0]!;
 }
 
+const CHANNELS: Parameters<typeof authorName>[2] = new Map();
+
+/** Who made or changed a canvas: a person, a build's agent by its role, or the channel's agent. */
+export function panelAuthor(author: string, people: People, agents: ReadonlyMap<string, AgentName>): string {
+	return author.startsWith("agent@") && !agents.has(author) ? AGENT_ALIAS.label : authorName(author, people, CHANNELS, agents);
+}
+
 /**
  * What to call each person in a chat: their current name, else on a hosted service the one verified
  * with their newest message here. For display only: a saved name says nothing about who can be
