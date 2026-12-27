@@ -18,6 +18,7 @@ import {
   SectionSide,
   Ulid,
   UnitSectionsRead,
+  canCiteEvent,
   lineCiteOf,
   phraseLinks,
   type ManifestBatch,
@@ -37,7 +38,8 @@ import {
   type RecordCurrency,
   type SourceStatus,
 } from "./checkpoints.ts";
-import { ComputationStore } from "./computations.ts";
+import { promoteCited } from "./proofs.ts";
+import { ComputationStore, layer as computations } from "./computations.ts";
 import { judge, type UnitJudgement } from "./dispositions.ts";
 import { get, toStored } from "./log.ts";
 import { UNCHECKED_PACKETS } from "./raw-capture-parts.ts";
@@ -671,7 +673,7 @@ const sectionStops = (content?: SectionContent) => {
 };
 
 /** The local IDs a stop's content cites, in order of first citation. */
-export const deliveryCitationIds = (
+const deliveryCitationIds = (
   stop: string,
   value: unknown,
 ): ReadonlyArray<string> => {
@@ -716,14 +718,14 @@ export const deliveryCitationIds = (
 };
 
 /** The unit's Facts already include each section's Facts. */
-export const sectionCitationIds = (content: SectionContent) => [
+const sectionCitationIds = (content: SectionContent) => [
   ...sectionStops(content).flatMap(([stop, value]) =>
     deliveryCitationIds(stop, value),
   ),
   ...(content.explained?.cites ?? []),
 ];
 
-export const assessmentCitationIds = ({
+const assessmentCitationIds = ({
   assess,
   impact,
 }: Pick<AssessedSection, "assess" | "impact">) => [
@@ -1910,6 +1912,112 @@ export const latestJudgements = (unitIds: ReadonlyArray<string>) =>
     return byUnit;
   });
 
+/** These are references in saved events. A listing of available proof is never a citation. */
+const proofInEvent = (event: RecordEvent): ReadonlyArray<string> => {
+  const links = (items: ReadonlyArray<{ ref: string }>) =>
+    items.flatMap(({ ref }) =>
+      ref.startsWith("event:") ? [ref.slice(6)] : [],
+    );
+  switch (event.kind) {
+    case "comment.recorded@2":
+    case "comment.recorded@3":
+    case "comment.carried@1":
+      return links(event.payload.finding?.evidence ?? []);
+    case "disposition.recorded@2":
+    case "disposition.carried@1":
+      return event.payload.proof;
+    case "assessment.recorded@3": {
+      const { complexity, movement, easeOfValidation } = event.payload;
+      return [
+        ...[...complexity.factors, ...movement].flatMap((f) => links(f.cites)),
+        ...easeOfValidation.requirements.flatMap((r) => [
+          ...links(r.cites),
+          ...r.proof,
+        ]),
+      ];
+    }
+    default:
+      return [];
+  }
+};
+
+const unavailable = (ref: string) =>
+  Effect.as(
+    Effect.logWarning(
+      `Proof cleanup paused. Could not read published review content ${ref}. Restore access and retry cleanup.`,
+    ).pipe(Effect.provideService(Logger.LogToStderr, true)),
+    { _tag: "Unavailable" as const },
+  );
+
+/** Both publishers and cleanup read the same held events, including decisions carried from an earlier review. */
+const citedProofs = (ids: Iterable<string>) =>
+  Effect.gen(function* () {
+    const cited = new Set<string>();
+    const cite = (references: ReadonlyArray<string>) => {
+      for (const id of references) if (canCiteEvent(id)) cited.add(id);
+    };
+    for (const page of Arr.chunksOf(ids, 500)) {
+      const events = [...(yield* eventsById(page)).values()];
+      const values = yield* computationValues(
+        events.flatMap((e) =>
+          e.kind === "delivery.recorded@1" || e.kind === "assessment.recorded@4"
+            ? [e.refs[0].ref.slice("computation:".length)]
+            : [],
+        ),
+      );
+      const units = yield* readEach(
+        events.flatMap((e) =>
+          e.kind === "unit.recorded@3"
+            ? [e.refs[0].ref.slice("blob:".length)]
+            : [],
+        ),
+        (hash) => blobJson(hash, "unit sections"),
+      );
+      for (const event of events) {
+        if (event.kind === "delivery.recorded@1") {
+          const ref = event.refs[0].ref;
+          const read = values.get(ref.slice("computation:".length));
+          if (!read || "missing" in read) return yield* unavailable(ref);
+          cite(deliveryCitationIds(event.payload.content, read.value));
+        } else if (event.kind === "assessment.recorded@4") {
+          const issues: ReadUndecoded[] = [];
+          const body = yield* judgementsOf(
+            event,
+            issues,
+            { unit: event.id },
+            values,
+          );
+          if (!body || issues.length)
+            return yield* unavailable(event.refs[0].ref);
+          for (const entry of body.entries.values())
+            cite(assessmentCitationIds(entry));
+        } else if (event.kind === "unit.recorded@3") {
+          const ref = event.refs[0].ref;
+          const read = units.get(ref.slice("blob:".length));
+          if (!read || "missing" in read) return yield* unavailable(ref);
+          const body = safeRead(UnitSectionsRead, read.value);
+          if (!body.success) return yield* unavailable(ref);
+          for (const section of body.data.sections) {
+            if (section.content === undefined) continue;
+            const content = safeRead(SectionContent, section.content);
+            if (!content.success) return yield* unavailable(ref);
+            cite(sectionCitationIds(content.data));
+          }
+        } else cite(proofInEvent(event));
+      }
+    }
+    return { _tag: "Checked" as const, cited };
+  });
+
+/** Retain what Records accepted, including any earlier event an idempotent append kept. */
+export const retainProof = (ids: ReadonlySet<string>) =>
+  Effect.gen(function* () {
+    const checked = yield* citedProofs(ids);
+    if (checked._tag === "Unavailable") return 0;
+    const saved = yield* promoteCited([...checked.cited]);
+    return saved.filter((p) => p.result === "promoted").length;
+  });
+
 /**
  * Older publishers can leave cited proof temporary. Read a named event once across pending packets.
  * A preview only needs to check proof old enough to expire. Only cleanup may advance the position.
@@ -1936,22 +2044,6 @@ export const pendingProof = (previewBefore?: string) =>
     JOIN blobs b ON b.hash = p.artefact_hash WHERE b.retention = 'raw-capture' AND b.pruned_at IS NULL
       ${previewBefore ? sql`AND b.captured_at < ${previewBefore}` : sql``}`;
     if (!temporary.length) return checked;
-    const candidates = new Map(
-      temporary.map((row) => [row.eventId, row.artefactHash]),
-    );
-    const cite = (ids: ReadonlyArray<string>) => {
-      for (const id of ids) {
-        const hash = candidates.get(id);
-        if (hash) cited.set(id, hash);
-      }
-    };
-    const unavailable = (ref: string) =>
-      Effect.as(
-        Effect.logWarning(
-          `Proof cleanup paused. Could not read published review content ${ref}. Restore access and retry cleanup.`,
-        ).pipe(Effect.provideService(Logger.LogToStderr, true)),
-        { _tag: "Unavailable" as const },
-      );
     const ids = new Set<string>();
     for (const page of Arr.chunksOf(manifests, 64)) {
       const reads = yield* readEach(
@@ -1965,49 +2057,10 @@ export const pendingProof = (previewBefore?: string) =>
           for (const id of batchEventIds(entry)) ids.add(id);
       }
     }
-    // Units point straight to a sections blob. Deliveries and assessments point to a computation.
-    for (const page of Arr.chunksOf(ids, 500)) {
-      const outputs = yield* sql<{
-        id: string;
-        kind: string;
-        stop: string | null;
-        hash: string | null;
-      }>`WITH named AS (
-      SELECT id,kind, json_extract(envelope, '$.payload.content') AS stop,
-        json_extract(envelope, '$.refs[0].ref') AS ref FROM events
-      WHERE ${sql.in("id", page)} AND +kind IN ('delivery.recorded@1', 'assessment.recorded@4', 'unit.recorded@3')
-    ) SELECT id, kind, stop, CASE WHEN kind = 'unit.recorded@3' THEN substr(ref, length('blob:') + 1)
-        ELSE output_hash END AS hash
-      FROM named LEFT JOIN computations c ON c.key = substr(ref, length('computation:') + 1)`;
-      const bodies = yield* readEach(
-        outputs.flatMap(({ hash }) => (hash ? [hash] : [])),
-        (hash) => blobJson(hash, "published content"),
-      );
-      for (const { id, kind, stop, hash } of outputs) {
-        if (!hash) return yield* unavailable(id);
-        const read = bodies.get(hash)!;
-        if ("missing" in read) return yield* unavailable(hash);
-        if (stop) cite(deliveryCitationIds(stop, read.value));
-        else if (kind === "assessment.recorded@4") {
-          const body = safeRead(JudgementsEnvelope, unwrapOutput(read.value));
-          if (!body.success) return yield* unavailable(hash);
-          for (const raw of body.data.sections) {
-            const entry = safeRead(AssessedSection, raw);
-            if (!entry.success) return yield* unavailable(hash);
-            cite(assessmentCitationIds(entry.data));
-          }
-        } else {
-          const body = safeRead(UnitSectionsRead, read.value);
-          if (!body.success) return yield* unavailable(hash);
-          for (const section of body.data.sections) {
-            if (section.content === undefined) continue;
-            const content = safeRead(SectionContent, section.content);
-            if (!content.success) return yield* unavailable(hash);
-            cite(sectionCitationIds(content.data));
-          }
-        }
-      }
-    }
+    const result = yield* citedProofs(ids).pipe(Effect.provide(computations));
+    if (result._tag === "Unavailable") return result;
+    for (const { eventId, artefactHash } of temporary)
+      if (result.cited.has(eventId)) cited.set(eventId, artefactHash);
     return checked;
   });
 

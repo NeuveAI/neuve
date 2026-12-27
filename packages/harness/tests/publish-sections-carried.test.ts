@@ -8,11 +8,13 @@ import {
   Dispositions,
   HumanCommands,
   Log,
+  Proofs,
   PublishedPackets,
   mintUlid,
   sha256Hex,
 } from "@neuve/records-core";
 import type { Range, RecordEvent } from "@neuve/records-schema";
+import { testProof } from "../../records-core/tests/new-shape-support.ts";
 import {
   publishSettled,
   publishSettledForTest,
@@ -909,9 +911,36 @@ test("a person's request for changes carries with its comments, anchors moved by
         whole.id,
         lost.id,
       ]);
-      yield* Log.append([anchored, whole, lost, asked]);
+      // These citations exist only on the carried events, outside the reviewer's own findings.
+      const commentProof = yield* testProof(
+        mintUlid(),
+        "comment evidence",
+        range,
+      );
+      const decisionProof = yield* testProof(
+        mintUlid(),
+        "decision evidence",
+        range,
+      );
+      const finding = {
+        ...whole.payload.finding,
+        evidence: [{ ref: `event:${commentProof.id}` }],
+      };
+      yield* Log.append([
+        commentProof,
+        decisionProof,
+        anchored,
+        { ...whole, payload: { ...whole.payload, finding } },
+        lost,
+        { ...asked, payload: { ...asked.payload, proof: [decisionProof.id] } },
+      ]);
       const summary = yield* review.publishLater([movedA(5)]);
       const { units } = yield* review.laterUnits;
+      const records = yield* Proofs.byIds([commentProof.id, decisionProof.id]);
+      expect([...records.values()].map((p) => p.artefact.retention)).toEqual([
+        "durable",
+        "durable",
+      ]);
       return {
         anchored,
         whole,

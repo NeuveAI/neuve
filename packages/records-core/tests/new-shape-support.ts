@@ -1,6 +1,7 @@
 import { Effect, Layer } from "effect";
 import type { FileSystem } from "effect/FileSystem";
 import type { SqlClient } from "effect/sql/SqlClient";
+import type { Range } from "@neuve/records-schema";
 import { agent, headOid, runOn } from "./support.ts";
 import { Blobs, Computations, type StoreLocation } from "../src/index.ts";
 import type { StoredComputation, StoredContent } from "./review-fixtures.ts";
@@ -54,15 +55,18 @@ export const runWithContent = <A, E>(
 ) => runOn(location, program.pipe(Effect.provide(contentLayer(location))));
 
 /** Put the raw test output and return the proof event a packet can cite. */
-export const testProof = (id: string, text = "2 pass\n0 fail\n") =>
+export const testProof = (
+  id: string,
+  text = "2 pass\n0 fail\n",
+  range: Range = {
+    baseRef: "refs/heads/main",
+    baseOid: "b".repeat(40),
+    headOid,
+  },
+) =>
   Effect.gen(function* () {
     const blobs = yield* Blobs.BlobStore;
-    const range = {
-      baseRef: "refs/heads/main",
-      baseOid: "b".repeat(40),
-      headOid,
-    };
-    const artefact = new TextEncoder().encode(text);
+    const artefact = bytes(text);
     const stored = yield* blobs.put({
       bytes: artefact,
       mediaType: "text/plain; charset=utf-8",
@@ -78,14 +82,14 @@ export const testProof = (id: string, text = "2 pass\n0 fail\n") =>
       refs: [{ ref: `blob:${stored.blob.hash}`, role: "artefact" }],
       payload: {
         kind: "test-run",
-        revision: headOid,
+        revision: range.headOid,
         claim: "The retry test passes.",
         requirement: { text: "The retry loop keeps retrying" },
         artefact: {
           mediaType: "text/plain; charset=utf-8",
           bytes: artefact.byteLength,
         },
-        worktree: { head: headOid, scope: "tracked-tree", dirty: false },
+        worktree: { head: range.headOid, scope: "tracked-tree", dirty: false },
       },
     };
   });

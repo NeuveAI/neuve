@@ -7,7 +7,6 @@ import {
   Dispositions,
   Lineage,
   Log,
-  Proofs,
   PublishedPackets,
   UnitRanges,
   canonicalJson,
@@ -31,7 +30,7 @@ import {
   EVENT_ORDER,
   appendBatch,
   clipText,
-  deliveryContent as storeContent,
+  deliveryContent,
   eventHash,
   keyedIds,
   publicationKeys,
@@ -1281,17 +1280,7 @@ const writePublication = (
     const entries: Array<Record<string, unknown>> = [];
     const fates: Array<Fate & { batch: string }> = [];
     const matched = new Set<string>();
-    const proofs = new Set<string>();
-    const cite = (ids: ReadonlyArray<string>) => {
-      for (const id of ids) if (canCiteEvent(id)) proofs.add(id);
-    };
-    const deliveryContent = (
-      inputs: { stop: string } & Record<string, string>,
-      value: unknown,
-    ) => {
-      cite(PublishedPackets.deliveryCitationIds(inputs.stop, value));
-      return storeContent(inputs, value);
-    };
+    const heldEvents = new Set<string>();
     let fellBack = false;
     const added: Added = { batches: 0, units: 0, sections: 0, undecided: {} };
 
@@ -1465,14 +1454,10 @@ const writePublication = (
             [{ ref: `computation:${judgements}`, role: "judgements" }],
           ),
         );
-        for (const entry of entriesOfUnit)
-          cite(PublishedPackets.assessmentCitationIds(entry));
         const contents = blob.sections.flatMap((section) =>
           section.content === undefined ? [] : [section.content],
         );
         if (contents.length > 0) {
-          for (const content of contents)
-            cite(PublishedPackets.sectionCitationIds(content));
           const facts = {
             text: contents.map((c) => c.facts.text).join(" "),
             cites: [...new Set(contents.flatMap((c) => c.facts.cites))],
@@ -1561,8 +1546,6 @@ const writePublication = (
               );
             continue;
           }
-          for (const cited of comment.evidence)
-            if (cited.ref.startsWith("event:")) proofs.add(cited.ref.slice(6));
           comments.push({
             id: comment.id,
             restedOn: comment.restedOn,
@@ -1597,7 +1580,6 @@ const writePublication = (
               0,
               64,
             );
-            for (const id of proof) proofs.add(id);
             const note =
               unit.message === undefined
                 ? ""
@@ -1826,6 +1808,7 @@ const writePublication = (
         ...gapEvents,
       ];
       const appended = yield* appendSettled(ctx, all, gapEvent, bh);
+      for (const id of appended.ids) if (id) heldEvents.add(id);
       if (appended.fellBack) fellBack = true;
       const idOf = new Map<string, string | null>();
       const accepted = new Set<string>();
@@ -1933,8 +1916,7 @@ const writePublication = (
     }
     for (const gap of ownGaps) logGap(gap);
     const gapSignature = runGapSignature(plan.gaps);
-    const promotions = yield* Proofs.promoteCited([...proofs]);
-    const promoted = promotions.filter((p) => p.result === "promoted").length;
+    const promoted = yield* PublishedPackets.retainProof(heldEvents);
 
     if (plan.kind === "stage")
       return {

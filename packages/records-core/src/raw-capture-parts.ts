@@ -4,7 +4,7 @@ import { SqlClient } from "effect/sql/SqlClient";
 export const RAW_CAPTURE_DAYS = 30;
 
 // A compatible publisher can append a packet without promoting every proof it cites.
-export const UNCHECKED_PACKETS = `kind = 'packet.published@2'
+export const UNCHECKED_PACKETS = `kind IN ('packet.published@1', 'packet.published@2')
   AND seq > coalesce((SELECT value FROM records_meta WHERE key = 'proof_checked_through'), 0)`;
 const unchecked = `EXISTS (SELECT 1 FROM events WHERE ${UNCHECKED_PACKETS})`;
 
