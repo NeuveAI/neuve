@@ -8,17 +8,13 @@ import {
 import {
   contentLayer,
   storeContent,
+  testProof,
 } from "../../records-core/tests/new-shape-support.ts";
 import {
   newShapeReview,
   reviewEvents,
 } from "../../records-core/tests/review-fixtures.ts";
-import {
-  agent,
-  freshLocation,
-  headOid,
-  runOn,
-} from "../../records-core/tests/support.ts";
+import { freshLocation, runOn } from "../../records-core/tests/support.ts";
 
 /**
  * One store holding an old-shape review (`reviewEvents`, its manifest naming every event of its
@@ -92,12 +88,6 @@ export const bothShapes = async (
         mediaType: "application/json",
         retention: "durable",
       });
-      const artefact = new TextEncoder().encode("2 pass\n0 fail\n");
-      const stored = yield* blobs.put({
-        bytes: artefact,
-        mediaType: "text/plain; charset=utf-8",
-        retention: "raw-capture",
-      });
       yield* storeContent(fixture);
       yield* Log.append([
         ...old.registrations,
@@ -107,33 +97,7 @@ export const bothShapes = async (
           refs: [{ ref: `blob:${held.blob.hash}`, role: "manifest" }],
         },
         ...fixture.all.filter((e) => e.kind !== "actor.registered@1"),
-        {
-          id: fixture.namedProof,
-          kind: "proof.recorded@1",
-          idempotencyKey: `proof:${fixture.namedProof}`,
-          actor: agent,
-          occurredAt: "2026-10-19T10:00:00.000Z",
-          attribution: {
-            range: {
-              baseRef: "refs/heads/main",
-              baseOid: "b".repeat(40),
-              headOid,
-            },
-            sessionId: "session-1",
-          },
-          refs: [{ ref: `blob:${stored.blob.hash}`, role: "artefact" }],
-          payload: {
-            kind: "test-run",
-            revision: headOid,
-            claim: "The retry test passes.",
-            requirement: { text: "The retry loop keeps retrying" },
-            artefact: {
-              mediaType: "text/plain; charset=utf-8",
-              bytes: artefact.byteLength,
-            },
-            worktree: { head: headOid, scope: "tracked-tree", dirty: false },
-          },
-        },
+        yield* testProof(fixture.namedProof),
         ...extra(fixture),
       ]);
     }).pipe(Effect.provide(contentLayer(location))),

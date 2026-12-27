@@ -101,7 +101,7 @@ Both tie a call to the agent session that made it, which needs the agent hooks f
 
 | Behaviour | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- |
-| `neuve proof record` stores a record of what an artefact observed at a commit, and the same record twice writes nothing new | "Proof recorded" with its id, then "You already recorded this proof" | **None today** for recording the same proof twice. [`proofs.test.ts`]: "proof.recorded@1 decodes with its recorder, range and artefact, and refuses what would misstate proof" covers what the record must hold | `describeRecord` in [`proofs.ts`]; `PROOF_HELP` in [`proof-cli.ts`] |
+| Recording the same observation twice keeps the first record and leaves its expiry unchanged | "Proof recorded" with its id, then "You already recorded this proof" | [`proofs.test.ts`] checks retries before and after pruning, then a different observation with identical bytes | `storeProof` and `describeRecord` in [`proofs.ts`] |
 | Proof counts for a unit only while it is current: it observed a commit in the head's history, and none of the unit's files changed after that commit | `neuve proof list` counts current and stale records for a path | [`proofs.test.ts`]: "a record is current for a unit only if none of its owned files changed after its commit" | `currencyChecker` in [`proofs.ts`] |
 | A call outside a captured agent session records nothing and exits 1 | "Not recorded: this call ran outside a captured agent session." | [`cli.test.ts`]: "refuses invalid proof and vent inputs without a captured session" | `describeRecord` in [`proofs.ts`] |
 | Proof recorded from a working tree with uncommitted changes is stored and marked, not refused | The record says it came from a dirty tree | [`proofs.test.ts`]: "the log keeps a proof only when its artefact bytes are stored as it says; each projects one row, which rebuild reproduces" appends one such record | `describeWorktree` in [`proofs.ts`] |
@@ -165,7 +165,6 @@ Both tie a call to the agent session that made it, which needs the agent hooks f
 [`version-skew.ts`]: ../../../apps/neuve-cli/src/version-skew.ts
 [`auth-cli.ts`]: ../../../apps/neuve-cli/src/auth-cli.ts
 [`settings-file.ts`]: ../../../apps/neuve-cli/src/settings-file.ts
-[`proof-cli.ts`]: ../../../apps/neuve-cli/src/proof-cli.ts
 [`vent-cli.ts`]: ../../../apps/neuve-cli/src/vent-cli.ts
 [`worker-cli.ts`]: ../../../apps/neuve-cli/src/worker-cli.ts
 [`run-cli.ts`]: ../../../apps/neuve-cli/src/run-cli.ts

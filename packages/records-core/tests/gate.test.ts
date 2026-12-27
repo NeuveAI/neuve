@@ -299,12 +299,7 @@ test("only the newest backups are kept", async () => {
   const location = freshLocation();
   await runOn(location, Log.append([commitEvent("1".repeat(40))]));
   for (let round = 0; round < Store.BACKUPS_KEPT + 2; round += 1) {
-    await runExisting(
-      location,
-      exec(
-        `DELETE FROM records_migrations WHERE migration_id = ${SCHEMA_VERSION}`,
-      ),
-    );
+    await backToSchema20(location);
     await runExisting(location, Store.prepareForWrite);
     await Bun.sleep(2);
   }

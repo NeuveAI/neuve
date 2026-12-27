@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
-import { Effect } from "effect";
-import { PublishedPackets } from "@neuve/records-core";
+import { Duration, Effect } from "effect";
+import {
+  Log,
+  Proofs,
+  PublishedPackets,
+  Retention,
+  mintUlid,
+} from "@neuve/records-core";
+import { testProof } from "../../records-core/tests/new-shape-support.ts";
 import { describePacket } from "../src/packet-view.ts";
 import { publishSettled, type SettledBatch } from "../src/publish-sections.ts";
 import {
@@ -120,6 +127,48 @@ const read = () => {
 
 const byId = (citations: PublishedPackets.Citations) =>
   new Map(citations.cited.map((cited) => [cited.id, cited]));
+
+// A section's own links need not appear in the unit lead or in a Guided row.
+test("proof cited only inside a section stays available when raw captures expire", async () => {
+  const store = scratch();
+  const brief = mintUlid(),
+    explanation = mintUlid(),
+    explicit = mintUlid();
+  await store.run(
+    atTime(T)(
+      Effect.gen(function* () {
+        const first = yield* testProof(brief, "summary");
+        yield* Log.append([
+          first,
+          yield* testProof(explanation, "explanation"),
+          yield* testProof(explicit, "cited"),
+        ]);
+        const changes = batch();
+        const part = changes.sections[0]!.content!;
+        part.briefed = `See [test](${brief}).`;
+        part.explained!.after = `See [result](${explanation}).`;
+        part.explained!.cites = [explicit];
+        yield* publishSettled(
+          store.ctx({ range: first.attribution.range, startedAt: T - 1000 }),
+          inputOf([changes]),
+        );
+        const packet = yield* PublishedPackets.readStanding(store.cycleId);
+        const cited = byId(packet!.batches[0]!.units[0]!.citations);
+        expect(cited.get(brief)?.stops).toEqual(["briefed"]);
+        expect(cited.get(explanation)?.stops).toEqual(["explained"]);
+        yield* atTime(T + Duration.toMillis(Duration.days(31)))(
+          Retention.prune,
+        );
+        const held = yield* Proofs.byIds([brief, explanation, explicit]);
+        expect([...held.values()].map((p) => p.artefact.retention)).toEqual([
+          "durable",
+          "durable",
+          "durable",
+        ]);
+      }),
+    ),
+  );
+});
 
 // A line cite resolves to the lines it names, not its hunk's first line. One outside its hunk's
 // lines reads as `not-published`; only a malformed one, or one whose hunk does not resolve, reads

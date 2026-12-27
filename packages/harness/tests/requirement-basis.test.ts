@@ -1,16 +1,21 @@
-// Publish must retain a requirement's Frame condition when it caps the event's six citations.
+// The capped assessment must keep its Frame condition and leave every Guided proof available.
 import { expect, test } from "bun:test";
 import { Effect } from "effect";
-import { Log } from "@neuve/records-core";
+import { Log, mintUlid, PublishedPackets } from "@neuve/records-core";
+import { testProof } from "../../records-core/tests/new-shape-support.ts";
 import { codeFilledBatch } from "../src/link.ts";
 import { publishPacket } from "../src/publish.ts";
 import { inputsOf, hunk, put, storeFixture } from "./fixtures/link.ts";
 
 const store = storeFixture("requirement-basis-");
-test("a requirement citing six things keeps its basis among the six Records holds", async () => {
-  const events = await store.run(
+test("the assessment keeps its basis and Guided keeps proof beyond the assessment limits", async () => {
+  await store.run(
     Effect.gen(function* () {
       const ctx = yield* store.ctx();
+      const ids = Array.from({ length: 10 }, () => mintUlid());
+      yield* Log.append(
+        yield* Effect.forEach(ids, (id) => testProof(id, id, ctx.range)),
+      );
       const inputs = inputsOf(
         Array.from({ length: 6 }, (_, n) =>
           hunk(`h${n + 1}`, "a.ts", 10 + n * 2),
@@ -26,23 +31,21 @@ test("a requirement citing six things keeps its basis among the six Records hold
         complexity: { level: "low", factors: [] },
         validation: {
           level: "easy",
-          requirements: [
-            {
-              requirement: "The requested behavior is checked.",
-              basis: "D1",
-              cites: ["h1", "h2", "h3", "h4", "h5", "h6"],
-              kinds: ["test-run"],
-              proof: [],
-              agree: true,
-              untested: "",
-              coverage: "missing",
-              coverageNote: "No proof recorded.",
-              proofState: "missing",
-              proofNote: "No proof recorded.",
-              anchors: [],
-              sources: [],
-            },
-          ],
+          requirements: ids.map((id, i) => ({
+            requirement: `Requested behavior ${i} is checked.`,
+            basis: i === 9 ? "" : "D1",
+            cites: ["h1", "h2", "h3", "h4", "h5", "h6"],
+            kinds: ["test-run"],
+            proof: [id],
+            agree: true,
+            untested: "",
+            coverage: "shallow",
+            coverageNote: "One test.",
+            proofState: "thin",
+            proofNote: "One test.",
+            anchors: [],
+            sources: [],
+          })),
         },
       };
       assembled.citations["D1"] = {
@@ -51,22 +54,30 @@ test("a requirement citing six things keeps its basis among the six Records hold
         entry: "D1",
       };
       const assembledKey = yield* put("test.assembled", assembled);
-      yield* publishPacket(ctx, {
+      const result = yield* publishPacket(ctx, {
         candidates: [{ candidate: "g1", assembledKey, disposed: [] }],
         stages: [],
-        sources: { manifest: null, changeMap: null, scope: null },
+        sources: {
+          manifest: null,
+          changeMap: yield* put("test.change-map", inputs.changeMap),
+          scope: null,
+        },
         strongestStratum: "plan",
       });
-      return yield* Log.history({ cycleId: ctx.cycleId, limit: 1_000 });
+      const packet = yield* PublishedPackets.standingPacket(ctx.cycleId);
+      const saved = packet!.batches[0]!.units[0]!;
+      const requirements =
+        saved.assessment!.payload.easeOfValidation.requirements;
+      expect(requirements).toHaveLength(8);
+      const { cites } = requirements[0]!;
+      expect(cites).toHaveLength(6);
+      expect(cites.map((cite) => cite.entry)).toContain("D1");
+      const guided = saved.content.guided!;
+      expect(guided.rows![0]!.requirements!.flatMap((r) => r.proof)).toEqual(
+        ids.slice(0, 9),
+      );
+      expect(guided.implied).toMatchObject([{ proof: [ids[9]] }]);
+      expect(result.promoted).toBe(ids.length);
     }),
   );
-  const event = events.find(
-    (row) => row.event.kind === "assessment.recorded@3",
-  )?.event;
-  expect(event?.kind).toBe("assessment.recorded@3");
-  if (event?.kind !== "assessment.recorded@3")
-    throw new Error("missing assessment");
-  const requirement = event.payload.easeOfValidation.requirements[0]!;
-  expect(requirement.cites).toHaveLength(6);
-  expect(requirement.cites.map((cite) => cite.entry)).toContain("D1");
 });

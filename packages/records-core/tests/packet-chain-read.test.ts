@@ -4,23 +4,35 @@
 // unit link that reads as unknown. The old readers must return nothing for the new shape and read
 // the old one unchanged.
 import { afterAll, expect, test } from "bun:test";
-import { Effect } from "effect";
+import { Duration, Effect } from "effect";
+import { renameSync } from "node:fs";
+import { SqlClient } from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 import { UNDECIDED_GAP_PREFIX } from "@neuve/records-schema";
 import {
+  Admin,
   Blobs,
   Lineage,
   Log,
+  Proofs,
   PublishedPackets,
+  Retention,
   ReviewList,
   ReviewStats,
   canonicalJson,
   mintUlid,
   sha256Hex,
 } from "../src/index.ts";
-import { contentLayer, storeContent } from "./new-shape-support.ts";
+import {
+  contentLayer,
+  runWithContent,
+  storeContent,
+  testProof,
+} from "./new-shape-support.ts";
 import { newShapeReview, reviewEvents } from "./review-fixtures.ts";
 import {
   agent,
+  backToSchema20,
   freshLocation,
   headOid,
   removeTemporaryDirectories,
@@ -86,12 +98,6 @@ const bothShapes = async (
         ...old.fixture.packet,
         refs: [{ ref: `blob:${held.blob.hash}`, role: "manifest" }],
       };
-      const artefact = new TextEncoder().encode("2 pass\n0 fail\n");
-      const stored = yield* blobs.put({
-        bytes: artefact,
-        mediaType: "text/plain; charset=utf-8",
-        retention: "raw-capture",
-      });
       yield* storeContent(fixture);
       yield* Log.append([
         ...old.fixture.registrations,
@@ -99,32 +105,152 @@ const bothShapes = async (
         ...Object.values(old.fixture.comments),
         oldPacket,
         ...fixture.all.filter((e) => e.kind !== "actor.registered@1"),
-        {
-          id: fixture.namedProof,
-          kind: "proof.recorded@1",
-          idempotencyKey: `proof:${fixture.namedProof}`,
-          actor: agent,
-          occurredAt: "2026-10-19T10:00:00.000Z",
-          attribution: { range, sessionId: "session-1" },
-          refs: [{ ref: `blob:${stored.blob.hash}`, role: "artefact" }],
-          payload: {
-            kind: "test-run",
-            revision: headOid,
-            claim: "The retry test passes.",
-            requirement: { text: "The retry loop keeps retrying" },
-            artefact: {
-              mediaType: "text/plain; charset=utf-8",
-              bytes: artefact.byteLength,
-            },
-            worktree: { head: headOid, scope: "tracked-tree", dirty: false },
-          },
-        },
+        yield* testProof(fixture.namedProof),
       ]);
       return { oldPacket: oldPacket.id };
     }).pipe(Effect.provide(contentLayer(location))),
   );
   return { location, old: old.fixture, fixture, ...ids };
 };
+
+// An older publisher can write before or after an upgrade. Only the cleanup that can read
+// the packet can tell its evidence from an unreferenced proof.
+for (const upgrade of [true, false])
+  test(`proof from an older publisher survives cleanup when published ${upgrade ? "before" : "after"} upgrade`, async () => {
+    const location = freshLocation();
+    const guided = mintUlid();
+    const unrelated = mintUlid();
+    const fixture = newShapeReview({ guidedEvidence: () => [guided] });
+    const ids = [fixture.namedProof, guided, unrelated];
+    const computations = fixture.computations.map((item) =>
+      item.label === "guided:large"
+        ? { ...item, text: item.text.padEnd(Blobs.INLINE_MAX_BYTES + 1) }
+        : item,
+    );
+    const output = computations.find((item) => item.label === "guided:large")!;
+    const path = Blobs.blobPath(location, sha256Hex(output.text));
+    await runWithContent(
+      location,
+      Effect.gen(function* () {
+        yield* storeContent({ ...fixture, computations });
+        yield* (yield* Blobs.BlobStore).put({
+          bytes: new TextEncoder().encode("unrelated raw capture"),
+          mediaType: "text/plain",
+          retention: "raw-capture",
+        });
+        yield* Log.append([
+          ...fixture.all.filter(
+            (event) => upgrade || event.id !== fixture.events.facts.id,
+          ),
+          yield* testProof(fixture.namedProof),
+          yield* testProof(guided, "only named in Guided"),
+          yield* testProof(unrelated, "not named anywhere"),
+        ]);
+      }),
+    );
+    const packet = PublishedPackets.standingPacketId(fixture.cycleId);
+    const original = await runOn(location, packet);
+    expect(original).toBeDefined();
+    if (upgrade) await backToSchema20(location);
+    const expire = (readable: boolean) =>
+      runWithContent(
+        location,
+        Effect.gen(function* () {
+          const now = Date.now() + Duration.toMillis(Duration.days(31));
+          yield* TestClock.setTime(now);
+          const blobs = yield* Blobs.BlobStore;
+          // An older worker only knows the blob's age. It cannot remove a proof while a packet is unchecked.
+          const sql = yield* SqlClient;
+          const deleted =
+            yield* sql`UPDATE blobs SET pruned_at = ${new Date(now).toISOString()}, content = NULL
+      WHERE hash IN (SELECT artefact_hash FROM projection_proofs) RETURNING hash`;
+          expect(deleted).toEqual([]);
+          const plan = yield* Retention.plan;
+          const due = {
+            blobs: 1,
+            bytes: readable
+              ? "not named anywhere".length
+              : "unrelated raw capture".length,
+          };
+          expect(plan.due).toMatchObject(due);
+          expect((yield* Admin.stats(location)).store.retention.due).toEqual(
+            due,
+          );
+          expect(
+            (yield* Proofs.byIds([guided])).get(guided)?.artefact.retention,
+          ).toBe("raw-capture");
+          expect((yield* Retention.prune).pruned).toMatchObject(due);
+          const proofs = yield* Proofs.byIds(ids);
+          for (const id of ids) {
+            const proof = proofs.get(id)!;
+            expect((yield* blobs.get(proof.artefact.hash))._tag).toBe(
+              readable && id === unrelated ? "Pruned" : "Present",
+            );
+          }
+          expect(yield* packet).toBe(original);
+          if (readable) {
+            expect(proofs.get(guided)?.artefact.retention).toBe("durable");
+            expect((yield* Retention.prune).pruned.blobs).toBe(0);
+          }
+        }).pipe(Effect.provide(TestClock.layer())),
+      );
+    if (upgrade) {
+      renameSync(path, path + ".held");
+      try {
+        await expire(false);
+      } finally {
+        renameSync(path + ".held", path);
+      }
+    } else {
+      // An absent event, like an unreadable file, leaves the publication unchecked.
+      await expire(false);
+      await runWithContent(location, Log.append([fixture.events.facts]));
+    }
+    await expire(true);
+  });
+
+// A compatible retry can restore the bytes without appending a proof. A later recording must
+// not change which bytes were present when the review cited them, even within one millisecond.
+test.each(["before", "after", "on retry before"] as const)(
+  "identical bytes restored %s publication in the same millisecond",
+  async (order) => {
+    const location = freshLocation();
+    const fixture = newShapeReview();
+    const start = Date.now();
+    const day = Duration.toMillis(Duration.days(1));
+    await runWithContent(
+      location,
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        yield* Log.append([yield* testProof(fixture.namedProof)]);
+        yield* TestClock.setTime(start + 31 * day);
+        expect((yield* Retention.prune).pruned.blobs).toBe(1);
+        yield* storeContent(fixture);
+        if (order === "before")
+          yield* Log.append([yield* testProof(mintUlid())]);
+        if (order === "on retry before")
+          yield* Log.append([yield* testProof(fixture.namedProof)]);
+        const first = fixture.all.findIndex(
+          (e) => e.id === fixture.events.first.id,
+        );
+        yield* Log.append(fixture.all.slice(0, first + 1));
+        if (order !== "before")
+          yield* Log.append([yield* testProof(mintUlid())]);
+        yield* TestClock.setTime(start + 63 * day);
+        const due = order === "after" ? 1 : 0;
+        expect((yield* Admin.stats(location)).store.retention.due.blobs).toBe(
+          due,
+        );
+        expect((yield* Retention.plan).due.blobs).toBe(due);
+        expect((yield* Retention.prune).pruned.blobs).toBe(due);
+        const original = (yield* Proofs.byIds([fixture.namedProof])).get(
+          fixture.namedProof,
+        )!;
+        expect(original.artefact.prunedAt === null).toBe(due === 0);
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+  },
+);
 
 test("the standing packet of a new-shape cycle reads whole: every range, joined sections, the impact finding, lineage and resolved unit citations", async () => {
   const { location, fixture } = await bothShapes();
