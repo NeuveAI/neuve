@@ -2,11 +2,13 @@ import { afterAll, expect, test } from "bun:test"
 import { dirname } from "node:path"
 import { Effect, Option } from "effect"
 import { CurrentTransformer } from "effect/sql/Statement"
+import * as TestClock from "effect/testing/TestClock"
 import {
   Blobs,
   Identity,
   Log,
   Proofs,
+  Retention,
   mintUlid,
   sha256Hex,
 } from "@neuve/records-core"
@@ -103,8 +105,12 @@ const seed = async () => {
           },
         ])
       }
-      yield* blobs.prune({ cutoff: "2099-01-01T00:00:00.000Z", limit: 1 })
-    }).pipe(Effect.provide(contentLayer(location)))
+      yield* TestClock.adjust("31 days")
+      yield* Retention.prune
+    }).pipe(
+      Effect.provide(contentLayer(location)),
+      Effect.provide(TestClock.layer())
+    )
   )
   return {
     location,

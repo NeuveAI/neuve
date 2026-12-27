@@ -1465,19 +1465,14 @@ const writePublication = (
             [{ ref: `computation:${judgements}`, role: "judgements" }],
           ),
         );
-        for (const { assess, impact } of entriesOfUnit) {
-          for (const finding of impact ?? []) cite(finding.cites);
-          if (!assess) continue;
-          for (const factor of assess.complexity.factors) cite(factor.cites);
-          for (const requirement of assess.easeOfValidation.requirements) {
-            cite(requirement.cites);
-            cite(requirement.proof);
-          }
-        }
+        for (const entry of entriesOfUnit)
+          cite(PublishedPackets.assessmentCitationIds(entry));
         const contents = blob.sections.flatMap((section) =>
           section.content === undefined ? [] : [section.content],
         );
         if (contents.length > 0) {
+          for (const content of contents)
+            cite(PublishedPackets.sectionCitationIds(content));
           const facts = {
             text: contents.map((c) => c.facts.text).join(" "),
             cites: [...new Set(contents.flatMap((c) => c.facts.cites))],

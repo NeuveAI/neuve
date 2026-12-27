@@ -10,6 +10,7 @@ import {
   Blobs,
   Lineage,
   Log,
+  Proofs,
   PublishedPackets,
   ReviewList,
   ReviewStats,
@@ -17,10 +18,16 @@ import {
   mintUlid,
   sha256Hex,
 } from "../src/index.ts";
-import { contentLayer, storeContent } from "./new-shape-support.ts";
+import {
+  contentLayer,
+  runWithContent,
+  storeContent,
+  testProof,
+} from "./new-shape-support.ts";
 import { newShapeReview, reviewEvents } from "./review-fixtures.ts";
 import {
   agent,
+  backToSchema20,
   freshLocation,
   headOid,
   removeTemporaryDirectories,
@@ -86,12 +93,6 @@ const bothShapes = async (
         ...old.fixture.packet,
         refs: [{ ref: `blob:${held.blob.hash}`, role: "manifest" }],
       };
-      const artefact = new TextEncoder().encode("2 pass\n0 fail\n");
-      const stored = yield* blobs.put({
-        bytes: artefact,
-        mediaType: "text/plain; charset=utf-8",
-        retention: "raw-capture",
-      });
       yield* storeContent(fixture);
       yield* Log.append([
         ...old.fixture.registrations,
@@ -99,32 +100,55 @@ const bothShapes = async (
         ...Object.values(old.fixture.comments),
         oldPacket,
         ...fixture.all.filter((e) => e.kind !== "actor.registered@1"),
-        {
-          id: fixture.namedProof,
-          kind: "proof.recorded@1",
-          idempotencyKey: `proof:${fixture.namedProof}`,
-          actor: agent,
-          occurredAt: "2026-10-19T10:00:00.000Z",
-          attribution: { range, sessionId: "session-1" },
-          refs: [{ ref: `blob:${stored.blob.hash}`, role: "artefact" }],
-          payload: {
-            kind: "test-run",
-            revision: headOid,
-            claim: "The retry test passes.",
-            requirement: { text: "The retry loop keeps retrying" },
-            artefact: {
-              mediaType: "text/plain; charset=utf-8",
-              bytes: artefact.byteLength,
-            },
-            worktree: { head: headOid, scope: "tracked-tree", dirty: false },
-          },
-        },
+        yield* testProof(fixture.namedProof),
       ]);
       return { oldPacket: oldPacket.id };
     }).pipe(Effect.provide(contentLayer(location))),
   );
   return { location, old: old.fixture, fixture, ...ids };
 };
+
+// Published evidence can predate the publisher that protects its citations.
+test("upgrading a store retains previously cited proof without rewriting the publication", async () => {
+  const guided = mintUlid();
+  const unrelated = mintUlid();
+  const { location, fixture } = await bothShapes({
+    guidedEvidence: () => [guided],
+  });
+  await runWithContent(
+    location,
+    Effect.gen(function* () {
+      yield* Log.append([
+        yield* testProof(guided, "only named in Guided"),
+        yield* testProof(unrelated, "not named anywhere"),
+      ]);
+    }),
+  );
+  const ids = [fixture.namedProof, guided, unrelated];
+  const read = () =>
+    runOn(
+      location,
+      Effect.gen(function* () {
+        const proofs = yield* Proofs.byIds(ids);
+        return {
+          packet: yield* PublishedPackets.standingPacketId(fixture.cycleId),
+          retention: ids.map((id) => proofs.get(id)?.artefact.retention),
+        };
+      }),
+    );
+  const before = await read();
+  expect(before.retention).toEqual([
+    "raw-capture",
+    "raw-capture",
+    "raw-capture",
+  ]);
+  expect(before.packet).toBeDefined();
+  await backToSchema20(location);
+  expect(await read()).toEqual({
+    packet: before.packet,
+    retention: ["durable", "durable", "raw-capture"],
+  });
+});
 
 test("the standing packet of a new-shape cycle reads whole: every range, joined sections, the impact finding, lineage and resolved unit citations", async () => {
   const { location, fixture } = await bothShapes();

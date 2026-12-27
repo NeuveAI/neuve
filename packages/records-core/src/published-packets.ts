@@ -17,13 +17,13 @@ import {
   SectionContent,
   SectionSide,
   Ulid,
+  UnitSectionsRead,
   lineCiteOf,
   phraseLinks,
   type ManifestBatch,
   type ManifestUnit,
   type OwnedRange,
   type RecordEvent,
-  type UnitSectionsRead,
 } from "@neuve/records-schema";
 import { BlobStore, readEach } from "./blobs.ts";
 import {
@@ -40,6 +40,7 @@ import {
 import { ComputationStore } from "./computations.ts";
 import { judge, type UnitJudgement } from "./dispositions.ts";
 import { get, toStored } from "./log.ts";
+import { promoteCited } from "./proofs.ts";
 import {
   firstIssue,
   JudgementsEnvelope,
@@ -657,6 +658,18 @@ const withDisposeCitations = (
     return { ...index, citations };
   });
 
+/** A section's phrase links also appear under the unit's stops. Its explicit Explained list stays local. */
+const sectionStops = (content?: SectionContent) => {
+  const stops: Array<readonly [string, unknown]> = [];
+  if (content?.briefed != null)
+    stops.push(["briefed", { text: content.briefed }]);
+  if (content?.explained != null) {
+    const { before, after } = content.explained;
+    stops.push(["explained", { before, after }]);
+  }
+  return stops;
+};
+
 /** The local IDs a stop's content cites, in order of first citation. */
 export const deliveryCitationIds = (
   stop: string,
@@ -701,6 +714,26 @@ export const deliveryCitationIds = (
       return [];
   }
 };
+
+/** The unit's Facts already include each section's Facts. */
+export const sectionCitationIds = (content: SectionContent) => [
+  ...sectionStops(content).flatMap(([stop, value]) =>
+    deliveryCitationIds(stop, value),
+  ),
+  ...(content.explained?.cites ?? []),
+];
+
+export const assessmentCitationIds = ({
+  assess,
+  impact,
+}: Pick<AssessedSection, "assess" | "impact">) => [
+  ...(impact ?? []).flatMap((finding) => finding.cites),
+  ...(assess?.complexity.factors ?? []).flatMap((factor) => factor.cites),
+  ...(assess?.easeOfValidation.requirements ?? []).flatMap((r) => [
+    ...r.cites,
+    ...r.proof,
+  ]),
+];
 
 /**
  * A new-shape batch's hunks, by hunk ID: each section that holds one, with its file and the ranges
@@ -1877,6 +1910,79 @@ export const latestJudgements = (unitIds: ReadonlyArray<string>) =>
     return byUnit;
   });
 
+/**
+ * Keep earlier section reviews' direct evidence on upgrade. Read only the content their
+ * manifests name, once per event even when later publications repeat the same batch.
+ */
+export const retainPublishedProof = Effect.gen(function* () {
+  const sql = yield* SqlClient;
+  const temporary = yield* sql<{
+    eventId: string;
+  }>`SELECT p.event_id FROM projection_proofs p
+    JOIN blobs b ON b.hash = p.artefact_hash WHERE b.retention = 'raw-capture' AND b.pruned_at IS NULL`;
+  if (!temporary.length) return;
+  const candidates = new Set(temporary.map((row) => row.eventId));
+  const cited = new Set<string>();
+  const cite = (ids: ReadonlyArray<string>) => {
+    for (const id of ids) if (candidates.has(id)) cited.add(id);
+  };
+  const manifests = yield* sql<{
+    hash: string;
+  }>`SELECT DISTINCT substr(json_extract(envelope, '$.refs[0].ref'), length('blob:') + 1) AS hash
+    FROM events WHERE kind = 'packet.published@2'`;
+  const ids = new Set<string>();
+  for (const page of Arr.chunksOf(manifests, 64)) {
+    const reads = yield* readEach(
+      page.map((p) => p.hash),
+      (hash) => blobJson(hash, "the manifest"),
+    );
+    for (const [hash, read] of reads)
+      for (const entry of decodeManifest(hash, read).manifest?.batches ?? [])
+        for (const id of batchEventIds(entry)) ids.add(id);
+  }
+  // Units point straight to a sections blob. Deliveries and assessments point to a computation.
+  for (const page of Arr.chunksOf(ids, 500)) {
+    const outputs = yield* sql<{
+      kind: string;
+      stop: string | null;
+      hash: string;
+    }>`WITH named AS (
+      SELECT kind, json_extract(envelope, '$.payload.content') AS stop,
+        json_extract(envelope, '$.refs[0].ref') AS ref FROM events
+      WHERE ${sql.in("id", page)} AND +kind IN ('delivery.recorded@1', 'assessment.recorded@4', 'unit.recorded@3')
+    ) SELECT kind, stop, CASE WHEN kind = 'unit.recorded@3' THEN substr(ref, length('blob:') + 1)
+        ELSE output_hash END AS hash
+      FROM named LEFT JOIN computations c ON c.key = substr(ref, length('computation:') + 1)
+      WHERE kind = 'unit.recorded@3' OR output_hash IS NOT NULL`;
+    const bodies = yield* readEach(
+      outputs.map(({ hash }) => hash),
+      (hash) => blobJson(hash, "published content"),
+    );
+    for (const { kind, stop, hash } of outputs) {
+      const read = bodies.get(hash)!;
+      if ("missing" in read) continue;
+      if (stop) cite(deliveryCitationIds(stop, read.value));
+      else if (kind === "assessment.recorded@4") {
+        const body = safeRead(JudgementsEnvelope, unwrapOutput(read.value));
+        if (body.success)
+          for (const raw of body.data.sections) {
+            const entry = safeRead(AssessedSection, raw);
+            if (entry.success) cite(assessmentCitationIds(entry.data));
+          }
+      } else {
+        const body = safeRead(UnitSectionsRead, read.value);
+        if (body.success)
+          for (const section of body.data.sections) {
+            if (section.content === undefined) continue;
+            const content = safeRead(SectionContent, section.content);
+            if (content.success) cite(sectionCitationIds(content.data));
+          }
+      }
+    }
+  }
+  yield* promoteCited([...cited]);
+});
+
 /** Reads a `packet.published@2`: its manifest's batches, each unit whole, and the gaps it names. */
 const readPacketV2 = (
   packet: Of<"packet.published@2">,
@@ -2045,19 +2151,9 @@ const readPacketV2 = (
             ownedRanges: section.ownedRanges.map(ownedRangeOf),
           };
         });
-        // The phrase links of each section's own Briefed and Explained cite under the unit's stop
-        // of the same name, after the unit's stops: a phrase in a section's Briefed links as the
-        // unit lead's does, and a line cite only a section's text holds is one of the unit's
-        // citations. Its Facts cites are already the unit's (the unit's Facts stop joins them);
-        // its Explained cites list stays the section's.
         for (const section of sections) {
           const { content, rangeHunks, ownedRanges } = section;
-          if (content?.briefed != null)
-            stops.push(["briefed", { text: content.briefed }]);
-          if (content?.explained != null) {
-            const { before, after } = content.explained;
-            stops.push(["explained", { before, after }]);
-          }
+          stops.push(...sectionStops(content));
           // Without a hunk ID per range, only the section's Facts identify its hunks.
           let named: ReadonlyMap<string, ReadonlyArray<OwnedRange>>;
           if (rangeHunks) {
