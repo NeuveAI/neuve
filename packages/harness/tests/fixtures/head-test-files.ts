@@ -28,5 +28,5 @@ export const headTestFilesOf = async (repository: string, head: string) => {
   const manifest = {
     range: { headOid: head, headTree },
   } as unknown as Args[2];
-  return { entries, files: await testFilesOf(ctx, run, manifest, entries) };
+  return testFilesOf(ctx, run, manifest, entries);
 };

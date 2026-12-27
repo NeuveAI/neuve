@@ -1,6 +1,6 @@
 # State flows
 
-This folder tells how Neuve works underneath its features: each process as a flow, each stage with what it receives and passes on, and each rule with the check that covers it. The owner asked for it on 5 December 2026, in the [ruling that Neuve keeps a feature map and state flows](../../process/decisions.md#reviews-and-isolates-4-december-2026), so that a regression names the feature and the stage where it broke. It builds what the [verification principle](../../foundations/07-verification-and-evidence.md#what-the-reference-contributes) already asked for.
+Each flow follows a [feature](../feature-map/README.md) through its inputs, transitions, outputs and checks. A regression names the feature and the stage at which it broke.
 
 The [feature map](../feature-map/README.md) says what a person or an agent can do and see, one file per feature. The [architecture records](../README.md) say how the system is built and why. This folder sits between them: it follows a feature down to the stage and the check. It points at code, records and decisions and repeats none of them.
 
@@ -75,101 +75,13 @@ Start here when a measurement or a person reports that something got worse. The 
 
 ## Behaviours nothing checks today
 
-Each row is a behaviour whose "Shows it broken" field reads "None today". These are the places a regression can enter unseen.
+Each flow records missing checks in its “Shows it broken” column. To list them from the current flows, run `git grep -ni 'None today' -- 'architecture/state-flows/*/*.md'`.
 
-| Behaviour | Part |
-| --- | --- |
-| Frame sees each commit's subject, not its body. Under test in the [pull request that makes Frame read commit bodies](https://github.com/NeuveAI/neuve/pull/203) | [Review pipeline](neuve/review-pipeline.md#what-frame-hands-to-lane-review) |
-| A requirement Frame was shown reaches its done-when rows | [Review pipeline](neuve/review-pipeline.md#what-frame-hands-to-lane-review) |
-| A whole scope fetch that fails becomes a gap and the review goes on | [Review pipeline](neuve/review-pipeline.md#precompute-map-and-plan) |
-| Lane review never sees a complexity or validation level | [Review pipeline](neuve/review-pipeline.md#assess-and-lane-review) |
-| Lane review's lookups end after its first two turns | [Review pipeline](neuve/review-pipeline.md#assess-and-lane-review) |
-| A defect claim on another group's lines is dropped without a trace when it gives no failure path or its file is in no Map group | [Review pipeline](neuve/review-pipeline.md#verify-and-decide) |
-| A confirmed claim from another group overrides a section's own approval | [Review pipeline](neuve/review-pipeline.md#verify-and-decide) |
-| Prompt bodies, tool content and credentials never enter the run log | [Review pipeline](neuve/review-pipeline.md#publish) |
-| A hook that fails still exits 0, and a Git hook's exit | [The `neuve` command](neuve/neuve-command.md#setup-and-health) |
-| What `neuve hybrid prepare` prints and how it exits | [The `neuve` command](neuve/neuve-command.md#worker-jobs-and-pools) |
-| Recording the same proof twice writes nothing new | [The `neuve` command](neuve/neuve-command.md#proof-and-vents) |
-| `neuve worker status` exits 3 with no worker | [The `neuve` command](neuve/neuve-command.md#worker-jobs-and-pools) |
-| The table `neuve agents` prints | [The `neuve` command](neuve/neuve-command.md#worker-jobs-and-pools) |
-| The vent tool of `neuve mcp`, and the list of its tools | [The `neuve` command](neuve/neuve-command.md#worker-jobs-and-pools) |
-| The `neuve records` commands that check, rebuild, measure, prune, ingest and export, run as commands | [The `neuve` command](neuve/neuve-command.md#worker-jobs-and-pools) |
-| A job has no lease and no timed lock | [Records](neuve/records.md#a-job) |
-| The backstop picks a repository for its spool files or a prune due, and leaves idle ones alone | [Records](neuve/records.md#the-worker) |
-| The worker checks the spool and the queue once more before it exits idle | [Records](neuve/records.md#the-worker) |
-| Spool files are ingested in order, and an event a workflow rule refused is tried once more | [Records](neuve/records.md#the-log-the-tables-and-the-stores) |
-| A branch that moved after it was shown is refused a review | [Review desk](neuve/review-desk.md#starting-a-review-from-the-reviews-list) |
-| A running review says it is queued or has no worker | [Review desk](neuve/review-desk.md#starting-a-review-from-the-reviews-list) |
-| A file marked viewed folds, and the mark stays in the browser | [Review desk](neuve/review-desk.md#review-desk) |
-| Feedback controls show only when feedback is turned on | [Review desk](neuve/review-desk.md#review-desk) |
-| The decision dock offers each lane its own actions | [Review desk](neuve/review-desk.md#review-desk) |
-| The context margin opens in layers | [Review desk](neuve/review-desk.md#review-desk) |
-| The unit rail switches between units and files, and collapses | [Review desk](neuve/review-desk.md#review-desk) |
-| Sending the suggested review at the guided stop | [Review desk](neuve/review-desk.md#review-desk) |
-| A comment set aside is kept as a draft | [Review desk](neuve/review-desk.md#review-desk) |
-| Each engine run in the harness has a time limit once it starts | [Graph and search](neuve/graph-and-search.md#the-boundary-to-graph) |
-| With hybrid preparation off, a commit queues no hybrid job and nothing says so | [Graph and search](neuve/graph-and-search.md#commit-time-preparation) |
-| Lookups never read the working tree | [Graph and search](neuve/graph-and-search.md#lookups-a-reviewing-agent-may-call) |
-| Ace sets its chat's variable in the shells it starts | [Ace](ace/ace.md#chats-questions-and-permission-requests) |
-| `neuve records stats` finds a second copy of state when there is one | [Records](neuve/records.md#the-log-the-tables-and-the-stores) |
-| The waiting mark lifts when the person answers | [Ace](ace/ace.md#chats-questions-and-permission-requests) |
-| A waiting agent of a plan marks the channel's row in the sidebar | [Ace](ace/ace.md#chats-questions-and-permission-requests) |
-
-Some tests that do exist run only where the built Graph engine is present, or where a Unix socket can be bound, and pass silently otherwise. A row that rests on one of them is checked in CI and not in a lane's worktree. Many of the review desk's controls have Storybook stories and no other test; CI plays every story that has a play function, in Chrome, on every code change.
+Some checks need a built Graph engine or a Unix socket. CI also runs Storybook interactions in Chrome on code changes. See the [CI gates](../../docs/ci-gates.md) for what runs where.
 
 ## Open for the owner
 
-Each part lists its own, with both sides. Together:
-
-| Point | Part |
-| --- | --- |
-| What a provider quota refusal does to a reading | [Review pipeline](neuve/review-pipeline.md#open-for-the-owner) |
-| The wording of the note on work no agent judged | [Review pipeline](neuve/review-pipeline.md#open-for-the-owner) |
-| How many calls the briefing makes | [Review pipeline](neuve/review-pipeline.md#open-for-the-owner) |
-| Whether risk floors apply | [Review pipeline](neuve/review-pipeline.md#open-for-the-owner) |
-| What Frame's and Map's deadlines do | [Review pipeline](neuve/review-pipeline.md#open-for-the-owner) |
-| When idleness ends a review cycle | [The `neuve` command](neuve/neuve-command.md#open-for-the-owner) |
-| Whether a query always reports its cycle | [The `neuve` command](neuve/neuve-command.md#open-for-the-owner) |
-| When setup exits 0 | [The `neuve` command](neuve/neuve-command.md#open-for-the-owner) |
-| What the top-level help lists | [The `neuve` command](neuve/neuve-command.md#open-for-the-owner) |
-| The `neuve capacity` command the vocabulary names | [The `neuve` command](neuve/neuve-command.md#open-for-the-owner) |
-| How many slots the worker has | [Records](neuve/records.md#open-for-the-owner) |
-| Whether reused outputs are ever removed | [Records](neuve/records.md#open-for-the-owner) |
-| How long raw captures last | [Records](neuve/records.md#open-for-the-owner) |
-| When a review cycle ends | [Records](neuve/records.md#open-for-the-owner) |
-| Which callers share work the recorded way | [Records](neuve/records.md#open-for-the-owner) |
-| Whether a file lock may judge a holder dead by its process id | [Records](neuve/records.md#open-for-the-owner) |
-| Where the worker's backstop runs | [Records](neuve/records.md#open-for-the-owner) |
-| Whether a person can approve agentic or static-automation work | [Review desk](neuve/review-desk.md#open-for-the-owner) |
-| A comment with an approval | [Review desk](neuve/review-desk.md#open-for-the-owner) |
-| The stage names a running review shows | [Review desk](neuve/review-desk.md#open-for-the-owner) |
-| Where "Start a review" is | [Review desk](neuve/review-desk.md#open-for-the-owner) |
-| What the lane bar shows | [Review desk](neuve/review-desk.md#open-for-the-owner) |
-| Where review delivery is set | [Review desk](neuve/review-desk.md#open-for-the-owner) |
-| One rule for the lines a unit owns | [Review desk](neuve/review-desk.md#open-for-the-owner) |
-| Which Graph cache a query uses | [Graph and search](neuve/graph-and-search.md#open-for-the-owner) |
-| Whether any wait on Graph is unbounded | [Graph and search](neuve/graph-and-search.md#open-for-the-owner) |
-| How harness searches are shared | [Graph and search](neuve/graph-and-search.md#open-for-the-owner) |
-| Which structural lookups exist | [Graph and search](neuve/graph-and-search.md#open-for-the-owner) |
-| Whether parallel Graph reads are built | [Graph and search](neuve/graph-and-search.md#open-for-the-owner) |
-| What of the agent control record is built | [Ace](ace/ace.md#open-for-the-owner) |
-| Whether held starts are built | [Ace](ace/ace.md#open-for-the-owner) |
-| How many built-in accounts there are | [Ace](ace/ace.md#open-for-the-owner) |
-| The words of the waiting mark | [Ace](ace/ace.md#open-for-the-owner) |
-| What "stopped" means for an agent | [Ace](ace/ace.md#open-for-the-owner) |
-
-## Where this shape comes from
-
-| Taken | From |
-| --- | --- |
-| An index plus one file per part; each behaviour answers what it is, how to reach it and what end state proves it; a list of traps | The feature-map example in the `create-verification-skill` skill of pstack, the reference the [verification research memo](../../research/04-pstack-verification-and-supervision.md#verification-is-a-maintained-capability) reads |
-| Upkeep by feature: read each entry against source, fix drift in the map, report a product regression instead of editing the map to match it | The `maintain-verification-skill` skill of pstack |
-| A state chart made by a model checker from a model whose steps are the code's own writes, held to rules a record states | The `statechart` and `create-formal-verification-skill` skills of pstack |
-| A state diagram beside the scenarios that walk it | Entire's checkpoint scenarios document and the Model Context Protocol's task status diagram |
-| Each invariant named beside the one command that checks it, and a warning about a check that passes on the wrong path | T3 Code's performance regression checks document |
-| A few representative runtime scenarios, drawn as flowcharts or state machines | [arc42's runtime view](https://docs.arc42.org/section-6/) |
-| A table that relates each requirement to the check that covers it | The [requirements traceability matrix](https://en.wikipedia.org/wiki/Traceability_matrix) |
-| Mermaid in fenced blocks, which GitHub renders in Markdown files | [GitHub's diagram documentation](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/creating-diagrams) |
+Each flow keeps the unresolved questions beside the affected behaviour. See the [review pipeline](neuve/review-pipeline.md#open-for-the-owner), [command](neuve/neuve-command.md#open-for-the-owner), [Records](neuve/records.md#open-for-the-owner), [review desk](neuve/review-desk.md#open-for-the-owner), [Graph](neuve/graph-and-search.md#open-for-the-owner), [Ace](ace/ace.md#open-for-the-owner) and [sandbox](ace/sandboxes.md#open-for-the-owner) sections.
 
 ## Keeping it true
 

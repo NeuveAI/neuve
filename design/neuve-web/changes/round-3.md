@@ -1,18 +1,4 @@
-# neuve-web design round 3: refinement catalogue
-
-Approved for implementation on 2026-10-06. The source is the round-3 rows of the Claude design canvas, kept privately; the repo copy is in [design-export/](../design-export/). Round 3 refines the [round 2](round-2.md) screens from what the running app showed (localhost:3000, 2026-10-06). It is not a redesign.
-
-| Artboard | Covers |
-|---|---|
-| `Sticky.dc.html` | Sticky file header, viewed and collapse, jump landing, Files-tab tracking |
-| `Ranges.dc.html` | Owned ranges with gap rows, sibling-owned lines, old/new gutters, skeleton rows |
-| `Margin.dc.html` | Margin pins in use: one per line, kind icon, linked lines, peek, card |
-| `Markers.dc.html` | Contextual marker identity. Its written spec is [context-markers.md](../context-markers.md). |
-| `Polish.dc.html` | Smaller refinements, shown now vs proposed |
-
-Terms follow [vocabulary.md](../../../vocabulary.md). Its [review-interface section](../../../vocabulary.md#review-interface), added 2026-10-06, defines the UI terms used here. That includes implementer, reviewer and review comment, which round 2 had kept out of the vocabulary.
-
-Where this catalogue and a board disagree, the board wins for layout and behaviour. For colour values `globals.css` wins: boards are prototypes and may lag a token fix. For example, the Sticky board's dark jump tint is .28, but the token is .20. The boards' `--hunk` (#F6F3EC) is `--nv-expand` in code.
+# Review desk interactions
 
 ## Diff
 

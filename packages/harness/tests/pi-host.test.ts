@@ -365,7 +365,7 @@ const stagesOf =
             }, context);
           }
           await runtime.commit(
-            async (tx) => ({
+            async () => ({
               status: "terminal",
               outcome: {
                 status: "completed",
@@ -429,7 +429,7 @@ const stagesOf =
           if (spec.frame === "never")
             await runtime.sleep(task.input.cutoffAt + 3_600_000, context);
           await runtime.commit(
-            async (tx) => ({
+            async () => ({
               status: "terminal",
               outcome: {
                 status: "completed",
@@ -458,7 +458,7 @@ const stagesOf =
           ? childOf(agentUnderstand)
           : childOf(plainUnderstand),
       fill: async () => ({ record: record("link", "link.fill"), groups: [] }),
-      link: async (input) => {
+      link: async () => {
         log.plan++;
         return {
           record: record("link", "link"),

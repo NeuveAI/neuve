@@ -11,7 +11,7 @@ import { runReviewCli } from "../../src/review-cli.ts";
 
 process.once("disconnect", () => process.exit(process.exitCode ?? 0));
 
-const [repository, range, role, detached] = z
+const [repository, range, , detached] = z
   .tuple([
     z.string(),
     z.string(),

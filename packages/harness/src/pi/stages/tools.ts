@@ -390,7 +390,7 @@ const registration = (
       api: ToolExecutionApi,
       context: Context,
     ): Promise<ToolExecutionResult> => {
-      using toolSpan = scopedLogSpan(tools.log, "harness.tool-call.dispatch", {
+      using _toolSpan = scopedLogSpan(tools.log, "harness.tool-call.dispatch", {
         "harness.stage": stageOfKind(kind),
         "harness.tool": declaration.name,
         "harness.conversation_id": api.conversationId,

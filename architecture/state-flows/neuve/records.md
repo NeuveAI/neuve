@@ -142,20 +142,24 @@ stateDiagram-v2
 
 ## Identity
 
+When capture misses a session start, recover only from the exact repository session path without following symlinks. Disputes, replies and settlements are attributed separately. The inner-loop verdict stays outside Records.
+
+The [compatible reader](../../decisions/0011-zod-schemas.md#store-versions) handles additive data and distinguishes a corrupt known record from a newer one. Follow the [retention policy](../../decisions/0004-persistence-and-range-immutability.md) for recomputable outputs and transcript targets.
+
 | Behaviour | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- |
 | Each agent session and subagent gets a three-word alias made from its identity | `neuve agents` lists it | [`capture.test.ts`]: "hook events are accepted by Records and list the session, its subagent and the linked commit" | `agentFingerprint` and `baseAlias` in [`identity.ts`] |
 | When two aliases clash, the later one gets a longer alias | A four-word alias | [`rebuild.test.ts`]: "the same events appended in different orders project identically" | `assignAliases` in [`identity.ts`] |
+
+The [shared-work contract](../../decisions/0016-shared-work.md) covers `sharedTreeIndex` in [`lookups.ts`], `ReviewWebs` in [`workspace-review-build.ts`] and `SharedWorkHost` in [`local.ts`].
 
 ## Open for the owner
 
 | Point | A record says | The code does |
 | --- | --- | --- |
 | How many slots the worker has | The event-driven record: two, one for reviews and one for everything else | Three. Capture scans have a slot of their own: `JobSlot` in [`operational.ts`] |
-| Whether reused outputs are ever removed | The persistence record: outputs the pipeline reuses are kept permanently | Kinds declared recomputable are evicted over a size limit: [`evictable.ts`] |
-| How long raw captures last | The persistence record: at most 30 days | 30 days and up to one more, since the prune runs once a day: `pruneKey` in [`retention.ts`]. A raw capture that is part of a newer capture is kept with that one, so it can last longer |
-| When a review cycle ends | The [batch and unit record](../../decisions/0007-batches-units-lanes-and-cycles.md): when every needed disposition is in | Nothing stores or computes a cycle's end. Each unit is open or closed, and each run has a state |
-| Which callers share work the recorded way | The shared-work record lists two callers as not yet on it, and describes the engine's claim as not yet built | Both callers are on it and the engine's claim is in use: `sharedTreeIndex` in [`lookups.ts`], `ReviewWebs` in [`workspace-review-build.ts`], `SharedWorkHost` in [`local.ts`] |
+| How long raw captures last | Raw review dumps expire after 30 days | 30 days and up to one more, since the prune runs once a day: `pruneKey` in [`retention.ts`]. A raw capture that is part of a newer capture is kept with that one, so it can last longer |
+| When a review cycle ends | The [batch and unit record](../../decisions/0007-batches-units-lanes-and-cycles.md): when every needed disposition is in | Records has no dedicated projection of a cycle's end. Each unit is open or closed, and each run has a state |
 | Whether a file lock may judge a holder dead by its process id | The shared-work record forbids that for shared work | `withFileLock` in [`file-lock.ts`] does so, and waits by retrying. It guards files, not shared work, so the record may not apply |
 | Where the backstop runs | The event-driven record: a macOS launchd agent | Also a systemd timer on Linux: [`systemd.ts`] |
 

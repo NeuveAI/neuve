@@ -5,8 +5,11 @@ A person writes in a thread and an agent works in the chat's work lane, on the m
 ## Sub-features
 
 - **A chat and its work lane.** The agent works on its own branch, in a Git worktree or in the chat's own isolate.
-- **Questions.** A run that waits for the person's answer marks the chat, and the channel's row in the sidebar.
-- **Permission requests.** A runtime with tools of its own asks before a piece of its own work, in an attended chat.
+- **Questions.** Show model work, tool work and waits separately. Mark a waiting chat and its sidebar row with the question or permission kind. Route a woken chat's question to its sender when appropriate. Otherwise surface it to the caller. An unanswered question waits without timing out the turn. A timer cannot supply an answer.
+- **Plan agents.** The target gives a plan’s agents one shared thread. People can join it. Anyone with agent access can mention any plan agent in the main channel, the shared thread or another thread. The agent replies where it was mentioned. A separate read-only work log shows each agent’s work. People with agent access can start plans and wake stopped agents. While revising a plan, its planning chat can message the last approved plan's agents. Eligible plan agents can ask questions across the person's channels under the runtime's tool rules. Thread naming and placement remain open.
+- **Live panels.** The target lets local agents build task-specific panels on demand with the UI SDK, beside Review and Diff. When the panel tool is available, guide agents to consider it for visual and interface requests. People and agents can edit together with presence. Keep the thread and work log available.
+- **Permission requests.** Show one effect with the full request, working folder, diff or requested scope, escaped hidden characters and raw request, then offer Allow or Deny. Planning stays read-only. Apply [command refusals](../../../apps/neuve-cli/SETUP.md) first. Ambiguous commands require Ask even under Full access and are skipped unattended.
+- **History.** Name actions and stored results consistently, only once they occur. Show the actor when known and stored dates and times in the reader’s time zone. Leave unknown durations unstated. Preserve scroll position, expansion and streaming output when loading older turns.
 - **Archive and return.** Archiving a channel removes the lanes the host made in it and keeps their branches. Uncommitted work is saved first, and comes back when the channel is unarchived and the chat runs again.
 - **Review cards.** A review requested in a chat shows there and in the channel's main chat, with links to the batch and the desk. When it finishes with human-required units waiting, the Review tab opens at its batch overview. The review itself is Neuve's: [Start a review and get review units to decide](../neuve/start-a-review.md).
 
@@ -23,6 +26,7 @@ A person writes in a thread and an agent works in the chat's work lane, on the m
 
 ## What shows it worked
 
+- When you load earlier messages, keep your place in the conversation. Expanded turns and file summaries stay open, and an answer that is streaming stays visible. A long pause inside a step does not split a turn.
 - When your browser receives confirmation, the composer clears the sent message even if you left the channel and came back. Newer words stay in place. Press **Up** in the empty composer to recall the message. Check the mode before sending again. Recall can switch between Chat and Neuve. It never switches into or out of Plan.
 - The channel's Diff shows the agent's changes. On a host using worktrees, `git worktree list` shows the lane.
 - While a chat waits, its channel's row in the sidebar carries a mark labelled "Needs you: the agent is waiting for your answer". It lifts when the person answers.

@@ -1,39 +1,8 @@
-# neuve-web design round 4: review delivery
-
-The user approved this round for implementation on 2026-10-14. The source is the "Review delivery" row of the Claude design canvas, kept privately, after two rounds of the user's comments. The repo copy is in [design-export/](../design-export/).
-
-| Artboard | Covers |
-|---|---|
-| `Delivery.dc.html` | The dial on the review desk and the layers each stop adds. At Guided the code gives way to reasons. |
-| `DeliverySettings.dc.html` | The workspace setting: one default dial, refined by language, with a live preview |
-| `DeliveryRules.dc.html` | What each stop adds, the dial's anatomy and states, the rules, the motion timelines and the "never" list |
-
-Terms follow [vocabulary.md](../../../vocabulary.md).
-- ***Review delivery*** was approved by the user on 2026-10-14 and is in the vocabulary.
-- **User-facing naming** (user, 2026-10-14):
-  - UI copy calls a disposition a ***review*** (a verdict).
-  - The one the harness prepares is a ***suggested review***.
-  - ***Comments*** stay a separate unit: suggestions and nitpicks, not verdicts.
-  - Code, docs and records keep *disposition* and *suggested disposition*.
-  - A suggested review is not a disposition until a person sends it.
-- The stop names *Facts / Briefed / Explained / Guided* are still **proposed**. Use them in UI copy and code, but don't add them to the vocabulary without approval.
-
-Where this document and a board disagree, the board wins for layout and behaviour, and [`globals.css`](../../../apps/neuve-web/packages/ui/src/styles/globals.css) wins for colour. Two exceptions, where this document wins:
-- **Provenance.** Board rule 6 says sending a suggestion is noted in history as having started from it. That recording is backend follow-up (see Implementation scope). On `/mock` the status line is fixture text only.
-- **Leftover code.** `Delivery.dc.html` still contains code for the removed readout and "where this came from" line (`.readout`, `.rd-*`, `.origin`, `.reset`, `STOPS[].readout`, `isDefault`, `isOwn`, `resetStop`). It isn't rendered and isn't behaviour.
+# Review delivery
 
 ## Why
 
 The user's brief, 2026-10-13: people are now reviewing languages, frameworks and code they don't fully understand. Some potential clients need a dial that tunes how a review delivers its facts and pre-generated dispositions, leaning more or less on digests, diagrams and pre-generated dispositions. The user also asked to control how verbose the generations are. Text length per stop is a target for the evals that tune generation length; the UI enforces only structure.
-
-## User decisions (canvas comments, 2026-10-13 and 14)
-
-- The flow diagram ("How Commit changes") is kept and loved.
-- **Never assume the reader.** No "new to Go" nudge and no inference of anyone's proficiency or preferences. The stop comes only from the workspace setting or from the reader moving the dial.
-- **No label beside the dial on the desk.** No readout and no "where this came from" line; the dial stands alone.
-- **Guided shows no code.** The code isn't the focal point there. The change is described in words and in the flow. The context the margin gathered feeds the reasoning and the disposition.
-- **Guided assumes the harness's pre-generated disposition will be used,** so it has to justify it. The disposition is reasoned from known facts: the ticket's scope and definition of done, docs, tests, the graph and the source.
-- **Settings:** the workspace default is the main dial, refined by language, with no frameworks. The Reviewers switches (reviewers may move the dial, the nudge, and drafts) are removed.
 
 ## The stops
 
@@ -54,7 +23,7 @@ Rules, from the Rules board:
 5. Guided describes and doesn't show code. Code appears only on demand: a Source pin's short excerpt, or a flow box opening its lines in the source sheet.
 6. A suggestion is unrecorded until sent.
 7. The lane decides the dock. Guided never adds or removes dock actions: the dock offers exactly the lane's actions as the [decision dock entry](../../../vocabulary.md) defines them.
-8. The workspace sets the stop, refined by language. A reader's change on the desk stays chosen for the units that follow, isn't recorded and doesn't change anyone else's view ([amended on 14 December 2026](../../../process/decisions.md#the-desks-dial-keeps-its-choice-14-december-2026)).
+8. The workspace sets the stop, refined by language. A reader's change on the desk stays chosen for the units that follow, isn't recorded and doesn't change anyone else's view.
 9. Never assume the reader.
 10. **Language is data.** Under the constitution's [repository-language neutrality](../../../CONSTITUTION.md) rule, a unit's language is provider-declared observation metadata. The settings list shows the languages observed in the workspace. Neuve never ships a closed list, an extension allowlist, or its own inference of a unit's language. The four rows on the board (TypeScript, Go, SQL, HCL) are sample data, and so are their file types. How a multi-language unit gets its language is open, and the board's "most of their changed lines" line is only a proposal.
 
@@ -73,19 +42,6 @@ Rules, from the Rules board:
 **Without a "Done when"** (decided 2026-10-14, see [Scope fallback (S2)](#review-identity-round-42)): rows come from the ticket's scope and the linked docs, and the card is headed "Scope" over the ticket's title. **Without a ticket scope either**, the harness gathers one; see [Scope is always gathered](#scope-is-always-gathered).
 
 **Copy rules for Guided** (user, 2026-10-14): no self-describing captions such as "Built from the graph…" or "From the context margin", and no provenance lines. Use the ticket's own words ("Done when") and the vocabulary's nouns ("Blast radius"), not process jargon ("definition of done", "criteria", "met"). The conclusion reads "<n> of <m> not done", computed from the rows.
-
-## Implementation scope (round 4)
-
-The features don't exist in the backend yet, so this round **informs** them:
-
-- **Desk: `/mock` only.** The dial appears only when `ReviewDeskData.delivery` is present. Fixtures carry it; the live `/review` route never does in this round.
-- **Settings: a real `/settings` route** with a single "Review delivery" section, plus `/mock/settings` so mock-mode links stay under `/mock`. The data is mock: browser storage via `deliverySettingsAtom`, with a quiet note that it's a sample setting stored in this browser. The app header gets a Settings link.
-- **Allowed:** frontend (`packages/ui`, `apps/web/src/routes|components|mock`), the BFF (`apps/web/src/server`) only if route wiring needs it, Storybook, and design.pen (kept in the private archive) through the Pencil MCP.
-- **Forbidden:** `packages/backend`, `packages/ai`, `packages/storage`, `packages/editor` and anything outside `apps/neuve-web`, except `design/neuve-web`. Other agents are working there.
-- Contract: [`delivery.ts`](../../../apps/neuve-web/packages/ui/src/neuve/shared/delivery.ts) (stops, settings atoms, payload types; languages are plain ids) and the `TIMING.delivery*` tokens in [`motion.ts`](../../../apps/neuve-web/packages/ui/src/lib/motion.ts).
-- Follow-up for the backend, not this round: record "started from the harness's suggestion" in review history when a suggestion is sent.
-- Deferred: the dotted term underlines in the diff. Diff rows are virtualized rows owned by `packages/diffs`, which is out of scope this round. Their timing token was removed on 2026-10-14 (commit c35b6b2a) because nothing used it; a timing returns to `lib/motion.ts` when the underlines are built.
-- The terms card is titled "<languageName> in this unit" when the payload carries the provider's language name, and "Terms in this unit" otherwise.
 
 ## Motion (Interface Craft storyboard, neuve-motion tokens)
 

@@ -5,7 +5,6 @@ import { ReviewSubmissionSchema, ReviewFeedQuerySchema, ReviewTargetSchema, Revi
 import { z } from "zod";
 import { Endpoint, EndpointName, EndpointUrl, RoutingPolicy, RoutingTask } from "@neuve/runtime/routing";
 
-import { FrameSchema } from "@ace/channel/frame";
 import { ModelRefSchema, RequestSchema } from "@ace/channel/parse";
 import { ExtensionRequestSchema } from "@ace/channel/operations-protocol";
 

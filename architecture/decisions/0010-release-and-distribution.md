@@ -1,6 +1,8 @@
 # 0010: Release and distribution
 
-Status: accepted, 16 October 2026. Source: decisions [6.5](../../process/decisions.md).
+## Status
+
+Accepted.
 
 ## Context
 
@@ -14,3 +16,15 @@ Status: accepted, 16 October 2026. Source: decisions [6.5](../../process/decisio
 - Development and tests run from source. They never build into, or overwrite, the installed binary.
 - One local-development command starts the stack from one config. It checks ports and orphaned processes first and never rebuilds on start. Old launch scripts are deleted rather than patched.
 - End-to-end tests exercise the release build, because the final distribution is what users get.
+
+### Distribution boundary
+
+Keep the browser app optional and support the desktop source separately. Contributors can install a build from source. Maintainers use the official release channel and `neuve upgrade`. Setup and upgrade retarget managed hooks, preserving unrelated hooks. Report startup success only when the elected worker is running.
+
+Preserve licensing, notices and upstream credits. Cut the public source from the release tree into a new private repository with fresh history. Keep this repository and its history private. Publish Graph separately as a credited fork with upstream history and license intact. Only the owner makes the new repository public. Each external release step, including repository settings, site deployment and announcements, requires explicit consent.
+
+Exclude private evaluation corpora, source captures, raw model runs, design originals and evidence from the public tree. Public copy describes what ships. Omit benchmark scores and promises that Neuve will always be local, have no hosted service or never require an account.
+
+## Consequences
+
+Tests can run alongside an installed release. A change to source reaches users only through an explicit install or upgrade.

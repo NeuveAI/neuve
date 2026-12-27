@@ -1,21 +1,4 @@
-# neuve-web design round 2: change catalogue
-
-Approved on 2026-10-03 in the Claude design canvas, kept privately. The repo copy of the canvas is [design-export/](../design-export/). These artboards are the source of truth for this round:
-
-| Artboard | Covers |
-|---|---|
-| `Main.dc.html` | Review desk with every round-2 element integrated |
-| `Overview.dc.html` | Batch overview |
-| `Header.dc.html` | Header and agents control |
-| `Split.dc.html` | Stacked and split diff, read-only neighbor context |
-| `Lanes.dc.html` | Per-unit lane decisions |
-| `Source.dc.html` | Source sheet variants |
-| `Threads.dc.html` | Comment threads and live events |
-| `Cycle.dc.html` | New revision mid-review |
-
-Where this catalogue and an artboard disagree, `Main.dc.html` wins. It was iterated last.
-
-Terms follow [vocabulary.md](../../../vocabulary.md). "Implementer", "reviewer" and "review comment as a contextual marker" are working labels that `vocabulary.md` does not yet define; don't treat them as vocabulary.
+# Shell, diff and batch overview
 
 ## Shell and navigation
 

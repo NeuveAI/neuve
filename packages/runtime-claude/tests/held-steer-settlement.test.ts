@@ -1,130 +1,27 @@
+import {
+  account,
+  policy,
+  begin,
+  end,
+  stop,
+  blockMessage,
+  definition,
+} from "./session-fixture.ts";
 import { expect, test } from "bun:test";
 import type {
   Options,
-  SDKAssistantMessage,
   SDKMessage,
-  SDKPartialAssistantMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import {
-  Account,
-  RuntimeEvent,
-  TurnLimit,
-  type SessionPolicy,
-  type ToolDefinition,
-} from "@neuve/runtime";
+import { RuntimeEvent, type SessionPolicy } from "@neuve/runtime";
 import { Effect, Fiber, Layer, Queue, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { makeRuntime } from "../src/runtime.ts";
 import { ClaudeExecutable, ClaudeProcess, ClaudeSdk } from "../src/services.ts";
 import { TOOL_USE_ID_META } from "../src/tools.ts";
-import { assistant, result, SESSION_ID } from "./frames.ts";
-
-const parsed = Account.parse({
-  name: "test",
-  kind: "claude-subscription",
-  runtime: "claude-code",
-  credential: { kind: "claude-config-folder" },
-});
-if (parsed.kind !== "claude-subscription") throw new Error("fixture");
-const account = parsed;
-const policy: SessionPolicy = {
-  systemPrompt: "fixture",
-  tools: [],
-  approvalPolicy: "allow",
-  turnLimit: TurnLimit.parse(8),
-};
-const partial = (
-  event: SDKPartialAssistantMessage["event"],
-): SDKPartialAssistantMessage => ({
-  type: "stream_event",
-  parent_tool_use_id: null,
-  uuid: crypto.randomUUID(),
-  session_id: SESSION_ID,
-  event,
-});
-const begin = (id = "message-1", input = 11) => {
-  const message = assistant(undefined).message;
-  return partial({
-    type: "message_start",
-    message: {
-      ...message,
-      id,
-      content: [],
-      stop_reason: null,
-      usage: {
-        ...message.usage,
-        input_tokens: input,
-        output_tokens: 0,
-        output_tokens_details: null,
-        cache_read_input_tokens: 3,
-        cache_creation_input_tokens: 4,
-        cache_creation: {
-          ephemeral_5m_input_tokens: 1,
-          ephemeral_1h_input_tokens: 3,
-        },
-      },
-    },
-  });
-};
-const end = (
-  reason:
-    | "end_turn"
-    | "tool_use"
-    | "max_tokens"
-    | "refusal"
-    | "stop_sequence" = "end_turn",
-  output = 7,
-) =>
-  partial({
-    type: "message_delta",
-    context_management: null,
-    delta: {
-      stop_reason: reason,
-      stop_sequence: null,
-      container: null,
-      stop_details: null,
-    },
-    usage: {
-      input_tokens: null,
-      cache_read_input_tokens: null,
-      cache_creation_input_tokens: null,
-      output_tokens: output,
-      output_tokens_details: null,
-      fallback_credit: null,
-      iterations: null,
-      server_tool_use: null,
-    },
-  });
-const stop = () => partial({ type: "message_stop" });
-const blockMessage = (
-  id: string,
-  uuid: SDKAssistantMessage["uuid"],
-  calls: Array<{ id: string; name: string; input: unknown }> = [],
-) => {
-  const frame = assistant(undefined);
-  frame.message.id = id;
-  frame.message.stop_reason = null;
-  frame.uuid = uuid;
-  frame.message.content = calls.length
-    ? calls.map((call) => ({ type: "tool_use", ...call }))
-    : [{ type: "text", text: "fixture", citations: [] }];
-  return frame;
-};
-const definition = (handle: ToolDefinition["handle"]): ToolDefinition => ({
-  name: "work",
-  description: "fixture",
-  inputSchema: { type: "object" },
-  hints: {
-    readOnly: true,
-    destructive: false,
-    idempotent: true,
-    openWorld: false,
-  },
-  handle,
-});
+import { result, SESSION_ID } from "./frames.ts";
 
 const fixture = Effect.gen(function* () {
   const children: Array<{

@@ -1085,8 +1085,7 @@ function recoveringBudget(
               throw retryCause;
             break;
           }
-          if (retry < 3)
-            await new Promise<void>((resolve) => setTimeout(resolve, 10));
+          if (retry < 3) await Bun.sleep(10);
         }
       }
       needsReplay = true;

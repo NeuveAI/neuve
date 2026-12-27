@@ -488,7 +488,7 @@ export const reviewRunHandler =
         ) =>
           Effect.gen(function* () {
             if (cleanupStarted) return;
-            using closeSpan = scopedLogSpan(log, "harness.close.handler", {
+            using _closeSpan = scopedLogSpan(log, "harness.close.handler", {
               "harness.mode": mode,
             });
             cleanupStarted = true;
@@ -847,7 +847,7 @@ export const reviewRunHandler =
         Effect.provide(tracerLayer(log, settings, registry, mode)),
         Effect.ensuring(
           Effect.sync(() => {
-            using measurementSpan = scopedLogSpan(
+            using _measurementSpan = scopedLogSpan(
               log,
               "harness.measurements.native",
               {},

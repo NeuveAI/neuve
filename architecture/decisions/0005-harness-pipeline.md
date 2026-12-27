@@ -1,6 +1,12 @@
 # 0005: Harness pipeline
 
-Status: accepted, 16 October 2026. The [owner's decision to give Lane review responsibility for each batch](../../process/decisions.md#one-reviewer-per-batch) replaces the whole-range finders.
+## Status
+
+Accepted.
+
+## Context
+
+Review stages need one owner for each changed section and one way to combine the readers' evidence.
 
 ## Decision
 
@@ -51,7 +57,7 @@ flowchart TD
     style KEY fill:#ffffff,stroke:#c8c8c8
 ```
 
-Precompute reads the committed range and scope. Frame states the goal and up to five done-when conditions. Map groups the changed files by intent and checks that each retained file belongs to one group. Lockfiles and generated or vendored files that Map excludes form a code-only batch.
+Precompute reads the committed range, commit subjects and bodies, and scope. Frame states the goal and up to five done-when conditions. Map groups the changed files by intent and checks that each retained file belongs to one group. Lockfiles and generated or vendored files that Map excludes form a code-only batch.
 
 The plan task waits for Frame and Map. If the front task ends without a Map, it gives the run no readings.
 
@@ -59,8 +65,8 @@ The plan task waits for Frame and Map. If the front task ends without a Map, it 
 | --- | --- |
 | Plan | Code packs changed sections into bounded reading groups within each Map batch. Groups run riskiest first. |
 | Assess | Assess records evidence for complexity and ease of validation, the requirements it can identify, and the gaps. It sees neither the goal nor the lane. |
-| Lane review | Lane review checks scope fit, correctness, risky edges and tests for its assigned sections. It may use its first two turns to read surrounding code. It starts once its group's Assess ends and weighs what Assess observed there (the impact entries and the requirements on the section's lines, never a level) beside the caller and test rows and search excerpts, as the owner ruled on 4 December ([17.142 and 17.151](../../process/decisions.md#reviews-and-isolates-4-december-2026): the readers' observations reach the reviewer, so it reads after Assess). It returns a verdict per section, what it checked and comments on lines those sections own. |
-| Verify | A fresh context checks defect claims and incoming defect, risk and question claims against pinned source. Identical checks share a computation. A reviewer can report a claim on changed lines outside its reading group separately from its own verdicts. |
+| Lane review | Lane review checks scope fit, correctness, risky edges and tests for its assigned sections. It may use its first two turns to read surrounding code. It starts once its group's Assess ends and weighs what Assess observed there (the impact entries and the requirements on the section's lines, never a level) beside the caller and test rows and search excerpts, as the owner ruled on 4 December (the readers' observations reach the reviewer, so it reads after Assess). It returns a verdict per section, what it checked and comments on lines those sections own. |
+| Verify | A fresh context checks defect claims and incoming defect, risk and question claims against pinned source and the cited plan requirement. Identical checks share a computation. A reviewer can report a claim on changed lines outside its reading group separately from its own verdicts. |
 | Decide | Code applies the lane rule and risk floors, forms units from sections of a file that share a lane, and uses the verified claims to decide which comments a request for changes rests on. The [batch and unit record](0007-batches-units-lanes-and-cycles.md) describes ownership and dispositions. |
 | Publish | A batch waits for its readings and the incoming checks registered before the publisher selects its input. A batch with a pending incoming check lets ready batches publish first. One publisher writes cumulative packets. Its publication chain tells the harness which batches are frozen. For any incoming claim left off the desk, the run log records its anchor and points to the answer and any stored check. |
 
@@ -70,8 +76,16 @@ Frame and Map have one turn and one invalid-answer retry each. Their deadlines a
 
 A default run lasts ten minutes and stops model work at 9:10. A cut-off retains stored readings and checks. A batch with sections the run did not reach waits for a follow-on run, up to eight follow-ons, or for the next review request when no follow-on starts. At the cap, work no agent could judge is human-required with the note "No agent decision in this run". Work too large for a reading has the same lane. A provider quota refusal leaves its batches pending with a disclosed gap. An owner stop ends publication from that attempt.
 
-## Retained boundaries
+### Review delivery
 
-Lookups read committed source, keep bounded results and treat repository text as data. Agent retries and provider retries remain bounded. No stored computation or completed execution grants approval. The [proof requirements](../../process/decisions.md#area-11-verification-and-review-delivery-19-october-2026) still require applicable evidence to agree before anyone treats a requirement as proven. Missing evidence reaches readers as a gap. A test's existence, or a test that calls the changed code, is a hint shown to a model as context, never evidence: it lifts no gap, lowers no lane and settles nothing.
+Default reviews supply Facts, Briefed, Explained and Guided, a unit lead where needed, a batch digest, the review message and comments. Explain before and after, effects on users and control flow, system changes and side effects. Flag functionality that disappears, narrows or stops working. Tie exact phrases to their sources and name other units in the batch where relevant.
+
+Brief each Map group after its assessment, with bounded parallelism and reuse by key. The target is one call per Map group. The [pipeline](../state-flows/neuve/review-pipeline.md) describes the current split by reading group and digest. On failure, supply code's text and a gap. Compare a real batch at every stop before changing the readings, packet or desk.
+
+## Consequences
+
+Lookups read committed source, keep bounded results and treat repository text as data. Bound agent and provider retries. The [proof rules](../feature-map/neuve/record-proof.md) explain what an observation supports. A completed execution or cached result cannot grant approval.
+
+Disagreements deserve investigation. Most in the evaluated sample were valid or partly valid. Repetition and presentation order prevented a reliable conclusion about final code quality. Record disputes and their resolution separately from the reviewer's verdict.
 
 Records keeps published packets and retained computation outputs. A person's decision can carry to a unit with the same sections.

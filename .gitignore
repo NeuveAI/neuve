@@ -5,8 +5,6 @@ node_modules
 /.audit/
 # Transient working notes and handovers.
 .scratchpad/
-# Evidence runs are generated. Force-add a selected accepted run when needed.
-/validation/evidence/*/runs/
 
 # Local review ledger and captured artifacts (may contain private test data).
 /neuve/
@@ -24,25 +22,12 @@ node_modules
 .codex/
 .claude/
 
-
-# Generated logs and coverage; retain the checked-in evidence logs.
+# Generated logs and coverage.
 *.log
-!/validation/evidence/dependency-investigation/2026-10-02/*.log
-!/validation/evidence/extraction-allocation/2026-10-02/*.log
-!/validation/evidence/parallel-investigation/2026-10-02/*.log
 coverage/
 
 # Stray root Records stores; nested SQLite fixtures remain available.
 /records.sqlite*
 
-# M4 benchmark store: chunk texts and later encodings (B1, B2). Rebuilt by bench:m4:views.
-/validation/benchmarks/m4/.records/
-
-# Python bytecode from the embedding-pipeline research scripts.
-/research/embedding-pipeline/**/__pycache__/
-
 # Checked Ace declarations are rebuilt before consumer typechecking.
 .types/
-
-# Finder writes these into any folder it shows; the release clean-tree guard counts untracked files.
-.DS_Store

@@ -477,7 +477,7 @@ const parseContents = async (
       recipe,
       tornLines,
     });
-    validateProvenance(source, run, sessions, unjoined, journal.lines);
+    validateProvenance(source, run, sessions, unjoined);
   }
   budget?.charge("units", 0);
   return {

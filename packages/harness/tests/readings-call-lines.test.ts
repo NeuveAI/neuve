@@ -88,7 +88,7 @@ test.skipIf(relationsGraph.skip)(
       plan.sections.find((s) => s.path === MATH && s.name === name)!;
     const prepared = await fixture.prepared();
     // The head's files by test status, read as a decision reads them.
-    const { files } = await headTestFilesOf(fixture.repository, fixture.head);
+    const files = await headTestFilesOf(fixture.repository, fixture.head);
     const summary = relation("summary-total");
     const wrapped = relation("wrapped-test-total");
     const direct = relation("check-total");

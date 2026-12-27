@@ -24,7 +24,7 @@ flowchart TD
     REC[("Records")]
 
     REQ -->|"range, frozen settings, run clock"| P
-    P -->|"scope sections, done-when candidates,<br/>commit subjects, changed areas"| F
+    P -->|"scope sections, done-when candidates,<br/>commit messages, changed areas"| F
     P -->|"range manifest: changed files and hunks"| M
     F -->|"goal and done-when rows"| M
     P -->|"range manifest"| PL
@@ -58,7 +58,7 @@ Two things in this flow matter most when a review gets worse.
 | Stage | Receives | Produces | Passes on | What changes the path |
 | --- | --- | --- | --- | --- |
 | Precompute | The range, the review cycle, the frozen settings | The range manifest (changed files, hunks, owned ranges, files marked generated or vendored) and the scope snapshot (tickets, plans, documents, commit messages) | The manifest to Map and Plan; scope to Frame | A scope fetch that fails becomes a gap, never a stop. At the cut-off it is skipped and the run falls back to the plain range diff. With no manifest at all the run goes straight to Publish |
-| Frame | Checklist items under "Done when" and acceptance headings of fetched scope; scope sections that fit its allowance, tickets and pull requests first; each commit's subject; the changed areas | A goal, one to five done-when rows, the kind of source they rest on, its gaps | The goal and rows to Map and to every Lane review | One turn and one resend, three model calls at worst. An answer with a bad citation is repaired by code. No usable answer gives a fallback goal built from the changed areas, with the first five checklist items as rows, or one row per changed area when there are none |
+| Frame | Checklist items under "Done when" and acceptance headings of fetched scope; scope sections that fit its allowance, tickets and pull requests first; each commit's subject and body; the changed areas | A goal, one to five done-when rows, the kind of source they rest on, its gaps | The goal and rows to Map and to every Lane review | One turn and one resend, three model calls at worst. An answer with a bad citation is repaired by code. No usable answer gives a fallback goal built from the changed areas, with the first five checklist items as rows, or one row per changed area when there are none |
 | Map | Frame's output and one entry per changed file, rolled up by folder past 1,000 entries or 30,000 tokens, with lockfiles and generated or vendored files left out | At most six groups of files, each linked to the done-when rows it serves; the excluded files; the rows no group links | Groups to Plan as batches; per-file rows to Lane review | One turn and one resend, three model calls at worst. An answer that leaves a done-when row linked by no group is sent back once with that advice. Files the answer misses are placed by code. No usable answer groups files by folder. Excluded files form one batch that no model reads |
 | Plan | The manifest and Map's groups. It waits for both Frame and Map | Changed sections cut at each file's own structure, packed into reading groups inside each batch | One Assess and one Lane review task per group, riskiest group first | No Frame or no Map means no readings. The plan has its own time limit, 270 seconds from when Frame and Map have ended, or 75 seconds before the cut-off if that is earlier, and past it makes no readings. Every reading waits for the head commit's relations before it is built, at most 180 seconds from the review's start. A section too large for one group is read alone. A larger one still is not read and goes to a person |
 | Assess | The reading of its group alone: changed rows, caller and test rows, proof records, search excerpts when the run has hybrid search | Per section: complexity, ease of validation, requirements, impact entries, gaps | Levels and gaps to Decide; impact entries and requirements to Lane review | Two turns, no lookups, one resend of a refused answer, four model calls at worst |
@@ -127,13 +127,11 @@ To make the chart again after the ending or the follow-on ask changes, run the `
 
 ## What Frame hands to Lane review
 
-Status: the pull request that makes Frame read commit bodies ([#203](https://github.com/NeuveAI/neuve/pull/203)) is open and under test. If it merges, the row "Frame sees each commit's subject, not its body" becomes "subject and body", and more text then competes for the five rows. If it closes, the row stays. Either way this section is updated with it.
-
 | Behaviour | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- |
 | Lane review is told the goal and every done-when row Frame wrote, and nothing else about what was asked | The Lane review task opens with "The goal of the change" and "Its done-when conditions" | [`readings-steps.test.ts`]: "the Assess key holds only what was read; the Lane review key also holds the goal" | `laneReviewTask` in [`prompts.ts`]; `readingStep` in [`reading-task.ts`] |
 | Each file is judged only on the rows its Map group links. A file no row covers says so | The reading lists "done-when rows it may be judged on" per file. Run log `map.groups` counts rows no group links as `unlinked` | [`readings-scope-and-tests.test.ts`]: "on, Lane review's reading marks each file no done-when row covers…" | `rowsOf` in [`reading-task.ts`]; `composeMap` in [`review-map.ts`] |
-| Frame sees each commit's subject, not its body | Run log `frame.inputs` gives commits shown against commits in the range | **None today.** No test builds Frame's whole task text, and no log line holds it | `frameTask` in [`frame.ts`]; `scopeBlock` in [`scope-text.ts`] |
+| Frame receives requirements in commit subjects and bodies | Run log `frame.inputs` counts commits shown against the range | [`frame.test.ts`] covers a requirement found only in the body | `frameTask` in [`frame.ts`] |
 | A requirement Frame was shown reaches its rows | Run log `frame.result` gives the number of rows, the gaps, and whether the answer was the model's, repaired or the fallback. It holds no row text, so it cannot show one row replacing another | **None today.** The rows' text is kept as the Frame stage's output in Records' computation store. `neuve review show` prints only how many rows there are, and nothing compares the text with the scope from one build to the next | `FrameSubmission` and `composeFrame` in [`frame.ts`] |
 | Frame writes at most five rows, with distinct text. A row may cite nothing; a citation it gives names scope Frame was shown | Same line | [`frame.test.ts`]: "repair removes unknown citations, duplicates and an unsupported stratum" | `frameProblems` and `repairFrame` in [`frame.ts`] |
 | A section whose change neither the goal nor a row asks for is answered unsure and listed as not asked | Run log `reading.call` counts `notAsked` | [`readings-scope-and-tests.test.ts`], the same test | `NOT_ASKED` in [`prompts.ts`] |
@@ -227,6 +225,10 @@ stateDiagram-v2
 | The receipt gives the route, time, cost, each stage's status, gaps and disclosures | `neuve review show` | [`receipt-pi-parity.test.ts`] pins the printed text | `formatReceipt` in [`receipt.ts`] |
 | Prompt bodies, tool content and credentials never enter the run log. It does hold short error text in its gap lines | The file itself | **None today** for the promise as a whole. [`readings-probe.test.ts`]: "the rows name each section's relation evidence…" checks that those rows hold no path, name or source text | [`run-log.ts`]; [`call-telemetry.ts`] |
 
+### Unresolved review policy
+
+Whether missing required proof must block approval or the inner loop remains open. Separately, a condition marked not met without a tied defect may indicate absent evidence. Keep that distinction visible. Reviewer safeguards and a second model, route and cost at scale remain open.
+
 ## Open for the owner
 
 These are points where the code and a record say different things. The map states neither as the product's meaning.
@@ -235,11 +237,9 @@ These are points where the code and a record say different things. The map state
 | --- | --- | --- |
 | A provider quota refusal | The [pipeline record](../../decisions/0005-harness-pipeline.md) says it leaves its batches pending with a disclosed gap | Publish has that path and a test for it. Nothing marks a reading as refused. A quota refusal holds the reading step, and the held step ends the run attempt as failed (`holdsFor` in [`agent-step.ts`]; the `held-failure` stop in [`handler.ts`]). What is published after that was not traced |
 | The note on work no agent judged | Both records give the note "No agent decision in this run" | The current path writes one note per cause, such as "No reading of this section completed, so a person decides it." The recorded wording is only in the older digest code in [`link.ts`] |
-| How many calls the briefing makes | The owner's [ruling on the briefing step](../../../process/decisions.md#area-14-lane-assignment-and-agent-dispositions-redesigned-12-november-2026): one call per Map group | Two tasks per reading group: its briefing, and a digest task that writes the digests of batches the group shares with other groups and owns. That task makes one child task per such batch and ends at once when the group owns none. A briefing makes a call for each part of its group (`briefingTaskInputs` in [`collect.ts`]; [`briefing-task.ts`]) |
+| How many calls the briefing makes | The [review delivery target](../../decisions/0005-harness-pipeline.md): one call per Map group | Two tasks per reading group: its briefing, and a digest task that writes the digests of batches the group shares with other groups and owns. That task makes one child task per such batch and ends at once when the group owns none. A briefing makes a call for each part of its group (`briefingTaskInputs` in [`collect.ts`]; [`briefing-task.ts`]) |
 | Risk floors | Both records say Decide applies risk floors | The one floor, for removals, is switched off in every review (`decideSections` in [`settled.ts`]) |
 | Frame and Map deadlines | The pipeline record says 90 and 120 seconds from their starts | The deadline is checked only when a turn ends and never interrupts a call. Past it the step asks for a final answer, sent back once if refused, bounded only by the cut-off. Frame and Map have one turn each, so the deadline changes only whether the stage reads as ended by `timeout` or by its turn limit |
-
-**A record that is out of date, not an open point.** The [batch and unit record](../../decisions/0007-batches-units-lanes-and-cycles.md) says code writes the batch digest and that an agent's request for changes can stay on an agentic or human-suggested unit. The owner's later [rulings on lanes and dispositions](../../../process/decisions.md#area-14-lane-assignment-and-agent-dispositions-redesigned-12-november-2026) settle both: the briefing step writes the digest with code's text as the fallback ([`briefing.ts`]), and a confirmed defect makes its section human-required. The code follows the rulings, and the record wants amending.
 
 ## Judging a measurement
 
@@ -265,7 +265,7 @@ Each item also gets its kind from the left column as a class, and a tag when it 
 
 ### What a change must hold to
 
-These four conditions were the bar for the last measured change. They follow the owner's ruling that [a review would rather miss something than make something up](../../../process/decisions.md#reviews-and-isolates-4-december-2026).
+A review should leave an unsupported finding out. Compare the candidate with main on all four conditions.
 
 1. False items stay inside main's spread.
 2. Lane review's own false defects stay at main's rate.

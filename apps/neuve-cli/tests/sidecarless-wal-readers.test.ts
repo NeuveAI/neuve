@@ -4,7 +4,6 @@
 // real sidecar-less file here, run on a Mac (docs/ci-gates.md, Cases kept off Linux). Each must read it without writing beside it and say so, or refuse and say why.
 import { Database } from "bun:sqlite";
 import { afterAll, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -21,7 +20,6 @@ import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
 import { Effect, Exit } from "effect";
 import { rearmWaitingReviews } from "../src/review-worker.ts";
 import {
-  Computations,
   Store,
   storeLocationIn,
 } from "../../../packages/records-core/src/index.ts";

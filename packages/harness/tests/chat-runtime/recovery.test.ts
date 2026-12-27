@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { resumeFailed } from "../../src/chat-runtime/failure.ts";
 import { context, fixture, until } from "./fixture.ts";
 
 test("a seed's Stop or reset leaves the idle source open, so imported pointers never confer ownership", async () => {

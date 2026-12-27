@@ -1,11 +1,4 @@
-# neuve-web design round 5: briefing descriptive links
-
-The product requirement comes first. [foundations/04](../../../foundations/04-review-units-and-context.md#give-the-reviewer-an-attributed-briefing) records "Descriptive text links to what it describes" (user requirement, 2026-10-15), and the vocabulary's *Contextual briefing* entry says its descriptive phrases link to the part of the change they describe.
-
-The design is the "Briefing · descriptive links" row of the Claude design canvas, kept privately (`Briefing.dc.html`; [design-export/](../design-export/) gets a copy when the decided board is published). It showed three options on the Index-writes briefing:
-- A: phrases replace chips;
-- B: phrases link, and the chips stay;
-- C: chips only for evidence the words don't name.
+# Briefing links
 
 ## Decision
 

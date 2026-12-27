@@ -332,7 +332,7 @@ export const stageRun = (
     switch (input.kind) {
       case "scope-change": {
         const { change } = readData(KindParams["scope-change"], input.params);
-        const step = scopeChangeStep(ctx, change);
+        const step = scopeChangeStep(change);
         return {
           step: erased({
             ...step,

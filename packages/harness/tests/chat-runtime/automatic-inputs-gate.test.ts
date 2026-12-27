@@ -94,7 +94,7 @@ for (const kind of ["review", "foreign-message"] as const) {
           conversationId: foreign.conversation.id,
           execute: async (_n, _read, _signal, api) => {
             await resume.promise;
-            const view = await destination.harness.inspect(context);
+            await destination.harness.inspect(context);
 
             await (
               await destination.conversation.submit(

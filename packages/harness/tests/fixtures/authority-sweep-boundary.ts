@@ -1,6 +1,4 @@
-import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
-import * as fsp from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Effect, Exit } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
@@ -14,15 +12,12 @@ import {
   runFolder,
   captureFolder,
   piDatabase,
-  removeRunFolder,
 } from "../../src/run-folder.ts";
 import { SourceOwnership } from "../../src/pi/source-ownership.ts";
 import { privateInspectionDirectory } from "../../src/pi/capture/safety.ts";
 import { PrivateInspection } from "../../src/pi/capture/private-inspection.ts";
 import { openCaptureJournal } from "../../src/pi/capture/journal.ts";
-import { runIn, value, scanCaptures } from "../pi/capture/fixture.ts";
-import { scanStatus } from "../../src/pi/capture/records.ts";
-import { readRawManifest } from "../../src/pi/capture/raw.ts";
+import { runIn, value } from "../pi/capture/fixture.ts";
 import { openAttempt } from "../../src/pi/attempt.ts";
 import { openRunLog } from "../../src/run-log.ts";
 import { defaultConfig } from "../../src/config.ts";

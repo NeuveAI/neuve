@@ -2,13 +2,7 @@ import { ReviewRangeSchema, ReviewRefusalError, ReviewRefusalSchema } from "@ace
 import { z } from "zod";
 import { githubRef } from "./external-ref";
 import { ExternalRefSchema } from "@ace/channel/external-ref";
-import {
-	ExternalReviewSourceSchema,
-	GitHubExternalRefSchema,
-	GitOid,
-	ReviewOriginSchema,
-	Ulid,
-} from "@neuve/records-schema";
+import { ExternalReviewSourceSchema, GitOid, ReviewOriginSchema, Ulid } from "@neuve/records-schema";
 
 export const ReviewTargetSchema = z.discriminatedUnion("kind", [
 	z.strictObject({

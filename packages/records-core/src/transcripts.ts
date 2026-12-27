@@ -21,7 +21,7 @@ import {
   TranscriptSummary,
 } from "@neuve/records-schema";
 import { BlobStore } from "./blobs.ts";
-import { canonicalJson, sha256Bytes } from "./canonical.ts";
+import { canonicalJson, sha256Hex } from "./canonical.ts";
 import { decodeEnvelope } from "./codec.ts";
 import { ComputationStore, type ComputationSpec } from "./computations.ts";
 import { CorruptRecord } from "./errors.ts";
@@ -671,7 +671,7 @@ export const readSegment = (
         );
         if (
           previous.toOffset !== fromOffset ||
-          sha256Bytes(tail) !== previous.sha256
+          sha256Hex(tail) !== previous.sha256
         )
           return yield* rewritten(
             `the ${previous.bytes} bytes before offset ${previous.toOffset} no longer match what the previous capture read`,
@@ -699,7 +699,7 @@ export const readSegment = (
         fromOffset,
         toOffset,
         bytes,
-        tail: { bytes: tailBytes.byteLength, sha256: sha256Bytes(tailBytes) },
+        tail: { bytes: tailBytes.byteLength, sha256: sha256Hex(tailBytes) },
         before,
       } satisfies Segment;
     }),

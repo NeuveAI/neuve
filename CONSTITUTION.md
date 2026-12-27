@@ -2,7 +2,7 @@
 
 ## Contextual linkage
 
-Accepted by the user on 2026-09-18. Applies to authored documentation, review records, and agent explanations in this repository.
+Apply this to documentation, review records and agent explanations.
 
 A reference must tell the reader what it refers to and why it matters where it is mentioned. Use a short descriptive link and, when needed, a brief explanation. A reader must not have to open another document merely to decode an identifier.
 
@@ -14,14 +14,16 @@ Keep the description local and short. Link to the authoritative explanation inst
 
 ## Repository-language neutrality
 
-Accepted by the user on 2026-09-28. Applies to product architecture, provider contracts, evidence types, retrieval behavior, plans, handovers, and review standards in this repository.
+Apply this to product architecture, provider contracts, evidence, retrieval and review.
 
-Neuve must not select, privilege, or exclude a repository language. Repository language is provider capability and observation metadata. A fixture establishes only the behavior it exercises and cannot define product scope. Structural and static analysis are separate, explicit operations, and the graph serves semantic retrieval ([decision 3.1](process/decisions.md)). Wherever language-specific analysis happens, it stays behind a capability-declared, language-neutral boundary.
+Neuve must never select, favour or exclude a repository language. Providers declare language support. Treat the observed language as data. A fixture proves only its own behaviour. [The graph serves semantic retrieval](architecture/decisions/0006-hybrid-retrieval-and-context-references.md). Keep structural and static analysis separate and explicit behind language-neutral interfaces.
 
 Neuve-owned production code must not infer evidence eligibility or trust from a programming-language name or file-extension allowlist. Tests must prove that equivalent evidence receives equivalent treatment regardless of filename suffix, and that declared languages cross the provider boundary as data.
 
-One exception, accepted by the owner on 2026-11-12: Neuve may mark a file as generated, vendored or minified, and so skip the model readings of it, by a published, well-defined standard of file names and paths (GitHub Linguist's generated and vendored rules), pinned to a version and recorded per file with the rule that fired. The marking never approves the file, never lowers it below a lane the repository's own declarations would give, is disclosed to the reader, and the repository's own declarations win in both directions (for example `linguist-generated=false` in `.gitattributes`). It treats every language alike. The owner accepted two departures on 2026-12-11 ([17.184](process/decisions.md#the-routing-factor-and-the-labs-reviews-11-december-2026)): from the published standard, Neuve's copy narrows its React entry so it stops catching React's source; and from treating every language alike, the lists never exclude a `.tsx` file, nor a file under a `src/` folder. Both only ever add reading; neither marks a file.
+When the pinned GitHub Linguist lists mark a file generated, vendored or minified, record the version and matching rule, disclose the omission and retain any stricter lane the repository declares. The marking can skip a model reading. It never approves the file. The repository’s own attributes take precedence in either direction.
+
+The [inclusion rules](packages/harness/src/linguist-lists.ts) narrow the React entry and keep `.tsx`, files under `src/` and documented control paths such as Actions workflows, root Jenkinsfile, TeamCity and Git controls. Never infer control status from a repository-specific path or folder heuristic. A changed submodule pointer blocks review. Editing inside the submodule is permitted.
 
 ## Show, don't tell
 
-Accepted by the user on 2026-09-30 and narrowed on 2026-10-17 by [decision 7.5](process/decisions.md#area-7-how-agents-build-neuve-16-october-2026). Explanations, plans, proposals and requests for decisions addressed to the owner are written in product language and show connected information with the smallest useful rendered visual when that is materially easier to follow than prose; agent handovers and internal records stay short and plain. The [show-don't-tell principle](foundations/10-show-dont-tell.md) holds the trigger test, the representation choices and the delivery standard.
+Use product language for the owner. Show connections in a rendered visual when a person would otherwise need to reconstruct them from prose. Use a table for comparisons, a flow for transitions and a concrete example for an abstract rule. Label uncertainty, alternatives and the exact decision. Check that the result renders and is readable and accessible. Keep a simple fact in words and handovers and internal records brief. See [the explanation skill](.agents/skills/explain-from-first-principles/SKILL.md) for examples.

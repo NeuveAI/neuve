@@ -2,10 +2,7 @@ import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
 import { watch as watchFiles } from "node:fs";
 import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
 import { Budget, RunLog, Settings } from "@neuve/harness";
-import {
-  ReviewRefusalError,
-  type ReviewLookup,
-} from "@ace/channel/review-protocol";
+import { ReviewRefusalError } from "@ace/channel/review-protocol";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { ReviewProgress } from "@neuve/records-core";
 import {
@@ -46,7 +43,6 @@ import {
 } from "@neuve/harness/request";
 import {
   NativeReviewResultSchema,
-  type PreparedReview,
   type NativeReviewResult,
   type ReviewStatusQuery,
 } from "@ace/host/review-protocol";

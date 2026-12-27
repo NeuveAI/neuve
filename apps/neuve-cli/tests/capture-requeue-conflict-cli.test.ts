@@ -13,7 +13,6 @@ import {
   openCaptureJournal,
   CaptureRecords,
   readCapturedDump,
-  readRawManifest,
 } from "@neuve/harness/session-dump";
 import { captureScanHandler } from "../../../packages/harness/src/pi/capture/job.ts";
 import { commitEvent } from "../../../packages/records-core/tests/support.ts";
