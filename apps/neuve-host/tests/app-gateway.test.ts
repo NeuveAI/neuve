@@ -75,6 +75,17 @@ test("coding listener rejects foreign browser authority before connecting privat
 	expect(await home.text()).toContain("Ace fixture");
 	expect(home.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
 	expect(home.headers.get("set-cookie")).toBeNull();
+	expect(home.headers.get("cross-origin-resource-policy")).toBe("same-origin");
+	const frame = ["assets/index-BzGA1y_e.css", "assets/app-DDGTF8rc.css", "assets/canvas-frame-Cy6ZXwHD.js"];
+	const other = ["assets/index-BzGA1y_e.js", "assets/canvas-frame-Cy6ZXwHD.js.map", "assets/canvas-frame.js", "app-DDGTF8rc.css"];
+	await mkdir(join(app, "assets"));
+	for (const name of [...frame, ...other]) await writeFile(join(app, name), name);
+	await symlink(join(app, "index.html"), join(app, "assets/link.css"));
+	for (const name of [...frame, ...other, "assets/link.css", "assets/missing.css", "health"]) {
+		const response = await fetch(new URL(`/${name}`, coding.url));
+		expect(response.headers.get("cross-origin-resource-policy")).toBe(frame.includes(name) ? "cross-origin" : "same-origin");
+		expect(response.headers.get("access-control-allow-origin")).toBeNull();
+	}
 	expect(await (await fetch(new URL("/workspace", coding.url))).text()).not.toContain(credential);
 	await writeFile(join(root, "outside.txt"), "outside content");
 	await symlink(join(root, "outside.txt"), join(app, "escape.txt"));
