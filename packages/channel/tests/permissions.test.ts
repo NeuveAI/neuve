@@ -275,6 +275,10 @@ test("allow and deny rules match the command as written", () => {
 	const command = '[ ! -e "my file" ]';
 	expect(commandDecision(command, { ...none, mode: "ask", allow: [command] }, false)).toBe("allow");
 	expect(commandDecision(command, { ...none, deny: [command] }, false)).toHaveProperty("deny");
+	expect(commandDecision('[ ! -e "my file" ] && echo Done !', { ...none, deny: ["[ ! -e my file ]"] }, false))
+		.toMatchObject({ deny: expect.stringContaining("channel permission") });
+	expect(commandDecision("find . ! -name x ! -name y", { ...none, deny: ["find . ! -name x ! -name y"] }, false))
+		.toMatchObject({ deny: expect.stringContaining("channel permission") });
 });
 
 test("a pasted command keeps its quotes, and a grant still covers only that command", () => {
