@@ -762,11 +762,19 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
       "Page Up after End never goes back towards the end"
     ).toBeLessThan(2)
 
-    // End pressed at the end scrolls nothing. A scroll long after it, such as the browser's find, isn't the key's.
+    // Once End has landed, a scroll the browser makes, such as for find or focus, isn't the key's.
+    await press("End", 35)
+    await settled(tab, TOP)
+    await tab.evaluate(`${TITLE}.scrollIntoView()`)
+    expect(
+      await settled(tab, LEFT),
+      "The title scrolled into view right after End stays in view"
+    ).toBeGreaterThan(5000)
+
+    // End pressed at the end scrolls nothing, so the next scroll isn't the key's either.
     await press("End", 35)
     await settled(tab, TOP)
     await press("End", 35)
-    await Bun.sleep(1000)
     await tab.evaluate(`${DESK}.scrollBy(0, -200)`)
     expect(
       await settled(tab, LEFT),
