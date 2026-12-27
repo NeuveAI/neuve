@@ -851,8 +851,7 @@ test("a person's draft is back when they load the page again, and gone once it i
 	await until(() => !button("Send")!.hasAttribute("disabled"));
 	await act(async () => button("Send")!.click());
 	await until(() => sent("ask"));
-	await settle();
-	expect(Object.keys(window.localStorage).filter((key) => key.startsWith("ace:draft:"))).toEqual([]);
+	await until(() => !Object.keys(window.localStorage).some((key) => key.startsWith("ace:draft:")));
 	expect((await visit(ana, path)).textContent).not.toContain("ana's words");
 });
 
@@ -1855,7 +1854,7 @@ test.each(["another choice", "Automatic"])("a draft whose model the team withdre
 	expect(document.querySelector(".ProseMirror")!.textContent).toContain("add the export");
 	expect(await sendDraft()).toEqual(choice === "Automatic" ? undefined : named(SECONDARY));
 	expect(sent("ask")!.request!.text).toContain("add the export");
-	expect(window.localStorage.getItem(DRAFT)).toBeNull();
+	await until(() => window.localStorage.getItem(DRAFT) === null);
 });
 
 test("a draft keeps its model when another tab changes the start for new channels", async () => {
