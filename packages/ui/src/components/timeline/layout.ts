@@ -17,12 +17,14 @@ import {
 	tool as toolBlock,
 } from "../blocks";
 import { fonts, parseSegments, VERSION } from "../blocks/parse";
-import { ROW_HEIGHT as TOOL_ROW_HEIGHT } from "../blocks/tool-layout";
+import { detailsId, heightBelow, ROW_HEIGHT as TOOL_ROW_HEIGHT } from "../blocks/tool-layout";
+import { SMALL_FONT } from "../blocks/constants";
 import { measureReactions } from "../reactions/measure";
 import { TURN_SUMMARY_CARD_GAP, turnSummaryHeight } from "../turn-summary/layout";
 import type { Block, Measurement } from "../../lib/block";
 import { turnKey } from "../../lib/timeline";
-import type { Chunk, TimelineItem, ToolNode, WorkingItem } from "../../lib/timeline";
+import { width as textWidth } from "../../lib/truncate";
+import type { AgentTurn, Chunk, TimelineItem, ToolNode, WorkingItem } from "../../lib/timeline";
 
 // -- Layout constants --
 
@@ -48,6 +50,8 @@ const TOOL_GROUP_PAD_Y = 6;
 const TOOL_LIST_INDENT = 12;
 const WORKING_SUMMARY_HEIGHT = TOOL_GROUP_ROW_HEIGHT;
 const WORKING_SUMMARY_PAD_END = 6;
+const WORKING_SUMMARY_GAP = 6;
+const WORKING_SUMMARY_CHEVRON = 12;
 const DAY_HEIGHT = 40;
 const REACTION_GAP = 4;
 const LANE = 52 * 16;
@@ -194,6 +198,10 @@ function tools(
 				args: t.args,
 				result: t.result,
 				images: t.images,
+				requests: t.requests?.map((request, index) => ({
+					...request,
+					open: expandedResults.has(detailsId(t.id, index)) !== request.partial,
+				})),
 			},
 			expanded.has(t.id),
 			expandedResults.has(t.id),
@@ -613,7 +621,7 @@ function itemHeight(
 
 		if (turn.working.length) {
 			let working = content - BUBBLE_PAD_X * 2;
-			let header = turn.final ? workingHeaderHeight(turn.recap, working) : 0;
+			let header = turn.final ? workingHeaderHeight(turn, working) : 0;
 			let expanded = !turn.final || openWorking.has(turnKey(group, turn));
 			h += workingSectionHeight(turn.working, blocks, working, open, header, expanded, !turn.final);
 			children++;
@@ -700,12 +708,20 @@ function toolGroupKey(id: string, live: boolean): string {
 	return live ? id + ":live" : id;
 }
 
-/** The folded turn's label row, below its recap when there is one. */
-function workingHeaderHeight(recap: string | undefined, width: number): number {
-	if (!recap) return WORKING_SUMMARY_HEIGHT;
+/** The folded turn's label row, below its recap when there is one, and any answers below that. */
+function workingHeaderHeight(turn: AgentTurn, width: number): number {
+	let row = WORKING_SUMMARY_HEIGHT + turnAnswersHeight(turn, width);
+	if (!turn.recap) return row;
 	let { font, lineHeight } = fonts();
-	return layout(prepare(recap, font), width - WORKING_SUMMARY_PAD_END, lineHeight).height
-		+ WORKING_SUMMARY_HEIGHT;
+	return layout(prepare(turn.recap, font), width - WORKING_SUMMARY_PAD_END, lineHeight).height + row;
+}
+
+/** The height a folded turn's answers add below its summary, or 0 when they fit beside all of it. */
+function turnAnswersHeight({ answers, recap, summary }: AgentTurn, width: number): number {
+	if (!answers) return 0;
+	let below = width - WORKING_SUMMARY_PAD_END;
+	let label = Math.ceil(textWidth(`${summary},`, recap ? SMALL_FONT : fonts().font));
+	return heightBelow(answers, below - label - WORKING_SUMMARY_GAP * 2 - WORKING_SUMMARY_CHEVRON, below);
 }
 
 function workingHeight(
@@ -716,7 +732,7 @@ function workingHeight(
 	live: boolean,
 ): number {
 	let b = blocks.get(item.id) || [];
-	if (item.type === "text") {
+	if (item.type === "text" || !item.summary) {
 		let h = measureRow(b, width).height;
 		if (b.length > 1) h += (b.length - 1) * CONTENT_GAP;
 		return h;
@@ -751,13 +767,16 @@ export {
 	STAMP,
 	summaryId,
 	TAIL,
+	toBlocks,
 	TOOL_GROUP_PAD_Y,
 	TOOL_GROUP_ROW_HEIGHT,
 	TOOL_LIST_INDENT,
 	toolGroupKey,
 	toolGroupOpen,
 	TURN_GAP,
+	turnAnswersHeight,
 	useBlockMap,
+	WORKING_SUMMARY_GAP,
 	WORKING_SUMMARY_HEIGHT,
 	WORKING_SUMMARY_PAD_END,
 };

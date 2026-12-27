@@ -19,6 +19,7 @@ import { RoleAvatar } from "../agents/agents";
 
 import { AceAvatar } from "../ace-avatar/ace-avatar";
 import { type Mention, ToolProvider } from "../blocks";
+import { SMALL_FONT, SMALL_LINE_HEIGHT } from "../blocks/constants";
 import { fonts as blockFonts } from "../blocks/parse";
 import {
 	MessageToolbar,
@@ -78,6 +79,8 @@ import {
 	toolGroupOpen,
 	TURN_GAP,
 	useBlockMap,
+	turnAnswersHeight,
+	WORKING_SUMMARY_GAP,
 	WORKING_SUMMARY_HEIGHT,
 	WORKING_SUMMARY_PAD_END,
 } from "./layout";
@@ -310,7 +313,7 @@ function AgentWorkingItemView(
 ) {
 	let b = blocks.get(item.id) || [];
 	let delay = live ? `${Math.min(index, 4) * 45}ms` : undefined;
-	if (item.type === "text") {
+	if (item.type === "text" || !item.summary) {
 		return (
 			<div
 				className={cn("flex flex-col", live && "timeline-stream-in")}
@@ -345,7 +348,7 @@ function AgentWorkingItemView(
 			>
 				<Icon className="size-4 shrink-0" />
 				<span className="min-w-0 truncate">{label}</span>
-				{item.caption && (
+				{item.caption && item.summary && (
 					<span className="shrink-0 text-xs text-muted-foreground/70">{item.summary}</span>
 				)}
 				<IconChevronDownMicro
@@ -408,6 +411,7 @@ function AgentWorkingContextView(
 	let collapsed = !!turn.final;
 	let live = !collapsed;
 	let panel = `${groupId}-working`;
+	let below = turnAnswersHeight(turn, width);
 
 	return (
 		<div
@@ -433,10 +437,11 @@ function AgentWorkingContextView(
 				>
 					{turn.recap && <span className="text-foreground/80">{codeSpans(turn.recap)}</span>}
 					<span
-						className={cn("flex min-w-0 items-center gap-1.5", turn.recap && "text-xs")}
-						style={{ blockSize: WORKING_SUMMARY_HEIGHT }}
+						className={cn("flex min-w-0 items-center", turn.recap && "text-xs")}
+						style={{ blockSize: WORKING_SUMMARY_HEIGHT, gap: WORKING_SUMMARY_GAP }}
 					>
-						<span className="min-w-0 truncate">{turn.summary}</span>
+						<span className="min-w-0 truncate">{turn.answers && !below ? `${turn.summary},` : turn.summary}</span>
+						{turn.answers && !below && <span className="shrink-0 text-xs text-foreground">{turn.answers}</span>}
 						<IconChevronDownMicro
 							className={cn(
 								"size-3 shrink-0 origin-center rotate-0 transition-[rotate] duration-200 ease-out motion-reduce:transition-none",
@@ -444,6 +449,14 @@ function AgentWorkingContextView(
 							)}
 						/>
 					</span>
+					{below > 0 && (
+						<span
+							className="text-foreground"
+							style={{ blockSize: below, font: SMALL_FONT, lineHeight: `${SMALL_LINE_HEIGHT}px` }}
+						>
+							{turn.answers}
+						</span>
+					)}
 				</button>
 			)}
 			{open && (
@@ -1336,6 +1349,7 @@ function useTimeline(
 	let seenFinalWorking = useRef<Set<string> | null>(null);
 	let point = useRef<{ x: number; y: number } | null>(null);
 	let suppress = useRef(false);
+	let pressed = useRef<Element | null>(null);
 	let timeline = useMemo(() => compile(events, working, unread), [events, working, unread]);
 	let [caughtUp, setCaughtUp] = useState(false);
 	let away = useMemo(
@@ -1498,6 +1512,7 @@ function useTimeline(
 
 		let target = e.target;
 		if (!(target instanceof Element)) return;
+		pressed.current = target.closest("button, summary");
 		let plan = target.closest<HTMLElement>("[data-plan-reference]");
 		if (plan && e.currentTarget.contains(plan) && onPlanOpen) {
 			e.preventDefault();
@@ -1548,6 +1563,11 @@ function useTimeline(
 		? Object.entries(avatars).map(([name, avatar]) => ({ name, avatar }))
 		: undefined);
 	let blocks = useBlockMap(timeline, labels, expanded, expandedResults, undefined, !!onPlanOpen);
+	// What opens under a pressed row must not carry that row out of view.
+	useLayoutEffect(() => {
+		if (pressed.current) scroll.current?.keep(pressed.current);
+		pressed.current = null;
+	}, [expanded, expandedResults]);
 	let requested = useRef<string | null>(null);
 	let resolved = useRef<string | null>(null);
 

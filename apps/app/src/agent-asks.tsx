@@ -35,11 +35,9 @@ export function AgentAsks({ channel, chat, name, user, mayAnswer }: {
 	const approvals = useMemo(
 		() =>
 			transcript.approvals.flatMap((request) =>
-				request.state.kind === "open"
-					? [approvalView(request, (author) => author === user ? "you" : people[author] || unnamed(author))]
-					: []
+				request.state.kind === "open" ? [approvalView(request)] : []
 			),
-		[transcript.approvals, user, people],
+		[transcript.approvals],
 	);
 	if (!transcript.live) return null;
 	return (
@@ -65,6 +63,7 @@ export function AgentAsks({ channel, chat, name, user, mayAnswer }: {
 							user={user}
 							view={view}
 							mayAnswer={mayAnswer}
+							owner={people[channel.owner] || unnamed(channel.owner)}
 							requester={name}
 						/>
 					))}
