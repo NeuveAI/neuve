@@ -2204,6 +2204,26 @@ export interface SectionsPublishSummary {
   };
 }
 
+/** A follow-on may list additional proof, or fail to list proof already offered. */
+const continuedConditions = (
+  earlier: SettledInput["conditions"],
+  current: SettledInput["conditions"],
+) => {
+  if (!earlier || !current) return current ?? earlier;
+  const seen = new Map(
+    earlier.rows.map(({ conditionId, proofIds }) => [conditionId, proofIds]),
+  );
+  return {
+    ...current,
+    rows: current.rows.map((row) => ({
+      ...row,
+      proofIds: [
+        ...new Set([...(seen.get(row.conditionId) ?? []), ...row.proofIds]),
+      ],
+    })),
+  };
+};
+
 /** The call's own signature: its batches by key, totals, ending and gaps. */
 const callSignature = (input: SettledInput) =>
   sha256Hex(
@@ -2469,8 +2489,10 @@ const publishCall = (
               config: publishedConfig(ctx.config),
             },
             batches: fresh,
-            conditions:
-              input.conditions ?? chain.publications.at(-1)?.plan.conditions,
+            conditions: continuedConditions(
+              chain.publications.at(-1)?.plan.conditions,
+              input.conditions,
+            ),
             refused,
             gaps: input.gaps,
             totals: input.totals,

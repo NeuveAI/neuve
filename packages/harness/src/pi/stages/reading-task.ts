@@ -62,6 +62,7 @@ import {
 import {
   attachedByPath,
   conditionIdsOf,
+  packetConditions,
   cycleConditions,
 } from "../../conditions.ts";
 import type { RowBasis } from "../../proof-state.ts";
@@ -1246,6 +1247,37 @@ export const listedProofs = (ctx: Ctx, run: Run, signal?: AbortSignal) =>
       ),
     signal,
   );
+
+/** Freeze the same conditions and range listing for either publisher, even with no reading tasks. */
+export const publicationScope = async (
+  ctx: Ctx,
+  run: Run,
+  frameKey: string | undefined,
+  hasReadings: boolean,
+  signal?: AbortSignal,
+) => {
+  const recorded = await run(cycleConditions(ctx), signal);
+  const listing =
+    hasReadings || recorded.conditions.length > 0
+      ? await listedProofs(ctx, run, signal)
+      : undefined;
+  const conditions =
+    recorded.conditions.length === 0 && recorded.omitted.conditions === 0
+      ? undefined
+      : packetConditions(
+          recorded,
+          frameKey === undefined
+            ? { doneWhen: [] }
+            : await run(storedOutput(ctx, frameKey, Frame), signal),
+          listing?._tag === "Success" ? listing.success : [],
+        );
+  return {
+    ...(conditions === undefined ? {} : { conditions }),
+    ...(listing?._tag === "Failure"
+      ? { proofListingGap: listing.failure }
+      : {}),
+  };
+};
 
 /**
  * The range's proof records as a reading lists them, with each one's currency for every given path

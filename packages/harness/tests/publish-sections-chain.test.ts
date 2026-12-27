@@ -246,6 +246,47 @@ test("conditions follow the published batches through an interruption and a cumu
   expect(text).toContain("Claim checked refuted");
 });
 
+// A refusal and a delivery that cannot decode must not be reported as a final lack of assignment.
+test("pending and unreadable conditions keep earlier proof through a follow-on", async () => {
+  const store = scratch();
+  const { a, b, c } = threeBatches();
+  const conditions = (proofIds: string[]) => ({
+    inferred: false,
+    omitted: 0,
+    rows: [{ conditionId: "one", text: "Change names.", proofIds }],
+  });
+  const result = await store.run(
+    Effect.gen(function* () {
+      const first = store.ctx();
+      const broken = { ...b, units: [{ ...b.units[0]!, briefed: "" }] };
+      const refusal = yield* publishSettled(first, {
+        ...inputOf([a, broken, c], { ending: true }),
+        conditions: conditions(["held"]),
+      });
+      const earlier = yield* PublishedPackets.readStanding(first.cycleId);
+      b.units[0]!.guided = { rows: [{}] };
+      yield* publishSettled(store.ctx(), {
+        ...inputOf([b], { ending: true }),
+        conditions: conditions([]),
+      });
+      return {
+        refusal,
+        earlier,
+        later: yield* PublishedPackets.readStanding(first.cycleId),
+      };
+    }),
+  );
+  expect(result.refusal.refused).toHaveLength(1);
+  expect(result.earlier?.conditions?.rows[0]?.gaps).toMatchObject([
+    { reason: "pending" },
+  ]);
+  expect(result.later?.undecoded).toMatchObject([{ part: "guided" }]);
+  expect(result.later?.conditions?.rows[0]).toMatchObject({
+    proofIds: ["held"],
+    gaps: [{ reason: "unavailable" }],
+  });
+});
+
 /** The whole chain's observable output: packets, their manifests' bytes and every keyed ID. */
 const observed = (ctx: PublishContext) =>
   Effect.gen(function* () {
@@ -501,7 +542,13 @@ test("a later sequence in the cycle writes no packet until its ending call", asy
         "observed",
         later.range,
       );
-      yield* Log.append([proof]);
+      // A rejected claim can cite proof beyond the bounded reading excerpt.
+      const rejected = yield* testProof(
+        mintUlid(),
+        "second observation",
+        later.range,
+      );
+      yield* Log.append([proof, rejected]);
       a.units[0]!.guided = {
         rows: [
           {
@@ -512,6 +559,9 @@ test("a later sequence in the cycle writes no packet until its ending call", asy
             does: "Testing",
             evidence: [],
             reading: { text: "Observed", cites: [proof.id] },
+            rejections: [
+              { claimId: "other", reason: "refuted", proofIds: [rejected.id] },
+            ],
           },
         ],
       };
@@ -524,6 +574,10 @@ test("a later sequence in the cycle writes no packet until its ending call", asy
         yield* publishSettled(later, inputOf([b])),
       ];
       expect(yield* retention).toBe("raw-capture");
+      expect(
+        (yield* Proofs.byIds([rejected.id])).get(rejected.id)?.artefact
+          .retention,
+      ).toBe("raw-capture");
       const between = yield* PublishedPackets.standingPacketId(first.cycleId);
       const packetsBetween = (yield* packetsOf(first.cycleId)).length;
       const unpublished = yield* unpublishedBatches({
@@ -536,6 +590,10 @@ test("a later sequence in the cycle writes no packet until its ending call", asy
         publishSettled(later, inputOf([c], { ending: true })),
       );
       expect(yield* retention).toBe("durable");
+      expect(
+        (yield* Proofs.byIds([rejected.id])).get(rejected.id)?.artefact
+          .retention,
+      ).toBe("durable");
       const packets = yield* packetsOf(first.cycleId);
       const read = yield* PublishedPackets.readStanding(first.cycleId);
       return {

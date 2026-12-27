@@ -135,6 +135,7 @@ const describeV1 = (packet: StandingPacket) => {
     `packet (packet.published@1 ${one(packet.eventId)}, manifest blob ${oneHash(packet.manifest)}): ${packet.complete ? "complete" : "INCOMPLETE, gaps disclosed"}${packet.requestedPacket === packet.eventId ? "" : ` (the standing packet; this run's own ${one(packet.requestedPacket)} was superseded by a later packet)`}${packet.supersedes === null ? "" : `; supersedes ${one(packet.supersedes)}`}`,
     `  ${c.batches} batch(es), ${c.units} unit(s), ${c.contextReferences} context reference(s), ${c.assessments} assessment(s), ${c.deliveries} delivery stop(s), ${c.comments} comment(s), ${c.dispositions} disposition(s), ${c.gaps} publish gap(s)`,
   ];
+  if (packet.conditions) lines.push(...conditionLines(packet.conditions));
   for (const batch of packet.batches) {
     const digest = batch.digest;
     lines.push(
@@ -337,6 +338,7 @@ const conditionReason = {
   "shown-on-no-unit": "Not inspected. No unit was assigned this condition.",
   "no-frame-row": "Not inspected. The review did not include this condition.",
   pending: "No published judgment yet. The review is incomplete.",
+  unavailable: "The published judgment could not be read.",
   missing: "No recorded proof covered this condition.",
   refuted: "The cited proof did not establish the claim.",
   unconfirmed: "The claim check did not confirm the claim.",
@@ -344,7 +346,7 @@ const conditionReason = {
 
 const conditionLines = (
   conditions: PublishedPackets.PublishedConditions,
-  names: Names,
+  names?: Names,
 ) => [
   "",
   `${conditions.inferred ? "Inferred" : "Stated"} conditions for cycle ${line(conditions.cycleId)}`,
@@ -358,10 +360,10 @@ const conditionLines = (
       : [`    Proof for inspection: ${row.proofIds.map(line).join(", ")}`]),
     ...row.gaps.map(
       ({ reason, unitIds }) =>
-        `    ${conditionReason[reason]}${unitIds.length === 0 ? "" : ` Affected units: ${unitIds.map((id) => names.byId(id) ?? line(id)).join(", ")}`}`,
+        `    ${conditionReason[reason]}${unitIds.length === 0 ? "" : ` Affected units: ${unitIds.map((id) => names?.byId(id) ?? line(id)).join(", ")}`}`,
     ),
     ...row.units.flatMap((unit) => [
-      `    ${names.byId(unit.unitId) ?? line(unit.unitId)}: ${unit.status === "not-met" ? "failed" : unit.status === "no-evidence" ? "unverified" : "met"}`,
+      `    ${names?.byId(unit.unitId) ?? line(unit.unitId)}: ${unit.status === "not-met" ? "failed" : unit.status === "no-evidence" ? "unverified" : "met"}`,
       ...unit.rejections.map(
         (claim) =>
           `      Claim ${line(claim.claimId)} ${claim.reason}${claim.proofIds.length === 0 ? "" : ` (${claim.proofIds.map(line).join(", ")})`}`,

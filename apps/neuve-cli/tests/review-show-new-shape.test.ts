@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { Database } from "bun:sqlite";
 import { Effect } from "effect";
-import { Scope } from "@neuve/harness";
+import { RunLog, Scope } from "@neuve/harness";
 import {
   Blobs,
   Computations,
@@ -160,6 +160,30 @@ const expectNames = (
     });
   }
 };
+
+// A resumed run can publish the same gap on many units before its receipt is available.
+test("an in-progress review groups condition notices and leaves the log intact", async () => {
+  const { repo } = await scratch();
+  const runId = mintUlid();
+  const location = await Effect.runPromise(resolveStoreLocation(repo));
+  const log = RunLog.openRunLog(location, runId);
+  for (const reason of ["missing", "refuted", "missing"])
+    log.write({
+      type: "gap",
+      stage: "publish",
+      kind: "review-gap",
+      condition: { conditionId: "one", reason },
+    });
+  const shown = await showOutput(repo, runId, false);
+  if (!("lines" in shown)) throw new Error("Missing text");
+  const notices = shown.lines.filter((s) =>
+    s.includes("publish: review-gap one"),
+  );
+  expect(notices).toHaveLength(2);
+  expect(notices[0]).toContain("one (missing)");
+  expect(notices[1]).toContain("one (refuted)");
+  expect(log.read().filter((r) => r.type === "gap")).toHaveLength(3);
+});
 
 test("review show --json prints a new-shape review with every name the shape file gives", async () => {
   const { repo, home, fixture } = await scratch();

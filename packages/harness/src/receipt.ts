@@ -475,6 +475,25 @@ const unitCountsOf = (records: ReadonlyArray<RunLogRecord>) => {
   return { at10: sum("at10"), at20: sum("at20"), at40: sum("at40") };
 };
 
+/** Only a gap with an explicit condition ID and reason can be grouped across units. */
+export const conditionGapOf = (record: RunLogRecord) =>
+  record.type === "gap" && record["kind"] === "review-gap"
+    ? ConditionGap.safeParse(record["condition"]).data
+    : undefined;
+
+/** For a single run, keep one notice per condition and reason, including across resumed attempts. */
+export const distinctConditionGaps = () => {
+  const seen = new Set<string>();
+  return (record: RunLogRecord) => {
+    const condition = conditionGapOf(record);
+    if (!condition) return true;
+    const key = canonicalJson(condition);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  };
+};
+
 export const buildReceipt = (input: ReceiptInput): Receipt => {
   const { config, records } = input;
   const observed = records
@@ -497,18 +516,9 @@ export const buildReceipt = (input: ReceiptInput): Receipt => {
   const preflight = [...records]
     .reverse()
     .find((record) => record.type === "preflight");
-  // A receipt covers one cycle. The packet names every affected unit, including earlier batches.
-  const seen = new Set<string>();
-  const gaps = records.filter((record) => {
-    if (record.type !== "gap") return false;
-    if (record["kind"] !== "review-gap") return true;
-    const condition = ConditionGap.safeParse(record["condition"]).data;
-    if (!condition) return true;
-    const key = canonicalJson(condition);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  const gaps = records
+    .filter((record) => record.type === "gap")
+    .filter(distinctConditionGaps());
   const cutoff = effectiveCutoffAt(input.startedAt, config.budgets);
   const cutShort = (stage: StageRecord) =>
     stage.status === "interrupted" || stage.status === "skipped";

@@ -17,6 +17,7 @@ import {
   GapKind,
   canCiteEvent,
   OwnedRange,
+  type PacketConditions,
   type Range,
   type RecordEventKind,
 } from "@neuve/records-schema";
@@ -97,6 +98,7 @@ export interface PublishCandidate {
 }
 
 export interface PublishInputs {
+  readonly conditions?: PacketConditions | undefined;
   /** Kept findings, including any Link could not place on a unit. */
   readonly findings?: ReadonlyArray<string> | undefined;
   readonly candidates: ReadonlyArray<PublishCandidate>;
@@ -310,6 +312,7 @@ const anchorIndices = (
 
 /** The Guided stop's content for one unit: rows, outside items, the review and, on human-required work, the suggestion. */
 const guidedContent = (options: {
+  readonly conditions?: PacketConditions | undefined;
   readonly unit: AssembledUnit;
   readonly stored: LinkedReview | undefined;
   /**
@@ -349,6 +352,9 @@ const guidedContent = (options: {
     return {
       row: row.row,
       text: row.text,
+      conditionId: options.conditions?.rows.find(
+        (condition) => !condition.skipped && condition.text === row.text,
+      )?.conditionId,
       basis: row.basis,
       sectionId: row.sectionId,
       /** A row's status is this unit's; the batch digest holds its status across units. */
@@ -1290,6 +1296,7 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
             }
           const group = groups.get(candidate.candidate);
           const guided = guidedContent({
+            conditions: inputs.conditions,
             unit,
             stored,
             basis:
@@ -1619,6 +1626,9 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
     // The manifest, last: a durable content-addressed blob named by packet.published@1.
     const manifest = {
       version: PUBLISH_VERSION,
+      ...(inputs.conditions === undefined
+        ? {}
+        : { conditions: inputs.conditions }),
       run: {
         runId: run,
         runKey: ctx.runKey,

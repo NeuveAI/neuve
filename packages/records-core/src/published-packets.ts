@@ -21,7 +21,6 @@ import {
   lineCiteOf,
   phraseLinks,
   type ManifestBatch,
-  type PacketConditions,
   type ConditionGap,
   type RejectedClaim,
   type ManifestUnit,
@@ -258,6 +257,7 @@ export interface PacketBatch {
 }
 
 export interface StandingPacket {
+  readonly conditions?: PublishedConditions;
   readonly eventId: string;
   /** The packet this one supersedes, when it does. */
   readonly supersedes: string | null;
@@ -1621,6 +1621,7 @@ const readPacketV1 = (
       manifest: hash,
       complete: packet.payload.complete,
       counts: packet.payload.counts,
+      ...publishedConditions(packet, manifest, batches, undecoded),
       batches,
       gaps,
       undecoded,
@@ -1822,6 +1823,7 @@ export interface PublishedCondition {
       | "shown-on-no-unit"
       | "no-frame-row"
       | "pending"
+      | "unavailable"
       | ConditionGap["reason"];
     readonly eventIds: ReadonlyArray<string>;
     readonly unitIds: ReadonlyArray<string>;
@@ -1837,12 +1839,18 @@ export interface PublishedConditions {
 
 /** Read one cumulative manifest. A replay has no earlier packet's judgments to add again. */
 const publishedConditions = (
-  cycleId: string,
-  snapshot: PacketConditions,
-  entries: ReadonlyArray<ManifestBatch>,
-  batches: ReadonlyArray<ReadBatch>,
-  complete: boolean,
-): PublishedConditions => {
+  packet: Publication,
+  manifest: PacketManifest | undefined,
+  batches: ReadonlyArray<ReadBatch | PacketBatch>,
+  undecoded: ReadonlyArray<ReadUndecoded>,
+): Pick<StandingPacket, "conditions"> => {
+  if (!manifest?.conditions) return {};
+  const snapshot = manifest.conditions;
+  const absent = undecoded.some(({ part }) => part === "guided")
+    ? "unavailable"
+    : packet.payload.complete
+      ? "shown-on-no-unit"
+      : "pending";
   const rows = snapshot.rows.map(
     ({ conditionId, text, proofIds, skipped }) => ({
       conditionId,
@@ -1857,7 +1865,10 @@ const publishedConditions = (
     }),
   );
   const byId = new Map(rows.map((row) => [row.conditionId, row]));
-  for (const [index, batch] of batches.entries()) {
+  const gapsByBatch = new Map(
+    manifest.batches.map(({ batchId, gaps }) => [batchId, gaps]),
+  );
+  for (const batch of batches) {
     for (const unit of batch.units) {
       for (const row of unit.content.guided?.rows ?? []) {
         const { conditionId, status } = row;
@@ -1877,8 +1888,9 @@ const publishedConditions = (
         });
       }
     }
+    if (!("gaps" in batch)) continue;
     const named = new Map(batch.gaps.map((gap) => [gap.id, gap]));
-    for (const { id, condition } of entries[index]?.gaps ?? []) {
+    for (const { id, condition } of gapsByBatch.get(batch.batchId) ?? []) {
       const event = named.get(id);
       if (!condition || event?.payload.kind !== "review-gap") continue;
       const row = byId.get(condition.conditionId);
@@ -1894,27 +1906,31 @@ const publishedConditions = (
     }
   }
   return {
-    cycleId,
-    inferred: snapshot.inferred,
-    omitted: snapshot.omitted,
-    rows: rows.map(({ skipped, gaps, units, ...row }) => ({
-      ...row,
-      units: [...units.values()],
-      gaps:
-        units.size === 0 && gaps.size === 0
-          ? [
-              {
-                reason: skipped ?? (complete ? "shown-on-no-unit" : "pending"),
-                unitIds: [],
-                eventIds: [],
-              },
-            ]
-          : [...gaps].map(([reason, group]) => ({
-              reason,
-              unitIds: [...group.unitIds],
-              eventIds: [...group.eventIds],
-            })),
-    })),
+    conditions: {
+      cycleId: packet.attribution.cycleId,
+      inferred: snapshot.inferred,
+      omitted: snapshot.omitted,
+      rows: rows.map(({ skipped, gaps, units, ...row }) => ({
+        ...row,
+        units: [...units.values()],
+        gaps: [
+          ...(units.size === 0
+            ? [
+                {
+                  reason: skipped ?? absent,
+                  unitIds: [],
+                  eventIds: [],
+                } as const,
+              ]
+            : []),
+          ...[...gaps].map(([reason, group]) => ({
+            reason,
+            unitIds: [...group.unitIds],
+            eventIds: [...group.eventIds],
+          })),
+        ],
+      })),
+    },
   };
 };
 
@@ -1924,7 +1940,6 @@ export interface ReadPacketV2 extends Omit<
   "counts" | "batches" | "undecoded"
 > {
   readonly kind: "packet.published@2";
-  readonly conditions?: PublishedConditions;
   readonly ordinal: number;
   readonly counts: Of<"packet.published@2">["payload"]["counts"];
   readonly added: Of<"packet.published@2">["payload"]["added"];
@@ -2632,18 +2647,7 @@ const readPacketV2 = (
       counts: packet.payload.counts,
       added: packet.payload.added,
       sequence: manifest?.sequence,
-      ...(manifest?.conditions === undefined
-        ? {}
-        : {
-            conditions: publishedConditions(
-              packet.attribution.cycleId,
-              manifest.conditions,
-              manifest.batches,
-              batches,
-              packet.payload.complete &&
-                !undecoded.some((part) => part.part === "guided"),
-            ),
-          }),
+      ...publishedConditions(packet, manifest, batches, undecoded),
       unmatched: manifest?.unmatched ?? [],
       batches,
       gaps: [...gapEvents.values()],

@@ -599,6 +599,61 @@ test("a met row that cites proof recorded for another condition is refused", asy
   });
 }, 120_000);
 
+// A run with a frozen configuration without section readings publishes through the other publisher.
+test("a fallback packet accounts for conditions without claiming any was met", async () => {
+  const cycleId = mintUlid();
+  let records: Records | undefined;
+  const result = await runReview({
+    directory: join(directory, "fallback"),
+    base,
+    head,
+    cycleId,
+    message: "Greet the caller by name",
+    configure: async ({ records: context, config }) => {
+      records = context as unknown as Records;
+      const run = runIn(records);
+      const opening = await run(
+        Conditions.opening({
+          cycleId,
+          branch: undefined,
+          actor,
+          occurredAt: new Date().toISOString(),
+          stated: {
+            conditions: STATED.map((text) => ({
+              text,
+              source: "checklist",
+              sourceRef: null,
+            })),
+            outOfScope: [],
+          },
+        }),
+      );
+      await run(Log.append([opening]));
+      const { readings: _readings, ...withoutReadings } = config;
+      return withoutReadings;
+    },
+    answer: answerer({
+      frame: {
+        goal: "Greet the caller by name",
+        stratum: "nothing",
+        sourceIds: [],
+      },
+      linked: ["D1"],
+      rows: () => [],
+    }),
+  });
+  expect(result.outcome.status).toBe("completed");
+  const packet = await runIn(records!)(PublishedPackets.readStanding(cycleId));
+  expect(packet?.kind).toBe("packet.published@1");
+  expect(packet?.conditions?.rows.map((entry) => entry.text)).toEqual(STATED);
+  expect(packet?.conditions?.rows[0]?.units).toMatchObject([
+    { status: "no-evidence" },
+  ]);
+  expect(packet?.conditions?.rows[5]?.gaps).toMatchObject([
+    { reason: "past-the-limit" },
+  ]);
+}, 120_000);
+
 test("a cycle that opened with no condition records what its first review inferred, once, and a later review keeps it", async () => {
   const cycleId = mintUlid();
   let records: Records | undefined;

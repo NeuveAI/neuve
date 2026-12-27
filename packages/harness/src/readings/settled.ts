@@ -1996,7 +1996,7 @@ const guidedOf = (input: {
             if (reason === "confirmed") return answer;
             const claims =
               rejected.get(answer.row) ?? new Map<string, RejectedClaim>();
-            claims.set(key, { claimId: key, reason, proofIds });
+            claims.set(`${key}:${reason}`, { claimId: key, reason, proofIds });
             rejected.set(answer.row, claims);
             const verify = reason === "not-reached" ? "unconfirmed" : reason;
             if (verify === "refuted" || !input.uncovered.has(answer.row))
