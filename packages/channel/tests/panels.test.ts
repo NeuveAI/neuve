@@ -160,6 +160,22 @@ test("Jo can undo the floor when only the cap was redone", async () => {
 	await watch.stop();
 });
 
+// A redo and a second undo can both refer to changes made before the other person pressed Undo.
+test("Jo can redo after another person redoes and undoes the same field", async () => {
+	const { watch, change } = await open();
+	await change(OWNER, "raise", limits(24));
+	await change(OWNER, "back", "raise");
+	await change("jo", "higher", limits(32));
+	await change("jo", "undo-higher", "higher");
+	expect(await change(OWNER, "redo", "back")).toEqual({ recorded: true });
+	expect(await change("jo", "blocked", "undo-higher")).toEqual({ recorded: false });
+	await change(OWNER, "back-again", "raise");
+	expect(await change("jo", "redo-higher", "undo-higher")).toEqual({ recorded: true });
+	const { panel } = await watch.until("panel", event => event.panel.changes.length === 7);
+	expect(panel.state.floor).toBe(32);
+	await watch.stop();
+});
+
 // Why: A second window can redo its missed undo if only the current value is checked.
 test("a second window cannot redo its refused undo", async () => {
 	const { watch, change } = await open();
