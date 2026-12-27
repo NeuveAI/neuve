@@ -53,9 +53,13 @@ export interface Tab {
   readonly navigate: (url: string) => Promise<void>
   /** Back or forward one entry of the tab's history. */
   readonly go: (delta: -1 | 1) => Promise<void>
+  /** The session of each frame Chrome runs as a target of its own, by frame id; only in a tab opened with a script. */
+  readonly frames: ReadonlyMap<string, string>
+  /** Sends to the tab itself, or to one of its `frames` by session. */
   readonly send: (
     method: string,
-    params?: Record<string, unknown>
+    params?: Record<string, unknown>,
+    session?: string
   ) => Promise<Record<string, unknown>>
   /** Calls `listener` with each of the tab's protocol events named `method`. */
   readonly on: (
@@ -65,7 +69,10 @@ export interface Tab {
 }
 
 export interface Browser {
-  /** Opens `url` in a new tab in front, with `script` run before each document's own. */
+  /**
+   * Opens `url` in a new tab in front, with `script` run before each document's own. A frame
+   * Chrome runs as a target of its own does not get `script`.
+   */
   readonly open: (url: string, script?: string) => Promise<Tab>
   readonly close: () => Promise<void>
 }
@@ -143,6 +150,7 @@ export async function launchChrome(executable: string): Promise<Browser> {
     {
       resolve: (value: Record<string, unknown>) => void
       reject: (error: Error) => void
+      sessionId: string | undefined
     }
   >()
   const listeners = new Map<
@@ -169,7 +177,7 @@ export async function launchChrome(executable: string): Promise<Browser> {
   ) =>
     new Promise<Record<string, unknown>>((resolve, reject) => {
       next += 1
-      waiting.set(next, { resolve, reject })
+      waiting.set(next, { resolve, reject, sessionId })
       socket.send(JSON.stringify({ id: next, method, params, sessionId }))
     })
 
@@ -181,15 +189,52 @@ export async function launchChrome(executable: string): Promise<Browser> {
       targetId,
       flatten: true,
     })) as { sessionId: string }
-    const call = (method: string, params?: Record<string, unknown>) =>
-      send(method, params, sessionId)
+    // The first setup an attached frame refused: the tab's measurements would miss that frame.
+    let failure: Error | undefined
+    const call: Tab["send"] = async (method, params, session = sessionId) => {
+      const result = await send(method, params, session)
+      if (failure !== undefined) throw failure
+      return result
+    }
     const on: Tab["on"] = (method, listener) => {
       const key = `${sessionId}:${method}`
       listeners.set(key, [...(listeners.get(key) ?? []), listener])
     }
     await call("Page.enable")
-    if (script !== undefined)
+    const frames = new Map<string, string>()
+    if (script !== undefined) {
       await call("Page.addScriptToEvaluateOnNewDocument", { source: script })
+      on("Target.attachedToTarget", (params) => {
+        const { sessionId: frame, targetInfo } = params as {
+          sessionId: string
+          targetInfo: { targetId: string }
+        }
+        frames.set(targetInfo.targetId, frame)
+        void send("Performance.enable", {}, frame).catch((cause: unknown) => {
+          // A frame that went away has nothing left to measure.
+          if (frames.get(targetInfo.targetId) !== frame) return
+          failure ??= new Error(
+            "Performance.enable failed in an attached frame",
+            { cause }
+          )
+        })
+      })
+      on("Target.detachedFromTarget", ({ sessionId: gone }) => {
+        for (const [id, frame] of frames) if (frame === gone) frames.delete(id)
+        // Chrome never answers what a frame was asked before it went away.
+        for (const [id, entry] of waiting) {
+          if (entry.sessionId !== gone) continue
+          waiting.delete(id)
+          entry.reject(new Error("The frame went away"))
+        }
+      })
+      await call("Target.setAutoAttach", {
+        autoAttach: true,
+        flatten: true,
+        waitForDebuggerOnStart: false,
+        filter: [{ type: "iframe", exclude: false }, { exclude: true }],
+      })
+    }
     const evaluate = async <T>(expression: string): Promise<T> => {
       const { result, exceptionDetails } = (await call("Runtime.evaluate", {
         expression,
@@ -215,6 +260,7 @@ export async function launchChrome(executable: string): Promise<Browser> {
           Bun.sleep(LOOK_ANSWER_MS).then(() => false),
         ])
         if (await look.catch(() => false)) return
+        if (failure !== undefined) throw failure
         if (Date.now() > deadline)
           throw new Error(`${what}: not within ${timeoutMs / 1000} s`)
         await Bun.sleep(LOOK_MS)
@@ -222,6 +268,7 @@ export async function launchChrome(executable: string): Promise<Browser> {
     }
     const tab: Tab = {
       targetId,
+      frames,
       evaluate,
       until,
       front: async () => {

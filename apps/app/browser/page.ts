@@ -9,11 +9,25 @@ export interface Found {
 	readonly y: number;
 	readonly top: number;
 	readonly bottom: number;
+	/** The frame element whose document holds it, when that is not the page's own. */
+	readonly frame: number | undefined;
+	/** The session that knows `node`, when Chrome runs its frame as a target of its own. */
+	readonly session?: string | undefined;
 }
+
+type Place = Pick<Found, "node" | "frame" | "session">;
+
+/** The x and y of each corner, clockwise from the top left. */
+type Quad = [number, number, number, number, number, number, number, number];
 
 interface AxNode {
 	ignored: boolean;
 	backendDOMNodeId?: number;
+}
+
+interface FrameTree {
+	frame: { id: string };
+	childFrames?: FrameTree[];
 }
 
 const KEYS: Record<string, { code: string; key: string; windowsVirtualKeyCode: number }> = {
@@ -38,6 +52,12 @@ const WAIT_MS = 15_000;
 export class Page {
 	/** Bytes of scripts, styles and fonts the page has loaded, as they are once unpacked. */
 	loaded = 0;
+
+	/** What each document has counted. One that went away keeps its last count, so no cost is lost with it. */
+	private readonly counted = new Map<string, Omit<Counts, "nodes" | "layouts">>();
+
+	/** The layouts of the page and of each frame with a session of its own, kept in the same way. */
+	private readonly layouts = new Map<string | undefined, number>();
 
 	private constructor(readonly tab: Tab) {}
 
@@ -70,25 +90,81 @@ export class Page {
 		return page;
 	}
 
-	/** Every element shown with this role and name. */
-	async all(role: string, name?: string): Promise<Found[]> {
-		const { root } = (await this.tab.send("DOM.getDocument", { depth: 0 })) as { root: { backendNodeId: number } };
-		const { nodes } = (await this.tab.send("Accessibility.queryAXTree", {
-			backendNodeId: root.backendNodeId,
-			role,
-			...(name === undefined ? {} : { accessibleName: name }),
-		})) as unknown as { nodes: AxNode[] };
-		const found: Found[] = [];
-		for (const { ignored, backendDOMNodeId: node } of nodes) {
-			if (ignored || node === undefined) continue;
-			const box = (await this.tab.send("DOM.getBoxModel", { backendNodeId: node }).catch(() => undefined)) as
-				| { model: { border: number[] } }
-				| undefined;
-			if (!box) continue;
-			const [left, top, right, , , bottom] = box.model.border as [number, number, number, number, number, number];
-			found.push({ node, x: (left + right) / 2, y: (top + bottom) / 2, top, bottom });
+	/** The page's own session, then that of each frame Chrome runs apart from it. */
+	private sessions(): (string | undefined)[] {
+		return [undefined, ...this.tab.frames.values()];
+	}
+
+	private async root(session?: string): Promise<number> {
+		const { root } = (await this.tab.send("DOM.getDocument", { depth: 0 }, session)) as { root: { backendNodeId: number } };
+		return root.backendNodeId;
+	}
+
+	/** An element's box as its session measures it, or nothing while it is not shown. */
+	private async box(edge: "border" | "content", { node, session }: Pick<Found, "node" | "session">): Promise<Quad | undefined> {
+		const box = (await this.tab.send("DOM.getBoxModel", { backendNodeId: node }, session).catch(() => undefined)) as
+			| { model: Record<"border" | "content", Quad> }
+			| undefined;
+		return box?.model[edge];
+	}
+
+	/** The page's document, then that of every frame in it, which the page's own scripts may not be able to read. */
+	private async documents(): Promise<Place[]> {
+		const { frameTree } = (await this.tab.send("Page.getFrameTree")) as unknown as { frameTree: FrameTree };
+		const documents: Place[] = [{ node: await this.root(), frame: undefined }];
+		const frames = [...(frameTree.childFrames ?? [])];
+		// Frames inside a frame join the end of the list while it is walked.
+		for (const { frame, childFrames = [] } of frames) {
+			frames.push(...childFrames);
+			const { backendNodeId } = (await this.tab.send("DOM.getFrameOwner", { frameId: frame.id })) as { backendNodeId: number };
+			const { node } = (await this.tab.send("DOM.describeNode", { backendNodeId })) as {
+				node: { contentDocument?: { backendNodeId: number } };
+			};
+			if (!node.contentDocument) throw new Error(`frame ${frame.id} has no document to look in`);
+			documents.push({ node: node.contentDocument.backendNodeId, frame: backendNodeId });
 		}
-		return found;
+		// The page's frame tree leaves out the frames Chrome runs apart.
+		for (const [frameId, session] of [...this.tab.frames]) {
+			const { backendNodeId: frame } = (await this.tab.send("DOM.getFrameOwner", { frameId })) as { backendNodeId: number };
+			documents.push({ node: await this.root(session), frame, session });
+		}
+		return documents;
+	}
+
+	/** Every element shown with this role and name, in the page or a frame. */
+	async all(role: string, name?: string): Promise<Found[]> {
+		// By node, as the page's own tree may reach into a frame that is also asked by itself.
+		const found = new Map<string, Found>();
+		for (const { node: backendNodeId, frame, session } of await this.documents()) {
+			// Chrome never answers for the accessibility tree of a frame that is not shown, so such a frame is not asked.
+			const corner = frame === undefined ? ([0, 0] as const) : await this.box("content", { node: frame });
+			if (!corner) continue;
+			// A frame in a hidden tab panel keeps its box, so its visibility is asked as well.
+			if (frame !== undefined && !(await this.on({ node: frame }, "function () { return this.checkVisibility({ visibilityProperty: true }) }"))) continue;
+			// A frame that runs apart measures from its own corner, and input is aimed from the page's.
+			const [dx, dy] = session === undefined ? ([0, 0] as const) : corner;
+			const { nodes } = (await this.tab.send("Accessibility.queryAXTree", {
+				backendNodeId,
+				role,
+				...(name === undefined ? {} : { accessibleName: name }),
+			}, session)) as unknown as { nodes: AxNode[] };
+			for (const { ignored, backendDOMNodeId: node } of nodes) {
+				if (ignored || node === undefined) continue;
+				const box = await this.box("border", { node, session });
+				if (!box) continue;
+				const [left, top, right, , , bottom] = box;
+				found.set(`${session ?? ""}:${node}`, {
+					node,
+					x: dx + (left + right) / 2,
+					y: dy + (top + bottom) / 2,
+					top: dy + top,
+					bottom: dy + bottom,
+					frame,
+					session,
+				});
+			}
+		}
+		return [...found.values()];
 	}
 
 	/** Waits for `look` to answer something, and fails naming `what`. */
@@ -118,9 +194,20 @@ export class Page {
 		});
 	}
 
-	/** How many elements hold exactly this text. */
-	count(text: string): Promise<number> {
-		return this.tab.evaluate(`document.evaluate(${JSON.stringify(`count(//body//text()[.=${JSON.stringify(text)}])`)}, document, null, XPathResult.NUMBER_TYPE).numberValue`);
+	/** How many elements hold exactly this text, in the page and its frames. */
+	async count(text: string): Promise<number> {
+		let count = 0;
+		for (const document of await this.documents())
+			count += Number(await this.on(document, `function () { return document.evaluate(${JSON.stringify(`count(//body//text()[.=${JSON.stringify(text)}])`)}, document, null, XPathResult.NUMBER_TYPE).numberValue }`));
+		return count;
+	}
+
+	/** The value of `expression` inside the frame with this title, or nothing while there is no such frame. */
+	async inside<T>(title: string, expression: string): Promise<T | undefined> {
+		for (const { node, frame, session } of await this.documents())
+			if (frame !== undefined && (await this.on({ node: frame }, "function () { return this.title }")) === title)
+				return (await this.on({ node, session }, `function () { return ${expression} }`)) as T;
+		return undefined;
 	}
 
 	/** Sets the system's "reduce motion" preference, as the page sees it. */
@@ -133,16 +220,17 @@ export class Page {
 		await this.tab.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
 	}
 
-	/** Runs a function in the page with `found` as its `this`, and waits for its answer. */
-	private async on({ node }: Found, functionDeclaration: string): Promise<unknown> {
-		const { object } = (await this.tab.send("DOM.resolveNode", { backendNodeId: node })) as { object: { objectId: string } };
-		const { result } = (await this.tab.send("Runtime.callFunctionOn", {
+	/** Runs a function in the document of `found`, with it as `this`, and waits for its answer. */
+	private async on({ node, session }: Pick<Found, "node" | "session">, functionDeclaration: string): Promise<unknown> {
+		const { object } = (await this.tab.send("DOM.resolveNode", { backendNodeId: node }, session)) as { object: { objectId: string } };
+		const { result, exceptionDetails } = (await this.tab.send("Runtime.callFunctionOn", {
 			objectId: object.objectId,
 			functionDeclaration,
 			awaitPromise: true,
 			returnByValue: true,
-		})) as { result: { value?: unknown } };
-		await this.tab.send("Runtime.releaseObject", { objectId: object.objectId });
+		}, session)) as { result: { value?: unknown }; exceptionDetails?: { text: string } };
+		await this.tab.send("Runtime.releaseObject", { objectId: object.objectId }, session);
+		if (exceptionDetails) throw new Error(exceptionDetails.text);
 		return result.value;
 	}
 
@@ -156,12 +244,15 @@ export class Page {
 	 * Animations that never end, or that follow scrolling, are not waited for.
 	 */
 	private async still(role: string, name: string): Promise<Found> {
-		await this.on(await this.find(role, name), `async function () {
-			for (let element = this; element; element = element.parentElement)
-				await Promise.allSettled(element.getAnimations()
-					.filter(({ effect, timeline }) => timeline === document.timeline && effect.getComputedTiming().endTime !== Infinity)
-					.map((animation) => animation.finished));
-		}`);
+		const found = await this.find(role, name);
+		// What is in a frame also moves with the pane around the frame.
+		for (const place of found.frame === undefined ? [found] : [found, { node: found.frame }])
+			await this.on(place, `async function () {
+				for (let element = this; element; element = element.parentElement)
+					await Promise.allSettled(element.getAnimations()
+						.filter(({ effect, timeline }) => timeline === document.timeline && effect.getComputedTiming().endTime !== Infinity)
+						.map((animation) => animation.finished));
+			}`);
 		return this.find(role, name);
 	}
 
@@ -268,24 +359,52 @@ export class Page {
 	}
 
 	private async totals(): Promise<Omit<Counts, "nodes">> {
-		const { metrics } = (await this.tab.send("Performance.getMetrics")) as { metrics: Array<{ name: string; value: number }> };
-		const count = await this.tab.evaluate<{ parts: number; changed: number }>("({ parts: __count.parts, changed: __count.changed })");
-		return { ...count, layouts: metrics.find(({ name }) => name === "LayoutCount")!.value };
+		// Chrome counts the layouts of a frame it runs apart in that frame's session only.
+		for (const session of this.sessions()) {
+			const { metrics } = (await this.tab.send("Performance.getMetrics", {}, session)) as { metrics: Array<{ name: string; value: number }> };
+			this.layouts.set(session, metrics.find(({ name }) => name === "LayoutCount")!.value);
+		}
+		// Each frame runs a React and a counter of its own.
+		for (const { node, session } of await this.documents())
+			this.counted.set(`${session ?? ""}:${node}`, (await this.on({ node, session }, "function () { return { parts: __count.parts, changed: __count.changed } }")) as { parts: number; changed: number });
+		let parts = 0;
+		let changed = 0;
+		for (const count of this.counted.values()) {
+			parts += count.parts;
+			changed += count.changed;
+		}
+		let layouts = 0;
+		for (const count of this.layouts.values()) layouts += count;
+		return { parts, changed, layouts };
+	}
+
+	/** DOM nodes alive in the page and its frames once garbage is collected. */
+	private async nodes(): Promise<number> {
+		const sessions = this.sessions();
+		// Chrome counts nodes by process, which frames may share; each process has one isolate for its pages.
+		const alive = new Map<unknown, number>();
+		for (const session of sessions) {
+			const isolate = sessions.length > 1 ? (await this.tab.send("Runtime.getIsolateId", {}, session)).id : undefined;
+			await this.tab.send("HeapProfiler.collectGarbage", {}, session);
+			const { nodes } = (await this.tab.send("Memory.getDOMCounters", {}, session)) as { nodes: number };
+			alive.set(isolate, nodes);
+		}
+		return [...alive.values()].reduce((sum, nodes) => sum + nodes, 0);
 	}
 
 	/** The page's totals once it has stopped changing and the host has answered all it was asked. */
 	async rest(): Promise<Counts> {
-		let last = await this.totals();
+		// A frame may be replaced between finding it and reading its count, so each look may be taken again.
+		const look = () => this.wait("the count of every document", () => this.totals());
+		let last = await look();
 		let since = Date.now();
 		while (Date.now() - since < REST_MS) {
 			await Bun.sleep(50);
-			const now = await this.totals();
+			const now = await look();
 			if (!Bun.deepEquals(now, last) || (await this.tab.evaluate<number>("__host.asked.size")) > 0) since = Date.now();
 			last = now;
 		}
-		await this.tab.send("HeapProfiler.collectGarbage");
-		const { nodes } = (await this.tab.send("Memory.getDOMCounters")) as { nodes: number };
-		return { ...last, nodes };
+		return { ...last, nodes: await this.wait("the nodes of every document", () => this.nodes()) };
 	}
 
 	/**

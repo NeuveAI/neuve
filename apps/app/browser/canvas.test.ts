@@ -1,6 +1,6 @@
-// Why: a canvas runs a module its agent wrote, in a React root of its own, and shows one window's
-// changes and pointer in another. Loading a module from a blob address, real pointers and a crash
-// that stays in its tab exist only in a browser.
+// Why: a canvas runs a module its agent wrote, in a sandboxed frame with a React of its own, and
+// shows one window's changes and pointer in another. The frame's isolation, real pointers and a
+// crash that stays in its tab exist only in a browser.
 import { expect, test } from "bun:test";
 
 import { makeCanvas } from "./canvas";
@@ -31,7 +31,8 @@ describeAce("A live canvas", (use, ace) => {
 			await second.press("button", "Channel other");
 			await second.text("50 GB kept free");
 			await second.drag("slider", "Kept free", 5, 4);
-			const moved = await second.wait("a moved floor", () => second.tab.evaluate<string | undefined>(
+			const moved = await second.wait("a moved floor", () => second.inside<string>(
+				"Floor",
 				`[...document.querySelectorAll("output")].map((value) => value.textContent).find((text) => text !== "50 GB kept free")`,
 			));
 			await first.text(moved);
@@ -74,7 +75,7 @@ describeAce("A live canvas", (use, ace) => {
 
 	test("a window that is behind undoes and redoes only its own changes, and agrees once it hears the rest", use(async (first) => {
 		const floor = (page: typeof first) =>
-			page.tab.evaluate<string | undefined>(`document.querySelector("section[aria-label=Queue] output")?.textContent`);
+			page.inside<string>("Queue", `document.querySelector("output")?.textContent`);
 		const shows = (page: typeof first, value: string) => page.wait(value, async () => await floor(page) === value);
 		const start = "50 GB kept free";
 		await first.press("button", "Channel other");
@@ -128,6 +129,28 @@ describeAce("A live canvas", (use, ace) => {
 			await first.tab.front();
 			await shows(first, kept);
 		})();
+	}));
+
+	// An agent's code beside the app's own could read the page and act as the person signed in.
+	test("a canvas runs in a frame of its own origin, which neither it nor the app can see across", use(async (page) => {
+		const apart = "about:srcdoc, null, SecurityError";
+		await page.press("button", "Channel other");
+		await page.rest();
+		await makeCanvas(page, ace(), `export default ({ React }) => function Where() {
+			return React.createElement("output", { ref: (node) => {
+				if (!node) return;
+				const { location, defaultView } = node.ownerDocument;
+				let parent = "readable";
+				try { void window.parent.document; } catch (error) { parent = error.name; }
+				node.textContent = [location.href, defaultView.origin, parent].join(", ");
+			} });
+		}`, "Where");
+		await page.text(apart);
+		expect(await page.inside<string>("Where", `document.querySelector("output")?.textContent`)).toBe(apart);
+		expect(await page.tab.evaluate(`document.querySelectorAll("section[aria-label=Where] output").length`)).toBe(0);
+		expect(await page.tab.evaluate(`document.querySelector("section[aria-label=Where] iframe").contentDocument`)).toBe(null);
+		// The frame's React reports to the counter there, so a canvas's cost holds its own work.
+		expect(await page.inside<number>("Where", "__count.parts")).toBeGreaterThan(0);
 	}));
 
 	test("a canvas that stopped on a value draws again once it is undone, and an archived one offers no Undo", use(async (page) => {

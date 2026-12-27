@@ -136,7 +136,7 @@ export interface Ace {
 	readonly stop: () => Promise<void>;
 }
 
-/** Builds Ace as a release does and serves it until stopped; if it fails to start, nothing of it is left. */
+/** Builds Ace as a release does, plus the counter in canvas frames, and serves it until stopped; if it fails to start, nothing of it is left. */
 export async function startAce(): Promise<Ace> {
 	await using owned = new AsyncDisposableStack();
 	// Short: a channel's socket path must fit in 104 bytes.
@@ -145,7 +145,7 @@ export async function startAce(): Promise<Ace> {
 	const project = join(root, "project");
 	const dist = join(root, "dist");
 	for (const folder of ["state", "lanes", "project", "home"]) mkdirSync(join(root, folder));
-	await run([process.execPath, "--no-env-file", "--bun", "node_modules/vite/bin/vite.js", "build", "--outDir", dist, "--logLevel", "error"], APP);
+	await run([process.execPath, "--no-env-file", "--bun", "node_modules/vite/bin/vite.js", "build", "--config", "browser/vite.config.ts", "--outDir", dist, "--logLevel", "error"], APP);
 	const git = (...args: string[]) =>
 		run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args], project);
 	await git("init", "--quiet", "--initial-branch=main");
