@@ -1943,20 +1943,33 @@ const proofInEvent = (event: RecordEvent): ReadonlyArray<string> => {
 const unavailable = (ref: string) =>
   Effect.as(
     Effect.logWarning(
-      `Proof cleanup paused. Could not read published review content ${ref}. Restore access and retry cleanup.`,
+      `Proof cleanup paused. Could not read published review content ${ref}. Restore access or use a compatible version and retry cleanup.`,
     ).pipe(Effect.provideService(Logger.LogToStderr, true)),
     { _tag: "Unavailable" as const },
   );
 
+type PublicationTime = { seq: number; recordedAt: string };
+type TemporaryProof = {
+  eventId: string;
+  artefactHash: string;
+  capturedAt: string;
+  restoredSeq: number | null;
+};
+
 /** Match the reader's plain IDs against actual proof records, including decisions carried from an earlier review. */
 const citedProofs = (
-  published: ReadonlyMap<string, string>,
-  temporary: ReadonlyMap<string, { artefactHash: string; capturedAt: string }>,
+  published: ReadonlyMap<string, PublicationTime>,
+  temporary: ReadonlyMap<string, TemporaryProof>,
 ) =>
   Effect.gen(function* () {
     const cited = new Map<string, string>();
     for (const page of Arr.chunksOf(published.keys(), 500)) {
-      const events = [...(yield* eventsById(page)).values()];
+      const held = yield* eventsById(page);
+      if (held.size !== page.length)
+        return yield* unavailable(
+          `for event ${page.find((id) => !held.has(id))}`,
+        );
+      const events = [...held.values()];
       const values = yield* computationValues(
         events.flatMap((e) =>
           e.kind === "delivery.recorded@1" || e.kind === "assessment.recorded@4"
@@ -1973,13 +1986,16 @@ const citedProofs = (
         (hash) => blobJson(hash, "unit sections"),
       );
       for (const event of events) {
-        const publishedAt = published.get(event.id)!;
+        const packet = published.get(event.id)!;
         const cite = (references: ReadonlyArray<string>) => {
           for (const id of references) {
             const proof = temporary.get(id);
-            // A capture after pruning starts a new window, even for the same bytes.
-            if (proof && proof.capturedAt <= publishedAt)
-              cited.set(id, proof.artefactHash);
+            if (!proof) continue;
+            const available =
+              proof.restoredSeq === null
+                ? proof.capturedAt <= packet.recordedAt
+                : proof.restoredSeq < packet.seq;
+            if (available) cited.set(id, proof.artefactHash);
           }
         };
         if (event.kind === "delivery.recorded@1") {
@@ -2030,12 +2046,12 @@ const publishedProof = ({
 }) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
-    const manifests = yield* sql<{
-      seq: number;
-      recordedAt: string;
-      hash: string;
-      added: number | null;
-    }>`SELECT seq, recorded_at, substr(json_extract(envelope, '$.refs[0].ref'), length('blob:') + 1) AS hash,
+    const manifests = yield* sql<
+      PublicationTime & {
+        hash: string;
+        added: number | null;
+      }
+    >`SELECT seq, recorded_at, substr(json_extract(envelope, '$.refs[0].ref'), length('blob:') + 1) AS hash,
        json_extract(envelope, '$.payload.added.batches') AS added
     FROM events WHERE ${sql.unsafe(UNCHECKED_PACKETS)} ${packetId ? sql`AND id = ${packetId}` : sql``} ORDER BY seq`;
     const checked = {
@@ -2044,21 +2060,25 @@ const publishedProof = ({
       cited: new Map<string, string>(),
     };
     if (!manifests.length) return checked;
-    const temporary = yield* sql<{
-      eventId: string;
-      artefactHash: string;
-      capturedAt: string;
-    }>`SELECT p.event_id, p.artefact_hash, b.captured_at FROM projection_proofs p
+    // When a proof predates its current bytes, the first new recording of that hash orders the
+    // restoration against the packet. Both writes can have the same millisecond timestamp.
+    const temporary =
+      yield* sql<TemporaryProof>`SELECT p.event_id, p.artefact_hash, b.captured_at,
+      CASE WHEN e.recorded_at < b.captured_at THEN
+        min(e.seq) FILTER (WHERE e.recorded_at >= b.captured_at) OVER (PARTITION BY p.artefact_hash)
+      END AS restored_seq
+    FROM projection_proofs p JOIN events e ON e.id = p.event_id
     JOIN blobs b ON b.hash = p.artefact_hash WHERE b.retention = 'raw-capture' AND b.pruned_at IS NULL
       ${previewBefore ? sql`AND b.captured_at < ${previewBefore}` : sql``}`;
     if (!temporary.length) return checked;
-    const published = new Map<string, string>();
+    const published = new Map<string, PublicationTime>();
     for (const page of Arr.chunksOf(manifests, 64)) {
       const reads = yield* readEach(
         page.map((p) => p.hash),
         (hash) => blobJson(hash, "the manifest"),
       );
-      for (const { hash, recordedAt, added } of page) {
+      for (const packet of page) {
+        const { hash, added } = packet;
         const { manifest } = decodeManifest(hash, reads.get(hash)!);
         if (!manifest) return yield* unavailable(hash);
         // A cumulative packet appends the staged and new batches after those already published.
@@ -2066,7 +2086,7 @@ const publishedProof = ({
         for (const entry of batches.slice(
           added == null ? 0 : batches.length - added,
         ))
-          for (const id of batchEventIds(entry)) published.set(id, recordedAt);
+          for (const id of batchEventIds(entry)) published.set(id, packet);
       }
     }
     const result = yield* citedProofs(

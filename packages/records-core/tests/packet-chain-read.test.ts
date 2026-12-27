@@ -133,14 +133,15 @@ for (const upgrade of [true, false])
       location,
       Effect.gen(function* () {
         yield* storeContent({ ...fixture, computations });
-        if (upgrade)
-          yield* (yield* Blobs.BlobStore).put({
-            bytes: new TextEncoder().encode("unrelated raw capture"),
-            mediaType: "text/plain",
-            retention: "raw-capture",
-          });
+        yield* (yield* Blobs.BlobStore).put({
+          bytes: new TextEncoder().encode("unrelated raw capture"),
+          mediaType: "text/plain",
+          retention: "raw-capture",
+        });
         yield* Log.append([
-          ...fixture.all,
+          ...fixture.all.filter(
+            (event) => upgrade || event.id !== fixture.events.facts.id,
+          ),
           yield* testProof(fixture.namedProof),
           yield* testProof(guided, "only named in Guided"),
           yield* testProof(unrelated, "not named anywhere"),
@@ -200,33 +201,50 @@ for (const upgrade of [true, false])
       } finally {
         renameSync(path + ".held", path);
       }
+    } else {
+      // An absent event, like an unreadable file, leaves the publication unchecked.
+      await expire(false);
+      await runWithContent(location, Log.append([fixture.events.facts]));
     }
     await expire(true);
   });
 
-// A late citation cannot give a future capture of the same bytes permanent retention.
-test("an expired citation leaves a later independent capture on its own clock", async () => {
-  const location = freshLocation();
-  const fixture = newShapeReview();
-  const start = Date.now();
-  const day = Duration.toMillis(Duration.days(1));
-  await runWithContent(
-    location,
-    Effect.gen(function* () {
-      yield* TestClock.setTime(start);
-      yield* Log.append([yield* testProof(fixture.namedProof)]);
-      yield* TestClock.setTime(start + 31 * day);
-      expect((yield* Retention.prune).pruned.blobs).toBe(1);
-      yield* storeContent(fixture);
-      yield* Log.append(fixture.all);
-      yield* TestClock.setTime(start + 32 * day);
-      yield* Log.append([yield* testProof(mintUlid())]);
-      yield* TestClock.setTime(start + 63 * day);
-      expect((yield* Retention.plan).due.blobs).toBe(1);
-      expect((yield* Retention.prune).pruned.blobs).toBe(1);
-    }).pipe(Effect.provide(TestClock.layer())),
-  );
-});
+// A publication and a new capture can share a millisecond. Only bytes already present are cited.
+test.each(["before", "after"] as const)(
+  "identical proof recorded %s publication in the same millisecond",
+  async (order) => {
+    const location = freshLocation();
+    const fixture = newShapeReview();
+    const start = Date.now();
+    const day = Duration.toMillis(Duration.days(1));
+    await runWithContent(
+      location,
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        yield* Log.append([yield* testProof(fixture.namedProof)]);
+        yield* TestClock.setTime(start + 31 * day);
+        expect((yield* Retention.prune).pruned.blobs).toBe(1);
+        yield* storeContent(fixture);
+        if (order === "before")
+          yield* Log.append([yield* testProof(mintUlid())]);
+        yield* Log.append(fixture.all);
+        if (order === "after")
+          yield* Log.append([yield* testProof(mintUlid())]);
+        yield* TestClock.setTime(start + 63 * day);
+        const due = order === "before" ? 0 : 1;
+        expect((yield* Admin.stats(location)).store.retention.due.blobs).toBe(
+          due,
+        );
+        expect((yield* Retention.plan).due.blobs).toBe(due);
+        expect((yield* Retention.prune).pruned.blobs).toBe(due);
+        const original = (yield* Proofs.byIds([fixture.namedProof])).get(
+          fixture.namedProof,
+        )!;
+        expect(original.artefact.prunedAt === null).toBe(order === "before");
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+  },
+);
 
 test("the standing packet of a new-shape cycle reads whole: every range, joined sections, the impact finding, lineage and resolved unit citations", async () => {
   const { location, fixture } = await bothShapes();
