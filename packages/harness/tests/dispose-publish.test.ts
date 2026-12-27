@@ -200,10 +200,15 @@ const linkedReview = (
   });
 };
 
-/** Append complete links only; the digest cap can never sever a finding's unit link. */
 const publishFixture = (
   ctx: RunContext["Service"],
-  evidence?: { explained: string; outside: string; candidate: string },
+  evidence?: {
+    explained: string;
+    outside: string;
+    section: string;
+    note: string;
+    candidate: string;
+  },
 ) =>
   Effect.gen(function* () {
     const inputs = inputsOf([hunk("h1", "a.ts"), hunk("h2", "b.ts")]);
@@ -239,11 +244,20 @@ const publishFixture = (
     });
     const review = linkedReview(inputs, assembled, unit, [finding]);
     if (evidence) {
+      assembled.citations["p1"] = {
+        kind: "proof",
+        ref: `event:${evidence.explained}`,
+        entry: null,
+      };
+      unit.sections![0]!.content!.facts.cites.push(evidence.section);
+      assembled.batches[0]!.digest.limitations = [
+        `See the [failed run](${evidence.note}).`,
+      ];
       unit.content.explained = {
         before: "Prior run",
         after: "Current run",
         terms: [],
-        cites: [evidence.explained],
+        cites: ["p1"],
       };
       review.review.outside.push({
         item: "Other behavior",
@@ -268,13 +282,15 @@ const publishFixture = (
   });
 
 // The unit publisher can cite a proof without naming it in any Guided row or assessment.
-test("publishing keeps Explained and outside evidence but leaves a listed candidate temporary", async () => {
+test("publishing keeps local, section, digest and outside citations but leaves a listed candidate temporary", async () => {
   const own = storeFixture("link-citations-");
   await own.run(
     Effect.gen(function* () {
       const ids = {
         explained: mintUlid(),
         outside: mintUlid(),
+        section: mintUlid(),
+        note: mintUlid(),
         candidate: mintUlid(),
       };
       const ctx = yield* own.ctx();
@@ -292,10 +308,15 @@ test("publishing keeps Explained and outside evidence but leaves a listed candid
         ),
       );
       expect(new Set(cited)).toEqual(new Set([ids.explained, ids.outside]));
+      const batch = packet!.batches[0]!;
+      expect(batch.units[0]!.sections![0]!.content!.facts.cites).toContain(
+        ids.section,
+      );
+      expect(batch.digest?.limitations?.[0]).toContain(ids.note);
       const proofs = yield* Proofs.byIds(Object.values(ids));
       expect(
         Object.values(ids).map((id) => proofs.get(id)?.artefact.retention),
-      ).toEqual(["durable", "durable", "raw-capture"]);
+      ).toEqual(["durable", "durable", "durable", "durable", "raw-capture"]);
     }),
   );
 });
@@ -317,6 +338,8 @@ test("refusing a replacement packet keeps its proof temporary", async () => {
       const replay = yield* publishFixture(ctx, {
         explained: proof.id,
         outside: proof.id,
+        section: proof.id,
+        note: proof.id,
         candidate: proof.id,
       });
       expect(replay).toMatchObject({ packetEventId: null, promoted: 0 });

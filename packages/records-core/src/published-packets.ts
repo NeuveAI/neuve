@@ -675,6 +675,7 @@ const sectionStops = (content?: SectionContent) => {
 const deliveryCitationIds = (
   stop: string,
   value: unknown,
+  includeProof = false,
 ): ReadonlyArray<string> => {
   const links = (text: unknown) =>
     typeof text === "string" ? phraseLinks(text).map((link) => link.id) : [];
@@ -693,9 +694,14 @@ const deliveryCitationIds = (
     case "guided": {
       const rows = Array.isArray(v["rows"]) ? v["rows"] : [];
       const outside = Array.isArray(v["outside"]) ? v["outside"] : [];
+      // Guided can name more proof than fits on the assessment. proofIds lists candidates only.
+      const proof = (requirements: unknown) =>
+        includeProof && Array.isArray(requirements)
+          ? requirements.flatMap((r) => list(r?.proof))
+          : [];
       // A row's reading cites from every section, its evidence from the worst-status answers, so
       // either can hold an ID the other lacks. A reading of another shape adds nothing.
-      return [...rows, ...outside].flatMap((item) => {
+      const cited = [...rows, ...outside].flatMap((item) => {
         const row = (item ?? {}) as Record<string, unknown>;
         const reading = (
           typeof row["reading"] === "object" && row["reading"] !== null
@@ -706,18 +712,25 @@ const deliveryCitationIds = (
           ...list(row["evidence"]),
           ...list(reading["cites"]),
           ...links(reading["text"]),
+          ...proof(row["requirements"]),
         ];
       });
+      return cited.concat(proof(v["implied"]));
     }
     case "batch-digest":
-      return [...links(v["digest"]), ...links(v["verification"])];
+      return [
+        ...links(v["digest"]),
+        ...links(v["verification"]),
+        ...list(v["uncertainty"]).flatMap(links),
+        ...list(v["limitations"]).flatMap(links),
+      ];
     default:
       return [];
   }
 };
 
-/** The unit's Facts already include each section's Facts. */
 const sectionCitationIds = (content: SectionContent) => [
+  ...deliveryCitationIds("facts", content.facts),
   ...sectionStops(content).flatMap(([stop, value]) =>
     deliveryCitationIds(stop, value),
   ),
@@ -752,6 +765,9 @@ type HeldHunks = Map<
     readonly hunks: number;
   }>
 >;
+
+const proofTarget = (id: string, ref: string | null) =>
+  ref?.startsWith("event:") ? ref.slice("event:".length) : id;
 
 /**
  * Resolves the local IDs of one manifest batch through its assembled batch: a ledger entry
@@ -984,10 +1000,7 @@ const resolverFor = (
         case "unit":
           return asUnit(target.entry ?? id);
         case "proof": {
-          const eventId =
-            target.ref !== null && target.ref.startsWith("event:")
-              ? target.ref.slice("event:".length)
-              : id;
+          const eventId = proofTarget(id, target.ref);
           return yield* asProof(
             eventId,
             () => `proof record ${eventId} is not in this store`,
@@ -1388,7 +1401,16 @@ const readBatch = (
         assembled,
       };
     });
-    return { pins: pinsOf(index), resolver, readUnit, summary };
+    return {
+      pins: pinsOf(index),
+      resolver,
+      readUnit,
+      summary,
+      events,
+      index,
+      assembled,
+      digest,
+    };
   });
 
 const newest = <E extends RecordEvent>(events: ReadonlyArray<E>) =>
@@ -1957,10 +1979,52 @@ type TemporaryProof = {
 /** Match the reader's plain IDs against actual proof records, including decisions carried from an earlier review. */
 const citedProofs = (
   published: ReadonlyMap<string, number>,
+  legacy: ReadonlyArray<{ entry: ManifestBatch; seq: number }>,
   temporary: ReadonlyMap<string, TemporaryProof>,
 ) =>
   Effect.gen(function* () {
     const cited = new Map<string, string>();
+    const cite = (
+      seq: number,
+      ids: ReadonlyArray<string>,
+      index?: AssembledIndex,
+    ) => {
+      for (const id of ids) {
+        const target = index?.citations[id];
+        const eventId =
+          target?.kind === "proof" ? proofTarget(id, target.ref) : id;
+        const proof = temporary.get(eventId);
+        if (proof && proof.restoredAfterSeq < seq)
+          cited.set(eventId, proof.artefactHash);
+      }
+    };
+    // Version 1 keeps section content and local proof IDs in the assembled batch.
+    for (const { entry, seq } of legacy) {
+      const issues: Undecoded[] = [];
+      const { events, assembled, index, digest, readUnit } = yield* readBatch(
+        entry,
+        issues,
+      );
+      if (
+        events.length !== batchEventIds(entry).length ||
+        (assembled !== undefined && !index) ||
+        issues.some((issue) => issue.part === "dispose") ||
+        (digestEventOf(events) && digest.raw === undefined)
+      )
+        return yield* unavailable(entry.batchId);
+      for (const event of events) cite(seq, proofInEvent(event));
+      cite(seq, deliveryCitationIds("batch-digest", digest.raw), index);
+      for (const unit of entry.units) {
+        const { stops, held } = yield* readUnit(unit);
+        for (const [stop, value] of stops) {
+          if (value === undefined) return yield* unavailable(unit.unitId);
+          cite(seq, deliveryCitationIds(stop, value, true), index);
+        }
+        for (const section of sectionsOf(held) ?? [])
+          if (section.content)
+            cite(seq, sectionCitationIds(section.content), index);
+      }
+    }
     for (const page of Arr.chunksOf(published.keys(), 500)) {
       const held = yield* eventsById(page);
       if (held.size !== page.length)
@@ -1984,19 +2048,15 @@ const citedProofs = (
         (hash) => blobJson(hash, "unit sections"),
       );
       for (const event of events) {
-        const publishedAtSeq = published.get(event.id)!;
-        const cite = (references: ReadonlyArray<string>) => {
-          for (const id of references) {
-            const proof = temporary.get(id);
-            if (proof && proof.restoredAfterSeq < publishedAtSeq)
-              cited.set(id, proof.artefactHash);
-          }
-        };
+        const seq = published.get(event.id)!;
         if (event.kind === "delivery.recorded@1") {
           const ref = event.refs[0].ref;
           const read = values.get(ref.slice("computation:".length));
           if (!read || "missing" in read) return yield* unavailable(ref);
-          cite(deliveryCitationIds(event.payload.content, read.value));
+          cite(
+            seq,
+            deliveryCitationIds(event.payload.content, read.value, true),
+          );
         } else if (event.kind === "assessment.recorded@4") {
           const issues: ReadUndecoded[] = [];
           const body = yield* judgementsOf(
@@ -2008,7 +2068,7 @@ const citedProofs = (
           if (!body || issues.length)
             return yield* unavailable(event.refs[0].ref);
           for (const entry of body.entries.values())
-            cite(assessmentCitationIds(entry));
+            cite(seq, assessmentCitationIds(entry));
         } else if (event.kind === "unit.recorded@3") {
           const ref = event.refs[0].ref;
           const read = units.get(ref.slice("blob:".length));
@@ -2019,9 +2079,9 @@ const citedProofs = (
             if (section.content === undefined) continue;
             const content = safeRead(SectionContent, section.content);
             if (!content.success) return yield* unavailable(ref);
-            cite(sectionCitationIds(content.data));
+            cite(seq, sectionCitationIds(content.data));
           }
-        } else cite(proofInEvent(event));
+        } else cite(seq, proofInEvent(event));
       }
     }
     return { _tag: "Checked" as const, cited };
@@ -2042,9 +2102,10 @@ const publishedProof = ({
     const sql = yield* SqlClient;
     const manifests = yield* sql<{
       seq: number;
+      kind: Publication["kind"];
       hash: string;
       added: number | null;
-    }>`SELECT seq, substr(json_extract(envelope, '$.refs[0].ref'), length('blob:') + 1) AS hash,
+    }>`SELECT seq, kind, substr(json_extract(envelope, '$.refs[0].ref'), length('blob:') + 1) AS hash,
        json_extract(envelope, '$.payload.added.batches') AS added
     FROM events WHERE ${sql.unsafe(UNCHECKED_PACKETS)} ${packetId ? sql`AND id = ${packetId}` : sql``} ORDER BY seq`;
     const checked = {
@@ -2061,6 +2122,7 @@ const publishedProof = ({
       ${previewBefore ? sql`AND b.captured_at < ${previewBefore}` : sql``}`;
     if (!temporary.length) return checked;
     const published = new Map<string, number>();
+    const legacy: Array<{ entry: ManifestBatch; seq: number }> = [];
     for (const page of Arr.chunksOf(manifests, 64)) {
       const reads = yield* readEach(
         page.map((p) => p.hash),
@@ -2074,12 +2136,18 @@ const publishedProof = ({
         const batches = manifest.batches;
         for (const entry of batches.slice(
           added == null ? 0 : batches.length - added,
-        ))
-          for (const id of batchEventIds(entry)) published.set(id, packet.seq);
+        )) {
+          if (packet.kind === "packet.published@1")
+            legacy.push({ entry, seq: packet.seq });
+          else
+            for (const id of batchEventIds(entry))
+              published.set(id, packet.seq);
+        }
       }
     }
     const result = yield* citedProofs(
       published,
+      legacy,
       new Map(temporary.map((row) => [row.eventId, row])),
     ).pipe(Effect.provide(computations));
     if (result._tag === "Unavailable") return result;
