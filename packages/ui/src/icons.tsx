@@ -36,7 +36,6 @@ import {
 	FileText,
 	Film,
 	FolderSearch,
-	FolderTree,
 	FoldVertical,
 	GitBranch,
 	GitCommitHorizontal,
@@ -154,7 +153,6 @@ export const IconFileArchive = outline(FileArchive);
 export const IconFileDiff = outline(FileDiff);
 export const IconFileSearch = outline(FileSearch);
 export const IconFileText = outline(FileText);
-export const IconFileTree = outline(FolderTree);
 export const IconFilm = outline(Film);
 export const IconFolderSearch = outline(FolderSearch);
 export const IconFork = outline(GitFork);

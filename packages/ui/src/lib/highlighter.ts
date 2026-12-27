@@ -335,4 +335,4 @@ function isHunksOnly(text: string) {
 }
 
 export { cached, diffOptions, getHighlighter, highlight, languages, parseDiff, patchFile, theme };
-export type { DiffOptionsOverride, DiffStyle };
+export type { DiffOptionsOverride };
