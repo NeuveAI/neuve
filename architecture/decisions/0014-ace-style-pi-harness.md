@@ -10,7 +10,7 @@ Neuve needs the same tools and runtime behavior in the coding app and the review
 
 ## Decision
 
-Adopt Ace's harness structure and pi stack within Neuve's Effect and Bun platform. The source reference is `githubnext/ace` at `fe66277931d2c46f12dcc250b63e1b4428a4e9ee`. Pin its inspected `@earendil-works/pi-durable`, `pi-ai`, and `chord` versions initially. Preserve the MIT notice for adopted code. No dependency patches are introduced.
+Adopt Ace's harness structure and pi stack within Neuve's Effect and Bun platform. The source reference is `githubnext/ace` at `fe66277931d2c46f12dcc250b63e1b4428a4e9ee`. Pin its inspected `@earendil-works/pi-durable`, `pi-ai`, and `chord` versions initially. Preserve the MIT notice for adopted code. Never patch a dependency. Use its documented way, or a thin bridge on our side that manages its side effects.
 
 Use Ace's separation between runtime-neutral channel logic and host-specific capabilities. Under the [runtime contract](0017-runtime-contract-and-accounts.md), pi owns agent execution on pi accounts and the unmodified Claude Code program owns the loop on Claude subscription accounts. Both sit behind the [runtime contract and account registry](0017-runtime-contract-and-accounts.md), which let callers name an account and read capabilities without selecting a runtime. Effect owns application services and resource lifetime around the host, Records, Graph access, provider sessions and telemetry. Bun remains the executable platform. The former manual agent loop and Effect Workflow do not return as a second scheduler.
 

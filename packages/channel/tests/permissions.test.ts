@@ -245,6 +245,39 @@ test("a literal ! stays with the command for grants and refusals", () => {
 	expect(commandDecision("rm -r ! .git", none, false)).toHaveProperty("deny");
 });
 
+// The removal check needs every target, even inside another command.
+test("a bang cannot hide a removal target", () => {
+	for (const source of ["rm -r build ! ! .git", "bash -c 'rm -r ! .git'",
+		"echo $(rm -r ! .git)", "echo `rm -r ! .git`", "if true; then rm -r ! .git; fi"])
+		expect(commandDecision(source, none, false), source).toMatchObject({ deny: expect.stringContaining("Recursive removal") });
+});
+
+// Negation changes the exit status but still runs the command.
+test("a negated removal still needs checking", () => {
+	for (const source of ["echo ok; ! rm -r .git", "echo ok\n! rm -r .git", "echo ok # hi !\n! rm -r .git",
+		"cat <<E\nhi ! x\nE\n! rm -r .git", "(! rm -r .git)", "if ! rm -r .git; then echo x; fi",
+		"if [[ ! -e x ]]; then ! rm -r .git; fi", "time ! rm -r .git", "echo hi !; ! rm -r .git"])
+		expect(commandDecision(source, none, false), source).toMatchObject({ deny: expect.stringContaining("Recursive removal") });
+});
+
+// Rules can match the original source or the joined words.
+test("rules match a bang as written", () => {
+	const command = '[ ! -e "my file" ]';
+	expect(commandDecision(command, { ...none, mode: "ask", allow: [command] }, false)).toBe("allow");
+	for (const source of [command, "echo Hi !", "echo Hi ! !"])
+		expect(commandDecision(source, { ...none, deny: [source] }, false), source).toMatchObject({ deny: expect.stringContaining("channel permission") });
+	expect(commandDecision('echo ! "red blue"', { ...none, deny: ["echo ! red blue"] }, false))
+		.toMatchObject({ deny: expect.stringContaining("channel permission") });
+});
+
+// Only a plain argument can stand in for a bang.
+test("quotes, heredocs, conditional tests and command substitutions keep their meaning", () => {
+	for (const source of ["echo 'hi ! x'", 'echo "hi ! x"', "cat <<E\nhi ! x\nE", "[[ ! -e x ]]",
+		"echo $(echo Hi !)", "echo `echo Hi !`"])
+		expect(commandDecision(source, none, false), source).toBe("allow");
+	expect(commandDecision("echo \uFFFF; ! rm -r .git", none, false)).toHaveProperty("deny");
+});
+
 test("a pasted command keeps its quotes, and a grant still covers only that command", () => {
 	const quoted = { ...rules, allow: ['echo "a b"'], ask: ['echo "check first"'], deny: ['echo "never"'] };
 	expect(commandDecision('echo "a b"', quoted, false)).toBe("allow");

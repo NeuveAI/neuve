@@ -1,7 +1,8 @@
-import { parse, type Assignment, type DeclClause, type Redirect, type SimpleCommand, type TimeClause, type Word, type WordPart } from "@aliou/sh";
+import type { Assignment, DeclClause, Redirect, SimpleCommand, TimeClause, Word, WordPart } from "@aliou/sh";
 import { homedir } from "node:os";
 import { basename, isAbsolute, normalize, relative, resolve, sep } from "node:path";
 import type { ChannelPermissions } from "./protocol";
+import { parseShell } from "./shell-parse";
 
 export type CommandDecision = "allow" | "ask" | "default" | { deny: string };
 
@@ -341,7 +342,7 @@ export function commandDecision(
 		if (depth > 8) return "Too many nested shells. Run the inner commands directly.";
 		const pending: unknown[] = [];
 		try {
-			pending.push(parse(text, { dialect: "bash" }).ast);
+			pending.push(parseShell(text));
 		} catch (error) {
 			if (!depth) throw error;
 			unreadable = true;
