@@ -687,16 +687,18 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
     const line = (path: string, number: number) =>
       `${card(path)}?.querySelector("diffs-container").shadowRoot?.querySelector('[data-line="${number}"]')`
     await tab.until(line(paths[0], 1), "the first file is drawn")
-    const at = await tab.evaluate(
-      `(({ x, y }) => ({ x: x + 40, y: y + 5 }))(${line(paths[0], 1)}.getBoundingClientRect())`
-    )
-    for (const type of ["mousePressed", "mouseReleased"])
-      await tab.send("Input.dispatchMouseEvent", {
-        type,
-        ...(at as object),
-        button: "left",
-        clickCount: 1,
-      })
+    const pressOn = async (element: string) => {
+      const at = await tab.evaluate<object>(
+        `(({ x, y }) => ({ x: x + 40, y: y + 5 }))(${element}.getBoundingClientRect())`
+      )
+      for (const type of ["mousePressed", "mouseReleased"])
+        await tab.send("Input.dispatchMouseEvent", {
+          type,
+          ...at,
+          button: "left",
+          clickCount: 1,
+        })
+    }
 
     const DESK = `document.querySelector("[data-desk-scroll]")`
     /** Pixels left to the end and to the top once the page has kept still for 20 frames. */
@@ -713,7 +715,11 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
         }
         look()
       })`)
-    for (const round of ["first", "second"]) {
+    for (const [round, pressed] of [
+      ["first", line(paths[0], 1)],
+      ["second", `${DESK}.querySelector("h1")`],
+    ]) {
+      await pressOn(pressed)
       await press("End", 35)
       await tab.until(
         line(paths[1], 1200),
