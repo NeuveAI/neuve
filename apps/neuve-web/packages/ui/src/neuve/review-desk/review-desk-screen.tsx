@@ -554,8 +554,9 @@ function ResolvedToggle({ count }: { count: number }) {
 
 /**
  * Keeps the desk at its end or top once End or Home has scrolled it there,
- * while wrapped lines are drawn and lengthen the page. The browser decides
- * whether the key scrolls the desk; any input on the page lets go. Returns a stop.
+ * while wrapped lines are drawn and lengthen the page. The keyboard goes from a
+ * file or its code to the file at that edge. The browser decides whether the key
+ * scrolls the desk; any input on the page lets go. Returns a stop.
  */
 function holdEdges(root: HTMLElement, virtualizer: Virtualizer) {
   /** How far below the content's top the key takes the desk, until its first scroll. */
@@ -586,8 +587,18 @@ function holdEdges(root: HTMLElement, virtualizer: Virtualizer) {
     const content = root.firstElementChild
     const offset = edge
     edge = undefined
-    if (offset !== undefined && content instanceof HTMLElement)
-      virtualizer.scrollToElement(content, "instant", () => offset)
+    if (offset === undefined || !(content instanceof HTMLElement)) return
+    virtualizer.scrollToElement(content, "instant", () => offset)
+    const { activeElement } = document
+    if (
+      !root.contains(activeElement) ||
+      !activeElement?.matches("diffs-container, [data-file-card]")
+    )
+      return
+    const card = Array.from(
+      root.querySelectorAll<HTMLElement>("[data-file-card]")
+    ).at(offset === 0 ? 0 : -1)
+    if (!card?.contains(activeElement)) card?.focus({ preventScroll: true })
   }
   const listening = new AbortController()
   const { signal } = listening

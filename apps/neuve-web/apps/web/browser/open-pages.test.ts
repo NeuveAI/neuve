@@ -459,9 +459,9 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
 
     /** The line whose number has focus, inside the diff's shadow root. */
     const LINE = `document.activeElement.shadowRoot?.activeElement?.getAttribute("data-column-number")`
-    const toThirdLine = async () => {
+    const toThirdLine = async (path = list) => {
       await tab.evaluate(
-        `${fileCard(list)}.querySelector("diffs-container").shadowRoot.querySelector('[data-column-number="1"]').focus()`
+        `${fileCard(path)}.querySelector("diffs-container").shadowRoot.querySelector('[data-column-number="1"]').focus()`
       )
       await press("ArrowDown", 40)
       await press("ArrowDown", 40)
@@ -495,6 +495,17 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
       await tab.evaluate(`[${LINE} ?? null, ${hasKeys(expiry)}]`),
       "The line left behind takes no key; the file shown does"
     ).toEqual([null, true])
+
+    // Files this short stay preloaded after End, though the focused line is gone.
+    await toThirdLine(expiry)
+    await press("End", 35)
+    await tab.until(drawnLine(list, 120), "End draws the last line")
+    await settled(tab, top(list))
+    await press("Tab", 9)
+    expect(
+      await tab.evaluate(`${fileCard(list)}.contains(document.activeElement)`),
+      "Tab after End stays in the last file"
+    ).toBe(true)
 
     await toThirdLine()
     await press("Enter", 13)
@@ -721,14 +732,33 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
     for (const [round, pressed] of [
       ["first", drawnLine(paths[0], 1)],
       ["second", TITLE],
+      [
+        "selected",
+        `${fileCard(paths[0])}.querySelector("diffs-container").shadowRoot.querySelector('[data-column-number="1"]')`,
+      ],
     ]) {
-      await pressAt(tab, pressed, 40, 5)
+      if (round === "selected") {
+        // End takes the focused line offscreen, into another file, and Home must still go back.
+        await tab.evaluate(`${pressed}.focus()`)
+        await press(" ", 32)
+        await tab.until(
+          `${pressed}?.hasAttribute("data-selected-line")`,
+          "Space draws the first line selected"
+        )
+      } else await pressAt(tab, pressed, 40, 5)
       await press("End", 35)
       await tab.until(
         drawnLine(paths[1], 1200),
         `the ${round} End draws the last line`
       )
       expect(Math.abs(await settled(tab, LEFT)), `${round} End`).toBeLessThan(1)
+      if (round === "selected")
+        expect(
+          await tab.evaluate(
+            `${fileCard(paths[1])}.contains(document.activeElement)`
+          ),
+          "End moves focus from the selected line to the last file"
+        ).toBe(true)
       await press("Home", 36)
       await tab.until(
         drawnLine(paths[0], 1),
