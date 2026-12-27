@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { EffortSchema } from "./effort";
+import { requestedOpsSchema } from "./panel-change";
 import type { Request } from "./protocol";
 import { reservedBuildRequestId, reservedPlanRequestId, reservedReviewRequestId } from "./protocol";
 
@@ -152,10 +153,7 @@ export const RequestSchema = z.discriminatedUnion("op", [
 	z.strictObject({ op: z.literal("plan-comments-send"), chat, author, plan: z.string().min(1), requestId }),
 	z.strictObject({
 		op: z.literal("panel-change"), author, panel: z.string().min(1), change: z.string().min(1), text: z.string(),
-		ops: z.array(z.strictObject({
-			path: z.array(z.string()), now: z.json().optional(),
-			if: z.strictObject({ value: z.json().optional() }).optional(),
-		})).optional(),
+		ops: requestedOpsSchema().optional(),
 		undoes: z.string().optional(),
 	}),
 	z.strictObject({

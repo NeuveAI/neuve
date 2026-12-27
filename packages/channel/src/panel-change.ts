@@ -1,10 +1,16 @@
-import type { JSONType } from "zod";
+import { z, type JSONType } from "zod";
 
 /** A recorded change at ["source"] or ["state", key, ...], with the values before and after. */
 export type PanelOp = { path: string[]; was?: JSONType; now?: JSONType };
 
 /** Set or remove a value, optionally only if it still matches the expected value. */
-export type RequestedOp = { path: string[]; now?: JSONType; if?: { value?: JSONType } };
+export function requestedOpsSchema() {
+	return z.array(z.strictObject({
+		path: z.array(z.string()), now: z.json().optional(),
+		if: z.strictObject({ value: z.json().optional() }).optional(),
+	}));
+}
+export type RequestedOp = z.infer<ReturnType<typeof requestedOpsSchema>>[number];
 
 /** Operations to apply, or the recorded change to take back. */
 export type RequestedChange = { ops?: RequestedOp[]; undoes?: string };
