@@ -4,7 +4,6 @@ import { Sha256 } from "./computations.ts";
 import {
   Axis,
   CheckpointState,
-  CycleCondition,
   ImpactEffect,
   Lane,
   MarkerKind,
@@ -13,6 +12,7 @@ import {
   Stance,
   UndecidedCause,
 } from "./events.ts";
+import { ConditionGap } from "./telemetry.ts";
 import { ProofKind } from "./proofs.ts";
 
 /**
@@ -644,13 +644,6 @@ export const ManifestUnit = z.looseObject({
   key: z.string().optional(),
 });
 export type ManifestUnit = z.infer<typeof ManifestUnit>;
-
-/** Names the condition independently of the unit and the gap's clipped display text. */
-export const ConditionGap = z.strictObject({
-  conditionId: CycleCondition.shape.conditionId,
-  reason: z.enum(["missing", "refuted", "unconfirmed"]),
-});
-export type ConditionGap = z.infer<typeof ConditionGap>;
 
 export const ManifestBatch = z.looseObject({
   batch: z.string(),

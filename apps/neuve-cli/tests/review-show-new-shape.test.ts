@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { Database } from "bun:sqlite";
 import { Effect } from "effect";
-import { RunLog, Scope } from "@neuve/harness";
+import { Config, Receipt, RunLog, Scope } from "@neuve/harness";
 import {
   Blobs,
   Computations,
@@ -20,7 +20,15 @@ import {
   sha256Hex,
 } from "@neuve/records-core";
 import { bothShapes } from "../../../packages/harness/tests/packet-view-support.ts";
-import { contentLayer } from "../../../packages/records-core/tests/new-shape-support.ts";
+import { publishSettled } from "../../../packages/harness/src/publish-sections.ts";
+import {
+  inputOf,
+  threeBatches,
+} from "../../../packages/harness/tests/publish-sections-fixtures.ts";
+import {
+  contentLayer,
+  runWithContent,
+} from "../../../packages/records-core/tests/new-shape-support.ts";
 import {
   receipt,
   type reviewEvents,
@@ -183,6 +191,103 @@ test("an in-progress review groups condition notices and leaves the log intact",
   expect(notices[0]).toContain("one (missing)");
   expect(notices[1]).toContain("one (refuted)");
   expect(log.read().filter((r) => r.type === "gap")).toHaveLength(3);
+});
+
+// Both the log and the receipt include what the packet reports. Only matching keys overlap.
+test("review show prints the packet’s condition notice once before and after the receipt", async () => {
+  const { repo, location } = await scratch();
+  const runId = mintUlid();
+  const log = RunLog.openRunLog(location, runId);
+  const ctx = {
+    repository: repo,
+    runId,
+    log,
+    cycleId: mintUlid(),
+    runKey: sha256Hex(runId),
+    config: Config.defaultConfig(),
+    startedAt: Date.now(),
+    range: {
+      baseRef: "main",
+      baseOid: "1".repeat(40),
+      headOid: "2".repeat(40),
+    },
+  };
+  const { b } = threeBatches();
+  const row = { conditionId: "one", text: "Check guards.", proofIds: [] };
+  const gap = { kind: "review-gap", detail: "same clipped wording" };
+  const batch = {
+    ...b,
+    units: [
+      {
+        ...b.units[0]!,
+        guided: {
+          rows: [
+            {
+              ...row,
+              row: "D1",
+              basis: "done-when",
+              status: "no-evidence",
+              does: "Read guards.",
+              evidence: [],
+            },
+          ],
+        },
+      },
+    ],
+    gaps: [
+      {
+        ...gap,
+        key: "review-gap:one",
+        unit: 0,
+        condition: { conditionId: "one", reason: "missing" as const },
+      },
+    ],
+  };
+  await runWithContent(
+    location,
+    publishSettled(ctx, {
+      ...inputOf([batch], {
+        totals: { batches: 1, sections: 2 },
+        ending: true,
+      }),
+      conditions: { inferred: false, omitted: 0, rows: [row] },
+    }),
+  );
+  const record = { type: "gap", stage: "publish", ...gap };
+  log.write({
+    ...record,
+    condition: { conditionId: "one", reason: "refuted" },
+  });
+  log.write(record);
+  const check = async () => {
+    const shown = await showOutput(repo, runId, false);
+    if (!("lines" in shown)) throw new Error("Missing text");
+    const text = shown.lines.join("\n");
+    expect(text.match(/No recorded proof covered/g)).toHaveLength(1);
+    expect(text).not.toContain("publish: review-gap one (missing)");
+    expect(text).toContain("publish: review-gap one (refuted)");
+    expect(text.match(/publish: review-gap(?=:|$)/gm)).toHaveLength(1);
+  };
+  await check();
+  const built = Receipt.buildReceipt({
+    ...ctx,
+    generation: 0,
+    jobSeq: 1,
+    enqueuedAt: new Date(ctx.startedAt).toISOString(),
+    endedAt: Date.now(),
+    stages: [],
+    records: log.read(),
+  });
+  expect(built.gaps).toContainEqual(
+    expect.objectContaining({
+      condition: { conditionId: "one", reason: "missing" },
+    }),
+  );
+  await runWithContent(location, Receipt.recordReceipt(log, built));
+  await check();
+  const saved = await showOutput(repo, runId, true);
+  if (!("json" in saved)) throw new Error("Missing JSON");
+  expect(JSON.parse(saved.json).gaps).toEqual(built.gaps);
 });
 
 test("review show --json prints a new-shape review with every name the shape file gives", async () => {

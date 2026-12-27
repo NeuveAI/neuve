@@ -1584,7 +1584,7 @@ export const showOutput = async (
         `Run ${runId} has no receipt in Records yet. Its run log so far:`,
         ...records
           .filter((r) => FOLLOW_TYPES.has(r.type))
-          .filter(Receipt.distinctConditionGaps())
+          .filter(Receipt.distinctConditionGaps(packet?.conditions))
           .map((r) => `  ${String(r.at ?? "")} ${describeRecord(r)}`),
         ...packetLines,
         ...stageLines,
@@ -1595,7 +1595,12 @@ export const showOutput = async (
   const cycleStats = await cycleReviewStats(repository, receipt.cycleId);
   return {
     lines: [
-      Receipt.formatReceipt(receipt),
+      Receipt.formatReceipt({
+        ...receipt,
+        gaps: receipt.gaps.filter(
+          Receipt.distinctConditionGaps(packet?.conditions),
+        ),
+      }),
       await recordedLine(repository, runId),
       "",
       `day-one counts for cycle ${receipt.cycleId} (from Records' projections)`,

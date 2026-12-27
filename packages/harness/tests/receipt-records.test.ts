@@ -147,6 +147,7 @@ test("lists past the event's inline caps go by reference and read back whole", a
       stage: "verify",
       kind: "review-gap",
       detail: `u${index}`,
+      condition: { conditionId: String(index), reason: "missing" as const },
     })),
   };
   expect(
@@ -185,6 +186,9 @@ test("a receipt counts a condition once per reason across units and preserves un
     gap,
   ]);
   expect(receipt.gaps).toHaveLength(5);
+  const text = formatReceipt(receipt);
+  for (const label of ["one (missing)", "two (missing)", "one (refuted)"])
+    expect(text).toContain(`review-gap ${label}: same clipped wording`);
 });
 
 test("a replayed Publish keeps the receipt already recorded", async () => {

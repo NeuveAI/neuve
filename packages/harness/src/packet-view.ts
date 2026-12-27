@@ -339,9 +339,14 @@ const conditionReason = {
   "no-frame-row": "Not inspected. The review did not include this condition.",
   pending: "No published judgment yet. The review is incomplete.",
   unavailable: "The published judgment could not be read.",
-  missing: "No recorded proof covered this condition.",
+  missing: "No recorded proof covered this condition on the affected units.",
   refuted: "The cited proof did not establish the claim.",
   unconfirmed: "The claim check did not confirm the claim.",
+};
+
+const conditionUnit = (id: string, names?: Names) => {
+  const title = names?.byId(id);
+  return title ? `${title} (${idText(id)})` : idText(id);
 };
 
 const conditionLines = (
@@ -360,10 +365,10 @@ const conditionLines = (
       : [`    Proof for inspection: ${row.proofIds.map(line).join(", ")}`]),
     ...row.gaps.map(
       ({ reason, unitIds }) =>
-        `    ${conditionReason[reason]}${unitIds.length === 0 ? "" : ` Affected units: ${unitIds.map((id) => names?.byId(id) ?? line(id)).join(", ")}`}`,
+        `    ${conditionReason[reason]}${unitIds.length === 0 ? "" : ` Affected units: ${unitIds.map((id) => conditionUnit(id, names)).join(", ")}`}`,
     ),
     ...row.units.flatMap((unit) => [
-      `    ${names?.byId(unit.unitId) ?? line(unit.unitId)}: ${unit.status === "not-met" ? "failed" : unit.status === "no-evidence" ? "unverified" : "met"}`,
+      `    ${conditionUnit(unit.unitId, names)}: ${unit.status === "not-met" ? "failed" : unit.status === "no-evidence" ? "unverified" : "met"}`,
       ...unit.rejections.map(
         (claim) =>
           `      Claim ${line(claim.claimId)} ${claim.reason}${claim.proofIds.length === 0 ? "" : ` (${claim.proofIds.map(line).join(", ")})`}`,

@@ -172,7 +172,12 @@ test("conditions follow the published batches through an interruption and a cumu
         path,
         [path],
         [s],
-        [unit(path, "human-required", [s], { guided: { rows: [row] } })],
+        [
+          unit(path, "human-required", [s], {
+            title: "Shared title",
+            guided: { rows: [row] },
+          }),
+        ],
       ),
       gaps:
         status === "no-evidence"
@@ -239,7 +244,18 @@ test("conditions follow the published batches through an interruption and a cumu
     ["refuted", [last.batches[3]!.units[0]!.unitId]],
   ]);
   const text = describePacket(last).join("\n");
-  expect(text.match(/No recorded proof covered/g)).toHaveLength(1);
+  // Titles can repeat across batches. Each link must still identify its own unit heading.
+  const ids = changed!.units.map(({ unitId }) => `…${unitId.slice(-10)}`);
+  for (const id of ids) expect(text).toContain(`  unit ${id} [`);
+  expect(text).toContain(`"Shared title" (${ids[4]}): failed`);
+  expect(text).toContain(`"Shared title" (${ids[5]}): met`);
+  const missing = text
+    .split("\n")
+    .filter((line) => line.includes("No recorded proof covered"));
+  expect(missing).toHaveLength(1);
+  expect(missing[0]).toContain("on the affected units.");
+  for (const id of ids.slice(0, 3)) expect(missing[0]).toContain(id);
+  for (const id of ids.slice(3)) expect(missing[0]).not.toContain(id);
   expect(text).toContain("No unit was assigned");
   expect(text).toContain("unverified");
   expect(text).toContain("failed");
