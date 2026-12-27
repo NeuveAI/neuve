@@ -1091,7 +1091,7 @@ function ReviewDesk({
                 data-desk-scroll=""
                 data-switching={switching ? "" : undefined}
                 aria-busy={switching || undefined}
-                className="flex flex-auto scroll-pb-[calc(var(--nv-dock-h,64px)+44px)] flex-col transition-opacity duration-switch-dim ease-standard has-[[data-decision-dock]:focus-within]:scroll-pb-0 data-switching:opacity-(--nv-opacity-switching) data-switching:delay-switch-wait motion-reduce:duration-0 shell:absolute shell:inset-0 shell:overflow-y-auto"
+                className="flex flex-auto scroll-pb-[calc(var(--nv-dock-h,64px)+44px)] flex-col transition-opacity duration-switch-dim ease-standard has-[[data-decision-dock]:focus-within]:scroll-pb-0 data-switching:opacity-(--nv-opacity-switching) data-switching:delay-switch-wait motion-reduce:duration-0 shell:absolute shell:inset-0 shell:overflow-y-auto shell:[overflow-anchor:none]"
               >
                 <OutsidePressDismiss />
                 {/* The phased choreography morphs this stack
