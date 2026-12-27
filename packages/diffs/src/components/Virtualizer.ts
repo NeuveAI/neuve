@@ -32,7 +32,8 @@ interface ScrollAnchor {
 
 // 800 seems like the healthy overscan required to
 // keep safari from blanking... if we catch it tho, maybe 900
-const DEFAULT_OVERSCROLL_SIZE = 1000;
+/** How far past the view lines are drawn, in pixels. */
+export const DEFAULT_OVERSCROLL_SIZE = 1000;
 const INTERSECTION_OBSERVER_MARGIN = DEFAULT_OVERSCROLL_SIZE * 4;
 const INTERSECTION_OBSERVER_THRESHOLD = [0, 0.000001, 0.99999, 1];
 // What a reader does to move the page, after which no element is held.
@@ -96,13 +97,14 @@ export class Virtualizer {
   // NEUVE FORK: the reader's place, taken before new options change the layout.
   private pendingAnchor: ScrollAnchor | undefined;
   // NEUVE FORK: the element kept at the top, the scroll position that puts it
-  // there, and whether the page glides to it.
+  // there, whether the page glides to it, and the content's height then.
   private held:
     | {
         element: HTMLElement;
         offset: () => number;
         top: number;
         glides: boolean;
+        height: number;
       }
     | undefined;
 
@@ -774,23 +776,37 @@ export class Virtualizer {
     const top = this.clampScrollTop(
       this.getOffsetInScrollContainer(element) + offset()
     );
-    this.held = { element, offset, top, glides: behavior === 'smooth' };
+    const height = this.getScrollHeight();
+    this.held = { element, offset, top, glides: behavior === 'smooth', height };
     this.scrollTo({ top, behavior });
   }
 
-  /** Scrolls back to the held element once the content or the page has moved. */
+  /**
+   * Scrolls back to the held element once a change in the content has moved it
+   * or the page. A page that moves with no such change was scrolled by
+   * something else, such as the browser's find or focus, and is let go.
+   */
   private followHeld(): void {
-    if (this.held == null) {
+    const { held } = this;
+    if (held == null) {
       return;
     }
     this.markDOMDirty();
     const top = this.clampScrollTop(
-      this.getOffsetInScrollContainer(this.held.element) + this.held.offset()
+      this.getOffsetInScrollContainer(held.element) + held.offset()
     );
-    const from = this.held.glides ? this.held.top : this.getScrollTop();
-    if (Math.abs(top - from) >= 1) {
-      this.held.top = top;
+    const height = this.getScrollHeight();
+    const from = held.glides ? held.top : this.getScrollTop();
+    const changed = height !== held.height || Math.abs(top - held.top) >= 1;
+    held.top = top;
+    held.height = height;
+    if (Math.abs(top - from) < 1) {
+      return;
+    }
+    if (changed) {
       this.scrollTo({ top, behavior: 'instant' });
+    } else {
+      this.release();
     }
   }
 

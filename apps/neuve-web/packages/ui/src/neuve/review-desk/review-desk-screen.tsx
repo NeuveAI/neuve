@@ -552,15 +552,21 @@ function ResolvedToggle({ count }: { count: number }) {
   )
 }
 
+/** A scroll this soon after End or Home is the key's own; the browser glides for less. */
+const KEY_SCROLL_MS = 1000
+
 /**
  * Keeps the desk at its end or top once End or Home has scrolled it there,
  * while wrapped lines are drawn and lengthen the page. The browser decides
  * whether the key scrolls the desk; any input on the page lets go. Returns a stop.
  */
 function holdEdges(root: HTMLElement, virtualizer: Virtualizer) {
-  let edge: Element | null | undefined
+  /** How far below the content's top the key takes the desk. */
+  let edge: number | undefined
+  let pressed = 0
   const note = (event: Event) => {
     edge = undefined
+    pressed = performance.now()
     virtualizer.release()
     if (!(event instanceof KeyboardEvent)) return
     // Only a plain key pressed in the desk or on the page itself scrolls the desk.
@@ -575,13 +581,18 @@ function holdEdges(root: HTMLElement, virtualizer: Virtualizer) {
       !(target === document.body || root.contains(target))
     )
       return
-    if (key === "End") edge = root.querySelector(":scope > [data-desk-end]")
-    if (key === "Home") edge = root.firstElementChild
+    if (key === "End") edge = Infinity
+    if (key === "Home") edge = 0
   }
   const hold = () => {
-    if (edge instanceof HTMLElement)
-      virtualizer.scrollToElement(edge, "instant")
-    edge = undefined
+    const content = root.firstElementChild
+    const offset = edge
+    if (
+      offset !== undefined &&
+      content instanceof HTMLElement &&
+      performance.now() - pressed < KEY_SCROLL_MS
+    )
+      virtualizer.scrollToElement(content, "instant", () => offset)
   }
   const listening = new AbortController()
   const { signal } = listening
@@ -1158,7 +1169,6 @@ function ReviewDesk({
                     )}
                   </div>
                 </DeliveryStack>
-                <div data-desk-end="" />
                 <DecisionDock
                   unit={data.unit}
                   markers={markers}
