@@ -94,6 +94,48 @@ const settled = (tab: Tab, read: string) =>
     look()
   })`)
 
+/**
+ * TEMPORARY: notes the desk's scroll geometry and who asked for each scroll,
+ * until `__stopTrace` puts the desk back and gives the notes.
+ */
+const TRACE = `(() => {
+  const root = ${DESK}, seen = [], start = performance.now()
+  const round = (n) => Math.round(n * 100) / 100
+  let last = ""
+  const note = (kind, asked = "-", from = "-") => {
+    const active = document.activeElement
+    const file = [...root.querySelectorAll("[data-file-card]")].findIndex((card) => card.contains(active))
+    const focus = active === root ? "desk" : root.contains(active) ? "file" + file : "outside"
+    const virtualizer = window.__INSTANCE
+    const held = virtualizer?.getRoot() === root && virtualizer.held ? round(virtualizer.held.top) : "-"
+    const now = [kind, asked, from, round(root.scrollTop), root.scrollHeight, root.clientHeight, held, focus].join(" ")
+    if (now !== last) seen.push(round(performance.now() - start) + " " + now)
+    last = now
+  }
+  root.scrollTo = (...args) => {
+    const from = round(root.scrollTop)
+    Element.prototype.scrollTo.apply(root, args)
+    const caller = new Error().stack.match(/applyScrollFix|followHeld|scrollToElement/)?.[0] ?? "other"
+    note(caller + ":" + args[0]?.behavior, round(args[0]?.top), from)
+  }
+  const listening = new AbortController()
+  for (const type of ["keydown", "scroll", "scrollend"])
+    root.addEventListener(type, (event) => {
+      if (type === "keydown" || event.target === root) note(type)
+    }, { capture: true, passive: true, signal: listening.signal })
+  const sizes = new ResizeObserver(() => note("size"))
+  for (const element of [root, ...root.children]) sizes.observe(element)
+  window.__note = note
+  window.__stopTrace = () => {
+    delete root.scrollTo
+    listening.abort()
+    sizes.disconnect()
+    delete window.__note
+    delete window.__stopTrace
+    return seen
+  }
+})()`
+
 let desk: Desk | undefined
 let repository: Awaited<ReturnType<typeof scratchRepository>> | undefined
 let browser: Browser | undefined
@@ -729,15 +771,28 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
     const TOP = `${DESK}.scrollTop`
     /** Pixels left to the end. */
     const LEFT = `(${DESK}.scrollHeight - ${DESK}.clientHeight - ${TOP})`
+    const GUTTER = `${fileCard(paths[0])}.querySelector("diffs-container").shadowRoot.querySelector('[data-column-number="1"]')`
     for (const [round, pressed] of [
       ["first", drawnLine(paths[0], 1)],
       ["second", TITLE],
-      [
-        "selected",
-        `${fileCard(paths[0])}.querySelector("diffs-container").shadowRoot.querySelector('[data-column-number="1"]')`,
-      ],
+      ["selected", GUTTER],
+      // TEMPORARY: more samples of the intermittent failure.
+      ...Array.from({ length: 3 }, () => ["selected", GUTTER]),
     ]) {
       if (round === "selected") {
+        // TEMPORARY: a repeat starts with the line selected, and Space would only clear it.
+        if (
+          await tab.evaluate<boolean>(
+            `${pressed}.hasAttribute("data-selected-line")`
+          )
+        ) {
+          await tab.evaluate(`${pressed}.focus()`)
+          await press(" ", 32)
+          await tab.until(
+            `${pressed}?.hasAttribute("data-selected-line") === false`,
+            "Space clears the first line's selection"
+          )
+        }
         // End takes the focused line offscreen, into another file, and Home must still go back.
         await tab.evaluate(`${pressed}.focus()`)
         await press(" ", 32)
@@ -746,12 +801,24 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
           "Space draws the first line selected"
         )
       } else await pressAt(tab, pressed, 40, 5)
+      if (round === "selected") await tab.evaluate(TRACE)
       await press("End", 35)
       await tab.until(
         drawnLine(paths[1], 1200),
         `the ${round} End draws the last line`
       )
-      expect(Math.abs(await settled(tab, LEFT)), `${round} End`).toBeLessThan(1)
+      const left = await settled(tab, `(window.__note?.("frame"), ${LEFT})`)
+      if (round === "selected") {
+        const trace = await tab.evaluate<string[]>("window.__stopTrace()")
+        console.warn(
+          [
+            `[browser] selected End, left ${left}`,
+            "ms kind asked from scrollTop scrollHeight clientHeight held focus",
+            ...trace,
+          ].join("\n")
+        )
+      }
+      expect(Math.abs(left), `${round} End`).toBeLessThan(1)
       if (round === "selected")
         expect(
           await tab.evaluate(
