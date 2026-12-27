@@ -143,11 +143,12 @@ const delivery = (
 ) =>
   Effect.gen(function* () {
     const { headOid } = proofs.range;
-    const branch =
+    const resolved =
       isolateLane?.branch ??
       (yield* Proofs.branchOfRange(repository, rangeText, headOid).pipe(
-        Effect.catchTag("ProofRefused", () => Effect.succeed(null)),
+        Effect.catchTag("ProofRefused", (failure) => Effect.succeed(failure)),
       ));
+    const branch = typeof resolved === "string" ? resolved : null;
     const conditions =
       branch === null
         ? []
@@ -201,6 +202,7 @@ const delivery = (
     }
     return {
       branch,
+      ...(typeof resolved !== "string" && { branchProblem: resolved.message }),
       caller,
       conditionIds,
       noCandidate: [...noCandidate],
@@ -215,7 +217,7 @@ const formatList = (
   const lines = [
     `${proofs.range.baseRef}..${proofs.range.headOid.slice(0, 12)} (base ${proofs.range.baseOid.slice(0, 12)}): ${proofs.records.length} proof record(s)${proofs.truncated ? `, the newest ${Proofs.LIST_MAX} shown` : ""}`,
     `Caller: ${Proofs.describeCaller(report.caller)}.`,
-    `Branch: ${report.branch ?? "unavailable, name a local branch as the range head"}`,
+    `Branch: ${report.branch ?? report.branchProblem}`,
     `Conditions: ${report.branch === null ? "unavailable" : report.conditionIds.join(", ") || "no saved scope for this branch"}`,
   ];
   if (report.noCandidate.length)
@@ -301,7 +303,9 @@ const readCommand = async (
           ].join("\n");
         }
         let actorIds: string[] | undefined;
-        const caller = yield* Caller.resolveProofCaller(location);
+        const caller = yield* Caller.resolveCaller(location, {
+          requireMatchingDeclarations: true,
+        });
         if (isolated) {
           if (
             caller._tag !== "Linked" ||

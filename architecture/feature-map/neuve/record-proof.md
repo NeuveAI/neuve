@@ -31,8 +31,8 @@ An implementer records what it observed at a commit: a test run, an analyser's o
 
 ## Gotchas
 
-- A registered hook can be present without having run in this session. A direct command that cannot identify the session exits 1 without writing proof. Check the caller before assuming installation failed. If the harness declares a different session from the one found through process ancestry, proof stays unlinked. In Ace use the host's tool.
-- A range listing can include records from another head sharing its base. The delivery report distinguishes unavailable branch, absent scope, no candidate, stale records and unmatched IDs. Even at the same commit a different branch has its own conditions.
+- A registered hook can be present without having run in this session. A direct command that cannot identify the session exits 1 without writing proof. Check the caller before assuming installation failed. A conflicting session ID or an uncaptured nested harness leaves proof unlinked. When both agents are captured, the nearest owner identifies the caller. In Ace use the host's tool.
+- A range listing can include records from another head sharing its base. The delivery report distinguishes unavailable branch, absent scope, no candidate, stale records and unmatched IDs. Even at the same commit a different branch has its own conditions. A remote-tracking ref leaves the raw records visible. Name the intended local branch to match conditions.
 - A record is current only while it observed a commit in the head's history and none of the unit's files changed after that commit. Recording before committing leaves it stale.
 - A passing command covers only the behaviour it observed. Check the build, inputs and result. One kind of evidence reads Thin. Proven requires at least two agreeing kinds, all applicable kinds and a current test run wherever the behaviour can be tested. For browser work include screenshots and video alongside logs and telemetry. A proof state never grants approval.
 - Proof recorded from a working tree with uncommitted changes is stored and marked, not refused.

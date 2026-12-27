@@ -187,6 +187,8 @@ export const resolveCaller = (
     readonly override?: string | undefined;
     readonly pid?: number | undefined;
     readonly includeAceChats?: boolean | undefined;
+    /** A proof must never take a sibling or enclosing session for an uncaptured caller. */
+    readonly requireMatchingDeclarations?: boolean;
     /** Reads the process table; `undefined` from it means the table could not be read. */
     readonly processes?: (() => Snapshot | undefined) | undefined;
     /** Where session and chat variables are read. Default: this process's environment. */
@@ -217,8 +219,10 @@ export const resolveCaller = (
       ...sessions.filter((session) => session.harness !== ACE_CHANNEL_HARNESS),
       ...channels,
     ].filter((session) => session.owner !== undefined);
-    for (const row of lineage(snapshot, options.pid ?? process.pid)) {
-      const identity = identityOf(row);
+    const ancestors = lineage(snapshot, options.pid ?? process.pid).map(
+      identityOf,
+    );
+    for (const identity of ancestors) {
       const matches = owned.filter((session) =>
         sameProcess(session.owner!, identity),
       );
@@ -232,6 +236,24 @@ export const resolveCaller = (
           return chat === undefined
             ? { _tag: "None", aceChannel: session.sessionId }
             : { _tag: "Linked", method: "ancestry", ...chat };
+        }
+        if (options.requireMatchingDeclarations) {
+          const captured = owned.filter((candidate) =>
+            ancestors.some((ancestor) =>
+              sameProcess(candidate.owner!, ancestor),
+            ),
+          );
+          const conflict = declarations(
+            captured,
+            options.environment ?? process.env,
+          ).find(
+            (entry) =>
+              !entry.live ||
+              (entry.harness === session.harness &&
+                entry.sessionId !== session.sessionId),
+          );
+          if (conflict)
+            return { _tag: "None", conflictingSource: conflict.source };
         }
         return {
           _tag: "Linked",
@@ -255,23 +277,4 @@ export const resolveCaller = (
         declarations: declared.map(({ source, live }) => ({ source, live })),
       }),
     };
-  });
-
-/** A standalone proof cannot take a sibling session from a common harness process. */
-export const resolveProofCaller = (
-  location: StoreLocation,
-  options: Parameters<typeof resolveCaller>[1] = {},
-) =>
-  Effect.map(resolveCaller(location, options), (caller): CallerResolution => {
-    if (
-      caller._tag === "Linked" &&
-      caller.method === "ancestry" &&
-      isAgentHarness(caller.harness)
-    ) {
-      const source = DECLARED_SESSION_VARIABLES[caller.harness];
-      const declared = (options.environment ?? process.env)[source];
-      if (declared && declared !== caller.sessionId)
-        return { _tag: "None", conflictingSource: source };
-    }
-    return caller;
   });

@@ -3074,47 +3074,50 @@ describe("neuve CLI boundary", () => {
     await markSetUp(root);
     await createRecords(root);
     const ps = join(root, "ps");
+    const table =
+      "124 123 Mon Nov 23 18:01:00 2026 claude\n123 1 Mon Nov 23 18:00:00 2026 codex";
     await Bun.write(
       ps,
-      '#!/bin/sh\nprintf "%s 123 Mon Nov 23 18:01:00 2026 neuve\\n123 1 Mon Nov 23 18:00:00 2026 codex\\n" "$PPID"\n',
+      `#!/bin/sh\nprintf "%s 124 Mon Nov 23 18:02:00 2026 neuve\\n${table}\\n" "$PPID"\n`,
     );
     await chmod(ps, 0o755);
-    const owner = Ancestry.parseProcessTable(
-      "123 1 Mon Nov 23 18:00:00 2026 codex",
-    ).get(123)!;
+    const processes = Ancestry.parseProcessTable(table);
+    const capture = (
+      session: { harness: string; sessionId: string },
+      pid: number,
+    ) =>
+      executeRecords(
+        withStore(root, "write", (location) =>
+          Sessions.writeSession(location, {
+            version: 1,
+            ...session,
+            actorId: Identity.agentFingerprint(session),
+            owner: Ancestry.identityOf(processes.get(pid)!),
+          }),
+        ),
+      );
     const session = { harness: "codex", sessionId: "sibling" };
-    await executeRecords(
-      withStore(root, "write", (location) =>
-        Sessions.writeSession(location, {
-          version: 1,
-          ...session,
-          actorId: Identity.agentFingerprint(session),
-          owner: Ancestry.identityOf(owner),
-        }),
-      ),
-    );
+    await capture(session, 123);
     const env = {
       PATH: `${root}:${process.env.PATH ?? ""}`,
       NEUVE_SESSION: "",
       CODEX_THREAD_ID: "calling-thread",
     };
     const query = ["HEAD..HEAD", "--repo", root, "--json"];
-    const refused = await run(
-      [
-        "proof",
-        "record",
-        ...query,
-        "--kind",
-        "log",
-        "--claim",
-        "result",
-        "--requirement",
-        "observed",
-        "--text",
-        "log",
-      ],
-      env,
-    );
+    const record = [
+      "proof",
+      "record",
+      ...query,
+      "--kind",
+      "log",
+      "--claim",
+      "result",
+      "--requirement",
+      "observed",
+      "--text",
+      "log",
+    ];
+    const refused = await run(record, env);
     const listed = await run(["proof", "list", ...query], env);
     const report = JSON.parse(listed.stdout);
     expect({
@@ -3125,6 +3128,58 @@ describe("neuve CLI boundary", () => {
     expect(JSON.parse(refused.stdout).message).toContain(
       "CODEX_THREAD_ID conflicts",
     );
+    // Before the nearer agent's hook ran, the only captured owner is its parent.
+    const child = { harness: "claude-code", sessionId: "nested" };
+    const nested = {
+      ...env,
+      CODEX_THREAD_ID: session.sessionId,
+      CLAUDE_CODE_SESSION_ID: child.sessionId,
+    };
+    const inherited = await run(record, nested);
+    expect(inherited.exitCode).toBe(1);
+    expect(JSON.parse(inherited.stdout).message).toContain(
+      "CLAUDE_CODE_SESSION_ID conflicts",
+    );
+    const uncaptured = JSON.parse(
+      (await run(["proof", "list", ...query], nested)).stdout,
+    );
+    expect(uncaptured.delivery.caller._tag).toBe("None");
+    expect(uncaptured.records).toEqual([]);
+    await capture(child, 124);
+    const captured = JSON.parse(
+      (await run(["proof", "list", ...query], nested)).stdout,
+    );
+    expect(captured.delivery.caller).toMatchObject({
+      _tag: "Linked",
+      method: "ancestry",
+      ...child,
+    });
+    // With no process table, a live ID can be inherited from the enclosing harness.
+    await Bun.write(ps, "#!/bin/sh\nexit 1\n");
+    await chmod(ps, 0o755);
+    const declared = {
+      ...env,
+      CODEX_THREAD_ID: session.sessionId,
+      CLAUDE_CODE_SESSION_ID: "",
+    };
+    const single = await run(["proof", "list", ...query], declared);
+    expect(JSON.parse(single.stdout).delivery.caller).toMatchObject({
+      _tag: "Linked",
+      method: "declared",
+      ...session,
+    });
+    const mixed = await run(record, {
+      ...declared,
+      CLAUDE_CODE_SESSION_ID: "not-live",
+    });
+    expect(mixed.exitCode).toBe(1);
+    expect(JSON.parse(mixed.stdout)).toMatchObject({
+      status: "unlinked",
+      caller: { _tag: "Unavailable" },
+      message: expect.stringContaining("cannot identify a unique live session"),
+    });
+    const after = await run(["proof", "list", ...query], declared);
+    expect(JSON.parse(after.stdout).records).toEqual([]);
   });
 
   // A range can list the same bytes across branches, even with identical checklist text.
@@ -3180,7 +3235,7 @@ describe("neuve CLI boundary", () => {
       expect(response.scope_gaps).toEqual([]);
       return response.conditions[0].condition_id as string;
     };
-    const list = async (branch: string) => {
+    const listing = async (branch: string) => {
       const result = await run(
         [
           "proof",
@@ -3195,8 +3250,9 @@ describe("neuve CLI boundary", () => {
         env,
       );
       expect(result.exitCode, result.stderr).toBe(0);
-      return JSON.parse(result.stdout).delivery;
+      return JSON.parse(result.stdout);
     };
+    const list = async (branch: string) => (await listing(branch)).delivery;
     const record = (branch: string, ...extra: string[]) =>
       run(
         [
@@ -3262,6 +3318,29 @@ describe("neuve CLI boundary", () => {
         rows: [{ id, selected, matches: [], status: "unmatched" }],
       });
     }
+    // A remote-tracking ref can share this exact commit without owning the local scope.
+    git("update-ref", "refs/remotes/origin/unrelated", head);
+    for (const ref of [
+      "origin/unrelated",
+      "remotes/origin/unrelated",
+      "refs/remotes/origin/unrelated",
+    ]) {
+      const refusal = await record(ref, "--scope-item", selected);
+      const { delivery, records } = await listing(ref);
+      expect({ exit: refusal.exitCode, branch: delivery.branch }).toEqual({
+        exit: 1,
+        branch: null,
+      });
+      expect(refusal.stderr).toContain("Name a local branch");
+      expect(delivery.branchProblem).toContain("Name a local branch");
+      expect(delivery.rows).toEqual([
+        { id, selected, matches: [], status: "no-branch" },
+      ]);
+      expect(records).toMatchObject([{ id }]);
+    }
+    expect((await record("origin/unrelated")).exitCode).toBe(0);
+    git("tag", "release");
+    expect((await list("release")).branch).toBe("feature");
     expect((await list("HEAD~0")).branch).toBe("feature");
     git("tag", "unrelated");
     expect((await list("unrelated")).branch).toBeNull();

@@ -16,7 +16,7 @@ import {
   type Range,
 } from "@neuve/records-schema";
 import { BlobStore, type PromoteResult } from "./blobs.ts";
-import { resolveProofCaller, type CallerResolution } from "./caller.ts";
+import { resolveCaller, type CallerResolution } from "./caller.ts";
 import { callerTurn, type LinkedCaller } from "./caller-turn.ts";
 import { canonicalJson, sha256Hex } from "./canonical.ts";
 import { decodeEnvelope } from "./codec.ts";
@@ -833,7 +833,8 @@ const describeConditions = (conditions: ReadonlyArray<CycleCondition>) =>
 
 /**
  * The branch whose conditions a proof for `range` may name: the local branch the range's head
- * names (`main..feature`), else the checked-out branch when the range's head is in its history.
+ * names (`main..feature`), or the checked-out branch for a commit or tag in its history.
+ * A remote-tracking ref never selects a local branch.
  * Fails with the reason when neither holds, as on a detached HEAD with a head that names no branch.
  */
 export const branchOfRange = (
@@ -862,6 +863,11 @@ export const branchOfRange = (
           "The range head does not resolve unambiguously. Name a local branch as refs/heads/<branch> or specify a commit.",
       });
     if (ref.startsWith("refs/heads/")) return ref.slice("refs/heads/".length);
+    if (ref.startsWith("refs/remotes/"))
+      return yield* new ProofRefused({
+        message:
+          "A remote-tracking ref cannot select local conditions. Name a local branch as refs/heads/<branch>.",
+      });
     const checkedOut = yield* git(repository, [
       "symbolic-ref",
       "--quiet",
@@ -948,7 +954,8 @@ export const recordAsCaller = (
   },
 ) =>
   Effect.gen(function* () {
-    const caller = yield* resolveProofCaller(location, {
+    const caller = yield* resolveCaller(location, {
+      requireMatchingDeclarations: true,
       override: options.override,
       environment: options.environment,
     });
@@ -1010,7 +1017,7 @@ export const describeCaller = (caller: CallerResolution) => {
       : `${caller.harness} session ${caller.sessionId} (${caller.method})`;
   if (caller._tag === "Ambiguous") return "more than one live agent session";
   if (caller._tag === "Unavailable")
-    return "the process table is unavailable and no unique live session was identified";
+    return "the process table cannot be read here, and Neuve cannot identify a unique live session from the harness declarations";
   if (caller.aceChannel) return "Ace could not identify this chat";
   if (caller.conflictingSource)
     return `${caller.conflictingSource} conflicts with the session identified by process ancestry`;
@@ -1032,7 +1039,7 @@ export const describeRecord = (result: CallerRecordResult) => {
       case "Ambiguous":
         return `Not recorded: this call belongs to more than one live agent session (${result.caller.sessionIds.join(", ")}), and none is chosen.${problems}`;
       case "Unavailable":
-        return `Not recorded: the process table cannot be read here, and no session ID set by a supported harness names a live session here, so this call is not linked to an agent session.${problems}`;
+        return `Not recorded: ${describeCaller(result.caller)}.${problems}`;
       case "None":
         if (result.caller.conflictingSource)
           return `Not recorded: ${describeCaller(result.caller)}. Use the session that observed the proof.${problems}`;
