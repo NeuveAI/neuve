@@ -500,6 +500,14 @@ export const ExplainedStored = z.looseObject({
 });
 export type ExplainedStored = z.infer<typeof ExplainedStored>;
 
+/** An attempted met judgment that Verify did not confirm. */
+export const RejectedClaim = z.strictObject({
+  claimId: z.string(),
+  reason: z.enum(["refuted", "unconfirmed", "not-reached"]),
+  proofIds: z.array(z.string()),
+});
+export type RejectedClaim = z.infer<typeof RejectedClaim>;
+
 const GuidedEvidence = z.array(z.string());
 
 /** One Guided row as Publish stores it: this unit's status for one obligation. */
@@ -515,6 +523,10 @@ export const GuidedContentRow = z.looseObject({
   status: z.string(),
   does: z.string(),
   evidence: GuidedEvidence,
+  conditionId: z.string().optional(),
+  proofIds: z.array(z.string()).optional(),
+  proofState: z.enum(["missing", "thin", "out-of-date", "proven"]).optional(),
+  rejections: z.array(RejectedClaim).optional(),
   /** Assemble rated the row solid and the review disagreed. */
   disagreement: z.string().optional(),
   requirements: z
@@ -632,6 +644,13 @@ export const ManifestUnit = z.looseObject({
 });
 export type ManifestUnit = z.infer<typeof ManifestUnit>;
 
+/** Names the condition independently of the unit and the gap's clipped display text. */
+export const ConditionGap = z.strictObject({
+  conditionId: z.string(),
+  reason: z.enum(["missing", "refuted", "unconfirmed"]),
+});
+export type ConditionGap = z.infer<typeof ConditionGap>;
+
 export const ManifestBatch = z.looseObject({
   batch: z.string(),
   candidate: z.string().optional(),
@@ -643,7 +662,15 @@ export const ManifestBatch = z.looseObject({
   /** The batch's key in a `packet.published@2` chain: the hash of its sorted file paths. */
   key: z.string().optional(),
   /** The gaps frozen with the batch when it was published, by event ID. */
-  gaps: z.array(z.looseObject({ id: z.string(), kind: z.string() })).optional(),
+  gaps: z
+    .array(
+      z.looseObject({
+        id: z.string(),
+        kind: z.string(),
+        condition: ConditionGap.optional(),
+      }),
+    )
+    .optional(),
   /** The run and publication that published the batch, in a `packet.published@2` chain. */
   publishedBy: z
     .looseObject({ runId: z.string(), ordinal: z.number() })
@@ -651,11 +678,27 @@ export const ManifestBatch = z.looseObject({
 });
 export type ManifestBatch = z.infer<typeof ManifestBatch>;
 
+/** Records order and candidate proof at publication. Only the units carry judgments. */
+export const PacketConditions = z.strictObject({
+  omitted: z.int().min(0),
+  inferred: z.boolean(),
+  rows: z.array(
+    z.strictObject({
+      conditionId: z.string(),
+      text: z.string(),
+      proofIds: z.array(z.string()),
+      skipped: z.enum(["past-the-limit", "no-frame-row"]).optional(),
+    }),
+  ),
+});
+export type PacketConditions = z.infer<typeof PacketConditions>;
+
 /**
  * The small durable manifest `packet.published@1` names. A read schema: earlier Publish
  * versions' manifests decode, and the run's configuration stays as stored.
  */
 export const PacketManifest = z.looseObject({
+  conditions: PacketConditions.optional(),
   version: z.number().optional(),
   run: z
     .looseObject({

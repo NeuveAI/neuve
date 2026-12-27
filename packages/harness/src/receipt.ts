@@ -19,6 +19,7 @@ import {
   sha256Hex,
 } from "@neuve/records-core";
 import {
+  ConditionGap,
   countTokens,
   hasTokenCounts,
   matchesCompletedCalls,
@@ -496,7 +497,18 @@ export const buildReceipt = (input: ReceiptInput): Receipt => {
   const preflight = [...records]
     .reverse()
     .find((record) => record.type === "preflight");
-  const gaps = records.filter((record) => record.type === "gap");
+  // A receipt covers one cycle. The packet names every affected unit, including earlier batches.
+  const seen = new Set<string>();
+  const gaps = records.filter((record) => {
+    if (record.type !== "gap") return false;
+    if (record["kind"] !== "review-gap") return true;
+    const condition = ConditionGap.safeParse(record["condition"]).data;
+    if (!condition) return true;
+    const key = canonicalJson(condition);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
   const cutoff = effectiveCutoffAt(input.startedAt, config.budgets);
   const cutShort = (stage: StageRecord) =>
     stage.status === "interrupted" || stage.status === "skipped";

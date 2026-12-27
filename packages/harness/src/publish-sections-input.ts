@@ -3,6 +3,8 @@ import {
   AssembledReference,
   AssessedSection,
   Citation,
+  ConditionGap,
+  PacketConditions,
   FindingAbout,
   FindingKindV3,
   FindingSignal,
@@ -192,6 +194,7 @@ export const SettledBatch = z.strictObject({
     .array(
       SettledGap.omit({ cause: true }).extend({
         unit: z.int().min(0).optional(),
+        condition: ConditionGap.optional(),
       }),
     )
     .optional(),
@@ -199,6 +202,7 @@ export const SettledBatch = z.strictObject({
 export type SettledBatch = z.infer<typeof SettledBatch>;
 
 export const SettledInput = z.strictObject({
+  conditions: PacketConditions.optional(),
   /** Settled since the last call, in the review's batch order; may be empty. */
   batches: z.array(SettledBatch),
   /** Of the whole review, for the pending counts. */

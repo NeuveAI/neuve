@@ -2270,13 +2270,18 @@ const conditionGaps = (
 };
 
 const gapTag = sha256Hex([helper.key, count.key].join("\n")).slice(0, 16);
-const countGap = (detail: string) => ({
+const countGap = (
+  reason: "refuted" | "unconfirmed" | "missing",
+  detail: string,
+) => ({
+  condition: { conditionId: "count-items", reason },
   key: `review-gap:${gapTag}:count-items`,
   kind: "review-gap",
   unit: 0,
   detail,
 });
 const refutedGap = countGap(
+  "refuted",
   'The claim check found that the recorded proof does not show the condition "Count returns the number of parsed items.", so it reads no evidence.',
 );
 
@@ -2286,6 +2291,7 @@ test("an unserved condition gives one stable gap unless attached elsewhere", () 
   expect(gaps).toEqual([
     {
       key: `review-gap:${gapTag}:plural`,
+      condition: { conditionId: "plural", reason: "missing" },
       kind: "review-gap",
       unit: 0,
       detail:
@@ -2324,6 +2330,7 @@ test.each(["unconfirmed", "not-reached", "no stored claim"] as const)(
     });
     expect(gaps).toEqual([
       countGap(
+        "unconfirmed",
         'The recorded proof for the condition "Count returns the number of parsed items." was not checked, so it reads no evidence.',
       ),
     ]);
@@ -2335,6 +2342,7 @@ test("an unserved condition takes precedence over an unconfirmed met", () => {
   const { gaps } = conditionGaps(collected);
   expect(gaps).toEqual([
     countGap(
+      "missing",
       'No recorded proof covers the condition "Count returns the number of parsed items.".',
     ),
   ]);
@@ -2348,7 +2356,14 @@ test("a refuted met takes precedence over an unchecked met in either section", (
       ...refuted.get(section.key)!,
       steps: { ...STEP, review: "f".repeat(64) },
     });
-    expect(conditionGaps(collected).gaps).toEqual([refutedGap]);
+    const { row, gaps } = conditionGaps(collected);
+    expect(gaps).toEqual([refutedGap]);
+    // The strongest gap alone cannot explain both decisions when two claims were checked.
+    expect(row.rejections?.map((claim) => claim.reason).sort()).toEqual([
+      "refuted",
+      "unconfirmed",
+    ]);
+    expect(new Set(row.rejections?.map((claim) => claim.claimId)).size).toBe(2);
   }
 });
 
@@ -2369,6 +2384,9 @@ test("a surviving not-met beside an unconfirmed met settles not met without a ga
   });
   const { gaps, row } = conditionGaps(collected);
   expect(row.status).toBe("not-met");
+  expect(row.rejections).toMatchObject([
+    { reason: "unconfirmed", proofIds: ["p1", "p2"] },
+  ]);
   expect(gaps).toEqual([]);
 });
 

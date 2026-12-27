@@ -24,6 +24,7 @@ import {
   attachedByPath,
   conditionIdsOf,
   conditionsJudged,
+  packetConditions,
   cycleConditions,
 } from "../conditions.ts";
 import { Frame } from "../frame.ts";
@@ -2505,11 +2506,21 @@ export const readingsPort = (
       proofs: new Set(),
     });
     const nothingToRead = plan.sections.length + plan.unread.length === 0;
+    const recorded = await run(cycleConditions(ctx), signal);
     const listing =
-      plan.groups.length === 0
+      plan.groups.length === 0 && recorded.conditions.length === 0
         ? undefined
         : await listedProofs(ctx, run, signal);
+    const conditions =
+      recorded.conditions.length === 0
+        ? undefined
+        : packetConditions(
+            recorded,
+            await run(storedOutput(ctx, input.frameKey, Frame), signal),
+            listing?._tag === "Success" ? listing.success : [],
+          );
     return {
+      ...(conditions === undefined ? {} : { conditions }),
       // A reading the plan listed but no task was made for is waited on by no one: `settle` then
       // finds it failed, as `collect` does.
       batches: list.map((batch) => ({

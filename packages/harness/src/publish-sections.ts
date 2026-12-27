@@ -19,6 +19,7 @@ import {
   UNDECIDED_GAP_PREFIX,
   canCiteEvent,
   type AssembledUnit,
+  type ConditionGap,
   type OwnedRange,
   type RecordEvent,
   type StoredEvent,
@@ -198,6 +199,7 @@ interface Plan {
   readonly refused: ReadonlyArray<RefusedBatch>;
   readonly gaps: ReadonlyArray<RunGap>;
   readonly totals: SettledInput["totals"];
+  readonly conditions?: SettledInput["conditions"];
   readonly ending: boolean;
   readonly stagesOk: boolean;
   /** The call the plan was made for, so that call knows its ending and gaps are in. */
@@ -1117,6 +1119,7 @@ const LANE_WORDS: Readonly<Record<string, string>> = {
 
 /** A gap as the publisher writes it: a reader's sentence, its units, and the run log's cause. */
 interface Gap {
+  readonly condition?: ConditionGap | undefined;
   readonly base: string;
   readonly kind: string;
   readonly detail: string;
@@ -1266,6 +1269,9 @@ const writePublication = (
         stage: "publish",
         agent: "publish",
         kind: gap.kind,
+        ...(gap.condition === undefined
+          ? {}
+          : { condition: gap.condition, unitIds: gap.unitIds }),
         detail: gap.detail,
         ...(gap.cause === undefined ? {} : { cause: gap.cause }),
       });
@@ -1313,6 +1319,7 @@ const writePublication = (
           gap.unit === undefined ? undefined : callerUnitKey[gap.unit];
         gaps.push({
           base: `${bh}:gap:${short(gap.key)}`,
+          condition: gap.condition,
           kind: gap.kind,
           detail: gap.detail,
           ...(unitKey === undefined
@@ -1844,12 +1851,15 @@ const writePublication = (
         }
       fates.push(...withheldFates);
       const batchGaps = [
-        ...gapEvents.flatMap((built) => {
+        ...gapEvents.flatMap((built, index) => {
           const id = idOf.get(built.idempotencyKey);
           return typeof id === "string"
             ? [
                 {
                   id,
+                  ...(gaps[index]?.condition === undefined
+                    ? {}
+                    : { condition: gaps[index].condition }),
                   kind: String((built["payload"] as { kind: string }).kind),
                 },
               ]
@@ -1979,6 +1989,7 @@ const writePublication = (
       : [];
     const manifest = {
       version: MANIFEST_VERSION,
+      ...(plan.conditions === undefined ? {} : { conditions: plan.conditions }),
       run: {
         runId: plan.run.runId,
         runKey: ctx.runKey,
@@ -2458,6 +2469,8 @@ const publishCall = (
               config: publishedConfig(ctx.config),
             },
             batches: fresh,
+            conditions:
+              input.conditions ?? chain.publications.at(-1)?.plan.conditions,
             refused,
             gaps: input.gaps,
             totals: input.totals,

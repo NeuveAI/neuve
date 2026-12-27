@@ -19,12 +19,18 @@ import {
 } from "../src/publish-sections.ts";
 import {
   atTime,
+  batchOf,
+  lines,
+  section,
+  unit,
   eventsOf,
   inputOf,
   keyedOf,
   scratch,
   threeBatches,
 } from "./publish-sections-fixtures.ts";
+
+import { describePacket } from "../src/packet-view.ts";
 
 type Packet = Extract<RecordEvent, { kind: "packet.published@2" }>;
 
@@ -117,6 +123,127 @@ test("three calls give three packets, each the previous one plus its batch", asy
   expect(kinds[2]).not.toContain("graph-unavailable");
   expect(kinds[2]).toContain("undecided-failed");
   expect(manifests[2]!.gaps).toEqual([]);
+});
+
+// Only cumulative reads reveal whether a replay doubles work or loses an earlier unit's outcome.
+test("conditions follow the published batches through an interruption and a cumulative ending", async () => {
+  const store = scratch();
+  const conditions = {
+    inferred: false,
+    omitted: 0,
+    rows: [
+      { conditionId: "one", text: "Change names.", proofIds: [] },
+      {
+        conditionId: "two",
+        text: "Keep the original order.",
+        proofIds: ["order"],
+      },
+    ],
+  };
+  const batches = ["a", "b", "c", "d", "e", "f"].map((path, index) => {
+    const s = section({
+      label: path,
+      path,
+      name: path,
+      where: { startLine: 1, endLine: 1 },
+      ranges: lines(path, 1, 1),
+      lane: "human-required",
+    });
+    const status =
+      index === 4 ? "not-met" : index === 5 ? "met" : "no-evidence";
+    const reason = index === 3 ? ("refuted" as const) : ("missing" as const);
+    const row = {
+      ...conditions.rows[0],
+      row: "D1",
+      basis: "done-when",
+      status,
+      does: "Read this file.",
+      evidence: [],
+      ...(index === 3
+        ? {
+            rejections: [
+              { claimId: "checked", reason, proofIds: ["rejected"] },
+            ],
+          }
+        : {}),
+    };
+    return {
+      ...batchOf(
+        path,
+        [path],
+        [s],
+        [unit(path, "human-required", [s], { guided: { rows: [row] } })],
+      ),
+      gaps:
+        status === "no-evidence"
+          ? [
+              {
+                key: "review-gap:" + path,
+                kind: "review-gap",
+                detail: "Notice on " + path,
+                unit: 0,
+                condition: { conditionId: "one", reason },
+              },
+            ]
+          : [],
+    };
+  });
+  const input = (handed: SettledBatch[], ending = false) => ({
+    ...inputOf(handed, { totals: { batches: 6, sections: 6 }, ending }),
+    conditions,
+  });
+  const reads = await store.run(
+    Effect.gen(function* () {
+      const ctx = store.ctx();
+      yield* publishSettled(ctx, input([batches[0]!]));
+      const stopped = yield* Effect.exit(
+        publishSettledForTest(ctx, input([batches[1]!]), "manifest"),
+      );
+      expect(stopped._tag).toBe("Failure");
+      yield* publishSettled(ctx, input([batches[1]!]));
+      yield* publishSettled(ctx, input(batches, true));
+      yield* publishSettled(ctx, input(batches, true));
+      return yield* Effect.forEach(yield* packetsOf(ctx.cycleId), (event) =>
+        PublishedPackets.readExact(event.id),
+      );
+    }),
+  );
+  const packets = reads.flatMap((p) =>
+    p?.kind === "packet.published@2" ? [p] : [],
+  );
+  expect(packets.map((p) => p.batches.length)).toEqual([1, 2, 6]);
+  expect(packets.map((p) => p.conditions?.rows[1]?.gaps[0]?.reason)).toEqual([
+    "pending",
+    "pending",
+    "shown-on-no-unit",
+  ]);
+  const last = packets[2]!;
+  const [changed, unassigned] = last.conditions!.rows;
+  expect(unassigned).toMatchObject({ proofIds: ["order"], units: [] });
+  expect(changed!.units.map((u) => u.status)).toEqual([
+    "no-evidence",
+    "no-evidence",
+    "no-evidence",
+    "no-evidence",
+    "not-met",
+    "met",
+  ]);
+  expect(changed!.units[3]!.rejections).toEqual([
+    { claimId: "checked", reason: "refuted", proofIds: ["rejected"] },
+  ]);
+  expect(changed!.gaps.map((gap) => [gap.reason, gap.unitIds])).toEqual([
+    [
+      "missing",
+      last.batches.slice(0, 3).map((batch) => batch.units[0]!.unitId),
+    ],
+    ["refuted", [last.batches[3]!.units[0]!.unitId]],
+  ]);
+  const text = describePacket(last).join("\n");
+  expect(text.match(/No recorded proof covered/g)).toHaveLength(1);
+  expect(text).toContain("No unit was assigned");
+  expect(text).toContain("unverified");
+  expect(text).toContain("failed");
+  expect(text).toContain("Claim checked refuted");
 });
 
 /** The whole chain's observable output: packets, their manifests' bytes and every keyed ID. */
