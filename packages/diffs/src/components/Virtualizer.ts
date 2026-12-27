@@ -784,7 +784,9 @@ export class Virtualizer {
   /**
    * Scrolls back to the held element once a change in the content has moved it
    * or the page. A page that moves with no such change was scrolled by
-   * something else, such as the browser's find or focus, and is let go.
+   * something else, such as the browser's find or focus, and is let go. After a
+   * glide such a scroll goes unnoticed: the element stays held until the
+   * reader's next input in the container.
    */
   private followHeld(): void {
     const { held } = this;

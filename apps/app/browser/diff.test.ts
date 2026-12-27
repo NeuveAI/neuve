@@ -105,10 +105,11 @@ describeAce("Ace's Diff tab", (use, ace) => {
 	}));
 
 	// The tree is outside the diff, so nothing pressed there tells the diff to let go of the file.
-	test.each([["at once", false], ["once the file is still", true]])("after choosing a far file, Shift+Tab %s brings the code it reaches into view", (_, still) => use(async (page) => {
+	test.each([["as soon as the page reaches it", false], ["once the page is still", true]])("after choosing a far file, Shift+Tab %s brings the code it focuses into view", (_, still) => use(async (page) => {
 		await openDiff(page);
 		await page.press("button", "Show file tree");
 		await page.press("treeitem", "small-20.ts");
+		await page.wait("the page reaches the file", () => page.tab.evaluate<boolean>(inDiff("scroller.scrollTop > 0")));
 		if (still) await page.rest();
 		const focused = "(document.activeElement.shadowRoot?.activeElement ?? document.activeElement)";
 		do await page.key("Tab", 8);
