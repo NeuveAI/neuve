@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { flushSync } from "react-dom";
 
 import {
 	CommandPalette,
@@ -156,7 +157,11 @@ export function Palette(
 			open
 			items={items}
 			onOpenChange={setOpen}
-			onSelect={select}
+			onSelect={(item) => {
+				// The palette gives focus back a microtask after it goes. A dialog opened before that would return to its search field.
+				flushSync(() => setOpen(false));
+				queueMicrotask(() => select(item));
+			}}
 			placeholder="Search channels, tabs, and actions…"
 			emptyLabel="Nothing matches"
 			description="Search channels, tabs, and actions"

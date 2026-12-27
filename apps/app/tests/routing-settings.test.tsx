@@ -7,6 +7,7 @@
 // A shortcut to Servers lands there from any view, keeps a half-filled form and reads no usage on the way.
 import { afterEach, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { pageGlobals } from "./page-globals";
 
 import type { DiscoveredModel, Endpoint, RouteDecision, RoutingPolicy, RoutingUsage, RoutingView } from "@ace/host/protocol";
 import type { AccountStatus, LimitWindow } from "@neuve/runtime/status";
@@ -23,9 +24,8 @@ Object.assign(globalThis, {
 	matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
-for (const name of ["customElements", "HTMLElement", "HTMLButtonElement", "HTMLFieldSetElement", "Element", "Node", "Text", "Event", "MutationObserver"]) {
-	Object.assign(globalThis, { [name]: window[name as keyof typeof window] });
-}
+pageGlobals(window);
+Object.assign(globalThis, { customElements: window.customElements });
 
 const studio: Endpoint = {
 	id: "studio",

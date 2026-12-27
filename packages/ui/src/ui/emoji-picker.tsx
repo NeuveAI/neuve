@@ -77,7 +77,7 @@ function shadowCSS() {
 `;
 }
 
-/** Emoji picker styled to match the design system. */
+/** Emoji picker styled to match the design system. In a column with less room than it needs, its list scrolls. */
 function EmojiPicker({ onSelect, theme }: Props) {
 	let root = useRef<HTMLDivElement>(null);
 	let mount = useRef<HTMLDivElement>(null);
@@ -144,10 +144,10 @@ function EmojiPicker({ onSelect, theme }: Props) {
 	return (
 		<div
 			ref={root}
-			className="bg-popover [&_em-emoji-picker]:rounded-none [&_em-emoji-picker]:border-none [&_em-emoji-picker]:shadow-none [&_em-emoji-picker]:bg-transparent"
+			className="flex min-h-0 flex-col bg-popover [&_em-emoji-picker]:min-h-0 [&_em-emoji-picker]:rounded-none [&_em-emoji-picker]:border-none [&_em-emoji-picker]:shadow-none [&_em-emoji-picker]:bg-transparent"
 		>
-			<div ref={mount} />
-			<div className="flex items-center gap-0.5 bg-popover px-2 py-1.5 text-popover-foreground">
+			<div ref={mount} className="flex min-h-0 flex-col" />
+			<div className="flex shrink-0 items-center gap-0.5 bg-popover px-2 py-1.5 text-popover-foreground">
 				<span className="mr-1 text-xs text-muted-foreground">Skin Tone</span>
 				{TONES.map((tone, i) => (
 					<button

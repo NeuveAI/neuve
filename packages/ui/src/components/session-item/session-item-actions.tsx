@@ -1,6 +1,6 @@
 import { useLocalAtom } from "../../hooks/use-local-atom";
 import { type ActionProps, canTogglePin } from "./actions";
-import type { MouseEvent, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useRef } from "react";
 
 import {
@@ -58,7 +58,7 @@ type Destinations =
 	| { state: "ready"; targets: MoveTarget[] }
 	| { state: "error" };
 
-function stop(event: MouseEvent<HTMLElement>) {
+function stop(event: Event) {
 	event.stopPropagation();
 }
 
@@ -157,48 +157,48 @@ export function RowMenu(
 		? Boolean(onArchive || onDelete)
 		: Boolean(canPin || onRename || onFork || onInfo || leave || movable || onCompute || onArchive);
 
-	function pin(event: MouseEvent<HTMLElement>) {
+	function pin(event: Event) {
 		stop(event);
 		if (pinned) onUnpin?.(data);
 		else onPin?.(data);
 	}
 
-	function rename(event: MouseEvent<HTMLElement>) {
+	function rename(event: Event) {
 		stop(event);
 		onRename?.(data);
 	}
 
-	function fork(event: MouseEvent<HTMLElement>) {
+	function fork(event: Event) {
 		stop(event);
 		onFork?.(data);
 	}
 
-	function info(event: MouseEvent<HTMLElement>) {
+	function info(event: Event) {
 		stop(event);
 		onInfo?.(data);
 	}
 
-	function exit(event: MouseEvent<HTMLElement>) {
+	function exit(event: Event) {
 		stop(event);
 		leave?.(data);
 	}
 
-	function archive(event: MouseEvent<HTMLElement>) {
+	function archive(event: Event) {
 		stop(event);
 		onArchive?.(data);
 	}
 
-	function del(event: MouseEvent<HTMLElement>) {
+	function del(event: Event) {
 		stop(event);
 		onDelete?.(data);
 	}
 
-	function compute(event: MouseEvent<HTMLElement>, action: "start" | "stop") {
+	function compute(event: Event, action: "start" | "stop") {
 		stop(event);
 		onCompute?.(data, action);
 	}
 
-	function rebuild(event: MouseEvent<HTMLElement>) {
+	function rebuild(event: Event) {
 		stop(event);
 		onRebuild?.(data);
 	}
@@ -226,8 +226,10 @@ export function RowMenu(
 	}
 
 	return (
-		<ContextMenu disabled={!offered} onOpenChange={change}>
+		<ContextMenu anchor={anchor} onOpenChange={change}>
 			<ContextMenuTrigger
+				disabled={!offered}
+				onContextMenu={open ? (event) => event.preventDefault() : undefined}
 				render={
 					<div
 						ref={anchor}
@@ -241,7 +243,7 @@ export function RowMenu(
 			>
 				{children}
 			</ContextMenuTrigger>
-			<ContextMenuContent anchor={anchor} align="end">
+			<ContextMenuContent>
 				{!lobby && !archived && (
 					<>
 						<ContextMenuGroup>

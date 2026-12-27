@@ -1,5 +1,6 @@
 import { afterEach, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { pageGlobals } from "./page-globals";
 
 import { unavailableBuildReason, type Build, type Plan, type PlanComment } from "@ace/channel/protocol";
 import type { PlanStarts } from "../src/plan-card";
@@ -20,10 +21,8 @@ Object.assign(globalThis, {
 	cancelAnimationFrame: (id: number) => clearTimeout(id),
 	matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
 });
-for (const name of ["customElements", "HTMLElement", "CSSStyleSheet", "ShadowRoot", "DocumentFragment", "HTMLTextAreaElement", "Element", "Node", "Text", "Range", "NodeFilter", "Event", "MutationObserver"]) {
-	Object.assign(globalThis, { [name]: window[name as keyof typeof window] });
-}
-Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+pageGlobals(window);
+Object.assign(globalThis, { customElements: window.customElements, IS_REACT_ACT_ENVIRONMENT: true });
 
 const HASH = "a".repeat(64);
 let starts: unknown[] = [];

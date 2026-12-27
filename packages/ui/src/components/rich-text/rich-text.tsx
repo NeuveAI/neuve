@@ -587,8 +587,8 @@ function RichText({ className, ...props }: Props) {
 					align="start"
 					sideOffset={4}
 					className={popup?.items.some(item => item.agent) ? "w-80 max-w-(--available-width)" : undefined}
-					initialFocus={false}
-					finalFocus={false}
+					initialFocus="none"
+					finalFocus="none"
 				>
 					{popup?.items.map((item, i) => (
 						<button

@@ -10,7 +10,7 @@ import { useRef } from "react";
 
 import type { Build, Plan, PlanComment } from "@ace/channel/protocol";
 import { fileLines, fileLinesSection, placeFileLinesAnchor } from "@neuve/review-rules/file-lines-anchor";
-import { Main, PlanActionsProvider, PlanView, type PlanViewProps, Layout as Shell, Timeline, TooltipProvider } from "@ace/ui";
+import { Main, PlanActionsProvider, PlanView, type PlanViewProps, Layout as Shell, Timeline } from "@ace/ui";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
 import "./styles.css";
@@ -511,13 +511,11 @@ function Harness() {
 			localStorage.removeItem(`ace:channel-layout:${LAYOUT}`);
 		}
 		return (
-			<TooltipProvider>
-				<Shell defaultNavOpen={false} defaultLeftOpen={false}>
-					<Main className="overflow-hidden bg-background p-4">
-						<Tabs />
-					</Main>
-				</Shell>
-			</TooltipProvider>
+			<Shell defaultNavOpen={false} defaultLeftOpen={false}>
+				<Main className="overflow-hidden bg-background p-4">
+					<Tabs />
+				</Main>
+			</Shell>
 		);
 	}
 	return (

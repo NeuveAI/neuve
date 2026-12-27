@@ -7,6 +7,7 @@
 // the host no longer lists shows Automatic, yet refuses the first server model picked in it.
 import { afterEach, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { pageGlobals } from "./page-globals";
 
 import type { ModelOption, ModelRef } from "@ace/channel/protocol";
 import type { Listing } from "@ace/host/protocol";
@@ -26,7 +27,6 @@ Object.assign(globalThis, {
 	requestAnimationFrame: (callback: () => void) => setTimeout(callback, 0),
 	cancelAnimationFrame: (id: number) => clearTimeout(id),
 	CSS: { escape: (value: string) => value },
-	ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
 	OffscreenCanvas: class { getContext() { return { font: "", measureText: (text: string) => ({ width: text.length }) }; } },
 	// A fine pointer, so Enter submits as it does on a desktop browser.
 	matchMedia: (query: string) => ({ matches: query === "(any-pointer: fine)", addEventListener() {}, removeEventListener() {} }),
@@ -35,10 +35,8 @@ Object.assign(window, { matchMedia: globalThis.matchMedia });
 Object.assign(window.document, { fonts: { ready: Promise.resolve(), check: () => true, addEventListener() {}, removeEventListener() {} } });
 // The terminal the app bundles probes a canvas as it loads; this DOM has none.
 window.HTMLCanvasElement.prototype.getContext = () => null;
-for (const name of ["customElements", "HTMLElement", "CSSStyleSheet", "ShadowRoot", "DocumentFragment", "HTMLTextAreaElement", "Element", "Node", "Text", "Range", "NodeFilter", "Event", "MutationObserver", "KeyboardEvent", "PointerEvent", "MouseEvent", "FocusEvent", "DOMRect", "AbortController"]) {
-	Object.assign(globalThis, { [name]: window[name as keyof typeof window] });
-}
-Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+pageGlobals(window);
+Object.assign(globalThis, { customElements: window.customElements, IS_REACT_ACT_ENVIRONMENT: true });
 
 const SERVER = { provider: "endpoint:studio:58055a906fb394760b19", modelId: "primary" };
 const NATIVE = { provider: "work", modelId: "opus" };
@@ -118,12 +116,13 @@ mock.module("../src/host", () => ({
 }));
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { Toaster } = await import("@ace/ui");
+const { toast, Toaster } = await import("@ace/ui");
 const { Composer, LAST_MODEL } = await import("../src/composer");
 const { App } = await import("../src/app");
 
 let root: ReturnType<typeof createRoot> | undefined;
 afterEach(async () => {
+	await act(async () => void toast.dismiss());
 	await act(async () => root?.unmount());
 	root = undefined;
 	document.body.replaceChildren();
@@ -307,7 +306,7 @@ test("New channel leaves out a model no longer listed, and a server picked in it
 
 // Why: a person who switched sandboxes on would otherwise not know that these agents have none.
 test("a new channel and a fork made without the sandbox the person switched on each warn, and others say nothing", async () => {
-	const warning = () => document.querySelector("[data-sonner-toast][data-type=warning][data-removed=false]");
+	const warning = () => document.querySelector("[data-slot=toast][data-type=warning]");
 	await app("channels", "work/opus");
 	await clickNew();
 	expect(created).toHaveLength(1);
@@ -317,7 +316,7 @@ test("a new channel and a fork made without the sandbox the person switched on e
 	await clickNew();
 	expect(created).toHaveLength(2);
 	expect(warning()?.textContent).toBe("Sandboxes aren't available, so this channel's agents run directly on this host, with your permissions.");
-	await act(async () => warning()!.querySelector<HTMLElement>("[data-close-button]")!.click());
+	await act(async () => warning()!.querySelector<HTMLElement>("[data-slot=button][aria-label='Close toast']")!.click());
 	await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
 	expect(warning()).toBeNull();
 
@@ -329,14 +328,13 @@ test("a new channel and a fork made without the sandbox the person switched on e
 	await act(async () => fork.click());
 	await settle();
 	expect(created).toHaveLength(3);
-	expect(document.querySelectorAll("[data-sonner-toast][data-removed=false]")).toHaveLength(1);
+	expect(document.querySelectorAll("[data-slot=toast]")).toHaveLength(1);
 	expect(warning()?.textContent).toBe("Sandboxes aren't available, so this channel's agents run directly on this host, with your permissions.Forked new-1 into new-3");
-	expect(warning()?.getAttribute("data-y-position")).toBe("top");
 });
 
 test("a channel on this host that lost its sandbox warns, and one on another host does not", async () => {
 	await app("channels", "work/opus");
-	const warnings = () => [...document.querySelectorAll("[data-sonner-toast][data-type=warning]")].map((element) => element.textContent);
+	const warnings = () => [...document.querySelectorAll("[data-slot=toast][data-type=warning]")].map((element) => element.textContent);
 	await act(async () => host.onUnsandboxed!({ ...channel, host: "elsewhere" }));
 	await settle();
 	expect(warnings()).toEqual([]);

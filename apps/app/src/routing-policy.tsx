@@ -343,7 +343,7 @@ function RuleCard({ rule, index, count, open, models, policy, disabled, onOpen, 
 								className="h-7 text-xs tabular-nums"
 								placeholder="Any size"
 								disabled={disabled}
-								value={rule.entered?.size ?? rule.minInputTokens ?? ""}
+								value={String(rule.entered?.size ?? rule.minInputTokens ?? "")}
 								onChange={(event) => {
 									const size = event.target.value;
 									patch({
@@ -379,7 +379,7 @@ function RuleCard({ rule, index, count, open, models, policy, disabled, onOpen, 
 										inputMode="decimal"
 										className="h-7 w-14 text-xs tabular-nums"
 										disabled={disabled}
-										value={rule.entered?.share ?? rule.below.remainingPercent}
+										value={String(rule.entered?.share ?? rule.below.remainingPercent)}
 										onChange={(event) => {
 											const share = event.target.value;
 											patch({

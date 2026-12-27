@@ -32,7 +32,7 @@ import {
 	DropdownMenuTrigger,
 } from "../../ui/dropdown-menu";
 import { Skeleton } from "../../ui/skeleton";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
 import {
 	IconArchive,
 	IconArrowDownToLine,
@@ -321,7 +321,7 @@ export function ProjectPicker(
 						<span className="min-w-0 truncate text-xs/relaxed font-medium">{selected.name}</span>
 						<IconChevronDown
 							strokeWidth={3.3}
-							className="ml-auto size-2.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-in-out motion-reduce:transition-none group-data-[popup-open]/button:rotate-180"
+							className="ml-auto size-2.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-in-out motion-reduce:transition-none group-data-open/button:rotate-180"
 						/>
 					</>
 				)}
@@ -622,8 +622,9 @@ function Group({
 			)}
 		>
 			{showHeader && (
-				<ContextMenu disabled={!archiveInactive && !shareProject && !group.onRemove}>
+				<ContextMenu>
 					<ContextMenuTrigger
+						disabled={!archiveInactive && !shareProject && !group.onRemove}
 						render={
 							<div
 								ref={header}
@@ -1040,69 +1041,67 @@ export function SessionSidebar(
 	};
 
 	return (
-		<TooltipProvider>
-			<ProjectSidebar
-				ref={ref}
-				className={className}
-				projectName={projectName}
-				repos={repos}
-				selectedRepoId={selectedRepoId}
-				onRepoChange={onRepoChange}
-				onRepoRemove={onRepoRemove}
-				onAddRepo={onAddRepo}
-				onCloneRepo={onCloneRepo}
-				{...props}
-			>
-				<div className="relative min-h-0 flex-1 overflow-hidden">
-					<motion.div
-						initial={false}
-						animate={{ x: view === "archived" ? "-100%" : "0%" }}
-						transition={reduced ? PANE_TRANSITION_REDUCED : PANE_TRANSITION}
-						className="flex h-full min-h-0 w-full"
+		<ProjectSidebar
+			ref={ref}
+			className={className}
+			projectName={projectName}
+			repos={repos}
+			selectedRepoId={selectedRepoId}
+			onRepoChange={onRepoChange}
+			onRepoRemove={onRepoRemove}
+			onAddRepo={onAddRepo}
+			onCloneRepo={onCloneRepo}
+			{...props}
+		>
+			<div className="relative min-h-0 flex-1 overflow-hidden">
+				<motion.div
+					initial={false}
+					animate={{ x: view === "archived" ? "-100%" : "0%" }}
+					transition={reduced ? PANE_TRANSITION_REDUCED : PANE_TRANSITION}
+					className="flex h-full min-h-0 w-full"
+				>
+					<div
+						aria-hidden={view !== "active"}
+						inert={view !== "active" ? true : undefined}
+						className="flex h-full min-h-0 w-full shrink-0 flex-col"
 					>
-						<div
-							aria-hidden={view !== "active"}
-							inert={view !== "active" ? true : undefined}
-							className="flex h-full min-h-0 w-full shrink-0 flex-col"
+						<motion.div
+							ref={viewport}
+							layoutScroll
+							className="scroll-fade min-h-0 flex-1 [--focus-offset:-2px]"
 						>
-							<motion.div
-								ref={viewport}
-								layoutScroll
-								className="scroll-fade min-h-0 flex-1 [--focus-offset:-2px]"
-							>
-								<SessionRows
-									loading={loading}
-									total={total}
-									hasCreateAction={hasCreateAction}
-									empty={empty}
-									lobby={lobby}
-									onRebuildLobby={onRebuildLobby}
-									selectLobby={selectLobby}
-									visible={visible}
-									actions={actions}
-								/>
-							</motion.div>
-							{!loading && total > 0 && archived && (
-								<div className="shrink-0 border-t border-border/70 pt-1 pb-2 dark:border-border/50">
-									<ArchiveButton onClick={() => setView("archived")} />
-								</div>
-							)}
-						</div>
-						<div
-							aria-hidden={view !== "archived"}
-							inert={view !== "archived" ? true : undefined}
-							className="flex h-full min-h-0 w-full shrink-0 flex-col"
-						>
-							{archived && (
-								<>
-									<ArchivedHeader onBack={() => setView("active")} />
-									<Group group={archived} {...actions} showHeader={false} full />
-								</>
-							)}
-						</div>
-					</motion.div>
-				</div>
-			</ProjectSidebar>
-		</TooltipProvider>
+							<SessionRows
+								loading={loading}
+								total={total}
+								hasCreateAction={hasCreateAction}
+								empty={empty}
+								lobby={lobby}
+								onRebuildLobby={onRebuildLobby}
+								selectLobby={selectLobby}
+								visible={visible}
+								actions={actions}
+							/>
+						</motion.div>
+						{!loading && total > 0 && archived && (
+							<div className="shrink-0 border-t border-border/70 pt-1 pb-2 dark:border-border/50">
+								<ArchiveButton onClick={() => setView("archived")} />
+							</div>
+						)}
+					</div>
+					<div
+						aria-hidden={view !== "archived"}
+						inert={view !== "archived" ? true : undefined}
+						className="flex h-full min-h-0 w-full shrink-0 flex-col"
+					>
+						{archived && (
+							<>
+								<ArchivedHeader onBack={() => setView("active")} />
+								<Group group={archived} {...actions} showHeader={false} full />
+							</>
+						)}
+					</div>
+				</motion.div>
+			</div>
+		</ProjectSidebar>
 	);
 }

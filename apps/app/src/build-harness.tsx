@@ -15,7 +15,6 @@ import {
 	PlanActionsProvider,
 	Layout as Shell,
 	Timeline,
-	TooltipProvider,
 } from "@ace/ui";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
@@ -579,90 +578,86 @@ function Harness() {
 			localStorage.removeItem(`ace:channel-layout:${LAYOUT}`);
 		}
 		return (
-			<TooltipProvider>
-				<Shell defaultNavOpen={false} defaultLeftOpen={false}>
-					<Main className="overflow-hidden bg-background p-4">
-						<Tabs />
-					</Main>
-				</Shell>
-			</TooltipProvider>
+			<Shell defaultNavOpen={false} defaultLeftOpen={false}>
+				<Main className="overflow-hidden bg-background p-4">
+					<Tabs />
+				</Main>
+			</Shell>
 		);
 	}
 	const grid = { gridTemplateColumns: `repeat(auto-fill, minmax(${WIDTH}px, 1fr))` };
 	return (
-		<TooltipProvider>
-			<main className="h-full overflow-auto bg-muted/40 p-6 text-foreground">
-				<div className="grid gap-6" style={grid}>
-					{scene === "log"
-						? LOGS.map((item) => (
-							<Frame key={item.id} label={item.label} height={560}>
-								<Log id={item.id} builds={item.builds} messages={item.messages} />
-							</Frame>
-						))
-						: scene === "sidebar"
-						? (
-							<Frame label="Details sidebar" height={720}>
-								<div className="w-72 p-3">
-									<SessionDetailsView
-										branch="exports/main-chat"
-										pull={null}
-										plans={planDetails(
-											[
-												build({ branch: BRANCH, review: review({ humanRequired: 3 }) }),
-												build({
-													id: `1:${"b".repeat(64)}`,
-													plan: { id: "p2", hash: "b".repeat(64), title: "Move the export timer", call: "write-2" },
-													approved: { by: USER, at: T + 90 * 60_000 },
-													branch: "exports/build-p2",
-												}),
-											],
-											new Map([[BRANCH, pull({ merge: "blocked" })], ["exports/build-p2", pull({
-												number: 131,
-												title: "Move the export timer",
-												state: "draft",
-												head: "exports/build-p2",
-												checks: [{ name: "test", state: "pending" }],
-											})]]),
-										)}
-										subagents={[{ id: "s1", task: "Read the export worker", model: "haiku", state: "done" }]}
-										workers={[IMPLEMENTER, { ...REVIEWER, state: "waiting" as const }, SECOND].map((agent) => ({
-											id: `build:${agent.chat}`,
-											task: agentName(agent),
-											state: agent.state,
-											open: () => {},
-										}))}
-										onClose={() => {}}
-									/>
-								</div>
-							</Frame>
-						)
-						: scene === "agent"
-						? [IMPLEMENTER].map((chat) => (
-							<Frame key={chat.chat} label={`${chat.role}'s own chat`} height={560}>
-								<Agent chat={chat} />
-							</Frame>
-						))
-						: scene === "rows"
-						? (
-							<Frame label="Sidebar rows" height={340}>
-								<Rows />
-							</Frame>
-						)
-						: CARDS.filter((_, index) => !params.has("card") || params.get("card") === String(index)).map((item) => (
-							<Frame
-								key={item.label}
-								label={item.label}
-								height={item.height ?? (item.build.agents.length > 2 || item.pull ? 380 : 300)}
-							>
-								<div className="flex min-h-0 flex-1 flex-col">
-									<Chat builds={[item.build]} viewer={item.viewer} pulls={item.pull ? new Map([[BRANCH, item.pull]]) : undefined} />
-								</div>
-								{item.asks && <Asks />}
-							</Frame>
-						))}
-				</div>
-			</main>
-		</TooltipProvider>
+		<main className="h-full overflow-auto bg-muted/40 p-6 text-foreground">
+			<div className="grid gap-6" style={grid}>
+				{scene === "log"
+					? LOGS.map((item) => (
+						<Frame key={item.id} label={item.label} height={560}>
+							<Log id={item.id} builds={item.builds} messages={item.messages} />
+						</Frame>
+					))
+					: scene === "sidebar"
+					? (
+						<Frame label="Details sidebar" height={720}>
+							<div className="w-72 p-3">
+								<SessionDetailsView
+									branch="exports/main-chat"
+									pull={null}
+									plans={planDetails(
+										[
+											build({ branch: BRANCH, review: review({ humanRequired: 3 }) }),
+											build({
+												id: `1:${"b".repeat(64)}`,
+												plan: { id: "p2", hash: "b".repeat(64), title: "Move the export timer", call: "write-2" },
+												approved: { by: USER, at: T + 90 * 60_000 },
+												branch: "exports/build-p2",
+											}),
+										],
+										new Map([[BRANCH, pull({ merge: "blocked" })], ["exports/build-p2", pull({
+											number: 131,
+											title: "Move the export timer",
+											state: "draft",
+											head: "exports/build-p2",
+											checks: [{ name: "test", state: "pending" }],
+										})]]),
+									)}
+									subagents={[{ id: "s1", task: "Read the export worker", model: "haiku", state: "done" }]}
+									workers={[IMPLEMENTER, { ...REVIEWER, state: "waiting" as const }, SECOND].map((agent) => ({
+										id: `build:${agent.chat}`,
+										task: agentName(agent),
+										state: agent.state,
+										open: () => {},
+									}))}
+									onClose={() => {}}
+								/>
+							</div>
+						</Frame>
+					)
+					: scene === "agent"
+					? [IMPLEMENTER].map((chat) => (
+						<Frame key={chat.chat} label={`${chat.role}'s own chat`} height={560}>
+							<Agent chat={chat} />
+						</Frame>
+					))
+					: scene === "rows"
+					? (
+						<Frame label="Sidebar rows" height={340}>
+							<Rows />
+						</Frame>
+					)
+					: CARDS.filter((_, index) => !params.has("card") || params.get("card") === String(index)).map((item) => (
+						<Frame
+							key={item.label}
+							label={item.label}
+							height={item.height ?? (item.build.agents.length > 2 || item.pull ? 380 : 300)}
+						>
+							<div className="flex min-h-0 flex-1 flex-col">
+								<Chat builds={[item.build]} viewer={item.viewer} pulls={item.pull ? new Map([[BRANCH, item.pull]]) : undefined} />
+							</div>
+							{item.asks && <Asks />}
+						</Frame>
+					))}
+			</div>
+		</main>
 	);
 }
 

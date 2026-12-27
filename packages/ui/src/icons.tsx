@@ -13,6 +13,7 @@ import {
 	Check,
 	ChevronDown,
 	ChevronRight,
+	CircleAlert,
 	CircleCheck,
 	CircleDashed,
 	CircleDot,
@@ -94,6 +95,7 @@ import {
 	Terminal,
 	TextQuote,
 	Trash,
+	TriangleAlert,
 	Underline,
 	UnfoldVertical,
 	Users,
@@ -129,6 +131,7 @@ export const IconCheck = outline(Check);
 export const IconChecklist = outline(ListChecks);
 export const IconChevronDown = outline(ChevronDown);
 export const IconChevronRight = outline(ChevronRight);
+export const IconCircleAlert = outline(CircleAlert);
 export const IconCircleCheck = outline(CircleCheck);
 export const IconCircleDashed = outline(CircleDashed);
 export const IconCircleX = outline(CircleX);
@@ -197,6 +200,7 @@ export const IconStop = outline(Square);
 export const IconTasks = outline(ListTodo);
 export const IconTerminal = outline(Terminal);
 export const IconTrash = outline(Trash);
+export const IconTriangleAlert = outline(TriangleAlert);
 export const IconWrench = outline(Wrench);
 export const IconX = outline(X);
 

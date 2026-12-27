@@ -331,37 +331,39 @@ export function ChannelAccess({ channel, user }: { channel: Listing; user: strin
 					onReopen={() => setEditing((count) => count + 1)}
 				/>
 			)}
-			<Dialog open={!!confirming} onOpenChange={(open) => open || setConfirming(undefined)}>
-				<DialogContent className="gap-3 sm:max-w-80" showCloseButton={false}>
-					<DialogHeader>
-						<DialogTitle>Let teammates invoke agents?</DialogTitle>
-						<DialogDescription>
-							{copy.confirm}
-							{copy.desktop && desktop
-								&& " Desktop tools are on, so they can also operate your apps."}
-							{confirming?.access?.permissions.mode === "full-access"
-								&& ` Full access is on. Commands and file changes run without asking${
-									copy.desktop && !confirming.access.isolated
-										? ", with your files, credentials and network"
-										: ""
-								}, except where Ask and Deny rules apply.`}
-						</DialogDescription>
-					</DialogHeader>
-					{shareStale && (
-						<p role="alert" className="text-xs text-destructive">
-							This channel's access changed. Cancel and check it before turning this on.
-						</p>
-					)}
-					<DialogFooter>
-						<Button type="button" variant="outline" onClick={() => setConfirming(undefined)}>
-							Cancel
-						</Button>
-						<Button type="button" disabled={shareStale} onClick={() => share(confirming)}>
-							Turn on
-						</Button>
-					</DialogFooter>
-				</DialogContent>
-			</Dialog>
+			{confirming && (
+				<Dialog open onOpenChange={(open) => open || setConfirming(undefined)}>
+					<DialogContent className="gap-3 sm:max-w-80" showCloseButton={false}>
+						<DialogHeader>
+							<DialogTitle>Let teammates invoke agents?</DialogTitle>
+							<DialogDescription>
+								{copy.confirm}
+								{copy.desktop && desktop
+									&& " Desktop tools are on, so they can also operate your apps."}
+								{confirming.access?.permissions.mode === "full-access"
+									&& ` Full access is on. Commands and file changes run without asking${
+										copy.desktop && !confirming.access.isolated
+											? ", with your files, credentials and network"
+											: ""
+									}, except where Ask and Deny rules apply.`}
+							</DialogDescription>
+						</DialogHeader>
+						{shareStale && (
+							<p role="alert" className="text-xs text-destructive">
+								This channel's access changed. Cancel and check it before turning this on.
+							</p>
+						)}
+						<DialogFooter>
+							<Button type="button" variant="outline" onClick={() => setConfirming(undefined)}>
+								Cancel
+							</Button>
+							<Button type="button" disabled={shareStale} onClick={() => share(confirming)}>
+								Turn on
+							</Button>
+						</DialogFooter>
+					</DialogContent>
+				</Dialog>
+			)}
 		</div>
 	);
 }

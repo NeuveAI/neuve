@@ -49,9 +49,8 @@ export function UpdateNotice({ onOpen }: { onOpen: () => void }) {
 		if (update?.phase !== "available") return;
 		toast(`Neuve ${update.available} is available`, {
 			id: "ace-update",
-			action: { label: "View update", onClick: () => open() },
+			action: { label: "View update", onAction: () => open() },
 			duration: Infinity,
-			closeButton: true,
 		});
 		return () => void toast.dismiss("ace-update");
 	}, [update?.phase, update?.available]);

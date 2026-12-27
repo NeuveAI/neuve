@@ -57,11 +57,12 @@ export async function scratchRepository() {
   await git("commit", "--quiet", "--allow-empty", "-m", "start")
   return {
     directory,
-    /** Commits files of `lines` numbered lines each. */
-    async commit(paths: Array<string>, lines: number) {
+    /** Commits files of `lines` numbered lines each, every one ending in `comment`. */
+    async commit(paths: Array<string>, lines: number, comment = "") {
       const text = Array.from(
         { length: lines },
-        (_, index) => `export const value${index + 1} = ${index + 1}\n`
+        (_, index) =>
+          `export const value${index + 1} = ${index + 1}${comment}\n`
       ).join("")
       for (const path of paths) await Bun.write(join(directory, path), text)
       await git("add", ...paths)

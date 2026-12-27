@@ -34,7 +34,7 @@ import {
   litLinesAtom,
 } from "@workspace/ui/neuve/review-desk/landing"
 import {
-  prefersReducedMotion,
+  landingBehavior,
   scrollParent,
   whenScrollSettles,
 } from "@workspace/ui/neuve/review-desk/scroll-arrival"
@@ -128,7 +128,7 @@ function useStep(
     if (row.getBoundingClientRect().top >= top && end <= bottom) return land()
     row.scrollIntoView({
       block: "start",
-      behavior: prefersReducedMotion() ? "auto" : "smooth",
+      behavior: landingBehavior(row),
     })
     whenScrollSettles(row, land)
   }

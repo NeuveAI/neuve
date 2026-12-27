@@ -104,10 +104,9 @@
 }
 
 /* Menus highlight a row with the raised tone (Neuve's menu rule), not Ace's ink or accent: menu,
-   combobox and context-menu items, the command palette's chosen option and the composer's
+   model picker and context-menu items, the command palette's chosen option and the composer's
    mention popup. Ace paints the row's descendants in the accent's foreground, so they inherit. */
 :root [data-slot$="-item"]:not([data-variant="destructive"])[data-highlighted],
-:root [data-slot="context-menu-item"]:not([data-variant="destructive"]):focus,
 :root [role="option"].bg-accent.text-accent-foreground,
 :root [data-slot="popover-content"] button.bg-accent.text-accent-foreground {
 	background-color: var(--muted);
@@ -184,10 +183,9 @@
 }
 
 :is(
-		[data-slot="dropdown-menu-content"],
-		[data-slot="context-menu-content"],
+		[data-slot="menu-content"],
 		[data-slot="popover-content"],
-		[data-slot="combobox-content"],
+		[data-slot="select-content"],
 		[data-slot="dialog-content"]
 	):where([data-open]) {
 	--tw-animation-duration: var(--nv-dur-card);
@@ -196,10 +194,9 @@
 }
 
 :is(
-		[data-slot="dropdown-menu-content"],
-		[data-slot="context-menu-content"],
+		[data-slot="menu-content"],
 		[data-slot="popover-content"],
-		[data-slot="combobox-content"]
+		[data-slot="select-content"]
 	) {
 	&[data-side="bottom"] {
 		--tw-enter-translate-y: calc(var(--nv-offset-card) * -1);
@@ -219,12 +216,11 @@
 }
 
 :is(
-		[data-slot="dropdown-menu-content"],
-		[data-slot="context-menu-content"],
+		[data-slot="menu-content"],
 		[data-slot="popover-content"],
-		[data-slot="combobox-content"],
+		[data-slot="select-content"],
 		[data-slot="dialog-content"]
-	):where([data-closed]) {
+	):where([data-ending-style]) {
 	--tw-animation-duration: var(--nv-dur-card-exit);
 	--tw-ease: var(--nv-ease-emphasized-accelerate);
 	--tw-exit-scale: 1;
@@ -344,6 +340,52 @@
 	color: var(--text-shimmer-base);
 }
 
+/* Toasts stack behind the newest, and spread out under the pointer or the keyboard. */
+[data-slot="toast-region"] {
+	block-size: var(--toast-front-height);
+
+	&[data-expanded] {
+		block-size: calc(var(--toast-stack-height) + (var(--toast-count) - 1) * 0.5rem);
+	}
+}
+
+[data-slot="toast"] {
+	--toast-y: calc(var(--toast-index) * 0.75rem);
+
+	position: absolute;
+	inset: 0 0 auto;
+	z-index: calc(100 - var(--toast-index));
+	overflow: hidden;
+	block-size: var(--toast-height);
+	translate: var(--toast-swipe-x, 0) calc(var(--toast-y) + var(--toast-swipe-y, 0px));
+	scale: calc(1 - var(--toast-index) * 0.05);
+	transform-origin: bottom;
+	transition: translate 200ms, scale 200ms, opacity 200ms, block-size 200ms;
+	transition-timing-function: ease-out;
+
+	&:not([data-front], [data-expanded]) {
+		block-size: var(--toast-front-height);
+	}
+
+	&[data-expanded] {
+		--toast-y: calc(var(--toast-offset) + var(--toast-index) * 0.5rem);
+
+		scale: 1;
+	}
+
+	&[data-starting-style] {
+		--toast-y: -1rem;
+	}
+
+	&:is([data-starting-style], [data-ending-style]) {
+		opacity: 0;
+	}
+
+	&[data-swiping] {
+		transition: none;
+	}
+}
+
 @media (prefers-reduced-motion: reduce) {
 	:root {
 		--nv-offset-rise: 0px;
@@ -360,6 +402,10 @@
 		animation: none;
 		opacity: 1;
 	}
+
+	[data-slot="toast"] {
+		transition-property: opacity;
+	}
 }
 
 /* High contrast draws no shadow, so what a shadow sets apart is outlined; focus keeps its own. */
@@ -369,8 +415,7 @@
 			[class*="shadow-popover"],
 			[class*="shadow-modal"],
 			[class*="shadow-composer"],
-			[class*="shadow-button"],
-			.ace-toaster [data-sonner-toast]
+			[class*="shadow-button"]
 		):not(:focus-visible) {
 		outline: 1px solid;
 		outline-offset: -1px;

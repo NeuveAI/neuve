@@ -3,6 +3,7 @@
 // read-only before then: on the work log always, and by its address once the channel's builds are known.
 import { afterEach, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { pageGlobals } from "./page-globals";
 
 import type { Build } from "@ace/channel/protocol";
 
@@ -20,10 +21,8 @@ Object.assign(globalThis, {
 	matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
 });
 Object.assign(window, { matchMedia: globalThis.matchMedia });
-for (const name of ["customElements", "HTMLElement", "CSSStyleSheet", "ShadowRoot", "DocumentFragment", "HTMLTextAreaElement", "Element", "Node", "Text", "Range", "NodeFilter", "Event", "MutationObserver"]) {
-	Object.assign(globalThis, { [name]: window[name as keyof typeof window] });
-}
-Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+pageGlobals(window);
+Object.assign(globalThis, { customElements: window.customElements, IS_REACT_ACT_ENVIRONMENT: true });
 
 // A host whose watches never load, as while a chat opens or after its watch failed.
 mock.module("../src/host", () => ({

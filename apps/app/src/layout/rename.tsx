@@ -12,7 +12,6 @@ import {
 import { useLocalAtom } from "@ace/ui/local-atom";
 
 type Props = {
-	open: boolean;
 	name: string;
 	title?: string;
 	label?: string;
@@ -26,7 +25,6 @@ type Props = {
 
 export function Rename(
 	{
-		open,
 		name,
 		title = "Rename tab",
 		label = "Tab name",
@@ -43,7 +41,6 @@ export function Rename(
 	const [error, setError] = useLocalAtom(() => "");
 
 	useEffect(() => {
-		if (!open) return;
 		const frame = requestAnimationFrame(() => {
 			const node = input.current;
 			if (!node) return;
@@ -52,7 +49,7 @@ export function Rename(
 			node.select();
 		});
 		return () => cancelAnimationFrame(frame);
-	}, [open, name]);
+	}, [name]);
 
 	async function save(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
@@ -69,7 +66,7 @@ export function Rename(
 	}
 
 	return (
-		<Dialog open={open} onOpenChange={next => (next || busy ? undefined : onCancel())}>
+		<Dialog open onOpenChange={next => (next || busy ? undefined : onCancel())}>
 			<DialogContent className="gap-3 sm:max-w-80" showCloseButton={false}>
 				<form className="flex flex-col gap-3" onSubmit={save}>
 					<DialogHeader>

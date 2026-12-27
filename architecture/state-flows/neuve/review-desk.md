@@ -153,6 +153,7 @@ stateDiagram-v2
 | The review delivery stops a unit offers are the ones it has content for. A stop not offered cannot be picked | Disabled choices on the dial | [`delivery-stops.test.ts`]: "a unit with only Facts offers Facts alone"; [`delivery-dial.test.ts`]: "stops not offered are disabled radios; offered ones are not" | `deliveryStopsOf` in [`projection.ts`] |
 | On human-required work at the guided stop, the dock offers the suggested review and the person sends it as their own | "… suggested by the harness, sent by you" | **None today** for sending it. [`section-verdicts.test.ts`]: "a section the desk marks undecided gets no suggestion, even when one is written for it" covers what is suggested | `DockSuggestedRest` in [`decision-dock.tsx`] |
 | A comment set aside is kept as a draft until the page is left | A "Draft" pin | [The Chrome test](../../../apps/neuve-web/apps/web/browser/open-pages.test.ts) chooses a file in Find, types a letter and reopens the draft with its original text | `parkedDraftsAtom` in [`atoms.ts`] |
+| End and Home reach the exact end and top of the desk, and a landing on a line far away jumps to it. The desk stays there while lines are drawn and change the page's height. It lets go at the next key, press, wheel or touch, and when the page scrolls with no change in its content, as the browser's find and keyboard focus do | The last line, the first line or the chosen line stays in view | [The Chrome test](../../../apps/neuve-web/apps/web/browser/open-pages.test.ts): "End and Home reach the exact end and top of a change with long wrapped files"; "a briefing's phrase lands on its far line, and Shift+End there keeps the selection" | `holdEdges` in [`review-desk-screen.tsx`]; `scrollToLine` in [`diff-surface.tsx`]; `scrollToElement` in [`Virtualizer.ts`] |
 | A file marked viewed folds, and the mark is kept in the browser only | "Viewed" | **None today** for the fold and for where the mark is kept. [`landing.test.ts`]: "marks and unmarks" covers switching the mark on and off | `viewedFilesAtom` and `nextViewedFiles` in [`landing.ts`] |
 | The feedback controls show only when the person turns feedback on in Settings. The server takes feedback either way. The browser cannot send the harness's own grade | The feedback controls | **None today** for the setting. [`feedback-grade.test.ts`]: "the browser cannot send the harness's grade: the command's schema refuses it" | `feedbackSettingAtom` in [`feedback/atoms.ts`]; `sendFeedback` in [`feedback.ts`] |
 
@@ -189,6 +190,9 @@ stateDiagram-v2
 [`recorded-decision.ts`]: ../../../apps/neuve-web/apps/web/src/components/recorded-decision.ts
 [`decision-dock.tsx`]: ../../../apps/neuve-web/packages/ui/src/neuve/review-desk/decision-dock.tsx
 [`atoms.ts`]: ../../../apps/neuve-web/packages/ui/src/neuve/review-desk/atoms.ts
+[`review-desk-screen.tsx`]: ../../../apps/neuve-web/packages/ui/src/neuve/review-desk/review-desk-screen.tsx
+[`diff-surface.tsx`]: ../../../apps/neuve-web/packages/ui/src/neuve/review-desk/diff-surface.tsx
+[`Virtualizer.ts`]: ../../../packages/diffs/src/components/Virtualizer.ts
 [`diff-model.ts`]: ../../../apps/neuve-web/packages/ui/src/neuve/review-desk/diff-model.ts
 [`context-margin.tsx`]: ../../../apps/neuve-web/packages/ui/src/neuve/review-desk/context-margin.tsx
 [`unit-rail.tsx`]: ../../../apps/neuve-web/packages/ui/src/neuve/review-desk/unit-rail.tsx

@@ -3,6 +3,7 @@
 // same model comes from two, or a person can't tell which one an agent runs on.
 import { afterEach, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { pageGlobals } from "./page-globals";
 
 import type { Chat, ModelOption } from "@ace/channel/protocol";
 import type { AgentLineView } from "@ace/ui";
@@ -20,10 +21,8 @@ Object.assign(globalThis, {
 	matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
 });
 Object.assign(window, { matchMedia: globalThis.matchMedia });
-for (const name of ["customElements", "HTMLElement", "CSSStyleSheet", "ShadowRoot", "DocumentFragment", "HTMLTextAreaElement", "Element", "Node", "Text", "Range", "NodeFilter", "Event", "MutationObserver"]) {
-	Object.assign(globalThis, { [name]: window[name as keyof typeof window] });
-}
-Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+pageGlobals(window);
+Object.assign(globalThis, { customElements: window.customElements, IS_REACT_ACT_ENVIRONMENT: true });
 
 const MODELS: ModelOption[] = [
 	{ provider: "work", modelId: "m", efforts: ["low", "high"] },
@@ -76,6 +75,8 @@ async function line(user: string, chat: Partial<Chat>) {
 	);
 	// The channel's list of models arrives after the first render.
 	await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+	// A picker's form field holds its value, out of sight and out of the accessibility tree.
+	element.querySelector("textarea[aria-hidden=true]")?.remove();
 	return {
 		text: element.textContent,
 		buttons: [...element.querySelectorAll("button")].map((button) => button.getAttribute("aria-label") || button.textContent),

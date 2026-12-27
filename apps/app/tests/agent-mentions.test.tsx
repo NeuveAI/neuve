@@ -3,6 +3,7 @@
 // mentioned, a pasted or quoted "@reviewer" would look like it reached the reviewer, or reach it.
 import { afterEach, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { pageGlobals } from "./page-globals";
 
 import type { Build, Request } from "@ace/channel/protocol";
 import type { Event } from "@ace/ui";
@@ -23,9 +24,8 @@ Object.assign(globalThis, {
 	matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
 });
 Object.assign(window, { matchMedia: globalThis.matchMedia });
-for (const name of ["customElements", "HTMLElement", "CSSStyleSheet", "ShadowRoot", "DocumentFragment", "HTMLTextAreaElement", "Element", "Node", "Text", "Range", "NodeFilter", "Event", "KeyboardEvent", "MutationObserver", "DOMRect"]) {
-	Object.assign(globalThis, { [name]: window[name as keyof typeof window] });
-}
+pageGlobals(window);
+Object.assign(globalThis, { customElements: window.customElements });
 const empty = () => Object.assign([], { item: () => null });
 Object.assign(window.Range.prototype, { getClientRects: empty, getBoundingClientRect: () => new window.DOMRect() });
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });

@@ -95,21 +95,6 @@
 	scrollbar-width: thin;
 }
 
-.ace-toaster [data-sonner-toast][data-styled="true"] {
-	background: var(--popover);
-	border-color: transparent;
-	border-radius: var(--radius-xl);
-	box-shadow: var(--shadow-popover);
-	color: var(--popover-foreground);
-}
-
-.ace-toaster [data-sonner-toast][data-styled="true"] [data-close-button] {
-	background: var(--popover);
-	border-color: transparent;
-	box-shadow: var(--shadow-surface);
-	color: var(--popover-foreground);
-}
-
 @source "../**/*.{ts,tsx}";
 
 :root {
@@ -135,6 +120,8 @@
 
 	/* The least height of a field, a select or a menu row on a touch screen. */
 	--spacing-touch: 2.75rem;
+	/* The title bar across the top of a page or channel. */
+	--spacing-bar: 2rem;
 
 	--text-*: initial;
 	--text-2xs: 0.6875rem;

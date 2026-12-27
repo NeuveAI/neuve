@@ -4,6 +4,7 @@
 // against a stand-in service that refuses every other request.
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { pageGlobals } from "./page-globals";
 
 import { unavailableBuildReason } from "@ace/channel/protocol";
 import type { Listing } from "@ace/host/protocol";
@@ -37,10 +38,8 @@ class Resize extends Observer {
 		setTimeout(() => this.notify([{ target, contentRect: { width: 800, height: 600 } }]));
 	}
 }
-for (const name of ["HTMLElement", "HTMLInputElement", "HTMLTextAreaElement", "HTMLIFrameElement", "SVGElement", "Element", "Node", "NodeFilter", "Text", "Range", "Selection", "Event", "CustomEvent", "MutationObserver", "DocumentFragment", "ShadowRoot", "DOMParser", "customElements", "KeyboardEvent", "MouseEvent", "FocusEvent", "InputEvent", "CSSStyleSheet", "AbortController", "AbortSignal", "localStorage", "sessionStorage", "history", "document", "navigator"]) {
-	const value = window[name as keyof typeof window];
-	if (value !== undefined) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
-}
+pageGlobals(window);
+Object.assign(globalThis, { customElements: window.customElements, localStorage: window.localStorage, sessionStorage: window.sessionStorage, history: window.history, document: window.document, navigator: window.navigator });
 Object.assign(globalThis, {
 	window,
 	location: address,
@@ -231,6 +230,7 @@ mock.module("react-dom/client", () => ({ createRoot: (element: Element) => root 
 const { enter, githubPicture, signInUrl, signedOut, unnamed } = await import("../src/hosted");
 expect(await enter(leave)).toBe(true);
 window.history.replaceState(null, "", `/?channel=${LINKED}#token=${"a".repeat(64)}`);
+const { toast } = await import("@ace/ui");
 const { App } = await import("../src/app");
 const { host, refused } = await import("../src/host");
 const { SignIn } = await import("../src/sign-in");
@@ -281,6 +281,7 @@ async function load(path: string) {
 	if (host.status === "open") act(() => sockets.at(-1)!.push({ channels }));
 }
 async function close() {
+	await act(async () => void toast.dismiss());
 	await act(async () => root?.unmount());
 	root = undefined;
 	document.body.replaceChildren();
@@ -851,8 +852,7 @@ test("a person's draft is back when they load the page again, and gone once it i
 	await until(() => !button("Send")!.hasAttribute("disabled"));
 	await act(async () => button("Send")!.click());
 	await until(() => sent("ask"));
-	await settle();
-	expect(Object.keys(window.localStorage).filter((key) => key.startsWith("ace:draft:"))).toEqual([]);
+	await until(() => !Object.keys(window.localStorage).some((key) => key.startsWith("ace:draft:")));
 	expect((await visit(ana, path)).textContent).not.toContain("ana's words");
 });
 
@@ -1600,7 +1600,7 @@ test("a connection lost while asking the agent is told as that, not as a missing
 	// The refusal stays until the agent is asked again.
 	expect(document.body.textContent).toContain("Could not invoke agent");
 	await act(async () => button("Send")!.click());
-	await until(() => sent("ask") && !document.body.textContent!.includes("Could not invoke agent"));
+	await until(() => sent("ask") && !document.querySelector("[data-slot=toast]"));
 });
 
 test("someone the service no longer names goes by a neutral label, never an ID or a stranger's picture", async () => {
@@ -1738,10 +1738,11 @@ test.each([["unseen", false], ["seen on coming back to the page", true]])("a pic
 	expect(editor.textContent).toContain("add the export");
 	// The options are asked for again, and the pick stays until the person makes another.
 	expect(asked.at(-1)!.op).toBe("models");
+	await until(() => button(`${label(PRIMARY)} (earlier setup)`));
 	await act(async () => button(`${label(PRIMARY)} (earlier setup)`)!.click());
-	await until(() => document.querySelector("[role=option]"));
+	await until(() => document.querySelector("[data-open] [role=option]"));
 	asked = [];
-	await act(async () => [...document.querySelectorAll<HTMLElement>("[role=option]")].find((option) => option.textContent === label(SECONDARY))!.click());
+	await act(async () => [...document.querySelectorAll<HTMLElement>("[data-open] [role=option]")].find((option) => option.textContent === label(SECONDARY))!.click());
 	await until(() => button(label(SECONDARY)));
 	await submit();
 	await until(() => sent("ask"));
@@ -1818,9 +1819,9 @@ async function reopen() {
 const shown = () => document.querySelector("button[role=combobox]")?.textContent;
 async function choose(name: string) {
 	await act(async () => document.querySelector<HTMLElement>("button[role=combobox]")!.click());
-	await until(() => document.querySelector("[role=option]"));
-	await act(async () => [...document.querySelectorAll<HTMLElement>("[role=option]")].find((option) => option.textContent === name)!.click());
-	await until(() => shown() === name && !document.querySelector("[role=option]"));
+	await until(() => document.querySelector("[data-open] [role=option]"));
+	await act(async () => [...document.querySelectorAll<HTMLElement>("[data-open] [role=option]")].find((option) => option.textContent === name)!.click());
+	await until(() => shown() === name && !document.querySelector("[data-open] [role=option]"));
 }
 async function sendDraft() {
 	await until(() => !button("Send")!.hasAttribute("disabled"));
@@ -1855,7 +1856,7 @@ test.each(["another choice", "Automatic"])("a draft whose model the team withdre
 	expect(document.querySelector(".ProseMirror")!.textContent).toContain("add the export");
 	expect(await sendDraft()).toEqual(choice === "Automatic" ? undefined : named(SECONDARY));
 	expect(sent("ask")!.request!.text).toContain("add the export");
-	expect(window.localStorage.getItem(DRAFT)).toBeNull();
+	await until(() => window.localStorage.getItem(DRAFT) === null);
 });
 
 test("a draft keeps its model when another tab changes the start for new channels", async () => {
@@ -2033,9 +2034,9 @@ async function tab(first?: typeof models) {
 		},
 		async choose(name: string) {
 			await act(async () => picker()!.click());
-			await until(() => document.querySelector("[role=option]"));
-			await act(async () => [...document.querySelectorAll<HTMLElement>("[role=option]")].find((option) => option.textContent === name)!.click());
-			await until(() => picker()!.textContent === name && !document.querySelector("[role=option]"));
+			await until(() => document.querySelector("[data-open] [role=option]"));
+			await act(async () => [...document.querySelectorAll<HTMLElement>("[data-open] [role=option]")].find((option) => option.textContent === name)!.click());
+			await until(() => picker()!.textContent === name && !document.querySelector("[data-open] [role=option]"));
 		},
 		close: () => act(async () => page.unmount()),
 	};
@@ -2097,7 +2098,7 @@ test("the dashboard says who reads a new channel and lists the team's one model"
 	await until(() => document.body.textContent!.includes("Your team can read new channels"));
 	expect(document.body.textContent).toContain(`Agents run on ${HOST} with the team's model account.`);
 	await until(() => button("Automatic"));
-	const options = () => [...document.querySelectorAll<HTMLElement>("[role=option]")];
+	const options = () => [...document.querySelectorAll<HTMLElement>("[data-open] [role=option]")];
 	await act(async () => button("Automatic")!.click());
 	await until(() => options().length);
 	expect(options().map((option) => option.textContent)).toEqual(["Automatic", "claude-opus-5-6"]);

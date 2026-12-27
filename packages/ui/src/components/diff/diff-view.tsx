@@ -5,7 +5,6 @@ import { atom, type PrimitiveAtom, useAtom } from "jotai";
 import { cn } from "../../lib/utils";
 import { diffOptions, parseDiff } from "../../lib/highlighter";
 import { Button } from "../../ui/button";
-import { TooltipProvider } from "../../ui/tooltip";
 
 import { NumberedSource } from "../code/numbered-source";
 import { FileTree } from "../file-tree/file-tree";
@@ -533,48 +532,46 @@ function DiffViewContent(props: DiffViewProps & { kept: Kept }) {
 						))}
 					</div>
 				</div>
-				<TooltipProvider>
-					<div className="flex shrink-0 items-center gap-1.5">
-						{actions?.map((action) => (
-							<GitActionButton key={action.label} action={action} variant="outline" />
-						))}
-						<PrAction
-							pr={pr}
-							creatingPr={creatingPr}
-							onCreatePr={onCreatePr}
-							onCreateDraftPr={onCreateDraftPr}
-						/>
-						<ToolButton
-							label={view === "unified" ? "Switch to split diff" : "Switch to unified diff"}
-							pressed={view === "split"}
-							onClick={toggleMode}
-						>
-							{view === "unified"
-								? <IconSplitView aria-hidden />
-								: <IconRows aria-hidden />}
-						</ToolButton>
-						{expandable.length
-							? (
-								<ToolButton
-									label={allExpanded ? "Collapse all diffs" : "Expand all diffs"}
-									pressed={allExpanded}
-									onClick={toggleAll}
-								>
-									{allExpanded
-										? <IconCollapseVertical aria-hidden />
-										: <IconExpandVertical aria-hidden />}
-								</ToolButton>
-							)
-							: null}
-						<ToolButton
-							label={treeOpen ? "Hide file tree" : "Show file tree"}
-							pressed={treeOpen}
-							onClick={() => setTreeOpen(open => !open)}
-						>
-							<IconListTree aria-hidden />
-						</ToolButton>
-					</div>
-				</TooltipProvider>
+				<div className="flex shrink-0 items-center gap-1.5">
+					{actions?.map((action) => (
+						<GitActionButton key={action.label} action={action} variant="outline" />
+					))}
+					<PrAction
+						pr={pr}
+						creatingPr={creatingPr}
+						onCreatePr={onCreatePr}
+						onCreateDraftPr={onCreateDraftPr}
+					/>
+					<ToolButton
+						label={view === "unified" ? "Switch to split diff" : "Switch to unified diff"}
+						pressed={view === "split"}
+						onClick={toggleMode}
+					>
+						{view === "unified"
+							? <IconSplitView aria-hidden />
+							: <IconRows aria-hidden />}
+					</ToolButton>
+					{expandable.length
+						? (
+							<ToolButton
+								label={allExpanded ? "Collapse all diffs" : "Expand all diffs"}
+								pressed={allExpanded}
+								onClick={toggleAll}
+							>
+								{allExpanded
+									? <IconCollapseVertical aria-hidden />
+									: <IconExpandVertical aria-hidden />}
+							</ToolButton>
+						)
+						: null}
+					<ToolButton
+						label={treeOpen ? "Hide file tree" : "Show file tree"}
+						pressed={treeOpen}
+						onClick={() => setTreeOpen(open => !open)}
+					>
+						<IconListTree aria-hidden />
+					</ToolButton>
+				</div>
 			</header>
 
 			<div

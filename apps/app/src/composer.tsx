@@ -374,7 +374,7 @@ export function Composer(
 			toast.error(invoke ? "Could not invoke agent" : "Could not send message", {
 				...(invoke ? refusal(channel.id, id) : {}),
 				description: agentError(message),
-				...(keys ? { action: { label: "Providers", onClick: onProviders } } : {}),
+				...(keys ? { action: { label: "Providers", onAction: onProviders } } : {}),
 			});
 		} finally {
 			sending.current = false;

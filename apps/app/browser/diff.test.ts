@@ -104,6 +104,22 @@ describeAce("Ace's Diff tab", (use, ace) => {
 		expect(await below(page, EDITED[19]!)).toBeWithin(0, 32);
 	}));
 
+	// The tree is outside the diff, so nothing pressed there tells the diff to let go of the file.
+	test.each([["as soon as the page reaches it", false], ["once the page is still", true]])("after choosing a far file, Shift+Tab %s brings the code it focuses into view", (_, still) => use(async (page) => {
+		await openDiff(page);
+		await page.press("button", "Show file tree");
+		await page.press("treeitem", "small-20.ts");
+		await page.wait("the page reaches the file", () => page.tab.evaluate<boolean>(inDiff("scroller.scrollTop > 0")));
+		if (still) await page.rest();
+		const focused = "(document.activeElement.shadowRoot?.activeElement ?? document.activeElement)";
+		do await page.key("Tab", 8);
+		while (!(await page.tab.evaluate<boolean>(inDiff("scroller.contains(document.activeElement)"))));
+		await page.rest();
+		const { above, below } = await page.tab.evaluate<{ above: number; below: number }>(inDiff(`(({ y, bottom: end }) => ({ above: end - top, below: bottom - y }))(${focused}.getBoundingClientRect())`));
+		expect(above, "The focused code isn't above the pane").toBeGreaterThan(0);
+		expect(below, "The focused code isn't below the pane").toBeGreaterThan(0);
+	})());
+
 	test("drawing every file again lays the page out fewer times than there are files", use(async (page) => {
 		await openDiff(page);
 		const { layouts } = await page.cost(() => page.press("button", "Switch to split diff"));

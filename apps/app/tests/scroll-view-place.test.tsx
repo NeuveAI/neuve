@@ -2,6 +2,7 @@
 // where it is on screen, and rows on screen must not be drawn again, or a selection in them is lost.
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { pageGlobals } from "./page-globals";
 
 const dom = new JSDOM("<!doctype html><body></body>", { pretendToBeVisual: true });
 const view = dom.window as unknown as Window & typeof globalThis;
@@ -35,6 +36,7 @@ Object.assign(globalThis, {
 });
 (view.document as unknown as { fonts: { ready: Promise<void> } }).fonts = { ready: Promise.resolve() };
 
+pageGlobals(window);
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { ScrollView } = await import("@ace/ui");
