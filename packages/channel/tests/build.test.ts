@@ -2310,7 +2310,8 @@ test.each(["prune", "purge"] as const)("a landed agent still satisfies new and h
 	expect(await askForPathScope(run, chat, "exports", undefined, ready(), ready())).toMatchObject({ error: false });
 	await until(() => fixture.channel.isIdle());
 	const other = watch.of("builds").at(-1)!.builds[0]!.agents[2]!.chat;
-	expect((await askForPathScope(run, chat, "tests", ["README.md", "exports"])).text).toContain("held");
+	expect((await askForPathScope(run, chat, "tests", ["README.md", "exports"], ready())).text).toContain("held");
+	await until(() => fixture.channel.isIdle());
 	const head = await doors.commit(project, scoped, lane.branch, "README.md", "Ready for tests\n");
 	expect(await land("land-readme")).toMatchObject({ error: false, text: `Landed ${head} on ${plan.branch}.` });
 
