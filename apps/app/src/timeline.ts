@@ -1,8 +1,10 @@
 import { type AgentName, PLAN_COMMENT_TOOL, PLAN_TOOL, type QueuedMessage, type Reactions } from "@ace/channel/protocol";
 import type { Listing, People } from "@ace/host/protocol";
 import type { Event } from "@ace/ui";
+import type { WorkKind } from "@neuve/runtime/approval";
 
 import { AGENT_ALIAS, withAgentMention } from "./agent-mention";
+import { commandLine, filesLine, visible } from "./approval-card";
 import { agentAuthor, agentName, mentionName } from "./build-card";
 import { agentError, hosted, unnamed } from "./hosted";
 import { placement } from "./placement";
@@ -156,6 +158,30 @@ function commentAnswer(tool: Tool) {
 	return typeof text === "string" ? text : undefined;
 }
 
+/** Work a runtime did by itself is stored under one tool name, so its row is named by what it did. */
+function ownWork({ name, args }: Tool): { name: string; summary?: string } | undefined {
+	if (name !== "runtime_work") return;
+	const { kind, input } = (args ?? {}) as { kind?: WorkKind; input?: Record<string, unknown> };
+	const text = (value: unknown) => typeof value === "string" ? value : "";
+	switch (kind) {
+		case "command":
+			return { name: "bash", summary: commandLine(text(input?.command)) };
+		case "file-change": {
+			const changes = Array.isArray(input?.changes) ? input.changes as { path?: unknown }[] : [];
+			return { name: "patch", summary: filesLine(changes.map(({ path }) => text(path))) };
+		}
+		case "web-search":
+			return { name: "web_search", summary: visible(text(input?.query)) };
+		case "tool":
+			return { name: visible(text(input?.tool)) || name, summary: visible(text(input?.server)) };
+	}
+}
+
+/** The name, words and result a call's row shows in place of its own. */
+function shownAs(call: Tool, reviews: ReviewCards): { name: string; summary?: string; result?: string } | undefined {
+	return reviewTool(call, reviews) ?? planTool(call) ?? ownWork(call);
+}
+
 function tool(
 	tool: Tool,
 	busy: boolean,
@@ -166,7 +192,7 @@ function tool(
 ): Event.Message.Content.Tool {
 	const status = tool.result ? (tool.result.error ? "error" : "success") : busy ? "start" : "error";
 	// Neuve's review tools and the plan's writing tool read as one plain line; their state lives in their card.
-	const review = reviewTool(tool, reviews) ?? planTool(tool);
+	const review = shownAs(tool, reviews);
 	return {
 		type: "tool",
 		id: tool.call,
@@ -177,6 +203,8 @@ function tool(
 		status,
 		...(tool.unrun ? { caption: NOT_RUN } : caption ? { caption } : {}),
 		...(recap ? { recap } : {}),
+		...(tool.requests ? { requests: tool.requests } : {}),
+		...(tool.requestOnly ? { requestOnly: true } : {}),
 		...(tool.unrun
 			? { result: { content: `${NOT_RUN}: the run ended while the agent was writing this call.` } }
 			: {}),
@@ -352,7 +380,7 @@ export function toEvents(
 			content.push(answer === undefined ? tool(call, busy, reviews, image, captions[call.call], recaps[call.call]) : text(answer));
 		}
 		for (const call of item.tools) {
-			const name = (reviewTool(call, reviews) ?? planTool(call))?.name ?? call.name;
+			const name = shownAs(call, reviews)?.name ?? call.name;
 			if (call.result?.interrupted) {
 				content.push(
 					text(`The channel restarted while ${name} ran, so it may have partially run.`),

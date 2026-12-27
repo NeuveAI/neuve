@@ -460,8 +460,9 @@ function Asks() {
 		<div className="shrink-0 px-3 pb-3">
 			<Question channel={listing("asks")} chat={2} call={QUESTION} user={USER} mayAnswer requester="Implementer" />
 			<ApprovalCard
-				view={approvalView(fixture(KINDS[0]!), name)}
+				view={approvalView(fixture(KINDS[0]!))}
 				mayAnswer
+				owner={USER}
 				answer={() => {}}
 				requester="Implementer"
 			/>

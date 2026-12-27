@@ -74,6 +74,22 @@ const work: SeedItem[] = [
 			model: [{ role: "toolResult", toolCallId: path, toolName: "edit", content: [], isError: false, timestamp: AT }],
 		},
 	})),
+	// A step that printed more than a window holds, in a row of its own: text parts it from the edits.
+	say([{ type: "text", text: "Now count" }, { type: "toolCall", id: "seq", name: "bash", arguments: { command: "seq 90" } }]),
+	{
+		agent: {
+			kind: "pi.tool-result",
+			data: { diagnostics: [] },
+			model: [{
+				role: "toolResult",
+				toolCallId: "seq",
+				toolName: "bash",
+				content: [{ type: "text", text: Array.from({ length: 90 }, (_, line) => `${line + 1}`).join("\n") }],
+				isError: false,
+				timestamp: AT,
+			}],
+		},
+	},
 	answer("Edited them"),
 ];
 

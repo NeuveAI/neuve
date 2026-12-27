@@ -1,3 +1,5 @@
+import "./canvas";
+
 import { expect, test } from "bun:test";
 
 import { schema } from "../src/components/rich-text/schema";
@@ -48,15 +50,6 @@ const draft = (text: string) => {
 // agent when the person sends it again.
 test("a draft rebuilt from text gets back people's mentions and none of an agent's", () => {
 	expect(draft("@reviewer hold it, @vivienne")).toEqual(["vivienne"]);
-});
-
-// The parser measures words to lay them out; any width does for which nodes it makes.
-Object.assign(globalThis, {
-	OffscreenCanvas: class {
-		getContext() {
-			return { font: "", measureText: (text: string) => ({ width: text.length }) };
-		}
-	},
 });
 
 const drawn = (named?: string[]) =>
