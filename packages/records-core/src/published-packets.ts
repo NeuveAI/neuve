@@ -1948,17 +1948,15 @@ const unavailable = (ref: string) =>
     { _tag: "Unavailable" as const },
   );
 
-type PublicationTime = { seq: number; recordedAt: string };
 type TemporaryProof = {
   eventId: string;
   artefactHash: string;
-  capturedAt: string;
-  restoredAfterSeq: number | null;
+  restoredAfterSeq: number;
 };
 
 /** Match the reader's plain IDs against actual proof records, including decisions carried from an earlier review. */
 const citedProofs = (
-  published: ReadonlyMap<string, PublicationTime>,
+  published: ReadonlyMap<string, number>,
   temporary: ReadonlyMap<string, TemporaryProof>,
 ) =>
   Effect.gen(function* () {
@@ -1986,16 +1984,12 @@ const citedProofs = (
         (hash) => blobJson(hash, "unit sections"),
       );
       for (const event of events) {
-        const packet = published.get(event.id)!;
+        const publishedAtSeq = published.get(event.id)!;
         const cite = (references: ReadonlyArray<string>) => {
           for (const id of references) {
             const proof = temporary.get(id);
-            if (!proof) continue;
-            const available =
-              proof.restoredAfterSeq === null
-                ? proof.capturedAt <= packet.recordedAt
-                : proof.restoredAfterSeq < packet.seq;
-            if (available) cited.set(id, proof.artefactHash);
+            if (proof && proof.restoredAfterSeq < publishedAtSeq)
+              cited.set(id, proof.artefactHash);
           }
         };
         if (event.kind === "delivery.recorded@1") {
@@ -2046,12 +2040,11 @@ const publishedProof = ({
 }) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
-    const manifests = yield* sql<
-      PublicationTime & {
-        hash: string;
-        added: number | null;
-      }
-    >`SELECT seq, recorded_at, substr(json_extract(envelope, '$.refs[0].ref'), length('blob:') + 1) AS hash,
+    const manifests = yield* sql<{
+      seq: number;
+      hash: string;
+      added: number | null;
+    }>`SELECT seq, substr(json_extract(envelope, '$.refs[0].ref'), length('blob:') + 1) AS hash,
        json_extract(envelope, '$.payload.added.batches') AS added
     FROM events WHERE ${sql.unsafe(UNCHECKED_PACKETS)} ${packetId ? sql`AND id = ${packetId}` : sql``} ORDER BY seq`;
     const checked = {
@@ -2060,13 +2053,14 @@ const publishedProof = ({
       cited: new Map<string, string>(),
     };
     if (!manifests.length) return checked;
+    // CROSS JOIN starts with proof records so publication never scans every raw capture.
     const temporary =
-      yield* sql<TemporaryProof>`SELECT p.event_id, p.artefact_hash, b.captured_at, b.restored_after_seq
+      yield* sql<TemporaryProof>`SELECT p.event_id, p.artefact_hash, b.restored_after_seq
     FROM projection_proofs p
-    JOIN blobs b ON b.hash = p.artefact_hash WHERE b.retention = 'raw-capture' AND b.pruned_at IS NULL
+    CROSS JOIN blobs b ON b.hash = p.artefact_hash WHERE b.retention = 'raw-capture' AND b.pruned_at IS NULL
       ${previewBefore ? sql`AND b.captured_at < ${previewBefore}` : sql``}`;
     if (!temporary.length) return checked;
-    const published = new Map<string, PublicationTime>();
+    const published = new Map<string, number>();
     for (const page of Arr.chunksOf(manifests, 64)) {
       const reads = yield* readEach(
         page.map((p) => p.hash),
@@ -2081,7 +2075,7 @@ const publishedProof = ({
         for (const entry of batches.slice(
           added == null ? 0 : batches.length - added,
         ))
-          for (const id of batchEventIds(entry)) published.set(id, packet);
+          for (const id of batchEventIds(entry)) published.set(id, packet.seq);
       }
     }
     const result = yield* citedProofs(

@@ -230,7 +230,10 @@ test.each(["before", "after", "on retry before"] as const)(
           yield* Log.append([yield* testProof(mintUlid())]);
         if (order === "on retry before")
           yield* Log.append([yield* testProof(fixture.namedProof)]);
-        yield* Log.append(fixture.all);
+        const first = fixture.all.findIndex(
+          (e) => e.id === fixture.events.first.id,
+        );
+        yield* Log.append(fixture.all.slice(0, first + 1));
         if (order !== "before")
           yield* Log.append([yield* testProof(mintUlid())]);
         yield* TestClock.setTime(start + 63 * day);

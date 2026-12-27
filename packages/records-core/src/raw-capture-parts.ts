@@ -57,7 +57,8 @@ export const proofRetentionMigration = Effect.gen(function* () {
   yield* sql`CREATE INDEX IF NOT EXISTS projection_proofs_artefact ON projection_proofs(artefact_hash)`;
   // A restore can come from any compatible writer and need not append an event. SQLite orders
   // it against publications in the same write transaction, even when their timestamps tie.
-  yield* sql`ALTER TABLE blobs ADD COLUMN restored_after_seq INTEGER`;
+  // Zero keeps existing citations when an older store has no restoration order.
+  yield* sql`ALTER TABLE blobs ADD COLUMN restored_after_seq INTEGER NOT NULL DEFAULT 0`;
   yield* sql`CREATE TRIGGER blobs_restored AFTER UPDATE OF pruned_at ON blobs
     WHEN OLD.pruned_at IS NOT NULL AND NEW.pruned_at IS NULL
     BEGIN UPDATE blobs SET restored_after_seq = (SELECT coalesce(max(seq), 0) FROM events)
