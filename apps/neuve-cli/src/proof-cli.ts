@@ -157,6 +157,8 @@ const delivery = (
         ? []
         : yield* Conditions.attachedOnBranch(branch);
     const check = Proofs.currencyChecker({ repository, headOid });
+    const conditionIds = conditions.map((condition) => condition.conditionId);
+    const noCandidate = new Set(conditionIds);
     const rows = [];
     for (const proof of proofs.records) {
       const { scopeItem, text } = proof.requirement;
@@ -171,6 +173,7 @@ const delivery = (
           },
         ),
       );
+      for (const match of matches) noCandidate.delete(match.conditionId);
       const attached = attachments
         .filter((a) => a.conditionId === scopeItem)
         .map((a) => a.path);
@@ -196,14 +199,11 @@ const delivery = (
         })(),
       });
     }
-    const conditionIds = conditions.map((condition) => condition.conditionId);
     return {
       branch,
       caller,
       conditionIds,
-      noCandidate: conditionIds.filter(
-        (id) => !rows.some((row) => row.matches.includes(id)),
-      ),
+      noCandidate: [...noCandidate],
       rows,
     };
   });
