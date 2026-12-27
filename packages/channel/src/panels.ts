@@ -3,6 +3,7 @@ import { defineDoc, defineExtension, defineTool, type ToolExecutionResult, type 
 import type { JSONType } from "zod";
 import { applyChange, interfaceChanges, stateOps, type Panel, type RequestedChange } from "./panel-change";
 import { CANVAS_MOVED_ON, CANVAS_TOOL } from "./protocol";
+import { isAgent } from "./room";
 
 declare const crypto: { randomUUID(): string };
 
@@ -30,9 +31,13 @@ type Change = RequestedChange & { text: string };
 /** Record the change and return true if at least one operation applied. */
 export function changePanel(panel: Panel | undefined, by: string, id: string, request: Change) {
 	if (!panel) throw new Error(unknownCanvas);
+	const { text, undoes } = request;
+	if (undoes !== undefined) {
+		const target = panel.changes.find(change => change.id === undoes);
+		if (!target || (target.by !== by && !isAgent(target.by))) return false;
+	}
 	const applied = applyChange(panel, request);
 	if (!applied.ops.length) return false;
-	const { text, undoes } = request;
 	panel.changes.push({ id, by, at: Date.now(), text, ops: applied.ops, ...(undoes === undefined ? {} : { undoes }) });
 	panel.source = applied.source;
 	panel.state = applied.state;

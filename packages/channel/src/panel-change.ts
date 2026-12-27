@@ -89,15 +89,18 @@ export function inverse(change: PanelChange): RequestedOp[] {
 	}));
 }
 
-/** Exclude each undo and the change it cancels when both are in this history. */
+/** Keep later writes that still stand. An undo cancels only the paths it actually restored. */
 function standing(changes: PanelChange[]) {
-	const undone = new Set<string>();
-	return changes.toReversed().filter(({ id, undoes }) => {
-		if (undone.has(id)) return false;
-		if (undoes === undefined || !changes.some(change => change.id === undoes)) return true;
-		undone.add(undoes);
-		return false;
-	});
+	const undone = new Map<string, PanelOp[]>(changes.map(({ id }) => [id, []]));
+	const active: PanelOp[] = [];
+	for (const { id, undoes, ops } of changes.toReversed()) {
+		const cancelled = undone.get(id)!;
+		const target = undoes === undefined ? active : undone.get(undoes) ?? active;
+		for (const op of ops) {
+			if (!cancelled.some(undo => equal(undo.path, op.path))) target.push(op);
+		}
+	}
+	return active;
 }
 
 /** Apply the requested operations or undo a recorded change. A missing change applies nothing. */
@@ -105,7 +108,7 @@ export function applyChange(panel: Panel, { ops, undoes }: RequestedChange) {
 	if (undoes === undefined) return applyOps(panel, ops ?? []);
 	const index = panel.changes.findIndex(change => change.id === undoes);
 	if (index < 0) return applyOps(panel, []);
-	const later = standing(panel.changes.slice(index + 1)).flatMap(change => change.ops);
+	const later = standing(panel.changes.slice(index + 1));
 	return applyOps(panel, inverse(panel.changes[index]!).filter(({ path }) =>
 		!later.some(({ path: other }) => path.every((key, i) => i >= other.length || key === other[i])),
 	));

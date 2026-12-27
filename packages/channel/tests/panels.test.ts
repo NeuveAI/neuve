@@ -113,6 +113,52 @@ test("undo restores the original floor after Jo undoes the intervening change", 
 	await watch.stop();
 });
 
+function limits(floor: number, cap?: number) {
+	const ops = [{ path: ["state", "floor"], now: floor }];
+	if (cap !== undefined) ops.push({ path: ["state", "cap"], now: cap });
+	return ops;
+}
+
+test("the channel refuses Undo of Jo's edit but accepts going back", async () => {
+	const { watch, change } = await open();
+	await change("jo", "raise", limits(24));
+	expect(await change(OWNER, "undo", "raise")).toEqual({ recorded: false });
+	await change(OWNER, "back", limits(12));
+	const { panel } = await watch.until("panel", event => event.panel.changes.length === 2);
+	expect(panel.changes.map(item => item.id)).toEqual(["raise", "back"]);
+	expect(panel.state).toEqual(canvas.state);
+	await watch.stop();
+});
+
+test("undo keeps Jo's floor when Jo undid only the caps", async () => {
+	const { watch, change } = await open();
+	await change(OWNER, "raise", limits(24));
+	await change("jo", "low", limits(16, 40));
+	await change("jo", "high", limits(24, 48));
+	await change(OWNER, "higher", limits(32));
+	await change("jo", "undo-high", "high");
+	await change("jo", "undo-low", "low");
+	await change(OWNER, "undo-higher", "higher");
+	expect(await change(OWNER, "undo-raise", "raise")).toEqual({ recorded: false });
+	const { panel } = await watch.until("panel", event => event.panel.changes.length === 7);
+	expect(panel.state).toEqual({ ...canvas.state, floor: 24 });
+	await watch.stop();
+});
+
+test("Jo can undo the floor when only the cap was redone", async () => {
+	const { watch, change } = await open();
+	await change("jo", "raise", limits(24));
+	await change(OWNER, "both", limits(16, 40));
+	await change(OWNER, "undo-both", "both");
+	await change("jo", "higher", limits(32));
+	await change(OWNER, "redo", "undo-both");
+	await change("jo", "undo-higher", "higher");
+	expect(await change("jo", "undo-raise", "raise")).toEqual({ recorded: true });
+	const { panel } = await watch.until("panel", event => event.panel.changes.length === 7);
+	expect(panel.state).toEqual({ ...canvas.state, cap: 40 });
+	await watch.stop();
+});
+
 // Why: A second window can redo its missed undo if only the current value is checked.
 test("a second window cannot redo its refused undo", async () => {
 	const { watch, change } = await open();
