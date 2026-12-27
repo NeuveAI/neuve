@@ -2,7 +2,7 @@ import { relative } from "node:path";
 
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig, type Plugin } from "vite";
+import { build, defineConfig, type Plugin } from "vite";
 
 // Builds credit the packages and copied code this bundle actually contains (apps/desktop/scripts/notices.ts, scripts/release/ace.ts).
 const modules: Plugin = {
@@ -23,8 +23,33 @@ const modules: Plugin = {
 	},
 };
 
+// A canvas's sandboxed frame has no origin to load modules with, so in dev it gets one classic script, as in a build.
+const canvasFrame: Plugin = {
+	name: "ace-canvas-frame",
+	apply: "serve",
+	configureServer(server) {
+		server.middlewares.use("/canvas-frame.js", (_, response, next) => {
+			build({
+				configFile: false,
+				root: import.meta.dirname,
+				logLevel: "warn",
+				define: { "process.env.NODE_ENV": JSON.stringify("production") },
+				build: {
+					lib: { entry: "src/panels/canvas-frame.ts", formats: ["iife"], name: "CanvasFrame" },
+					write: false,
+				},
+			}).then((result) => {
+				const [built] = [result].flat();
+				if (!built || !("output" in built)) return next();
+				response.setHeader("Content-Type", "text/javascript");
+				response.end(built.output[0].code);
+			}).catch(next);
+		});
+	},
+};
+
 export default defineConfig({
-	plugins: [react(), tailwindcss(), modules],
+	plugins: [react(), tailwindcss(), modules, canvasFrame],
 	server: {
 		host: "127.0.0.1",
 		port: 1111,

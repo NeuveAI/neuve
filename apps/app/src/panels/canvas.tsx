@@ -1,23 +1,8 @@
-import { type Panel, type RequestedChange, type RequestedOp, stateOps } from "@ace/channel/panel-change";
+import { type Panel, type RequestedChange, type RequestedOp, requestedOpsSchema, stateOps } from "@ace/channel/panel-change";
 import { CanvasBar, type CanvasChangeView, CanvasPointer, toast } from "@ace/ui";
 import { useLocalAtom } from "@ace/ui/local-atom";
 import { recordTime } from "@ace/ui/time";
-import { atom, type PrimitiveAtom, useAtom, useSetAtom } from "jotai";
-import { useAtomValueRawSync } from "jotai/react";
-import {
-	type ComponentType,
-	createElement,
-	Fragment,
-	memo,
-	type RefObject,
-	useCallback,
-	useEffect,
-	useId,
-	useLayoutEffect,
-	useMemo,
-	useRef,
-} from "react";
-import { createRoot } from "react-dom/client";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef } from "react";
 
 import { useAgentAvatar } from "../agent-avatar";
 import { agentAuthors } from "../build-card";
@@ -37,36 +22,67 @@ import {
 	usePanel,
 	usePointers,
 	WINDOW,
-	withChanges,
 } from "../panel-state";
 import { panelAuthor } from "../panel-card";
+import type { ToFrame } from "./canvas-frame";
 import { Note } from "./note";
 
 /** How often a resting pointer says it is still there. */
 const RESTING = 3000;
+/** The attributes of the page's root element that carry its theme. */
+const THEME = ["class", "style", "data-theme"];
+const RequestedOpsSchema = requestedOpsSchema();
 
-/** What a canvas's module is given each time it draws. */
-type Drawn = {
-	state: Record<string, unknown>;
-	change: (text: string, ops: RequestedOp[]) => void;
-	preview: (ops: RequestedOp[]) => void;
-};
 type Props = { channel: string; id: string; user: string };
+type Value = RequestedOp["now"];
+type Point = { x: number; y: number };
 
-/** What a canvas's module builds with: React without its state hooks, and atoms for what only one person sees. */
-const TOOLS = {
-	React: { createElement, Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef },
-	atom,
-	useAtom,
-};
+const theme = () => Object.fromEntries(THEME.map((name) => [name, document.documentElement.getAttribute(name)]));
+const tell = (port: MessagePort | undefined, message: ToFrame) => port?.postMessage(message);
 
-async function load(source: string): Promise<ComponentType<Drawn>> {
-	const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
-	try {
-		return (await import(/* @vite-ignore */ url)).default(TOOLS);
-	} finally {
-		URL.revokeObjectURL(url);
+/** The page a canvas's module runs in: the app's styles and the frame's script, with every other load refused. */
+function frameDocument(): string {
+	const page = document.implementation.createHTMLDocument();
+	for (const [name, value] of Object.entries(theme())) {
+		if (value !== null) page.documentElement.setAttribute(name, value);
 	}
+	page.body.className = document.body.className;
+
+	const site = new URL("/", location.href).href;
+	const script = page.createElement("script");
+	// A build emits the script as an asset; the dev server serves it at a fixed path (vite.config.ts).
+	const [frameScript = "/canvas-frame.js"] = import.meta.env.PROD
+		? Object.values(import.meta.glob<string>("./canvas-frame.ts", { query: "?worker&url", import: "default", eager: true }))
+		: [];
+	script.src = new URL(frameScript, location.href).href;
+	const policy = page.createElement("meta");
+	policy.httpEquiv = "Content-Security-Policy";
+	policy.content = `default-src 'none'; script-src ${script.src} blob:; style-src ${site} 'unsafe-inline'`;
+
+	const styles = [...document.querySelectorAll<HTMLElement>('link[rel="stylesheet"], style')].map((element) => {
+		const copy = page.importNode(element, true);
+		// A CORS request from an opaque origin is refused; a plain stylesheet request is not.
+		copy.removeAttribute("crossorigin");
+		return copy;
+	});
+	// Webfonts are refused to an opaque origin, so the frame uses the system fallbacks; last, to win over the app's styles.
+	const fonts = page.createElement("style");
+	fonts.textContent = ":root { --font-sans: system-ui, sans-serif; --font-mono: ui-monospace, monospace; }";
+	page.head.append(policy, ...styles, fonts);
+	page.body.append(script);
+	return `<!doctype html>${page.documentElement.outerHTML}`;
+}
+
+/** Where the frame says each named part is, in its own viewport. */
+function readPoints(value: Value): Map<string, Point> {
+	const points = new Map<string, Point>();
+	if (!Array.isArray(value)) return points;
+	for (const point of value) {
+		if (!isRecord(point)) continue;
+		const { part, x, y } = point;
+		if (typeof part === "string" && typeof x === "number" && typeof y === "number") points.set(part, { x, y });
+	}
+	return points;
 }
 
 /** Shows the change here at once and asks the channel to keep it; a refusal takes it away again. */
@@ -89,129 +105,123 @@ function ask({ channel, id: panel, user }: Props, asked: RequestedChange & { tex
 	);
 }
 
-/** The canvas's own component, drawn with what the channel holds and what this window is trying. */
-function Live({ component: Component, tried, ...props }: Props & { component: ComponentType<Drawn>; tried: PrimitiveAtom<RequestedOp[]> }) {
-	const panel = usePanel(props.channel, props.id)!;
-	const ops = useAtomValueRawSync(tried);
-	const setTried = useSetAtom(tried);
-	const { state } = ops.length ? withChanges(panel, [{ id: "", by: "", at: 0, text: "", ops }]) : panel;
-	return (
-		<Component
-			state={state}
-			preview={(ops) => setTried(stateOps(ops))}
-			change={(text, ops) => {
-				setTried([]);
-				const same = ({ path, now }: RequestedOp) =>
-					!difference(path.reduce<RequestedOp["now"]>((value, key) => isRecord(value) ? value[key] : undefined, panel.state), now).length;
-				if (ops.every(same)) return;
-				ask(props, { text, ops: stateOps(ops) });
-			}}
-		/>
-	);
+/** Tells the other windows which named part of the canvas this window's pointer is on, each time it is called with one. */
+function pointing({ channel, id, user }: Props): (part?: string) => void {
+	let part: string | undefined;
+	let resting: ReturnType<typeof setInterval> | undefined;
+	const send = () =>
+		void host.channel(channel, { op: "panel-pointer", author: user, window: WINDOW, panel: id, ...(part === undefined ? {} : { part }) })
+			.catch(() => {});
+	return (next) => {
+		if (next === part) return;
+		part = next;
+		clearInterval(resting);
+		if (part !== undefined) resting = setInterval(send, RESTING);
+		send();
+	};
 }
 
-/** Draws a canvas's source in a React root of its own, so an error in it ends there until its values next change. */
-function Drawing({ source, state, ...props }: Props & Pick<Panel, "source" | "state">) {
-	const box = useRef<HTMLDivElement>(null);
+type DrawingProps = Props & Pick<Panel, "title" | "source" | "state"> & { name: (author: string) => string };
+
+/**
+ * Runs a canvas's source in a sandboxed frame, with the other windows' pointers over it.
+ * An error in it ends there until its values next change.
+ */
+function Drawing({ channel, id, user, title, source, state, name }: DrawingProps) {
+	const frame = useRef<HTMLIFrameElement>(null);
+	const page = useMemo(frameDocument, []);
+	const [port, setPort] = useLocalAtom<MessagePort | undefined>(() => undefined);
+	const [points, setPoints] = useLocalAtom<Map<string, Point>>(() => new Map());
 	const [error, setError] = useLocalAtom<string | undefined>(() => undefined);
+	// Replaced after each change the frame asks for, which is always answered with the state that holds.
+	const [answer, setAnswer] = useLocalAtom<object>(() => ({}));
 	const stopped = error !== undefined;
-	const { channel, id, user } = props;
+	const others = usePointers(id);
+	const parts = JSON.stringify([...new Set(others.map(([, { part }]) => part))]);
+
+	const hear = useEffectEvent((data: string, point: (part?: string) => void) => {
+		const message: Value = JSON.parse(data);
+		if (!isRecord(message)) return;
+		const { kind, text, part } = message;
+		if (kind === "change") {
+			const ops = RequestedOpsSchema.safeParse(message.ops).data;
+			const same = ({ path, now }: RequestedOp) =>
+				!difference(path.reduce<Value>((value, key) => isRecord(value) ? value[key] : undefined, state), now).length;
+			if (typeof text === "string" && ops && !ops.every(same)) ask({ channel, id, user }, { text, ops: stateOps(ops) });
+			setAnswer({});
+		} else if (kind === "part") {
+			point(typeof part === "string" ? part : undefined);
+		} else if (kind === "points") {
+			setPoints(readPoints(message.points));
+		} else if (kind === "error") {
+			setError(typeof text === "string" ? text : "Unknown error");
+		}
+	});
+
 	useEffect(() => setError(undefined), [state, setError]);
-	useEffect(() => {
-		if (stopped) return;
-		const fail = (cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause));
-		const root = createRoot(box.current!, { onUncaughtError: fail });
-		let open = true;
-		load(source).then(
-			(component) => open && root.render(<Live component={component} tried={atom<RequestedOp[]>([])} channel={channel} id={id} user={user} />),
-			fail,
-		);
-		return () => {
-			open = false;
-			// React refuses to take one root down while it is drawing another.
-			queueMicrotask(() => root.unmount());
+	useLayoutEffect(() => {
+		const element = frame.current;
+		if (!element) return;
+		const point = pointing({ channel, id, user });
+		let opened: MessagePort | undefined;
+		const load = () => {
+			// Only the first load is the page given here; a later one is somewhere the module went.
+			if (opened) return setError("It left its page.");
+			const { port1, port2 } = new MessageChannel();
+			opened = port1;
+			port1.onmessage = ({ data }) => hear(String(data), point);
+			// An opaque origin cannot be named as a target.
+			element.contentWindow?.postMessage(null, "*", [port2]);
+			setPort(port1);
 		};
-	}, [source, channel, id, user, stopped, setError]);
+		element.addEventListener("load", load);
+		return () => {
+			element.removeEventListener("load", load);
+			opened?.close();
+			point();
+		};
+	}, [channel, id, user, stopped, setPort, setError]);
+
+	useEffect(() => {
+		if (!port) return;
+		const send = () => tell(port, { theme: theme() });
+		send();
+		const changes = new MutationObserver(send);
+		changes.observe(document.documentElement, { attributeFilter: THEME });
+		return () => changes.disconnect();
+	}, [port]);
+	useEffect(() => {
+		tell(port, { state });
+	}, [port, state, answer]);
+	useEffect(() => {
+		tell(port, { parts: JSON.parse(parts) });
+	}, [port, parts]);
+	// Last, so the module first draws with its theme and state in place.
+	useEffect(() => {
+		tell(port, { source });
+	}, [port, source]);
+
+	if (stopped) return <Note><span role="alert" className="text-foreground">This canvas stopped: {error}</span></Note>;
 	return (
 		<>
-			<div ref={box} className={stopped ? "hidden" : "min-h-full p-4"} />
-			{stopped && <Note><span role="alert" className="text-foreground">This canvas stopped: {error}</span></Note>}
+			<iframe ref={frame} title={title} sandbox="allow-scripts" srcDoc={page} className="block size-full border-0" />
+			<div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden [container-type:size]">
+				{others.map(([window, { author, part }]) => {
+					const point = points.get(part);
+					return point && (
+						<CanvasPointer
+							key={window}
+							name={name(author)}
+							agent={author.startsWith("agent@")}
+							className="transition-transform duration-200 motion-reduce:transition-none"
+							style={{
+								transform: `translate(clamp(0px, ${point.x}px, 100cqw - 100%), clamp(0px, ${point.y}px, 100cqh - 100%))`,
+							}}
+						/>
+					);
+				})}
+			</div>
 		</>
-	);
-}
-
-/** Tells the other windows which named part of the canvas this window's pointer is on. */
-function usePointing(body: RefObject<HTMLDivElement | null>, { channel, id, user }: Props) {
-	useEffect(() => {
-		const element = body.current!;
-		let part: string | undefined;
-		let resting: ReturnType<typeof setInterval> | undefined;
-		const send = () =>
-			void host.channel(channel, { op: "panel-pointer", author: user, window: WINDOW, panel: id, ...(part === undefined ? {} : { part }) })
-				.catch(() => {});
-		const point = (next?: string) => {
-			if (next === part) return;
-			part = next;
-			clearInterval(resting);
-			if (part !== undefined) resting = setInterval(send, RESTING);
-			send();
-		};
-		const over = (event: PointerEvent) => point((event.target as Element).closest<HTMLElement>("[data-part]")?.dataset.part);
-		const leave = () => point();
-		element.addEventListener("pointerover", over);
-		element.addEventListener("pointerleave", leave);
-		return () => {
-			leave();
-			element.removeEventListener("pointerover", over);
-			element.removeEventListener("pointerleave", leave);
-		};
-	}, [body, channel, id, user]);
-}
-
-/** The other windows' pointers, each kept on the part it is on as the canvas draws, scrolls and resizes. */
-function Pointers({ body, id, name }: { body: RefObject<HTMLDivElement | null>; id: string; name: (author: string) => string }) {
-	const others = usePointers(id);
-	const layer = useRef<HTMLDivElement>(null);
-	const parts = JSON.stringify(others.map(([window, { part }]) => [window, part]));
-	useLayoutEffect(() => {
-		const drawn = body.current!;
-		const targets = JSON.parse(parts) as [string, string][];
-		if (!targets.length) return;
-		const place = () => {
-			const edge = layer.current!.getBoundingClientRect();
-			targets.forEach(([, part], index) => {
-				const pointer = layer.current!.children[index] as HTMLElement;
-				const target = drawn.querySelector(`[data-part="${CSS.escape(part)}"]`)?.getBoundingClientRect();
-				pointer.hidden = !target;
-				if (!target) return;
-				const x = Math.max(0, Math.min(target.left - edge.left + target.width * 0.6, edge.width - pointer.offsetWidth));
-				const y = Math.max(0, Math.min(target.top - edge.top + target.height * 0.6, edge.height - pointer.offsetHeight));
-				pointer.style.transform = `translate(${x}px, ${y}px)`;
-			});
-		};
-		place();
-		const changes = new MutationObserver(place);
-		changes.observe(drawn, { subtree: true, childList: true, attributes: true, characterData: true });
-		const size = new ResizeObserver(place);
-		size.observe(drawn);
-		drawn.addEventListener("scroll", place, true);
-		return () => {
-			changes.disconnect();
-			size.disconnect();
-			drawn.removeEventListener("scroll", place, true);
-		};
-	}, [body, parts]);
-	return (
-		<div ref={layer} aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
-			{others.map(([window, { author }]) => (
-				<CanvasPointer
-					key={window}
-					name={name(author)}
-					agent={author.startsWith("agent@")}
-					className="transition-transform duration-200 motion-reduce:transition-none"
-				/>
-			))}
-		</div>
 	);
 }
 
@@ -223,8 +233,6 @@ export function Canvas({ archived, ...props }: Props & { archived: boolean }) {
 	const builds = useDetail(channel, "builds");
 	const agents = useMemo(() => agentAuthors(builds?.list ?? []), [builds]);
 	const agentAvatar = useAgentAvatar();
-	const body = useRef<HTMLDivElement>(null);
-	usePointing(body, props);
 
 	const name = (author: string) => panelAuthor(author, people, agents);
 	const face = (author: string) => {
@@ -272,10 +280,16 @@ export function Canvas({ archived, ...props }: Props & { archived: boolean }) {
 				/>
 			)}
 			<div className="relative min-h-0 flex-1">
-				<div ref={body} className="h-full overflow-auto">
-					{panel && <Drawing key={panel.source} {...props} source={panel.source} state={panel.state} />}
-				</div>
-				<Pointers body={body} id={id} name={name} />
+				{panel && (
+					<Drawing
+						key={JSON.stringify([channel, id, user, panel.source])}
+						{...props}
+						title={panel.title}
+						source={panel.source}
+						state={panel.state}
+						name={name}
+					/>
+				)}
 			</div>
 		</section>
 	);

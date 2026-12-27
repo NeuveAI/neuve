@@ -1,0 +1,136 @@
+import { applyOps, type Panel, type RequestedOp, stateOps } from "@ace/channel/panel-change";
+import { atom, createStore, useAtom } from "jotai";
+import { useAtomValueRawSync } from "jotai/react";
+import {
+	type ComponentType,
+	createElement,
+	Fragment,
+	memo,
+	useCallback,
+	useEffect,
+	useId,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+} from "react";
+import { createRoot } from "react-dom/client";
+
+/** What the app sends the frame. A null theme attribute is absent; `parts` are the named parts to locate. */
+export type ToFrame = {
+	theme?: Record<string, string | null>;
+	state?: Panel["state"];
+	parts?: string[];
+	source?: string;
+};
+/** What the frame sends the app, as JSON text. The app treats it as untrusted. */
+export type FromFrame =
+	| { kind: "change"; text: string; ops: RequestedOp[] }
+	| { kind: "part"; part?: string }
+	| { kind: "points"; points: { part: string; x: number; y: number }[] }
+	| { kind: "error"; text: string };
+
+/** What a canvas's module is given each time it draws. */
+type Drawn = {
+	state: Record<string, unknown>;
+	change: (text: string, ops: RequestedOp[]) => void;
+	preview: (ops: RequestedOp[]) => void;
+};
+
+/** What a canvas's module builds with: React without its state hooks, and atoms for what only one person sees. */
+const TOOLS = {
+	React: { createElement, Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef },
+	atom,
+	useAtom,
+};
+
+/** The state with `ops` made on it; ops that cannot be made show nothing. */
+function applied(state: Panel["state"], ops: RequestedOp[]): Panel["state"] {
+	if (!ops.length) return state;
+	try {
+		return applyOps({ source: "", state }, stateOps(ops)).state;
+	} catch {
+		return state;
+	}
+}
+
+const store = createStore();
+/** The state last received, with any change made here since. */
+const held = atom<Panel["state"]>({});
+/** What this window is trying and has not asked anyone to keep. */
+const tried = atom<RequestedOp[]>([]);
+const shown = atom((get) => applied(get(held), get(tried)));
+
+function Live({ component, ...actions }: Omit<Drawn, "state"> & { component: ComponentType<Drawn> }) {
+	return createElement(component, { ...actions, state: useAtomValueRawSync(shown, { store }) });
+}
+
+function connect(port: MessagePort) {
+	const tell = (message: FromFrame) => port.postMessage(JSON.stringify(message));
+	const fail = (cause: unknown) => tell({ kind: "error", text: cause instanceof Error ? cause.message : String(cause) });
+	const preview = (ops: RequestedOp[]) => store.set(tried, ops);
+	const change = (text: string, ops: RequestedOp[]) => {
+		tell({ kind: "change", text, ops });
+		store.set(held, (state) => applied(state, ops));
+		store.set(tried, []);
+	};
+
+	const body = document.createElement("div");
+	body.className = "fixed inset-0 overflow-auto";
+	const box = document.createElement("div");
+	box.className = "min-h-full p-4";
+	body.append(box);
+	document.body.append(body);
+	const root = createRoot(box, { onUncaughtError: fail });
+
+	const load = async (source: string) => {
+		const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+		try {
+			const component: ComponentType<Drawn> = (await import(/* @vite-ignore */ url)).default(TOOLS);
+			root.render(createElement(Live, { component, change, preview }));
+		} finally {
+			URL.revokeObjectURL(url);
+		}
+	};
+
+	body.addEventListener("pointerover", ({ target }) => {
+		if (target instanceof Element) tell({ kind: "part", part: target.closest<HTMLElement>("[data-part]")?.dataset.part });
+	});
+	body.addEventListener("pointerleave", () => tell({ kind: "part" }));
+
+	let parts: string[] = [];
+	let told = "[]";
+	const place = () => {
+		const points = parts.flatMap((part) => {
+			const target = body.querySelector(`[data-part="${CSS.escape(part)}"]`)?.getBoundingClientRect();
+			return target ? [{ part, x: target.left + target.width * 0.6, y: target.top + target.height * 0.6 }] : [];
+		});
+		const next = JSON.stringify(points);
+		if (next === told) return;
+		told = next;
+		tell({ kind: "points", points });
+	};
+	new MutationObserver(place).observe(body, { subtree: true, childList: true, attributes: true, characterData: true });
+	new ResizeObserver(place).observe(body);
+	body.addEventListener("scroll", place, true);
+
+	port.onmessage = ({ data }: MessageEvent<ToFrame>) => {
+		for (const [name, value] of Object.entries(data.theme ?? {})) {
+			if (value === null) document.documentElement.removeAttribute(name);
+			else document.documentElement.setAttribute(name, value);
+		}
+		if (data.state) store.set(held, data.state);
+		if (data.parts) {
+			parts = data.parts;
+			place();
+		}
+		if (data.source !== undefined) load(data.source).catch(fail);
+	};
+}
+
+/** Takes one port, from the app only: another canvas's frame can also post to this window. */
+const start = ({ source, ports: [port] }: MessageEvent) => {
+	if (source !== window.parent || !port) return;
+	removeEventListener("message", start);
+	connect(port);
+};
+addEventListener("message", start);

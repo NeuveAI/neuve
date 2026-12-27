@@ -41,7 +41,7 @@ A person writes in a thread and an agent works in the chat's work lane, on the m
 - A request left open when the runtime ends, or when Neuve restarts, is closed with its reason.
 - The composer is not available while the channel is archived, and its live canvases cannot be changed.
 - With [Agent access](hosted-workspace.md) off, teammates can still change a live canvas, since that starts no agent.
-- A live canvas's interface is code the agent wrote, and it runs in the page of everyone who opens it.
+- The browser runs each live canvas in a sandboxed frame. The agent’s code can read the canvas values and ask to change them. It cannot read the surrounding chat. If it fails, the error stays in the tab and the chat still works.
 - A lane whose state a snapshot cannot hold is kept on archive, not removed: a merge in progress, a nested repository, staged changes that differ from its files, or a locked lane.
 - Saved work is never restored onto a branch that has moved on.
 - A lanes folder inside the project is refused.
