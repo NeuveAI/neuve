@@ -1,0 +1,112 @@
+import type { JSONType } from "zod";
+
+/** A recorded change at ["source"] or ["state", key, ...], with the values before and after. */
+export type PanelOp = { path: string[]; was?: JSONType; now?: JSONType };
+
+/** Set or remove a value, optionally only if it still matches the expected value. */
+export type RequestedOp = { path: string[]; now?: JSONType; if?: { value?: JSONType } };
+
+/** Operations to apply, or the recorded change to take back. */
+export type RequestedChange = { ops?: RequestedOp[]; undoes?: string };
+
+export type PanelChange = {
+	id: string;
+	by: string;
+	at: number;
+	text: string;
+	ops: PanelOp[];
+	undoes?: string;
+};
+
+export type Panel = {
+	id: string;
+	title: string;
+	chat: number;
+	call: string;
+	made: { by: string; at: number };
+	source: string;
+	state: Record<string, JSONType>;
+	changes: PanelChange[];
+};
+
+/** Recorded interface changes, including undos, oldest first. */
+export function interfaceChanges({ changes }: Panel) {
+	return changes.filter(change => change.ops.some(({ path }) => path[0] === "source"));
+}
+
+/** Compare JSON values by content, ignoring object key order. */
+export function equal(a: JSONType | undefined, b: JSONType | undefined): boolean {
+	if (a === b) return true;
+	if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+	if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((value, i) => equal(value, b[i]));
+	if (Array.isArray(b)) return false;
+	const keys = Object.keys(a);
+	return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && equal(a[key], b[key]));
+}
+
+/** Extend paths relative to the canvas values to start at the canvas. */
+export function stateOps(ops: RequestedOp[]) {
+	return ops.map(op => ({ ...op, path: ["state", ...op.path] }));
+}
+
+/** Apply interface and value changes in order, sharing untouched branches and recording each replacement. */
+export function applyOps({ source, state }: Pick<Panel, "source" | "state">, requested: RequestedOp[]) {
+	let root = { source, state };
+	const ops: PanelOp[] = [];
+	for (const { path, now, if: expected } of requested) {
+		if (path.length < 2 && path[0] !== "source") {
+			throw new Error(`Invalid canvas path: ${JSON.stringify(path)}`);
+		}
+		function apply(parent: JSONType | undefined, depth: number): Panel["state"] | undefined {
+			const key = path[depth]!;
+			if (!parent || typeof parent !== "object" || Array.isArray(parent)) {
+				if (expected) return;
+				throw new Error(`Invalid canvas path: ${JSON.stringify(path)}`);
+			}
+			const was = Object.hasOwn(parent, key) ? parent[key] : undefined;
+			if (depth + 1 < path.length) {
+				const child = apply(was, depth + 1);
+				return child && { ...parent, [key]: child };
+			}
+			if (expected && !equal(was, expected.value)) return;
+			ops.push({ path, ...(was === undefined ? {} : { was }), ...(now === undefined ? {} : { now }) });
+			if (now !== undefined) return { ...parent, [key]: now };
+			const copy = { ...parent };
+			delete copy[key];
+			return copy;
+		}
+		root = (apply(root, 0) ?? root) as typeof root;
+	}
+	return { ...root, ops };
+}
+
+/** Restore each replaced value in reverse order while it still matches what the change left. */
+export function inverse(change: PanelChange): RequestedOp[] {
+	return change.ops.toReversed().map(({ path, was, now }) => ({
+		path,
+		...(was === undefined ? {} : { now: was }),
+		if: now === undefined ? {} : { value: now },
+	}));
+}
+
+/** Exclude each undo and the change it cancels when both are in this history. */
+function standing(changes: PanelChange[]) {
+	const undone = new Set<string>();
+	return changes.toReversed().filter(({ id, undoes }) => {
+		if (undone.has(id)) return false;
+		if (undoes === undefined || !changes.some(change => change.id === undoes)) return true;
+		undone.add(undoes);
+		return false;
+	});
+}
+
+/** Apply the requested operations or undo a recorded change. A missing change applies nothing. */
+export function applyChange(panel: Panel, { ops, undoes }: RequestedChange) {
+	if (undoes === undefined) return applyOps(panel, ops ?? []);
+	const index = panel.changes.findIndex(change => change.id === undoes);
+	if (index < 0) return applyOps(panel, []);
+	const later = standing(panel.changes.slice(index + 1)).flatMap(change => change.ops);
+	return applyOps(panel, inverse(panel.changes[index]!).filter(({ path }) =>
+		!later.some(({ path: other }) => path.every((key, i) => i >= other.length || key === other[i])),
+	));
+}

@@ -7,7 +7,7 @@ A person writes in a thread and an agent works in the chat's work lane, on the m
 - **A chat and its work lane.** The agent works on its own branch, in a Git worktree or in the chat's own isolate.
 - **Questions.** Show model work, tool work and waits separately. Mark a waiting chat and its sidebar row with the question or permission kind. Route a woken chat's question to its sender when appropriate. Otherwise surface it to the caller. An unanswered question waits without timing out the turn. A timer cannot supply an answer.
 - **Plan agents.** The target gives a plan’s agents one shared thread. People can join it. Anyone with agent access can mention any plan agent in the main channel, the shared thread or another thread. The agent replies where it was mentioned. A separate read-only work log shows each agent’s work. People with agent access can start plans and wake stopped agents. While revising a plan, its planning chat can message the last approved plan's agents. Eligible plan agents can ask questions across the person's channels under the runtime's tool rules. Thread naming and placement remain open.
-- **Live panels.** The target lets local agents build task-specific panels on demand with the UI SDK, beside Review and Diff. When the panel tool is available, guide agents to consider it for visual and interface requests. People and agents can edit together with presence. Keep the thread and work log available.
+- **Live canvas.** Ask to see or try how something behaves, and the agent builds a small interface beside the chat that people and agents change together. Undo, Redo and the list of changes say who changed what, and other people's pointers show their names. Guide agents to consider the canvas tool for visual and interface requests. Keep the thread and work log available. The target lets agents build it with the UI SDK, which they cannot do yet.
 - **Permission requests.** Show one effect with the full request, working folder, diff or requested scope, escaped hidden characters and raw request, then offer Allow or Deny. Planning stays read-only. Apply [command refusals](../../../apps/neuve-cli/SETUP.md) first. Ambiguous commands require Ask even under Full access and are skipped unattended.
 - **History.** Name actions and stored results consistently, only once they occur. Show the actor when known and stored dates and times in the reader’s time zone. Leave unknown durations unstated. Preserve scroll position, expansion and streaming output when loading older turns.
 - **Archive and return.** Archiving a channel removes the lanes the host made in it and keeps their branches. Uncommitted work is saved first, and comes back when the channel is unarchived and the chat runs again.
@@ -18,10 +18,12 @@ A person writes in a thread and an agent works in the chat's work lane, on the m
 - Write in a thread of a coding channel in Ace. Choose the model in the composer.
 - To [work together in a hosted workspace](hosted-workspace.md), open the team's link. Archive and review cards below are available on a personal host.
 - Answer a question or a request on its card in the chat.
+- Open a live canvas from its card in the chat, or from **New tab**. Everyone who can open the channel can see all its canvases, change their values and undo. **Undo** takes back your own latest change or an agent's, never another person's. Choosing a line in **Changes** goes back to that point, other people's later changes included.
 
 ## How an agent reaches it
 
 - The chat's tools run in its work lane. [The host's sandbox choice](manage-sandboxes.md) determines where a new channel runs.
+- Build, read or change a live canvas. The agent's tool reaches only the canvases of its own channel: no file, command or address. A planning chat does not have it.
 - Raise a question, or a permission request, and wait. An agent cannot answer a permission request or set whether a chat is attended.
 
 ## What shows it worked
@@ -30,13 +32,16 @@ A person writes in a thread and an agent works in the chat's work lane, on the m
 - When your browser receives confirmation, the composer clears the sent message even if you left the channel and came back. Newer words stay in place. Press **Up** in the empty composer to recall the message. Check the mode before sending again. Recall can switch between Chat and Neuve. It never switches into or out of Plan.
 - The channel's Diff shows the agent's changes. On a host using worktrees, `git worktree list` shows the lane.
 - While a chat waits, its channel's row in the sidebar carries a mark labelled "Needs you: the agent is waiting for your answer". It lifts when the person answers.
+- A change to a live canvas shows for everyone who has it open. What a person undid stays away when the agent changes the canvas again.
 - After a channel is archived, each lane's branch is still there. Once it is unarchived, running a chat again brings its lane back with its uncommitted work.
 
 ## Gotchas
 
 - A runtime asks for permission only when it has tools of its own and supports such requests, the chat is attended, and the chat is not planning.
 - A request left open when the runtime ends, or when Neuve restarts, is closed with its reason.
-- The composer is not available while the channel is archived.
+- The composer is not available while the channel is archived, and its live canvases cannot be changed.
+- With [Agent access](hosted-workspace.md) off, teammates can still change a live canvas, since that starts no agent.
+- A live canvas's interface is code the agent wrote, and it runs in the page of everyone who opens it.
 - A lane whose state a snapshot cannot hold is kept on archive, not removed: a merge in progress, a nested repository, staged changes that differ from its files, or a locked lane.
 - Saved work is never restored onto a branch that has moved on.
 - A lanes folder inside the project is refused.

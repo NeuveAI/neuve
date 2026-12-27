@@ -92,6 +92,7 @@ import { sameModel } from "./models";
 import { measuredContext, ModelSettings, OwnerInputDoc, PendingModelDoc, type ModelSelection, type ModelSettingsOptions } from "./model-settings";
 import { modelNamedByOwner, modelTool } from "./model-tool";
 import { storageTool, type ManageStorage } from "./storage-tool";
+import { canvasTool, changePanel, findPanel, PanelsDoc, type PanelsState } from "./panels";
 import { Plans, PlansDoc, type PlanCommentReceipt, type PlanFiles, type PlansState } from "./plan";
 import {
 	changePlanComment, discardPlanCommentBatch, keepPlanComment, KEPT_PLAN_REPLIES_REASON, planCommentAnswers, planCommentBatch,
@@ -259,6 +260,7 @@ type Listener = {
 	captions: boolean;
 	actions: boolean;
 	typing: boolean;
+	panels: boolean;
 	agent: boolean;
 	reacted?: boolean;
 };
@@ -429,6 +431,7 @@ export class Channel {
 		const plans = new Plans(options.planFiles);
 		const plan = plans.extension(planning, canEnterPlan, questions.ask, (chat, work) => channel.#admitted(chat, work), log);
 		if (plan) registry.install(plan);
+		registry.install(canvasTool((by, panel, part) => channel.#point(by, by, panel, part)));
 		registry.install(planCommentAnswers(planning));
 		const { agents, query, clearInheritedQuery } = buildTools(() => channel.#builds);
 		registry.install(agents);
@@ -891,6 +894,12 @@ export class Channel {
 						? keepPlanComment(this.#plans, this.#harness, id, request, context)
 						: changePlanComment(this.#harness, id, request, this.#planPlacementCache(id), context);
 				});
+			case "panel-change": {
+				this.#author(request.author);
+				return this.#harness.commit(async tx => ({
+					recorded: changePanel(await findPanel(tx, request.panel), request.author, request.change, request),
+				}), context);
+			}
 			case "react": {
 				this.#author(request.author);
 				const { id } = await this.#conversation(request.chat);
@@ -944,6 +953,9 @@ export class Channel {
 				return this.#toolImage(request);
 			case "chat-file":
 				return this.#chatFile(request);
+			case "panel-pointer":
+				this.#author(request.author);
+				return this.#point(request.author, request.window, request.panel, request.part);
 			case "typing": {
 				this.#author(request.author);
 				const { id } = await this.#conversation(request.chat);
@@ -2193,6 +2205,13 @@ export class Channel {
 		}
 	}
 
+	/** Send a window's pointer to canvas watchers across all chats in this channel. */
+	#point(author: string, window: string, panel: string, part?: string) {
+		this.#notify(listener => listener.panels
+			? { kind: "panel-pointer", chat: listener.chat, author, window, panel, ...(part === undefined ? {} : { part }) }
+			: undefined);
+	}
+
 	/** One stored tool-result image, read when a person opens its tool group. */
 	async #toolImage({ chat, call, index }: Extract<Request, { op: "tool-image" }>) {
 		const conversation = await this.#conversation(chat);
@@ -2403,11 +2422,12 @@ export class Channel {
 		let main: DocumentWatch<{ cards: Record<string, ReviewCard> }> | undefined;
 		let plans: DocumentWatch<PlansState> | undefined;
 		let builds: DocumentWatch<BuildsState> | undefined;
+		let panels: DocumentWatch<PanelsState> | undefined;
 		let approvals: Awaited<ReturnType<typeof watchApprovals>> | undefined;
 		let recovery: Awaited<ReturnType<typeof watchTurnRecovery>> | undefined;
 		let view: ConversationWatch | undefined;
 		let mapEntry: EntryEvents;
-		const stopDocs = () => Promise.all([reviews?.stop(), main?.stop(), plans?.stop(), builds?.stop(), approvals?.stop(), recovery?.stop()]);
+		const stopDocs = () => Promise.all([reviews?.stop(), main?.stop(), plans?.stop(), builds?.stop(), panels?.stop(), approvals?.stop(), recovery?.stop()]);
 		try {
 			if (request.planComments) await this.#flushPlanDeliveries();
 			await harness.commit(async tx => {
@@ -2415,12 +2435,14 @@ export class Channel {
 				if (conversation.id !== ROOT_CONVERSATION_ID) await tx.doc(ReviewCardsDoc, ROOT_CONVERSATION_ID);
 				if (request.plans || request.planComments) await tx.doc(PlansDoc);
 				if (request.builds) await tx.doc(BuildsDoc);
+				if (request.panels) await tx.doc(PanelsDoc);
 			}, context);
 			reviews = await harness.watchDoc(ReviewCardsDoc, conversation.id, context);
 			// The main chat's cards hold every live review of the channel, whichever chat requested it.
 			if (conversation.id !== ROOT_CONVERSATION_ID) main = await harness.watchDoc(ReviewCardsDoc, ROOT_CONVERSATION_ID, context);
 			if (request.plans || request.planComments) plans = await harness.watchDoc(PlansDoc, context);
 			if (request.builds) builds = await harness.watchDoc(BuildsDoc, context);
+			if (request.panels) panels = await harness.watchDoc(PanelsDoc, context);
 			let own = reviews?.value?.cards || {};
 			let channelCards = main?.value?.cards || {};
 			const sendReviews = () => send({ kind: "review-cards", chat: conversation.id, cards: own, ...(main ? { main: channelCards } : {}) });
@@ -2435,6 +2457,18 @@ export class Channel {
 				});
 				sendBuilds(builds.value);
 				builds.start(async value => sendBuilds(value));
+			}
+			if (panels) {
+				let previous: PanelsState["panels"] = {};
+				const sendPanels = (value: Readonly<PanelsState> | null) => {
+					const current = value?.panels ?? {};
+					for (const panel of Object.values(current)) {
+						if (previous[panel.id] !== panel) send({ kind: "panel", chat: conversation.id, panel });
+					}
+					previous = current;
+				};
+				sendPanels(panels.value);
+				panels.start(async value => sendPanels(value));
 			}
 			recovery = await watchTurnRecovery(harness, conversation.id, send);
 			if (request.approvals) approvals = await watchApprovals(harness, conversation.id, send);
@@ -2481,6 +2515,7 @@ export class Channel {
 			captions: !!request.captions,
 			actions,
 			typing: !!request.typing,
+			panels: !!request.panels,
 			agent: !!request.agent,
 		};
 		this.#listeners.add(listener);

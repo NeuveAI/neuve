@@ -58,7 +58,7 @@ stateDiagram-v2
 | Send delivers comments only to the drafting chat | A reply follows its queued parent. If the parent is unsent, hold the reply until the author sends the comment. Show a delivery message only on failure | [Delivery tests](../../../packages/channel/tests/plan-comments.test.ts) cover retries, held replies and their order | [Plan comment delivery](../../../packages/channel/src/plan-comments.ts) |
 | Only a person approves a plan, and only the text they read | The plan reads "approved" in `ace watch` | [`plans.test.ts`]: "plan approvals are versioned, human-only, idempotent and confined to the chat" | `approve` in [`plan.ts`]; [`channel.ts`] |
 | Plan mode starts only with the person's agreement, after the current turn | "Plan mode will start after this turn." | [`plan-mode.test.ts`]: "Plan mode follows the person's response of %s" | `reconcilePlanEntry` in [`plan-mode.ts`] |
-| A planning chat and the chats it started cannot write files | The write is refused | [`plan-mode.test.ts`]: "the plan tool guard refuses writes in the planning chat and its child" | `planTools` in [`plan-mode.ts`] |
+| A planning chat and the chats it started cannot write files, and cannot use `live_canvas` | The call is refused | [`plan-mode.test.ts`]: "the plan tool guard refuses writes in the planning chat and its child" | `planTools` in [`plan-mode.ts`] |
 | Approval takes the chat out of Plan mode, once it is idle | The composer leaves Plan | [`plan-exit.test.ts`]: "approval exits immediately once, and a revision exits with its own approval association"; "approval defers while an affected run is busy (descendant: %s)" | `reconcilePlanExit` in [`plan-mode.ts`] |
 | Approving a plan approves no work. The pull request becomes ready, and can be merged, only at a head the reviewer's finished review covers | The card offers Merge only then | [`build.test.ts`]: "a plan's pull request follows its pushed and reviewed head through merge" | `mergePull` in [`build.ts`] |
 
@@ -128,6 +128,8 @@ A new run starts in an agent's chat when a person mentions it or another agent m
 | The main chat's copy of another chat's finished card offers no new review | The card's actions | [`review-card-plan.test.ts`]: "only the requesting chat's finished card offers a new review after newer commits" | `reviewCardPlan` in [`ui review.tsx`] |
 | The main chat's agent reads the channel's latest review when it names none; any other chat's agent reads its own | The review's status or result | [`workspace-native-review.test.ts`]: "request-only lookup resolves the chat's latest job/run and the Records watch reports queue and stage progression" | `resolveReview` in [`workspace-native-review.ts`] |
 | The main chat's agent is told, with its next request, which review another chat of the channel requested last | The instruction names the review and its branch; it changes only when another chat requests a review | [`channel review.test.ts`]: "the main chat's agent is told which review another chat requested" | The `neuve-review` section in [`review.ts`] |
+| A live canvas keeps every recorded change with its author. **Undo** takes back a person's own change or an agent's, and restores what it replaced where no later change to it stands. If two people each changed the same two values at once and take turns undoing, a later **Undo** can replace a value the other set, and **Changes** can still go back to it. From **Changes**, a person can take back anyone's changes by going back to an earlier point. An agent that replaces an interface that has moved on records nothing and gets the current one back | The change shows in every window that has the canvas open, and in **Changes** | [`panels.test.ts`]: "concurrent changes keep both authors and only the last write to a field wins"; "undo restores the floor and interface set by %s in another window"; "undo keeps Jo's floor"; "live_canvas skips the whole stale change and accepts an edit of the returned version" | `changePanel` and `canvasTool` in [`panels.ts`]; `applyChange` in [`panel-change.ts`] |
+| An archived channel's canvases cannot be changed. Pointers on a canvas reach the windows watching the channel's canvases and are never stored | "The channel is archived". A pointer goes when its window leaves the canvas | [`host.test.ts`]: "the archived worker refuses plan approval and changes to plan comments and canvases"; [`panels.test.ts`]: "pointers cross chats only for canvas watchers and typing stays in its own chat" | `panel-pointer` in [`channel.ts`] |
 
 ## Work lanes
 
@@ -198,6 +200,9 @@ The browser pool and starting channel workers under the channel owner remain uni
 [`channel.ts`]: ../../../packages/channel/src/channel.ts
 [`protocol.ts`]: ../../../packages/channel/src/protocol.ts
 [`plan.ts`]: ../../../packages/channel/src/plan.ts
+[`panels.ts`]: ../../../packages/channel/src/panels.ts
+[`panel-change.ts`]: ../../../packages/channel/src/panel-change.ts
+[`panels.test.ts`]: ../../../packages/channel/tests/panels.test.ts
 [`plan-mode.ts`]: ../../../packages/channel/src/plan-mode.ts
 [`build.ts`]: ../../../packages/channel/src/build.ts
 [`approvals.ts`]: ../../../packages/channel/src/approvals.ts
