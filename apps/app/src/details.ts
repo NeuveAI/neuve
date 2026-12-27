@@ -61,6 +61,8 @@ export type Details = {
 	plan?: (id?: string) => void;
 	/** The channel's builds and what their agents said to each other, once a chat's transcript has loaded. */
 	builds?: { list: Build[]; messages: WorkMessage[] };
+	/** Shows a live canvas's tab, opening it beside the chat when it is not open. */
+	canvas?: (id: string) => void;
 	/** Shows the channel's Work log tab, opening one when none is open, at agent chat `chat`. */
 	work?: (chat?: number) => void;
 	/** A file the chat's Diff should show once its changes list it; `null` once shown. */
@@ -89,9 +91,9 @@ export function publish(channel: string, patch: Details) {
 	for (const listener of listeners) listener();
 }
 
-/** Drops the Diff, Plan and Work log openers, which only work while the channel's tabs are mounted. */
+/** Drops the Diff, Plan, canvas and Work log openers, which only work while the channel's tabs are mounted. */
 export function forget(channel: string) {
-	const { diff: _, plan: __, work: ___, ...rest } = values.get(channel) || {};
+	const { diff: _, plan: __, work: ___, canvas: ____, ...rest } = values.get(channel) || {};
 	values.set(channel, rest);
 	for (const listener of listeners) listener();
 }

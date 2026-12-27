@@ -11,10 +11,14 @@ import type { Asked } from "../src/layout/layout";
 const dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
 const { window } = dom;
 let box = { width: 1600, height: 900 };
+/** Whether a layout waits for `measure` to learn its size, as in a tab the browser has not drawn yet. */
+let late = false;
+let measure = () => {};
 class ResizeObserver {
 	constructor(private callback: (entries: { contentRect: { width: number; height: number } }[]) => void) {}
 	observe() {
-		this.callback([{ contentRect: box }]);
+		measure = () => this.callback([{ contentRect: box }]);
+		if (!late) measure();
 	}
 	disconnect() {}
 }
@@ -400,6 +404,88 @@ test("asking again shows the open tab, at what was asked for, under the person's
 		"tab-3": { type: "diff", chat: 1, name: "My diff" },
 		"tab-4": { type: "review", path: next, name: "My review" },
 	});
+});
+
+/** A channel whose Diff tab stands beside the chat. */
+function withDiff(id: string) {
+	const api = Split.create(Split.initial("chat"));
+	api.open({ tab: "tab-1", to: { side: "right" } });
+	write(id, api.get(), { "tab-1": { type: "diff", chat: 1 } }, true);
+	return channel(id);
+}
+
+/** The canvas's tab, and the tabs in the pane it is in. */
+function canvasTab(id: string, panel: string) {
+	const { state, meta } = read(id);
+	const uid = state.tabs.find((uid) => {
+		const data = meta[uid];
+		return data?.type === "canvas" && data.panel === panel;
+	});
+	return uid && { uid, with: Split.host(state, uid)!.tabs.filter((tab) => tab !== uid) };
+}
+
+// Why: a canvas covers whatever is beside the chat, so it must never cover the chat instead, take the
+// keyboard, or land in the pane someone is typing in.
+test("a canvas opens in the pane beside the chat, in front, and leaves the keyboard alone", async () => {
+	const { draw, ask } = withDiff("canvas");
+	await draw({ changed: true });
+	act(() => input("chat").focus());
+	await draw({ changed: true, canvas: "a" });
+	const a = canvasTab("canvas", "a")!;
+	expect(a.with).toEqual(["tab-1"]);
+	const { state } = read("canvas");
+	expect(state.focus).toBe(Split.host(state, "chat")!.uid);
+	expect([front("chat"), front(a.uid)]).toEqual([true, true]);
+	expect(document.activeElement).toBe(input("chat"));
+
+	await draw({ changed: true, canvas: "b" });
+	const b = canvasTab("canvas", "b")!;
+	expect(b.with).toEqual(["tab-1", a.uid]);
+	expect([front("chat"), front(b.uid)]).toEqual([true, true]);
+	expect(document.activeElement).toBe(input("chat"));
+
+	await ask({ type: "canvas", panel: "a" });
+	expect([front("chat"), front(a.uid)]).toEqual([true, true]);
+	expect(document.activeElement).toBe(label(a.uid));
+
+	act(() => input(a.uid).focus());
+	await draw({ changed: true, canvas: "c" });
+	expect(canvasTab("canvas", "c")).toBeUndefined();
+	expect(document.activeElement).toBe(input(a.uid));
+	act(() => input("chat").focus());
+	await settle();
+	expect(front(canvasTab("canvas", "c")!.uid)).toBe(true);
+	expect(document.activeElement).toBe(input("chat"));
+});
+
+test("Open moves a canvas from behind the chat to beside it", async () => {
+	for (const pane of ["diff", "none"]) {
+		const id = `behind-${pane}`;
+		const api = Split.create(Split.initial("chat"));
+		if (pane === "diff") api.open({ tab: "tab-1", to: { side: "right" } });
+		api.open({ tab: "tab-2", to: { pane: Split.host(api.get(), "chat")!.uid }, background: true });
+		write(id, api.get(), { "tab-1": { type: "diff", chat: 1 }, "tab-2": { type: "canvas", panel: "a" } }, true);
+		const { draw, ask } = channel(id);
+		await draw({ changed: true });
+		await ask({ type: "canvas", panel: "a" });
+		expect(canvasTab(id, "a")!.with).toEqual(pane === "diff" ? ["tab-1"] : []);
+		expect([front("chat"), front("tab-2")]).toEqual([true, true]);
+		expect(document.activeElement).toBe(label("tab-2"));
+		act(() => root!.unmount());
+	}
+});
+
+test("a canvas known before the window is measured still opens beside the chat", async () => {
+	late = true;
+	try {
+		const { draw } = channel("late");
+		await draw({ canvas: "a" });
+		act(() => measure());
+		await settle();
+		expect(where("late", "canvas")).toEqual({ type: "canvas", pane: "beside", front: true, keyboard: false });
+	} finally {
+		late = false;
+	}
 });
 
 // Why: a review picked from a pull request's history reaches the tabs while they mount, before

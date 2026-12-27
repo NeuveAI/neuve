@@ -22,6 +22,7 @@ export {
 } from "./parse";
 export { reviewNewCommits, reviewTold } from "./system";
 export { buildCard } from "./build";
+export { canvasCard } from "./canvas";
 export { planCard } from "./plan";
 export { reviewCard } from "./review";
 export { text } from "./text";

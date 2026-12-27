@@ -121,6 +121,9 @@ const seed = (name: string, items: SeedItem[]): Seed => ({
 /** Models enough that their menu is taller than the window. */
 const MODELS = ["coder", ...Array.from({ length: 40 }, (_, index) => `model-${index + 1}`)];
 
+/** One turn of the scripted model: a tool it calls, or what it says. */
+export type Step = { tool: string; args: object; id: string } | { text: string };
+
 export interface Ace {
 	/** The address that signs a browser in at the project. */
 	readonly url: string;
@@ -128,8 +131,8 @@ export interface Ace {
 	readonly project: string;
 	/** Adds one piece to the reply that is streaming; `null` ends it. */
 	readonly reply: (piece: string | null) => void;
-	/** Has the next message's agent ask to run this command, in place of the reply that streams. */
-	readonly asks: (command: string) => void;
+	/** What the agent does from its next turn on, before the reply that streams. */
+	readonly play: (steps: Step[]) => void;
 	readonly stop: () => Promise<void>;
 }
 
@@ -151,8 +154,11 @@ export async function startAce(): Promise<Ace> {
 	const replies = join(root, "reply.jsonl");
 	const script = join(root, "script.json");
 	writeFileSync(replies, "");
-	writeFileSync(script, JSON.stringify([{ follow: replies }]));
-	writeFileSync(`${script}.cursor`, "0");
+	const play = (steps: Step[]) => {
+		writeFileSync(script, JSON.stringify([...steps, { follow: replies }]));
+		writeFileSync(`${script}.cursor`, "0");
+	};
+	play([]);
 	const seeds = Object.entries({ long: talk(LONG), short: talk(2), other: [PICTURE, ...talk(2), ...work] }).map(([name, items]) => {
 		const file = join(root, `${name}.json`);
 		writeFileSync(file, JSON.stringify(seed(name, items)));
@@ -202,10 +208,7 @@ export async function startAce(): Promise<Ace> {
 		url: `${url}#token=${token}`,
 		project,
 		reply: (piece) => appendFileSync(replies, `${JSON.stringify(piece)}\n`),
-		asks: (command) => {
-			writeFileSync(script, JSON.stringify([{ tool: "bash", args: { command }, id: "asked" }, { text: "Done" }]));
-			writeFileSync(`${script}.cursor`, "0");
-		},
+		play,
 		stop: () => release.disposeAsync(),
 	};
 }

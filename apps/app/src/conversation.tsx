@@ -4,6 +4,7 @@ import { MENTION } from "@ace/channel/protocol";
 import {
 	BuildActionsProvider,
 	Button,
+	CanvasOpenProvider,
 	ChatStatus,
 	PlanActionsProvider,
 	ReviewActionsProvider,
@@ -34,13 +35,16 @@ import { refusal } from "./lasting";
 import { MessageQueue } from "./message-queue";
 import { OfflineHost, useRoster } from "./onboarding";
 import { present } from "./presence";
+import { useFresh } from "./fresh";
+import { panelAuthor, panelCards } from "./panel-card";
+import { usePanelFacts } from "./panel-state";
 import { planCards } from "./plan-card";
 import { commentSends, commentWords } from "./plan-comments";
 import { mergePlan, readAgain, usePulls } from "./pull";
 import { pendingQuestion, Question } from "./question";
 import { newestReview, reviewActions, reviewTab, finishedReviews, withCards } from "./review-card";
 import { AGENT, chatNames, credit, linkedFile, sources, toEvents } from "./timeline";
-import { type TurnRetry, useTranscript, useTyping } from "./transcript";
+import { type TurnRetry, useTranscript } from "./transcript";
 import { Usage } from "./usage";
 
 /** Whether `@name` can name this person: logins without a domain can, and a team's own label only as one word. */
@@ -111,6 +115,7 @@ export const Conversation = memo(function Conversation(
 	const diff = useDetail(channel.id, "diff");
 	const openPlan = useDetail(channel.id, "plan");
 	const openWork = useDetail(channel.id, "work");
+	const openCanvas = useDetail(channel.id, "canvas");
 	// Once live, the chat's own builds are used, so the ones it publishes need not draw it again.
 	const known = useDetail(transcript.live ? "" : channel.id, "builds");
 	// The work log shows only agents' chats; elsewhere the channel's last known builds say so while
@@ -207,6 +212,11 @@ export const Conversation = memo(function Conversation(
 		() => new Map([...sends.values()].flatMap(({ entry, said }) => entry === undefined ? [] : [[entry, said]])),
 		[sends],
 	);
+	const panels = usePanelFacts(channel.id);
+	const canvases = useMemo(
+		() => panelCards(panels, id, (author) => panelAuthor(author, names, agents)),
+		[panels, id, names, agents],
+	);
 	const events = useMemo(
 		() =>
 			withCards(
@@ -238,6 +248,7 @@ export const Conversation = memo(function Conversation(
 				transcript.busy,
 				connected,
 				builds,
+				canvases,
 			),
 		[
 			drawn,
@@ -260,6 +271,7 @@ export const Conversation = memo(function Conversation(
 			agents,
 			own,
 			builds,
+			canvases,
 		],
 	);
 	const timeline = useRef<ScrollViewHandle>(null);
@@ -437,7 +449,7 @@ export const Conversation = memo(function Conversation(
 			.filter((name) => name !== self && !isAgentAlias(name) && mentionable(name))
 			.map((name) => ({ name, avatar: avatars[name] }));
 	}, [people, user, presence, channel, transcript.items, roster, avatars]);
-	const typing = useTyping(transcript.typing).filter((author) => author !== user)
+	const typing = useFresh(transcript.typing, (at) => at).map(([author]) => author).filter((author) => author !== user)
 		.map((author) => names[author] || unnamed(author));
 	const results = useMemo(
 		() =>
@@ -513,59 +525,61 @@ export const Conversation = memo(function Conversation(
 						<ReviewActionsProvider value={review}>
 							<PlanActionsProvider value={planActions}>
 								<BuildActionsProvider value={buildActions}>
-									<Timeline
-										ref={timeline}
-										className="h-full min-h-0 contain-paint scroll-fade scroll-pt-12 [--fade:3rem]"
-										events={events}
-										working={transcript.busy || undefined}
-										currentUser={{ login: user, own: [user] }}
-										unread={first}
-										summary={channel.summary}
-										mentioned={mentioned}
-										actions={actions}
-										onReact={(uid, emoji) => {
-											const entry = byKey.get(uid)!.entry!;
-											const remove = !!transcript.reactions[entry]?.some((value) =>
-												value.from === user && value.emoji === emoji
-											);
-											act({ op: "react", emoji, remove }, uid);
-										}}
-										onCopy={(uid) => {
-											const item = byKey.get(uid)!;
-											const sent = said.get(item.entry!);
-											navigator.clipboard.writeText(sent ? commentWords(sent) : item.text).then(
-												() => toast("Copied message"),
-												(error) =>
-													toast.error("Could not copy the message", { description: error.message }),
-											);
-										}}
-										onDelete={setDeleting}
-										onLink={(href) => {
-											window.open(linkedFile(href, channel.id, id, origin) ?? href, "_blank", "noopener,noreferrer");
-										}}
-										editable={editable}
-										editing={edited?.key}
-										onEdit={setEditing}
-										avatars={senderAvatars}
-										mentions={mentions}
-										openSender={(sender) => {
-											const source = senders.get(sender);
-											return source && (() => onOpen(source));
-										}}
-										// The first row says the channel was created only once the chat's start is loaded.
-										intro={transcript.older
-											? undefined
-											: { name: channel.name, createdAt: Math.floor(channel.created / 1000) }}
-										onRangeChange={(range) => {
-											if (range.start === 0) transcript.more();
-										}}
-										// The Diff tab shows the channel's own chat, not an agent's beside it.
-										onFileOpen={beside ? undefined : diff}
-										onDiffFileOpen={beside ? undefined : diff}
-										onReviewChanges={!beside && diff ? () => diff() : undefined}
-										onPlanOpen={planned && openPlan ? () => openPlan() : undefined}
-										roles={roles}
-									/>
+									<CanvasOpenProvider value={openCanvas ?? null}>
+										<Timeline
+											ref={timeline}
+											className="h-full min-h-0 contain-paint scroll-fade scroll-pt-12 [--fade:3rem]"
+											events={events}
+											working={transcript.busy || undefined}
+											currentUser={{ login: user, own: [user] }}
+											unread={first}
+											summary={channel.summary}
+											mentioned={mentioned}
+											actions={actions}
+											onReact={(uid, emoji) => {
+												const entry = byKey.get(uid)!.entry!;
+												const remove = !!transcript.reactions[entry]?.some((value) =>
+													value.from === user && value.emoji === emoji
+												);
+												act({ op: "react", emoji, remove }, uid);
+											}}
+											onCopy={(uid) => {
+												const item = byKey.get(uid)!;
+												const sent = said.get(item.entry!);
+												navigator.clipboard.writeText(sent ? commentWords(sent) : item.text).then(
+													() => toast("Copied message"),
+													(error) =>
+														toast.error("Could not copy the message", { description: error.message }),
+												);
+											}}
+											onDelete={setDeleting}
+											onLink={(href) => {
+												window.open(linkedFile(href, channel.id, id, origin) ?? href, "_blank", "noopener,noreferrer");
+											}}
+											editable={editable}
+											editing={edited?.key}
+											onEdit={setEditing}
+											avatars={senderAvatars}
+											mentions={mentions}
+											openSender={(sender) => {
+												const source = senders.get(sender);
+												return source && (() => onOpen(source));
+											}}
+											// The first row says the channel was created only once the chat's start is loaded.
+											intro={transcript.older
+												? undefined
+												: { name: channel.name, createdAt: Math.floor(channel.created / 1000) }}
+											onRangeChange={(range) => {
+												if (range.start === 0) transcript.more();
+											}}
+											// The Diff tab shows the channel's own chat, not an agent's beside it.
+											onFileOpen={beside ? undefined : diff}
+											onDiffFileOpen={beside ? undefined : diff}
+											onReviewChanges={!beside && diff ? () => diff() : undefined}
+											onPlanOpen={planned && openPlan ? () => openPlan() : undefined}
+											roles={roles}
+										/>
+									</CanvasOpenProvider>
 								</BuildActionsProvider>
 							</PlanActionsProvider>
 						</ReviewActionsProvider>

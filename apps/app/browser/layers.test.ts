@@ -619,7 +619,7 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.rest();
 		await page.press("generic", "Message");
 		await page.type("push");
-		ace().asks("git push origin main");
+		ace().play([{ tool: "bash", args: { command: "git push origin main" }, id: "asked" }, { text: "Done" }]);
 		await page.key("Enter");
 		await page.find("button", "Allow");
 		await answer(page, { ask: new Error("Reconnect the lanes folder at /Volumes/Work and retry.") });

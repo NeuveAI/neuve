@@ -8,6 +8,7 @@ import { commandLine, filesLine, visible } from "./approval-card";
 import { agentAuthor, agentName, mentionName } from "./build-card";
 import { agentError, hosted, unnamed } from "./hosted";
 import { placement } from "./placement";
+import { panelTool } from "./panel-card";
 import { planTool } from "./plan-card";
 import { commentWords, type Said } from "./plan-comments";
 import { type ReviewCards, reviewNotice, reviewTool, wakeNote, wakePhase } from "./review-card";
@@ -179,7 +180,7 @@ function ownWork({ name, args }: Tool): { name: string; summary?: string } | und
 
 /** The name, words and result a call's row shows in place of its own. */
 function shownAs(call: Tool, reviews: ReviewCards): { name: string; summary?: string; result?: string } | undefined {
-	return reviewTool(call, reviews) ?? planTool(call) ?? ownWork(call);
+	return reviewTool(call, reviews) ?? planTool(call) ?? panelTool(call) ?? ownWork(call);
 }
 
 function tool(
@@ -191,7 +192,7 @@ function tool(
 	recap?: string,
 ): Event.Message.Content.Tool {
 	const status = tool.result ? (tool.result.error ? "error" : "success") : busy ? "start" : "error";
-	// Neuve's review tools and the plan's writing tool read as one plain line; their state lives in their card.
+	// Neuve's review tools and the tools that write plans and canvases read as one plain line; their state lives in their card.
 	const review = shownAs(tool, reviews);
 	return {
 		type: "tool",
