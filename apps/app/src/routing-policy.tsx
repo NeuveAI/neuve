@@ -1,4 +1,5 @@
-import { type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { atom, useAtom } from "jotai";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useSyncExternalStore } from "react";
 
 import { Button, Input, Switch } from "@ace/ui";
 import { IconArrowUpMicro, IconXMicro } from "@ace/ui/icons";
@@ -14,6 +15,7 @@ import type {
 	RoutingTask,
 	RoutingView,
 } from "@ace/host/protocol";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { host } from "./host";
 import { routeLabel } from "./route-label";
@@ -420,6 +422,21 @@ function RuleCard({ rule, index, count, open, models, policy, disabled, onOpen, 
 	);
 }
 
+/** An edited policy, with the saved policy and version the edit started from. */
+type Draft = { version: string; base: RoutingPolicy; policy: DraftPolicy };
+
+/**
+ * The draft as it stands against `view`. Without edits it is the saved policy. A save elsewhere that
+ * leaves `base` unchanged, such as connecting a server, moves the edit onto the new version instead
+ * of discarding it.
+ */
+function follow(draft: Draft, view: RoutingView): Draft {
+	const { version, config: { policy: saved } } = view;
+	if (draft.version === version) return draft;
+	if (samePolicy(settled(draft.policy), draft.base)) return { version, base: saved, policy: saved };
+	return samePolicy(draft.base, saved) ? { ...draft, version, base: saved } : draft;
+}
+
 /** The policy as saved on the host and as edited here. Save sends the whole policy with its version. */
 export function PolicyEditor({ view, onView, disabled, override, live }: {
 	view: RoutingView;
@@ -431,29 +448,23 @@ export function PolicyEditor({ view, onView, disabled, override, live }: {
 	live: boolean;
 }) {
 	const saved = view.config.policy;
-	// `base` is the saved policy an edit started from. A save elsewhere that leaves it unchanged,
-	// such as connecting a server, moves the edit onto the new version instead of discarding it.
-	const [draft, setDraft] = useState<{ version: string; base: RoutingPolicy; policy: DraftPolicy }>(
-		{ version: view.version, base: saved, policy: saved },
-	);
-	const [open, setOpen] = useState<number>();
-	const [action, setAction] = useState<{ busy?: boolean; error?: string; message?: string }>({});
+	const [kept, setDraft] = useLocalAtom<Draft>(() => ({ version: view.version, base: saved, policy: saved }));
+	const draft = follow(kept, view);
+	const [open, setOpen] = useLocalAtom<number | undefined>(() => undefined);
+	const [action, setAction] = useLocalAtom<{ busy?: boolean; error?: string; message?: string }>(() => ({}));
 	const policy = draft.policy;
 	const edited = settled(policy);
 	const dirty = !samePolicy(edited, draft.base);
-	if (draft.version !== view.version) {
-		if (!dirty) setDraft({ version: view.version, base: saved, policy: saved });
-		else if (samePolicy(draft.base, saved)) setDraft({ ...draft, version: view.version, base: saved });
-	}
 	const stale = dirty && draft.version !== view.version;
 	const locked = disabled || view.managed || !!action.busy;
 	const models = view.models;
 	const set = (next: Partial<DraftPolicy>) => {
 		setAction({});
 		setDraft((last) => {
-			const merged = { ...last.policy, ...next };
+			const current = follow(last, view);
+			const merged = { ...current.policy, ...next };
 			if (merged.defaultModel === undefined) delete merged.defaultModel;
-			return { ...last, policy: merged };
+			return { ...current, policy: merged };
 		});
 	};
 	const rules = (next: DraftRule[]) => set({ rules: next });
@@ -683,7 +694,7 @@ function Preview({ policy, blocked, models, version, live }: {
 	live: boolean;
 }) {
 	const id = useId();
-	const [ask, setAsk] = useState<Ask>({
+	const [ask, setAsk] = useLocalAtom<Ask>(() => ({
 		purpose: "implement",
 		role: "",
 		complexity: "",
@@ -691,24 +702,26 @@ function Preview({ policy, blocked, models, version, live }: {
 		outputTokens: "",
 		tools: "",
 		images: false,
-	});
+	}));
 	const accounts = useSyncExternalStore(host.subscribe, () => host.accounts);
-	const [round, setRound] = useState({ live, accounts, count: 0 });
-	if (round.live !== live || (live && round.accounts !== accounts)) {
-		setRound({ live, accounts, count: live ? round.count + 1 : round.count });
-	}
+	const [focuses, setFocuses] = useLocalAtom(() => 0);
 	useEffect(() => {
 		if (!live) return;
-		const again = () => setRound((last) => ({ ...last, count: last.count + 1 }));
+		const again = () => setFocuses((count) => count + 1);
 		window.addEventListener("focus", again);
 		return () => window.removeEventListener("focus", again);
 	}, [live]);
-	// An answer belongs to the exact task, policy, version and round it was asked for and shows only for them.
-	const [answer, setAnswer] = useState<{ key?: string; decision?: RouteDecision; error?: string }>({});
+	// An answer shows only for the exact task, policy, version and focus it was asked for. Coming back
+	// on screen, reconnecting or a new account report starts without one.
+	const answers = useMemo(
+		() => atom<{ key?: string; decision?: RouteDecision; error?: string }>({}),
+		[live, live ? accounts : undefined],
+	);
+	const [answer, setAnswer] = useAtom(answers);
 	const asked = useRef(0);
 	const checked = previewTask(ask);
 	const task = "task" in checked ? checked.task : undefined;
-	const key = JSON.stringify([task ?? null, policy ?? null, version, blocked, live, round.count]);
+	const key = JSON.stringify([task ?? null, policy ?? null, version, blocked, live, focuses]);
 	useEffect(() => {
 		const turn = ++asked.current;
 		if (!live || blocked || !task) return;
@@ -719,7 +732,7 @@ function Preview({ policy, blocked, models, version, live }: {
 			);
 		}, 250);
 		return () => clearTimeout(timer);
-	}, [key]);
+	}, [key, answers]);
 	const set = <K extends keyof Ask>(field: K, value: Ask[K]) => setAsk((last) => ({ ...last, [field]: value }));
 	const current = answer.key === key ? answer : {};
 	const decision = current.decision;

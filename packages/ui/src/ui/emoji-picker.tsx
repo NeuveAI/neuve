@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 import data from "@emoji-mart/data";
 import { Picker } from "emoji-mart";
 
@@ -6,6 +6,7 @@ import { emojiCategoryIcons } from "../icons";
 import { readColors } from "../lib/colors";
 import { CUSTOM, type Emoji } from "../lib/emoji";
 import { useResolvedTheme } from "../components/theme";
+import { useLocalAtom } from "../hooks/use-local-atom";
 
 type Props = {
 	/** Called when an emoji is selected. */
@@ -84,7 +85,7 @@ function EmojiPicker({ onSelect, theme }: Props) {
 	let select = useEffectEvent((emoji: Emoji) => onSelect?.(emoji));
 	let fallback = useResolvedTheme();
 	let resolved = theme || fallback;
-	let [skin, setSkin] = useState(1);
+	let [skin, setSkin] = useLocalAtom(() => 1);
 	let initial = useEffectEvent(() => ({ theme: resolved, skin }));
 
 	useEffect(() => {

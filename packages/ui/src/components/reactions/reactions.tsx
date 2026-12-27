@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import type { Event } from "../../types";
 
 import { lookupCustomEmoji } from "../../lib/emoji";
@@ -130,7 +130,7 @@ function stack(count: number, right: boolean): string {
 function Reactions(
 	{ reactions, align = "left", currentUser, onReact, onOpenChange, className }: ReactionsProps,
 ) {
-	let [more, setMore] = useState(false);
+	let [more, setMore] = useLocalAtom(() => false);
 	function handleMoreChange(o: boolean) {
 		setMore(o);
 		onOpenChange?.(o);

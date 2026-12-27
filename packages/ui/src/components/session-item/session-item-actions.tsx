@@ -1,6 +1,7 @@
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import { type ActionProps, canTogglePin } from "./actions";
 import type { MouseEvent, ReactNode } from "react";
-import { useRef, useState } from "react";
+import { useRef } from "react";
 
 import {
 	ContextMenu,
@@ -139,10 +140,10 @@ export function RowMenu(
 ) {
 	let anchor = useRef<HTMLDivElement>(null);
 	let request = useRef(0);
-	let [open, setOpen] = useState(false);
-	let [primary, setPrimary] = useState(true);
-	let [destinations, setDestinations] = useState<Destinations>({ state: "loading" });
-	let [moving, setMoving] = useState<string>();
+	let [open, setOpen] = useLocalAtom(() => false);
+	let [primary, setPrimary] = useLocalAtom(() => true);
+	let [destinations, setDestinations] = useLocalAtom<Destinations>(() => ({ state: "loading" }));
+	let [moving, setMoving] = useLocalAtom<string | undefined>(() => undefined);
 	let lobby = data.kind === "lobby";
 	let archived = data.lifecycle === "archived";
 	let movable = onMoveTargets && onMove;

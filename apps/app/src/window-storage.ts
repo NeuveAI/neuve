@@ -1,4 +1,6 @@
-import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
+import { type Dispatch, type SetStateAction, useEffect } from "react";
+
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 // Each window owns its copy in sessionStorage, which survives reloads but not other windows'
 // activity. The browser-profile copy in localStorage only seeds windows without one, such as new
@@ -38,7 +40,7 @@ export function share() {
 
 /** State owned by this window that persists through reloads and seeds new windows. */
 export function useWindowStorage<T>(key: string, fallback: T): [T, Dispatch<SetStateAction<T>>] {
-	const [value, setValue] = useState<T>(() => {
+	const [value, setValue] = useLocalAtom<T>(() => {
 		const raw = load(key);
 		if (raw === null) return fallback;
 		try {

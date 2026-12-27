@@ -4,10 +4,10 @@ import {
 	type ReactNode,
 	useLayoutEffect,
 	useRef,
-	useState,
 } from "react";
 import { measureNaturalWidth, prepareWithSegments } from "@chenglou/pretext";
 
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import { iconFor } from "../../lib/file-icon";
 import { cn } from "../../lib/utils";
 
@@ -111,7 +111,7 @@ type Props = ComponentPropsWithRef<"div"> & {
 /** Inline file path with icon, middle-truncating the directory so the filename stays intact. */
 function FilePath({ path, icon, highlight = true, className, ref, ...rest }: Props) {
 	let hostRef = useRef<HTMLDivElement | null>(null);
-	let [width, setWidth] = useState(0);
+	let [width, setWidth] = useLocalAtom(() => 0);
 
 	useLayoutEffect(() => {
 		let el = hostRef.current;

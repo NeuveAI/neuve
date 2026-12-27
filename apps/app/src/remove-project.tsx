@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId } from "react";
 
 import {
 	Button,
@@ -9,6 +9,7 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "@ace/ui";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 /**
  * Removing only forgets the folder, so a person may turn the question off. The host refuses while
@@ -23,8 +24,8 @@ export function RemoveProject({ name, path, channels, onRemove, onCancel }: {
 	onCancel: () => void;
 }) {
 	const id = useId();
-	const [busy, setBusy] = useState(false);
-	const [skip, setSkip] = useState(false);
+	const [busy, setBusy] = useLocalAtom(() => false);
+	const [skip, setSkip] = useLocalAtom(() => false);
 
 	async function confirm() {
 		setBusy(true);

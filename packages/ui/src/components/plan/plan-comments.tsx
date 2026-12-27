@@ -1,7 +1,8 @@
 import type { CommentThreadState } from "@neuve/review-rules/comment-thread";
 import { type FileLine, fileLines, type FileLinesPlacement, matchesFileLines, plainLines } from "@neuve/review-rules/file-lines-anchor";
-import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef } from "react";
 
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import { IconMessage } from "../../icons";
 import { cn } from "../../lib/utils";
 import { Button } from "../../ui/button";
@@ -320,10 +321,10 @@ export function CommentComposer(
 		popover?: boolean;
 	},
 ) {
-	let [text, setText] = useState(initial);
-	let [busy, setBusy] = useState(false);
-	let [error, setError] = useState<string>();
-	let [closing, setClosing] = useState(false);
+	let [text, setText] = useLocalAtom(() => initial);
+	let [busy, setBusy] = useLocalAtom(() => false);
+	let [error, setError] = useLocalAtom<string | undefined>(() => undefined);
+	let [closing, setClosing] = useLocalAtom(() => false);
 	let root = useRef<HTMLDivElement>(null);
 	let field = useRef<HTMLTextAreaElement>(null);
 	useEffect(() => field.current?.focus({ preventScroll: true }), []);
@@ -418,8 +419,8 @@ function Avatar({ message, agentAvatar }: { message: PlanCommentMessageView; age
  * sitting at its section, shows its quote with a dashed rule.
  */
 export function PlanCommentCard({ comment, actions }: { comment: PlanCommentView; actions: PlanCommentActions }) {
-	let [open, setOpen] = useState<{ kind: "reply" } | { kind: "edit"; message: string }>();
-	let [refused, setRefused] = useState<string>();
+	let [open, setOpen] = useLocalAtom<{ kind: "reply" } | { kind: "edit"; message: string } | undefined>(() => undefined);
+	let [refused, setRefused] = useLocalAtom<string | undefined>(() => undefined);
 	// The channel keeps a comment once anything under it was delivered, so it is not offered then.
 	let removable = (id: string) =>
 		id !== comment.messages[0]!.id || comment.messages.slice(1).every((message) => !message.agent && message.kept);

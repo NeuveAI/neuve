@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { clearCache, layout, prepare } from "@chenglou/pretext";
 
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import {
 	buildCard as buildCardBlock,
 	code as codeBlock,
@@ -491,7 +492,7 @@ function useBlockMap(
 	settling: Set<string> = new Set(),
 	plan = false,
 ): Map<string, Block[]> {
-	let [tick, setTick] = useState(0);
+	let [tick, setTick] = useLocalAtom(() => 0);
 	let prev = useRef(new Map<string, Slot>());
 	let sig = mentionsSig(mentions) + (plan ? "\0plan" : "");
 	let memo = useMemo(() => {

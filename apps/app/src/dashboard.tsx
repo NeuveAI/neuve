@@ -1,5 +1,5 @@
 import { atom, useAtom } from "jotai";
-import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import {
 	Button,
@@ -33,6 +33,7 @@ import { recordTime } from "@ace/ui/time";
 import type { GitHubExternalRef } from "@ace/host/extension-protocol";
 import type { GithubList, ModelOption, ModelRef } from "@ace/channel/protocol";
 import type { Listing, People, Presence, Settings } from "@ace/host/protocol";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { useAgentAvatar } from "./agent-avatar";
 import { AGENT_ALIAS } from "./agent-mention";
@@ -104,14 +105,14 @@ const DAY = 24 * 60 * 60_000;
 
 function useLastVisit(project: string): number {
 	const key = `ace:dashboard-visit:${host.url}:${project}`;
-	const [since] = useState(() => {
+	const since = useMemo(() => {
 		const day = Date.now() - DAY;
 		try {
 			return Math.min(Number(localStorage.getItem(key)) || day, day);
 		} catch {
 			return day;
 		}
-	});
+	}, []);
 	useEffect(() => {
 		try {
 			localStorage.setItem(key, String(Date.now()));
@@ -367,9 +368,9 @@ export function Dashboard(
 	// A new channel has no one else in it yet; a list also stops unknown @words becoming chips.
 	const avatar = useAgentAvatar();
 	const mentions = useMemo(() => [{ name: AGENT_ALIAS.name, avatar }], [avatar]);
-	const [busy, setBusy] = useState(false);
-	const [place, setPlace] = useState("local");
-	const [scope] = useState(() => adopt(project));
+	const [busy, setBusy] = useLocalAtom(() => false);
+	const [place, setPlace] = useLocalAtom(() => "local");
+	const scope = useMemo(() => adopt(project), []);
 	const needsGit = local && project.git === false;
 	const creatable = (local && !needsGit) || !!onSetup;
 	const active = channels.filter((channel) => channel.state !== "archived")
@@ -397,9 +398,9 @@ export function Dashboard(
 	const owner = (channel?: Listing) =>
 		channel && channel.owner !== user ? people[channel.owner] || unnamed(channel.owner) : undefined;
 	const settingsVersion = useSyncExternalStore(host.subscribe, () => host.settingsVersion);
-	const [own, setModels] = useState<ModelOption[]>();
+	const [own, setModels] = useLocalAtom<ModelOption[] | undefined>(() => undefined);
 	const models = hosted ? team.models : own;
-	const [automatic, setAutomatic] = useState<ModelRef>();
+	const [automatic, setAutomatic] = useLocalAtom<ModelRef | undefined>(() => undefined);
 	useEffect(() => {
 		if (!local || !connected || hosted) return;
 		let active = true;

@@ -5,8 +5,8 @@ import {
 	useEffectEvent,
 	useImperativeHandle,
 	useLayoutEffect,
+	useMemo,
 	useRef,
-	useState,
 } from "react";
 import { Fragment, type Mark, type Node, Slice } from "prosemirror-model";
 import { EditorState } from "prosemirror-state";
@@ -18,6 +18,7 @@ import { inputRules, undoInputRule } from "prosemirror-inputrules";
 import { createHighlightPlugin } from "prosemirror-highlight";
 import { createParser } from "prosemirror-highlight/shiki";
 import { SearchIndex } from "emoji-mart";
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import { initEmoji } from "../../lib/emoji";
 import { getHighlighter } from "../../lib/highlighter";
 import { cn, isUrl } from "../../lib/utils";
@@ -67,6 +68,8 @@ type PopupItem = {
 };
 
 type Popup = {
+	/** A closed list keeps what it last showed while its exit plays. */
+	open: boolean;
 	source: "document" | "emoji" | "mention";
 	items: PopupItem[];
 	index: number;
@@ -276,35 +279,37 @@ function useEditor(
 	}: Props,
 ) {
 	let label = typeof props["aria-label"] === "string" ? props["aria-label"] : undefined;
-	let [initial] = useState(() => defaultValue);
+	let initial = useMemo(() => defaultValue, []);
 	let mount = useRef<HTMLDivElement>(null);
 	let mentionsRef = useRef(mentions);
 	let view = useRef<EditorView | null>(null);
 	let placeholderRef = useRef(placeholder || "");
 	let planRef = useRef(plan);
-	let [popup, setPopup] = useState<Popup | null>(null);
+	let [popup, setPopup] = useLocalAtom<Popup | null>(() => null);
 	let popupRef = useRef<Popup | null>(null);
 	useLayoutEffect(() => {
 		mentionsRef.current = mentions;
 		planRef.current = plan;
-		popupRef.current = popup;
+		popupRef.current = popup?.open ? popup : null;
 	}, [mentions, plan, popup]);
 
 	function show(source: Popup["source"], items: PopupItem[], pos: number) {
 		let v = view.current;
-		if (!v || !items.length) {
-			return setPopup(prev => prev?.source === source ? null : prev);
-		}
+		if (!v || !items.length) return hide(source);
 		setPopup(prev => ({
+			open: true,
 			source,
 			items,
-			index: Math.min(prev?.source === source ? prev.index : 0, items.length - 1),
+			index: Math.min(prev?.open && prev.source === source ? prev.index : 0, items.length - 1),
 			anchor: getAnchor(v, pos),
 		}));
 	}
 
-	function hide(source: Popup["source"]) {
-		setPopup(prev => prev?.source === source ? null : prev);
+	/** Closes the list, or only the given source's list. */
+	function hide(source?: Popup["source"]) {
+		setPopup(prev =>
+			prev?.open && (!source || prev.source === source) ? { ...prev, open: false } : prev
+		);
 	}
 
 	function handleMention(state: SuggestState) {
@@ -388,12 +393,12 @@ function useEditor(
 			return true;
 		}
 		if (p && e.key === "Escape") {
-			setPopup(null);
+			hide();
 			return true;
 		}
 		if (p && (e.key === "Enter" || e.key === "Tab")) {
 			e.preventDefault();
-			setPopup(null);
+			hide();
 			p.items[p.index]!.action(v);
 			return true;
 		}
@@ -547,14 +552,11 @@ function useEditor(
 		if (v) v.dispatch(v.state.tr);
 	}, [plan]);
 
-	return { mount, view, popup, setPopup };
+	return { mount, view, popup, hide };
 }
 
 function RichText({ className, ...props }: Props) {
-	let { mount, view, popup, setPopup } = useEditor(props);
-	// The list keeps what it last showed while its exit plays.
-	let [shown, setShown] = useState(popup);
-	if (popup && popup !== shown) setShown(popup);
+	let { mount, view, popup, hide } = useEditor(props);
 	let {
 		ref,
 		onChange,
@@ -578,28 +580,28 @@ function RichText({ className, ...props }: Props) {
 			className={cn("rich-text content", className)}
 			{...attributes}
 		>
-			<Popover open={!!popup}>
+			<Popover open={!!popup?.open}>
 				<PopoverContent
-					anchor={shown?.anchor}
+					anchor={popup?.anchor}
 					side="bottom"
 					align="start"
 					sideOffset={4}
-					className={shown?.items.some(item => item.agent) ? "w-80 max-w-(--available-width)" : undefined}
+					className={popup?.items.some(item => item.agent) ? "w-80 max-w-(--available-width)" : undefined}
 					initialFocus={false}
 					finalFocus={false}
 				>
-					{shown?.items.map((item, i) => (
+					{popup?.items.map((item, i) => (
 						<button
 							key={item.key}
 							className={cn(
 								"flex min-h-7 touch:min-h-touch w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs/relaxed outline-hidden select-none",
-								i === shown.index
+								i === popup.index
 									? "bg-accent text-accent-foreground"
 									: "text-popover-foreground",
 							)}
 							onMouseDown={(e) => {
 								e.preventDefault();
-								setPopup(null);
+								hide();
 								view.current && item.action(view.current);
 							}}
 						>

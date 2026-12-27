@@ -1,5 +1,4 @@
-import { useState } from "react";
-
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import { NOT_ALLOWED, useReviewActions } from "../requests/review";
 import { Button } from "../../ui/button";
 import { SystemLine } from "./system-view";
@@ -9,7 +8,7 @@ function ReviewNewCommitsLine(
 	{ review, branch, head, label }: { review: string; branch: string; head: string; label: string },
 ) {
 	let actions = useReviewActions();
-	let [asking, setAsking] = useState(false);
+	let [asking, setAsking] = useLocalAtom(() => false);
 	let short = head.slice(0, 7);
 	let allowed = !!actions?.mayAsk;
 	return (

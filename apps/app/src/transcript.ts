@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { atom, useAtom, useSetAtom } from "jotai";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import type {
 	ApprovalRequest,
@@ -22,6 +23,7 @@ import type { ReviewCard } from "@ace/channel/review-cards";
 import { DISCONNECTED } from "@ace/host/gateway-client";
 import { CHANNEL_CLOSED, type ChannelInfo, type Event } from "@ace/host/protocol";
 import type { Tool as Step } from "@ace/ui";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 export type TurnRetry = NonNullable<Extract<Event, { kind: "turn-retry-status" }>["status"]>;
 
@@ -480,7 +482,7 @@ const TYPING = 5000;
 
 /** Who said they were typing within the last few seconds, read again as each goes stale. */
 export function useTyping(typing: Record<string, number>): string[] {
-	const [now, setNow] = useState(Date.now);
+	const [now, setNow] = useLocalAtom(Date.now);
 	const fresh = Object.entries(typing).filter(([, at]) => at > now - TYPING);
 	const next = Math.min(...fresh.map(([, at]) => at + TYPING));
 	useEffect(() => {
@@ -544,28 +546,49 @@ const watching = new Map<string, number>();
  * Watches one chat of a channel. Owns the watch: re-watches after the host reconnects, the watch
  * ends, such as when the channel's worker restarts, or a relaying host's connection drops before
  * the watch starts, and releases it on unmount. A failed watch retries once when its channel's
- * host comes back from `offline`.
+ * host comes back from `offline`. The calling component is keyed by channel and chat; while not
+ * `enabled`, nothing is watched, an open chat stays and one not yet opened is blank.
  */
 export function useTranscript(
-	channel: string | undefined,
+	channel: string,
 	chat: number | undefined,
 	offline: boolean,
 	placement: string,
+	enabled = true,
 ) {
-	// A chat left within `KEPT` ms draws its kept transcript at once while the watch catches up.
-	const opened = `${channel}/${chat}`;
-	const opening = () => reopen(opened) ?? { transcript: EMPTY, info: undefined, turns: TURNS };
-	const [state, setState] = useState(() => opening().transcript);
-	const [info, setInfo] = useState(() => opening().info);
-	const [turns, setTurns] = useState(() => opening().turns);
-	const [shown, setShown] = useState(opened);
-	if (channel && opened !== shown) {
-		const next = opening();
-		setShown(opened);
-		setState(next.transcript);
-		setInfo(next.info);
-		setTurns(next.turns);
-	}
+	const first = useMemo(() => ({ placement, opened: atom(false) }), []);
+	const [opened, setOpened] = useAtom(first.opened);
+	const active = enabled || opened;
+	// A chat left within `KEPT` ms draws its kept transcript at once while its first watch catches up.
+	const opening = useMemo(() => {
+		const left = active && placement === first.placement ? reopen(`${channel}/${chat}`) : undefined;
+		return { left, turns: atom(left?.turns ?? TURNS) };
+	}, [active]);
+	// Each placement has its own state, so nothing held from the old one is drawn at the new one.
+	const held = useMemo(() => {
+		const left = opened ? undefined : opening.left;
+		const error = atom<string | undefined>(undefined);
+		const attempt = atom(0);
+		return {
+			transcript: atom(left?.transcript ?? EMPTY),
+			info: atom<ChannelInfo | undefined>(left?.info),
+			error,
+			/** The channel's worker ended the watch and a re-watch is waiting for it to come back. */
+			restarting: atom(false),
+			/** Raised to watch again. */
+			attempt,
+			retryFailed: atom(null, (get, set) => {
+				if (get(error)) set(attempt, (value) => value + 1);
+			}),
+		};
+	}, [opening, placement]);
+	const [state, setState] = useAtom(held.transcript);
+	const [info, setInfo] = useAtom(held.info);
+	const [turns, setTurns] = useAtom(opening.turns);
+	const [error, setError] = useAtom(held.error);
+	const [restarting, setRestarting] = useAtom(held.restarting);
+	const [attempt, setAttempt] = useAtom(held.attempt);
+	const retryFailed = useSetAtom(held.retryFailed);
 	// What is shown as of the last commit, for the watch's cleanup to keep.
 	const latest = useRef<Kept>(undefined);
 	useEffect(() => {
@@ -574,10 +597,6 @@ export function useTranscript(
 	/** An older page was asked for and has not landed. */
 	const loading = useRef(false);
 	const page = useRef<(before: number) => void>(undefined);
-	const [error, setError] = useState<string>();
-	/** The channel's worker ended the watch and a re-watch is waiting for it to come back. */
-	const [restarting, setRestarting] = useState(false);
-	const [attempt, setAttempt] = useState(0);
 	const refresh = useRef<() => void>(undefined);
 	// A default model change moves what Automatic picks, which info names.
 	const settingsVersion = useSyncExternalStore(host.subscribe, () => host.settingsVersion);
@@ -587,23 +606,12 @@ export function useTranscript(
 		settingsSeen.current = settingsVersion;
 		refresh.current?.();
 	}, [settingsVersion]);
-	const [wasOffline, setWasOffline] = useState(offline);
-	if (offline !== wasOffline) {
-		setWasOffline(offline);
-		if (!offline && error) setAttempt((value) => value + 1);
-	}
 	// A move ends watches at the old placement, and rewatching fails until it finishes; the
 	// listing's placement, which names a move under way, changing when the move ends is the signal
 	// to watch again, for every client, even when a failed move leaves the channel where it was.
-	const [placed, setPlaced] = useState(placement);
-	if (placement !== placed) {
-		setPlaced(placement);
-		setAttempt((value) => value + 1);
-		setState(EMPTY);
-		setInfo(undefined);
-	}
 	useEffect(() => {
-		if (!channel) return;
+		if (!enabled) return;
+		setOpened(true);
 		watching.set(channel, (watching.get(channel) ?? 0) + 1);
 		let active = true;
 		let generation = 0;
@@ -734,7 +742,11 @@ export function useTranscript(
 			watching.delete(channel);
 			host.request({ op: "release", channel }).catch(() => {});
 		};
-	}, [channel, chat, attempt]);
+	}, [channel, chat, enabled, placement, attempt]);
+	// Runs after the watch's effect, so a watch that just started has cleared its error and is not started twice.
+	useEffect(() => {
+		if (!offline) retryFailed();
+	}, [offline]);
 	// Hosts that predate sharing in metadata events report it only through `info`, which is not
 	// read again after a share; `sharedLive` says whether changes will arrive.
 	const shared = state.shared ?? info?.shared;

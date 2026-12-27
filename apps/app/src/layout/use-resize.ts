@@ -5,11 +5,11 @@ import {
 	useEffect,
 	useEffectEvent,
 	useRef,
-	useState,
 } from "react";
 
 import * as Split from "@ace/split-tabs";
 import { media, useMedia } from "@ace/ui";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 type Box = {
 	width: number;
@@ -65,8 +65,8 @@ export function useResize(
 ) {
 	const grid = useRef<HTMLDivElement | null>(null);
 	const resize = useRef<Resize | undefined>(undefined);
-	const [node, setNode] = useState<HTMLDivElement | null>(null);
-	const [box, setBox] = useState<Box>({ width: 0, height: 0 });
+	const [node, setNode] = useLocalAtom<HTMLDivElement | null>(() => null);
+	const [box, setBox] = useLocalAtom<Box>(() => ({ width: 0, height: 0 }));
 	const desktop = useMedia(media.md);
 	const fit = box.width === 0 || box.height === 0
 		|| Split.fits(state, { width: box.width, height: box.height, min });

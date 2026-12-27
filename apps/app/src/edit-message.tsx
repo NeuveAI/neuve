@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
 import { ChatComposer, type ChatComposerHandle, type SendPayload, serialize, toast, useMedia } from "@ace/ui";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { host } from "./host";
 import { ownScope } from "./hosted";
@@ -20,7 +21,7 @@ type Props = {
  */
 export function EditMessage({ channel, chat, user, entry, text, onDone }: Props) {
 	const composer = useRef<ChatComposerHandle>(null);
-	const [pending, setPending] = useState(false);
+	const [pending, setPending] = useLocalAtom(() => false);
 	useEffect(() => composer.current?.set(text), [text]);
 	const phone = useMedia("(width < 40rem)");
 	const save = (doc: SendPayload["doc"]) => {

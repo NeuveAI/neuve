@@ -1,4 +1,4 @@
-import { type ComponentType, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type ComponentType, useEffect, useRef, useSyncExternalStore } from "react";
 
 import {
 	Button,
@@ -22,6 +22,7 @@ import {
 	IconWrench,
 } from "@ace/ui/icons";
 import type { ProviderSettings, Settings as HostSettings } from "@ace/host/protocol";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { HostAccounts } from "./accounts";
 import { useCompute } from "./compute";
@@ -111,7 +112,7 @@ function DefaultModel({ settings, disabled, onRouting }: {
 	disabled: boolean;
 	onRouting: () => void;
 }) {
-	const [action, setAction] = useState<{ busy?: boolean; error?: string }>({});
+	const [action, setAction] = useLocalAtom<{ busy?: boolean; error?: string }>(() => ({}));
 	// Routing's own default or Automatic models decide new chats, so the saved pick here has no effect.
 	if (settings?.routingDefault && !settings.modelOverride) {
 		return (
@@ -201,8 +202,8 @@ function DefaultModel({ settings, disabled, onRouting }: {
 
 function CloudCompute({ disabled }: { disabled: boolean }) {
 	const { compute, error } = useCompute();
-	const [action, setAction] = useState<{ busy?: boolean; error?: string }>({});
-	const [note, setNote] = useState<string>();
+	const [action, setAction] = useLocalAtom<{ busy?: boolean; error?: string }>(() => ({}));
+	const [note, setNote] = useLocalAtom<string | undefined>(() => undefined);
 
 	async function save(enabled: boolean, url: string | null) {
 		await host.request({ op: "preferences", compute: { enabled, url: url || null } });
@@ -261,20 +262,20 @@ export function Settings(
 	{ onClose, initialSection }: { onClose: () => void; initialSection?: Section },
 ) {
 	const status = useSyncExternalStore(host.subscribe, () => host.status);
-	const [section, setSection] = useState<Section>(
+	const [section, setSection] = useLocalAtom<Section>(
 		// Updates exist only in the desktop app; browsers keep their usual first section.
-		hosted ? "general" : (initialSection !== "updates" || desktop ? initialSection : undefined)
+		() => hosted ? "general" : (initialSection !== "updates" || desktop ? initialSection : undefined)
 			|| (status === "open" ? "general" : "host"),
 	);
 	// Sections stay mounted after their first visit so in-flight key, helper, and update actions
 	// keep their busy state and results; hidden sections stop their own polling.
-	const [visited, setVisited] = useState(() => new Set([section]));
+	const [visited, setVisited] = useLocalAtom(() => new Set([section]));
 	const version = useSyncExternalStore(host.subscribe, () => host.settingsVersion);
-	const [retry, setRetry] = useState(0);
+	const [retry, setRetry] = useLocalAtom(() => 0);
 	/** Only Refresh reads again a key whose last read waited on a Keychain prompt. */
 	const refreshing = useRef(false);
-	const [again, setAgain] = useState<"busy" | "done">();
-	const [result, setResult] = useState<{ settings?: HostSettings; error?: string }>({});
+	const [again, setAgain] = useLocalAtom<"busy" | "done" | undefined>(() => undefined);
+	const [result, setResult] = useLocalAtom<{ settings?: HostSettings; error?: string }>(() => ({}));
 	const { theme, set: setTheme } = useTheme();
 	const { folder, error: folderError } = useFolder();
 	const offline = status !== "open";
@@ -285,7 +286,7 @@ export function Settings(
 		setVisited((seen) => seen.has(next) ? seen : new Set(seen).add(next));
 	}
 
-	const [servers, setServers] = useState(0);
+	const [servers, setServers] = useLocalAtom(() => 0);
 	function showServers() {
 		setServers((count) => count + 1);
 		show("routing");

@@ -1,5 +1,6 @@
-import { type ComponentPropsWithRef, useEffect, useRef, useState } from "react";
+import { type ComponentPropsWithRef, useEffect, useRef } from "react";
 import { animate, m as motion, useMotionValue, useReducedMotion, useTransform } from "motion/react";
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import { cn } from "../../lib/utils";
 
 import { ComposerActions } from "./composer-actions";
@@ -126,8 +127,8 @@ type BodyProps = DivProps & {
 
 /** Bordered wrapper grouping Header, Input, and Footer with drag-and-drop. */
 function Body({ className, ref, onFiles, children, ...props }: BodyProps) {
-	let [dragging, setDragging] = useState(false);
-	let [hovering, setHovering] = useState(false);
+	let [dragging, setDragging] = useLocalAtom(() => false);
+	let [hovering, setHovering] = useLocalAtom(() => false);
 	let global = useRef(0);
 	let local = useRef(0);
 

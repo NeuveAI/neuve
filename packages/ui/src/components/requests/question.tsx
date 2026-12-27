@@ -5,9 +5,9 @@ import {
 	type Ref,
 	useImperativeHandle,
 	useLayoutEffect,
-	useState,
 } from "react";
 
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import { Button } from "../../ui/button";
 import { cn } from "../../lib/utils";
 
@@ -61,11 +61,11 @@ export function QuestionView(
 	{ id, count, requester, title = "Neuve needs your input", form, handle, className, ...props }:
 		QuestionViewProps,
 ) {
-	let [selected, setActive] = useState<string>();
-	let [focusRequest, setFocusRequest] = useState<{
+	let [selected, setActive] = useLocalAtom<string | undefined>(() => undefined);
+	let [focusRequest, setFocusRequest] = useLocalAtom<{
 		id: string;
 		target: "tab" | "answer";
-	}>();
+	} | undefined>(() => undefined);
 	function invalid(id: string) {
 		setActive(id);
 		setFocusRequest({ id, target: "tab" });

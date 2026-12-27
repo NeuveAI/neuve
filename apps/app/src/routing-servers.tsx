@@ -1,8 +1,9 @@
-import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef } from "react";
 
 import { Button, Input } from "@ace/ui";
 import { age } from "@ace/ui/time";
 import type { DiscoveredModel, Endpoint, Rates, RoutingPolicy, RoutingView } from "@ace/host/protocol";
+import { useLocalAtom } from "@ace/ui/local-atom";
 import { destinationRefusal, EndpointName, endpointRef, EndpointUrl, loopback } from "@neuve/runtime/routing";
 
 import { host } from "./host";
@@ -240,7 +241,7 @@ export function Servers({ view, onView, disabled, edit, onEdit }: {
 	edit: ServerEdit | undefined;
 	onEdit: (edit?: ServerEdit) => void;
 }) {
-	const [action, setAction] = useState<{ busy?: boolean; error?: string; message?: string }>({});
+	const [action, setAction] = useLocalAtom<{ busy?: boolean; error?: string; message?: string }>(() => ({}));
 	const endpoints = view.config.endpoints;
 	const connecting = edit?.kind === "new" && !edit.from;
 	const open = (next: ServerEdit) => {
@@ -422,7 +423,7 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 	onDone: (view?: RoutingView, saved?: string) => void;
 }) {
 	const id = useId();
-	const [draft, setDraft] = useState<Draft>(() =>
+	const [draft, setDraft] = useLocalAtom<Draft>(() =>
 		initial
 			? draftOf(initial)
 			: from
@@ -430,14 +431,14 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 			: blank
 	);
 	// Until a person types a name, a new server takes the suggested one.
-	const [named, setNamed] = useState(!!initial);
-	const [found, setFound] = useState<DiscoveredModel[]>();
-	const [filled, setFilled] = useState<Filled>({});
-	const [filter, setFilter] = useState("");
-	const [action, setAction] = useState<{ busy?: "test" | "list"; error?: string }>({});
-	const [more, setMore] = useState(() => !!(initial?.revision || initial?.rates));
+	const [named, setNamed] = useLocalAtom(() => !!initial);
+	const [found, setFound] = useLocalAtom<DiscoveredModel[] | undefined>(() => undefined);
+	const [filled, setFilled] = useLocalAtom<Filled>(() => ({}));
+	const [filter, setFilter] = useLocalAtom(() => "");
+	const [action, setAction] = useLocalAtom<{ busy?: "test" | "list"; error?: string }>(() => ({}));
+	const [more, setMore] = useLocalAtom(() => !!(initial?.revision || initial?.rates));
 	// The form saves against the version it opened on, so a change made meanwhile is never overwritten.
-	const [version, setVersion] = useState(view.version);
+	const [version, setVersion] = useLocalAtom(() => view.version);
 	const stale = version !== view.version;
 	const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((last) => ({ ...last, [key]: value }));
 	const update = (next: { draft: Draft; filled: Filled }) => {
@@ -476,7 +477,7 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 			.map((endpoint) => endpoint.id);
 	const pick = (modelId: string, chosen: boolean) =>
 		update(withModel(draft, filled, modelId, found?.find((model) => model.id === modelId), chosen));
-	const [listed, setListed] = useState(0);
+	const [listed, setListed] = useLocalAtom(() => 0);
 	const results = useRef<HTMLDivElement>(null);
 	const problem = useRef<HTMLDivElement>(null);
 	// A finished list shows its models, or why it failed, even when the form runs below the window.

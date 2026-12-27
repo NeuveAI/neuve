@@ -1,5 +1,3 @@
-import { useState } from "react";
-
 import {
 	Button,
 	Dialog,
@@ -9,6 +7,7 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "@ace/ui";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 type Props = {
 	name: string;
@@ -18,7 +17,7 @@ type Props = {
 
 /** Deleting removes the channel's data for good (docs/data.md), so it always asks first. */
 export function DeleteChannel({ name, onDelete, onCancel }: Props) {
-	const [busy, setBusy] = useState(false);
+	const [busy, setBusy] = useLocalAtom(() => false);
 
 	async function confirm() {
 		setBusy(true);

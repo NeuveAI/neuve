@@ -1,7 +1,8 @@
 import { Toolbar } from "@base-ui/react/toolbar";
 import * as fuzzysort from "fuzzysort";
-import { type ReactElement, useMemo, useRef, useState } from "react";
+import { type ReactElement, useMemo, useRef } from "react";
 
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import { IconCheckMicro, IconChevronDownMicro } from "../../icons";
 import { cn } from "../../lib/utils";
 import { Button } from "../../ui/button";
@@ -118,9 +119,9 @@ function ModelMenu(
 		trigger: string;
 	},
 ) {
-	let [query, setQuery] = useState("");
-	let [open, setOpen] = useState(false);
-	let [keys, setKeys] = useState(false);
+	let [query, setQuery] = useLocalAtom(() => "");
+	let [open, setOpen] = useLocalAtom(() => false);
+	let [keys, setKeys] = useLocalAtom(() => false);
 	let anchor = useRef<HTMLSpanElement | null>(null);
 	// A pick applies once the menu has closed, so the trigger's label doesn't change under the closing menu.
 	let picked = useRef<string | undefined>(undefined);

@@ -1,5 +1,6 @@
-import { type ComponentPropsWithRef, useEffect, useState } from "react";
+import { type ComponentPropsWithRef, useEffect } from "react";
 
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import { cached, highlight } from "../../lib/highlighter";
 import { cn } from "../../lib/utils";
 
@@ -12,7 +13,7 @@ type CodeProps = ComponentPropsWithRef<"div"> & {
 
 /** Read-only syntax-highlighted code block powered by Shiki. */
 function Code({ source, language, className, ref, ...props }: CodeProps) {
-	let [state, setState] = useState<
+	let [state, setState] = useLocalAtom<
 		{
 			source: string;
 			language?: string;

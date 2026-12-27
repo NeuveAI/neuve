@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef } from "react";
 
 import {
 	Button,
@@ -9,6 +9,7 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "@ace/ui";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 type Props = {
 	open: boolean;
@@ -38,8 +39,8 @@ export function Rename(
 	}: Props,
 ) {
 	const input = useRef<HTMLInputElement>(null);
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState("");
+	const [busy, setBusy] = useLocalAtom(() => false);
+	const [error, setError] = useLocalAtom(() => "");
 
 	useEffect(() => {
 		if (!open) return;

@@ -1,5 +1,6 @@
-import { createContext, use, useState } from "react";
+import { createContext, use } from "react";
 
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import type { PlanCardView } from "../../types";
 import { Button } from "../../ui/button";
 
@@ -46,7 +47,7 @@ export function planCardWidth(available: number) {
 /** A plan the chat's agent wrote, opened from its footer, with the person's approval while it is a draft or its start while it is `startable`. */
 export function PlanCard({ view, width }: { view: PlanCardView; width: number }) {
 	let actions = use(PlanActionsContext);
-	let [approving, setApproving] = useState(false);
+	let [approving, setApproving] = useLocalAtom(() => false);
 	let allowed = !!actions?.mayApprove;
 	let action = planAction(view, approving);
 	return (

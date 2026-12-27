@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
+
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { added, compact, type daily, dollars, exact, type Ledger, type Measure, NO_COUNT, noCount, priceExclusions, scale } from "./routing-data";
 import { Status } from "./settings-layout";
@@ -82,7 +84,7 @@ export function Chart({ bars, lines, series, measure, highlight }: {
 	measure: Measure;
 	highlight?: string;
 }) {
-	const [cursor, setCursor] = useState<{ index: number; pinned?: boolean }>();
+	const [cursor, setCursor] = useLocalAtom<{ index: number; pinned?: boolean } | undefined>(() => undefined);
 	const last = bars.length - 1;
 	const index = Math.min(cursor?.index ?? last, last);
 	const bar = bars[index]!;

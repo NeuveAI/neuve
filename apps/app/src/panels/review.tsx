@@ -2,13 +2,13 @@ import {
 	useEffect,
 	useEffectEvent,
 	useRef,
-	useState,
 	useSyncExternalStore,
 } from "react";
 
 import type { ReviewReceipt } from "@ace/host/extension-protocol";
 import { Button, reviewPagePath, reviewPath, Spinner, useResolvedTheme } from "@ace/ui";
 import { IconListTree } from "@ace/ui/icons";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { host } from "../host";
 import { CHAT, type Content, switcher } from "../layout/layout";
@@ -47,7 +47,7 @@ function Frame({ id, path, title, update }: Props & { path: string }) {
 	const theme = useResolvedTheme();
 	// The route the frame shows, as last loaded or reported, and the load that shows it.
 	const shown = useRef(path);
-	const [load, setLoad] = useState({ path, key: 0 });
+	const [load, setLoad] = useLocalAtom(() => ({ path, key: 0 }));
 	// Titles name the page the frame shows, which the tab only follows on review pages. The app
 	// sends a page's title just before its navigate, so a page the tab refuses has already
 	// renamed it: the name before goes back, and titles wait until the frame is on a review page.
@@ -147,8 +147,8 @@ function label(receipt: ReviewReceipt) {
 /** The channel's earlier reviews, from Records' history for this chat. */
 function Earlier({ id, channel, chat, update }: Props) {
 	const status = useSyncExternalStore(host.subscribe, () => host.status);
-	const [history, setHistory] = useState<History>({ state: "loading" });
-	const [retry, setRetry] = useState(0);
+	const [history, setHistory] = useLocalAtom<History>(() => ({ state: "loading" }));
+	const [retry, setRetry] = useLocalAtom(() => 0);
 
 	useEffect(() => {
 		if (status !== "open") return setHistory({ state: "offline" });
