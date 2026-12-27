@@ -120,13 +120,13 @@ function pointing({ channel, id, user }: Props): (part?: string) => void {
 	};
 }
 
-type DrawingProps = Props & Pick<Panel, "title" | "source" | "state"> & { name: (author: string) => string };
+type DrawingProps = Props & Pick<Panel, "title" | "source" | "state"> & { archived: boolean; name: (author: string) => string };
 
 /**
  * Runs a canvas's source in a sandboxed frame, with the other windows' pointers over it.
  * An error in it ends there until its values next change.
  */
-function Drawing({ channel, id, user, title, source, state, name }: DrawingProps) {
+function Drawing({ channel, id, user, title, source, state, archived, name }: DrawingProps) {
 	const frame = useRef<HTMLIFrameElement>(null);
 	const page = useMemo(frameDocument, []);
 	const [port, setPort] = useLocalAtom<MessagePort | undefined>(() => undefined);
@@ -146,7 +146,7 @@ function Drawing({ channel, id, user, title, source, state, name }: DrawingProps
 			const ops = RequestedOpsSchema.safeParse(message.ops).data;
 			const same = ({ path, now }: RequestedOp) =>
 				!difference(path.reduce<Value>((value, key) => isRecord(value) ? value[key] : undefined, state), now).length;
-			if (typeof text === "string" && ops && !ops.every(same)) ask({ channel, id, user }, { text, ops: stateOps(ops) });
+			if (!archived && typeof text === "string" && ops && !ops.every(same)) ask({ channel, id, user }, { text, ops: stateOps(ops) });
 			setAnswer({});
 		} else if (kind === "part") {
 			point(typeof part === "string" ? part : undefined);
@@ -190,8 +190,8 @@ function Drawing({ channel, id, user, title, source, state, name }: DrawingProps
 		return () => changes.disconnect();
 	}, [port]);
 	useEffect(() => {
-		tell(port, { state });
-	}, [port, state, answer]);
+		tell(port, { state, archived });
+	}, [port, state, archived, answer]);
 	useEffect(() => {
 		tell(port, { parts: JSON.parse(parts) });
 	}, [port, parts]);
@@ -286,6 +286,7 @@ export function Canvas({ archived, ...props }: Props & { archived: boolean }) {
 						title={panel.title}
 						source={panel.source}
 						state={panel.state}
+						archived={archived}
 						name={name}
 					/>
 				)}

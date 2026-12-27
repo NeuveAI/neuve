@@ -153,18 +153,21 @@ describeAce("A live canvas", (use, ace) => {
 		expect(await page.inside<number>("Where", "__count.parts")).toBeGreaterThan(0);
 	}));
 
-	test("a canvas that stopped on a value draws again once it is undone, and an archived one offers no Undo", use(async (page) => {
+	test("a canvas that stopped on a value draws again once it is undone, and an archived one offers no Undo and takes no change", use(async (page) => {
 		await page.press("button", "Channel other");
 		await page.rest();
 		await makeCanvas(page, ace(), `export default ({ React }) => function Limit({ state, change }) {
-			if (state.floor > 50) throw new Error("Too high");
-			return React.createElement("button", { onClick: () => change("Raised the floor to 60 GB", [{ path: ["floor"], now: 60 }]) }, "Raise " + state.floor);
+			if (state.floor > 55) throw new Error("Too high");
+			return React.createElement("button", { onClick: () => change("Raised the floor by 5 GB", [{ path: ["floor"], now: state.floor + 5 }]) }, "Raise " + state.floor);
 		}`, "Limit");
 		await page.press("button", "Raise 50");
+		await page.press("button", "Raise 55");
 		await page.text("Too high");
 		await page.press("button", "Undo");
-		await page.press("button", "Raise 50");
+		await page.press("button", "Raise 55");
 		await page.text("Too high");
+		await page.press("button", "Undo");
+		await page.find("button", "Raise 55");
 		await page.press("button", "Channel other", "right");
 		await page.press("menuitem", "Archive channel");
 		await page.text("Archived");
@@ -172,6 +175,14 @@ describeAce("A live canvas", (use, ace) => {
 		await page.press("button", "Archived channel other");
 		await page.find("tab", "Limit");
 		await page.wait("no Undo", () => page.tab.evaluate<boolean>(`document.querySelector("button[aria-label=Undo]")?.disabled`));
+		await page.find("button", "Raise 55");
+		// Even a brief draw above the limit would replace the marked button.
+		await page.inside("Limit", `document.querySelector("button").dataset.same = "yes"`);
+		await page.press("button", "Raise 55");
+		await page.rest();
+		await page.find("button", "Raise 55");
+		expect(await page.inside<string>("Limit", `document.querySelector("button")?.dataset.same`)).toBe("yes");
+		expect(await page.count("Too high")).toBe(0);
 	}));
 
 	test("a second canvas opens in front of the first, beside the chat", use(async (page) => {
@@ -188,6 +199,11 @@ describeAce("A live canvas", (use, ace) => {
 	test("a canvas that throws says so in its tab, and the chat goes on", use(async (page) => {
 		await makeCanvas(page, ace(), `export default () => function Broken() { throw new Error("No floor"); }`, "Broken");
 		await page.text("No floor");
+		await makeCanvas(page, ace(), `export default ({ React }) => function Cache() {
+			return React.createElement("button", { onClick: () => { throw new Error("No cache"); } }, "Empty cache");
+		}`, "Cache");
+		await page.press("button", "Empty cache");
+		await page.text("No cache");
 		ace().play([{ text: "Still here" }]);
 		await page.press("generic", "Message");
 		await page.type("go");

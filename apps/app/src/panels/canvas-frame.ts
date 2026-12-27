@@ -15,10 +15,11 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 
-/** What the app sends the frame. A null theme attribute is absent; `parts` are the named parts to locate. */
+/** What the app sends the frame. A null theme attribute is absent; while `archived`, the state cannot be changed; `parts` are the named parts to locate. */
 export type ToFrame = {
 	theme?: Record<string, string | null>;
 	state?: Panel["state"];
+	archived?: boolean;
 	parts?: string[];
 	source?: string;
 };
@@ -67,8 +68,12 @@ function Live({ component, ...actions }: Omit<Drawn, "state"> & { component: Com
 function connect(port: MessagePort) {
 	const tell = (message: FromFrame) => port.postMessage(JSON.stringify(message));
 	const fail = (cause: unknown) => tell({ kind: "error", text: cause instanceof Error ? cause.message : String(cause) });
-	const preview = (ops: RequestedOp[]) => store.set(tried, ops);
+	let archived = false;
+	const preview = (ops: RequestedOp[]) => {
+		if (!archived) store.set(tried, ops);
+	};
 	const change = (text: string, ops: RequestedOp[]) => {
+		if (archived) return;
 		tell({ kind: "change", text, ops });
 		store.set(held, (state) => applied(state, ops));
 		store.set(tried, []);
@@ -81,6 +86,10 @@ function connect(port: MessagePort) {
 	body.append(box);
 	document.body.append(body);
 	const root = createRoot(box, { onUncaughtError: fail });
+	// React reports what an event handler throws to the window. Browser notices carry no error.
+	addEventListener("error", ({ error }) => {
+		if (error) fail(error);
+	});
 
 	const load = async (source: string) => {
 		const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
@@ -119,6 +128,8 @@ function connect(port: MessagePort) {
 			else document.documentElement.setAttribute(name, value);
 		}
 		if (data.state) store.set(held, data.state);
+		if (data.archived !== undefined) archived = data.archived;
+		if (archived) store.set(tried, []);
 		if (data.parts) {
 			parts = data.parts;
 			place();

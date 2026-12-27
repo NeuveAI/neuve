@@ -587,10 +587,22 @@ async function channelRequest(
 	watch: Watch | undefined,
 	trace: string,
 ): Promise<unknown> {
-	if (client.hosted || catalog.owns(request.channel)) {
-		if (!await mayOpen(client, request.channel)) {
-			throw new Error("You don't have access to this channel's project");
-		}
+	const here = client.hosted || catalog.owns(request.channel);
+	// A hosted channel outlives its host's reachability, so connect to its service directly rather than
+	// through the host. A reachable host's listing is current; otherwise the directory or that host's
+	// last listing says where it runs.
+	const known = !here && !client.peer
+		&& (peers.listings().find((value) => value.id === request.channel)
+			|| [...directory.read().channels, ...peers.unreachable()].find((value) =>
+				value.id === request.channel && value.hosted
+			));
+	if (!here && !known) throw new Error("No reachable host runs that channel");
+	const permitted = known ? (await visible([known])).length > 0 : await mayOpen(client, request.channel);
+	if (!permitted) throw new Error("You don't have access to this channel's project");
+	if (request.request.op === "panel-change" && (known ? known.state === "archived" : catalog.read(request.channel).archived)) {
+		throw new Error("The channel is archived");
+	}
+	if (!known) {
 		if (request.request.op === "kill") {
 			if (client.user !== catalog.user) throw new Error("Only the channel's owner can kill it");
 			terminals.closeChannel(request.channel);
@@ -617,32 +629,17 @@ async function channelRequest(
 			&& (body.op === "ask" || body.op === "approval-answer") && body.author === client.user;
 		return target.request(body, watch, trace, owner ? { localOwner: true } : undefined);
 	}
-	// A hosted channel outlives its host's reachability, so connect to its service directly rather than
-	// through the host. A reachable host's listing is current; otherwise the directory or that host's
-	// last listing says where it runs.
-	const known = !client.peer
-		&& (peers.listings().find((value) => value.id === request.channel)
-			|| [...directory.read().channels, ...peers.unreachable()].find((value) =>
-				value.id === request.channel && value.hosted
-			));
-	const hosted = known && known.hosted ? known : undefined;
-	if (hosted) {
-		if (!(await visible([hosted])).length) {
-			throw new Error("You don't have access to this channel's project");
-		}
-		if (request.request.op === "kill" && client.user !== hosted.owner) {
+	if (request.request.op === "watch" && !known.panels) delete request.request.panels;
+	if (known.hosted) {
+		if (request.request.op === "kill" && client.user !== known.owner) {
 			throw new Error("Only the channel's owner can kill it");
 		}
-		const target = await connection(client, request.channel, hosted.hosted);
+		const target = await connection(client, request.channel, known.hosted);
 		return target.request(request.request, watch, trace);
 	}
-	const machine = !client.peer && peers.find(request.channel);
-	if (!machine || !known) throw new Error("No reachable host runs that channel");
-	if (!(await visible([known])).length) {
-		throw new Error("You don't have access to this channel's project");
-	}
+	const machine = peers.find(request.channel);
+	if (!machine) throw new Error("No reachable host runs that channel");
 	const target = await remote(client, machine.name);
-	if (request.request.op === "watch" && !known.panels) delete request.request.panels;
 	return target.channel(request.channel, request.request, watch, trace);
 }
 

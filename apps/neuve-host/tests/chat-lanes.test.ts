@@ -26,7 +26,7 @@ import { move, targets } from "../src/move";
 import { lanePreferences, saveCompute, saveLanePreferences, saveVmPreferences } from "../src/preferences";
 import { configureVm, vmStorage } from "../src/vm-storage";
 import { GatewayClient } from "../src/private-gateway-client";
-import type { Settings, WorktreeStorage, WorktreeCleanup } from "../src/protocol";
+import type { Listing, Settings, WorktreeStorage, WorktreeCleanup } from "../src/protocol";
 import { dispatchGateway } from "../src/gateway-extensions";
 import { HostRequestSchema } from "../src/parse";
 import { agentName, chatRefs, isolateName, leftBehind } from "../src/isolate";
@@ -2368,7 +2368,7 @@ for (const kind of ["forked", "relocated", "named", "sandboxed"]) test.skipIf(ki
 	}
 }, kind === "sandboxed" ? 900_000 : 180_000);
 
-test("an owner's messages and approvals reach a cloud channel without private worker fields", async () => {
+async function withCloudChannel(run: (client: GatewayClient, id: string, peer: Listing) => Promise<void>) {
 	const place = await setup();
 	const { host, client } = await storageHost(place, join(place.root, "unused"));
 	const service = Bun.serve({
@@ -2381,20 +2381,58 @@ test("an owner's messages and approvals reach a cloud channel without private wo
 	});
 	const domain = spyOn(tailnet, "domain").mockResolvedValue("fixture.ts.net");
 	const key = spyOn(keys, "key").mockResolvedValue("fixture");
+	const peers = await import("../src/peers");
+	const machine = { name: "box", address: "127.0.0.1", dns: "box", login: "owner" };
+	const find = spyOn(peers, "machine").mockReturnValue(machine);
+	const listings = spyOn(peers, "listings").mockReturnValue([]);
 	try {
 		const { id } = catalog.save(catalog.draft(place.project, undefined, "cloud", service.url.origin));
-		const ask = { op: "ask", author: "owner", text: "Hello", attended: true } as const;
-		const answer = { op: "approval-answer", author: "owner", requestId: "question", decision: "deny" } as const;
-		const received = [await client.channel(id, ask), await client.channel(id, answer)];
-		expect(RequestSchema.array().parse(received)).toEqual([ask, answer]);
+		const [own] = await client.request<Listing[]>({ op: "channels" });
+		const peer = { ...own!, id: "remote", host: machine.name };
+		listings.mockReturnValue([peer]);
+		await run(client, id, peer);
 	} finally {
+		listings.mockRestore();
+		find.mockRestore();
 		key.mockRestore();
 		domain.mockRestore();
 		client.close();
 		await service.stop(true);
 		await host.close();
 	}
-});
+}
+
+test("an owner's messages and approvals reach a cloud channel without private worker fields", () =>
+	withCloudChannel(async (client, id) => {
+		const ask = { op: "ask", author: "owner", text: "Hello", attended: true } as const;
+		const answer = { op: "approval-answer", author: "owner", requestId: "question", decision: "deny" } as const;
+		const received = [await client.channel(id, ask), await client.channel(id, answer)];
+		expect(RequestSchema.array().parse(received)).toEqual([ask, answer]);
+	}));
+
+test("a service receives canvas watches only when its peer listing advertises them", () =>
+	withCloudChannel(async (client, _id, peer) => {
+		const watch = { op: "watch", chat: 1, typing: true } as const;
+		delete peer.panels;
+		expect(await client.channel(peer.id, { ...watch, panels: true })).toEqual(watch);
+		expect(await client.channel(peer.id, { ...watch, panels: false })).toEqual(watch);
+		peer.panels = true;
+		expect(await client.channel(peer.id, { ...watch, panels: true })).toEqual({ ...watch, panels: true });
+	}));
+
+test("an archived cloud channel refuses canvas edits through its owner and a peer", () =>
+	withCloudChannel(async (client, id, peer) => {
+		const edit = {
+			op: "panel-change" as const, author: "owner", panel: "limits", change: "raise", text: "Raise",
+			ops: [{ path: ["state", "floor"], now: 24 }],
+		};
+		for (const channel of [id, peer.id]) expect(await client.channel(channel, edit)).toEqual(edit);
+		await client.request({ op: "archive", channel: id, archived: true });
+		peer.state = "archived";
+		for (const channel of [id, peer.id]) {
+			await expect(client.channel(channel, edit)).rejects.toThrow("The channel is archived");
+		}
+	}));
 
 test("only the local owner's attended main chat can manage storage and each change needs its own answer", async () => {
 	const place = await setup();
