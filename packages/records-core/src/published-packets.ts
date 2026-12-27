@@ -18,7 +18,6 @@ import {
   SectionSide,
   Ulid,
   UnitSectionsRead,
-  canCiteEvent,
   lineCiteOf,
   phraseLinks,
   type ManifestBatch,
@@ -1949,14 +1948,14 @@ const unavailable = (ref: string) =>
     { _tag: "Unavailable" as const },
   );
 
-/** Both publishers and cleanup read the same held events, including decisions carried from an earlier review. */
-const citedProofs = (ids: Iterable<string>) =>
+/** Match the reader's plain IDs against actual proof records, including decisions carried from an earlier review. */
+const citedProofs = (
+  published: ReadonlyMap<string, string>,
+  temporary: ReadonlyMap<string, { artefactHash: string; capturedAt: string }>,
+) =>
   Effect.gen(function* () {
-    const cited = new Set<string>();
-    const cite = (references: ReadonlyArray<string>) => {
-      for (const id of references) if (canCiteEvent(id)) cited.add(id);
-    };
-    for (const page of Arr.chunksOf(ids, 500)) {
+    const cited = new Map<string, string>();
+    for (const page of Arr.chunksOf(published.keys(), 500)) {
       const events = [...(yield* eventsById(page)).values()];
       const values = yield* computationValues(
         events.flatMap((e) =>
@@ -1974,6 +1973,15 @@ const citedProofs = (ids: Iterable<string>) =>
         (hash) => blobJson(hash, "unit sections"),
       );
       for (const event of events) {
+        const publishedAt = published.get(event.id)!;
+        const cite = (references: ReadonlyArray<string>) => {
+          for (const id of references) {
+            const proof = temporary.get(id);
+            // A capture after pruning starts a new window, even for the same bytes.
+            if (proof && proof.capturedAt <= publishedAt)
+              cited.set(id, proof.artefactHash);
+          }
+        };
         if (event.kind === "delivery.recorded@1") {
           const ref = event.refs[0].ref;
           const read = values.get(ref.slice("computation:".length));
@@ -2009,59 +2017,76 @@ const citedProofs = (ids: Iterable<string>) =>
     return { _tag: "Checked" as const, cited };
   });
 
-/** Retain what Records accepted, including any earlier event an idempotent append kept. */
-export const retainProof = (ids: ReadonlySet<string>) =>
-  Effect.gen(function* () {
-    const checked = yield* citedProofs(ids);
-    if (checked._tag === "Unavailable") return 0;
-    const saved = yield* promoteCited([...checked.cited]);
-    return saved.filter((p) => p.result === "promoted").length;
-  });
-
 /**
- * Older publishers can leave cited proof temporary. Read a named event once across pending packets.
- * A preview only needs to check proof old enough to expire. Only cleanup may advance the position.
+ * Both publishers and cleanup read accepted packets. A preview only needs to check proof old
+ * enough to expire. Only cleanup may advance the position across all pending publications.
  */
-export const pendingProof = (previewBefore?: string) =>
+const publishedProof = ({
+  packetId,
+  previewBefore,
+}: {
+  readonly packetId?: string;
+  readonly previewBefore?: string | undefined;
+}) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
     const manifests = yield* sql<{
       seq: number;
+      recordedAt: string;
       hash: string;
-    }>`SELECT seq, substr(json_extract(envelope, '$.refs[0].ref'), length('blob:') + 1) AS hash
-    FROM events WHERE ${sql.unsafe(UNCHECKED_PACKETS)} ORDER BY seq`;
-    const cited = new Map<string, string>();
+      added: number | null;
+    }>`SELECT seq, recorded_at, substr(json_extract(envelope, '$.refs[0].ref'), length('blob:') + 1) AS hash,
+       json_extract(envelope, '$.payload.added.batches') AS added
+    FROM events WHERE ${sql.unsafe(UNCHECKED_PACKETS)} ${packetId ? sql`AND id = ${packetId}` : sql``} ORDER BY seq`;
     const checked = {
       _tag: "Checked" as const,
       through: manifests.at(-1)?.seq,
-      cited,
+      cited: new Map<string, string>(),
     };
     if (!manifests.length) return checked;
     const temporary = yield* sql<{
       eventId: string;
       artefactHash: string;
-    }>`SELECT p.event_id, p.artefact_hash FROM projection_proofs p
+      capturedAt: string;
+    }>`SELECT p.event_id, p.artefact_hash, b.captured_at FROM projection_proofs p
     JOIN blobs b ON b.hash = p.artefact_hash WHERE b.retention = 'raw-capture' AND b.pruned_at IS NULL
       ${previewBefore ? sql`AND b.captured_at < ${previewBefore}` : sql``}`;
     if (!temporary.length) return checked;
-    const ids = new Set<string>();
+    const published = new Map<string, string>();
     for (const page of Arr.chunksOf(manifests, 64)) {
       const reads = yield* readEach(
         page.map((p) => p.hash),
         (hash) => blobJson(hash, "the manifest"),
       );
-      for (const [hash, read] of reads) {
-        const { manifest } = decodeManifest(hash, read);
+      for (const { hash, recordedAt, added } of page) {
+        const { manifest } = decodeManifest(hash, reads.get(hash)!);
         if (!manifest) return yield* unavailable(hash);
-        for (const entry of manifest.batches)
-          for (const id of batchEventIds(entry)) ids.add(id);
+        // A cumulative packet appends the staged and new batches after those already published.
+        const batches = manifest.batches;
+        for (const entry of batches.slice(
+          added == null ? 0 : batches.length - added,
+        ))
+          for (const id of batchEventIds(entry)) published.set(id, recordedAt);
       }
     }
-    const result = yield* citedProofs(ids).pipe(Effect.provide(computations));
+    const result = yield* citedProofs(
+      published,
+      new Map(temporary.map((row) => [row.eventId, row])),
+    ).pipe(Effect.provide(computations));
     if (result._tag === "Unavailable") return result;
-    for (const { eventId, artefactHash } of temporary)
-      if (result.cited.has(eventId)) cited.set(eventId, artefactHash);
-    return checked;
+    return { ...checked, cited: result.cited };
+  });
+
+export const pendingProof = (previewBefore?: string) =>
+  publishedProof({ previewBefore });
+
+/** Staging a batch or writing its manifest alone never promotes proof. */
+export const retainProof = (packetId: string) =>
+  Effect.gen(function* () {
+    const checked = yield* publishedProof({ packetId });
+    if (checked._tag === "Unavailable") return 0;
+    const saved = yield* promoteCited([...checked.cited.keys()]);
+    return saved.filter((p) => p.result === "promoted").length;
   });
 
 /** Reads a `packet.published@2`: its manifest's batches, each unit whole, and the gaps it names. */

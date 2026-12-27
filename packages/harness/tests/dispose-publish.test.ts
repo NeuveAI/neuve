@@ -300,6 +300,33 @@ test("publishing keeps Explained and outside evidence but leaves a listed candid
   );
 });
 
+// A replay that loses to a different packet must not keep its proposed evidence.
+test("refusing a replacement packet keeps its proof temporary", async () => {
+  const own = storeFixture("link-refused-");
+  await own.run(
+    Effect.gen(function* () {
+      const ctx = yield* own.ctx();
+      const proof = yield* testProof(mintUlid(), "superseded", ctx.range);
+      yield* Log.append([proof]);
+      yield* publishPacket(ctx, {
+        candidates: [],
+        stages: [],
+        sources: { manifest: null, changeMap: null, scope: null },
+        strongestStratum: frame.stratum,
+      });
+      const replay = yield* publishFixture(ctx, {
+        explained: proof.id,
+        outside: proof.id,
+        candidate: proof.id,
+      });
+      expect(replay).toMatchObject({ packetEventId: null, promoted: 0 });
+      expect(
+        (yield* Proofs.byIds([proof.id])).get(proof.id)?.artefact.retention,
+      ).toBe("raw-capture");
+    }),
+  );
+});
+
 // Why: Records can reject a batch transaction; publication must disclose the failure and retain only stored IDs.
 test("a conflicting comment falls back event by event and projects the retained comment", async () => {
   const own = storeFixture("link-publish-conflict-");

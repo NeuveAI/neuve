@@ -1280,7 +1280,6 @@ const writePublication = (
     const entries: Array<Record<string, unknown>> = [];
     const fates: Array<Fate & { batch: string }> = [];
     const matched = new Set<string>();
-    const heldEvents = new Set<string>();
     let fellBack = false;
     const added: Added = { batches: 0, units: 0, sections: 0, undecided: {} };
 
@@ -1808,7 +1807,6 @@ const writePublication = (
         ...gapEvents,
       ];
       const appended = yield* appendSettled(ctx, all, gapEvent, bh);
-      for (const id of appended.ids) if (id) heldEvents.add(id);
       if (appended.fellBack) fellBack = true;
       const idOf = new Map<string, string | null>();
       const accepted = new Set<string>();
@@ -1916,7 +1914,6 @@ const writePublication = (
     }
     for (const gap of ownGaps) logGap(gap);
     const gapSignature = runGapSignature(plan.gaps);
-    const promoted = yield* PublishedPackets.retainProof(heldEvents);
 
     if (plan.kind === "stage")
       return {
@@ -1937,7 +1934,7 @@ const writePublication = (
         fates,
         fellBack,
         closure: {},
-        promoted,
+        promoted: 0,
         matched: [...matched],
         unmatched: [],
         carried: carriedCounts,
@@ -2045,6 +2042,7 @@ const writePublication = (
       return yield* Effect.die(
         new Error("stopped after the packet, before its writing (test)"),
       );
+    const promoted = yield* PublishedPackets.retainProof(packetId);
     const closure: Record<string, number> = {};
     for (const batch of batches)
       for (const unit of (batch["units"] as ReadonlyArray<{

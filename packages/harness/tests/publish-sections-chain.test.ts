@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
 import { Effect } from "effect";
-import { Blobs, PublishedPackets, mintUlid } from "@neuve/records-core";
+import {
+  Blobs,
+  Log,
+  Proofs,
+  PublishedPackets,
+  mintUlid,
+} from "@neuve/records-core";
+import { testProof } from "../../records-core/tests/new-shape-support.ts";
 import type { RecordEvent } from "@neuve/records-schema";
 import type { PublishContext } from "../src/publish.ts";
 import {
@@ -360,10 +367,35 @@ test("a later sequence in the cycle writes no packet until its ending call", asy
       yield* publishSettled(first, inputOf([a, b, c], { ending: true }));
       const standing = yield* PublishedPackets.standingPacketId(first.cycleId);
       const later = store.ctx({ runKey: "d".repeat(64) });
+      // Only a published reading keeps proof. Its plain ID need not be an uppercase wire reference.
+      const proof = yield* testProof(
+        mintUlid().toLowerCase(),
+        "observed",
+        later.range,
+      );
+      yield* Log.append([proof]);
+      a.units[0]!.guided = {
+        rows: [
+          {
+            row: "D1",
+            text: "Outcome",
+            basis: "done-when",
+            status: "no-evidence",
+            does: "Testing",
+            evidence: [],
+            reading: { text: "Observed", cites: [proof.id] },
+          },
+        ],
+      };
+      const retention = Effect.map(
+        Proofs.byIds([proof.id]),
+        (saved) => saved.get(proof.id)?.artefact.retention,
+      );
       const staged = [
         yield* publishSettled(later, inputOf([a])),
         yield* publishSettled(later, inputOf([b])),
       ];
+      expect(yield* retention).toBe("raw-capture");
       const between = yield* PublishedPackets.standingPacketId(first.cycleId);
       const packetsBetween = (yield* packetsOf(first.cycleId)).length;
       const unpublished = yield* unpublishedBatches({
@@ -375,6 +407,7 @@ test("a later sequence in the cycle writes no packet until its ending call", asy
         later,
         inputOf([c], { ending: true }),
       );
+      expect(yield* retention).toBe("durable");
       const packets = yield* packetsOf(first.cycleId);
       const read = yield* PublishedPackets.readStanding(first.cycleId);
       return {

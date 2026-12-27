@@ -670,7 +670,6 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
     };
     const manifestBatches: Array<unknown> = [];
     const publishedUnits: Array<string> = [];
-    const heldEvents = new Set<string>();
     let complete = !inputs.stages.some(
       (stage) => stage.status === "interrupted" || stage.status === "skipped",
     );
@@ -1503,7 +1502,6 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
           batch.id,
           (key, gap) => gaps.push({ key: `event:${key}`, ...gap }),
         );
-        for (const id of appended.ids) if (id) heldEvents.add(id);
         if (appended.fellBack) complete = false;
         const stored = new Map(
           events.map((e, index) => [e.base, appended.ids[index] ?? null]),
@@ -1604,9 +1602,6 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
           ...(gap.cause === undefined ? {} : { cause: gap.cause }),
         });
 
-    // Every proof artefact the packet cites becomes durable: re-reviews reuse it.
-    const promoted = yield* PublishedPackets.retainProof(heldEvents);
-
     // One packet of record per cycle: this one supersedes the cycle's newest earlier packet, of
     // this request or another run key (a route, configuration or pipeline change), so readers take
     // units, assessments, references, deliveries and dispositions through one manifest. Older than
@@ -1664,6 +1659,10 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
         : { causation: { supersedes: superseded } }),
     };
     const [packetStatus] = yield* appendTelemetry(ctx.log, [packet]);
+    const promoted =
+      packetStatus === "kept-earlier"
+        ? 0
+        : yield* PublishedPackets.retainProof(packet.id);
 
     // Which units already have their needed dispositions (Dispositions.judge).
     const closure: Record<string, number> = {};

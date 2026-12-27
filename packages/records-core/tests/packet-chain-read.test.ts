@@ -204,6 +204,30 @@ for (const upgrade of [true, false])
     await expire(true);
   });
 
+// A late citation cannot give a future capture of the same bytes permanent retention.
+test("an expired citation leaves a later independent capture on its own clock", async () => {
+  const location = freshLocation();
+  const fixture = newShapeReview();
+  const start = Date.now();
+  const day = Duration.toMillis(Duration.days(1));
+  await runWithContent(
+    location,
+    Effect.gen(function* () {
+      yield* TestClock.setTime(start);
+      yield* Log.append([yield* testProof(fixture.namedProof)]);
+      yield* TestClock.setTime(start + 31 * day);
+      expect((yield* Retention.prune).pruned.blobs).toBe(1);
+      yield* storeContent(fixture);
+      yield* Log.append(fixture.all);
+      yield* TestClock.setTime(start + 32 * day);
+      yield* Log.append([yield* testProof(mintUlid())]);
+      yield* TestClock.setTime(start + 63 * day);
+      expect((yield* Retention.plan).due.blobs).toBe(1);
+      expect((yield* Retention.prune).pruned.blobs).toBe(1);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+});
+
 test("the standing packet of a new-shape cycle reads whole: every range, joined sections, the impact finding, lineage and resolved unit citations", async () => {
   const { location, fixture } = await bothShapes();
   const packet = await runOn(

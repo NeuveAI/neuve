@@ -37,7 +37,7 @@ An implementer records what it observed at a commit: a test run, an analyser's o
 - Proof recorded from a working tree with uncommitted changes is stored and marked, not refused.
 - Credential shapes and email addresses in the text are masked.
 - Records keeps uncited proof for 30 days. When records share an artefact, the latest distinct recording sets its expiry. A retry leaves that date unchanged. Update each CLI that records proof. An older CLI can put expired bytes back on a retry.
-- A published citation keeps the artefact, even when the reviewer rejects the claim. A listed candidate alone still expires. After expiry you can see the record and prune date.
+- A published citation keeps the available artefact, even when the reviewer rejects the claim. A candidate or staged batch alone still expires. After expiry you can see the record and prune date. Recording the same bytes again as new proof starts a new window. An earlier citation cannot keep that new capture.
 - If cleanup cannot read a review to check its citations, it keeps proof and warns. Restore access to the review and retry cleanup.
 
 ## Flows behind it
