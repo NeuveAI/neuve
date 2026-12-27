@@ -3,6 +3,7 @@
 // person who has one must find it, and be able to use it, with nothing of their own set up.
 import { afterEach, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { pageGlobals } from "./page-globals";
 
 const dom = new JSDOM("<!doctype html><body></body>", { url: "http://127.0.0.1:4141/", pretendToBeVisual: true });
 const { window } = dom;
@@ -17,16 +18,15 @@ Object.assign(globalThis, {
 	matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
-for (const name of ["customElements", "HTMLElement", "HTMLInputElement", "HTMLTextAreaElement", "HTMLIFrameElement", "SVGElement", "Element", "Node", "NodeFilter", "Text", "Range", "Selection", "Event", "CustomEvent", "KeyboardEvent", "MouseEvent", "FocusEvent", "InputEvent", "MutationObserver", "DocumentFragment", "ShadowRoot", "DOMParser", "CSSStyleSheet", "localStorage", "sessionStorage", "history"]) {
-	Object.defineProperty(globalThis, name, { value: window[name as keyof typeof window], configurable: true, writable: true });
-}
+pageGlobals(window);
+Object.assign(globalThis, { customElements: window.customElements, localStorage: window.localStorage, sessionStorage: window.sessionStorage, history: window.history });
 class Observer {
 	observe() {}
 	unobserve() {}
 	disconnect() {}
 }
-Object.assign(globalThis, { ResizeObserver: Observer, IntersectionObserver: Observer, DOMRect: class {}, CSS: { escape: (value: string) => value, supports: () => false } });
-Object.assign(window, { matchMedia: globalThis.matchMedia, ResizeObserver: Observer, IntersectionObserver: Observer });
+Object.assign(globalThis, { IntersectionObserver: Observer, DOMRect: class {}, CSS: { escape: (value: string) => value, supports: () => false } });
+Object.assign(window, { matchMedia: globalThis.matchMedia, IntersectionObserver: Observer });
 Object.assign(window.Element.prototype, { scrollIntoView() {}, scrollTo() {}, getAnimations: () => [] });
 
 const asked: { op: string }[] = [];

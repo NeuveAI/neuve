@@ -70,8 +70,7 @@ const MAX_LEFT_WIDTH = 480;
 const SLOT = [
 	"[data-slot='dialog-content']",
 	"[data-slot='dialog-backdrop']",
-	"[data-slot='dropdown-menu-content']",
-	"[data-slot='context-menu-content']",
+	"[data-slot='menu-content']",
 	"[data-slot='popover-content']",
 	"[data-slot='tooltip-content']",
 ].join(",");

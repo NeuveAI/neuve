@@ -260,6 +260,7 @@ function FloatingToolbar(
 	return (
 		<div
 			ref={frame}
+			data-message-toolbar
 			className={cn(
 				"z-20 flex pointer-events-none",
 				sticky ? "sticky" : "absolute",
@@ -1458,12 +1459,18 @@ function useTimeline(
 			timer.current = null;
 		}
 	};
+	/** Hides the hovered message's toolbar, once neither its popups nor the keyboard is using it. */
 	let scheduleHide = () => {
 		cancelHide();
-		timer.current = setTimeout(() => setHover(null), 150);
+		timer.current = setTimeout(() => {
+			if (held.current) return;
+			let focused = scroll.current?.viewport()?.querySelector("[data-message-toolbar] :focus-visible");
+			if (focused) focused.addEventListener("blur", scheduleHide, { once: true });
+			else setHover(null);
+		}, 150);
 	};
 	let onRowEnter = (uid: string) => {
-		if (suppress.current) return;
+		if (suppress.current || held.current) return;
 		cancelHide();
 		if (hover !== uid) setHover(uid);
 	};

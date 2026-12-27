@@ -21,6 +21,7 @@ const KEYS: Record<string, { code: string; key: string; windowsVirtualKeyCode: n
 	Escape: { code: "Escape", key: "Escape", windowsVirtualKeyCode: 27 },
 	Home: { code: "Home", key: "Home", windowsVirtualKeyCode: 36 },
 	End: { code: "End", key: "End", windowsVirtualKeyCode: 35 },
+	ArrowDown: { code: "ArrowDown", key: "ArrowDown", windowsVirtualKeyCode: 40 },
 	PageDown: { code: "PageDown", key: "PageDown", windowsVirtualKeyCode: 34 },
 	Tab: { code: "Tab", key: "Tab", windowsVirtualKeyCode: 9 },
 	Space: { code: "Space", key: " ", windowsVirtualKeyCode: 32 },
@@ -165,7 +166,8 @@ export class Page {
 	}
 
 	private async mouse(type: "mouseMoved" | "mousePressed" | "mouseReleased", x: number, y: number, button = "left"): Promise<void> {
-		await this.tab.send("Input.dispatchMouseEvent", { type, x, y, button, clickCount: type === "mouseMoved" ? 0 : 1 });
+		// A held button presses at half force; a press without force is a screen reader's.
+		await this.tab.send("Input.dispatchMouseEvent", { type, x, y, button, ...(type === "mouseMoved" ? { clickCount: 0 } : { clickCount: 1, force: type === "mousePressed" ? 0.5 : 0 }) });
 	}
 
 	async pressAt(x: number, y: number, button = "left"): Promise<void> {
@@ -224,6 +226,29 @@ export class Page {
 		const { x, y } = await this.find(role, name);
 		await this.tab.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
 		await this.tab.send("Input.synthesizeTapGesture", { x, y, duration: 1_200, gestureSourceType: "touch" });
+	}
+
+	/** Taps a point with a finger, on a page that from here on is a touch screen's. */
+	async tap({ x, y }: Pick<Found, "x" | "y">): Promise<void> {
+		await this.tab.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+		await this.tab.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y, force: 0.5 }] });
+		await this.tab.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+	}
+
+	/** Moves the keyboard to an element, as Tab does. */
+	async focus(role: string, name: string): Promise<void> {
+		await this.on(await this.find(role, name), "function () { this.focus() }");
+		await this.focuses(role, name);
+	}
+
+	/** Opens another tab in front, as a person switching away, and comes back to this one. */
+	async visitAnotherTab(): Promise<void> {
+		const { targetId } = await this.tab.send("Target.createTarget", { url: "about:blank" });
+		await this.wait("the other tab in front", () => this.tab.evaluate<boolean>("document.hidden"));
+		await this.tab.front();
+		await this.wait("this tab in front", () => this.tab.evaluate<boolean>("document.hasFocus()"));
+		await this.tab.send("Target.closeTarget", { targetId });
+		await this.rest();
 	}
 
 	async key(name: keyof typeof KEYS, modifiers = 0): Promise<void> {

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { pageGlobals } from "./page-globals";
 
 const dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
 const { window } = dom;
@@ -14,10 +15,8 @@ Object.assign(globalThis, {
 	cancelAnimationFrame: (id: number) => clearTimeout(id),
 	matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
 });
-for (const name of ["customElements", "HTMLElement", "CSSStyleSheet", "ShadowRoot", "DocumentFragment", "HTMLTextAreaElement", "Element", "Node", "Text", "Range", "NodeFilter", "Event", "MutationObserver"]) {
-	Object.assign(globalThis, { [name]: window[name as keyof typeof window] });
-}
-Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+pageGlobals(window);
+Object.assign(globalThis, { customElements: window.customElements, IS_REACT_ACT_ENVIRONMENT: true });
 
 const { act, createRef } = await import("react");
 const { createRoot } = await import("react-dom/client");

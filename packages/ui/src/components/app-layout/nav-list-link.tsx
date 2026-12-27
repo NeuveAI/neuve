@@ -1,5 +1,5 @@
 import type { ComponentPropsWithRef, ReactNode } from "react";
-import { Toolbar } from "@base-ui/react/toolbar";
+import { ToolbarLink } from "@ui-sdk/react/toolbar";
 import { cn } from "../../lib/utils";
 import { Badge } from "../../ui/badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
@@ -9,7 +9,8 @@ import { useLayoutNavOptional } from "../layout/layout";
  * Renders an anchor by default. Pass a router link through `render` (e.g. `render={<Link to="/" />}`)
  * to navigate client-side; a router that sets `data-status="active"` styles the link as current.
  */
-type Props = ComponentPropsWithRef<typeof Toolbar.Link> & {
+type Props = Omit<ComponentPropsWithRef<typeof ToolbarLink>, "children"> & {
+	children?: ReactNode;
 	icon?: ReactNode;
 	hover?: boolean;
 	/** Show a notification badge on the icon */
@@ -44,7 +45,7 @@ function NavListLink(
 		<Tooltip disabled={!collapsed || !children}>
 			<TooltipTrigger
 				render={
-					<Toolbar.Link
+					<ToolbarLink
 						ref={ref}
 						data-hover={hover || undefined}
 						{...(active && { "data-status": "active" })}

@@ -3,6 +3,7 @@ import { memo, useEffect, useMemo, useRef } from "react";
 import { useLocalAtom } from "../../hooks/use-local-atom";
 import { cn } from "../../lib/utils";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../../ui/dialog";
+import { menuLayer } from "../../ui/dropdown-menu";
 
 import { filterCommandPaletteItems, firstEnabled } from "./filter";
 import type { CommandPaletteItem, CommandPaletteModifier, CommandPaletteShortcut } from "./types";
@@ -67,9 +68,10 @@ export const CommandPalette = memo(function CommandPalette({
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
 			<DialogContent
+				container={menuLayer()}
 				showCloseButton={false}
 				className={cn(
-					"grid h-[min(34rem,var(--dialog-max))] w-[min(44rem,calc(100vw-2rem))] max-w-none grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden sm:max-w-none rounded-2xl border border-border/70 bg-popover/95 p-0 shadow-modal supports-backdrop-filter:backdrop-blur-xl",
+					"[--dialog-top:64px] grid h-[min(34rem,var(--dialog-max))] w-[min(44rem,calc(100vw-2rem))] max-w-none grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden sm:max-w-none rounded-2xl border border-border/70 bg-popover/95 p-0 shadow-modal supports-backdrop-filter:backdrop-blur-xl",
 					className,
 				)}
 			>

@@ -1,100 +1,67 @@
-import { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu";
+import { type ComponentProps, type RefObject, useMemo } from "react";
+import { createMenuController, MenuContextTrigger } from "@ui-sdk/react/menu";
 
 import { cn } from "../lib/utils";
-import { motion } from "./popup";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuGroup as ContextMenuGroup,
+	DropdownMenuItem as ContextMenuItem,
+	DropdownMenuSeparator as ContextMenuSeparator,
+} from "./dropdown-menu";
 
-const ContextMenu = ContextMenuPrimitive.Root;
-
-function ContextMenuTrigger({ className, ...props }: ContextMenuPrimitive.Trigger.Props) {
-	return (
-		<ContextMenuPrimitive.Trigger
-			data-slot="context-menu-trigger"
-			className={cn(
-				"",
-				className,
-			)}
-			{...props}
-		/>
-	);
-}
-
-function ContextMenuContent({
-	align = "start",
-	alignOffset = 0,
+/**
+ * A menu a right-click, a long press or the menu key opens at the pointer, or beside `anchor` when given.
+ * It opens through its controller, so that focus goes back to what had it: otherwise a dialog opened from an
+ * item returns focus to the pressed area, which can't hold it. Tab closes it as Escape does, since no button
+ * of its own says where the keyboard goes on from.
+ */
+function ContextMenu({
 	anchor,
-	side = "bottom",
-	sideOffset = 4,
-	className,
+	onOpenChange,
 	...props
-}:
-	& ContextMenuPrimitive.Popup.Props
-	& Pick<
-		ContextMenuPrimitive.Positioner.Props,
-		"align" | "alignOffset" | "anchor" | "side" | "sideOffset"
-	>)
-{
+}: Omit<ComponentProps<typeof DropdownMenu>, "controller"> & { anchor?: RefObject<Element | null> }) {
+	const menu = useMemo(() => createMenuController(), []);
 	return (
-		<ContextMenuPrimitive.Portal>
-			<ContextMenuPrimitive.Positioner
-				className="isolate z-50 outline-none"
-				align={align}
-				alignOffset={alignOffset}
-				anchor={anchor}
-				side={side}
-				sideOffset={sideOffset}
-			>
-				<ContextMenuPrimitive.Popup
-					data-slot="context-menu-content"
-					className={cn(
-						"z-50 max-block-(--available-height) min-inline-32 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-popover outline-none",
-						motion,
-						className,
-					)}
-					{...props}
-				/>
-			</ContextMenuPrimitive.Positioner>
-		</ContextMenuPrimitive.Portal>
-	);
-}
-
-function ContextMenuGroup(props: ContextMenuPrimitive.Group.Props) {
-	return <ContextMenuPrimitive.Group data-slot="context-menu-group" {...props} />;
-}
-
-function ContextMenuItem({
-	className,
-	inset,
-	variant = "default",
-	...props
-}: ContextMenuPrimitive.Item.Props & {
-	inset?: boolean;
-	variant?: "default" | "destructive";
-}) {
-	return (
-		<ContextMenuPrimitive.Item
-			data-slot="context-menu-item"
-			data-inset={inset}
-			data-variant={variant}
-			className={cn(
-				"group/context-menu-item relative flex min-h-7 touch:min-h-touch cursor-default items-center gap-2 rounded-sm px-2 py-1 text-xs/relaxed outline-hidden select-none focus:bg-primary focus:text-primary-foreground not-data-[variant=destructive]:focus:**:text-primary-foreground data-inset:pl-7.5 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 data-[variant=destructive]:*:[svg]:text-destructive",
-				className,
-			)}
+		<DropdownMenu
+			controller={menu}
+			onOpenChange={(open, details) => {
+				if (details.reason === "focus-out" && details.event?.type === "keydown") {
+					details.cancel();
+					details.event.preventDefault();
+					return queueMicrotask(() => menu.close());
+				}
+				if (!open || details.reason !== "trigger-press") return onOpenChange?.(open, details);
+				details.cancel();
+				const { clientX: x, clientY: y, target } = details.event as MouseEvent;
+				const keyboard = details.source === "keyboard";
+				queueMicrotask(() =>
+					menu.open({
+						anchor: anchor?.current ?? (keyboard ? target as Element : { x, y }),
+						focus: keyboard ? "first" : "popup",
+					})
+				);
+			}}
 			{...props}
 		/>
 	);
 }
 
-function ContextMenuSeparator({
-	className,
-	...props
-}: ContextMenuPrimitive.Separator.Props) {
+/** The area a right-click opens the menu from. Another right-click leaves the keyboard with the open menu. */
+function ContextMenuTrigger(props: Omit<ComponentProps<typeof MenuContextTrigger>, "onMouseDown">) {
 	return (
-		<ContextMenuPrimitive.Separator
-			data-slot="context-menu-separator"
-			className={cn("-mx-1 my-1 h-px bg-border/50", className)}
+		<MenuContextTrigger
+			onMouseDown={(event) => {
+				if (event.button === 2 && event.currentTarget.hasAttribute("data-open")) event.preventDefault();
+			}}
 			{...props}
 		/>
 	);
+}
+
+/** The items of a context menu, as wide as its items unless its class sets a width. */
+function ContextMenuContent({ className, ...props }: ComponentProps<typeof DropdownMenuContent>) {
+	return <DropdownMenuContent className={cn("inline-auto", className)} {...props} />;
 }
 
 export {

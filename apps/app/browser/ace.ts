@@ -103,6 +103,14 @@ const talk = (turns: number): SeedItem[] =>
 		answer(`Answer ${turn + 1}\n\n- one\n- two\n\n\`\`\`ts\nconst n = ${turn + 1}\n\`\`\``),
 	]).flat();
 
+/** A message with a picture of one pixel. */
+const PICTURE: SeedItem = {
+	author: "owner",
+	text: "Picture",
+	at: new Date(AT).toISOString(),
+	images: [{ mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" }],
+};
+
 const seed = (name: string, items: SeedItem[]): Seed => ({
 	format: "ace-seed",
 	version: 1,
@@ -120,6 +128,8 @@ export interface Ace {
 	readonly project: string;
 	/** Adds one piece to the reply that is streaming; `null` ends it. */
 	readonly reply: (piece: string | null) => void;
+	/** Has the next message's agent ask to run this command, in place of the reply that streams. */
+	readonly asks: (command: string) => void;
 	readonly stop: () => Promise<void>;
 }
 
@@ -143,7 +153,7 @@ export async function startAce(): Promise<Ace> {
 	writeFileSync(replies, "");
 	writeFileSync(script, JSON.stringify([{ follow: replies }]));
 	writeFileSync(`${script}.cursor`, "0");
-	const seeds = Object.entries({ long: talk(LONG), short: talk(2), other: [...talk(2), ...work] }).map(([name, items]) => {
+	const seeds = Object.entries({ long: talk(LONG), short: talk(2), other: [PICTURE, ...talk(2), ...work] }).map(([name, items]) => {
 		const file = join(root, `${name}.json`);
 		writeFileSync(file, JSON.stringify(seed(name, items)));
 		return { name, file };
@@ -192,6 +202,10 @@ export async function startAce(): Promise<Ace> {
 		url: `${url}#token=${token}`,
 		project,
 		reply: (piece) => appendFileSync(replies, `${JSON.stringify(piece)}\n`),
+		asks: (command) => {
+			writeFileSync(script, JSON.stringify([{ tool: "bash", args: { command }, id: "asked" }, { text: "Done" }]));
+			writeFileSync(`${script}.cursor`, "0");
+		},
 		stop: () => release.disposeAsync(),
 	};
 }

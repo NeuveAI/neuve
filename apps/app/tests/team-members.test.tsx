@@ -4,27 +4,21 @@
 // stand-in for the service's side of the contract.
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { pageGlobals } from "./page-globals";
 
 const ORIGIN = "https://team.example.com";
 const CHANNEL = "0123456789abcdef";
 const dom = new JSDOM("<!doctype html><body></body>", { url: `${ORIGIN}/`, pretendToBeVisual: true });
 const { window } = dom;
 const reload = mock(() => {});
-class Observer {
-	observe() {}
-	unobserve() {}
-	disconnect() {}
-}
-for (const name of ["HTMLElement", "HTMLInputElement", "HTMLButtonElement", "Element", "Node", "NodeFilter", "Text", "Event", "KeyboardEvent", "MouseEvent", "FocusEvent", "MutationObserver", "DocumentFragment", "ShadowRoot", "customElements", "CSSStyleSheet", "localStorage", "sessionStorage", "history", "document", "navigator"]) {
-	Object.defineProperty(globalThis, name, { value: window[name as keyof typeof window], configurable: true, writable: true });
-}
-Object.assign(window, { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }), ResizeObserver: Observer, PointerEvent: window.MouseEvent });
+pageGlobals(window);
+Object.assign(globalThis, { customElements: window.customElements, localStorage: window.localStorage, sessionStorage: window.sessionStorage, history: window.history, document: window.document, navigator: window.navigator });
+Object.assign(window, { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }), PointerEvent: window.MouseEvent });
 Object.assign(window.Element.prototype, { getAnimations: () => [], scrollIntoView() {} });
 Object.assign(globalThis, {
 	window,
 	location: { origin: ORIGIN, host: "team.example.com", protocol: "https:", href: `${ORIGIN}/`, pathname: "/", search: "", hash: "", reload },
 	matchMedia: window.matchMedia,
-	ResizeObserver: Observer,
 	PointerEvent: window.MouseEvent,
 	getComputedStyle: window.getComputedStyle.bind(window),
 	requestAnimationFrame: (callback: () => void) => setTimeout(callback, 0),

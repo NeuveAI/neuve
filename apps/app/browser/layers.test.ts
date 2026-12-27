@@ -8,6 +8,7 @@ import type { Found, Page } from "./page";
 import { describeAce } from "./setup";
 
 const HEIGHT = 800;
+const SHIFT = 8;
 
 /** The element is wholly inside a window this high. */
 const inside = ({ top, bottom }: Found, height = HEIGHT) => top >= 0 && bottom <= height;
@@ -46,6 +47,7 @@ describeAce("Ace's layers", (use, ace) => {
 	}));
 
 	test("a menu closed by Escape or by a press outside gives focus back to its button", use(async (page) => {
+		const row = await page.find("button", "Channel other");
 		await page.press("button", "New tab");
 		await page.find("menu");
 		await page.key("Escape");
@@ -54,11 +56,103 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.press("button", "New tab");
 		await page.find("menu");
 		// The press lands on another channel's row: it closes the menu and does nothing else.
-		await page.press("button", "Channel other");
+		await page.pressAt(row.x, row.y);
 		await page.gone("menu");
 		await page.focuses("button", "New tab");
 		await page.rest();
 		expect(await page.all("tab", "short")).toHaveLength(1);
+	}));
+
+	test("the page keeps still under an open menu, and a message's menu stays open", use(async (page) => {
+		await page.press("button", "Channel long");
+		const message = await page.find("StaticText", " Question 200");
+		const other = await page.find("StaticText", "Answer 199");
+		const tops = () => page.tab.evaluate<string>(`[...document.querySelectorAll("*")].map(({ scrollTop }) => scrollTop).filter(Boolean).join()`);
+		await page.moveTo(message.x, message.y);
+		await page.press("button", "More");
+		await page.find("menu");
+		await page.rest();
+		const before = await tops();
+		await page.wheel(other.x, other.y, -120);
+		await page.moveTo(other.x, other.y);
+		await page.rest();
+		expect(await tops()).toBe(before);
+		expect(await page.all("menu")).toHaveLength(1);
+	}));
+
+	test("a second right-click leaves the keyboard with the open menu", use(async (page) => {
+		const row = await page.find("button", "Channel other");
+		for (let press = 0; press < 2; press++) {
+			await page.pressAt(row.x, row.y, "right");
+			await page.find("menu");
+			await page.rest();
+		}
+		await page.key("ArrowDown");
+		await page.focuses("menuitem", "Pin channel");
+	}));
+
+	// The menu stands at the end of the page, so from there the browser would go on from the top.
+	test("Tab and Shift+Tab close a right-click menu and leave the keyboard on what was pressed", use(async (page) => {
+		for (const modifiers of [0, SHIFT]) {
+			await page.press("button", "Channel other", "right");
+			await page.find("menu");
+			await page.rest();
+			await page.key("Tab", modifiers);
+			await page.gone("menu");
+			await page.focuses("button", "Channel other");
+		}
+	}));
+
+	// Both take focus from the window, and only the press is one outside the menu.
+	test("a visit to another tab leaves a menu and the model picker as they were, and a press in a frame closes them", use(async (page) => {
+		const frame = { x: 1000, y: 300 };
+		await page.tab.evaluate(`document.body.insertAdjacentHTML("beforeend", "<iframe srcdoc='' style='position:fixed;left:900px;top:200px'></iframe>")`);
+		const picker = await page.find("combobox");
+
+		await page.press("button", "New tab");
+		await page.find("menu");
+		await page.key("ArrowDown");
+		await page.focuses("menuitem", "Chat");
+		await page.visitAnotherTab();
+		await page.focuses("menuitem", "Chat");
+		await page.pressAt(frame.x, frame.y);
+		await page.gone("menu");
+
+		await page.pressAt(picker.x, picker.y);
+		await page.focuses("combobox", "Search models");
+		await page.type("a");
+		await page.visitAnotherTab();
+		await page.focuses("combobox", "Search models");
+		expect(await page.tab.evaluate<string>("document.activeElement.value")).toBe("a");
+		await page.pressAt(frame.x, frame.y);
+		await page.gone("listbox");
+	}));
+
+	// A live canvas acts on the pointer going down, for everyone it is shared with. The pointer lifting starts nothing.
+	test("a press or a tap that closes a menu or the model picker starts nothing beneath", use(async (page) => {
+		const beneath = { x: 1000, y: 300 };
+		await page.tab.evaluate(`{
+			const pad = document.body.appendChild(document.createElement("div"));
+			pad.style = "position:fixed;left:900px;top:200px;width:200px;height:200px;touch-action:none";
+			globalThis.reached = [];
+			for (const type of ["pointerdown", "mousedown", "touchstart", "click"]) pad.addEventListener(type, () => reached.push(type));
+		}`);
+		const [tab, row, picker] = [await page.find("button", "New tab"), await page.find("button", "Channel other"), await page.find("combobox")];
+		for (const press of ["pressAt", "tap"] as const) {
+			for (const [popup, open] of [
+				["menu", () => page.pressAt(tab.x, tab.y)],
+				["menu", () => page.pressAt(row.x, row.y, "right")],
+				["listbox", () => page.pressAt(picker.x, picker.y)],
+			] as const) {
+				await open();
+				await page.find(popup);
+				await page.rest();
+				await page.tab.evaluate("void (reached.length = 0)");
+				await (press === "tap" ? page.tap(beneath) : page.pressAt(beneath.x, beneath.y));
+				await page.gone(popup);
+				expect(await page.tab.evaluate<string[]>("reached")).toEqual([]);
+			}
+		}
 	}));
 
 	test("a press outside a dialog closes it and a press inside does not", use(async (page) => {
@@ -82,6 +176,35 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.key("Escape");
 		await page.gone("dialog", "Command Palette");
 		await page.focuses("button", "Channel short");
+	}));
+
+	// The palette goes as the dialog comes, so the dialog must return past it.
+	test("an address typed for a link is still there after the command palette", use(async (page) => {
+		await page.press("generic", "Message");
+		await page.press("button", "Link");
+		await page.focuses("textbox", "Link");
+		await page.type("https://example.com");
+		await page.palette();
+		await page.find("dialog", "Command Palette");
+		await page.key("Escape");
+		await page.gone("dialog", "Command Palette");
+		await page.focuses("textbox", "Link");
+		expect(await page.tab.evaluate<string>("document.activeElement.value")).toBe("https://example.com");
+	}));
+
+	test("a dialog opened from the command palette gives focus back to where the palette was opened", use(async (page) => {
+		for (const command of ["Settings", "Clone from URL"]) {
+			await page.focus("button", "New tab");
+			await page.palette();
+			await page.focuses("textbox", "Command Palette");
+			await page.type(command);
+			await page.key("Enter");
+			await page.gone("textbox", "Command Palette");
+			await page.find("dialog");
+			await page.key("Escape");
+			await page.gone("dialog");
+			await page.focuses("button", "New tab");
+		}
 	}));
 
 	test("a menu taller than the space below it scrolls inside the window", use(async (page) => {
@@ -154,7 +277,7 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.press("button", "Delete channel");
 		await page.text("Could not update channel");
 		// Longer than a toast stays by default.
-		await Bun.sleep(5_000);
+		await Bun.sleep(6_000);
 		await page.find("button", "Close toast");
 		await ask();
 		await page.gone("button", "Close toast");
@@ -175,7 +298,7 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.text("Could not invoke agent");
 		expect(await page.all("button", "Providers")).toHaveLength(0);
 		// Longer than a toast stays by default.
-		await Bun.sleep(5_000);
+		await Bun.sleep(6_000);
 		await page.press("button", "Close toast");
 		await page.gone("button", "Close toast");
 	}));
@@ -201,6 +324,40 @@ describeAce("Ace's layers", (use, ace) => {
 		expect(await page.all("dialog", "Permissions")).toHaveLength(1);
 	}));
 
+	test("an open menu stays over a toast, whichever came first", use(async (page) => {
+		/** What shows where the menu and the toast cross. */
+		const over = () => page.tab.evaluate<string>(`(() => {
+			const [menu, toast] = ["[role=menu]", "[data-slot=toast]"].map((at) => document.querySelector(at).getBoundingClientRect());
+			const left = Math.max(menu.left, toast.left), right = Math.min(menu.right, toast.right), top = Math.max(menu.top, toast.top), bottom = Math.min(menu.bottom, toast.bottom);
+			if (left >= right || top >= bottom) return "apart";
+			return document.elementFromPoint((left + right) / 2, (top + bottom) / 2).closest("[role=menu]") ? "menu" : "toast";
+		})()`);
+		// The toast follows the copy, which this holds until `copied` is called.
+		await page.tab.evaluate(`void (navigator.clipboard.writeText = () => new Promise((done) => (globalThis.copied = done)))`);
+		const toast = async () => {
+			await page.tab.evaluate("copied()");
+			await page.find("button", "Close toast");
+		};
+		// In so narrow a window a tab's menu opens where the toast is.
+		await page.size(HEIGHT, 720);
+		await page.rest();
+		const message = await page.find("StaticText", "Answer 2");
+		for (const first of [toast, undefined]) {
+			await page.moveTo(message.x, message.y);
+			await page.press("button", "Copy");
+			await first?.();
+			await page.press("tab", "short", "right");
+			await page.find("menu");
+			if (!first) await toast();
+			await page.rest();
+			expect(await over()).toBe("menu");
+			await page.key("Escape");
+			await page.gone("menu");
+			await page.press("button", "Close toast");
+			await page.gone("button", "Close toast");
+		}
+	}));
+
 	test("a long press on touch opens a row's menu and lifting the finger leaves it open", use(async (page) => {
 		await page.longPress("button", "Channel other");
 		await page.find("menuitem", "Rename channel");
@@ -217,6 +374,66 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.wait("the tooltip", async () => (await page.count("Agent access")) > before);
 		await page.moveTo(700, 400);
 		await page.wait("the tooltip gone", async () => (await page.count("Agent access")) === before);
+	}));
+
+	// The emoji library keeps the first Escape for its own search field.
+	test("Escape gives focus back to the button whose popup the keyboard opened", use(async (page) => {
+		await page.press("generic", "Message");
+		await page.focus("button", "Link");
+		await page.key("Space");
+		await page.find("textbox", "Link");
+		await page.key("Escape");
+		await page.gone("textbox", "Link");
+		await page.focuses("button", "Link");
+		// A message shows its buttons while the pointer is over it, and hides them soon after a popup closes.
+		await page.moveTo(700, 450);
+		await page.focus("button", "Add reaction");
+		await page.key("Space");
+		await page.find("button", "Dark skin tone");
+		await page.rest();
+		await page.key("Escape");
+		await page.key("Escape");
+		await page.gone("button", "Dark skin tone");
+		await page.rest();
+		await page.focuses("button", "Add reaction");
+	}));
+
+	test("an opened picture's menu copies it", use(async (page) => {
+		await page.press("button", "Channel other");
+		const { x: across, y: down } = await page.find("generic", "Message");
+		await page.rest();
+		await page.wheel(across, down - 200, -10_000);
+		await page.rest();
+		await page.press("button", "Open image");
+		const { x, y } = await page.find("dialog", "Image");
+		await page.rest();
+		await page.pressAt(x, y, "right");
+		await page.tab.evaluate("navigator.clipboard.write = async ([item]) => { globalThis.copied = item.types.join() }");
+		await page.press("menuitem", "Copy Image");
+		await page.wait("the picture copied", () => page.tab.evaluate<boolean>('globalThis.copied === "image/png"'));
+		expect(await page.all("dialog", "Image")).toHaveLength(1);
+	}));
+
+	// A picked model takes effect as the list closes, and only then does the message box take focus.
+	test("the model picker opens and picks by touch", use(async (page) => {
+		await page.tap(await page.find("combobox"));
+		await page.find("listbox");
+		await page.tap(await page.find("option", "Automatic (coder)"));
+		await page.gone("listbox");
+		await page.focuses("generic", "Message");
+	}));
+
+	test("a tapped model picker opens at the chosen model, wherever it was last scrolled", use(async (page) => {
+		const list = `document.querySelector("[role=listbox]")`;
+		await page.press("link", "Dashboard");
+		await page.tap(await page.find("combobox"));
+		await page.find("option", "Automatic");
+		await page.tab.evaluate(`void (${list}.scrollTop = 300)`);
+		await page.key("Escape");
+		await page.gone("listbox");
+		await page.tap(await page.find("combobox"));
+		await page.find("listbox");
+		await page.wait("the list back at its chosen model", () => page.tab.evaluate<boolean>(`${list}.scrollTop === 0`));
 	}));
 
 	// The list is a layer that never takes focus, so Escape is the message box's to share out.
@@ -282,7 +499,7 @@ describeAce("Ace's layers", (use, ace) => {
 		expect(bottom).toBeLessThan(HEIGHT);
 	}));
 
-	// Last: the reply it starts takes the scripted model's one step. A message that lands out of sight
+	// After any test that needs the scripted model: the reply it starts takes that model's one step. A message that lands out of sight
 	// looks unsent, and a reply that moves someone reading further up loses their place.
 	test("a message a person sends comes into view after a long step held the chat, and a reply moves no one", use(async (page) => {
 		const view = `document.querySelector("[data-slot=scroll-view]")`;
@@ -332,5 +549,136 @@ describeAce("Ace's layers", (use, ace) => {
 		await shows("c60");
 		ace().reply(null);
 		await shows("later");
+	}));
+
+	test("what is typed after a picked emoji lands behind it in the message", use(async (page) => {
+		// After the test that sends from this channel, since a tab opened later finds the draft again.
+		await page.press("button", "Channel other");
+		await page.find("tab", "other");
+		await page.rest();
+		await page.focus("button", "Emoji");
+		await page.key("Space");
+		await page.find("button", "Dark skin tone");
+		await page.rest();
+		await page.type("rocket");
+		await page.rest();
+		await page.key("Enter");
+		await page.gone("button", "Dark skin tone");
+		await page.type("!");
+		await page.text(" \u{1F680}!");
+	}));
+
+	// A refusal stays until it is closed, while the person answers a request, changes what they wrote and sends it again.
+	// After the tests that need the scripted reply, which the request takes the place of.
+	test("a refusal leaves Allow, Deny, Send and the line being written clear at every width", use(async (page) => {
+		await page.press("button", "Channel long");
+		await page.find("tab", "long");
+		await page.rest();
+		await page.press("generic", "Message");
+		await page.type("push");
+		ace().asks("git push origin main");
+		await page.key("Enter");
+		await page.find("button", "Allow");
+		await answer(page, { ask: new Error("Reconnect the lanes folder at /Volumes/Work and retry.") });
+		await page.press("generic", "Message");
+		await page.type("go");
+		await page.key("Enter");
+		await page.find("button", "Close toast");
+		const covered = () => page.tab.evaluate<string[]>(`(() => {
+			const { top, bottom, left, right } = document.querySelector("[data-slot=toast]").getBoundingClientRect();
+			// The channel left behind keeps its message box in the page, hidden.
+			const shown = (all) => [...document.querySelectorAll(all)].filter((each) => each.checkVisibility({ visibilityProperty: true, contentVisibilityAuto: true }));
+			const named = Object.fromEntries(["Allow", "Deny", "Send"].map((name) => [name, shown("button").find((each) => (each.ariaLabel ?? each.textContent) === name)]));
+			return Object.entries({ ...named, line: shown("[contenteditable=true]")[0].lastElementChild }).filter(([, each]) => {
+				const box = each.getBoundingClientRect();
+				return box.left < right && box.right > left && box.top < bottom && box.bottom > top;
+			}).map(([name]) => name);
+		})()`);
+		for (const width of [1280, 900, 375]) {
+			await page.size(HEIGHT, width);
+			await page.rest();
+			expect(await covered()).toEqual([]);
+		}
+		await page.press("button", "Deny");
+		await page.gone("button", "Allow");
+		await page.find("button", "Close toast");
+		await page.press("button", "Close toast");
+		await page.gone("button", "Close toast");
+		// Ace remembers for the tabs after it that so narrow a window closed the sidebar.
+		await page.size(HEIGHT);
+		await page.press("button", "Toggle channels sidebar");
+		await page.find("button", "Channel short");
+		await page.rest();
+	}));
+
+	// A person must see what they are about to confirm, with a toast there first or brought by the dialog.
+	test("a dialog that asks one thing opens clear of the longest refusal at every width", use(async (page) => {
+		await answer(page, { ask: new Error("Reconnect the lanes folder. ".repeat(60)) });
+		await page.press("generic", "Message");
+		await page.type("go");
+		await page.press("button", "Send");
+		await page.find("button", "Close toast");
+		await page.press("button", "Channel other", "right");
+		await page.press("menuitem", "Rename channel");
+		await page.find("dialog");
+		for (const width of [1280, 900, 375]) {
+			await page.size(HEIGHT, width);
+			await page.rest();
+			expect(await page.tab.evaluate<number>(`document.querySelector("[role=dialog]").getBoundingClientRect().top - document.querySelector("[data-slot=toast]").getBoundingClientRect().bottom`)).toBeGreaterThan(0);
+		}
+		await page.key("Escape");
+		await page.gone("dialog");
+		await page.press("button", "Close toast");
+		await page.gone("button", "Close toast");
+		await page.press("generic", "Message");
+		for (let letter = 0; letter < 2; letter++) await page.key("Backspace");
+		// Ace remembers for the tabs after it that so narrow a window closed the sidebar.
+		await page.size(HEIGHT);
+		await page.press("button", "Toggle channels sidebar");
+		await page.find("button", "Channel short");
+		await page.rest();
+	}));
+
+	/** Makes the window a short phone's and shows the channel's first message, which has the least room above it. */
+	const shortPhone = async (page: Page) => {
+		await page.size(400, 375);
+		await page.rest();
+		await page.wheel(150, 100, -10_000);
+		await page.rest();
+		return {
+			message: { x: 150, y: 130 },
+			// The skin tones are the picker's last row, under the list that gives up its height.
+			fits: async () => inside(await page.find("button", "Dark skin tone"), 400),
+			reacted: (emoji: string) =>
+				page.wait(`the reaction ${emoji}`, () =>
+					page.tab.evaluate<boolean>(`[...document.querySelectorAll("button[aria-pressed=true]")].some((each) => each.textContent === "${emoji}1")`)),
+		};
+	};
+
+	test("the reaction picker stays inside a short phone's window and reacts by mouse", use(async (page) => {
+		const { message, fits, reacted } = await shortPhone(page);
+		await page.moveTo(message.x, message.y);
+		await page.press("button", "Add reaction");
+		await page.wait("the picker inside the window", fits);
+		await page.press("button", "\u{1F44D}");
+		await page.gone("button", "Dark skin tone");
+		await reacted("\u{1F44D}");
+		// Ace remembers for the tabs after it that so narrow a window closed the sidebar.
+		await page.size(800);
+		await page.press("button", "Toggle channels sidebar");
+		await page.find("button", "Channel short");
+	}));
+
+	// The menu gives focus back to its button as the picker opens, which must not close the picker.
+	test("the reaction picker stays inside a short phone's window and reacts by touch", use(async (page) => {
+		const { message, fits, reacted } = await shortPhone(page);
+		await page.tap(message);
+		await page.tap(await page.find("button", "More"));
+		await page.tap(await page.find("menuitem", "Add reaction"));
+		await page.wait("the picker inside the window", fits);
+		await page.rest();
+		await page.tap(await page.find("button", "\u{1F600}"));
+		await page.gone("button", "Dark skin tone");
+		await reacted("\u{1F600}");
 	}));
 });

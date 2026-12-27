@@ -75,9 +75,9 @@ function MessageToolbar(
 		onOpenChange?.(open || o);
 	}
 
+	/** Opens the picker by the More button. Called once the menu has closed, whose own change says nothing is open. */
 	function showPicker() {
 		setPopup(true);
-		setMenu(false);
 		setOpen(true);
 		onOpenChange?.(true);
 	}
@@ -91,7 +91,14 @@ function MessageToolbar(
 			)}
 			{...props}
 		>
-			<Popover open={open} onOpenChange={handleOpenChange}>
+			<Popover
+				open={open}
+				onOpenChange={(next, details) => {
+					// The menu that opens the picker gives focus back to its own button as it closes.
+					if (details.reason === "focus-out" && details.event?.target === button.current) details.cancel();
+					else handleOpenChange(next);
+				}}
+			>
 				<PopoverTrigger
 					render={
 						<MessageToolbarButton
@@ -108,9 +115,8 @@ function MessageToolbar(
 					side="top"
 					align={align === "right" ? "end" : "start"}
 					sideOffset={8}
-					className="overflow-hidden p-0"
-					initialFocus={false}
-					finalFocus={false}
+					className="flex max-h-(--available-height) flex-col overflow-hidden p-0"
+					initialFocus="none"
 				>
 					<EmojiPicker
 						onSelect={(e) => {
@@ -159,7 +165,7 @@ function MessageToolbar(
 					<DropdownMenuGroup>
 						<DropdownMenuItem
 							className="notouch:hidden"
-							onClick={showPicker}
+							onClick={() => queueMicrotask(showPicker)}
 							disabled={actions?.react === false}
 						>
 							<IconReact className="size-3.5" />

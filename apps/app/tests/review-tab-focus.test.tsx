@@ -4,6 +4,7 @@
 // leaving it, and a review is shown only once its tab is in front.
 import { afterEach, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { pageGlobals } from "./page-globals";
 
 import type { Asked } from "../src/layout/layout";
 
@@ -33,10 +34,8 @@ Object.assign(globalThis, {
 	CSS: { escape: (value: string) => value, supports: () => false },
 });
 Object.assign(window, { matchMedia: globalThis.matchMedia, ResizeObserver });
-for (const name of ["customElements", "HTMLElement", "HTMLIFrameElement", "Element", "Node", "Text", "Event", "FocusEvent", "MouseEvent", "PointerEvent", "KeyboardEvent", "MutationObserver", "DOMRect", "AbortController", "AbortSignal"]) {
-	Object.assign(globalThis, { [name]: window[name as keyof typeof window] });
-}
-Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+pageGlobals(window);
+Object.assign(globalThis, { customElements: window.customElements, IS_REACT_ACT_ENVIRONMENT: true });
 
 const host = {
 	status: "open",

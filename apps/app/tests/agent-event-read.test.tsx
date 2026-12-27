@@ -5,6 +5,7 @@
 // agent just started, and must not replace the later ones.
 import { expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { pageGlobals } from "./page-globals";
 
 import type { ChannelInfo, Event } from "@ace/host/protocol";
 
@@ -34,6 +35,7 @@ mock.module("../src/host", () => ({
 	},
 	onOpen: () => () => {},
 }));
+pageGlobals(window);
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { useTranscript } = await import("../src/transcript");

@@ -8,7 +8,7 @@ import {
 	PopoverContent,
 	PopoverTrigger,
 } from "../../ui/popover";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
 
 /** Identifier shape used to highlight chips and own reactions. */
 type CurrentUser = Event.Viewer;
@@ -104,8 +104,8 @@ const STACK = {
 	left: { wide: "-ml-10", mid: "-ml-8", digit: "-ml-5" },
 } as const;
 const SLIDE = {
-	right: "group-hover/reactions:mr-0.5 group-data-[popup-open]/reactions:mr-0.5",
-	left: "group-hover/reactions:ml-0.5 group-data-[popup-open]/reactions:ml-0.5",
+	right: "group-hover/reactions:mr-0.5 group-data-open/reactions:mr-0.5",
+	left: "group-hover/reactions:ml-0.5 group-data-open/reactions:ml-0.5",
 } as const;
 
 function tier(count: number): keyof typeof SIZE {
@@ -145,86 +145,83 @@ function Reactions(
 	let right = align === "right";
 	if (!chips.length) return null;
 	return (
-		<TooltipProvider>
-			<div
-				data-popup-open={more || undefined}
-				className={cn(
-					"group/reactions flex h-5.5 w-fit -translate-y-2 -mb-2",
-					right && "flex-row-reverse",
-					className,
-				)}
-			>
-				{shown.map(({ emoji, count, mine, users }, i) => (
-					<Tooltip key={emoji}>
-						<TooltipTrigger
-							render={
+		<div
+			data-open={more || undefined}
+			className={cn(
+				"group/reactions flex h-5.5 w-fit -translate-y-2 -mb-2",
+				right && "flex-row-reverse",
+				className,
+			)}
+		>
+			{shown.map(({ emoji, count, mine, users }, i) => (
+				<Tooltip key={emoji}>
+					<TooltipTrigger
+						render={
+							<button
+								type="button"
+								aria-pressed={mine}
+								onClick={() => onReact?.(emoji)}
+								className={cn(
+									"relative h-5.5 shrink-0 rounded-full text-xs leading-none flex items-center justify-center gap-1 transition-[margin-left,margin-right,background-color] duration-200 motion-reduce:transition-colors",
+									i > 0 && stack(shown[i - 1]!.count, right),
+									size(count),
+									mine
+										? "border border-success bg-(--nv-own) hover:bg-(--nv-own)"
+										: "border border-border bg-muted hover:bg-secondary",
+								)}
+							/>
+						}
+					>
+						<EmojiGlyph emoji={emoji} />
+						<span className="text-foreground/70 font-semibold tabular-nums">{count}</span>
+					</TooltipTrigger>
+					<TooltipContent>{reactors(users, currentUser)}</TooltipContent>
+				</Tooltip>
+			))}
+			{hidden.length > 0 && (
+				<Popover open={more} onOpenChange={handleMoreChange}>
+					<PopoverTrigger
+						render={
+							<button
+								type="button"
+								aria-label={`${total} more reactions`}
+								className={cn(
+									"relative h-5.5 min-w-5.5 px-1.5 rounded-full bg-muted hover:bg-secondary text-xs font-semibold text-muted-foreground tabular-nums flex items-center justify-center transition-[margin-left,margin-right,background-color] duration-200 motion-reduce:transition-colors",
+									stack(shown.at(-1)?.count || 1, right),
+								)}
+							/>
+						}
+					>
+						+{total}
+					</PopoverTrigger>
+					<PopoverContent
+						side="top"
+						align={right ? "end" : "start"}
+						sideOffset={8}
+						className="inline-48 max-block-56 overflow-y-auto p-1"
+						initialFocus="none"
+					>
+						<div className="flex flex-col">
+							{extra.map(reaction => (
 								<button
+									key={`${reaction.emoji}-${reaction.from}`}
 									type="button"
-									aria-pressed={mine}
-									onClick={() => onReact?.(emoji)}
-									className={cn(
-										"relative h-5.5 shrink-0 rounded-full text-xs leading-none flex items-center justify-center gap-1 transition-[margin-left,margin-right,background-color] duration-200 motion-reduce:transition-colors",
-										i > 0 && stack(shown[i - 1]!.count, right),
-										size(count),
-										mine
-											? "border border-success bg-(--nv-own) hover:bg-(--nv-own)"
-											: "border border-border bg-muted hover:bg-secondary",
-									)}
-								/>
-							}
-						>
-							<EmojiGlyph emoji={emoji} />
-							<span className="text-foreground/70 font-semibold tabular-nums">{count}</span>
-						</TooltipTrigger>
-						<TooltipContent>{reactors(users, currentUser)}</TooltipContent>
-					</Tooltip>
-				))}
-				{hidden.length > 0 && (
-					<Popover open={more} onOpenChange={handleMoreChange}>
-						<PopoverTrigger
-							render={
-								<button
-									type="button"
-									aria-label={`${total} more reactions`}
-									className={cn(
-										"relative h-5.5 min-w-5.5 px-1.5 rounded-full bg-muted hover:bg-secondary text-xs font-semibold text-muted-foreground tabular-nums flex items-center justify-center transition-[margin-left,margin-right,background-color] duration-200 motion-reduce:transition-colors",
-										stack(shown.at(-1)?.count || 1, right),
-									)}
-								/>
-							}
-						>
-							+{total}
-						</PopoverTrigger>
-						<PopoverContent
-							side="top"
-							align={right ? "end" : "start"}
-							sideOffset={8}
-							className="inline-48 max-block-56 overflow-y-auto p-1"
-							initialFocus={false}
-							finalFocus={false}
-						>
-							<div className="flex flex-col">
-								{extra.map(reaction => (
-									<button
-										key={`${reaction.emoji}-${reaction.from}`}
-										type="button"
-										onClick={() => onReact?.(reaction.emoji)}
-										className="flex items-center gap-1.5 rounded-sm px-1.5 py-1 text-left text-xs -outline-offset-2 hover:bg-secondary"
-									>
-										<span className="flex size-5 items-center justify-center rounded-full bg-muted">
-											<EmojiGlyph emoji={reaction.emoji} />
-										</span>
-										<span className="min-w-0 truncate text-muted-foreground leading-none">
-											{name(reaction, currentUser)}
-										</span>
-									</button>
-								))}
-							</div>
-						</PopoverContent>
-					</Popover>
-				)}
-			</div>
-		</TooltipProvider>
+									onClick={() => onReact?.(reaction.emoji)}
+									className="flex items-center gap-1.5 rounded-sm px-1.5 py-1 text-left text-xs -outline-offset-2 hover:bg-secondary"
+								>
+									<span className="flex size-5 items-center justify-center rounded-full bg-muted">
+										<EmojiGlyph emoji={reaction.emoji} />
+									</span>
+									<span className="min-w-0 truncate text-muted-foreground leading-none">
+										{name(reaction, currentUser)}
+									</span>
+								</button>
+							))}
+						</div>
+					</PopoverContent>
+				</Popover>
+			)}
+		</div>
 	);
 }
 

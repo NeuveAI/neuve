@@ -1,62 +1,51 @@
-import type { ComponentProps } from "react";
-import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
+import { type ComponentProps, createContext, type ReactNode, use } from "react";
+import {
+	Dialog,
+	DialogBackdrop,
+	DialogClose,
+	DialogContent as DialogContentPrimitive,
+	DialogDescription as DialogDescriptionPrimitive,
+	DialogTitle as DialogTitlePrimitive,
+} from "@ui-sdk/react/dialog";
 
 import { IconX } from "../icons";
 import { cn } from "../lib/utils";
 import { Button } from "./button";
 
-function Dialog({ ...props }: DialogPrimitive.Root.Props) {
-	return <DialogPrimitive.Root data-slot="dialog" {...props} />;
-}
-
-function DialogPortal({ ...props }: DialogPrimitive.Portal.Props) {
-	return <DialogPrimitive.Portal data-slot="dialog-portal" {...props} />;
-}
-
-function DialogBackdrop({ className, ...props }: DialogPrimitive.Backdrop.Props) {
-	return (
-		<DialogPrimitive.Backdrop
-			data-slot="dialog-backdrop"
-			className={cn(
-				"fixed inset-0 isolate z-50 contain-strict bg-black/10 dark:bg-black/30 duration-100 supports-backdrop-filter:backdrop-blur-[2px] motion-safe:data-open:animate-in motion-safe:data-open:fade-in-0 motion-safe:data-closed:animate-out motion-safe:data-closed:fade-out-0",
-				className,
-			)}
-			{...props}
-		/>
-	);
-}
+/** Whether a dialog is around this one, which then dims the page already. */
+const Nested = createContext(false);
 
 function DialogContent({
 	className,
 	children,
 	showCloseButton = true,
 	...props
-}: DialogPrimitive.Popup.Props & { showCloseButton?: boolean }) {
+}: Omit<ComponentProps<typeof DialogContentPrimitive>, "children"> & { children?: ReactNode; showCloseButton?: boolean }) {
+	const nested = use(Nested);
 	return (
-		<DialogPortal>
-			<DialogBackdrop />
-			<DialogPrimitive.Popup
-				data-slot="dialog-content"
+		<Nested value>
+			{!nested && <DialogBackdrop className="fixed inset-0 contain-strict bg-black/10 dark:bg-black/30 duration-100 supports-backdrop-filter:backdrop-blur-[2px] motion-safe:data-open:animate-in motion-safe:data-open:fade-in-0 motion-safe:data-ending-style:animate-out motion-safe:data-ending-style:fade-out-0" />}
+			<DialogContentPrimitive
+				container={document.body}
 				className={cn(
 					// Anchored to the top so async content grows downward instead of moving the dialog.
 					// --dialog-max is the room left below it, shared by consumers that size themselves.
-					"fixed top-(--dialog-top) left-1/2 z-50 grid max-h-(--dialog-max) w-full max-w-[calc(100%-2rem)] -translate-x-1/2 origin-top gap-4 overflow-y-auto overscroll-contain rounded-xl bg-popover p-4 text-xs/relaxed text-popover-foreground shadow-modal duration-100 outline-none contain-layout [--dialog-max:calc(100dvh-var(--dialog-top)-1rem)] [--dialog-top:64px] sm:max-w-sm motion-safe:data-open:animate-in motion-safe:data-open:fade-in-0 motion-safe:data-open:zoom-in-98 motion-safe:data-closed:animate-out motion-safe:data-closed:fade-out-0 motion-safe:data-closed:zoom-out-98",
+					"fixed top-(--dialog-top) left-1/2 grid max-h-(--dialog-max) w-full max-w-[calc(100%-2rem)] -translate-x-1/2 origin-top gap-4 overflow-y-auto overscroll-contain rounded-xl bg-popover p-4 text-xs/relaxed text-popover-foreground shadow-modal duration-100 outline-none contain-layout [--dialog-max:calc(100dvh-var(--dialog-top)-1rem)] [--dialog-top:64px] sm:max-w-sm motion-safe:data-open:animate-in motion-safe:data-open:fade-in-0 motion-safe:data-open:zoom-in-98 motion-safe:data-ending-style:animate-out motion-safe:data-ending-style:fade-out-0 motion-safe:data-ending-style:zoom-out-98",
+					// Without a close button it asks one thing, so it opens below the tallest toast, or higher in a window too short for both.
+					!showCloseButton && "[--dialog-top:max(64px,min(var(--viewport-height,100dvh)*0.28+8rem,var(--viewport-height,100dvh)-20rem))]",
 					className,
 				)}
 				{...props}
 			>
 				{children}
 				{showCloseButton && (
-					<DialogPrimitive.Close
-						data-slot="dialog-close"
-						render={<Button variant="ghost" className="absolute top-2 right-2" size="icon-sm" />}
-					>
+					<DialogClose render={<Button variant="ghost" className="absolute top-2 right-2" size="icon-sm" />}>
 						<IconX />
 						<span className="sr-only">Close</span>
-					</DialogPrimitive.Close>
+					</DialogClose>
 				)}
-			</DialogPrimitive.Popup>
-		</DialogPortal>
+			</DialogContentPrimitive>
+		</Nested>
 	);
 }
 
@@ -84,28 +73,26 @@ function DialogFooter({
 		>
 			{children}
 			{showCloseButton && (
-				<DialogPrimitive.Close render={<Button variant="outline" />}>
+				<DialogClose render={<Button variant="outline" />}>
 					Close
-				</DialogPrimitive.Close>
+				</DialogClose>
 			)}
 		</div>
 	);
 }
 
-function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
+function DialogTitle({ className, ...props }: ComponentProps<typeof DialogTitlePrimitive>) {
 	return (
-		<DialogPrimitive.Title
-			data-slot="dialog-title"
+		<DialogTitlePrimitive
 			className={cn("text-sm font-medium", className)}
 			{...props}
 		/>
 	);
 }
 
-function DialogDescription({ className, ...props }: DialogPrimitive.Description.Props) {
+function DialogDescription({ className, ...props }: ComponentProps<typeof DialogDescriptionPrimitive>) {
 	return (
-		<DialogPrimitive.Description
-			data-slot="dialog-description"
+		<DialogDescriptionPrimitive
 			className={cn(
 				"text-xs/relaxed text-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground",
 				className,

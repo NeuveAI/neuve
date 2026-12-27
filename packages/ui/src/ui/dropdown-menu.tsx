@@ -1,20 +1,75 @@
-import { Menu as MenuPrimitive } from "@base-ui/react/menu";
+import { type ComponentProps, useMemo } from "react";
+import { bindPersistentLayer } from "@ui-sdk/core";
+import {
+	createMenuController,
+	Menu,
+	MenuContent,
+	MenuGroup as DropdownMenuGroup,
+	MenuGroupLabel,
+	MenuItem,
+	MenuSeparator,
+	MenuTrigger as DropdownMenuTrigger,
+} from "@ui-sdk/react/menu";
 
 import { cn } from "../lib/utils";
-import { motion } from "./popup";
+import { keptOnLeave, motion } from "./popup";
 
-/** Root dropdown menu container. */
-function DropdownMenu(props: MenuPrimitive.Root.Props) {
-	return <MenuPrimitive.Root data-slot="dropdown-menu" {...props} />;
+/**
+ * Root dropdown menu container. A press outside only closes it: nothing beneath gets any part of the press,
+ * and focus goes back where it was, as on Escape.
+ */
+function DropdownMenu({ controller, onOpenChange, ...props }: ComponentProps<typeof Menu>) {
+	const own = useMemo(() => createMenuController(), []);
+	const menu = controller ?? own;
+	return (
+		<Menu
+			modal
+			controller={menu}
+			onOpenChange={(open, details) => {
+				if (keptOnLeave(details)) return;
+				if (details.reason === "outside-press") {
+					details.cancel();
+					queueMicrotask(() => menu.close());
+				} else onOpenChange?.(open, details);
+			}}
+			{...props}
+		/>
+	);
 }
 
-/** Element that opens the dropdown menu when clicked. */
-function DropdownMenuTrigger({ className, ...props }: MenuPrimitive.Trigger.Props) {
+let layer: HTMLElement | undefined;
+
+/** Where menus, popovers and the command palette open. Toasts go over any popup but one inside a persistent layer, and one of these in use must stay over them. */
+function menuLayer() {
+	if (!layer?.isConnected) {
+		layer = document.body.appendChild(document.createElement("div"));
+		bindPersistentLayer(layer);
+	}
+	return layer;
+}
+
+/** Keeps everything but the menu from scrolling while it shows. The library's `modal` leaves out what scrolls around the menu's own button. */
+function stillPage(menu: HTMLElement | null) {
+	if (!menu) return;
+	const keep = (event: Event) => {
+		if (event.cancelable && !event.composedPath().includes(menu)) event.preventDefault();
+	};
+	const events = ["wheel", "touchmove"];
+	for (const type of events) document.addEventListener(type, keep, { passive: false });
+	return () => {
+		for (const type of events) document.removeEventListener(type, keep);
+	};
+}
+
+/** Dropdown menu content panel, as wide as its trigger unless its class sets a width. */
+function DropdownMenuContent({ className, ...props }: ComponentProps<typeof MenuContent>) {
 	return (
-		<MenuPrimitive.Trigger
-			data-slot="dropdown-menu-trigger"
+		<MenuContent
+			ref={stillPage}
+			container={menuLayer()}
 			className={cn(
-				"",
+				"max-block-(--available-height) inline-(--anchor-width) min-inline-32 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-popover outline-none",
+				motion,
 				className,
 			)}
 			{...props}
@@ -22,60 +77,16 @@ function DropdownMenuTrigger({ className, ...props }: MenuPrimitive.Trigger.Prop
 	);
 }
 
-/** Dropdown menu content panel with positioning and animations. */
-function DropdownMenuContent({
-	align = "start",
-	alignOffset = 0,
-	side = "bottom",
-	sideOffset = 4,
-	className,
-	...props
-}:
-	& MenuPrimitive.Popup.Props
-	& Pick<
-		MenuPrimitive.Positioner.Props,
-		"align" | "alignOffset" | "side" | "sideOffset"
-	>)
-{
-	return (
-		<MenuPrimitive.Portal>
-			<MenuPrimitive.Positioner
-				className="isolate z-50 outline-none"
-				align={align}
-				alignOffset={alignOffset}
-				side={side}
-				sideOffset={sideOffset}
-			>
-				<MenuPrimitive.Popup
-					data-slot="dropdown-menu-content"
-					className={cn(
-						"z-50 max-block-(--available-height) inline-(--anchor-width) min-inline-32 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-popover outline-none",
-						motion,
-						className,
-					)}
-					{...props}
-				/>
-			</MenuPrimitive.Positioner>
-		</MenuPrimitive.Portal>
-	);
-}
-
-/** Groups related dropdown menu items. */
-function DropdownMenuGroup(props: MenuPrimitive.Group.Props) {
-	return <MenuPrimitive.Group data-slot="dropdown-menu-group" {...props} />;
-}
-
 /** Non-interactive label for a group of menu items. */
 function DropdownMenuLabel({
 	className,
 	inset,
 	...props
-}: MenuPrimitive.GroupLabel.Props & {
+}: ComponentProps<typeof MenuGroupLabel> & {
 	inset?: boolean;
 }) {
 	return (
-		<MenuPrimitive.GroupLabel
-			data-slot="dropdown-menu-label"
+		<MenuGroupLabel
 			data-inset={inset}
 			className={cn(
 				"px-2 py-1.5 text-xs text-muted-foreground data-inset:pl-7.5",
@@ -86,21 +97,26 @@ function DropdownMenuLabel({
 	);
 }
 
-/** Interactive menu item. Supports destructive variant for dangerous actions. */
+/**
+ * Interactive menu item. Supports destructive variant for dangerous actions. `onClick` runs however the
+ * item is chosen, a press dragged from the trigger included, and the menu doesn't wait for a promise it returns.
+ */
 function DropdownMenuItem({
 	className,
 	inset,
 	variant = "default",
+	onClick,
 	...props
-}: MenuPrimitive.Item.Props & {
+}: Omit<ComponentProps<typeof MenuItem>, "onClick" | "onSelect"> & {
 	inset?: boolean;
 	variant?: "default" | "destructive";
+	onClick?: (event: Event) => unknown;
 }) {
 	return (
-		<MenuPrimitive.Item
-			data-slot="dropdown-menu-item"
+		<MenuItem
 			data-inset={inset}
 			data-variant={variant}
+			onSelect={(event) => void onClick?.(event)}
 			className={cn(
 				"group/dropdown-menu-item relative flex min-h-7 touch:min-h-touch cursor-default items-center gap-2 rounded-sm px-2 py-1 text-xs/relaxed outline-hidden select-none hover:bg-muted hover:text-foreground focus:bg-muted focus:text-foreground data-inset:pl-7.5 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 data-[variant=destructive]:*:[svg]:text-destructive",
 				className,
@@ -111,17 +127,8 @@ function DropdownMenuItem({
 }
 
 /** Visual separator between menu items. */
-function DropdownMenuSeparator({
-	className,
-	...props
-}: MenuPrimitive.Separator.Props) {
-	return (
-		<MenuPrimitive.Separator
-			data-slot="dropdown-menu-separator"
-			className={cn("-mx-1 my-1 h-px bg-border/50", className)}
-			{...props}
-		/>
-	);
+function DropdownMenuSeparator({ className, ...props }: ComponentProps<typeof MenuSeparator>) {
+	return <MenuSeparator className={cn("-mx-1 my-1 h-px bg-border/50", className)} {...props} />;
 }
 
 export {
@@ -132,4 +139,5 @@ export {
 	DropdownMenuLabel,
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
+	menuLayer,
 };

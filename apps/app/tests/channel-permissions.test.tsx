@@ -3,6 +3,7 @@
 // when unrelated metadata arrives, and let nobody else, or an older host, change them.
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { pageGlobals } from "./page-globals";
 
 import type { ChannelPermissions } from "@ace/channel/protocol";
 
@@ -20,11 +21,8 @@ Object.assign(globalThis, {
 	matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
 });
 Object.assign(window, { matchMedia: globalThis.matchMedia });
-for (const name of ["HTMLElement", "HTMLInputElement", "HTMLTextAreaElement", "Element", "Node", "Text", "Event", "MutationObserver", "DocumentFragment", "ShadowRoot", "customElements", "KeyboardEvent", "MouseEvent", "FocusEvent", "PointerEvent", "getComputedStyle"]) {
-	const value = window[name as keyof typeof window];
-	if (value !== undefined) Object.assign(globalThis, { [name]: value });
-}
-Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+pageGlobals(window);
+Object.assign(globalThis, { customElements: window.customElements, IS_REACT_ACT_ENVIRONMENT: true });
 
 const sent: unknown[] = [];
 mock.module("../src/host", () => ({

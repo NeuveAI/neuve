@@ -5,7 +5,6 @@
 import { createRoot } from "react-dom/client";
 
 import type { ApprovalRequest } from "@ace/channel/protocol";
-import { TooltipProvider } from "@ace/ui";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
 import "./styles.css";
@@ -115,9 +114,7 @@ function Live() {
 }
 
 createRoot(document.getElementById("root")!).render(
-	<TooltipProvider>
-		<main className="min-h-screen bg-background p-8 text-foreground">
-			{params.get("scene") === "live" ? <Live /> : params.get("scene") === "probe" ? <Probes /> : <Grid />}
-		</main>
-	</TooltipProvider>,
+	<main className="min-h-screen bg-background p-8 text-foreground">
+		{params.get("scene") === "live" ? <Live /> : params.get("scene") === "probe" ? <Probes /> : <Grid />}
+	</main>,
 );

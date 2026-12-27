@@ -2,7 +2,6 @@ import {
 	type ComponentType,
 	type CSSProperties,
 	type KeyboardEvent,
-	type MouseEvent,
 	type PointerEvent,
 	type ReactNode,
 	type Ref,
@@ -36,7 +35,6 @@ import {
 	reviewPath,
 	Tooltip,
 	TooltipContent,
-	TooltipProvider,
 	TooltipTrigger,
 } from "@ace/ui";
 import {
@@ -508,13 +506,13 @@ function Tab({
 	const Icon = item.icon;
 	const [open, setOpen] = useNow(useMemo(() => atom(false), []));
 
-	function rename(event: MouseEvent<HTMLElement>) {
+	function rename(event: Event) {
 		event.stopPropagation();
 		if (item.chat) return;
 		setOpen(true);
 	}
 
-	function close(event: MouseEvent<HTMLElement>) {
+	function close(event: Event) {
 		event.stopPropagation();
 		if (item.chat) return;
 		onClose(id);
@@ -607,7 +605,7 @@ function Tab({
 						</button>
 					)}
 				</div>
-				<ContextMenuContent sideOffset={4} className="w-36">
+				<ContextMenuContent sideOffset={4} className="inline-36">
 					<ContextMenuGroup>
 						<ContextMenuItem disabled={item.chat} onClick={rename}>
 							<IconPencil aria-hidden />
@@ -620,7 +618,7 @@ function Tab({
 					</ContextMenuGroup>
 				</ContextMenuContent>
 			</ContextMenu>
-			<Rename open={open} name={item.name} onSave={save} onCancel={cancel} />
+			{open && <Rename name={item.name} onSave={save} onCancel={cancel} />}
 		</>
 	);
 }
@@ -699,7 +697,7 @@ function Bar({
 
 	return (
 		<div
-			className={`flex h-8 min-w-0 shrink-0 items-center overflow-hidden bg-muted/45 contain-style ${
+			className={`flex h-bar min-w-0 shrink-0 items-center overflow-hidden bg-muted/45 contain-style ${
 				edge
 					? "relative before:pointer-events-none before:absolute before:inset-y-0 before:left-0 before:z-10 before:w-px before:-translate-x-1/2 before:bg-border before:content-['']"
 					: ""
@@ -1347,55 +1345,53 @@ export function Layout(props: Props) {
 	// Review links in any tab, such as a reply in the chat, open the channel's Review tab.
 	return (
 		<ReviewLinkProvider value={link}>
-			<TooltipProvider>
-				<div className="grid min-h-0 min-w-0 flex-1 overflow-hidden contain-style" style={frame}>
-					<Header>
-						<div className="col-[1/-1] grid h-full min-w-0 [grid-template-columns:subgrid] overflow-hidden contain-style">
-							{heads.map((pane) => (
-								<Bar
-									key={pane.uid}
-									{...bar(pane)}
-									edge={pane.area[1][0] !== "CS"}
-									line={false}
-									start={pane.area[1][0] === "CS"}
-									end={pane.area[1][1] === "CE"}
-									style={{ gridColumn: column(pane), gridRow: "1" }}
-								/>
-							))}
-						</div>
-					</Header>
-					<div ref={grid} className="relative grid min-h-0 bg-background contain-style" style={body}>
-						{view.panes.map((pane) => (
-							<Pane
+			<div className="grid min-h-0 min-w-0 flex-1 overflow-hidden contain-style" style={frame}>
+				<Header>
+					<div className="col-[1/-1] grid h-full min-w-0 [grid-template-columns:subgrid] overflow-hidden contain-style">
+						{heads.map((pane) => (
+							<Bar
 								key={pane.uid}
 								{...bar(pane)}
-								meta={meta}
-								focused={view.focus === pane.uid}
-								header={top(pane)}
-								render={props.render}
-								onFocus={() => {
-									if (!flat) api.focus({ pane: pane.uid });
-								}}
-								onChoose={swap}
-								onUpdate={update}
-								onLeave={leave}
+								edge={pane.area[1][0] !== "CS"}
+								line={false}
+								start={pane.area[1][0] === "CS"}
+								end={pane.area[1][1] === "CE"}
+								style={{ gridColumn: column(pane), gridRow: "1" }}
 							/>
 						))}
-						{desktop
-							&& grips.map((handle) => (
-								<Grip
-									key={handle.uid}
-									handle={handle}
-									frozen={!!ghost}
-									onStart={resize}
-									onKey={nudge}
-								/>
-							))}
 					</div>
-					{drag && ghost
-						&& createPortal(<Ghost item={drag} drag={ghost} ref={dnd.preview} />, document.body)}
+				</Header>
+				<div ref={grid} className="relative grid min-h-0 bg-background contain-style" style={body}>
+					{view.panes.map((pane) => (
+						<Pane
+							key={pane.uid}
+							{...bar(pane)}
+							meta={meta}
+							focused={view.focus === pane.uid}
+							header={top(pane)}
+							render={props.render}
+							onFocus={() => {
+								if (!flat) api.focus({ pane: pane.uid });
+							}}
+							onChoose={swap}
+							onUpdate={update}
+							onLeave={leave}
+						/>
+					))}
+					{desktop
+						&& grips.map((handle) => (
+							<Grip
+								key={handle.uid}
+								handle={handle}
+								frozen={!!ghost}
+								onStart={resize}
+								onKey={nudge}
+							/>
+						))}
 				</div>
-			</TooltipProvider>
+				{drag && ghost
+					&& createPortal(<Ghost item={drag} drag={ghost} ref={dnd.preview} />, document.body)}
+			</div>
 		</ReviewLinkProvider>
 	);
 }

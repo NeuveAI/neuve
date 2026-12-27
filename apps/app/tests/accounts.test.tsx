@@ -2,6 +2,7 @@
 // limit must not read as current once it has reset.
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { pageGlobals } from "./page-globals";
 
 const dom = new JSDOM("<!doctype html><body></body>");
 Object.assign(globalThis, {
@@ -14,6 +15,7 @@ Object.assign(globalThis, {
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
 
+pageGlobals(window);
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { Accounts } = await import("../src/accounts");
