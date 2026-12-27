@@ -555,13 +555,14 @@ function ResolvedToggle({ count }: { count: number }) {
 /**
  * Keeps the desk at its end or top once End or Home has scrolled it there,
  * while wrapped lines are drawn and lengthen the page. The browser decides
- * whether the key scrolls the desk; any other input drops it. Returns a stop.
+ * whether the key scrolls the desk; any input on the page lets go. Returns a stop.
  */
 function holdEdges(root: HTMLElement, virtualizer: Virtualizer) {
   let edge: Element | null | undefined
   const note = (event: Event) => {
     const key = event instanceof KeyboardEvent ? event.key : undefined
     edge = undefined
+    virtualizer.release()
     // Only a key pressed in the desk or on the page itself can scroll the desk.
     const target = event.target as Node
     if (
@@ -579,7 +580,7 @@ function holdEdges(root: HTMLElement, virtualizer: Virtualizer) {
   }
   const listening = new AbortController()
   const { signal } = listening
-  for (const type of ["wheel", "touchstart", "pointerdown", "keydown"])
+  for (const type of ["wheel", "touchstart", "pointerdown", "keydown", "click"])
     window.addEventListener(type, note, {
       capture: true,
       passive: true,

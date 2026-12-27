@@ -735,6 +735,31 @@ describe.skipIf(chrome === undefined)("the built desk in Chrome", () => {
       expect((await settled()).top, `${round} Home`).toBe(0)
     }
 
+    await pressAt(`${DESK}.querySelector("h1")`, 40, 5)
+    await press("End", 35)
+    await settled()
+    // Lines drawn above lengthen the page, so the way back is told by what is left below.
+    await tab.evaluate(`(() => {
+      window.backwards = 0
+      let last = 0
+      ${DESK}.addEventListener("scroll", () => {
+        const left = ${DESK}.scrollHeight - ${DESK}.clientHeight - ${DESK}.scrollTop
+        window.backwards = Math.max(window.backwards, last - left)
+        last = left
+      })
+    })()`)
+    for (let page = 0; page < 30; page++) {
+      await press("PageUp", 33)
+      await Bun.sleep(50)
+    }
+    expect((await settled()).end, "Page Up leaves the end").toBeGreaterThan(
+      5000
+    )
+    expect(
+      await tab.evaluate("window.backwards"),
+      "Page Up after End never goes back towards the end"
+    ).toBeLessThan(2)
+
     await press("End", 35)
     await settled()
     await tab.evaluate(
