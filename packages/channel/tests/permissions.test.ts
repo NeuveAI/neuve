@@ -249,9 +249,10 @@ test("a literal ! stays with the command for grants and refusals", () => {
 test("literal bangs preserve quoted rules and nested command checks", () => {
 	const quoted = 'echo "λ😀 ! b"';
 	const policy: ChannelPermissions = { ...none, mode: "ask", allow: ["echo !", "echo ! !", quoted], deny: ["test ! -e marker"] };
-	for (const source of ["echo ! ! | " + quoted, quoted + " && echo !; (echo !)"])
+	for (const source of ["echo ! ! | " + quoted, quoted + " && echo !; (echo !)", "(echo ! )"])
 		expect(commandDecision(source, policy, false), source).toBe("allow");
-	for (const source of ["if ! test ! -e marker; then echo done; fi", "echo $(test ! -e marker)", "bash -c 'test ! -e marker'"])
+	for (const source of ["if ! test ! -e marker; then echo done; fi", "echo $(test ! -e marker)",
+		"echo $(test ! -e marker && echo ! )", 'echo "${foo:-$(test ! -e marker)}"', "bash -c 'test ! -e marker'"])
 		expect(commandDecision(source, policy, false), source).toHaveProperty("deny");
 	for (const source of ["echo ! &&", "echo \0"])
 		expect(commandDecision(source, none, false), source).toHaveProperty("deny");
@@ -262,9 +263,14 @@ test("pipeline negation preserves test operators and literal arguments", () => {
 	const policy: ChannelPermissions = { ...none, mode: "ask", allow: ["echo ok"] };
 	for (const source of ["if ! [[ ! -e marker ]]; then echo ok; fi", "echo ok; ! [[ ! -e marker ]]"])
 		expect(commandDecision(source, policy, false), source).toBe("allow");
+	const nested = "echo $(if [[ ! -e file ]]; then test ! -e marker; fi)";
+	expect(commandDecision(nested, { ...none, ask: ["test ! -e marker"] }, false)).toBe("ask");
 	const timed = "if ! time ! test ! -e marker; then echo ok; fi";
 	expect(commandDecision(timed, { ...none, ask: ["test ! -e marker"] }, false)).toBe("ask");
-	expect(commandDecision("cat <<'!'\n!\necho !", { ...none, ask: ["echo !"] }, false)).toBe("ask");
+	for (const heredoc of ["cat <<'!'\n!\n", "cat <<-'!'\n\t!\n", "cat <<'A ! B'\nA ! B\n"]) {
+		expect(commandDecision(heredoc + "echo !", { ...none, ask: ["echo !"] }, false)).toBe("ask");
+		expect(commandDecision(heredoc + "test ! -e marker", { ...none, ask: ["test ! -e marker"] }, false)).toBe("ask");
+	}
 });
 
 test("a pasted command keeps its quotes, and a grant still covers only that command", () => {

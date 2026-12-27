@@ -1,4 +1,4 @@
-import { parse, type Assignment, type DeclClause, type Program, type Redirect, type SimpleCommand, type TimeClause, type Word, type WordPart } from "@aliou/sh";
+import { parse, type Assignment, type CmdSubst, type DeclClause, type Program, type Redirect, type SimpleCommand, type TimeClause, type Word, type WordPart } from "@aliou/sh";
 import { homedir } from "node:os";
 import { basename, isAbsolute, normalize, relative, resolve, sep } from "node:path";
 import type { ChannelPermissions } from "./protocol";
@@ -322,41 +322,52 @@ function shellScript(args: string[], first: number, computed: Map<number, number
 	return i < args.length && !computed.has(i) ? i : "unreadable";
 }
 
-function* shellNodes(ast: Program) {
-	const pending: unknown[] = [ast];
+/** Substitutions have local offsets except in fragments the parser already anchors to the source. */
+function* shellNodes(ast: Program, text: string) {
+	const pending: { node: unknown; base: number; anchored: boolean }[] = [{ node: ast, base: 0, anchored: false }];
 	while (pending.length) {
-		const node = pending.pop();
+		let { node, base, anchored } = pending.pop()!;
 		if (!node || typeof node !== "object") continue;
-		for (const value of Object.values(node)) if (value && typeof value === "object") pending.push(value);
-		if ("type" in node) yield node;
+		if ("type" in node) {
+			yield { node, base };
+			anchored ||= node.type === "ParamExp" || node.type === "ExtGlob";
+			if (!anchored && (node.type === "CmdSubst" || node.type === "ProcSubst")) {
+				base += (node as CmdSubst).pos!.offset;
+				base += text[base] === "`" ? 1 : 2;
+			}
+		}
+		for (const value of Object.values(node)) if (value && typeof value === "object")
+			pending.push({ node: value, base, anchored: anchored || ("heredoc" in node && value === node.heredoc) });
 	}
 }
 
 /**
  * @aliou/sh treats a standalone ! as negation even after the command name.
- * Label possible arguments by original offset, even inside substitutions.
- * Restoring a negation can change how the parser reads later words, so retain
- * only labels that remain arguments. One NUL per argument keeps exact offsets
- * in the strict parse used by the permission rules.
+ * Probe with -n because it is both a word and a unary test operator. Restore
+ * non-arguments until the parser agrees on the remaining words. Only the strict
+ * parse sees one same-width marker per confirmed argument for exact rule matches.
  */
 function parseShell(text: string) {
 	if (text.includes("\0")) throw new Error("Shell commands cannot contain NUL.");
-	const label = /\0\d+/g;
-	let probe = text.replace(/(?<=[ \t]|\\\n)!(?=[ \t\n]|$)/g, (_, at: number) => "\0" + at);
+	let probe = text.replaceAll("!", "\0");
 	while (probe.includes("\0")) {
-		const args = new Set<string>();
-		for (const node of shellNodes(parse(probe, { dialect: "bash", recoverErrors: true }).ast)) {
+		const args = new Set<number>();
+		const sample = probe.replaceAll("\0", "-n");
+		for (const { node, base } of shellNodes(parse(sample, { dialect: "bash", recoverErrors: true }).ast, sample)) {
 			if (node.type !== "SimpleCommand") continue;
 			for (const arg of (node as SimpleCommand).words?.slice(1) ?? []) {
 				const part = arg.parts[0];
-				if (part?.type === "Literal" && part.value.startsWith("\0")) args.add(part.value);
+				if (arg.parts.length === 1 && part?.type === "Literal" && part.value === "-n" && part.pos)
+					args.add(base + part.pos.offset);
 			}
 		}
-		const next = probe.replace(label, tag => args.has(tag) ? tag : "!");
+		let shift = 0;
+		const next = probe.replaceAll("\0", (marker, at: number) => args.has(at + shift++) ? marker : "!");
 		if (next === probe) break;
 		probe = next;
 	}
-	return parse(probe.replace(label, "\0"), { dialect: "bash" }).ast;
+	const source = text.replace(/(?<=[ \t]|\\\n)!(?=[ \t\n]|$)/g, (_, at: number) => probe[at]!);
+	return parse(source, { dialect: "bash" }).ast;
 }
 
 /** Inspect without shell expansion or execution. Call onUnreadableAsk only when unreadable text is the sole reason to ask. */
@@ -385,7 +396,7 @@ export function commandDecision(
 			return;
 		}
 		const timed = new Map<number, number>();
-		for (const node of shellNodes(ast)) {
+		for (const { node } of shellNodes(ast, text)) {
 			if (node.type === "Redirect" || node.type === "Assignment") allowed = false;
 			if (node.type === "Redirect" && rules.mode === "default") {
 				const { op, target } = node as Redirect;
