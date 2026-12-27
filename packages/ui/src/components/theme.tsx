@@ -7,9 +7,10 @@ import {
 	useEffect,
 	useLayoutEffect,
 	useMemo,
-	useState,
 	useSyncExternalStore,
 } from "react";
+
+import { useLocalAtom } from "../hooks/use-local-atom";
 
 type Theme = "light" | "dark" | "system";
 /** The theme the document shows: `system` resolved against the OS preference. */
@@ -82,7 +83,7 @@ type Props = {
  */
 function ThemeProvider({ children, defaultTheme = "system", storageKey = STORAGE_KEY }: Props) {
 	let name = key(storageKey);
-	let [theme, setTheme] = useState<Theme>(
+	let [theme, setTheme] = useLocalAtom<Theme>(
 		() => (typeof window === "undefined"
 			? defaultTheme
 			: (localStorage.getItem(name) as Theme) || defaultTheme),

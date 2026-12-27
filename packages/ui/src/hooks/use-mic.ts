@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
+
+import { useLocalAtom } from "./use-local-atom";
 
 /**
  * Manage a microphone AudioContext and AnalyserNode.
@@ -9,7 +11,7 @@ import { useEffect, useRef, useState } from "react";
  * // Pass to <Waveform analyser={analyser} />
  */
 function useMic(active: boolean): AnalyserNode | null {
-	let [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
+	let [analyser, setAnalyser] = useLocalAtom<AnalyserNode | null>(() => null);
 	let ctx = useRef<AudioContext | null>(null);
 	let source = useRef<MediaStreamAudioSourceNode | null>(null);
 	let stream = useRef<MediaStream | null>(null);

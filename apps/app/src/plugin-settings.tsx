@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 
 import { Button, Switch } from "@ace/ui";
 import { IconChevronRight } from "@ace/ui/icons";
 import type { HostRequest, PluginSettings } from "@ace/host/protocol";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { KeyRow, Link, Problem, Row } from "./settings-layout";
 
@@ -11,11 +12,11 @@ export function Plugin({ plugin, disabled, request }: {
 	disabled: boolean;
 	request: (request: HostRequest) => Promise<unknown>;
 }) {
-	const [action, setAction] = useState<{ busy?: boolean; error?: string }>({});
-	const [account, setAccount] = useState<
+	const [action, setAction] = useLocalAtom<{ busy?: boolean; error?: string }>(() => ({}));
+	const [account, setAccount] = useLocalAtom<
 		{ busy?: boolean; pending?: boolean; url?: string; error?: string }
-	>({});
-	const [keys, setKeys] = useState(() =>
+	>(() => ({}));
+	const [keys, setKeys] = useLocalAtom(() =>
 		!plugin.signIn
 		|| plugin.credentials.some(({ source }) => source === "keychain" || source === "environment")
 	);

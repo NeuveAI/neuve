@@ -1,6 +1,7 @@
-import { type PointerEvent, useEffect, useEffectEvent, useRef, useState } from "react";
+import { type PointerEvent, useEffect, useEffectEvent, useRef } from "react";
 
 import * as Split from "@ace/split-tabs";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 export type DndDrop =
 	| { kind: "pane"; pane: string; side?: Split.Side; valid: boolean }
@@ -77,8 +78,8 @@ export function useDnd(
 	flat: boolean,
 	fit: Split.Fit,
 ) {
-	const [drag, setDrag] = useState<DndDrag>();
-	const [drop, setDrop] = useState<DndDrop>();
+	const [drag, setDrag] = useLocalAtom<DndDrag | undefined>(() => undefined);
+	const [drop, setDrop] = useLocalAtom<DndDrop | undefined>(() => undefined);
 	const press = useRef<Press | undefined>(undefined);
 	const preview = useRef<HTMLDivElement>(null);
 	const skip = useRef(false);

@@ -1,5 +1,6 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef } from "react";
 
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import { cn } from "../../lib/utils";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../../ui/dialog";
 
@@ -93,8 +94,8 @@ function Palette({ items, onOpenChange, onSelect, placeholder, emptyLabel, title
 	CommandPaletteProps,
 	"items" | "onOpenChange" | "onSelect" | "placeholder" | "emptyLabel" | "title"
 >) {
-	let [query, setQuery] = useState("");
-	let [selected, setSelected] = useState<string>();
+	let [query, setQuery] = useLocalAtom(() => "");
+	let [selected, setSelected] = useLocalAtom<string | undefined>(() => undefined);
 	let input = useRef<HTMLInputElement>(null);
 	let list = useRef<HTMLDivElement>(null);
 	let results = useMemo(() => filterCommandPaletteItems(items, query), [items, query]);

@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 
 import { Button } from "@ace/ui";
 import { IconCheck } from "@ace/ui/icons";
 import type { NativeAction, NativeState } from "@ace/desktop/protocol";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { Group, Page, Problem, Row, Value } from "./settings-layout";
 
@@ -46,9 +47,9 @@ const states: Record<NativeState["state"], string> = {
 export function NativeStatus(
 	{ native, active }: { native: (action: NativeAction) => Promise<NativeState>; active: boolean },
 ) {
-	const [result, setResult] = useState<{ value?: NativeState; error?: string }>({});
-	const [action, setAction] = useState<{ busy?: Permission; error?: string }>({});
-	const [retry, setRetry] = useState(0);
+	const [result, setResult] = useLocalAtom<{ value?: NativeState; error?: string }>(() => ({}));
+	const [action, setAction] = useLocalAtom<{ busy?: Permission; error?: string }>(() => ({}));
+	const [retry, setRetry] = useLocalAtom(() => 0);
 
 	useEffect(() => {
 		if (!active) return;

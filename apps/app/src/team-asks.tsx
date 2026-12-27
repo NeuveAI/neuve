@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 
 import {
 	Button,
@@ -10,6 +10,7 @@ import {
 	DialogTitle,
 	toast,
 } from "@ace/ui";
+import { useLocalAtom } from "@ace/ui/local-atom";
 import { recordTime } from "@ace/ui/time";
 
 import { desktop } from "./desktop";
@@ -22,9 +23,9 @@ import { host } from "./host";
  */
 export function TeamAsks() {
 	const asks = useSyncExternalStore(host.subscribe, () => host.asks);
-	const [dismissed, setDismissed] = useState<string[]>([]);
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState("");
+	const [dismissed, setDismissed] = useLocalAtom<string[]>(() => []);
+	const [busy, setBusy] = useLocalAtom(() => false);
+	const [error, setError] = useLocalAtom(() => "");
 	// The dialog waits in a window the owner may not be looking at; the ask lapses unanswered.
 	const told = useRef(new Set<string>());
 	useEffect(() => {

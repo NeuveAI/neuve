@@ -1,6 +1,5 @@
-import { useState } from "react";
-
 import { Button, Code, Diff, patchFile, RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, RequestDetails } from "@ace/ui";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import type { ApprovalCardView } from "./approval-card";
 import { host } from "./host";
@@ -141,8 +140,8 @@ export function Approval({ channel, chat, user, view, mayAnswer, owner, requeste
 	owner: string;
 	requester?: string;
 }) {
-	const [sending, setSending] = useState<Decision>();
-	const [error, setError] = useState<string>();
+	const [sending, setSending] = useLocalAtom<Decision | undefined>(() => undefined);
+	const [error, setError] = useLocalAtom<string | undefined>(() => undefined);
 	return (
 		<ApprovalCard
 			view={view}

@@ -3,10 +3,10 @@
 // the event after a delay, and refuses the second card; `?scene=probe` shows the reviewer's
 // inputs; `?theme=dark` for the dark theme.
 import { createRoot } from "react-dom/client";
-import { useState } from "react";
 
 import type { ApprovalRequest } from "@ace/channel/protocol";
 import { TooltipProvider } from "@ace/ui";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import "./styles.css";
 
@@ -82,9 +82,9 @@ function Probes() {
 
 /** Two requests for one call; the first leaves once the channel says it was answered, and the second is refused. */
 function Live() {
-	const [requests, setRequests] = useState([request(0, { kind: "open" }, "a"), request(3, { kind: "open" }, "b")]);
-	const [sending, setSending] = useState<Record<string, "allow" | "deny" | undefined>>({});
-	const [errors, setErrors] = useState<Record<string, string | undefined>>({});
+	const [requests, setRequests] = useLocalAtom(() => [request(0, { kind: "open" }, "a"), request(3, { kind: "open" }, "b")]);
+	const [sending, setSending] = useLocalAtom<Record<string, "allow" | "deny" | undefined>>(() => ({}));
+	const [errors, setErrors] = useLocalAtom<Record<string, string | undefined>>(() => ({}));
 	const answer = (id: string, decision: "allow" | "deny") => {
 		setSending((value) => ({ ...value, [id]: decision }));
 		setErrors((value) => ({ ...value, [id]: undefined }));

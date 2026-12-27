@@ -1,9 +1,10 @@
 import { atom, useAtom } from "jotai";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import { toast } from "@ace/ui";
 import type { Effort, ModelOption, ModelRef, PendingModel } from "@ace/channel/protocol";
 import type { Listing } from "@ace/host/protocol";
+import { useLocalAtom } from "@ace/ui/local-atom";
 import type { AccountStatus } from "@neuve/runtime/status";
 
 import { host } from "./host";
@@ -96,8 +97,7 @@ export async function requireTeamModel(next: string): Promise<void> {
  * on, which is how a refused channel's models recover, such as after a cloud workspace starts.
  */
 export function useModels(channel: Listing, enabled: boolean) {
-	const [models, setModels] = useState<ModelOption[]>();
-	const [error, setError] = useState<string>();
+	const [answer, setAnswer] = useAtom(useMemo(() => atom<{ models?: ModelOption[]; error?: string }>({}), []));
 	const status = useSyncExternalStore(host.subscribe, () => host.status);
 	const settingsVersion = useSyncExternalStore(host.subscribe, () => host.settingsVersion);
 	const [asks] = useAsks();
@@ -108,21 +108,18 @@ export function useModels(channel: Listing, enabled: boolean) {
 		let active = true;
 		ask(channel.id).then(
 			(models) => {
-				if (!active) return;
-				setModels(models);
-				setError(undefined);
+				if (active) setAnswer({ models });
 			},
 			(error: Error) => {
 				if (!active || (hosted && host.status !== "open")) return;
-				setModels([]);
-				setError(error.message);
+				setAnswer({ models: [], error: error.message });
 			},
 		);
 		return () => {
 			active = false;
 		};
-	}, [channel.id, enabled, status, settingsVersion, asks, offline]);
-	return { models, error };
+	}, [channel.id, enabled, status, settingsVersion, asks, offline, setAnswer]);
+	return answer;
 }
 
 type Shown = {
@@ -197,10 +194,11 @@ export function useModelChoice(
 	};
 	// A pick shows until the chat reports a change, which follows the pick's own answer.
 	const chosen = `${id(target.model)} ${target.effort}`;
-	const [picking, setPicking] = useState<{ model: string; effort?: Effort; from: string; pending?: boolean }>();
-	const [choosing, setChoosing] = useState(false);
+	const [picking, setPicking] = useAtom(
+		useMemo(() => atom<{ model: string; effort?: Effort; pending?: boolean } | undefined>(undefined), [chosen]),
+	);
+	const [choosing, setChoosing] = useLocalAtom(() => false);
 	const latest = useRef(0);
-	if (picking && picking.from !== chosen) setPicking(undefined);
 	const list = models || [];
 	const next = shown(list, picking?.model || id(target.model), picking?.effort || target.effort, accounts, automatic);
 	const running = values.pending || picking?.pending
@@ -208,9 +206,8 @@ export function useModelChoice(
 		: undefined;
 
 	async function pick(model: string, effort?: Effort) {
-		const from = chosen;
 		const attempt = ++latest.current;
-		setPicking({ model, effort, from });
+		setPicking({ model, effort });
 		setChoosing(true);
 		const [provider, ...rest] = model.split("/");
 		try {
@@ -228,7 +225,6 @@ export function useModelChoice(
 			setPicking({
 				model: key(answer.pending?.model ?? answer.model),
 				effort: answer.pending?.effort ?? answer.effort,
-				from,
 				pending: !!answer.pending,
 			});
 			options.onPicked?.(model);

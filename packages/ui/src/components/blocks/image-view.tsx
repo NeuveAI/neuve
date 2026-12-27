@@ -1,5 +1,6 @@
-import { type CSSProperties, type ReactNode, useState } from "react";
+import { type CSSProperties, type ReactNode } from "react";
 
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import { IconCopy, IconExpand } from "../../icons";
 import {
 	ContextMenu,
@@ -149,8 +150,8 @@ function ImageOpen(
 		children: ReactNode;
 	},
 ) {
-	let [open, setOpen] = useState(false);
-	let [actual, setActual] = useState(false);
+	let [open, setOpen] = useLocalAtom(() => false);
+	let [actual, setActual] = useLocalAtom(() => false);
 	// Inline and root-relative (same-origin) images can be read back; another origin's only with its CORS consent.
 	let readable = cors || src.startsWith("data:") || (src.startsWith("/") && !src.startsWith("//"));
 	let show = () => {

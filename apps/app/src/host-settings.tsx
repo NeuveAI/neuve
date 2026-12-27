@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 
 import { Button } from "@ace/ui";
 import { IconCheck, IconCopy } from "@ace/ui/icons";
 import type { HelperAction, HelperState } from "@ace/desktop/protocol";
 import type { Diagnostics } from "@ace/host/protocol";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { CommandLine } from "./command-settings";
 import { desktop } from "./desktop";
@@ -16,10 +17,10 @@ export function useDiagnostics(active: boolean) {
 	const status = useSyncExternalStore(host.subscribe, () => host.status);
 	// Joining or leaving the directory from anywhere, such as the CLI, changes what this shows.
 	const version = useSyncExternalStore(host.subscribe, () => host.settingsVersion);
-	const [retry, setRetry] = useState(0);
+	const [retry, setRetry] = useLocalAtom(() => 0);
 	/** A refresh can also sync the team directory, so its row shows that attempt rather than a stale one. */
 	const syncing = useRef(false);
-	const [checks, setChecks] = useState<{ value?: Diagnostics; error?: string }>({});
+	const [checks, setChecks] = useLocalAtom<{ value?: Diagnostics; error?: string }>(() => ({}));
 
 	useEffect(() => {
 		if (!active || status !== "open") return;
@@ -82,10 +83,10 @@ const busy: Partial<Record<HelperAction, string>> = {
 
 export function HostStatus({ active }: { active: boolean }) {
 	const checks = useDiagnostics(active);
-	const [tick, setTick] = useState(0);
-	const [helper, setHelper] = useState<{ value?: HelperState; error?: string }>({});
-	const [action, setAction] = useState<{ busy?: HelperAction; error?: string }>({});
-	const [confirm, setConfirm] = useState(false);
+	const [tick, setTick] = useLocalAtom(() => 0);
+	const [helper, setHelper] = useLocalAtom<{ value?: HelperState; error?: string }>(() => ({}));
+	const [action, setAction] = useLocalAtom<{ busy?: HelperAction; error?: string }>(() => ({}));
+	const [confirm, setConfirm] = useLocalAtom(() => false);
 
 	useEffect(() => {
 		if (!active || !desktop) return;
@@ -267,7 +268,7 @@ export function HostStatus({ active }: { active: boolean }) {
  * else plain HTTP, which works except for the microphone.
  */
 function Phone({ web: secure, http }: { web?: string; http?: string }) {
-	const [copied, setCopied] = useState(false);
+	const [copied, setCopied] = useLocalAtom(() => false);
 	const web = secure || http;
 	if (!web) {
 		return (

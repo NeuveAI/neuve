@@ -4,7 +4,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { ESLint, Linter } from "eslint"
 
-import { aceStateRules } from "../eslint/neuve-react-rules.js"
+import {
+  aceStateRules,
+  forbidSuppressions,
+} from "../eslint/neuve-react-rules.js"
 
 /** How many uses the rule reports in a file holding `code`. */
 const reported = (code: string) => {
@@ -16,7 +19,7 @@ const reported = (code: string) => {
 }
 
 // Why: a form the rule misses passes every check and nothing else would show
-// it, and a listed file's count must go up with each new use, not each import.
+// it.
 test.each([
   ['import { useState } from "react"; useState(1); useState(2)', 2],
   ['import { useReducer as r } from "react"; r(f, 1); r(f, 2)', 2],
@@ -86,23 +89,19 @@ test.each(["src/a.mts", "src/a.cts", "src/a.jsx", "a.ts", "tests/a.tsx"])(
   }
 )
 
-// Why: ESLint itself passes when a listed file is deleted, and a new file of
-// that name would then use up its entry.
-test("a listed file that is gone is reported until the list drops it", async () => {
+// Why: a list hides errors from every check, and an entry for the config
+// itself could hide a report about the list.
+test("a suppressions list is refused, whatever it holds", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "state-list-"))
   try {
-    const list = join(cwd, "eslint-suppressions.json")
-    const gone = async (files: object) => {
-      await writeFile(list, JSON.stringify(files))
-      return new Linter({ cwd })
-        .verify("", aceStateRules, join(cwd, "eslint.config.js"))
-        .map((message) => message.message.split(" ")[0])
+    expect(() => forbidSuppressions(cwd)).not.toThrow()
+    for (const list of [{}, { "eslint.config.js": {} }]) {
+      await writeFile(
+        join(cwd, "eslint-suppressions.json"),
+        JSON.stringify(list)
+      )
+      expect(() => forbidSuppressions(cwd)).toThrow("eslint-suppressions.json")
     }
-    await writeFile(join(cwd, "kept.ts"), "")
-    expect(await gone({ "kept.ts": {}, "deleted.ts": {} })).toEqual([
-      "deleted.ts",
-    ])
-    expect(await gone({ "kept.ts": {} })).toEqual([])
   } finally {
     await rm(cwd, { recursive: true, force: true })
   }

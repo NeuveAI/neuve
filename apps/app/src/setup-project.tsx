@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId } from "react";
 
 import {
 	Button,
@@ -11,6 +11,7 @@ import {
 	Input,
 } from "@ace/ui";
 import { githubRepo, NOT_GITHUB, type Project } from "@ace/host/protocol";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { here } from "./desktop";
 import { useFolder } from "./folder";
@@ -32,13 +33,13 @@ export function SetupProject({ project, opened, starting, onSetup, onClose }: {
 }) {
 	const id = useId();
 	const { folder } = useFolder();
-	const [url, setUrl] = useState("");
+	const [url, setUrl] = useLocalAtom(() => "");
 	// A picked folder holds the clone; the clone's own folder still follows the repository's name.
-	const [parent, setParent] = useState<string>();
+	const [parent, setParent] = useLocalAtom<string | undefined>(() => undefined);
 	// The folder follows the repository's name until the person edits it.
-	const [edited, setEdited] = useState<string>();
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState("");
+	const [edited, setEdited] = useLocalAtom<string | undefined>(() => undefined);
+	const [busy, setBusy] = useLocalAtom(() => false);
+	const [error, setError] = useLocalAtom(() => "");
 	const repo = project?.repo || url.trim();
 	const full = githubRepo(repo);
 	const name = full?.split("/")[1];

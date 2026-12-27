@@ -2,7 +2,7 @@
 // `agent`, `layout` (the real tabs), `sidebar` (the details) or `rows` (sidebar rows); `&card=<n>` for
 // one card, `&width=narrow` for a phone's width, `&theme=dark`.
 import { createRoot } from "react-dom/client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
 import type { Build, BuildAgent, BuildReview, GithubPull, Plan, WorkMessage } from "@ace/channel/protocol";
 import type { Listing } from "@ace/host/protocol";
@@ -17,6 +17,7 @@ import {
 	Timeline,
 	TooltipProvider,
 } from "@ace/ui";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import "./styles.css";
 
@@ -385,7 +386,7 @@ const LOGS: { label: string; id: string; builds: Build[]; messages: WorkMessage[
 const listing = (id: string) => ({ id, name: "exports", owner: USER }) as Listing;
 
 function Log({ id, builds, messages }: { id: string; builds: Build[]; messages: WorkMessage[] }) {
-	let [chat, setChat] = useState<number>();
+	let [chat, setChat] = useLocalAtom<number | undefined>(() => undefined);
 	useEffect(() => publish(id, { builds: { list: builds, messages } }), [id, builds, messages]);
 	return <WorkLog channel={listing(id)} channels={[]} user={USER} chat={chat} onChat={setChat} onOpen={() => {}} />;
 }
@@ -512,8 +513,8 @@ const LAYOUT = "build-harness";
 
 /** The real tab layout: the first agent opens the Work log behind the chat; new messages mark it. */
 function Tabs() {
-	let [builds, setBuilds] = useState<Build[]>([]);
-	let [messages, setMessages] = useState<WorkMessage[]>([]);
+	let [builds, setBuilds] = useLocalAtom<Build[]>(() => []);
+	let [messages, setMessages] = useLocalAtom<WorkMessage[]>(() => []);
 	let opener = useRef<(tab: Asked) => void>(undefined);
 	useEffect(() => publish(LAYOUT, { builds: { list: builds, messages } }), [builds, messages]);
 	let work = builds.length

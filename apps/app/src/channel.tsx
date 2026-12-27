@@ -1,10 +1,10 @@
+import { atom, useAtom } from "jotai";
 import {
 	type CSSProperties,
 	useCallback,
 	useEffect,
 	useMemo,
 	useRef,
-	useState,
 	useSyncExternalStore,
 } from "react";
 
@@ -30,7 +30,7 @@ import { AgentModel } from "./agent-model";
 import { agentName, buildBranches, planDetails } from "./build-card";
 import { ChannelAccess } from "./channel-access";
 import { Conversation } from "./conversation";
-import { forget, publish, useDetails, useNewestPlan, useShownReviews } from "./details";
+import { forget, publish, useDetail, useDetails, useNewestPlan, useShownReviews } from "./details";
 import { useAsked, useGit } from "./git";
 import { host, onOpen as onHostOpen } from "./host";
 import { unnamed } from "./hosted";
@@ -317,8 +317,8 @@ export function Channel(
 ) {
 	const place = placement(channel);
 	// Taken as the channel opens: opening it marks everything seen, and later messages arrive in view.
-	const [unread] = useState(() => ({ since: seen, until: channel.said?.at }));
-	const [changed, setChanged] = useState<boolean>();
+	const unread = useMemo(() => ({ since: seen, until: channel.said?.at }), []);
+	const [changed, setChanged] = useAtom(useMemo(() => atom<boolean | undefined>(undefined), []));
 	const check = useRef({ busy: false, again: false });
 
 	// One check at a time; work that lands during a check asks for one more after it.
@@ -346,7 +346,7 @@ export function Channel(
 	// Shells live on this host, so only its own channels have them, and a hosted service opens none;
 	// reconnecting may follow a reload.
 	const elsewhere = remote || place.kind !== "local";
-	const [shells, setShells] = useState<TerminalShell[]>();
+	const [shells, setShells] = useAtom(useMemo(() => atom<TerminalShell[] | undefined>(undefined), []));
 	useEffect(() => {
 		if (elsewhere) return;
 		let live = true;
@@ -380,7 +380,7 @@ export function Channel(
 	}, [channel.id, chat]);
 	const plan = useNewestPlan(channel.id, chat);
 	const reviews = useShownReviews(channel.id, chat);
-	const { builds } = useDetails(channel.id);
+	const builds = useDetail(channel.id, "builds");
 	// Agents and messages, so a new one marks the Work log tab; none while the channel has no build.
 	const work = builds?.list.length
 		? builds.list.reduce((sum, build) => sum + build.agents.length, 0) + builds.messages.length

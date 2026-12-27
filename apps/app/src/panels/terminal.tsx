@@ -3,7 +3,6 @@ import {
 	useEffectEvent,
 	useLayoutEffect,
 	useRef,
-	useState,
 	useSyncExternalStore,
 } from "react";
 import { FitAddon } from "@xterm/addon-fit";
@@ -22,6 +21,7 @@ import {
 	useResolvedTheme,
 } from "@ace/ui";
 import type { TerminalOpened } from "@ace/host/protocol";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { host, onOpen } from "../host";
 
@@ -141,16 +141,19 @@ export function Terminal({ channel, chat, active, terminal, onTerminal }: Props)
 	const restart = useRef<() => void>(undefined);
 	/** Replays written to xterm and not yet parsed. */
 	const replaying = useRef(0);
-	const [node, setNode] = useState<HTMLDivElement | null>(null);
-	const [state, setState] = useState<State>({ status: "idle" });
-	const [pasting, setPasting] = useState<string>();
+	const [node, setNode] = useLocalAtom<HTMLDivElement | null>(() => null);
+	const [state, setState] = useLocalAtom<State>(() => ({ status: "idle" }));
+	const [pasting, setPasting] = useLocalAtom<string | undefined>(() => undefined);
 	const status = useSyncExternalStore(host.subscribe, () => host.status);
 	const scheme = useResolvedTheme();
 	const schemeRef = useRef(scheme);
 	// Open lazily on first view, so restored tabs don't start shells until they're looked at.
-	const [opened, setOpened] = useState(active);
+	const [opened, setOpened] = useLocalAtom(() => active);
 	const persist = useEffectEvent(onTerminal);
-	if (active && !opened) setOpened(true);
+
+	useLayoutEffect(() => {
+		if (active) setOpened(true);
+	}, [active]);
 
 	// Not a layout effect: ThemeProvider toggles the dark class in its own layout effect, which runs
 	// after this child's, so the tokens tone() reads would still be the old theme's.

@@ -1,7 +1,8 @@
-import { type ComponentProps, type ComponentType, type ReactNode, useState } from "react";
+import { type ComponentProps, type ComponentType, type ReactNode } from "react";
 
 import { Button, Input } from "@ace/ui";
 import type { CredentialStatus } from "@ace/host/protocol";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 export function Link({ href, children }: { href: string; children: ReactNode }) {
 	return (
@@ -85,8 +86,8 @@ export function TextRow({ label, description, saved, onSave, field: Field = Inpu
 		footer?: ReactNode;
 	})
 {
-	const [draft, setDraft] = useState<string>();
-	const [action, setAction] = useState<{ busy?: boolean; error?: string }>({});
+	const [draft, setDraft] = useLocalAtom<string | undefined>(() => undefined);
+	const [action, setAction] = useLocalAtom<{ busy?: boolean; error?: string }>(() => ({}));
 	const value = draft ?? (saved || "");
 	const dirty = draft !== undefined && draft.trim() !== (saved || "");
 	const locked = saved === undefined || !!disabled || !!action.busy;
@@ -172,10 +173,10 @@ export function KeyRow({ id, label, subject, status, disabled, onSave, onRemove,
 	onRemove: () => Promise<unknown>;
 	onCheck?: () => Promise<unknown>;
 }) {
-	const [value, setValue] = useState("");
-	const [editing, setEditing] = useState(false);
-	const [confirm, setConfirm] = useState(false);
-	const [action, setAction] = useState<{ busy?: boolean; error?: string; message?: string }>({});
+	const [value, setValue] = useLocalAtom(() => "");
+	const [editing, setEditing] = useLocalAtom(() => false);
+	const [confirm, setConfirm] = useLocalAtom(() => false);
+	const [action, setAction] = useLocalAtom<{ busy?: boolean; error?: string; message?: string }>(() => ({}));
 	const locked = disabled || action.busy;
 
 	async function run(op: "save" | "check" | "remove") {

@@ -1,12 +1,11 @@
-import { useState } from "react";
-
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import { cn } from "../../lib/utils";
 import { Dialog, DialogContent, DialogTitle } from "../../ui/dialog";
 import { FileView as Contents } from "../file/file-view";
 import { FILE_HEIGHT } from "./constants";
 
 function FileView({ name, text }: { name: string; text?: string }) {
-	let [open, setOpen] = useState(false);
+	let [open, setOpen] = useLocalAtom(() => false);
 	let lines = text ? text.split("\n").length - (text.endsWith("\n") ? 1 : 0) : 0;
 	let card = (
 		<>

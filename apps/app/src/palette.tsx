@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 
 import {
 	CommandPalette,
@@ -7,6 +7,7 @@ import {
 	type CommandPaletteShortcut,
 } from "@ace/ui";
 import { channelProject, type Listing, type WindowState } from "@ace/host/protocol";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import type { Attention } from "./attention";
 import { desktop } from "./desktop";
@@ -113,9 +114,9 @@ export function Palette(
 		onTeam?: () => void;
 	},
 ) {
-	const [open, setOpen] = useState(false);
+	const [open, setOpen] = useLocalAtom(() => false);
 	// Tabs are read once on open: they only change through the window the palette covers.
-	const [tabs, setTabs] = useState<CommandPaletteItem[]>([]);
+	const [tabs, setTabs] = useLocalAtom<CommandPaletteItem[]>(() => []);
 
 	useEffect(() => {
 		function key(event: KeyboardEvent) {

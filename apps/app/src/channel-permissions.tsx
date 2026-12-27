@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useMemo } from "react";
 
 import type { ChannelAccess as Access, ChannelPermissions } from "@ace/channel/protocol";
 import type { Listing, People } from "@ace/host/protocol";
@@ -12,6 +12,7 @@ import {
 	DialogTitle,
 	toast,
 } from "@ace/ui";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { host } from "./host";
 import { placement } from "./placement";
@@ -79,15 +80,15 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 	onReopen: () => void;
 }) {
 	const id = useId();
-	const [opened] = useState(access);
-	const [mode, setMode] = useState(opened.permissions.mode);
-	const [text, setText] = useState<Record<List, string>>(() => ({
+	const opened = useMemo(() => access, []);
+	const [mode, setMode] = useLocalAtom(() => opened.permissions.mode);
+	const [text, setText] = useLocalAtom<Record<List, string>>(() => ({
 		allow: opened.permissions.allow.join("\n"),
 		ask: opened.permissions.ask.join("\n"),
 		deny: opened.permissions.deny.join("\n"),
 	}));
-	const [confirming, setConfirming] = useState(false);
-	const [saving, setSaving] = useState(false);
+	const [confirming, setConfirming] = useLocalAtom(() => false);
+	const [saving, setSaving] = useLocalAtom(() => false);
 
 	const next: ChannelPermissions = {
 		mode,

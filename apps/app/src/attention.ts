@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { type LayoutEdge, useLocalStorage } from "@ace/ui";
 import type { RunEnd } from "@ace/channel/protocol";
 import type { Listing, People } from "@ace/host/protocol";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { desktop } from "./desktop";
 import { isFocused, subscribe } from "./focus";
@@ -124,7 +125,7 @@ export function useAttention(
 		null,
 	);
 	const watching = useSyncExternalStore(subscribe, isFocused);
-	const [pulse, setPulse] = useState<LayoutEdge>();
+	const [pulse, setPulse] = useLocalAtom<LayoutEdge | undefined>(() => undefined);
 
 	useEffect(() => {
 		if (user && !state) setState({ since: Date.now(), seen: {}, told: {}, heard: {} });

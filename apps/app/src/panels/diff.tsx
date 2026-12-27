@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import { DiffView, type DiffViewFile } from "@ace/ui";
 import type { Change, Changes } from "@ace/channel/protocol";
 import type { Listing } from "@ace/host/protocol";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { publish, useDetails } from "../details";
 import { useGit } from "../git";
@@ -85,11 +86,11 @@ export function Diff({ channel: listing, chat, user, active }: Props) {
 	const git = useGit(listing, chat, user);
 	const status = useSyncExternalStore(host.subscribe, () => host.status);
 	const focused = useSyncExternalStore(subscribe, () => document.hasFocus());
-	const [changes, setChanges] = useState<Changes>();
-	const [error, setError] = useState<string>();
-	const [loaded, setLoaded] = useState(new Map<string, Loaded>());
-	const [first, setFirst] = useState<string>();
-	const [selected, setSelected] = useState<{ file?: string; key?: number }>({});
+	const [changes, setChanges] = useLocalAtom<Changes | undefined>(() => undefined);
+	const [error, setError] = useLocalAtom<string | undefined>(() => undefined);
+	const [loaded, setLoaded] = useLocalAtom(() => new Map<string, Loaded>());
+	const [first, setFirst] = useLocalAtom<string | undefined>(() => undefined);
+	const [selected, setSelected] = useLocalAtom<{ file?: string; key?: number }>(() => ({}));
 	const inflight = useRef(new Set<string>());
 
 	useEffect(() => {

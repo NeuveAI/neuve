@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import { MENTION } from "@ace/channel/protocol";
 import {
@@ -12,6 +12,7 @@ import {
 	toast,
 } from "@ace/ui";
 import { channelProject, type Listing } from "@ace/host/protocol";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { AgentAsks } from "./agent-asks";
 import { origin } from "./address";
@@ -26,7 +27,7 @@ import { usePlanReturn } from "./composer-mode";
 import { DeleteMessage } from "./delete-message";
 import { desktop } from "./desktop";
 import { EditMessage } from "./edit-message";
-import { publish, useDetails } from "./details";
+import { publish, useDetail } from "./details";
 import { host } from "./host";
 import { githubNames, githubPicture, hosted, unnamed } from "./hosted";
 import { refusal } from "./lasting";
@@ -74,7 +75,7 @@ type Props = {
 };
 
 /** One chat's timeline and composer over its transcript; the content of a Chat tab. */
-export function Conversation(
+export const Conversation = memo(function Conversation(
 	{
 		channel,
 		channels,
@@ -97,16 +98,21 @@ export function Conversation(
 	const transition = moving || computing;
 	// The service refuses a computing channel, so the chat is watched again only once that ends.
 	const transcript = useTranscript(
-		computing ? undefined : channel.id,
+		channel.id,
 		id,
 		offline,
 		channel.moving ? `${placement} → ${channel.moving}` : placement,
+		!computing,
 	);
 	// The watch retries once the host is back or the move or compute transition ends, so its error
 	// until then is not the user's to retry.
 	const failed = !offline && !transition && transcript.error;
 	const chat = transcript.info?.chats.find((value) => value.id === id);
-	const { diff, plan: openPlan, work: openWork, builds: known } = useDetails(channel.id);
+	const diff = useDetail(channel.id, "diff");
+	const openPlan = useDetail(channel.id, "plan");
+	const openWork = useDetail(channel.id, "work");
+	// Once live, the chat's own builds are used, so the ones it publishes need not draw it again.
+	const known = useDetail(transcript.live ? "" : channel.id, "builds");
 	// The work log shows only agents' chats; elsewhere the channel's last known builds say so while
 	// this chat's own watch loads.
 	const locked = beside || readOnly(id, chat, transcript.live ? transcript.builds : known?.list ?? []);
@@ -351,7 +357,7 @@ export function Conversation(
 		const open = stored && channel.state !== "archived";
 		return { react: open, copy: stored && !!item.text, delete: open && !locked, permalink: false };
 	};
-	const [deleting, setDeleting] = useState<string>();
+	const [deleting, setDeleting] = useLocalAtom<string | undefined>(() => undefined);
 	// Only a person's own stored messages are edited, and an archived channel refuses edits. Plan
 	// comments are edited in the Plan tab, not as the message that sent them.
 	const editable = useMemo(
@@ -365,7 +371,7 @@ export function Conversation(
 			),
 		[transcript.items, user, channel.state, locked, said],
 	);
-	const [editing, setEditing] = useState<string>();
+	const [editing, setEditing] = useLocalAtom<string | undefined>(() => undefined);
 	const edited = editing === undefined || !editable.has(editing) ? undefined : byKey.get(editing);
 	const act = (
 		request: { op: "react"; emoji: string; remove: boolean } | { op: "delete" },
@@ -708,4 +714,4 @@ export function Conversation(
 			</div>
 		</>
 	);
-}
+});

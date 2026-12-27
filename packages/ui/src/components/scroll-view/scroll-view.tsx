@@ -6,10 +6,10 @@ import {
 	useLayoutEffect,
 	useMemo,
 	useRef,
-	useState,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
 
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import * as scroll from "../../lib/scroll";
 import { cn } from "../../lib/utils";
 
@@ -106,8 +106,8 @@ function ScrollView(
 	let started = useRef(onScrollStart);
 	let settled = useRef(onScrollEnd);
 	let reported = useRef<ScrollViewRange>({ start: -1, end: -1, pinned: false });
-	let [visible, setVisible] = useState({ start: 0, end: 0 });
-	let [width, setWidth] = useState(0);
+	let [visible, setVisible] = useLocalAtom(() => ({ start: 0, end: 0 }));
+	let [width, setWidth] = useLocalAtom(() => 0);
 	// Wait for a measured viewport width before building the frame, otherwise width=0 can
 	// inflate the initial visible range and trigger a very expensive first render.
 	let ready = width > 0;

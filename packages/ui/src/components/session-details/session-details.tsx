@@ -4,9 +4,9 @@ import {
 	useId,
 	useLayoutEffect,
 	useRef,
-	useState,
 } from "react";
 
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import {
 	IconBranch,
 	IconChecklist,
@@ -229,7 +229,7 @@ function Checks({ checks, summary: [Icon, color, label] }: {
 	summary: [Icon, string, string];
 }) {
 	const id = useId();
-	const [open, setOpen] = useState(checks.some((check) => check.state === "failed"));
+	const [open, setOpen] = useLocalAtom(() => checks.some((check) => check.state === "failed"));
 	return (
 		<>
 			<button
@@ -309,8 +309,8 @@ function CreatePr({ creating, onCreate, onDraft }: {
 
 /** Clamped to four lines, with Show more only while the text doesn't fit. */
 function Summary({ text }: { text: string }) {
-	const [open, setOpen] = useState(false);
-	const [long, setLong] = useState(false);
+	const [open, setOpen] = useLocalAtom(() => false);
+	const [long, setLong] = useLocalAtom(() => false);
 	const ref = useRef<HTMLParagraphElement>(null);
 	useLayoutEffect(() => {
 		const node = ref.current;
@@ -447,7 +447,7 @@ export function SessionDetailsView(
 		onClose,
 	}: SessionDetailsViewProps,
 ) {
-	const [all, setAll] = useState(false);
+	const [all, setAll] = useLocalAtom(() => false);
 	const shown = all ? links : links?.slice(0, LINKS);
 	return (
 		<aside

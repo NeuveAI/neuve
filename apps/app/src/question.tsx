@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef } from "react";
 
 import {
 	Button,
@@ -11,6 +11,7 @@ import {
 } from "@ace/ui";
 import { type Answer, PLAN_ENTER_QUESTIONS, PLAN_ENTER_TOOL, QUESTION_TOOLS } from "@ace/channel/protocol";
 import type { Listing } from "@ace/host/protocol";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { host } from "./host";
 import type { Tool } from "./transcript";
@@ -53,9 +54,9 @@ export function Question({ channel, chat, call, user, mayAnswer, requester = "th
 			})),
 		[call.name, call.args],
 	);
-	const [draft, setDraft] = useState<QuestionDraft>({});
-	const [submitting, setSubmitting] = useState(false);
-	const [error, setError] = useState<string>();
+	const [draft, setDraft] = useLocalAtom<QuestionDraft>(() => ({}));
+	const [submitting, setSubmitting] = useLocalAtom(() => false);
+	const [error, setError] = useLocalAtom<string | undefined>(() => undefined);
 	const handle = useRef<QuestionViewHandle>(null);
 
 	const entry = (id: string, value = draft) => value[id] || EMPTY;

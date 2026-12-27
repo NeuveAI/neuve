@@ -1,6 +1,7 @@
 import { layout, prepare } from "@chenglou/pretext";
-import { createContext, type MouseEvent, use, useState } from "react";
+import { createContext, type MouseEvent, use } from "react";
 
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import type { BuildCardView } from "../../types";
 import { Spinner } from "../../ui/spinner";
 import { cn } from "../../lib/utils";
@@ -141,8 +142,8 @@ function ReviewRow({ review }: { review: NonNullable<BuildCardView["review"]> })
 /** The agents one approved plan started, what each is doing, and the controls over all of them. */
 export function BuildCard({ view, width }: { view: BuildCardView; width: number }) {
 	let actions = use(BuildActionsContext);
-	let [stopping, setStopping] = useState(false);
-	let [merging, setMerging] = useState(false);
+	let [stopping, setStopping] = useLocalAtom(() => false);
+	let [merging, setMerging] = useLocalAtom(() => false);
 	let allowed = !!actions?.mayStop;
 	let plan = planRows(view) > 0;
 	return (

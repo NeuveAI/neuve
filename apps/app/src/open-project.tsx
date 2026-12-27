@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 
 import { Button } from "@ace/ui";
 import { IconArrowDownToLine, IconBranch, IconFolderSearch } from "@ace/ui/icons";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { desktop } from "./desktop";
 import { host } from "./host";
@@ -51,7 +52,7 @@ export function InitGit({ path, name, empty, ignored, disabled, onInit }: {
 	disabled: boolean;
 	onInit: () => Promise<void>;
 }) {
-	const [busy, setBusy] = useState(false);
+	const [busy, setBusy] = useLocalAtom(() => false);
 	// A commit made outside Ace, say in a terminal, shows once the host reads the folder again, as
 	// opening it does; listings alone don't.
 	useEffect(() => {

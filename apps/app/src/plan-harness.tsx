@@ -6,11 +6,12 @@
 // the channel; a comment with "stale" in it is refused; `&text=rich` comments on every kind of
 // block); `?theme=dark` for the dark theme.
 import { createRoot } from "react-dom/client";
-import { useRef, useState } from "react";
+import { useRef } from "react";
 
 import type { Build, Plan, PlanComment } from "@ace/channel/protocol";
 import { fileLines, fileLinesSection, placeFileLinesAnchor } from "@neuve/review-rules/file-lines-anchor";
 import { Main, PlanActionsProvider, PlanView, type PlanViewProps, Layout as Shell, Timeline, TooltipProvider } from "@ace/ui";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import "./styles.css";
 
@@ -230,9 +231,9 @@ const CHATS: { label: string; plans: Plan[]; mayApprove?: boolean }[] = [
 ];
 
 function Live() {
-	let [plans, setPlans] = useState([plan()]);
+	let [plans, setPlans] = useLocalAtom(() => [plan()]);
 	let approve = () => setPlans((list) => list.map((value) => ({ ...value, state: "approved" as const, approved: APPROVED })));
-	let [approving, setApproving] = useState(false);
+	let [approving, setApproving] = useLocalAtom(() => false);
 	let current = plans[0]!;
 	return (
 		<div className="flex flex-wrap gap-6">
@@ -376,9 +377,9 @@ function CommentStates() {
 /** Comments against a stand-in channel: keep, reply, edit, remove, send, then a revision. */
 function Commenting() {
 	let rich = new URLSearchParams(location.search).get("text") === "rich";
-	let [hash, setHash] = useState(plan().hash);
-	let [comments, setComments] = useState<PlanComment[]>([]);
-	let [sending, setSending] = useState(false);
+	let [hash, setHash] = useLocalAtom(() => plan().hash);
+	let [comments, setComments] = useLocalAtom<PlanComment[]>(() => []);
+	let [sending, setSending] = useLocalAtom(() => false);
 	let change = (id: string, patch: (value: PlanComment) => PlanComment) =>
 		setComments((list) => list.map((value) => value.id === id ? patch(value) : value));
 	let send = () => {
@@ -465,7 +466,7 @@ const LAYOUT = "plan-harness";
 
 /** The real tab layout: writing a plan opens the Plan tab beside the chat, once per plan. */
 function Tabs() {
-	let [plans, setPlans] = useState<Plan[]>([]);
+	let [plans, setPlans] = useLocalAtom<Plan[]>(() => []);
 	let opener = useRef<(tab: Asked) => void>(undefined);
 	let write = () =>
 		setPlans((list) => [

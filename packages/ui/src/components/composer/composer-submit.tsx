@@ -1,5 +1,6 @@
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import { submitState } from "./submit-state";
-import { type ComponentPropsWithRef, useState } from "react";
+import { type ComponentPropsWithRef } from "react";
 import { AnimatePresence, m as motion } from "motion/react";
 
 import { cn } from "../../lib/utils";
@@ -93,7 +94,7 @@ function ComposerSubmit(
 		...props
 	}: SubmitProps,
 ) {
-	let [tick, setTick] = useState(0);
+	let [tick, setTick] = useLocalAtom(() => 0);
 	let state = submitState({ busy, busyLabel, editing, empty, plan, recording });
 	let { mode, label } = state;
 	let variant = mode === "send" ? SLIDE : NONE;
