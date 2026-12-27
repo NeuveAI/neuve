@@ -97,8 +97,10 @@ export function inverse(change: PanelChange): RequestedOp[] {
 }
 
 /** Keep later writes that still stand. An undo cancels only the paths it actually restored. */
-function standing(changes: PanelChange[]) {
+function standing(changes: PanelChange[], undoing?: string) {
 	const undone = new Map<string, PanelOp[]>(changes.map(({ id }) => [id, []]));
+	const restored: PanelOp[] = [];
+	if (undoing !== undefined) undone.set(undoing, restored);
 	const active: PanelOp[] = [];
 	const taken = new Map<string, PanelChange>();
 	for (const change of changes.toReversed()) {
@@ -112,7 +114,7 @@ function standing(changes: PanelChange[]) {
 			if (undoes !== undefined && undone.has(undoes) && !taken.has(undoes)) taken.set(undoes, change);
 		}
 	}
-	return { active, taken };
+	return { active, taken, restored };
 }
 
 /** A change is fully taken back only if no path still stands. The last effective undo gets credit. */
@@ -125,8 +127,9 @@ export function applyChange(panel: Panel, { ops, undoes }: RequestedChange) {
 	if (undoes === undefined) return applyOps(panel, ops ?? []);
 	const index = panel.changes.findIndex(change => change.id === undoes);
 	if (index < 0) return applyOps(panel, []);
-	const { active: later } = standing(panel.changes.slice(index + 1));
+	const { active: later, restored } = standing(panel.changes.slice(index + 1), undoes);
 	return applyOps(panel, inverse(panel.changes[index]!).filter(({ path }) =>
+		!restored.some(undo => equal(undo.path, path)) &&
 		!later.some(({ path: other }) => path.every((key, i) => i >= other.length || key === other[i])),
 	));
 }

@@ -176,6 +176,25 @@ test("a second window cannot redo its refused undo", async () => {
 	await watch.stop();
 });
 
+// Why: An undo that restored only a field must leave its parent available once Jo takes back the other edit.
+test("undo removes the remaining job after a partial undo of its floor", async () => {
+	const { watch, change } = await open();
+	const path = ["state", "jobs", "a"];
+	const job = { floor: 12, cap: 20 };
+	await change(OWNER, "add", [{ path, now: job }, { path: [...path, "floor"], now: 24 }]);
+	await change("jo", "raise", [{ path: [...path, "cap"], now: 30 }]);
+	await change(OWNER, "undo-floor", "add");
+	const partial = await watch.until("panel", event => event.panel.changes.length === 3);
+	expect(partial.panel.state.jobs).toEqual({ a: { floor: 12, cap: 30 } });
+	await change("jo", "undo-cap", "raise");
+	const restored = await watch.until("panel", event => event.panel.changes.length === 4);
+	expect(restored.panel.state.jobs).toEqual({ a: job });
+	expect(await change(OWNER, "remove", "add")).toEqual({ recorded: true });
+	const removed = await watch.until("panel", event => event.panel.changes.length === 5);
+	expect(removed.panel.state).toEqual(canvas.state);
+	await watch.stop();
+});
+
 // Why: A later field edit must not rewrite the saved item that a conditional undo compares.
 test("undoing a field edit and then the addition restores the first state", async () => {
 	const { watch, change } = await open();
