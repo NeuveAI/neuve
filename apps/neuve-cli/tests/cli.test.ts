@@ -3131,6 +3131,8 @@ describe("neuve CLI boundary", () => {
     const env = {
       PATH: `${root}:${process.env.PATH ?? ""}`,
       NEUVE_SESSION: "",
+      CODEX_THREAD_ID: "",
+      CLAUDE_CODE_SESSION_ID: "",
     };
     const commands = [
       ["vent", "from a plain shell"],
@@ -3156,6 +3158,28 @@ describe("neuve CLI boundary", () => {
         exitCode: 1,
       });
     }
+    // A configured Codex hook does not prove that it ran in this thread.
+    const declared = { ...env, CODEX_THREAD_ID: "not-captured" };
+    const result = await run(
+      [...commands[1]!, "--repo", root, "--json"],
+      declared,
+    );
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      status: "unlinked",
+      caller: {
+        _tag: "None",
+        declarations: [{ source: "CODEX_THREAD_ID", live: false }],
+      },
+      message: expect.stringContaining(
+        "CODEX_THREAD_ID has no matching live capture here",
+      ),
+    });
+    const listed = await run(
+      ["proof", "list", "HEAD..HEAD", "--repo", root, "--json"],
+      declared,
+    );
+    expect(JSON.parse(listed.stdout).records).toEqual([]);
   });
 
   // Proof and vent must report independent problems without repeating pasted credentials.

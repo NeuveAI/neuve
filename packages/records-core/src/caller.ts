@@ -69,7 +69,11 @@ export type CallerResolution =
    * Ancestry was checked and no live agent session or Ace chat was identified. `aceChannel` names
    * an Ace channel that encloses the process although none of its chats was named.
    */
-  | { readonly _tag: "None"; readonly aceChannel?: string | undefined };
+  | {
+      readonly _tag: "None";
+      readonly aceChannel?: string | undefined;
+      readonly declarations?: ReadonlyArray<{ source: string; live: boolean }>;
+    };
 
 /**
  * Parses a `--session` override: `<harness>:<session id>[/<subagent id>]` with a supported harness, or
@@ -116,6 +120,21 @@ const parseOverride = (
   };
 };
 
+const declarations = (
+  sessions: ReadonlyArray<SessionState>,
+  environment: Readonly<Record<string, string | undefined>>,
+) =>
+  AGENT_HARNESSES.flatMap((harness) => {
+    const source = DECLARED_SESSION_VARIABLES[harness];
+    const sessionId = environment[source];
+    if (sessionId === undefined || sessionId === "") return [];
+    const live = sessions.some(
+      (session) =>
+        session.harness === harness && session.sessionId === sessionId,
+    );
+    return [{ harness, sessionId, source, live }];
+  });
+
 /**
  * The session a harness declared in the environment, used only when the process table cannot
  * be read. A declared ID counts only when it names a live session of that harness recorded here by
@@ -128,16 +147,7 @@ const declaredSession = (
   sessions: ReadonlyArray<SessionState>,
   environment: Readonly<Record<string, string | undefined>>,
 ): CallerResolution => {
-  const set = AGENT_HARNESSES.flatMap((harness) => {
-    const source = DECLARED_SESSION_VARIABLES[harness];
-    const sessionId = environment[source];
-    if (sessionId === undefined || sessionId === "") return [];
-    const live = sessions.some(
-      (session) =>
-        session.harness === harness && session.sessionId === sessionId,
-    );
-    return [{ harness, sessionId, source, live }];
-  });
+  const set = declarations(sessions, environment);
   const declared = set.filter((entry) => entry.live);
   if (declared.length > 1)
     return {
@@ -237,5 +247,11 @@ export const resolveCaller = (
         };
       }
     }
-    return { _tag: "None" };
+    const declared = declarations(sessions, options.environment ?? process.env);
+    return {
+      _tag: "None",
+      ...(declared.length && {
+        declarations: declared.map(({ source, live }) => ({ source, live })),
+      }),
+    };
   });
