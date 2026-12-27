@@ -19,7 +19,11 @@ import {
   sheetRecordAtom,
 } from "@workspace/ui/neuve/review-desk/atoms"
 import { FAMILY_STYLE } from "@workspace/ui/neuve/shared/marker-kind"
-import type { CheckpointRecord, ProofKind } from "@workspace/ui/neuve/types"
+import type {
+  CheckpointRecord,
+  ClaimRejection,
+  ProofKind,
+} from "@workspace/ui/neuve/types"
 
 /**
  * The proof records a checkpoint rests on: in its card, one row each that
@@ -82,6 +86,27 @@ function Currency({ current }: { current: boolean | null }) {
   )
 }
 
+const REJECTION_WORDS: Record<ClaimRejection, string> = {
+  refuted: "Didn’t show this",
+  unconfirmed: "Wasn’t confirmed",
+  "not-reached": "Wasn’t checked",
+}
+
+/** The claims on a record that did not stand, each with its unit. */
+function Rejections({
+  rejections,
+}: {
+  rejections: NonNullable<CheckpointRecord["rejections"]>
+}) {
+  return (
+    <span className="text-[12.5px] leading-[18px] wrap-anywhere text-ink">
+      {rejections
+        .map(({ reason, unit }) => `${REJECTION_WORDS[reason]} for ${unit}`)
+        .join("; ")}
+    </span>
+  )
+}
+
 /** The commit it observed, and whether the recorder's files differed from it. */
 const revisionWords = (record: CheckpointRecord) =>
   `${shortRevision(record.revision)}${record.dirty ? " with uncommitted changes" : ""}`
@@ -122,6 +147,7 @@ export function ProofRecordList({
             <span className="line-clamp-3 text-[12.5px] leading-[18px] wrap-anywhere text-ink">
               {record.claim}
             </span>
+            {record.rejections && <Rejections rejections={record.rejections} />}
             <span className="font-mono text-[11px] leading-4 wrap-anywhere text-ink">
               {record.recordedBy} · {relativeTime(record.recordedAt)} ·{" "}
               {revisionWords(record)}
@@ -194,6 +220,7 @@ export function ProofRecordsSheet({
           <p className="m-0 max-w-[62ch] text-[15px] leading-[22px] wrap-anywhere text-ink">
             {record.claim}
           </p>
+          {record.rejections && <Rejections rejections={record.rejections} />}
           <dl className="m-0 grid grid-cols-3 gap-x-[18px] gap-y-2.5 @max-[28rem]:grid-cols-1">
             {[
               { label: "Recorded by", value: record.recordedBy, mono: false },

@@ -183,6 +183,7 @@ export const NoBatchConditions: Story = {
       conditions: {
         ...REVIEW_CONDITIONS,
         pending: 0,
+        unread: 0,
         rows: REVIEW_CONDITIONS.rows.filter((row) => row.batches.length === 0),
       },
     }),

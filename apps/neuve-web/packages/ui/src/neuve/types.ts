@@ -104,6 +104,8 @@ export interface CheckpointRecord {
    * unit judges it.
    */
   current?: boolean | null
+  /** The units whose claims on this record did not stand, by title, and why. */
+  rejections?: Array<{ reason: ClaimRejection; unit: string }>
   /** Where the artefact is served, or null once retention pruned its bytes. */
   artefact: { href: string; mediaType: string; bytes: number } | null
 }
@@ -1388,11 +1390,14 @@ export interface ReviewCondition {
   /** Its stable ID in Records. */
   id: string
   text: string
-  /** Over every unit of the review that needs it; absent when none was checked. */
+  /** Over every unit of the review that needs it; absent when none was checked, or it is unknown. */
   overall?: DigestObligation["overall"]
-  /** Present when no unit is known to be checked against it. Never a proof state. */
+  /**
+   * Present when there is no `overall`. Never a proof state. `unavailable`
+   * can stand beside the units that were read.
+   */
   notChecked?: NotCheckedReason
-  /** The batches with units checked against it, in the review's order. */
+  /** The batches with units checked against it, in the review's order; no `overall` where unknown. */
   batches: Array<
     Pick<DigestObligation, "overall" | "units"> & { id: string; title: string }
   >
@@ -1408,6 +1413,8 @@ export interface ReviewConditions {
   omitted: number
   /** Batches not published: the statuses are of the published ones. */
   pending: number
+  /** Published units whose answers can't be read. */
+  unread: number
   rows: Array<ReviewCondition>
 }
 

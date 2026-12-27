@@ -241,12 +241,14 @@ const ATTACHED_PROOF: Array<CheckpointRecord> = [
 /**
  * A review's conditions over two batches: one failed here and met
  * elsewhere, one whose proof a claim check rejected, and one for each
- * reason a condition is not checked, the first with proof attached.
+ * reason a condition has no status, the first with proof attached and the
+ * unknown one with a unit that was read.
  */
 export const REVIEW_CONDITIONS: ReviewConditions = {
   inferred: false,
   omitted: 2,
   pending: 1,
+  unread: 1,
   rows: [
     {
       id: "failed",
@@ -301,6 +303,14 @@ export const REVIEW_CONDITIONS: ReviewConditions = {
           ],
         },
       ],
+      proof: {
+        markerKey: "condition:unverified",
+        records: ATTACHED_PROOF.map((record) => ({
+          ...record,
+          claim: "The second caller probes again after a failure.",
+          rejections: [{ reason: "refuted", unit: LOCATE.title }],
+        })),
+      },
     },
     {
       id: "no-unit",
@@ -331,7 +341,15 @@ export const REVIEW_CONDITIONS: ReviewConditions = {
       id: "unavailable",
       text: "A caller that gives up leaves the shared work running",
       notChecked: "unavailable",
-      batches: [],
+      batches: [
+        {
+          id: SHOWN_BATCH,
+          title: REDESIGNED_BATCH_TITLE,
+          units: [
+            { unitId: CHECKOUT.id, title: CHECKOUT.title, status: "met" },
+          ],
+        },
+      ],
     },
   ],
 }

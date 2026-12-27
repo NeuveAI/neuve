@@ -361,9 +361,7 @@ function Condition({
   const here = condition.batches.find((batch) => batch.id === batchId)
   const others = condition.batches.filter((batch) => batch !== here)
   const scoped = (name: string, batch: ReviewCondition["batches"][number]) =>
-    [name, overallWords({ basis, overall: batch.overall })]
-      .filter(Boolean)
-      .join(": ")
+    `${name}: ${overallWords({ basis, overall: batch.overall }) ?? "Unknown"}`
   return (
     <li className="flex flex-col gap-0.5">
       <p className="m-0 text-[15px] leading-[22px] text-pretty text-ink">
@@ -374,7 +372,10 @@ function Condition({
         <UnitsByStatus
           basis={basis}
           units={here.units}
-          lead={scoped("This batch", here)}
+          // Alone, a batch's status is the condition's own, said above.
+          {...(others.length > 0 || condition.notChecked
+            ? { lead: scoped("This batch", here) }
+            : {})}
         />
       )}
       {others.length > 0 && (
@@ -420,11 +421,14 @@ export function Conditions({
   /** The batch on screen, when there is one. */
   batchId?: string | undefined
 }) {
-  const { inferred, omitted, pending, rows } = conditions
+  const { inferred, omitted, pending, unread, rows } = conditions
   const facts = [
     ...(inferred ? ["Inferred from the change"] : []),
     ...(pending > 0
       ? [`${pending} ${pending === 1 ? "batch" : "batches"} not included`]
+      : []),
+    ...(unread > 0
+      ? [`${unread} ${unread === 1 ? "unit" : "units"} can’t be read`]
       : []),
     ...(omitted > 0
       ? [

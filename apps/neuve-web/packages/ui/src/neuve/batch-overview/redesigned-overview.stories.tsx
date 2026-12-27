@@ -159,16 +159,25 @@ export const ConditionsAcrossReview: Story = {
     await expect(region).toHaveTextContent(
       "Unknown: part of this review can’t be read"
     )
+    await expect(region).toHaveTextContent("1 unit can’t be read")
+    await expect(region).toHaveTextContent("This batch: Unknown · Done")
+    // A batch alone in its condition doesn't repeat the condition's status.
+    await expect(region).not.toHaveTextContent("This batch: No evidence")
     await expect(within(region).getAllByText("Missing")).toHaveLength(1)
 
-    const { RECORDS_TEST } = REDESIGNED_UNITS
+    const { RECORDS_TEST, LOCATE } = REDESIGNED_UNITS
     await userEvent.click(within(region).getByText("Other batches"))
     await visible(
       within(region).getByRole("link", { name: RECORDS_TEST.title })
     )
     await expect(region).toHaveTextContent("Reader tests: Done")
 
-    await userEvent.click(within(region).getByText("Attached proof"))
+    const [rejected, attached] = within(region).getAllByText("Attached proof")
+    await userEvent.click(rejected!)
+    await visible(
+      within(region).getByText(`Didn’t show this for ${LOCATE.title}`)
+    )
+    await userEvent.click(attached!)
     await userEvent.click(
       within(region).getByRole("button", { name: /the log holds one probe/ })
     )

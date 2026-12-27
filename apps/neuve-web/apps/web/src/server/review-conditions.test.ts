@@ -353,6 +353,90 @@ test("a condition whose units can't be read is unknown, not unmatched", async ()
   ])
 })
 
+// A unit that was read must not pass a condition for one that wasn't, in another batch or its own;
+// what a read unit fails stays failed, and the frozen digest may hold the only word left.
+test("a condition isn't done while another unit's answer can't be read", async () => {
+  const { store } = await published()
+  const packet = await store.run(
+    Effect.gen(function* () {
+      const cycleId = mintUlid()
+      const second = section({
+        label: "c.ts",
+        path: "c.ts",
+        name: "c.ts",
+        where: { startLine: 1, endLine: 1 },
+        ranges: lines("c.ts", 1, 1),
+        lane: "human-required",
+      })
+      const whole = batch("a.ts", [row(1, "met"), row(2, "not-met")], [])
+      const mixed = {
+        ...whole,
+        paths: ["a.ts", "c.ts"],
+        sections: [...whole.sections, second],
+        units: [
+          ...whole.units,
+          unit("c.ts", "human-required", [second], {
+            guided: { rows: [{}] },
+          }),
+        ],
+        digest: {
+          ...whole.digest,
+          obligations: [
+            {
+              row: "D1",
+              text: "One.",
+              basis: "done-when",
+              overall: "not-met",
+              units: [
+                { unit: 0, status: "met", required: true },
+                { unit: 1, status: "not-met", required: true },
+              ],
+            },
+          ],
+        },
+      }
+      const other = batch("b.ts", [row(1, "met")], [])
+      yield* publishSettled(store.ctx({ cycleId, runKey: "a".repeat(64) }), {
+        ...inputOf([mixed, other], {
+          totals: { batches: 2, sections: 3 },
+          ending: true,
+        }),
+        conditions: CONDITIONS,
+      })
+      return yield* PublishedPackets.readStanding(cycleId)
+    })
+  )
+  if (packet?.kind !== "packet.published@2")
+    throw new Error("Expected a published packet")
+  expect(packet.batches).toHaveLength(2)
+  const conditions = reviewConditionsOf({ packet })
+  expect(conditions?.unread).toBe(1)
+  const [one, two] = conditions?.rows ?? []
+  expect(one).toMatchObject({ notChecked: "unavailable" })
+  expect(one).not.toHaveProperty("overall")
+  // The batch holding the unread unit is unknown; the one read whole is done.
+  expect(one.batches.map((entry) => entry.overall)).toEqual([
+    undefined,
+    { kind: "met" },
+  ])
+  expect(two).toMatchObject({ overall: { kind: "not-met" } })
+
+  const obligations = (at: number) =>
+    overviewData({
+      repo: "neuve",
+      range,
+      packet,
+      batch: packet.batches[at],
+    }).contextualBriefing?.obligations?.map((entry) => [
+      entry.text,
+      entry.overall?.kind,
+    ])
+  expect(obligations(0)).toEqual([["One.", "not-met"]])
+  expect(obligations(1)).toEqual([
+    ["Only this batch’s digest says this.", "met"],
+  ])
+})
+
 test("a review that ends with no batch gives its card the conditions, in either packet format", async () => {
   const { store } = await published()
   const { card, packet } = await store.run(
@@ -425,6 +509,16 @@ test("attached proof opens by the packet that names it, judges nothing, and stil
     }),
   ])
   expect((await attachedTo())?.[0]).not.toHaveProperty("current")
+  expect((await attachedTo())?.[0]).not.toHaveProperty("rejections")
+  // The record a claim fell on names the unit and why, apart from proof only attached.
+  const second = reviewConditionsOf({
+    packet: whole,
+    conditionProofs: await held(whole),
+  })?.rows[1]
+  if (!second) throw new Error("Expected the second condition")
+  expect(second.proof?.records.map((record) => record.rejections)).toEqual([
+    [{ reason: "refuted", unit: second.batches[0].units[0].title }],
+  ])
 
   const root = dirname(store.location.directory)
   expect(
