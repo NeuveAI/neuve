@@ -1,4 +1,14 @@
-import { type Panel, type RequestedChange, type RequestedOp, requestedOpsSchema, stateOps, takenBack } from "@ace/channel/panel-change";
+import {
+	equal,
+	isRecord,
+	type Panel,
+	type RequestedChange,
+	type RequestedOp,
+	requestedOpsSchema,
+	stateOps,
+	takenBack,
+} from "@ace/channel/panel-change";
+import { isAgent } from "@ace/channel/protocol";
 import { CanvasBar, type CanvasChangeView, CanvasPointer, toast } from "@ace/ui";
 import { useLocalAtom } from "@ace/ui/local-atom";
 import { randomId } from "@ace/ui/random-id";
@@ -14,8 +24,6 @@ import { githubPicture } from "../hosted";
 import {
 	askChange,
 	backStep,
-	difference,
-	isRecord,
 	redoStep,
 	type Step,
 	undoStep,
@@ -148,7 +156,7 @@ function Drawing({ channel, id, user, title, source, state, archived, name }: Dr
 		if (kind === "change") {
 			const ops = RequestedOpsSchema.safeParse(message.ops).data;
 			const same = ({ path, now }: RequestedOp) =>
-				!difference(path.reduce<Value>((value, key) => isRecord(value) ? value[key] : undefined, state), now).length;
+				equal(path.reduce<Value>((value, key) => isRecord(value) ? value[key] : undefined, state), now);
 			if (!archived && typeof text === "string" && ops && !ops.every(same)) ask({ channel, id, user }, { text, ops: stateOps(ops) });
 			setAnswer({});
 		} else if (kind === "part") {
@@ -214,7 +222,7 @@ function Drawing({ channel, id, user, title, source, state, archived, name }: Dr
 						<CanvasPointer
 							key={window}
 							name={name(author)}
-							agent={author.startsWith("agent@")}
+							agent={isAgent(author)}
 							className="transition-transform duration-200 motion-reduce:transition-none"
 							style={{
 								transform: `translate(clamp(0px, ${point.x}px, 100cqw - 100%), clamp(0px, ${point.y}px, 100cqh - 100%))`,
@@ -239,7 +247,7 @@ export function Canvas({ archived, ...props }: Props & { archived: boolean }) {
 	const name = (author: string) => panelAuthor(author, people, agents);
 	const face = (author: string) => {
 		const github = people[author];
-		return { name: name(author), avatar: author.startsWith("agent@") ? agentAvatar : github && githubPicture(github, 64) };
+		return { name: name(author), avatar: isAgent(author) ? agentAvatar : github && githubPicture(github, 64) };
 	};
 	const step = (step: Step | undefined) => {
 		if (!step || archived) return;

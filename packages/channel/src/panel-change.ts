@@ -50,6 +50,24 @@ export function equal(a: JSONType | undefined, b: JSONType | undefined): boolean
 	return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && equal(a[key], b[key]));
 }
 
+type Value = RequestedOp["now"];
+export const isRecord = (value: Value): value is Panel["state"] =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
+
+function field(record: Panel["state"], key: string) {
+	return Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
+/** Turns `from` into `to` with one op for each value that differs, made only while it is still what `from` has. */
+export function difference(from: Value, to: Value, path: string[] = []): RequestedOp[] {
+	if (from === to) return [];
+	if (isRecord(from) && isRecord(to)) {
+		return Object.keys({ ...from, ...to }).flatMap((key) => difference(field(from, key), field(to, key), [...path, key]));
+	}
+	if (equal(from, to)) return [];
+	return [{ path, ...(to === undefined ? {} : { now: to }), if: from === undefined ? {} : { value: from } }];
+}
+
 /** Extend paths relative to the canvas values to start at the canvas. */
 export function stateOps(ops: RequestedOp[]) {
 	return ops.map(op => ({ ...op, path: ["state", ...op.path] }));
@@ -66,11 +84,11 @@ export function applyOps({ source, state }: Pick<Panel, "source" | "state">, req
 		}
 		function apply(parent: JSONType | undefined, depth: number): Panel["state"] | undefined {
 			const key = path[depth]!;
-			if (!parent || typeof parent !== "object" || Array.isArray(parent)) {
+			if (!isRecord(parent)) {
 				if (expected) return;
 				throw new Error(`Invalid canvas path: ${JSON.stringify(path)}`);
 			}
-			const was = Object.hasOwn(parent, key) ? parent[key] : undefined;
+			const was = field(parent, key);
 			if (depth + 1 < path.length) {
 				const child = apply(was, depth + 1);
 				return child && { ...parent, [key]: child };
@@ -129,7 +147,21 @@ export function takenBack(changes: PanelChange[]): Map<string, PanelChange> {
 
 /** Apply the requested operations or undo a recorded change. A missing change applies nothing. */
 export function applyChange(panel: Panel, { ops, undoes }: RequestedChange) {
-	if (undoes === undefined) return applyOps(panel, ops ?? []);
+	if (undoes === undefined) {
+		const next = applyOps(panel, ops ?? []);
+		if (next.ops.length < 2) return next;
+		// When a change writes a record and a field inside it, a later edit can block just one field.
+		next.ops = next.ops.flatMap(op => {
+			const { path, was, now } = op;
+			if (!isRecord(was) || !isRecord(now)) return op;
+			const nested = next.ops.some(other => other.path.length > path.length && path.every((key, i) => other.path[i] === key));
+			if (!nested) return op;
+			return difference(was, now, path).map(({ if: before, ...edit }) =>
+				before?.value === undefined ? edit : { ...edit, was: before.value },
+			);
+		});
+		return next;
+	}
 	const index = panel.changes.findIndex(change => change.id === undoes);
 	if (index < 0) return applyOps(panel, []);
 	const change = panel.changes[index]!;

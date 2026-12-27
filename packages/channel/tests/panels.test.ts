@@ -211,6 +211,30 @@ test("undo removes the remaining job after a partial undo of its floor", async (
 	await watch.stop();
 });
 
+// An edit to one field can block a record replacement without blocking another field in the same change.
+test.each(["undo", "redo"])("%s can finish a record edit after Jo releases one field", async direction => {
+	const { watch, change } = await open();
+	const path = ["state", "jobs", "a"];
+	const original = { floor: 12, cap: 16 };
+	const raised = { floor: 24, cap: 40 };
+	const redo = direction === "redo";
+	const from = redo ? original : raised;
+	const to = redo ? raised : original;
+	await change(OWNER, "add", [{ path, now: original }]);
+	await change(OWNER, "raise", [{ path: [...path, "floor"], now: 24 }, { path, now: raised }]);
+	if (redo) await change(OWNER, "undo", "raise");
+	const target = redo ? "undo" : "raise";
+	await change("jo", "cap", [{ path: [...path, "cap"], now: 60 }]);
+	expect(await change(OWNER, "partial", target)).toEqual({ recorded: true });
+	const jobs = async (id: string) => (await watch.until("panel", event => event.panel.changes.at(-1)?.id === id)).panel.state.jobs;
+	expect(await jobs("partial")).toEqual({ a: { floor: to.floor, cap: 60 } });
+	await change("jo", "release", "cap");
+	expect(await jobs("release")).toEqual({ a: { floor: to.floor, cap: from.cap } });
+	expect(await change(OWNER, "finish", target)).toEqual({ recorded: true });
+	expect(await jobs("finish")).toEqual({ a: to });
+	await watch.stop();
+});
+
 // Why: A later field edit must not rewrite the saved item that a conditional undo compares.
 test("undoing a field edit and then the addition restores the first state", async () => {
 	const { watch, change } = await open();

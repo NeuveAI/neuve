@@ -152,6 +152,11 @@ export const ApprovalRequestsDefinition = {
 	initial: (): ApprovalRequestsState => ({ requests: [] }),
 } as const;
 
+/** Subagent tasks and cross-channel messages carry `agent@<chat or channel>` authors. */
+export function isAgent(author: string): boolean {
+	return author.startsWith("agent@");
+}
+
 /** A single-line display name safe to use in author prefixes and plain-text descriptions. */
 export const PERSON_LABEL = /^[\p{L}\p{N}][\p{L}\p{M}\p{N} ._'’-]{0,79}$/u;
 

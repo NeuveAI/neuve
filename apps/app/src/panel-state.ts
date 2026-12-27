@@ -1,7 +1,7 @@
 import {
 	applyChange,
 	applyOps,
-	equal,
+	difference,
 	inverse,
 	type Panel,
 	type PanelChange,
@@ -9,7 +9,7 @@ import {
 	type RequestedOp,
 	takenBack,
 } from "@ace/channel/panel-change";
-import type { Event } from "@ace/channel/protocol";
+import { type Event, isAgent } from "@ace/channel/protocol";
 import { randomId } from "@ace/ui/random-id";
 import { atom, createStore } from "jotai";
 import { useAtomValueRawSync } from "jotai/react";
@@ -109,23 +109,9 @@ export function usePanelFacts(channel: string): PanelFacts[] {
 	return useMemo(() => JSON.parse(facts) as PanelFacts[], [facts]);
 }
 
-type Value = RequestedOp["now"];
-export const isRecord = (value: Value): value is Panel["state"] =>
-	typeof value === "object" && value !== null && !Array.isArray(value);
-
-/** Turns `from` into `to` with one op for each value that differs, made only while it is still what `from` has. */
-export function difference(from: Value, to: Value, path: string[] = []): RequestedOp[] {
-	if (isRecord(from) && isRecord(to)) {
-		return Object.keys({ ...from, ...to }).flatMap((key) => difference(from[key], to[key], [...path, key]));
-	}
-	if (equal(from, to)) return [];
-	return [{ path, ...(to === undefined ? {} : { now: to }), if: from === undefined ? {} : { value: from } }];
-}
-
 /** A change to take back, the words that say so, and the words of the change a person sees undone or redone. */
 export type Step = { text: string; undoes: string; of: string };
 
-const isAgent = (author: string) => author.startsWith("agent@");
 const fits = (panel: Panel, { id }: PanelChange) => applyChange(panel, { undoes: id }).ops.length > 0;
 
 /** Takes back the latest change by `user` or an agent that still stands, never another person's. */
