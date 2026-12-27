@@ -59,9 +59,6 @@
     "esbuild",
     "workerd"
   ],
-  "patchedDependencies": {
-    "@aliou/sh@0.4.1": "patches/aliou-sh-0.4.1.patch"
-  },
   "dependencies": {
     "effect": "4.0.0",
     "zod": "4.6.7"

@@ -1,5 +1,5 @@
 import { atom, useAtom } from "jotai";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import {
 	Button,
@@ -37,6 +37,7 @@ import {
 	type TerminalShell,
 } from "@ace/host/protocol";
 import type { GitHubExternalRef } from "@ace/host/extension-protocol";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { chosen, deployed, gateway, remember } from "./address";
 import { type Attention, useAttention } from "./attention";
@@ -127,7 +128,7 @@ function ChannelsSidebar(props: SessionSidebarProps) {
  * an opaque no-cors response still proves the host is reachable, so its gateway refused this app.
  */
 function useAnswers(): boolean | undefined {
-	const [answers, setAnswers] = useState<boolean>();
+	const [answers, setAnswers] = useLocalAtom<boolean | undefined>(() => undefined);
 	useEffect(() => {
 		if (!deployed || !gateway) return;
 		const url = new URL(gateway.replace(/^ws/, "http"));
@@ -142,7 +143,7 @@ function useAnswers(): boolean | undefined {
 
 /** Asked again while disconnected: a helper that was down can come back with a new token. */
 function useRefused(): Awaited<ReturnType<typeof refused>> {
-	const [value, setValue] = useState<Awaited<ReturnType<typeof refused>>>();
+	const [value, setValue] = useLocalAtom<Awaited<ReturnType<typeof refused>> | undefined>(() => undefined);
 	useEffect(() => {
 		if (deployed || desktop) return;
 		const check = () => void refused().then(setValue);
@@ -359,7 +360,7 @@ export function App() {
 	const status = useSyncExternalStore(host.subscribe, () => host.status);
 	const people = useSyncExternalStore(host.subscribe, () => host.people);
 	const presence = useSyncExternalStore(host.subscribe, () => host.presence);
-	const [hello, setHello] = useState<Hello>({ user: "", host: "" });
+	const [hello, setHello] = useLocalAtom<Hello>(() => ({ user: "", host: "" }));
 	const [saved, setPage] = useWindowStorage<Page>("ace:page", "dashboard");
 	const [project, setProject] = useWindowStorage<string | undefined>("ace:project-id", undefined);
 	const [all, setAll] = useWindowStorage("ace:all-projects", false);
@@ -376,20 +377,20 @@ export function App() {
 	 * A project to clone here, or a repository by URL without one; `start` continues into channel
 	 * creation with its initial text.
 	 */
-	const [setup, setSetup] = useState<{
+	const [setup, setSetup] = useLocalAtom<{
 		project?: AppProject & { repo: string };
 		start?: { text?: string; onCreated?: () => void; items?: GitHubExternalRef[] };
-	}>();
-	const [settings, setSettings] = useState<boolean | Section>(false);
-	const [draft, setDraft] = useState<ChannelDraft>();
-	const [selectedChat, setSelectedChat] = useState<{ channel: string; chat: number }>();
-	const [renaming, setRenaming] = useState<{ id: string; name: string }>();
-	const [deleting, setDeleting] = useState<{ id: string; name: string }>();
-	const [archiving, setArchiving] = useState<{ id: string; name: string; commands: string[] }>();
-	const [sharing, setSharing] = useState(false);
-	const [removing, setRemoving] = useState<AppProject>();
+	} | undefined>(() => undefined);
+	const [settings, setSettings] = useLocalAtom<boolean | Section>(() => false);
+	const [draft, setDraft] = useLocalAtom<ChannelDraft | undefined>(() => undefined);
+	const [selectedChat, setSelectedChat] = useLocalAtom<{ channel: string; chat: number } | undefined>(() => undefined);
+	const [renaming, setRenaming] = useLocalAtom<{ id: string; name: string } | undefined>(() => undefined);
+	const [deleting, setDeleting] = useLocalAtom<{ id: string; name: string } | undefined>(() => undefined);
+	const [archiving, setArchiving] = useLocalAtom<{ id: string; name: string; commands: string[] } | undefined>(() => undefined);
+	const [sharing, setSharing] = useLocalAtom(() => false);
+	const [removing, setRemoving] = useLocalAtom<AppProject | undefined>(() => undefined);
 	const [askRemove, setAskRemove] = useLocalStorage("ace:remove-project-ask", true);
-	const [moving, setMoving] = useState<{ item: SidebarRow; target: MoveTarget }>();
+	const [moving, setMoving] = useLocalAtom<{ item: SidebarRow; target: MoveTarget } | undefined>(() => undefined);
 	const [left, setLeft] = useLocalStorage("panel:left", true);
 	const [width, setWidth] = useLocalStorage("panel:left:width", 200);
 	const [pins, setPins] = useLocalStorage<string[]>("ace:pinned-channels", []);
@@ -397,10 +398,10 @@ export function App() {
 	const [offered, setOffered] = useLocalStorage("ace:team-setup", false);
 	const [welcoming, setWelcoming] = useAtom(useMemo(() => atom(false), []));
 	// Joining or inviting to a deployed directory, which needs the team secret.
-	const [teaming, setTeaming] = useState<boolean | "inviting" | Invite>(false);
-	const [returning, setReturning] = useState<Section>();
-	const [directoryDialog, setDirectoryDialog] = useState(false);
-	const [teammate, setTeammate] = useState(false);
+	const [teaming, setTeaming] = useLocalAtom<boolean | "inviting" | Invite>(() => false);
+	const [returning, setReturning] = useLocalAtom<Section | undefined>(() => undefined);
+	const [directoryDialog, setDirectoryDialog] = useLocalAtom(() => false);
+	const [teammate, setTeammate] = useLocalAtom(() => false);
 	const [dismissed, setDismissed] = useLocalStorage("ace:directory-card", false);
 	const directory = useDirectory();
 	const card = !!directory && !directory.url && !dismissed;
@@ -414,7 +415,7 @@ export function App() {
 			archived: true,
 		},
 	);
-	const [now, setNow] = useState(Date.now);
+	const [now, setNow] = useLocalAtom(Date.now);
 	const creating = useRef(false);
 	useEffect(() => {
 		const sections = { updates: "updates", helper: "host" } as const;
@@ -498,7 +499,7 @@ export function App() {
 		[opened, channels, hello.host],
 	);
 	useGithubRefresh(available);
-	const [githubTarget, setGithubTarget] = useState(() => githubReturnTarget(new URL(location.href)));
+	const [githubTarget, setGithubTarget] = useLocalAtom(() => githubReturnTarget(new URL(location.href)));
 	const initialAddress = new URL(location.href);
 	// Until the channel a hosted service's address names opens, no other channel stands in for it: a
 	// message typed there would reach people the link didn't name.

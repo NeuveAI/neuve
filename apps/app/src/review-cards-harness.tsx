@@ -3,7 +3,6 @@
 // tool rows and the new-commit row. `?scene=question` shows the question card, which shares the
 // review card's shell. `?theme=dark` renders the dark theme.
 import { createRoot } from "react-dom/client";
-import { useState } from "react";
 
 import { Button, QuestionInput, type QuestionItem, QuestionView, ReviewActionsProvider, Timeline } from "@ace/ui";
 
@@ -11,6 +10,7 @@ import "./styles.css";
 
 import { reviewActions, reviewCommits, withCards } from "./review-card";
 import type { ReviewCard } from "@ace/channel/review-cards";
+import { useLocalAtom } from "@ace/ui/local-atom";
 import { toEvents } from "./timeline";
 import type { Item, Tool } from "./transcript";
 
@@ -400,7 +400,7 @@ const LIVE: Scene[] = [
 ];
 
 function Live({ onAction }: { onAction: (text: string) => void }) {
-	let [step, setStep] = useState(0);
+	let [step, setStep] = useLocalAtom(() => 0);
 	return (
 		<div className="flex flex-col gap-2">
 			<Button
@@ -500,7 +500,7 @@ function Questions() {
 }
 
 function Harness() {
-	let [last, setLast] = useState("Nothing pressed yet.");
+	let [last, setLast] = useLocalAtom(() => "Nothing pressed yet.");
 	let only = new URLSearchParams(location.search).get("scene");
 	if (only === "question") return <Questions />;
 	if (only === "live") {

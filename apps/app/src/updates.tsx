@@ -1,8 +1,9 @@
-import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
 
 import { Button, Switch, toast } from "@ace/ui";
 import { recordTime } from "@ace/ui/time";
 import type { UpdateAction, UpdateState } from "@ace/desktop/protocol";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { desktop } from "./desktop";
 import { Group, Page, Problem, Row, Status } from "./settings-layout";
@@ -72,8 +73,8 @@ const labels: Record<UpdateState["phase"], string> = {
 
 export function UpdateSettings() {
 	const update = useUpdates();
-	const [error, setError] = useState<string | undefined>(undefined);
-	const [acting, setActing] = useState(false);
+	const [error, setError] = useLocalAtom<string | undefined>(() => undefined);
+	const [acting, setActing] = useLocalAtom(() => false);
 
 	async function act(action: UpdateAction) {
 		if (!desktop) return;

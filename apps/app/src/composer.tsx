@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import {
 	type Attachment,
@@ -22,6 +22,7 @@ import {
 	type QueuedMessage,
 } from "@ace/channel/protocol";
 import type { Listing } from "@ace/host/protocol";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import {
 	AGENT_ALIAS,
@@ -196,8 +197,8 @@ export function Composer(
 	const composer = useRef<ChatComposerHandle>(null);
 	const sending = useRef(false);
 	const typed = useRef(0);
-	const [pending, setPending] = useState(false);
-	const [attached, setAttached] = useState<Attachment[]>([]);
+	const [pending, setPending] = useLocalAtom(() => false);
+	const [attached, setAttached] = useLocalAtom<Attachment[]>(() => []);
 	const scope = ownScope(`/channels/${channel.id}`);
 	// Kept so a deliberate mode survives relaunch; until one is chosen here, the chat's own.
 	const [stored, changeMode] = useChatMode(channel.id, id, chatMode);

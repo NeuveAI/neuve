@@ -1,5 +1,6 @@
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import { pick } from "../../lib/emoji";
-import { type ComponentPropsWithRef, useRef, useState } from "react";
+import { type ComponentPropsWithRef, useRef } from "react";
 
 import { MessageToolbarButton } from "./message-toolbar-button";
 import { cn } from "../../lib/utils";
@@ -56,9 +57,9 @@ function MessageToolbar(
 		...props
 	}: MessageToolbarProps,
 ) {
-	let [open, setOpen] = useState(false);
-	let [menu, setMenu] = useState(false);
-	let [popup, setPopup] = useState(false);
+	let [open, setOpen] = useLocalAtom(() => false);
+	let [menu, setMenu] = useLocalAtom(() => false);
+	let [popup, setPopup] = useLocalAtom(() => false);
 	let button = useRef<HTMLButtonElement | null>(null);
 	let edit = mine && canEdit;
 	// A deleted message, or one in an archived channel, can't be deleted, so More drops Delete.

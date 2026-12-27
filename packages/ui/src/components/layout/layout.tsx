@@ -11,12 +11,12 @@ import {
 	useLayoutEffect,
 	useMemo,
 	useRef,
-	useState,
 } from "react";
 
 import { cn } from "../../lib/utils";
 import { Divider } from "../divider";
 import { useClickOutside } from "../../hooks/use-click-outside";
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import { useMedia } from "../../hooks/use-media";
 import { media } from "../../lib/screens";
 import { useSuppressMotion } from "../../hooks/use-suppress-motion";
@@ -116,13 +116,13 @@ function clamp(value: number, min: number, max: number) {
 	return Math.min(max, Math.max(min, value));
 }
 
-/** Creates a toggle that's either controlled (external value + callback) or uncontrolled (internal useState). */
+/** Creates a toggle that's either controlled (external value + callback) or uncontrolled (its own atom). */
 function useToggle(
 	controlled: boolean | undefined,
 	onChange: Dispatch<SetStateAction<boolean>> | undefined,
 	fallback: boolean,
 ): ToggleContextValue {
-	let [internal, setInternal] = useState(fallback);
+	let [internal, setInternal] = useLocalAtom(() => fallback);
 	if (controlled !== undefined) {
 		return { open: controlled, setOpen: onChange || setInternal };
 	}
@@ -144,7 +144,7 @@ function useLayoutValue(opts: LayoutOptions): LayoutContextValue {
 	let md = useMedia(media.md);
 	let lg = useMedia(media.lg);
 
-	let [navOpen, setNavOpen] = useState(opts.defaultNavOpen);
+	let [navOpen, setNavOpen] = useLocalAtom(() => opts.defaultNavOpen);
 	let nav = useMemo(
 		() => ({ open: navOpen, setOpen: setNavOpen, collapsible: md }),
 		[navOpen, md],
@@ -250,8 +250,8 @@ function Layout({
 	let leftCompact = !sm && layout.left.open;
 	let rightCompact = !lg && layout.right.open;
 
-	let [internalWidth, setInternalWidth] = useState(defaultLeftWidth);
-	let [resizing, setResizing] = useState(false);
+	let [internalWidth, setInternalWidth] = useLocalAtom(() => defaultLeftWidth);
+	let [resizing, setResizing] = useLocalAtom(() => false);
 	let rawWidth = leftWidth ?? internalWidth;
 	let width = clamp(rawWidth, minLeftWidth, maxLeftWidth);
 	let leftWidthValue = useMemo<LeftWidthContextValue>(() => {

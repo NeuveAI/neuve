@@ -1,9 +1,10 @@
 import { atom, useAtom } from "jotai";
-import { useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useMemo, useSyncExternalStore } from "react";
 
 import { Button, Dialog, DialogContent, Input, Spinner, Tooltip, TooltipContent, TooltipTrigger } from "@ace/ui";
 import { IconCheck, IconDatabase, IconLaptop, IconX } from "@ace/ui/icons";
 import type { Diagnostics, Member, ProviderId, Settings } from "@ace/host/protocol";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { here } from "./desktop";
 import { ChooseFolder } from "./folder-chooser";
@@ -25,7 +26,7 @@ export const CREATE_DIRECTORY = "ace:create-directory";
 export function useDirectory(): Diagnostics["directory"] | undefined {
 	const status = useSyncExternalStore(host.subscribe, () => host.status);
 	const version = useSyncExternalStore(host.subscribe, () => host.settingsVersion);
-	const [directory, setDirectory] = useState<Diagnostics["directory"]>();
+	const [directory, setDirectory] = useLocalAtom<Diagnostics["directory"] | undefined>(() => undefined);
 	useEffect(() => {
 		if (status !== "open" || hosted) return;
 		let live = true;
@@ -46,7 +47,7 @@ export function useRoster(): Member[] | undefined {
 	// People turns Offline with the sidebar and lists a host that joins the directory this one serves.
 	const channels = useSyncExternalStore(host.subscribe, () => host.channels);
 	const version = useSyncExternalStore(host.subscribe, () => host.settingsVersion);
-	const [roster, setRoster] = useState<Member[]>();
+	const [roster, setRoster] = useLocalAtom<Member[] | undefined>(() => undefined);
 	useEffect(() => {
 		if (hosted) return;
 		let live = true;
@@ -128,15 +129,15 @@ const PROVIDERS: { id: ProviderId; label: string; placeholder: string }[] = [
  * checks, then the team the tailnet already is.
  */
 export function Welcome({ github, onClose }: { github?: string; onClose: () => void }) {
-	const [step, setStep] = useState<"key" | "team">("key");
-	const [provider, setProvider] = useState<ProviderId>("anthropic");
-	const [value, setValue] = useState("");
-	const [saving, setSaving] = useState<{
+	const [step, setStep] = useLocalAtom<"key" | "team">(() => "key");
+	const [provider, setProvider] = useLocalAtom<ProviderId>(() => "anthropic");
+	const [value, setValue] = useLocalAtom(() => "");
+	const [saving, setSaving] = useLocalAtom<{
 		busy?: boolean;
 		error?: string;
 		saved?: ProviderId;
 		environment?: boolean;
-	}>({});
+	}>(() => ({}));
 	const roster = useRoster();
 	const personal = useId();
 
@@ -302,8 +303,8 @@ export function DirectoryCard(
 		onChange: () => void;
 	},
 ) {
-	const [joining, setJoining] = useState(false);
-	const [error, setError] = useState("");
+	const [joining, setJoining] = useLocalAtom(() => false);
+	const [error, setError] = useLocalAtom(() => "");
 
 	async function join(url?: string) {
 		setJoining(true);
@@ -420,11 +421,11 @@ export function OfflineHost({ name, host: machine }: { name: string; host: strin
 
 /** Where the directory runs; teammates' hosts find it through their peers, with nothing to send. */
 export function CreateDirectory({ onAdd, onClose }: { onAdd: () => void; onClose: () => void }) {
-	const [step, setStep] = useState<"where" | "machine" | "done">("where");
-	const [where, setWhere] = useState<"here" | "machine">("here");
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState("");
-	const [url, setUrl] = useState("");
+	const [step, setStep] = useLocalAtom<"where" | "machine" | "done">(() => "where");
+	const [where, setWhere] = useLocalAtom<"here" | "machine">(() => "here");
+	const [busy, setBusy] = useLocalAtom(() => false);
+	const [error, setError] = useLocalAtom(() => "");
+	const [url, setUrl] = useLocalAtom(() => "");
 	/** The folder chosen for it, or undefined for the default. */
 	const [folder, setFolder] = useAtom(useMemo(() => atom<string | undefined>(undefined), []));
 	/** A directory this host already serves keeps its folder; Settings moves it. */

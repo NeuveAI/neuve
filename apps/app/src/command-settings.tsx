@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 
 import { Button } from "@ace/ui";
 import type { CommandAction, CommandState } from "@ace/desktop/protocol";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { desktop } from "./desktop";
 import { Problem, Row, Status } from "./settings-layout";
@@ -20,8 +21,8 @@ function describe({ name, path, link, shell }: CommandState) {
 
 /** The desktop app's own CLI; a browser has no app to link. */
 export function CommandLine({ active }: { active: boolean }) {
-	const [state, setState] = useState<{ value?: CommandState; error?: string }>({});
-	const [busy, setBusy] = useState<CommandAction>();
+	const [state, setState] = useLocalAtom<{ value?: CommandState; error?: string }>(() => ({}));
+	const [busy, setBusy] = useLocalAtom<CommandAction | undefined>(() => undefined);
 
 	async function run(action: CommandAction) {
 		if (!desktop) return;

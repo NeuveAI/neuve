@@ -1,7 +1,8 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode } from "react";
 
 import { Button, Input, ThemeProvider } from "@ace/ui";
 import { IconGlobe } from "@ace/ui/icons";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { normalize, remember } from "./address";
 
@@ -23,7 +24,7 @@ export function Front({ children }: { children: ReactNode }) {
 
 /** The deployed web app has no host of its own; the person names theirs once. */
 export function Connect({ previous }: { previous?: string }) {
-	const [value, setValue] = useState(previous ?? "");
+	const [value, setValue] = useLocalAtom(() => previous ?? "");
 	const target = normalize(value);
 
 	return (

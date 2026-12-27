@@ -1,4 +1,5 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect } from "react";
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import type { Block } from "../../lib/block";
 import { cached, highlight } from "../../lib/highlighter";
 import { iconFor } from "../../lib/tool-icon";
@@ -243,7 +244,7 @@ function ToolResult(
 	let lang = language(data);
 	let context = useToolContext();
 	let title = titleFor(data);
-	let [state, setState] = useState<HighlightState | null>(() => {
+	let [state, setState] = useLocalAtom<HighlightState | null>(() => {
 		let html = cached(source, lang);
 		return html ? { source, lang, html } : null;
 	});

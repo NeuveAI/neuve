@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 
 import { type Listing, type Person, type ProjectAccess, TEAM } from "@ace/host/protocol";
 import {
@@ -12,12 +12,13 @@ import {
 	Switch,
 	toast,
 } from "@ace/ui";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { host } from "./host";
 
 /** Whether this host's owner can share `project`, which only direct access allows. */
 export function useCanShare(project: string | undefined, connected: boolean): boolean {
-	const [direct, setDirect] = useState<{ project: string; direct: boolean }>();
+	const [direct, setDirect] = useLocalAtom<{ project: string; direct: boolean } | undefined>(() => undefined);
 	useEffect(() => {
 		if (!project || !connected) return;
 		let current = true;
@@ -59,9 +60,9 @@ type Props = {
  * so granting one always says whose channels it exposes first.
  */
 export function ShareProject({ project, name, user, channels, onClose }: Props) {
-	const [access, setAccess] = useState<ProjectAccess>();
-	const [pending, setPending] = useState<{ person: string; name: string }>();
-	const [busy, setBusy] = useState(false);
+	const [access, setAccess] = useLocalAtom<ProjectAccess | undefined>(() => undefined);
+	const [pending, setPending] = useLocalAtom<{ person: string; name: string } | undefined>(() => undefined);
+	const [busy, setBusy] = useLocalAtom(() => false);
 
 	async function load() {
 		try {

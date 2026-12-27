@@ -1,4 +1,4 @@
-import { type ComponentPropsWithRef, type ReactNode, useState } from "react";
+import { type ComponentPropsWithRef, type ReactNode } from "react";
 import {
 	AnimatePresence,
 	m as motion,
@@ -7,6 +7,7 @@ import {
 	useTransform,
 } from "motion/react";
 
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import { cn } from "../../lib/utils";
 
 type ActionsProps = Omit<ComponentPropsWithRef<"div">, "children"> & {
@@ -93,8 +94,8 @@ function ComposerActions({
 	onBlur,
 	...props
 }: ActionsProps) {
-	let [hover, setHover] = useState(false);
-	let [focus, setFocus] = useState(false);
+	let [hover, setHover] = useLocalAtom(() => false);
+	let [focus, setFocus] = useLocalAtom(() => false);
 	let revealed = hover || focus;
 	return (
 		<div

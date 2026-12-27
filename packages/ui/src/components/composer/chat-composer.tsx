@@ -10,7 +10,6 @@ import {
 	useImperativeHandle,
 	useLayoutEffect,
 	useRef,
-	useState,
 } from "react";
 import { Toolbar } from "@base-ui/react/toolbar";
 import type { MarkType, Node as ProseMirrorNode, NodeType } from "prosemirror-model";
@@ -21,6 +20,7 @@ import { toast } from "sonner";
 import { canDictate, useDictation } from "../../hooks/use-dictation";
 import { useDraft, words } from "../../hooks/use-draft";
 import { useHistory } from "../../hooks/use-history";
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import { useMic } from "../../hooks/use-mic";
 import { lookupCustomEmoji } from "../../lib/emoji";
 import { parse } from "../../lib/markdown";
@@ -623,9 +623,9 @@ function useComposer({
 	className,
 	ref,
 }: Props) {
-	let [modeState, setModeState] = useState(mode ?? modes[0]!.id);
-	let [modelState, setModelState] = useState(model ?? models?.[0]?.id);
-	let [agentState, setAgentState] = useState(agent ?? agents?.[0]?.id);
+	let [modeState, setModeState] = useLocalAtom(() => mode ?? modes[0]!.id);
+	let [modelState, setModelState] = useLocalAtom(() => model ?? models?.[0]?.id);
+	let [agentState, setAgentState] = useLocalAtom(() => agent ?? agents?.[0]?.id);
 	let {
 		current: curAttach,
 		ref: attachRef,
@@ -643,13 +643,13 @@ function useComposer({
 	let curAgent = agent
 		?? (agents?.some(item => item.id === agentState) ? agentState : agents?.[0]?.id);
 
-	let [empty, setEmpty] = useState(true);
-	let [value, setValue] = useState("");
-	let [recording, setRecording] = useState(false);
-	let [toolbar, setToolbar] = useState(tools);
-	let [active, setActive] = useState(EMPTY_ACTIVE);
-	let [link, setLinkState] = useState<LinkState>(EMPTY_LINK);
-	let [emoji, setEmoji] = useState<EmojiState>(EMPTY_EMOJI);
+	let [empty, setEmpty] = useLocalAtom(() => true);
+	let [value, setValue] = useLocalAtom(() => "");
+	let [recording, setRecording] = useLocalAtom(() => false);
+	let [toolbar, setToolbar] = useLocalAtom(() => tools);
+	let [active, setActive] = useLocalAtom(() => EMPTY_ACTIVE);
+	let [link, setLinkState] = useLocalAtom<LinkState>(() => EMPTY_LINK);
+	let [emoji, setEmoji] = useLocalAtom<EmojiState>(() => EMPTY_EMOJI);
 
 	let draft = useDraft(scope, (sent) => {
 		let v = view.current;

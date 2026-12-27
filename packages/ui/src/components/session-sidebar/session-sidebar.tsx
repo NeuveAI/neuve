@@ -1,8 +1,11 @@
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import { SessionOptions } from "./session-options";
 const EMPTY_REPOS: SessionSidebarRepo[] = [];
 
 import type { ComponentPropsWithRef, MouseEvent, ReactElement, ReactNode } from "react";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef } from "react";
+import { atom } from "jotai";
+import { useAtom } from "jotai/react";
 import * as format from "../../lib/format";
 import { AnimatePresence, m as motion, useReducedMotion } from "motion/react";
 
@@ -171,7 +174,7 @@ function RepoAvatar({ repo, className }: { repo: SessionSidebarRepo; className?:
 
 function RepoName({ name, title }: { name: string; title?: string }) {
 	let root = useRef<HTMLSpanElement>(null);
-	let [label, setLabel] = useState(name);
+	let [label, setLabel] = useLocalAtom(() => name);
 
 	useLayoutEffect(() => {
 		function update() {
@@ -973,12 +976,12 @@ export function SessionSidebar(
 	let key = `${lobby ? lobby.uid : ""}|${visibleKey}`;
 	let viewport = useRef<HTMLDivElement>(null);
 	let reduced = useReducedMotion();
-	let [view, setView] = useState<"active" | "archived">("active");
+	// Keyed so the view returns to active when the archived group goes away.
+	let source = useMemo(() => atom<"active" | "archived">("active"), [hasArchived]);
+	let [view, setView] = useAtom(source);
 	let selectLobby = useCallback(() => {
 		if (lobby) onSelect?.(lobby);
 	}, [lobby, onSelect]);
-
-	if (!hasArchived && view === "archived") setView("active");
 
 	useEffect(() => {
 		let root = viewport.current;

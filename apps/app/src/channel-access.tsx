@@ -1,4 +1,4 @@
-import { type ReactNode, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useSyncExternalStore } from "react";
 
 import type { ChannelAccess as Access, ChannelPermissions } from "@ace/channel/protocol";
 import type { Listing, People } from "@ace/host/protocol";
@@ -16,6 +16,7 @@ import {
 	TooltipTrigger,
 } from "@ace/ui";
 import { IconBot, IconCloud, IconCopy, IconLaptop, IconLock, IconMonitor } from "@ace/ui/icons";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { ASK_FIRST, PermissionsDialog, sameAccess } from "./channel-permissions";
 import { useDetails } from "./details";
@@ -239,12 +240,12 @@ export function ChannelAccess({ channel, user }: { channel: Listing; user: strin
 	const { shared, sharedLive, desktop, desktopLive, permissions, permissionsLive, isolated } = useDetails(
 		channel.id,
 	);
-	const [sharing, setSharing] = useState(false);
+	const [sharing, setSharing] = useLocalAtom(() => false);
 	/** The access the agent access confirmation was opened with; none from a host without permissions. */
-	const [confirming, setConfirming] = useState<{ access?: Access }>();
-	const [changingDesktop, setChangingDesktop] = useState(false);
+	const [confirming, setConfirming] = useLocalAtom<{ access?: Access } | undefined>(() => undefined);
+	const [changingDesktop, setChangingDesktop] = useLocalAtom(() => false);
 	/** Counts each opening, so reopening starts the form from the current settings. */
-	const [editing, setEditing] = useState(0);
+	const [editing, setEditing] = useLocalAtom(() => 0);
 	const people = useSyncExternalStore(host.subscribe, () => host.people);
 	const owner = channel.owner === user;
 	const connected = useSyncExternalStore(host.subscribe, () => host.status === "open");

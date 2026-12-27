@@ -1,7 +1,8 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 
 import type { LiveStatus } from "@ace/desktop/protocol";
 import { Button } from "@ace/ui";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { desktop } from "../desktop";
 import type { Content } from "../layout/storage";
@@ -41,7 +42,7 @@ export function Live(
 	const relink = useRef<{ app?: string }>(undefined);
 	// After Ace restarts, only the tab knows the app, so a lost window tries it once on its own.
 	const tried = useRef(false);
-	const [lost, setLost] = useState(false);
+	const [lost, setLost] = useLocalAtom(() => false);
 
 	const report = useEffectEvent((status: LiveStatus | null) => {
 		if (!status) return;

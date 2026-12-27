@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import type { Attachment } from "./attachment-list";
 
 /** Own only the preview URLs created by this composer, for its attachment lifetime. */
@@ -7,11 +8,11 @@ export function useAttachments(
 	value: Attachment[] | undefined,
 	onChange?: (next: Attachment[]) => void,
 ) {
-	let [state, setState] = useState<Attachment[]>([]);
+	let [state, setState] = useLocalAtom<Attachment[]>(() => []);
 	let current = value ?? state;
 	let ref = useRef(current);
 	let latest = useRef({ onChange });
-	let [owned] = useState(() => new Map<string, () => void>());
+	let owned = useMemo(() => new Map<string, () => void>(), []);
 
 	// Reconcile after every commit, including a parent's rejected controlled update.
 	useLayoutEffect(() => {
@@ -72,6 +73,6 @@ export function useAttachments(
 
 	// The actions read only refs and setters, so the first render's serve for good, and the drop
 	// target that takes `add` keeps one subscription instead of resetting its state every render.
-	let [actions] = useState(() => ({ add, remove, reset }));
+	let actions = useMemo(() => ({ add, remove, reset }), []);
 	return { current, ref, ...actions };
 }

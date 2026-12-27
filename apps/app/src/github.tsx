@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useSyncExternalStore } from "react";
 
 import type { GithubFilter, GithubItem, GithubKind, GithubList } from "@ace/channel/protocol";
 import type { GitHubExternalRef, ReviewReceipt } from "@ace/host/extension-protocol";
@@ -36,6 +36,7 @@ import {
 	IconSidebar,
 	IconX,
 } from "@ace/ui/icons";
+import { useLocalAtom } from "@ace/ui/local-atom";
 import { age, recordTime } from "@ace/ui/time";
 
 import { AGENT_ALIAS } from "./agent-mention";
@@ -217,9 +218,9 @@ async function slot<T>(run: () => Promise<T>): Promise<T> {
 /** One row's Records reviews, newest first. */
 function useItemReviews(project: string, item: GitHubExternalRef) {
 	const status = useSyncExternalStore(host.subscribe, () => host.status);
-	const [receipts, setReceipts] = useState<ReviewReceipt[]>();
-	const [error, setError] = useState<string>();
-	const [version, setVersion] = useState(0);
+	const [receipts, setReceipts] = useLocalAtom<ReviewReceipt[] | undefined>(() => undefined);
+	const [error, setError] = useLocalAtom<string | undefined>(() => undefined);
+	const [version, setVersion] = useLocalAtom(() => 0);
 	const key = `${project}:${item.repo}:${item.kind}:${item.number}`;
 	useEffect(() => {
 		if (status !== "open") return;
@@ -585,8 +586,8 @@ export function Github(
 	onClearTarget?: () => void;
 }) {
 	const [filter, setFilter] = useGithubFilter(kind, project);
-	const [search, setSearch] = useState(filter.search);
-	const [busy, setBusy] = useState(false);
+	const [search, setSearch] = useLocalAtom(() => filter.search);
+	const [busy, setBusy] = useLocalAtom(() => false);
 	const left = useLayoutLeft();
 	const repo = useGithub<string | null>({
 		op: "project-repo",

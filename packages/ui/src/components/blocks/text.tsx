@@ -1,4 +1,4 @@
-import { type CSSProperties, Fragment, type ReactNode, useEffect, useRef, useState } from "react";
+import { type CSSProperties, Fragment, type ReactNode, useEffect, useRef } from "react";
 import { type LayoutCursor, prepareWithSegments } from "@chenglou/pretext";
 import {
 	measureRichInlineStats,
@@ -6,6 +6,7 @@ import {
 	walkRichInlineLineRanges,
 } from "@chenglou/pretext/rich-inline";
 
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import type { Block } from "../../lib/block";
 
 import { INLINE_CODE_PADDING, LIST_INDENT, QUOTE_BORDER, QUOTE_INDENT } from "./constants";
@@ -737,7 +738,7 @@ function TextView({ blocks, fonts, raw, streaming, height, width }: {
 	height: number;
 	width: number;
 }) {
-	let [live, set] = useState(false);
+	let [live, set] = useLocalAtom(() => false);
 
 	useEffect(() => {
 		if (streaming) {

@@ -1,5 +1,5 @@
 // @ts-check
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync } from "node:fs"
 import { join } from "node:path"
 
 import typescriptParser from "@typescript-eslint/parser"
@@ -38,7 +38,7 @@ function nameOf(key, computed = false) {
 /**
  * Bans React's state hooks however they are reached: by name, under another
  * name, off the React object, or passed on to another file. It reports each
- * use, not each import, so a suppressed count goes up with a new use.
+ * use, not each import.
  *
  * @type {import("eslint").Rule.RuleModule}
  */
@@ -188,31 +188,16 @@ const noReactState = {
 }
 
 /**
- * Reports each file in a package's eslint-suppressions.json that is gone:
- * ESLint keeps its entry, which a new file of that name would then use up.
+ * Stops ESLint while a package has a suppressions list. It throws as the config
+ * loads because a list could suppress a rule's report, even one on the config.
  *
- * @type {import("eslint").Rule.RuleModule}
+ * @param {string} directory the package's own directory
  */
-const listedFilesExist = {
-  meta: {
-    type: "problem",
-    docs: { description: "Take deleted files off the suppressions list." },
-    schema: [],
-    messages: {
-      gone: "{{file}} is gone but still in eslint-suppressions.json. Run `bun run lint --prune-suppressions` in this package.",
-    },
-  },
-  create(context) {
-    return {
-      Program(node) {
-        const list = join(context.cwd, "eslint-suppressions.json")
-        if (!existsSync(list)) return
-        for (const file of Object.keys(JSON.parse(readFileSync(list, "utf8"))))
-          if (!existsSync(join(context.cwd, file)))
-            context.report({ node, messageId: "gone", data: { file } })
-      },
-    }
-  },
+export function forbidSuppressions(directory) {
+  if (existsSync(join(directory, "eslint-suppressions.json")))
+    throw new Error(
+      "eslint-suppressions.json is not allowed. Delete it and fix the errors it hides."
+    )
 }
 
 /**
@@ -229,19 +214,13 @@ export const stateRule = {
 }
 
 /**
- * All that Ace's packages lint: the state rule, and that its list is true. What they
- * still have is counted in each package's eslint-suppressions.json; after
- * removing a use, run `bun run lint --prune-suppressions` there.
+ * All that Ace's packages lint: the state rule. Each package's config also
+ * calls `forbidSuppressions`, so the rule has no exceptions.
  *
  * @type {import("eslint").Linter.Config[]}
  */
 export const aceStateRules = [
   { ...stateRule, languageOptions: { parser: typescriptParser } },
-  {
-    files: ["eslint.config.js"],
-    plugins: { "neuve-list": { rules: { "files-exist": listedFilesExist } } },
-    rules: { "neuve-list/files-exist": "error" },
-  },
 ]
 
 const EFFECT_HOOKS = new Set(["useEffect", "useLayoutEffect"])

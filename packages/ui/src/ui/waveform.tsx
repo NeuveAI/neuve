@@ -1,5 +1,6 @@
-import { type ComponentPropsWithRef, useEffect, useRef, useState } from "react";
+import { type ComponentPropsWithRef, useEffect, useRef } from "react";
 import { m as motion, useReducedMotion } from "motion/react";
+import { useLocalAtom } from "../hooks/use-local-atom";
 import { cn } from "../lib/utils";
 
 type Props = ComponentPropsWithRef<"span"> & {
@@ -16,7 +17,7 @@ type Props = ComponentPropsWithRef<"span"> & {
 };
 
 function useLevels(analyser: AnalyserNode | null, bars: number, gain: number) {
-	let [levels, setLevels] = useState<number[]>(() => Array(bars).fill(0));
+	let [levels, setLevels] = useLocalAtom<number[]>(() => Array(bars).fill(0));
 	let raf = useRef(0);
 
 	useEffect(() => {

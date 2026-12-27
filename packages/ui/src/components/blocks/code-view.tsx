@@ -6,10 +6,10 @@ import {
 	useEffect,
 	useMemo,
 	useRef,
-	useState,
 } from "react";
 import type { ComarkElement, ComarkNode } from "comark";
 
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import { cached, highlight } from "../../lib/highlighter";
 
 import {
@@ -28,7 +28,7 @@ function CodeView(
 		height?: number;
 	},
 ) {
-	let [state, setState] = useState<
+	let [state, setState] = useLocalAtom<
 		{
 			source: string;
 			language?: string;

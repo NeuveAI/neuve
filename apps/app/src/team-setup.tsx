@@ -1,5 +1,5 @@
 import { atom, useAtom } from "jotai";
-import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo } from "react";
 
 import {
 	Button,
@@ -17,6 +17,7 @@ import {
 import { IconArrowUpRight, IconCheck, IconCopy, IconUsers } from "@ace/ui/icons";
 import { recordTime } from "@ace/ui/time";
 import { type Diagnostics, TEAM_ASK_EXPIRES, type TeamPeer } from "@ace/host/protocol";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { here } from "./desktop";
 import { host } from "./host";
@@ -68,13 +69,13 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 	inviting?: boolean;
 	onClose: () => void;
 }) {
-	const [step, setStep] = useState<Step>(invite ? "join" : inviting ? "invite" : "fork");
+	const [step, setStep] = useLocalAtom<Step>(() => invite ? "join" : inviting ? "invite" : "fork");
 	// Unset until chosen: a team already on the tailnet makes joining it the default.
-	const [chosen, setStarting] = useState<boolean>();
-	const [listed, setListed] = useState<"hosted" | "peers">("hosted");
-	const [provider, setProvider] = useState<Provider>("cloudflare");
-	const [joined, setJoined] = useState<Team>();
-	const [error, setError] = useState("");
+	const [chosen, setStarting] = useLocalAtom<boolean | undefined>(() => undefined);
+	const [listed, setListed] = useLocalAtom<"hosted" | "peers">(() => "hosted");
+	const [provider, setProvider] = useLocalAtom<Provider>(() => "cloudflare");
+	const [joined, setJoined] = useLocalAtom<Team | undefined>(() => undefined);
+	const [error, setError] = useLocalAtom(() => "");
 	const checks = useDiagnostics(step === "fork");
 	const checked = checks.value;
 	const directory = checked?.directory.url ? checked.directory : undefined;
@@ -378,16 +379,16 @@ function Deploy({ command, back, onJoined }: {
 	back: () => void;
 	onJoined: (url: string, secret: string) => void;
 }) {
-	const [waiting, setWaiting] = useState<string | null>(null);
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState("");
-	const [commands, setCommands] = useState(false);
+	const [waiting, setWaiting] = useLocalAtom<string | null>(() => null);
+	const [busy, setBusy] = useLocalAtom(() => false);
+	const [error, setError] = useLocalAtom(() => "");
+	const [commands, setCommands] = useLocalAtom(() => false);
 	const stages = [
 		{ label: "Sign in to Cloudflare", from: "Checking your Cloudflare" },
 		{ label: "Deploy the directory", from: "Deploying the directory" },
 		{ label: "Join this Mac", from: "Joining" },
 	];
-	const [stage, setStage] = useState(-1);
+	const [stage, setStage] = useLocalAtom(() => -1);
 
 	async function deploy() {
 		setBusy(true);
@@ -464,7 +465,7 @@ function Deploy({ command, back, onJoined }: {
 
 /** The invite link, with its two values for anyone who joins by hand. */
 function Members({ team }: { team: Team }) {
-	const [separate, setSeparate] = useState(false);
+	const [separate, setSeparate] = useLocalAtom(() => false);
 	return (
 		<>
 			<Invite>
@@ -509,7 +510,7 @@ function Members({ team }: { team: Team }) {
 
 /** Peers' hosts already in a team; asked again while open, since a teammate may come online. */
 function useTeamPeers(): TeamPeer[] {
-	const [peers, setPeers] = useState<TeamPeer[]>([]);
+	const [peers, setPeers] = useLocalAtom<TeamPeer[]>(() => []);
 	useEffect(() => {
 		let live = true;
 		const load = () =>
@@ -536,8 +537,8 @@ function Nearby({ peers: all, onJoined, team }: {
 	// A teammate already in this host's directory has no other team to let it into.
 	const peers = all.filter((peer) => peer.team !== team);
 	// By host: the peer list is read again every few seconds, which replaces its objects.
-	const [asking, setAsking] = useState<{ host: string; who: string; lapses: number }>();
-	const [error, setError] = useState("");
+	const [asking, setAsking] = useLocalAtom<{ host: string; who: string; lapses: number } | undefined>(() => undefined);
+	const [error, setError] = useLocalAtom(() => "");
 	if (!peers.length) return null;
 
 	async function ask(peer: TeamPeer) {
@@ -610,10 +611,10 @@ function Join({ initial, deployed, onJoined, back }: {
 	back: () => void;
 }) {
 	const id = useId();
-	const [url, setUrl] = useState(initial?.url || "");
-	const [secret, setSecret] = useState(initial?.secret || "");
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState("");
+	const [url, setUrl] = useLocalAtom(() => initial?.url || "");
+	const [secret, setSecret] = useLocalAtom(() => initial?.secret || "");
+	const [busy, setBusy] = useLocalAtom(() => false);
+	const [error, setError] = useLocalAtom(() => "");
 
 	async function join() {
 		setBusy(true);
@@ -810,7 +811,7 @@ function Invite({ children }: { children: ReactNode }) {
 export function Copyable(
 	{ value, secret, label }: { value: string; secret?: boolean; label?: string },
 ) {
-	const [copied, setCopied] = useState(false);
+	const [copied, setCopied] = useLocalAtom(() => false);
 	return (
 		<div className="flex min-w-0 items-center gap-2 rounded-md border bg-card py-1 pr-1 pl-3 font-mono text-xs">
 			<span className="min-w-0 flex-1 truncate">{secret ? "•".repeat(24) : label || value}</span>

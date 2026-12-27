@@ -12,8 +12,9 @@ import {
 	useLayoutEffect,
 	useMemo,
 	useRef,
-	useState,
 } from "react";
+import { atom, useAtom } from "jotai";
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import type { AgentRole, Event } from "../../types";
 import { RoleAvatar } from "../agents/agents";
 
@@ -210,7 +211,7 @@ function FloatingToolbar(
 ) {
 	let frame = useRef<HTMLDivElement | null>(null);
 	let bar = useRef<HTMLDivElement | null>(null);
-	let [shift, setShift] = useState(0);
+	let [shift, setShift] = useLocalAtom(() => 0);
 
 	// Positioning-only: this measures viewport/lane bounds to clamp the floating toolbar
 	// horizontally. It does not contribute to row height — the toolbar is absolute/sticky
@@ -1335,14 +1336,15 @@ function useTimeline(
 	}: TimelineProps,
 ) {
 	let openReview = useReviewOpen();
-	let [expanded, setExpanded] = useState(() => new Set<string>());
-	let [expandedResults, setExpandedResults] = useState(() => new Set<string>());
-	let [openGroups, setOpenGroups] = useState(() => new Set<string>());
-	let [openWorking, setOpenWorking] = useState(() => new Set<string>());
-	let [settlingWorking, setSettlingWorking] = useState(() => new Set<string>());
-	let [hover, setHover] = useState<string | null>(null);
+	let [expanded, setExpanded] = useLocalAtom(() => new Set<string>());
+	let [expandedResults, setExpandedResults] = useLocalAtom(() => new Set<string>());
+	let [openGroups, setOpenGroups] = useLocalAtom(() => new Set<string>());
+	let [openWorking, setOpenWorking] = useLocalAtom(() => new Set<string>());
+	let [settlingWorking, setSettlingWorking] = useLocalAtom(() => new Set<string>());
+	// Not useLocalAtom: its synchronous render on scroll start would return a pinned view to its end.
+	let [hover, setHover] = useAtom(useMemo(() => atom<string | null>(null), []));
 	let held = useRef(false);
-	let [range, setRange] = useState<ScrollViewRange | null>(null);
+	let [range, setRange] = useLocalAtom<ScrollViewRange | null>(() => null);
 	let scroll = useRef<ScrollViewHandle | null>(null);
 	let timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 	let rollup = useRef(new Set<ReturnType<typeof setTimeout>>());
@@ -1351,7 +1353,7 @@ function useTimeline(
 	let suppress = useRef(false);
 	let pressed = useRef<Element | null>(null);
 	let timeline = useMemo(() => compile(events, working, unread), [events, working, unread]);
-	let [caughtUp, setCaughtUp] = useState(false);
+	let [caughtUp, setCaughtUp] = useLocalAtom(() => false);
 	let away = useMemo(
 		() => caughtUp ? undefined : missed(timeline, mentioned),
 		[caughtUp, timeline, mentioned],

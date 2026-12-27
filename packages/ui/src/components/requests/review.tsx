@@ -1,6 +1,7 @@
 import { layout, measureNaturalWidth, prepare, prepareWithSegments } from "@chenglou/pretext";
-import { createContext, type MouseEvent, use, useState } from "react";
+import { createContext, type MouseEvent, use } from "react";
 
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import type { ReviewCardView } from "../../types";
 import { buttonVariants } from "../../lib/button-variants";
 import { cn } from "../../lib/utils";
@@ -570,7 +571,7 @@ function Body({ item }: { item: Item }) {
 }
 
 function ActionControl({ action, actions }: { action: Action; actions: ReviewActions | null }) {
-	let [asking, setAsking] = useState(false);
+	let [asking, setAsking] = useLocalAtom(() => false);
 	let variant = action.primary ? ("default" as const) : ("outline" as const);
 	if (action.kind === "link") {
 		let path = action.path;

@@ -1,8 +1,9 @@
 import MarkdownIt from "markdown-it";
 import type Token from "markdown-it/lib/token.mjs";
 import { plainLines } from "@neuve/review-rules/file-lines-anchor";
-import { Fragment, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import type { PlanCardView } from "../../types";
 import { intent } from "../../lib/scroll";
 import { cn } from "../../lib/utils";
@@ -268,8 +269,8 @@ export type PlanViewProps = {
 export function PlanView({ plan, text, error, approve, comments, send, className }: PlanViewProps) {
 	let scroller = useRef<HTMLDivElement>(null);
 	let paper = useRef<HTMLDivElement>(null);
-	let [chip, setChip] = useState<PlanSelection & { top: number; left: number; side: "top" | "bottom"; closing?: boolean }>();
-	let [composing, setComposing] = useState<PlanSelection & { key: number }>();
+	let [chip, setChip] = useLocalAtom<PlanSelection & { top: number; left: number; side: "top" | "bottom"; closing?: boolean } | undefined>(() => undefined);
+	let [composing, setComposing] = useLocalAtom<PlanSelection & { key: number } | undefined>(() => undefined);
 	usePlanHighlights(paper, comments?.list ?? [], composing, text);
 	let kept = comments ? keptCount(comments.list) : 0;
 	// The chip follows a finished selection of whole plan lines whose words match the file.

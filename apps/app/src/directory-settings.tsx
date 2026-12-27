@@ -1,9 +1,10 @@
 import { atom, useAtom } from "jotai";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useMemo } from "react";
 
 import { Button, Input } from "@ace/ui";
 import { recordTime } from "@ace/ui/time";
 import { type Diagnostics, type Share, TEAM } from "@ace/host/protocol";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { desktop } from "./desktop";
 import { FolderRow } from "./folder-chooser";
@@ -40,7 +41,7 @@ const tailnet = {
 export function TeamSettings({ active }: { active: boolean }) {
 	const checks = useDiagnostics(active);
 	const checked = checks.value;
-	const [restart, setRestart] = useState<{ busy?: boolean; error?: string }>({});
+	const [restart, setRestart] = useLocalAtom<{ busy?: boolean; error?: string }>(() => ({}));
 
 	async function restartHelper() {
 		if (!desktop) return;
@@ -238,14 +239,14 @@ function TeamDirectory(
 	{ directory, onChange }: { directory: Diagnostics["directory"]; onChange: () => void },
 ) {
 	const state = useMemo(directoryState, []);
-	const [editing, setEditing] = useState(false);
-	const [url, setUrl] = useState("");
-	const [secret, setSecret] = useState("");
+	const [editing, setEditing] = useLocalAtom(() => false);
+	const [url, setUrl] = useLocalAtom(() => "");
+	const [secret, setSecret] = useLocalAtom(() => "");
 	const [confirm, setConfirm] = useAtom(state.confirm);
 	/** Stopping deletes the shares, or leaves them on a missing drive. A question about one never answers the other. */
 	const stop = directory.storageMissing ? "disconnect" : "stop";
 	const tailnet = served(directory);
-	const [action, setAction] = useState<Action>({});
+	const [action, setAction] = useLocalAtom<Action>(() => ({}));
 	const saved = directory.secret.source === "keychain" || directory.secret.source === "environment";
 	const movable = directory.serving && directory.storageFolder !== undefined;
 	const [moved, setMoved] = useAtom(state.moved);

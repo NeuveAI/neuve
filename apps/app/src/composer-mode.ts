@@ -1,7 +1,8 @@
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
 
 import { useLocalStorage } from "@ace/ui";
 import type { ChatMode } from "@ace/channel/protocol";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 /** The composer modes whose messages are for the chat's agent. */
 export function agentMode(mode: string): ChatMode | undefined {
@@ -50,7 +51,7 @@ export function useChatMode(channel: string, chat: number, stored: ChatMode | un
 	const scope = `/channels/${channel}/${chat}`;
 	const [remembered, remember] = useLocalStorage<string | null>(`ace:mode:${scope}`, null);
 	const [, rememberReturn] = useLocalStorage<PlanSession | null>(`ace:plan-return:${scope}`, null);
-	const [moved, move] = useState<{ scope: string; mode: string }>();
+	const [moved, move] = useLocalAtom<{ scope: string; mode: string } | undefined>(() => undefined);
 	const mode = (moved?.scope === scope ? moved.mode : undefined) ?? remembered ?? stored ?? "ace";
 	const change = (next: string, chosen = false) => {
 		if (next === "plan" && mode !== "plan")

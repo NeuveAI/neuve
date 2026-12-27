@@ -1,7 +1,9 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { atom, useAtom } from "jotai";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { Button } from "@ace/ui";
 import type { ModelRef, RoutingUsage, RoutingView } from "@ace/host/protocol";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { host } from "./host";
 import { Limits } from "./routing-limits";
@@ -29,8 +31,8 @@ function LimitsView() {
 function useRouting(active: boolean) {
 	const status = useSyncExternalStore(host.subscribe, () => host.status);
 	const version = useSyncExternalStore(host.subscribe, () => host.settingsVersion);
-	const [state, setState] = useState<{ view?: RoutingView; error?: string }>({});
-	const [again, setAgain] = useState(0);
+	const [state, setState] = useLocalAtom<{ view?: RoutingView; error?: string }>(() => ({}));
+	const [again, setAgain] = useLocalAtom(() => 0);
 	useEffect(() => {
 		if (!active || status !== "open") return;
 		let live = true;
@@ -56,8 +58,8 @@ function useRouting(active: boolean) {
  */
 function useUsage(active: boolean) {
 	const status = useSyncExternalStore(host.subscribe, () => host.status);
-	const [state, setState] = useState<{ usage?: RoutingUsage; error?: string; busy?: boolean }>({});
-	const [again, setAgain] = useState(0);
+	const [state, setState] = useLocalAtom<{ usage?: RoutingUsage; error?: string; busy?: boolean }>(() => ({}));
+	const [again, setAgain] = useLocalAtom(() => 0);
 	useEffect(() => {
 		if (!active || status !== "open") return;
 		let live = true;
@@ -84,22 +86,20 @@ export function RoutingSettings({ active, override, servers = 0 }: {
 	servers?: number;
 }) {
 	const { view, error, setView, reload, offline } = useRouting(active);
-	const [shown, setShown] = useState<View>(servers ? "servers" : "usage");
+	const [shown, setShown] = useAtom(useMemo(() => atom<View>(servers ? "servers" : "usage"), [servers]));
 	const report = useUsage(active && shown === "usage");
 	// Views stay mounted after their first visit so an unsaved policy or server form survives a switch.
-	const [visited, setVisited] = useState(() => new Set<View>(servers ? ["usage", "servers"] : ["usage"]));
-	const [edit, setEdit] = useState<ServerEdit>();
-	const [asked, setAsked] = useState(servers);
+	const [visited, setVisited] = useLocalAtom(() => new Set<View>(["usage"]));
+	const [started, setEdit] = useLocalAtom<ServerEdit | undefined>(() => undefined);
 	// A managed policy or a vanished server cancels the action, so it can neither return nor block the others.
-	if (view && edit && !serverEditApplies(view, edit)) setEdit(undefined);
+	const edit = view && started && !serverEditApplies(view, started) ? undefined : started;
+	useEffect(() => {
+		if (started && !edit) setEdit(undefined);
+	}, [started, edit]);
 	const show = (next: View) => {
 		setShown(next);
 		setVisited((seen) => seen.has(next) ? seen : new Set(seen).add(next));
 	};
-	if (servers !== asked) {
-		setAsked(servers);
-		show("servers");
-	}
 	const connect = () => {
 		show("servers");
 		setEdit({ kind: "new" });
@@ -149,7 +149,7 @@ export function RoutingSettings({ active, override, servers = 0 }: {
 								/>
 							</div>
 						)}
-						{visited.has("servers") && (
+						{(servers > 0 || visited.has("servers")) && (
 							<div hidden={shown !== "servers"}>
 								<Servers
 									view={view}

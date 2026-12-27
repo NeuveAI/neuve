@@ -1,9 +1,10 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo } from "react";
 
 import { Button, Popover, PopoverContent, PopoverTrigger, Spinner } from "@ace/ui";
 import { IconChevronRight, IconListFilter, IconRotate, IconX } from "@ace/ui/icons";
 import { recordTime } from "@ace/ui/time";
 import type { RouteDecision, RoutingModel, RoutingUsage, RoutingUsageRow } from "@ace/host/protocol";
+import { useLocalAtom } from "@ace/ui/local-atom";
 
 import {
 	choices,
@@ -93,11 +94,11 @@ export function UsageView({ usage, error, busy, offline, reload, models, onConne
 	now?: number;
 	initialPeriod?: Period;
 }) {
-	const [filter, setFilter] = useState<UsageFilter>({ ...EMPTY, period: initialPeriod });
-	const [measure, setMeasure] = useState<Measure>("tokens");
-	const [focus, setFocus] = useState<string>();
-	const [open, setOpen] = useState<string>();
-	const [all, setAll] = useState(false);
+	const [filter, setFilter] = useLocalAtom<UsageFilter>(() => ({ ...EMPTY, period: initialPeriod }));
+	const [measure, setMeasure] = useLocalAtom<Measure>(() => "tokens");
+	const [focus, setFocus] = useLocalAtom<string | undefined>(() => undefined);
+	const [open, setOpen] = useLocalAtom<string | undefined>(() => undefined);
+	const [all, setAll] = useLocalAtom(() => false);
 	const id = useId();
 	const rows = usage?.rows ?? NO_ROWS;
 	const today = new Date(now ?? Date.now()).setHours(0, 0, 0, 0);
@@ -281,7 +282,7 @@ function TokenCounts({ sum }: { sum: Totals }) {
 
 /** Show what the dollar figure prices, including failures without tokens and records without counts. */
 function Summary({ sum, gaps }: { sum: Totals; gaps: readonly Gap[] }) {
-	const [expanded, setExpanded] = useState(false);
+	const [expanded, setExpanded] = useLocalAtom(() => false);
 	const headline = costHeadline(sum);
 	const covered = sum.tokens - sum.subscription - sum.unpriced;
 	const priced = sum.reportedRecords + sum.estimatedRecords;
@@ -440,7 +441,7 @@ const PAGE = 12;
 
 /** A route's records, newest first, each with its call count when not one and why it ran there when the host recorded a decision. */
 function Calls({ rows }: { rows: RoutingUsageRow[] }) {
-	const [count, setCount] = useState(PAGE);
+	const [count, setCount] = useLocalAtom(() => PAGE);
 	return (
 		<ul className="flex flex-col divide-y divide-border/60 border-t border-border">
 			{rows.slice(0, count).map((row, index) => (
