@@ -1,3 +1,5 @@
+import { useEffect, useEffectEvent } from "react";
+
 import { useLocalAtom } from "../../hooks/use-local-atom";
 import type { Event } from "../../types";
 
@@ -143,6 +145,15 @@ function Reactions(
 	let hiddenEmoji = new Set(hidden.map(chip => chip.emoji));
 	let extra = hidden.length ? reactions.filter(reaction => hiddenEmoji.has(reaction.emoji)) : [];
 	let right = align === "right";
+	let open = more && hidden.length > 0;
+	// A popover removed while open does not report that it closed.
+	let release = useEffectEvent(() => {
+		if (more) handleMoreChange(false);
+	});
+	useEffect(() => {
+		if (!open) return;
+		return () => release();
+	}, [open]);
 	if (!chips.length) return null;
 	return (
 		<div

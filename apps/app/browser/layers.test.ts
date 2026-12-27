@@ -658,6 +658,45 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.rest();
 	}));
 
+	// The list goes with its last reaction, which must not keep other messages from showing their buttons.
+	test("removing the only reaction in the overflow list leaves other messages their buttons", use(async (page) => {
+		const emojis = [..."😀😃😄😁😆😅😂🤣🥲"];
+		for (const emoji of emojis) {
+			await page.hover("StaticText", "Answer 2");
+			await page.hover("StaticText", " Question 2");
+			await page.press("button", "Add reaction");
+			await page.press("button", emoji);
+			await page.gone("button", "Dark skin tone");
+			await page.rest();
+		}
+		/** How far the button is from each message's text while the pointer is over that message. */
+		const offsets = async () => {
+			const found: number[] = [];
+			for (const name of ["Answer 2", " Question 1", "Answer 2"]) {
+				await page.hover("StaticText", name);
+				await page.rest();
+				found.push((await page.find("button", "Add reaction")).y - (await page.find("StaticText", name)).y);
+			}
+			return found;
+		};
+		const before = await offsets();
+		// The reactions slide apart under the pointer, which moves the button.
+		await page.hover("button", "1 more reactions");
+		await page.rest();
+		await page.press("button", "1 more reactions");
+		await page.press("button", "🥲 You");
+		await page.gone("button", "1 more reactions");
+		await page.rest();
+		expect(await offsets()).toEqual(before);
+		// The tests after this one look for reactions of their own in this channel.
+		for (const emoji of emojis.slice(0, 8)) {
+			const chip = `[...document.querySelectorAll("button[aria-pressed=true]")].find((each) => each.textContent === "${emoji}1")`;
+			await page.tab.evaluate(`void ${chip}.click()`);
+			await page.wait(`no reaction ${emoji}`, () => page.tab.evaluate<boolean>(`!${chip}`));
+		}
+		await page.rest();
+	}));
+
 	/** Makes the window a short phone's and shows the channel's first message, which has the least room above it. */
 	const shortPhone = async (page: Page) => {
 		await page.size(400, 375);
