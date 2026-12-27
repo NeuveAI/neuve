@@ -4,14 +4,11 @@ import { chmodSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { Effect, Layer, Logger, Option, Schedule, String as Str } from "effect";
 import { FileSystem } from "effect/FileSystem";
-import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
 import { SqlClient } from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import * as SqliteClient from "@effect/sql-sqlite-bun/SqliteClient";
 import * as SqliteMigrator from "@effect/sql-sqlite-bun/SqliteMigrator";
 import { StoreVersions } from "@neuve/records-schema";
-import * as Blobs from "./blobs.ts";
-import { retainPublishedProof } from "./published-packets.ts";
 import {
   BackupFailed,
   CorruptRecord,
@@ -27,7 +24,6 @@ import { openStoreReader, walWithoutLog } from "./read-only.ts";
 import {
   STORE_DIRECTORY_MODE,
   STORE_FILE_MODE,
-  storeLocationIn,
   type StoreLocation,
 } from "./location.ts";
 import { rebuildProjections } from "./rebuild.ts";
@@ -476,7 +472,7 @@ const backUp = (state: StoreState) =>
           .sort();
         for (const name of copies.slice(0, -BACKUPS_KEPT))
           rmSync(join(directory, name), { force: true });
-        return { target, database };
+        return target;
       },
       catch: (cause) =>
         new BackupFailed({
@@ -530,15 +526,6 @@ export const migrate = Effect.gen(function* () {
         const result = yield* applyMigrations(state).pipe(
           Effect.withSpan("harness.admission.store-migrations"),
         );
-        if (backup && result.applied.includes("22_proof_retention")) {
-          const location = storeLocationIn(dirname(dirname(backup.database)));
-          yield* retainPublishedProof.pipe(
-            Effect.provide(
-              Blobs.layer(location).pipe(Layer.provide(BunFileSystem.layer)),
-            ),
-            Effect.withSpan("harness.admission.retain-published-proof"),
-          );
-        }
         return { state, backup, result };
       }),
     )
@@ -560,7 +547,7 @@ export const migrate = Effect.gen(function* () {
           projectorVersion: PROJECTOR_BASELINE,
           projections: outcome.result.projections,
         },
-      )}${outcome.result.rebuilt ? " (rebuilt)" : ""}; backup at ${outcome.backup.target}`,
+      )}${outcome.result.rebuilt ? " (rebuilt)" : ""}; backup at ${outcome.backup}`,
     );
   return { applied: outcome.result.applied, rebuilt: outcome.result.rebuilt };
 });

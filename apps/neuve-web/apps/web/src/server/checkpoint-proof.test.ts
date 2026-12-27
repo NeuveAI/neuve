@@ -62,12 +62,7 @@ const seed = async () => {
       const blobs = yield* Blobs.BlobStore
       yield* storeContent({ ...review, computations })
       yield* storeContent(other)
-      yield* Log.append([
-        codex,
-        reviewer,
-        ...review.all,
-        ...other.all.filter((e) => e.kind !== "actor.registered@1"),
-      ])
+      yield* Log.append([codex, reviewer])
       for (const [id, text] of [
         [stale, "old"],
         [pruned, "expired"],
@@ -105,8 +100,13 @@ const seed = async () => {
           },
         ])
       }
+      // Publication keeps live citations. Only a proof that already expired can be unavailable.
       yield* TestClock.adjust("31 days")
       yield* Retention.prune
+      yield* Log.append([
+        ...review.all,
+        ...other.all.filter((e) => e.kind !== "actor.registered@1"),
+      ])
     }).pipe(
       Effect.provide(contentLayer(location)),
       Effect.provide(TestClock.layer())

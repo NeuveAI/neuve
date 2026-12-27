@@ -4,14 +4,19 @@
 // unit link that reads as unknown. The old readers must return nothing for the new shape and read
 // the old one unchanged.
 import { afterAll, expect, test } from "bun:test";
-import { Effect } from "effect";
+import { Duration, Effect } from "effect";
+import { renameSync } from "node:fs";
+import { SqlClient } from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 import { UNDECIDED_GAP_PREFIX } from "@neuve/records-schema";
 import {
+  Admin,
   Blobs,
   Lineage,
   Log,
   Proofs,
   PublishedPackets,
+  Retention,
   ReviewList,
   ReviewStats,
   canonicalJson,
@@ -108,47 +113,96 @@ const bothShapes = async (
   return { location, old: old.fixture, fixture, ...ids };
 };
 
-// Published evidence can predate the publisher that protects its citations.
-test("upgrading a store retains previously cited proof without rewriting the publication", async () => {
-  const guided = mintUlid();
-  const unrelated = mintUlid();
-  const { location, fixture } = await bothShapes({
-    guidedEvidence: () => [guided],
-  });
-  await runWithContent(
-    location,
-    Effect.gen(function* () {
-      yield* Log.append([
-        yield* testProof(guided, "only named in Guided"),
-        yield* testProof(unrelated, "not named anywhere"),
-      ]);
-    }),
-  );
-  const ids = [fixture.namedProof, guided, unrelated];
-  const read = () =>
-    runOn(
+// An older publisher can write before or after an upgrade. Only the cleanup that can read
+// the packet can tell its evidence from an unreferenced proof.
+for (const upgrade of [true, false])
+  test(`proof from an older publisher survives cleanup when published ${upgrade ? "before" : "after"} upgrade`, async () => {
+    const location = freshLocation();
+    const guided = mintUlid();
+    const unrelated = mintUlid();
+    const fixture = newShapeReview({ guidedEvidence: () => [guided] });
+    const ids = [fixture.namedProof, guided, unrelated];
+    const computations = fixture.computations.map((item) =>
+      item.label === "guided:large"
+        ? { ...item, text: item.text.padEnd(Blobs.INLINE_MAX_BYTES + 1) }
+        : item,
+    );
+    const output = computations.find((item) => item.label === "guided:large")!;
+    const path = Blobs.blobPath(location, sha256Hex(output.text));
+    await runWithContent(
       location,
       Effect.gen(function* () {
-        const proofs = yield* Proofs.byIds(ids);
-        return {
-          packet: yield* PublishedPackets.standingPacketId(fixture.cycleId),
-          retention: ids.map((id) => proofs.get(id)?.artefact.retention),
-        };
+        yield* storeContent({ ...fixture, computations });
+        if (upgrade)
+          yield* (yield* Blobs.BlobStore).put({
+            bytes: new TextEncoder().encode("unrelated raw capture"),
+            mediaType: "text/plain",
+            retention: "raw-capture",
+          });
+        yield* Log.append([
+          ...fixture.all,
+          yield* testProof(fixture.namedProof),
+          yield* testProof(guided, "only named in Guided"),
+          yield* testProof(unrelated, "not named anywhere"),
+        ]);
       }),
     );
-  const before = await read();
-  expect(before.retention).toEqual([
-    "raw-capture",
-    "raw-capture",
-    "raw-capture",
-  ]);
-  expect(before.packet).toBeDefined();
-  await backToSchema20(location);
-  expect(await read()).toEqual({
-    packet: before.packet,
-    retention: ["durable", "durable", "raw-capture"],
+    const packet = PublishedPackets.standingPacketId(fixture.cycleId);
+    const original = await runOn(location, packet);
+    expect(original).toBeDefined();
+    if (upgrade) await backToSchema20(location);
+    const expire = (readable: boolean) =>
+      runWithContent(
+        location,
+        Effect.gen(function* () {
+          const now = Date.now() + Duration.toMillis(Duration.days(31));
+          yield* TestClock.setTime(now);
+          const blobs = yield* Blobs.BlobStore;
+          // An older worker only knows the blob's age. It cannot remove a proof while a packet is unchecked.
+          const sql = yield* SqlClient;
+          const deleted =
+            yield* sql`UPDATE blobs SET pruned_at = ${new Date(now).toISOString()}, content = NULL
+      WHERE hash IN (SELECT artefact_hash FROM projection_proofs) RETURNING hash`;
+          expect(deleted).toEqual([]);
+          const plan = yield* Retention.plan;
+          const due = {
+            blobs: 1,
+            bytes: readable
+              ? "not named anywhere".length
+              : "unrelated raw capture".length,
+          };
+          expect(plan.due).toMatchObject(due);
+          expect((yield* Admin.stats(location)).store.retention.due).toEqual(
+            due,
+          );
+          expect(
+            (yield* Proofs.byIds([guided])).get(guided)?.artefact.retention,
+          ).toBe("raw-capture");
+          expect((yield* Retention.prune).pruned).toMatchObject(due);
+          const proofs = yield* Proofs.byIds(ids);
+          for (const id of ids) {
+            const proof = proofs.get(id)!;
+            expect((yield* blobs.get(proof.artefact.hash))._tag).toBe(
+              readable && id === unrelated ? "Pruned" : "Present",
+            );
+          }
+          expect(yield* packet).toBe(original);
+          if (readable) {
+            expect(proofs.get(guided)?.artefact.retention).toBe("durable");
+            expect((yield* Retention.prune).pruned.blobs).toBe(0);
+          }
+        }).pipe(Effect.provide(TestClock.layer())),
+      );
+    if (upgrade) {
+      renameSync(path, path + ".held");
+      try {
+        await expire(false);
+      } finally {
+        renameSync(path + ".held", path);
+      }
+    }
+    await expire(true);
   });
-});
 
 test("the standing packet of a new-shape cycle reads whole: every range, joined sections, the impact finding, lineage and resolved unit citations", async () => {
   const { location, fixture } = await bothShapes();

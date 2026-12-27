@@ -38,6 +38,7 @@ An implementer records what it observed at a commit: a test run, an analyser's o
 - Credential shapes and email addresses in the text are masked.
 - Records keeps uncited proof for 30 days. When records share an artefact, the latest distinct recording sets its expiry. Retrying the same record never extends it.
 - A published citation keeps the artefact, even when the reviewer rejects the claim. A listed candidate alone still expires. After expiry you can see the record and prune date.
+- If cleanup cannot read a review to check its citations, it keeps proof and warns. Restore access to the review and retry cleanup.
 
 ## Flows behind it
 

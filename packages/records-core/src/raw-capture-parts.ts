@@ -3,13 +3,27 @@ import { SqlClient } from "effect/sql/SqlClient";
 
 export const RAW_CAPTURE_DAYS = 30;
 
+// A compatible publisher can append a packet without promoting every proof it cites.
+export const UNCHECKED_PACKETS = `kind = 'packet.published@2'
+  AND seq > coalesce((SELECT value FROM records_meta WHERE key = 'proof_checked_through'), 0)`;
+const unchecked = `EXISTS (SELECT 1 FROM events WHERE ${UNCHECKED_PACKETS})`;
+
 /** One retention rule for the preview and the writer. Shared bytes outlive every recent use. */
-export const rawCaptureFilter = (sql: SqlClient, cutoff: string) => {
+export const rawCaptureFilter = (
+  sql: SqlClient,
+  cutoff: string,
+  preview?: ReadonlyArray<string>,
+) => {
   const live = sql`retention = 'raw-capture' AND pruned_at IS NULL`;
+  // A preview accounts for citations without writing. Writers wait for the checked position.
+  const pending = preview === undefined ? sql.unsafe(unchecked) : sql`0`;
+  const uncited = preview?.length
+    ? sql`AND hash NOT IN (SELECT value FROM json_each(${JSON.stringify(preview)}))`
+    : sql``;
   // Use the time Records accepted the observation. Replaying a proof adds no event.
-  const expired = sql`captured_at < ${cutoff} AND NOT EXISTS (
+  const expired = sql`captured_at < ${cutoff} ${uncited} AND NOT EXISTS (
     SELECT 1 FROM projection_proofs p JOIN events e ON e.id = p.event_id
-    WHERE p.artefact_hash = blobs.hash AND e.recorded_at >= ${cutoff}
+    WHERE p.artefact_hash = blobs.hash AND (e.recorded_at >= ${cutoff} OR ${pending})
   ) AND NOT EXISTS (
     SELECT 1 FROM raw_capture_parts AS parts JOIN blobs AS capture ON capture.hash = parts.capture_hash
     WHERE parts.part_hash = blobs.hash AND capture.pruned_at IS NULL AND capture.captured_at >= ${cutoff}
@@ -45,6 +59,7 @@ export const proofRetentionMigration = Effect.gen(function* () {
     WHEN OLD.pruned_at IS NULL AND NEW.pruned_at IS NOT NULL AND EXISTS (
       SELECT 1 FROM projection_proofs p JOIN events e ON e.id = p.event_id
       WHERE p.artefact_hash = OLD.hash
-        AND e.recorded_at >= strftime('%Y-%m-%dT%H:%M:%fZ', NEW.pruned_at, '-${RAW_CAPTURE_DAYS} days')
+        AND (e.recorded_at >= strftime('%Y-%m-%dT%H:%M:%fZ', NEW.pruned_at, '-${RAW_CAPTURE_DAYS} days')
+          OR ${unchecked})
     ) BEGIN SELECT RAISE(IGNORE); END`);
 });

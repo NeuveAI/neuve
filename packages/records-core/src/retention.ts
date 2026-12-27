@@ -16,6 +16,8 @@ import { BlobStore, type PrunedBlob } from "./blobs.ts";
 import { describeEvict, evictDeclared } from "./evictable.ts";
 import type { JobQueue } from "./queue.ts";
 import { assertCompatible, backupDirectory } from "./store.ts";
+import { pendingProof } from "./published-packets.ts";
+import { promoteCited } from "./proofs.ts";
 import { RAW_CAPTURE_DAYS, rawCaptureFilter } from "./raw-capture-parts.ts";
 
 /**
@@ -108,6 +110,17 @@ const tally = (row: { blobs: number; bytes: number } | undefined): Tally => ({
   bytes: row?.bytes ?? 0,
 });
 
+/** Account for an older publisher's citations in a read without changing their retention. */
+export const previewFilter = (cutoff: string) =>
+  Effect.gen(function* () {
+    const pending = yield* pendingProof(cutoff);
+    return rawCaptureFilter(
+      yield* SqlClient,
+      cutoff,
+      pending._tag === "Checked" ? [...pending.cited.values()] : undefined,
+    );
+  });
+
 /** What a prune at the current time would do, read without writing (`neuve records prune --dry-run`). */
 export const plan = Effect.gen(function* () {
   const sql = yield* SqlClient;
@@ -115,7 +128,7 @@ export const plan = Effect.gen(function* () {
   yield* assertCompatible;
   const nowMillis = yield* Clock.currentTimeMillis;
   const cutoff = cutoffAt(nowMillis);
-  const filter = rawCaptureFilter(sql, cutoff);
+  const filter = yield* previewFilter(cutoff);
   const [due] = yield* sql<{
     blobs: number;
     bytes: number;
@@ -281,6 +294,17 @@ export const prune = Effect.gen(function* () {
   const blobs = yield* BlobStore;
   const nowMillis = yield* Clock.currentTimeMillis;
   const cutoff = cutoffAt(nowMillis);
+  yield* assertCompatible;
+  // Check immutable publications outside the write lock. Any later packet keeps the guard closed.
+  const pending = yield* pendingProof();
+  if (pending._tag === "Checked" && pending.through !== undefined)
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        yield* promoteCited([...pending.cited.keys()]);
+        yield* sql`INSERT INTO records_meta (key,value) VALUES ('proof_checked_through',${pending.through})
+        ON CONFLICT(key) DO UPDATE SET value=max(value,excluded.value)`;
+      }),
+    );
   for (const path of yield* expiredBackups(cutoff))
     yield* (yield* FileSystem).remove(path);
   const pruned: Array<PrunedBlob> = [];
@@ -349,7 +373,8 @@ export const wantedPrune = Effect.gen(function* () {
   const sql = yield* SqlClient;
   const nowMillis = yield* Clock.currentTimeMillis;
   const cutoff = cutoffAt(nowMillis);
-  const filter = rawCaptureFilter(sql, cutoff);
+  // A possibly cited proof due by age also warrants a job to check its publication.
+  const filter = rawCaptureFilter(sql, cutoff, []);
   const [due] = yield* sql<{
     hash: string;
   }>`SELECT hash FROM blobs
