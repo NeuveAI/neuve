@@ -1,4 +1,5 @@
 import { Effect } from "effect";
+import type { CycleCondition } from "@neuve/records-schema";
 import { estimateTokens } from "./budget.ts";
 import { doneWhenItems, outOfScopeItems } from "./checklist.ts";
 import {
@@ -72,9 +73,10 @@ export const commitsByPath = (
     },
   );
 
+export type FrameLine = Pick<CycleCondition, "text" | "sourceRef">;
 export type FrameLists = {
-  conditions?: readonly string[] | undefined;
-  outOfScope?: readonly string[] | undefined;
+  conditions?: readonly FrameLine[] | undefined;
+  outOfScope?: readonly FrameLine[] | undefined;
 };
 
 /** Only a heading and a complete list already printed in this order can be replaced by a reference. */
@@ -89,7 +91,7 @@ const suppliedList = (text: string, lists: FrameLists) => {
     const items = read(text);
     if (
       items.length === rows.length &&
-      items.every((item, i) => item.text === rows[i])
+      items.every((item, i) => item.text === rows[i]?.text)
     )
       return label;
   }

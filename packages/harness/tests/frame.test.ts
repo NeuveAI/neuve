@@ -323,12 +323,16 @@ test("Frame shows an identical plain list once, retaining mixed and reordered se
       }
       const range = { ...view(), snapshot: { ...snapshot, sources } };
       const lookup = lookupContext(ctx, range);
-      const conditions = ["Save drafts", "Keep history"];
+      const { conditions, outOfScope } = stated(
+        ctx.cycleId,
+        ["Save drafts", "Keep history"],
+        "Uploads",
+      );
       const task = yield* frameTask({
         ctx: lookup,
         candidates: [],
         conditions,
-        outOfScope: ["Uploads"],
+        outOfScope,
       });
       expect(task.text.match(/Save drafts/g)).toHaveLength(2);
       expect(task.text.match(/Uploads/g)).toHaveLength(1);
@@ -371,6 +375,87 @@ const stated = (
   omitted: { conditions: 0, outOfScope: 0 },
   attached: [],
   offered: [],
+});
+
+// A carried list may be the only evidence of which work was assigned.
+test("Frame keeps carried conditions and exclusions under their own headings and files", async () => {
+  const store = storeFixture("frame-carried-");
+  await store.run(
+    Effect.gen(function* () {
+      const ctx = yield* store.ctx();
+      const range = view();
+      const commit = {
+        oid: range.head.commit,
+        subject: "Local saves only",
+        body: "",
+      };
+      const held = stated(
+        "earlier",
+        ["Keep drafts", "Keep history", "Discard drafts"],
+        "Upload drafts",
+      );
+      const ref = (section: string, path = "/private/local.md") => ({
+        section,
+        path,
+        sectionId: null,
+      });
+      const step = (recorded: ReviewConditions) =>
+        frameStep(
+          ctx,
+          "precomputed",
+          { ...range, commits: [commit] },
+          [],
+          recorded,
+        );
+      const request = (
+        first: string,
+        last: string,
+        exclusion: string,
+        other?: string,
+      ) =>
+        step({
+          ...held,
+          conditions: held.conditions.map((row, i) => ({
+            ...row,
+            sourceRef: i < 2 ? ref(first) : ref(last, other),
+          })),
+          outOfScope: [
+            { ...held.outOfScope[0]!, sourceRef: ref(exclusion, other) },
+          ],
+        });
+      for (const [first, last] of [
+        ["local", "hosted"],
+        ["hosted", "local"],
+      ]) {
+        const { spec } = yield* request(
+          `Acceptance for ${first}`,
+          `Acceptance for ${last}`,
+          `Out of scope for ${first}`,
+        );
+        expect(spec.task).toContain(
+          `[Acceptance for ${first}]\n1 Keep drafts\n2 Keep history\n[Acceptance for ${last}]\n3 Discard drafts`,
+        );
+        expect(spec.task).toContain(
+          `[Out of scope for ${first}]\nUpload drafts`,
+        );
+      }
+      const plain = (other?: string) =>
+        request("Done when", "Done when", "Out of scope", other);
+      expect((yield* plain()).spec.task).toBe((yield* step(held)).spec.task);
+      const { spec } = yield* plain("/private/hosted.md");
+      expect(spec.task).toContain("local.md · Done when]\n1 Keep drafts");
+      expect(spec.task).toContain("hosted.md · Done when]\n3 Discard drafts");
+      expect(spec.task).toContain("hosted.md · Out of scope]\nUpload drafts");
+      expect(spec.task).not.toContain("/private/");
+      const sameName = yield* plain("/other/local.md");
+      expect(sameName.spec.task).toContain(
+        "[File 2 · local.md · Done when]\n1 Keep drafts",
+      );
+      expect(sameName.spec.task).toContain(
+        "[File 1 · local.md · Done when]\n3 Discard drafts",
+      );
+    }),
+  );
 });
 
 // The same Git blob can be a named plan or a passing reference. A carried list must

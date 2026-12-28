@@ -1,3 +1,4 @@
+import { win32 } from "node:path";
 import { Effect } from "effect";
 import { z } from "zod";
 import {
@@ -7,7 +8,8 @@ import {
 import { estimateTokens } from "./budget.ts";
 import { dataBlock, type LookupContext } from "./lookups.ts";
 import { Stratum, type ScopeSnapshot } from "./scope.ts";
-import { type FrameLists, scopeBlock } from "./scope-text.ts";
+import { type FrameLine, type FrameLists, scopeBlock } from "./scope-text.ts";
+import { oneLine } from "./readings/reading.ts";
 import type { ChangeMap } from "./review-map.ts";
 
 export const FRAME_PROMPT_VERSION = 7;
@@ -323,6 +325,30 @@ export const recordedRows = (
     };
   });
 
+/** A carried list can be the only copy of the plan. Keep its headings with the lines they qualify. */
+const statedList = (
+  rows: readonly FrameLine[],
+  kind: "conditions" | "out-of-scope",
+  paths: readonly string[],
+) => {
+  const numbered = kind === "conditions";
+  const standard = numbered ? "Done when" : "Out of scope";
+  let previous = standard;
+  const lines: string[] = [];
+  for (const [i, { text, sourceRef }] of rows.entries()) {
+    const heading = sourceRef?.section ?? standard;
+    const path = sourceRef?.path;
+    const label =
+      paths.length > 1 && path
+        ? `File ${paths.indexOf(path) + 1} · ${win32.isAbsolute(path) ? win32.basename(path) : path} · ${heading}`
+        : heading;
+    if (label !== previous) lines.push(`[${oneLine(label)}]`);
+    previous = label;
+    lines.push(numbered ? `${i + 1} ${text}` : text);
+  }
+  return dataBlock(kind, {}, lines.join("\n"));
+};
+
 export const frameTask = (
   o: FrameLists & {
     ctx: LookupContext;
@@ -415,6 +441,13 @@ export const frameTask = (
         break;
       lines.push(line);
     }
+    const paths = [
+      ...new Set(
+        [...(o.conditions ?? []), ...(o.outOfScope ?? [])].flatMap(
+          ({ sourceRef }) => (sourceRef ? [sourceRef.path] : []),
+        ),
+      ),
+    ].sort();
     const text = [
       `Range ${ctx.manifest.range.baseOid}..${ctx.manifest.range.headOid}`,
       o.conditions === undefined
@@ -426,15 +459,9 @@ export const frameTask = (
               .map((c) => `${c.id} [${c.sectionId}] ${c.text}`)
               .join("\n"),
           )
-        : dataBlock(
-            "conditions",
-            {},
-            o.conditions
-              .map((text, index) => `${index + 1} ${text}`)
-              .join("\n"),
-          ),
+        : statedList(o.conditions, "conditions", paths),
       ...(o.outOfScope?.length
-        ? [dataBlock("out-of-scope", {}, o.outOfScope.join("\n"))]
+        ? [statedList(o.outOfScope, "out-of-scope", paths)]
         : []),
       ...(o.conditions === undefined && (o.earlier ?? []).length > 0
         ? [

@@ -88,8 +88,8 @@ export const frameStep = (
     const task = yield* frameTask({
       ctx: lookups,
       candidates,
-      conditions: atOpening ? held.map((row) => row.text) : undefined,
-      outOfScope: recorded?.outOfScope.map((row) => row.text),
+      conditions: atOpening ? held : undefined,
+      outOfScope: recorded?.outOfScope,
       earlier,
     });
     const checks = {
