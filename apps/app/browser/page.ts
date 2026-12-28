@@ -271,10 +271,10 @@ export class Page {
 
 	/** Presses a point, in the frame with `session` when one is given. The press is over once that frame goes away, answered or not. */
 	async pressAt(x: number, y: number, button = "left", session?: string): Promise<void> {
-		await this.moveTo(x, y);
 		const gone = new Promise<void>((done) => {
 			if (session !== undefined) this.tab.on("Target.detachedFromTarget", ({ sessionId }) => sessionId === session && done());
 		});
+		await Promise.race([this.moveTo(x, y), gone]);
 		for (const type of ["mousePressed", "mouseReleased"] as const) await Promise.race([this.mouse(type, x, y, button), gone]);
 	}
 
