@@ -6,7 +6,13 @@ import { join } from "node:path";
 import { Effect, Exit } from "effect";
 import * as TestClock from "effect/testing/TestClock";
 import { SqlClient } from "effect/sql/SqlClient";
-import { Blobs, ByteStorage, Log, storeLocationIn } from "@neuve/records-core";
+import {
+  Blobs,
+  ByteStorage,
+  Log,
+  Retention,
+  storeLocationIn,
+} from "@neuve/records-core";
 import {
   auditCapture,
   CaptureRecords,
@@ -49,7 +55,7 @@ const fixture = () => {
     journal.close();
     return journal.directory;
   };
-  const legacy = async (runId: string, padding = 0) => {
+  const legacy = async (runId: string, padding = 0, at = Date.now()) => {
     const journal = source(runId);
     // A current filing would protect the same files from the legacy prune below.
     const snapshot = await exportSnapshot({
@@ -67,6 +73,7 @@ const fixture = () => {
     const blob = value(
       await run(
         Effect.gen(function* () {
+          yield* TestClock.setTime(at);
           const blobs = yield* Blobs.BlobStore;
           for (const file of manifest.files)
             yield* blobs.put({
@@ -79,7 +86,7 @@ const fixture = () => {
             mediaType: DUMP_MEDIA_TYPE,
             retention: "raw-capture",
           });
-        }),
+        }).pipe(Effect.provide(TestClock.layer())),
       ),
     );
     return { manifest, manifestBytes, files, hash: blob.blob.hash };
@@ -105,10 +112,13 @@ const fixture = () => {
       await run(
         Effect.gen(function* () {
           yield* TestClock.setTime(cutoff + 30 * 86400000);
-          return yield* (yield* Blobs.BlobStore).prune({
+          const preview = yield* Retention.plan;
+          const removed = yield* (yield* Blobs.BlobStore).prune({
             cutoff: new Date(cutoff).toISOString(),
             limit: 128,
           });
+          expect(removed).toHaveLength(preview.due.blobs);
+          return removed;
         }).pipe(Effect.provide(TestClock.layer())),
       ),
     );
@@ -198,6 +208,14 @@ test.each(["filed", "unfiled"])(
       }
       const removed = await expire(Date.now() + 1);
       expect(removed.some((row) => row.hash === old.hash)).toBe(true);
+      // A physical tombstone still has a public pruning date before any byte is reused.
+      if (state === "filed") {
+        const denied = await review("export-dump", ...args, "--root", root);
+        expect(denied.code).toBe(1);
+        expect(denied.err.trim()).toMatch(
+          /^neuve: raw capture pruned on [0-9TZ:.+-]+$/,
+        );
+      }
       const journal = source("fresh");
       const objects = join(journal, "objects");
       mkdirSync(objects, { recursive: true });
@@ -318,7 +336,7 @@ test.each(["missing", "changed"])(
 
 // The daily sweep also expires legacy sources that have no filing event until their first audit.
 test("a retained legacy manifest expires before its first repair", async () => {
-  const { JobQueue, Retention } = await import("@neuve/records-core");
+  const { JobQueue } = await import("@neuve/records-core");
   const { root, run, source, legacy, audit } = fixture();
   try {
     const old = await legacy("older");
@@ -407,26 +425,50 @@ test("rechecking an older legacy certificate preserves all shared files", async 
 }, 120000);
 
 // A read-only audit can precede a legacy source's first filing by an entire cleanup.
-test("a legacy source awaiting its first repair retains its shared files", async () => {
-  const { root, run, legacy, audit, expire } = fixture();
-  try {
-    const older = await legacy("older");
-    const cutoff = Date.now();
-    const current = await legacy("current");
-    const args = ["--capture", current.hash];
-    expect((await audit(...args)).results).toContainEqual(
-      expect.objectContaining({ observed: "clean", repaired: false }),
-    );
-    expect((await expire(cutoff)).some((row) => row.hash === older.hash)).toBe(
-      true,
-    );
-    expect((await audit(...args, "--repair")).results).toContainEqual(
-      expect.objectContaining({ observed: "clean", repaired: true }),
-    );
-    expect(value(await run(readCapturedDump(current.hash))).run.runId).toBe(
-      "current",
-    );
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-}, 120000);
+test.each([
+  "original",
+  "restored before the first event",
+  "restored after an earlier filing",
+])(
+  "a legacy source awaiting its first repair retains shared files (%s)",
+  async (history) => {
+    const { root, run, legacy, audit, expire } = fixture();
+    try {
+      const day = 86400000;
+      const start = Date.now() - 64 * day;
+      // A previous cleanup can have removed the same files before either live source existed.
+      if (history !== "original") {
+        const first = await legacy("first", 0, start);
+        if (history === "restored after an earlier filing")
+          expect(
+            (await audit("--capture", first.hash, "--repair")).results,
+          ).toContainEqual(
+            expect.objectContaining({ observed: "clean", repaired: true }),
+          );
+        expect(
+          (await expire(start + day)).some((row) => row.hash === first.hash),
+        ).toBe(true);
+      }
+      const older = await legacy("older", 0, start + 32 * day);
+      const cutoff = start + 34 * day;
+      const current = await legacy("current", 0, start + 39 * day);
+      const args = ["--capture", current.hash];
+      expect((await audit(...args)).results).toContainEqual(
+        expect.objectContaining({ observed: "clean", repaired: false }),
+      );
+      const removed = await expire(cutoff);
+      expect(removed.some((row) => row.hash === older.hash)).toBe(true);
+      for (const file of current.manifest.files)
+        expect(removed.some((row) => row.hash === file.sha256)).toBe(false);
+      expect((await audit(...args, "--repair")).results).toContainEqual(
+        expect.objectContaining({ observed: "clean", repaired: true }),
+      );
+      expect(value(await run(readCapturedDump(current.hash))).run.runId).toBe(
+        "current",
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+  120000,
+);

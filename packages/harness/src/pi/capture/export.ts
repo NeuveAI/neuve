@@ -580,24 +580,23 @@ const readCapturedFiles = (
     return { source, manifest, manifestBytes, files };
   });
 
-/** Reads a restricted capture back from Records by its manifest's hash; a pruned one is refused by name. */
-export const readCapturedDump = (
+const readCleanDump = (
   capture: string,
   limits: DumpLimits = DEFAULT_LIMITS,
   budget?: InspectionBudget,
 ) =>
   Effect.gen(function* () {
     const mark = yield* CaptureRecords.scanStatus(capture);
+    if (mark.status === "pruned")
+      return yield* new RawCapturePruned({ reason: mark.reason });
     if (mark.status !== "clean")
       return yield* Effect.fail(
         new DumpRefused({
           capture,
           reason:
-            mark.status === "pruned"
-              ? `${mark.reason}; export refused`
-              : mark.status === "refused"
-                ? (mark.reason ?? "capture scan refused; export refused")
-                : "capture scan has not passed; export refused",
+            mark.status === "refused"
+              ? (mark.reason ?? "capture scan refused; export refused")
+              : "capture scan has not passed; export refused",
         }),
       );
     const held = yield* readCapturedFiles(mark.capture, limits);
@@ -623,6 +622,20 @@ export const readCapturedDump = (
       catch: asRejection(held.source),
     });
   });
+
+/** Reads a restricted capture back from Records by its manifest's hash; a pruned one is refused by name. */
+export const readCapturedDump = (
+  capture: string,
+  limits: DumpLimits = DEFAULT_LIMITS,
+  budget?: InspectionBudget,
+) =>
+  readCleanDump(capture, limits, budget).pipe(
+    Effect.catchTag("RawCapturePruned", (error) =>
+      Effect.fail(
+        new DumpRefused({ capture, reason: `${error.reason}; export refused` }),
+      ),
+    ),
+  );
 
 /** Reads a dataset folder back: every file checked against its size and hash, then its schema. */
 export const readSessionDump = (
@@ -993,7 +1006,8 @@ export interface ExportOptions extends FileInput {
  */
 export const exportCapturedDump = (options: ExportOptions) =>
   Effect.gen(function* () {
-    const restored = yield* readCapturedDump(options.capture, options.limits);
+    // The CLI presents the original, public pruning reason on its own.
+    const restored = yield* readCleanDump(options.capture, options.limits);
     const mark = yield* CaptureRecords.scanStatus(options.capture);
     if (mark.status !== "clean")
       return yield* Effect.fail(

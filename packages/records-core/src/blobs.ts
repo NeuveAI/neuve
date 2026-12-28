@@ -337,6 +337,12 @@ export const captureInventoryParts = (
         );
         if (held?._tag !== "Present") return;
         const body = new TextDecoder().decode(held.bytes);
+        // Before the first filing only the manifest must be original. A file may already
+        // have been stored again for another capture when the manifest was written.
+        const live =
+          seq === 0
+            ? sql`b.restored_after_seq=0 AND p.captured_at<=b.captured_at`
+            : sql`b.restored_after_seq<${seq} AND p.restored_after_seq<${seq} AND d.restored_after_seq<${seq}`;
         const parts = sql<{ partHash: string }>`WITH dump AS (
           SELECT text AS manifest FROM (SELECT ${body} AS text) WHERE json_valid(text)
         ), inventory AS (
@@ -353,8 +359,7 @@ export const captureInventoryParts = (
           JOIN blobs b ON b.hash=${source} AND b.pruned_at IS NULL AND b.captured_at>=${cutoff}
           JOIN blobs d ON d.hash=${record} AND d.pruned_at IS NULL
         WHERE p.pruned_at IS NULL AND p.hash<>b.hash
-          AND (${seq} = 0 AND b.restored_after_seq=0 AND p.restored_after_seq=0
-            OR ${seq}>0 AND b.restored_after_seq<${seq} AND p.restored_after_seq<${seq} AND d.restored_after_seq<${seq})
+          AND ${live}
           AND NOT EXISTS (SELECT 1 FROM raw_capture_parts WHERE capture_hash=b.hash AND part_hash=p.hash)`;
         const current = Effect.gen(function* () {
           if (markId === null) return true;
