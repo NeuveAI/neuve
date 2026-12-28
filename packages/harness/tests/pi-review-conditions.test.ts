@@ -1299,25 +1299,47 @@ test("a named plan keeps the published section of long lines and their exact pre
   const where = join(directory, "named");
   const cycleId = mintUlid();
   const prefix = "Greet ".padEnd(400, "a");
-  const plan = [
-    "# Greetings",
-    "## Acceptance for local work",
-    ...STATED.slice(1, 6).map((text) => `- ${text}`),
-    `- ${prefix} except in guest mode.`,
-    "## Acceptance for hosted work",
-    `- ${prefix}`,
-  ].join("\n");
+  const plan = (local: string, hosted: string) =>
+    [
+      "# Greetings",
+      "## Acceptance for local work",
+      ...[local, ...STATED.slice(2, 6)].map((text) => `- ${text}`),
+      `- ${prefix} except in guest mode.`,
+      "## Acceptance for hosted work",
+      `- ${hosted}`,
+    ].join("\n");
+  const answer = answerer({
+    frame: {
+      goal: "Greet the caller by name",
+      stratum: "plan-or-ticket-at-base",
+      sourceIds: ["S1"],
+      selected: [1, 2, 3, 4, 7],
+      outside: [6],
+    },
+    linked: ["D1", "D2", "D3", "D4", "D5"],
+    assessment: greetingAssessment,
+    rows: () =>
+      ["D1", "D2", "D3", "D4", "D5"].map((row) => ({
+        row,
+        reading: "",
+        status: "no-evidence",
+        cites: [],
+      })),
+  });
   let ids: readonly string[] = [];
   const result = await runReview({
     directory: where,
-    base,
+    base: { ...base, "plan.md": plan(prefix, STATED[1]!) },
     head,
     cycleId,
-    message: "Greet the caller by name",
+    message: "Greet the caller by name per plan.md",
     configure: async (input) => {
       const records = input.records as unknown as Records;
       const run = runIn(records);
-      writeFileSync(join(input.repository, "plan.md"), plan);
+      writeFileSync(
+        join(input.repository, "plan.md"),
+        plan(STATED[1]!, prefix),
+      );
       const read = await run(
         ReviewScope.readLocalScope(input.repository, input.baseOid, [
           "plan.md",
@@ -1351,31 +1373,41 @@ test("a named plan keeps the published section of long lines and their exact pre
       );
       return input.config;
     },
-    answer: answerer({
-      frame: {
-        goal: "Greet the caller by name",
-        stratum: "plan-or-ticket-at-base",
-        sourceIds: ["S1"],
-        selected: [1, 2, 3, 4, 7],
-        outside: [6],
-      },
-      linked: ["D1", "D2", "D3", "D4", "D5"],
-      assessment: greetingAssessment,
-      rows: () =>
-        ["D1", "D2", "D3", "D4", "D5"].map((row) => ({
-          row,
-          reading: "",
-          status: "no-evidence",
-          cites: [],
-        })),
-    }),
+    answer,
   });
   const rows = await publishedRows(result);
   expect(
-    rows.filter((row) => row["row"] === "D3" || row["row"] === "D5"),
+    rows.filter((row) => ["D1", "D3", "D5"].includes(String(row["row"]))),
   ).toMatchObject([
+    { conditionId: ids[0], text: STATED[1], sectionId: "S1.2" },
     { conditionId: ids[2], text: LONG, sectionId: "S1.2" },
     { conditionId: ids[6], text: prefix, sectionId: "S1.3" },
+  ]);
+
+  // A later review sees the Git copy mentioned in the commit. It assigns two lines
+  // to opposite sections, while the other cited requirement still matches.
+  const next = mintUlid();
+  const carried = await runReview({
+    directory: where,
+    session: "carried.sqlite",
+    cycleId: next,
+    base,
+    head,
+    range: result.manifest.range,
+    message: "Greet the caller by name per plan.md",
+    configure: async (input) => {
+      await openOnBranch(input.records as unknown as Records, next, input, []);
+      return input.config;
+    },
+    answer,
+  });
+  const held = await publishedRows(carried);
+  expect(
+    held.filter((row) => ["D1", "D3", "D5"].includes(String(row["row"]))),
+  ).toMatchObject([
+    { conditionId: ids[0], text: STATED[1], sectionId: null },
+    { conditionId: ids[2], text: LONG, sectionId: "S1.2" },
+    { conditionId: ids[6], text: prefix, sectionId: null },
   ]);
 }, 120_000);
 

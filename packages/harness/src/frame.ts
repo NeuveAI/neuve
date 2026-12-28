@@ -292,7 +292,7 @@ export const selectionProblems = (
 
 /**
  * Frame's rows for a cycle's recorded conditions, in their recorded order: each with the section
- * and candidate its wording has in this review's scope, when it has one.
+ * and candidate its wording has under the recorded heading in this review's scope, when it has one.
  */
 export const recordedRows = (
   conditions: ReadonlyArray<CycleCondition>,
@@ -307,21 +307,32 @@ export const recordedRows = (
         ref !== null &&
         (s.ref.path ?? s.title) === ref.path,
     );
-    const candidate = checks.candidates.find(
+    const matches = checks.candidates.filter(
       (c) =>
         c.text === condition.text && sources.some((s) => s.id === c.sourceId),
     );
-    const sectionId = candidate?.sectionId ?? ref?.sectionId ?? null;
-    const known =
-      sectionId !== null &&
+    const listed = (sectionId: string, sourceId?: string) =>
       (checks.sections?.has(sectionId) ?? true) &&
-      sources.some((source) =>
-        source.sections.some((section) => section.id === sectionId),
+      sources.some(
+        (source) =>
+          (sourceId === undefined || source.id === sourceId) &&
+          source.sections.some(
+            (section) =>
+              section.id === sectionId &&
+              (ref?.section === null
+                ? ref.sectionId === sectionId
+                : section.title === ref?.section),
+          ),
       );
+    const candidate = matches.find((c) => listed(c.sectionId, c.sourceId));
+    const fallback =
+      matches.length === 0 && ref?.sectionId && listed(ref.sectionId)
+        ? ref.sectionId
+        : null;
     return {
       text: condition.text,
-      candidateId: known ? (candidate?.id ?? null) : null,
-      sectionId: known ? sectionId : null,
+      candidateId: candidate?.id ?? null,
+      sectionId: candidate?.sectionId ?? fallback,
     };
   });
 

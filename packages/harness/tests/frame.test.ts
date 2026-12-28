@@ -7,6 +7,7 @@ import {
   fallbackFrame,
   frameProblems,
   frameTask,
+  recordedRows,
   repairFrame,
   type FrameSubmission,
 } from "../src/frame.ts";
@@ -375,6 +376,66 @@ const stated = (
   omitted: { conditions: 0, outOfScope: 0 },
   attached: [],
   offered: [],
+});
+
+// A section ID alone cannot certify a heading when the same file is rediscovered.
+test("a recorded citation keeps its heading across duplicate candidates and section fallback", async () => {
+  const plan = {
+    ...source("S1", "plan-or-ticket-at-base"),
+    sections: sectionsOf(
+      "S1",
+      "## Acceptance for hosted\n- Save drafts\n## Acceptance for local\n- Save drafts",
+    ),
+  };
+  const current = { ...snapshot, sources: [plan] };
+  const held = stated("earlier", ["Save drafts"], "Upload");
+  const row = {
+    ...held.conditions[0]!,
+    sourceRef: {
+      path: "S1.md",
+      section: "Acceptance for local",
+      sectionId: "S1.2",
+    },
+  };
+  const choices = plan.sections.map((entry, i) => ({
+    id: `O${i + 1}`,
+    sourceId: plan.id,
+    sectionId: entry.id,
+    text: row.text,
+  }));
+  const resolve = (sectionId: string | null, candidates = choices) =>
+    recordedRows([{ ...row, sourceRef: { ...row.sourceRef, sectionId } }], {
+      snapshot: current,
+      candidates,
+    })[0];
+  expect(resolve(null)).toMatchObject({ candidateId: "O2", sectionId: "S1.2" });
+  const empty = { candidateId: null, sectionId: null, text: row.text };
+  expect(resolve("S1.2", choices.slice(0, 1))).toEqual(empty);
+  expect(resolve("S1.2", [])).toMatchObject({
+    candidateId: null,
+    sectionId: "S1.2",
+  });
+  expect(resolve("S1.1", [])).toEqual(empty);
+  expect(resolve("S1.3", [])).toEqual(empty);
+
+  // The selector sees the same text. Its stored answer also holds the resolved citation.
+  const store = storeFixture("frame-citation-");
+  await store.run(
+    Effect.gen(function* () {
+      const ctx = yield* store.ctx();
+      const range = { ...view(), snapshot: current };
+      const key = (items: typeof choices) =>
+        frameStep(ctx, "precomputed", range, items, {
+          ...held,
+          conditions: [row],
+        });
+      const bound = yield* key(choices);
+      const moved = yield* key(choices.slice(0, 1));
+      expect(bound.spec.task).toBe(moved.spec.task);
+      expect(bound.inputs).not.toEqual(moved.inputs);
+      expect((yield* key(choices)).inputs).toEqual(bound.inputs);
+    }),
+  );
 });
 
 // A carried list may be the only evidence of which work was assigned.

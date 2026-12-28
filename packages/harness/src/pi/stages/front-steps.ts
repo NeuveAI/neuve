@@ -107,6 +107,14 @@ export const frameStep = (
       sections: new Set(task.sectionIds),
     };
     const rows = recordedRows(held, checks);
+    // Recorded wording alone can survive a move to the wrong section. Include the
+    // resolved citation, even an empty one, where this review has a reference to bind.
+    const conditionInputs = held.map((row, i) =>
+      row.sourceRef &&
+      (row.sourceRef.sectionId || candidates.some((c) => c.text === row.text))
+        ? [row, rows[i]!.candidateId, rows[i]!.sectionId]
+        : row,
+    );
     const fallback = (): Frame => {
       if (atOpening)
         return composeFrame(
@@ -145,7 +153,9 @@ export const frameStep = (
         // Precompute's key holds no leads retriever, so it is Frame's basis as it stands.
         precompute: `computation:${precompute}`,
         task: sha256Hex(task.text),
-        ...(atOpening ? { conditions: sha256Hex(JSON.stringify(held)) } : {}),
+        ...(atOpening
+          ? { conditions: sha256Hex(JSON.stringify(conditionInputs)) }
+          : {}),
         ...(view.scopeRefresh === undefined
           ? {}
           : { scope: `computation:${view.scopeRefresh}` }),
