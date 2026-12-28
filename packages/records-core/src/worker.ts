@@ -1122,6 +1122,9 @@ export const run = (options: WorkerOptions) =>
           until:
             (yield* Clock.currentTimeMillis) + Duration.toMillis(HOLD_RECHECK),
         });
+        // Admission leaves the slot free. Sleeping per denied job can let older holds expire
+        // before the next runnable job is reached. Handler completion already wakes the loop.
+        if (phase === "admission") yield* Queue.offer(wake, undefined);
         if (prior?.phase === phase && prior.reason === hold.reason) return;
         jobChanged(path, job.seq, true);
         yield* Effect.logInfo(

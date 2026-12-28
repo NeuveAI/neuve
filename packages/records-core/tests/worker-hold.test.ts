@@ -42,6 +42,7 @@ const runWorker = (
   location: ReturnType<typeof freshLocation>,
   options: Pick<Worker.WorkerOptions, "handlers" | "admit">,
   keys: ReadonlyArray<string> = ["r1"],
+  interval: "short" | "default" = "short",
 ) =>
   Effect.runPromise(
     Effect.andThen(
@@ -53,13 +54,18 @@ const runWorker = (
           jobs.push(
             (yield* queue.enqueue({ kind: "review.run", dedupeKey })).job,
           );
+        if (options.handlers?.["worker.probe"])
+          jobs.push(
+            (yield* queue.enqueue({ kind: "worker.probe", dedupeKey: "probe" }))
+              .job,
+          );
         // The final attempt count alone hides a claim and release while admission was denied.
         const sql = yield* SqlClient;
         yield* sql`CREATE TEMP TABLE transitions (seq INTEGER, state TEXT)`;
         yield* sql`CREATE TEMP TRIGGER observe_job AFTER UPDATE OF state ON jobs
           BEGIN INSERT INTO transitions VALUES (new.job_seq, new.state); END`;
         let holds: Worker.WorkerStatusReply["holds"];
-        const exit = yield* Worker.run({
+        const worker = Worker.run({
           eachTurn: Effect.gen(function* () {
             if (holds?.length) return;
             const { reach } = yield* Worker.reachStoreWorker(
@@ -72,8 +78,11 @@ const runWorker = (
           location,
           ...options,
           idleTimeout: "300 millis",
-          pollInterval: "50 millis",
+          ...(interval === "short" ? { pollInterval: "50 millis" } : {}),
         });
+        const exit = yield* interval === "default"
+          ? worker.pipe(Effect.timeout("8 seconds"))
+          : worker;
         const all = new Map<string, JobQueue.Job>();
         for (const job of jobs)
           all.set(
@@ -166,6 +175,42 @@ test.skipIf(!canBind)("a held job leaves the other jobs runnable", async () => {
   expect(all.get("r2")?.state).toBe("completed");
   expect(all.get("r3")?.state).toBe("completed");
 });
+
+// With one second between candidates, the first hold expires before the 31st review is considered.
+test.skipIf(!canBind)(
+  "a free slot reaches a runnable review behind 30 holds before the first recheck",
+  async () => {
+    const keys = Array.from({ length: 30 }, (_, index) => `held-${index}`);
+    const checked: string[] = [];
+    const ran: string[] = [];
+    const run: Worker.JobHandler = (job) =>
+      Effect.sync(() => ran.push(job.dedupeKey));
+    const { exit, all, changes } = await runWorker(
+      freshLocation(),
+      {
+        handlers: { "review.run": run, "worker.probe": run },
+        admit: (job) =>
+          Effect.sync(() => {
+            checked.push(job.dedupeKey);
+            return !keys.includes(job.dedupeKey);
+          }),
+      },
+      [...keys, "ready"],
+      "default",
+    );
+    expect(exit.reason).toBe("idle");
+    expect(checked.filter((key) => key !== "probe")).toEqual([
+      ...keys,
+      "ready",
+    ]);
+    expect(ran).toEqual(["probe", "ready"]);
+    expect(changes).toHaveLength(4);
+    for (const key of keys)
+      expect(all.get(key)).toMatchObject({ state: "waiting", attempts: 0 });
+    expect(all.get("ready")).toMatchObject({ state: "completed", attempts: 1 });
+  },
+  10000,
+);
 
 // Why: a review reads its whole cycle. A worker whose build does not know every kind in that
 // cycle would review it with events missing, so it must leave the job waiting for a newer build,
