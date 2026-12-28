@@ -166,7 +166,7 @@ export type QueueError =
 
 /**
  * The job queue over the Records `jobs` table. Callers see only this service, so a
- * shared or hosted setup can put `PersistedQueue` or BullMQ behind it. Every operation is one write
+ * shared or hosted setup can put `PersistedQueue` or BullMQ behind it. Every mutation is one write
  * transaction (`BEGIN IMMEDIATE`). There is no lock, lease or visibility timeout: only the singleton
  * worker takes jobs, so a job is active exactly while that worker runs it, and a job left active
  * by a dead worker is recovered by `recoverStalled` when the next worker starts.
@@ -180,17 +180,24 @@ export class JobQueue extends Context.Service<
       EnqueueResult,
       QueueError | InvalidJobPayload | JobHeldByNewerBuild
     >;
+    /** The next waiting job, without starting an attempt. Admission runs outside the write. */
+    readonly candidate: (
+      kinds: ReadonlyArray<JobKind>,
+      except: ReadonlyArray<number>,
+    ) => Effect.Effect<Option.Option<Job>, QueueError>;
     /**
      * Makes due delayed jobs waiting, then moves the most urgent waiting job of `kinds` to active:
      * the lowest `JOB_POLICIES` priority first, then oldest or newest first as the kind's order says.
      * The worker asks once per slot, with that slot's kinds. Jobs in `except` are passed
      * over: the worker holds them while what they need is missing.
-     * A failed `beforeClaim` leaves the selected job untouched.
+     * A failed `beforeClaim` leaves the selected job untouched. With an admitted sequence, a
+     * drop or a change of priority during admission leaves the new front for the next turn.
      */
     readonly take: <E = never>(
       kinds: ReadonlyArray<JobKind>,
       except?: ReadonlyArray<number>,
       beforeClaim?: Effect.Effect<void, E>,
+      admitted?: number,
     ) => Effect.Effect<Option.Option<Job>, QueueError | E>;
     /**
      * Records the outcome of attempt `attempt`, the `attempts` value `take` returned. Each outcome
@@ -489,7 +496,10 @@ export const LocalJobPublication = Context.Reference<
 });
 
 /** Drain only on a worker event. Pushes are idempotent if the delivery transaction rolls back. */
-export const deliverJobNotices = (path: string) =>
+export const deliverJobNotices = (
+  path: string,
+  onTerminal?: (seq: number) => void,
+) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
     // Linux can report the WAL write before its writer publishes the commit in shared memory.
@@ -506,7 +516,10 @@ export const deliverJobNotices = (path: string) =>
               const notices = yield* sql<{
                 jobSeq: number;
               }>`SELECT job_seq FROM job_notices`;
-              for (const notice of notices) jobChanged(path, notice.jobSeq);
+              for (const notice of notices) {
+                onTerminal?.(notice.jobSeq);
+                jobChanged(path, notice.jobSeq);
+              }
               if (notices.length > 0) yield* sql`DELETE FROM job_notices`;
               return notices.length;
             }),
@@ -714,33 +727,69 @@ export const layer = Layer.effect(
         );
       });
 
+    const promoteDue = (
+      at: string,
+    ) => sql`UPDATE jobs SET state = 'waiting', run_at = NULL
+      WHERE state = 'delayed' AND run_at <= ${at} AND ${sql.in("kind", KNOWN_JOB_KINDS)}`;
+
+    const nextWaiting = (
+      kinds: ReadonlyArray<JobKind>,
+      except: ReadonlyArray<number>,
+      at: string,
+    ) =>
+      Effect.gen(function* () {
+        const order = takeOrder(kinds);
+        const [next] = yield* sql.unsafe<{ jobSeq: number; state: string }>(
+          `SELECT job_seq, state FROM jobs WHERE (state = 'waiting' OR (state = 'delayed' AND run_at <= ?))
+          AND kind IN (${order.kinds})${except.length === 0 ? "" : ` AND job_seq NOT IN (${except.map(() => "?").join(", ")})`}
+          ORDER BY ${order.by} LIMIT 1`,
+          [
+            at,
+            ...order.params.slice(0, kinds.length),
+            ...except,
+            ...order.params.slice(kinds.length),
+          ],
+        );
+        return next;
+      });
+
+    const candidate = (
+      kinds: ReadonlyArray<JobKind>,
+      except: ReadonlyArray<number>,
+    ) =>
+      Effect.gen(function* () {
+        if (kinds.length === 0) return Option.none<Job>();
+        yield* assertCompatible;
+        const at = yield* nowIso;
+        const next = yield* nextWaiting(kinds, except, at);
+        if (next === undefined) return Option.none<Job>();
+        if (next.state === "delayed") yield* write(promoteDue(at));
+        const job = yield* read(next.jobSeq);
+        return Option.filter(job, (job) => job.state === "waiting");
+      });
+
     const take = <E = never>(
       kinds: ReadonlyArray<JobKind>,
       except: ReadonlyArray<number> = [],
       beforeClaim: Effect.Effect<void, E> = Effect.void,
+      admitted?: number,
     ) =>
       Effect.gen(function* () {
         if (kinds.length === 0) return Option.none<Job>();
         const at = yield* nowIso;
         return yield* write(
           Effect.gen(function* () {
-            yield* sql`UPDATE jobs SET state = 'waiting', run_at = NULL
-              WHERE state = 'delayed' AND run_at <= ${at} AND ${sql.in("kind", KNOWN_JOB_KINDS)}`;
-            const order = takeOrder(kinds);
-            const [next] = (yield* sql.unsafe(
-              `SELECT job_seq FROM jobs WHERE state = 'waiting' AND kind IN (${order.kinds})${except.length === 0 ? "" : ` AND job_seq NOT IN (${except.map(() => "?").join(", ")})`}
-                ORDER BY ${order.by} LIMIT 1`,
-              [
-                ...order.params.slice(0, kinds.length),
-                ...except,
-                ...order.params.slice(kinds.length),
-              ],
-            )) as ReadonlyArray<{ jobSeq: number }>;
-            if (next === undefined) return Option.none<Job>();
+            yield* promoteDue(at);
+            const seq = (yield* nextWaiting(kinds, except, at))?.jobSeq;
+            if (
+              seq === undefined ||
+              (admitted !== undefined && seq !== admitted)
+            )
+              return Option.none<Job>();
             yield* beforeClaim;
             yield* sql`UPDATE jobs SET state = 'active', attempts = attempts + 1,
-              started_at = ${at}, finished_at = NULL WHERE job_seq = ${next.jobSeq}`;
-            return yield* read(next.jobSeq);
+              started_at = ${at}, finished_at = NULL WHERE job_seq = ${seq}`;
+            return yield* read(seq);
           }),
         );
       });
@@ -1081,6 +1130,7 @@ export const layer = Layer.effect(
         Effect.provideService(f(...args), SqlClient, sql);
     return JobQueue.of({
       enqueue: bound(enqueue),
+      candidate: bound(candidate),
       take: bound(take),
       complete: (seq, attempt) =>
         bound(complete)(seq, attempt).pipe(

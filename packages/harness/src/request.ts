@@ -538,10 +538,16 @@ export const requesterAttribution = (requester: Requester) => {
   return { actor, registration };
 };
 
-/** Ace can pin the settings before submission without choosing a second model for shared work. */
+const handoffSearch = { useHybridSearch: z.literal(true).optional() };
+
+/** Ace pins the choice here. Admission binds it to the prepared hunks for the submitted range. */
 export const ReviewHandoff = z.union([
-  PipelineConfig,
-  z.strictObject({ routingIntent: Sha256, externalContext: Sha256.optional() }),
+  PipelineConfig.safeExtend(handoffSearch),
+  z.strictObject({
+    routingIntent: Sha256,
+    externalContext: Sha256.optional(),
+    ...handoffSearch,
+  }),
 ]);
 export type ReviewHandoff = z.infer<typeof ReviewHandoff>;
 
@@ -561,11 +567,13 @@ export type ReviewOptions = {
   /** Who asks; the caller resolves it. */
   readonly requester: Requester;
   readonly stub?: StubSettings | undefined;
+  /** The settings already read to resolve an explicit route, if any. */
+  readonly settings?: Option.Option<Settings> | undefined;
   /** An explicit route. Its absence follows the review policy and settings. */
   readonly route?: RouteConfig | undefined;
   /**
    * Show the readings and claim checks excerpts from the range's prepared hybrid search results
-   * (`neuve review --hybrid-search`). Off unless set. Not read with a `frozenConfig`.
+   * (`neuve review --hybrid-search`). Overrides review.hybridSearch unless the handoff is frozen.
    */
   readonly hybridSearch?: boolean | undefined;
   /**
@@ -585,6 +593,7 @@ export type ReviewOptions = {
 
 type ReviewPreferences = Pick<
   ReviewOptions,
+  | "settings"
   | "sections"
   | "deadline"
   | "stub"
@@ -594,11 +603,15 @@ type ReviewPreferences = Pick<
   | "hybridSearch"
 >;
 
+const reviewHybridSearch = (settings: Option.Option<Settings>) =>
+  Option.getOrUndefined(settings)?.review?.hybridSearch ?? false;
+
 /** Capture one settings snapshot before considering volatile availability. */
 const reviewPreferences = (options: ReviewPreferences) =>
   Effect.try({
     try: () => {
-      const settings = readSettings();
+      const settings = options.settings ?? readSettings();
+      const hybridSearch = options.hybridSearch ?? reviewHybridSearch(settings);
       const routing = readRouting();
       const deadline =
         "deadline" in options ? options.deadline : reviewDeadline(settings);
@@ -621,13 +634,13 @@ const reviewPreferences = (options: ReviewPreferences) =>
               pin: options.route !== undefined,
               effort: reviewEffort(settings),
               summaries: reviewReasoningSummaries(settings),
-              hybrid: !!options.hybridSearch,
+              hybrid: hybridSearch,
               ...make(options.route ?? settingsRoute(settings)),
               stub: keyedStub(options.stub),
             }),
           )
         : undefined;
-      return { options, settings, routing, routingIntent, make };
+      return { options, settings, routing, routingIntent, make, hybridSearch };
     },
     catch: reviewError,
   });
@@ -695,9 +708,12 @@ export const prepareReviewConfig = (
 export const prepareReviewHandoff = () =>
   Effect.gen(function* () {
     const preferences = yield* reviewPreferences({});
-    if (preferences.routingIntent)
-      return { routingIntent: preferences.routingIntent };
-    return yield* resolveReviewConfig(preferences);
+    const config = preferences.routingIntent
+      ? { routingIntent: preferences.routingIntent }
+      : yield* resolveReviewConfig(preferences);
+    return preferences.hybridSearch
+      ? { ...config, useHybridSearch: true as const }
+      : config;
   });
 
 const localBranches = (repository: string, filter: string) =>
@@ -856,18 +872,29 @@ const frozenHybridSearch = (
   options: ReviewOptions,
   range: Range,
   config: PipelineConfig,
+  settings: Option.Option<Settings>,
 ) =>
   Effect.gen(function* () {
-    const settings = yield* Effect.sync(() => readSettings());
-    const hybrid = yield* requireHybrid(
-      searchRuntimeFrom(settings, options.location.directory),
+    const retriever = yield* Effect.gen(function* () {
+      const hybrid = yield* requireHybrid(
+        searchRuntimeFrom(settings, options.location.directory),
+      );
+      return hybridConfigFor(hybrid, yield* graphConfigFor(hybrid.graph));
+    }).pipe(
+      Effect.mapError((error) =>
+        options.frozenConfig
+          ? new Error(
+              "Hybrid search is unavailable. Ask the host owner to check search.hybrid and Graph, or turn off hybrid search in Neuve settings before requesting another review.",
+            )
+          : error,
+      ),
     );
     return yield* hybridSearchFor({
       repository: options.repository,
       range,
       rangeText: options.range,
       settings: precomputeSettings(config),
-      retriever: hybridConfigFor(hybrid, yield* graphConfigFor(hybrid.graph)),
+      retriever,
     });
   });
 
@@ -1030,6 +1057,15 @@ export const requestReview = (options: ReviewOptions) =>
             ),
           })
         : undefined;
+    const settings = yield* Effect.cached(
+      Effect.try({
+        try: () => options.settings ?? readSettings(),
+        catch: reviewError,
+      }),
+    );
+    const search = frozen
+      ? frozen.useHybridSearch === true
+      : (options.hybridSearch ?? reviewHybridSearch(yield* settings));
     // The cycle, the generation and the append are one write transaction (`BEGIN IMMEDIATE`), so
     // two first requests for the same range and plan cannot open two cycles or pick different generations.
     const admit = (searched?: PipelineConfig) =>
@@ -1046,10 +1082,13 @@ export const requestReview = (options: ReviewOptions) =>
           ? undefined
           : yield* selectReviewCycle(range, branchSelection);
         const selected = yield* Effect.gen(function* () {
-          if (frozen && "route" in frozen)
-            return yield* checkReviewRoute(frozen, options.runtimes);
+          if (frozen && "route" in frozen) {
+            const { useHybridSearch: _useHybridSearch, ...config } = frozen;
+            return yield* checkReviewRoute(config, options.runtimes);
+          }
           if (saved && frozen) {
             if (
+              !!saved.hybridSearch !== search ||
               saved.routingIntent !== frozen.routingIntent ||
               saved.externalContext !== contextIdentity
             )
@@ -1060,7 +1099,11 @@ export const requestReview = (options: ReviewOptions) =>
               );
             return yield* checkReviewRoute(saved, options.runtimes);
           }
-          const preferences = yield* reviewPreferences(options);
+          const preferences = yield* reviewPreferences({
+            ...options,
+            hybridSearch: search,
+            settings: yield* settings,
+          });
           if (frozen && frozen.routingIntent !== preferences.routingIntent)
             return yield* Effect.fail(
               new Error(
@@ -1084,9 +1127,16 @@ export const requestReview = (options: ReviewOptions) =>
         });
         // The manifest reads Git and search caches outside the writer. A concurrent binding
         // can change the window, in which case the other manifest is the one the run reads.
-        const search = !frozen && options.hybridSearch;
+        if (search && saved && !saved.hybridSearch)
+          return yield* Effect.fail(
+            new Error(
+              "Review request identity was reused for different settings.",
+            ),
+          );
+        const manifest = saved?.hybridSearch ?? searched?.hybridSearch;
         if (
           search &&
+          !saved &&
           (!searched ||
             canonicalJson(precomputeSettings(searched)) !==
               canonicalJson(precomputeSettings(selected)))
@@ -1095,7 +1145,7 @@ export const requestReview = (options: ReviewOptions) =>
         const { localPlan: _localPlan, ...preparedConfig } = {
           ...selected,
           ...(contextIdentity ? { externalContext: contextIdentity } : {}),
-          ...(search ? { hybridSearch: searched!.hybridSearch! } : {}),
+          ...(search && manifest ? { hybridSearch: manifest } : {}),
         };
         if (event) {
           const config =
@@ -1347,7 +1397,12 @@ export const requestReview = (options: ReviewOptions) =>
       yield* sql.withTransaction(admit());
     while ("searchFor" in result) {
       const config = result.searchFor;
-      const hybridSearch = yield* frozenHybridSearch(options, range, config);
+      const hybridSearch = yield* frozenHybridSearch(
+        options,
+        range,
+        config,
+        yield* settings,
+      );
       result = yield* sql.withTransaction(admit({ ...config, hybridSearch }));
     }
     return result;

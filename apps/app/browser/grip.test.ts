@@ -1,0 +1,96 @@
+// Why: the sidebar's edge and a pane's edge are one grip, so what the keyboard and a drag do to one
+// they must do to the other. Only a browser lays the regions out and sends a drag and its Escape.
+import { expect, test } from "bun:test";
+
+import type { Page } from "./page";
+import { describeAce } from "./setup";
+
+const CTRL = 2;
+const SHIFT = 8;
+
+const mouse = (page: Page, type: "mouseMoved" | "mousePressed" | "mouseReleased", x: number, y: number, clickCount = 1) =>
+	page.tab.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount });
+
+const edge = async (page: Page, name: string) => (await page.find("separator", name)).x;
+
+describeAce("Ace's grips", (use, ace) => {
+	// The pane first: the sidebar is left wide, which leaves no room for a second pane.
+	test.each(["Resize columns", "Resize sidebar"])("%s: arrows, Shift, Home and End move it, and a reload keeps its place", (name) => use(async (page) => {
+		if (name === "Resize columns") {
+			await page.press("button", "Channel other");
+			await page.press("button", "Split right");
+			await page.find("tab", "Blank");
+		}
+		await page.focus("separator", name);
+		await page.key("Home");
+		const least = await edge(page, name);
+		await page.key("ArrowLeft");
+		expect(await edge(page, name)).toBeCloseTo(least, 0);
+		await page.key("ArrowRight");
+		expect(await edge(page, name)).toBeCloseTo(least + 16, 0);
+		await page.key("ArrowRight", SHIFT);
+		expect(await edge(page, name)).toBeCloseTo(least + 80, 0);
+		await page.key("End");
+		const most = await edge(page, name);
+		expect(most).toBeGreaterThan(least + 80);
+		await page.key("ArrowRight");
+		expect(await edge(page, name)).toBeCloseTo(most, 0);
+		await page.key("ArrowLeft");
+		await page.rest();
+		await page.tab.send("Page.reload");
+		await page.wait("the grip after a reload", async () => Math.abs((await edge(page, name)) - (most - 16)) < 1);
+	})());
+
+	test("a drag of the sidebar's edge stops at its limits, Escape puts it back and a double click resets it", use(async (page) => {
+		const width = () => page.tab.evaluate<number>("Math.round(document.querySelector('.layout\\\\:left').getBoundingClientRect().width)");
+		await page.drag("separator", "Resize sidebar", 50, 10);
+		await page.rest();
+		expect(await width()).toBe(480);
+
+		const { x, y } = await page.find("separator", "Resize sidebar");
+		await mouse(page, "mousePressed", x, y);
+		await mouse(page, "mouseMoved", x - 100, y);
+		await page.wait("the sidebar under the pointer", async () => (await width()) === 380);
+		await page.key("Escape");
+		await page.wait("the sidebar put back", async () => (await width()) === 480);
+		await mouse(page, "mouseReleased", x - 100, y);
+
+		for (const count of [1, 2]) for (const type of ["mousePressed", "mouseReleased"] as const) await mouse(page, type, x, y, count);
+		await page.rest();
+		expect(await width()).toBe(200);
+	}));
+
+	// The desktop app reads a double click near the window's top as one on its title bar.
+	test("in the desktop app, a double click at the top of the sidebar's edge resets it and leaves the window alone", use(async (page) => {
+		const token = new URLSearchParams(new URL(ace().url).hash.slice(1)).get("token");
+		await page.tab.send("Page.addScriptToEvaluateOnNewDocument", {
+			source: `localStorage.setItem("panel:left:width", "333"); __ACE_DESKTOP__ = true; __ACE_TOKEN__ = ${JSON.stringify(token)}; __asked = []; __electrobun = {}; __electrobunBunBridge = { postMessage: (message) => __asked.push(message) }`,
+		});
+		await page.tab.send("Page.reload");
+		const width = (value: string) =>
+			page.wait(`a sidebar ${value} wide`, () => page.tab.evaluate<boolean>(`document.querySelector("[aria-label='Resize sidebar']")?.ariaValueNow === "${value}"`));
+		await width("333");
+		await page.rest();
+		const { x } = await page.find("separator", "Resize sidebar");
+		for (const count of [1, 2]) for (const type of ["mousePressed", "mouseReleased"] as const) await mouse(page, type, x, 20, count);
+		await width("200");
+		expect(await page.tab.evaluate<string[]>("__asked.filter((message) => message.includes('zoom'))")).toEqual([]);
+	}));
+
+	// Last, as it leaves the sidebar closed.
+	test("a key on the sidebar's edge moves it at once, and the navigation and the sidebar still slide from there", use(async (page) => {
+		await page.focus("separator", "Resize sidebar");
+		await page.tab.evaluate(`slides = 0; document.querySelector(".layout\\\\:shell").addEventListener("transitionrun", (event) => {
+			if (event.propertyName === "grid-template-columns") slides++;
+		})`);
+		const slides = () => page.tab.evaluate<number>("slides");
+		await page.key("ArrowRight");
+		await page.rest();
+		expect(await slides()).toBe(0);
+		for (const [slid, modifiers] of [[1, CTRL], [2, CTRL | SHIFT]] as const) {
+			await page.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", modifiers, code: "KeyB", key: "b", windowsVirtualKeyCode: 66 });
+			await page.wait(`slide ${slid}`, async () => (await slides()) === slid);
+			await page.rest();
+		}
+	}));
+});

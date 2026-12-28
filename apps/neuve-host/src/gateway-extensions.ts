@@ -93,6 +93,12 @@ export async function dispatchGateway(
 	if (owner && request.op === "folder-pick") return client.local && await projects.pickFolder(request.path, signal);
 	requireOwner();
 	switch (request.op) {
+		case "review-settings": {
+			if (!options.reviewSettings) throw new Error("Review settings are unavailable on this host. Use neuve settings locally.");
+			const settings = await options.reviewSettings(request.change);
+			if (request.change) settingsChanged?.();
+			return settings;
+		}
 		case "directory-storage":
 			await served.relocate(request.folder);
 			return settingsChanged?.();

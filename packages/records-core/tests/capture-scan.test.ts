@@ -1,8 +1,17 @@
 // Filing, retries and sending back must preserve the event and attempt history atomically.
 import { afterAll, expect, test } from "bun:test";
-import { Effect, Option } from "effect";
+import { Database } from "bun:sqlite";
+import { existsSync } from "node:fs";
+import { Effect, Layer, Option } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
-import { Blobs, JobQueue, Log, mintUlid, sha256Hex } from "../src/index.ts";
+import {
+  Blobs,
+  ByteStorage,
+  JobQueue,
+  Log,
+  mintUlid,
+  sha256Hex,
+} from "../src/index.ts";
 import { freshLocation, runOn, removeTemporaryDirectories } from "./support.ts";
 afterAll(removeTemporaryDirectories);
 const filed = (rawCapture: string) => ({
@@ -202,4 +211,75 @@ test("a pruned derived blob has its own BlobPruned tag", async () => {
   });
   expect(error._tag).toBe("BlobPruned");
   expect(error.message).toBe("raw capture pruned on 2026-11-02T00:00:00.000Z");
+});
+
+test("file parts commit under the source check and a prune blocks further writes", async () => {
+  const location = freshLocation();
+  const storage = Layer.effect(
+    ByteStorage.ByteStorage,
+    Effect.map(ByteStorage.ByteStorage, (local) => ({
+      ...local,
+      put: (object) =>
+        Effect.andThen(
+          Effect.sync(() => {
+            using writer = new Database(location.database);
+            writer.exec("PRAGMA busy_timeout=0");
+            expect(() => writer.exec("BEGIN IMMEDIATE")).toThrow(/locked/);
+          }),
+          local.put(object),
+        ),
+    })),
+  ).pipe(Layer.provide(ByteStorage.localFileSystem(location)));
+  await runOn(
+    location,
+    Effect.gen(function* () {
+      const store = yield* Blobs.BlobStore;
+      const input = {
+        mediaType: "application/octet-stream",
+        retention: "raw-capture" as const,
+      };
+      const source = yield* store.put({ ...input, bytes: new Uint8Array([9]) });
+      const bytes = new Uint8Array(Blobs.INLINE_MAX_BYTES + 1);
+      const part = {
+        ...input,
+        bytes,
+        restore: { rawCapture: source.blob.hash },
+      };
+      const first = yield* store.put(part);
+      expect(first.blob.capturedAt).toBe(source.blob.capturedAt);
+      expect((yield* store.get(first.blob.hash))._tag).toBe("Present");
+      yield* store.prune({
+        cutoff: new Date(Date.now() + 86400000).toISOString(),
+        limit: 128,
+      });
+      expect(yield* store.put(part).pipe(Effect.result)).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "BlobPruned" },
+      });
+      expect(existsSync(Blobs.blobPath(location, first.blob.hash))).toBe(false);
+      const missing = {
+        ...part,
+        bytes: bytes.slice().fill(2),
+        restore: { rawCapture: "a".repeat(64) },
+      };
+      expect((yield* store.put(missing).pipe(Effect.result))._tag).toBe(
+        "Failure",
+      );
+      expect(
+        existsSync(Blobs.blobPath(location, sha256Hex(missing.bytes))),
+      ).toBe(false);
+      const next = yield* store.put({ ...input, bytes: new Uint8Array([10]) });
+      const restored = yield* store.put({
+        ...part,
+        restore: { rawCapture: next.blob.hash },
+      });
+      expect(restored.status).toBe("restored");
+      expect((yield* store.get(restored.blob.hash))._tag).toBe("Present");
+      expect((yield* store.get(source.blob.hash))._tag).toBe("Pruned");
+    }).pipe(
+      Effect.provide(
+        Blobs.layerOnStorage(location).pipe(Layer.provide(storage)),
+      ),
+    ),
+  );
 });

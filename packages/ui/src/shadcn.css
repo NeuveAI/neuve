@@ -403,10 +403,6 @@
 			"nav";
 		transition: grid-template-columns var(--panel-move) var(--ease-in-out);
 
-		&[data-resizing] {
-			transition: none;
-		}
-
 		@media (width >= 40rem) {
 			row-gap: 0;
 			grid-template-columns: var(--_panel-nav) minmax(0, 1fr);

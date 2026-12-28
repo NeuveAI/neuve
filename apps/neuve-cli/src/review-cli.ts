@@ -67,14 +67,10 @@ import {
   RunLog,
   Scope,
   SearchIndex,
+  Settings,
   StageView,
   CommitHybrid as HarnessCommitHybrid,
 } from "@neuve/harness";
-import {
-  heldForAccount,
-  readHeldReviews,
-  type HeldReview,
-} from "@neuve/harness/held-reviews";
 import {
   exportCapturedDump,
   readCapturedDump,
@@ -93,7 +89,7 @@ import {
   write,
 } from "./records-cli.ts";
 import { thisBuild } from "./cli-command.ts";
-import { startCaptureWorker } from "./worker-cli.ts";
+import { startCaptureWorker, reviewWait } from "./worker-cli.ts";
 import { deskLinkLine } from "./review-desk-claim.ts";
 import { REVIEW_DESK_COMMAND } from "./review-desk-config.ts";
 import {
@@ -104,7 +100,7 @@ import {
 import { hasRangeSyntax } from "./boundary.ts";
 
 export const REVIEW_HELP = `Usage:
-  neuve review <base>..<head> [--branch <name>] [--route <name>] [--hybrid-search] [--detach] [--repo <path>]
+  neuve review <base>..<head> [--branch <name>] [--route <name>] [--hybrid-search | --no-hybrid-search] [--detach] [--repo <path>]
               Request a review of a commit range and follow its run. --branch selects a local
               branch that holds the head. The checkout's branch is the default. The request
               takes the branch's open cycle or opens one for the range and queues one job. The worker runs
@@ -194,8 +190,9 @@ whatever "review.stepEffort" says.
 was before the change, found by hybrid search (Graph, keyword search and E0 fused, then reranked).
 The review only reads results prepared before it: after each commit while search.hybrid.prepare is
 on in your Neuve settings, or by neuve hybrid prepare --range <base>..<head>. It needs search.hybrid
-in those settings, is refused when no hunk has prepared results, and says how many hunks have none.
-Off unless given.`;
+in those settings. If there are searchable hunks, at least one must have prepared results. The command
+says how many have none.
+The default is review.hybridSearch (off when absent). --no-hybrid-search skips excerpts for this review.`;
 
 const StubHold = z
   .string()
@@ -839,23 +836,6 @@ const recordedLine = async (repository: string, runId: string) => {
 export const followLine = (record: RunLog.RunLogRecord) =>
   terminalGuard([`${String(record.at ?? "")} ${describeRecord(record)}`]);
 
-/** Why a review job waits: the running worker lacks its route's credential. */
-const heldReason = (repository: string, location: StoreLocation, seq: number) =>
-  Effect.gen(function* () {
-    const claim = yield* withStore(
-      repository,
-      "read",
-      Worker.readClaim,
-      location,
-    ).pipe(Effect.orElseSucceed(() => Option.none<Worker.WorkerClaim>()));
-    const holder = Option.getOrUndefined(claim)?.pid;
-    const entry = readHeldReviews(location).find(
-      (held) => held.seq === seq && held.pid === holder,
-    );
-    if (entry === undefined) return Option.none<HeldReview>();
-    return Option.some(entry);
-  });
-
 export const follow = async (
   repository: string,
   location: StoreLocation,
@@ -865,7 +845,7 @@ export const follow = async (
 ) => {
   let seen = 0;
   const distinct = Receipt.distinctConditionGaps();
-  let toldHeld = false;
+  let toldHeld: string | undefined;
   const path = RunLog.runLogPath(location, runId);
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   let draining = Promise.resolve();
@@ -932,16 +912,20 @@ export const follow = async (
         for (;;) {
           const event = await subscription.next();
           if (event !== "held") break;
-          if (!toldHeld) {
-            const held = await execute(heldReason(repository, location, seq));
-            if (Option.isSome(held)) {
-              toldHeld = true;
-              await write(
-                heldForAccount(held.value)
-                  ? `Waiting: the running worker (pid ${held.value.pid}) holds this job for ${held.value.route}. ${held.value.credential}.`
-                  : `Waiting: the running worker (pid ${held.value.pid}) lacks ${held.value.credential} for ${held.value.route}, so it holds this job; a worker that has it picks it up.`,
-              );
-            }
+          const waiting = await inspect();
+          if (Option.isNone(waiting) || waiting.value.state !== "waiting")
+            break;
+          const describe = await execute(
+            withStore(repository, "read", reviewWait(location), location).pipe(
+              Effect.orElseSucceed(
+                () => () => "Wait reason unknown. Check neuve worker status.",
+              ),
+            ),
+          );
+          const reason = describe(seq, true);
+          if (reason !== toldHeld) {
+            toldHeld = reason;
+            await write(`Waiting: ${reason}`);
           }
         }
       } catch (error) {
@@ -1011,9 +995,15 @@ export const requestRangeReview = async (
         };
       }),
     );
-    const pin =
+    const settings =
       !values.frozenConfig && values.route !== undefined
-        ? await execute(Request.resolveNamedRoute(values.route, directory))
+        ? Settings.readSettings()
+        : undefined;
+    const pin =
+      settings && values.route !== undefined
+        ? await execute(
+            Request.resolveNamedRoute(values.route, directory, settings),
+          )
         : undefined;
     const location = await execute(resolveStoreLocation(repository));
     const admitted = await execute(
@@ -1041,7 +1031,8 @@ export const requestRangeReview = async (
               values.requester ?? (yield* cliRequester(location, repository)),
             stub,
             route: pin,
-            ...(values["hybrid-search"] ? { hybridSearch: true } : {}),
+            settings,
+            hybridSearch: values["hybrid-search"],
           }).pipe(
             Effect.catchIf(
               (error) => error instanceof Git.CommitNotFound,
@@ -1311,8 +1302,33 @@ const precomputed = (
     };
   });
 
+const pendingRunJob = (location: StoreLocation, runId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    const [row] = yield* sql<{
+      seq: number;
+    }>`SELECT job_seq AS seq FROM jobs WHERE event_id=${runId} AND ${sql.in("kind", REVIEW_RUN_KINDS)} LIMIT 1`;
+    if (!row) return undefined;
+    const job = Option.getOrUndefined(
+      yield* (yield* JobQueue.JobQueue).inspect(row.seq),
+    );
+    if (!job) return undefined;
+    const note =
+      job.state === "waiting"
+        ? (yield* reviewWait(location))(job.seq)
+        : job.state === "failed" || job.state === "delayed"
+          ? job.lastError?.tag
+          : undefined;
+    return { seq: job.seq, state: job.state, note };
+  }).pipe(Effect.provide(JobQueue.layer));
+
 /** Read the requested run and its cycle's standing packet from the same store, including a scratch recompose. */
-const runDetails = (repository: string, runId: string, at?: StoreLocation) =>
+const runDetails = (
+  repository: string,
+  runId: string,
+  at?: StoreLocation,
+  includeJob = false,
+) =>
   execute(
     withStore(
       repository,
@@ -1321,9 +1337,13 @@ const runDetails = (repository: string, runId: string, at?: StoreLocation) =>
         Effect.gen(function* () {
           const stored = yield* precomputed(repository, runId, location);
           const outputs = yield* StageView.runStageOutputs(runId);
+          const job = includeJob
+            ? yield* pendingRunJob(location, runId)
+            : undefined;
           const packet = yield* PublishedPackets.readRun(runId, { repository });
           return {
             stored,
+            job,
             outputs,
             packet,
             fields: {
@@ -1531,16 +1551,24 @@ export const showOutput = async (
   const location =
     resolved ?? (await execute(resolveStoreLocation(repository)));
   const receipt = await recordedReceipt(repository, runId, location);
-  const { stored, outputs, packet, fields } = await runDetails(
-    repository,
-    runId,
-    location,
-  );
+  const {
+    stored,
+    outputs,
+    packet,
+    fields,
+    job: current,
+  } = await runDetails(repository, runId, location, true);
+  // A receipt can commit before the worker finishes the job. Keep both facts if they diverge.
+  const job =
+    current?.state === "completed" && current.seq === receipt?.jobSeq
+      ? undefined
+      : current;
   if (json)
     return {
       json: JSON.stringify(
         {
           ...(receipt ?? { runId, receipt: null }),
+          job,
           ...fields,
           captures: Object.fromEntries(stored?.captures ?? []),
         },
@@ -1577,10 +1605,14 @@ export const showOutput = async (
       ],
     ),
   ];
+  const jobLines = job
+    ? [`Job ${job.seq} ${job.state}${job.note ? `: ${job.note}` : ""}`]
+    : [];
   if (receipt === undefined) {
     const records = RunLog.readRunLog(RunLog.runLogPath(location, runId));
     return {
       lines: [
+        ...jobLines,
         `Run ${runId} has no receipt in Records yet. Its run log so far:`,
         ...records
           .filter((r) => FOLLOW_TYPES.has(r.type))
@@ -1595,6 +1627,7 @@ export const showOutput = async (
   const cycleStats = await cycleReviewStats(repository, receipt.cycleId);
   return {
     lines: [
+      ...jobLines,
       Receipt.formatReceipt({
         ...receipt,
         gaps: receipt.gaps.filter(
@@ -1849,6 +1882,7 @@ export const runReviewCli = async (
       detach: { type: "boolean" },
       route: { type: "string" },
       "hybrid-search": { type: "boolean" },
+      "no-hybrid-search": { type: "boolean" },
       run: { type: "string" },
       cycle: { type: "string" },
       store: { type: "string" },
@@ -1872,8 +1906,15 @@ export const runReviewCli = async (
       throw unknownCommandRefusal(range, "neuve review", known);
     if (!hasRangeSyntax(range) || positionals.length !== 1)
       throw usageFailure("neuve review needs a range: <base>..<head>");
+    if (values["hybrid-search"] && values["no-hybrid-search"])
+      throw usageFailure(
+        "Choose either --hybrid-search or --no-hybrid-search.",
+      );
     return runRequest(repository, range, {
       ...values,
+      "hybrid-search": values["no-hybrid-search"]
+        ? false
+        : values["hybrid-search"],
       ...(isolateLane && {
         branch: isolateLane.branch,
         branchHeadRef: isolateLane.headRef,
