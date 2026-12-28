@@ -22,7 +22,11 @@ import { canonicalJson, sha256Hex } from "./canonical.ts";
 import { decodeEnvelope } from "./codec.ts";
 import * as Conditions from "./conditions.ts";
 import { CorruptRecord } from "./errors.ts";
-import { type agentRegistration, baseAlias } from "./identity.ts";
+import {
+  ACE_CHANNEL_HARNESS,
+  type agentRegistration,
+  baseAlias,
+} from "./identity.ts";
 import { mintUlid } from "./ids.ts";
 import type { StoreLocation } from "./location.ts";
 import * as Log from "./log.ts";
@@ -829,7 +833,8 @@ const describeConditions = (conditions: ReadonlyArray<CycleCondition>) =>
 
 /**
  * The branch whose conditions a proof for `range` may name: the local branch the range's head
- * names (`main..feature`), else the checked-out branch when the range's head is in its history.
+ * names (`main..feature`), or the checked-out branch for a commit or tag in its history.
+ * A remote-tracking ref never selects a local branch.
  * Fails with the reason when neither holds, as on a detached HEAD with a head that names no branch.
  */
 export const branchOfRange = (
@@ -839,27 +844,40 @@ export const branchOfRange = (
 ) =>
   Effect.gen(function* () {
     const head = rangeText.slice(rangeText.indexOf("..") + 2);
-    if (head !== "HEAD") {
-      // The exact ref, so a head such as `feature~1` names a commit, not a branch of that name.
-      const named = yield* git(repository, [
-        "show-ref",
+    const symbolic = (warn: boolean) =>
+      gitOk(repository, [
+        "-c",
+        `core.warnAmbiguousRefs=${warn}`,
+        "rev-parse",
         "--verify",
-        "--quiet",
-        `refs/heads/${head}`,
+        "--symbolic-full-name",
+        "--end-of-options",
+        head,
       ]);
-      if (named.exitCode === 0) return head;
-    }
+    // Git prints no name for both a commit expression and an ambiguous ref. Only
+    // the latter prints a name with ambiguity checking off. Never use that name.
+    const ref = (yield* symbolic(true)).trim();
+    if (ref === "" && (yield* symbolic(false)).trim() !== "")
+      return yield* new ProofRefused({
+        message:
+          "The range head does not resolve unambiguously. Name a local branch as refs/heads/<branch> or specify a commit.",
+      });
+    if (ref.startsWith("refs/heads/")) return ref.slice("refs/heads/".length);
+    if (ref.startsWith("refs/remotes/"))
+      return yield* new ProofRefused({
+        message:
+          "A remote-tracking ref cannot select local conditions. Name a local branch as refs/heads/<branch>.",
+      });
     const checkedOut = yield* git(repository, [
       "symbolic-ref",
       "--quiet",
-      "--short",
       "HEAD",
     ]);
     if (checkedOut.exitCode !== 0)
       return yield* new ProofRefused({
         message: `HEAD is detached and the range's head names no local branch, and done-when conditions are recorded for a branch. Name the branch as the range's head (<base>..<branch>), check out the branch the work is on, or record the proof without --scope-item.`,
       });
-    const branch = checkedOut.stdout.trim();
+    const branch = checkedOut.stdout.trim().replace(/^refs\/heads\//, "");
     const onBranch = yield* git(repository, [
       "merge-base",
       "--is-ancestor",
@@ -913,6 +931,7 @@ const assertNamedCondition = (
 export type CallerRecordResult =
   | (RecordResult & {
       readonly caller: LinkedCaller;
+      readonly scopeItem: string | null;
     })
   | {
       readonly status: "unlinked";
@@ -936,9 +955,17 @@ export const recordAsCaller = (
 ) =>
   Effect.gen(function* () {
     const caller = yield* resolveCaller(location, {
+      requireMatchingDeclarations: true,
       override: options.override,
       environment: options.environment,
     });
+    if (
+      options.lane &&
+      (caller._tag !== "Linked" || caller.harness !== ACE_CHANNEL_HARNESS)
+    )
+      return yield* refuse(
+        "Records could not identify this chat. Use Ace's host-bound proof command.",
+      );
     const prepared = yield* Effect.result(prepareProof(options));
     if (caller._tag !== "Linked") {
       if (
@@ -975,8 +1002,34 @@ export const recordAsCaller = (
       ready,
       registration,
     );
-    return { ...result, caller } satisfies CallerRecordResult;
+    return {
+      ...result,
+      caller,
+      scopeItem: options.input.scopeItem ?? null,
+    } satisfies CallerRecordResult;
   });
+
+/** What the hook state establishes independently of a successful installation check. */
+export const describeCaller = (caller: CallerResolution) => {
+  if (caller._tag === "Linked")
+    return caller.harness === ACE_CHANNEL_HARNESS
+      ? `Ace chat ${caller.subagentId} in channel ${caller.sessionId}`
+      : `${caller.harness} session ${caller.sessionId} (${caller.method})`;
+  if (caller._tag === "Ambiguous") return "more than one live agent session";
+  if (caller._tag === "Unavailable")
+    return "the process table cannot be read here, and Neuve cannot identify a unique live session from the harness declarations";
+  if (caller.aceChannel) return "Ace could not identify this chat";
+  if (caller.conflictingSource)
+    return `${caller.conflictingSource} conflicts with the session identified by process ancestry`;
+  return [
+    "this call ran outside a captured agent session",
+    ...(caller.declarations ?? []).map(({ source, live }) =>
+      live
+        ? `${source} names a live capture but process ancestry did not link this call to it`
+        : `${source} has no matching live capture here`,
+    ),
+  ].join(". ");
+};
 
 export const describeRecord = (result: CallerRecordResult) => {
   if (result.status === "unlinked") {
@@ -986,15 +1039,21 @@ export const describeRecord = (result: CallerRecordResult) => {
       case "Ambiguous":
         return `Not recorded: this call belongs to more than one live agent session (${result.caller.sessionIds.join(", ")}), and none is chosen.${problems}`;
       case "Unavailable":
-        return `Not recorded: the process table cannot be read here, and no session ID set by a supported harness names a live session here, so this call is not linked to an agent session.${problems}`;
+        return `Not recorded: ${describeCaller(result.caller)}.${problems}`;
       case "None":
-        return `Not recorded: this call ran outside a captured agent session. If the agent hooks are not set up for this agent, ask the person to run neuve setup hooks.${problems}`;
+        if (result.caller.conflictingSource)
+          return `Not recorded: ${describeCaller(result.caller)}. Use the session that observed the proof.${problems}`;
+        if (result.caller.aceChannel)
+          return `Not recorded: ${describeCaller(result.caller)}. Use Ace's host-bound proof command.${problems}`;
+        return `Not recorded: ${describeCaller(result.caller)}. If the agent hooks are not set up for this agent, ask the person to run neuve setup hooks.${problems}`;
     }
   }
   const what = `${result.kind} proof at ${result.revision.slice(0, 12)} (${result.artefact.mediaType}, ${result.artefact.bytes} bytes; ${describeWorktree(result.worktree, result.revision)})`;
-  return result.status === "recorded"
-    ? `Proof recorded (${result.id}): ${what} for ${result.caller.harness} session ${result.caller.sessionId}. Its artefact is kept 30 days unless a published review cites it.`
-    : `You already recorded this proof (${result.id}); nothing new was written.`;
+  const saved =
+    result.status === "recorded"
+      ? `Proof recorded (${result.id}): ${what} for ${describeCaller(result.caller)}. Its artefact is kept 30 days unless a published review cites it.`
+      : `You already recorded this proof (${result.id}); nothing new was written.`;
+  return `${saved} ${result.scopeItem === null ? "No condition ID selected" : `Selected condition ${result.scopeItem}`}. Check delivery with neuve proof list for the same branch and range.`;
 };
 
 /** The recorder's working tree in a few words: dirty or clean, and a head other than the revision. */

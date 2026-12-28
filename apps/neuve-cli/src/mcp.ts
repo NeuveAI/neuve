@@ -272,6 +272,7 @@ export interface ProofReply {
   readonly status: Proofs.CallerRecordResult["status"] | "invalid" | "refused";
   readonly message: string;
   readonly id?: string | undefined;
+  readonly scopeItem?: string | null;
 }
 
 /** The store could not take the proof; the server answers with `isError` and this message. */
@@ -332,7 +333,9 @@ const recordProofHandler = (repository: string) => (input: unknown) =>
     return {
       status: result.status,
       message: Proofs.describeRecord(result),
-      ...(result.status === "unlinked" ? {} : { id: result.id }),
+      ...(result.status === "unlinked"
+        ? {}
+        : { id: result.id, scopeItem: result.scopeItem }),
     } satisfies ProofReply;
   });
 

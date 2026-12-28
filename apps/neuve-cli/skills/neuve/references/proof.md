@@ -15,7 +15,7 @@ On the review, each requirement shows as a checkpoint with a proof state: Missin
 
 Record each applicable kind you observe with `neuve proof record`, after committing the work it observed: a record taken before the commit is stale for the unit it covers. When the person asks for proof in a work lane, commit on the lane's branch first, then record. If the runtime cannot capture a kind, keep every kind it can capture and carry on. Record the missing kind and why in your handover. Never ask for desktop access, an app, a sign-in or a credential to capture proof.
 
-Run `neuve proof list` before handing over. A video requirement without a video record shows as **Missing**. The reviewer judges the proof using the [verification guide](review-verification.md).
+Before handoff, the implementer and the reviewer each run `neuve proof list <base>..<branch> --path <owned path>` for the intended review. Compare the selected condition IDs and proof IDs with the [scope read](inner-loop-scope.md). In an Ace guest, use the host's proof commands for your chat and lane. A video requirement without a video record shows as **Missing**. The reviewer judges the proof using the [verification guide](review-verification.md).
 
 ## Record it
 
@@ -30,11 +30,16 @@ neuve proof record <base>..<head> --kind test-run --claim "<what the output show
 - Credential shapes and email addresses in the text, claim and requirement are masked. The artefact is kept 30 days unless a published review cites it.
 - The record is tied to your agent session, which Neuve learns from the agent hooks ([setup.md](setup.md)). Without them it exits 1 and records nothing. Say so to the person rather than working around it: don't pass `--session` to `neuve proof record` or set `NEUVE_SESSION` to name a session yourself.
 
-`neuve proof list <base>..<head>` lists the range's records with kind, revision, recorder, requirement and claim; with `--path <owned path>` it says whether each is still current for a unit owning those files.
+## Check delivery
+
+- `neuve doctor` checks hook installation. The agent may never have run a registered hook. Check the caller on `neuve proof list`. A missing live capture, a conflicting session ID or an unlinked process leaves the call unidentified even if you can list older proof. Report that gap. Never change trust to get a recording through.
+- A successful record returns a proof ID and says which condition ID the caller selected, if any. Find that proof ID, recorder and revision in the listing. Records from another head can appear because they share the base. `neuve proof list <base>..<branch> --json` keeps those records alongside `delivery`, which reports the active IDs and each record's selection and matches. A wording match alone leaves the selection empty.
+- If the head is a remote-tracking ref, unavailable or ambiguous, name the intended local branch as the range head with `refs/heads/<branch>`. If no scope is saved, read the ticket on that branch. A failed listing leaves delivery unknown. A successful listing can have no candidate for a condition, even with records for other conditions. A truncated listing speaks only for the records shown.
+- Run `neuve proof list <base>..<branch> --path <owned path>`, repeating `--path` for each file the proof covers. Check stale records against the requested head, and record a fresh observation where needed. A match with current files says nothing about whether the proof is sufficient.
 
 ## The MCP tools
 
-`neuve mcp` serves its tools over stdio for the agent session that starts it: `record_proof`, `vent`, `query` and the loop tools (`loop_justify`, `loop_reply`, `loop_settle`). `record_proof` records what `neuve proof record` does. Use it when your session has it and `neuve proof record` can't tie the call to your session, as inside a sandbox. Ace offers it to its Codex chats. Elsewhere the person adds it to their agent as a stdio MCP server whose command is `neuve mcp`. Don't change their agent settings yourself unless they ask.
+`neuve mcp` serves its tools over stdio for the agent session that starts it: `record_proof`, `vent`, `query` and the loop tools (`loop_justify`, `loop_reply`, `loop_settle`). `record_proof` records what `neuve proof record` does. Use it when your session has it and `neuve proof record` can't tie the call to your session, as inside a sandbox. Use only a tool bound to your session. In an Ace guest, use the host's `neuve proof record` and `neuve proof list` commands. Elsewhere the person adds it to their agent as a stdio MCP server whose command is `neuve mcp`. Don't change their agent settings yourself unless they ask.
 
 ## Justify your position when need be
 

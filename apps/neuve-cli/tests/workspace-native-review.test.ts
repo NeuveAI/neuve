@@ -1206,9 +1206,10 @@ test("CLI review and vent and MCP proof and query record their owning Ace chats"
         callbacks.reviewLookup(root, channel, { review: unownedId, chat: 7 }),
       ).rejects.toThrow("does not hold this review request");
       await withChatMcp(root, channel, 8, async (call) => {
-        expect(await call("record_proof", proofInput)).toMatchObject({
-          content: [{ text: expect.stringContaining("Proof recorded") }],
-        });
+        const proof = await call("record_proof", proofInput);
+        expect(proof.content[0]!.text).toContain("Proof recorded");
+        expect(proof.content[0]!.text).toContain("Ace chat 8");
+        expect(proof.content[0]!.text).toContain("No condition ID selected");
         if (!graphPrerequisite.skip) {
           graphPrerequisite.require();
           const branch = "mcp-scope";
@@ -2327,13 +2328,27 @@ test("only a build's reviewer can list its implementers' proof across chats shar
         "--json",
       );
       expect(listed.code).toBe(0);
-      expect(JSON.parse(listed.stdout).records).toEqual([
+      const { records, delivery } = JSON.parse(listed.stdout);
+      expect(records).toEqual([
         expect.objectContaining({ claim: branch, revision: tip }),
       ]);
+      expect(delivery).toMatchObject({
+        branch,
+        caller: {
+          _tag: "Linked",
+          harness: Identity.ACE_CHANNEL_HARNESS,
+          sessionId: channel,
+        },
+        rows: [{ id: records[0].id, status: "no-scope" }],
+      });
     }
     const reviewer = lanes[2]!;
     const reviewed = reviewer.run("proof", "list", reviewer.range, "--json");
     expect(reviewed.code).toBe(0);
+    const { records, delivery } = JSON.parse(reviewed.stdout);
+    expect(delivery.rows.map((row: { id: string }) => row.id)).toEqual(
+      records.map((row: { id: string }) => row.id),
+    );
     expect(
       JSON.parse(reviewed.stdout)
         .records.map((row: { claim: string }) => row.claim)

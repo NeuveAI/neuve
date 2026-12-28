@@ -658,9 +658,7 @@ const captureCheck = async (
     return { check: "capture", status: "warning", detail: said, fix: repair };
   return ok(
     "capture",
-    notes.length === 0
-      ? "Every capture hook is Neuve's own and working, as far as Neuve can tell"
-      : `Every capture hook Neuve can judge is its own and working. ${said}`,
+    `Capture hooks checked for installation only. Use neuve proof list to check session identity.${said ? ` ${said}` : ""}`,
   );
 };
 

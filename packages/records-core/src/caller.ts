@@ -69,7 +69,12 @@ export type CallerResolution =
    * Ancestry was checked and no live agent session or Ace chat was identified. `aceChannel` names
    * an Ace channel that encloses the process although none of its chats was named.
    */
-  | { readonly _tag: "None"; readonly aceChannel?: string | undefined };
+  | {
+      readonly _tag: "None";
+      readonly aceChannel?: string | undefined;
+      readonly conflictingSource?: string;
+      readonly declarations?: ReadonlyArray<{ source: string; live: boolean }>;
+    };
 
 /**
  * Parses a `--session` override: `<harness>:<session id>[/<subagent id>]` with a supported harness, or
@@ -116,6 +121,21 @@ const parseOverride = (
   };
 };
 
+const declarations = (
+  sessions: ReadonlyArray<SessionState>,
+  environment: Readonly<Record<string, string | undefined>>,
+) =>
+  AGENT_HARNESSES.flatMap((harness) => {
+    const source = DECLARED_SESSION_VARIABLES[harness];
+    const sessionId = environment[source];
+    if (sessionId === undefined || sessionId === "") return [];
+    const live = sessions.some(
+      (session) =>
+        session.harness === harness && session.sessionId === sessionId,
+    );
+    return [{ harness, sessionId, source, live }];
+  });
+
 /**
  * The session a harness declared in the environment, used only when the process table cannot
  * be read. A declared ID counts only when it names a live session of that harness recorded here by
@@ -128,16 +148,7 @@ const declaredSession = (
   sessions: ReadonlyArray<SessionState>,
   environment: Readonly<Record<string, string | undefined>>,
 ): CallerResolution => {
-  const set = AGENT_HARNESSES.flatMap((harness) => {
-    const source = DECLARED_SESSION_VARIABLES[harness];
-    const sessionId = environment[source];
-    if (sessionId === undefined || sessionId === "") return [];
-    const live = sessions.some(
-      (session) =>
-        session.harness === harness && session.sessionId === sessionId,
-    );
-    return [{ harness, sessionId, source, live }];
-  });
+  const set = declarations(sessions, environment);
   const declared = set.filter((entry) => entry.live);
   if (declared.length > 1)
     return {
@@ -176,6 +187,8 @@ export const resolveCaller = (
     readonly override?: string | undefined;
     readonly pid?: number | undefined;
     readonly includeAceChats?: boolean | undefined;
+    /** A proof must never take a sibling or enclosing session for an uncaptured caller. */
+    readonly requireMatchingDeclarations?: boolean;
     /** Reads the process table; `undefined` from it means the table could not be read. */
     readonly processes?: (() => Snapshot | undefined) | undefined;
     /** Where session and chat variables are read. Default: this process's environment. */
@@ -206,8 +219,10 @@ export const resolveCaller = (
       ...sessions.filter((session) => session.harness !== ACE_CHANNEL_HARNESS),
       ...channels,
     ].filter((session) => session.owner !== undefined);
-    for (const row of lineage(snapshot, options.pid ?? process.pid)) {
-      const identity = identityOf(row);
+    const ancestors = lineage(snapshot, options.pid ?? process.pid).map(
+      identityOf,
+    );
+    for (const identity of ancestors) {
       const matches = owned.filter((session) =>
         sameProcess(session.owner!, identity),
       );
@@ -221,6 +236,24 @@ export const resolveCaller = (
           return chat === undefined
             ? { _tag: "None", aceChannel: session.sessionId }
             : { _tag: "Linked", method: "ancestry", ...chat };
+        }
+        if (options.requireMatchingDeclarations) {
+          const captured = owned.filter((candidate) =>
+            ancestors.some((ancestor) =>
+              sameProcess(candidate.owner!, ancestor),
+            ),
+          );
+          const conflict = declarations(
+            captured,
+            options.environment ?? process.env,
+          ).find(
+            (entry) =>
+              !entry.live ||
+              (entry.harness === session.harness &&
+                entry.sessionId !== session.sessionId),
+          );
+          if (conflict)
+            return { _tag: "None", conflictingSource: conflict.source };
         }
         return {
           _tag: "Linked",
@@ -237,5 +270,11 @@ export const resolveCaller = (
         };
       }
     }
-    return { _tag: "None" };
+    const declared = declarations(sessions, options.environment ?? process.env);
+    return {
+      _tag: "None",
+      ...(declared.length && {
+        declarations: declared.map(({ source, live }) => ({ source, live })),
+      }),
+    };
   });

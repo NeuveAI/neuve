@@ -21,17 +21,18 @@ An implementer records what it observed at a commit: a test run, an analyser's o
 
 - Commit the work, then run `neuve proof record <base>..<head> --kind <kind> --claim <text> --requirement <text>` with the artefact as a file, text or standard input, as the [shipped skill's proof reference](../../../apps/neuve-cli/skills/neuve/references/proof.md) tells it.
 - In a guest, use the host's proof tool. The host fixes the project, lane, branch, revision, channel and chat for the request.
-- Run `neuve proof list` before handing the work over.
+- Before handoff, both implementer and reviewer [check delivery](../../../apps/neuve-cli/skills/neuve/references/proof.md#check-delivery) on the intended branch and range. Compare the caller, proof ID, selected condition ID and matching IDs against the scope read.
 
 ## What shows it worked
 
 - The command answers "Proof recorded" with the record's id. The same record sent again answers "You already recorded this proof".
-- `neuve proof list` shows the record as current for the files it covers.
-- On the next review, the requirement's checkpoint leaves Missing.
+- `neuve proof list <base>..<branch> --path <owned path>` shows whether the selected ID matches a saved condition and whether the record is current for the files checked. A wording match without an ID is shown separately.
+- The review evaluates what that proof establishes. A successful handoff alone cannot settle a checkpoint.
 
 ## Gotchas
 
-- A direct command that cannot identify the session exits 1 without writing. Set up agent hooks or use the host's tool.
+- A registered hook can be present without having run in this session. A direct command that cannot identify the session exits 1 without writing proof. Check the caller before assuming installation failed. A conflicting session ID or an uncaptured nested harness leaves proof unlinked. When both agents are captured, the nearest owner identifies the caller. In Ace use the host's tool.
+- A range listing can include records from another head sharing its base. The delivery report distinguishes unavailable branch, absent scope, no candidate, stale records and unmatched IDs. Even at the same commit a different branch has its own conditions. A remote-tracking ref leaves the raw records visible. Name the intended local branch to match conditions.
 - A record is current only while it observed a commit in the head's history and none of the unit's files changed after that commit. Recording before committing leaves it stale.
 - A passing command covers only the behaviour it observed. Check the build, inputs and result. One kind of evidence reads Thin. Proven requires at least two agreeing kinds, all applicable kinds and a current test run wherever the behaviour can be tested. For browser work include screenshots and video alongside logs and telemetry. A proof state never grants approval.
 - Proof recorded from a working tree with uncommitted changes is stored and marked, not refused.

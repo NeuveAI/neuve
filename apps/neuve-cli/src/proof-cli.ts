@@ -2,6 +2,8 @@ import { isolated, isolateLane } from "./isolate-lane.ts";
 import { resolve } from "node:path";
 import type { ParseArgsOptionsConfig } from "node:util";
 import {
+  asCliFailure,
+  CliFailure,
   parseCliArgs,
   terminalSafe,
   unknownCommandRefusal,
@@ -13,6 +15,7 @@ import { ProofInput } from "@neuve/records-schema";
 import {
   Blobs,
   Caller,
+  Conditions,
   Identity,
   Proofs,
   PublishedPackets,
@@ -40,7 +43,8 @@ export const PROOF_HELP = `Usage:
               The call is tied to its agent session as neuve vent is; exits 1 when none is.
   neuve proof list <base>..<head> [--path <owned path>]... [--json] [--repo <path>]
               List the range's proof records with kind, revision, recorder, requirement, claim
-              and artefact. With --path, each record's currency for a unit owning those paths:
+              and artefact. Check caller identity and saved condition IDs on the branch.
+              A match alone does not establish coverage. With --path, each record's currency for a unit owning those paths:
               current only if none of them changed after its commit; stale otherwise.
   neuve proof reader <base>..<head> [--id <proof id>] [--page <n>] [--path <owned path>]...
     [--repo <path>]
@@ -130,18 +134,117 @@ const recordCommand = async (args: readonly string[]) => {
   return result.status === "unlinked" ? 1 : 0;
 };
 
-const formatList = (proofs: Proofs.RangeProofs) => {
+/** Match the visible records against saved conditions before a review has units or a verdict. */
+const delivery = (
+  repository: string,
+  rangeText: string,
+  proofs: Proofs.RangeProofs,
+  caller: Caller.CallerResolution,
+) =>
+  Effect.gen(function* () {
+    const { headOid } = proofs.range;
+    const resolved =
+      isolateLane?.branch ??
+      (yield* Proofs.branchOfRange(repository, rangeText, headOid).pipe(
+        Effect.catchTag("ProofRefused", (failure) => Effect.succeed(failure)),
+      ));
+    const branch = typeof resolved === "string" ? resolved : null;
+    const conditions =
+      branch === null
+        ? []
+        : ((yield* Conditions.inForceOnBranch(branch))?.conditions ?? []);
+    const attachments =
+      branch === null || !conditions.length || !proofs.records.length
+        ? []
+        : yield* Conditions.attachedOnBranch(branch);
+    const check = Proofs.currencyChecker({ repository, headOid });
+    const conditionIds = conditions.map((condition) => condition.conditionId);
+    const noCandidate = new Set(conditionIds);
+    const rows = [];
+    for (const proof of proofs.records) {
+      const { scopeItem, text } = proof.requirement;
+      const matches = conditions.filter((condition) =>
+        ProofTools.servesRow(
+          { id: proof.id, scopeItem, requirement: text },
+          {
+            row: condition.conditionId,
+            text: condition.text,
+            conditionId: condition.conditionId,
+            requirements: [],
+          },
+        ),
+      );
+      for (const match of matches) noCandidate.delete(match.conditionId);
+      const attached = attachments
+        .filter((a) => a.conditionId === scopeItem)
+        .map((a) => a.path);
+      const currency =
+        attached.length && matches.length
+          ? yield* check(proof.revision, [
+              ...(proofs.ownedPaths ?? []),
+              ...attached,
+            ])
+          : proof.currency;
+      rows.push({
+        id: proof.id,
+        selected: scopeItem,
+        matches: matches.map((condition) => condition.conditionId),
+        status: (() => {
+          if (branch === null) return "no-branch";
+          if (!conditions.length) return "no-scope";
+          if (!matches.length) return "unmatched";
+          if (proof.artefact.prunedAt !== null) return "pruned";
+          if (currency?.status === "stale") return "stale";
+          if (!proof.inRange && !proof.atHead) return "outside-range";
+          return currency === null ? "unchecked" : "current";
+        })(),
+      });
+    }
+    return {
+      branch,
+      ...(typeof resolved !== "string" && { branchProblem: resolved.message }),
+      caller,
+      conditionIds,
+      noCandidate: [...noCandidate],
+      rows,
+    };
+  });
+
+const formatList = (
+  proofs: Proofs.RangeProofs,
+  report: Effect.Success<ReturnType<typeof delivery>>,
+) => {
   const lines = [
     `${proofs.range.baseRef}..${proofs.range.headOid.slice(0, 12)} (base ${proofs.range.baseOid.slice(0, 12)}): ${proofs.records.length} proof record(s)${proofs.truncated ? `, the newest ${Proofs.LIST_MAX} shown` : ""}`,
+    `Caller: ${Proofs.describeCaller(report.caller)}.`,
+    `Branch: ${report.branch ?? report.branchProblem}`,
+    `Conditions: ${report.branch === null ? "unavailable" : report.conditionIds.join(", ") || "no saved scope for this branch"}`,
   ];
+  if (report.noCandidate.length)
+    lines.push(
+      `No candidate among the listed records for ${report.noCandidate.join(", ")}.`,
+    );
+  if (!report.rows.length && !report.noCandidate.length)
+    lines.push("No candidate proof in this listing.");
+  if (report.rows.length)
+    lines.push("Delivery only. A match does not establish coverage.");
+  for (const row of report.rows) {
+    const match =
+      row.selected === null
+        ? `no ID selected${row.matches.length ? `, wording matches ${row.matches.join(", ")}` : ""}`
+        : `selected ${row.selected}`;
+    lines.push(`  ${row.id}  ${match}  ${row.status}`);
+  }
+  if (report.rows.some((row) => row.status === "unchecked"))
+    lines.push("Use --path for the files this proof covers to check currency.");
   const counts = Proofs.currencyCounts(proofs);
   if (counts !== null)
     lines.push(
       `for a unit owning ${proofs.ownedPaths!.join(", ")}: ${counts.current} current, ${counts.stale} stale`,
     );
   for (const record of proofs.records)
-    lines.push("", terminalSafe(ProofTools.describeListed(record)));
-  return lines.join("\n");
+    lines.push("", ProofTools.describeListed(record));
+  return terminalSafe(lines.join("\n"));
 };
 
 const readCommand = async (
@@ -200,8 +303,10 @@ const readCommand = async (
           ].join("\n");
         }
         let actorIds: string[] | undefined;
+        const caller = yield* Caller.resolveCaller(location, {
+          requireMatchingDeclarations: true,
+        });
         if (isolated) {
-          const caller = yield* Caller.resolveCaller(location);
           if (
             caller._tag !== "Linked" ||
             caller.harness !== Identity.ACE_CHANNEL_HARNESS
@@ -218,7 +323,15 @@ const readCommand = async (
           ];
         }
         const proofs = yield* Proofs.list({ ...query, actorIds });
-        return json ? JSON.stringify(proofs, null, 2) : formatList(proofs);
+        const report = yield* delivery(
+          repository,
+          positionals[0]!,
+          proofs,
+          caller,
+        );
+        return json
+          ? JSON.stringify({ ...proofs, delivery: report }, null, 2)
+          : formatList(proofs, report);
       }).pipe(Effect.provide(Blobs.layer(location))),
     ),
   );
@@ -232,6 +345,18 @@ export const runProofCli = async (args: readonly string[]): Promise<number> => {
     case "record":
       return recordCommand(rest);
     case "list":
+      try {
+        return await readCommand(command, rest);
+      } catch (error) {
+        if (error instanceof CliFailure) throw error;
+        const failure = asCliFailure(error);
+        throw new CliFailure(
+          failure.kind,
+          failure.reason,
+          `Proof listing unavailable. ${failure.message}`,
+          failure.next,
+        );
+      }
     case "reader":
     case "stats":
       return readCommand(command, rest);

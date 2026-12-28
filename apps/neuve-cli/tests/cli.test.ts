@@ -67,6 +67,7 @@ import { collectPublicQueryResult, runQueryGraph } from "../src/graph-query.ts";
 import { execute as executeRecords, withStore } from "../src/records-cli.ts";
 import { codingWorkerSetup } from "../src/workspace-worker.ts";
 import { markSetUp } from "./fixtures/set-up.ts";
+import { captureAgentHook } from "../src/capture/agent-hooks.ts";
 
 // Built into a temporary directory, never dist/neuve, which an installed
 // command may still be running.
@@ -3067,6 +3068,298 @@ describe("neuve CLI boundary", () => {
     });
   }
 
+  // A shared ancestor cannot identify which of two different Codex threads made a call.
+  test("proof refuses a different Codex thread under the captured process without writing", async () => {
+    const { root } = await fixtureRepository();
+    await markSetUp(root);
+    await createRecords(root);
+    const ps = join(root, "ps");
+    const table =
+      "124 123 Mon Nov 23 18:01:00 2026 claude\n123 1 Mon Nov 23 18:00:00 2026 codex";
+    await Bun.write(
+      ps,
+      `#!/bin/sh\nprintf "%s 124 Mon Nov 23 18:02:00 2026 neuve\\n${table}\\n" "$PPID"\n`,
+    );
+    await chmod(ps, 0o755);
+    const processes = Ancestry.parseProcessTable(table);
+    const capture = (
+      session: { harness: string; sessionId: string },
+      pid: number,
+    ) =>
+      executeRecords(
+        withStore(root, "write", (location) =>
+          Sessions.writeSession(location, {
+            version: 1,
+            ...session,
+            actorId: Identity.agentFingerprint(session),
+            owner: Ancestry.identityOf(processes.get(pid)!),
+          }),
+        ),
+      );
+    const session = { harness: "codex", sessionId: "sibling" };
+    await capture(session, 123);
+    const env = {
+      PATH: `${root}:${process.env.PATH ?? ""}`,
+      NEUVE_SESSION: "",
+      CODEX_THREAD_ID: "calling-thread",
+    };
+    const query = ["HEAD..HEAD", "--repo", root, "--json"];
+    const record = [
+      "proof",
+      "record",
+      ...query,
+      "--kind",
+      "log",
+      "--claim",
+      "result",
+      "--requirement",
+      "observed",
+      "--text",
+      "log",
+    ];
+    const refused = await run(record, env);
+    const listed = await run(["proof", "list", ...query], env);
+    const report = JSON.parse(listed.stdout);
+    expect({
+      exit: refused.exitCode,
+      caller: report.delivery.caller._tag,
+      records: report.records.length,
+    }).toEqual({ exit: 1, caller: "None", records: 0 });
+    expect(JSON.parse(refused.stdout).message).toContain(
+      "CODEX_THREAD_ID conflicts",
+    );
+    // Before the nearer agent's hook ran, the only captured owner is its parent.
+    const child = { harness: "claude-code", sessionId: "nested" };
+    const nested = {
+      ...env,
+      CODEX_THREAD_ID: session.sessionId,
+      CLAUDE_CODE_SESSION_ID: child.sessionId,
+    };
+    const inherited = await run(record, nested);
+    expect(inherited.exitCode).toBe(1);
+    expect(JSON.parse(inherited.stdout).message).toContain(
+      "CLAUDE_CODE_SESSION_ID conflicts",
+    );
+    const uncaptured = JSON.parse(
+      (await run(["proof", "list", ...query], nested)).stdout,
+    );
+    expect(uncaptured.delivery.caller._tag).toBe("None");
+    expect(uncaptured.records).toEqual([]);
+    await capture(child, 124);
+    const captured = JSON.parse(
+      (await run(["proof", "list", ...query], nested)).stdout,
+    );
+    expect(captured.delivery.caller).toMatchObject({
+      _tag: "Linked",
+      method: "ancestry",
+      ...child,
+    });
+    // With no process table, a live ID can be inherited from the enclosing harness.
+    await Bun.write(ps, "#!/bin/sh\nexit 1\n");
+    await chmod(ps, 0o755);
+    const declared = {
+      ...env,
+      CODEX_THREAD_ID: session.sessionId,
+      CLAUDE_CODE_SESSION_ID: "",
+    };
+    const single = await run(["proof", "list", ...query], declared);
+    expect(JSON.parse(single.stdout).delivery.caller).toMatchObject({
+      _tag: "Linked",
+      method: "declared",
+      ...session,
+    });
+    const mixed = await run(record, {
+      ...declared,
+      CLAUDE_CODE_SESSION_ID: "not-live",
+    });
+    expect(mixed.exitCode).toBe(1);
+    expect(JSON.parse(mixed.stdout)).toMatchObject({
+      status: "unlinked",
+      caller: { _tag: "Unavailable" },
+      message: expect.stringContaining("cannot identify a unique live session"),
+    });
+    const after = await run(["proof", "list", ...query], declared);
+    expect(JSON.parse(after.stdout).records).toEqual([]);
+  });
+
+  // A range can list the same bytes across branches, even with identical checklist text.
+  test("proof delivery follows the selected branch condition and discloses stale or unmatched records", async () => {
+    const { root, revision } = await fixtureRepository();
+    await markSetUp(root);
+    await createRecords(root);
+    const graph = await fakeGraph();
+    const env = {
+      NEUVE_GRAPH_BINARY: graph.executable,
+      NEUVE_SESSION: "",
+      CODEX_THREAD_ID: "proof-thread",
+      CLAUDE_CODE_SESSION_ID: "",
+    };
+    const session = {
+      harness: "codex",
+      sessionId: env.CODEX_THREAD_ID,
+    } as const;
+    const captured = await executeRecords(
+      withStore(root, "write", (location) =>
+        captureAgentHook("session-start", {
+          location,
+          harness: session.harness,
+          payload: { session_id: session.sessionId, cwd: root },
+        }),
+      ),
+    );
+    expect(captured).toContainEqual(
+      expect.objectContaining({ kind: "session.started@1" }),
+    );
+    const git = (...args: string[]) => {
+      const result = execute(["git", ...args], root);
+      expect(result.exitCode, result.stderr).toBe(0);
+      return result.stdout.trim();
+    };
+    git("checkout", "-qb", "feature");
+    const path = "new.custom";
+    await Bun.write(join(root, path), "change\n");
+    git("add", path);
+    git("commit", "-qam", "change");
+    git("branch", "unrelated");
+    const head = git("rev-parse", "HEAD");
+    const requirement = "Observe the change.";
+    const plan = join(root, "condition.md");
+    await Bun.write(plan, `## Done when\n\n- ${requirement}\n`);
+    const scope = async (branch: string) => {
+      const result = await run(
+        [...queryArgs(root, head), "--scope", plan, "--branch", branch],
+        env,
+      );
+      expect(result.exitCode, result.stderr).toBe(0);
+      const response = JSON.parse(result.stdout);
+      expect(response.scope_gaps).toEqual([]);
+      return response.conditions[0].condition_id as string;
+    };
+    const listing = async (branch: string) => {
+      const result = await run(
+        [
+          "proof",
+          "list",
+          `${revision}..${branch}`,
+          "--repo",
+          root,
+          "--path",
+          path,
+          "--json",
+        ],
+        env,
+      );
+      expect(result.exitCode, result.stderr).toBe(0);
+      return JSON.parse(result.stdout);
+    };
+    const list = async (branch: string) => (await listing(branch)).delivery;
+    const record = (branch: string, ...extra: string[]) =>
+      run(
+        [
+          "proof",
+          "record",
+          `${revision}..${branch}`,
+          "--repo",
+          root,
+          "--kind",
+          "log",
+          "--claim",
+          "observed",
+          "--requirement",
+          requirement,
+          "--text",
+          "observed",
+          "--json",
+          ...extra,
+        ],
+        env,
+      );
+    const unavailable = await run(
+      ["proof", "list", "HEAD..missing", "--repo", root, "--json"],
+      env,
+    );
+    expect(unavailable.exitCode).not.toBe(0);
+    expect(unavailable.stderr).toContain("Proof listing unavailable");
+    expect(await list("feature")).toMatchObject({ conditionIds: [], rows: [] });
+    const selected = await scope("feature");
+    expect(await list("feature")).toMatchObject({
+      branch: "feature",
+      conditionIds: [selected],
+      rows: [],
+    });
+    const saved = await record("feature", "--scope-item", selected);
+    expect(saved.exitCode, saved.stderr).toBe(0);
+    const { id } = JSON.parse(saved.stdout);
+    expect(JSON.parse(saved.stdout)).toMatchObject({
+      status: "recorded",
+      scopeItem: selected,
+      caller: { _tag: "Linked", ...session },
+    });
+    expect(await list("feature")).toMatchObject({
+      rows: [{ id, selected, matches: [selected], status: "current" }],
+    });
+    const other = await scope("unrelated");
+    expect(other).not.toBe(selected);
+    for (const ref of [
+      "unrelated",
+      "refs/heads/unrelated",
+      "heads/unrelated",
+    ]) {
+      const refusal = await record(ref, "--scope-item", selected);
+      const listed = await list(ref);
+      expect({ exit: refusal.exitCode, branch: listed.branch }).toEqual({
+        exit: 1,
+        branch: "unrelated",
+      });
+      expect(refusal.stderr).toContain(other);
+      expect(listed).toMatchObject({
+        conditionIds: [other],
+        noCandidate: [other],
+        rows: [{ id, selected, matches: [], status: "unmatched" }],
+      });
+    }
+    // A remote-tracking ref can share this exact commit without owning the local scope.
+    git("update-ref", "refs/remotes/origin/unrelated", head);
+    for (const ref of [
+      "origin/unrelated",
+      "remotes/origin/unrelated",
+      "refs/remotes/origin/unrelated",
+    ]) {
+      const refusal = await record(ref, "--scope-item", selected);
+      const { delivery, records } = await listing(ref);
+      expect({ exit: refusal.exitCode, branch: delivery.branch }).toEqual({
+        exit: 1,
+        branch: null,
+      });
+      expect(refusal.stderr).toContain("Name a local branch");
+      expect(delivery.branchProblem).toContain("Name a local branch");
+      expect(delivery.rows).toEqual([
+        { id, selected, matches: [], status: "no-branch" },
+      ]);
+      expect(records).toMatchObject([{ id }]);
+    }
+    expect((await record("origin/unrelated")).exitCode).toBe(0);
+    git("tag", "release");
+    expect((await list("release")).branch).toBe("feature");
+    expect((await list("HEAD~0")).branch).toBe("feature");
+    git("tag", "unrelated");
+    expect((await list("unrelated")).branch).toBeNull();
+    git("checkout", "-q", "--detach", head);
+    expect((await list(head)).branch).toBeNull();
+    expect((await list("heads/unrelated")).branch).toBe("unrelated");
+    git("checkout", "-q", "feature");
+    const legacy = await record("feature");
+    expect(legacy.exitCode, legacy.stderr).toBe(0);
+    expect((await list("feature")).rows).toContainEqual(
+      expect.objectContaining({ selected: null, matches: [selected] }),
+    );
+    await Bun.write(join(root, path), "changed again\n");
+    git("commit", "-qam", "change again");
+    expect((await list("feature")).rows).toContainEqual(
+      expect.objectContaining({ id, status: "stale" }),
+    );
+  }, 30000);
+
   test("proof printers keep the line after an unterminated OSC", async () => {
     const { root } = await fixtureRepository();
     await markSetUp(root);
@@ -3131,6 +3424,8 @@ describe("neuve CLI boundary", () => {
     const env = {
       PATH: `${root}:${process.env.PATH ?? ""}`,
       NEUVE_SESSION: "",
+      CODEX_THREAD_ID: "",
+      CLAUDE_CODE_SESSION_ID: "",
     };
     const commands = [
       ["vent", "from a plain shell"],
@@ -3156,6 +3451,28 @@ describe("neuve CLI boundary", () => {
         exitCode: 1,
       });
     }
+    // A configured Codex hook does not prove that it ran in this thread.
+    const declared = { ...env, CODEX_THREAD_ID: "not-captured" };
+    const result = await run(
+      [...commands[1]!, "--repo", root, "--json"],
+      declared,
+    );
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      status: "unlinked",
+      caller: {
+        _tag: "None",
+        declarations: [{ source: "CODEX_THREAD_ID", live: false }],
+      },
+      message: expect.stringContaining(
+        "CODEX_THREAD_ID has no matching live capture here",
+      ),
+    });
+    const listed = await run(
+      ["proof", "list", "HEAD..HEAD", "--repo", root, "--json"],
+      declared,
+    );
+    expect(JSON.parse(listed.stdout).records).toEqual([]);
   });
 
   // Proof and vent must report independent problems without repeating pasted credentials.

@@ -97,10 +97,13 @@ stateDiagram-v2
 
 ## Proof and vents
 
-Both tie a call to the agent session that made it, which needs the agent hooks from `neuve setup hooks`.
+Both tie a call to the agent session that made it. Standalone sessions rely on agent hooks. Ace binds the call to its channel and chat.
 
 | Behaviour | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- |
+| The capture check verifies installation. The caller must still link to a live session | An unidentified Codex thread sees whether its declared ID has a live capture here. A different session of the same harness under the same process cannot claim the proof | [`cli.test.ts`] checks missing capture, a conflicting thread ID and a nested caller before and after its hook runs. Refusals leave an empty listing | [Caller resolution](../../../packages/records-core/src/caller.ts) and `describeCaller` in [`proofs.ts`] |
+| The implementer and reviewer check delivery on the named branch and range | The listing pairs each proof ID with the selected and matching condition IDs. Missing scope, no candidate, unmatched and stale records stay distinct. A failed listing reports the reason | [`cli.test.ts`] checks alternative Git ref spellings, remote-tracking refs, ambiguous and detached heads, two branches at one commit with identical conditions, and a later change | [Proof listing](../../../apps/neuve-cli/src/proof-cli.ts) uses the [review's row matcher](../../../packages/harness/src/proof-state.ts) |
+| The Ace host fixes the chat and lane. A reviewer can also see its implementers' records | Only visible records appear in the report | [`workspace-native-review.test.ts`] checks the MCP caller and listings across chats with shared commits | [Host command binding](../../../apps/neuve-host/src/isolate-neuve.ts) and [proof listing](../../../apps/neuve-cli/src/proof-cli.ts) |
 | Recording the same observation twice keeps the first record and leaves its expiry unchanged | "Proof recorded" with its id, then "You already recorded this proof" | [`proofs.test.ts`] checks retries before and after pruning, then a different observation with identical bytes | `storeProof` and `describeRecord` in [`proofs.ts`] |
 | Proof counts for a unit only while it is current: it observed a commit in the head's history, and none of the unit's files changed after that commit | `neuve proof list` counts current and stale records for a path | [`proofs.test.ts`]: "a record is current for a unit only if none of its owned files changed after its commit" | `currencyChecker` in [`proofs.ts`] |
 | A call outside a captured agent session records nothing and exits 1 | "Not recorded: this call ran outside a captured agent session." | [`cli.test.ts`]: "refuses invalid proof and vent inputs without a captured session" | `describeRecord` in [`proofs.ts`] |
