@@ -40,6 +40,34 @@ const outgrown = (page: Page) =>
 		return row && (top < row.top - 1 || bottom > row.bottom + 1) ? [(each.ariaLabel || each.textContent.trim()) + " is " + Math.round(bottom - top) + " in " + Math.round(row.height)] : [];
 	})`);
 
+/** Each shown button `within` an element whose focus ring is cut off by what it is in, short of what scrolls, and the sides it loses. */
+const cutRings = (page: Page, within = "body") =>
+	page.tab.evaluate<string[]>(`(() => {
+		const cut = [...document.querySelectorAll("${within} [data-slot=button]")].filter((each) => each.checkVisibility() && !each.disabled && !each.closest("[inert]")).flatMap((each) => {
+			each.focus({ preventScroll: true, focusVisible: true });
+			const name = each.ariaLabel || each.textContent.trim(), { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(each);
+			if (outlineStyle !== "solid") return [name + " has no ring"];
+			const reach = parseFloat(outlineWidth) + parseFloat(outlineOffset), ring = each.getBoundingClientRect();
+			for (let box = each.parentElement; box; box = box.parentElement) {
+				const { overflowX, overflowY, contain } = getComputedStyle(box);
+				if (/auto|scroll/.test(overflowX + overflowY)) break;
+				if (overflowX === "visible" && overflowY === "visible" && !/paint|content|strict/.test(contain)) continue;
+				const { left, top } = box.getBoundingClientRect(), x = left + box.clientLeft, y = top + box.clientTop;
+				const lost = Object.entries({ left: x - ring.left, top: y - ring.top, right: ring.right - x - box.clientWidth, bottom: ring.bottom - y - box.clientHeight }).filter(([, past]) => past + reach > 0.5);
+				if (lost.length) return [name + " loses " + lost.map(([side]) => side).join(", ")];
+			}
+			return [];
+		});
+		document.activeElement.blur();
+		return cut;
+	})()`);
+
+/** Leaves the chat for a page without one. */
+const leave = async (page: Page) => {
+	await page.press("link", "Dashboard");
+	await page.wait("the chat to go", () => page.tab.evaluate<boolean>("!document.querySelector('[data-slot=scroll-view]')"));
+};
+
 /** Forgets what Ace keeps in this browser: a window as narrow as a phone closes the sidebar for the next one too. */
 const forget = (page: Page) => page.tab.evaluate("localStorage.clear()");
 
@@ -61,11 +89,12 @@ const guest = async (page: Page) => {
 	await page.find("button", "Channel other");
 };
 
-/** Whichever of the turn with the edited files, that card's first row and the plan's card needs another height than the one worked out for it. */
+/** Whichever of the turn with the edited files, that card's first row, the plan's card and the row it is in needs another height than the one worked out for it. */
 const misfit = (page: Page) =>
 	page.tab.evaluate<string[]>(`(() => {
 		const rows = [...document.querySelectorAll("[data-slot=scroll-view] [style*='content-visibility']")].filter((row) => row.textContent.includes("Edited 30 files"));
-		const cards = [...document.querySelectorAll("section[aria-label=Plan][style*='block-size'], section[aria-label='Edited files'] > :first-child")];
+		const plan = document.querySelector("section[aria-label=Plan][style*='block-size']");
+		const cards = [plan, document.querySelector("section[aria-label='Edited files'] > :first-child")].filter(Boolean);
 		const natural = (each, more) => {
 			const css = each.style.cssText;
 			Object.assign(each.style, { blockSize: "auto", height: "auto", ...more });
@@ -78,6 +107,7 @@ const misfit = (page: Page) =>
 		return [
 			...rows.flatMap((row) => off(row, natural(row, { contain: "none", contentVisibility: "visible" }) + ${GAP})),
 			...cards.flatMap((card) => off(card, natural(card))),
+			...off(plan.closest("[style*='content-visibility']"), natural(plan)),
 		];
 	})()`);
 
@@ -121,6 +151,16 @@ const agents = async (page: Page, text: string) => {
 
 const REVIEW = "Request a new review";
 const REASON = "Only people who may ask this channel's agent can request a review";
+
+/** Goes from the chat to the review button by keyboard, past nothing that has a tooltip. Right goes through the controls of a row that is one stop. */
+const tabToReview = async (page: Page) => {
+	await page.tab.evaluate(`document.querySelector("[role=tabpanel]").focus()`);
+	const on = (what: string) => page.tab.evaluate<boolean>(what);
+	for (let presses = 0; presses < 60 && !(await on(`document.activeElement.textContent.trim() === "${REVIEW}"`)); presses++) {
+		await page.key((await on("document.activeElement.matches('[data-row]')")) ? "ArrowRight" : "Tab");
+	}
+	await page.focuses("button", REVIEW);
+};
 
 describeAce("Ace's buttons", (use, ace) => {
 	// The reason lives in a layer that hover, focus, a press and a tap open by different rules.
@@ -168,14 +208,7 @@ describeAce("Ace's buttons", (use, ace) => {
 			await page.find("button", REVIEW);
 			await page.rest();
 			if (how === "tap") await page.tap(await page.find("button", REVIEW));
-			else {
-				// From the chat, past nothing that has a tooltip. Right goes through the controls of a row that is one stop.
-				await page.tab.evaluate(`document.querySelector("[role=tabpanel]").focus()`);
-				const on = (what: string) => page.tab.evaluate<boolean>(what);
-				for (let presses = 0; presses < 60 && !(await on(`document.activeElement.textContent.trim() === "${REVIEW}"`)); presses++) {
-					await page.key((await on("document.activeElement.matches('[data-row]')")) ? "ArrowRight" : "Tab");
-				}
-			}
+			else await tabToReview(page);
 			await page.find("tooltip", REASON);
 			await page.rest();
 			await page.find("tooltip", REASON);
@@ -271,15 +304,15 @@ describeAce("Ace's buttons", (use, ace) => {
 		await forget(page);
 	}));
 
-	// These rows have a set height, and the buttons in them grow for a finger.
-	test("on a touch screen the rows over a canvas, a diff and each of its files hold their buttons", use(async (page) => {
+	// These rows have a set height or clip, and the buttons in them grow for a finger.
+	test("on a touch screen the rows over a canvas, a diff and each of its files hold their buttons and the whole focus ring", use(async (page) => {
 		await Bun.write(join(ace().project, "worker.ts"), "export const retries = 3;\n");
 		await page.touch();
 		const seen: string[] = [];
 		const look = async (name: string, button: string) => {
 			await page.find("button", button);
 			await page.rest();
-			seen.push(...(await outgrown(page)).map((each) => `${name}: ${each}`));
+			seen.push(...[...(await outgrown(page)), ...(await cutRings(page))].map((each) => `${name}: ${each}`));
 		};
 		await page.press("button", "New tab");
 		await page.press("menuitem", "Diff");
@@ -291,20 +324,23 @@ describeAce("Ace's buttons", (use, ace) => {
 	}));
 
 	// The chat places its rows by these heights, so a card worked out for a mouse cuts off what a finger needs.
-	test("cards are as tall as what they hold once a finger replaces the mouse", use(async (page) => {
+	test.each([["", false], [" while no chat shows", true]] as const)("cards are as tall as what they hold once a finger replaces the mouse%s", (_, away) => use(async (page) => {
 		await plan(page);
 		await page.press("button", "Channel other");
 		await page.find("button", "Approve and implement");
 		await page.size(4000);
 		await page.rest();
+		if (away) await leave(page);
 		await page.touch();
+		if (away) await page.press("link", "Channels");
+		await page.find("button", "Approve and implement");
 		await page.rest();
 		expect(await misfit(page)).toEqual([]);
 		await page.size(4000, 320);
 		await page.rest();
 		expect(await misfit(page)).toEqual([]);
 		await forget(page);
-	}));
+	})());
 
 	// The chat breaks lines and places rows by the widths of the text, which another font changes.
 	test("the chat and the work log are as tall once their fonts load late as when they were there first, on screen or away from them", use(async (page) => {
@@ -336,10 +372,7 @@ describeAce("Ace's buttons", (use, ace) => {
 			const early = await settled();
 			expect(early.filter((height, index) => height === right[index])).toEqual([]);
 			expect(await loaded()).toBe(false);
-			if (away) {
-				await page.press("link", "Dashboard");
-				await page.wait("the chat to go", () => page.tab.evaluate<boolean>("!document.querySelector('[data-slot=scroll-view]')"));
-			}
+			if (away) await leave(page);
 			for (const requestId of held.splice(0)) await page.tab.send("Fetch.continueRequest", { requestId });
 			await page.wait("the fonts", loaded);
 			if (away) await page.press("link", "Channels");
@@ -348,15 +381,22 @@ describeAce("Ace's buttons", (use, ace) => {
 		await forget(page);
 	}));
 
-	test("on a touch screen every button takes a finger, wide and narrow", use(async (page) => {
+	// The narrowest chat is beside a channel list dragged wide, not in the narrowest window, which hides that list. The bar over that chat cuts its own buttons off.
+	test("every button in a chat shows its whole focus ring, and on a touch screen takes a finger, wide and narrow", use(async (page) => {
 		await guest(page);
 		await page.press("button", "Channel other");
 		await page.find("button", REVIEW);
-		await page.touch();
-		for (const width of [1280, 320]) {
-			await page.size(HEIGHT, width);
-			await page.rest();
-			expect({ width, missed: await missed(page) }).toEqual({ width, missed: [] });
+		await page.size(HEIGHT, 700);
+		await page.drag("separator", "Resize sidebar", 17, 10);
+		for (const touch of [false, true]) {
+			if (touch) await page.touch();
+			for (const [width, within] of [[1280, "body"], [700, "[data-slot=scroll-view]"], [320, "body"]] as const) {
+				await page.size(HEIGHT, width);
+				await page.rest();
+				await tabToReview(page);
+				expect({ touch, width, cut: await cutRings(page, within), missed: touch ? await missed(page) : [] }).toEqual({ touch, width, cut: [], missed: [] });
+			}
 		}
+		await forget(page);
 	}));
 });

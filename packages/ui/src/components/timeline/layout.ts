@@ -102,27 +102,24 @@ function loadedFonts(): Set<string> {
 
 /** Measures again if a font has loaded since. Chrome reports every loaded font anew, as a new object, when any stylesheet changes. */
 function remeasureFonts() {
-	let known = measuredFonts;
+	let known = measuredFonts!;
 	let loaded = loadedFonts();
-	if (!known || [...loaded].every(font => known.has(font))) return;
+	if ([...loaded].every(font => known.has(font))) return;
 	measuredFonts = new Set([...known, ...loaded]);
 	remeasure();
 }
 
+/** Call before measuring. From the first call on, a font that loads or another pointer drops what was measured, also while no timeline shows. */
+function keepMeasured() {
+	if (measuredFonts) return;
+	measuredFonts = loadedFonts();
+	document.fonts.addEventListener("loadingdone", remeasureFonts);
+	touchScreen()?.addEventListener("change", remeasure);
+}
+
 function onRemeasure(listener: () => void): () => void {
-	if (!measureListeners.size) {
-		document.fonts.addEventListener("loadingdone", remeasureFonts);
-		touchScreen()?.addEventListener("change", remeasure);
-	}
 	measureListeners.add(listener);
-	// A font can finish loading before this subscription, or while nothing subscribes.
-	remeasureFonts();
-	return () => {
-		measureListeners.delete(listener);
-		if (measureListeners.size) return;
-		document.fonts.removeEventListener("loadingdone", remeasureFonts);
-		touchScreen()?.removeEventListener("change", remeasure);
-	};
+	return () => void measureListeners.delete(listener);
 }
 
 type Payload = Exclude<Chunk, { kind: "text" }>;
@@ -523,7 +520,7 @@ function useBlockMap(
 	let prev = useMemo(() => ({ current: new Map<string, Slot>() }), [epoch]);
 	let sig = mentionsSig(mentions) + (plan ? "\0plan" : "");
 	let memo = useMemo(() => {
-		measuredFonts ??= loadedFonts();
+		keepMeasured();
 		let map = new Map<string, Block[]>();
 		let next = new Map<string, Slot>();
 		let jobs: Request[] = [];

@@ -17,7 +17,7 @@ function ReviewNewCommitsLine(
 		<SystemLine className="text-muted-foreground" height={controlHeight(SYSTEM_HEIGHT)}>
 			{/* The sentence truncates as a whole, so the branch reads first and the button keeps its room. */}
 			<span
-				className="min-w-20 flex-1 truncate"
+				className="min-w-14 flex-1 truncate"
 				title={`New commit on ${branch} after the review: ${short}`}
 			>
 				New commit on <code className="text-xs text-foreground">{branch}</code> after the review:{" "}
