@@ -164,4 +164,28 @@ describeAce("Lists while typing", (use) => {
 		await page.type("now");
 		await becomes(page, "ask neuve now");
 	}));
+
+	// Popups take their motion by name in the stylesheet, so one it does not name only fades.
+	test("the list opens and closes with the motion of Ace's other menus", use(async (page) => {
+		await page.tab.evaluate(`motions = {}; document.addEventListener("animationstart", ({ target }) => {
+			const [{ effect }] = target.getAnimations();
+			(motions[target.dataset.slot] ??= []).push([effect.getTiming().duration, effect.getKeyframes()]);
+		})`);
+		/** How a popup that is opening opens, and then closes on Escape. */
+		const motion = async (slot: string) => {
+			const seen = (count: number) =>
+				page.wait(`${count} motions of ${slot}`, async () => {
+					const all = await page.tab.evaluate<unknown[]>(`motions["${slot}"] ?? []`);
+					return all.length === count && all;
+				});
+			await seen(1);
+			await page.key("Escape");
+			return seen(2);
+		};
+		await empty(page);
+		await page.type("@");
+		const list = await motion("trigger-menu-content");
+		await page.press("button", "New tab");
+		expect(list).toEqual(await motion("menu-content"));
+	}));
 });
