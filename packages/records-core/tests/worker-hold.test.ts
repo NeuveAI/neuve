@@ -37,6 +37,7 @@ const canBind = await Effect.runPromise(
 class CredentialGone extends Data.TaggedError("CredentialGone")<{
   readonly hold: true;
   readonly holdReason?: string;
+  readonly waitForReplacement?: true;
 }> {}
 
 const runWorker = (
@@ -161,6 +162,94 @@ test.skipIf(!canBind)(
     ]);
     // The handler's own check decided; admission was asked only before the run.
     expect(asked).toBe(1);
+  },
+);
+
+// A saved incompatible contract cannot resume here. An account refusal with the same reason can.
+test.skipIf(!canBind).each(["replacement", "drop", "account"])(
+  "only an incompatible contract waits for a replacement (%s)",
+  async (scenario) => {
+    const durable = scenario !== "account";
+    let dropped = false;
+    const location = freshLocation();
+    const starts: number[] = [];
+    let held: Worker.WorkerStatusReply["holds"];
+    const { exit, after, changes } = await runWorker(
+      location,
+      {
+        handlers: {
+          "review.run": () =>
+            Effect.gen(function* () {
+              starts.push(yield* Clock.currentTimeMillis);
+              if (durable || starts.length === 1)
+                return yield* new CredentialGone({
+                  hold: true,
+                  holdReason: "newer-build",
+                  ...(durable && { waitForReplacement: true as const }),
+                });
+            }),
+        },
+        admit: () => Effect.succeed(true),
+        eachTurn: Effect.gen(function* () {
+          const { reach } = yield* Worker.reachStoreWorker(location, "status");
+          if (reach._tag !== "Answered") return;
+          const status: Worker.WorkerStatusReply = JSON.parse(reach.reply);
+          if (status.holds?.length) held = status.holds;
+          else if (!dropped && (durable || starts.length < 2)) return;
+          if (scenario === "drop" && held?.[0] && !dropped) {
+            const seq = held[0].seq;
+            yield* JobQueue.JobQueue.use((queue) => queue.drop(seq)).pipe(
+              Effect.provide(JobQueue.layer),
+            );
+            dropped = true;
+          }
+          yield* TestClock.adjust("30 seconds");
+          yield* Worker.reachStoreWorker(
+            location,
+            (yield* Clock.currentTimeMillis) >= 120000 ? "stop" : "wake",
+          );
+        }),
+      },
+      ["one"],
+      "controlled",
+    );
+    expect({ starts, states: changes.map((row) => row.state) }).toEqual(
+      durable
+        ? {
+            starts: [0],
+            states: dropped
+              ? ["active", "waiting", "failed"]
+              : ["active", "waiting"],
+          }
+        : {
+            starts: [0, 30000],
+            states: ["active", "waiting", "active", "completed"],
+          },
+    );
+    expect(held).toEqual([
+      { seq: after.seq, phase: "handler", reason: "newer-build" },
+    ]);
+    expect(exit.reason).toBe("idle");
+    if (!durable) return;
+    if (scenario === "drop") {
+      expect(after).toMatchObject({
+        state: "failed",
+        attempts: 0,
+        lastError: { tag: "Dropped" },
+      });
+      return;
+    }
+    expect(after).toMatchObject({ state: "waiting", attempts: 0 });
+    const replacement = await runWorker(
+      location,
+      { handlers: { "review.run": () => Effect.void } },
+      ["one"],
+    );
+    expect(replacement.after).toMatchObject({
+      seq: after.seq,
+      state: "completed",
+      attempts: 1,
+    });
   },
 );
 

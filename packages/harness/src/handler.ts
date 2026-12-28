@@ -141,6 +141,7 @@ export class JobHeld extends Data.TaggedError("JobHeld")<{
   readonly message: string;
   readonly hold: true;
   readonly holdReason: Worker.HoldReason;
+  readonly waitForReplacement?: true;
 }> {}
 
 /** The job's event is not a review request; no attempt can succeed. */
@@ -709,6 +710,7 @@ export const reviewRunHandler =
             yield* close(opened, "held");
             return yield* new JobHeld({
               holdReason: "newer-build",
+              waitForReplacement: true,
               message: "This hold is not understood; leave it to a newer build",
               hold: true,
             });

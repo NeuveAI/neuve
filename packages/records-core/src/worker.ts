@@ -310,8 +310,9 @@ export interface WorkerOptions {
    * Whether this worker can take a waiting job, decided per job: a review whose route's
    * credential this process lacks is held, not run. A held job waits without its
    * attempt counting, is passed over for `HOLD_RECHECK` and does not keep the worker alive. A
-   * handler holds a job it already took by failing with an error that carries `hold: true`. An
-   * admission that itself fails admits the job.
+   * handler holds a job it already took by failing with an error that carries `hold: true`.
+   * Only a saved hold this build cannot resume waits for a replacement worker instead of a
+   * timed recheck. An admission that itself fails admits the job.
    */
   readonly admit?: (
     job: Job,
@@ -1033,16 +1034,23 @@ export const run = (options: WorkerOptions) =>
     /** Jobs this worker holds, by sequence, with when to ask about each again. */
     const heldJobs = new Map<
       number,
-      { until: number; hold: JobHold; checkedWake: number }
+      { until: number | null; hold: JobHold; checkedWake: number }
     >();
     // A socket wake promises the next scheduled check before idle exit, never an early check.
     const recheckPending = (except: readonly number[]) =>
-      except.some((seq) => heldJobs.get(seq)?.checkedWake !== externalWake);
+      except.some((seq) => {
+        const entry = heldJobs.get(seq);
+        return (
+          entry !== undefined &&
+          entry.until !== null &&
+          entry.checkedWake !== externalWake
+        );
+      });
     const heldSeqs = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       const except: number[] = [];
       for (const [seq, { until }] of heldJobs)
-        if (until > now) except.push(seq);
+        if (until === null || until > now) except.push(seq);
       return except;
     });
     /**
@@ -1106,7 +1114,12 @@ export const run = (options: WorkerOptions) =>
           );
 
     /** Only a handler hold has an active attempt to release. */
-    const hold = (job: Job, reason: unknown, checkedWake = externalWake) =>
+    const hold = (
+      job: Job,
+      reason: unknown,
+      checkedWake = externalWake,
+      waitForReplacement = false,
+    ) =>
       Effect.gen(function* () {
         const phase = job.state === "active" ? "handler" : "admission";
         if (phase === "handler")
@@ -1125,19 +1138,17 @@ export const run = (options: WorkerOptions) =>
           reason: HoldReason.safeParse(reason).data ?? "unknown",
         };
         const prior = heldJobs.get(job.seq)?.hold;
-        heldJobs.set(job.seq, {
-          hold,
-          checkedWake,
-          until:
-            (yield* Clock.currentTimeMillis) + Duration.toMillis(HOLD_RECHECK),
-        });
+        const until = waitForReplacement
+          ? null
+          : (yield* Clock.currentTimeMillis) + Duration.toMillis(HOLD_RECHECK);
+        heldJobs.set(job.seq, { hold, checkedWake, until });
         // Admission leaves the slot free. Sleeping per denied job can let older holds expire
         // before the next runnable job is reached. Handler completion already wakes the loop.
         if (phase === "admission") yield* Queue.offer(wake, undefined);
         if (prior?.phase === phase && prior.reason === hold.reason) return;
         jobChanged(path, job.seq, true);
         yield* Effect.logInfo(
-          `job ${job.seq} ${job.kind} held: ${phase} ${hold.reason} (asked again in ${Duration.format(HOLD_RECHECK)})`,
+          `job ${job.seq} ${job.kind} held: ${phase} ${hold.reason} (${waitForReplacement ? "waiting for a newer worker" : `asked again in ${Duration.format(HOLD_RECHECK)}`})`,
         );
       });
 
@@ -1249,9 +1260,16 @@ export const run = (options: WorkerOptions) =>
         // decides; admission is not asked again, so the two can never disagree.
         const error = Cause.findErrorOption(exit.cause);
         if (isHold(error)) {
+          const refusal = Option.getOrThrow(error) as {
+            holdReason?: unknown;
+            waitForReplacement?: unknown;
+          };
           yield* hold(
             job,
-            (Option.getOrThrow(error) as { holdReason?: unknown }).holdReason,
+            refusal.holdReason,
+            externalWake,
+            refusal.holdReason === "newer-build" &&
+              refusal.waitForReplacement === true,
           );
           yield* progress(`job ${job.seq} held`);
           return;
