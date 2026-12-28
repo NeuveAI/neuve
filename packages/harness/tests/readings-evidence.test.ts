@@ -95,6 +95,7 @@ import {
   claimVerifyStep,
   metClaim,
   metEvidence,
+  unavailableAttachments,
 } from "../src/readings/claims.ts";
 import { zeroUsage } from "../src/route.ts";
 import { codeGaps } from "../src/readings/decide.ts";
@@ -3301,18 +3302,18 @@ test("a met check derives its verdict from the reported outcomes on their own re
   ).toBe(false);
 });
 
-// Unavailable attachments can accompany two complete results. An incomplete
-// inspection or a submitted quote for setup must not be treated as an attachment.
-test("only pruned and unsupported attachments can lack a result on a met proposal", () => {
+// An optional attachment cannot supply a vote. Two complete results may support
+// the proposal when an attachment is pruned, unsupported or cut to fit the budget.
+test("a missing or unreadable record and setup alone still block a met proposal", () => {
   const ids = ["test", "log", "third"];
   const results = ["PASS greet", "Printed Hi Ada", "Run greet with Ada"];
-  for (const status of [
-    "pruned",
-    "unsupported",
-    "missing",
-    "truncated",
-    "unreadable",
-    "inspected",
+  for (const [status, decision, attachments] of [
+    ["pruned", "keep", ["third"]],
+    ["unsupported", "keep", ["third"]],
+    ["missing", "drop", []],
+    ["truncated", "keep", ["third"]],
+    ["unreadable", "drop", []],
+    ["inspected", "drop", []],
   ] as const) {
     const checked = metResult(
       metCheck(
@@ -3330,9 +3331,14 @@ test("only pruned and unsupported attachments can lack a result on a met proposa
       })),
     );
     expect(checked.observed).toEqual(["test", "log"]);
-    expect(checked.decision).toBe(
-      status === "pruned" || status === "unsupported" ? "keep" : "drop",
-    );
+    expect(checked.inspections).toEqual([
+      { proofId: "test", status: "inspected" },
+      { proofId: "log", status: "inspected" },
+      { proofId: "third", status },
+    ]);
+    expect(checked.conflict).toBeUndefined();
+    expect(unavailableAttachments(checked.inspections!)).toEqual(attachments);
+    expect(checked.decision).toBe(decision);
   }
 });
 

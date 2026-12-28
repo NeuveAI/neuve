@@ -358,7 +358,10 @@ test("the row and its cited subset must support every matching requirement indep
     ...requirement(proofIds, { agree: null }),
     requirement: "It works",
   };
-  const reviewed = (requirements: (typeof needed)[]) =>
+  const reviewed = (
+    requirements: (typeof needed)[],
+    credited = ["run", "lint"],
+  ) =>
     rowProofState(
       {
         row: "D1",
@@ -371,11 +374,14 @@ test("the row and its cited subset must support every matching requirement indep
       false,
       {
         proofIds,
-        credited: ["run", "lint"],
-        unavailable: ["log"],
+        credited,
+        unavailable: proofIds.filter((id) => !credited.includes(id)),
         agree: true,
       },
     );
   expect(reviewed([]).state).toBe("proven");
   expect(reviewed([needed]).state).toBe("thin");
+  // A larger set can refute the claim without confirming the narrower assessment.
+  const pair = { ...needed, proof: ["run", "lint"] };
+  expect(reviewed([pair], proofIds).state).toBe("thin");
 });
