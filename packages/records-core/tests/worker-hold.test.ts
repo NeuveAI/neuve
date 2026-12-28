@@ -52,6 +52,11 @@ const runWorker = (
           jobs.push(
             (yield* queue.enqueue({ kind: "review.run", dedupeKey })).job,
           );
+        // The final attempt count alone hides a claim and release while admission was denied.
+        const sql = yield* SqlClient;
+        yield* sql`CREATE TEMP TABLE transitions (seq INTEGER, state TEXT)`;
+        yield* sql`CREATE TEMP TRIGGER observe_job AFTER UPDATE OF state ON jobs
+          BEGIN INSERT INTO transitions VALUES (new.job_seq, new.state); END`;
         const exit = yield* Worker.run({
           location,
           ...options,
@@ -64,7 +69,11 @@ const runWorker = (
             job.dedupeKey,
             Option.getOrThrow(yield* queue.inspect(job.seq)),
           );
-        return { exit, after: all.get(keys[0]!)!, all };
+        const changes = yield* sql<{
+          seq: number;
+          state: string;
+        }>`SELECT * FROM transitions`;
+        return { exit, after: all.get(keys[0]!)!, all, changes };
       }),
     ).pipe(
       Effect.provide(
@@ -85,7 +94,7 @@ test.skipIf(!canBind)(
   async () => {
     let runs = 0;
     let asked = 0;
-    const { exit, after } = await runWorker(freshLocation(), {
+    const { exit, after, changes } = await runWorker(freshLocation(), {
       handlers: { "review.run": () => Effect.sync(() => (runs += 1)) },
       admit: () => Effect.sync(() => (asked += 1) < 0),
     });
@@ -93,6 +102,7 @@ test.skipIf(!canBind)(
     expect(runs).toBe(0);
     // Asked once, then passed over (no take-and-release spin) until the recheck.
     expect(asked).toBe(1);
+    expect(changes).toEqual([]);
     expect(after.state).toBe("waiting");
     expect(after.attempts).toBe(0);
   },
