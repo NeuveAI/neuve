@@ -830,7 +830,7 @@ test("units of one title keep their own answers on a record, and are told apart"
     const held = reviewConditionsOf({ packet, conditionProofs })?.rows[0]
     if (!held?.proof) throw new Error("Expected the condition's proof")
     expect(
-      held.batches.flatMap((of) => of.units.map((unit) => unit.title))
+      held.batches.flatMap((of) => of.units.map((at) => at.title))
     ).toEqual([title, title])
     const { records, markerKey } = held.proof
     const [list, sheet] = [
