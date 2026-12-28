@@ -7,16 +7,17 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { Blobs, ByteStorage, storeLocationIn } from "@neuve/records-core";
 import {
-  captureRunDump,
+  exportSnapshot,
   openCaptureJournal,
-  readCapturedDump,
   DUMP_MEDIA_TYPE,
 } from "@neuve/harness/session-dump";
-import { encodeManifest } from "../../../packages/harness/src/pi/capture/archive.ts";
+import {
+  encodeManifest,
+  readDump,
+} from "../../../packages/harness/src/pi/capture/archive.ts";
 import {
   runIn,
   value,
-  scanCaptures,
 } from "../../../packages/harness/tests/pi/capture/fixture.ts";
 test("audit continues after an unreadable legacy blob and reports a pruned legacy source", async () => {
   const root = mkdtempSync(join(tmpdir(), "capture-legacy-errors-"));
@@ -34,22 +35,32 @@ test("audit continues after an unreadable legacy blob and reports a pruned legac
     });
     journal.capture({ type: "run.end", scope: { runId }, status: "completed" });
     journal.close();
-    const raw = value(
-      await run(captureRunDump({ runId, journal: journal.directory })),
+    // A current filing would protect the same files from the legacy prune below.
+    const snapshot = await exportSnapshot({
+      runId,
+      journal: journal.directory,
+      root,
+      retention: { policy: "synthetic" },
+    });
+    const { manifest, manifestBytes, files } = await readDump(
+      snapshot.directory,
     );
-    value(await run(scanCaptures(location)));
-    const { scan, ...manifest } = value(
-      await run(readCapturedDump(raw.capture)),
-    ).manifest;
     const blob = value(
       await run(
-        Effect.flatMap(Blobs.BlobStore, (b) =>
-          b.put({
-            bytes: encodeManifest(manifest),
+        Effect.gen(function* () {
+          const blobs = yield* Blobs.BlobStore;
+          for (const file of manifest.files)
+            yield* blobs.put({
+              bytes: files.get(file.name)!,
+              mediaType: file.mediaType,
+              retention: "raw-capture",
+            });
+          return yield* blobs.put({
+            bytes: manifestBytes,
             mediaType: DUMP_MEDIA_TYPE,
             retention: "raw-capture",
-          }),
-        ),
+          });
+        }),
       ),
     );
     return { manifest, hash: blob.blob.hash };
@@ -76,15 +87,16 @@ test("audit continues after an unreadable legacy blob and reports a pruned legac
     const file = pruned.manifest.files.find(
       (file) => file.name === "run.json",
     )!;
-    value(
+    const removed = value(
       await run(
         Effect.flatMap(
           SqlClient,
           (sql) =>
-            sql`UPDATE blobs SET pruned_at='2026-11-02T00:00:00.000Z',content=NULL WHERE hash=${file.sha256}`,
+            sql`UPDATE blobs SET pruned_at='2026-11-02T00:00:00.000Z',content=NULL WHERE hash=${file.sha256} RETURNING hash`,
         ),
       ),
     );
+    expect(removed).toEqual([{ hash: file.sha256 }]);
     const child = Bun.spawn(
       [
         process.execPath,
