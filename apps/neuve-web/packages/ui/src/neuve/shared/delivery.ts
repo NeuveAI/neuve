@@ -10,6 +10,7 @@ import type {
   ExplainedText,
   LineRange,
   MarkerTone,
+  UnprovenState,
 } from "@workspace/ui/neuve/types"
 
 /**
@@ -296,11 +297,11 @@ export interface DeliveryCriterion {
   does: string
   evidence: Array<DeliveryEvidence>
   /**
-   * The item's proof state where it is unmet, by the rule that sets a
-   * checkpoint's. The status above stays the review's answer. Absent for any
-   * other state, and on older rows.
+   * The item's proof state where it is short of Proven, by the rule that
+   * sets a checkpoint's. The status above stays the review's answer. Absent
+   * on older rows, and for Missing where the proof couldn't be listed.
    */
-  proofState?: "missing" | "out-of-date" | "conflicting"
+  proofState?: UnprovenState
   /** Records' reason for the state above. */
   proofNote?: string
   /** Why claims that the item is met did not stand, each reason once. */

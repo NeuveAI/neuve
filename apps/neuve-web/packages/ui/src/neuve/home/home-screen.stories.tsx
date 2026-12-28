@@ -157,6 +157,34 @@ export const RunningWithBatches: Story = {
   },
 }
 
+/**
+ * A digest written while Records couldn't list the proof: the card says so
+ * before the recorded words, and shows them whole.
+ */
+export const ProofUnlisted: Story = {
+  args: {
+    data: withFirst(realHome, {
+      batches: allReviews[0]!.batches.slice(0, 1).map((batch) => ({
+        ...batch,
+        toCheck: "2 checkpoints across this batch's units: 2 without proof.",
+        toCheckUnlisted: true,
+      })),
+    }),
+  },
+  play: async ({ canvas }) => {
+    await visible(
+      canvas.getByText(
+        /Recorded proof couldn’t be listed when this was written: 2 checkpoints across this batch's units: 2 without proof\./
+      )
+    )
+  },
+}
+
+export const ProofUnlistedPhone: Story = {
+  ...ProofUnlisted,
+  globals: { viewport: { value: "phone390", isRotated: false } },
+}
+
 /** The newest run failed before it published a batch. */
 export const Failed: Story = {
   args: {

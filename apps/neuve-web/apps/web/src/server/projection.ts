@@ -1051,12 +1051,12 @@ const PHRASE_PINS: ReadonlyArray<MarkerTone> = [
 ]
 
 /**
- * The pin a lines phrase carries: of the margin's unmet checkpoints,
- * conflicts and same-batch markers whose lines overlap any of the phrase's
- * ranges on its side (`hunkLines`), the first in the diff's reading order
- * (its first line), a tie on one line going to a checkpoint, then a
- * conflict, then a same-batch marker, then the lower key. Undefined when
- * none overlaps.
+ * The pin a lines phrase carries: of the margin's checkpoints unmet or
+ * whose proof couldn't be listed, conflicts and same-batch markers whose
+ * lines overlap any of the phrase's ranges on its side (`hunkLines`), the
+ * first in the diff's reading order (its first line), a tie on one line
+ * going to a checkpoint, then a conflict, then a same-batch marker, then
+ * the lower key. Undefined when none overlaps.
  */
 const phrasePin = (
   filePath: string,
@@ -1069,7 +1069,11 @@ const phrasePin = (
     if (!marker || rank < 0) return []
     if (
       marker.tone === "checkpoint" &&
-      !(marker.checkpoint && isUnmetCheckpoint(marker.checkpoint))
+      !(
+        marker.checkpoint &&
+        (marker.checkpoint.proof === "unlisted" ||
+          isUnmetCheckpoint(marker.checkpoint))
+      )
     )
       return []
     const start = anchor.range?.start ?? anchor.lineNumber
@@ -1466,9 +1470,28 @@ const unitGapsOf = (packet: Packet, batch: Batch, unitId: string) => [
   ),
 ]
 
-/** Whether Records couldn't list the review's proof: none of it is then known to be missing. */
-const proofUnlisted = (packet: Packet) =>
-  packet.gaps.some((gap) => gap.payload.kind === "proof-listing-failed")
+/** The kind of the gap a run discloses when Records couldn't list its proof. */
+export const PROOF_LISTING_FAILED = "proof-listing-failed"
+
+/** The runs whose proof Records couldn't list, by ID. */
+export const failedListings = (
+  packet: Pick<Packet, "gaps">
+): ReadonlySet<string | undefined> =>
+  new Set(
+    packet.gaps
+      .filter((gap) => gap.payload.kind === PROOF_LISTING_FAILED)
+      .map((gap) => (gap.attribution as { runId?: string }).runId)
+  )
+
+/**
+ * Whether the run that published a batch is among the `failed` listings:
+ * none of the batch's proof is then known to be missing. A review can hold
+ * batches of several runs, and one run's failure says nothing of another's.
+ */
+export const proofUnlisted = (
+  batch: Pick<Batch, "publishedBy">,
+  failed: ReturnType<typeof failedListings>
+) => batch.publishedBy !== undefined && failed.has(batch.publishedBy.runId)
 
 /** Lines a unit owns, by path and side. */
 const ownedLines = (unit: Unit) =>
@@ -2132,10 +2155,10 @@ const rejectionReasons = (
 }
 
 /**
- * A Guided row's unmet proof state, the claims that did not stand and the
- * agent's reading, as the harness's readings write them on the row (records
- * keeps the row a loose object). Thin is said by the checkpoints' count. A
- * reading needs words; its text loses its local IDs and its cites resolve as
+ * A Guided row's proof state short of Proven with its reason, the claims
+ * that did not stand and the agent's reading, as the harness's readings
+ * write them on the row (records keeps the row a loose object). A reading
+ * needs words; its text loses its local IDs and its cites resolve as
  * `evidence` does, as their own list. An older row gives none of these but
  * Missing.
  */
@@ -2149,7 +2172,6 @@ const rowProof = (
   DeliveryCriterion,
   "proofState" | "proofNote" | "rejections" | "reading"
 > => {
-  const { proofState, proofNote } = unprovenOf(row, unlisted)
   const reading =
     typeof row.reading === "object" && row.reading !== null
       ? (row.reading as { text?: unknown; cites?: unknown })
@@ -2162,9 +2184,7 @@ const rowProof = (
     ? reading.cites.filter((cite): cite is string => typeof cite === "string")
     : []
   return {
-    ...(proofState && proofState !== "thin"
-      ? { proofState, ...(proofNote ? { proofNote } : {}) }
-      : {}),
+    ...unprovenOf(row, unlisted),
     ...rejectionReasons(row),
     ...(text
       ? {
@@ -2272,7 +2292,7 @@ const deliveryOf = (
   found: Map<string, Resolution>,
   targets: DeskTargets,
   revision: string,
-  /** Records couldn't list the review's proof (`proofUnlisted`). */
+  /** Records couldn't list the batch's proof (`proofUnlisted`). */
   unlisted: boolean
 ): DeliveryPayload | undefined => {
   const facts = unit.content.facts
@@ -2281,7 +2301,8 @@ const deliveryOf = (
   const checkpoints = guidedCheckpoints(
     unit,
     guided?.rows ?? [],
-    targets.sources
+    targets.sources,
+    unlisted
   )
   const criteria: Array<DeliveryCriterion> = [
     ...(guided?.rows ?? []).map((row) => {
@@ -2635,11 +2656,24 @@ export const deskBatchContext = (
 /**
  * Whether a checkpoint (a unit's validation requirement) is unmet:
  * Missing, Out of date or Conflicting, as Records decides it, so
- * the overview's count and the unit page agree. Thin is not unmet.
+ * the overview's count and the unit page agree. Thin is not unmet, and one
+ * whose proof couldn't be listed isn't known to be.
  */
-export const isUnmetCheckpoint = (
-  checkpoint: Pick<Checkpoints.Checkpoint, "proof">
-) => Checkpoints.isUnmet(checkpoint.proof)
+export const isUnmetCheckpoint = ({ proof }: Pick<DeskCheckpoint, "proof">) =>
+  proof !== "unlisted" && Checkpoints.isUnmet(proof)
+
+/**
+ * A checkpoint's state and note as Records gives them, but where the
+ * batch's proof couldn't be listed (`proofUnlisted`): one that rests on no
+ * record is then unlisted, not Missing.
+ */
+const checkpointProof = (
+  { proof, note }: Pick<Checkpoints.Checkpoint, "proof" | "note">,
+  unlisted: boolean
+): Pick<DeskCheckpoint, "proof" | "note"> =>
+  unlisted && proof === "missing"
+    ? { proof: "unlisted", note: "Recorded proof couldn’t be listed." }
+    : { proof, note }
 
 /**
  * The review's batches in its order, for the header's batch menu, each with
@@ -2717,7 +2751,7 @@ const unitProof = (proof: PublishedProof, unlisted: boolean) => {
  * The digest's obligations as the overview lists them, each unit by its
  * title. An older digest has none. A unit the batch doesn't hold
  * is left out: it has no title to give. So is an item whose condition is in
- * `shown`, which the overview says elsewhere. `unlisted` is a review whose
+ * `shown`, which the overview says elsewhere. `unlisted` is a batch whose
  * proof Records couldn't list (`proofUnlisted`).
  */
 export const digestObligationsOf = (
@@ -2878,8 +2912,11 @@ export const reviewConditionsOf = (
   const { packet, conditionProofs } = context
   if (!packet.conditions) return undefined
   const { inferred, omitted, unmatched = [], rows } = packet.conditions
-  const unlisted = proofUnlisted(packet)
   const published: ReadonlyArray<Batch> = packet.batches
+  const failed = failedListings(packet)
+  const unlisted = published.filter((batch) =>
+    proofUnlisted(batch, failed)
+  ).length
   const pending = facts.pendingBatches(packet)
   // Batches of a review that stopped are not on their way.
   const coming = pending > 0 && context.runGoing !== false
@@ -2887,12 +2924,29 @@ export const reviewConditionsOf = (
     published.map((batch) => [batch.batchId, unreadUnits(packet, batch)])
   )
   const unread = [...unreadBy.values()].reduce((sum, count) => sum + count, 0)
+  /** The human-required units no person has decided. */
+  const open = new Set(
+    people
+      ? published
+          .flatMap((batch) => batch.units)
+          .filter(
+            (unit) =>
+              laneOf(unit) === "human-required" &&
+              personDecision(unit, facts) === undefined
+          )
+          .map((unit) => unit.unitId)
+      : []
+  )
   return {
     inferred,
     omitted,
     pending,
     unread,
-    ...(unlisted ? { proofUnlisted: true as const } : {}),
+    ...(failed.size > 0 && unlisted === published.length
+      ? { proofUnlisted: true as const }
+      : unlisted > 0
+        ? { proofUnlisted: unlisted }
+        : {}),
     ...(unmatched.length > 0 ? { unmatched: [...unmatched] } : {}),
     rows: rows.map((condition): ReviewCondition => {
       const judged = new Map(
@@ -2902,7 +2956,15 @@ export const reviewConditionsOf = (
         const units = batch.units.flatMap((unit) => {
           const entry = judged.get(unit.unitId)
           return entry
-            ? [conditionUnit(batch, unit, condition, entry, unlisted)]
+            ? [
+                conditionUnit(
+                  batch,
+                  unit,
+                  condition,
+                  entry,
+                  proofUnlisted(batch, failed)
+                ),
+              ]
             : []
         })
         return units.length > 0
@@ -2918,16 +2980,9 @@ export const reviewConditionsOf = (
       })
       const units = batches.flatMap((batch) => batch.units)
       const known = units.length > 0 ? knownOverall(units, unread) : {}
-      const undecided = people
-        ? published
-            .flatMap((batch) => batch.units)
-            .filter(
-              (unit) =>
-                judged.get(unit.unitId)?.required === true &&
-                laneOf(unit) === "human-required" &&
-                personDecision(unit, facts) === undefined
-            ).length
-        : 0
+      const undecided = [...judged.values()].filter(
+        (entry) => entry.required && open.has(entry.unitId)
+      ).length
       const titles = new Map(units.map((unit) => [unit.unitId, unit.title]))
       const rejectionsOf = (proofId: string) =>
         condition.units.flatMap((unit) => {
@@ -3005,6 +3060,7 @@ export const overviewData = (
 ): BatchOverviewData => {
   const { batch, range, packet } = context
   const units = batch.units
+  const unlisted = proofUnlisted(batch, failedListings(packet))
   const found = resolutions(batch.digestCitations)
   const targets: DeskTargets = {
     paths: new Set(),
@@ -3037,7 +3093,7 @@ export const overviewData = (
         ? []
         : conditions?.rows.map((row) => row.id)
     ),
-    proofUnlisted(packet)
+    unlisted
   )
   // What the batch removes, disables or narrows leads: each
   // finding's sentence, linking to the unit it is on.
@@ -3070,6 +3126,8 @@ export const overviewData = (
       .filter(
         (gap) =>
           gapUnits(gap).length === 0 &&
+          // Another run's failed listing is no limitation of this batch.
+          (gap.payload.kind !== PROOF_LISTING_FAILED || unlisted) &&
           // Why no agent decided a section is never shown: the unit's
           // "No agent decision in this run" says all a reader needs.
           !gap.payload.kind.startsWith(UNDECIDED_GAP_PREFIX)
@@ -3213,7 +3271,10 @@ export const overviewData = (
   })
   const checkpoints: Record<string, UnitCheckpoints> = Object.fromEntries(
     units.flatMap((unit) => {
-      const all = unit.checkpoints
+      const all = unit.checkpoints.map((checkpoint) =>
+        checkpointProof(checkpoint, unlisted)
+      )
+      const notListed = all.filter(({ proof }) => proof === "unlisted").length
       return all.length === 0
         ? []
         : [
@@ -3222,6 +3283,7 @@ export const overviewData = (
               {
                 total: all.length,
                 unmet: all.filter(isUnmetCheckpoint).length,
+                ...(notListed > 0 ? { unlisted: notListed } : {}),
               },
             ],
           ]
@@ -3248,6 +3310,9 @@ export const overviewData = (
             ...(removed.length > 0 ? { removed } : {}),
             segments,
             ...(toCheck.length > 0 ? { toCheck } : {}),
+            ...(toCheck.length > 0 && unlisted
+              ? { toCheckUnlisted: true }
+              : {}),
             ...(obligations.length > 0 ? { obligations } : {}),
             ...(conditions ? { conditions } : {}),
             markers: targets.extra,
@@ -3379,12 +3444,15 @@ const proofRecord = (
   }
 }
 
-const checkpointView = (unit: Unit, checkpoint: Checkpoint): DeskCheckpoint => {
+const checkpointView = (
+  unit: Unit,
+  checkpoint: Checkpoint,
+  unlisted: boolean
+): DeskCheckpoint => {
   const view: DeskCheckpoint = {
     number: checkpoint.number,
     requirement: withoutLocalIds(checkpoint.requirement),
-    proof: checkpoint.proof,
-    note: checkpoint.note,
+    ...checkpointProof(checkpoint, unlisted),
   }
   if (!unit.proofs) return view
   const records: Array<CheckpointRecord> = []
@@ -3409,16 +3477,17 @@ const checkpointView = (unit: Unit, checkpoint: Checkpoint): DeskCheckpoint => {
  * one per line a checkpoint is anchored to (so each line's pin, tint and
  * card are its own), or a single marker with no anchor for one anchored to
  * its unit as a whole. Records sets the state and its note at this read;
- * the desk never derives them.
+ * the desk never derives them (`checkpointProof`).
  */
 export const checkpointsOf = (
-  unit: Unit
+  unit: Unit,
+  unlisted = false
 ): Array<{
   marker: ContextualMarker
   anchor?: { path: string; range: LineRange }
 }> =>
   unit.checkpoints.flatMap((checkpoint) => {
-    const view = checkpointView(unit, checkpoint)
+    const view = checkpointView(unit, checkpoint, unlisted)
     const text = view.requirement
     const marker = (
       key: string,
@@ -3436,7 +3505,7 @@ export const checkpointsOf = (
         title: text,
         meta: where,
         quote: text,
-        applies: checkpoint.note,
+        applies: view.note,
         checkpoint: view,
         source: {
           kind: SHEET_KIND.checkpoint,
@@ -3541,15 +3610,16 @@ const checkpointRows = (
 
 /**
  * The unit's checkpoints for Guided, each under the row its
- * requirement rests on (`checkpointRows`), or left with none. State, note
- * and number pass through as Records gives them, with Records' unmet rule;
+ * requirement rests on (`checkpointRows`), or left with none. State and note
+ * are the margin's (`checkpointView`), with Records' unmet rule;
  * where it sits is its first line, as a pin that opens those lines, or
  * nothing for one anchored to its unit as a whole.
  */
 export const guidedCheckpoints = (
   unit: Unit,
   rows: ReadonlyArray<GuidedRowRequirements>,
-  sources: Sources | undefined
+  sources: Sources | undefined,
+  unlisted = false
 ): {
   byRow: Map<string, Array<DeliveryCheckpoint>>
   unattached: Array<DeliveryCheckpoint>
@@ -3559,9 +3629,10 @@ export const guidedCheckpoints = (
   const unattached: Array<DeliveryCheckpoint> = []
   for (const checkpoint of unit.checkpoints) {
     const first = checkpointLines(checkpoint).at(0)
+    const view = checkpointView(unit, checkpoint, unlisted)
     const entry: DeliveryCheckpoint = {
-      ...checkpointView(unit, checkpoint),
-      unmet: isUnmetCheckpoint(checkpoint),
+      ...view,
+      unmet: isUnmetCheckpoint(view),
       ...(first
         ? { lines: linesPin(first, checkpointKey(unit, checkpoint), sources) }
         : {}),
@@ -3630,7 +3701,8 @@ export const deskData = (
     anchorsByPath.set(path, list)
   }
   const found = resolutions(unit.citations)
-  for (const { marker, anchor } of checkpointsOf(unit)) {
+  const unlisted = proofUnlisted(context.batch, failedListings(context.packet))
+  for (const { marker, anchor } of checkpointsOf(unit, unlisted)) {
     markers[marker.key] = marker
     if (!anchor) continue
     const path = shownPath(sources.files, anchor.path)
@@ -3873,7 +3945,7 @@ export const deskData = (
     found,
     targets,
     revision,
-    proofUnlisted(context.packet)
+    unlisted
   )
   const inLane = batch.units.filter((other) => laneOf(other) === lane)
   const required = railUnits(

@@ -500,11 +500,22 @@ export const proofShortfallsOverviewFixture: BatchOverviewData = {
   },
 }
 
-/** Records couldn't list the proof: the unit has no evidence, and nothing is Missing. */
+/**
+ * Records couldn't list the proof: the unit has no evidence, and nothing is
+ * Missing.
+ */
 export const proofUnlistedOverviewFixture: BatchOverviewData = {
   ...reviewConditionsOverviewFixture,
+  checkpoints: { [PROBE.id]: { total: 2, unmet: 0, unlisted: 2 } },
   contextualBriefing: {
     ...reviewConditionsOverviewFixture.contextualBriefing!,
+    toCheck: [
+      {
+        kind: "text",
+        text: "2 checkpoints across this batch's units: 2 without proof.",
+      },
+    ],
+    toCheckUnlisted: true,
     conditions: {
       inferred: false,
       omitted: 0,

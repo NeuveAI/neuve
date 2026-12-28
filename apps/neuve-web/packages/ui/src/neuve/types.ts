@@ -52,10 +52,14 @@ export type MarkerTone =
  * current; conflicting, its records disagree; proven, two or more current
  * kinds that agree, every applicable kind recorded, a test run among them
  * where one can check it; thin, anything else. Missing, out of date and
- * conflicting are unmet.
+ * conflicting are unmet. `unlisted` is the desk's own, in place of missing
+ * where the review couldn't list the recorded proof: not known either way.
  */
 export type CheckpointProof =
-  "proven" | "thin" | "missing" | "out-of-date" | "conflicting"
+  "proven" | "thin" | "missing" | "out-of-date" | "conflicting" | "unlisted"
+
+/** A proof state short of Proven, as an item's own proof takes it. */
+export type UnprovenState = Exclude<CheckpointProof, "proven" | "unlisted">
 
 /**
  * What a change must satisfy: a requirement from its ticket or plan, or
@@ -1246,10 +1250,12 @@ export interface AgentChangesUnit {
   agentId?: string
 }
 
-/** A unit's checkpoints: how many, and how many have no proof yet. */
+/** A unit's checkpoints: how many, and how many are unmet. */
 export interface UnitCheckpoints {
   total: number
   unmet: number
+  /** How many have proof the review couldn't list; absent for none. */
+  unlisted?: number
 }
 
 /** A batch of the review, as the header's batch menu lists it. */
@@ -1376,7 +1382,7 @@ export interface DigestObligation {
     laneWords?: string
     status: "met" | "not-met" | "no-evidence" | "not-required"
     /** The unit's own proof state for this item, where it is short of Proven. */
-    proofState?: Exclude<CheckpointProof, "proven">
+    proofState?: UnprovenState
     /** Records' reason for a Thin or Conflicting state. */
     proofNote?: string
     /** Why claims that this unit meets the item did not stand, each reason once. */
@@ -1444,8 +1450,11 @@ export interface ReviewConditions {
   pending: number
   /** Published units whose answers can't be read. */
   unread: number
-  /** Records couldn't list the proof, so none of it is known to be missing. */
-  proofUnlisted?: true
+  /**
+   * Records couldn't list the proof, so none of it is known to be missing:
+   * true for the whole review, else how many of its published batches.
+   */
+  proofUnlisted?: true | number
   /** Records matched to no condition: their IDs and why, never their contents. */
   unmatched?: Array<{ proofId: string; reason: UnmatchedReason }>
   rows: Array<ReviewCondition>
@@ -1466,6 +1475,8 @@ export interface BatchOverviewData {
     segments: BriefingSegment[]
     /** What to check: the digest's account of what was verified. */
     toCheck?: BriefingSegment[]
+    /** Records couldn't list the batch's proof when `toCheck` was written. */
+    toCheckUnlisted?: boolean
     /**
      * What to check, too: each ticket item's status across the batch's
      * units, as code writes it from their Guided rows.

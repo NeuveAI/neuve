@@ -38,7 +38,7 @@ import {
   overviewData,
   reviewConditionsOf,
 } from "./projection"
-import { batchlessConditions } from "./home.server"
+import { batchlessConditions, homeLoad } from "./home.server"
 import { conditionArtefact } from "./proof-artefact.server"
 
 const DAY = 86_400_000
@@ -511,6 +511,13 @@ test("a review that ends with no batch gives its card the conditions, in either 
   ).toEqual(reasons)
 })
 
+/** What a run discloses when Records couldn't list its proof. */
+const LISTING_GAP = {
+  key: "proof-listing-failed",
+  kind: "proof-listing-failed",
+  detail: "Records could not list proof for this range.",
+}
+
 /** Publishes one review of two units, with the proof their rows name and one no condition matches. */
 const reviewOf = async (
   rowsA: ReadonlyArray<ReturnType<typeof row>>,
@@ -563,13 +570,7 @@ const reviewOf = async (
             ending: true,
             ...(options.listingFailed
               ? {
-                  gaps: [
-                    {
-                      key: "proof-listing-failed",
-                      kind: "proof-listing-failed",
-                      detail: "Records could not list proof for this range.",
-                    },
-                  ],
+                  gaps: [LISTING_GAP],
                 }
               : {}),
           }
@@ -720,6 +721,154 @@ test("proof that couldn't be listed is never Missing", async () => {
   }
   expect(read(listed)).toEqual({ unlisted: undefined, states: ["missing"] })
   expect(read(failed)).toEqual({ unlisted: true, states: [undefined] })
+})
+
+/** One batch from each of two runs, the second following on; `failed` runs couldn't list proof. */
+const twoRuns = async (
+  failed: readonly [boolean, boolean],
+  verification: string
+) => {
+  const store = scratch()
+  const held = (path: string) => {
+    const of = batch(
+      path,
+      [
+        row(1, "no-evidence", { proofState: "missing" }),
+        row(2, "no-evidence", {
+          proofState: "thin",
+          proofNote: "No test run.",
+        }),
+      ],
+      [{ conditionId: "c1", reason: "missing" }]
+    )
+    return { ...of, digest: { ...of.digest, verification } }
+  }
+  const packet = await store.run(
+    Effect.gen(function* () {
+      yield* Log.append([recorder])
+      for (const [at, path] of ["a.ts", "b.ts"].entries())
+        yield* publishSettled(store.ctx(), {
+          ...inputOf([held(path)], {
+            totals: { batches: 2, sections: 2 },
+            ending: at === 1,
+            gaps: failed[at] ? [LISTING_GAP] : [],
+          }),
+          conditions: { ...CONDITIONS, rows: CONDITIONS.rows.slice(0, 2) },
+        })
+      return yield* PublishedPackets.readStanding(store.cycleId)
+    })
+  )
+  if (packet?.kind !== "packet.published@2")
+    throw new Error("Expected a published packet")
+  return { store, packet }
+}
+
+// A follow-on publication keeps an earlier run's batch beside its own. Read for the whole review,
+// one run's failed listing would hide proof the other knows is missing, or the reverse.
+test("a failed listing is said only of the batches its own run published", async () => {
+  const read = async (failed: readonly [boolean, boolean]) => {
+    const { packet } = await twoRuns(failed, "")
+    const conditions = reviewConditionsOf({ packet }, undefined, true)
+    if (!conditions) throw new Error("Expected the review's conditions")
+    const [one, two] = conditions.rows
+    const said = (entry: typeof one) =>
+      entry.batches.flatMap((of) =>
+        of.units.map((at) => [at.status, at.proofState, at.proofNote])
+      )
+    return {
+      unlisted: conditions.proofUnlisted,
+      one: said(one),
+      two: said(two),
+      undecided: [one.undecided, two.undecided],
+      limited: packet.batches.map((of) =>
+        overviewData({
+          repo: "neuve",
+          range,
+          packet,
+          batch: of,
+        }).contextualBriefing?.limitations.includes(LISTING_GAP.detail)
+      ),
+      words: /<p[^>]*>(Recorded proof[^<·]*)/.exec(
+        renderToStaticMarkup(createElement(Conditions, { conditions }))
+      )?.[1],
+    }
+  }
+  const unknown = ["no-evidence", undefined, undefined]
+  const known = ["no-evidence", "missing", undefined]
+  const short = ["no-evidence", "thin", "No test run."]
+  const said = "Recorded proof couldn’t be listed"
+  for (const [failed, unlisted, words] of [
+    [[true, false], 1, `${said} for 1 batch `],
+    [[false, true], 1, `${said} for 1 batch `],
+    [[true, true], true, `${said} `],
+  ] as const)
+    expect(await read(failed)).toEqual({
+      unlisted,
+      one: failed.map((at) => (at ? unknown : known)),
+      two: [short, short],
+      undecided: [2, 2],
+      limited: [...failed],
+      words,
+    })
+})
+
+// A digest is frozen with its batch, and may count proof as absent that nobody could look for. Its
+// words stay and the reader is told, on the overview and in the home page's own load.
+test("a digest written while its run couldn't list proof is qualified, its words unchanged", async () => {
+  const text = "2 checkpoints across this batch's units: 2 without proof."
+  const prior = process.env.NEUVE_REPOSITORY
+  try {
+    for (const failed of [
+      [true, false],
+      [false, true],
+    ] as const) {
+      const { store, packet } = await twoRuns(failed, text)
+      // The request that lists the review on the home page.
+      await store.run(
+        Log.append([
+          envelope(
+            "review.requested@1",
+            `request:${store.cycleId}`,
+            recorder.actor,
+            { cycleId: store.cycleId, range },
+            {
+              runKey: "c".repeat(64),
+              generation: 0,
+              pipeline: { version: 1, config: {} },
+            }
+          ),
+        ])
+      )
+      const root = dirname(store.location.directory)
+      expect(
+        Bun.spawnSync(["git", "init", "--bare", "--quiet", root]).exitCode
+      ).toBe(0)
+      process.env.NEUVE_REPOSITORY = root
+      const home = await homeLoad({ page: 1 })
+      if (home.status !== "ready") throw new Error("Expected the review listed")
+      const noted = failed.map((at) => (at ? true : undefined))
+      expect(
+        home.data.lists.all.reviews[0]?.batches.map((card) => [
+          card.toCheck,
+          card.toCheckUnlisted,
+        ])
+      ).toEqual(noted.map((note) => [text, note]))
+      expect(
+        packet.batches.map((of) => {
+          const said = overviewData({
+            repo: "neuve",
+            range,
+            packet,
+            batch: of,
+          }).contextualBriefing
+          return [said?.toCheck, said?.toCheckUnlisted]
+        })
+      ).toEqual(noted.map((note) => [[{ kind: "text", text }], note]))
+    }
+  } finally {
+    if (prior === undefined) delete process.env.NEUVE_REPOSITORY
+    else process.env.NEUVE_REPOSITORY = prior
+  }
 })
 
 // The unmatched record may belong to other work on the branch: the reader learns why it did not

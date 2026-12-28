@@ -30,6 +30,7 @@ import {
   proofFamily,
 } from "@workspace/ui/neuve/review-desk/checkpoint-parts"
 import {
+  PROOF_UNLISTED,
   ProofRecordList,
   REJECTION_WORDS,
 } from "@workspace/ui/neuve/review-desk/proof-records"
@@ -624,6 +625,7 @@ const TALLY_WORD: Record<CheckpointProof, string> = {
   missing: "missing",
   "out-of-date": "out of date",
   conflicting: "conflicting",
+  unlisted: "not listed",
   thin: "thin",
   proven: "proven",
 }
@@ -900,9 +902,7 @@ function CheckHeading({
         )}
       </p>
       {check.proofUnlisted && (
-        <p className="m-0 text-[13.5px] leading-5 text-ink">
-          Recorded proof couldn’t be listed
-        </p>
+        <p className="m-0 text-[13.5px] leading-5 text-ink">{PROOF_UNLISTED}</p>
       )}
       {showsUnlinked(check) && (
         <p

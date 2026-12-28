@@ -803,7 +803,8 @@ export const guidedProofRecordedDeskFixture: ReviewDeskData = {
 
 /**
  * Rows whose recorded proof falls short: records that disagree, a record
- * out of date, and a claim whose proof the check wasn't given in full.
+ * out of date, a claim whose proof the check wasn't given in full, and no
+ * test run.
  */
 export const guidedProofStatesDeskFixture: ReviewDeskData = {
   ...humanRequiredDecidedDeskFixture,
@@ -838,15 +839,59 @@ export const guidedProofStatesDeskFixture: ReviewDeskData = {
         evidence: [PROBE_LINES],
         rejections: ["uninspected"],
       },
+      {
+        id: "D4",
+        criterion: "An empty folder is probed again",
+        status: "no-evidence",
+        does: DOES["no-evidence"],
+        evidence: [PROBE_LINES],
+        proofState: "thin",
+        proofNote: "No current test run is recorded, and a test can check it.",
+      },
     ]),
   },
 }
 
-/** Records couldn't list the proof, so the row's lack of evidence is not Missing. */
-export const guidedProofUnlistedDeskFixture: ReviewDeskData = {
+const UNLISTED_CHECKPOINT = {
+  number: 1,
+  requirement: "An empty folder is probed again",
+  proof: "unlisted",
+  note: "Recorded proof couldn’t be listed.",
+} as const
+const UNLISTED_CHECKPOINT_KEY = `checkpoint:${PROBE.id}:1`
+
+/**
+ * Records couldn't list the proof, so neither the row's lack of evidence nor
+ * the checkpoint, anchored to the unit as a whole, is Missing.
+ */
+export const proofUnlistedDeskFixture: ReviewDeskData = {
   ...humanRequiredDecidedDeskFixture,
+  markers: {
+    [UNLISTED_CHECKPOINT_KEY]: {
+      key: UNLISTED_CHECKPOINT_KEY,
+      tone: "checkpoint",
+      short: "Checkpoint",
+      peek: UNLISTED_CHECKPOINT.requirement,
+      kindLabel: "Checkpoint",
+      title: UNLISTED_CHECKPOINT.requirement,
+      meta: "This unit as a whole",
+      quote: UNLISTED_CHECKPOINT.requirement,
+      applies: UNLISTED_CHECKPOINT.note,
+      checkpoint: UNLISTED_CHECKPOINT,
+      source: {
+        kind: "Checkpoint",
+        chips: [{ text: "Checkpoint", tone: "neutral" }],
+        title: UNLISTED_CHECKPOINT.requirement,
+        subtitle: "This unit as a whole",
+        actions: [],
+        facts: [],
+        blocks: [],
+        citedBy: ["This unit"],
+      },
+    },
+  },
   delivery: {
-    stops: ["facts", "guided"],
+    stops: ["facts", "briefed", "guided"],
     facts: text(PROBE_FACTS),
     check: {
       ...scopeCheck([
@@ -859,6 +904,7 @@ export const guidedProofUnlistedDeskFixture: ReviewDeskData = {
         },
       ]),
       proofUnlisted: true,
+      checkpoints: [{ ...UNLISTED_CHECKPOINT, unmet: false }],
     },
   },
 }

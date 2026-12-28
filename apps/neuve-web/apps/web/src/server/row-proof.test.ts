@@ -7,14 +7,14 @@
 // the boundary: both fields pass, the text without local IDs, the cites resolved as `evidence` is
 // and kept apart from it; an older row, or a field the desk doesn't know, gives nothing; and the
 // overview says Missing for a unit exactly where that unit's row for the item is Missing. A row
-// written by the checkpoints' rule brings Records' reason with its state: without it Conflicting
-// would read as a plain "No evidence", and an older rule's Proven or Thin must never be shown as
-// this one's. Proof that couldn't be listed is not Missing.
+// written by the checkpoints' rule brings Records' reason with its state: without it Conflicting or
+// Thin would read as a plain "No evidence", and an older rule's Proven or Thin must never be shown
+// as this one's. Proof that couldn't be listed is not Missing, on a row, a checkpoint or its count.
 import { describe, expect, test } from "bun:test"
 
 import { LANE_FACTS } from "./lane-facts"
 import type { LaneFacts } from "./lane-facts"
-import { deskData, digestObligationsOf } from "./projection"
+import { deskData, digestObligationsOf, overviewData } from "./projection"
 import type { HumanWork, PacketContext, Sources } from "./projection"
 
 const HEAD = "a".repeat(40)
@@ -85,8 +85,10 @@ const unit = (id: string, rows: ReadonlyArray<Record<string, unknown>>) =>
     },
   }) as unknown as DeskUnit
 
+const RUN = "run-1"
 const contextOf = (units: ReadonlyArray<DeskUnit>) => {
   const batch = {
+    publishedBy: { runId: RUN, ordinal: 1 },
     local: "b.1",
     batchId: "batch-1",
     recorded: { payload: { title: "Share low-risk reads" } },
@@ -122,24 +124,33 @@ const facts: LaneFacts = {
   noAgentDecision: () => false,
   undecidedSections: () => new Set(),
   excluded: () => undefined,
+  pendingBatches: () => 0,
 }
 
-const checkOf = (
-  rows: ReadonlyArray<Record<string, unknown>>,
-  gaps: ReadonlyArray<string> = []
-) => {
-  const of = unit("probe", rows)
-  const context = contextOf([of])
-  const packet = {
+const withGaps = (
+  context: PacketContext,
+  gaps: ReadonlyArray<string>,
+  runId = RUN
+): PacketContext => ({
+  ...context,
+  packet: {
     ...context.packet,
     gaps: gaps.map((kind) => ({
       id: kind,
-      attribution: {},
+      attribution: { runId },
       payload: { kind, detail: "A gap of the whole review." },
     })),
-  } as unknown as PacketContext["packet"]
+  } as unknown as PacketContext["packet"],
+})
+
+const checkOf = (
+  rows: ReadonlyArray<Record<string, unknown>>,
+  gaps: ReadonlyArray<string> = [],
+  runId?: string
+) => {
+  const of = unit("probe", rows)
   return deskData(
-    { ...context, packet },
+    withGaps(contextOf([of]), gaps, runId),
     of,
     "human-required",
     sources,
@@ -200,7 +211,7 @@ describe("a Guided row's proof state and reading", () => {
     }
   })
 
-  test("an unmet state passes with Records' reason; Thin, Proven and an older rule's don't", () => {
+  test("a state short of Proven passes with Records' reason; Proven and an older rule's don't", () => {
     const states = [
       ["conflicting", "Its records disagree."],
       ["out-of-date", "Out of date: the files changed."],
@@ -221,7 +232,7 @@ describe("a Guided row's proof state and reading", () => {
     ).toEqual([
       ["conflicting", "Its records disagree."],
       ["out-of-date", "Out of date: the files changed."],
-      [undefined, undefined],
+      ["thin", "No current test run is recorded."],
       [undefined, undefined],
       [undefined, undefined],
       [undefined, undefined],
@@ -265,6 +276,77 @@ describe("a Guided row's proof state and reading", () => {
     const other = checkOf(rows, ["another-gap"])
     expect(other).not.toHaveProperty("proofUnlisted")
     expect(other?.criteria[0].proofState).toBe("missing")
+    const elsewhere = checkOf(rows, ["proof-listing-failed"], "run-2")
+    expect(elsewhere).not.toHaveProperty("proofUnlisted")
+    expect(elsewhere?.criteria[0].proofState).toBe("missing")
+  })
+
+  test("a checkpoint whose proof couldn't be listed is never Missing or unmet, at the margin, Guided or the count", () => {
+    const checkpoint = (number: number, proof: string, note: string) => ({
+      number,
+      requirement: `Requirement ${number}`,
+      proof,
+      note,
+      kinds: [],
+      records: [],
+      anchors: [{ path: PATH, side: "new", startLine: 3, endLine: 4 }],
+      sources: [],
+      cites: [],
+    })
+    const read = (gaps: ReadonlyArray<string>, runId?: string) => {
+      const of = {
+        ...unit("probe", [ROW]),
+        checkpoints: [
+          checkpoint(1, "missing", "Nothing names what proves it."),
+          checkpoint(2, "conflicting", "Its records disagree."),
+        ],
+      } as unknown as DeskUnit
+      const context = withGaps(contextOf([of]), gaps, runId)
+      const desk = deskData(
+        context,
+        of,
+        "human-required",
+        sources,
+        human,
+        facts
+      )
+      const shown = ({ proof, note }: { proof: string; note: string }) => [
+        proof,
+        note,
+      ]
+      return {
+        margin: Object.values(desk.markers).flatMap((marker) =>
+          marker.checkpoint ? [shown(marker.checkpoint)] : []
+        ),
+        guided: desk.delivery?.check?.checkpoints?.map((entry) => [
+          ...shown(entry),
+          entry.unmet,
+        ]),
+        count: overviewData(context, undefined, facts).checkpoints?.probe,
+      }
+    }
+    const unlisted = ["unlisted", "Recorded proof couldn’t be listed."]
+    const missing = ["missing", "Nothing names what proves it."]
+    const conflicting = ["conflicting", "Its records disagree."]
+    expect(read(["proof-listing-failed"])).toStrictEqual({
+      margin: [unlisted, conflicting],
+      guided: [
+        [...unlisted, false],
+        [...conflicting, true],
+      ],
+      count: { total: 2, unmet: 1, unlisted: 1 },
+    })
+    const listed = {
+      margin: [missing, conflicting],
+      guided: [
+        [...missing, true],
+        [...conflicting, true],
+      ],
+      count: { total: 2, unmet: 2 },
+    }
+    expect(read([])).toStrictEqual(listed)
+    // Another run's failed listing says nothing of this batch's proof.
+    expect(read(["proof-listing-failed"], "run-2")).toStrictEqual(listed)
   })
 
   test("the overview says Missing for a unit where its row for the item is Missing", () => {

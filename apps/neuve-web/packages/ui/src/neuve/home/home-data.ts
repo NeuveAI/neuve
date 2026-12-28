@@ -25,6 +25,8 @@ export interface HomeBatch extends ReviewBatch {
   digest?: string
   /** The digest's account of what was verified, as plain text. */
   toCheck?: string
+  /** Records couldn't list the batch's proof when `toCheck` was written. */
+  toCheckUnlisted?: boolean
   /** What the batch removes, disables or narrows, one sentence each. */
   removes?: Array<string>
   /** Human units it asks a person about, decided or not (`needYou` waits). */

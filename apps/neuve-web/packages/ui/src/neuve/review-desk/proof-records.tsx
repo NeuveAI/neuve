@@ -87,6 +87,11 @@ function Currency({ current }: { current: boolean | null }) {
   )
 }
 
+/** Records couldn't list the proof, so what is missing isn't known. */
+export const PROOF_UNLISTED = "Recorded proof couldn’t be listed"
+/** Leads a digest's recorded verification where that was so (`toCheckUnlisted`). */
+export const WRITTEN_UNLISTED = `${PROOF_UNLISTED} when this was written:`
+
 /** Why a claim on recorded proof did not stand, as a sentence about the proof. */
 export const REJECTION_WORDS: Record<ClaimRejection, string> = {
   refuted: "didn’t show this",

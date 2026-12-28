@@ -8,8 +8,10 @@ import {
 } from "@workspace/ui/neuve/review-desk/atoms"
 import { StateLabel } from "@workspace/ui/neuve/review-desk/checkpoint-parts"
 import {
+  PROOF_UNLISTED,
   ProofRecordList,
   REJECTION_WORDS,
+  WRITTEN_UNLISTED,
 } from "@workspace/ui/neuve/review-desk/proof-records"
 import {
   GitBranchIcon,
@@ -445,7 +447,11 @@ export function Conditions({
     ...(unread > 0
       ? [`${unread} ${unread === 1 ? "unit" : "units"} can’t be read`]
       : []),
-    ...(proofUnlisted ? ["Recorded proof couldn’t be listed"] : []),
+    ...(proofUnlisted
+      ? [
+          `${PROOF_UNLISTED}${proofUnlisted === true ? "" : ` for ${proofUnlisted} ${proofUnlisted === 1 ? "batch" : "batches"}`}`,
+        ]
+      : []),
     ...(omitted > 0
       ? [
           `${omitted} more ${omitted === 1 ? "condition" : "conditions"} not checked: past the most a review records`,
@@ -570,6 +576,11 @@ export function BatchHero({
       ) : null}
       {contextual?.toCheck?.length || contextual?.obligations?.length ? (
         <DigestSection heading="What to check">
+          {contextual.toCheckUnlisted && (
+            <p className="m-0 text-[13px] leading-5 text-ink">
+              {WRITTEN_UNLISTED}
+            </p>
+          )}
           {contextual.toCheck?.length ? (
             <DigestText
               segments={contextual.toCheck}

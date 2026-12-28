@@ -23,6 +23,7 @@ import { ArrowRightIcon } from "lucide-react"
 
 import { cn } from "@workspace/ui/lib/utils"
 import type { HomeBatch } from "@workspace/ui/neuve/home/home-data"
+import { WRITTEN_UNLISTED } from "@workspace/ui/neuve/review-desk/proof-records"
 import { LaneCountsInline } from "@workspace/ui/neuve/reviews/review-row"
 import { emphasisParts } from "@workspace/ui/neuve/shared/digest-emphasis"
 import { NeuveLink } from "@workspace/ui/neuve/shared/nav-link"
@@ -134,8 +135,15 @@ export function BatchCard({
             </p>
           )}
           {batch.toCheck && (
-            <p className="m-0 line-clamp-1 min-w-0">
+            <p
+              className={cn(
+                "m-0 min-w-0",
+                // Qualified, the recorded words stay in view after the qualifier.
+                !batch.toCheckUnlisted && "line-clamp-1"
+              )}
+            >
               <span className="font-medium text-ink">What to check:</span>{" "}
+              {batch.toCheckUnlisted && `${WRITTEN_UNLISTED} `}
               {batch.toCheck}
             </p>
           )}

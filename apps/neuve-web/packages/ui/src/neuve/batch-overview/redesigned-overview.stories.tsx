@@ -274,7 +274,8 @@ export const ProofInspectionsPhone: Story = {
 
 /**
  * Proof Records couldn't list: said once for the review, and no unit's
- * proof reads as Missing for it.
+ * proof reads as Missing for it. The digest keeps its own words, under a
+ * line that says so.
  */
 export const ProofUnlisted: Story = {
   args: { data: proofUnlistedOverviewFixture },
@@ -283,6 +284,21 @@ export const ProofUnlisted: Story = {
     await visible(within(region).getByText("Recorded proof couldn’t be listed"))
     await expect(region).toHaveTextContent("probed again · No evidence")
     await expect(within(region).queryByText("Missing")).toBeNull()
+    await visible(within(canvasElement).getByText("2 not listed"))
+    await expect(within(canvasElement).queryByText(/\d unmet/)).toBeNull()
+    const check = within(canvasElement).getByRole("region", {
+      name: "What to check",
+    })
+    await visible(
+      within(check).getByText(
+        "Recorded proof couldn’t be listed when this was written:"
+      )
+    )
+    await visible(
+      within(check).getByText(
+        "2 checkpoints across this batch's units: 2 without proof."
+      )
+    )
   },
 }
 
