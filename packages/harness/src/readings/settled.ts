@@ -1286,7 +1286,7 @@ export const decideSections = (input: {
     outcomes: Pick<CollectedSection, "assess" | "review" | "claims">,
     excluded?: ExcludedReason,
     carried?: CarriedFrom,
-    proof?: Pick<DecideInput["proof"], "placed" | "unavailable">,
+    proof?: Pick<DecideInput["proof"], "applicable" | "unavailable">,
   ): DecideOutput => {
     return decideSection({
       ...(excluded === undefined ? {} : { excluded: { reason: excluded } }),
@@ -1367,7 +1367,7 @@ export const decideSections = (input: {
     };
     return { section, held, assess, unavailable, entry };
   });
-  const assigned = Checkpoints.placeRequirements(
+  const { checkpoints, local } = Checkpoints.requirementPlacement(
     assessed.map(({ section, entry }) => [
       {
         entry,
@@ -1383,6 +1383,9 @@ export const decideSections = (input: {
     { section, held, assess, unavailable },
   ] of assessed.entries()) {
     const claims = claimsOf(section.key);
+    const applicable = new Map(local(i).map((r) => [r.index, r]));
+    for (const { requirement: r } of checkpoints[i]!)
+      applicable.set(r.index, r);
     const outcomes = {
       assess: assess ?? { judged: false as const, cause: "failed" as const },
       review: held?.review ?? {
@@ -1401,12 +1404,7 @@ export const decideSections = (input: {
         outcomes,
         undefined,
         input.carried?.get(section.key),
-        {
-          unavailable,
-          placed: new Map(
-            assigned[i]!.map(({ requirement: r }) => [r.index, r]),
-          ),
-        },
+        { unavailable, applicable },
       ),
       claims,
     });

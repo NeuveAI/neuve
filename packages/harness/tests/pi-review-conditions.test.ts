@@ -27,6 +27,7 @@ import {
 } from "@neuve/records-core";
 import { z } from "zod";
 import { testProof } from "../../records-core/tests/new-shape-support.ts";
+import { recordedLane, type RecordedEntry } from "../src/lane-rule.ts";
 import { VERIFY_INPUT_CHARS } from "../src/verify.ts";
 import {
   runReview,
@@ -2426,25 +2427,30 @@ test("a shared Assess class places each file’s requirements with its checkpoin
   }
 }, 120_000);
 
-/** Two readings name the same records without a line anchor. Documents can close on proof alone. */
-const twoReadings = async (
+/** Two files name the same records. Documents can close on proof alone. */
+const twoFiles = async (
   state:
     "conflicting" | "thin" | "unverified" | "reduced" | "confirmed" | "agreed",
   {
     firstBatch,
     exemptB,
     documents,
+    shared,
   }: {
     firstBatch?: "src/a.ts" | "src/b.ts";
     exemptB?: "without-test" | "uncited-test";
     documents?: boolean;
+    shared?: { name: string; assessment: (ids: string[]) => Args };
   } = {},
 ) => {
   const cycleId = mintUlid();
   const where = join(
     directory,
     `folded-${state}`,
-    firstBatch ?? exemptB ?? (documents ? "documents" : "together"),
+    firstBatch ??
+      exemptB ??
+      shared?.name ??
+      (documents ? "documents" : "together"),
   );
   const a = documents ? "src/a.md" : "src/a.ts";
   const b = documents ? "src/b.md" : "src/b.ts";
@@ -2464,29 +2470,33 @@ const twoReadings = async (
     answerer({
       frame: { goal: "Name the caller", stratum: "nothing", sourceIds: [] },
       linked: stated.map((_, i) => `D${i + 1}`),
-      assessment: () => ({
-        classes: [
-          { S: [1], c: "l", v: "e", F: [], R: [0], person: null, gaps: null },
-        ],
-        factors: [],
-        impact: [],
-        requirements: [
-          {
-            t: text,
-            kinds: ["log"],
-            cites: [ids[0]!],
-            testedBy: [],
-            testable: state !== "thin" || !first,
-            untested:
-              state === "thin" && first ? "Requires manual observation." : "",
-            proof: (first ? reduceFirst : reduceSecond)
-              ? [...ids, other!]
-              : ids,
-            agree:
-              state === "thin" || state === "agreed" || (first && !reduceFirst),
-          },
-        ],
-      }),
+      files: shared ? 2 : 1,
+      assessment: () =>
+        shared?.assessment(ids) ?? {
+          classes: [
+            { S: [1], c: "l", v: "e", F: [], R: [0], person: null, gaps: null },
+          ],
+          factors: [],
+          impact: [],
+          requirements: [
+            {
+              t: text,
+              kinds: ["log"],
+              cites: [ids[0]!],
+              testedBy: [],
+              testable: state !== "thin" || !first,
+              untested:
+                state === "thin" && first ? "Requires manual observation." : "",
+              proof: (first ? reduceFirst : reduceSecond)
+                ? [...ids, other!]
+                : ids,
+              agree:
+                state === "thin" ||
+                state === "agreed" ||
+                (first && !reduceFirst),
+            },
+          ],
+        },
       rows: () => [
         greetingRow(
           "D1",
@@ -2514,7 +2524,7 @@ const twoReadings = async (
       : two),
     cycleId,
     message: "Greet and part by name",
-    readingMaxFiles: 1,
+    readingMaxFiles: shared ? 2 : 1,
     configure: async (input) => {
       records = input.records as unknown as Records;
       const [id, second] = await openOnBranch(records, cycleId, input, stated);
@@ -2598,7 +2608,7 @@ test.each(["conflicting", "thin", "unverified"] as const)(
   "the settled row rechecks an unanchored requirement that two readings make %s",
   async (reason) => {
     const state = reason === "unverified" ? "thin" : reason;
-    const { records, result, packet, ids } = await twoReadings(reason);
+    const { records, result, packet, ids } = await twoFiles(reason);
     const units = packet.batches.flatMap((batch) => batch.units);
     const [a, b] = units;
     const row = a!.content.guided?.rows?.[0];
@@ -2637,7 +2647,7 @@ test.each(["conflicting", "thin", "unverified"] as const)(
 
 // The checkpoint has one home. Each independent approval still cites the records it used.
 test("both source approvals keep their proof when only one unit holds the checkpoint", async () => {
-  const { packet, ids } = await twoReadings("agreed");
+  const { packet, ids } = await twoFiles("agreed");
   const { units, digest } = packet.batches[0]!;
   keep("shared-approvals.json", { units, digest, ids });
   expect(units[0]!.checkpoints).toMatchObject([
@@ -2669,7 +2679,7 @@ test("both source approvals keep their proof when only one unit holds the checkp
 test.each(["reduced", "unverified", "thin", "confirmed"] as const)(
   "a shared checkpoint constrains static automation on documents (%s)",
   async (reason) => {
-    const { packet, result, ids } = await twoReadings(reason, {
+    const { packet, result, ids } = await twoFiles(reason, {
       documents: true,
     });
     const units = packet.batches[0]!.units;
@@ -2715,12 +2725,105 @@ test.each(["reduced", "unverified", "thin", "confirmed"] as const)(
   120_000,
 );
 
+// The same class is recorded on both sections. A's line alone cannot close B, nor
+// can B's missing telemetry block A. Both still owe a requirement without a line.
+// The high-and-hard gap rule needs the original citations even on the other section.
+test.each(["one line", "mixed", "untied", "high and hard"] as const)(
+  "a shared class keeps static automation local and replays its lane (%s)",
+  async (name) => {
+    const high = name === "high and hard";
+    const { packet, result } = await twoFiles("agreed", {
+      documents: true,
+      shared: {
+        name,
+        assessment: (ids) => {
+          const gap = {
+            axis: "complexity",
+            kind: "callers",
+            t: "Callers were not shown.",
+          };
+          const requirements = [
+            { t: "Check the greeting.", cites: ["1n3"], kinds: ["log"] },
+          ];
+          if (name === "mixed")
+            requirements.push({
+              t: "Check the farewell.",
+              cites: ["2n3"],
+              kinds: ["telemetry"],
+            });
+          if (name === "mixed" || name === "untied")
+            requirements.push({
+              t: "Check both messages.",
+              cites: [ids[0]!],
+              kinds: ["log"],
+            });
+          return {
+            classes: [
+              {
+                S: [1, 2],
+                c: high ? "h" : "l",
+                v: high ? "h" : "e",
+                F: high ? [0] : [],
+                R: requirements.map((_, i) => i),
+                person: null,
+                gaps: high ? [gap] : null,
+              },
+            ],
+            factors: high
+              ? [{ f: "impact", t: "Both examples change.", cites: ["2n3"] }]
+              : [],
+            impact: [],
+            requirements: requirements.map((r) => ({
+              ...r,
+              proof: ids,
+              agree: true,
+              testedBy: [],
+              testable: true,
+              untested: "",
+            })),
+          };
+        },
+      },
+    });
+    const { units } = packet.batches[0]!;
+    const rows = result.log.read().filter((r) => r.type === "reading.section");
+    keep(`class-${name}.json`, { units, rows });
+    expect(units.map((u) => u.judgement.lane)).toEqual(
+      high
+        ? ["human-required", "human-required"]
+        : [
+            "static-automation",
+            name === "untied" ? "static-automation" : "agentic",
+          ],
+    );
+    expect(units[1]!.checkpoints.map((c) => c.proof)).toEqual(
+      name === "mixed" ? ["thin"] : [],
+    );
+    expect(
+      units[1]!.sections[0]!.assess!.easeOfValidation.requirements[0],
+    ).toMatchObject({
+      requirement: "Check the greeting.",
+      coverage: "solid",
+      anchors: [],
+    });
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      const { judged, surfaced, floors, applied } = recordedLane(
+        row["entry"] as RecordedEntry,
+        [],
+      );
+      expect(row["lane"]).toEqual({ judged, surfaced, floors, applied });
+    }
+  },
+  120_000,
+);
+
 // An exemption cannot stay on B after placement gives A the only checkpoint.
 // A test available on B cannot support the claim unless Verify inspected it.
 test.each(["without-test", "uncited-test"] as const)(
   "a displaced test exemption cannot confirm the second reading (%s)",
   async (exemptB) => {
-    const { records, result, packet, ids } = await twoReadings("thin", {
+    const { records, result, packet, ids } = await twoFiles("thin", {
       exemptB,
     });
     const [a, b] = packet.batches[0]!.units;
@@ -2755,7 +2858,7 @@ test.each(["without-test", "uncited-test"] as const)(
 test.each(["src/a.ts", "src/b.ts"] as const)(
   "independent Map batches keep their checkpoints when %s publishes first",
   async (path) => {
-    const { records, result, packet, repository } = await twoReadings(
+    const { records, result, packet, repository } = await twoFiles(
       "conflicting",
       { firstBatch: path },
     );

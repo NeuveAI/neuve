@@ -129,8 +129,8 @@ export interface DecideInput {
     /** The proof records a requirement may name, with their currency for this section's file. */
     readonly records: ReadonlyMap<string, NamedProof>;
     readonly unavailable?: ReadonlySet<string> | undefined;
-    /** Checkpoints this section owns, by index in its own assessment. */
-    readonly placed?: ReadonlyMap<number, RequirementProof> | undefined;
+    /** Requirements that apply here, including folded checkpoints, by assessment index. */
+    readonly applicable?: ReadonlyMap<number, RequirementProof> | undefined;
     readonly listingTruncated?: boolean;
     /** The pinned sources this section's requirements rest on, by their snapshot IDs. */
     readonly sources: ReadonlyArray<{
@@ -148,6 +148,7 @@ export interface DecideInput {
 /** A requirement as stored: as the reading wrote it, with what code set. */
 export interface StoredRequirement {
   readonly requirement: string;
+  readonly anchoredElsewhere?: true;
   readonly clippedConditionId?: string | null;
   readonly cites: ReadonlyArray<string>;
   readonly coverage: "missing" | "shallow" | "solid";
@@ -381,8 +382,9 @@ const storedAssess = (
     easeOfValidation: {
       level: judgement.easeOfValidation.level,
       requirements: judgement.easeOfValidation.requirements.map((r, index) => {
+        const applicable = input.proof.applicable?.get(index);
         const proof = coverageOf(
-          input.proof.placed?.get(index) ?? r,
+          applicable ?? r,
           input.proof.records,
           statuses,
           input.proof.listingTruncated,
@@ -390,6 +392,9 @@ const storedAssess = (
         );
         return {
           requirement: r.requirement,
+          ...(input.proof.applicable && !applicable
+            ? { anchoredElsewhere: true as const }
+            : {}),
           ...(r.clippedConditionId === undefined
             ? {}
             : { clippedConditionId: r.clippedConditionId }),
