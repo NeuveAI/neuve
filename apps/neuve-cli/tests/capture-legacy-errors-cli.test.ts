@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect, Exit } from "effect";
+import { Effect, Exit, Layer } from "effect";
 import * as TestClock from "effect/testing/TestClock";
 import { SqlClient } from "effect/sql/SqlClient";
 import {
@@ -472,3 +472,148 @@ test.each([
   },
   120000,
 );
+
+const withReads = (
+  location: ReturnType<typeof storeLocationIn>,
+  before: (
+    hash: string,
+  ) => Effect.Effect<unknown, ByteStorage.ByteStorageFailed>,
+) => {
+  const storage = Layer.effect(
+    ByteStorage.ByteStorage,
+    Effect.map(ByteStorage.ByteStorage, (local) => ({
+      ...local,
+      get: (hash) => Effect.andThen(before(hash), local.get(hash)),
+    })),
+  ).pipe(Layer.provide(ByteStorage.localFileSystem(location)));
+  return Blobs.layerOnStorage(location).pipe(Layer.provide(storage));
+};
+
+// The first repair can file a legacy source while cleanup is reading another inventory.
+test("a legacy filing during cleanup keeps all current files", async () => {
+  const { root, run, source, legacy, location } = fixture();
+  try {
+    await legacy("older", 0, Date.now() - 31 * 86400000);
+    const current = await legacy("current", 0, Date.now() - 3 * 86400000);
+    const [pending] = value(await run(legacyCaptures(0, "current"))).captures;
+    if (pending?._tag !== "Filed") throw new Error("expected legacy source");
+    const other = value(
+      await run(
+        captureRunDump({
+          runId: "other",
+          journal: source("other"),
+          declared: ["x".repeat(Blobs.INLINE_MAX_BYTES + 1)],
+        }),
+      ),
+    );
+    const preview = value(await run(Retention.plan));
+    let filed = false;
+    const storage = withReads(location, (hash) =>
+      Effect.gen(function* () {
+        if (!filed && hash === other.capture) {
+          filed = true;
+          yield* Effect.promise(async () =>
+            value(await run(Log.append([pending.event]))),
+          );
+        }
+      }),
+    );
+    const removed = value(
+      await run(
+        Effect.flatMap(Blobs.BlobStore, (store) =>
+          store.prune({ cutoff: preview.cutoff, limit: 128 }),
+        ).pipe(Effect.provide(storage)),
+      ),
+    );
+    expect(filed).toBe(true);
+    expect(removed).toHaveLength(preview.due.blobs);
+    expect(
+      value(
+        await run(
+          auditCapture({
+            location,
+            command,
+            event: pending.event,
+            repair: true,
+          }),
+        ),
+      ),
+    ).toMatchObject({ observed: "clean", repaired: true });
+    expect(value(await run(readCapturedDump(current.hash))).run.runId).toBe(
+      "current",
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 120000);
+
+// An empty sweep cannot certify an unreadable inventory for a later destructive one.
+test("unreadable inventory stops cleanup until shared files can be checked", async () => {
+  const { root, run, legacy, location, expire } = fixture();
+  try {
+    const day = 86400000,
+      now = Date.now();
+    await legacy("older", 0, now - 20 * day);
+    const current = await legacy(
+      "current",
+      Blobs.INLINE_MAX_BYTES + 1,
+      now - 3 * day,
+    );
+    const [pending] = value(await run(legacyCaptures(0, "current"))).captures;
+    if (pending?._tag !== "Filed") throw new Error("expected legacy source");
+    value(await run(Log.append([pending.event])));
+    const offline = withReads(location, (hash) =>
+      hash === current.hash
+        ? Effect.fail(
+            new ByteStorage.ByteStorageFailed({
+              operation: "get",
+              hash,
+              message: "storage unavailable",
+              cause: undefined,
+            }),
+          )
+        : Effect.void,
+    );
+    const prune = (at: number) =>
+      Effect.flatMap(Blobs.BlobStore, (store) =>
+        store.prune({ cutoff: Retention.cutoffAt(at), limit: 128 }),
+      ).pipe(Effect.provide(offline));
+    expect(value(await run(prune(now)))).toEqual([]);
+    const later = now + 11 * day;
+    const preview = Effect.andThen(
+      TestClock.setTime(later),
+      Retention.plan,
+    ).pipe(Effect.provide(TestClock.layer()), Effect.provide(offline));
+    const failure = {
+      _tag: "Failure",
+      failure: {
+        _tag: "CorruptRecord",
+        message: expect.stringContaining("capture inventory"),
+      },
+    };
+    expect(value(await run(Effect.result(preview)))).toMatchObject(failure);
+    expect(value(await run(Effect.result(prune(later))))).toMatchObject(
+      failure,
+    );
+    const removed = await expire(later - 30 * day);
+    for (const file of current.manifest.files)
+      expect(removed.some((row) => row.hash === file.sha256)).toBe(false);
+    expect(
+      value(
+        await run(
+          auditCapture({
+            location,
+            command,
+            event: pending.event,
+            repair: true,
+          }),
+        ),
+      ),
+    ).toMatchObject({ observed: "clean", repaired: true });
+    expect(value(await run(readCapturedDump(current.hash))).run.runId).toBe(
+      "current",
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 120000);

@@ -322,6 +322,10 @@ export const captureInventoryParts = (
 ) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
+    // No bytes at risk means no inventory read and no checked position to advance.
+    const { due } = rawCaptureFilter(sql, cutoff, []);
+    if (!(yield* sql`SELECT 1 FROM blobs WHERE ${due} LIMIT 1`).length)
+      return [];
     const retained = new Set<string>();
     const project = (
       source: string,
@@ -330,9 +334,23 @@ export const captureInventoryParts = (
       markId: string | null,
     ) =>
       Effect.gen(function* () {
+        const current = Effect.gen(function* () {
+          if (markId === null) return true;
+          const { mark, conflicted } = yield* captureMarkState(source);
+          return (
+            !conflicted &&
+            mark?.id === markId &&
+            mark.payload.outcome === "clean"
+          );
+        });
         const held = yield* read(record).pipe(
           Effect.catchTag(["BlobMissing", "BlobCorrupt"], () =>
-            Effect.succeed(undefined),
+            Effect.gen(function* () {
+              if (!(yield* current)) return;
+              return yield* new CorruptRecord({
+                message: `Cannot check capture inventory ${record}. Restore access to the stored bytes before pruning.`,
+              });
+            }),
           ),
         );
         if (held?._tag !== "Present") return;
@@ -361,15 +379,6 @@ export const captureInventoryParts = (
         WHERE p.pruned_at IS NULL AND p.hash<>b.hash
           AND ${live}
           AND NOT EXISTS (SELECT 1 FROM raw_capture_parts WHERE capture_hash=b.hash AND part_hash=p.hash)`;
-        const current = Effect.gen(function* () {
-          if (markId === null) return true;
-          const { mark, conflicted } = yield* captureMarkState(source);
-          return (
-            !conflicted &&
-            mark?.id === markId &&
-            mark.payload.outcome === "clean"
-          );
-        });
         const missing = yield* parts;
         if (!missing.length) return;
         if (mode === "preview") {
@@ -386,6 +395,23 @@ export const captureInventoryParts = (
           );
         }
       });
+    // Read unfiled dumps first. If a repair files one before we reach it, the
+    // following event range must include the filing that excluded it here.
+    let cursor = 0;
+    for (;;) {
+      const rows = yield* sql<{
+        cursor: number;
+        hash: string;
+      }>`SELECT rowid AS cursor,hash FROM blobs b
+          WHERE rowid>${cursor} AND pruned_at IS NULL AND captured_at>=${cutoff} AND restored_after_seq=0 AND size<=${CAPTURE_MANIFEST_BYTES}
+            AND NOT EXISTS (SELECT 1 FROM raw_capture_parts WHERE capture_hash=b.hash)
+            AND ${legacyDump(sql)} ORDER BY rowid LIMIT 128`;
+      for (const row of rows) {
+        cursor = row.cursor;
+        yield* project(row.hash, row.hash, 0, null);
+      }
+      if (rows.length < 128) break;
+    }
     const [range] = yield* sql<{ checked: number; through: number }>`SELECT
       coalesce((SELECT value FROM records_meta WHERE key='capture_parts_checked_through'),0) AS checked,
       coalesce(max(seq),0) AS through FROM events WHERE kind IN ('capture.filed@1','capture.marked@1')`;
@@ -421,22 +447,6 @@ export const captureInventoryParts = (
           ON CONFLICT(key) DO UPDATE SET value=max(value,excluded.value)`;
         }),
       );
-    }
-    // A legacy dump has no event position before its first repair.
-    let cursor = 0;
-    for (;;) {
-      const rows = yield* sql<{
-        cursor: number;
-        hash: string;
-      }>`SELECT rowid AS cursor,hash FROM blobs b
-          WHERE rowid>${cursor} AND pruned_at IS NULL AND captured_at>=${cutoff} AND restored_after_seq=0 AND size<=${CAPTURE_MANIFEST_BYTES}
-            AND NOT EXISTS (SELECT 1 FROM raw_capture_parts WHERE capture_hash=b.hash)
-            AND ${legacyDump(sql)} ORDER BY rowid LIMIT 128`;
-      for (const row of rows) {
-        cursor = row.cursor;
-        yield* project(row.hash, row.hash, 0, null);
-      }
-      if (rows.length < 128) break;
     }
     return [...retained];
   });
