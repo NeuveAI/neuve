@@ -6,6 +6,8 @@
 import { expect, test } from "bun:test"
 import { dirname } from "node:path"
 import { Effect } from "effect"
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
 import {
   Blobs,
   Identity,
@@ -27,6 +29,7 @@ import {
   unit,
 } from "../../../../../../packages/harness/tests/publish-sections-fixtures"
 import { envelope } from "../../../../../../packages/records-core/tests/support"
+import { Conditions } from "@workspace/ui/neuve/batch-overview/batch-hero"
 import type { NotCheckedReason } from "@workspace/ui/neuve/types"
 
 import {
@@ -306,6 +309,35 @@ test("each condition is said once for the review, with its reason or every unit'
       conditionProofs: await held(resumed),
     })?.rows.map(({ proof: _, ...entry }) => entry)
   ).toEqual(conditions?.rows.map(({ proof: _, ...entry }) => entry))
+})
+
+// The shared rule gives a partial result in the digest's words, which the desk reads back: if either
+// side's wording moved, the condition would lose its status or read as done.
+test("a condition met on only some of the units that need it says how many", async () => {
+  const store = scratch()
+  const packet = await store.run(
+    Effect.gen(function* () {
+      yield* publishSettled(store.ctx(), {
+        ...inputOf(
+          [
+            batch("a.ts", [row(1, "met")], []),
+            batch("b.ts", [row(1, "no-evidence")], []),
+            batch("c.ts", [row(1, "no-evidence", { required: false })], []),
+          ],
+          { totals: { batches: 3, sections: 3 }, ending: true }
+        ),
+        conditions: CONDITIONS,
+      })
+      return yield* PublishedPackets.readStanding(store.cycleId)
+    })
+  )
+  if (!packet) throw new Error("Expected a published packet")
+  const conditions = reviewConditionsOf({ packet })
+  if (!conditions) throw new Error("Expected the review's conditions")
+  expect(conditions.rows[0].overall).toEqual({ kind: "partly", met: 1, of: 2 })
+  expect(
+    renderToStaticMarkup(createElement(Conditions, { conditions }))
+  ).toContain("One. · Done on 1 of 2 units")
 })
 
 test("a condition no published batch shows waits only while batches are coming", async () => {

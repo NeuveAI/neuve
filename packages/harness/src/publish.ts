@@ -41,7 +41,7 @@ import {
 import { ChangeMap } from "./review-map.ts";
 import { snapshotByKey, type ScopeSnapshot } from "./scope.ts";
 import { RangeManifest } from "./manifest.ts";
-import { conditionOverall } from "./proof-state.ts";
+import { conditionOverall } from "@neuve/review-rules";
 import { qualificationWords } from "./reader-text.ts";
 import type { StageRecord } from "./pipeline.ts";
 import {

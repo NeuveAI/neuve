@@ -1,10 +1,11 @@
 import { Effect } from "effect";
 import type { PacketConditions } from "@neuve/records-schema";
 import { Conditions, type Proofs } from "@neuve/records-core";
+import { conditionOverall } from "@neuve/review-rules";
 import { DONE_WHEN_LIMIT, type Frame } from "./frame.ts";
 import type { RunLogRecord } from "./run-log.ts";
 import { harnessActor, withRecords, type RunContext } from "./pipeline.ts";
-import { conditionOverall, servesRow } from "./proof-state.ts";
+import { servesRow } from "./proof-state.ts";
 import type { ScopeSnapshot } from "./scope.ts";
 
 /**

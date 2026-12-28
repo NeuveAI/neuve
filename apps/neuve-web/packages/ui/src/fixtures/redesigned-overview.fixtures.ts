@@ -385,6 +385,15 @@ export const reviewConditionsOverviewFixture: BatchOverviewData = {
   },
 }
 
+/** The same conditions where no scope states them: the review inferred the list. */
+export const inferredConditionsOverviewFixture: BatchOverviewData = {
+  ...reviewConditionsOverviewFixture,
+  contextualBriefing: {
+    ...reviewConditionsOverviewFixture.contextualBriefing!,
+    conditions: { ...REVIEW_CONDITIONS, inferred: true },
+  },
+}
+
 /** Unit phrases long enough to wrap in a narrow digest. */
 export const WRAPPING_DIGEST_LINKS = [
   "no longer repeat a probe that failed or found no head for the same folder",

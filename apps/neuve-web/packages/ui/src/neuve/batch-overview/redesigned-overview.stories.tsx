@@ -12,6 +12,7 @@ import {
   WRAPPING_DIGEST_LINKS,
   digestGapOverviewFixture,
   generatedDigestOverviewFixture,
+  inferredConditionsOverviewFixture,
   missingProofOverviewFixture,
   modelDigestOverviewFixture,
   reviewConditionsOverviewFixture,
@@ -188,6 +189,25 @@ export const ConditionsAcrossReview: Story = {
     await expect(
       within(sheet).queryByText(/Current|Out of date|be checked/)
     ).toBeNull()
+  },
+}
+
+/**
+ * Conditions the review inferred from the change say so, and read as covered
+ * or not: nobody stated them, so none reads as done.
+ */
+export const InferredConditions: Story = {
+  args: { data: inferredConditionsOverviewFixture },
+  play: async ({ canvas }) => {
+    const region = canvas.getByRole("region", {
+      name: "Done when, across this review",
+    })
+    await visible(within(region).getByText(/^Inferred from the change/))
+    await expect(region).toHaveTextContent("run one Git probe · Not covered")
+    await expect(region).toHaveTextContent("This batch: Not covered · Covered:")
+    await expect(region).toHaveTextContent("caller retries · No evidence")
+    await expect(region).toHaveTextContent("Not checked: no unit matched it")
+    await expect(region).not.toHaveTextContent(/\bDone\b(?! when)|Not done/)
   },
 }
 

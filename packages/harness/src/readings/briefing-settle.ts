@@ -1,6 +1,6 @@
 import { PHRASE_LINK, type ExplainedContent } from "@neuve/records-schema";
 import { sha256Hex } from "@neuve/records-core";
-import { conditionOverall } from "../proof-state.ts";
+import { conditionOverall } from "@neuve/review-rules";
 import { unitHandle, unitKeyOf } from "../publish-sections-input.ts";
 import type { DigestText } from "./briefing.ts";
 

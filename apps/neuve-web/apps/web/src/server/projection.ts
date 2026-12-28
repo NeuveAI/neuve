@@ -5,7 +5,12 @@ import type {
   ReviewOrigin,
 } from "@neuve/records-schema"
 import { Checkpoints, Identity } from "@neuve/records-core"
-import { anchorWithinOwned, pathOfSide, textLines } from "@neuve/review-rules"
+import {
+  anchorWithinOwned,
+  conditionOverall,
+  pathOfSide,
+  textLines,
+} from "@neuve/review-rules"
 import type { Proofs, PublishedPackets } from "@neuve/records-core"
 import { STANCE_LABEL } from "@workspace/ui/neuve/review-desk/reference-tie"
 import { undecidedRow } from "@workspace/ui/neuve/review-desk/briefing-rows"
@@ -2610,10 +2615,20 @@ const OBLIGATION_STATUS: Partial<
 }
 
 /**
+ * A status over units from code's word for it: met, not met, no evidence, or
+ * "met on n of m units"; none for any other, rather than a guess.
+ */
+const overallOf = (word: string): DigestObligation["overall"] => {
+  const partly = /^met on (\d+) of (\d+) units$/.exec(word)
+  if (partly)
+    return { kind: "partly", met: Number(partly[1]), of: Number(partly[2]) }
+  const known = OBLIGATION_STATUS[word]
+  return known ? { kind: known } : undefined
+}
+
+/**
  * The digest's obligations as the overview lists them, each unit by its
- * title. An older digest has none. The overall status is
- * code's word: met, not met, no evidence, or "met on n of m units"; any
- * other is left out rather than guessed at. A unit the batch doesn't hold
+ * title. An older digest has none. A unit the batch doesn't hold
  * is left out: it has no title to give. So is an item whose condition is in
  * `shown`, which the overview says elsewhere.
  */
@@ -2640,13 +2655,7 @@ export const digestObligationsOf = (
     (obligation) => !shownRows.has(obligation.row)
   )
   return listed.map((obligation) => {
-    const partly = /^met on (\d+) of (\d+) units$/.exec(obligation.overall)
-    const known = OBLIGATION_STATUS[obligation.overall]
-    const overall: DigestObligation["overall"] = partly
-      ? { kind: "partly", met: Number(partly[1]), of: Number(partly[2]) }
-      : known
-        ? { kind: known }
-        : undefined
+    const overall = overallOf(obligation.overall)
     return {
       text: withoutLocalIds(obligation.text),
       basis: BASIS[obligation.basis ?? ""] ?? "gathered",
@@ -2705,27 +2714,20 @@ const unreadUnits = (packet: Packet, batch: Batch) => {
   return batch.units.filter((unit) => unread.has(unit.local)).length
 }
 
-/** The digest's rule for a status over units, on the units that need the item. */
-const overallOf = (
-  units: DigestObligation["units"]
-): NonNullable<DigestObligation["overall"]> => {
-  const needed = units.filter((unit) => unit.status !== "not-required")
-  const met = needed.filter((unit) => unit.status === "met").length
-  if (needed.some((unit) => unit.status === "not-met"))
-    return { kind: "not-met" }
-  if (met === 0) return { kind: "no-evidence" }
-  return met === needed.length
-    ? { kind: "met" }
-    : { kind: "partly", met, of: needed.length }
-}
-
 /**
  * The status over units when some others' rows can't be read: only "not met"
  * holds whatever those say, so any other status is unknown, given as none.
  */
 const knownOverall = (units: DigestObligation["units"], unread: number) => {
-  const overall = overallOf(units)
-  return unread === 0 || overall.kind === "not-met" ? { overall } : {}
+  const { status, digest } = conditionOverall(
+    units.map((unit) => ({
+      status: unit.status,
+      required: unit.status !== "not-required",
+    }))
+  )
+  const overall =
+    unread === 0 || status === "not-met" ? overallOf(digest) : undefined
+  return overall ? { overall } : {}
 }
 
 /** Why a condition was checked on no unit, from the reasons Records gives. */
