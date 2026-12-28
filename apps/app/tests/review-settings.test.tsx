@@ -144,7 +144,7 @@ const reads = () => sent.filter((request) => request.op === "review-settings" &&
 
 test("both options start off, each is saved alone, and Settings opened again shows what the host saved", async () => {
 	await open();
-	expect(text()).toContain("Prepare new commits for hybrid search");
+	expect(text()).toContain("Prepare commits for hybrid search");
 	expect(text()).toContain("Use prepared excerpts in new reviews");
 	expect([on(PREPARE), on(USE), deadline().value]).toEqual([false, false, "10"]);
 	await click(toggle(PREPARE));

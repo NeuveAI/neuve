@@ -27,8 +27,8 @@ const toggles: { key: Toggle; field: "prepare" | "hybridSearch"; id: string; lab
 		key: "search.hybrid.prepare",
 		field: "prepare",
 		id: "review-prepare",
-		label: "Prepare new commits for hybrid search",
-		about: "For commits captured from now on. Local models prepare each one, which can take minutes to hours. Commits already captured stay as they are.",
+		label: "Prepare commits for hybrid search",
+		about: "Local models prepare search results for new commits and can also process commits already in the queue. This can take minutes to hours.",
 	},
 	{
 		key: "review.hybridSearch",

@@ -12,7 +12,7 @@ Ace's Settings → Neuve uses the [local owner check](../../../apps/neuve-host/s
 
 | Choice | When it takes effect | What to do if it fails |
 | --- | --- | --- |
-| `search.hybrid.prepare` | At capture of future commits, off by default | Check the local setup and `neuve jobs` |
+| `search.hybrid.prepare` | After [commit preparation](../../../packages/harness/src/commit-prepare.ts) and again when the [hybrid job starts](../../../packages/harness/src/commit-hybrid.ts), off by default. This can include commits already in the queue | Check the local setup and `neuve jobs` |
 | `review.hybridSearch` | At a new review request, off by default. An explicit `--hybrid-search` or `--no-hybrid-search` wins | With no results, wait for preparation, explicitly prepare the range or request a review with search off. Partial results provide excerpts only for prepared hunks |
 | `review.deadline` | New reviews use the saved minutes, 10 by default | Enter a whole number from 10 to 30 |
 
