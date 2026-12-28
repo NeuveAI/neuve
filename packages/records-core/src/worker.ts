@@ -1426,8 +1426,15 @@ export const run = (options: WorkerOptions) =>
             busy.capture ||
             (yield* FiberSet.size(handling)) > 0 ||
             (yield* detachedWork) > 0;
-          if (working || outstanding.queued > 0) idleSince = now;
-          else if (now - idleSince >= idleTimeout) {
+          // Due holds must be checked before release, but waiting on those checks is still idle.
+          if (working || outstanding.queued > 0) {
+            if (
+              working ||
+              except.length === heldJobs.size ||
+              (yield* queue.outstanding(kinds, [...heldJobs.keys()])).queued > 0
+            )
+              idleSince = now;
+          } else if (now - idleSince >= idleTimeout) {
             if (options.beforeIdleExit && !(yield* options.beforeIdleExit)) {
               idleSince = now;
               continue;

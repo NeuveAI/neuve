@@ -8,6 +8,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
 import { Data, Effect, Layer, Logger, Option } from "effect";
+import * as TestClock from "effect/testing/TestClock";
 import { SqlClient } from "effect/sql/SqlClient";
 import {
   Blobs,
@@ -40,9 +41,9 @@ class CredentialGone extends Data.TaggedError("CredentialGone")<{
 
 const runWorker = (
   location: ReturnType<typeof freshLocation>,
-  options: Pick<Worker.WorkerOptions, "handlers" | "admit">,
+  options: Pick<Worker.WorkerOptions, "handlers" | "admit" | "eachTurn">,
   keys: ReadonlyArray<string> = ["r1"],
-  interval: "short" | "default" = "short",
+  interval: "short" | "default" | "controlled" = "short",
 ) =>
   Effect.runPromise(
     Effect.andThen(
@@ -77,12 +78,17 @@ const runWorker = (
           }),
           location,
           ...options,
-          idleTimeout: "300 millis",
+          ...(interval === "controlled" ? {} : { idleTimeout: "300 millis" }),
           ...(interval === "short" ? { pollInterval: "50 millis" } : {}),
         });
-        const exit = yield* interval === "default"
-          ? worker.pipe(Effect.timeout("8 seconds"))
-          : worker;
+        const exit = yield* interval === "controlled"
+          ? worker.pipe(
+              Effect.provide(TestClock.layer()),
+              Effect.timeout("3 seconds"),
+            )
+          : interval === "default"
+            ? worker.pipe(Effect.timeout("8 seconds"))
+            : worker;
         const all = new Map<string, JobQueue.Job>();
         for (const job of jobs)
           all.set(
@@ -175,6 +181,38 @@ test.skipIf(!canBind)("a held job leaves the other jobs runnable", async () => {
   expect(all.get("r2")?.state).toBe("completed");
   expect(all.get("r3")?.state).toBe("completed");
 });
+
+// The same three holds become due together twice. Only real work should restart the idle interval.
+test.skipIf(!canBind)(
+  "due holds are rechecked through the idle deadline without keeping the worker alive",
+  async () => {
+    const keys = ["a", "b", "c"];
+    const checked: string[] = [];
+    const location = freshLocation();
+    let turns = 0;
+    const { exit, changes } = await runWorker(
+      location,
+      {
+        handlers: { "review.run": () => Effect.die("held job ran") },
+        admit: (job) =>
+          Effect.sync(() => {
+            checked.push(job.dedupeKey);
+            return false;
+          }),
+        eachTurn: Effect.gen(function* () {
+          turns++;
+          if (turns === 3 || turns === 6) yield* TestClock.adjust("30 seconds");
+          if (turns === 10) yield* Worker.reachStoreWorker(location, "stop");
+        }),
+      },
+      keys,
+      "controlled",
+    );
+    expect(checked).toEqual([...keys, ...keys, ...keys]);
+    expect(changes).toEqual([]);
+    expect(exit.reason).toBe("idle");
+  },
+);
 
 // With one second between candidates, the first hold expires before the 31st review is considered.
 test.skipIf(!canBind)(
