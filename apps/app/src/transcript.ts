@@ -21,7 +21,7 @@ import type {
 } from "@ace/channel/protocol";
 import type { ReviewCard } from "@ace/channel/review-cards";
 import { DISCONNECTED } from "@ace/host/gateway-client";
-import { CHANNEL_CLOSED, type ChannelInfo, type Event } from "@ace/host/protocol";
+import { CHANNEL_CLOSED, type ChannelInfo, type Event, type Listing } from "@ace/host/protocol";
 import type { Tool as Step } from "@ace/ui";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
@@ -522,6 +522,12 @@ export function reopen(key: string, now = Date.now()): Kept | undefined {
 	return value && now - value.at <= KEPT ? value : undefined;
 }
 
+/** What the channel is going through while it takes no request, in the words its chat shows: a move, or its cloud workspace starting or stopping. */
+export function transition({ moving, computing }: Listing): string | undefined {
+	if (moving) return `Moving to ${moving}…`;
+	if (computing) return `${computing === "starting" ? "Starting" : "Stopping"} the cloud workspace…`;
+}
+
 /**
  * Watches open per channel. `release` drops every watch this client has on a channel, so the work
  * log's watch of an agent's chat releases only when the channel's own chat is not watched too.
@@ -761,6 +767,8 @@ export function useTranscript(
 		error,
 		restarting,
 		retry: () => setAttempt((value) => value + 1),
+		/** Reads `info` again. */
+		refresh: () => refresh.current?.(),
 		/** Reads the page of older turns before the first one shown, one load at a time. */
 		more: () => {
 			if (state.before !== undefined && !loading.current) page.current?.(state.before);

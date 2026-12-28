@@ -1,12 +1,11 @@
 import type { ApprovalHistory, ApprovalRequest, ChatId } from "@ace/channel/protocol";
-import { DISCONNECTED } from "@ace/host/gateway-client";
-import { CHANNEL_CLOSED, type Event } from "@ace/host/protocol";
+import type { Event, Listing } from "@ace/host/protocol";
 import { atom, createStore } from "jotai";
 import { useAtomValueRawSync } from "jotai/react";
 import { useEffect, useMemo } from "react";
 
 import { host, onOpen } from "./host";
-import { hold, RECOVERIES, STABLE } from "./transcript";
+import { hold, RECOVERIES, STABLE, transition } from "./transcript";
 
 type RequestsEvent = Extract<Event, { kind: "approval-requests" }>;
 
@@ -18,12 +17,17 @@ export type RequestRow = { key: string; request: ApprovalRequest; step?: Request
 /** The requests one message led to, oldest first; a request with no known message is alone in its group. */
 export type RequestGroup = { key: string; chat: ChatId; message?: RequestMessage; rows: RequestRow[] };
 
-const store = createStore();
-/** Each open channel's groups by chat once its list is complete; false where the host can't send one. */
-const lists = atom<Record<string, Record<ChatId, RequestGroup[]> | false>>({});
+/**
+ * One channel's groups by chat once its list is complete; false where the host can't send one.
+ * `lost` is why the list is no longer followed, once asking again has failed too.
+ */
+type List = { chats?: Record<ChatId, RequestGroup[]> | false; lost?: string };
 
-function set(channel: string, list: Record<ChatId, RequestGroup[]> | false | undefined) {
-	store.set(lists, ({ [channel]: _, ...rest }) => list === undefined ? rest : { ...rest, [channel]: list });
+const store = createStore();
+const lists = atom<Record<string, List>>({});
+
+function set(channel: string, list?: List) {
+	store.set(lists, ({ [channel]: before, ...rest }) => list ? { ...rest, [channel]: { ...before, ...list } } : rest);
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -66,13 +70,21 @@ export function retryRequests(channel: string) {
 	again.get(channel)?.();
 }
 
+/** Why the channel takes no request now; undefined while it does. */
+function away(channel: Listing): string | undefined {
+	return channel.state === "offline" ? `${channel.host} is offline` : transition(channel);
+}
+
 /**
  * Keeps the channel's list of permission requests while its tabs are open, whichever of them are.
  * It has a watch of its own, opened again as a chat's is, and nothing it brings reaches a chat.
- * The list on screen stays until a new one is complete. `ready` is false while the channel can't
- * be watched.
+ * The list on screen stays until a new one is complete, however long the channel is away.
  */
-export function useChannelRequests(channel: string, placement: string, ready: boolean) {
+export function useChannelRequests(listing: Listing) {
+	const channel = listing.id;
+	const placement = listing.hosted || listing.host;
+	const ready = !away(listing);
+	useEffect(() => () => set(channel), [channel]);
 	useEffect(() => {
 		if (!ready) return;
 		const release = hold(channel);
@@ -85,40 +97,38 @@ export function useChannelRequests(channel: string, placement: string, ready: bo
 			const current = () => version === watch;
 			started = Date.now();
 			down = false;
-			const ended = (reason?: string) => {
+			const ended = (reason: string) => {
 				if (!current() || host.status !== "open") return;
-				if (reason !== undefined) {
-					if (Date.now() - started > STABLE) recoveries = 0;
-					if (recoveries++ < RECOVERIES) return start();
-				}
+				if (Date.now() - started > STABLE) recoveries = 0;
+				if (recoveries++ < RECOVERIES) return start();
 				down = true;
-				set(channel, undefined);
+				set(channel, { lost: reason });
 			};
 			let replay: Record<ChatId, RequestsEvent> | undefined = {};
 			host.channel(channel, { op: "watch", channelApprovals: true }, {
 				event(event) {
 					if (!current()) return;
-					const list = store.get(lists)[channel] || {};
+					const list = store.get(lists)[channel]?.chats || {};
 					if (event.kind === "approval-requests") {
 						if (replay) replay[event.chat] = event;
-						else set(channel, { ...list, [event.chat]: groupRequests(event, list[event.chat]) });
+						else set(channel, { chats: { ...list, [event.chat]: groupRequests(event, list[event.chat]) } });
 					} else if (event.kind === "live" && replay) {
-						set(channel, Object.fromEntries(
-							Object.values(replay).map((event) => [event.chat, groupRequests(event, list[event.chat])]),
-						));
+						set(channel, {
+							chats: Object.fromEntries(
+								Object.values(replay).map((event) => [event.chat, groupRequests(event, list[event.chat])]),
+							),
+							lost: undefined,
+						});
 						replay = undefined;
 					}
 				},
 				closed: ended,
 			}).catch((error: Error) => {
+				// A host refuses a field it doesn't know by naming it, and only one that can't send the list doesn't know this one.
+				if (!error.message.includes("channelApprovals")) return ended(error.message);
 				if (!current()) return;
-				if (error.message === DISCONNECTED || error.message === CHANNEL_CLOSED) return ended(error.message);
-				// A channel that answers but refuses the list has a host that can't send it.
-				host.channel(channel, { op: "info" }).then(() => {
-					if (!current()) return;
-					down = true;
-					set(channel, false);
-				}, () => ended());
+				down = true;
+				set(channel, { chats: false });
 			});
 		};
 		start();
@@ -131,7 +141,6 @@ export function useChannelRequests(channel: string, placement: string, ready: bo
 			watch++;
 			off();
 			again.delete(channel);
-			set(channel, undefined);
 			release();
 		};
 	}, [channel, placement, ready]);
@@ -141,8 +150,8 @@ export function useChannelRequests(channel: string, placement: string, ready: bo
 export function useRequestsOffered(channel: string): boolean | undefined {
 	return useAtomValueRawSync(
 		useMemo(() => atom((get) => {
-			const list = get(lists)[channel];
-			return list && true;
+			const chats = get(lists)[channel]?.chats;
+			return chats && true;
 		}), [channel]),
 		{ store },
 	);
@@ -152,11 +161,25 @@ export function useRequestsOffered(channel: string): boolean | undefined {
 export function useRequestGroups(channel: string): RequestGroup[] | undefined {
 	return useAtomValueRawSync(
 		useMemo(() => atom((get) => {
-			const list = get(lists)[channel];
-			return list
-				? Object.values(list).flat().sort((a, b) => a.rows[0]!.request.openedAt - b.rows[0]!.request.openedAt)
+			const chats = get(lists)[channel]?.chats;
+			return chats
+				? Object.values(chats).flat().sort((a, b) => a.rows[0]!.request.openedAt - b.rows[0]!.request.openedAt)
 				: undefined;
 		}), [channel]),
 		{ store },
 	);
+}
+
+/** The chats that have asked for permission, by id; the same text until another chat asks. */
+export function useRequestChats(channel: string): string {
+	return useAtomValueRawSync(
+		useMemo(() => atom((get) => Object.keys(get(lists)[channel]?.chats || {}).join(" ")), [channel]),
+		{ store },
+	);
+}
+
+/** Why the channel's list isn't followed and no answer can be sent now; undefined while both work. */
+export function useRequestsAway(channel: Listing): string | undefined {
+	const lost = useAtomValueRawSync(useMemo(() => atom((get) => get(lists)[channel.id]?.lost), [channel.id]), { store });
+	return away(channel) ?? lost;
 }

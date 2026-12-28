@@ -23,7 +23,7 @@ import { Approval } from "./approval";
 import { approvalView, withRequests } from "./approval-card";
 import { AGENT_ALIAS, isAgentAlias } from "./agent-mention";
 import { agentAuthor, agentAuthors, agentName, buildBranches, buildCards, mentionName, readOnly } from "./build-card";
-import { retryRequests } from "./channel-requests";
+import { retryRequests, useRequestChats } from "./channel-requests";
 import { Checks } from "./checks";
 import { Composer, TeamNotice } from "./composer";
 import { usePlanReturn } from "./composer-mode";
@@ -46,7 +46,7 @@ import { mergePlan, readAgain, usePulls } from "./pull";
 import { pendingQuestion, Question } from "./question";
 import { newestReview, reviewActions, reviewTab, finishedReviews, withCards } from "./review-card";
 import { AGENT, chatNames, credit, linkedFile, panelAuthor, sources, toEvents } from "./timeline";
-import { type TurnRetry, useTranscript } from "./transcript";
+import { transition, type TurnRetry, useTranscript } from "./transcript";
 import { Usage } from "./usage";
 
 /** The message box, which a reply still being written leaves as it is. */
@@ -101,21 +101,18 @@ export const Conversation = memo(function Conversation(
 ) {
 	const offline = channel.state === "offline";
 	const placement = channel.hosted || channel.host;
-	const moving = channel.moving && `Moving to ${channel.moving}…`;
-	const computing = channel.computing
-		&& `${channel.computing === "starting" ? "Starting" : "Stopping"} the cloud workspace…`;
-	const transition = moving || computing;
+	const changing = transition(channel);
 	// The service refuses a computing channel, so the chat is watched again only once that ends.
 	const transcript = useTranscript(
 		channel.id,
 		id,
 		offline,
 		channel.moving ? `${placement} → ${channel.moving}` : placement,
-		!computing,
+		!channel.computing,
 	);
 	// The watch retries once the host is back or the move or compute transition ends, so its error
 	// until then is not the user's to retry.
-	const failed = !offline && !transition && transcript.error;
+	const failed = !offline && !changing && transcript.error;
 	const chat = transcript.info?.chats.find((value) => value.id === id);
 	const diff = useDetail(channel.id, "diff");
 	const openPlan = useDetail(channel.id, "plan");
@@ -513,6 +510,15 @@ export const Conversation = memo(function Conversation(
 		transcript.isolated,
 	]);
 
+	// A subagent's chat, or one made in another window, is announced only by the requests it makes.
+	const requesting = useRequestChats(channel.id);
+	const chats = transcript.info?.chats;
+	useEffect(() => {
+		if (!beside && chats && requesting.split(" ").some((each) => each && !chats.some((chat) => `${chat.id}` === each))) {
+			transcript.refresh();
+		}
+	}, [beside, requesting, !chats]);
+
 	useEffect(() => {
 		if (transcript.live && !beside) {
 			publish(channel.id, {
@@ -614,7 +620,7 @@ export const Conversation = memo(function Conversation(
 							role={failed ? "alert" : "status"}
 						>
 							<p>
-								{transition
+								{changing
 									|| failed
 									|| notice
 									|| (transcript.restarting
@@ -649,9 +655,9 @@ export const Conversation = memo(function Conversation(
 				{typing.length > 0 && (
 					<ChatStatus data-typing className="absolute inset-x-5 bottom-full" typing={typing} disclaimer="" />
 				)}
-				{transcript.live && (notice || transition || transcript.restarting || retrying) && (
+				{transcript.live && (notice || changing || transcript.restarting || retrying) && (
 					<p className="pb-2 text-center text-xs text-muted-foreground" role="status">
-						{notice || transition || (transcript.restarting ? "Channel is restarting…" : retrying)}
+						{notice || changing || (transcript.restarting ? "Channel is restarting…" : retrying)}
 					</p>
 				)}
 				{transcript.live && !beside && (
@@ -749,7 +755,7 @@ export const Conversation = memo(function Conversation(
 							busy={transcript.busy}
 							waiting={waiting}
 							shared={transcript.shared}
-							ready={transcript.live && !transition && channel.state !== "archived"}
+							ready={transcript.live && !changing && channel.state !== "archived"}
 							draft={draft}
 							onDraftLoaded={onDraftLoaded}
 							onSent={follow}

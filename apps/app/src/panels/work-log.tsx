@@ -31,7 +31,7 @@ export function WorkLog({ channel, channels, user, chat, onChat, onOpen }: Props
 	const list = builds?.list ?? [];
 	const agents = list.flatMap((build) => build.agents);
 	const working = mainLines(list, info?.chats ?? [], avatar).concat(agents.map((agent) => lineView(agent, agents)));
-	const other = working.some((line) => line.chat === chat) ? undefined : info?.chats.find((value) => value.id === chat);
+	const other = !builds || working.some((line) => line.chat === chat) ? undefined : info?.chats.find((value) => value.id === chat);
 	const lines = other ? [...working, otherLine(other, avatar)] : working;
 	const chosen = lines.find((line) => line.chat === chat);
 	const agent = agents.find((each) => each.chat === chosen?.chat);

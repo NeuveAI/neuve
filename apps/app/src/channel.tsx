@@ -387,12 +387,7 @@ export function Channel(
 		});
 		return () => forget(channel.id);
 	}, [channel.id, chat]);
-	const home = channel.hosted || channel.host;
-	useChannelRequests(
-		channel.id,
-		channel.moving ? `${home} → ${channel.moving}` : home,
-		channel.state !== "offline" && !channel.computing,
-	);
+	useChannelRequests(channel);
 	const requests = useRequestsOffered(channel.id);
 	const plan = useNewestPlan(channel.id, chat);
 	const reviews = useShownReviews(channel.id, chat);

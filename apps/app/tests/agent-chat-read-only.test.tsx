@@ -21,6 +21,7 @@ Object.assign(globalThis, {
 	matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
 });
 Object.assign(window, { matchMedia: globalThis.matchMedia });
+Object.assign(window.document, { fonts: { check: () => true, ready: Promise.resolve(), addEventListener() {}, removeEventListener() {} } });
 pageGlobals(window);
 Object.assign(globalThis, { customElements: window.customElements, IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -46,6 +47,7 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { publish } = await import("../src/details");
 const { Conversation } = await import("../src/conversation");
+const { WorkLog } = await import("../src/panels/work-log");
 
 const CHANNEL = "c1";
 const listing = { id: CHANNEL, name: "exports", owner: "me", host: "mac", state: "open", created: 0, project: "/p" };
@@ -100,4 +102,17 @@ test("any other chat keeps its composer while it loads", async () => {
 	publish(CHANNEL, { builds: { list: [build], messages: [] } });
 	await open(1);
 	expect(composer()).not.toBeNull();
+});
+
+// Why: a saved Work log can show a plan's agent before the channel's builds are read. Until they are, nothing says
+// whose chat it is, and a line calling the agent Neuve would name the wrong one.
+test("the Work log names a chat only once it knows whose it is", async () => {
+	const named = () => [...document.querySelectorAll("[aria-label=Agents] button")].map((each) => each.getAttribute("aria-label"));
+	const saved = { ...listing, id: "c2" } as never;
+	publish("c2", { info: { chats: [{ id: 1 }, { id: 2 }] } as never });
+	root = createRoot(document.body.appendChild(document.createElement("div")));
+	await act(async () => root!.render(<WorkLog channel={saved} channels={[]} user="me" chat={2} onChat={() => {}} onOpen={() => {}} />));
+	expect(named()).toEqual([]);
+	await act(async () => publish("c2", { builds: { list: [build], messages: [] } }));
+	expect(named()).toEqual(["Neuve", "Implementer"]);
 });

@@ -11,13 +11,16 @@ Object.assign(globalThis, {
 	navigator: window.navigator,
 	HTMLElement: window.HTMLElement,
 	customElements: window.customElements,
+	getComputedStyle: window.getComputedStyle,
+	requestAnimationFrame: window.requestAnimationFrame,
+	cancelAnimationFrame: window.cancelAnimationFrame,
 	Node: window.Node,
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
 pageGlobals(window);
 
 type Watcher = { event(event: object): void; closed?(reason: string): void };
-type Asked = { op: string; channelApprovals?: boolean };
+type Asked = { op: string; channelApprovals?: boolean; chat?: number; requestId?: string; decision?: string };
 const NEVER = new Promise<never>(() => {});
 /** What the fake host was asked, and how it answers each request; a watch it accepts stays open. */
 let asked: Asked[] = [];
@@ -51,6 +54,9 @@ mock.module("../src/approval-card", () => ({
 	answerOf: (...args: Parameters<typeof cards.answerOf>) => (drawn++, cards.answerOf(...args)),
 }));
 
+/** What a host from before the list says, in its own words. */
+const UNKNOWN = '✖ Unrecognized key: "channelApprovals"\n  → at request';
+
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { groupRequests, useChannelRequests, useRequestsOffered } = await import("../src/channel-requests");
@@ -76,17 +82,18 @@ const list = (chat: number, requests: ApprovalRequest[], history?: ApprovalHisto
 const live = { kind: "live", chat: 1 };
 
 const view: { offered?: boolean; chat?: boolean } = {};
-function Watch({ chat = true, tab = true }: { chat?: boolean; tab?: boolean }) {
-	return <>{chat && <Chat />}{tab && <List />}</>;
+function Watch({ chat = true, tab = true, ...rest }: { chat?: boolean; tab?: boolean } & Partial<Listing>) {
+	return <>{chat && <Chat />}{tab && <List {...rest} />}</>;
 }
 function Chat() {
 	view.chat = useTranscript("c", 1, false, "here").live;
 	return null;
 }
-function List() {
-	useChannelRequests("c", "here", true);
+function List(listing: Partial<Listing>) {
+	const value = { ...channel, ...listing };
+	useChannelRequests(value);
 	view.offered = useRequestsOffered("c");
-	return <Requests channel={channel} channels={[]} user="me" />;
+	return <Requests channel={value} channels={[]} user="me" />;
 }
 
 const sent = (op: string) => asked.filter((each) => each.op === op);
@@ -94,6 +101,16 @@ const lists = () => watches.filter((each) => each.asked.channelApprovals);
 const says = (event: object) => act(async () => lists().at(-1)!.watcher.event(event));
 const button = (name: string) => [...document.querySelectorAll("button")].find((each) => each.textContent?.startsWith(name))!;
 const press = (name: string) => act(async () => button(name).click());
+/** The cards' own buttons, whose names also begin a filter's. */
+const choices = (name: "Allow" | "Deny") => [...document.querySelectorAll("button")].filter((each) => each.textContent === name);
+const choose = (name: "Allow" | "Deny", card = 0) => act(async () => choices(name).at(card)!.click());
+
+const until = async (seen: () => unknown) => {
+	for (const end = Date.now() + 5000; !seen();) {
+		if (Date.now() > end) throw new Error(`Not within 5 s: ${seen}`);
+		await act(() => new Promise<void>((resolve) => setTimeout(resolve)));
+	}
+};
 
 let root: ReturnType<typeof createRoot>;
 const show = (props: Parameters<typeof Watch>[0] = {}) => act(async () => root.render(<Watch {...props} />));
@@ -112,12 +129,107 @@ afterEach(async () => {
 // nothing to do with it, must open and say nothing went wrong.
 test("a host that refuses the list offers no tab, and the chat still opens", async () => {
 	answer = ({ op, channelApprovals }) => {
-		if (channelApprovals) throw new Error("Unrecognized key: channelApprovals");
+		if (channelApprovals) throw new Error(UNKNOWN);
 		return op === "info" ? { chats: [{ id: 1 }] } : undefined;
 	};
 	await show();
 	await act(async () => watches[0]!.watcher.event(live));
 	expect(view).toEqual({ offered: false, chat: true });
+});
+
+// Why: a host that is closing, or a worker that is busy, refuses once and then works. Taking that for a host that
+// can't send the list would close a person's tab for good.
+test("a refusal that isn't about the list asks again, and never closes the tab", async () => {
+	let refusals = 1;
+	answer = ({ op, channelApprovals }) => {
+		if (channelApprovals && refusals-- > 0) throw new Error("Neuve is pausing or shutting down");
+		return op === "info" ? { chats: [{ id: 1 }] } : undefined;
+	};
+	await show();
+	await until(() => lists().length);
+	await says(list(1, [request("a", open)]));
+	await says(live);
+	expect(view.offered).toBe(true);
+	// Refused every time, the list it has stays, and says why it can't be answered.
+	refusals = Infinity;
+	await act(async () => lists().at(-1)!.watcher.closed!("The channel closed"));
+	await until(() => choices("Allow")[0]!.getAttribute("aria-disabled"));
+	expect(view.offered).toBe(true);
+	expect(document.body.textContent).toContain("run a");
+	await choose("Allow");
+	expect(sent("approval-answer")).toHaveLength(0);
+});
+
+// Why: a channel's watch ends before its listing says the host is gone or the channel is moving. Dropping the list at
+// either leaves a tab with nothing in it, and an open request in a list that stays must not take an answer nobody gets.
+test.each([
+	["offline", { state: "offline" }, "here is offline"],
+	["moving", { moving: "studio" }, "Moving to studio…"],
+	["starting its workspace", { computing: "starting" }, "Starting the cloud workspace…"],
+] as [string, Partial<Listing>, string][])("the list stays while the channel is %s, and nothing in it can be answered until it is back", async (_, listing, why) => {
+	await show();
+	await says(list(1, [request("a", allowed), request("b", open)]));
+	await says(live);
+	answer = () => {
+		throw new Error("The channel is moving");
+	};
+	await act(async () => lists().at(-1)!.watcher.closed!("The channel closed"));
+	await until(() => choices("Allow")[0]!.getAttribute("aria-disabled"));
+	await show(listing);
+	expect(document.body.textContent).toContain("All 2Allowed 1");
+	expect(document.body.textContent).toContain("run b");
+	await choose("Allow");
+	await until(() => document.body.textContent!.includes(why));
+	await choose("Deny");
+	expect(sent("approval-answer")).toHaveLength(0);
+
+	answer = () => undefined;
+	await show();
+	await says(list(1, [request("a", allowed), request("b", open)]));
+	await says(live);
+	await choose("Deny");
+	expect(sent("approval-answer")).toHaveLength(1);
+});
+
+// Why: a tab opened while its channel is away has no list to keep, and an empty panel would not say why.
+test("a tab with no list yet says why the channel is away", async () => {
+	await show({ state: "offline" });
+	expect(document.body.textContent).toBe("here is offline");
+});
+
+// Why: the list is one tab over every chat, so an answer names its request's chat, not the one beside the tab; and
+// a filter that hides the card mustn't let its opposite follow it.
+test("an answer goes to its request's own chat, once, whatever the filter shows meanwhile", async () => {
+	const reply = Promise.withResolvers<void>();
+	answer = ({ op }) => op === "info" ? { chats: [{ id: 1 }, { id: 2 }] } : op === "approval-answer" ? reply.promise : undefined;
+	await show();
+	await says(list(1, [request("same", open, 1)]));
+	await says(list(2, [request("same", open, 2)]));
+	await says(live);
+	await choose("Allow", 1);
+	await press("Denied");
+	await press("All ");
+	await choose("Deny", 1);
+	const answered = () => sent("approval-answer").map(({ chat, requestId, decision }) => [chat, requestId, decision]);
+	expect(answered()).toEqual([[2, "same", "allow"]]);
+	await choose("Deny");
+	expect(answered()).toEqual([[2, "same", "allow"], [1, "same", "deny"]]);
+	await act(async () => reply.resolve());
+});
+
+// Why: until the channel says whether it is shared, buttons offered to a teammate may be ones the channel refuses.
+test("a teammate can answer only once the channel is known to be shared", async () => {
+	const theirs = { owner: "ines", id: "theirs" };
+	const seen = async (details?: object) => {
+		if (details) await act(async () => publish("theirs", details));
+		return choices("Allow").length > 0;
+	};
+	await act(async () => root.render(<List {...theirs} />));
+	await says(list(1, [request("a", open)]));
+	await says(live);
+	expect(await seen()).toBe(false);
+	expect(await seen({ shared: true })).toBe(true);
+	expect(await seen({ shared: false })).toBe(false);
 });
 
 // Why: before `live` the list may lack whole chats, so counts read then would be wrong.

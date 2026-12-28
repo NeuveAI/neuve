@@ -11,7 +11,7 @@ import { AGENT_ALIAS } from "../agent-mention";
 import { Approval, ApprovalBody, CODE } from "../approval";
 import { answerOf, approvalView, type Name, subject, unstarted } from "../approval-card";
 import { agentAuthor, agentAuthors, agentName } from "../build-card";
-import { type RequestGroup, type RequestMessage, type RequestRow, type RequestStep, useRequestGroups } from "../channel-requests";
+import { type RequestGroup, type RequestMessage, type RequestRow, type RequestStep, useRequestGroups, useRequestsAway } from "../channel-requests";
 import { type ShownStep, useDetail } from "../details";
 import { host } from "../host";
 import { unnamed } from "../hosted";
@@ -94,12 +94,14 @@ type RowProps = {
 	mayAnswer: boolean;
 	owner: string;
 	requester?: string;
+	/** Why no answer can be sent now. */
+	away?: string;
 	/** A time whose day the row's group already shows. */
 	shown?: number;
 	onShow?: (step: ShownStep) => void;
 };
 
-const Row = memo(function Row({ channel, chat, row, user, name, mayAnswer, owner, requester, shown, onShow }: RowProps) {
+const Row = memo(function Row({ channel, chat, row, user, name, mayAnswer, owner, requester, away, shown, onShow }: RowProps) {
 	const { request, step } = row;
 	const waiting = request.state.kind === "open";
 	const pressed = useRef(false);
@@ -125,6 +127,7 @@ const Row = memo(function Row({ channel, chat, row, user, name, mayAnswer, owner
 						mayAnswer={mayAnswer}
 						owner={owner}
 						requester={requester}
+						unavailable={away ?? null}
 						aside={show}
 					/>
 				)
@@ -219,6 +222,7 @@ const Group = memo(function Group({ group: { chat, message, rows }, filter, auth
 /** Every permission request in the channel, under the message that led to it. */
 export function Requests({ channel, channels, user }: { channel: Listing; channels: Listing[]; user: string }) {
 	const groups = useRequestGroups(channel.id);
+	const away = useRequestsAway(channel);
 	const people = useSyncExternalStore(host.subscribe, () => host.people);
 	const shared = useDetail(channel.id, "shared");
 	const show = useDetail(channel.id, "step");
@@ -253,7 +257,7 @@ export function Requests({ channel, channels, user }: { channel: Listing; channe
 	useLayoutEffect(() => {
 		if (atEnd.current && view.current) view.current.scrollTop = view.current.scrollHeight;
 	}, [groups, filter]);
-	if (!groups) return null;
+	if (!groups) return <Note>{away}</Note>;
 	return (
 		<section className="flex h-full min-h-0 flex-col bg-background">
 			<div className="shrink-0 overflow-x-auto border-b border-border px-4 py-2 whitespace-nowrap">
@@ -285,10 +289,12 @@ export function Requests({ channel, channels, user }: { channel: Listing; channe
 								channel={channel.id}
 								user={user}
 								name={name}
-								mayAnswer={channel.owner === user || shared !== false}
+								// Not before the channel has said whether it is shared, as its chat shows no card before then.
+								mayAnswer={channel.owner === user || (shared ?? info !== undefined)}
 								owner={people[channel.owner] || unnamed(channel.owner)}
 								requester={requester(group.chat)}
-								onShow={info?.chats.some(({ id }) => id === group.chat) ? show : undefined}
+								away={away}
+								onShow={show}
 							/>
 						))}
 					</ul>

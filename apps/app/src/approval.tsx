@@ -95,9 +95,10 @@ export function ApprovalBody({ view, named, facts = [] }: { view: ApprovalCardVi
 /**
  * One open request's card. Someone who may not answer reads that it waits for `owner`. `sending`
  * and `error` belong to this request's own answer; `requester` names a plan's agent whose request
- * shows in the chat that planned it. `aside` stays at the end of the head.
+ * shows in the chat that planned it. `unavailable` says why no answer can be sent now. `aside`
+ * stays at the end of the head.
  */
-export function ApprovalCard({ view, mayAnswer, owner, sending, error, answer, requester, aside, className = "mb-2" }: {
+export function ApprovalCard({ view, mayAnswer, owner, sending, error, answer, requester, unavailable, aside, className = "mb-2" }: {
 	view: ApprovalCardView;
 	mayAnswer: boolean;
 	owner: string;
@@ -105,6 +106,7 @@ export function ApprovalCard({ view, mayAnswer, owner, sending, error, answer, r
 	error?: string;
 	answer: (decision: Decision) => void;
 	requester?: string;
+	unavailable?: string | null;
 	aside?: ReactNode;
 	className?: string;
 }) {
@@ -130,6 +132,7 @@ export function ApprovalCard({ view, mayAnswer, owner, sending, error, answer, r
 					<div className="flex shrink-0 gap-2">
 						<Button
 							variant="outline"
+							unavailable={unavailable}
 							disabled={!!sending}
 							focusableWhenDisabled
 							onClick={() => answer("deny")}
@@ -138,6 +141,7 @@ export function ApprovalCard({ view, mayAnswer, owner, sending, error, answer, r
 						</Button>
 						{!view.unreadable && (
 							<Button
+								unavailable={unavailable}
 								disabled={!!sending}
 								focusableWhenDisabled
 								onClick={() => answer("allow")}
@@ -153,16 +157,20 @@ export function ApprovalCard({ view, mayAnswer, owner, sending, error, answer, r
 }
 
 const store = createStore();
-type Answer = { sending?: Decision; error?: string };
+/** `out` until the channel has replied to the answer in `sending`. */
+type Answer = { sending?: Decision; out?: boolean; error?: string };
 const answers = new Map<string, PrimitiveAtom<Answer>>();
 
-/** The answer this window sent to one request, or its refusal, for as long as any card of it is on screen. */
+/**
+ * The answer this window sent to one request, or its refusal. It is forgotten once no card of the
+ * request is on screen, but never while the answer is out, so a card shown again can't send another.
+ */
 function answerAtom(channel: string, chat: number, request: string) {
 	const key = `${channel}/${chat}/${request}`;
 	const known = answers.get(key);
 	if (known) return known;
 	const answer = atom<Answer>({});
-	answer.onMount = (set) => () => set({});
+	answer.onMount = (set) => () => set((value) => value.out ? value : {});
 	answers.set(key, answer);
 	return answer;
 }
@@ -170,7 +178,8 @@ function answerAtom(channel: string, chat: number, request: string) {
 /**
  * Answers one request, however many cards of it are on screen: they all show the answer going out,
  * and only one goes. After a sent answer the buttons stay disabled until the channel's event
- * changes the request; a refusal shows its reason and lets the person answer again.
+ * changes the request; a refusal, or a connection that dropped, shows its reason and lets the
+ * person answer again.
  */
 export function Approval({ channel, chat, user, ...card }: {
 	channel: string;
@@ -179,17 +188,18 @@ export function Approval({ channel, chat, user, ...card }: {
 } & Omit<ComponentProps<typeof ApprovalCard>, "sending" | "error" | "answer">) {
 	const { request } = card.view;
 	const own = useMemo(() => answerAtom(channel, chat, request), [channel, chat, request]);
-	const answer = useAtomValueRawSync(own, { store });
+	const { sending, error } = useAtomValueRawSync(own, { store });
 	return (
 		<ApprovalCard
 			{...card}
-			{...answer}
+			sending={sending}
+			error={error}
 			answer={(decision) => {
 				if (store.get(own).sending) return;
-				store.set(own, { sending: decision });
-				void answerApproval(channel, chat, user, request, decision).then((error) => {
-					if (error !== undefined) store.set(own, { error });
-				});
+				store.set(own, { sending: decision, out: true });
+				void answerApproval(channel, chat, user, request, decision).then((error) =>
+					store.set(own, error === undefined ? { sending: decision } : { error })
+				);
 			}}
 		/>
 	);

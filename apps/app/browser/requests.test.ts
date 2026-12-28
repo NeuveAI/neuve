@@ -3,6 +3,8 @@
 // page over a real channel, which tests without one do not have.
 import { expect, test } from "bun:test";
 
+import { GatewayClient } from "@ace/host/gateway-client";
+
 import type { Page } from "./page";
 import { describeAce } from "./setup";
 
@@ -69,6 +71,31 @@ describeAce("Permission requests", (use, ace) => {
 		expect([await on("[data-row]"), await focused(page)]).toEqual([true, expect.stringContaining("Done")]);
 	}));
 
+	// This window hears of such a chat, as of a subagent's, only from the request it makes.
+	test("a request from a chat made outside this window opens that chat", use(async (page) => {
+		// Too narrow for two panes, and loaded again, so the channel's own chat has not been on screen.
+		await page.size(800, 1000);
+		await page.press("button", "Channel short");
+		await page.find("tab", "short");
+		await requests(page);
+		await page.tab.send("Page.reload");
+		await page.text("No permission requests yet");
+		await page.rest();
+		ace().play([{ tool: "bash", args: { command: "git push origin elsewhere" }, id: "elsewhere" }, { text: "Done" }]);
+		const [url, token] = ace().url.split("#token=");
+		const outside = new GatewayClient(`${url!.replace(/^http/, "ws")}ws`, token);
+		try {
+			const channel = await page.wait("the channel", async () => outside.channels.find(({ name }) => name === "short")?.id);
+			const { chat } = await outside.channel<{ chat: number }>(channel, { op: "chat", author: "owner" });
+			await outside.channel(channel, { op: "ask", chat, author: "owner", text: "Push from elsewhere", attended: true });
+			await page.press("button", "Show in chat");
+			await page.wait("the chat's line, chosen", () => page.tab.evaluate<boolean>(`!!document.querySelector("[aria-label=Agents] [aria-label=Neuve][aria-pressed=true]")`));
+			await page.wait("its step", () => page.tab.evaluate<boolean>(`!!document.querySelector("[data-step=elsewhere]")`));
+		} finally {
+			outside.close();
+		}
+	}));
+
 	// A tab saved while the host could send the list must not outlive that, nor take the chat with it.
 	test("a host that can't send the list has no tab for it, not even a saved one, and the chat opens", use(async (page) => {
 		await requests(page);
@@ -80,7 +107,7 @@ describeAce("Permission requests", (use, ace) => {
 			WebSocket.prototype.send = function (data) {
 				const { id, request } = JSON.parse(data);
 				if (!request?.channelApprovals) return send.call(this, data);
-				setTimeout(() => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ id, ok: false, error: "Unrecognized key: channelApprovals" }) })));
+				setTimeout(() => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ id, ok: false, error: '✖ Unrecognized key: "channelApprovals"\\n  → at request' }) })));
 			};
 		})()` })) as { identifier: string };
 		await page.tab.send("Page.reload");
