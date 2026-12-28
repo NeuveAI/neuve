@@ -8,8 +8,8 @@ A person reads one review unit on the review desk, with as much explanation as t
 
 - **Read the unit.** Its digest, the diff of the lines it owns, and the context margin beside it. Other units' lines fold away and are read-only. *(Web app)*
 - **See what is missing.** At every stop, list disclosed unit gaps immediately under the title, before the briefing. Give each the amber Gap label and icon without another heading. Show batch-only gaps in Limitations, incomplete readings in the briefing and delivery messages only on failure.
-- **Check the scope.** Guided uses the same [proof rule](record-proof.md#gotchas) as a checkpoint for the same requirement on the same file. It shows Missing, Out of date and Conflicting under their items, with the reason and location. The remaining checkpoints, including Thin, collapse into a count.
-- **See what was checked.** Distinguish a failed listing, a record that matched no condition, and a condition with no recorded proof. For a claim that a condition was met, check which cited contents the review could inspect and whether it accepted the claim. A recorder’s description alone cannot show what a screenshot or video contains.
+- **Check the scope.** For a given requirement and file, Guided and the checkpoint use the same [proof rule](record-proof.md#gotchas). Guided explains why a condition’s proof falls short. It lists Missing, Out of date and Conflicting checkpoints under their items, with the reason and location. The remaining checkpoints, including Thin, collapse into a count.
+- **See what was checked.** A record can be listed even when its contents are missing. Check whether the review inspected the contents in full, saw only part or could not read them. A recorder’s description alone cannot show what a screenshot or video contains. The [batch overview](see-what-a-batch-needs.md#sub-features) explains unmatched records and failed listings.
 - **Choose how much is explained.** The delivery dial remembers the reader's stop across batches. Guided can show a suggested review for human-required work. A person who sends a suggestion appears as the author. Preserve the suggestion's origin separately. *(Web app)*
 - **Decide in the dock.** Each lane has its own actions, in the table below. *(Web app)*
 - **Comment on lines.** A review comment is recorded on lines the unit owns. One set aside is kept as a draft until the page is left. *(Web app)*
@@ -33,6 +33,7 @@ A person reads one review unit on the review desk, with as much explanation as t
 ## How an agent reaches it
 
 - An agent does not use the desk. The reviewing agent's disposition is recorded by the review, on agentic and human-suggested work.
+- In `neuve review show`, read the proof state and reason alongside the unit’s judgment. Check which cited contents reached Verify and whether it refuted the claim or left it unconfirmed.
 - On human-required work an agent's review is only the suggested review. An agent never records or sends a disposition in a person's name.
 - An agent reads a person's requests for changes with `neuve review show`, and acts on them as the [shipped skill's lanes reference](../../../apps/neuve-cli/skills/neuve/references/lanes-and-dispositions.md) tells it.
 
@@ -48,7 +49,8 @@ A person reads one review unit on the review desk, with as much explanation as t
 - A request for changes is sent only with words or an attached marker. With both empty, the send button stays disabled.
 - A comment on lines the unit does not own is refused.
 - A suggested review is not a disposition until the person sends it, and sending it records the person as the actor.
-- Proven describes the proof. A condition can still be met on one unit and unverified on another. Each human-required unit without a human disposition still needs a decision.
+- A condition can list proof while one of its checkpoints reads Missing. Each requirement needs records of its own. Two requirements with one kind each still read Thin.
+- A Proven checkpoint grants no approval. One unit can meet a condition while another leaves it unverified. Check “Needs your decision” for human-required work that still awaits you.
 - Digests, the context margin and marker pins are advisory. None approves anything.
 - A file's viewed mark and the review delivery stop are kept in one browser only.
 - The feedback controls show only when the person turns feedback on in Settings.
