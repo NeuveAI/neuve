@@ -70,6 +70,7 @@ const SLOT = [
 	"[data-slot='dialog-backdrop']",
 	"[data-slot='menu-content']",
 	"[data-slot='popover-content']",
+	"[data-slot='trigger-menu-content']",
 	"[data-slot='tooltip-content']",
 ].join(",");
 
