@@ -1140,8 +1140,8 @@ export const reviewTask = (
               plan?.status === "ok"
                 ? plan.readings.map(({ name, task }) => ({ name, task }))
                 : [];
-            // Publishing per batch: the batches, and one waiter for each in this commit, chained in
-            // batch order (`pi/stages/batch-waiter-task.ts`). The review waits for the readings
+            // Publishing per batch: the batches, and one waiter for each in this commit
+            // (`pi/stages/batch-waiter-task.ts`). The review waits for the readings
             // here, as without them; it waits for the waiters only once it is at Publish.
             const port = publisher(stages);
             let batches: ReviewBatches | undefined;
@@ -1183,7 +1183,7 @@ export const reviewTask = (
                   for (const [index, batch] of known.batches.entries()) {
                     const id = await port.batchWaiter(
                       tx,
-                      { index, previous: waiters.at(-1)?.task ?? null },
+                      { index },
                       runtime.taskId,
                     );
                     waiters.push({ batch: batch.key, task: id });
