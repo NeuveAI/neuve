@@ -269,12 +269,12 @@ export class Page {
 		await this.tab.send("Input.dispatchMouseEvent", { type, x, y, button, ...(type === "mouseMoved" ? { clickCount: 0 } : { clickCount: 1, force: type === "mousePressed" ? 0.5 : 0 }) });
 	}
 
-	/** Presses a point, in the frame with `session` when one is given. The press is over once that frame goes away, answered or not. */
+	/** Presses a point, in the frame with `session` when one is given. Once the button is down, the press is over when that frame goes away, answered or not. */
 	async pressAt(x: number, y: number, button = "left", session?: string): Promise<void> {
 		const gone = new Promise<void>((done) => {
 			if (session !== undefined) this.tab.on("Target.detachedFromTarget", ({ sessionId }) => sessionId === session && done());
 		});
-		await Promise.race([this.moveTo(x, y), gone]);
+		await Promise.race([this.moveTo(x, y), gone.then(() => { throw new Error("The frame went away before the press"); })]);
 		for (const type of ["mousePressed", "mouseReleased"] as const) await Promise.race([this.mouse(type, x, y, button), gone]);
 	}
 
