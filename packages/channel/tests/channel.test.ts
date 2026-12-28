@@ -704,6 +704,45 @@ describe("people's messages", () => {
 		await watch.stop();
 		expect(context).toContain(`${OWNER}: also add tests`);
 	});
+
+	test("another agent's message stops running shell commands and skips pending ones", async () => {
+		fixture = await Fixture.create();
+		const watch = await fixture.watch();
+		fixture.script(
+			tool("bash", { command: "echo started; exec sleep 30" }, "running"),
+			fauxAssistantMessage("Read the first message"),
+		);
+		await fixture.request({ op: "ask", author: OWNER, text: "Run the first command" });
+		await watch.until("progress", (event) => event.call === "running" && event.text.includes("started"));
+		const first = await fixture.request<{ submission: number }>({ op: "ask", author: "agent@other", text: "First message" });
+		const stopped = await watch.until("result", (event) => event.call === "running");
+		expect(stopped.text).toBe("started\n<harness>\n[error] Stopped: agent@other sent a message to this chat.\n</harness>");
+		expect(stopped).toMatchObject({ error: true, handoff: true });
+		await settled(fixture, first.submission);
+
+		const scripted = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		fixture.script(async (_request, options) => {
+			const signal = options?.signal;
+			const aborted = Promise.withResolvers<void>();
+			if (signal?.aborted) aborted.resolve();
+			else signal?.addEventListener("abort", () => aborted.resolve(), { once: true });
+			scripted.resolve();
+			await Promise.race([aborted.promise, release.promise]);
+			if (signal?.aborted) return fauxAssistantMessage("Stopped.", { stopReason: "aborted" });
+			return tool("bash", { command: "touch skipped-command" }, "skipped");
+		}, fauxAssistantMessage("Read the second message"));
+		await fixture.request({ op: "ask", author: OWNER, text: "Run the second command" });
+		await scripted.promise;
+		const second = await fixture.request<{ submission: number }>({ op: "ask", author: "agent@peer", text: "Second message" });
+		await watch.until("queue", (event) => event.messages.some((message) => message.submission === second.submission));
+		release.resolve();
+		const skipped = await watch.until("result", (event) => event.call === "skipped");
+		expect(skipped.text).toBe("<harness>\n[error] Not run: agent@peer sent a message to this chat.\n</harness>");
+		expect(skipped).toMatchObject({ error: true, handoff: true });
+		expect(await Bun.file(join(fixture.lane.path, "skipped-command")).exists()).toBe(false);
+		await watch.stop();
+	});
 });
 
 
