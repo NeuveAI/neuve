@@ -14,6 +14,7 @@ import {
   FactsContent,
   GuidedContent,
   PacketManifest,
+  ProofInspection,
   SectionContent,
   SectionSide,
   Ulid,
@@ -24,7 +25,6 @@ import {
   type CheckpointState,
   type ConditionGap,
   type PacketConditions,
-  type ProofInspection,
   type RejectedClaim,
   type ManifestUnit,
   type OwnedRange,
@@ -700,7 +700,7 @@ const deliveryCitationIds = (
     case "guided": {
       const rows = Array.isArray(v["rows"]) ? v["rows"] : [];
       const outside = Array.isArray(v["outside"]) ? v["outside"] : [];
-      // Guided can name more proof than fits on the assessment. proofIds lists candidates only.
+      // Guided can name more proof than fits on the assessment. A row's proofIds are candidates.
       const proof = (requirements: unknown) =>
         includeProof && Array.isArray(requirements)
           ? requirements.flatMap((r) => list(r?.proof))
@@ -721,6 +721,13 @@ const deliveryCitationIds = (
             : []),
           ...list(reading["cites"]),
           ...links(reading["text"]),
+          // Verify receives only cited records, even when it cannot inspect their contents.
+          ...(Array.isArray(row["inspections"])
+            ? row["inspections"].flatMap((inspection) => {
+                const read = safeRead(ProofInspection, inspection);
+                return read.success ? [read.data.proofId] : [];
+              })
+            : []),
           ...proof(row["requirements"]),
         ];
       });
