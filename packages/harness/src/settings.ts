@@ -81,6 +81,8 @@ export const Settings = z.strictObject({
    */
   review: z
     .strictObject({
+      /** Request prepared excerpts for new reviews unless the caller overrides it. */
+      hybridSearch: z.boolean().optional(),
       route: ReviewRouteName.optional(),
       effort: z.enum(["low", "medium", "high"]).optional(),
       stepEffort: StepEffort.optional(),
@@ -114,8 +116,8 @@ export const Settings = z.strictObject({
     })
     .optional(),
   /**
-   * What hybrid search needs on this machine (`hybrid`). Nothing here turns search on for a
-   * review: only `neuve review --hybrid-search` does. The paths are never part of a computation
+   * What hybrid search needs on this machine (`hybrid`). A review requests excerpts separately
+   * through `review.hybridSearch` or an explicit flag. The paths are never part of a computation
    * key; the identities they resolve to are.
    */
   search: z

@@ -67,6 +67,7 @@ import {
   RunLog,
   Scope,
   SearchIndex,
+  Settings,
   StageView,
   CommitHybrid as HarnessCommitHybrid,
 } from "@neuve/harness";
@@ -104,7 +105,7 @@ import {
 import { hasRangeSyntax } from "./boundary.ts";
 
 export const REVIEW_HELP = `Usage:
-  neuve review <base>..<head> [--branch <name>] [--route <name>] [--hybrid-search] [--detach] [--repo <path>]
+  neuve review <base>..<head> [--branch <name>] [--route <name>] [--hybrid-search | --no-hybrid-search] [--detach] [--repo <path>]
               Request a review of a commit range and follow its run. --branch selects a local
               branch that holds the head. The checkout's branch is the default. The request
               takes the branch's open cycle or opens one for the range and queues one job. The worker runs
@@ -194,8 +195,9 @@ whatever "review.stepEffort" says.
 was before the change, found by hybrid search (Graph, keyword search and E0 fused, then reranked).
 The review only reads results prepared before it: after each commit while search.hybrid.prepare is
 on in your Neuve settings, or by neuve hybrid prepare --range <base>..<head>. It needs search.hybrid
-in those settings, is refused when no hunk has prepared results, and says how many hunks have none.
-Off unless given.`;
+in those settings. If there are searchable hunks, at least one must have prepared results. The command
+says how many have none.
+The default is review.hybridSearch (off when absent). --no-hybrid-search skips excerpts for this review.`;
 
 const StubHold = z
   .string()
@@ -1011,9 +1013,15 @@ export const requestRangeReview = async (
         };
       }),
     );
-    const pin =
+    const settings =
       !values.frozenConfig && values.route !== undefined
-        ? await execute(Request.resolveNamedRoute(values.route, directory))
+        ? Settings.readSettings()
+        : undefined;
+    const pin =
+      settings && values.route !== undefined
+        ? await execute(
+            Request.resolveNamedRoute(values.route, directory, settings),
+          )
         : undefined;
     const location = await execute(resolveStoreLocation(repository));
     const admitted = await execute(
@@ -1041,7 +1049,8 @@ export const requestRangeReview = async (
               values.requester ?? (yield* cliRequester(location, repository)),
             stub,
             route: pin,
-            ...(values["hybrid-search"] ? { hybridSearch: true } : {}),
+            settings,
+            hybridSearch: values["hybrid-search"],
           }).pipe(
             Effect.catchIf(
               (error) => error instanceof Git.CommitNotFound,
@@ -1849,6 +1858,7 @@ export const runReviewCli = async (
       detach: { type: "boolean" },
       route: { type: "string" },
       "hybrid-search": { type: "boolean" },
+      "no-hybrid-search": { type: "boolean" },
       run: { type: "string" },
       cycle: { type: "string" },
       store: { type: "string" },
@@ -1872,8 +1882,15 @@ export const runReviewCli = async (
       throw unknownCommandRefusal(range, "neuve review", known);
     if (!hasRangeSyntax(range) || positionals.length !== 1)
       throw usageFailure("neuve review needs a range: <base>..<head>");
+    if (values["hybrid-search"] && values["no-hybrid-search"])
+      throw usageFailure(
+        "Choose either --hybrid-search or --no-hybrid-search.",
+      );
     return runRequest(repository, range, {
       ...values,
+      "hybrid-search": values["no-hybrid-search"]
+        ? false
+        : values["hybrid-search"],
       ...(isolateLane && {
         branch: isolateLane.branch,
         branchHeadRef: isolateLane.headRef,

@@ -43,6 +43,7 @@ import {
   type ReviewRequest,
 } from "../src/request.ts";
 import { openRunLog } from "../src/run-log.ts";
+import * as Settings from "../src/settings.ts";
 import {
   keepLocalScope,
   readLocalScope,
@@ -362,6 +363,51 @@ test(
       ).rejects.toThrow("on hold");
     }),
   15000,
+);
+
+// A later preference change must not let Automatic join a review with different search settings.
+test(
+  "Automatic preserves Ace's search choice and refuses missing preparation without a second job",
+  () =>
+    withReviewRouting(async (config, save) => {
+      const repo = fixture();
+      config.policy = {
+        ...config.policy,
+        enabled: true,
+        reviews: true,
+        automatic: [endpointRef(reviewEndpoint)],
+      };
+      save();
+      const settings = spyOn(Settings, "readSettings").mockReturnValue(
+        Option.none(),
+      );
+      try {
+        const off = await Effect.runPromise(prepareReviewHandoff());
+        settings.mockReturnValue(
+          Option.some({ version: 1, review: { hybridSearch: true } }),
+        );
+        const on = await Effect.runPromise(prepareReviewHandoff());
+        const first = await repo.run(
+          repo.request(repo.head, { frozenConfig: off }),
+        );
+        const explicit = await repo.run(
+          repo.request(repo.head, {
+            frozenConfig: undefined,
+            hybridSearch: false,
+          }),
+        );
+        expect(first.dedupeKey).toBe(explicit.dedupeKey);
+        expect(first.config.hybridSearch).toBeUndefined();
+        settings.mockReturnValue(Option.none());
+        await expect(
+          repo.run(repo.request(repo.head, { frozenConfig: on })),
+        ).rejects.toThrow("check search.hybrid");
+        expect(await repo.run(reviewJobs)).toHaveLength(1);
+      } finally {
+        settings.mockRestore();
+      }
+    }),
+  15_000,
 );
 
 // The desk and Ace assign their own identities before the admission transaction.

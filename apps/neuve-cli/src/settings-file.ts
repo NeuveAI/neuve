@@ -125,8 +125,11 @@ const readSettingsFile = async (path: string, file?: string) => {
   return { text, data: checked.data };
 };
 
+export const validatedSettings = async (home: string) =>
+  (await readSettingsFile(settingsPath(home)))?.data;
+
 export const settingsRoute = async (home: string) =>
-  (await readSettingsFile(settingsPath(home)))?.data.review?.route;
+  (await validatedSettings(home))?.review?.route;
 
 /** Reads a stored value, with OTLP credentials masked before any member is selected. */
 export const readSetting = async (
@@ -134,7 +137,7 @@ export const readSetting = async (
   home: string,
 ): Promise<unknown> => {
   const parts = keyParts(key);
-  const data = (await readSettingsFile(settingsPath(home)))?.data;
+  const data = await validatedSettings(home);
   const otlp = data?.telemetry?.otlp;
   if (otlp !== undefined) {
     if (otlp.headers !== undefined)
@@ -205,6 +208,7 @@ export const writeSetting = async (
   key: string,
   value: JsonValue,
   home: string,
+  beforeWrite?: (candidate: Settings) => void,
 ) => {
   const parts = keyParts(key);
   const path = settingsPath(home);
@@ -236,6 +240,7 @@ export const writeSetting = async (
     throw new SettingRefused(
       checked.error.issues.map((issue) => issueMessage(issue, key)).join("\n"),
     );
+  beforeWrite?.(checked.data);
   const file = existing?.file ?? path;
   const output =
     text === undefined ? `${JSON.stringify(parsed, null, 2)}\n` : candidate;
@@ -245,6 +250,7 @@ export const writeSetting = async (
     await writeFile(temporary, output, { mode: 0o600, flag: "wx" });
     await chmod(temporary, existing?.mode ?? 0o600);
     await rename(temporary, file);
+    return checked.data;
   } finally {
     await rm(temporary, { force: true });
   }
