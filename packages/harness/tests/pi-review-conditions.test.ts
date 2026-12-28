@@ -1129,7 +1129,7 @@ const recordProof = async (
   headOid: string,
   kind: "test-run" | "static-analysis" | "log" | "screenshot" | "telemetry",
   scopeItem: string,
-  path: string,
+  path: string | string[],
   unnamed?: string,
   observation?: string,
 ) =>
@@ -1148,7 +1148,7 @@ const recordProof = async (
           ...(unnamed === undefined ? { scopeItem } : {}),
           text: observation ?? `${kind} ok at ${headOid} for ${scopeItem}`,
           ...(kind === "screenshot" ? { mediaType: "image/png" } : {}),
-          ownedPaths: [path],
+          ownedPaths: typeof path === "string" ? [path] : path,
         },
       }),
     )
@@ -2853,16 +2853,28 @@ test("a shared Assess class places each file’s requirements with its checkpoin
   }
 }, 120_000);
 
-// The whole class is recorded on both files. Only the section with the line anchor
-// can earn static automation from this requirement, even when both files propose met.
-test.each(["owner", "copy", "both"] as const)(
-  "a shared requirement stays on its anchored file with evidence from %s",
-  async (offered) => {
+// Only a section with a line anchor can earn static automation here. If both files
+// own the same checkpoint, a dispute on either must reach both lane decisions.
+test.each([
+  ["owner", "one", "neither"],
+  ["copy", "one", "neither"],
+  ["both", "one", "neither"],
+  ["both", "two", "neither"],
+  ["both", "two", "owner"],
+  ["both", "two", "copy"],
+] as const)(
+  "shared requirement with evidence from %s, %s file anchors and %s disputing",
+  async (offered, anchors, dispute) => {
     const cycleId = mintUlid();
-    const where = join(directory, `shared-anchor-${offered}`);
+    const where = join(
+      directory,
+      `shared-anchor-${offered}-${anchors}-${dispute}`,
+    );
     const text = "The greeting names the caller.";
     const a = "tests/greet.test.ts";
     const b = "tests/part.test.ts";
+    const disputed = dispute === "owner" ? a : dispute === "copy" ? b : null;
+    const log = `greet.test.ts returned Hi ${disputed === a ? "Bob" : "Ada"}, part.test.ts returned Bye ${disputed === b ? "Bob" : "Ada"} for Ada`;
     let records: Records | undefined;
     const ids: string[] = [];
     const result = await runReview({
@@ -2882,7 +2894,16 @@ test.each(["owner", "copy", "both"] as const)(
         const [id] = await openOnBranch(records, cycleId, input, [text]);
         for (const kind of ["test-run", "log"] as const)
           ids.push(
-            await recordProof(records, input, input.headOid, kind, id!, a),
+            await recordProof(
+              records,
+              input,
+              input.headOid,
+              kind,
+              id!,
+              anchors === "two" ? [a, b] : a,
+              undefined,
+              kind === "test-run" ? "PASS each greeting names the caller" : log,
+            ),
           );
         return input.config;
       },
@@ -2890,6 +2911,8 @@ test.each(["owner", "copy", "both"] as const)(
         frame: { goal: "Name the caller", stratum: "nothing", sourceIds: [] },
         linked: ["D1"],
         files: 2,
+        decision: (task) =>
+          disputed && task.includes(disputed) ? "conflict" : "keep",
         assessment: () => ({
           classes: [
             {
@@ -2908,7 +2931,7 @@ test.each(["owner", "copy", "both"] as const)(
             {
               t: text,
               kinds: ["test-run", "log"],
-              cites: ["1n1"],
+              cites: anchors === "two" ? ["1n1", "2n1"] : ["1n1"],
               testedBy: [],
               testable: true,
               untested: "",
@@ -2939,6 +2962,40 @@ test.each(["owner", "copy", "both"] as const)(
     if (packet?.kind !== "packet.published@2")
       throw new Error("Missing published review");
     const [owner, copy] = packet.batches[0]!.units;
+    if (anchors === "two") {
+      const state = disputed ? "conflicting" : "proven";
+      const lane = disputed ? "agentic" : "static-automation";
+      expect(packet.batches[0]!.units).toHaveLength(2);
+      for (const [i, unit] of packet.batches[0]!.units.entries()) {
+        const path = i === 0 ? a : b;
+        expect(unit.checkpoints).toMatchObject([
+          { proof: state, anchors: [{ path }] },
+        ]);
+        expect(unit.content.guided?.rows).toMatchObject([
+          {
+            proofState: state,
+            status: disputed ? "no-evidence" : "met",
+          },
+        ]);
+        expect(unit.content.guided?.rows?.[0]?.rejections ?? []).toMatchObject(
+          disputed
+            ? [{ reason: disputed === path ? "refuted" : "unconfirmed" }]
+            : [],
+        );
+        expect(
+          unit.sections[0]!.assess!.easeOfValidation.requirements,
+        ).toMatchObject([{ proofState: state, agree: !disputed }]);
+        expect(unit.sections[0]!.lane).toMatchObject({
+          judged: lane,
+          applied: lane,
+        });
+        expect(unit.judgement).toMatchObject({
+          lane,
+          needs: disputed ? "a-disposition" : "no-disposition",
+        });
+      }
+      return;
+    }
     const confirmed = offered !== "copy";
     const state = confirmed ? "proven" : "thin";
     expect(owner!.checkpoints).toMatchObject([
