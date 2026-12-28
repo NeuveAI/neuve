@@ -170,9 +170,9 @@ test.skipIf(!canBind)("a held job leaves the other jobs runnable", async () => {
 // Why: a review reads its whole cycle. A worker whose build does not know every kind in that
 // cycle would review it with events missing, so it must leave the job waiting for a newer build,
 // say so once, and still run reviews of cycles it fully knows.
-test.skipIf(!canBind)(
-  "a review whose cycle holds a newer build's kinds is left waiting, with one line",
-  async () => {
+test.skipIf(!canBind).each(["before", "during"])(
+  "a newer event %s admission leaves its review waiting without an attempt, with one line",
+  async (timing) => {
     const location = freshLocation();
     const ran: Array<string> = [];
     const lines: Array<string> = [];
@@ -200,27 +200,29 @@ test.skipIf(!canBind)(
         Effect.gen(function* () {
           const sql = yield* SqlClient;
           yield* Log.append([newer, known]);
-          // A newer build's event in the first cycle.
-          const futureId = mintUlid();
-          const [row] = yield* sql.unsafe<{ seq: number }>(
-            `INSERT INTO events (id, kind, idempotency_key, fingerprint, actor_id, occurred_at, recorded_at, envelope)
+          const addNewer = Effect.gen(function* () {
+            const futureId = mintUlid();
+            const [row] = yield* sql.unsafe<{ seq: number }>(
+              `INSERT INTO events (id, kind, idempotency_key, fingerprint, actor_id, occurred_at, recorded_at, envelope)
               VALUES (?, 'review.future-recorded@1', ?, ?, ?, '2026-11-01T09:00:01.000Z', '2026-11-01T09:00:01.000Z', ?)
               RETURNING seq`,
-            [
-              futureId,
-              `future:${futureId}`,
-              "f".repeat(64),
-              actor,
-              JSON.stringify({
-                id: futureId,
-                kind: "review.future-recorded@1",
-              }),
-            ],
-          );
-          yield* sql.unsafe(
-            `INSERT INTO event_cycles (cycle_id, event_seq) VALUES (?, ?)`,
-            [newer.attribution.cycleId, row?.seq],
-          );
+              [
+                futureId,
+                `future:${futureId}`,
+                "f".repeat(64),
+                actor,
+                JSON.stringify({
+                  id: futureId,
+                  kind: "review.future-recorded@1",
+                }),
+              ],
+            );
+            yield* sql.unsafe(
+              `INSERT INTO event_cycles (cycle_id, event_seq) VALUES (?, ?)`,
+              [newer.attribution.cycleId, row?.seq],
+            );
+          });
+          if (timing === "before") yield* addNewer;
           const queue = yield* JobQueue.JobQueue;
           const jobs = [];
           for (const [dedupeKey, eventId] of [
@@ -239,6 +241,15 @@ test.skipIf(!canBind)(
           }
           yield* Worker.run({
             location,
+            admit: (job) =>
+              Effect.gen(function* () {
+                if (job.dedupeKey === "newer") {
+                  expect(timing).toBe("during");
+                  expect(job.state).toBe("waiting");
+                  yield* addNewer;
+                }
+                return true;
+              }),
             handlers: {
               "review.run": (job) => Effect.sync(() => ran.push(job.dedupeKey)),
             },

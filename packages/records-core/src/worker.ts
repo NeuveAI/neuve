@@ -380,6 +380,11 @@ export type WorkerExit =
   | BuildUnavailableExit
   | { readonly reason: "stopped" };
 
+class CycleUnavailable extends Data.TaggedError("CycleUnavailable")<{
+  readonly job: Job;
+  readonly reason: "newer-build" | "cycle-unreadable";
+}> {}
+
 class WorkerBuildUnavailable extends Data.TaggedError(
   "WorkerBuildUnavailable",
 )<{
@@ -1079,6 +1084,19 @@ export const run = (options: WorkerOptions) =>
               .admit(job)
               .pipe(Effect.catch(() => Effect.succeed(true)));
       });
+    /** The cycle may have gained an event during readiness. Check again under the claim's writer. */
+    const beforeClaim = (job: Job | undefined) =>
+      job === undefined
+        ? checkBuild
+        : Effect.andThen(
+            checkBuild,
+            Effect.gen(function* () {
+              const reason = yield* cycleKnown(job);
+              if (reason !== true)
+                return yield* new CycleUnavailable({ job, reason });
+            }),
+          );
+
     /** Only a handler hold has an active attempt to release. */
     const hold = (job: Job, reason: unknown) =>
       Effect.gen(function* () {
@@ -1341,7 +1359,7 @@ export const run = (options: WorkerOptions) =>
             if (busy[slot]) continue;
             const selectedKinds = slotKinds(slot);
             const except = yield* heldSeqs;
-            let selected: number | undefined;
+            let selected: Job | undefined;
             if (
               options.admit !== undefined ||
               selectedKinds.some((kind) => JOB_POLICIES[kind].wholeCycle)
@@ -1361,11 +1379,18 @@ export const run = (options: WorkerOptions) =>
                   yield* hold(next.value, decision);
                 continue;
               }
-              selected = next.value.seq;
+              selected = next.value;
             }
             const taken = yield* queue
-              .take(selectedKinds, except, checkBuild, selected)
-              .pipe(Effect.catchTag("WorkerBuildUnavailable", Effect.succeed));
+              .take(selectedKinds, except, beforeClaim(selected), selected?.seq)
+              .pipe(
+                Effect.catchTag("WorkerBuildUnavailable", Effect.succeed),
+                Effect.catchTag("CycleUnavailable", Effect.succeed),
+              );
+            if (taken instanceof CycleUnavailable) {
+              yield* hold(taken.job, taken.reason);
+              continue;
+            }
             if (taken instanceof WorkerBuildUnavailable) return taken.exit;
             if (Option.isSome(taken)) {
               heldJobs.delete(taken.value.seq);
