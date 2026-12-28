@@ -29,16 +29,17 @@ function Button({
 	const button = (
 		<ButtonPrimitive
 			className={cn(buttonVariants({ variant, size }), className)}
-			aria-disabled={unavailable ? true : undefined}
-			onClick={(event) => unavailable ? undefined : void onClick?.(event)}
 			{...props}
+			type={unavailable ? "button" : props.type}
+			aria-disabled={unavailable ? true : props["aria-disabled"]}
+			onClick={(event) => unavailable ? undefined : void onClick?.(event)}
 		/>
 	);
 	if (unavailable === undefined) return button;
 	return (
 		<Tooltip toggleable disabled={!unavailable}>
 			<TooltipTrigger render={button} />
-			<TooltipContent className="max-inline-[min(20rem,100vw-1rem)]" collisionPadding={8}>{unavailable}</TooltipContent>
+			{unavailable && <TooltipContent className="max-inline-[min(20rem,100vw-1rem)]" collisionPadding={8}>{unavailable}</TooltipContent>}
 		</Tooltip>
 	);
 }

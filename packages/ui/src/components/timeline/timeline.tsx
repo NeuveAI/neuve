@@ -263,10 +263,11 @@ function FloatingToolbar(
 
 	let right = align === "right";
 	let height = TOOLBAR_FRAME + controlHeight(24);
-	// Above its message it would cover what a finger can press there, so for one it goes over the end
-	// of a reply, or in the space kept beside a message, centred on a message that is lower than it.
+	// A finger's bar is too tall to fit above its message, where the row would cut it off, and would hide a
+	// short message it lay over. So it goes over the end of a reply, or in the space kept beside a message,
+	// raised where the message is lower than it so that it ends with the row.
 	let finger = !!touchScreen()?.matches;
-	let rise = finger ? Math.min(0, (tall - height) / 2) : 0;
+	let rise = finger ? Math.min(0, tall + CONTENT_GAP - height) : 0;
 	let transform = [
 		shift ? `translateX(${shift}px)` : "",
 		sticky && !finger ? `translateY(calc(-100% + ${OVERLAP}px))` : "",
@@ -1253,9 +1254,9 @@ type TimelineProps =
 		/** Called when the user picks an emoji from the toolbar's emoji picker. */
 		onReact?: (uid: string, emoji: string) => void;
 		/**
-		 * What to bring into view and outline: a message's UID, a step's id, or the id of a permission
-		 * request about a step. A step is opened with the work around it. One not loaded yet is shown
-		 * once it is.
+		 * What to bring into view, outline and give the keyboard, once: a message's UID, a step's id, or
+		 * the id of a permission request about a step. A step is opened with the work around it. One not
+		 * loaded yet is shown once it is, unless this is cleared first.
 		 */
 		target?: string;
 		/**
@@ -1628,7 +1629,7 @@ function useTimeline(
 		scheduleWorkingSettle(fresh);
 	}, [finalWorkingKey, scheduleWorkingSettle]);
 
-	// Resolve the target against the latest virtual-scroll frame, then center it.
+	// Resolve the target against the latest virtual-scroll frame, then center it and give it the keyboard, once.
 	useEffect(() => {
 		if (requested.current !== target) {
 			requested.current = target || null;
@@ -1650,14 +1651,14 @@ function useTimeline(
 			if (group && !toolGroupOpen(group, openGroups, live)) toggleGroup(toolGroupKey(group, live));
 			setExpanded(prev => new Set(prev).add(step.id));
 		}
-		let frame = requestAnimationFrame(() => {
+		requestAnimationFrame(() => {
 			scroll.current?.scrollTo(index);
 			let row = scroll.current?.viewport()?.querySelector<HTMLElement>(
 				work ? `[data-step="${CSS.escape(work.step.id)}"] > *` : `[data-message-id="${CSS.escape(target)}"]`,
 			);
 			row?.scrollIntoView({ block: "center" });
+			if (row) keys.go(row);
 		});
-		return () => cancelAnimationFrame(frame);
 	}, [target, timeline]);
 
 	let notify = useEffectEvent((value: TimelineVisibility) => onVisibilityChange?.(value));

@@ -27,6 +27,30 @@ const view = (states: BuildCardView["agents"][number]["state"][]): BuildCardView
 	stoppable: true,
 });
 
+// Why: a merge can't be taken back, and the card offers Merge until the channel says it happened.
+test("Merge pressed twice merges once, and a refusal offers it again", async () => {
+	const merges: PromiseWithResolvers<void>[] = [];
+	const element = document.body.appendChild(document.createElement("div"));
+	const root = createRoot(element);
+	const merge = () => (merges.push(Promise.withResolvers<void>()), merges.at(-1)!.promise);
+	await act(async () =>
+		root.render(
+			<BuildActionsProvider value={{ open: () => {}, stop: async () => {}, merge, mayStop: true }}>
+				<BuildCard view={{ ...view(["done"]), mergeable: true }} width={440} />
+			</BuildActionsProvider>,
+		)
+	);
+	const press = () => act(async () => [...element.querySelectorAll("button")].find((value) => value.textContent!.startsWith("Merg"))!.click());
+	await press();
+	await press();
+	expect(merges).toHaveLength(1);
+	await act(async () => merges[0]!.reject(new Error("The checks have not passed")));
+	await press();
+	expect(merges).toHaveLength(2);
+	await act(async () => root.unmount());
+	element.remove();
+});
+
 async function opened(card: BuildCardView) {
 	const asked: (number | undefined)[] = [];
 	const element = document.body.appendChild(document.createElement("div"));
