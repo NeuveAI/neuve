@@ -355,7 +355,7 @@ export function apply(state: Transcript, event: Event): Transcript {
 										name: tool.name,
 										args: tool.args,
 										// The host's words for a handoff are all that tells a command it skipped from one it cut short.
-										...(event.handoff && event.text.startsWith("Not run:") ? { unrun: true } : {}),
+										...(event.handoff && event.text.startsWith("<harness>\n[error] Not run:") ? { unrun: true } : {}),
 										result: {
 											...(event.at === undefined ? {} : { at: event.at }),
 											error: event.error,

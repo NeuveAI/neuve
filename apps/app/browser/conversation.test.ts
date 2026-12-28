@@ -24,12 +24,19 @@ const say = (at: number, content: object[]): SeedItem => ({
 		}],
 	},
 } as SeedItem);
-/** A step's result, an error when `code` says why it ended. */
-const ran = (at: number, id: string, code?: string, text = "ok", toolName = "bash"): SeedItem => ({
+/** A step's result as the host stores it: what it printed, then in the host's own words why it ended early, if it did. */
+const ran = (at: number, id: string, output: string, end?: readonly [code: string, message: string], toolName = "bash"): SeedItem => ({
 	agent: {
 		kind: "pi.tool-result",
-		data: { diagnostics: code ? [{ code, message: code, severity: "error" }] : [] },
-		model: [{ role: "toolResult", toolCallId: id, toolName, content: [{ type: "text", text }], isError: !!code, timestamp: at }],
+		data: { diagnostics: end ? [{ code: end[0], message: end[1], severity: "error" }] : [] },
+		model: [{
+			role: "toolResult",
+			toolCallId: id,
+			toolName,
+			content: [output, end ? `<harness>\n[error] ${end[1]}\n</harness>` : ""].filter(Boolean).map((text) => ({ type: "text", text })),
+			isError: !!end,
+			timestamp: at,
+		}],
 	},
 });
 
@@ -52,7 +59,7 @@ const wrapped: Seed = {
 			return [
 				{ author: "owner", text: `Task ${turn + 1}`, at: new Date(at).toISOString(), invoke: true, ...(turn ? {} : { reactions: REACTIONS.map((emoji) => ({ from: "ines", emoji })) }) },
 				say(at + 1000, [{ type: "toolCall", id: `call-${turn}`, name: "bash", arguments: { command: "bun test" } }]),
-				ran(at + 95_000, `call-${turn}`),
+				ran(at + 95_000, `call-${turn}`, "ok\n"),
 				say(at + 100_000, [{ type: "text", text: reply }]),
 			];
 		}),
@@ -63,14 +70,14 @@ const wrapped: Seed = {
 	}],
 };
 
-/** How a command ended, by the code its result is stored with, and what its step and its turn then say. A handoff also skips a command that had not begun. A call with no result says nothing. */
+/** What a command's step and its turn say of how it ended, and the output, code and words its result is stored with. A call with no result says nothing. */
 const ENDS = {
-	aborted: ["Stopped", ", 1 step stopped"],
-	interrupted: ["Stopped", ", 1 step stopped"],
-	handoff: ["Stopped", ", 1 step stopped"],
-	skipped: ["Not run", ""],
-	failed: ["Failed", ", ran 1 step"],
-	missing: ["", ""],
+	aborted: ["Stopped", ", 1 step stopped", "ok\n", ["aborted", "Tool bash was aborted"]],
+	interrupted: ["Stopped", ", 1 step stopped", "ok\n", ["interrupted", "Tool bash was interrupted and may have partially run"]],
+	handoff: ["Stopped", ", 1 step stopped", "", ["handoff", "Stopped: #worker sent a message to this chat."]],
+	skipped: ["Not run", "", "", ["handoff", "Not run: #worker sent a message to this chat."]],
+	failed: ["Failed", ", ran 1 step", "ok\n", ["tool_error", "Command exited with code 1"]],
+	missing: ["", "", undefined, undefined],
 } as const;
 const ended: Seed = {
 	format: "ace-seed",
@@ -78,32 +85,36 @@ const ended: Seed = {
 	name: "ended",
 	chats: [{
 		model: { provider: "faux", modelId: "coder" },
-		items: Object.keys(ENDS).flatMap((code, turn): SeedItem[] => {
+		items: Object.entries(ENDS).flatMap(([code, [, , output, end]], turn): SeedItem[] => {
 			const at = AT + turn * 5 * MINUTE;
 			return [
 				{ author: "owner", text: `Case ${code}`, at: new Date(at).toISOString(), invoke: true },
 				say(at + 1000, [{ type: "toolCall", id: code, name: "bash", arguments: { command: `run ${code}` } }]),
-				...(code === "missing" ? [] : [code === "skipped" ? ran(at + 2000, code, "handoff", "Not run: Ada sent a message to this chat.") : ran(at + 2000, code, code)]),
+				...(output === undefined ? [] : [ran(at + 2000, code, output, end)]),
 				say(at + 3000, [{ type: "text", text: `End ${code}` }]),
 			];
 		}),
 	}],
 };
 
-/** How a sub-agent ended, by the code its result is stored with, and what both the chat and the details sidebar say. */
-const HELPERS = { aborted: "Stopped", interrupted: "Stopped", failed: "Failed" } as const;
+/** What both the chat and the details sidebar say of how a sub-agent ended, and the code and words its result is stored with. */
+const HELPERS = {
+	aborted: ["Stopped", "aborted", "Tool subagent was aborted"],
+	interrupted: ["Stopped", "interrupted", "Tool subagent was interrupted and may have partially run"],
+	failed: ["Failed", "tool_error", "Subagent chat 2 ended unanswered with faux/coder (no answer was recorded)"],
+} as const;
 const helped: Seed = {
 	format: "ace-seed",
 	version: 1,
 	name: "helped",
 	chats: [{
 		model: { provider: "faux", modelId: "coder" },
-		items: Object.keys(HELPERS).flatMap((code, turn): SeedItem[] => {
+		items: Object.entries(HELPERS).flatMap(([code, [, ...end]], turn): SeedItem[] => {
 			const at = AT + turn * 5 * MINUTE;
 			return [
 				{ author: "owner", text: `Case ${code}`, at: new Date(at).toISOString(), invoke: true },
 				say(at + 1000, [{ type: "toolCall", id: code, name: "subagent", arguments: { task: `Look into ${code}` } }]),
-				ran(at + 2000, code, code, "ok", "subagent"),
+				ran(at + 2000, code, "", end, "subagent"),
 				say(at + 3000, [{ type: "text", text: `End ${code}` }]),
 			];
 		}),
@@ -319,7 +330,7 @@ describeAce("Ace's chat", (use, ace) => {
 	test("the details sidebar says of a sub-agent what its step in the chat says", use(async (page) => {
 		await page.size(4000);
 		await open(page, "helped", "End failed");
-		for (const [code, word] of Object.entries(HELPERS)) {
+		for (const [code, [word]] of Object.entries(HELPERS)) {
 			await unfold(page, code);
 			const [said] = await step(page, code);
 			const beside = await page.wait(`${code} in the sidebar`, () => page.tab.evaluate<string>(`document.querySelector("[aria-label$=': Look into ${code}']")?.ariaLabel.split(":")[0]`));
