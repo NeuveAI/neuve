@@ -289,18 +289,7 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
           branch: undefined,
           actor,
           occurredAt: new Date().toISOString(),
-          stated: {
-            conditions: STATED.map((text) => ({
-              text,
-              source: "checklist" as const,
-              sourceRef: {
-                path: "plan.md",
-                section: "Done when",
-                sectionId: null,
-              },
-            })),
-            outOfScope: [],
-          },
+          stated: await pinPlans(records, cycleId, input, checklist(STATED)),
         }),
       );
       await run(Log.append([opening]));
@@ -635,14 +624,12 @@ test("a met row that cites proof recorded for another condition is refused", asy
           branch: undefined,
           actor,
           occurredAt: new Date().toISOString(),
-          stated: {
-            conditions: STATED.slice(0, 2).map((text) => ({
-              text,
-              source: "checklist" as const,
-              sourceRef: null,
-            })),
-            outOfScope: [],
-          },
+          stated: await pinPlans(
+            records,
+            cycleId,
+            input,
+            checklist(STATED.slice(0, 2)),
+          ),
         }),
       );
       await run(Log.append([opening]));
@@ -1015,11 +1002,64 @@ test("a cycle that opened with no condition records what its first review inferr
 
 const BRANCH = "feature/greeting";
 
+const checklist = (lines: readonly string[]) => ({
+  "plan.md": ["## Done when", ...lines.map((line) => "- " + line)].join("\n"),
+});
+
+/** Keep the same source that stated the lines, as a named read does at cycle opening. */
+const pinPlans = async (
+  records: Records,
+  cycleId: string,
+  at: { readonly repository: string; readonly baseOid: string },
+  plans: Record<string, string>,
+) => {
+  const run = runIn(records);
+  const files = Object.values(plans).map((text, i) => {
+    const file = join(at.repository, "..", "source-" + i + ".md");
+    writeFileSync(file, text);
+    return file;
+  });
+  const read = await run(
+    ReviewScope.readLocalScope(
+      at.repository,
+      at.baseOid,
+      files,
+      false,
+      Object.keys(plans),
+    ),
+  );
+  const payload = await run(
+    ReviewScope.keepLocalScope(
+      { location: fixtureStore(join(at.repository, "..", "store")), cycleId },
+      read,
+      () => {},
+    ),
+  );
+  await run(
+    Log.append([
+      {
+        id: mintUlid(),
+        kind: "cycle.local-scope-selected@1",
+        idempotencyKey: `cycle.local-scope:${cycleId}`,
+        actor,
+        occurredAt: new Date().toISOString(),
+        attribution: { cycleId },
+        payload,
+      },
+    ]),
+  );
+  return ReviewScope.statedScope(read);
+};
+
 /** A cycle on `BRANCH` as a read or a review request opens it: its opening and its conditions. */
 const openOnBranch = async (
   records: Records,
   cycleId: string,
-  at: { readonly baseOid: string; readonly headOid: string },
+  at: {
+    readonly baseOid: string;
+    readonly headOid: string;
+    readonly repository: string;
+  },
   stated: ReadonlyArray<string> | Conditions.StatedScope,
   branch = BRANCH,
 ) => {
@@ -1034,18 +1074,9 @@ const openOnBranch = async (
       stated:
         "conditions" in stated
           ? stated
-          : {
-              conditions: stated.map((text) => ({
-                text,
-                source: "checklist" as const,
-                sourceRef: {
-                  path: "plan.md",
-                  section: "Done when",
-                  sectionId: null,
-                },
-              })),
-              outOfScope: [],
-            },
+          : stated.length
+            ? await pinPlans(records, cycleId, at, checklist(stated))
+            : undefined,
     }),
   );
   await run(
@@ -1317,8 +1348,8 @@ test("the seventh stated condition carries its own proof to Verify and publicati
     answer: answerer({
       frame: {
         goal: "Greet the caller by name",
-        stratum: "nothing",
-        sourceIds: [],
+        stratum: "plan-or-ticket-at-base",
+        sourceIds: ["S1"],
         selected: [7, 1, 2, 3, 4],
         outside: [6],
       },
@@ -1398,13 +1429,11 @@ test.each(["heading", "file", "single plan", "directory"] as const)(
     let range: { baseOid: string; headOid: string } | undefined;
     let id: string | undefined;
     for (const [i, subject] of ["local", "hosted", "hosted"].entries()) {
+      const origin = mintUlid();
       const cycleId = mintUlid();
       const local = subject === "local";
-      const ref = (file: string, section: string) => ({
-        path: by === "directory" ? `${file}/plan.md` : `/private/${file}.md`,
-        section,
-        sectionId: null,
-      });
+      const path = (file: string) =>
+        by === "directory" ? `${file}/plan.md` : `/private/${file}.md`;
       const heading = `Acceptance for ${subject} callers`;
       const result = await runReview({
         directory: where,
@@ -1416,30 +1445,19 @@ test.each(["heading", "file", "single plan", "directory"] as const)(
         message: "Greet the caller named in the plan's file or heading.",
         configure: async (input) => {
           const records = input.records as unknown as Records;
-          const [current] = await openOnBranch(records, cycleId, input, {
-            conditions: [
-              {
-                text: STATED[0]!,
-                source: "checklist",
-                sourceRef:
-                  by === "heading"
-                    ? ref("plan", heading)
-                    : ref(subject, "Done when"),
-              },
-            ],
-            outOfScope:
-              by !== "file"
-                ? []
-                : [
-                    {
-                      text: "Change the help page.",
-                      sourceRef: ref(
-                        local ? "hosted" : "local",
-                        "Out of scope",
-                      ),
-                    },
-                  ],
-          });
+          const plans = {
+            [path(by === "heading" ? "plan" : subject)]:
+              `## ${by === "heading" ? heading : "Done when"}\n- ${STATED[0]}`,
+            ...(by === "file"
+              ? {
+                  [path(local ? "hosted" : "local")]:
+                    "## Out of scope\n- Change the help page.",
+                }
+              : {}),
+          };
+          const stated = await pinPlans(records, origin, input, plans);
+          const [current] = await openOnBranch(records, origin, input, stated);
+          await openOnBranch(records, cycleId, input, []);
           id ??= current;
           expect(current).toBe(id);
           if (!cites.length)
@@ -1567,42 +1585,10 @@ test("a named plan keeps the published section of long lines and their exact pre
     message: "Greet the caller by name per plan.md",
     configure: async (input) => {
       const records = input.records as unknown as Records;
-      const run = runIn(records);
-      writeFileSync(
-        join(input.repository, "plan.md"),
-        plan(STATED[1]!, prefix),
-      );
-      const read = await run(
-        ReviewScope.readLocalScope(input.repository, input.baseOid, [
-          "plan.md",
-        ]),
-      );
-      const payload = await run(
-        ReviewScope.keepLocalScope(
-          { location: fixtureStore(join(where, "store")), cycleId },
-          read,
-          () => {},
-        ),
-      );
-      await run(
-        Log.append([
-          {
-            id: mintUlid(),
-            kind: "cycle.local-scope-selected@1",
-            idempotencyKey: `cycle.local-scope:${cycleId}`,
-            actor,
-            occurredAt: new Date().toISOString(),
-            attribution: { cycleId },
-            payload,
-          },
-        ]),
-      );
-      ids = await openOnBranch(
-        records,
-        cycleId,
-        input,
-        ReviewScope.statedScope(read),
-      );
+      const stated = await pinPlans(records, cycleId, input, {
+        "plan.md": plan(STATED[1]!, prefix),
+      });
+      ids = await openOnBranch(records, cycleId, input, stated);
       return input.config;
     },
     answer,

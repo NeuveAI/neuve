@@ -51,10 +51,15 @@ const indentOf = (line: string) =>
  * excludes its whole section, including any nested checklist, even before the first wanted heading.
  * Lines inside a fenced code block are text, never items. Either line ending is read.
  */
-const itemsUnder = (text: string, wanted: RegExp, unwanted?: RegExp) => {
+const itemsUnder = (
+  text: string,
+  wanted: RegExp,
+  unwanted?: RegExp,
+  covered?: Set<number>,
+) => {
   const out: Array<ChecklistItem> = [];
   let open: { level: number; heading: string; indent?: number } | undefined;
-  const headings: string[] = [];
+  const headings: { title: string; index: number }[] = [];
   let section = "";
   let excluded: number | undefined;
   let fence: string | undefined;
@@ -79,14 +84,18 @@ const itemsUnder = (text: string, wanted: RegExp, unwanted?: RegExp) => {
       const title = heading[2]!;
       const digest = headings.length === 0 && DIGEST_TITLE.test(title);
       headings.length = depth - 1;
-      headings.push(digest ? "" : title);
+      headings.push({ title: digest ? "" : title, index });
       if (excluded !== undefined && depth <= excluded) excluded = undefined;
       if (open !== undefined && depth <= open.level) open = undefined;
       if (unwanted?.test(title) === true)
         excluded = Math.min(excluded ?? depth, depth);
       else if (excluded === undefined && wanted.test(title))
         open = { level: depth, heading: title };
-      if (open !== undefined) section = headings.filter(Boolean).join(" · ");
+      if (open !== undefined)
+        section = headings
+          .map((h) => h.title)
+          .filter(Boolean)
+          .join(" · ");
       return;
     }
     if (open === undefined || excluded !== undefined) return;
@@ -96,13 +105,17 @@ const itemsUnder = (text: string, wanted: RegExp, unwanted?: RegExp) => {
     open.indent ??= indent;
     if (indent > open.indent) return;
     const words = item[1]!.trim();
-    if (words !== "")
-      out.push({
-        text: words,
-        line: index + 1,
-        heading: section,
-        checklist: open.heading,
-      });
+    if (!words) return;
+    if (covered) {
+      covered.add(index);
+      headings.forEach((h) => covered.add(h.index));
+    }
+    out.push({
+      text: words,
+      line: index + 1,
+      heading: section,
+      checklist: open.heading,
+    });
   });
   return out;
 };
@@ -113,3 +126,15 @@ export const doneWhenItems = (text: string) =>
 
 /** The checklist items under a document's out-of-scope headings, word for word. */
 export const outOfScopeItems = (text: string) => itemsUnder(text, OUT_OF_SCOPE);
+
+/** The original words around a checklist, apart from the items and their heading paths. */
+export const checklistContext = (text: string) => {
+  const covered = new Set<number>();
+  itemsUnder(text, DONE_WHEN, OUT_OF_SCOPE, covered);
+  itemsUnder(text, OUT_OF_SCOPE, undefined, covered);
+  return text
+    .split(/\r?\n/)
+    .filter((_, index) => !covered.has(index))
+    .join("\n")
+    .trim();
+};

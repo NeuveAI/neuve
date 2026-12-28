@@ -3229,6 +3229,7 @@ test("Verify keeps the recorded subject separate from the observed result", () =
     lead?: string,
     exclusion = "",
     section = "Out of scope",
+    source: "request-digest" | "checklist" = "request-digest",
   ) => {
     const input = {
       key: met.key,
@@ -3242,7 +3243,7 @@ test("Verify keeps the recorded subject separate from the observed result", () =
           {
             text: condition,
             conditionId: "c1",
-            source: "request-digest" as const,
+            source,
             sourceRef,
             applicableKinds: [],
             carriedFrom: null,
@@ -3314,9 +3315,20 @@ test("Verify keeps the recorded subject separate from the observed result", () =
       local,
   );
   expect(() => check("met")).toThrow("originating request digest");
+  // A later read can state a checklist without retaining its plan. A held plan
+  // with just a list has no extra words, but the subject is still known.
+  expect(() => check("met", undefined, "", undefined, "checklist")).toThrow(
+    "originating plan",
+  );
+  expect(check("met", "", "", undefined, "checklist").spec.task).toContain(
+    "D1 [plan.md] " + condition,
+  );
   expect(() =>
     check("met", hosted, excluded.repeat(VERIFY_INPUT_CHARS / 10)),
   ).toThrow("full scope did not fit");
+  expect(() => check("met", hosted.repeat(VERIFY_INPUT_CHARS / 10))).toThrow(
+    "full scope did not fit",
+  );
   const source = check("defect").spec.task;
   expect(source).toContain("2: if (!name) exit(2)");
   expect(source).toContain("[Some request clauses omitted.]");

@@ -168,6 +168,7 @@ type Excerpt = {
 /** These gaps describe the request, never a failure of a cited observation. */
 export const scopeGaps = {
   MissingDigest: "The originating request digest was unavailable.",
+  MissingPlan: "The originating plan was unavailable.",
   ScopeTooLarge:
     "The condition's full scope did not fit alongside the cited observations.",
 } as const;
@@ -449,12 +450,15 @@ const requestClauses = (p: ClaimEvidence): RequestClause[] => {
   const origins = new Set(
     rows.flatMap(({ sourceRef }) => (sourceRef ? [sourceRef.path] : [])),
   );
-  const missing = rows.some(
+  const missing = rows.find(
     (row) =>
-      row.source === "request-digest" &&
+      (row.source === "request-digest" || row.source === "checklist") &&
       (!row.sourceRef || !p.introductions?.has(row.sourceRef.path)),
   );
-  if (missing && met) throw new IncompleteScope("MissingDigest");
+  if (missing && met)
+    throw new IncompleteScope(
+      missing.source === "request-digest" ? "MissingDigest" : "MissingPlan",
+    );
   const scope = [...origins].flatMap((file) => {
     const intro = p.introductions?.get(file);
     if (!intro) return [];

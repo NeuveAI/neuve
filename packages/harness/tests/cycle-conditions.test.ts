@@ -24,6 +24,7 @@ import {
 } from "@neuve/records-core";
 import { MAX_CYCLE_CONDITIONS_BYTES } from "@neuve/records-schema";
 import {
+  checklistContext,
   doneWhenItems,
   isRequestDigest,
   outOfScopeItems,
@@ -167,6 +168,11 @@ test("the checklist finder gives each line whole, and what the plan leaves out",
   expect(outOfScopeItems(plan).map((item) => item.text)).toEqual([
     "Localising.",
   ]);
+  // Only actual list lines and their heading paths are spoken for. A later
+  // section can still qualify the subject, even when it contains a list.
+  expect(checklistContext(plan)).toBe(
+    "Prose is no item.\n\n\n\n## Notes\n\n- Not a condition.",
+  );
 });
 
 // Why: each item becomes a condition with its own id and takes one of the five rows a review
@@ -249,6 +255,9 @@ test("the finder leaves out what a sub-heading marks out of scope and what a cod
       ["Not C.", "Callers · Done when · Out of scope · Hosted"],
       ["Not E.", "Out of scope"],
     ]);
+    expect(checklistContext(text)).toBe(
+      "```md\n- An example, not a condition.\n```\n\n~~~\n## Done when\n- Nor this.\n~~~",
+    );
   }
 });
 
@@ -1319,8 +1328,17 @@ test("a condition attached on a branch is not attached again by a later cycle", 
 // Why: work with no ticket or plan is scoped by a digest the implementer writes of the person's
 // request. Its lines are recorded as the digest's, so a reader can tell them from a plan's.
 test("a named file whose first heading is Request digest is recorded as the request digest's, any other as a checklist", async () => {
-  const digest =
-    "# Request digest\n\nLet a caller greet someone by name.\n\n## Done when\n\n- The greeting prints the name.\n\n## Out of scope\n\n- Localised greetings.\n";
+  const digest = [
+    "# Request digest",
+    "## Deployment",
+    "Let a caller greet someone by name.",
+    "## Done when",
+    "Only for local callers.",
+    "- The greeting prints the name.",
+    "Leave hosted callers alone. Contact owner@example.com.",
+    "## Out of scope",
+    "- Localised greetings.",
+  ].join("\r\n");
   const plan = "# Plan\n\n## Done when\n\n- The farewell prints the name.\n";
   expect(isRequestDigest(digest)).toBe(true);
   expect(isRequestDigest("# request DIGEST\n")).toBe(true);
@@ -1354,7 +1372,7 @@ test("a named file whose first heading is Request digest is recorded as the requ
   expect(stated.outOfScope.map((entry) => entry.text)).toEqual([
     "Localised greetings.",
   ]);
-  // The subject can survive only in the opening words of a plan carried into a new cycle.
+  // A subject before, inside or after a list can be the only clue to which caller it covers.
   // A new working copy with the same condition must not silently change that subject.
   const opened = await run(
     Cycles.openOrJoinCycle(
@@ -1379,7 +1397,10 @@ test("a named file whose first heading is Request digest is recorded as the requ
   expect(held.statedIn).toBe(opened.cycleId);
   expect(await run(conditionIntroductions(repository, location, held))).toEqual(
     new Map([
-      ["request.md", "Let a caller greet someone by name."],
+      [
+        "request.md",
+        "## Deployment\nLet a caller greet someone by name.\nOnly for local callers.\nLeave hosted callers alone. Contact <email>.",
+      ],
       ["plan.md", ""],
     ]),
   );

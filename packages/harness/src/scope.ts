@@ -34,6 +34,7 @@ import {
   type Range,
 } from "@neuve/records-schema";
 import {
+  checklistContext,
   doneWhenItems,
   isRequestDigest,
   outOfScopeItems,
@@ -1098,9 +1099,9 @@ const selectedLocalScope = (cycleId: string) =>
   );
 
 /**
- * A named source's opening prose can qualify a checklist without appearing in its headings.
+ * The words around a checklist can qualify it without appearing in its headings.
  * Read only the pinned copy from the cycle that stated it. A later read has no such pin.
- * A present empty introduction is distinct from a missing source.
+ * A list with no surrounding prose is distinct from a missing source.
  */
 export const conditionIntroductions = (
   repository: string,
@@ -1126,20 +1127,7 @@ export const conditionIntroductions = (
           ? heldLocalText({ location, cycleId }, pin.sourceId, pin.sha256)
           : gitBlobText(pin.blob, blobs.get(pin.blob));
       if (text === undefined) continue;
-      const section = sectionsOf("S1", text)[0];
-      if (!section) continue;
-      const first = text
-        .split("\n")
-        .slice(section.startLine - 1, section.endLine);
-      const body = first.join("\n");
-      const lead =
-        doneWhenItems(body).length || outOfScopeItems(body).length
-          ? ""
-          : first
-              .slice(section.title ? 1 : 0)
-              .join("\n")
-              .trim();
-      introductions.set(pin.path, maskText(lead));
+      introductions.set(pin.path, maskText(checklistContext(text)));
     }
     return introductions;
   });

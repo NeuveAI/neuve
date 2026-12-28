@@ -2339,7 +2339,9 @@ export const readingTask = (
         const record = claimRecords[at];
         const gap = failureLabel(claimOutcomes[at]);
         return {
-          ...(gap === "MissingDigest" || gap === "ScopeTooLarge"
+          ...(gap === "MissingDigest" ||
+          gap === "MissingPlan" ||
+          gap === "ScopeTooLarge"
             ? { scopeGap: gap }
             : {}),
           key: claim.key,
