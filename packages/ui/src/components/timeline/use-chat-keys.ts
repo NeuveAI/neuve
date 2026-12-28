@@ -45,7 +45,7 @@ export function useChatKeys({ view, keep, onMove }: Options) {
 	let active = useRef(false);
 
 	let focus = (element: HTMLElement) => {
-		if (element.matches(ROW)) element.tabIndex = -1;
+		if (!element.matches(CONTROL)) element.tabIndex = -1;
 		element.focus({ preventScroll: true });
 	};
 	let go = (element: HTMLElement) => {
@@ -89,9 +89,10 @@ export function useChatKeys({ view, keep, onMove }: Options) {
 			let box = root.getBoundingClientRect();
 			let { top, bottom } = from.getBoundingClientRect();
 			if (down ? bottom > box.bottom + 1 : top < box.top - 1) return;
+			// By place and not by index: a step without a button has the keyboard only when the chat lands on it.
+			let past = (way: number) => (element: HTMLElement) => !!(from.compareDocumentPosition(element) & way);
 			let list = stops(root);
-			let at = list.indexOf(from);
-			next = at < 0 ? undefined : list[at + (down ? 1 : -1)];
+			next = down ? list.find(past(Node.DOCUMENT_POSITION_FOLLOWING)) : list.findLast(past(Node.DOCUMENT_POSITION_PRECEDING));
 		} else if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
 			let right = event.key === "ArrowRight";
 			if (target.matches("[data-scroller]")) {
