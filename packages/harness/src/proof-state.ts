@@ -76,7 +76,7 @@ const checkRequirement = (
       agree: requirement.agree,
       disagreement: requirement.disagreement,
       testable,
-      untested: testable ? undefined : requirement.untested.trim(),
+      untested: Checkpoints.exemptionOf(requirement),
     },
     sources,
     named: requirement.proof.length > 0,
@@ -106,7 +106,16 @@ export const coverageOf = (
   const named = recordsOf(requirement, proofs, unavailable);
   const unavailableProof = named.filter((p) => p.unavailable).map((p) => p.id);
   const reason = checkRequirement(requirement, named, sources);
-  const proofNote = Checkpoints.stateNote(reason, listingTruncated);
+  const citedOnly = Checkpoints.citesSubset(
+    reason,
+    requirement.proof,
+    proofs,
+    (p) => p.conditionId,
+  );
+  const proofNote = Checkpoints.stateNote(
+    reason,
+    citedOnly ? "cited" : listingTruncated,
+  );
   const stale = named.filter((proof) => proof.currency !== "current");
   const staleNote =
     stale.length === 0
@@ -123,11 +132,17 @@ export const coverageOf = (
         return `out of date${staleNote}${sourceNote}`;
       case "conflicting":
         return `the records disagree (${reason.kinds.join(", ")})`;
-      case "proven":
-        return `current ${reason.kinds.join(" + ")} agree${reason.untested === undefined ? "" : "; no test applies"}`;
+      case "proven": {
+        const note = `current ${reason.kinds.join(" + ")} agree`;
+        if (reason.untested === undefined) return note;
+        return Checkpoints.hasOptionalTest(reason)
+          ? `${note}; test optional`
+          : `${note}; no test applies`;
+      }
       case "thin":
         if (
           listingTruncated ||
+          citedOnly ||
           reason.conditionId !== undefined ||
           reason.why === "unverified"
         )
@@ -316,12 +331,27 @@ const support = (
   proofs: ReadonlyMap<string, NamedProof>,
   unavailable?: ReadonlySet<string>,
 ) => {
-  const reasons = checks.map((r) =>
-    checkRequirement(r, recordsOf(r, proofs, unavailable)),
-  );
-  const weakest = reasons.reduce((a, b) =>
-    PROOF_WEAKEST.indexOf(a.state) <= PROOF_WEAKEST.indexOf(b.state) ? a : b,
-  );
+  const reasons = checks.map((r) => {
+    const named = recordsOf(r, proofs, unavailable);
+    const reason = checkRequirement(r, named);
+    return {
+      ...reason,
+      citedOnly: reason.state === "thin" && named.length < proofs.size,
+    };
+  });
+  const weakest = reasons.reduce((a, b) => {
+    // A local exemption cannot explain a row that also needed a test.
+    if (
+      a.state === "proven" &&
+      b.state === "proven" &&
+      a.untested !== undefined &&
+      b.untested === undefined
+    )
+      return b;
+    return PROOF_WEAKEST.indexOf(a.state) <= PROOF_WEAKEST.indexOf(b.state)
+      ? a
+      : b;
+  });
   return { weakest, eligible: reasons.every(Checkpoints.canVerify) };
 };
 
@@ -416,7 +446,10 @@ export const rowProofState = (
     row: row.row,
     state: reason.state,
     proofIds,
-    proofNote: Checkpoints.stateNote(reason, listingTruncated),
+    proofNote: Checkpoints.stateNote(
+      reason,
+      reason.citedOnly ? "cited" : listingTruncated,
+    ),
     available: served.size > 0,
     ...(cited === undefined ? {} : { support: required }),
   };
