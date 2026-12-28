@@ -1063,6 +1063,8 @@ const JudgedRequirement = z.looseObject({
   cites: LocalIds,
   coverage: z.enum(["missing", "shallow", "solid"]),
   proof: z.array(z.string()),
+  /** Linked records whose contents were unavailable for this requirement when assessed. */
+  unavailableProof: z.array(z.string()).optional(),
   kinds: z.array(ProofKind),
   agree: z.boolean(),
   /** A recorded disagreement concerned a larger set. The retained records have no decision yet. */

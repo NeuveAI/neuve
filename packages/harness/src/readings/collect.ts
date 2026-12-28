@@ -1370,8 +1370,14 @@ export const readingsPort = (
       });
 
     const collected = new Map<string, Collected>();
+    const pruned = new Set(
+      listing?.records
+        .filter((record) => record.artefact.prunedAt !== null)
+        .map((record) => record.id),
+    );
     for (const section of plan.sections)
       collected.set(section.key, {
+        pruned,
         assess: { judged: false, cause: "failed" },
         review: { judged: false, cause: "failed" },
         claims: [],

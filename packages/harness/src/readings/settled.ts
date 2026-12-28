@@ -674,6 +674,8 @@ export type PlannedSection = PlanSection & { readonly cause?: UnreadCause };
 
 /** One read section's outcomes from both readings, the Lane review's claims on it, and the steps they came from. */
 export interface CollectedSection {
+  /** Contents the run's listing already knew were no longer available. */
+  readonly pruned?: ReadonlySet<string>;
   readonly assess: ReadingOutcome<AssessJudgement>;
   readonly review: ReadingOutcome<LaneReviewJudgement>;
   /** Met claims settle Guided rows only. Only defects may support a request for changes. */
@@ -1143,6 +1145,17 @@ export const sectionAdded = (
   );
 };
 
+const inspected = (result: ProofInspection) => result.status === "inspected";
+
+/** Unavailable contents are local to the section whose claim reached Verify. */
+const unavailableFor = (held: CollectedSection | undefined) => {
+  const unavailable = new Set(held?.pruned);
+  for (const claim of held?.claims ?? [])
+    for (const result of claim.inspections ?? [])
+      if (!inspected(result)) unavailable.add(result.proofId);
+  return unavailable;
+};
+
 /** Match only the final answer on this file. A refusal, an ordinary drop, or a check with
  * insufficient inspected observations establishes neither agreement nor disagreement. */
 const metChecks = (
@@ -1156,7 +1169,7 @@ const metChecks = (
       const { key, proofIds } = metClaim(path, answer, judgement);
       const checked = claims.find((claim) => claim.id === key);
       const credited = (checked?.inspections ?? []).flatMap((result) =>
-        result.status === "inspected" && proofIds.includes(result.proofId)
+        inspected(result) && proofIds.includes(result.proofId)
           ? [result.proofId]
           : [],
       );
@@ -1307,6 +1320,7 @@ export const decideSections = (input: {
       ...(carried === undefined ? {} : { carried }),
       proof: {
         records: input.proofs.get(section.path) ?? new Map(),
+        unavailable: unavailableFor(input.collected.get(section.key)),
         listingTruncated: input.listingTruncated === true,
         sources: [],
       },
@@ -2081,6 +2095,7 @@ const guidedOf = (input: {
       if (section?.review.judged !== true) return undefined;
       const { judgement } = section.review;
       const checks = metChecks(unit.path, judgement, section.claims);
+      const unavailable = unavailableFor(section);
       // Another reading can change the requirements on this file. Keep the claim key
       // and the inspected records from Lane review, but check them against the final placement.
       const rowProofs = judgement.rowProofs?.map((check) => {
@@ -2112,6 +2127,7 @@ const guidedOf = (input: {
           met?.answer.cites,
           input.listing === "truncated",
           met?.confirmed,
+          unavailable,
         );
       });
       return {

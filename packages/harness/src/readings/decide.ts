@@ -127,6 +127,7 @@ export interface DecideInput {
   readonly proof: {
     /** The proof records a requirement may name, with their currency for this section's file. */
     readonly records: ReadonlyMap<string, NamedProof>;
+    readonly unavailable?: ReadonlySet<string> | undefined;
     readonly listingTruncated?: boolean;
     /** The pinned sources this section's requirements rest on, by their snapshot IDs. */
     readonly sources: ReadonlyArray<{
@@ -148,6 +149,7 @@ export interface StoredRequirement {
   readonly cites: ReadonlyArray<string>;
   readonly coverage: "missing" | "shallow" | "solid";
   readonly proof: ReadonlyArray<string>;
+  readonly unavailableProof?: ReadonlyArray<string>;
   readonly kinds: AssessJudgement["easeOfValidation"]["requirements"][number]["kinds"];
   readonly agree: boolean | null;
   readonly agreementUnverified?: true;
@@ -381,6 +383,7 @@ const storedAssess = (
           input.proof.records,
           statuses,
           input.proof.listingTruncated,
+          input.proof.unavailable,
         );
         return {
           requirement: r.requirement,
@@ -390,6 +393,9 @@ const storedAssess = (
           cites: r.cites,
           coverage: proof.coverage,
           proof: r.proof,
+          ...(proof.unavailableProof
+            ? { unavailableProof: proof.unavailableProof }
+            : {}),
           kinds: r.kinds,
           // Only a negative about a larger set is unverified. Keep its original Boolean on disk.
           ...(r.agree === null

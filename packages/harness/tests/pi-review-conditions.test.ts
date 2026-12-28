@@ -26,6 +26,7 @@ import {
   Blobs,
 } from "@neuve/records-core";
 import { z } from "zod";
+import { VERIFY_INPUT_CHARS } from "../src/verify.ts";
 import {
   runReview,
   textOf,
@@ -231,8 +232,10 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
       ids = opening.payload.conditions.map((entry) => entry.conditionId);
       const prove = async (
         name: string,
-        kind: "test-run" | "static-analysis" | "log" | "screenshot",
+        kind:
+          "test-run" | "static-analysis" | "log" | "screenshot" | "telemetry",
         scopeItem: string | undefined,
+        text = `${name} ok`,
       ) => {
         const recorded = await run(
           Proofs.record({
@@ -246,7 +249,7 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
               claim: `${name}: the check passed.`,
               requirement: `Check ${name}`,
               ...(scopeItem === undefined ? {} : { scopeItem }),
-              text: `${name} ok`,
+              text,
               ...(kind === "screenshot" ? { mediaType: "image/png" } : {}),
               ownedPaths: ["src/greet.ts"],
             },
@@ -261,6 +264,13 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
       await prove("name-test", "test-run", ids[0]);
       await prove("name-types", "static-analysis", ids[0]);
       await prove("name-screen", "screenshot", ids[0]);
+      // The telemetry exists and is text, but cannot fit alongside the other observations.
+      await prove(
+        "name-trace",
+        "telemetry",
+        ids[0],
+        "name-trace ok".padEnd(VERIFY_INPUT_CHARS, "."),
+      );
       await prove("exit-test", "test-run", ids[1]);
       await prove("listed", "test-run", ids[1]);
       await prove("readme-test", "test-run", ids[5]);
@@ -320,6 +330,7 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
             proofs["name-types"]!,
             proofs["name-log"]!,
             proofs["name-screen"]!,
+            proofs["name-trace"]!,
           ],
         },
         {
@@ -369,6 +380,7 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
     ["name-types", "static-analysis"],
     ["name-log", "log"],
     ["name-screen", "screenshot"],
+    ["name-trace", "telemetry"],
   ] as const) {
     expect(task).toContain(proofs[name]!);
     expect(task).toContain(`"kind":"${kind}"`);
@@ -386,6 +398,7 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
       proofs["name-types"],
       proofs["name-log"],
       proofs["name-screen"],
+      proofs["name-trace"],
     ]),
   );
   expect(task).not.toContain("name-log ok");
@@ -404,8 +417,11 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
       proofs["name-types"],
       proofs["name-log"],
       proofs["name-screen"],
+      proofs["name-trace"],
     ].sort(),
   });
+  // Only the two complete observations supplied support. Keep the rest linked.
+  expect(row("D1")?.["proofNote"]).not.toMatch(/logs|screenshot|telemetry/);
   // One kind names the condition, and no review has attached it to any file yet: it is judged on
   // the file showing the row, so the record that names it shows, as Thin.
   expect(row("D2")).toMatchObject({
@@ -441,6 +457,7 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
         { proofId: proofs["name-types"], status: "inspected" },
         { proofId: proofs["name-log"], status: "pruned" },
         { proofId: proofs["name-screen"], status: "unsupported" },
+        { proofId: proofs["name-trace"], status: "truncated" },
       ]),
     },
   ]);
@@ -468,6 +485,7 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
     "name-types": "Present",
     "name-log": "Pruned",
     "name-screen": "Present",
+    "name-trace": "Present",
     "exit-test": "Present",
     factor: "Present",
     requirement: "Present",
@@ -1083,6 +1101,7 @@ const recordProof = async (
 
 // A whole review must keep each file's checkpoint requirements through the stored readings.
 // Neither a checker's keep nor its drop can settle a claim resting on unseen media.
+// Reading back the checkpoint catches a separate route to solid coverage in the packet.
 test.each(["keep", "drop"] as const)(
   "the published rows use their own requirements and preserve an inconclusive %s on unsupported media",
   async (decision) => {
@@ -1166,7 +1185,9 @@ test.each(["keep", "drop"] as const)(
     });
     expect(result.outcome.status).toBe("completed");
     const packet = await runIn(records!)(
-      PublishedPackets.readStanding(cycleId),
+      PublishedPackets.readStanding(cycleId, {
+        repository: join(directory, `requirements-${decision}`, "repo"),
+      }),
     );
     if (packet?.kind !== "packet.published@2")
       throw new Error("Missing published review");
@@ -1177,8 +1198,28 @@ test.each(["keep", "drop"] as const)(
       "thin",
       "missing",
       "thin",
-      "proven",
+      "thin",
     ]);
+    const unit = packet.batches[0]!.units[0]!;
+    const screen = unit.checkpoints.at(-1)!;
+    expect(screen.proof).toBe("thin");
+    expect(screen.records.map((r) => r.eventId)).toEqual(recordsByRow[4]!);
+    expect(
+      unit.sections[0]!.assess!.easeOfValidation.requirements.at(-1),
+    ).toMatchObject({
+      coverage: "shallow",
+      proofState: "thin",
+      proofNote: screen.note,
+    });
+    expect(rows[4]!.units[0]!.proofNote).toBe(screen.note);
+    if (unit.disposition?.kind !== "disposition.recorded@2")
+      throw new Error("Missing agent decision");
+    expect(unit.disposition.payload.proof).toEqual(
+      expect.arrayContaining(recordsByRow[4]!),
+    );
+    expect(unit.disposition.payload.note).toContain(
+      `${recordsByRow[4]!.length} linked proof records (shallow). Verify lacked the full contents of 1 record.`,
+    );
     expect(rows.map((row) => row.units[0]?.status)).toEqual(
       Array(5).fill("no-evidence"),
     );

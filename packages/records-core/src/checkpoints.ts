@@ -72,6 +72,8 @@ export interface StateInput {
     readonly kind: ProofKind;
     readonly currency: RecordCurrency;
     readonly conditionId?: string | undefined;
+    /** Still linked and subject to currency checks, but unable to supply an observation. */
+    readonly unavailable?: boolean | undefined;
   }>;
   /** The applicable kinds the agent named and whether the records agree. */
   readonly applicable: {
@@ -112,28 +114,40 @@ export const proofState = (input: StateInput): StateReason => {
       records: staleRecords,
       sources: staleSources,
     };
-  const combined = kindsOf(input.records);
   if (input.applicable.agree === false)
-    return { state: "conflicting", kinds: combined };
-  const result = supportOf(combined, input.applicable);
-  if (result.state !== "proven") return result;
-  const complete: StateReason =
-    input.applicable.agree === null
-      ? { state: "thin", why: "unverified", kinds: combined, absent: [] }
-      : result;
+    return { state: "conflicting", kinds: kindsOf(input.records) };
+  // Keep the original groups even if every observation for a condition is unavailable.
   const groups = new Map<string | undefined, StateInput["records"][number][]>();
   for (const record of input.records) {
     const group = groups.get(record.conditionId);
     if (group === undefined) groups.set(record.conditionId, [record]);
     else group.push(record);
   }
-  if (groups.size === 1) return complete;
-  for (const [conditionId, records] of groups) {
-    if (conditionId === undefined) continue;
-    const own = supportOf(kindsOf(records), input.applicable);
-    if (own.state === "thin") return { ...own, conditionId };
-  }
-  return complete;
+  const support = (availableOnly: boolean): StateReason => {
+    const check = (records: StateInput["records"]) =>
+      supportOf(
+        kindsOf(
+          availableOnly ? records.filter((r) => !r.unavailable) : records,
+        ),
+        input.applicable,
+      );
+    const result = check(input.records);
+    if (result.state !== "proven" || groups.size === 1) return result;
+    for (const [conditionId, records] of groups) {
+      if (conditionId === undefined) continue;
+      const own = check(records);
+      if (own.state === "thin") return { ...own, conditionId };
+    }
+    return result;
+  };
+  const listed = support(false);
+  if (listed.state !== "proven") return listed;
+  const available = input.records.some((r) => r.unavailable)
+    ? support(true)
+    : listed;
+  return input.applicable.agree === null || available.state !== "proven"
+    ? { state: "thin", why: "unverified", kinds: listed.kinds, absent: [] }
+    : available;
 };
 
 /** Complete enough for Verify to inspect, even when the outcome is still unknown. */
@@ -346,6 +360,7 @@ const ownedPathsOf = (recorded: Of<"unit.recorded@2"> | undefined) => [
 interface RequirementInput {
   readonly requirement: string;
   readonly proof: ReadonlyArray<string>;
+  readonly unavailableProof?: ReadonlyArray<string> | undefined;
   readonly sources: ReadonlyArray<string>;
   readonly applicable: StateInput["applicable"];
   readonly kinds: ReadonlyArray<ProofKind>;
@@ -436,6 +451,7 @@ const checkpointsOf = (
                   {
                     kind: record.kind!,
                     currency: record.currency!,
+                    unavailable: r.unavailableProof?.includes(record.eventId),
                     conditionId: conditionByProof?.get(record.eventId),
                   },
                 ]
@@ -544,6 +560,7 @@ type Requirement = Pick<
   readonly cites: ReadonlyArray<string>;
   readonly kinds: ReadonlyArray<ProofKind>;
   readonly proof: ReadonlyArray<string>;
+  readonly unavailableProof?: ReadonlyArray<string> | undefined;
   readonly anchors: ReadonlyArray<AnchorLines>;
 };
 
@@ -631,7 +648,7 @@ const byLines = (a: AnchorLines, b: AnchorLines) =>
  * earlier Assess classes could span batches. A unit's requirements keep the order
  * of their first appearance in its sections. Copies of one requirement are folded strictest first:
  * it agrees only when every copy agrees, is testable when any copy is, and its reason no test
- * applies is the first copy's that gives one; the placing section's copy gives the rest.
+ * applies is the first copy's that gives one. Inspection limits apply only on their own file.
  */
 export const placeRequirements = <R extends Requirement>(
   units: ReadonlyArray<ReadonlyArray<PlacedSection<R>>>,
@@ -654,12 +671,22 @@ export const placeRequirements = <R extends Requirement>(
     ),
   );
   const tied = new Set<string>();
+  type Occurrence = (typeof occurrences)[number][number];
+  const unavailable = new Map<string, Set<string>>();
+  const onFile = (o: Occurrence) =>
+    JSON.stringify([o.id, lineOrder(o.section).path]);
   const folded = new Map<
     string,
     { agree: boolean | null; testable: boolean; untested: string | undefined }
   >();
   for (const o of occurrences.flat()) {
     if (o.requirement.anchors.length > 0) tied.add(o.id);
+    if (o.requirement.unavailableProof?.length) {
+      const key = onFile(o);
+      const ids = unavailable.get(key) ?? new Set<string>();
+      for (const id of o.requirement.unavailableProof) ids.add(id);
+      unavailable.set(key, ids);
+    }
     const was = folded.get(o.id);
     const agree = o.requirement.agreementUnverified
       ? null
@@ -691,10 +718,12 @@ export const placeRequirements = <R extends Requirement>(
       if (order < 0) home.set(o.id, here);
     }
   });
-  const withFold = (id: string, requirement: R) => {
-    const fold = folded.get(id)!;
+  const withFold = (o: Occurrence) => {
+    const fold = folded.get(o.id)!;
+    const ids = unavailable.size ? unavailable.get(onFile(o)) : undefined;
     return {
-      ...requirement,
+      ...o.requirement,
+      ...(ids ? { unavailableProof: [...ids].sort() } : {}),
       agree: fold.agree,
       testable: fold.testable,
       ...(fold.untested === undefined ? {} : { untested: fold.untested }),
@@ -710,7 +739,7 @@ export const placeRequirements = <R extends Requirement>(
         return [
           {
             section: first.section.entry.key,
-            requirement: withFold(id, first.requirement),
+            requirement: withFold(first),
             anchors: [] as ReadonlyArray<AnchorLines>,
           },
         ];
@@ -731,7 +760,7 @@ export const placeRequirements = <R extends Requirement>(
       return [
         {
           section: placing[0]!.section.entry.key,
-          requirement: withFold(id, placing[0]!.requirement),
+          requirement: withFold(placing[0]!),
           anchors: [...anchors.values()].sort(byLines),
         },
       ];
@@ -767,6 +796,7 @@ export const sectionCheckpoints = (options: {
         requirements.map(({ requirement: r, anchors }): RequirementInput => ({
           requirement: r.requirement,
           proof: r.proof,
+          unavailableProof: r.unavailableProof,
           sources: r.sources,
           applicable: {
             kinds: r.kinds,
