@@ -1,0 +1,112 @@
+// Why: a terminal's code is not in the page until a terminal tab opens, so the person can act before
+// it arrives and it can fail to arrive. Who gets the keys then, and what is left of the page, is
+// settled between Ace, the terminal library, the bundler and the browser. The size of the start is
+// held in counts.test.ts.
+import { expect, test } from "bun:test";
+
+import type { Page } from "./page";
+import { describeAce } from "./setup";
+
+/** Where the page asks for the terminal's script and styles. */
+const CODE = "*/assets/terminal-*";
+
+/** Keeps the terminal's code from the page until it is let through. */
+const hold = async (page: Page) => {
+	const held: unknown[] = [];
+	page.tab.on("Fetch.requestPaused", ({ requestId }) => held.push(requestId));
+	await page.tab.send("Fetch.enable", { patterns: [{ urlPattern: CODE }] });
+	return async () => {
+		await page.wait("a request for the terminal's code", async () => held.length > 0);
+		for (const requestId of held) await page.tab.send("Fetch.continueRequest", { requestId });
+		await page.tab.send("Fetch.disable");
+	};
+};
+
+/** Makes the host answer for the terminal's code as it does for a file an update removed, until undone. */
+const remove = async (page: Page) => {
+	const url = await page.tab.evaluate<string>(`new URL("/assets/removed.js", location.origin).href`);
+	page.tab.on("Fetch.requestPaused", ({ requestId }) => void page.tab.send("Fetch.continueRequest", { requestId, url }));
+	await page.tab.send("Fetch.enable", { patterns: [{ urlPattern: CODE }] });
+	return () => page.tab.send("Fetch.disable");
+};
+
+const openTerminal = async (page: Page) => {
+	await page.press("button", "New tab");
+	await page.press("menuitem", "Terminal");
+};
+
+/** Waits until the terminal in front has the keyboard and its shell has started. */
+const ready = (page: Page) =>
+	page.wait("a terminal with the keyboard and a shell", () =>
+		page.tab.evaluate<boolean>(`!!document.activeElement.closest(".xterm")?.querySelector(".xterm-rows").textContent.trim()`));
+
+/** Types a command and waits for what only running it prints. */
+const run = async (page: Page, command: string, printed: string) => {
+	await page.type(command);
+	await page.key("Enter");
+	await page.wait(`"${printed}" from the shell`, () =>
+		page.tab.evaluate<boolean>(`document.activeElement.closest(".xterm").querySelector(".xterm-rows").textContent.includes("${printed}")`));
+};
+
+const written = (page: Page) => page.tab.evaluate<string>(`document.querySelector("[contenteditable]").textContent`);
+
+/** Ends the shells, so the next test's page does not open a tab for each. */
+const closeTerminals = async (page: Page, ...names: string[]) => {
+	for (const name of names) {
+		await page.press("button", `Close ${name}`);
+		await page.gone("tab", name);
+	}
+};
+
+describeAce("A terminal's code, loaded with the first terminal tab", (use) => {
+	test("terminals opened before it arrives both draw, and the one in front takes the keyboard", use(async (page) => {
+		const arrive = await hold(page);
+		await openTerminal(page);
+		await page.type("lost");
+		await openTerminal(page);
+		await arrive();
+		await ready(page);
+		await run(page, "echo second-$((40+2))", "second-42");
+		await page.press("tab", "Terminal 1");
+		await ready(page);
+		await run(page, "echo first-$((40+2))", "first-42");
+		await closeTerminals(page, "Terminal 2", "Terminal");
+	}));
+
+	// The terminal takes the keyboard when it is drawn, and here that is after the person moved on.
+	test("arriving while a message is being written beside it, it leaves the keyboard there", use(async (page) => {
+		const arrive = await hold(page);
+		await page.press("button", "Split right");
+		await page.press("button", "Terminal");
+		await page.press("generic", "Message");
+		await page.type("to the ");
+		await arrive();
+		await page.find("textbox", "Terminal input");
+		await page.rest();
+		await page.type("agent");
+		expect(await written(page)).toEndWith("to the agent");
+		await closeTerminals(page, "Terminal");
+	}));
+
+	test("missing after an update, it costs only the terminal tabs, and Reload brings them and the message back", use(async (page) => {
+		await page.press("generic", "Message");
+		await page.type("keep this");
+		const restore = await remove(page);
+		await openTerminal(page);
+		await page.find("button", "Reload");
+		await openTerminal(page);
+		await page.find("button", "Reload");
+		expect(await page.tab.evaluate<string>(`document.querySelector("[role=tabpanel]:not([inert])").textContent`)).toBe("Terminal couldn't load. Reload");
+		await page.press("tab", "short");
+		await page.press("generic", "Message");
+		await page.key("End");
+		await page.type(" too");
+		await restore();
+		await page.press("tab", "Terminal 2");
+		await page.press("button", "Reload");
+		await ready(page);
+		await run(page, "echo back-$((40+2))", "back-42");
+		expect(await written(page)).toEndWith("keep this too");
+		await closeTerminals(page, "Terminal 2", "Terminal");
+	}));
+});

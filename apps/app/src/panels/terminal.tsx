@@ -292,7 +292,11 @@ export function Terminal({ channel, chat, active, terminal, onTerminal }: Props)
 
 	useEffect(() => {
 		if (!active) return;
-		const frame = requestAnimationFrame(() => shell.current?.focus());
+		const frame = requestAnimationFrame(() => {
+			// This view can load after the person has gone on to write elsewhere, and a shell must not get those words.
+			const writing = "input, textarea:not(.xterm-helper-textarea), [contenteditable]";
+			if (!document.activeElement?.matches(writing)) shell.current?.focus();
+		});
 		return () => cancelAnimationFrame(frame);
 	}, [active]);
 
