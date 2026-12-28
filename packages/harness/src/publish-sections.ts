@@ -2224,7 +2224,7 @@ const continuedConditions = (
   };
 };
 
-/** The call's own signature: its batches by key, totals, ending and gaps. */
+/** The call's own signature: its batches by key, totals, ending, gaps and condition snapshot. */
 const callSignature = (input: SettledInput) =>
   sha256Hex(
     canonicalJson({
@@ -2232,6 +2232,7 @@ const callSignature = (input: SettledInput) =>
       totals: input.totals,
       ending: input.ending,
       gaps: input.gaps,
+      conditions: input.conditions,
     }),
   );
 
@@ -2386,7 +2387,7 @@ const publishCall = (
       const pendingHeld = yield* heldPending(ctx, published);
       // An ending call that adds no batch writes a packet only when it would say something the
       // last packet does not: its completeness, the refusals it names, its run gaps, what is
-      // pending, or that the review ended. Equal means nothing is written, so a repeat is quiet.
+      // pending, its condition evidence, or that the review ended. Equal means a repeat is quiet.
       const pending = countsOf(
         [...chain.packetBatches, ...chain.stagedBatches],
         [],
@@ -2395,6 +2396,10 @@ const publishCall = (
       const lastPlan = [...chain.publications]
         .reverse()
         .find(({ written }) => written.kind === "packet")?.plan;
+      const conditions = continuedConditions(
+        chain.publications.at(-1)?.plan.conditions,
+        input.conditions,
+      );
       const says = (state: {
         complete: boolean;
         held: ReadonlyArray<string>;
@@ -2406,6 +2411,9 @@ const publishCall = (
         input.ending &&
         (!ownPacket ||
           chain.stagedBatches.length > 0 ||
+          (!chain.lastPacket!.complete &&
+            canonicalJson(conditions ?? null) !==
+              canonicalJson(lastPlan?.conditions ?? null)) ||
           says({
             complete: isComplete({
               ending: true,
@@ -2489,10 +2497,7 @@ const publishCall = (
               config: publishedConfig(ctx.config),
             },
             batches: fresh,
-            conditions: continuedConditions(
-              chain.publications.at(-1)?.plan.conditions,
-              input.conditions,
-            ),
+            conditions,
             refused,
             gaps: input.gaps,
             totals: input.totals,

@@ -262,6 +262,103 @@ test("conditions follow the published batches through an interruption and a cumu
   expect(text).toContain("Claim checked refuted");
 });
 
+// A new observation can be the only change after a cut-off, even while recovering an open plan.
+test.each(["interrupted", "open plan", "refused", "complete"])(
+  "an ending call with unchanged batches and additional proof after %s",
+  async (state) => {
+    const store = scratch();
+    const { a, b, c } = threeBatches();
+    const complete = state === "complete";
+    const batches = complete
+      ? [a, b, c]
+      : state === "refused"
+        ? [a, { ...b, units: [{ ...b.units[0]!, briefed: "" }] }]
+        : [a];
+    const submitted = (proofIds: string[]) => ({
+      ...inputOf(batches, {
+        ending: true,
+        ...(complete
+          ? {}
+          : {
+              stages: [{ stage: "link", status: "interrupted" }],
+              gaps: [
+                {
+                  kind: "batches-not-reached",
+                  key: "unreached",
+                  detail: "The review stopped early.",
+                },
+              ],
+            }),
+      }),
+      conditions: {
+        inferred: false,
+        omitted: 0,
+        rows: [
+          ...Array.from({ length: 5 }, (_, i) => ({
+            conditionId: `c${i}`,
+            text: `Condition ${i + 1}`,
+            proofIds: [],
+          })),
+          {
+            conditionId: "six",
+            text: "Change names.",
+            proofIds,
+            skipped: "past-the-limit" as const,
+          },
+        ],
+      },
+    });
+    const result = await store.run(
+      Effect.gen(function* () {
+        const first = store.ctx();
+        const early = yield* testProof(mintUlid(), "early", first.range);
+        yield* Log.append([early]);
+        const input = submitted([early.id]);
+        if (state === "open plan") {
+          const stopped = yield* Effect.exit(
+            publishSettledForTest(first, input, "plan"),
+          );
+          expect(stopped._tag).toBe("Failure");
+        } else yield* publishSettled(first, input);
+        const later = yield* testProof(mintUlid(), "later", first.range);
+        yield* Log.append([later]);
+        const next = submitted(
+          state === "refused" ? [later.id] : [early.id, later.id],
+        );
+        const follow = yield* publishSettled(store.ctx(), next);
+        const repeat = yield* publishSettled(store.ctx(), next);
+        const packets = yield* packetsOf(first.cycleId);
+        const proofs = yield* Effect.forEach(packets, (p) =>
+          Effect.map(
+            PublishedPackets.readExact(p.id),
+            (read) => read?.conditions?.rows[5]?.proofIds,
+          ),
+        );
+        const manifests = yield* Effect.forEach(packets, manifestOf);
+        return {
+          proofs,
+          early: early.id,
+          later: later.id,
+          follow,
+          repeat,
+          manifests,
+        };
+      }),
+    );
+    expect(result.proofs).toEqual(
+      complete
+        ? [[result.early]]
+        : [[result.early], [result.early, result.later]],
+    );
+    expect(result.manifests.at(-1)?.batches).toEqual(
+      result.manifests[0]?.batches,
+    );
+    expect(result.repeat.packetEventId).toBe(result.follow.packetEventId);
+    expect(result.repeat.refused).toEqual(result.follow.refused);
+    if (state === "refused") expect(result.repeat.refused).toHaveLength(1);
+  },
+);
+
 // A refusal and a delivery that cannot decode must not be reported as a final lack of assignment.
 test("pending and unreadable conditions keep earlier proof through a follow-on", async () => {
   const store = scratch();
