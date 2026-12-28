@@ -42,6 +42,7 @@ import {
   type RunContext,
 } from "../../pipeline.ts";
 import type { RangeManifest } from "../../manifest.ts";
+import { statedFrameScope } from "../../scope.ts";
 import { erased, type AgentResult, type AgentStep } from "./agent.ts";
 import {
   inferredEarlier,
@@ -65,7 +66,6 @@ export const frameStep = (
   recorded?: ReviewConditions | undefined,
 ) =>
   Effect.gen(function* () {
-    const lookups = lookupContext(ctx, view);
     const provisional =
       recorded !== undefined && inferredEarlier(ctx.cycleId, recorded);
     const earlier = recorded?.offered ?? [];
@@ -73,8 +73,14 @@ export const frameStep = (
     // Given to Frame in its task: every list in force but the one this cycle's own first review
     // inferred, so that review's Frame is reused.
     const atOpening =
+      recorded !== undefined &&
       held.length > 0 &&
-      (recorded === undefined || !inferredHere(ctx.cycleId, recorded));
+      !inferredHere(ctx.cycleId, recorded);
+    const snapshot =
+      atOpening && view.snapshot
+        ? statedFrameScope(view.snapshot, recorded)
+        : view.snapshot;
+    const lookups = lookupContext(ctx, { ...view, snapshot });
     // Recorded lines need exact matches. Only the candidate list offered for inference is clipped.
     const candidates = atOpening
       ? items
@@ -89,14 +95,14 @@ export const frameStep = (
     const checks = {
       candidates,
       snapshot:
-        atOpening && view.snapshot
+        atOpening && snapshot
           ? {
-              ...view.snapshot,
-              sources: view.snapshot.sources.filter(
+              ...snapshot,
+              sources: snapshot.sources.filter(
                 (s) => !s.contextOnly && s.status === "fetched",
               ),
             }
-          : view.snapshot,
+          : snapshot,
       sections: new Set(task.sectionIds),
     };
     const rows = recordedRows(held, checks);

@@ -383,6 +383,9 @@ export const AGENT_GUIDE = {
   reader: "agents-md-root-v1",
   path: "AGENTS.md",
 } as const;
+const guideOrigin = `agent guide (${AGENT_GUIDE.reader})`;
+const guideLink = `linked from ${AGENT_GUIDE.path}`;
+const commitMention = (oid: string) => `named in commit ${oid.slice(0, 12)}`;
 
 /** A tool result as text and as JSON where the server gave one or the text parses. */
 export const responseOf = (outcome: {
@@ -1043,7 +1046,7 @@ const localScopeSources = (
       if (text !== undefined) named.set(pin.path, text);
     }
     if (guide !== undefined) {
-      find(guide.path, `agent guide (${AGENT_GUIDE.reader})`);
+      find(guide.path, guideOrigin);
       const text = gitDocumentText(guide, contents.get(guide.oid)).text;
       if (text !== undefined && text !== named.get(guide.path))
         links(guide.path, text);
@@ -1265,7 +1268,7 @@ const documentSources = (options: {
       if (part !== "range") {
         const guide = atBase.get(AGENT_GUIDE.path);
         if (guide !== undefined) {
-          wanted.set(guide.path, `agent guide (${AGENT_GUIDE.reader})`);
+          wanted.set(guide.path, guideOrigin);
           const bytes = (yield* readBlobs(repository, [guide.oid])).get(
             guide.oid,
           );
@@ -1281,7 +1284,7 @@ const documentSources = (options: {
                 );
           for (const path of links)
             if ((atBase.has(path) || atHead.has(path)) && !wanted.has(path))
-              wanted.set(path, `linked from ${guide.path}`);
+              wanted.set(path, guideLink);
         } else
           gap(
             `The repository has no ${AGENT_GUIDE.path} at the base, so its own conventions weren't read as scope.`,
@@ -1293,8 +1296,7 @@ const documentSources = (options: {
           `${commit.subject}\n${commit.body}`,
           available,
         ))
-          if (!wanted.has(path))
-            wanted.set(path, `named in commit ${commit.oid.slice(0, 12)}`);
+          if (!wanted.has(path)) wanted.set(path, commitMention(commit.oid));
       const entryOf = (path: string) =>
         part === "range"
           ? (atHead.get(path) ?? atBase.get(path))
@@ -1407,6 +1409,33 @@ const strataOf = (
     ),
   );
   return { strongest: present[0] ?? "nothing", present };
+};
+
+/** For a stated Frame only, list documents discovered through the guide or a commit
+ * as context unless the recorded request names them. Keep unfamiliar origins intact. */
+export const statedFrameScope = (
+  snapshot: ScopeSnapshot,
+  stated: Conditions.StatedScope,
+): ScopeSnapshot => {
+  const paths = new Set(
+    [...stated.conditions, ...stated.outOfScope].map(
+      (row) => row.sourceRef?.path,
+    ),
+  );
+  const incidental = new Set([guideOrigin, guideLink]);
+  for (const source of snapshot.sources)
+    if (source.kind === "commit-text")
+      for (const oid of source.ref.commits ?? [])
+        incidental.add(commitMention(oid));
+  const sources = snapshot.sources.map((source) =>
+    source.kind === "repository-document" &&
+    source.ref.path !== undefined &&
+    !paths.has(source.ref.path) &&
+    incidental.has(source.ref.found)
+      ? { ...source, contextOnly: true as const }
+      : source,
+  );
+  return { ...snapshot, sources, strata: strataOf(sources) };
 };
 
 const fetchSources = (ctx: Omit<SnapshotContext, "range">, input: ScopeInput) =>

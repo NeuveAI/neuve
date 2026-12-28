@@ -142,7 +142,7 @@ To make the chart again after the ending or the follow-on ask changes, run the `
 
 Frame follows the requested goal, the part of the plan assigned to this change and its exclusions. It keeps all applicable lines that fit. When more than five apply, explicit priorities, central outcomes and consequential exceptions take precedence regardless of position, implementation or available proof. An unchecked line can still be mandatory. A skipped condition is never evidence that the change meets it.
 
-With a stated list, Frame lists context-only sources without their bodies. A scope section that repeats a complete list in the same order refers to that list. Sections with additional instructions keep their text. The scope snapshot and what a query can read stay unchanged.
+With a stated list, Frame lists context-only sources without their bodies. A repository document found only through the agent guide or a path in a commit is context for this step. Frame cannot cite that listing. A document named by the request or identified by a recorded condition or exclusion keeps its place as a source. The commit messages keep their own allowance. A scope section that repeats a complete list in the same order refers to that list. Sections with additional instructions keep their text. The scope snapshot and what a query can read stay unchanged.
 
 **Trap.** The five rows limit what Lane review reads. Proof listed for a skipped condition remains available while kept, but the review has made no judgment on that condition.
 

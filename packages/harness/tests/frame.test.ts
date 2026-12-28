@@ -16,6 +16,7 @@ import {
   textHash,
   type ScopeSource,
 } from "../src/scope.ts";
+import type { ReviewConditions } from "../src/conditions.ts";
 import { keepScopeText } from "../src/scope-storage.ts";
 const source = (id: string, stratum: ScopeSource["stratum"]): ScopeSource => ({
   id,
@@ -350,6 +351,155 @@ test("Frame shows an identical plain list once, retaining mixed and reordered se
   );
 });
 
+const stated = (
+  statedIn: string,
+  texts: string[],
+  exclusion: string,
+): ReviewConditions => ({
+  branchCycle: 1,
+  writtenAt: "cycle-open",
+  statedIn,
+  conditions: texts.map((text, i) => ({
+    text,
+    conditionId: `c${i + 1}`,
+    source: "request-digest",
+    sourceRef: null,
+    carriedFrom: null,
+    applicableKinds: [],
+  })),
+  outOfScope: [{ itemId: "x", text: exclusion, sourceRef: null }],
+  omitted: { conditions: 0, outOfScope: 0 },
+  attached: [],
+  offered: [],
+});
+
+// The same Git blob can be a named plan or a passing reference. A carried list must
+// keep the author's words without letting a path mention stand in for a missing plan.
+test("Frame distinguishes an explicit plan from incidental documents while keeping its snapshot intact", async () => {
+  const store = storeFixture("frame-origins-");
+  const text = "Apply only to local saves.";
+  Bun.spawnSync(["git", "init", "-q", store.directory]);
+  const blob = Bun.spawnSync(
+    ["git", "-C", store.directory, "hash-object", "-w", "--stdin"],
+    { stdin: Buffer.from(text) },
+  )
+    .stdout.toString()
+    .trim();
+  await store.run(
+    Effect.gen(function* () {
+      const ctx = yield* store.ctx();
+      const range = view();
+      const path = "plan.ts";
+      const commit = {
+        oid: range.head.commit,
+        subject: "Save drafts",
+        body: "See plan.ts for details.",
+      };
+      const mention = `named in commit ${commit.oid.slice(0, 12)}`;
+      const ref = { path, section: "Acceptance", sectionId: null };
+      const recorded = stated("earlier", ["Save drafts locally"], "No upload");
+      const input = (
+        found: string,
+        kind: ScopeSource["kind"] = "repository-document",
+      ) => ({
+        ...range,
+        commits: [commit],
+        snapshot: {
+          ...snapshot,
+          sources: [
+            {
+              ...source("S1", "plan-or-ticket-at-base"),
+              kind,
+              ref: { path, found, blob },
+              sections: sectionsOf("S1", text),
+            },
+            {
+              ...source("S2", "commit-or-pr-text"),
+              kind: "commit-text" as const,
+              ref: { found: "commits", commits: [commit.oid] },
+              sections: sectionsOf(
+                "S2",
+                "# Save drafts\n\nSee plan.ts for details.",
+              ),
+            },
+          ],
+        },
+      });
+      const answer = {
+        goal: "Save drafts",
+        stratum: "plan-or-ticket-at-base",
+        sourceIds: ["S1"],
+        selected: [1],
+        outside: [],
+      };
+      for (const found of [
+        mention,
+        "agent guide (agents-md-root-v1)",
+        "linked from AGENTS.md",
+      ]) {
+        const original = input(found);
+        const before = structuredClone(original.snapshot);
+        const { spec } = yield* frameStep(
+          ctx,
+          "precomputed",
+          original,
+          [],
+          recorded,
+        );
+        expect(spec.task).not.toContain(text);
+        expect(spec.task).toContain("strongest stratum commit-or-pr-text");
+        expect(spec.task).toContain("S1 repository-document · context only");
+        expect(spec.task).toContain("1 Save drafts locally");
+        expect(spec.task).toContain(commit.body);
+        expect(spec.check!(answer)).toContain("Unknown source S1.");
+        expect(
+          spec.check!({
+            ...answer,
+            stratum: "commit-or-pr-text",
+            sourceIds: ["S2"],
+          }),
+        ).toEqual([]);
+        expect(original.snapshot).toEqual(before);
+        const inferred = yield* frameStep(ctx, "precomputed", original, []);
+        expect(inferred.spec.task).toContain(text);
+      }
+      yield* keepScopeText(ctx.location, ctx.cycleId, "S1", text);
+      for (const [found, kind, origin] of [
+        ["named by the request"],
+        ["named by the request through a link at alias"],
+        ["unknown"],
+        ["named in commit abc"],
+        [mention, "ticket"],
+        [mention, "pull-request"],
+        [
+          mention,
+          "repository-document",
+          { conditions: [{ ...recorded.conditions[0]!, sourceRef: ref }] },
+        ],
+        [
+          mention,
+          "repository-document",
+          { outOfScope: [{ ...recorded.outOfScope[0]!, sourceRef: ref }] },
+        ],
+      ] satisfies [
+        string,
+        ScopeSource["kind"]?,
+        Partial<ReviewConditions>?,
+      ][]) {
+        const { spec } = yield* frameStep(
+          ctx,
+          "precomputed",
+          input(found, kind),
+          [],
+          { ...recorded, ...origin },
+        );
+        expect(spec.task).toContain(text);
+        expect(spec.check!(answer)).toEqual([]);
+      }
+    }),
+  );
+});
+
 // A stale Frame or a repaired guess would silently redirect a real condition's evidence.
 test("Frame sees the full list and exclusions, and refuses ambiguous, missing or invented numbers", async () => {
   const store = storeFixture("frame-stated-");
@@ -368,23 +518,7 @@ test("Frame sees the full list and exclusions, and refuses ambiguous, missing or
           "precomputed",
           { ...view(), snapshot: { ...snapshot, sources: [context] } },
           [],
-          {
-            branchCycle: 1,
-            writtenAt: "cycle-open",
-            statedIn: ctx.cycleId,
-            conditions: texts.map((text, i) => ({
-              text,
-              conditionId: `c${i + 1}`,
-              source: "request-digest",
-              sourceRef: null,
-              carriedFrom: null,
-              applicableKinds: [],
-            })),
-            outOfScope: [{ itemId: "x", text: exclusion, sourceRef: null }],
-            omitted: { conditions: 0, outOfScope: 0 },
-            attached: [],
-            offered: [],
-          },
+          stated(ctx.cycleId, texts, exclusion),
         );
       }),
     );
