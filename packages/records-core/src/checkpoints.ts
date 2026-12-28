@@ -664,6 +664,12 @@ const byLines = (a: AnchorLines, b: AnchorLines) =>
  */
 export const placeRequirements = <R extends Requirement>(
   units: ReadonlyArray<ReadonlyArray<PlacedSection<R>>>,
+) => requirementPlacement(units).checkpoints;
+
+/** A unit keeps its own assessment of an untied requirement even when another unit
+ * holds the checkpoint. A requirement tied to lines speaks only for its own sections. */
+export const requirementPlacement = <R extends Requirement>(
+  units: ReadonlyArray<ReadonlyArray<PlacedSection<R>>>,
 ) => {
   const occurrences = units.map((sections) =>
     sections.flatMap((section, at) =>
@@ -743,7 +749,7 @@ export const placeRequirements = <R extends Requirement>(
       ...(fold.untested === undefined ? {} : { untested: fold.untested }),
     };
   };
-  return occurrences.map((held, unit) =>
+  const checkpoints = occurrences.map((held, unit) =>
     [...new Set(held.map((o) => o.id))].flatMap((id) => {
       const mine = held.filter((o) => o.id === id);
       if (!tied.has(id)) {
@@ -780,6 +786,11 @@ export const placeRequirements = <R extends Requirement>(
       ];
     }),
   );
+  const local = (unit: number) =>
+    occurrences[unit]!.flatMap(({ id, requirement }) =>
+      !tied.has(id) || requirement.anchors.length > 0 ? [requirement] : [],
+    );
+  return { checkpoints, local };
 };
 
 /**

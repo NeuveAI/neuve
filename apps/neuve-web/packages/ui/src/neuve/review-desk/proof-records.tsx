@@ -130,20 +130,34 @@ function inspectionWords(
 const capitalised = (words: string) =>
   `${words.charAt(0).toUpperCase()}${words.slice(1)}`
 
+/**
+ * The review's claims on a record that did not stand. A refuted one is said
+ * of the record only where its contents were read in full or no check
+ * reported on them. Elsewhere it is said of the condition: nobody judged the
+ * record, nor the recorder's own claim shown with it.
+ */
+const rejectionWords = ({
+  inspections,
+  rejections = [],
+}: Pick<CheckpointRecord, "inspections" | "rejections">) =>
+  rejections
+    .map(({ reason, unit }) => {
+      const unread = inspections?.some(
+        (given) => given.unit === unit && given.status !== "inspected"
+      )
+      const words =
+        reason === "refuted" && unread
+          ? "The condition wasn’t established"
+          : capitalised(REJECTION_WORDS[reason])
+      return `${words} for ${unit}`
+    })
+    .join("; ")
+
 /** What the claim check was given of a record, then the claims on it that did not stand. */
 function ClaimChecks({ record }: { record: CheckpointRecord }) {
   const lines = [
     ...(record.inspections ? [inspectionWords(record.inspections)] : []),
-    ...(record.rejections
-      ? [
-          record.rejections
-            .map(
-              ({ reason, unit }) =>
-                `${capitalised(REJECTION_WORDS[reason])} for ${unit}`
-            )
-            .join("; "),
-        ]
-      : []),
+    ...(record.rejections ? [rejectionWords(record)] : []),
   ]
   return lines.map((line) => (
     <span

@@ -780,8 +780,9 @@ const NO_FIGURES = {
  * A stored section entry reduced to exactly what `recordedLane` (`lane-rule.ts`) reads, so the lane
  * trail on a `reading.section` row can be computed again from the row: the two levels; each
  * factor's and requirement's cites, as the stable identifiers they are stored as (the rule counts
- * them); each requirement's coverage; the lean's lane; each gap's axis, with its kind as a closed
- * label (`gapKindOf`: code's own kind for a gap code wrote, else `model`, never a reading's words),
+ * them); each requirement's coverage and whether it is anchored elsewhere; the lean's lane;
+ * each gap's axis and kind as a closed label (`gapKindOf` gives code's kind for a gap it
+ * wrote, else `model`, never a reading's words),
  * which `recordedLane` does not read but which lets a gap code wrote be left out; the recorded
  * floors; and
  * whether the entry is undecided (its cause, a closed label) or an excluded file (its reason, a
@@ -820,6 +821,9 @@ export const laneEntryOf = (
               (requirement) => ({
                 cites: [...requirement.cites],
                 coverage: requirement.coverage,
+                ...(requirement.anchoredElsewhere
+                  ? { anchoredElsewhere: true as const }
+                  : {}),
                 requirement: "",
               }),
             ),

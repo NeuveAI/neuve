@@ -31,6 +31,10 @@ import {
 } from "../../../../../../packages/harness/tests/publish-sections-fixtures"
 import { envelope } from "../../../../../../packages/records-core/tests/support"
 import { Conditions } from "@workspace/ui/neuve/batch-overview/batch-hero"
+import {
+  ProofRecordList,
+  ProofRecordsSheet,
+} from "@workspace/ui/neuve/review-desk/proof-records"
 import type { NotCheckedReason } from "@workspace/ui/neuve/types"
 
 import {
@@ -709,6 +713,86 @@ test("a unit's proof says how it falls short, apart from what the claim check wa
       { status: "inspected", unit: b },
     ],
   ])
+})
+
+// A claim falls on all the records it cites together. Said of one the check never read, "Didn’t show
+// this", or a bare "claim" under the recorder's own, tells the reader someone judged contents nobody
+// opened. The recorder's words here are not the condition's, so the two can't pass for each other.
+test("a rejected claim is never said as an unread record's own failure", async () => {
+  const both = [attached, rejected]
+  const { packet, conditionProofs } = await reviewOf(
+    [
+      row(1, "no-evidence", {
+        rejections: [claim("refuted", both)],
+        inspections: [inspected(attached), inspected(rejected, "unsupported")],
+      }),
+      // An older review reports no inspection, so nothing says it went unread.
+      row(2, "no-evidence", { rejections: [claim("refuted", both)] }),
+    ],
+    [
+      // The same record, read in full for this unit.
+      row(1, "no-evidence", {
+        rejections: [claim("refuted", both)],
+        inspections: both.map((id) => inspected(id)),
+      }),
+      row(2, "no-evidence", {
+        rejections: [claim("unconfirmed", both)],
+        inspections: both.map((id) => inspected(id)),
+      }),
+    ]
+  )
+  const rows =
+    reviewConditionsOf({ packet, conditionProofs })?.rows.slice(0, 2) ?? []
+  const [a, b] = rows[0].batches.flatMap((of) => of.units.map((at) => at.title))
+  const said = (markup: string) =>
+    markup
+      .split(/<li[ >]/)
+      .slice(1)
+      .map((record) =>
+        record
+          .split(/<[^>]*>/)
+          .filter((text) => /^Contents| for | proof\.$/.test(text))
+      )
+  const mixed = [
+    "Contents inspected",
+    `Didn’t show this for ${a}; Wasn’t confirmed for ${b}`,
+  ]
+  const expected = [
+    [
+      [
+        "attached proof.",
+        "Contents inspected",
+        `Didn’t show this for ${a}; Didn’t show this for ${b}`,
+      ],
+      [
+        "rejected proof.",
+        `Contents not inspected: the check can’t read this kind, for ${a}; Contents inspected, for ${b}`,
+        `The condition wasn’t established for ${a}; Didn’t show this for ${b}`,
+      ],
+    ],
+    [
+      ["attached proof.", ...mixed],
+      ["rejected proof.", ...mixed],
+    ],
+  ]
+  for (const [at, { proof: held }] of rows.entries()) {
+    if (!held) throw new Error("Expected the condition's proof")
+    const { records, markerKey } = held
+    const sheet = renderToStaticMarkup(
+      createElement(ProofRecordsSheet, { records })
+    )
+    expect(
+      said(
+        renderToStaticMarkup(
+          createElement(ProofRecordList, { records, markerKey })
+        )
+      )
+    ).toEqual(expected[at])
+    expect(said(sheet)).toEqual(expected[at])
+    // The unread record stays open to the reader.
+    for (const { artefact } of records)
+      expect(sheet).toContain(`href="${artefact?.href}"`)
+  }
 })
 
 // Records that couldn't be listed are not records that don't exist: Missing would send someone to

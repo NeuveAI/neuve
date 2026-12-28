@@ -1058,6 +1058,8 @@ const JudgedFactor = z.looseObject({
  */
 const JudgedRequirement = z.looseObject({
   requirement: z.string(),
+  /** This class requirement is tied only to lines outside the section. */
+  anchoredElsewhere: z.literal(true).optional(),
   /** Only when clipped: the condition the original words matched, or null for no match. */
   clippedConditionId: z.string().nullable().optional(),
   cites: LocalIds,
