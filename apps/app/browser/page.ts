@@ -52,6 +52,8 @@ const CTRL = 2;
 /** How long a page must stay unchanged to count as at rest. */
 const REST_MS = 400;
 const WAIT_MS = 15_000;
+/** How long one look waits for Chrome to answer. */
+const LOOK_MS = 5_000;
 
 /** Ace in one tab, used as a person uses it: found by role and name, driven by real input. */
 export class Page {
@@ -174,14 +176,13 @@ export class Page {
 
 	/** Waits for `look` to answer something, and fails naming `what`. */
 	async wait<T>(what: string, look: () => Promise<T | undefined | false | void>): Promise<T> {
-		// Chrome may leave a look unanswered, and that look must not outlast the wait.
-		const late = Bun.sleep(WAIT_MS).then(() => {
-			throw new Error(`${what}: not within ${WAIT_MS / 1000} s`);
-		});
+		const deadline = Date.now() + WAIT_MS;
 		for (;;) {
-			const seen = await Promise.race([look().catch(() => undefined), late]);
+			// Chrome may leave a look unanswered; that is a look that saw nothing.
+			const seen = await Promise.race([look().catch(() => undefined), Bun.sleep(Math.min(LOOK_MS, deadline - Date.now()))]);
 			if (seen) return seen;
-			await Promise.race([Bun.sleep(25), late]);
+			if (Date.now() >= deadline) throw new Error(`${what}: not within ${WAIT_MS / 1000} s`);
+			await Bun.sleep(25);
 		}
 	}
 
@@ -268,15 +269,18 @@ export class Page {
 		await this.tab.send("Input.dispatchMouseEvent", { type, x, y, button, ...(type === "mouseMoved" ? { clickCount: 0 } : { clickCount: 1, force: type === "mousePressed" ? 0.5 : 0 }) });
 	}
 
-	async pressAt(x: number, y: number, button = "left"): Promise<void> {
+	/** Presses a point, in the frame with `session` when one is given. The press is over once that frame goes away, answered or not. */
+	async pressAt(x: number, y: number, button = "left", session?: string): Promise<void> {
 		await this.moveTo(x, y);
-		await this.mouse("mousePressed", x, y, button);
-		await this.mouse("mouseReleased", x, y, button);
+		const gone = new Promise<void>((done) => {
+			if (session !== undefined) this.tab.on("Target.detachedFromTarget", ({ sessionId }) => sessionId === session && done());
+		});
+		for (const type of ["mousePressed", "mouseReleased"] as const) await Promise.race([this.mouse(type, x, y, button), gone]);
 	}
 
 	async press(role: string, name: string, button = "left"): Promise<void> {
-		const { x, y } = await this.still(role, name);
-		await this.pressAt(x, y, button);
+		const { x, y, session } = await this.still(role, name);
+		await this.pressAt(x, y, button, session);
 	}
 
 	async hover(role: string, name: string): Promise<void> {

@@ -154,7 +154,7 @@ export async function launchChrome(executable: string): Promise<Browser> {
       sessionId: string | undefined
     }
   >()
-  /** Fails what was asked of a session that ended, or of every one: Chrome never answers it. */
+  /** Fails what was asked of the session that `ended`, or of every session, and is still unanswered. */
   const lose = (why: string, ended?: unknown) => {
     for (const [id, entry] of waiting) {
       if (ended !== undefined && entry.sessionId !== ended) continue
@@ -235,13 +235,6 @@ export async function launchChrome(executable: string): Promise<Browser> {
       })
       on("Target.detachedFromTarget", ({ sessionId: gone }) => {
         for (const [id, frame] of frames) if (frame === gone) frames.delete(id)
-        // Chrome leaves the page's mouse event unanswered when its frame goes away while handling it. The press counts.
-        for (const [id, { method, sessionId: asked, resolve }] of waiting) {
-          if (asked !== sessionId || method !== "Input.dispatchMouseEvent")
-            continue
-          waiting.delete(id)
-          resolve({})
-        }
       })
       await call("Target.setAutoAttach", {
         autoAttach: true,
