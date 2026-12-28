@@ -225,6 +225,7 @@ const runReview = async (
     readonly stopAtCall?: number;
     readonly joined?: boolean;
     readonly firstCallAfterPublish?: boolean;
+    readonly resumeWriter?: boolean;
     readonly followOnThrows?: boolean;
     /** The readings' plan cannot be made. */
     readonly planFails?: boolean;
@@ -322,10 +323,10 @@ const runReview = async (
         stopReview();
         await abortOf(signal!);
       }
-      if (options.firstCallAfterPublish && runs === 1) await publishing;
       inFlight += 1;
       maxInFlight = Math.max(maxInFlight, inFlight);
       try {
+        if (options.firstCallAfterPublish && runs === 1) await publishing;
         return await store.run(atTime(T)(effect as never));
       } finally {
         inFlight -= 1;
@@ -478,6 +479,22 @@ const runReview = async (
         };
   const plan = readingsPlanTask(undefined, readings);
   const settled = settledStages(services, readings);
+  if (options.resumeWriter) {
+    // An older review can resume inside write with only the selected input persisted.
+    settled.task.definition.initial = ({ index }) =>
+      index === 0
+        ? {
+            phase: "write",
+            input: {
+              batches: [byName.a],
+              totals: TOTALS,
+              ending: false,
+              gaps: [RUN_GAP],
+              stages: [],
+            },
+          }
+        : { phase: "wait" };
+  }
   let asked = 0;
   const askedAt: Array<{ endingRow: boolean; endedCommit: boolean }> = [];
   const port: ReviewStagesPort = {
@@ -1045,6 +1062,31 @@ test("waiters that wake after the review is at Publish end late; the ending call
     "Lookup table",
   ]);
   expect(packets[2]!.payload.complete).toBe(true);
+});
+
+// A resumed writer predates the new selection transaction. A second call must still wait.
+test("a ready batch queues behind a pre-existing write checkpoint", async () => {
+  const store = scratch({ cycleId: CYCLE });
+  const run = done(
+    await runReview(store, {
+      readings: ALL,
+      firstCallAfterPublish: true,
+      resumeWriter: true,
+    }),
+  );
+  expect(run.maxInFlight).toBe(1);
+  expect(run.waiters.map((w) => w.outcome)).toEqual([
+    published,
+    published,
+    late,
+  ]);
+  const packets = await packetsOf(store);
+  expect(await batchesOf(store, packets[0]!)).toEqual(["Retry policy"]);
+  expect(await batchesOf(store, packets[1]!)).toEqual([
+    "Retry policy",
+    "Guards",
+  ]);
+  expect(packets.at(-1)!.payload.complete).toBe(true);
 });
 
 // A replay publishes identical packets: the same review run

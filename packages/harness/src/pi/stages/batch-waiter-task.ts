@@ -5,7 +5,6 @@ import {
 } from "../cross-batch-claims.ts";
 import { childId } from "./children.ts";
 import type { Context } from "@earendil-works/chord";
-import { defineDoc } from "@earendil-works/pi-durable";
 import type {
   Task,
   TaskId,
@@ -77,14 +76,6 @@ type Runtime = TaskRuntime<
   object
 >;
 type Readings = NonNullable<ReviewStagesPort["readings"]>;
-/** The last writer selected by this review. Only checked batches enter the chain. */
-const PublisherDoc = defineDoc<{ last: number | null }>({
-  kind: "neuve.batch-writer",
-  version: 1,
-  scope: "task",
-  initial: () => ({ last: null }),
-});
-
 /** What a waiter calls: the readings' `settle` and the review's `publishSettled`. */
 export type WaiterPort = {
   readonly settle: NonNullable<Readings["settle"]>;
@@ -333,8 +324,7 @@ export const batchWaiterTask = (
           });
           return end(runtime, result, context);
         };
-        if (view === undefined || owner === undefined)
-          return finish({ status: "late" });
+        if (view === undefined) return finish({ status: "late" });
         if (batch === undefined || ports === undefined)
           return finish({ status: "failed" });
         try {
@@ -414,15 +404,26 @@ export const batchWaiterTask = (
                 );
               if (!selectedForWrite)
                 return { status: "running", checkpoint: { phase: "wait" } };
-              const publisher = await tx.doc(PublisherDoc, owner);
-              const previous = publisher.last;
-              publisher.last = runtime.taskId;
+              // Selection and the writer's checkpoint commit together. Even a resumed writer
+              // already in this phase owns a place until its call returns.
+              const writers: TaskId[] = [];
+              for (const { task } of view.waiters) {
+                if (task === runtime.taskId) continue;
+                const checkpoint = (await tx.task(task))?.state.checkpoint;
+                if (
+                  checkpoint &&
+                  typeof checkpoint === "object" &&
+                  "phase" in checkpoint &&
+                  checkpoint.phase === "write"
+                )
+                  writers.push(task);
+              }
               return {
-                ...(previous === null
+                ...(writers.length === 0
                   ? { status: "running" as const }
                   : {
                       status: "waiting" as const,
-                      on: [childId(previous)],
+                      on: writers,
                       policy: "allSettled" as const,
                     }),
                 checkpoint: {
