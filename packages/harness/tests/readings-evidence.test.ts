@@ -3281,7 +3281,7 @@ test("a met check bounds each artefact and shows where it was cut", () => {
 });
 
 // A model can keep a recorder's claim even when none of the underlying bytes reached it.
-test("Verify separates recorder claims from masked text and discloses why other artefacts were not inspected", async () => {
+test("Verify sees masked outcomes without the recorder's answer and discloses unavailable artefacts", async () => {
   const { ctx } = (await reviewWorld()).runOf();
   const blobs = Context.get(ctx.records, Blobs.BlobStore);
   const proof = async (
@@ -3333,7 +3333,9 @@ test("Verify separates recorder claims from masked text and discloses why other 
   ];
   const cites = [...records.map((p) => p.id), "unlisted"].sort();
   const excerpts = await Effect.runPromise(
-    Effect.forEach(cites, (id) => metEvidence(id, records)).pipe(
+    Effect.forEach(cites, (id) =>
+      metEvidence(id, records, "Count all items."),
+    ).pipe(
       Effect.provideService(Blobs.BlobStore, {
         ...blobs,
         get: (hash) => {
@@ -3345,7 +3347,8 @@ test("Verify separates recorder claims from masked text and discloses why other 
   );
   const step = metCheck(cites, excerpts);
   expect(step.spec.task.length).toBeLessThanOrEqual(VERIFY_INPUT_CHARS);
-  expect(step.spec.task).toContain('"recorderClaim":"Count is three."');
+  expect(step.spec.task).not.toContain("Count is three.");
+  expect(step.spec.task.split("Count all items.")).toHaveLength(2);
   expect(step.spec.task).toContain("Counted 3 for <email>");
   expect(step.spec.task).toContain("sk-<masked>\n[context truncated]");
   expect(step.spec.task).not.toContain("example@company.com");

@@ -1652,7 +1652,9 @@ export const readingStep = async (
       const excerpts = await run(
         withRecords(
           ctx,
-          Effect.forEach(claim.proofIds, (id) => metEvidence(id, records)),
+          Effect.forEach(claim.proofIds, (id) =>
+            metEvidence(id, records, row.text),
+          ),
         ),
         signal,
       );

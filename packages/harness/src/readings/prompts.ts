@@ -14,7 +14,7 @@ import { oneLine, type Reading } from "./reading.ts";
 /** The scope-and-tests variant takes its own numbers, which a bump of this one skips. */
 export const ASSESS_PROMPT_VERSION = 17;
 /** The scope-and-tests variant takes its own numbers, which a bump of this one skips. */
-export const LANE_REVIEW_PROMPT_VERSION = 32;
+export const LANE_REVIEW_PROMPT_VERSION = 34;
 
 /**
  * What a caller row and a test row show, and what they never show (the Graph relations hand-over's
@@ -28,7 +28,7 @@ export const LANE_REVIEW_PROMPT_VERSION = 32;
 export const CALLER_ROWS =
   'A section may list, for a changed symbol, one caller and one test file that calls or uses it. A row marked "called here" shows the line of a call; one marked "used here" shows a line that hands the code over by name without calling it; one marked "called from" names the function that calls it, and its line, when it has one, is that function\'s first line, not the call. A row shows one place the code is reached from, never how it behaves there, and a caller row never shows that there is no other caller. A test names this code; that proves nothing about what it catches. A symbol without such a row may still have callers and tests. A row marked unconfirmed was matched by name only; it may point at another function of the same name.';
 
-const PROOF_INDEX = `"Proof records" is an index. The requirement beside each ID and kind says what to check. "current" means only that the relevant files have not changed. You see neither the recorder's claim nor the observation. Never infer a result or a conflict with code from the listing. If a result matters, say it is unverified.`;
+const PROOF_INDEX = `"Proof records" is an index. The requirement beside each ID and kind says what to check. "current" means only that the relevant files have not changed. You see neither the recorder's claim nor the observation. Never infer a result or a conflict with code from the listing.`;
 
 /**
  * What the Lane review says of each done-when row besides its status: its reading, in the prompt's
@@ -36,7 +36,7 @@ const PROOF_INDEX = `"Proof records" is an index. The requirement beside each ID
  */
 export const ROW_READING = {
   sentence:
-    "For every row, also give its reading: whether the changed code, and any test the reading shows, does what the row asks, in one or two short sentences, citing the lines that show it; the reading is never a status. For a met row, name the cited records and what they must show. Code alone leaves a row at no-evidence.",
+    "For every row, explain in one or two short sentences how the changed code meets or misses the condition and what any shown test checks. Cite the lines that show it. Keep the reading about the code. Put proof IDs in cites and leave verification status out of the reading. Code alone leaves a row at no-evidence.",
   key: "reading: whether the changed code, and any test the reading shows, does what the row asks, in at most 240 characters",
 } as const;
 
@@ -49,7 +49,7 @@ Complexity is low or high. It is about the change's nature and its impact: what 
 
 Ease of validation is easy or hard: could a build, a type check, a test run or another recorded check show that this change is right? Each requirement states one independently checkable behaviour that must hold, the kinds of proof that apply, whether a test can check it, and if not, why not. Keep behaviours needing different checks separate. Use the listed requirement’s words when they express exactly that behaviour. Never grade it.
 
-${PROOF_INDEX}
+${PROOF_INDEX} If a result matters, say it is unverified.
 
 When you are between two levels, choose high over low and hard over easy. What you needed and the reading did not show is a gap: name it, don't guess past it.
 
@@ -112,7 +112,7 @@ What code checks, so an answer that breaks it does not stand:
  * never names two prompts.
  */
 export const ASSESS_TESTED_PROMPT_VERSION = 18;
-export const LANE_REVIEW_SCOPED_PROMPT_VERSION = 33;
+export const LANE_REVIEW_SCOPED_PROMPT_VERSION = 35;
 
 /** A base prompt with each of its lines replaced, refusing a line that is not there exactly once. */
 const replaced = (

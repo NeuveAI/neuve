@@ -254,15 +254,13 @@ export const claimTask = (
 
 type MetExcerpt = Excerpt & { readonly inspection: ProofInspection };
 
-/** The recorder's assertion is separate from the masked artefact text Verify can inspect. */
+/** Give Verify the masked observation and any distinct requirement, without the recorder's conclusion. */
 export const metEvidence = (
   id: string,
   records: ReadonlyArray<
-    Pick<
-      Proofs.ProofRecordView,
-      "id" | "kind" | "requirement" | "claim" | "artefact"
-    >
+    Pick<Proofs.ProofRecordView, "id" | "kind" | "requirement" | "artefact">
   >,
+  condition: string,
 ) =>
   Effect.gen(function* () {
     const proof = records.find((proof) => proof.id === id);
@@ -270,8 +268,10 @@ export const metEvidence = (
       JSON.stringify({
         id,
         kind: proof?.kind,
-        requirement: proof && maskText(proof.requirement.text),
-        recorderClaim: proof && maskText(proof.claim),
+        requirement:
+          proof && proof.requirement.text !== condition
+            ? maskText(proof.requirement.text)
+            : undefined,
       }) + "\nArtefact:\n";
     const excerpt = (
       status: ProofInspection["status"],
@@ -327,13 +327,7 @@ interface MetEvidence {
 const metClaimTask = ({ met, condition, excerpts }: MetEvidence) =>
   verificationTask(
     [
-      "Claim: the cited proof records observed what the done-when condition asks.",
-      JSON.stringify({
-        path: met.path,
-        row: met.answer.row,
-        reading: met.answer.reading,
-        cites: met.answer.cites,
-      }),
+      JSON.stringify({ path: met.path, row: met.answer.row }),
       `Done-when condition: ${oneLine(condition)}`,
       "",
     ].join("\n"),
@@ -391,7 +385,10 @@ export const claimVerifyStep = (
       task,
       tools: [],
       submit: {
-        description: "Decide whether the cited evidence supports this claim.",
+        description:
+          inspections === undefined
+            ? "Decide whether the cited evidence supports this claim."
+            : "Report each observed result and decide whether the evidence supports this condition.",
         schema:
           inspections === undefined ? VerifySubmission : VerifyMetSubmission,
       },

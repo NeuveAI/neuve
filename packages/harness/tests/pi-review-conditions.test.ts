@@ -380,7 +380,11 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
   const task = checks[0]!.messages.find(({ role }) => role === "user")?.content;
   if (typeof task !== "string") throw new Error("Missing claim text");
   expect(task).toContain(STATED[0]!);
-  expect(task).toContain("The function returns the name in the greeting.");
+  // Verify sees each observation once. The proposal and recorder's conclusions stay
+  // with the reading and the recorded proof, outside the question it must decide.
+  const reading = "The function returns the name in the greeting.";
+  expect(task).toContain(JSON.stringify({ path: "src/greet.ts", row: "D1" }));
+  expect(task).not.toContain(reading);
   for (const [name, kind] of [
     ["name-test", "test-run"],
     ["name-types", "static-analysis"],
@@ -390,21 +394,19 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
     expect(task).toContain(proofs[name]!);
     expect(task).toContain(`"kind":"${kind}"`);
     expect(task).toContain(`Check ${name}`);
-    expect(task).toContain(`${name}: the check passed.`);
+    expect(task).not.toContain(`${name}: the check passed.`);
     expect(task).toContain(
       name === "name-log" || name === "name-screen"
         ? "Unavailable."
         : `${name} ok`,
     );
   }
-  expect(task).toContain(
-    JSON.stringify([
-      proofs["name-test"],
-      proofs["name-types"],
-      proofs["name-log"],
-      proofs["name-screen"],
-    ]),
-  );
+  const offered = ["name-test", "name-types", "name-log", "name-screen"]
+    .map((name) => proofs[name]!)
+    .sort();
+  const positions = offered.map((id) => task.indexOf(id));
+  expect(positions).toEqual(positions.toSorted((a, b) => a - b));
+  for (const id of offered) expect(task.split(id)).toHaveLength(2);
   expect(task).not.toContain("name-log ok");
   expect(task).not.toContain("name-screen ok");
   expect(task).not.toContain(proofs["exit-test"]!);
@@ -416,12 +418,8 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
     status: "met",
     proofState: "proven",
     conditionId: ids[0],
-    proofIds: [
-      proofs["name-test"],
-      proofs["name-types"],
-      proofs["name-log"],
-      proofs["name-screen"],
-    ].sort(),
+    reading: { text: reading },
+    proofIds: offered,
   });
   // One kind names the condition, and no review has attached it to any file yet: it is judged on
   // the file showing the row, so the record that names it shows, as Thin.
