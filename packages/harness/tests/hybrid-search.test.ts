@@ -30,7 +30,7 @@ import {
   hybridSearchFor,
   withFound,
 } from "../src/readings/found.ts";
-import { claimTask } from "../src/readings/claims.ts";
+import { claimTask, claimVerifyStep } from "../src/readings/claims.ts";
 import type { GroupEvidence } from "../src/readings/evidence.ts";
 import type { ReadingPlan } from "../src/readings/plan.ts";
 import { VERIFY_INPUT_CHARS } from "../src/verify.ts";
@@ -640,16 +640,44 @@ test("excerpts never shorten what the claim check is given of the claim and its 
   expect(retained).toContain(
     "Excluded: Remote writes.\n[Some request clauses omitted.]",
   );
-  const full = claimTask(
-    comment,
-    reading,
-    cited,
-    found,
-    { id: "D1", text: "Retain local writes." },
-    [...clauses, "[Some request clauses omitted.]\n"],
-  );
+  // Uneven excerpts leave room after a truncated reading and a truncated
+  // source. The additional clauses must not reduce either share.
+  const doneWhen = { id: "D1", text: "Retain local writes." };
+  const uneven = [...cited, ...small];
+  const full = claimTask(comment, reading, uneven, found, doneWhen, [
+    ...clauses,
+    "[Some request clauses omitted.]\n",
+  ]);
   expect(full.length).toBeLessThanOrEqual(VERIFY_INPUT_CHARS);
   expect(full).toContain("D1 Retain local writes.");
   expect(full.match(/\[Some request clauses omitted\.\]/g)).toHaveLength(1);
   expect(full).toContain(`${RELATED} (old) lines 1-900`);
+  expect(full).not.toContain("Requested: Report");
+  expect(body(full)).toStartWith(
+    body(claimTask(comment, reading, uneven, [], doneWhen)),
+  );
+
+  // When evidence fills the entire task, only the system can signal omissions.
+  const saturated = claimVerifyStep({
+    key: "a".repeat(64),
+    section: "limit",
+    turnLimit: 1,
+    comment,
+    reading,
+    evidence: cited,
+    found,
+    doneWhen,
+    request: {
+      branchCycle: 1,
+      writtenAt: "cycle-open",
+      conditions: [],
+      outOfScope: [{ itemId: "x", text: "Remote writes.", sourceRef: null }],
+      omitted: { conditions: 1, outOfScope: 0 },
+    },
+  }).spec;
+  expect(saturated.task.length).toBe(VERIFY_INPUT_CHARS);
+  expect(saturated.task).toBe(claimTask(comment, reading, cited, [], doneWhen));
+  expect(saturated.system).toContain(
+    "If no clauses follow the cited source, the additional request was omitted",
+  );
 });
