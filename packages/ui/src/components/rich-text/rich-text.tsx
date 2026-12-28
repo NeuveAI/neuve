@@ -485,8 +485,10 @@ function useEditor(
 			handleKeyDown: (view, event) => keydown(view, event),
 			handleDOMEvents: {
 				paste(v, e) {
-					// WebKit would insert a pasted image the message box did not take, outside the schema.
-					if (e.clipboardData?.files.length && !e.clipboardData.types.includes("text/plain")) {
+					// Copied text can carry a picture of itself or its file. The text wins, so the message box never sees them.
+					if (e.clipboardData?.types.includes("text/plain")) e.stopPropagation();
+					// WebKit would insert a pasted image outside the schema.
+					else if (e.clipboardData?.files.length) {
 						e.preventDefault();
 						return true;
 					}

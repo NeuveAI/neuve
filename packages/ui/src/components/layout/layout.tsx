@@ -34,7 +34,7 @@ type LeftWidthContextValue = {
 	min: number;
 	/** Widest allowed width in pixels. */
 	max: number;
-	/** Commit a new width; the value is clamped to `[min, max]`. */
+	/** Commit a new width without a slide; the value is clamped to `[min, max]`. */
 	setWidth: (value: number) => void;
 	/** Reset the width to its default. */
 	reset: () => void;
@@ -247,6 +247,7 @@ function Layout({
 	let leftCompact = !sm && layout.left.open;
 	let rightCompact = !lg && layout.right.open;
 
+	let suppressMotion = useSuppressMotion(shell);
 	let [internalWidth, setInternalWidth] = useLocalAtom(() => defaultLeftWidth);
 	let rawWidth = leftWidth ?? internalWidth;
 	let width = clamp(rawWidth, minLeftWidth, maxLeftWidth);
@@ -260,13 +261,15 @@ function Layout({
 			width,
 			min: minLeftWidth,
 			max: maxLeftWidth,
-			setWidth: commit,
+			setWidth: value => {
+				suppressMotion();
+				commit(value);
+			},
 			reset: () => commit(defaultLeftWidth),
 			show: value => shell.current?.style.setProperty("--panel-left-width", `${value}px`),
 		};
-	}, [width, minLeftWidth, maxLeftWidth, defaultLeftWidth, leftWidth, onLeftWidthChange]);
+	}, [width, minLeftWidth, maxLeftWidth, defaultLeftWidth, leftWidth, onLeftWidthChange, suppressMotion]);
 
-	useSuppressMotion(shell);
 	// A layout effect so the cleanup lifts inert from the main panel before a closing
 	// sidebar's layout effect hands focus to its toggle there.
 	useLayoutEffect(() => {
@@ -318,8 +321,8 @@ function Layout({
 		>
 			<div
 				ref={shell}
-				// The sidebar slides open and closed, but follows its grip at once.
-				className="layout:shell p-2 relative h-full in-[:root[style*=--resize-cursor]]:transition-none has-[>*>[data-slot=resize-grip]:focus-visible]:transition-none"
+				// The sidebar slides open and closed, but follows a drag of its grip at once.
+				className="layout:shell p-2 relative h-full in-[:root[style*=--resize-cursor]]:transition-none"
 				style={{ "--panel-left-width": `${width}px` } as CSSProperties}
 			>
 				{appearance === "native" && (
@@ -437,11 +440,15 @@ function LeftResize() {
 			aria-valuemin={width.min}
 			aria-valuemax={width.max}
 			aria-valuenow={width.width}
-			onDoubleClick={() => width.reset()}
+			onDoubleClick={(event) => {
+				// The desktop app zooms its window on a double click in the title bar that nothing took.
+				event.preventDefault();
+				width.reset();
+			}}
 			// Hidden rather than unmounted when closed, so a focused grip is still inside the sidebar
 			// when it hands focus to its toggle.
 			className={cn(
-				"absolute inset-y-0 right-0 z-10 hidden before:right-0 before:left-auto before:translate-x-0 before:bg-transparent",
+				"absolute inset-y-0 right-0 z-10 hidden before:right-0 before:left-auto before:translate-x-0 before:bg-transparent focus-visible:before:bg-transparent",
 				left.open && "sm:block",
 			)}
 		/>
