@@ -12,6 +12,7 @@ import type { CheckpointState, ProofKind } from "@neuve/records-schema";
 export interface NamedProof {
   readonly kind: ProofKind;
   readonly currency: string | undefined;
+  readonly conditionId?: string | undefined;
 }
 
 /** What one requirement states about its proof, as the reading wrote it. */
@@ -19,11 +20,50 @@ export interface RequirementProof {
   readonly kinds: ReadonlyArray<ProofKind>;
   /** The proof record IDs it names. */
   readonly proof: ReadonlyArray<string>;
-  readonly agree: boolean;
+  readonly agree: boolean | null;
   readonly testable: boolean;
   /** Why no test can check it; empty when one can. */
   readonly untested: string;
 }
+
+const recordsOf = (
+  requirement: RequirementProof,
+  proofs: ReadonlyMap<string, NamedProof>,
+  ids?: ReadonlyArray<string>,
+) =>
+  requirement.proof.flatMap((id) => {
+    const proof =
+      ids === undefined || ids.includes(id) ? proofs.get(id) : undefined;
+    return proof === undefined ? [] : [proof];
+  });
+
+/** Only an explicit reason can exempt a requirement from a test. */
+export const testableRequirement = (
+  requirement: Pick<RequirementProof, "testable" | "untested">,
+) => requirement.testable || requirement.untested.trim() === "";
+
+const checkRequirement = (
+  requirement: RequirementProof,
+  named: ReadonlyArray<NamedProof>,
+  sources: ReadonlyArray<Checkpoints.SourceStatus> = [],
+) => {
+  const testable = testableRequirement(requirement);
+  return Checkpoints.proofState({
+    records: named.map((proof) => ({
+      kind: proof.kind,
+      currency: Proofs.currencyFromDescription(proof.currency),
+      conditionId: proof.conditionId,
+    })),
+    applicable: {
+      kinds: requirement.kinds,
+      agree: requirement.agree,
+      testable,
+      untested: testable ? undefined : requirement.untested.trim(),
+    },
+    sources,
+    named: requirement.proof.length > 0,
+  });
+};
 
 /**
  * One requirement's proof state and coverage: the state from the shared rule
@@ -36,37 +76,16 @@ export const coverageOf = (
   requirement: RequirementProof,
   proofs: ReadonlyMap<string, NamedProof>,
   sources: ReadonlyArray<Checkpoints.SourceStatus> = [],
+  listingTruncated = false,
 ): {
   readonly coverage: "missing" | "shallow" | "solid";
   readonly note: string;
   readonly proofState: CheckpointState;
   readonly proofNote: string;
 } => {
-  const named = requirement.proof.flatMap((id) => {
-    const proof = proofs.get(id);
-    return proof === undefined ? [] : [proof];
-  });
-  const testable = requirement.testable || requirement.untested.trim() === "";
-  const reason = Checkpoints.proofState({
-    records: named.map((proof) => ({
-      kind: proof.kind,
-      currency: Proofs.currencyFromDescription(proof.currency),
-    })),
-    applicable: {
-      // Where a test can check it, a test run is among the applicable kinds.
-      kinds: [
-        ...new Set([
-          ...requirement.kinds,
-          ...(testable ? ["test-run" as const] : []),
-        ]),
-      ],
-      agree: requirement.agree,
-      testable,
-      untested: testable ? undefined : requirement.untested.trim(),
-    },
-    sources,
-    named: requirement.proof.length > 0,
-  });
+  const named = recordsOf(requirement, proofs);
+  const reason = checkRequirement(requirement, named, sources);
+  const proofNote = Checkpoints.stateNote(reason, listingTruncated);
   const stale = named.filter((proof) => proof.currency !== "current");
   const staleNote =
     stale.length === 0
@@ -78,7 +97,7 @@ export const coverageOf = (
   const note = (() => {
     switch (reason.state) {
       case "missing":
-        return "no proof record serves it";
+        return listingTruncated ? proofNote : "no proof record serves it";
       case "out-of-date":
         return `out of date${staleNote}${sourceNote}`;
       case "conflicting":
@@ -86,6 +105,12 @@ export const coverageOf = (
       case "proven":
         return `current ${reason.kinds.join(" + ")} agree${reason.untested === undefined ? "" : "; no test applies"}`;
       case "thin":
+        if (
+          listingTruncated ||
+          reason.conditionId !== undefined ||
+          reason.why === "unverified"
+        )
+          return proofNote;
         return reason.why === "no-test-run"
           ? "no current test run, though a test can check it"
           : reason.why === "one-kind"
@@ -97,7 +122,7 @@ export const coverageOf = (
     coverage: Checkpoints.coverageOfState(reason.state),
     note,
     proofState: reason.state,
-    proofNote: Checkpoints.stateNote(reason),
+    proofNote,
   };
 };
 
@@ -119,44 +144,152 @@ export interface RowBasis {
   readonly conditionId?: string | undefined;
   readonly requirements: ReadonlyArray<{
     readonly requirement: string;
-    readonly kinds: ReadonlyArray<string>;
+    readonly clippedConditionId?: string | null;
+    readonly kinds: ReadonlyArray<ProofKind>;
     readonly proof: ReadonlyArray<string>;
+    /** Older readings retained only the kinds and IDs. */
+    readonly agree?: boolean | null | undefined;
+    readonly testable?: boolean | undefined;
+    readonly untested?: string | undefined;
   }>;
 }
 
-const plain = (text: string) => text.trim().toLowerCase().replace(/\s+/g, " ");
-
-/**
- * Whether a proof record serves a row: one of the row's requirements names it, or its recorder
- * named the row as what it serves. A record that names a condition id serves the row with that id
- * and no other. A record that names none serves the row whose wording, or whose requirement's
- * wording, its own requirement repeats. Two current records that serve something else never make a
- * row met.
- */
+/** A named record serves only its condition. An unnamed one needs the condition's exact words. */
 export const servesRow = (
   proof: Pick<RowProof, "id" | "requirement" | "scopeItem">,
-  row: RowBasis | undefined,
-) => {
-  if (row === undefined) return false;
-  if (row.requirements.some((r) => r.proof.includes(proof.id))) return true;
-  if (
-    row.conditionId !== undefined &&
-    proof.scopeItem !== undefined &&
-    proof.scopeItem !== null
-  )
-    return proof.scopeItem === row.conditionId;
-  const served = plain(proof.requirement);
-  return [row.text, ...row.requirements.map((r) => r.requirement)].some(
-    (text) => plain(text) === served,
+  row: Pick<RowBasis, "text" | "conditionId"> | RowBasis | undefined,
+) =>
+  row !== undefined &&
+  (proof.scopeItem == null
+    ? proof.requirement === row.text
+    : proof.scopeItem === row.conditionId);
+
+/** Requirements placed on this file apply through the row's words or a record that serves it. */
+export const requirementsForRow = (
+  row: Pick<RowBasis, "text" | "conditionId">,
+  requirements: RowBasis["requirements"],
+  lookup: (
+    id: string,
+  ) => Pick<RowProof, "id" | "requirement" | "scopeItem"> | undefined,
+) =>
+  requirements.filter(
+    (r) =>
+      Checkpoints.namesCondition(r, row) ||
+      r.proof.some((id) => {
+        const proof = lookup(id);
+        return proof !== undefined && servesRow(proof, row);
+      }),
   );
+
+/** Order for combining independent checks, from least to most support. */
+export const PROOF_WEAKEST = [
+  "missing",
+  "out-of-date",
+  "conflicting",
+  "thin",
+  "proven",
+] as const;
+
+/** A later observation may replace a stale candidate, never a record an assessment still relies on. */
+const rowChecks = (row: RowBasis, proofs: ReadonlyMap<string, RowProof>) => {
+  const served = new Map(
+    [...proofs].filter(([, proof]) => servesRow(proof, row)),
+  );
+  const current = [...served.keys()].filter(
+    (id) => served.get(id)?.currency === "current",
+  );
+  const checks: RequirementProof[] = row.requirements.map((r) => ({
+    kinds: r.kinds,
+    proof: r.proof.filter((id) => served.has(id)),
+    agree: r.agree ?? null,
+    testable: r.testable ?? true,
+    untested: r.untested ?? "",
+  }));
+  if (checks.length === 0)
+    checks.push({
+      proof: current.length > 0 ? current : [...served.keys()],
+      kinds: [],
+      agree: null,
+      testable: true,
+      untested: "",
+    });
+  return { checks, served };
 };
 
-/**
- * Why a row cannot read `met` on the proof records it cites, or undefined when it can: two or more
- * kinds of proof in records current for this file, every one serving the row, covering every kind
- * its requirements name, and no stale record among them. A code reading or a test's existence never
- * makes a row met. The words go back to the reading in a repair turn.
- */
+/** Each requirement stands on its own records, including when a claim cites only some of them. */
+const support = (
+  checks: ReadonlyArray<RequirementProof>,
+  proofs: ReadonlyMap<string, NamedProof>,
+) => {
+  const reasons = checks.map((r) => checkRequirement(r, recordsOf(r, proofs)));
+  const weakest = reasons.reduce((a, b) =>
+    PROOF_WEAKEST.indexOf(a.state) <= PROOF_WEAKEST.indexOf(b.state) ? a : b,
+  );
+  return { weakest, eligible: reasons.every(Checkpoints.canVerify) };
+};
+
+export const rowProofState = (
+  row: RowBasis,
+  proofs: ReadonlyMap<string, RowProof>,
+  cited?: ReadonlyArray<string>,
+  listingTruncated = false,
+  observation?: {
+    readonly agree: boolean | null;
+    readonly credited: ReadonlyArray<string>;
+  },
+) => {
+  const { checks, served } = rowChecks(row, proofs);
+  // Later placement can add a stricter check. A keep cannot clear a recorded disagreement.
+  const resolved =
+    observation?.agree != null &&
+    sufficient(checks, served, observation.credited)
+      ? checks.map((r) =>
+          r.agree === false ? r : { ...r, agree: observation.agree },
+        )
+      : checks;
+  const { weakest: reason } = support(resolved, served);
+  // Verify reads every observation Lane cited, including ones an assessment did not rely on.
+  const proofIds = [
+    ...new Set([
+      ...checks.flatMap((r) => r.proof),
+      ...(cited ?? []).filter((id) => served.has(id)),
+    ]),
+  ].sort();
+  return {
+    row: row.row,
+    state: reason.state,
+    proofIds,
+    proofNote: Checkpoints.stateNote(reason, listingTruncated),
+    available: served.size > 0,
+    ...(cited === undefined
+      ? {}
+      : {
+          support: {
+            checks,
+            records: proofs,
+            condition: { text: row.text, conditionId: row.conditionId },
+          },
+        }),
+  };
+};
+
+/** Whether Verify saw enough current kinds for every check. An observed disagreement
+ * can refute the claim without making the same records insufficient to judge it. */
+export const sufficient = (
+  checks: ReadonlyArray<RequirementProof>,
+  proofs: ReadonlyMap<string, NamedProof>,
+  ids: ReadonlyArray<string>,
+) =>
+  checks.every((check) =>
+    Checkpoints.canVerify(
+      checkRequirement(
+        { ...check, agree: null },
+        recordsOf(check, proofs, ids),
+      ),
+    ),
+  );
+
+/** A repair turn names only facts in the reading, never an Assess answer or proof state. */
 export const metProblem = (
   criterion: { readonly row: string; readonly cites: ReadonlyArray<string> },
   row: RowBasis | undefined,
@@ -166,62 +299,25 @@ export const metProblem = (
     const proof = proofs.get(id);
     return proof === undefined ? [] : [proof];
   });
-  const current = cited.filter((proof) => proof.currency === "current");
-  const kinds = [...new Set(current.map((proof) => proof.kind as string))];
-  const stale = cited.filter((proof) => proof.currency !== "current");
   const elsewhere = cited.filter((proof) => !servesRow(proof, row));
   if (elsewhere.length > 0)
-    return `${criterion.row} cites ${elsewhere.map((p) => p.id).join(", ")}, which serve${elsewhere.length === 1 ? "s" : ""} another requirement (${elsewhere.map((p) => `"${p.requirement.slice(0, 80)}"`).join("; ")}); a row is met only on proof that serves it. The records that serve ${criterion.row} are ${servingIds(row, proofs).join(", ") || "none"}`;
+    return `${criterion.row} cites ${elsewhere.map((p) => p.id).join(", ")}, which serve${elsewhere.length === 1 ? "s" : ""} another requirement. A row is met only on proof that serves it`;
+  const stale = cited.filter((proof) => proof.currency !== "current");
   if (stale.length > 0)
     return `${criterion.row} cites ${stale.map((p) => p.id).join(", ")}, not current for this file (${stale.map((p) => p.currency ?? "unknown").join("; ")}); stale proof leaves a row at no-evidence`;
-  if (kinds.length < 2)
-    return `${criterion.row} is met only on two or more kinds of proof, current for this file, that agree; it cites ${kinds.length === 0 ? "none" : `only ${kinds[0]}`}. Mark it no-evidence, or not-met only if a defect comment tied to this row shows the failure`;
-  const applicable = [...new Set(row?.requirements.flatMap((r) => r.kinds))];
-  const absent = applicable.filter((kind) => !kinds.includes(kind));
-  if (absent.length > 0)
-    return `${criterion.row}'s requirements name ${absent.join(", ")} proof, which it does not cite current; mark it no-evidence unless that kind is recorded`;
-  return undefined;
-};
-
-const servingIds = (
-  row: RowBasis | undefined,
-  proofs: ReadonlyMap<string, RowProof>,
-) =>
-  [...proofs.values()]
-    .filter((proof) => servesRow(proof, row))
-    .map((proof) => proof.id)
-    .sort();
-
-/**
- * A row's proof state from the records that serve it, by the rule `metProblem` holds a met row to:
- * Missing with none; Out of date when none of them is current for the file; otherwise, from the
- * current ones alone, Proven when citing them would let the row read met and Thin when not, as with
- * one kind alone. A record that went stale when the file changed does not weaken proof recorded
- * after the change for the same row. `proofIds` lists the records the state rests on: the current
- * ones when any serve the row, else the stale ones. It says what is recorded for the row, never
- * whether the change meets it.
- */
-export const rowProofState = (
-  row: RowBasis,
-  proofs: ReadonlyMap<string, RowProof>,
-): {
-  readonly state: Extract<
-    CheckpointState,
-    "missing" | "out-of-date" | "thin" | "proven"
-  >;
-  readonly proofIds: ReadonlyArray<string>;
-} => {
-  const proofIds = servingIds(row, proofs);
-  if (proofIds.length === 0) return { state: "missing", proofIds };
-  const current = proofIds.filter(
-    (id) => proofs.get(id)?.currency === "current",
+  if (row === undefined || cited.length !== criterion.cites.length)
+    return `${criterion.row} cites proof not listed for this file`;
+  const { checks, served } = rowChecks(row, proofs);
+  const { weakest: reason, eligible } = support(
+    checks,
+    new Map(cited.map((proof) => [proof.id, proof])),
   );
-  if (current.length === 0) return { state: "out-of-date", proofIds };
-  return {
-    state:
-      metProblem({ row: row.row, cites: current }, row, proofs) === undefined
-        ? "proven"
-        : "thin",
-    proofIds: current,
-  };
+  if (eligible && support(checks, served).eligible) return undefined;
+  if (
+    row.requirements.length === 0 &&
+    (reason.state === "missing" ||
+      (reason.state === "thin" && reason.why === "one-kind"))
+  )
+    return `${criterion.row} needs two or more kinds of proof current for this file to check; it cites ${reason.state === "missing" ? "none" : `only ${reason.kinds[0]}`}. Mark it no-evidence, or not-met only if a defect comment tied to this row shows the failure`;
+  return `${criterion.row} needs citations of every applicable kind current for this file, including a test run where the behaviour can be tested. Cite these for Verify or mark it no-evidence`;
 };

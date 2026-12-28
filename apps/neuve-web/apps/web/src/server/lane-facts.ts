@@ -32,6 +32,8 @@ export interface DeskBatch extends Omit<PublishedPackets.PacketBatch, "units"> {
   readonly units: ReadonlyArray<DeskUnit>
   /** A `packet.published@2` batch's own gaps, frozen with it. */
   readonly gaps?: PublishedPackets.ReadBatch["gaps"]
+  /** The run and publication a `packet.published@2` batch is from. */
+  readonly publishedBy?: PublishedPackets.ReadBatch["publishedBy"]
 }
 
 /** A new-shape section: its identity, lines and judgement, joined by key. */

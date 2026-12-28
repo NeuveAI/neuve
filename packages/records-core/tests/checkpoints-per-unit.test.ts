@@ -5,8 +5,7 @@
 // in one unit, one class across units with and without anchors, a requirement no section ties to a
 // line, and requirements that look alike but differ in what identifies them. Identity is easy to
 // get wrong both ways: merging what differs hides a requirement, keeping copies multiplies it.
-// An Assess class can also span batches (reading groups follow directories, not Map groups), so
-// placement is read over the whole packet, and merged copies must not hide a disagreement.
+// Older Assess classes can span batches. Independent batches place their own checkpoints.
 import { afterAll, expect, test } from "bun:test";
 import { Effect } from "effect";
 import type { AssessedSection } from "@neuve/records-schema";
@@ -199,6 +198,43 @@ test("requirements that differ only in cites, kinds or proof stay apart; whitesp
   ]);
 });
 
+// Exact conditions must survive normalization. Shared historical assessments and ordinary copies
+// still fold spelling variants, and genuine copies of one condition still fold strictly.
+test("exact stated requirements keep their own identity alongside ordinary and historical copies", () => {
+  const conditions = [
+    { conditionId: "a", text: "Print Ada" },
+    { conditionId: "b", text: "Print ADA" },
+    { conditionId: "c", text: "Print  Ada" },
+  ];
+  const own = lines("src/a.ts", 1, 3);
+  const held = section("s", own, [
+    ...conditions.map(({ text }) => requirement(text, [own])),
+    requirement("Print ADA", [own], { agree: false }),
+    requirement("Name the user", [own]),
+    requirement("  NAME  the USER ", [own], { agree: false }),
+  ]);
+  const placed = Checkpoints.placeRequirements([
+    [held],
+    [{ ...held, checkpointBatch: "new", conditions }],
+  ]);
+  expect(
+    placed.map((unit) =>
+      unit.map(({ requirement: r }) => [r.requirement, r.agree]),
+    ),
+  ).toEqual([
+    [
+      ["Print Ada", false],
+      ["Name the user", false],
+    ],
+    [
+      ["Print Ada", true],
+      ["Print ADA", false],
+      ["Print  Ada", true],
+      ["Name the user", false],
+    ],
+  ]);
+});
+
 /** Stores a new-shape review whose one Assess class spans both batches, and reads its packet. */
 const spanning = async () => {
   const fixture = newShapeReview({ spans: true });
@@ -251,6 +287,39 @@ test("a requirement no section ties to a line, held across two batches, is one c
   expect(held).toEqual([[large.local, fixture.sectionKeys.k1, []]]);
   expect(small.checkpoints).toEqual([]);
 });
+
+// An anchor, a disagreement or a test exemption in one assessment cannot change another's checks.
+test.each(["a", "b"])(
+  "a later assessment leaves the first batch’s checkpoints in %s intact",
+  (first) => {
+    const second = first === "a" ? "b" : "a";
+    const assessed = (path: string, disputed: boolean) => {
+      const own = lines(path, 1, 2);
+      return {
+        ...section(path, own, [
+          requirement(TEXTS[0]!, [], {
+            agree: !disputed,
+            testable: disputed,
+            untested: disputed ? "" : "Inspect manually.",
+          }),
+          requirement(TEXTS[1]!, disputed ? [own] : []),
+        ]),
+        checkpointBatch: path,
+      };
+    };
+    const one = [assessed(first, false)];
+    const [before] = Checkpoints.placeRequirements([one]);
+    const [after, next] = Checkpoints.placeRequirements([
+      one,
+      [assessed(second, true)],
+    ]);
+    expect(after).toEqual(before);
+    expect(next).toMatchObject([
+      { requirement: { agree: false, testable: true } },
+      { anchors: [lines(second, 1, 2)] },
+    ]);
+  },
+);
 
 test("within one unit, a checkpoint sits under the first section that ties it to lines", async () => {
   const text = TEXTS[3]!;

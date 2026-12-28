@@ -258,9 +258,11 @@ export const reviewStages = (services: StageServices): ReviewStages => {
           sources: input.sources,
           strongestStratum: input.strongestStratum,
           reason: input.reason,
-          disclosures: proofListingGap
-            ? [...input.disclosures, proofListingGap]
-            : input.disclosures,
+          disclosures:
+            proofListingGap &&
+            !input.disclosures.some((gap) => gap.kind === proofListingGap.kind)
+              ? [...input.disclosures, proofListingGap]
+              : input.disclosures,
         }),
         signal,
       );

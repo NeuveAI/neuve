@@ -1,9 +1,10 @@
 import { z } from "zod";
-import { ProofKind } from "@neuve/records-schema";
+import { ProofKind, type CheckpointState } from "@neuve/records-schema";
 import { MAX_ROWS, overlaps } from "../disposition.ts";
 import {
   metProblem,
   rowProofState,
+  type RequirementProof,
   type RowBasis,
   type RowProof,
 } from "../proof-state.ts";
@@ -116,16 +117,16 @@ export const LIST_CEILING = 64;
 /** The ceiling of the two lists that may hold several entries per section: comments and unsure notes. */
 export const LONG_LIST_CEILING = 256;
 
-export const ASSESS_ANSWER_VERSION = 6;
+export const ASSESS_ANSWER_VERSION = 8;
 export const LANE_REVIEW_ANSWER_VERSION = 6;
 /**
  * The answer forms of scope and tests (`AssessTestedAnswer`, `LaneReviewScopedAnswer`), in the key
  * of the two readings' steps only when scope and tests is set. Each takes a number no form has
  * used, and the base forms' next versions skip these numbers, so a version never names two forms.
- * Assess 7 is Assess 6 with `testedBy` beside each requirement's `testable` and `untested`. Lane
+ * Assess 9 is Assess 8 with `testedBy` beside each requirement's `testable` and `untested`. Lane
  * review 8 is Lane review 6 with `notAsked`, and its claims carry evidence anchors for Verify.
  */
-export const ASSESS_TESTED_ANSWER_VERSION = 7;
+export const ASSESS_TESTED_ANSWER_VERSION = 9;
 export const LANE_REVIEW_SCOPED_ANSWER_VERSION = 8;
 
 /**
@@ -202,7 +203,6 @@ const Requirement = z.strictObject({
   testable: z.boolean(),
   untested: z.string().meta({ maxLength: ANSWER_BOUNDS.untestedText }),
   proof: list(Cite, ANSWER_BOUNDS.proof),
-  agree: z.boolean(),
 });
 
 /**
@@ -221,7 +221,6 @@ const TestedRequirement = z.strictObject({
   untested: z.string().meta({ maxLength: ANSWER_BOUNDS.untestedText }),
   testedBy: AssessCites,
   proof: list(Cite, ANSWER_BOUNDS.proof),
-  agree: z.boolean(),
 });
 
 /**
@@ -230,7 +229,11 @@ const TestedRequirement = z.strictObject({
  */
 const StoredRequirement = z.strictObject({
   ...Requirement.shape,
+  /** Only earlier Assess answers judged agreement from the listing. */
+  agree: z.boolean().optional(),
   testedBy: AssessCites.optional(),
+  /** Original wording when code clipped `t`. Only storage can supply this digest. */
+  wordingDigest: z.string().optional(),
 });
 
 /** The Assess answer's schema over the effects its impact entries may give. */
@@ -1292,7 +1295,7 @@ function repairParsed(
       requirements: requirementsOf(answer).map((r) => ({
         ...r,
         t: clip(r.t, B.requirementText),
-        untested: clip(r.untested, B.untestedText),
+        untested: clip(r.untested.trim(), B.untestedText),
         cites: known(index, r.cites),
         proof: r.proof.filter((id) => proofs.has(id)),
         // The tested form only: a cite that is not a shown test row is dropped.
@@ -1358,10 +1361,12 @@ export interface AssessJudgement {
     readonly level: "easy" | "hard";
     readonly requirements: ReadonlyArray<{
       readonly requirement: string;
+      /** Only when clipped: the condition the original words matched, or null for no match. */
+      readonly clippedConditionId?: string | null;
       readonly cites: ReadonlyArray<string>;
       readonly proof: ReadonlyArray<string>;
       readonly kinds: ReadonlyArray<RowProof["kind"]>;
-      readonly agree: boolean;
+      readonly agree: boolean | null;
       readonly testable: boolean;
       readonly untested: string;
       /** The cited lines that fall on this section's owned lines; none anchors it to the section. */
@@ -1438,6 +1443,7 @@ const anchorsOf = (
 export const assessExpand = (
   raw: unknown,
   index: ReadingIndex,
+  clippedConditions?: ReadonlyMap<number, string | null>,
 ): ReadonlyArray<{
   readonly section: number;
   readonly key: string;
@@ -1482,12 +1488,14 @@ export const assessExpand = (
         level: easy ? "easy" : "hard",
         requirements: requirements.map((i) => {
           const r = requirementsOf(answer)[i]!;
+          const clippedConditionId = clippedConditions?.get(i);
           return {
             requirement: r.t,
+            ...(clippedConditionId === undefined ? {} : { clippedConditionId }),
             cites: stableOf(index, r.cites),
             proof: [...new Set(r.proof)],
             kinds: [...new Set(r.kinds)],
-            agree: r.agree,
+            agree: r.agree ?? null,
             testable: r.testable,
             untested: r.untested,
             anchors: anchorsOf(r.cites, section, index),
@@ -1565,16 +1573,18 @@ const fallsIn = (
 /** The proof records a file's rows may cite, with their currency for that file. */
 const fileProofs = (index: ReadingIndex, path: string) =>
   new Map<string, RowProof>(
-    index.proofs.map((proof) => [
-      proof.id,
-      {
-        id: proof.id,
-        kind: proof.kind,
-        requirement: proof.requirement,
-        scopeItem: proof.scopeItem,
-        currency: proof.currency[path],
-      },
-    ]),
+    index.proofs
+      .filter((proof) => proof.currency[path] !== undefined)
+      .map((proof) => [
+        proof.id,
+        {
+          id: proof.id,
+          kind: proof.kind,
+          requirement: proof.requirement,
+          scopeItem: proof.scopeItem,
+          currency: proof.currency[path],
+        },
+      ]),
   );
 
 const proofCites = (index: ReadingIndex, cites: ReadonlyArray<string>) =>
@@ -2212,8 +2222,15 @@ export interface LaneReviewJudgement {
   readonly rowProofs?:
     | ReadonlyArray<{
         readonly row: string;
-        readonly state: "out-of-date" | "thin" | "proven";
+        readonly state: CheckpointState;
         readonly proofIds: ReadonlyArray<string>;
+        readonly proofNote?: string;
+        /** The inputs needed to recheck a met claim against inspected contents alone. */
+        readonly support?: {
+          readonly condition: Pick<RowBasis, "text" | "conditionId">;
+          readonly checks: ReadonlyArray<RequirementProof>;
+          readonly records: ReadonlyMap<string, RowProof>;
+        };
       }>
     | undefined;
   /** Why the reading was unsure of this section, where it said. */
@@ -2239,6 +2256,7 @@ const VERDICTS = {
 export const laneReviewExpand = (
   raw: unknown,
   index: ReadingIndex,
+  listingTruncated = false,
 ): ReadonlyArray<{
   readonly section: number;
   readonly key: string;
@@ -2273,6 +2291,7 @@ export const laneReviewExpand = (
     const section = sections.get(s)!;
     const path = files.get(section.file)?.path ?? "";
     const entry = answer.files.find((file) => file.f === section.file);
+    const records = fileProofs(index, path);
     return [
       {
         section: s,
@@ -2303,17 +2322,18 @@ export const laneReviewExpand = (
             cites: stableOf(index, row.cites),
             reading: row.reading,
           })),
-          fileProofs: index.proofs.filter(
-            (proof) => proof.currency[path] !== undefined,
-          ).length,
+          fileProofs: records.size,
           rowProofs: (files.get(section.file)?.rows ?? []).flatMap((row) => {
-            const { state, proofIds } = rowProofState(
-              row,
-              fileProofs(index, path),
+            const met = entry?.rows?.find(
+              (answer) => answer.row === row.row && answer.status === "met",
             );
-            return state === "missing"
-              ? []
-              : [{ row: row.row, state, proofIds }];
+            const { available, ...check } = rowProofState(
+              row,
+              records,
+              met?.cites,
+              listingTruncated,
+            );
+            return available ? [check] : [];
           }),
           unsure: answer.unsure
             .filter((entry) => entry.s === s)

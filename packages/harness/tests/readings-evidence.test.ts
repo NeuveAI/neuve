@@ -90,7 +90,13 @@ import {
 } from "../src/relations.ts";
 import type { LaneReviewJudgement } from "../src/readings/answers.ts";
 import { VERIFY_INPUT_CHARS } from "../src/verify.ts";
-import { claimKey, claimVerifyStep, metClaim } from "../src/readings/claims.ts";
+import {
+  claimKey,
+  claimVerifyStep,
+  metClaim,
+  metEvidence,
+} from "../src/readings/claims.ts";
+import { zeroUsage } from "../src/route.ts";
 import { codeGaps } from "../src/readings/decide.ts";
 import {
   EVIDENCE_RECIPE,
@@ -3158,9 +3164,11 @@ test("a met claim shares its check only for the same file, row, reading and cite
   );
 });
 
-// The first large log must leave an excerpt of every other record inside Verify's input.
-test("a met check bounds each artefact and shows where it was cut", () => {
-  const cites = ["log", "test"];
+const metCheck = (
+  cites: string[],
+  excerpts: ReadonlyArray<Effect.Success<ReturnType<typeof metEvidence>>>,
+  condition = "Count all items.",
+) => {
   const met = metClaim(
     "count.ts",
     { row: "D1", status: "met", cites },
@@ -3168,17 +3176,85 @@ test("a met check bounds each artefact and shows where it was cut", () => {
       rowProofs: [{ row: "D1", state: "proven", proofIds: cites }],
     },
   );
-  const step = claimVerifyStep({
+  return claimVerifyStep({
     key: met.key,
     section: "count",
     met,
-    condition: "Count all items.",
-    excerpts: met.proofIds.map((id) => ({
-      heading: id + "\n",
-      text: id + " observed " + "x".repeat(VERIFY_INPUT_CHARS),
-    })),
+    condition,
+    excerpts,
     turnLimit: 1,
   });
+};
+
+const metResult = (
+  step: ReturnType<typeof metCheck>,
+  backstop = false,
+  results: string[] = [],
+) =>
+  step.schema.parse(
+    step.compose({
+      agent: step.spec.agent,
+      stage: "verify",
+      status: backstop ? "backstop" : "submitted",
+      output: backstop ? step.spec.backstop() : { decision: "keep", results },
+      endedBy: backstop ? "turn-limit" : "submit",
+      turnsUsed: 1,
+      turnLimit: 1,
+      finalGeneration: false,
+      usage: zeroUsage,
+      costUsd: null,
+      resumedTurns: 0,
+      restarted: false,
+      modelCalls: 1,
+    }),
+  );
+
+// A claimed result can occur in an assertion, in a different artefact, or past a cut.
+// Only the matching complete body can contribute proof, even when Verify says keep.
+test("a met check credits exact results in the corresponding inspected artefact only", () => {
+  const ids = ["test", "log"];
+  const results = ["PASS counts all items", "returned 2"];
+  const step = metCheck(
+    ids,
+    ids.map((proofId, i) => ({
+      heading: "Recorder says returned 3\n",
+      text: `run\n${results[i]}\n`,
+      inspection: { proofId, status: "inspected" as const },
+    })),
+  );
+  const checked = (...excerpts: string[]) => metResult(step, false, excerpts);
+  expect(checked(...results).observed).toEqual(ids);
+  expect(checked(...results.toReversed()).observed).toEqual([]);
+  expect(checked(results[0]!).observed).toEqual([]);
+  expect(checked(results[0]!, "returned 3").observed).toEqual(["test"]);
+  expect(checked(" ", "").observed).toEqual([]);
+  expect(checked("", "returned 4").inspections).toEqual(
+    ids.map((proofId) => ({ proofId, status: "inspected" })),
+  );
+  expect(JSON.stringify(checked(...results))).not.toContain(results[0]!);
+  expect(
+    step.spec.submit.schema.safeParse({
+      decision: "keep",
+      reason: "The log passed.",
+    }).success,
+  ).toBe(false);
+  expect(
+    step.spec.submit.schema.safeParse({
+      decision: "keep",
+      results: ["x".repeat(121)],
+    }).success,
+  ).toBe(false);
+});
+
+// The first large log must leave an excerpt of every other record inside Verify's input.
+test("a met check bounds each artefact and shows where it was cut", () => {
+  const cites = ["log", "test"];
+  const excerpts = cites.map((proofId) => ({
+    heading: proofId + "\n",
+    text: proofId + " observed " + "x".repeat(VERIFY_INPUT_CHARS),
+    inspection: { proofId, status: "inspected" as const },
+  }));
+  const step = metCheck(cites, excerpts);
   const { task } = step.spec;
   expect(step.opVersion).toBe(2);
   expect(step.spec.tools).toEqual([]);
@@ -3186,6 +3262,116 @@ test("a met check bounds each artefact and shows where it was cut", () => {
   expect(task).toContain("log observed");
   expect(task).toContain("test observed");
   expect(task.match(/\[context truncated\]/g)).toHaveLength(2);
+  expect(
+    metResult(step, false, ["log observed", "test observed"]).observed,
+  ).toEqual([]);
+  expect(metResult(step).inspections).toEqual(
+    cites.map((proofId) => ({ proofId, status: "truncated" })),
+  );
+  // The condition itself can exhaust the allowance. Even a tiny log cannot prove a cut claim.
+  const oversized = metCheck(
+    cites,
+    excerpts.map((e) => ({ ...e, text: "ok\n" })),
+    "x".repeat(VERIFY_INPUT_CHARS),
+  );
+  expect(oversized.spec.task.length).toBeLessThanOrEqual(VERIFY_INPUT_CHARS);
+  expect(oversized.spec.task).toContain("[evidence truncated]");
+  expect(oversized.spec.task).not.toContain("ok\n");
+  expect(metResult(oversized).inspections).toEqual(metResult(step).inspections);
+});
+
+// A model can keep a recorder's claim even when none of the underlying bytes reached it.
+test("Verify separates recorder claims from masked text and discloses why other artefacts were not inspected", async () => {
+  const { ctx } = (await reviewWorld()).runOf();
+  const blobs = Context.get(ctx.records, Blobs.BlobStore);
+  const proof = async (
+    id: string,
+    value: string | Uint8Array,
+    kind: "log" | "test-run" | "screenshot" | "video" = "log",
+    mediaType = "text/plain; charset=utf-8",
+  ) => {
+    const bytes =
+      typeof value === "string" ? new TextEncoder().encode(value) : value;
+    const { blob } = await Effect.runPromise(
+      blobs.put({ bytes, mediaType, retention: "raw-capture" }),
+    );
+    return {
+      id,
+      kind,
+      claim: "Count is three.",
+      requirement: { text: "Count all items.", scopeItem: null },
+      artefact: { ...blob, bytes: bytes.length, mediaType },
+    };
+  };
+  const pruned = await proof("pruned", "old output");
+  await Effect.runPromise(
+    blobs.prune({ cutoff: "2999-01-01T00:00:00Z", limit: 1 }),
+  );
+  const screen = await proof(
+    "screen",
+    "private pixels",
+    "screenshot",
+    "image/png",
+  );
+  const records = [
+    await proof("test", "Counted 3 for example@company.com", "test-run"),
+    screen,
+    await proof("video", "private pixels", "video", "video/mp4"),
+    pruned,
+    {
+      ...pruned,
+      id: "missing",
+      artefact: { ...pruned.artefact, hash: "0".repeat(64) },
+    },
+    await proof("invalid", new Uint8Array([0x61, 0xff])),
+    await proof("binary", "secret\0bytes"),
+    await proof("blank", "  \n"),
+    await proof("json", '{"secret":', "log", "application/json"),
+    await proof("lines", '{"count":3}\nsecret', "log", "application/x-ndjson"),
+    // Masking shrinks this prefix beneath the prompt limit, but the byte cut still matters.
+    await proof("large", "sk-" + "x".repeat(VERIFY_INPUT_CHARS * 4)),
+  ];
+  const cites = [...records.map((p) => p.id), "unlisted"].sort();
+  const excerpts = await Effect.runPromise(
+    Effect.forEach(cites, (id) => metEvidence(id, records)).pipe(
+      Effect.provideService(Blobs.BlobStore, {
+        ...blobs,
+        get: (hash) => {
+          expect(hash).not.toBe(screen.artefact.hash);
+          return blobs.get(hash);
+        },
+      }),
+    ),
+  );
+  const step = metCheck(cites, excerpts);
+  expect(step.spec.task.length).toBeLessThanOrEqual(VERIFY_INPUT_CHARS);
+  expect(step.spec.task).toContain('"recorderClaim":"Count is three."');
+  expect(step.spec.task).toContain("Counted 3 for <email>");
+  expect(step.spec.task).toContain("sk-<masked>\n[context truncated]");
+  expect(step.spec.task).not.toContain("example@company.com");
+  expect(step.spec.task).not.toContain("private pixels");
+  expect(step.spec.task).not.toContain("secret");
+  expect(step.spec.task).not.toContain("old output");
+  expect(step.spec.task).not.toContain("\ufffd");
+  const stored = metResult(step);
+  expect(stored.decision).toBe("keep");
+  expect(stored.inspections).toEqual([
+    { proofId: "binary", status: "unreadable" },
+    { proofId: "blank", status: "unreadable" },
+    { proofId: "invalid", status: "unreadable" },
+    { proofId: "json", status: "unreadable" },
+    { proofId: "large", status: "truncated" },
+    { proofId: "lines", status: "unreadable" },
+    { proofId: "missing", status: "missing" },
+    { proofId: "pruned", status: "pruned" },
+    { proofId: "screen", status: "unsupported" },
+    { proofId: "test", status: "inspected" },
+    { proofId: "unlisted", status: "missing" },
+    { proofId: "video", status: "unsupported" },
+  ]);
+  expect(metResult(step, true).inspections).toBeUndefined();
+  const { inspections, observed, characters, ...historical } = stored;
+  expect(step.schema.parse(historical)).toEqual(historical);
 });
 
 // Reason: stored answers must be shared exactly when the question is the same.
@@ -3292,7 +3478,7 @@ test("equal reading evidence shares step keys across runs, and changed evidence 
   expect(keyOf(mixedReview)).not.toBe(PARENT.review);
   // Restoring the parent's prompt, budget and stored inputs recovers the pins.
   for (const [step, parent, back] of [
-    [mixedAssess, PARENT.assess, { opVersion: 6, turnLimit: 2 }],
+    [mixedAssess, PARENT.assess, { opVersion: 6, turnLimit: 2, answer: 6 }],
     [mixedReview, PARENT.review, { opVersion: 5, turnLimit: 3, answer: 4 }],
   ] as const)
     expect(
@@ -3304,7 +3490,7 @@ test("equal reading evidence shares step keys across runs, and changed evidence 
           ...withoutOffered(step).inputs,
           recipe: "neuve-reading-v3",
           stored: 2,
-          ...("answer" in back ? { answer: back.answer } : {}),
+          answer: back.answer,
         },
       }),
     ).toBe(parent);

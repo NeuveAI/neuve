@@ -11,6 +11,7 @@ import type {
 } from "@earendil-works/pi-durable";
 import {
   Computations,
+  PublishedPackets,
   canonicalJson,
   sha256Hex,
   ulidTime,
@@ -33,7 +34,7 @@ import { type Move, type RecordedEntry } from "../lane-rule.ts";
 import type { RangeManifest } from "../manifest.ts";
 import type { RunLogRecord } from "../run-log.ts";
 import { storedOutput, withRecords, type StageRecord } from "../pipeline.ts";
-import type { NamedProof } from "../proof-state.ts";
+import { servesRow, type RowProof } from "../proof-state.ts";
 import { MAP_LOCKFILES, ReviewMap, buildMapManifest } from "../review-map.ts";
 import { SECTION_IDENTITY_RECIPE } from "../section-identity.ts";
 import {
@@ -1333,6 +1334,13 @@ export const readingsPort = (
     const frame = await run(storedOutput(ctx, input.frameKey, Frame), signal);
     const recorded = await run(cycleConditions(ctx), signal);
     const conditionIds = conditionIdsOf(frame, recorded);
+    const listing =
+      input.proofListingGap === undefined && input.readings.length > 0
+        ? await listedProofs(ctx, run, signal)
+        : undefined;
+    const proofListingGap = input.proofListingGap ?? listing?.gap;
+    const listingTruncated =
+      PublishedPackets.proofListingIssue(proofListingGap?.kind) === "truncated";
     const hunks = new Map(manifest.hunks.map((hunk) => [hunk.hunkId, hunk]));
     const sectionByKey = new Map(plan.sections.map((s) => [s.key, s]));
     const ended = new Map(input.readings.map((r) => [r.name, r.outcome]));
@@ -1369,7 +1377,7 @@ export const readingsPort = (
         claims: [],
         steps: { assess: null, review: null },
       });
-    const proofs = new Map<string, Map<string, NamedProof>>();
+    const proofs = new Map<string, Map<string, RowProof>>();
     const stages: Array<StageRecord> = [];
     const stepKeys: Array<string> = [];
     const verifyKeys: Array<string> = [];
@@ -1630,15 +1638,20 @@ export const readingsPort = (
             const stored = await read(key, AssessStored);
             if (stored === undefined) continue;
             producers.set(key, stored.by);
-            for (const proof of stored.listed.proofs)
+            for (const proof of stored.listed.proofs) {
+              const conditionId = recorded.conditions.find((row) =>
+                servesRow(proof, row),
+              )?.conditionId;
               for (const [path, currency] of Object.entries(proof.currency)) {
                 const byId = proofs.get(path) ?? new Map();
-                byId.set(proof.id, { kind: proof.kind, currency });
+                byId.set(proof.id, { ...proof, currency, conditionId });
                 proofs.set(path, byId);
               }
+            }
             for (const { key: section, outcome: judged } of assessOutcomes(
               stored,
               plan,
+              recorded.conditions,
             ))
               if (judged.judged) set(section, "assess", judged, key);
           } else {
@@ -1648,6 +1661,7 @@ export const readingsPort = (
             for (const { key: section, outcome: judged } of laneReviewOutcomes(
               stored,
               plan,
+              listingTruncated,
             ))
               if (judged.judged) {
                 set(section, "review", judged, key);
@@ -1667,6 +1681,9 @@ export const readingsPort = (
           {
             readonly verify: Claim["verify"];
             readonly verifyKey: string | null;
+            readonly inspections: ClaimStored["inspections"];
+            readonly conflict: boolean;
+            readonly observed: ClaimStored["observed"];
           }
         >();
         for (const claim of result.claims) {
@@ -1687,6 +1704,12 @@ export const readingsPort = (
                       : undefined,
                   ),
             verifyKey: claim.verifyKey,
+            conflict: stored?.claim === claim.key && stored.conflict === true,
+            observed: stored?.claim === claim.key ? stored.observed : undefined,
+            inspections:
+              stored?.claim === claim.key && claim.reached !== false
+                ? stored.inspections
+                : undefined,
           });
         }
         for (const section of group.keys) {
@@ -1705,7 +1728,14 @@ export const readingsPort = (
               id,
               source: "lane-review",
               verify: check.verify,
+              ...(check.inspections === undefined
+                ? {}
+                : { inspections: check.inspections }),
               ...("answer" in claim ? { met: true as const } : {}),
+              ...(check.conflict ? { conflict: true as const } : {}),
+              ...(check.observed === undefined
+                ? {}
+                : { observed: check.observed }),
             });
           }
         }
@@ -1750,12 +1780,13 @@ export const readingsPort = (
             characters:
               stored === undefined
                 ? null
-                : "characters" in stored
-                  ? stored.characters
-                  : JSON.stringify({
+                : "decision" in stored
+                  ? (stored.characters ??
+                    JSON.stringify({
                       decision: stored.decision,
                       reason: stored.reason,
-                    }).length,
+                    }).length)
+                  : stored.characters,
             source: stored?.source ?? null,
             run: runOf(record.status),
             key: record.key ?? null,
@@ -1885,6 +1916,7 @@ export const readingsPort = (
       incoming,
       collected,
       proofs,
+      listingTruncated,
       carried: carried.from,
       // The Map's list and the plan's are made by the same code (`buildMapManifest`) from the same
       // manifest, so they agree; a Map stored by another build of that rule could still differ, and
@@ -1895,13 +1927,6 @@ export const readingsPort = (
       ...(input.last === true ? { capReached: true } : {}),
     });
     const entries = decidedAll.sections;
-    const listing =
-      input.proofListingGap === undefined && input.readings.length > 0
-        ? await listedProofs(ctx, run, signal)
-        : undefined;
-    const proofListingGap =
-      input.proofListingGap ??
-      (listing?._tag === "Failure" ? listing.failure : undefined);
     const settled = settledBatches({
       planKey,
       manifestKey: input.manifestKey,
@@ -1912,6 +1937,7 @@ export const readingsPort = (
       incoming,
       collected,
       proofs: proofIds,
+      proofRecords: proofs,
       proofListingGap,
       ...(dropped === false ? {} : { dropped: true }),
       ...(briefings === undefined ? {} : { briefings }),
@@ -1919,6 +1945,7 @@ export const readingsPort = (
       head: manifest.range.headOid,
       base: manifest.range.mergeBase,
       evidence: groupEvidence,
+      conditions: recorded.conditions,
       conditionIds,
       attached: attachedByPath(recorded),
     });
@@ -2383,7 +2410,10 @@ export const readingsPort = (
       // A dropped plan's one gap is the run's when it publishes per batch (`batches`; Link leaves
       // this out then); in the old packet, which no batch reached, it says no reading ran.
       disclosures: [
-        ...(proofListingGap === undefined ? [] : [proofListingGap]),
+        // A per-batch publication already has the listing disclosure in its run gaps.
+        ...(proofListingGap === undefined || input.proofListingGap !== undefined
+          ? []
+          : [proofListingGap]),
         ...(dropped !== false
           ? plan.sections.length + plan.unread.length === 0
             ? []
@@ -2494,6 +2524,13 @@ export const readingsPort = (
       groups,
       sections: decided.sections,
     });
+    const scope = await publicationScope(
+      ctx,
+      run,
+      input.frameKey,
+      plan.groups.length > 0,
+      signal,
+    );
     const settled = settledBatches({
       planKey,
       manifestKey: input.manifestKey,
@@ -2504,16 +2541,11 @@ export const readingsPort = (
       sections: decided.sections,
       collected: collectedNone,
       proofs: new Set(),
+      proofListingGap: scope.proofListingGap,
     });
     const nothingToRead = plan.sections.length + plan.unread.length === 0;
     return {
-      ...(await publicationScope(
-        ctx,
-        run,
-        input.frameKey,
-        plan.groups.length > 0,
-        signal,
-      )),
+      ...scope,
       // A reading the plan listed but no task was made for is waited on by no one: `settle` then
       // finds it failed, as `collect` does.
       batches: list.map((batch) => ({

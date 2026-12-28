@@ -295,7 +295,6 @@ const world = async (name: string, policy: Policy, wire?: Wire) => {
               testable: true,
               untested: "",
               proof: [],
-              agree: false,
             }))
           : [];
       return reply("submit_assess", {
@@ -515,13 +514,9 @@ const world = async (name: string, policy: Policy, wire?: Wire) => {
                 hunks,
                 structures: range.structures,
                 only,
-                assessed: await assessedOf(
-                  ctx,
-                  run,
-                  plan,
-                  hunks,
-                  p.assess ?? [],
-                ),
+                assessed: (
+                  await assessedOf(ctx, run, plan, hunks, p.assess ?? [])
+                ).assessed,
               }),
               goal: { goal: "Let callers count parsed items.", doneWhen: [] },
               tools: [],

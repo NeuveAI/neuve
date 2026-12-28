@@ -6,9 +6,12 @@ import { atomWithStorage, createJSONStorage } from "jotai/utils"
 import type {
   BriefingSegment,
   Checkpoint,
+  ClaimRejection,
   ExplainedText,
   LineRange,
   MarkerTone,
+  ProofUnlisted,
+  UnprovenState,
 } from "@workspace/ui/neuve/types"
 
 /**
@@ -295,11 +298,15 @@ export interface DeliveryCriterion {
   does: string
   evidence: Array<DeliveryEvidence>
   /**
-   * "missing" when the item's file has no proof record (no test run or
-   * static check is recorded). The status above stays the
-   * review's answer. Absent when proof is recorded, or on older rows.
+   * The item's proof state where it is short of Proven, by the rule that
+   * sets a checkpoint's. The status above stays the review's answer. Absent
+   * on older rows, and for Missing where the proof wasn't all listed.
    */
-  proofState?: "missing"
+  proofState?: UnprovenState
+  /** Records' reason for the state above. */
+  proofNote?: string
+  /** Why claims that the item is met did not stand, each reason once. */
+  rejections?: Array<ClaimRejection>
   /**
    * The agent's reading of whether the changed code, and any test it saw,
    * does what the item asks: plain words, and its own cited lines (which
@@ -381,6 +388,8 @@ export interface DeliveryPayload {
      * never infers it from the rows' statuses.
      */
     unlinked?: boolean
+    /** How the proof went unlisted; absent when Records listed all of it. */
+    proofUnlisted?: ProofUnlisted
     criteria: Array<DeliveryCriterion>
     /**
      * The unit's checkpoints that rest on no item above: implied by the
