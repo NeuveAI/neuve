@@ -107,17 +107,12 @@
    model picker and context-menu items, the command palette's chosen option and the composer's
    mention popup. Ace paints the row's descendants in the accent's foreground, so they inherit. */
 :root [data-slot$="-item"]:not([data-variant="destructive"])[data-highlighted],
-:root [role="option"].bg-accent.text-accent-foreground,
 :root [data-slot="popover-content"] button.bg-accent.text-accent-foreground {
 	background-color: var(--muted);
 	color: var(--foreground);
 
 	& * {
 		color: inherit;
-	}
-
-	& .text-accent-foreground\/70 {
-		color: var(--muted-foreground);
 	}
 }
 
