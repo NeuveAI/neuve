@@ -35,6 +35,7 @@ const canBind = await Effect.runPromise(
 
 class CredentialGone extends Data.TaggedError("CredentialGone")<{
   readonly hold: true;
+  readonly holdReason?: string;
 }> {}
 
 const runWorker = (
@@ -57,7 +58,17 @@ const runWorker = (
         yield* sql`CREATE TEMP TABLE transitions (seq INTEGER, state TEXT)`;
         yield* sql`CREATE TEMP TRIGGER observe_job AFTER UPDATE OF state ON jobs
           BEGIN INSERT INTO transitions VALUES (new.job_seq, new.state); END`;
+        let holds: Worker.WorkerStatusReply["holds"];
         const exit = yield* Worker.run({
+          eachTurn: Effect.gen(function* () {
+            if (holds?.length) return;
+            const { reach } = yield* Worker.reachStoreWorker(
+              location,
+              "status",
+            );
+            if (reach._tag === "Answered")
+              holds = JSON.parse(reach.reply).holds;
+          }),
           location,
           ...options,
           idleTimeout: "300 millis",
@@ -73,7 +84,7 @@ const runWorker = (
           seq: number;
           state: string;
         }>`SELECT * FROM transitions`;
-        return { exit, after: all.get(keys[0]!)!, all, changes };
+        return { exit, after: all.get(keys[0]!)!, all, changes, holds };
       }),
     ).pipe(
       Effect.provide(
@@ -94,7 +105,7 @@ test.skipIf(!canBind)(
   async () => {
     let runs = 0;
     let asked = 0;
-    const { exit, after, changes } = await runWorker(freshLocation(), {
+    const { exit, after, changes, holds } = await runWorker(freshLocation(), {
       handlers: { "review.run": () => Effect.sync(() => (runs += 1)) },
       admit: () => Effect.sync(() => (asked += 1) < 0),
     });
@@ -103,6 +114,9 @@ test.skipIf(!canBind)(
     // Asked once, then passed over (no take-and-release spin) until the recheck.
     expect(asked).toBe(1);
     expect(changes).toEqual([]);
+    expect(holds).toEqual([
+      { seq: after.seq, phase: "admission", reason: "unknown" },
+    ]);
     expect(after.state).toBe("waiting");
     expect(after.attempts).toBe(0);
   },
@@ -112,15 +126,24 @@ test.skipIf(!canBind)(
   "a handler that reports the credential gone (hold: true) has the job held, not failed",
   async () => {
     let asked = 0;
-    const { after } = await runWorker(freshLocation(), {
+    const { after, holds } = await runWorker(freshLocation(), {
       handlers: {
-        "review.run": () => Effect.fail(new CredentialGone({ hold: true })),
+        "review.run": () =>
+          Effect.fail(
+            new CredentialGone({
+              hold: true,
+              holdReason: "untrusted account detail",
+            }),
+          ),
       },
       admit: () => Effect.sync(() => (asked += 1) > 0),
     });
     expect(after.state).toBe("waiting");
     expect(after.attempts).toBe(0);
     expect(after.lastError).toBeNull();
+    expect(holds).toEqual([
+      { seq: after.seq, phase: "handler", reason: "unknown" },
+    ]);
     // The handler's own check decided; admission was asked only before the run.
     expect(asked).toBe(1);
   },
@@ -335,5 +358,49 @@ test.skipIf(!canBind)(
     expect(
       lines.filter((line) => line.includes("its cycle could not be checked")),
     ).toHaveLength(1);
+  },
+);
+
+// A terminal drop during readiness must not transfer permission to the next job.
+test.skipIf(!canBind)(
+  "a drop during admission leaves the next review to its own decision",
+  async () => {
+    const keys = ["dropped", "blocked"];
+    const location = freshLocation();
+    const ran: string[] = [];
+    const handlers = {
+      "review.run": (job: JobQueue.Job) =>
+        Effect.sync(() => ran.push(job.dedupeKey)),
+    };
+    const { after, all, changes } = await runWorker(
+      location,
+      {
+        handlers,
+        admit: (job) =>
+          job.dedupeKey === "blocked"
+            ? Effect.succeed("sign-in" as const)
+            : JobQueue.JobQueue.use((queue) => queue.drop(job.seq)).pipe(
+                Effect.provide(JobQueue.layer),
+                Effect.as(true),
+              ),
+      },
+      keys,
+    );
+    expect(changes).toEqual([{ seq: after.seq, state: "failed" }]);
+    expect(after.lastError?.tag).toBe("Dropped");
+    expect(all.get("blocked")).toMatchObject({ state: "waiting", attempts: 0 });
+    expect(ran).toEqual([]);
+    // A replacement worker starts the same waiting job once, never the dropped job.
+    const resumed = await runWorker(
+      location,
+      { handlers, admit: () => Effect.succeed(true) },
+      keys,
+    );
+    expect(resumed.all.get("blocked")).toMatchObject({
+      state: "completed",
+      attempts: 1,
+      seq: all.get("blocked")?.seq,
+    });
+    expect(ran).toEqual(["blocked"]);
   },
 );

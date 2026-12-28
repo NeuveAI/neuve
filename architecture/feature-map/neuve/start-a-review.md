@@ -35,7 +35,7 @@ A person or an agent asks for a review of a commit range and gets a current revi
 
 - A review reads commits. Uncommitted work is in no review.
 - Without setup the request is refused and says to run `neuve setup`.
-- When no running worker has the sign-in the review's route needs, the job waits and says which sign-in is missing. That is not a failure.
+- While a review waits, `neuve jobs` and `neuve review show` distinguish a busy slot, a hold before start and a hold from the running handler. They give the next action when known and say when the reason is unknown. A hold spends no attempt. A dropped job stays dropped.
 - A review that ends timed out has still published what settled. Batches it did not reach wait for a follow-on run. After the last follow-on run allowed, they go to a person. If no follow-on run can start, they wait for the next request.
 - A unit no agent could judge is human-required with no agent's verdict, and says why.
 - On the desk, a branch that moved after it was shown is refused until it is checked again, and a detached head or a branch with nothing ahead of its base is refused with the reason.

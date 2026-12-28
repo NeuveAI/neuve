@@ -114,4 +114,55 @@ for (const provider of ["claude", "openai"] as const)
       `${line}\n`,
     ]);
     expect(closed).toBe(true);
+    // Terminal state wins even with an old status file. A later waiting job uses live slot and hold data.
+    const inspect = async (seq: number) => {
+      output.length = 0;
+      expect(
+        await runJobsCli(["inspect", String(seq), "--json", "--repo", repo]),
+      ).toBe(0);
+      return JSON.parse(output.join(""));
+    };
+    expect((await inspect(job.seq)).note).toBeUndefined();
+    const next = await execute(
+      withStore(
+        repo,
+        "write",
+        JobQueue.JobQueue.use((queue) =>
+          queue.enqueue({ kind: "review.run@2", dedupeKey: "next" }),
+        ).pipe(Effect.provide(JobQueue.layer)),
+      ),
+    );
+    writeFileSync(
+      path,
+      JSON.stringify([{ ...held, seq: next.job.seq, pid: held.pid + 1 }]),
+    );
+    const status = {
+      pid: process.pid,
+      startedAt: at,
+      socket: "fixture",
+      slots: { interactive: { seq: 44 } },
+      holds: [] as Worker.WorkerStatusReply["holds"],
+    };
+    const reach = spyOn(Worker, "reachStoreWorker").mockImplementation(() =>
+      Effect.succeed({
+        socket: "fixture",
+        reach: { _tag: "Answered" as const, reply: JSON.stringify(status) },
+      }),
+    );
+    cleanups.push(() => reach.mockRestore());
+    expect((await inspect(next.job.seq)).note).toContain(
+      "Queued behind job 44",
+    );
+    status.holds = [{ seq: next.job.seq, phase: "handler", reason: "runtime" }];
+    expect((await inspect(next.job.seq)).note).toContain(
+      "held by the running handler",
+    );
+    status.holds = [
+      { seq: next.job.seq, phase: "admission", reason: "newer-build" },
+    ];
+    expect((await inspect(next.job.seq)).note).toContain(
+      "held before start. Start a newer Neuve worker.",
+    );
+    status.pid++;
+    expect((await inspect(next.job.seq)).note).toContain("reason unknown");
   });

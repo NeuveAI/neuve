@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { readData } from "./compatible-read.ts";
 import { StoreChangedDuringRead } from "./read-only.ts";
 import { writeSync, closeSync, existsSync } from "node:fs";
@@ -254,6 +255,27 @@ export interface WorkerBuild {
   readonly path: string;
 }
 
+/** Only these categories cross the log and socket boundary, never handler messages. */
+export const HoldReason = z.enum([
+  "newer-build",
+  "cycle-unreadable",
+  "route-policy",
+  "credential",
+  "account-unreadable",
+  "account-check",
+  "sign-in",
+  "runtime",
+  "resume",
+  "unknown",
+]);
+export type HoldReason = z.infer<typeof HoldReason>;
+export const JobHold = z.object({
+  seq: z.int(),
+  phase: z.enum(["admission", "handler"]),
+  reason: HoldReason,
+});
+type JobHold = z.infer<typeof JobHold>;
+
 export interface WorkerOptions {
   readonly location: StoreLocation;
   readonly build?: WorkerBuild;
@@ -285,13 +307,15 @@ export interface WorkerOptions {
    */
   readonly eachTurn?: Effect.Effect<unknown, unknown, JobServices>;
   /**
-   * Whether this worker can run a job it took, decided per job: a review whose route's
-   * credential this process lacks is held, not run. A held job goes back to waiting without its
+   * Whether this worker can take a waiting job, decided per job: a review whose route's
+   * credential this process lacks is held, not run. A held job waits without its
    * attempt counting, is passed over for `HOLD_RECHECK` and does not keep the worker alive. A
    * handler holds a job it already took by failing with an error that carries `hold: true`. An
    * admission that itself fails admits the job.
    */
-  readonly admit?: (job: Job) => Effect.Effect<boolean, unknown, JobServices>;
+  readonly admit?: (
+    job: Job,
+  ) => Effect.Effect<boolean | HoldReason, unknown, JobServices>;
 }
 
 /** Whether a failed attempt's error asks for the job to be held rather than failed. */
@@ -386,6 +410,7 @@ export interface WorkerStatusReply {
   readonly version?: string;
   readonly startedAt: string;
   readonly socket: string;
+  readonly holds?: ReadonlyArray<JobHold>;
   /** Each slot's running job, or null when the slot is free. */
   readonly slots: Readonly<Record<JobSlot, SlotJob | null>>;
   readonly lastProgressAt: string;
@@ -428,8 +453,9 @@ const contended = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 /** The queue as the worker uses it: every operation waits out write-lock contention. */
 const lockPatientQueue = (queue: JobQueue["Service"]): JobQueue["Service"] => ({
   ...queue,
-  take: (kinds, except, beforeClaim) =>
-    contended(queue.take(kinds, except, beforeClaim)),
+  candidate: (kinds, except) => contended(queue.candidate(kinds, except)),
+  take: (kinds, except, beforeClaim, admitted) =>
+    contended(queue.take(kinds, except, beforeClaim, admitted)),
   complete: (seq, attempt) => contended(queue.complete(seq, attempt)),
   fail: (seq, attempt, failure) => contended(queue.fail(seq, attempt, failure)),
   release: (seq, attempt) => contended(queue.release(seq, attempt)),
@@ -788,6 +814,7 @@ export const run = (options: WorkerOptions) =>
             startedAt,
             socket: path,
             slots: { ...slots },
+            holds: Array.from(heldJobs.values(), (entry) => entry.hold),
             lastProgressAt,
             lastProgress,
           };
@@ -997,12 +1024,13 @@ export const run = (options: WorkerOptions) =>
     );
 
     /** Jobs this worker holds, by sequence, with when to ask about each again. */
-    const heldJobs = new Map<number, number>();
+    const heldJobs = new Map<number, { until: number; hold: JobHold }>();
     const heldSeqs = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
-      for (const [seq, until] of heldJobs)
-        if (until <= now) heldJobs.delete(seq);
-      return [...heldJobs.keys()];
+      const except: number[] = [];
+      for (const [seq, { until }] of heldJobs)
+        if (until > now) except.push(seq);
+      return except;
     });
     /**
      * Newer kinds in the cycle of a job that reads its whole cycle. Such a job is held, once
@@ -1013,56 +1041,73 @@ export const run = (options: WorkerOptions) =>
     const cycleKnown = (job: Job) =>
       Effect.gen(function* () {
         if (JOB_POLICIES[job.kind].wholeCycle !== true || job.eventId === null)
-          return true;
+          return true as const;
         const [row] = yield* sql<{
           n: number;
         }>`SELECT count(*) AS n FROM events e JOIN event_cycles c ON c.event_seq = e.seq
           WHERE c.cycle_id IN (SELECT ec.cycle_id FROM event_cycles ec JOIN events r ON r.seq = ec.event_seq
             WHERE r.id = ${job.eventId})
             AND NOT ${sql.in("e.kind", KNOWN_EVENT_KINDS)}`;
-        if ((row?.n ?? 0) === 0) return true;
+        if ((row?.n ?? 0) === 0) return true as const;
         if (!newerInCycle.has(job.seq)) {
           newerInCycle.add(job.seq);
           yield* Effect.logWarning(
             `job ${job.seq} ${job.kind} left for a newer build: its cycle holds ${row?.n} event(s) of kinds this build does not know`,
           );
         }
-        return false;
+        return "newer-build" as const;
       }).pipe(
-        Effect.catchCause((cause) =>
+        Effect.catch(() =>
           Effect.gen(function* () {
             if (!newerInCycle.has(job.seq)) {
               newerInCycle.add(job.seq);
               yield* Effect.logWarning(
-                `job ${job.seq} ${job.kind} held: its cycle could not be checked for kinds this build does not know (${Cause.pretty(cause).split("\n")[0]})`,
+                `job ${job.seq} ${job.kind} held: its cycle could not be checked for kinds this build does not know`,
               );
             }
-            return false;
+            return "cycle-unreadable" as const;
           }),
         ),
       );
     const admitted = (job: Job) =>
       Effect.gen(function* () {
-        if (!(yield* cycleKnown(job))) return false;
+        const cycle = yield* cycleKnown(job);
+        if (cycle !== true) return cycle;
         return options.admit === undefined
           ? true
           : yield* options
               .admit(job)
               .pipe(Effect.catch(() => Effect.succeed(true)));
       });
-    /** Puts a job this worker cannot run back to waiting, its attempt uncounted, and passes it over. */
-    const hold = (job: Job) =>
+    /** Only a handler hold has an active attempt to release. */
+    const hold = (job: Job, reason: unknown) =>
       Effect.gen(function* () {
-        const released = yield* Effect.result(
-          queue.release(job.seq, job.attempts),
-        );
-        heldJobs.set(
-          job.seq,
-          (yield* Clock.currentTimeMillis) + Duration.toMillis(HOLD_RECHECK),
-        );
+        const phase = job.state === "active" ? "handler" : "admission";
+        if (phase === "handler")
+          yield* queue
+            .release(job.seq, job.attempts)
+            .pipe(
+              Effect.tapError(() =>
+                Effect.logError(
+                  `job ${job.seq} ${job.kind} handler requested a hold but release failed`,
+                ),
+              ),
+            );
+        const hold: JobHold = {
+          seq: job.seq,
+          phase,
+          reason: HoldReason.safeParse(reason).data ?? "unknown",
+        };
+        const prior = heldJobs.get(job.seq)?.hold;
+        heldJobs.set(job.seq, {
+          hold,
+          until:
+            (yield* Clock.currentTimeMillis) + Duration.toMillis(HOLD_RECHECK),
+        });
+        if (prior?.phase === phase && prior.reason === hold.reason) return;
         jobChanged(path, job.seq, true);
         yield* Effect.logInfo(
-          `job ${job.seq} ${job.kind} held: this worker cannot run it now${released._tag === "Success" ? "; back to waiting" : ""} (asked again in ${Duration.format(HOLD_RECHECK)})`,
+          `job ${job.seq} ${job.kind} held: ${phase} ${hold.reason} (asked again in ${Duration.format(HOLD_RECHECK)})`,
         );
       });
 
@@ -1172,8 +1217,12 @@ export const run = (options: WorkerOptions) =>
         // A handler that says the job must wait (an error carrying `hold: true`, such as a credential
         // lost mid-run) has it held instead of spending its attempts. The handler's own check
         // decides; admission is not asked again, so the two can never disagree.
-        if (isHold(Cause.findErrorOption(exit.cause))) {
-          yield* hold(job);
+        const error = Cause.findErrorOption(exit.cause);
+        if (isHold(error)) {
+          yield* hold(
+            job,
+            (Option.getOrThrow(error) as { holdReason?: unknown }).holdReason,
+          );
           yield* progress(`job ${job.seq} held`);
           return;
         }
@@ -1290,14 +1339,37 @@ export const run = (options: WorkerOptions) =>
           yield* ingest;
           for (const slot of JobSlot.options) {
             if (busy[slot]) continue;
+            const selectedKinds = slotKinds(slot);
+            const except = yield* heldSeqs;
+            let selected: number | undefined;
+            if (
+              options.admit !== undefined ||
+              selectedKinds.some((kind) => JOB_POLICIES[kind].wholeCycle)
+            ) {
+              const next = yield* queue.candidate(selectedKinds, except);
+              if (Option.isNone(next)) {
+                if (slot === "background") yield* checkRetention;
+                continue;
+              }
+              const exit = missingBuild();
+              if (exit !== undefined) return exit;
+              const decision = yield* admitted(next.value);
+              if (decision !== true) {
+                // A drop can finish while readiness is being checked outside the writer.
+                const current = yield* queue.inspect(next.value.seq);
+                if (Option.isSome(current) && current.value.state === "waiting")
+                  yield* hold(next.value, decision);
+                continue;
+              }
+              selected = next.value.seq;
+            }
             const taken = yield* queue
-              .take(slotKinds(slot), yield* heldSeqs, checkBuild)
+              .take(selectedKinds, except, checkBuild, selected)
               .pipe(Effect.catchTag("WorkerBuildUnavailable", Effect.succeed));
             if (taken instanceof WorkerBuildUnavailable) return taken.exit;
             if (Option.isSome(taken)) {
-              if (yield* admitted(taken.value))
-                yield* startInSlot(running, slot, taken.value);
-              else yield* hold(taken.value);
+              heldJobs.delete(taken.value.seq);
+              yield* startInSlot(running, slot, taken.value);
             } else if (slot === "background") yield* checkRetention;
           }
           if (options.eachTurn !== undefined)
@@ -1387,14 +1459,12 @@ export const run = (options: WorkerOptions) =>
     }
     return yield* Effect.gen(function* () {
       yield* Effect.logInfo(`worker ${pid} claimed ${path}`);
-      yield* contended(deliverJobNotices(path));
+      const drain = contended(
+        deliverJobNotices(path, (seq) => heldJobs.delete(seq)),
+      );
+      yield* drain;
       const draining = yield* Effect.forkScoped(
-        Effect.forever(
-          Effect.andThen(
-            Queue.take(notices),
-            contended(deliverJobNotices(path)),
-          ),
-        ),
+        Effect.forever(Effect.andThen(Queue.take(notices), drain)),
       );
       const observer = yield* Effect.acquireRelease(
         Effect.try(() =>

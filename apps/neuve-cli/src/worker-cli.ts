@@ -306,6 +306,84 @@ const executeQueue = async <A>(
   return execute(Effect.fail(result.failure));
 };
 
+const holdAction: Record<Worker.HoldReason, string> = {
+  "newer-build": "Start a newer Neuve worker.",
+  "cycle-unreadable":
+    "The worker could not read the full review cycle. Check Records with neuve records fsck.",
+  "route-policy": "Check the routing policy for the requested route.",
+  credential: "Start a worker with the requested route’s credential.",
+  "account-unreadable": "Check account access with neuve auth status.",
+  "account-check": "Waiting for the shared account check.",
+  "sign-in": "Sign in to the requested account with neuve auth login.",
+  runtime: "Start a worker with the requested runtime available.",
+  resume: "The worker will try to resume at its next check.",
+  unknown: "Reason unknown. Check neuve worker status.",
+};
+
+/** Read one snapshot for the whole list. Only the worker that owns the claim can explain a hold. */
+export const reviewWait = (location: StoreLocation) =>
+  Effect.gen(function* () {
+    const claim = Option.getOrUndefined(yield* Worker.readClaim);
+    if (!claim)
+      return () => "No worker has claimed the queue. Run neuve worker start.";
+    const answer = yield* Worker.reachStoreWorker(location, "status").pipe(
+      Effect.option,
+    );
+    const reach = Option.getOrUndefined(answer)?.reach;
+    const status =
+      reach?._tag === "Answered"
+        ? yield* Effect.try(() =>
+            z
+              .object({
+                pid: z.literal(claim.pid),
+                startedAt: z.literal(claim.startedAt),
+                socket: z.literal(claim.socket),
+                holds: z.array(Worker.JobHold).optional(),
+                slots: z.object({
+                  interactive: z.object({ seq: z.int() }).nullable(),
+                }),
+              })
+              .parse(JSON.parse(reach.reply)),
+          ).pipe(Effect.orElseSucceed(() => undefined))
+        : undefined;
+    if (reach?._tag === "Answered" && !status)
+      return () => "Wait reason unknown. Check neuve worker status.";
+    const holds = new Map(status?.holds?.map((h) => [h.seq, h]));
+    const entries = new Map(
+      readHeldReviews(location)
+        .filter(
+          (entry) => entry.pid === claim.pid && entry.at >= claim.startedAt,
+        )
+        .map((entry) => [entry.seq, entry]),
+    );
+    return (seq: number, follow = false) => {
+      const hold = holds.get(seq);
+      const held = entries.get(seq);
+      if (
+        held &&
+        (status?.holds === undefined ||
+          (hold?.phase === "admission" &&
+            !["newer-build", "cycle-unreadable", "route-policy"].includes(
+              hold.reason,
+            )))
+      ) {
+        if (follow)
+          return heldForAccount(held)
+            ? `the running worker (pid ${held.pid}) holds this job for ${held.route}. ${held.credential}.`
+            : `the running worker (pid ${held.pid}) lacks ${held.credential} for ${held.route}, so it holds this job; a worker that has it picks it up.`;
+        return heldForAccount(held)
+          ? `held: worker pid ${held.pid} holds it for ${held.route}. ${held.credential}`
+          : `held: worker pid ${held.pid} lacks ${held.credential} for ${held.route}; a worker that has it picks the job up`;
+      }
+      if (hold)
+        return `held ${hold.phase === "handler" ? "by the running handler" : "before start"}. ${holdAction[hold.reason]}`;
+      const running = status?.slots.interactive;
+      return !follow && status?.holds && running && running.seq !== seq
+        ? `Queued behind job ${running.seq} in the interactive slot.`
+        : "Wait reason unknown. Check neuve worker status.";
+    };
+  });
+
 /**
  * What `neuve jobs` says about review jobs: the range each one reviews, and why a waiting one waits
  * when the running worker lacks its route's credential.
@@ -316,13 +394,9 @@ const reviewNotes = (repository: string, jobs: ReadonlyArray<JobQueue.Job>) =>
     const reviews = jobs.filter((job) => isReviewRun(job.kind));
     if (reviews.length === 0) return notes;
     const location = yield* resolveStoreLocation(repository);
-    const claim = yield* Worker.readClaim;
-    const holder = Option.getOrUndefined(claim)?.pid;
-    const heldBy = new Map(
-      readHeldReviews(location)
-        .filter((entry) => entry.pid === holder)
-        .map((entry) => [entry.seq, entry]),
-    );
+    const wait = reviews.some((job) => job.state === "waiting")
+      ? yield* reviewWait(location)
+      : undefined;
     for (const job of reviews) {
       const stored =
         job.eventId === null ? Option.none() : yield* Log.get(job.eventId);
@@ -331,17 +405,9 @@ const reviewNotes = (repository: string, jobs: ReadonlyArray<JobQueue.Job>) =>
         event?.kind === "review.requested@1"
           ? `review ${event.attribution.range.baseRef} ${event.attribution.range.baseOid.slice(0, 10)}..${event.attribution.range.headOid.slice(0, 10)}, run ${event.id}`
           : "";
-      const held = job.state === "waiting" ? heldBy.get(job.seq) : undefined;
       notes.set(
         job.seq,
-        [
-          range,
-          held !== undefined
-            ? heldForAccount(held)
-              ? `held: worker pid ${holder} holds it for ${held.route}. ${held.credential}`
-              : `held: worker pid ${holder} lacks ${held.credential} for ${held.route}; a worker that has it picks the job up`
-            : undefined,
-        ]
+        [range, job.state === "waiting" ? wait?.(job.seq) : undefined]
           .filter((part) => part !== undefined && part !== "")
           .join("; "),
       );
@@ -460,8 +526,14 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
             ? `The job is ${job.kind} (${job.state}). ${retiredNote(job)}`
             : `The job is ${job.kind} (${job.state}), a kind this build does not know. Use the build that queued it.`,
         );
+      const note =
+        job.state === "waiting" && isReviewRun(job.kind)
+          ? (await execute(withStore(repository, "read", reviewWait)))(job.seq)
+          : undefined;
       await write(
-        json ? JSON.stringify(jobDetails(job), null, 2) : formatJob(job),
+        json
+          ? JSON.stringify({ ...jobDetails(job), note }, null, 2)
+          : [formatJob(job), note].filter(Boolean).join("\n"),
       );
       return 0;
     }
@@ -856,7 +928,7 @@ const workerProgram = (
         (searches, relations) => searches + relations,
       ),
       eachTurn: HarnessGraphDeclare.graphBasesTurn(location, repository),
-      admit: HarnessHandler.admitReview(location),
+      admit: HarnessHandler.reviewAdmission(location),
     },
     HarnessHandler.runFolderSweep(location),
     HarnessScope.scopeCopySweep(location),
