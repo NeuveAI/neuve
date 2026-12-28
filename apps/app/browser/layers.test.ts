@@ -38,6 +38,13 @@ const connect = async (url: string) => {
 	return client;
 };
 
+/** Loads Ace again as on this platform, whichever one the tests run on. */
+const loadOn = async (page: Page, platform: "MacIntel" | "Win32", url: string) => {
+	await page.tab.send("Emulation.setUserAgentOverride", { userAgent: "", platform });
+	await page.tab.navigate(url);
+	await page.find("button", "Channel short");
+};
+
 /** The text of the item the open list has selected. */
 const selected = (page: Page) => page.tab.evaluate<string>(`document.querySelector("[role=option][aria-selected=true]").textContent`);
 
@@ -217,6 +224,27 @@ describeAce("Ace's layers", (use, ace) => {
 		}
 	}));
 
+	// On a Mac, Control+K is the shell's own key: it deletes to the end of the line.
+	test("a focused terminal gives up the system's key for the command palette, and keeps Control+K on a Mac", use(async (page) => {
+		for (const [platform, modifier] of [["Win32", CTRL], ["MacIntel", META]] as const) {
+			await loadOn(page, platform, ace().url);
+			await page.press("button", "New tab");
+			await page.press("menuitem", "Terminal");
+			await page.focuses("textbox", "Terminal input");
+			await page.key("k", modifier);
+			await page.focuses("combobox", "Command Palette");
+			await page.key("k", modifier);
+			await page.gone("dialog", "Command Palette");
+			await page.focuses("textbox", "Terminal input");
+			if (platform === "MacIntel") await page.key("k", CTRL);
+			await page.rest();
+			expect(await page.all("dialog", "Command Palette")).toHaveLength(0);
+			// The channel keeps its tabs, and the tests after this one open the same channel.
+			await page.press("button", "Close Terminal");
+			await page.gone("tab", "Terminal");
+		}
+	}));
+
 	test("holding the command palette's key opens it once", use(async (page) => {
 		await page.hold("k", CTRL);
 		await page.rest();
@@ -246,9 +274,7 @@ describeAce("Ace's layers", (use, ace) => {
 
 	test("the rail and the command palette show the keys of the person's own system", use(async (page) => {
 		for (const [platform, keys] of [["MacIntel", ["⌘1", "⇧⌘B"]], ["Win32", ["Ctrl+1", "Ctrl+Shift+B"]]] as const) {
-			await page.tab.send("Emulation.setUserAgentOverride", { userAgent: "", platform });
-			await page.tab.navigate(ace().url);
-			await page.find("button", "Channel short");
+			await loadOn(page, platform, ace().url);
 			await page.palette();
 			await page.focuses("combobox", "Command Palette");
 			const shown = await page.tab.evaluate<string[]>(`[
@@ -379,8 +405,24 @@ describeAce("Ace's layers", (use, ace) => {
 	}));
 
 	// The palette goes as the dialog comes, so the dialog must return past it.
-	test("an address typed for a link is still there after the command palette", use(async (page) => {
+	test("the message box keeps its keys for bold and a link, and an address typed there is still there after the command palette", use(async (page) => {
+		const sidebar = () => page.tab.evaluate<string>("document.querySelector('nav[data-state]').dataset.state");
+		await loadOn(page, "MacIntel", ace().url);
+		const before = await sidebar();
 		await page.press("generic", "Message");
+		await page.key("b", META);
+		await page.type("x");
+		await page.rest();
+		expect(await page.tab.evaluate<string>("document.activeElement.querySelector('strong')?.textContent")).toBe("x");
+		// The channel keeps its draft, and the tests after this one write their own.
+		await page.key("Backspace");
+		expect(await sidebar()).toBe(before);
+		await page.key("k", META);
+		await page.focuses("textbox", "Link");
+		await page.rest();
+		expect(await page.all("dialog", "Command Palette")).toHaveLength(0);
+		await page.key("Escape");
+		await page.gone("textbox", "Link");
 		await page.press("button", "Link");
 		await page.focuses("textbox", "Link");
 		await page.type("https://example.com");

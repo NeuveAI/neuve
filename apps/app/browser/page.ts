@@ -33,6 +33,7 @@ interface FrameTree {
 const KEYS: Record<string, { code: string; key: string; windowsVirtualKeyCode: number }> = {
 	Enter: { code: "Enter", key: "Enter", windowsVirtualKeyCode: 13 },
 	Escape: { code: "Escape", key: "Escape", windowsVirtualKeyCode: 27 },
+	Backspace: { code: "Backspace", key: "Backspace", windowsVirtualKeyCode: 8 },
 	Home: { code: "Home", key: "Home", windowsVirtualKeyCode: 36 },
 	End: { code: "End", key: "End", windowsVirtualKeyCode: 35 },
 	ArrowDown: { code: "ArrowDown", key: "ArrowDown", windowsVirtualKeyCode: 40 },
@@ -41,6 +42,7 @@ const KEYS: Record<string, { code: string; key: string; windowsVirtualKeyCode: n
 	Tab: { code: "Tab", key: "Tab", windowsVirtualKeyCode: 9 },
 	Space: { code: "Space", key: " ", windowsVirtualKeyCode: 32 },
 	a: { code: "KeyA", key: "a", windowsVirtualKeyCode: 65 },
+	b: { code: "KeyB", key: "b", windowsVirtualKeyCode: 66 },
 	k: { code: "KeyK", key: "k", windowsVirtualKeyCode: 75 },
 };
 const CTRL = 2;
