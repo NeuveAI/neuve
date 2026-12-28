@@ -709,7 +709,7 @@ describe("people's messages", () => {
 		fixture = await Fixture.create();
 		const watch = await fixture.watch();
 		fixture.script(
-			tool("bash", { command: "echo started; exec sleep 30" }, "running"),
+			tool("bash", { command: "echo started; exec sleep 60" }, "running"),
 			fauxAssistantMessage("Read the first message"),
 		);
 		await fixture.request({ op: "ask", author: OWNER, text: "Run the first command" });
@@ -724,12 +724,10 @@ describe("people's messages", () => {
 		const release = Promise.withResolvers<void>();
 		fixture.script(async (_request, options) => {
 			const signal = options?.signal;
-			const aborted = Promise.withResolvers<void>();
-			if (signal?.aborted) aborted.resolve();
-			else signal?.addEventListener("abort", () => aborted.resolve(), { once: true });
+			if (signal?.aborted) release.resolve();
+			else signal?.addEventListener("abort", () => release.resolve(), { once: true });
 			scripted.resolve();
-			await Promise.race([aborted.promise, release.promise]);
-			if (signal?.aborted) return fauxAssistantMessage("Stopped.", { stopReason: "aborted" });
+			await release.promise;
 			return tool("bash", { command: "touch skipped-command" }, "skipped");
 		}, fauxAssistantMessage("Read the second message"));
 		await fixture.request({ op: "ask", author: OWNER, text: "Run the second command" });
