@@ -144,7 +144,6 @@ export function useFolderPicker({ title, start, onChoose, onError }: FolderChoic
 	const listing = phase.at === "listing" || phase.at === "loading" ? phase.listing : undefined;
 	const palette = listing && (
 		<CommandPalette
-			open
 			title={title}
 			description={listing.path}
 			placeholder={listing.path}

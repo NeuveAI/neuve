@@ -109,7 +109,7 @@ async function show(element: React.ReactNode) {
 	await settle();
 }
 const find = (name: string) =>
-	[...document.querySelectorAll("button")].find((value) =>
+	[...document.querySelectorAll<HTMLButtonElement>("button, [role=option]")].find((value) =>
 		value.getAttribute("aria-label") === name || value.textContent?.trim() === name
 	);
 async function click(name: string) {
@@ -128,9 +128,9 @@ async function type(field: HTMLInputElement, value: string) {
 		field.dispatchEvent(new window.Event("input", { bubbles: true }));
 	});
 }
-async function press(key: string) {
+async function press(key: string, repeat = false) {
 	await act(async () =>
-		void document.activeElement!.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }))
+		void document.activeElement!.dispatchEvent(new window.KeyboardEvent("keydown", { key, repeat, bubbles: true, cancelable: true }))
 	);
 	await settle();
 }
@@ -139,7 +139,7 @@ function later<T>() {
 	const promise = new Promise<T>((resolve) => release = resolve);
 	return { promise, release: async (value: T) => (await act(async () => release(value)), settle()) };
 }
-const search = () => document.querySelector<HTMLInputElement>("input[aria-controls='command-palette-results']")!;
+const search = () => document.querySelector<HTMLInputElement>("[role=dialog] input[role=combobox]")!;
 /** The folder the list is in, or nothing when no list is open. */
 const at = () => search()?.closest("[data-closed]") ? undefined : search()?.placeholder;
 const options = () => [...document.querySelectorAll("[role=option]")].map((value) => value.textContent);
@@ -232,6 +232,9 @@ test("a host with no display lists its folders, saves the one used and never nee
 	await type(search(), "volumes");
 	await press("Enter");
 	expect(search().value).toBe("");
+	// The first item is now "Use this folder", which the same press must not reach.
+	await press("Enter", true);
+	expect(saves()).toEqual([]);
 	await click("Folder: LaCie Blu");
 	expect(saves()).toEqual([]);
 	await press("Enter");
