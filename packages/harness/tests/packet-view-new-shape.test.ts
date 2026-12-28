@@ -120,15 +120,6 @@ test("a new-shape packet prints each unit's lane, its sections' trails, the coun
   // Requirements per section, with the proof state set at this read.
   const checkpoints = largeUnit!.checkpoints;
   expect(checkpoints).toHaveLength(2);
-  // An assessor's uncertainty about an expected result does not mean the request left it open.
-  const scope =
-    "    The checks below come from the change and listed evidence. The assessor did not see the request separately.";
-  expect(lines.filter((line) => line === scope)).toHaveLength(1);
-  expect(lines.indexOf(scope)).toBeLessThan(retry);
-  const ruled = structuredClone(second);
-  for (const section of ruled.batches[0]!.units[0]!.sections)
-    Object.assign(section, { origin: { assess: "rule", review: "model" } });
-  expect(describePacket(ruled)).not.toContain(scope);
   for (const checkpoint of checkpoints)
     expect(lines).toContain(
       `      requirement OUT-OF-DATE (coverage shallow, recorded coverage solid): ${checkpoint.requirement} [proof ${tail(fixture.namedProof)}]`,
@@ -699,6 +690,29 @@ const readWith = async (
     throw new Error("expected both publications of the chain");
   return { fixture, second: read.second, first: read.first };
 };
+
+// An assessor's uncertainty about an expected result does not mean the request left it open.
+test("a packet attributes independent checks once across affected units", async () => {
+  const { second } = await readWith({ spans: true });
+  const units = second.batches.flatMap((batch) => batch.units);
+  expect(
+    units.filter((unit) =>
+      unit.sections.some(
+        (section) => section.assess?.easeOfValidation.requirements.length,
+      ),
+    ),
+  ).toHaveLength(2);
+  const scope =
+    "Independent assessments derive checks from the change and listed evidence. The assessor does not see the request separately.";
+  const lines = describePacket(second);
+  expect(lines.filter((line) => line === scope)).toHaveLength(1);
+  expect(lines.indexOf(scope)).toBeLessThan(
+    lines.findIndex((line) => line.startsWith("batch ")),
+  );
+  for (const section of units.flatMap((unit) => unit.sections))
+    Object.assign(section, { origin: { assess: "rule", review: "model" } });
+  expect(describePacket(second)).not.toContain(scope);
+});
 
 // Records folds disagreement across copies of a requirement. The change that displays the
 // checkpoint can still have solid coverage in its original assessment.

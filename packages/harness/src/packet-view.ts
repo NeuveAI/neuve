@@ -647,15 +647,6 @@ const unitLines = (
             ...(a.payload.rationale === undefined
               ? []
               : ["    rationale:", ...block(a.payload.rationale)]),
-            ...(unit.sections.some(
-              (section) =>
-                (section.origin?.assess ?? "model") === "model" &&
-                section.assess?.easeOfValidation.requirements.length,
-            )
-              ? [
-                  "    The checks below come from the change and listed evidence. The assessor did not see the request separately.",
-                ]
-              : []),
           ]
         : [
             `    ${line(a.payload.quadrant)}:`,
@@ -827,6 +818,19 @@ const describeV2 = (packet: ReadPacketV2) => {
           `  ${packet.unmatched.length} earlier unit(s) no unit of this review holds a change of`,
         ]),
     ...(packet.conditions ? conditionLines(packet.conditions, names) : []),
+    ...(units.some(
+      (unit) =>
+        unit.assessment?.kind === "assessment.recorded@4" &&
+        unit.sections.some(
+          (section) =>
+            (section.origin?.assess ?? "model") === "model" &&
+            section.assess?.easeOfValidation.requirements.length,
+        ),
+    )
+      ? [
+          "Independent assessments derive checks from the change and listed evidence. The assessor does not see the request separately.",
+        ]
+      : []),
     ...packet.batches.flatMap((batch) =>
       batchLines(
         batch,
