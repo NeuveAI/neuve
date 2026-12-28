@@ -165,12 +165,25 @@ test.skipIf(!canBind)(
   },
 );
 
+const firstNotice = async (
+  location: ReturnType<typeof freshLocation>,
+  seq: number,
+) => {
+  const sub = await Worker.subscribeJob(location, seq);
+  try {
+    return await sub.next();
+  } finally {
+    sub.close();
+  }
+};
+
 // A saved incompatible contract cannot resume here. An account refusal with the same reason can.
 test.skipIf(!canBind).each(["replacement", "drop", "account"])(
   "only an incompatible contract waits for a replacement (%s)",
   async (scenario) => {
     const durable = scenario !== "account";
     let dropped = false;
+    let permanentNotice: string | undefined;
     const location = freshLocation();
     const starts: number[] = [];
     let held: Worker.WorkerStatusReply["holds"];
@@ -204,6 +217,12 @@ test.skipIf(!canBind).each(["replacement", "drop", "account"])(
             dropped = true;
           }
           yield* TestClock.adjust("30 seconds");
+          if (scenario === "replacement" && held?.[0] && !permanentNotice) {
+            const seq = held[0].seq;
+            permanentNotice = yield* Effect.promise(() =>
+              firstNotice(location, seq),
+            );
+          }
           yield* Worker.reachStoreWorker(
             location,
             (yield* Clock.currentTimeMillis) >= 120000 ? "stop" : "wake",
@@ -239,6 +258,7 @@ test.skipIf(!canBind).each(["replacement", "drop", "account"])(
       });
       return;
     }
+    expect(permanentNotice).toBe("held");
     expect(after).toMatchObject({ state: "waiting", attempts: 0 });
     const replacement = await runWorker(
       location,
@@ -348,14 +368,17 @@ test.skipIf(!canBind).each([true, false])(
 );
 
 // A busy slot delays the next check, so a previous denial can expire before the next admission.
-test.skipIf(!canBind)(
-  "a busy worker stops reporting a timed hold when its recheck is due",
-  async () => {
+test.skipIf(!canBind).each([true, false])(
+  "a busy worker stops reporting a timed hold when its recheck is due (recovered: %p)",
+  async (recovered) => {
     const location = freshLocation();
     const starts: string[] = [];
     const checks: string[] = [];
     const snapshots: Worker.WorkerStatusReply[] = [];
     let ready = false;
+    let waiting: Promise<{ message: string; checked: number }> | undefined;
+    let notice: Awaited<typeof waiting>;
+
     const snapshot = Effect.gen(function* () {
       const { reach } = yield* Worker.reachStoreWorker(location, "status");
       if (reach._tag === "Answered") snapshots.push(JSON.parse(reach.reply));
@@ -375,16 +398,29 @@ test.skipIf(!canBind)(
             Effect.gen(function* () {
               starts.push(job.dedupeKey);
               if (job.dedupeKey !== "busy") return;
-              ready = true;
+              ready = recovered;
               yield* Worker.reachStoreWorker(location, "wake");
               yield* TestClock.adjust(29999);
               yield* snapshot;
               yield* TestClock.adjust(1);
               yield* snapshot;
+              const seq = snapshots[0]!.holds![0]!.seq;
+              const sub = yield* Effect.promise(() =>
+                Worker.subscribeJob(location, seq),
+              );
+              waiting = sub
+                .next()
+                .then((message) => ({ message, checked: checks.length }))
+                .finally(() => sub.close());
             }),
         },
         eachTurn: Effect.gen(function* () {
-          if (starts.length === 2) yield* TestClock.adjust("60 seconds");
+          if (checks.length === 3 && waiting) {
+            const pending = waiting;
+            notice = yield* Effect.promise(() => pending);
+            if (!recovered) yield* Worker.reachStoreWorker(location, "stop");
+            else yield* TestClock.adjust("60 seconds");
+          }
         }),
       },
       ["held", "busy"],
@@ -399,9 +435,13 @@ test.skipIf(!canBind)(
       [],
     ]);
     expect(checks).toEqual(["held", "busy", "held"]);
-    expect(starts).toEqual(["busy", "held"]);
-    expect(changes).toHaveLength(4);
-    expect(exit.reason).toBe("idle");
+    expect(notice).toEqual({
+      message: recovered ? "changed" : "held",
+      checked: 3,
+    });
+    expect(starts).toEqual(recovered ? ["busy", "held"] : ["busy"]);
+    expect(changes).toHaveLength(recovered ? 4 : 2);
+    expect(exit.reason).toBe(recovered ? "idle" : "stopped");
   },
 );
 

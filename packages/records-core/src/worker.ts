@@ -951,7 +951,7 @@ export const run = (options: WorkerOptions) =>
                       (yield* serve(
                         path,
                         onCommand,
-                        (seq) => heldJobs.has(seq),
+                        heldAtSubscription,
                         requestNotices,
                         scope,
                       ));
@@ -993,7 +993,7 @@ export const run = (options: WorkerOptions) =>
           if (initial !== undefined)
             yield* initial.accept(
               onCommand,
-              (seq) => heldJobs.has(seq),
+              heldAtSubscription,
               requestNotices,
             );
         } else if (initial === undefined) yield* Scope.close(scope, result);
@@ -1035,7 +1035,12 @@ export const run = (options: WorkerOptions) =>
     /** Jobs this worker holds, by sequence, with when to ask about each again. */
     const heldJobs = new Map<
       number,
-      { until: number | null; hold: JobHold; checkedWake: number }
+      {
+        until: number | null;
+        hold: JobHold;
+        checkedWake: number;
+        notifyOnRenewal?: true;
+      }
     >();
     // A socket wake promises the next scheduled check before idle exit, never an early check.
     const recheckPending = (except: readonly number[]) =>
@@ -1047,12 +1052,22 @@ export const run = (options: WorkerOptions) =>
           entry.checkedWake !== externalWake
         );
       });
+    const excludes = (until: number | null, now: number) =>
+      until === null || until > now;
+    // A subscriber arriving after expiry has not heard the prior refusal.
+    const heldAtSubscription = (seq: number) => {
+      const entry = heldJobs.get(seq);
+      if (!entry) return false;
+      if (excludes(entry.until, clock.currentTimeMillisUnsafe())) return true;
+      entry.notifyOnRenewal = true;
+      return false;
+    };
     // A busy slot can delay a recheck. Report only holds that still exclude the job.
     const currentHolds = <A>(select: (hold: JobHold) => A) => {
       const now = clock.currentTimeMillisUnsafe();
       const current: A[] = [];
       for (const { hold, until } of heldJobs.values())
-        if (until === null || until > now) current.push(select(hold));
+        if (excludes(until, now)) current.push(select(hold));
       return current;
     };
     const heldSeqs = Effect.sync(() => currentHolds((hold) => hold.seq));
@@ -1140,7 +1155,7 @@ export const run = (options: WorkerOptions) =>
           phase,
           reason: HoldReason.safeParse(reason).data ?? "unknown",
         };
-        const prior = heldJobs.get(job.seq)?.hold;
+        const prior = heldJobs.get(job.seq);
         const until = waitForReplacement
           ? null
           : (yield* Clock.currentTimeMillis) + Duration.toMillis(HOLD_RECHECK);
@@ -1148,8 +1163,10 @@ export const run = (options: WorkerOptions) =>
         // Admission leaves the slot free. Sleeping per denied job can let older holds expire
         // before the next runnable job is reached. Handler completion already wakes the loop.
         if (phase === "admission") yield* Queue.offer(wake, undefined);
-        if (prior?.phase === phase && prior.reason === hold.reason) return;
-        jobChanged(path, job.seq, true);
+        const changed =
+          prior?.hold.phase !== phase || prior.hold.reason !== hold.reason;
+        if (changed || prior?.notifyOnRenewal) jobChanged(path, job.seq, true);
+        if (!changed) return;
         yield* Effect.logInfo(
           `job ${job.seq} ${job.kind} held: ${phase} ${hold.reason} (${waitForReplacement ? "waiting for a newer worker" : `asked again in ${Duration.format(HOLD_RECHECK)}`})`,
         );
