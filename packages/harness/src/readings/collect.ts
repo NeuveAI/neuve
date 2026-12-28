@@ -34,7 +34,7 @@ import { type Move, type RecordedEntry } from "../lane-rule.ts";
 import type { RangeManifest } from "../manifest.ts";
 import type { RunLogRecord } from "../run-log.ts";
 import { storedOutput, withRecords, type StageRecord } from "../pipeline.ts";
-import type { RowProof } from "../proof-state.ts";
+import { servesRow, type RowProof } from "../proof-state.ts";
 import { MAP_LOCKFILES, ReviewMap, buildMapManifest } from "../review-map.ts";
 import { SECTION_IDENTITY_RECIPE } from "../section-identity.ts";
 import {
@@ -1638,12 +1638,16 @@ export const readingsPort = (
             const stored = await read(key, AssessStored);
             if (stored === undefined) continue;
             producers.set(key, stored.by);
-            for (const proof of stored.listed.proofs)
+            for (const proof of stored.listed.proofs) {
+              const conditionId = recorded.conditions.find((row) =>
+                servesRow(proof, row),
+              )?.conditionId;
               for (const [path, currency] of Object.entries(proof.currency)) {
                 const byId = proofs.get(path) ?? new Map();
-                byId.set(proof.id, { ...proof, currency });
+                byId.set(proof.id, { ...proof, currency, conditionId });
                 proofs.set(path, byId);
               }
+            }
             for (const { key: section, outcome: judged } of assessOutcomes(
               stored,
               plan,

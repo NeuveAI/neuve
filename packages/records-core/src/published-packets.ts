@@ -2392,11 +2392,17 @@ const readPacketV2 = (
     const listings = proofListingsByRun(
       yield* gapsNamed(manifest?.gaps ?? [], "the manifest"),
     );
+    const conditionByProof = new Map(
+      manifest?.conditions?.rows.flatMap(({ conditionId, proofIds }) =>
+        proofIds.map((id) => [id, conditionId] as const),
+      ),
+    );
     const batches: Array<ReadBatch> = [];
     const placing: Array<{
       readonly units: Array<ReadUnit>;
       readonly at: number;
       readonly listingTruncated: boolean;
+      readonly conditionByProof?: ReadonlyMap<string, string>;
       readonly sections: ReadonlyArray<PlacedSection>;
       readonly ownedPaths: ReadonlyArray<string>;
       readonly pins: ReadonlyArray<PinView>;
@@ -2582,6 +2588,7 @@ const readPacketV2 = (
           placing.push({
             units,
             at: units.length,
+            ...(entry.checkpointScope === "batch" ? { conditionByProof } : {}),
             listingTruncated:
               entry.publishedBy !== undefined &&
               listings.get(entry.publishedBy.runId) === "truncated",

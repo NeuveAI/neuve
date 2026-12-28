@@ -12,6 +12,7 @@ import type { CheckpointState, ProofKind } from "@neuve/records-schema";
 export interface NamedProof {
   readonly kind: ProofKind;
   readonly currency: string | undefined;
+  readonly conditionId?: string | undefined;
 }
 
 /** What one requirement states about its proof, as the reading wrote it. */
@@ -49,6 +50,7 @@ const checkRequirement = (
     records: named.map((proof) => ({
       kind: proof.kind,
       currency: Proofs.currencyFromDescription(proof.currency),
+      conditionId: proof.conditionId,
     })),
     applicable: {
       kinds: requirement.kinds,
@@ -101,7 +103,8 @@ export const coverageOf = (
       case "proven":
         return `current ${reason.kinds.join(" + ")} agree${reason.untested === undefined ? "" : "; no test applies"}`;
       case "thin":
-        if (listingTruncated) return proofNote;
+        if (listingTruncated || reason.conditionId !== undefined)
+          return proofNote;
         return reason.why === "no-test-run"
           ? "no current test run, though a test can check it"
           : reason.why === "one-kind"

@@ -1058,6 +1058,7 @@ const recordProof = async (
   kind: "test-run" | "static-analysis" | "log" | "screenshot" | "telemetry",
   scopeItem: string,
   path: string,
+  unnamed?: string,
 ) =>
   (
     await runIn(records)(
@@ -1070,8 +1071,8 @@ const recordProof = async (
           kind,
           range: `${input.baseOid}..${headOid}`,
           claim: `${kind} at ${headOid.slice(0, 8)}: the check passed.`,
-          requirement: "Greeting prints the name",
-          scopeItem,
+          requirement: unnamed ?? "Greeting prints the name",
+          ...(unnamed === undefined ? { scopeItem } : {}),
           text: `${kind} ok at ${headOid} for ${scopeItem}`,
           ...(kind === "screenshot" ? { mediaType: "image/png" } : {}),
           ownedPaths: [path],
@@ -1683,7 +1684,7 @@ test("Assess respects condition IDs and test exemptions, and Verify receives eve
   });
 }, 120_000);
 
-/** Each condition has two candidates. Assess names them only for the specified requirements. */
+/** Two records per condition. A script can cite them in recording order or leave one unnamed. */
 const exactConditions = async (
   name: string,
   stated: string[],
@@ -1692,6 +1693,8 @@ const exactConditions = async (
     backed?: string[];
     linked?: string[];
     untested?: string[];
+    unnamed?: Record<number, string>;
+    citations?: number[][];
   } = {},
 ) => {
   const {
@@ -1716,9 +1719,17 @@ const exactConditions = async (
     configure: async (input) => {
       records = input.records as unknown as Records;
       for (const id of await openOnBranch(records, cycleId, input, stated)) {
-        const prove = (kind: (typeof kinds)[number]) =>
-          recordProof(records!, input, input.headOid, kind, id, "src/greet.ts");
-        cited.push([await prove(kinds[0]), await prove(kinds[1])]);
+        const prove = (index: 0 | 1) =>
+          recordProof(
+            records!,
+            input,
+            input.headOid,
+            kinds[index],
+            id,
+            "src/greet.ts",
+            options.unnamed?.[cited.length * 2 + index],
+          );
+        cited.push([await prove(0), await prove(1)]);
       }
       return input.config;
     },
@@ -1746,7 +1757,9 @@ const exactConditions = async (
           testedBy: [],
           testable: untested === undefined,
           untested: untested?.[i] ?? "",
-          proof: backed.includes(t) ? cited[stated.indexOf(t)]! : [],
+          proof:
+            options.citations?.[i]?.map((n) => cited.flat()[n]!) ??
+            (backed.includes(t) ? cited[stated.indexOf(t)]! : []),
           agree: true,
         })),
       }),
@@ -1788,6 +1801,57 @@ const exactConditions = async (
     digest: packet.batches[0]!.digest,
   };
 };
+
+// The same observations pass through Assess, the digest and Records readback. A combined
+// requirement must not borrow a missing kind from another condition or an unrelated record.
+test("a compound checkpoint needs converging proof for every condition it cites", async () => {
+  const first = "The greeting starts with Hi.";
+  const second = "The greeting includes the caller’s name.";
+  // Each pair is a test and a log. The first two mix named and exact-wording records.
+  const citations = [
+    [1, 2],
+    [0, 1, 2],
+    [0, 1, 2, 3],
+    [0, 5],
+  ];
+  const { unit, rows, cited, digest } = await exactConditions(
+    "compound-proof",
+    [first, second, "The greeting fits on one line."],
+    {
+      linked: ["D1", "D2"],
+      requirements: [
+        "Prefix and name",
+        "One full pair",
+        "Both full pairs",
+        "Prefix and unrelated log",
+      ],
+      unnamed: { 1: first, 2: second, 5: "Other behaviour." },
+      citations,
+    },
+  );
+  const expected: Array<"thin" | "proven"> = ["thin", "thin", "proven", "thin"];
+  const stored = unit.sections[0]!.assess!.easeOfValidation.requirements;
+  expect(stored.map((r) => r.proofState)).toEqual(expected);
+  expect(stored.map((r) => r.coverage)).toEqual([
+    "shallow",
+    "shallow",
+    "solid",
+    "shallow",
+  ]);
+  expect(unit.checkpoints.map((c) => c.proof)).toEqual(expected);
+  expect(
+    unit.checkpoints.map((c) => c.records.map((r) => r.eventId).sort()),
+  ).toEqual(
+    citations.map((positions) => positions.map((n) => cited.flat()[n]!).sort()),
+  );
+  expect(digest?.verification).toBe(
+    "4 checkpoints across this batch's units: 1 proven and 3 thinly proven.",
+  );
+  expect(rows.slice(0, 2).map((row) => row.units[0]?.proofState)).toEqual([
+    "thin",
+    "thin",
+  ]);
+}, 120_000);
 
 // The limit must neither turn whitespace into an exemption nor hide a real explanation.
 test("a test exemption needs an explanation before and after the text limit", async () => {

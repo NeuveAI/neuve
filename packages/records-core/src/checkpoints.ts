@@ -52,6 +52,8 @@ export type StateReason =
   | {
       readonly state: "thin";
       readonly why: "one-kind" | "kind-not-recorded" | "no-test-run";
+      /** The condition whose own proof falls short even though the combined kinds suffice. */
+      readonly conditionId?: string;
       readonly kinds: ReadonlyArray<ProofKind>;
       /** Applicable kinds no record holds. */
       readonly absent: ReadonlyArray<ProofKind>;
@@ -68,6 +70,7 @@ export interface StateInput {
   readonly records: ReadonlyArray<{
     readonly kind: ProofKind;
     readonly currency: RecordCurrency;
+    readonly conditionId?: string | undefined;
   }>;
   /** The applicable kinds the agent named and whether the records agree. */
   readonly applicable: {
@@ -91,7 +94,8 @@ export interface StateInput {
  * Out of date when any record it rests on is not current for the unit, or a pinned source it rests
  * on changed or could not be checked (a refresh comes before any judgement of what the records say);
  * Conflicting when the records disagree; Proven when two or more kinds rest on it, every applicable
- * kind is recorded and, wherever a test can check the behaviour, a current test run is among them;
+ * kind is recorded and, wherever a test can check the behaviour, a current test run is among them.
+ * Each condition served by the cited records must meet that same standard on its own;
  * Thin otherwise. Missing, Out of date and Conflicting are unmet.
  */
 export const proofState = (input: StateInput): StateReason => {
@@ -107,14 +111,34 @@ export const proofState = (input: StateInput): StateReason => {
       records: staleRecords,
       sources: staleSources,
     };
-  const kinds = [...new Set(input.records.map((record) => record.kind))];
-  if (!input.applicable.agree) return { state: "conflicting", kinds };
-  const absent = input.applicable.kinds.filter((kind) => !kinds.includes(kind));
-  const tested = !input.applicable.testable || kinds.includes("test-run");
+  const combined = kindsOf(input.records);
+  if (!input.applicable.agree) return { state: "conflicting", kinds: combined };
+  const result = supportOf(combined, input.applicable);
+  if (result.state !== "proven") return result;
+  const groups = Map.groupBy(input.records, (record) => record.conditionId);
+  if (groups.size === 1) return result;
+  for (const [conditionId, records] of groups) {
+    if (conditionId === undefined) continue;
+    const own = supportOf(kindsOf(records), input.applicable);
+    if (own.state === "thin") return { ...own, conditionId };
+  }
+  return result;
+};
+
+const kindsOf = (records: StateInput["records"]) => [
+  ...new Set(records.map((record) => record.kind)),
+];
+
+const supportOf = (
+  kinds: ProofKind[],
+  applicable: StateInput["applicable"],
+): StateReason => {
+  const absent = applicable.kinds.filter((kind) => !kinds.includes(kind));
+  const tested = !applicable.testable || kinds.includes("test-run");
   if (kinds.length >= 2 && absent.length === 0 && tested)
-    return input.applicable.testable
+    return applicable.testable
       ? { state: "proven", kinds }
-      : { state: "proven", kinds, untested: input.applicable.untested };
+      : { state: "proven", kinds, untested: applicable.untested };
   return {
     state: "thin",
     why:
@@ -199,6 +223,13 @@ export const stateNote = (reason: StateReason, listingTruncated = false) => {
       return `Its kinds of proof agree and are current: ${listed(reason.kinds.map((k) => KIND_WORDS[k]))}.${reason.untested === undefined ? "" : ` No test can check it: ${reason.untested.trim().replace(/\.$/, "")}.`}`;
     case "thin": {
       const absent = listed(reason.absent.map((k) => KIND_WORDS[k]));
+      if (reason.conditionId !== undefined) {
+        const needed =
+          reason.why === "no-test-run"
+            ? "a current test run"
+            : absent || "another kind of proof";
+        return `For one condition the cited proof includes ${listed(reason.kinds.map((k) => KIND_WORDS[k]))}. It still needs ${needed}.`;
+      }
       switch (reason.why) {
         case "no-test-run":
           return listingTruncated
@@ -321,6 +352,7 @@ const checkpointsOf = (
   check: Checker,
   attached?: ReadonlyMap<string, ReadonlyArray<string>>,
   listingTruncated = false,
+  conditionByProof?: ReadonlyMap<string, string>,
 ) =>
   Effect.gen(function* () {
     const currencyOf = new Map<
@@ -382,7 +414,13 @@ const checkpointsOf = (
         const reason = proofState({
           records: records.flatMap((record) =>
             record.held
-              ? [{ kind: record.kind!, currency: record.currency! }]
+              ? [
+                  {
+                    kind: record.kind!,
+                    currency: record.currency!,
+                    conditionId: conditionByProof?.get(record.eventId),
+                  },
+                ]
               : [],
           ),
           applicable: r.applicable,
@@ -684,6 +722,7 @@ export const sectionCheckpoints = (options: {
     readonly sections: ReadonlyArray<PlacedSection>;
     readonly ownedPaths: ReadonlyArray<string>;
     readonly listingTruncated?: boolean;
+    readonly conditionByProof?: ReadonlyMap<string, string>;
     /** The pins of the unit's batch. */
     readonly pins: ReadonlyArray<PinView>;
   }>;
@@ -712,6 +751,7 @@ export const sectionCheckpoints = (options: {
         options.check,
         options.attached,
         unit.listingTruncated,
+        unit.conditionByProof,
       );
       return {
         checkpoints: checkpoints.map((checkpoint, at): SectionCheckpoint => {
