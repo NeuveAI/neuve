@@ -717,7 +717,8 @@ export const run = (options: WorkerOptions) =>
     const stop = yield* Deferred.make<WorkerExit>();
 
     // Claim time and PID are diagnostic, never liveness evidence.
-    const now = yield* Clock.currentTimeMillis;
+    const clock = yield* Clock.Clock;
+    const now = yield* clock.currentTimeMillis;
     const startedAt = iso(now);
     const slots: Record<JobSlot, SlotJob | null> = {
       interactive: null,
@@ -822,7 +823,7 @@ export const run = (options: WorkerOptions) =>
             startedAt,
             socket: path,
             slots: { ...slots },
-            holds: Array.from(heldJobs.values(), (entry) => entry.hold),
+            holds: currentHolds((hold) => hold),
             lastProgressAt,
             lastProgress,
           };
@@ -1046,13 +1047,15 @@ export const run = (options: WorkerOptions) =>
           entry.checkedWake !== externalWake
         );
       });
-    const heldSeqs = Effect.gen(function* () {
-      const now = yield* Clock.currentTimeMillis;
-      const except: number[] = [];
-      for (const [seq, { until }] of heldJobs)
-        if (until === null || until > now) except.push(seq);
-      return except;
-    });
+    // A busy slot can delay a recheck. Report only holds that still exclude the job.
+    const currentHolds = <A>(select: (hold: JobHold) => A) => {
+      const now = clock.currentTimeMillisUnsafe();
+      const current: A[] = [];
+      for (const { hold, until } of heldJobs.values())
+        if (until === null || until > now) current.push(select(hold));
+      return current;
+    };
+    const heldSeqs = Effect.sync(() => currentHolds((hold) => hold.seq));
     /**
      * Newer kinds in the cycle of a job that reads its whole cycle. Such a job is held, once
      * logged, so a newer build's worker runs it with every event. A check that cannot be made holds

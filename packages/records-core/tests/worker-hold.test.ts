@@ -347,6 +347,64 @@ test.skipIf(!canBind).each([true, false])(
   },
 );
 
+// A busy slot delays the next check, so a previous denial can expire before the next admission.
+test.skipIf(!canBind)(
+  "a busy worker stops reporting a timed hold when its recheck is due",
+  async () => {
+    const location = freshLocation();
+    const starts: string[] = [];
+    const checks: string[] = [];
+    const snapshots: Worker.WorkerStatusReply[] = [];
+    let ready = false;
+    const snapshot = Effect.gen(function* () {
+      const { reach } = yield* Worker.reachStoreWorker(location, "status");
+      if (reach._tag === "Answered") snapshots.push(JSON.parse(reach.reply));
+    });
+    const { exit, after, all, changes } = await runWorker(
+      location,
+      {
+        admit: (job) =>
+          Effect.sync(() => {
+            checks.push(job.dedupeKey);
+            return job.dedupeKey === "busy" || ready
+              ? true
+              : ("sign-in" as const);
+          }),
+        handlers: {
+          "review.run": (job) =>
+            Effect.gen(function* () {
+              starts.push(job.dedupeKey);
+              if (job.dedupeKey !== "busy") return;
+              ready = true;
+              yield* Worker.reachStoreWorker(location, "wake");
+              yield* TestClock.adjust(29999);
+              yield* snapshot;
+              yield* TestClock.adjust(1);
+              yield* snapshot;
+            }),
+        },
+        eachTurn: Effect.gen(function* () {
+          if (starts.length === 2) yield* TestClock.adjust("60 seconds");
+        }),
+      },
+      ["held", "busy"],
+      "controlled",
+    );
+    expect(snapshots.map((s) => s.slots.interactive?.seq)).toEqual([
+      all.get("busy")!.seq,
+      all.get("busy")!.seq,
+    ]);
+    expect(snapshots.map((s) => s.holds)).toEqual([
+      [{ seq: after.seq, phase: "admission", reason: "sign-in" }],
+      [],
+    ]);
+    expect(checks).toEqual(["held", "busy", "held"]);
+    expect(starts).toEqual(["busy", "held"]);
+    expect(changes).toHaveLength(4);
+    expect(exit.reason).toBe("idle");
+  },
+);
+
 // With one second between candidates, the first hold expires before the 31st review is considered.
 test.skipIf(!canBind)(
   "a free slot reaches a runnable review behind 30 holds before the first recheck",
