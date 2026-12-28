@@ -2,10 +2,12 @@
 // has the focus, the keys and the accessibility tree that settle which of them a key belongs to.
 import { expect, test } from "bun:test";
 
+import { twoComposers } from "./composers";
 import type { Page } from "./page";
 import { describeAce } from "./setup";
 
 const ALT = 1;
+const SHIFT = 8;
 const BOX = `document.querySelector('[role=textbox][aria-label="Message"]')`;
 
 describeAce("Lists while typing", (use) => {
@@ -125,6 +127,90 @@ describeAce("Lists while typing", (use) => {
 		await page.type("v");
 		await becomes(page, "until @neuv");
 		expect(await offered(page)).toEqual(["Escape", "Enter"]);
+	}));
+
+	// Blocks take up places that hold no text, so a closed list moves by more than was typed.
+	test("a list closed with Escape stays closed as a new list item comes before it, and as its own is quoted", use(async (page) => {
+		await empty(page);
+		await page.type("- one");
+		await page.key("Enter", SHIFT);
+		await page.type("two @neu");
+		await page.find("listbox");
+		await page.key("Escape");
+		await page.gone("listbox");
+		for (let left = 0; left < 9; left++) await page.key("ArrowLeft");
+		await page.rest();
+		await page.key("Enter", SHIFT);
+		await page.type("half");
+		await page.key("ArrowDown");
+		await page.key("End");
+		await page.rest();
+		await page.press("button", "Blockquote");
+		await page.type("v");
+		const items = () => page.tab.evaluate<string[]>(`[...${BOX}.querySelectorAll("li > *")].map((line) => line.localName + " " + line.textContent)`);
+		await page.wait("the letter", async () => (await items()).at(-1)!.endsWith("v"));
+		expect(await items()).toEqual(["p one", "p half", "blockquote two @neuv"]);
+		expect(await offered(page)).toEqual(["Escape", "Enter"]);
+	}));
+
+	/** Opens the list of two agents in a message box with no plan yet. */
+	const agents = async (page: Page) => {
+		await twoComposers(page);
+		await empty(page);
+		await page.type("ask @rev");
+		await page.find("listbox");
+	};
+	const current = (page: Page, name: string) => page.wait(`${name} current`, () => page.tab.evaluate(`document.querySelector("[role=option][data-highlighted]")?.textContent === "${name}"`));
+
+	// The message box updates for reasons of its own, and a list that starts again would name another agent.
+	for (const [way, told, reach] of [
+		["the arrows", "reviewer-ui", (page: Page) => page.key("ArrowDown")],
+		// A screen reader is told of an item the arrows reach, not of one under the pointer.
+		["the pointer", null, async (page: Page) => {
+			const at = await page.tab.evaluate<{ x: number; y: number }>(`(({ x, y }) => ({ x: x + 20, y: y + 9 }))(document.querySelectorAll("[role=option]")[1].getBoundingClientRect())`);
+			await page.moveTo(at.x, at.y);
+			await page.moveTo(at.x + 2, at.y);
+		}],
+	] as const) {
+		test(`the agent ${way} reached stays current as the first plan arrives`, use(async (page) => {
+			await agents(page);
+			await reach(page);
+			await current(page, "reviewer-ui");
+			await page.tab.evaluate(`dispatchEvent(new Event("plan"))`);
+			await page.rest();
+			expect((await read(page)).current).toBe(told);
+			await page.key("Enter");
+			await becomes(page, "ask reviewer-ui");
+		}));
+	}
+
+	// The menu picks nothing itself once the person has moved, and Enter with nothing current does nothing.
+	test("the first agent is current once the one the arrows reached is no longer listed", use(async (page) => {
+		await agents(page);
+		await page.key("ArrowDown");
+		await current(page, "reviewer-ui");
+		await page.tab.evaluate(`dispatchEvent(new Event("stop"))`);
+		await current(page, "reviewer-api");
+		await page.key("Enter");
+		await becomes(page, "ask reviewer-api");
+	}));
+
+	// The menu closes for another window and for a canvas's frame alike, and a list that opens anew would name another agent.
+	test("the agent the arrows reached stays current in another window and back, and a press in a frame closes the list", use(async (page) => {
+		await agents(page);
+		await page.key("ArrowDown");
+		await current(page, "reviewer-ui");
+		await page.visitAnotherTab();
+		await current(page, "reviewer-ui");
+		await page.tab.evaluate(`document.body.append(Object.assign(document.createElement("iframe"), { style: "position: fixed; inset: 0 auto auto 0; width: 80px; height: 80px" }))`);
+		await page.pressAt(40, 40);
+		await page.gone("listbox");
+		await page.tab.evaluate(`${BOX}.focus()`);
+		await page.find("listbox");
+		await page.key("ArrowDown");
+		await page.visitAnotherTab();
+		await page.key("Enter");
+		await becomes(page, "ask reviewer-ui");
 	}));
 
 	test("Escape and Enter are the message box's while emoji are looked for", use(async (page) => {

@@ -8,6 +8,7 @@ import {
 	TriggerMenuStatus,
 } from "@ui-sdk/react/trigger-menu";
 
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import { cn } from "../../lib/utils";
 import type { AgentLineView } from "../../types";
 import { menuLayer } from "../../ui/dropdown-menu";
@@ -32,16 +33,33 @@ const TRIGGERS = ["@", "&", ":"].map((char) => ({
 	filter: false as const,
 }));
 
-/** The list of mentions, the Plan or emoji at the caret. The menu reads the text again once new `suggestions` are in place. */
+/**
+ * The list of mentions, the Plan or emoji at the caret. An item the person moves to stays current
+ * for as long as it is listed. The menu reads the text again once new `suggestions` are in place.
+ */
 function SuggestionMenu({ editor, suggestions }: { editor: TextEditor; suggestions: Suggestion[] }) {
+	let [moved, setMoved] = useLocalAtom(() => false);
 	useEffect(() => editor.reread(), [editor, suggestions]);
+	// The item they moved to is no longer listed, so the menu picks one again.
+	useEffect(() => {
+		if (!moved && editor.controller.isOpen()) editor.reread();
+	}, [editor, moved]);
 
 	return (
 		<TriggerMenu
 			editor={editor.adapter}
 			controller={editor.controller}
 			triggers={TRIGGERS}
-			onHighlight={editor.highlight}
+			autoHighlight={!moved}
+			onHighlight={(value, { event }) => {
+				editor.highlight(value);
+				setMoved(!!event);
+			}}
+			onOpenChange={(open, details) => {
+				// The menu closes for a press in a canvas's frame and for another window alike. It stays for the second.
+				if (details.reason === "window-blur" && !document.hasFocus()) details.cancel();
+				else if (!open) setMoved(false);
+			}}
 		>
 			<TriggerMenuStatus className="sr-only" />
 			<TriggerMenuContent

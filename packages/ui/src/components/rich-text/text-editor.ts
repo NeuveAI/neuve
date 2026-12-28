@@ -1,5 +1,5 @@
 import { closeHistory } from "prosemirror-history";
-import type { EditorState } from "prosemirror-state";
+import type { Transaction } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import { createTriggerMenuController, type EditorChange, type TextEditorAdapter } from "@ui-sdk/react/trigger-menu";
 
@@ -16,6 +16,8 @@ function createTextEditor(view: EditorView, offered: () => boolean) {
 	let listeners = new Set<(change: EditorChange) => void>();
 	let controller = createTriggerMenuController();
 	let current: string | null = null;
+	let listed: string | undefined;
+	let changing = false;
 
 	function emit(change: EditorChange) {
 		for (let listener of listeners) listener(change);
@@ -48,9 +50,10 @@ function createTextEditor(view: EditorView, offered: () => boolean) {
 			listeners.add(listener);
 			return () => void listeners.delete(listener);
 		},
+		// The menu reads nothing until this is false, so it takes a change of many parts as one.
 		// Android's keyboards compose every word, so holding the list back for one would never show it.
 		// A key pressed while composing says so itself, and the menu leaves it alone.
-		composing: () => false,
+		composing: () => changing,
 	};
 
 	return {
@@ -66,23 +69,34 @@ function createTextEditor(view: EditorView, offered: () => boolean) {
 			if (open && current !== null) controller.choose(current);
 			return open;
 		},
-		/** Tells the menu what the editor did since `before`. */
-		changed(before: EditorState) {
-			let { doc } = view.state;
-			let start = before.doc.content.findDiffStart(doc.content);
-			let ends = before.doc.content.findDiffEnd(doc.content);
-			if (start === null || !ends) return emit({ type: "selection" });
-			// Repeated text can make the two ends overlap the start.
-			let overlap = Math.max(0, start - Math.min(ends.a, ends.b));
-			emit({
-				type: "input",
-				range: { start, end: ends.a + overlap },
-				inserted: doc.textBetween(start, ends.b + overlap, "\n\n", "\uFFFC"),
-				user: true,
-			});
+		/** Tells the menu what a transaction did, so a list the person closed stays closed as its text moves. */
+		changed(tr: Transaction) {
+			let edits: EditorChange[] = [];
+			for (let map of tr.mapping.maps) {
+				map.forEach((from, to, start, end) =>
+					edits.push({
+						type: "input",
+						range: { start, end: start + to - from },
+						// The menu only counts what came in, and blocks take up positions without any text.
+						inserted: "\uFFFC".repeat(end - start),
+						user: true,
+					})
+				);
+			}
+			let last = edits.pop() ?? { type: "selection" };
+			changing = true;
+			for (let edit of edits) emit(edit);
+			changing = false;
+			emit(last);
 		},
-		/** Has the menu read the typed text again, after what there is to list for it changed. */
+		/**
+		 * Has the menu read the typed text again, after what there is to list for it changed. A list
+		 * of the same text that has a current item is left alone, as reading would start it again.
+		 */
 		reread() {
+			let text = adapter.textBefore(0)?.text;
+			if (controller.getMatch() && text === listed && current !== null) return;
+			listed = text;
 			let at = view.state.selection.to;
 			emit({ type: "input", range: { start: at, end: at }, inserted: "", user: true });
 		},

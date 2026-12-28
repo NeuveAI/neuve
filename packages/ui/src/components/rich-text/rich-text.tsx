@@ -398,7 +398,7 @@ function useEditor(
 				let before = v.state;
 				v.updateState(before.apply(tr));
 				suggested(v.state, before);
-				lists.changed(before);
+				lists.changed(tr);
 				if (tr.docChanged) change(v);
 				update(v);
 			},
@@ -414,7 +414,7 @@ function useEditor(
 			},
 			handleKeyDown: (view, event) => keydown(view, event),
 			handleDOMEvents: {
-				// The menu closes as the person leaves the window, and they find it again as they come back.
+				// The menu forgets the text as the person leaves the message box or the window, so it reads it as they come back.
 				focus: () => lists.reread(),
 				paste(v, e) {
 					// Copied text can carry a picture of itself or its file. The text wins, so the message box never sees them.
