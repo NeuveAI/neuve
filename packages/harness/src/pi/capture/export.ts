@@ -6,7 +6,12 @@ import * as CaptureRecords from "./records.ts";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { CloseDiagnostic } from "./close-diagnostic.ts";
-import { fileRawCapture, scanRawCapture, RawCapturePruned } from "./raw.ts";
+import {
+  fileRawCapture,
+  scanRawCapture,
+  RawCapturePruned,
+  readRawManifest,
+} from "./raw.ts";
 import { joinedScan, withProgressWatchdog } from "./watchdog.ts";
 import { inspectionBudgetRefusal } from "./inspection-refusal.ts";
 import {
@@ -222,12 +227,16 @@ export const sealCapturedDump = (
       }
       const put = (request: Blobs.PutRequest) =>
         blobs.put({ ...request, restore: { rawCapture: scan.rawCapture } });
-      for (const content of dump.contents) {
-        yield* put({
-          bytes: content.bytes,
-          mediaType: content.mediaType,
-          retention: "raw-capture",
-        });
+      // A file copied from the raw inventory must still exist. Rebuilding it would hide a prune.
+      const source = yield* readRawManifest(scan.rawCapture, input.limits);
+      const inputs = new Set(source.files.map((file) => file.sha256));
+      for (const file of dump.manifest.files) {
+        if (!inputs.has(file.sha256))
+          yield* put({
+            bytes: dump.files.get(file.name)!,
+            mediaType: file.mediaType,
+            retention: "raw-capture",
+          });
         input.progress?.();
       }
       yield* put({

@@ -21,6 +21,7 @@ export const auditCapture = (input: {
 }) =>
   Effect.gen(function* () {
     const rawCapture = input.event.payload.rawCapture;
+    let filing = input.event.id;
     const mark = yield* markFor(rawCapture);
     if (
       input.repair === true &&
@@ -28,7 +29,7 @@ export const auditCapture = (input: {
     ) {
       // An unfiled legacy manifest must still be original at the moment it becomes a source.
       const sql = yield* SqlClient;
-      yield* sql
+      const [stored] = yield* sql
         .withTransaction(
           Effect.andThen(
             Blobs.captureSource(rawCapture),
@@ -40,6 +41,7 @@ export const auditCapture = (input: {
             Effect.fail(prunedScan(error.message)),
           ),
         );
+      filing = stored!.id;
     }
     const verdict = yield* runScanProcess({
       ...input,
@@ -54,7 +56,7 @@ export const auditCapture = (input: {
       captureMarkBasis(mark) !== basis;
     const repair =
       input.repair === true && disagrees
-        ? yield* sealScan(input.event, verdict, mark?.id)
+        ? yield* sealScan({ rawCapture, filing }, verdict, mark?.id)
         : { repaired: false };
     return {
       rawCapture,

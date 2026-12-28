@@ -23,12 +23,14 @@ import {
   captureRunDump,
   exportCapturedDump,
   inspectRawCapture,
+  sealCapturedDump,
   readCapturedDump,
   readSessionDump,
 } from "../../../src/pi/capture/export.ts";
 import {
   readRawCapture,
   readRawManifest,
+  scanRawCapture,
 } from "../../../src/pi/capture/raw.ts";
 import * as CaptureRecords from "../../../src/pi/capture/records.ts";
 import { auditCapture } from "../../../src/pi/capture/audit.ts";
@@ -860,3 +862,137 @@ for (const order of ["before", "after"] as const) {
     expect(Exit.isFailure(await run(readCapturedDump(b)))).toBe(true);
   }, 120000);
 }
+
+// An older filing can lose its journal after the child has read it. Its output cannot revive that input.
+test.each(["write", "mark"])(
+  "a lost journal cannot be restored before the %s",
+  async (boundary) => {
+    const { Blobs } = await import("@neuve/records-core");
+    const { sealScan } = await import("../../../src/pi/capture/job.ts");
+    const TestClock = await import("effect/testing/TestClock");
+    const runId = "unlinked-" + boundary;
+    const location = storeLocationIn(join(root, runId + "-store"));
+    const run = runIn(location);
+    const journal = source(runId);
+    const input = {
+      bytes: readFileSync(join(journal, "events.jsonl")),
+      mediaType: "application/octet-stream",
+      retention: "raw-capture" as const,
+    };
+    const write = Effect.flatMap(Blobs.BlobStore, (store) => store.put(input));
+    const earlier = Effect.andThen(
+      TestClock.setTime(Date.now() - 7 * 86400000),
+      write,
+    );
+    const hash = value(
+      await run(earlier.pipe(Effect.provide(TestClock.layer()))),
+    ).blob.hash;
+    const { capture } = value(await run(captureRunDump({ runId, journal })));
+    // Object-free journals previously lacked an ownership link.
+    const removed = value(
+      await run(
+        Effect.flatMap(
+          SqlClient,
+          (sql) =>
+            sql`DELETE FROM raw_capture_parts WHERE capture_hash=${capture} AND part_hash=${hash} RETURNING part_hash`,
+        ),
+      ),
+    );
+    expect(removed).toHaveLength(1);
+    const expire = Effect.gen(function* () {
+      const now = Date.now() + 29 * 86400000;
+      yield* TestClock.setTime(now);
+      const store = yield* Blobs.BlobStore;
+      const pruned = yield* store.prune({
+        cutoff: new Date(now - 30 * 86400000).toISOString(),
+        limit: 128,
+      });
+      expect(pruned.map((row) => row.hash)).toEqual([hash]);
+    }).pipe(Effect.provide(TestClock.layer()));
+    if (boundary === "write") {
+      const attempt = scanRawCapture({
+        location,
+        rawCapture: capture,
+        seal: (build, scan) =>
+          Effect.andThen(expire, sealCapturedDump(build, scan)),
+      });
+      expect(value(await run(attempt.pipe(Effect.result)))).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "RawCapturePruned" },
+      });
+      expect(
+        value(
+          await run(
+            Effect.flatMap(Blobs.BlobStore, (store) => store.get(hash)),
+          ),
+        )._tag,
+      ).toBe("Pruned");
+    } else {
+      const [item] = value(await run(CaptureRecords.rawCaptures()));
+      if (item?._tag !== "Filed") throw new Error("expected capture filing");
+      const verdict = value(
+        await run(inspectRawCapture(location, capture, () => {})),
+      );
+      value(await run(expire));
+      expect(value(await run(write)).status).toBe("restored");
+      const seal = sealScan(
+        { rawCapture: capture, filing: item.event.id },
+        { ...verdict, type: "verdict", outcome: "clean", rss: 0 },
+        undefined,
+      );
+      expect(value(await run(seal.pipe(Effect.result)))).toMatchObject({
+        _tag: "Failure",
+        failure: { failureKind: "pruned", retryable: false },
+      });
+    }
+    expect(value(await run(CaptureRecords.markFor(capture)))).toBeUndefined();
+  },
+  120000,
+);
+
+// An unreferenced copy in a journal's object directory grants no ownership of another filing.
+test("spare objects cannot keep the earlier source exportable", async () => {
+  const { Blobs } = await import("@neuve/records-core");
+  const TestClock = await import("effect/testing/TestClock");
+  const location = storeLocationIn(join(root, "spares"));
+  const run = runIn(location);
+  const file = (runId: string, journal: string) =>
+    run(captureRunDump({ runId, journal }));
+  const older = value(await file("old", source("old"))).capture;
+  value(await run(scanCaptures(location)));
+  const mark = value(await run(CaptureRecords.markFor(older)))!;
+  const { manifest } = value(await run(readCapturedDump(older)));
+  const cutoff = Date.now();
+  const journal = source("new");
+  const objects = join(journal, "objects");
+  mkdirSync(objects, { recursive: true });
+  for (const hash of [
+    older,
+    mark.payload.record,
+    ...manifest.files.map((file) => file.sha256),
+  ]) {
+    const held = value(
+      await run(Effect.flatMap(Blobs.BlobStore, (store) => store.get(hash))),
+    );
+    if (held._tag !== "Present") throw new Error("expected live source");
+    writeFileSync(join(objects, hash), held.bytes);
+  }
+  const current = value(await file("new", journal)).capture;
+  value(await run(scanCaptures(location)));
+  value(
+    await run(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(cutoff + 30 * 86400000);
+        yield* (yield* Blobs.BlobStore).prune({
+          cutoff: new Date(cutoff).toISOString(),
+          limit: 128,
+        });
+      }).pipe(Effect.provide(TestClock.layer())),
+    ),
+  );
+  expect(value(await run(CaptureRecords.scanStatus(older))).status).toBe(
+    "pruned",
+  );
+  expect(Exit.isFailure(await run(readCapturedDump(older)))).toBe(true);
+  expect(value(await run(readCapturedDump(current))).run.runId).toBe("new");
+}, 120000);

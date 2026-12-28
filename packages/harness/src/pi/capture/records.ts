@@ -122,15 +122,6 @@ export const markFor = (identity: string) =>
       : Effect.succeed(state.mark),
   );
 
-/** A restore after filing supplies bytes for another use, never authority for this scan. */
-export const currentSource = (rawCapture: string, filing: string) =>
-  Effect.flatMap(SqlClient, (sql) =>
-    sql`SELECT 1 FROM blobs WHERE hash=${rawCapture} AND pruned_at IS NULL
-    AND restored_after_seq < (SELECT seq FROM events WHERE id=${filing})`.pipe(
-      Effect.map((rows) => rows.length === 1),
-    ),
-  );
-
 export const rawCaptures = (afterSeq = 0, runId?: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;

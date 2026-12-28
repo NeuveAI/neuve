@@ -6,8 +6,11 @@ import { join } from "node:path";
 import { Effect, Exit } from "effect";
 import * as TestClock from "effect/testing/TestClock";
 import { SqlClient } from "effect/sql/SqlClient";
-import { Blobs, ByteStorage, storeLocationIn } from "@neuve/records-core";
+import { Blobs, ByteStorage, Log, storeLocationIn } from "@neuve/records-core";
 import {
+  auditCapture,
+  CaptureRecords,
+  legacyCaptures,
   captureRunDump,
   exportCapturedDump,
   readCapturedDump,
@@ -23,6 +26,11 @@ import {
   runIn,
   value,
 } from "../../../packages/harness/tests/pi/capture/fixture.ts";
+const command = [
+  process.execPath,
+  "--no-env-file",
+  join(import.meta.dir, "../src/cli.ts"),
+];
 const fixture = () => {
   const root = mkdtempSync(join(tmpdir(), "capture-legacy-errors-"));
   const location = storeLocationIn(join(root, "store")),
@@ -75,15 +83,7 @@ const fixture = () => {
   };
   const review = async (...args: string[]) => {
     const child = Bun.spawn(
-      [
-        process.execPath,
-        "--no-env-file",
-        join(import.meta.dir, "../src/cli.ts"),
-        "review",
-        ...args,
-        "--store",
-        location.directory,
-      ],
+      [...command, "review", ...args, "--store", location.directory],
       { stdout: "pipe", stderr: "pipe" },
     );
     const [out, err, code] = await Promise.all([
@@ -236,3 +236,34 @@ test.each(["filed", "unfiled"])(
   },
   120000,
 );
+
+// A repair may finish discovery before another caller files the same legacy source.
+test("a concurrent legacy repair seals the filing Records kept", async () => {
+  const { root, run, legacy, location } = fixture();
+  try {
+    const source = await legacy("concurrent");
+    const discover = async () => {
+      const [entry] = value(await run(legacyCaptures())).captures;
+      if (entry?._tag !== "Filed") throw new Error("expected legacy source");
+      return entry.event;
+    };
+    const first = await discover();
+    const next = await discover();
+    expect(next.id).not.toBe(first.id);
+    value(await run(Log.append([first])));
+    expect(
+      value(
+        await run(
+          auditCapture({ location, command, event: next, repair: true }),
+        ),
+      ),
+    ).toMatchObject({ observed: "clean", repaired: true });
+    const filed = value(await run(CaptureRecords.rawCaptures()));
+    expect(filed).toMatchObject([{ event: { id: first.id } }]);
+    expect(value(await run(readCapturedDump(source.hash))).run.runId).toBe(
+      "concurrent",
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 120000);

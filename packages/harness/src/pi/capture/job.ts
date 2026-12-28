@@ -1,5 +1,5 @@
 import { readData } from "@neuve/records-core";
-import { type CaptureFiled, safeRead } from "@neuve/records-schema";
+import { safeRead } from "@neuve/records-schema";
 import { z } from "zod";
 import { DumpManifest } from "./archive.ts";
 import { DEFAULT_LIMITS } from "./types.ts";
@@ -10,7 +10,6 @@ import {
   DETECTOR_VERSION,
   markState,
   scanEvent,
-  currentSource,
   CaptureMarkConflict,
   appendMark,
 } from "./records.ts";
@@ -19,6 +18,7 @@ import {
   ScanAttemptFailed,
   type ScanVerdict,
 } from "./process.ts";
+import { readRawManifest, RawCapturePruned } from "./raw.ts";
 import { publicCloseReason } from "./close-diagnostic.ts";
 
 const markConflict = (error: unknown) =>
@@ -32,14 +32,15 @@ export const prunedScan = (reason = "raw capture was pruned") =>
 
 /** Commit a scan or an explicit repair only while the filing, files and observed mark still hold. */
 export const sealScan = (
-  event: z.infer<typeof CaptureFiled>,
+  { rawCapture, filing }: { rawCapture: string; filing: string },
   result: ScanVerdict,
   expected: string | undefined,
   claim?: { job: number; attempt: number; diagnostic: string },
 ) =>
   Effect.gen(function* () {
     const blobs = yield* Blobs.BlobStore;
-    let files: string[] = [];
+    const outputs = new Set<string>();
+    const inputs = new Set<string>();
     if (result.outcome === "clean") {
       const metadata = yield* blobs.inspect(result.record);
       if (
@@ -69,12 +70,23 @@ export const sealScan = (
             retryable: false,
           }),
       });
-      files = manifest.files.map((file) => file.sha256);
+      for (const file of manifest.files) outputs.add(file.sha256);
+      const source =
+        result.basis === "legacy-certificates"
+          ? manifest
+          : yield* readRawManifest(rawCapture).pipe(
+              Effect.mapError((error) =>
+                error instanceof RawCapturePruned
+                  ? prunedScan(error.reason)
+                  : error,
+              ),
+            );
+      for (const file of source.files) inputs.add(file.sha256);
     }
     const sql = yield* SqlClient;
     return yield* sql.withTransaction(
       Effect.gen(function* () {
-        const current = yield* markState(event.payload.rawCapture);
+        const current = yield* markState(rawCapture);
         if (claim === undefined && current.conflicted)
           return yield* new CaptureMarkConflict();
         if (current.mark?.id !== expected) {
@@ -88,30 +100,35 @@ export const sealScan = (
             retryable: true,
           });
         }
-        const [record] =
-          yield* sql`SELECT 1 FROM blobs WHERE hash=${result.record} AND pruned_at IS NULL`;
-        if (
-          record === undefined ||
-          !(yield* currentSource(event.payload.rawCapture, event.id))
-        )
-          return yield* prunedScan();
-        // Legacy files are the original input. Modern output may itself have been restored by this scan.
-        const legacy = result.basis === "legacy-certificates";
-        const original = legacy
-          ? sql`AND restored_after_seq < (SELECT seq FROM events WHERE id=${event.id})`
-          : sql``;
-        const hashes = [...new Set(files)];
+        const [source] = yield* sql<{ seq: number }>`SELECT e.seq FROM events e
+          JOIN blobs b ON b.hash=${rawCapture} AND b.pruned_at IS NULL AND b.restored_after_seq < e.seq
+          WHERE e.id=${filing} AND e.kind='capture.filed@1' AND json_extract(e.envelope,'$.payload.rawCapture')=b.hash`;
+        if (!source) return yield* prunedScan();
+        // Another capture can supply an input's bytes again without restoring its original filing.
+        const hashes = [...new Set([result.record, ...inputs, ...outputs])];
         for (let i = 0; i < hashes.length; i += 128) {
           const batch = hashes.slice(i, i + 128);
-          const rows =
-            yield* sql`SELECT hash FROM blobs WHERE ${sql.in("hash", batch)} AND pruned_at IS NULL ${original}`;
-          if (rows.length !== batch.length) return yield* prunedScan();
-          if (legacy)
-            yield* sql`INSERT OR IGNORE INTO raw_capture_parts ${sql.insert(batch.map((part_hash) => ({ capture_hash: event.payload.rawCapture, part_hash })))}`;
+          const rows = yield* sql<{
+            hash: string;
+            restoredAfterSeq: number;
+          }>`SELECT hash, restored_after_seq FROM blobs WHERE ${sql.in("hash", batch)} AND pruned_at IS NULL`;
+          if (
+            rows.length !== batch.length ||
+            rows.some(
+              (row) =>
+                inputs.has(row.hash) && row.restoredAfterSeq >= source.seq,
+            )
+          )
+            return yield* prunedScan();
+          const shared = batch.filter(
+            (hash) => inputs.has(hash) && outputs.has(hash),
+          );
+          if (shared.length)
+            yield* sql`INSERT OR IGNORE INTO raw_capture_parts ${sql.insert(shared.map((part_hash) => ({ capture_hash: rawCapture, part_hash })))}`;
         }
         yield* appendMark(
           {
-            rawCapture: event.payload.rawCapture,
+            rawCapture,
             detectorVersion: DETECTOR_VERSION,
             outcome: result.outcome,
             record: result.record,
@@ -176,11 +193,16 @@ export const captureScanHandler =
               mediaType: "application/vnd.neuve.capture-scan-diagnostic+json",
               retention: "raw-capture",
             });
-            yield* sealScan(event, result, previous?.id, {
-              job: job.seq,
-              attempt: job.attempts,
-              diagnostic: diagnosticBlob.blob.hash,
-            });
+            yield* sealScan(
+              { rawCapture: event.payload.rawCapture, filing: event.id },
+              result,
+              previous?.id,
+              {
+                job: job.seq,
+                attempt: job.attempts,
+                diagnostic: diagnosticBlob.blob.hash,
+              },
+            );
           }),
       });
     }).pipe(
