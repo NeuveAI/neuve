@@ -180,7 +180,7 @@ const answerer = (script: {
     )
       return submit("submit_verify", {
         decision: "keep",
-        reason: script.defect["t"],
+        reason: "The guard exits on line two for the reported input.",
       });
     if (agent.startsWith("verify.claim."))
       return submit("submit_verify", {
