@@ -32,9 +32,9 @@ const legacySettings = (home: string) => {
   );
 };
 
-test("a lapsed credential holds the run, the same claim wakes nothing, and the next claim resumes it", async () => {
-  mkdirSync(join(root, "home"));
-  legacySettings(join(root, "home"));
+const heldRun = async (directory: string, policy?: "contract-refused") => {
+  mkdirSync(join(directory, "home"));
+  legacySettings(join(directory, "home"));
   const {
     OPENAI_API_KEY: _openai,
     ANTHROPIC_API_KEY: _anthropic,
@@ -49,16 +49,36 @@ test("a lapsed credential holds the run, the same claim wakes nothing, and the n
     {
       env: {
         ...env,
-        HOME: join(root, "home"),
-        TMPDIR: root,
-        SCENARIO_ROOT: root,
+        HOME: join(directory, "home"),
+        TMPDIR: directory,
+        SCENARIO_ROOT: directory,
+        ...(policy && { SCENARIO_POLICY: policy }),
       },
       timeout: 110_000,
     },
   );
   expect(run.exitCode, run.stderr.toString().slice(-4000)).toBe(0);
   const lines = run.stdout.toString().trim().split("\n");
-  const observed = JSON.parse(lines[lines.length - 1]!);
+  return JSON.parse(lines[lines.length - 1]!);
+};
+
+// A persisted contract that cannot be rewritten needs a new worker, even with credentials restored.
+test("a saved refused contract waits for a replacement worker", async () => {
+  const directory = join(root, "contract-refused");
+  mkdirSync(directory);
+  const observed = await heldRun(directory, "contract-refused");
+  expect(observed.physicalRequests).toBe(2);
+  expect(observed.error).toMatchObject({
+    _tag: "JobHeld",
+    holdReason: "newer-build",
+    waitForReplacement: true,
+  });
+  expect(observed.receipt).toBeNull();
+  expect(observed.retained).toBe(true);
+}, 120_000);
+
+test("a lapsed credential holds the run, the same claim wakes nothing, and the next claim resumes it", async () => {
+  const observed = await heldRun(root);
 
   expect(observed.taskKinds).toContain("neuve.front");
   expect(observed.taskKinds).not.toContain("neuve.finder");
@@ -75,6 +95,8 @@ test("a lapsed credential holds the run, the same claim wakes nothing, and the n
     newClaimTime: true,
   });
   expect(observed.outcomes).toEqual(["JobHeld", "JobHeld", "completed"]);
+  // The repeated claim must still explain the hold without sending another request.
+  expect(observed.holdReasons).toEqual(["credential", "credential"]);
   expect(observed.admitted).toEqual([
     ["created", "none"],
     ["joined", "joined"],

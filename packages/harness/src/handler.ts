@@ -86,7 +86,7 @@ import {
 import { credentialName } from "./route.ts";
 import {
   claudeUnavailableReason,
-  routeReadiness,
+  routeAdmission,
   statusNeedsNewerBuild,
 } from "./route-provider.ts";
 import {
@@ -140,6 +140,8 @@ export class RunDeadlineExceeded extends Data.TaggedError(
 export class JobHeld extends Data.TaggedError("JobHeld")<{
   readonly message: string;
   readonly hold: true;
+  readonly holdReason: Worker.HoldReason;
+  readonly waitForReplacement?: true;
 }> {}
 
 /** The job's event is not a review request; no attempt can succeed. */
@@ -596,12 +598,20 @@ export const reviewRunHandler =
                 error instanceof AccountNeedsNewerBuild ||
                 error instanceof AccountStoreRefused
               )
-                return new JobHeld({ message: error.message, hold: true });
+                return new JobHeld({
+                  holdReason:
+                    error instanceof AccountNeedsNewerBuild
+                      ? "newer-build"
+                      : "account-unreadable",
+                  message: error.message,
+                  hold: true,
+                });
               if (
                 config.route.provider === "claude" &&
                 error instanceof RuntimeUnavailable
               )
                 return new JobHeld({
+                  holdReason: "runtime",
                   message: claudeUnavailableReason(error.account, error.reason),
                   hold: true,
                 });
@@ -699,6 +709,8 @@ export const reviewRunHandler =
           if (end.steps.some(contractHoldNeedsNewerBuild)) {
             yield* close(opened, "held");
             return yield* new JobHeld({
+              holdReason: "newer-build",
+              waitForReplacement: true,
               message: "This hold is not understood; leave it to a newer build",
               hold: true,
             });
@@ -715,6 +727,10 @@ export const reviewRunHandler =
             ) {
               yield* close(opened, "held");
               return yield* new JobHeld({
+                holdReason:
+                  result.failure instanceof AccountNeedsNewerBuild
+                    ? "newer-build"
+                    : "account-unreadable",
                 message: result.failure.message,
                 hold: true,
               });
@@ -723,6 +739,7 @@ export const reviewRunHandler =
           if (end.steps.some(contractHoldRecoversWhenReadable)) {
             yield* close(opened, "held");
             return yield* new JobHeld({
+              holdReason: "resume",
               message: "The job waits for the next claim.",
               hold: true,
             });
@@ -747,6 +764,7 @@ export const reviewRunHandler =
             if (read._tag === "Failure") {
               yield* close(opened, "held");
               return yield* new JobHeld({
+                holdReason: "account-unreadable",
                 message: "Neuve could not read account status.",
                 hold: true,
               });
@@ -763,6 +781,7 @@ export const reviewRunHandler =
               if (newerBuild !== undefined) {
                 yield* close(opened, "held");
                 return yield* new JobHeld({
+                  holdReason: "newer-build",
                   message: newerBuild.message,
                   hold: true,
                 });
@@ -770,7 +789,7 @@ export const reviewRunHandler =
             }
           }
           if (options.recompose === undefined && !explicitProviderHold) {
-            const readiness = yield* routeReadiness(
+            const readiness = yield* routeAdmission(
               config.route,
               yield* Effect.promise(processRuntimes),
               processReadinessStatuses(),
@@ -778,6 +797,7 @@ export const reviewRunHandler =
             if (!readiness.ready) {
               yield* close(opened, "held");
               return yield* new JobHeld({
+                holdReason: readiness.reason ?? "unknown",
                 message:
                   config.route.provider === "claude"
                     ? readiness.credential
@@ -1358,7 +1378,7 @@ const frozenRoute = (job: JobQueue.Job) =>
  * reason; a worker that has the credential (a shell with the key, or after `neuve auth login
  * openai`) picks it up. A job whose request cannot be read is admitted, so its handler reports why.
  */
-export const admitReview =
+export const reviewAdmission =
   (
     location: StoreLocation,
     runtimes?: import("@neuve/runtime").RuntimeRegistryShape,
@@ -1369,32 +1389,42 @@ export const admitReview =
       if (!isReviewRun(job.kind)) return true;
       const route = yield* frozenRoute(job);
       if (route === undefined) return true;
-      const { ready, credential } = yield* routeReadiness(
+      const decision = yield* routeAdmission(
         route,
         runtimes ?? (yield* Effect.promise(processRuntimes)),
         statuses,
       );
-      const others = readHeldReviews(location).filter(
-        (entry) => entry.pid === process.pid && entry.seq !== job.seq,
+      const { ready, credential } = decision;
+      const entries = readHeldReviews(location).filter(
+        (entry) => entry.pid === process.pid,
       );
-      writeHeldReviews(
-        location,
+      const prior = entries.find((entry) => entry.seq === job.seq);
+      const name = `${route.provider}/${route.model}`;
+      if (
         ready
-          ? others
-          : [
-              ...others,
-              {
-                seq: job.seq,
-                pid: process.pid,
-                at: new Date().toISOString(),
-                provider: route.provider,
-                route: `${route.provider}/${route.model}`,
-                credential,
-              },
-            ],
-      );
-      return ready;
+          ? prior !== undefined
+          : prior?.credential !== credential || prior.route !== name
+      ) {
+        const others = entries.filter((entry) => entry.seq !== job.seq);
+        if (!ready)
+          others.push({
+            seq: job.seq,
+            pid: process.pid,
+            at: new Date().toISOString(),
+            provider: route.provider,
+            route: name,
+            credential,
+          });
+        writeHeldReviews(location, others);
+      }
+      return ready ? true : (decision.reason ?? ("unknown" as const));
     });
+
+export const admitReview = (...args: Parameters<typeof reviewAdmission>) => {
+  const admit = reviewAdmission(...args);
+  return (job: JobQueue.Job) =>
+    Effect.map(admit(job), (decision) => decision === true);
+};
 
 /**
  * The handlers the harness adds to a worker. Both review kinds are always registered:

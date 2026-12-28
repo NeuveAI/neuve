@@ -106,17 +106,12 @@
 /* Menus highlight a row with the raised tone (Neuve's menu rule), not Ace's ink or accent: menu,
    model picker and context-menu items, and the command palette's chosen option. Ace paints the
    row's descendants in the accent's foreground, so they inherit. */
-:root [data-slot$="-item"]:not([data-variant="destructive"])[data-highlighted],
-:root [role="option"].bg-accent.text-accent-foreground {
+:root [data-slot$="-item"]:not([data-variant="destructive"])[data-highlighted] {
 	background-color: var(--muted);
 	color: var(--foreground);
 
 	& * {
 		color: inherit;
-	}
-
-	& .text-accent-foreground\/70 {
-		color: var(--muted-foreground);
 	}
 }
 

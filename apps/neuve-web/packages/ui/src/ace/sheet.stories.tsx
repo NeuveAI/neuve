@@ -354,7 +354,6 @@ export const TouchSuggestions: Story = {
 export const TouchPalette: Story = {
   render: () => (
     <CommandPalette
-      open
       items={[
         { kind: "command", id: "new", label: "New channel", group: "Go" },
       ]}

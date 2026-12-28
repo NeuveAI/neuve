@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { Cause, Clock, Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import {
+  Blobs,
   Retention,
   type StoreLocation,
   type Worker,
@@ -41,14 +42,17 @@ export const captureCheckpointSweep = (
         const rows = yield* sql<{
           seq: number;
           checkpointId: string | null;
-          prunedAt: string | null;
-        }>`SELECT e.seq,json_extract(e.envelope,'$.payload.checkpoint.id') AS checkpoint_id,b.pruned_at FROM events e JOIN blobs b ON b.hash=json_extract(e.envelope,'$.payload.rawCapture') WHERE e.kind='capture.filed@1' AND e.seq>${after} ORDER BY e.seq LIMIT 128`;
+          expired: number;
+        }>`SELECT e.seq,json_extract(e.envelope,'$.payload.checkpoint.id') AS checkpoint_id,
+          b.pruned_at IS NOT NULL OR b.restored_after_seq >= e.seq OR ${Blobs.captureExpired(sql)} AS expired
+          FROM events e JOIN blobs b ON b.hash=json_extract(e.envelope,'$.payload.rawCapture')
+          WHERE e.kind='capture.filed@1' AND e.seq>${after} ORDER BY e.seq LIMIT 128`;
         for (const row of rows) {
           after = row.seq;
           if (row.checkpointId !== null && ids.has(row.checkpointId))
             pruned.set(
               row.checkpointId,
-              (pruned.get(row.checkpointId) ?? true) && row.prunedAt !== null,
+              (pruned.get(row.checkpointId) ?? true) && row.expired !== 0,
             );
         }
         if (rows.length < 128) break;

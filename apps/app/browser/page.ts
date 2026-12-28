@@ -33,16 +33,19 @@ interface FrameTree {
 const KEYS: Record<string, { code: string; key: string; windowsVirtualKeyCode: number }> = {
 	Enter: { code: "Enter", key: "Enter", windowsVirtualKeyCode: 13 },
 	Escape: { code: "Escape", key: "Escape", windowsVirtualKeyCode: 27 },
+	Backspace: { code: "Backspace", key: "Backspace", windowsVirtualKeyCode: 8 },
 	Home: { code: "Home", key: "Home", windowsVirtualKeyCode: 36 },
 	End: { code: "End", key: "End", windowsVirtualKeyCode: 35 },
 	ArrowLeft: { code: "ArrowLeft", key: "ArrowLeft", windowsVirtualKeyCode: 37 },
 	ArrowRight: { code: "ArrowRight", key: "ArrowRight", windowsVirtualKeyCode: 39 },
 	Backspace: { code: "Backspace", key: "Backspace", windowsVirtualKeyCode: 8 },
 	ArrowDown: { code: "ArrowDown", key: "ArrowDown", windowsVirtualKeyCode: 40 },
+	ArrowUp: { code: "ArrowUp", key: "ArrowUp", windowsVirtualKeyCode: 38 },
 	PageDown: { code: "PageDown", key: "PageDown", windowsVirtualKeyCode: 34 },
 	Tab: { code: "Tab", key: "Tab", windowsVirtualKeyCode: 9 },
 	Space: { code: "Space", key: " ", windowsVirtualKeyCode: 32 },
 	a: { code: "KeyA", key: "a", windowsVirtualKeyCode: 65 },
+	b: { code: "KeyB", key: "b", windowsVirtualKeyCode: 66 },
 	k: { code: "KeyK", key: "k", windowsVirtualKeyCode: 75 },
 };
 const CTRL = 2;
@@ -347,6 +350,12 @@ export class Page {
 
 	async key(name: keyof typeof KEYS, modifiers = 0): Promise<void> {
 		for (const type of ["rawKeyDown", "keyUp"]) await this.tab.send("Input.dispatchKeyEvent", { type, modifiers, ...KEYS[name] });
+	}
+
+	/** Holds a key until it has repeated three times, then lifts it. */
+	async hold(name: keyof typeof KEYS, modifiers = 0): Promise<void> {
+		for (const autoRepeat of [false, true, true, true]) await this.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", modifiers, autoRepeat, ...KEYS[name] });
+		await this.tab.send("Input.dispatchKeyEvent", { type: "keyUp", modifiers, ...KEYS[name] });
 	}
 
 	/** Opens the command palette from the keyboard. */

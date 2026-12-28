@@ -60,7 +60,7 @@ export class RawCapturePruned extends Data.TaggedError("RawCapturePruned")<{
     return this.reason;
   }
 }
-export const RAW_CAPTURE_MEDIA_TYPE = "application/vnd.neuve.raw-capture+json";
+export const RAW_CAPTURE_MEDIA_TYPE = Blobs.RAW_CAPTURE_MEDIA_TYPE;
 const Hash = z.string().regex(/^[0-9a-f]{64}$/);
 const RawFile = z.strictObject({
   name: z
@@ -483,15 +483,9 @@ export const fileRawCapture = (input: BuildInput) =>
             return yield* Effect.fail(
               new Error("raw capture blob unavailable before filing"),
             );
-          if (journal._tag === "Read" && journal.objects.size > 0) {
-            const parts = batch.filter(
-              (hash) =>
-                hash !== rawCapture &&
-                (hash === journalFile?.sha256 || journal.objects.has(hash)),
-            );
-            if (parts.length > 0)
-              yield* sql`INSERT OR IGNORE INTO raw_capture_parts ${sql.insert(parts.map((part_hash) => ({ capture_hash: rawCapture, part_hash })))}`;
-          }
+          const linked = batch.filter((hash) => hash !== rawCapture);
+          if (linked.length > 0)
+            yield* sql`INSERT OR IGNORE INTO raw_capture_parts ${sql.insert(linked.map((part_hash) => ({ capture_hash: rawCapture, part_hash })))}`;
         }
         yield* Log.append([
           {
@@ -538,6 +532,11 @@ export const readRawManifest = (identity: string, limits = DEFAULT_LIMITS) =>
           reason: `raw capture pruned on ${blob.blob.prunedAt}`,
         }),
       );
+    yield* Blobs.captureSource(identity).pipe(
+      Effect.catchTag("BlobPruned", (error) =>
+        Effect.fail(new RawCapturePruned({ reason: error.message })),
+      ),
+    );
     if (
       blob.blob.mediaType !== RAW_CAPTURE_MEDIA_TYPE ||
       blob.bytes.byteLength > limits.manifestBytes ||
@@ -607,7 +606,7 @@ export const scanRawCapture = <A>(input: {
       rawCapture: string;
       policy: typeof CaptureRecords.DETECTOR_VERSION;
     },
-  ) => Effect.Effect<A, unknown, Blobs.BlobStore>;
+  ) => Effect.Effect<A, unknown, Blobs.BlobStore | SqlClient>;
 }) =>
   Effect.gen(function* () {
     const { manifest, files } = yield* readRawCapture(
