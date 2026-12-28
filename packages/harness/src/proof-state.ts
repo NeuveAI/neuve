@@ -166,7 +166,7 @@ export interface RowBasis {
   readonly conditionId?: string | undefined;
   readonly requirements: ReadonlyArray<{
     readonly requirement: string;
-    readonly clippedConditionId?: string | null;
+    readonly clippedConditionId?: string | null | undefined;
     readonly kinds: ReadonlyArray<ProofKind>;
     readonly proof: ReadonlyArray<string>;
     readonly unavailableProof?: ReadonlyArray<string>;
@@ -174,6 +174,8 @@ export interface RowBasis {
     readonly agree?: boolean | null | undefined;
     readonly disagreement?: ReadonlyArray<string>;
     readonly testable?: boolean | undefined;
+    /** A checkpoint on another file. Whether any copy requires a test. */
+    readonly sharedTestable?: boolean | undefined;
     readonly untested?: string | undefined;
   }>;
 }
@@ -188,7 +190,7 @@ export const servesRow = (
     ? proof.requirement === row.text
     : proof.scopeItem === row.conditionId);
 
-/** Requirements placed on this file apply through the row's words or a record that serves it. */
+/** A requirement applies through the row's words or a record that serves it. */
 export const requirementsForRow = (
   row: Pick<RowBasis, "text" | "conditionId">,
   requirements: RowBasis["requirements"],
@@ -248,6 +250,7 @@ const conditionCheck = (
 const rowChecks = (
   row: RowBasis,
   proofs: ReadonlyMap<string, RowProof>,
+  cited: ReadonlyArray<string> | undefined,
   confirmed?: ReadonlyArray<string>,
 ) => {
   const served = new Map(
@@ -268,11 +271,43 @@ const rowChecks = (
       untested: r.untested ?? "",
     };
   });
-  if (checks.length === 0)
+  // When a local exemption loses to a shared test obligation, the file still
+  // needs a test. It can be listed without being among the inspected citations.
+  if (
+    checks.length === 0 ||
+    row.requirements.some((r) => r.sharedTestable && r.testable === false)
+  )
     checks.push(
       conditionCheck(current.length > 0 ? current : [...served.keys()], null),
     );
-  return { checks, served };
+  // Every requirement stands on its own proof. A separate local claim need not
+  // cite another file's agreeing records for a different assertion when its own
+  // check already requires the same kinds and test. Never combine the sets.
+  const requiredKinds = (r: RequirementProof): ReadonlyArray<ProofKind> =>
+    testableRequirement(r) ? [...r.kinds, "test-run"] : r.kinds;
+  const claims = checks.filter((check, i) => {
+    const r = row.requirements[i];
+    if (
+      !cited ||
+      r?.sharedTestable === undefined ||
+      r.agree !== true ||
+      Checkpoints.namesCondition(r, row)
+    )
+      return true;
+    return !checks.some(
+      (other, j) =>
+        j < row.requirements.length &&
+        row.requirements[j]!.sharedTestable === undefined &&
+        check.proof.some((id) => !other.proof.includes(id)) &&
+        other.proof.some(
+          (id) => cited.includes(id) && !check.proof.includes(id),
+        ) &&
+        requiredKinds(check).every((kind) =>
+          requiredKinds(other).includes(kind),
+        ),
+    );
+  });
+  return { checks, claims, served };
 };
 
 /** Each requirement stands on its own records, including when a claim cites only some of them. */
@@ -338,9 +373,9 @@ export const rowProofState = (
     observation?.agree && sameProof(observation.proofIds, observation.credited)
       ? observation.credited
       : undefined;
-  const { checks, served } = rowChecks(row, proofs, confirmed);
+  const { checks, claims, served } = rowChecks(row, proofs, cited, confirmed);
   const required: RowSupport = {
-    checks,
+    checks: claims,
     records: proofs,
     condition: { text: row.text, conditionId: row.conditionId },
     hasRequirement: row.requirements.length > 0,
@@ -357,11 +392,13 @@ export const rowProofState = (
     )
       resolved = [...checks, conditionCheck(credited, false)];
   } else if (
-    !required.hasRequirement &&
+    checks.length > row.requirements.length &&
     observation?.agree &&
     sufficient(required, observation)
   ) {
-    resolved = checks.map((r) => ({ ...r, agree: true }));
+    resolved = checks.map((r, i) =>
+      i < row.requirements.length ? r : { ...r, agree: true },
+    );
   }
   const { weakest: reason } = support(
     resolved,
@@ -371,7 +408,7 @@ export const rowProofState = (
   // Verify reads every observation Lane cited, including ones an assessment did not rely on.
   const proofIds = [
     ...new Set([
-      ...checks.flatMap((r) => r.proof),
+      ...(reason.state === "proven" ? claims : checks).flatMap((r) => r.proof),
       ...(cited ?? []).filter((id) => served.has(id)),
     ]),
   ].sort();
@@ -424,9 +461,9 @@ export const metProblem = (
     return `${criterion.row} cites ${stale.map((p) => p.id).join(", ")}, not current for this file (${stale.map((p) => p.currency ?? "unknown").join("; ")}); stale proof leaves a row at no-evidence`;
   if (row === undefined || cited.length !== criterion.cites.length)
     return `${criterion.row} cites proof not listed for this file`;
-  const { checks, served } = rowChecks(row, proofs);
+  const { checks, claims, served } = rowChecks(row, proofs, criterion.cites);
   const { weakest: reason, eligible } = support(
-    checks,
+    claims,
     new Map(cited.map((proof) => [proof.id, proof])),
   );
   if (eligible && support(checks, served).eligible) return undefined;

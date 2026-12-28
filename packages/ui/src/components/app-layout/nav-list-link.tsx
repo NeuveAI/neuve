@@ -1,4 +1,5 @@
 import type { ComponentPropsWithRef, ReactNode } from "react";
+import { formatShortcut } from "@ui-sdk/react/shortcuts";
 import { ToolbarLink } from "@ui-sdk/react/toolbar";
 import { cn } from "../../lib/utils";
 import { Badge } from "../../ui/badge";
@@ -15,7 +16,7 @@ type Props = Omit<ComponentPropsWithRef<typeof ToolbarLink>, "children"> & {
 	hover?: boolean;
 	/** Show a notification badge on the icon */
 	badge?: boolean;
-	/** Keyboard shortcut hint displayed when nav is expanded */
+	/** The link's keys, as `mod+1`, shown for the person's own system when nav is expanded. */
 	shortcut?: string;
 	/** Marks the link as the current page. */
 	active?: boolean;
@@ -94,7 +95,7 @@ function NavListLink(
 				)}
 				{shortcut && (
 					<kbd className="relative z-1 ml-auto mr-1 hidden h-4.5 items-center justify-center rounded-sm border border-edge bg-background px-1.5 text-2xs text-muted-foreground font-medium leading-none sm:@min-[5rem]/nav:group-hover:inline-flex sm:@min-[5rem]/nav:group-focus-visible:inline-flex sm:@min-[5rem]/nav:group-data-hover:inline-flex">
-						{shortcut}
+						{formatShortcut(shortcut)}
 					</kbd>
 				)}
 			</TooltipTrigger>

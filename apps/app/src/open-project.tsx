@@ -1,11 +1,12 @@
 import { useEffect } from "react";
 
-import { Button } from "@ace/ui";
+import { Button, formatShortcut } from "@ace/ui";
 import { IconArrowDownToLine, IconBranch, IconFolderSearch } from "@ace/ui/icons";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { desktop } from "./desktop";
 import { host } from "./host";
+import { actionFor } from "./shortcuts";
 import { Copyable } from "./team-setup";
 
 export function EmptyProjects({ onOpen, onClone, disabled }: {
@@ -13,6 +14,7 @@ export function EmptyProjects({ onOpen, onClone, disabled }: {
 	onClone: () => void;
 	disabled: boolean;
 }) {
+	const keys = desktop && actionFor("project-open")?.shortcut;
 	return (
 		<div className="mx-auto flex min-h-full w-full max-w-[42rem] flex-col justify-center px-5 py-10">
 			<div className="flex flex-col items-center gap-5 text-center">
@@ -29,7 +31,7 @@ export function EmptyProjects({ onOpen, onClone, disabled }: {
 					<Button onClick={onOpen} disabled={disabled}>
 						<IconFolderSearch aria-hidden data-icon="inline-start" />
 						Open folder…
-						{desktop && <kbd className="ml-2 text-xs opacity-60">⌘O</kbd>}
+						{keys && <kbd className="ml-2 text-xs">{formatShortcut(keys)}</kbd>}
 					</Button>
 					<Button variant="outline" onClick={onClone} disabled={disabled}>
 						<IconArrowDownToLine aria-hidden data-icon="inline-start" />

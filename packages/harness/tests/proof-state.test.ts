@@ -7,6 +7,7 @@ import {
   metProblem,
   rowProofState,
   servesRow,
+  sufficient,
   type NamedProof,
   type RowProof,
 } from "../src/proof-state.ts";
@@ -420,4 +421,137 @@ test("the row and its cited subset must support every matching requirement indep
   expect(confirmed([...pairIds, "", " "], null)).toBe("thin");
   expect(confirmed([...pairIds, "run", ""], false)).toBe("conflicting");
   expect(confirmed([...pairIds, "other"], false)).toBe("proven");
+
+  // Two independently proven requirements can still leave a claim short of
+  // a required kind or a test. Combining the named IDs would hide that gap.
+  held.set("second-run", { ...held.get("run")!, id: "second-run" });
+  const shared = (proof: string[], cites: string[], exempt = false) => {
+    const row = {
+      row: "D1",
+      conditionId: "condition",
+      text: "It works",
+      requirements: [
+        {
+          ...requirement(exempt ? ["lint", "log"] : pairIds),
+          requirement: "It works",
+          kinds: exempt ? (["log"] as const) : [],
+          testable: !exempt,
+          untested: exempt ? "Needs direct observation." : "",
+        },
+        {
+          ...requirement(proof),
+          requirement: "Another assertion",
+          kinds: ["log"] as const,
+          sharedTestable: true,
+        },
+      ],
+    };
+    expect(rowProofState(row, held).state).toBe("proven");
+    return metProblem({ row: row.row, cites }, row, held);
+  };
+  expect(shared(["run", "log"], pairIds)).toBeDefined();
+  expect(shared(["second-run", "log"], [...pairIds, "log"])).toBeDefined();
+  expect(shared(["second-run", "log"], ["lint", "log"], true)).toBeDefined();
+  expect(
+    shared(["second-run", "log"], [...pairIds, "second-run", "log"]),
+  ).toBeUndefined();
+
+  // An earlier reading can already hold two separate judgments. The local
+  // check keeps its own records, without erasing a dispute on the shared one.
+  const cites = ["run", "log"];
+  const local = {
+    ...requirement(cites),
+    requirement: "Log the farewell.",
+    kinds: ["log"] as const,
+  };
+  const existing = (proof: string[], agree: boolean | null) => {
+    const row = {
+      row: "D1",
+      conditionId: "condition",
+      text: "Both messages name the caller.",
+      requirements: [
+        local,
+        {
+          ...requirement(proof, { agree }),
+          requirement: "Verify the output once.",
+          kinds: [],
+          sharedTestable: true,
+        },
+      ],
+    };
+    return rowProofState(row, held, cites);
+  };
+  expect(existing(pairIds, true)).toMatchObject({
+    state: "proven",
+    proofIds: [...cites].sort(),
+  });
+  expect(existing(pairIds, null).state).toBe("thin");
+  expect(existing(cites, false).state).toBe("conflicting");
+  expect(coverageOf(local, held).proofState).toBe("proven");
 });
+
+// Naming a test run and requiring one through testability impose the same
+// obligation. Two other observed kinds cannot replace the shared test.
+test.each(["local", "shared"])(
+  "a test run named by the %s check is still required by both",
+  (named) => {
+    const text = "It works";
+    const held = new Map(
+      (["test-run", "log", "telemetry", "static-analysis"] as const).map(
+        (kind) => [
+          kind,
+          { id: kind, kind, currency: "current", requirement: text },
+        ],
+      ),
+    );
+    const cites = ["test-run", "log", "telemetry"];
+    const requirementFor = (where: string) =>
+      named === where
+        ? {
+            kinds: ["test-run"] as const,
+            testable: false,
+            untested: "Needs direct observation.",
+          }
+        : { kinds: [], testable: true };
+    const row = {
+      row: "D1",
+      text,
+      requirements: [
+        {
+          requirement: text,
+          proof: cites,
+          agree: true,
+          ...requirementFor("local"),
+        },
+        {
+          requirement: "Another assertion",
+          proof: ["test-run", "static-analysis"],
+          agree: true,
+          sharedTestable: named === "local",
+          ...requirementFor("shared"),
+        },
+      ],
+    };
+    expect(metProblem({ row: row.row, cites }, row, held)).toBeUndefined();
+    const checked = rowProofState(row, held, cites);
+    expect(checked.proofIds).toEqual([...cites].sort());
+    expect(
+      sufficient(checked.support!, {
+        proofIds: cites,
+        credited: ["log", "telemetry"],
+        unavailable: ["test-run"],
+      }),
+    ).toBe(false);
+    expect(
+      sufficient(checked.support!, {
+        proofIds: cites,
+        credited: cites,
+        unavailable: [],
+      }),
+    ).toBe(true);
+    expect(
+      rowProofState(row, held, cites, false, undefined, new Set(["test-run"]))
+        .state,
+    ).toBe("thin");
+  },
+);

@@ -26,6 +26,7 @@ import {
   sufficient,
   withObservation,
   type NamedProof,
+  type RowBasis,
   type RowProof,
 } from "../proof-state.ts";
 import { clipText } from "../publish.ts";
@@ -2097,7 +2098,7 @@ const guidedOf = (input: {
   readonly generated: boolean;
   readonly rows: ReadonlyArray<GuidedFrame["doneWhen"][number]>;
   readonly checkpoints: ReadonlyArray<StoredRequirement>;
-  readonly requirements: ReadonlyArray<StoredRequirement>;
+  readonly requirements: RowBasis["requirements"];
   readonly records: ReadonlyMap<string, RowProof> | undefined;
   readonly stratum: string;
   readonly entries: ReadonlyArray<SectionEntry>;
@@ -2157,7 +2158,6 @@ const guidedOf = (input: {
           (id) => records.get(id),
         );
         // Moving a requirement cannot clear a file's disagreement or stale proof.
-        // A proven row must still pass without the moved requirement's test exemption.
         const met = checks.get(row.id);
         if (
           requirements.length === 0 &&
@@ -2697,10 +2697,15 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
         ]
       : [],
   );
-  const { checkpoints, local } = Checkpoints.requirementPlacement(
-    assessed.map((section) => [section]),
-  );
-  const fileRequirements = new Map<string, StoredRequirement[]>();
+  const {
+    checkpoints,
+    local,
+    guided: guidedRequirements,
+  } = Checkpoints.requirementPlacement(assessed.map((section) => [section]));
+  const fileRequirements = new Map<
+    string,
+    RowBasis["requirements"][number][]
+  >();
   const sectionRequirements = new Map<string, StoredRequirement[]>();
   const reports = new Map(
     assessed.map(({ entry, path }, i) => {
@@ -2712,7 +2717,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
         return { ...r, coverage, proofState };
       });
       const onFile = fileRequirements.get(path) ?? [];
-      onFile.push(...requirements);
+      onFile.push(...guidedRequirements(i));
       fileRequirements.set(path, onFile);
       sectionRequirements.set(entry.key, requirements);
       return [

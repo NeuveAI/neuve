@@ -1,5 +1,5 @@
 import { atom, useAtom } from "jotai";
-import { useEffect, useEffectEvent, useMemo, useRef } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useMemo, useRef } from "react";
 
 import {
 	DropdownMenuItem,
@@ -14,12 +14,20 @@ import {
 import { IconHash, IconHome, IconIssue, IconPullRequest } from "@ace/ui/icons";
 
 import { desktop } from "./desktop";
-import { hosted, teamOwner } from "./hosted";
+import { teamOwner } from "./hosted";
+import { actionFor, pressed } from "./shortcuts";
 import { InviteTeammate } from "./team-members";
 import { share } from "./window-storage";
 
 export type Page = "dashboard" | "channels" | "issues" | "prs";
 export type PageNavigationOrigin = "startup" | "user";
+
+const RAIL: { to: Page; label: string; icon: ReactNode }[] = [
+	{ to: "dashboard", label: "Dashboard", icon: <IconHome /> },
+	{ to: "channels", label: "Channels", icon: <IconHash /> },
+	{ to: "issues", label: "Issues", icon: <IconIssue className="size-4" /> },
+	{ to: "prs", label: "PRs", icon: <IconPullRequest className="size-4" /> },
+];
 
 export function Navigation({ page, user, github, repo, channel, onPage, onSettings, onSignOut }: {
 	page: Page;
@@ -57,58 +65,21 @@ export function Navigation({ page, user, github, repo, channel, onPage, onSettin
 				)}
 		>
 			<NavList>
-				<NavListLink
-					href="#dashboard"
-					icon={<IconHome />}
-					active={page === "dashboard"}
-					shortcut="⌘1"
-					onClick={(event) => {
-						event.preventDefault();
-						onPage("dashboard");
-					}}
-				>
-					Dashboard
-				</NavListLink>
-				<NavListLink
-					href="#channels"
-					icon={<IconHash />}
-					active={page === "channels"}
-					shortcut="⌘2"
-					onClick={(event) => {
-						event.preventDefault();
-						onPage("channels");
-					}}
-				>
-					Channels
-				</NavListLink>
-				{repo && (
-					<>
-						<NavListLink
-							href="#issues"
-							icon={<IconIssue className="size-4" />}
-							active={page === "issues"}
-							shortcut="⌘3"
-							onClick={(event) => {
-								event.preventDefault();
-								onPage("issues");
-							}}
-						>
-							Issues
-						</NavListLink>
-						<NavListLink
-							href="#prs"
-							icon={<IconPullRequest className="size-4" />}
-							active={page === "prs"}
-							shortcut="⌘4"
-							onClick={(event) => {
-								event.preventDefault();
-								onPage("prs");
-							}}
-						>
-							PRs
-						</NavListLink>
-					</>
-				)}
+				{RAIL.filter(({ to }) => repo || !actionFor(to)?.github).map(({ to, label, icon }) => (
+					<NavListLink
+						key={to}
+						href={`#${to}`}
+						icon={icon}
+						active={page === to}
+						shortcut={actionFor(to)?.shortcut}
+						onClick={(event) => {
+							event.preventDefault();
+							onPage(to);
+						}}
+					>
+						{label}
+					</NavListLink>
+				))}
 			</NavList>
 			{inviting && <InviteTeammate channel={channel} opener={menu} onClose={() => setInviting(false)} />}
 		</Nav>
@@ -177,22 +148,12 @@ export function WindowControls({ onOpen, onClone, onSettings, onPage, connected 
 	}, []);
 
 	useEffect(() => {
-		if (desktop) return;
 		function key(event: KeyboardEvent) {
-			if ((!event.metaKey && !event.ctrlKey) || event.altKey || event.defaultPrevented) return;
-			const action = event.key.toLowerCase() === "b"
-				? event.shiftKey ? "channels-toggle" : "nav-toggle"
-				: ({
-					o: "project-open",
-					",": "settings",
-					"1": "dashboard",
-					"2": "channels",
-					"3": "issues",
-					"4": "prs",
-				})[event.key];
-			if (!action || (hosted && action === "project-open")) return;
+			const action = pressed(event);
+			// Whatever has the focus may take the same keys first, as the message box does to add a link.
+			if (!action || event.defaultPrevented) return;
 			event.preventDefault();
-			run(action);
+			if (!event.repeat) window.dispatchEvent(new Event(`ace:${action}`));
 		}
 		window.addEventListener("keydown", key);
 		return () => window.removeEventListener("keydown", key);
