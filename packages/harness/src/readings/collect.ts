@@ -1912,6 +1912,7 @@ export const readingsPort = (
     const decidedAll = decideSections({
       plan,
       hunks,
+      conditions: recorded.conditions,
       groups,
       incoming,
       collected,

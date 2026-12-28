@@ -2415,6 +2415,114 @@ test("a shared Assess class places each file’s requirements with its checkpoin
   }
 }, 120_000);
 
+// The whole class is recorded on both files. Only the section with the line anchor
+// can earn static automation from this requirement, even when both files propose met.
+test.each(["owner", "copy", "both"] as const)(
+  "a shared requirement stays on its anchored file with evidence from %s",
+  async (offered) => {
+    const cycleId = mintUlid();
+    const where = join(directory, `shared-anchor-${offered}`);
+    const text = "The greeting names the caller.";
+    const a = "tests/greet.test.ts";
+    const b = "tests/part.test.ts";
+    let records: Records | undefined;
+    const ids: string[] = [];
+    const result = await runReview({
+      directory: where,
+      cycleId,
+      message: "Greet and part by name",
+      readingMaxFiles: 2,
+      base: {
+        [a]: two.base["src/a.ts"],
+        [b]: two.base["src/b.ts"],
+        "package.json": JSON.stringify({ scripts: { test: "bun test" } }),
+        "bun.lock": '{ "lockfileVersion": 1 }\n',
+      },
+      head: { [a]: two.head["src/a.ts"], [b]: two.head["src/b.ts"] },
+      configure: async (input) => {
+        records = input.records as unknown as Records;
+        const [id] = await openOnBranch(records, cycleId, input, [text]);
+        for (const kind of ["test-run", "log"] as const)
+          ids.push(
+            await recordProof(records, input, input.headOid, kind, id!, a),
+          );
+        return input.config;
+      },
+      answer: answerer({
+        frame: { goal: "Name the caller", stratum: "nothing", sourceIds: [] },
+        linked: ["D1"],
+        files: 2,
+        assessment: () => ({
+          classes: [
+            {
+              S: [1, 2],
+              c: "l",
+              v: "e",
+              F: [],
+              R: [0],
+              person: null,
+              gaps: null,
+            },
+          ],
+          factors: [],
+          impact: [],
+          requirements: [
+            {
+              t: text,
+              kinds: ["test-run", "log"],
+              cites: ["1n1"],
+              testedBy: [],
+              testable: true,
+              untested: "",
+              proof: ids,
+            },
+          ],
+        }),
+        rows: (i) => {
+          const met =
+            offered === "both" || offered === (i === 0 ? "owner" : "copy");
+          return [
+            {
+              row: "D1",
+              reading: "The function uses the supplied name.",
+              status: met ? "met" : "no-evidence",
+              cites: met ? ids : [`${i + 1}n1`],
+            },
+          ];
+        },
+      }),
+    });
+    expect(result.outcome.status).toBe("completed");
+    const packet = await runIn(records!)(
+      PublishedPackets.readStanding(cycleId, {
+        repository: join(where, "repo"),
+      }),
+    );
+    if (packet?.kind !== "packet.published@2")
+      throw new Error("Missing published review");
+    const [owner, copy] = packet.batches[0]!.units;
+    const confirmed = offered !== "copy";
+    const state = confirmed ? "proven" : "thin";
+    expect(owner!.checkpoints).toMatchObject([
+      { proof: state, anchors: [{ path: a }] },
+    ]);
+    expect(owner!.content.guided?.rows).toMatchObject([{ proofState: state }]);
+    expect(owner!.sections[0]!.lane?.applied).toBe(
+      confirmed ? "static-automation" : "agentic",
+    );
+    expect(copy!.checkpoints).toEqual([]);
+    expect(
+      copy!.sections[0]!.assess!.easeOfValidation.requirements,
+    ).toMatchObject([{ agree: null, proofState: "thin", anchors: [] }]);
+    expect(copy!.sections[0]!.lane?.applied).toBe("agentic");
+    expect(copy!.content.guided?.rows).toMatchObject([
+      { status: offered === "owner" ? "no-evidence" : "met" },
+    ]);
+    expect(packet.batches[0]!.digest?.verification).toContain(`1 ${state}`);
+  },
+  120_000,
+);
+
 /** Two readings name the same records without a line anchor. Only one considers them sufficient. */
 const twoReadings = async (
   state: "conflicting" | "thin",

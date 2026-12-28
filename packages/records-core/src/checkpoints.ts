@@ -629,9 +629,9 @@ const byLines = (a: AnchorLines, b: AnchorLines) =>
  * on the first section that holds it in the order units are listed in (path, then the new side's
  * start line; a tie keeps the earlier). Sections without a checkpoint batch are placed together:
  * earlier Assess classes could span batches. A unit's requirements keep the order
- * of their first appearance in its sections. Copies of one requirement are folded strictest first:
- * it agrees only when every copy agrees, is testable when any copy is, and its reason no test
- * applies is the first copy's that gives one; the placing section's copy gives the rest.
+ * of their first appearance in its sections. Only the placing section can confirm agreement.
+ * A disagreement or a need for a test on any copy still applies. The first reason given
+ * for not testing supplies the explanation.
  */
 export const placeRequirements = <R extends Requirement>(
   units: ReadonlyArray<ReadonlyArray<PlacedSection<R>>>,
@@ -656,21 +656,15 @@ export const placeRequirements = <R extends Requirement>(
   const tied = new Set<string>();
   const folded = new Map<
     string,
-    { agree: boolean | null; testable: boolean; untested: string | undefined }
+    { disputed: boolean; testable: boolean; untested: string | undefined }
   >();
   for (const o of occurrences.flat()) {
     if (o.requirement.anchors.length > 0) tied.add(o.id);
     const was = folded.get(o.id);
-    const agree = o.requirement.agreementUnverified
-      ? null
-      : o.requirement.agree;
     folded.set(o.id, {
-      agree:
-        was?.agree === false || agree === false
-          ? false
-          : was?.agree === null
-            ? null
-            : agree,
+      disputed:
+        was?.disputed === true ||
+        (o.requirement.agree === false && !o.requirement.agreementUnverified),
       testable: (was?.testable ?? false) || o.requirement.testable,
       untested: was?.untested || o.requirement.untested || undefined,
     });
@@ -695,7 +689,11 @@ export const placeRequirements = <R extends Requirement>(
     const fold = folded.get(id)!;
     return {
       ...requirement,
-      agree: fold.agree,
+      agree: fold.disputed
+        ? false
+        : requirement.agreementUnverified
+          ? null
+          : requirement.agree,
       testable: fold.testable,
       ...(fold.untested === undefined ? {} : { untested: fold.untested }),
     };

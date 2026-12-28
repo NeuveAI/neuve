@@ -1197,7 +1197,11 @@ const metChecks = (
 
 /** A checked condition can establish an assessment only for the same assertion and the
  * same complete set of observations. Preserve recorded answers, including earlier booleans. */
-const observedAssessment = (path: string, held: CollectedSection) => {
+const observedAssessment = (
+  path: string,
+  held: CollectedSection,
+  assigned: AssessJudgement["easeOfValidation"]["requirements"],
+) => {
   if (!held.assess.judged || !held.review.judged) return held.assess;
   const checks = [
     ...metChecks(path, held.review.judgement, held.claims).values(),
@@ -1211,7 +1215,14 @@ const observedAssessment = (path: string, held: CollectedSection) => {
         agree !== null &&
         condition &&
         Checkpoints.namesCondition(r, condition) &&
-        sameProof(r.proof, credited),
+        sameProof(r.proof, credited) &&
+        (!agree ||
+          assigned.some(
+            (own) =>
+              Checkpoints.namesCondition(own, condition) &&
+              Checkpoints.requirementIdentity(own) ===
+                Checkpoints.requirementIdentity(r),
+          )),
     );
     return match ? { ...r, agree: match.agree } : r;
   });
@@ -1234,6 +1245,7 @@ const observedAssessment = (path: string, held: CollectedSection) => {
 export const decideSections = (input: {
   readonly plan: ReadingPlan;
   readonly hunks: ReadonlyMap<string, ManifestHunk>;
+  readonly conditions?: Checkpoints.PlacedSection["conditions"];
   readonly groups: ReadonlyArray<Pick<MapGroup, "id" | "hunkIds">>;
   readonly incoming?: ReadonlyMap<string, ReadonlyArray<CrossBatchReport>>;
   readonly collected: ReadonlyMap<string, CollectedSection>;
@@ -1339,13 +1351,35 @@ export const decideSections = (input: {
         });
     return [...claims.values()];
   };
+  // A file can propose a claim even when the class's requirement belongs to a
+  // different section. Apply the same placement as the final checkpoint before routing.
+  const assigned = Checkpoints.placeRequirements(
+    plan.sections.map((section) => {
+      const assess = input.collected.get(section.key)?.assess;
+      return [
+        {
+          entry: {
+            key: section.key,
+            assess: assess?.judged ? assess.judgement : null,
+          },
+          checkpointBatch: mapGroupOf.get(section.hunkIds[0] ?? ""),
+          conditions: input.conditions,
+          ownedRanges: ownedRangesOf(section, hunks),
+        },
+      ];
+    }),
+  );
   const sections: Array<DecidedSection> = [];
-  for (const section of plan.sections) {
+  for (const [i, section] of plan.sections.entries()) {
     const held = input.collected.get(section.key);
     const claims = claimsOf(section.key);
     const outcomes = {
       assess: held
-        ? observedAssessment(section.path, held)
+        ? observedAssessment(
+            section.path,
+            held,
+            assigned[i]!.map((p) => p.requirement),
+          )
         : {
             judged: false as const,
             cause: "failed" as const,
