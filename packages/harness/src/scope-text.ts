@@ -17,6 +17,7 @@ import { scopeStratum } from "./scope.ts";
 /** The checklist heading can differ from the section containing the item. Only Frame needs both. */
 export type CandidateObligation = ChangeMap["candidates"][number] & {
   readonly heading: string;
+  readonly checklist?: string;
 };
 
 /**
@@ -46,6 +47,7 @@ export const candidateObligations = (ctx: LookupContext) =>
           sourceId: source.id,
           sectionId: section.id,
           heading: item.heading,
+          checklist: item.checklist,
           text: item.text,
         });
       }

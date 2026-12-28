@@ -184,16 +184,16 @@ test("a sub-item under a condition is part of it, not a condition", () => {
 // can no longer be left to a model to sort out.
 test("the finder leaves out what a sub-heading marks out of scope and what a code fence holds, and reads either line ending", () => {
   const plan = [
-    "## Done when",
-    "",
+    "## Callers",
+    "### Done when",
     "- A.",
     "",
-    "### Out of scope",
-    "",
+    "#### Out of scope",
+    "##### Hosted",
     "- Not C.",
     "",
-    "### Also",
-    "",
+    "#### Also",
+    "###### Local",
     "- B.",
     "",
     "```md",
@@ -204,7 +204,7 @@ test("the finder leaves out what a sub-heading marks out of scope and what a cod
     "## Done when",
     "- Nor this.",
     "~~~",
-    "",
+    "#### After",
     "- D.",
     "",
     "## Out of scope",
@@ -213,14 +213,19 @@ test("the finder leaves out what a sub-heading marks out of scope and what a cod
   ];
   for (const ending of ["\n", "\r\n"]) {
     const text = plan.join(ending);
-    expect(doneWhenItems(text).map((item) => item.text)).toEqual([
-      "A.",
-      "B.",
-      "D.",
+    // A heading qualifies its descendants only, even after a fence or a skipped level.
+    expect(
+      doneWhenItems(text).map(({ text, heading }) => [text, heading]),
+    ).toEqual([
+      ["A.", "Callers · Done when"],
+      ["B.", "Callers · Done when · Also · Local"],
+      ["D.", "Callers · Done when · After"],
     ]);
-    expect(outOfScopeItems(text).map((item) => item.text)).toEqual([
-      "Not C.",
-      "Not E.",
+    expect(
+      outOfScopeItems(text).map(({ text, heading }) => [text, heading]),
+    ).toEqual([
+      ["Not C.", "Callers · Done when · Out of scope · Hosted"],
+      ["Not E.", "Out of scope"],
     ]);
   }
 });
@@ -1321,6 +1326,11 @@ test("a named file whose first heading is Request digest is recorded as the requ
     ["request-digest", "request.md"],
     ["checklist", "plan.md"],
   ]);
+  expect(stated.conditions.map((entry) => entry.sourceRef?.section)).toEqual([
+    "Done when",
+    "Plan · Done when",
+  ]);
+  expect(stated.outOfScope[0]?.sourceRef?.section).toBe("Out of scope");
   expect(stated.outOfScope.map((entry) => entry.text)).toEqual([
     "Localised greetings.",
   ]);

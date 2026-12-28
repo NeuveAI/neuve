@@ -31,7 +31,10 @@ const OUT_OF_SCOPE = /\bout of scope\b|\bnot in scope\b|\bnon-goals?\b/i;
 export interface ChecklistItem {
   readonly text: string;
   readonly line: number;
+  /** The headings that qualify this line, from the document down to the containing section. */
   readonly heading: string;
+  /** The checklist heading on its own, as earlier scope reads recorded it. */
+  readonly checklist: string;
 }
 
 /** A fenced code block's opening or closing line. */
@@ -51,6 +54,8 @@ const indentOf = (line: string) =>
 const itemsUnder = (text: string, wanted: RegExp, unwanted?: RegExp) => {
   const out: Array<ChecklistItem> = [];
   let open: { level: number; heading: string; indent?: number } | undefined;
+  const headings: string[] = [];
+  let section = "";
   let excluded: number | undefined;
   let fence: string | undefined;
   text.split(/\r?\n/).forEach((line, index) => {
@@ -71,12 +76,17 @@ const itemsUnder = (text: string, wanted: RegExp, unwanted?: RegExp) => {
     const heading = HEADING.exec(line);
     if (heading !== null) {
       const depth = heading[1]!.length;
+      const title = heading[2]!;
+      const digest = headings.length === 0 && DIGEST_TITLE.test(title);
+      headings.length = depth - 1;
+      headings.push(digest ? "" : title);
       if (excluded !== undefined && depth <= excluded) excluded = undefined;
       if (open !== undefined && depth <= open.level) open = undefined;
-      if (open !== undefined && unwanted?.test(heading[2]!) === true)
+      if (open !== undefined && unwanted?.test(title) === true)
         excluded = Math.min(excluded ?? depth, depth);
-      else if (excluded === undefined && wanted.test(heading[2]!))
-        open = { level: depth, heading: heading[2]! };
+      else if (excluded === undefined && wanted.test(title))
+        open = { level: depth, heading: title };
+      if (open !== undefined) section = headings.filter(Boolean).join(" · ");
       return;
     }
     if (open === undefined || excluded !== undefined) return;
@@ -87,7 +97,12 @@ const itemsUnder = (text: string, wanted: RegExp, unwanted?: RegExp) => {
     if (indent > open.indent) return;
     const words = item[1]!.trim();
     if (words !== "")
-      out.push({ text: words, line: index + 1, heading: open.heading });
+      out.push({
+        text: words,
+        line: index + 1,
+        heading: section,
+        checklist: open.heading,
+      });
   });
   return out;
 };

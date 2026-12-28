@@ -350,7 +350,7 @@ test("Frame shows an identical plain list once, retaining mixed and reordered se
       // The referenced list and the nested list have identical words. Their own
       // checklist headings pick the occurrence, and its containing section is the link.
       const candidates = yield* candidateObligations(lookup);
-      const links = (section: string) =>
+      const links = (section: string, statedIn = range.snapshot.cycleId) =>
         recordedRows(
           conditions.map((row) => ({
             ...row,
@@ -358,6 +358,7 @@ test("Frame shows an identical plain list once, retaining mixed and reordered se
           })),
           {
             snapshot: range.snapshot,
+            statedIn,
             candidates,
             sections: new Set(task.sectionIds),
           },
@@ -365,7 +366,14 @@ test("Frame shows an identical plain list once, retaining mixed and reordered se
       expect(task.text).toContain('S1.2 "Done when"');
       expect(task.text).toContain('S1.5 "Hosted callers"');
       expect(links("Done when")).toEqual(["S1.2", "S1.2"]);
+      expect(links("Save · Acceptance · Hosted callers", "earlier")).toEqual([
+        "S1.5",
+        "S1.5",
+      ]);
+      expect(links("Save · Acceptance · Local callers")).toEqual([null, null]);
+      // A parent-only record can cite its original checklist, never a later rediscovery.
       expect(links("Acceptance")).toEqual(["S1.5", "S1.5"]);
+      expect(links("Acceptance", "earlier")).toEqual([null, null]);
       const named = yield* frameTask({
         ctx: lookup,
         candidates,

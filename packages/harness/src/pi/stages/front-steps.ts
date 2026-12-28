@@ -95,6 +95,7 @@ export const frameStep = (
     });
     const checks = {
       candidates,
+      statedIn: recorded?.statedIn,
       snapshot:
         atOpening && snapshot
           ? {

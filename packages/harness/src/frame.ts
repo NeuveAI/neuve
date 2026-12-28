@@ -97,6 +97,7 @@ export type FrameChecks = {
   readonly candidates: CandidateObligation[];
   readonly snapshot: ScopeSnapshot | undefined;
   readonly sections?: ReadonlySet<string>;
+  readonly statedIn?: string | null | undefined;
 };
 
 const citations = (o: FrameSubmission, checks: FrameChecks) => {
@@ -315,6 +316,12 @@ export const recordedRows = (
       (c) =>
         c.text === condition.text && sources.some((s) => s.id === c.sourceId),
     );
+    // A legacy checklist heading can identify one occurrence in its original snapshot.
+    // It cannot tell which child owns the line in a later copy of the same file.
+    const original =
+      checks.snapshot?.cycleId === checks.statedIn
+        ? matches.filter((c) => c.checklist === ref?.section)
+        : [];
     // A named checklist records its heading. A review that inferred a condition
     // recorded the ID and title of the section it cited instead.
     const listed = (sectionId: string, candidate?: CandidateObligation) =>
@@ -326,7 +333,8 @@ export const recordedRows = (
             (section) =>
               section.id === sectionId &&
               (ref?.sectionId === null
-                ? candidate?.heading === ref.section
+                ? candidate?.heading === ref.section ||
+                  (original.length === 1 && candidate === original[0])
                 : section.id === ref?.sectionId &&
                   (ref.section === null || section.title === ref.section)),
           ),
@@ -368,15 +376,14 @@ export const sourceQualifier = (
     const heading = sourceRef?.section ?? "";
     const path = sourceRef?.path;
     if (!path || named) return oneLine(heading);
+    const file = win32.isAbsolute(path) ? win32.basename(path) : path;
     if (paths.length === 1) {
-      const name = win32.basename(path);
       return oneLine(
         !heading || heading === "Done when" || heading === "Out of scope"
-          ? name
-          : `${name} · ${heading}`,
+          ? file
+          : `${file} · ${heading}`,
       );
     }
-    const file = win32.isAbsolute(path) ? win32.basename(path) : path;
     return oneLine(
       `File ${paths.indexOf(path) + 1} · ${file}${heading ? ` · ${heading}` : ""}`,
     );

@@ -1380,7 +1380,7 @@ test("the seventh stated condition carries its own proof to Verify and publicati
 
 // Neither the recorded words nor the proof IDs change when a different subject
 // inherits the line. An observation about the first subject cannot prove the second.
-test.each(["heading", "file", "single plan"] as const)(
+test.each(["heading", "file", "single plan", "directory"] as const)(
   "a met check follows the assigned %s and reuses only the same assignment",
   async (by) => {
     const where = join(directory, `met-${by}`);
@@ -1392,7 +1392,7 @@ test.each(["heading", "file", "single plan"] as const)(
       const cycleId = mintUlid();
       const local = subject === "local";
       const ref = (file: string, section: string) => ({
-        path: `/private/${file}.md`,
+        path: by === "directory" ? `${file}/plan.md` : `/private/${file}.md`,
         section,
         sectionId: null,
       });
@@ -1489,7 +1489,9 @@ test.each(["heading", "file", "single plan"] as const)(
           ? `plan.md · ${heading}`
           : by === "file"
             ? `${subject}.md · Done when`
-            : `${subject}.md`;
+            : by === "directory"
+              ? `${subject}/plan.md`
+              : `${subject}.md`;
       expect(sent("assess.").join("")).not.toContain(label);
       if (i !== 2)
         for (const stage of ["frame", "map", "lane-review."])
@@ -1592,6 +1594,13 @@ test("a named plan keeps the published section of long lines and their exact pre
     answer,
   });
   const rows = await publishedRows(result);
+  // A correct link alone does not tell the reader which callers have to satisfy the line.
+  const lane = result.sent.find(({ agent }) =>
+    agent.startsWith("lane-review."),
+  )!;
+  expect(textOf(lane.messages)).toContain(
+    `D1 [plan.md · Done when · Local callers] ${STATED[1]}`,
+  );
   expect(
     rows.filter((row) => ["D1", "D3", "D5"].includes(String(row["row"]))),
   ).toMatchObject([
