@@ -2538,13 +2538,7 @@ export const readingsPort = (
       groups,
       sections: decided.sections,
     });
-    const scope = await publicationScope(
-      ctx,
-      run,
-      input.frameKey,
-      plan.groups.length > 0,
-      signal,
-    );
+    const scope = await publicationScope(ctx, run, input.frameKey, signal);
     const settled = settledBatches({
       planKey,
       manifestKey: input.manifestKey,

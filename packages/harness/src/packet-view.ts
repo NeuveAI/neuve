@@ -355,7 +355,11 @@ const conditionLines = (
   names?: Names,
 ) => [
   "",
-  `${conditions.inferred ? "Inferred" : "Stated"} conditions for cycle ${line(conditions.cycleId)}`,
+  conditions.rows.length === 0 &&
+  conditions.omitted === 0 &&
+  conditions.unmatched?.length
+    ? `Unmatched proof for cycle ${line(conditions.cycleId)}`
+    : `${conditions.inferred ? "Inferred" : "Stated"} conditions for cycle ${line(conditions.cycleId)}`,
   ...(conditions.omitted === 0
     ? []
     : [`  Records omitted ${conditions.omitted} condition(s).`]),

@@ -100,12 +100,13 @@ const row = (
 const batch = (
   path: string,
   rows: ReadonlyArray<ReturnType<typeof row>>,
-  gaps: ReadonlyArray<{ conditionId: string; reason: "missing" | "refuted" }>
+  gaps: ReadonlyArray<{ conditionId: string; reason: "missing" | "refuted" }>,
+  name = path
 ) => {
   const held = section({
     label: path,
     path,
-    name: path,
+    name,
     where: { startLine: 1, endLine: 1 },
     ranges: lines(path, 1, 1),
     lane: "human-required",
@@ -540,9 +541,16 @@ const reviewOf = async (
     readonly missing?: string
     readonly unmatched?: string
     readonly listingFailed?: true
+    /** One function's name for both units, and each unit's file. */
+    readonly units?: {
+      readonly name: string
+      readonly paths: readonly [string, string]
+    }
   } = {}
 ) => {
   const store = scratch()
+  const [first, second] = options.units?.paths ?? ["a.ts", "b.ts"]
+  const name = options.units?.name
   const read = () =>
     store.run(
       Effect.gen(function* () {
@@ -572,11 +580,12 @@ const reviewOf = async (
       yield* publishSettled(store.ctx(), {
         ...inputOf(
           [
-            batch("a.ts", rowsA, []),
+            batch(first, rowsA, [], name),
             batch(
-              "b.ts",
+              second,
               rowsB,
-              missing ? [{ conditionId: missing, reason: "missing" }] : []
+              missing ? [{ conditionId: missing, reason: "missing" }] : [],
+              name
             ),
           ],
           {
@@ -687,7 +696,9 @@ test("a unit's proof says how it falls short, apart from what the claim check wa
     ],
   ])
   // A record says what was given of it on a unit that met the condition too.
-  const [a, b] = rows[3].batches.flatMap((of) => of.units.map((at) => at.title))
+  const [a, b] = rows[3].batches.flatMap((of) =>
+    of.units.map(({ unitId, title }) => ({ unitId, unit: title }))
+  )
   expect(
     rows[2].proof?.records.map((record) => [
       record.claim,
@@ -698,19 +709,19 @@ test("a unit's proof says how it falls short, apart from what the claim check wa
     [
       "attached proof.",
       ["inspected", "inspected"],
-      [{ reason: "unconfirmed", unit: b }],
+      [{ reason: "unconfirmed", ...b }],
     ],
     [
       "rejected proof.",
       ["unsupported", "inspected"],
-      [{ reason: "unconfirmed", unit: b }],
+      [{ reason: "unconfirmed", ...b }],
     ],
   ])
   // The record one unit's claim fell on was inspected for both.
   expect(rows[3].proof?.records.map((record) => record.inspections)).toEqual([
     [
-      { status: "inspected", unit: a },
-      { status: "inspected", unit: b },
+      { status: "inspected", ...a },
+      { status: "inspected", ...b },
     ],
   ])
 })
@@ -793,6 +804,69 @@ test("a rejected claim is never said as an unread record's own failure", async (
     for (const { artefact } of records)
       expect(sheet).toContain(`href="${artefact?.href}"`)
   }
+})
+
+// Titles repeat across batches: files of one name in two folders. Matched by title, a record read in
+// full and refuted for one unit is said as unread because the other's check was cut short.
+test("units of one title keep their own answers on a record, and are told apart", async () => {
+  const both = [attached, rejected]
+  const title = "index.ts: The load change"
+  const paths = ["src/a/index.ts", "src/b/index.ts"] as const
+  /** The second record read in full for the first unit, with any `more` it was given; cut for the other. */
+  const said = async (...more: ReadonlyArray<string>) => {
+    const refuted = (...given: ReadonlyArray<string>) =>
+      row(1, "no-evidence", {
+        rejections: [claim("refuted", both)],
+        inspections: [
+          inspected(attached),
+          ...given.map((status) => inspected(rejected, status)),
+        ],
+      })
+    const { packet, conditionProofs } = await reviewOf(
+      [refuted("inspected", ...more)],
+      [refuted("truncated")],
+      { units: { name: "load", paths } }
+    )
+    const held = reviewConditionsOf({ packet, conditionProofs })?.rows[0]
+    if (!held?.proof) throw new Error("Expected the condition's proof")
+    expect(
+      held.batches.flatMap((of) => of.units.map((at) => at.title))
+    ).toEqual([title, title])
+    const { records, markerKey } = held.proof
+    const [list, sheet] = [
+      createElement(ProofRecordList, { records, markerKey }),
+      createElement(ProofRecordsSheet, { records }),
+    ].map((element) =>
+      renderToStaticMarkup(element)
+        .split(/<li[ >]/)
+        .slice(1)
+        .map((record) =>
+          record.split(/<[^>]*>/).filter((text) => /^Contents| for /.test(text))
+        )
+    )
+    expect(sheet).toEqual(list)
+    return list
+  }
+  const [inA, inB] = paths.map((path) => `${title} (${path})`)
+  const whole = [
+    "Contents inspected",
+    `Didn’t show this for ${inA}; Didn’t show this for ${inB}`,
+  ]
+  expect(await said()).toEqual([
+    whole,
+    [
+      `Contents inspected, for ${inA}; Contents inspected only in part, for ${inB}`,
+      `Didn’t show this for ${inA}; The condition wasn’t established for ${inB}`,
+    ],
+  ])
+  // Which of its two inspections a refuted claim rests on isn't recorded.
+  expect(await said("pruned")).toEqual([
+    whole,
+    [
+      `Contents inspected, for ${inA}; Contents not inspected: no longer kept, for ${inA}; Contents inspected only in part, for ${inB}`,
+      `The condition wasn’t established for ${inA}; The condition wasn’t established for ${inB}`,
+    ],
+  ])
 })
 
 // Records that couldn't be listed are not records that don't exist: Missing would send someone to
@@ -1122,8 +1196,9 @@ test("attached proof opens by the packet that names it, judges nothing, and stil
     conditionProofs: await held(whole),
   })?.rows[1]
   if (!second) throw new Error("Expected the second condition")
+  const { unitId, title } = second.batches[0].units[0]
   expect(second.proof?.records.map((record) => record.rejections)).toEqual([
-    [{ reason: "refuted", unit: second.batches[0].units[0].title }],
+    [{ reason: "refuted", unitId, unit: title }],
   ])
 
   const root = dirname(store.location.directory)

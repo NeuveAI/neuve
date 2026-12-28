@@ -246,7 +246,6 @@ export const reviewStages = (services: StageServices): ReviewStages => {
         services.run,
         input.stages.findLast((s) => s.agent === "frame" && s.key !== undefined)
           ?.key,
-        false,
         signal,
       );
       const { record, summary } = await services.run(

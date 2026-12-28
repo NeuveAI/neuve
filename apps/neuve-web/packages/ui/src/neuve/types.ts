@@ -123,13 +123,20 @@ export interface CheckpointRecord {
    * unit judges it.
    */
   current?: boolean | null
-  /** The units whose claims on this record did not stand, by title, and why. */
-  rejections?: Array<{ reason: ClaimRejection; unit: string }>
   /**
-   * What the claim check was given of its contents, by unit, apart from what
-   * it decided. Absent where no check reported it.
+   * The units whose claims on this record did not stand, and why. `unit` is
+   * the name shown; only `unitId` tells whether two entries are one unit's.
    */
-  inspections?: Array<{ status: InspectionStatus; unit: string }>
+  rejections?: Array<{ reason: ClaimRejection; unitId: string; unit: string }>
+  /**
+   * What the claim check was given of its contents, by unit as `rejections`
+   * names them, apart from what it decided. Absent where no check reported it.
+   */
+  inspections?: Array<{
+    status: InspectionStatus
+    unitId: string
+    unit: string
+  }>
   /** Where the artefact is served, or null once retention pruned its bytes. */
   artefact: { href: string; mediaType: string; bytes: number } | null
 }

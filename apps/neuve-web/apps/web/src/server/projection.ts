@@ -2936,6 +2936,11 @@ export const reviewConditionsOf = (
     published.map((batch) => [batch.batchId, unreadUnits(packet, batch)])
   )
   const unread = [...unreadBy.values()].reduce((sum, count) => sum + count, 0)
+  const filesBy = new Map(
+    published
+      .flatMap((batch) => batch.units)
+      .map((unit) => [unit.unitId, unitPaths(unit).join(", ")])
+  )
   /** The human-required units no person has decided. */
   const open = new Set(
     people
@@ -2992,10 +2997,21 @@ export const reviewConditionsOf = (
       const undecided = [...judged.values()].filter(
         (entry) => entry.required && open.has(entry.unitId)
       ).length
-      const titles = new Map(units.map((unit) => [unit.unitId, unit.title]))
+      // Titles are told apart only within a batch, and a file is in one batch:
+      // where two of these units share a title, each adds its files.
+      const names = new Map(
+        units.map(({ unitId, title }) => {
+          const files = filesBy.get(unitId)
+          const shared = units.some(
+            (other) => other.unitId !== unitId && other.title === title
+          )
+          return [unitId, shared && files ? `${title} (${files})` : title]
+        })
+      )
       const rejectionsOf = (proofId: string) =>
         condition.units.flatMap((unit) => {
-          const title = titles.get(unit.unitId)
+          const { unitId } = unit
+          const name = names.get(unitId)
           const reasons = new Set(
             claimRejections(unit).flatMap((claim) =>
               // A record's own inspection says it: the claim may rest on
@@ -3005,18 +3021,18 @@ export const reviewConditionsOf = (
                 : []
             )
           )
-          return title === undefined
+          return name === undefined
             ? []
-            : [...reasons].map((reason) => ({ reason, unit: title }))
+            : [...reasons].map((reason) => ({ reason, unitId, unit: name }))
         })
       const inspectionsOf = (proofId: string) =>
-        condition.units.flatMap((unit) => {
-          const title = titles.get(unit.unitId)
-          return title === undefined
+        condition.units.flatMap(({ unitId, inspections = [] }) => {
+          const name = names.get(unitId)
+          return name === undefined
             ? []
-            : (unit.inspections ?? [])
+            : inspections
                 .filter((inspection) => inspection.proofId === proofId)
-                .map(({ status }) => ({ status, unit: title }))
+                .map(({ status }) => ({ status, unitId, unit: name }))
         })
       const records = conditionProofs
         ? proofIdsOf(condition).flatMap((id) => {

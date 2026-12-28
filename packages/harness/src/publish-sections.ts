@@ -2240,24 +2240,31 @@ const continuedConditions = (
 ) => {
   if (!earlier || !current) return current ?? earlier;
   const seen = new Map(earlier.rows.map((row) => [row.conditionId, row]));
+  const { unmatched: excluded, ...snapshot } = current;
   const unmatched = new Map(
-    [...(earlier.unmatched ?? []), ...(current.unmatched ?? [])].map(
-      (proof) => [proof.proofId, proof],
-    ),
+    [...(earlier.unmatched ?? []), ...(excluded ?? [])].map((proof) => [
+      proof.proofId,
+      proof,
+    ]),
   );
+  const rows = current.rows.map((row) => {
+    const before = seen.get(row.conditionId);
+    const proofIds = [
+      ...new Set([...(before?.proofIds ?? []), ...row.proofIds]),
+    ];
+    for (const id of proofIds) unmatched.delete(id);
+    return {
+      ...row,
+      ...(before?.attachedPaths === undefined
+        ? {}
+        : { attachedPaths: before.attachedPaths }),
+      proofIds,
+    };
+  });
   return {
-    ...current,
+    ...snapshot,
     ...(unmatched.size === 0 ? {} : { unmatched: [...unmatched.values()] }),
-    rows: current.rows.map((row) => {
-      const before = seen.get(row.conditionId);
-      return {
-        ...row,
-        ...(before?.attachedPaths === undefined
-          ? {}
-          : { attachedPaths: before.attachedPaths }),
-        proofIds: [...new Set([...(before?.proofIds ?? []), ...row.proofIds])],
-      };
-    }),
+    rows,
   };
 };
 

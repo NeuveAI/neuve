@@ -141,9 +141,9 @@ const rejectionWords = ({
   rejections = [],
 }: Pick<CheckpointRecord, "inspections" | "rejections">) =>
   rejections
-    .map(({ reason, unit }) => {
+    .map(({ reason, unitId, unit }) => {
       const unread = inspections?.some(
-        (given) => given.unit === unit && given.status !== "inspected"
+        (given) => given.unitId === unitId && given.status !== "inspected"
       )
       const words =
         reason === "refuted" && unread
