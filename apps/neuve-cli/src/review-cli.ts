@@ -195,7 +195,8 @@ whatever "review.stepEffort" says.
 was before the change, found by hybrid search (Graph, keyword search and E0 fused, then reranked).
 The review only reads results prepared before it: after each commit while search.hybrid.prepare is
 on in your Neuve settings, or by neuve hybrid prepare --range <base>..<head>. It needs search.hybrid
-in those settings, is refused when no hunk has prepared results, and says how many hunks have none.
+in those settings. If there are searchable hunks, at least one must have prepared results. The command
+says how many have none.
 The default is review.hybridSearch (off when absent). --no-hybrid-search skips excerpts for this review.`;
 
 const StubHold = z
