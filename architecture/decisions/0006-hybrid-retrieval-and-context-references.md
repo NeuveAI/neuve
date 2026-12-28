@@ -20,10 +20,10 @@ Index committed code and documents incrementally by blob, engine and recipe. Sea
 
 ## Hybrid search in a review
 
-The harness wires the semantic layer into a review behind a flag, off unless set.
+The harness wires the semantic layer into a review as an opt-in choice for new requests.
 
 - **Prepared ahead.** BM25 keyword search, the Neuve Graph fork and untuned EmbeddingGemma 2 (local inference) are fused and reranked per changed hunk at commit time, behind `search.hybrid.prepare`, or for a range by `neuve hybrid prepare --range`. Results are stored per hunk, keyed by the file's two blobs, its query and the search's configuration. A review never searches or backfills missing results. The intended expansion between similarity search and reranking would record the starting point, relationship and depth of every step. Current fusion is described in the [search flow](../state-flows/neuve/graph-and-search.md).
-- **Asked per run.** `neuve review --hybrid-search` freezes the search's configuration and the hunks that had prepared results into the run's configuration, so they are in the run key, and the run reads no other hunk's results; it is refused when nothing is prepared, and says how many hunks have nothing.
+- **Asked per run.** The local owner can opt in through Ace Settings or `neuve settings review.hybridSearch true`. An explicit `--hybrid-search` or `--no-hybrid-search` takes precedence for that request. A review with hybrid search freezes the search's configuration and the hunks that had prepared results into the run's configuration, so they are in the run key, and the run reads no other hunk's results; it is refused when nothing is prepared, and says how many hunks have nothing.
 - **Shown to two readings and the claim check.** Assess, Lane review and the claim check get at most 2 excerpts per section and 12 per reading group, 20 lines and 1,200 characters each, from the merge base. A result is left out when it is in the group's own files, is no longer that blob in the merge base, covers a removed line, or repeats a caller or test row. The claim check takes the excerpts after the claim's section and cited source, in the room those leave. Excerpts are similarity, never caller evidence: no rule reads them and none is published. Framing, mapping and briefing get nothing.
 - **Never shared.** Each of those steps keys apart in a run with search. A run without it reads no result and starts no search work.
 

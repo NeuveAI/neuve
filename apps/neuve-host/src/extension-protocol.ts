@@ -39,6 +39,16 @@ export type ReviewHistoryQuery =
 	| { project: string; channel: string; chat?: number; item?: never }
 	| { project: string; item: GitHubExternalRef; channel?: never; chat?: never };
 
+export type ReviewSettings = {
+	prepare: boolean;
+	hybridSearch: boolean;
+	hybridAvailable: boolean;
+	deadline: number;
+};
+export type ReviewSetting =
+	| { key: "search.hybrid.prepare" | "review.hybridSearch"; value: boolean }
+	| { key: "review.deadline"; value: number };
+
 export type NativeReviewCallbacks = {
 	reviewPrepare?(handoff: NativeHandoff): Promise<Pick<PreparedReview, "requestId" | "config">>;
 	reviewSubmit?(prepared: ReviewSubmission, validate: (current: boolean) => Promise<void>): Promise<NativeReviewResult>;
@@ -52,6 +62,7 @@ export type NativeReviewCallbacks = {
 type Cleanup = { action: "prune" | "purge"; targets: string[]; confirm?: true };
 
 export type ExtensionRequest =
+	| { op: "review-settings"; change?: ReviewSetting }
 	| { op: "folders"; path?: string }
 	| { op: "folder-pick"; path?: string }
 	| { op: "directory-storage"; folder: string | null }

@@ -101,6 +101,9 @@ async function fixture(available: () => ReturnType<typeof models> = models, step
 				...(steps ? ["--preload", join(import.meta.dir, "fixtures/hosted-approvals.ts")] : []),
 				join(import.meta.dir, "worker.ts")],
 		},
+		async reviewSettings(change) {
+			return { deadline: change?.key === "review.deadline" ? change.value : 10, prepare: false, hybridSearch: false, hybridAvailable: false };
+		},
 		models: available,
 		hosted: {
 			origin: "https://team.example", port: 0, project,
@@ -218,6 +221,25 @@ test("the hosted probe identifies OpenID Connect without treating a person's dis
 	const client = await browser(origin, cookie);
 	expect(await client.value({ op: "hello" })).toEqual({ user: "oidc-opaque", hosted: true, host: "team.example" });
 	expect(client.frames).toContainEqual({ people: { "oidc-opaque": "Casey Lee" } });
+});
+
+test("only the local operator can read and change review settings, one supported option at a time", async () => {
+	const { origin, host, signIn } = await fixture();
+	const operator = await browser(`http://127.0.0.1:${host.port}`, `ace-${host.port}=${host.token}`);
+	const read = { op: "review-settings" };
+	const save = { ...read, change: { key: "review.deadline", value: 16 } };
+	for (const cookie of [signIn("user-100", "alice", true).cookie, signIn("user-200", "bob").cookie]) {
+		const person = await browser(origin, cookie);
+		for (const request of [read, save])
+			expect(await person.send(request)).toMatchObject({ ok: false, error: "This action is unavailable in the hosted workspace." });
+	}
+	expect(await operator.value(read)).toMatchObject({ deadline: 10 });
+	expect(await operator.value(save)).toMatchObject({ deadline: 16 });
+	for (const change of [
+		{ key: "search.hybrid.python", value: "/private" },
+		{ key: "review.hybridSearch", value: "false" },
+		{ key: "review.deadline", value: 12, extra: true },
+	]) expect(await operator.send({ ...read, change })).toMatchObject({ ok: false });
 });
 
 test("only the local operator can browse and manage hosted storage, and pausing agents keeps the team conversation open", async () => {

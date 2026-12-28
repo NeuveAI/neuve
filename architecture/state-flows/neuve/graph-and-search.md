@@ -6,6 +6,18 @@ Neuve Graph answers questions about code at a commit: which code matches a quest
 
 Reach the behaviours here with `neuve query`, `neuve relations prepare`, `neuve hybrid prepare`, a commit in a repository whose capture is on, and `neuve review --hybrid-search`. The worker's log and `neuve jobs` show the commit-time work.
 
+## Choosing what runs
+
+Ace's Settings → Neuve uses the [local owner check](../../../apps/neuve-host/src/gateway-extensions.ts) and the [same settings writer as the command](../../../apps/neuve-cli/src/settings-file.ts). The [settings adapter](../../../apps/neuve-cli/src/workspace-review-settings.ts) checks local prerequisites without starting a model. Missing setup blocks switching either option on. A person can still turn either off. Only the two choices, the deadline and setup availability reach the page. Setup availability says nothing about a particular range.
+
+| Choice | When it takes effect | What to do if it fails |
+| --- | --- | --- |
+| `search.hybrid.prepare` | At capture of future commits, off by default | Check the local setup and `neuve jobs` |
+| `review.hybridSearch` | At a new review request, off by default. An explicit `--hybrid-search` or `--no-hybrid-search` wins | With no results, wait for preparation, explicitly prepare the range or request a review with search off. Partial results provide excerpts only for prepared hunks |
+| `review.deadline` | New reviews use the saved minutes, 10 by default | Enter a whole number from 10 to 30 |
+
+Ace records the search choice with the review handoff. Submission freezes the available results into the [review request](../../../packages/harness/src/request.ts). Recovering an admitted handoff reuses the saved configuration. The [request test](../../../apps/neuve-cli/tests/review-hybrid-search.test.ts) compares the saved request with the command. The [gateway test](../../../apps/neuve-host/tests/hosted-gateway.test.ts) checks who can change the choices.
+
 ## Flow from a commit to prepared data
 
 ```mermaid
@@ -71,8 +83,8 @@ For each engine change, pin a regression case to its source revision and name th
 
 | Behaviour | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- |
-| Without the hybrid search flag a review searches nothing and reads none of the prepared results | No search line in the request | [`hybrid-search.test.ts`]: "without the flag a review searches nothing, and reads none of the results prepared for it" | `requestReview` in [`request.ts`], which freezes a search into the request only with the flag; the reading task in [`reading-task.ts`], which checks for it |
-| With the flag, a review reads only results prepared before it was requested, and is refused when none are | "Hybrid search: … of … hunk(s) had prepared results" | [`hybrid-search.test.ts`]: "a run reads only the hunks that were prepared when it was requested"; [`review-hybrid-search.test.ts`]: "a review with hybrid search says what was prepared for it" | `hybridSearchFor` in [`found.ts`] |
+| With hybrid search off a review searches nothing and reads none of the prepared results | No search line in the request | [`hybrid-search.test.ts`]: "without the flag a review searches nothing, and reads none of the results prepared for it" | `requestReview` in [`request.ts`], which freezes a search into the request only when requested; the reading task in [`reading-task.ts`], which checks for it |
+| With hybrid search on, a review reads only results prepared before it was requested, and is refused when none are | "Hybrid search: … of … hunk(s) had prepared results" | [`hybrid-search.test.ts`]: "a run reads only the hunks that were prepared when it was requested"; [`review-hybrid-search.test.ts`]: "a review with hybrid search says what was prepared for it" | `hybridSearchFor` in [`found.ts`] |
 | Search excerpts are shown to Assess, Lane review and Verify, bounded in number and size, and to no other step | Run log `search.rows` per reading group | [`hybrid-search.test.ts`]: "with the flag Assess, Lane review and the claim check are shown bounded excerpts, and no other step" | `withFound` in [`found.ts`] |
 | An excerpt over a removed line, or over a line a caller row already shows, is left out | The excerpt is missing from the reading's text, and the next usable result may take its place. No count records it: `stale` counts only results whose file changed since the merge base | [`hybrid-search.test.ts`]: "a result over a removed line, or over a caller's line in the base, is left out" | `withFound` in [`found.ts`] |
 | Prepared data is matched to a revision by its key. A change of recipe or of engine build makes it not found, never wrongly reused | A side reads as not stored | [`relations-round.test.ts`]: "an index stored under the previous recipe is not found, and the round computes"; [`relations-memo.test.ts`]: "another engine's index is its own: the memo never serves it for the first engine's" | `relationsSpec` in [`relations-index.ts`] |
