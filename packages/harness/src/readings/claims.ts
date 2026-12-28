@@ -373,7 +373,7 @@ export const claimVerifyStep = (
   const fallback = (): VerifySubmission | VerifyMetSubmission =>
     inspections === undefined
       ? { decision: "drop", reason: "The claim was not checked." }
-      : { decision: "drop", results: [] };
+      : { results: [] };
   return withOffered<VerifySubmission | VerifyMetSubmission, ClaimStored>({
     spec: {
       stage: "verify",
@@ -388,7 +388,7 @@ export const claimVerifyStep = (
         description:
           inspections === undefined
             ? "Decide whether the cited evidence supports this claim."
-            : "Report each observed result and decide whether the evidence supports this condition.",
+            : "Report what each artefact independently shows about this condition.",
         schema:
           inspections === undefined ? VerifySubmission : VerifyMetSubmission,
       },
@@ -413,8 +413,14 @@ export const claimVerifyStep = (
             : "backstop";
       const output = r.output ?? fallback();
       const base = { claim: p.key, section: p.section, source } as const;
-      if ("reason" in output) return { ...base, ...output };
-      if (!("met" in p) || !inspections || source === "backstop" || !r.output)
+      if (!("met" in p) && "reason" in output) return { ...base, ...output };
+      if (
+        !("met" in p) ||
+        !("results" in output) ||
+        !inspections ||
+        source === "backstop" ||
+        !r.output
+      )
         return {
           ...base,
           decision: "drop",
@@ -426,20 +432,27 @@ export const claimVerifyStep = (
         output.results.length !== inspections.length
           ? []
           : inspections.flatMap(({ proofId, status }, i) => {
-              const excerpt = output.results[i]!.trim();
-              return status === "inspected" &&
-                excerpt &&
-                p.excerpts[i]!.text.includes(excerpt)
-                ? [proofId]
+              const { excerpt, outcome } = output.results[i]!;
+              const text = excerpt.trim();
+              return outcome !== "unobserved" &&
+                status === "inspected" &&
+                text &&
+                p.excerpts[i]!.text.includes(text)
+                ? [{ proofId, outcome }]
                 : [];
             });
+      const supports = observed.some((r) => r.outcome === "supports");
+      const refutes = observed.some((r) => r.outcome === "refutes");
       return {
         ...base,
-        decision: output.decision === "keep" ? "keep" : "drop",
+        decision:
+          supports && !refutes && observed.length === inspections.length
+            ? "keep"
+            : "drop",
         reason: "Check of the cited observations.",
-        ...(output.decision === "conflict" ? { conflict: true as const } : {}),
+        ...(supports && refutes ? { conflict: true as const } : {}),
         inspections,
-        observed,
+        observed: observed.map((r) => r.proofId),
         characters: JSON.stringify(output).length,
       };
     },

@@ -213,9 +213,8 @@ test("every reading kind's submit schema is inside the provider's strict subset,
     expect([...removed].filter((key) => !DESCRIBED.has(key))).toEqual([]);
     for (const form of [toolForm(spec), finalForm(spec)]) {
       expect({ kind, outside: outside(form) }).toEqual({ kind, outside: [] });
-      // Verify must identify each outcome before drawing its conclusion on either route.
-      if (kind === "met check")
-        expect(form["required"]).toEqual(["results", "decision"]);
+      // Each route asks for the observations, with no global vote.
+      if (kind === "met check") expect(form["required"]).toEqual(["results"]);
       expect(form["type"]).toBe("object");
       expect(form["anyOf"]).toBeUndefined();
       expect(depthOf(form)).toBeLessThanOrEqual(5);
@@ -297,7 +296,15 @@ test("a value in the strict form, nulls where a field is absent, reads back and 
       },
     ],
     [claim!, { decision: "keep", reason: "The cited lines show it." }],
-    [met!, { decision: "drop", results: ["", "PASS counts all items"] }],
+    [
+      met!,
+      {
+        results: [
+          { excerpt: "", outcome: "unobserved" },
+          { excerpt: "PASS counts all items", outcome: "supports" },
+        ],
+      },
+    ],
     [
       scoped!,
       {

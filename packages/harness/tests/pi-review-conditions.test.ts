@@ -82,12 +82,26 @@ const actor = Identity.UNRESOLVED_ACTOR;
 /** The scripted model: Frame as given, a Map linking the given rows, and the given row answers. */
 type Args = Parameters<typeof toolTurn>[0][number]["args"];
 // The scripted observations are one line each, in the order Verify receives them.
-const resultsOf = (messages: Parameters<Answer>[1]) =>
-  linesOf(messages).flatMap((line, i, lines) => {
-    if (line !== "Artefact:") return [];
-    const result = lines[i + 1]!;
-    return [result.startsWith("Unavailable.") ? "" : result];
-  });
+const resultsOf = (
+  messages: Parameters<Answer>[1],
+  decision: "keep" | "drop" | "conflict" = "keep",
+  withoutResult?: string,
+) =>
+  linesOf(messages)
+    .flatMap((line, i, lines) => {
+      if (line !== "Artefact:") return [];
+      const result = lines[i + 1]!;
+      return [result.startsWith("Unavailable.") ? "" : result];
+    })
+    .map((excerpt, i) => ({
+      excerpt,
+      outcome:
+        !excerpt || excerpt === withoutResult
+          ? "unobserved"
+          : decision === "drop" || (decision === "conflict" && i === 1)
+            ? "refutes"
+            : "supports",
+    }));
 const answerer = (script: {
   readonly frame: Args;
   readonly linked: ReadonlyArray<string>;
@@ -149,12 +163,12 @@ const answerer = (script: {
       });
     if (agent.startsWith("verify.claim."))
       return submit("submit_verify", {
-        decision:
+        results: resultsOf(
+          _messages,
           typeof script.decision === "function"
             ? script.decision(textOf(_messages))
-            : (script.decision ?? "keep"),
-        results: resultsOf(_messages).map((text) =>
-          text === script.withoutResult ? "" : text,
+            : script.decision,
+          script.withoutResult,
         ),
       });
     if (agent.startsWith("brief.") || agent.startsWith("digest."))
@@ -1021,7 +1035,6 @@ const carryAnswerer = (script: {
     }
     if (agent.startsWith("verify.claim."))
       return submit("submit_verify", {
-        decision: "keep",
         results: resultsOf(messages),
       });
     if (agent.startsWith("brief.") || agent.startsWith("digest."))
@@ -1764,8 +1777,7 @@ test("Assess respects condition IDs and test exemptions, and Verify receives eve
             name: "submit_verify",
             id: mintUlid(),
             args: {
-              decision: "drop",
-              results: resultsOf(messages),
+              results: resultsOf(messages, "drop"),
             },
           },
         ]);
@@ -1961,7 +1973,7 @@ const exactConditions = async (
 };
 
 // The same listing can mean agreement, disagreement or an unknown outcome. One supported
-// result remains insufficient even if Verify says keep or claims to have found a conflict.
+// observed result remains insufficient whether it supports or refutes the condition.
 test.each([
   ["agree", "keep", "Printed Hi Ada", true, "proven"],
   ["disagree", "conflict", "Printed Hi Bob", false, "conflicting"],

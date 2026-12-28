@@ -89,7 +89,7 @@ import {
   type RelationsSide,
 } from "../src/relations.ts";
 import type { LaneReviewJudgement } from "../src/readings/answers.ts";
-import { VERIFY_INPUT_CHARS } from "../src/verify.ts";
+import { VERIFY_INPUT_CHARS, type VerifyMetSubmission } from "../src/verify.ts";
 import {
   claimKey,
   claimVerifyStep,
@@ -3189,14 +3189,14 @@ const metCheck = (
 const metResult = (
   step: ReturnType<typeof metCheck>,
   backstop = false,
-  results: string[] = [],
+  results: VerifyMetSubmission["results"] = [],
 ) =>
   step.schema.parse(
     step.compose({
       agent: step.spec.agent,
       stage: "verify",
       status: backstop ? "backstop" : "submitted",
-      output: backstop ? step.spec.backstop() : { decision: "keep", results },
+      output: backstop ? step.spec.backstop() : { results },
       endedBy: backstop ? "turn-limit" : "submit",
       turnsUsed: 1,
       turnLimit: 1,
@@ -3210,7 +3210,7 @@ const metResult = (
   );
 
 // A claimed result can occur in an assertion, in a different artefact, or past a cut.
-// Only the matching complete body can contribute proof, even when Verify says keep.
+// Only the matching complete body can contribute proof, even when marked as supporting it.
 test("a met check credits exact results in the corresponding inspected artefact only", () => {
   const ids = ["test", "log"];
   const results = ["PASS counts all items", "returned 2"];
@@ -3222,7 +3222,13 @@ test("a met check credits exact results in the corresponding inspected artefact 
       inspection: { proofId, status: "inspected" as const },
     })),
   );
-  const checked = (...excerpts: string[]) => metResult(step, false, excerpts);
+  const checked = (...excerpts: string[]) =>
+    metResult(
+      step,
+      false,
+      excerpts.map((excerpt) => ({ excerpt, outcome: "supports" })),
+    );
+  expect(checked(...results).decision).toBe("keep");
   expect(checked(...results).observed).toEqual(ids);
   expect(checked(...results.toReversed()).observed).toEqual([]);
   expect(checked(results[0]!).observed).toEqual([]);
@@ -3240,9 +3246,58 @@ test("a met check credits exact results in the corresponding inspected artefact 
   ).toBe(false);
   expect(
     step.spec.submit.schema.safeParse({
-      decision: "keep",
-      results: ["x".repeat(121)],
+      results: [{ excerpt: "x".repeat(121), outcome: "supports" }],
     }).success,
+  ).toBe(false);
+});
+
+// A literal quote of setup can still be unobserved. Neither its presence nor a result
+// attributed to the wrong record can turn disagreement into a verifier’s vote.
+test("a met check derives its verdict from the reported outcomes on their own records", () => {
+  const values = [
+    "PASS names the caller",
+    "Printed Hi Bob",
+    "Request: greet(Ada)",
+  ];
+  const ids = ["test", "log", "trace"];
+  const step = metCheck(
+    ids,
+    ids.map((proofId, i) => ({
+      heading: proofId + "\n",
+      text: values[i]! + "\n",
+      inspection: { proofId, status: "inspected" as const },
+    })),
+    "greet(Ada) prints Hi Ada.",
+  );
+  const results: VerifyMetSubmission["results"] = [
+    { excerpt: values[0]!, outcome: "supports" },
+    { excerpt: values[1]!, outcome: "refutes" },
+    { excerpt: values[2]!, outcome: "unobserved" },
+  ];
+  const checked = metResult(step, false, results);
+  expect(checked).toMatchObject({
+    decision: "drop",
+    conflict: true,
+    observed: ["test", "log"],
+    characters: JSON.stringify({ results }).length,
+  });
+  expect(JSON.stringify(checked)).not.toContain(values[2]!);
+  const unsupported = metResult(step, false, [
+    results[0]!,
+    { ...results[1]!, excerpt: values[0]! },
+    results[2]!,
+  ]);
+  expect(unsupported).toMatchObject({ decision: "drop", observed: ["test"] });
+  expect(unsupported.conflict).toBeUndefined();
+  const unknown = metResult(step, false, [
+    results[0]!,
+    { ...results[1]!, outcome: "unobserved" },
+    results[2]!,
+  ]);
+  expect(unknown).toMatchObject({ decision: "drop", observed: ["test"] });
+  expect(unknown.conflict).toBeUndefined();
+  expect(
+    step.spec.submit.schema.safeParse({ results, decision: "keep" }).success,
   ).toBe(false);
 });
 
@@ -3263,7 +3318,14 @@ test("a met check bounds each artefact and shows where it was cut", () => {
   expect(task).toContain("test observed");
   expect(task.match(/\[context truncated\]/g)).toHaveLength(2);
   expect(
-    metResult(step, false, ["log observed", "test observed"]).observed,
+    metResult(
+      step,
+      false,
+      ["log observed", "test observed"].map((excerpt) => ({
+        excerpt,
+        outcome: "supports",
+      })),
+    ).observed,
   ).toEqual([]);
   expect(metResult(step).inspections).toEqual(
     cites.map((proofId) => ({ proofId, status: "truncated" })),
@@ -3357,7 +3419,8 @@ test("Verify sees masked outcomes without the recorder's answer and discloses un
   expect(step.spec.task).not.toContain("old output");
   expect(step.spec.task).not.toContain("\ufffd");
   const stored = metResult(step);
-  expect(stored.decision).toBe("keep");
+  expect(stored.decision).toBe("drop");
+  expect(stored.observed).toEqual([]);
   expect(stored.inspections).toEqual([
     { proofId: "binary", status: "unreadable" },
     { proofId: "blank", status: "unreadable" },
