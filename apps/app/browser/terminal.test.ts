@@ -4,6 +4,7 @@
 // held in counts.test.ts.
 import { expect, test } from "bun:test";
 
+import { makeCanvas } from "./canvas";
 import type { Page } from "./page";
 import { describeAce } from "./setup";
 
@@ -58,7 +59,7 @@ const closeTerminals = async (page: Page, ...names: string[]) => {
 	}
 };
 
-describeAce("A terminal's code, loaded with the first terminal tab", (use) => {
+describeAce("A terminal's code, loaded with the first terminal tab", (use, ace) => {
 	test("terminals opened before it arrives both draw, and the one in front takes the keyboard", use(async (page) => {
 		const arrive = await hold(page);
 		await openTerminal(page);
@@ -85,6 +86,24 @@ describeAce("A terminal's code, loaded with the first terminal tab", (use) => {
 		await page.rest();
 		await page.type("agent");
 		expect(await written(page)).toEndWith("to the agent");
+		await closeTerminals(page, "Terminal");
+	}));
+
+	// While a frame has the keyboard, the page sees only the frame, not the text box in it.
+	test("arriving while the person types in a canvas beside it, it leaves the keyboard there", use(async (page) => {
+		await page.press("button", "Channel other");
+		await page.rest();
+		await makeCanvas(page, ace(), `export default ({ React }) => function Pad() { return React.createElement("input", { "aria-label": "Pad" }); }`, "Pad");
+		const arrive = await hold(page);
+		await page.press("tab", "other");
+		await openTerminal(page);
+		await page.press("textbox", "Pad");
+		await page.type("in the ");
+		await arrive();
+		await page.find("textbox", "Terminal input");
+		await page.rest();
+		await page.type("canvas");
+		expect(await page.inside<string>("Pad", `document.querySelector("input").value`)).toBe("in the canvas");
 		await closeTerminals(page, "Terminal");
 	}));
 
