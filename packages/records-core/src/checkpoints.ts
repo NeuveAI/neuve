@@ -743,32 +743,35 @@ export const requirementPlacement = <R extends Requirement>(
   );
   const tied = new Set<string>();
   type Occurrence = (typeof occurrences)[number][number];
-  const unavailable = new Map<string, Set<string>>();
+  const observations = new Map<
+    string,
+    { agree: boolean | null; unavailable: Set<string> }
+  >();
   const onFile = (o: Occurrence) =>
     JSON.stringify([o.id, lineOrder(o.section).path]);
-  const agreement = ({ requirement: r }: Occurrence) =>
-    r.agreementUnverified ? null : r.agree;
+  const agreement = (was: boolean | null | undefined, agree: boolean | null) =>
+    was === false || agree === false ? false : was === null ? null : agree;
   const folded = new Map<
     string,
     { agree: boolean | null; testable: boolean; untested: string | undefined }
   >();
   for (const o of occurrences.flat()) {
     if (o.requirement.anchors.length > 0) tied.add(o.id);
-    if (o.requirement.unavailableProof?.length) {
-      const key = onFile(o);
-      const ids = unavailable.get(key) ?? new Set<string>();
-      for (const id of o.requirement.unavailableProof) ids.add(id);
-      unavailable.set(key, ids);
-    }
+    const agree = o.requirement.agreementUnverified
+      ? null
+      : o.requirement.agree;
+    const key = onFile(o);
+    const file = observations.get(key) ?? {
+      agree: true,
+      unavailable: new Set<string>(),
+    };
+    file.agree = agreement(file.agree, agree);
+    for (const id of o.requirement.unavailableProof ?? [])
+      file.unavailable.add(id);
+    observations.set(key, file);
     const was = folded.get(o.id);
-    const agree = agreement(o);
     folded.set(o.id, {
-      agree:
-        was?.agree === false || agree === false
-          ? false
-          : was?.agree === null
-            ? null
-            : agree,
+      agree: agreement(was?.agree, agree),
       testable: (was?.testable ?? false) || o.requirement.testable,
       untested: was?.untested || o.requirement.untested || undefined,
     });
@@ -789,12 +792,24 @@ export const requirementPlacement = <R extends Requirement>(
       if (order < 0) home.set(o.id, here);
     }
   });
-  const withFold = (o: Occurrence) => {
-    const fold = folded.get(o.id)!;
-    const ids = unavailable.size ? unavailable.get(onFile(o)) : undefined;
+  const otherFile = (o: Occurrence) => {
+    const owner = home.get(o.id);
+    return owner !== undefined && owner.path !== lineOrder(o.section).path;
+  };
+  const withObservations = (o: Occurrence) => {
+    const { agree, unavailable } = observations.get(onFile(o))!;
     return {
       ...o.requirement,
-      ...(ids ? { unavailableProof: [...ids].sort() } : {}),
+      ...(unavailable.size
+        ? { unavailableProof: [...unavailable].sort() }
+        : {}),
+      agree,
+    };
+  };
+  const withFold = (o: Occurrence) => {
+    const fold = folded.get(o.id)!;
+    return {
+      ...withObservations(o),
       agree: fold.agree,
       testable: fold.testable,
       ...(fold.untested === undefined ? {} : { untested: fold.untested }),
@@ -837,23 +852,25 @@ export const requirementPlacement = <R extends Requirement>(
       ];
     }),
   );
+  // Every section that owes this requirement uses its file's observations.
+  // Keep the original reading separate for the section's own report.
   const local = (unit: number) =>
-    occurrences[unit]!.flatMap(({ id, requirement }) => {
-      if (tied.has(id))
-        return requirement.anchors.length > 0 ? [requirement] : [];
-      return [{ ...requirement, testable: folded.get(id)!.testable }];
+    occurrences[unit]!.flatMap((o) => {
+      if (tied.has(o.id) && !o.requirement.anchors.length) return [];
+      const applicable = otherFile(o)
+        ? { ...withObservations(o), testable: folded.get(o.id)!.testable }
+        : { ...withFold(o), untested: o.requirement.untested };
+      return [{ requirement: o.requirement, applicable }];
     });
   // The checkpoint is displayed once. Other files keep their own declarations for
   // Guided, with the shared test obligation, never another file's agreement.
   const guided = (unit: number) => [
     ...checkpoints[unit]!.map(({ requirement }) => requirement),
     ...occurrences[unit]!.flatMap((o) => {
-      const owner = home.get(o.id);
-      if (!owner || owner.path === lineOrder(o.section).path) return [];
+      if (!otherFile(o)) return [];
       return [
         {
-          ...o.requirement,
-          agree: agreement(o),
+          ...withObservations(o),
           sharedTestable: folded.get(o.id)!.testable,
         },
       ];

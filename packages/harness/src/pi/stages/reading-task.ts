@@ -1268,27 +1268,25 @@ export const publicationScope = async (
   ctx: Ctx,
   run: Run,
   frameKey: string | undefined,
-  hasReadings: boolean,
   signal?: AbortSignal,
 ) => {
   const recorded = await run(cycleConditions(ctx), signal);
-  const listing =
-    hasReadings || recorded.conditions.length > 0
-      ? await listedProofs(ctx, run, signal)
-      : undefined;
+  const { records, gap } = await listedProofs(ctx, run, signal);
+  const noRows = recorded.conditions.length === 0;
+  // With no conditions every listed record still needs its reason for exclusion.
   const conditions =
-    recorded.conditions.length === 0 && recorded.omitted.conditions === 0
+    noRows && recorded.omitted.conditions === 0 && records.length === 0
       ? undefined
       : packetConditions(
           recorded,
-          frameKey === undefined
+          noRows || frameKey === undefined
             ? { doneWhen: [] }
             : await run(storedOutput(ctx, frameKey, Frame), signal),
-          listing?.records ?? [],
+          records,
         );
   return {
     ...(conditions === undefined ? {} : { conditions }),
-    ...(listing?.gap === undefined ? {} : { proofListingGap: listing.gap }),
+    ...(gap === undefined ? {} : { proofListingGap: gap }),
   };
 };
 
