@@ -3301,6 +3301,41 @@ test("a met check derives its verdict from the reported outcomes on their own re
   ).toBe(false);
 });
 
+// Unavailable attachments can accompany two complete results. An incomplete
+// inspection or a submitted quote for setup must not be treated as an attachment.
+test("only pruned and unsupported attachments can lack a result on a met proposal", () => {
+  const ids = ["test", "log", "third"];
+  const results = ["PASS greet", "Printed Hi Ada", "Run greet with Ada"];
+  for (const status of [
+    "pruned",
+    "unsupported",
+    "missing",
+    "truncated",
+    "unreadable",
+    "inspected",
+  ] as const) {
+    const checked = metResult(
+      metCheck(
+        ids,
+        ids.map((proofId, i) => ({
+          heading: proofId + "\n",
+          text: results[i]! + "\n",
+          inspection: { proofId, status: i === 2 ? status : "inspected" },
+        })),
+      ),
+      false,
+      results.map((excerpt, i) => ({
+        excerpt,
+        outcome: i === 2 ? "unobserved" : "supports",
+      })),
+    );
+    expect(checked.observed).toEqual(["test", "log"]);
+    expect(checked.decision).toBe(
+      status === "pruned" || status === "unsupported" ? "keep" : "drop",
+    );
+  }
+});
+
 // The first large log must leave an excerpt of every other record inside Verify's input.
 test("a met check bounds each artefact and shows where it was cut", () => {
   const cites = ["log", "test"];
@@ -3311,7 +3346,7 @@ test("a met check bounds each artefact and shows where it was cut", () => {
   }));
   const step = metCheck(cites, excerpts);
   const { task } = step.spec;
-  expect(step.opVersion).toBe(2);
+  expect(step.opVersion).toBe(3);
   expect(step.spec.tools).toEqual([]);
   expect(task.length).toBeLessThanOrEqual(VERIFY_INPUT_CHARS);
   expect(task).toContain("log observed");

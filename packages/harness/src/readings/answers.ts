@@ -5,9 +5,9 @@ import {
   agreementFor,
   metProblem,
   rowProofState,
-  type RequirementProof,
   type RowBasis,
   type RowProof,
+  type RowSupport,
 } from "../proof-state.ts";
 import type { CodeFactor, CodeFacts } from "./code-facts.ts";
 
@@ -2235,12 +2235,7 @@ export interface LaneReviewJudgement {
         readonly proofIds: ReadonlyArray<string>;
         readonly proofNote?: string;
         /** The inputs needed to recheck a met claim against inspected contents alone. */
-        readonly support?: {
-          readonly condition:
-            Pick<RowBasis, "text" | "conditionId"> | undefined;
-          readonly checks: ReadonlyArray<RequirementProof>;
-          readonly records: ReadonlyMap<string, RowProof>;
-        };
+        readonly support?: RowSupport;
       }>
     | undefined;
   /** Why the reading was unsure of this section, where it said. */

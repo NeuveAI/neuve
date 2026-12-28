@@ -427,10 +427,12 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
   keep("met-check.json", checks);
   const rows = await publishedRows(result);
   const row = (handle: string) => rows.find((entry) => entry["row"] === handle);
-  // Verify confirms the records that name this condition.
+  // No assessment requires the expired log or the screenshot. Only the two
+  // inspected kinds can be named as agreeing, while all four stay linked.
   expect(row("D1")).toMatchObject({
     status: "met",
     proofState: "proven",
+    proofNote: expect.stringMatching(/a test run and a static check\.$/),
     conditionId: ids[0],
     reading: { text: reading },
     proofIds: offered,
@@ -465,6 +467,8 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
     {
       status: "met",
       proofState: "proven",
+      proofNote: row("D1")?.["proofNote"],
+      proofIds: offered,
       inspections: expect.arrayContaining([
         { proofId: proofs["name-test"], status: "inspected" },
         { proofId: proofs["name-types"], status: "inspected" },
@@ -2043,6 +2047,30 @@ test.each([
   },
   120_000,
 );
+
+// An unoffered current record could disagree. Without an assessment naming the
+// set, even two good results cannot speak for a third candidate left out of Verify.
+test("a condition with no matching requirement cannot credit an unoffered record", async () => {
+  const text = "The greeting names Ada.";
+  const { rows, cited, checks } = await exactConditions(
+    "unoffered-telemetry",
+    [text, "A separate condition."],
+    {
+      requirements: [],
+      linked: ["D1"],
+      unnamed: { 2: text },
+      telemetryAt: 2,
+    },
+  );
+  expect(checks).toBe(1);
+  expect(rows[0]!.units[0]).toMatchObject({
+    status: "no-evidence",
+    proofState: "thin",
+    proofIds: [...cited[0]!, cited[1]![0]!].sort(),
+    inspections: cited[0]!.map((proofId) => ({ proofId, status: "inspected" })),
+    rejections: [{ reason: "unconfirmed", proofIds: [...cited[0]!].sort() }],
+  });
+}, 120_000);
 
 // A pair of outcomes can contradict each other even when the remaining record has
 // no outcome. Keep every link and inspection without blaming that record for the conflict.

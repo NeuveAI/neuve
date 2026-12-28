@@ -23,7 +23,6 @@ import {
   PROOF_WEAKEST,
   requirementsForRow,
   rowProofState,
-  sameProof,
   sufficient,
   withObservation,
   type NamedProof,
@@ -45,6 +44,7 @@ import {
   claimKey,
   commentKey,
   metClaim,
+  unavailableAttachments,
 } from "./claims.ts";
 import {
   decideSection,
@@ -1166,6 +1166,11 @@ const metChecks = (
           ? [result.proofId]
           : [],
       );
+      const observations = {
+        proofIds,
+        credited,
+        unavailable: unavailableAttachments(checked?.inspections ?? []),
+      };
       const support = judgement.rowProofs?.find(
         (check) => check.row === answer.row,
       )?.support;
@@ -1177,8 +1182,7 @@ const metChecks = (
           ? false
           : checked?.verify === "confirmed" &&
               support &&
-              sameProof(proofIds, credited) &&
-              sufficient(support.checks, support.records, credited)
+              sufficient(support, observations)
             ? true
             : null;
       return [
@@ -1187,9 +1191,8 @@ const metChecks = (
           {
             answer,
             key,
-            proofIds,
             checked,
-            credited,
+            ...observations,
             agree,
             condition: support?.condition,
           },
@@ -2162,9 +2165,8 @@ const guidedOf = (input: {
         rowProofs,
         rows: judgement.rows.map((answer) => {
           if (answer.status === "met") {
-            const { key, proofIds, checked, credited, agree } = checks.get(
-              answer.row,
-            )!;
+            const observations = checks.get(answer.row)!;
+            const { key, proofIds, checked, credited, agree } = observations;
             let reason = checked?.verify ?? "unconfirmed";
             const proof = rowProofs?.find((proof) => proof.row === answer.row);
             if (checked?.inspections) {
@@ -2179,8 +2181,7 @@ const guidedOf = (input: {
                 !support ||
                 (checked.conflict
                   ? agree !== false || proof?.state !== "conflicting"
-                  : !sameProof(proofIds, credited) ||
-                    !sufficient(support.checks, support.records, credited))
+                  : !sufficient(support, observations))
               )
                 reason = "unconfirmed";
             }

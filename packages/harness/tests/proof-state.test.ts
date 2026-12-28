@@ -297,4 +297,32 @@ test("the row and its cited subset must support every matching requirement indep
     false,
   ]);
   expect(check([], ["lint", "log"])).toEqual(["thin", false]);
+
+  // The same observed pair can establish the row alone but cannot replace a
+  // third result when an assessment bound it to this requirement.
+  const proofIds = ["run", "lint", "log"];
+  const needed = {
+    ...requirement(proofIds, { agree: null }),
+    requirement: "It works",
+  };
+  const reviewed = (requirements: (typeof needed)[]) =>
+    rowProofState(
+      {
+        row: "D1",
+        conditionId: "condition",
+        text: needed.requirement,
+        requirements,
+      },
+      held,
+      proofIds,
+      false,
+      {
+        proofIds,
+        credited: ["run", "lint"],
+        unavailable: ["log"],
+        agree: true,
+      },
+    );
+  expect(reviewed([]).state).toBe("proven");
+  expect(reviewed([needed]).state).toBe("thin");
 });

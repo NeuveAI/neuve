@@ -253,15 +253,23 @@ const support = (
 };
 
 /** A keep can establish only the complete set of observations that was checked. */
-export const sameProof = (
+const sameProof = (
   proof: ReadonlyArray<string>,
   checked: ReadonlyArray<string>,
 ) =>
   proof.length === checked.length && proof.every((id) => checked.includes(id));
 
+export interface RowSupport {
+  readonly condition: Pick<RowBasis, "text" | "conditionId"> | undefined;
+  readonly checks: ReadonlyArray<RequirementProof>;
+  readonly records: ReadonlyMap<string, RowProof>;
+}
+
 interface Observation {
-  readonly agree: boolean | null;
+  readonly proofIds: ReadonlyArray<string>;
   readonly credited: ReadonlyArray<string>;
+  readonly unavailable: ReadonlyArray<string>;
+  readonly agree: boolean | null;
 }
 
 /** Agreement needs the entire set. A contradiction can be established by a subset. */
@@ -286,11 +294,24 @@ export const rowProofState = (
   observation?: Observation,
 ) => {
   const { checks, served } = rowChecks(row, proofs);
-  // Later placement can add a stricter check. A keep cannot clear a recorded disagreement.
+  const required: RowSupport = {
+    checks,
+    records: proofs,
+    condition:
+      row.requirements.length === 0
+        ? undefined
+        : { text: row.text, conditionId: row.conditionId },
+  };
+  // Only an unbound row can stand on the observed kinds alone. Keep the whole
+  // listing for its links and for rechecking any later placement.
   const resolved =
     observation?.agree != null &&
-    (!observation.agree || sufficient(checks, served, observation.credited))
-      ? checks.map((r) => withObservation(r, observation))
+    (!observation.agree || sufficient(required, observation))
+      ? checks.map((r) =>
+          observation.agree && !required.condition
+            ? { ...r, proof: observation.credited, agree: true }
+            : withObservation(r, observation),
+        )
       : checks;
   const { weakest: reason } = support(resolved, served);
   // Verify reads every observation Lane cited, including ones an assessment did not rely on.
@@ -306,35 +327,26 @@ export const rowProofState = (
     proofIds,
     proofNote: Checkpoints.stateNote(reason, listingTruncated),
     available: served.size > 0,
-    ...(cited === undefined
-      ? {}
-      : {
-          support: {
-            checks,
-            records: proofs,
-            condition:
-              row.requirements.length === 0
-                ? undefined
-                : { text: row.text, conditionId: row.conditionId },
-          },
-        }),
+    ...(cited === undefined ? {} : { support: required }),
   };
 };
 
-/** Whether Verify saw enough current kinds for every check. An observed disagreement
- * can refute the claim without making the same records insufficient to judge it. */
+/** A requirement needs its full set. Otherwise Verify must be offered every
+ * current candidate, but only the observed kinds can establish agreement. */
 export const sufficient = (
-  checks: ReadonlyArray<RequirementProof>,
-  proofs: ReadonlyMap<string, NamedProof>,
-  ids: ReadonlyArray<string>,
+  { checks, records, condition }: RowSupport,
+  { proofIds, credited, unavailable }: Omit<Observation, "agree">,
 ) =>
-  checks.every((check) =>
-    Checkpoints.canVerify(
-      checkRequirement(
-        { ...check, agree: null },
-        recordsOf(check, proofs, ids),
+  sameProof(proofIds, condition ? credited : [...credited, ...unavailable]) &&
+  checks.every(
+    (check) =>
+      (condition !== undefined || sameProof(check.proof, proofIds)) &&
+      Checkpoints.canVerify(
+        checkRequirement(
+          { ...check, agree: null },
+          recordsOf(check, records, credited),
+        ),
       ),
-    ),
   );
 
 /** A repair turn names only facts in the reading, never an Assess answer or proof state. */

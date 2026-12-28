@@ -318,6 +318,14 @@ export const metEvidence = (
       : excerpt("inspected", maskText(text));
   });
 
+/** These records can be linked even when Verify cannot be shown their contents. */
+export const unavailableAttachments = (
+  inspections: ReadonlyArray<ProofInspection>,
+) =>
+  inspections.flatMap(({ proofId, status }) =>
+    status === "pruned" || status === "unsupported" ? [proofId] : [],
+  );
+
 interface MetEvidence {
   readonly met: ReturnType<typeof metClaim>;
   readonly condition: string;
@@ -395,7 +403,7 @@ export const claimVerifyStep = (
       backstop: fallback,
     },
     op: "harness.verify-claim",
-    opVersion: 2,
+    opVersion: inspections === undefined ? 2 : 3,
     inputs: {
       claim: p.key,
       section: p.section,
@@ -446,7 +454,10 @@ export const claimVerifyStep = (
       return {
         ...base,
         decision:
-          supports && !refutes && observed.length === inspections.length
+          supports &&
+          !refutes &&
+          observed.length + unavailableAttachments(inspections).length ===
+            inspections.length
             ? "keep"
             : "drop",
         reason: "Check of the cited observations.",
