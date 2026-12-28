@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ProofKind, type CheckpointState } from "@neuve/records-schema";
 import { MAX_ROWS, overlaps } from "../disposition.ts";
 import {
+  agreementFor,
   metProblem,
   rowProofState,
   type RequirementProof,
@@ -234,6 +235,8 @@ const StoredRequirement = z.strictObject({
   testedBy: AssessCites.optional(),
   /** Original wording when code clipped `t`. Only storage can supply this digest. */
   wordingDigest: z.string().optional(),
+  /** Repair removed a proof ID from the set on which Assess reported a disagreement. */
+  agreementUnverified: z.literal(true).optional(),
 });
 
 /** The Assess answer's schema over the effects its impact entries may give. */
@@ -1366,7 +1369,7 @@ export interface AssessJudgement {
       readonly cites: ReadonlyArray<string>;
       readonly proof: ReadonlyArray<string>;
       readonly kinds: ReadonlyArray<RowProof["kind"]>;
-      readonly agree: boolean;
+      readonly agree: boolean | null;
       readonly testable: boolean;
       readonly untested: string;
       /** The cited lines that fall on this section's owned lines; none anchors it to the section. */
@@ -1444,6 +1447,7 @@ export const assessExpand = (
   raw: unknown,
   index: ReadingIndex,
   clippedConditions?: ReadonlyMap<number, string | null>,
+  original?: ReadonlyArray<Pick<RequirementProof, "proof" | "agree">>,
 ): ReadonlyArray<{
   readonly section: number;
   readonly key: string;
@@ -1495,7 +1499,9 @@ export const assessExpand = (
             cites: stableOf(index, r.cites),
             proof: [...new Set(r.proof)],
             kinds: [...new Set(r.kinds)],
-            agree: r.agree,
+            agree: r.agreementUnverified
+              ? null
+              : agreementFor(original?.[i] ?? r, r.proof),
             testable: r.testable,
             untested: r.untested,
             anchors: anchorsOf(r.cites, section, index),
@@ -2227,6 +2233,7 @@ export interface LaneReviewJudgement {
         readonly proofNote?: string;
         /** The inputs needed to recheck a met claim against inspected contents alone. */
         readonly support?: {
+          readonly condition: Pick<RowBasis, "text" | "conditionId">;
           readonly checks: ReadonlyArray<RequirementProof>;
           readonly records: ReadonlyMap<string, RowProof>;
         };

@@ -51,7 +51,8 @@ export type StateReason =
     }
   | {
       readonly state: "thin";
-      readonly why: "one-kind" | "kind-not-recorded" | "no-test-run";
+      readonly why:
+        "one-kind" | "kind-not-recorded" | "no-test-run" | "unverified";
       /** The condition whose own proof falls short even though the combined kinds suffice. */
       readonly conditionId?: string;
       readonly kinds: ReadonlyArray<ProofKind>;
@@ -75,7 +76,7 @@ export interface StateInput {
   /** The applicable kinds the agent named and whether the records agree. */
   readonly applicable: {
     readonly kinds: ReadonlyArray<ProofKind>;
-    readonly agree: boolean;
+    readonly agree: boolean | null;
     /**
      * Whether a test can check the behaviour; when it can't, `untested` is the agent's
      * reason, when it is known.
@@ -112,23 +113,33 @@ export const proofState = (input: StateInput): StateReason => {
       sources: staleSources,
     };
   const combined = kindsOf(input.records);
-  if (!input.applicable.agree) return { state: "conflicting", kinds: combined };
+  if (input.applicable.agree === false)
+    return { state: "conflicting", kinds: combined };
   const result = supportOf(combined, input.applicable);
   if (result.state !== "proven") return result;
+  const complete: StateReason =
+    input.applicable.agree === null
+      ? { state: "thin", why: "unverified", kinds: combined, absent: [] }
+      : result;
   const groups = new Map<string | undefined, StateInput["records"][number][]>();
   for (const record of input.records) {
     const group = groups.get(record.conditionId);
     if (group === undefined) groups.set(record.conditionId, [record]);
     else group.push(record);
   }
-  if (groups.size === 1) return result;
+  if (groups.size === 1) return complete;
   for (const [conditionId, records] of groups) {
     if (conditionId === undefined) continue;
     const own = supportOf(kindsOf(records), input.applicable);
     if (own.state === "thin") return { ...own, conditionId };
   }
-  return result;
+  return complete;
 };
+
+/** Complete enough for Verify to inspect, even when the outcome is still unknown. */
+export const canVerify = (reason: StateReason) =>
+  reason.state === "proven" ||
+  (reason.state === "thin" && reason.why === "unverified");
 
 const kindsOf = (records: StateInput["records"]) => [
   ...new Set(records.map((record) => record.kind)),
@@ -236,6 +247,8 @@ export const stateNote = (reason: StateReason, listingTruncated = false) => {
         return `For one condition the cited proof includes ${listed(reason.kinds.map((k) => KIND_WORDS[k]))}. It still needs ${needed}.`;
       }
       switch (reason.why) {
+        case "unverified":
+          return "The records are current. Whether their observations agree is unverified.";
         case "no-test-run":
           return listingTruncated
             ? "The listed proof contains no current test run, and a test can check it."
@@ -521,8 +534,13 @@ type JudgedRequirement = NonNullable<
 /** Placement needs the same fields before and after the proof state is written. */
 type Requirement = Pick<
   JudgedRequirement,
-  "requirement" | "clippedConditionId" | "agree" | "testable" | "untested"
+  | "requirement"
+  | "clippedConditionId"
+  | "agreementUnverified"
+  | "testable"
+  | "untested"
 > & {
+  readonly agree: boolean | null;
   readonly cites: ReadonlyArray<string>;
   readonly kinds: ReadonlyArray<ProofKind>;
   readonly proof: ReadonlyArray<string>;
@@ -638,13 +656,21 @@ export const placeRequirements = <R extends Requirement>(
   const tied = new Set<string>();
   const folded = new Map<
     string,
-    { agree: boolean; testable: boolean; untested: string | undefined }
+    { agree: boolean | null; testable: boolean; untested: string | undefined }
   >();
   for (const o of occurrences.flat()) {
     if (o.requirement.anchors.length > 0) tied.add(o.id);
     const was = folded.get(o.id);
+    const agree = o.requirement.agreementUnverified
+      ? null
+      : o.requirement.agree;
     folded.set(o.id, {
-      agree: (was?.agree ?? true) && o.requirement.agree,
+      agree:
+        was?.agree === false || agree === false
+          ? false
+          : was?.agree === null
+            ? null
+            : agree,
       testable: (was?.testable ?? false) || o.requirement.testable,
       untested: was?.untested || o.requirement.untested || undefined,
     });

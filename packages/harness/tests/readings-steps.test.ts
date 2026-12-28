@@ -347,6 +347,68 @@ test("a repaired Assess answer checks a long requirement against its original co
   ]);
 });
 
+// Only losing an actual proof ID can invalidate a negative. The stored answer must retain
+// that distinction after repair, even though its proof list now contains only listed IDs.
+test("Assess repair keeps a disagreement scoped to the original proof set", () => {
+  const base = build();
+  const t = "The parser counts items.";
+  const pair = ["p1", "p2"];
+  const assess = assessOf(
+    base,
+    pair.map((id, i) => ({
+      id,
+      kind: i === 0 ? "log" : "test-run",
+      requirement: t,
+      currency: { "src/parse.ts": "current" },
+    })),
+  );
+  const check = {
+    t,
+    kinds: [],
+    cites: [],
+    testable: true,
+    untested: "",
+    proof: pair,
+    agree: false,
+  };
+  const lost = { ...check, proof: [...pair, "unknown"] };
+  const answer: AssessAnswer = {
+    classes: [
+      {
+        S: [1],
+        c: "l",
+        v: "e",
+        F: [],
+        R: [0, 1, 2, 3],
+        person: null,
+        gaps: null,
+      },
+    ],
+    factors: [],
+    impact: [],
+    requirements: [
+      lost,
+      { ...lost, agree: true },
+      { ...check, proof: [...pair, " ", "p2"] },
+      { ...check, cites: ["unknown"] },
+    ],
+  };
+  const repaired = assess.spec.repair!(answer);
+  const stored = AssessStored.parse(
+    assess.compose({ ...result("submitted", repaired), repairedFrom: answer }),
+  );
+  expect(stored.answer.requirements[0]).toMatchObject({
+    agree: false,
+    agreementUnverified: true,
+    proof: pair,
+  });
+  const [first] = assessOutcomes(stored, base.plan);
+  if (!first?.outcome.judged) throw new Error("Missing first assessment");
+  expect(
+    first.outcome.judgement.easeOfValidation.requirements.map((r) => r.agree),
+  ).toEqual([null, true, false, false]);
+});
+
 // A failed reading must end as "not judged", never as an approval.
 test("a backstop leaves every section not judged, and an answer missing one section leaves exactly that one", () => {
   const base = build();

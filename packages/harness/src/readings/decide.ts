@@ -149,7 +149,8 @@ export interface StoredRequirement {
   readonly coverage: "missing" | "shallow" | "solid";
   readonly proof: ReadonlyArray<string>;
   readonly kinds: AssessJudgement["easeOfValidation"]["requirements"][number]["kinds"];
-  readonly agree: boolean;
+  readonly agree: boolean | null;
+  readonly agreementUnverified?: true;
   readonly testable: boolean;
   readonly untested: string;
   readonly proofState: CheckpointState;
@@ -390,7 +391,10 @@ const storedAssess = (
           coverage: proof.coverage,
           proof: r.proof,
           kinds: r.kinds,
-          agree: r.agree,
+          // Only a negative about a larger set is unverified. Keep its original Boolean on disk.
+          ...(r.agree === null
+            ? { agree: false, agreementUnverified: true as const }
+            : { agree: r.agree }),
           testable: testableRequirement(r),
           untested: r.untested,
           proofState: proof.proofState,

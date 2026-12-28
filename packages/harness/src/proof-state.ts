@@ -20,7 +20,7 @@ export interface RequirementProof {
   readonly kinds: ReadonlyArray<ProofKind>;
   /** The proof record IDs it names. */
   readonly proof: ReadonlyArray<string>;
-  readonly agree: boolean;
+  readonly agree: boolean | null;
   readonly testable: boolean;
   /** Why no test can check it; empty when one can. */
   readonly untested: string;
@@ -103,7 +103,11 @@ export const coverageOf = (
       case "proven":
         return `current ${reason.kinds.join(" + ")} agree${reason.untested === undefined ? "" : "; no test applies"}`;
       case "thin":
-        if (listingTruncated || reason.conditionId !== undefined)
+        if (
+          listingTruncated ||
+          reason.conditionId !== undefined ||
+          reason.why === "unverified"
+        )
           return proofNote;
         return reason.why === "no-test-run"
           ? "no current test run, though a test can check it"
@@ -142,7 +146,7 @@ export interface RowBasis {
     readonly kinds: ReadonlyArray<ProofKind>;
     readonly proof: ReadonlyArray<string>;
     /** Older readings retained only the kinds and IDs. */
-    readonly agree?: boolean | undefined;
+    readonly agree?: boolean | null | undefined;
     readonly testable?: boolean | undefined;
     readonly untested?: string | undefined;
   }>;
@@ -184,6 +188,18 @@ export const PROOF_WEAKEST = [
   "proven",
 ] as const;
 
+/** A disagreement about a larger set cannot be assigned to just the records that remain. */
+export const agreementFor = (
+  requirement: Pick<RowBasis["requirements"][number], "proof" | "agree">,
+  kept: ReadonlyArray<string>,
+) => {
+  if (requirement.agree === undefined) return true;
+  return requirement.agree === false &&
+    requirement.proof.some((id) => id.trim() !== "" && !kept.includes(id))
+    ? null
+    : requirement.agree;
+};
+
 /** A later observation may replace a stale candidate, never a record an assessment still relies on. */
 const rowChecks = (row: RowBasis, proofs: ReadonlyMap<string, RowProof>) => {
   const served = new Map(
@@ -192,13 +208,16 @@ const rowChecks = (row: RowBasis, proofs: ReadonlyMap<string, RowProof>) => {
   const current = [...served.keys()].filter(
     (id) => served.get(id)?.currency === "current",
   );
-  const checks: RequirementProof[] = row.requirements.map((r) => ({
-    kinds: r.kinds,
-    proof: r.proof.filter((id) => served.has(id)),
-    agree: r.agree ?? true,
-    testable: r.testable ?? true,
-    untested: r.untested ?? "",
-  }));
+  const checks: RequirementProof[] = row.requirements.map((r) => {
+    const proof = r.proof.filter((id) => served.has(id));
+    return {
+      kinds: r.kinds,
+      proof,
+      agree: agreementFor(r, proof),
+      testable: r.testable ?? true,
+      untested: r.untested ?? "",
+    };
+  });
   if (checks.length === 0)
     checks.push({
       proof: current.length > 0 ? current : [...served.keys()],
@@ -211,24 +230,42 @@ const rowChecks = (row: RowBasis, proofs: ReadonlyMap<string, RowProof>) => {
 };
 
 /** Each requirement stands on its own records, including when a claim cites only some of them. */
-const weakest = (
+const support = (
   checks: ReadonlyArray<RequirementProof>,
   proofs: ReadonlyMap<string, NamedProof>,
 ) => {
   const reasons = checks.map((r) => checkRequirement(r, recordsOf(r, proofs)));
-  return reasons.reduce((a, b) =>
+  const weakest = reasons.reduce((a, b) =>
     PROOF_WEAKEST.indexOf(a.state) <= PROOF_WEAKEST.indexOf(b.state) ? a : b,
   );
+  return { weakest, eligible: reasons.every(Checkpoints.canVerify) };
 };
+
+/** A keep can establish only the complete set of observations that was checked. */
+export const sameProof = (
+  proof: ReadonlyArray<string>,
+  checked: ReadonlyArray<string>,
+) =>
+  proof.length === checked.length && proof.every((id) => checked.includes(id));
 
 export const rowProofState = (
   row: RowBasis,
   proofs: ReadonlyMap<string, RowProof>,
   cited?: ReadonlyArray<string>,
   listingTruncated = false,
+  confirmed?: ReadonlyArray<string>,
 ) => {
   const { checks, served } = rowChecks(row, proofs);
-  const reason = weakest(checks, served);
+  // Later placement can add a stricter check. A keep cannot clear a recorded disagreement.
+  const resolved =
+    confirmed === undefined
+      ? checks
+      : checks.map((r) =>
+          r.agree === null && sameProof(r.proof, confirmed)
+            ? { ...r, agree: true }
+            : r,
+        );
+  const { weakest: reason } = support(resolved, served);
   // Verify reads every observation Lane cited, including ones an assessment did not rely on.
   const proofIds = [
     ...new Set([
@@ -242,18 +279,26 @@ export const rowProofState = (
     proofIds,
     proofNote: Checkpoints.stateNote(reason, listingTruncated),
     available: served.size > 0,
-    ...(cited === undefined ? {} : { support: { checks, records: proofs } }),
+    ...(cited === undefined
+      ? {}
+      : {
+          support: {
+            checks,
+            records: proofs,
+            condition: { text: row.text, conditionId: row.conditionId },
+          },
+        }),
   };
 };
 
-/** Whether the contents actually checked still meet every requirement of the claim. */
+/** Whether Verify saw enough current kinds for every check. */
 export const sufficient = (
   checks: ReadonlyArray<RequirementProof>,
   proofs: ReadonlyMap<string, NamedProof>,
   ids: ReadonlyArray<string>,
 ) =>
-  weakest(checks, new Map([...proofs].filter(([id]) => ids.includes(id))))
-    .state === "proven";
+  support(checks, new Map([...proofs].filter(([id]) => ids.includes(id))))
+    .eligible;
 
 /** A repair turn names only facts in the reading, never an Assess answer or proof state. */
 export const metProblem = (
@@ -274,12 +319,11 @@ export const metProblem = (
   if (row === undefined || cited.length !== criterion.cites.length)
     return `${criterion.row} cites proof not listed for this file`;
   const { checks, served } = rowChecks(row, proofs);
-  const reason = weakest(
+  const { weakest: reason, eligible } = support(
     checks,
     new Map(cited.map((proof) => [proof.id, proof])),
   );
-  if (reason.state === "proven" && weakest(checks, served).state === "proven")
-    return undefined;
+  if (eligible && support(checks, served).eligible) return undefined;
   if (
     row.requirements.length === 0 &&
     (reason.state === "missing" ||

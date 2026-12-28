@@ -1065,6 +1065,8 @@ const JudgedRequirement = z.looseObject({
   proof: z.array(z.string()),
   kinds: z.array(ProofKind),
   agree: z.boolean(),
+  /** A recorded disagreement concerned a larger set. The retained records have no decision yet. */
+  agreementUnverified: z.literal(true).optional(),
   testable: z.boolean(),
   anchors: z.array(
     z.looseObject({

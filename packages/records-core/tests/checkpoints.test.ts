@@ -29,6 +29,31 @@ afterAll(() => {
 const current = { status: "current" } as const;
 const rebased = { status: "stale", reason: "not-in-history" } as const;
 
+// A single record cannot disagree with itself. Current kinds alone cannot establish
+// agreement, and an unchecked pair still has to meet every condition separately.
+test("unobserved agreement leaves otherwise complete evidence unverified", () => {
+  const state = (records: Checkpoints.StateInput["records"]) =>
+    Checkpoints.proofState({
+      records,
+      sources: [],
+      applicable: { kinds: [], testable: true, agree: null },
+    });
+  const run = {
+    kind: "test-run",
+    currency: current,
+    conditionId: "a",
+  } as const;
+  const log = { ...run, kind: "log" } as const;
+  expect(state([run, log])).toMatchObject({ state: "thin", why: "unverified" });
+  expect(state([run])).toMatchObject({ state: "thin", why: "one-kind" });
+  expect(state([run, { ...log, conditionId: "b" }])).toMatchObject({
+    state: "thin",
+    conditionId: "a",
+  });
+  expect(state([run, { ...log, currency: rebased }]).state).toBe("out-of-date");
+  expect(state([]).state).toBe("missing");
+});
+
 test("the proof state follows its order: missing, out of date, conflicting, proven, thin", () => {
   const applicable = {
     kinds: ["test-run", "screenshot"] as Array<

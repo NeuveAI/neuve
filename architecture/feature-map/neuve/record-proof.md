@@ -9,7 +9,7 @@ An implementer records what it observed at a commit: a test run, an analyser's o
 - **Record an observation.** One record holds the kind, the claim, the requirement it answers, the artefact, the commit it observed and the agent session that made it. *(Command)*
 - **Name the condition it serves.** With `--scope-item <id>`, a record names by id a done-when condition in force on the branch its range is on (a line of the plan or request digest, while it keeps its words, or the latest review's inference where none was read; a branch name keeps its lines until a read names another plan, ticket or request digest), and a review counts it for that condition alone, current only while no file the condition is attached to has changed since. *(Command)*
 - **List what is recorded.** A guest chat can list its own proof. A plan reviewer can also list proof from that plan’s implementers. Sharing a commit grants no access to another chat, plan or channel. Final review reads at most 1,000 matching records, newest first. It reports when older records were omitted or the listing failed. Only a complete listing can show that no records matched.
-- **Proof state on the review.** Each validation requirement shows as a checkpoint that reads Missing, Out of date, Conflicting, Thin or Proven. If the listing is incomplete, a checkpoint with no listed proof stays unknown.
+- **Proof state on the review.** Each validation requirement shows as a checkpoint that reads Missing, Out of date, Conflicting, Thin or Proven. If the listing is incomplete, a checkpoint with no listed proof stays unknown. Current proof can read Thin if agreement remains unverified. Rejecting a claim alone cannot establish a conflict.
 
 ## How a person reaches it
 

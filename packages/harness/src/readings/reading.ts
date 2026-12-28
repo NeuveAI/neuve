@@ -146,7 +146,7 @@ const RowBasisSchema = z.strictObject({
       requirement: z.string(),
       kinds: z.array(ProofKind),
       proof: z.array(z.string()),
-      agree: z.boolean().optional(),
+      agree: z.boolean().nullable().optional(),
       testable: z.boolean().optional(),
       untested: z.string().optional(),
     }),

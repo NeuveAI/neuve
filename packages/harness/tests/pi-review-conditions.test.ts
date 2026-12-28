@@ -1515,6 +1515,123 @@ test("after a fix with no read, the plan's conditions stay in force under the sa
   });
 }, 480_000);
 
+// A retired ID can change Assess's agreement before later filtering removes it. A provisional
+// list, however, can still regain an earlier condition when Frame reads the same words again.
+for (const fixed of [true, false])
+  test(`Assess respects a ${fixed ? "fixed" : "provisional"} condition list`, async () => {
+    const first = mintUlid();
+    const second = mintUlid();
+    const cycleId = mintUlid();
+    const text = "Greeting prints the name";
+    const where = join(directory, fixed ? "fixed" : "provisional");
+    let records: Records | undefined;
+    let active = "";
+    let retired = "";
+    let offered: string[] = [];
+    const pair: string[] = [];
+    const answer = answerer({
+      frame: {
+        goal: "Name the caller",
+        stratum: "nothing",
+        sourceIds: [],
+        ...(fixed
+          ? {}
+          : { doneWhen: [{ text, candidateId: null, sectionId: null }] }),
+      },
+      linked: ["D1"],
+      assessment: () => ({
+        classes: [
+          { S: [1], c: "l", v: "e", F: [], R: [0], person: null, gaps: null },
+        ],
+        factors: [],
+        impact: [],
+        requirements: [
+          {
+            t: text,
+            kinds: ["test-run", "log"],
+            cites: ["1n1"],
+            testedBy: [],
+            testable: true,
+            untested: "",
+            proof: offered,
+            agree: !offered.includes(retired),
+          },
+        ],
+      }),
+      rows: () => [
+        {
+          row: "D1",
+          reading: "The greeting names the caller.",
+          status: "met",
+          cites: pair,
+        },
+      ],
+    });
+    const result = await runReview({
+      directory: where,
+      base,
+      head,
+      cycleId,
+      message: "Greet the caller by name",
+      configure: async (input) => {
+        records = input.records as unknown as Records;
+        const infer = async (id: string, wording: string) => {
+          await openOnBranch(records!, id, input, []);
+          const held = await runIn(records!)(
+            Conditions.recordFirstReview({
+              cycleId: id,
+              actor,
+              conditions: [
+                { text: wording, source: "commit-text", sourceRef: null },
+              ],
+            }),
+          );
+          return held.conditions[0]!.conditionId;
+        };
+        active = await infer(first, text);
+        const other = await infer(second, "Blank names are refused.");
+        await openOnBranch(records, cycleId, input, fixed ? [text] : []);
+        const prove = (kind: "test-run" | "log" | "telemetry", id: string) =>
+          recordProof(records!, input, input.headOid, kind, id, "src/greet.ts");
+        pair.push(await prove("test-run", active), await prove("log", active));
+        retired = await prove("telemetry", other);
+        return input.config;
+      },
+      answer: (agent, messages, hunks) => {
+        if (agent.startsWith("assess.")) {
+          offered = [...pair, retired].filter((id) =>
+            textOf(messages).includes(id),
+          );
+        }
+        return answer(agent, messages, hunks);
+      },
+    });
+    expect(result.outcome.status).toBe("completed");
+    expect(offered).toEqual(pair);
+    const checked = result.sent.filter(({ agent }) =>
+      agent.startsWith("verify.claim."),
+    );
+    expect(checked).toHaveLength(1);
+    for (const id of pair) expect(textOf(checked[0]!.messages)).toContain(id);
+    expect(textOf(checked[0]!.messages)).not.toContain(retired);
+    const packet = await runIn(records!)(
+      PublishedPackets.readStanding(cycleId, {
+        repository: join(where, "repo"),
+      }),
+    );
+    expect(packet?.conditions?.rows).toMatchObject([
+      { conditionId: active, units: [{ status: "met", proofState: "proven" }] },
+    ]);
+    expect(packet?.conditions?.unmatched).toEqual([
+      { proofId: retired, reason: "names-no-condition-in-force" },
+    ]);
+    expect(
+      result.log.read().find(({ type }) => type === "conditions.set-aside")?.[
+        "proofIds"
+      ],
+    ).toEqual([retired]);
+  }, 120_000);
+
 // A real branch can have the same head and wording. Check the stored checkpoint and what
 // Verify actually saw, not just the available proof IDs in the packet.
 test("Assess respects condition IDs and test exemptions, and Verify receives every cited observation", async () => {
@@ -1695,6 +1812,9 @@ const exactConditions = async (
     untested?: string[];
     unnamed?: Record<number, string>;
     citations?: number[][];
+    telemetryAt?: number;
+    disagree?: boolean;
+    decision?: "keep" | "drop";
   } = {},
 ) => {
   const {
@@ -1724,7 +1844,9 @@ const exactConditions = async (
             records!,
             input,
             input.headOid,
-            kinds[index],
+            options.telemetryAt === cited.length * 2 + index
+              ? "telemetry"
+              : kinds[index],
             id,
             "src/greet.ts",
             options.unnamed?.[cited.length * 2 + index],
@@ -1736,6 +1858,7 @@ const exactConditions = async (
     answer: answerer({
       frame: { goal: "Name the caller", stratum: "nothing", sourceIds: [] },
       linked,
+      decision: options.decision ?? "keep",
       assessment: () => ({
         classes: [
           {
@@ -1760,7 +1883,7 @@ const exactConditions = async (
           proof:
             options.citations?.[i]?.map((n) => cited.flat()[n]!) ??
             (backed.includes(t) ? cited[stated.indexOf(t)]! : []),
-          agree: true,
+          agree: !options.disagree,
         })),
       }),
       rows: () =>
@@ -1801,6 +1924,84 @@ const exactConditions = async (
     digest: packet.batches[0]!.digest,
   };
 };
+
+// A negative about a larger set cannot settle the surviving pair. Only a complete check of
+// that exact assertion can establish it, never a drop, one row of a compound or a partial keep.
+test.each(["keep", "drop"] as const)(
+  "a reduced proof set needs its own check (%s)",
+  async (decision) => {
+    const stated = STATED.filter((text) => text !== LONG).slice(0, 5);
+    const { rows, unit, cited, checks } = await exactConditions(
+      `filtered-${decision}`,
+      stated,
+      {
+        linked: ["D1", "D2", "D3", "D4"],
+        requirements: [
+          stated[0]!,
+          stated[1]!,
+          "Both formatting rules hold.",
+          stated[3]!,
+        ],
+        citations: [
+          [0, 1, 2],
+          [2, 3],
+          [4, 5, 6, 7],
+          [6, 7, 8, 2],
+        ],
+        // The last condition's third matching observation is absent from Lane's citations.
+        unnamed: { 8: stated[3]! },
+        telemetryAt: 8,
+        disagree: true,
+        decision,
+      },
+    );
+    const kept = decision === "keep";
+    expect(checks).toBe(3);
+    expect(
+      unit.sections[0]!.assess!.easeOfValidation.requirements,
+    ).toMatchObject([
+      {
+        agree: kept,
+        ...(!kept ? { agreementUnverified: true } : {}),
+        proof: cited[0],
+      },
+      { agree: false, proof: cited[1] },
+      { agree: false, proof: [...cited[2]!, ...cited[3]!] },
+      {
+        agree: false,
+        agreementUnverified: true,
+        proof: [...cited[3]!, cited[4]![0]],
+      },
+    ]);
+    expect(unit.checkpoints.map((c) => c.proof)).toEqual([
+      kept ? "proven" : "thin",
+      "conflicting",
+      "conflicting",
+      "thin",
+    ]);
+    for (const i of [0, 2]) {
+      expect(rows[i]!.units[0]).toMatchObject({
+        status: kept ? "met" : "no-evidence",
+        proofState: kept ? "proven" : "thin",
+        rejections: kept ? [] : [{ reason: "refuted" }],
+      });
+    }
+    expect(rows[1]!.units[0]).toMatchObject({
+      status: "no-evidence",
+      proofState: "conflicting",
+    });
+    expect(rows[3]!.units[0]).toMatchObject({
+      status: "no-evidence",
+      proofState: "thin",
+      proofIds: [...cited[3]!, cited[4]![0]!].sort(),
+      inspections: cited[3]!.map((proofId) => ({
+        proofId,
+        status: "inspected",
+      })),
+    });
+  },
+  120_000,
+);
 
 // The same observations pass through Assess, the digest and Records readback. A combined
 // requirement must not borrow a missing kind from another condition or an unrelated record.
