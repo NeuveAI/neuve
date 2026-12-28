@@ -691,6 +691,50 @@ const readWith = async (
   return { fixture, second: read.second, first: read.first };
 };
 
+// A failed listing leaves availability unknown only for its run. A receipt can also contain
+// checkpoints with recorded observations and batches frozen by a different run.
+test("a failed proof listing cannot make an empty checkpoint read Missing", async () => {
+  const { fixture, second } = await readWith({ spans: true });
+  const gap = second.gaps[0]!;
+  const { range, cycleId } = gap.attribution;
+  const digest = { digest: "Retry limits.", verification: "1 without proof." };
+  const failed = (runId: string) =>
+    describePacket({
+      ...second,
+      batches: [{ ...second.batches[0]!, digest }, ...second.batches.slice(1)],
+      gaps: [
+        {
+          ...gap,
+          attribution: { range, cycleId, runId, stage: "publish" },
+          payload: {
+            kind: "proof-listing-failed",
+            detail: "Records could not list proof.",
+          },
+        },
+      ],
+    });
+  const missing =
+    "      requirement MISSING (coverage missing): The guide names the retry flag.";
+  const listed = describePacket(second);
+  expect(listed).toContain(missing);
+  const other = failed("another-run");
+  expect(other).toContain(missing);
+  expect(other).toContain("  verification: 1 without proof.");
+  const lines = failed(fixture.runId);
+  expect(lines).toContain(
+    '  recorded verification (proof listing failed): "1 without proof."',
+  );
+  expect(lines).toContain(
+    "      requirement PROOF UNKNOWN (listing failed): The guide names the retry flag.",
+  );
+  expect(lines).not.toContain(missing);
+  expect(lines).toContain("          Records could not list proof.");
+  const observations = listed.filter((line) => line.includes("[proof "));
+  expect(observations).toHaveLength(2);
+  for (const line of observations) expect(lines).toContain(line);
+  expect(lines).toContain("    closure: open: needs a person's disposition");
+});
+
 // The working words stay internal: no line a person reads names a section, a floor, a backstop, a
 // reading group or an impact kind. Over every shape the fixture takes (plain with its undecided
 // change and lineage, pending in the first publication, an excluded file, a carried decision

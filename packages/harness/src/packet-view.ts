@@ -534,7 +534,12 @@ const treatmentLines = (section: ReadSection, names: Names) => {
   ];
 };
 
-const sectionLines = (unit: ReadUnit, section: ReadSection, names: Names) => {
+const sectionLines = (
+  unit: ReadUnit,
+  section: ReadSection,
+  names: Names,
+  listingFailed: boolean,
+) => {
   const lane = section.lane;
   const requirements = section.assess?.easeOfValidation.requirements ?? [];
   const checkpoints = unit.checkpoints.filter(
@@ -559,6 +564,8 @@ const sectionLines = (unit: ReadUnit, section: ReadSection, names: Names) => {
     // A checkpoint is one distinct requirement of the unit, listed under the section that places
     // it; its coverage is that section's word for the same requirement.
     ...checkpoints.map((checkpoint) => {
+      if (listingFailed && checkpoint.records.length === 0)
+        return `      requirement PROOF UNKNOWN (listing failed): ${line(checkpoint.requirement)}`;
       const identity = Checkpoints.requirementIdentity({
         requirement: checkpoint.requirement,
         cites: checkpoint.cites,
@@ -610,7 +617,7 @@ const guidedLines = (guided: NonNullable<ReadUnit["content"]["guided"]>) => [
   ...(guided.proof === undefined ? [] : [`    ${line(guided.proof)}`]),
 ];
 
-const unitLines = (unit: ReadUnit, names: Names) => {
+const unitLines = (unit: ReadUnit, names: Names, listingFailed: boolean) => {
   const title = line(unit.recorded?.payload.title ?? "").trim();
   const a = unit.assessment;
   const lane = a?.payload.lane;
@@ -638,7 +645,9 @@ const unitLines = (unit: ReadUnit, names: Names) => {
                 `    requirement ${line(r.coverage).toUpperCase()}: ${line(r.requirement)}${r.proof.length === 0 ? "" : ` [proof ${r.proof.map(idText).join(", ")}]`}`,
             ),
           ]),
-    ...unit.sections.flatMap((section) => sectionLines(unit, section, names)),
+    ...unit.sections.flatMap((section) =>
+      sectionLines(unit, section, names, listingFailed),
+    ),
     ...(unit.content.facts?.text === undefined
       ? []
       : ["    facts:", ...block(unit.content.facts.text)]),
@@ -691,7 +700,7 @@ const unitLines = (unit: ReadUnit, names: Names) => {
   ];
 };
 
-const batchLines = (batch: ReadBatch, names: Names) => {
+const batchLines = (batch: ReadBatch, names: Names, listingFailed: boolean) => {
   const digest = batch.digest;
   return [
     "",
@@ -706,7 +715,9 @@ const batchLines = (batch: ReadBatch, names: Names) => {
       : [
           `  digest (${line(digest.source ?? "?")}, advisory):`,
           ...block(digest.digest),
-          `  verification: ${line(digest.verification ?? "-")}`,
+          listingFailed && digest.verification !== undefined
+            ? `  recorded verification (proof listing failed): ${quoted(digest.verification)}`
+            : `  verification: ${line(digest.verification ?? "-")}`,
         ]),
     ...(digest?.obligations === undefined || digest.obligations.length === 0
       ? []
@@ -718,7 +729,7 @@ const batchLines = (batch: ReadBatch, names: Names) => {
           ),
         ]),
     ...citationLinesV2(batch.digestCitations, "  digest ", names),
-    ...batch.units.flatMap((unit) => unitLines(unit, names)),
+    ...batch.units.flatMap((unit) => unitLines(unit, names, listingFailed)),
   ];
 };
 
@@ -726,6 +737,11 @@ const batchLines = (batch: ReadBatch, names: Names) => {
 const describeV2 = (packet: ReadPacketV2) => {
   const c = packet.counts;
   const added = packet.added;
+  const failedListings = new Set(
+    packet.gaps
+      .filter((gap) => gap.payload.kind === "proof-listing-failed")
+      .map((gap) => gap.attribution.runId),
+  );
   const units = packet.batches.flatMap((batch) => batch.units);
   // Each change's quoted title by its key, the first a key is found under, for "same pattern as".
   const sectionTitles = new Map<string, string>();
@@ -791,7 +807,14 @@ const describeV2 = (packet: ReadPacketV2) => {
           `  ${packet.unmatched.length} earlier unit(s) no unit of this review holds a change of`,
         ]),
     ...(packet.conditions ? conditionLines(packet.conditions, names) : []),
-    ...packet.batches.flatMap((batch) => batchLines(batch, names)),
+    ...packet.batches.flatMap((batch) =>
+      batchLines(
+        batch,
+        names,
+        batch.publishedBy !== undefined &&
+          failedListings.has(batch.publishedBy.runId),
+      ),
+    ),
   ];
   const grouped = new Set(
     packet.conditions?.rows.flatMap((row) =>
