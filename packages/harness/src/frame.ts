@@ -8,9 +8,13 @@ import {
 import { estimateTokens } from "./budget.ts";
 import { dataBlock, type LookupContext } from "./lookups.ts";
 import { Stratum, type ScopeSnapshot } from "./scope.ts";
-import { type FrameLine, type FrameLists, scopeBlock } from "./scope-text.ts";
+import {
+  type CandidateObligation,
+  type FrameLine,
+  type FrameLists,
+  scopeBlock,
+} from "./scope-text.ts";
 import { oneLine } from "./readings/reading.ts";
-import type { ChangeMap } from "./review-map.ts";
 
 export const FRAME_PROMPT_VERSION = 7;
 export const FRAME_SCOPE_TOKENS = 24_000;
@@ -90,7 +94,7 @@ export const Frame = z.strictObject({
 });
 export type Frame = z.infer<typeof Frame>;
 export type FrameChecks = {
-  readonly candidates: ChangeMap["candidates"];
+  readonly candidates: CandidateObligation[];
   readonly snapshot: ScopeSnapshot | undefined;
   readonly sections?: ReadonlySet<string>;
 };
@@ -311,20 +315,23 @@ export const recordedRows = (
       (c) =>
         c.text === condition.text && sources.some((s) => s.id === c.sourceId),
     );
-    const listed = (sectionId: string, sourceId?: string) =>
+    // A named checklist records its heading. A review that inferred a condition
+    // recorded the ID and title of the section it cited instead.
+    const listed = (sectionId: string, candidate?: CandidateObligation) =>
       (checks.sections?.has(sectionId) ?? true) &&
       sources.some(
         (source) =>
-          (sourceId === undefined || source.id === sourceId) &&
+          (candidate === undefined || source.id === candidate.sourceId) &&
           source.sections.some(
             (section) =>
               section.id === sectionId &&
-              (ref?.section === null
-                ? ref.sectionId === sectionId
-                : section.title === ref?.section),
+              (ref?.sectionId === null
+                ? candidate?.heading === ref.section
+                : section.id === ref?.sectionId &&
+                  (ref.section === null || section.title === ref.section)),
           ),
       );
-    const candidate = matches.find((c) => listed(c.sectionId, c.sourceId));
+    const candidate = matches.find((c) => listed(c.sectionId, c));
     const fallback =
       matches.length === 0 && ref?.sectionId && listed(ref.sectionId)
         ? ref.sectionId
@@ -378,7 +385,7 @@ const statedList = (
 export const frameTask = (
   o: FrameLists & {
     ctx: LookupContext;
-    candidates: ChangeMap["candidates"];
+    candidates: CandidateObligation[];
     /**
      * Conditions an earlier review of the branch inferred from the change's own text, offered with
      * the candidates: a line that still holds, kept in the same words, keeps its id.

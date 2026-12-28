@@ -14,13 +14,18 @@ import { scopeStratum } from "./scope.ts";
 
 // Candidate obligations
 
+/** The checklist heading can differ from the section containing the item. Only Frame needs both. */
+export type CandidateObligation = ChangeMap["candidates"][number] & {
+  readonly heading: string;
+};
+
 /**
  * Checklist items under "Done when" or acceptance headings of fetched scope, with their exact text,
  * as candidate obligations the agent confirms, merges or rejects.
  */
 export const candidateObligations = (ctx: LookupContext) =>
   Effect.gen(function* () {
-    const out: Array<ChangeMap["candidates"][number]> = [];
+    const out: CandidateObligation[] = [];
     for (const source of ctx.snapshot?.sources ?? []) {
       if (
         source.status !== "fetched" ||
@@ -40,6 +45,7 @@ export const candidateObligations = (ctx: LookupContext) =>
           id: `O${out.length + 1}`,
           sourceId: source.id,
           sectionId: section.id,
+          heading: item.heading,
           text: item.text,
         });
       }

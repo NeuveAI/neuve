@@ -68,6 +68,7 @@ const candidates = [
     id: "O1",
     sourceId: "range",
     sectionId: "range.s1",
+    heading: "Done when",
     text: "The saved value survives restart",
   },
 ];
@@ -163,6 +164,7 @@ test("fallback uses first five exact candidates, including text longer than the 
     id: `O${i + 1}`,
     sourceId: "range",
     sectionId: "range.s1",
+    heading: "Done when",
     text: `${i} ${long}`,
   }));
   const frame = Frame.parse(
@@ -200,7 +202,7 @@ test("repair deduplicates conditions after restoring their candidate wording", (
 // Why: Frame has no lookup tools, including when its scope exceeds the input bound.
 import { Effect } from "effect";
 import { lookupContext } from "../src/pipeline.ts";
-import { scopeBlock } from "../src/scope-text.ts";
+import { candidateObligations, scopeBlock } from "../src/scope-text.ts";
 import { view } from "./find-fixture.ts";
 import { storeFixture } from "./fixtures/link.ts";
 import { frameStep } from "../src/pi/stages/front-steps.ts";
@@ -306,7 +308,7 @@ test("Frame shows an identical plain list once, retaining mixed and reordered se
     Effect.gen(function* () {
       const ctx = yield* store.ctx();
       const plan =
-        "# Save\nOnly local saves.\n## Done when\n- Save drafts\n- Keep history\n## Out of scope\n- Uploads\n## Acceptance\nHandled later.\n- Save drafts\n- Keep history";
+        "# Save\nOnly local saves.\n## Done when\n- Save drafts\n- Keep history\n## Out of scope\n- Uploads\n## Acceptance\n### Hosted callers\nHandled later.\n- Save drafts\n- Keep history";
       const background = "# Guide\nProject-wide conventions.";
       const sources: ScopeSource[] = [];
       for (const [id, text] of [
@@ -342,6 +344,25 @@ test("Frame shows an identical plain list once, retaining mixed and reordered se
         "Handled later.\n- Save drafts\n- Keep history",
       );
       expect(task.sectionIds).toContain("S1.2");
+      // The referenced list and the nested list have identical words. Their own
+      // checklist headings pick the occurrence, and its containing section is the link.
+      const candidates = yield* candidateObligations(lookup);
+      const links = (section: string) =>
+        recordedRows(
+          conditions.map((row) => ({
+            ...row,
+            sourceRef: { path: "S1.md", section, sectionId: null },
+          })),
+          {
+            snapshot: range.snapshot,
+            candidates,
+            sections: new Set(task.sectionIds),
+          },
+        ).map((row) => row.sectionId);
+      expect(task.text).toContain('S1.2 "Done when"');
+      expect(task.text).toContain('S1.5 "Hosted callers"');
+      expect(links("Done when")).toEqual(["S1.2", "S1.2"]);
+      expect(links("Acceptance")).toEqual(["S1.5", "S1.5"]);
       expect(task.text).toContain('S2.1 "Guide"');
       expect(task.text).not.toContain("Project-wide conventions.");
       const reordered = yield* frameTask({
@@ -401,6 +422,7 @@ test("a recorded citation keeps its heading across duplicate candidates and sect
     id: `O${i + 1}`,
     sourceId: plan.id,
     sectionId: entry.id,
+    heading: entry.title,
     text: row.text,
   }));
   const resolve = (sectionId: string | null, candidates = choices) =>

@@ -23,8 +23,11 @@ import {
 } from "../../pipeline.ts";
 import { snapshotByKey } from "../../scope.ts";
 import type { ToolSpec } from "../../toolkit.ts";
-import { ChangeMap } from "../../review-map.ts";
-import { candidateObligations, commitsByPath } from "../../scope-text.ts";
+import {
+  type CandidateObligation,
+  candidateObligations,
+  commitsByPath,
+} from "../../scope-text.ts";
 import { lookupContext } from "../../pipeline.ts";
 import { type AgentStepInput } from "./agent-step.ts";
 import { RunSetupDoc, type AgentKind } from "./docs.ts";
@@ -208,7 +211,7 @@ export interface StageRun {
   readonly candidates: (
     view: RangeView,
     signal: AbortSignal | undefined,
-  ) => Promise<ChangeMap["candidates"]>;
+  ) => Promise<CandidateObligation[]>;
   /** An agent as a step task with `input` would prepare it, built afresh (Front's preflight). */
   readonly preview: (
     input: AgentStepInput,
@@ -244,7 +247,7 @@ export const stageRun = (
   const run = services.run;
   const facts = cached<string, PrecomputeOutput>();
   const views = cached<string, RangeView>();
-  const candidates = cached<RangeView, ChangeMap["candidates"]>();
+  const candidates = cached<RangeView, CandidateObligation[]>();
   const prepared = cached<number, ResolvedAgent>();
   const vents = new Map<AgentStage, ToolSpec<unknown>>();
 

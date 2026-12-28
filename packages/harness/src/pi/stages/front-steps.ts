@@ -33,8 +33,8 @@ import {
   mapSystem,
   renderMapManifest,
   repairMap,
-  type ChangeMap,
 } from "../../review-map.ts";
+import type { CandidateObligation } from "../../scope-text.ts";
 import {
   codeStage,
   lookupContext,
@@ -63,7 +63,7 @@ export const frameStep = (
   ctx: RunContext["Service"],
   precompute: string,
   view: RangeView,
-  items: ChangeMap["candidates"],
+  items: CandidateObligation[],
   recorded?: ReviewConditions | undefined,
 ) =>
   Effect.gen(function* () {

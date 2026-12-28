@@ -1424,11 +1424,12 @@ test("a named plan keeps the published section of long lines and their exact pre
   const prefix = "Greet ".padEnd(400, "a");
   const plan = (local: string, hosted: string) =>
     [
-      "# Greetings",
-      "## Acceptance for local work",
+      "## Done when",
+      "### Local callers",
       ...[local, ...STATED.slice(2, 6)].map((text) => `- ${text}`),
       `- ${prefix} except in guest mode.`,
-      "## Acceptance for hosted work",
+      "### Hosted callers",
+      "#### Acceptance for hosted work",
       `- ${hosted}`,
     ].join("\n");
   const answer = answerer({
